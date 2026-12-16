@@ -84,6 +84,7 @@ export function createCommentActions(deps: CommentActionDeps): CommentActions {
   /** 发给 AI 期间置 dispatching，按钮随之禁用，防止重复发送。 */
   const withDispatching = async (sending: boolean, work: () => Promise<boolean>): Promise<boolean> => {
     if (!sending) return work()
+    if (!requireSession()) return false
     deps.setDispatching(true)
     try {
       return await work()
@@ -103,7 +104,6 @@ export function createCommentActions(deps: CommentActionDeps): CommentActions {
 
   return {
     async create(anchor, body, sendNow) {
-      if (sendNow && !requireSession()) return false
       return withDispatching(sendNow, () =>
         attempt('create artifact comment failed', {}, async () => {
           const created = await bridge.createComment(artifactId, {
@@ -121,13 +121,11 @@ export function createCommentActions(deps: CommentActionDeps): CommentActions {
     async sendAllDrafts() {
       const drafts = deps.drafts()
       if (drafts.length === 0 || deps.isDispatching()) return false
-      if (!requireSession()) return false
       return submit(drafts.map((item) => item.id))
     },
 
     async sendDraft(commentId) {
       if (deps.isDispatching()) return false
-      if (!requireSession()) return false
       return submit([commentId])
     },
 
@@ -139,7 +137,6 @@ export function createCommentActions(deps: CommentActionDeps): CommentActions {
     },
 
     async reply(commentId, body, sendToAi) {
-      if (sendToAi && !requireSession()) return false
       return withDispatching(sendToAi, () =>
         attempt('reply artifact comment failed', { commentId }, async () => {
           const updated = await bridge.replyComment(artifactId, commentId, body, sendToAi ? true : undefined)

@@ -113,7 +113,7 @@ async function worktreeFixture() {
 }
 it("工作树配额先快照和恢复锚点落盘再删除；工作树绑定保留可恢复状态", async () => {
   const f = await worktreeFixture();
-  await f.model.preference("keepLimit", 1);
+  await f.model.setKeepLimit(1);
   expect(f.trace).toEqual(["snapshot", "persist", "remove"]);
   expect(f.workspace.getSession("a")?.worktree?.cleanupSnapshot).toMatchObject({
     reason: "quota",
@@ -152,7 +152,7 @@ it("插件会话正在用的托管 worktree（没有界面绑定，含子目录�
   );
   cleanup.push(() => model.dispose());
   await model.connect();
-  await model.preference("keepLimit", 1);
+  await model.setKeepLimit(1);
   expect(remove.mock.calls.map((call: any[]) => call[0].worktreePath)).toEqual(["/managed/stale"]);
 });
 
@@ -160,7 +160,7 @@ it("配额保护运行、置顶、共享、交接及归档撤销窗口", async (
   const f = await worktreeFixture();
   f.busy.add("a");
   f.protectedIds.add("b");
-  await f.model.preference("keepLimit", 1);
+  await f.model.setKeepLimit(1);
   expect(f.worktree.snapshot).not.toHaveBeenCalled();
   f.busy.clear();
   f.protectedIds.clear();
@@ -177,12 +177,12 @@ it("恢复锚点落盘失败不删除；删除失败撤回锚点，便于重试"
     .mockImplementationOnce(async () => {
       throw new Error("disk");
     });
-  await f.model.preference("keepLimit", 1);
+  await f.model.setKeepLimit(1);
   expect(f.worktree.remove).not.toHaveBeenCalled();
   // 另一份正常候选验证删除失败时回滚。
   const g = await worktreeFixture();
   g.worktree.remove.mockRejectedValueOnce(new Error("git failed"));
-  await g.model.preference("keepLimit", 1);
+  await g.model.setKeepLimit(1);
   expect(
     g.workspace.getSession("a")?.worktree?.cleanupSnapshot,
   ).toBeUndefined();
@@ -191,7 +191,7 @@ it("快照等待期间运行状态改变，或销毁，不再开始删除", asyn
   const f = await worktreeFixture(),
     pending = deferred<{ headCommit: string; snapshotCommit: string }>();
   f.worktree.snapshot.mockReturnValueOnce(pending.promise);
-  const action = f.model.preference("keepLimit", 1);
+  const action = f.model.setKeepLimit(1);
   while (!f.worktree.snapshot.mock.calls.length) await Promise.resolve();
   f.busy.add("a");
   pending.resolve({ headCommit: "head", snapshotCommit: "snapshot" });

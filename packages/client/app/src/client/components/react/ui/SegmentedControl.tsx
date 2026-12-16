@@ -20,9 +20,9 @@ export interface SegmentedControlProps<T extends string = string> {
   label: string
   /**
    * 尺寸档位：
-   * - `xs`：紧凑面板筛选条（22px 项高，11px 字号，如侧边批注筛选）
-   * - `sm`：对话卡片与工具栏切换（26px 项高，12px 字号，如行情卡周期）
-   * - `md`：配置页与内页主切换（28px 项高，12.5px 字号，默认）
+   * - `xs`：紧凑面板筛选条（如侧边批注筛选）
+   * - `sm`：对话卡片与工具栏切换（如行情卡周期）
+   * - `md`：配置页与内页主切换（默认）
    */
   size?: 'xs' | 'sm' | 'md'
   /**
@@ -38,8 +38,8 @@ export interface SegmentedControlProps<T extends string = string> {
 }
 
 /**
- * 全胶囊分段切换控件：浅色 5.5% 轨道 + 纯白浮起滑块，深色 7% 轨道 + `#2d2d2d` 滑块。
- * 统一承载内页 Tab、对话行情卡周期与紧凑面板筛选，替代手写方角 `bg-muted/60` 拼接。
+ * 全胶囊分段切换控件，轨道与滑块配色由 `.ui-segmented` 样式统一定义。
+ * 统一承载内页 Tab、对话行情卡周期与紧凑面板筛选。
  */
 export function SegmentedControl<T extends string>({
   value,
@@ -105,13 +105,13 @@ export function SegmentedControl<T extends string>({
             disabled={itemDisabled}
             data-selected={selected ? 'true' : 'false'}
             data-segmented-value={option.value}
-            className="ui-segmented-item soft-ring focus-visible:soft-ring-active"
+            className="ui-segmented-item focus-ring"
             onClick={() => {
               if (!itemDisabled && !selected) onValueChange(option.value)
             }}
           >
             {option.icon}
-            <span className="inline-flex min-w-0 items-center gap-1 truncate">{option.label}</span>
+            <span className="min-w-0 truncate">{option.label}</span>
           </button>
         )
       })}

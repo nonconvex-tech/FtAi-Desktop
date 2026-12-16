@@ -16,17 +16,7 @@ function formatDisabledItems(
     }),
   );
   if (parts.length <= 1) return parts[0] ?? "";
-  if (typeof Intl !== "undefined" && typeof Intl.ListFormat === "function") {
-    try {
-      return new Intl.ListFormat(locale, {
-        style: "long",
-        type: "conjunction",
-      }).format(parts);
-    } catch {
-      // 回退到基础拼接。
-    }
-  }
-  return parts.join(", ");
+  return new Intl.ListFormat(locale, { style: "long", type: "conjunction" }).format(parts);
 }
 
 /**

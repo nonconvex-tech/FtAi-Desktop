@@ -25,7 +25,7 @@ import { BROWSER_AGENT_PAGE_TOOLS, BROWSER_AGENT_TAB_TOOLS, BROWSER_AGENT_TOOL_N
 import { chatTurnId } from "@/services/chat.service";
 import { userInputFromPrompt } from "./prompt-content";
 import type { GoalView, TodoItem } from "./protocol";
-import type { ContentBlock, SessionEvent, StreamChunk, TokenUsage } from "./session-events";
+import type { ContentBlock, GoalChange, SessionEvent, StreamChunk, TokenUsage } from "./session-events";
 import { turnOutputOf } from "./turn-outputs";
 
 /** 流式中的临时块：一段模型输出的增量（`session.follow` 的 `chunk`），不落盘；落盘的是同一轮、同一步的 `assistant/message`。 */
@@ -69,20 +69,9 @@ const BROWSER_TOOLS: ReadonlySet<string> = new Set([
   ...Object.keys(BROWSER_AGENT_PAGE_TOOLS), ...BROWSER_AGENT_TAB_TOOLS, ...BROWSER_CHROME_ONLY_TOOLS,
 ]);
 
-/**
- * 宿主记下的 Goal 变化（`goal/change` 事件）里界面用到的部分，按结构读取。
- */
-export interface GoalChange {
-  operation: "create" | "edit" | "pause" | "resume" | "complete" | "block" | "clear";
-  /** 变化之后的 Goal；清除时没有。 */
-  goal?: { objective: string };
-  roundsStarted?: number;
-}
-
 /** 事件是 Goal 变化时返回它的内容。 */
 export function goalChangeOf(event: SessionEvent): GoalChange | undefined {
-  const { type, data } = event as unknown as { type: string; data: GoalChange };
-  return type === "goal/change" ? data : undefined;
+  return event.type === "goal/change" ? event.data : undefined;
 }
 
 /** 宿主的 Goal 换成界面的。 */
@@ -109,8 +98,9 @@ export interface SubAgentStart {
  * 事件是父会话记下的子 agent 建立时返回它，按结构读取。
  */
 export function subAgentStartOf(event: SessionEvent): SubAgentStart | undefined {
-  const { type, data } = event as unknown as { type: string; data: { childId?: unknown; label?: unknown } };
-  if (type !== "subagent/catalog" || typeof data.childId !== "string") return undefined;
+  if (event.type !== "subagent/catalog") return undefined;
+  const data = event.data;
+  if (typeof data.childId !== "string") return undefined;
   return { sessionId: data.childId, ...(typeof data.label === "string" && data.label !== "" ? { label: data.label } : {}) };
 }
 
@@ -137,8 +127,9 @@ export interface ToolCardView {
  * 视图的样子不对时为 undefined；格式归写它的工具所有，这里只按结构取。
  */
 export function toolViewOf(event: SessionEvent): { callId: string; view: ToolCardView } | undefined {
-  const { type, data } = event as unknown as { type: string; data: { callId?: unknown; view?: unknown } };
-  if ((type !== "plugin:tool-view/call" && type !== "plugin:tool-view/result") || typeof data.callId !== "string" || typeof data.view !== "object" || data.view === null) return undefined;
+  if (event.type !== "plugin:tool-view/call" && event.type !== "plugin:tool-view/result") return undefined;
+  const data = event.data;
+  if (typeof data.callId !== "string" || typeof data.view !== "object" || data.view === null) return undefined;
   const view = data.view as { title?: unknown; card?: unknown; content?: unknown; output?: unknown };
   const output = view.card === "terminal" ? view.output : Array.isArray(view.content) && view.card === "generic" ? textOf(view.content as ContentBlock[], "text") : undefined;
   return {
@@ -190,6 +181,15 @@ interface StreamedToolCall {
   dirty: boolean;
   /** 后续工具调用开始后，本工具的参数已流完、正等待回复落盘后执行。 */
   frozen: boolean;
+}
+
+/** 「轮次:步骤」键：临时增量与落盘事件据此对上同一次模型调用。 */
+function stepKey(turn: number, step: number): string {
+  return `${String(turn)}:${String(step)}`;
+}
+
+function newAttempt(): StreamedAttempt {
+  return { text: "", reasoning: "", reasoningSignaled: false, lastHeartbeatAt: 0, toolCalls: new Map() };
 }
 
 interface StreamedAttempt {
@@ -261,11 +261,16 @@ function descriptionOf(args: JsonValue): string | undefined {
   return undefined;
 }
 
+/** 宿主待办状态（`in_progress` 等）换成界面的写法；认不出的状态按待办处理。 */
+function chatTodoStatus(status: unknown): ChatTodo["status"] {
+  return status === "completed" ? "completed" : status === "in_progress" ? "inProgress" : "pending";
+}
+
 /** 宿主的待办清单（`todos` 投影，Rust 宿主的 `session.todos` 同形）换成界面的（状态名换成界面的写法）；没有清单时为空。 */
 export function chatTodos(value: unknown): ChatTodo[] {
   return ((value as readonly TodoItem[] | null) ?? []).map((item) => ({
     content: item.content,
-    status: item.status === "completed" ? "completed" : item.status === "in_progress" ? "inProgress" : "pending",
+    status: chatTodoStatus(item.status),
   }));
 }
 
@@ -275,8 +280,7 @@ function todosOf(args: JsonValue): ChatTodo[] | undefined {
   const todos: ChatTodo[] = [];
   for (const item of args.todos) {
     if (typeof item !== "object" || item === null || Array.isArray(item) || typeof item.content !== "string") continue;
-    const status = item.status === "completed" ? "completed" : item.status === "in_progress" ? "inProgress" : "pending";
-    todos.push({ content: item.content, status });
+    todos.push({ content: item.content, status: chatTodoStatus(item.status) });
   }
   return todos;
 }
@@ -487,7 +491,6 @@ export function subAgentSessionOf(meta: unknown, output: string): string | undef
   return createdSessionOf(meta) ?? /^started subagent (\S+)$/.exec(output.trim())?.[1];
 }
 
-/** `chat_create` 建出的对话 id：宿主插件 sessions 写在 `tool/result.meta.sessionId`，不给模型。 */
 const FTSHARE_LIMIT_KINDS: ReadonlySet<string> = new Set<FtshareLimitKind>(["quotaLimit", "burstRateLimit", "routeNotAllowed"]);
 const FTSHARE_AUTH_MODES: ReadonlySet<string> = new Set<FtshareAuthMode>(["accountKey", "manualKey", "unauthenticatedSignedOut", "unauthenticatedSignedIn"]);
 
@@ -513,6 +516,7 @@ function ftshareLimitOf(meta: unknown): FtshareLimitNotice | undefined {
   };
 }
 
+/** `chat_create` 建出的对话 id：宿主插件 sessions 写在 `tool/result.meta.sessionId`，不给模型。 */
 function createdSessionOf(meta: unknown): string | undefined {
   if (typeof meta !== "object" || meta === null) return undefined;
   const sessionId = (meta as { sessionId?: unknown }).sessionId;
@@ -549,6 +553,11 @@ export function subAgentNoteOf(event: SessionEvent<"user/message">): SubAgentNot
   const prefix = `Agent ${source.senderSessionId} sent a message: `;
   const text = textOf(event.data.content, "text");
   return { event: "message", subAgentSessionId: source.senderSessionId, text: (text.startsWith(prefix) ? text.slice(prefix.length) : text).trim() };
+}
+
+/** 用户消息在界面上的 id：实时与历史还原一致，补齐时据此不重复添加。 */
+export function userItemId(seq: number): string {
+  return `user:${String(seq)}`;
 }
 
 /** 子 agent 消息的提示行在界面上的 id：实时与历史还原一致，补齐时据此不重复添加。 */
@@ -855,7 +864,7 @@ export class RunTranslator {
       const { turn, step, attemptId, chunk } = entry.event.data;
       if (this.turn !== undefined && turn === this.turn) {
         this.flushUser(events);
-        this.attemptByStep.set(`${String(turn)}:${String(step)}`, attemptId);
+        this.attemptByStep.set(stepKey(turn, step), attemptId);
         this.chunk(attemptId, chunk, entry.event.time, events);
       }
       return;
@@ -868,7 +877,7 @@ export class RunTranslator {
     if (chunk.type !== "block-start" && chunk.type !== "text-delta" && chunk.type !== "reasoning-delta" && chunk.type !== "tool-call-delta") return;
     let attempt = this.streamed.get(attemptId);
     if (attempt === undefined) {
-      attempt = { text: "", reasoning: "", reasoningSignaled: false, lastHeartbeatAt: 0, toolCalls: new Map() };
+      attempt = newAttempt();
       this.streamed.set(attemptId, attempt);
     }
     if (chunk.type === "block-start") {
@@ -965,14 +974,8 @@ export class RunTranslator {
     this.requests += 1;
     this.lastUsage = event.data.usage;
     this.usage = addTurnUsage(this.usage, event);
-    this.attemptByStep.delete(`${String(event.data.turn)}:${String(event.data.step)}`);
-    const attempt: StreamedAttempt = this.streamed.get(attemptId) ?? {
-      text: "",
-      reasoning: "",
-      reasoningSignaled: false,
-      lastHeartbeatAt: 0,
-      toolCalls: new Map(),
-    };
+    this.attemptByStep.delete(stepKey(event.data.turn, event.data.step));
+    const attempt: StreamedAttempt = this.streamed.get(attemptId) ?? newAttempt();
     this.streamed.delete(attemptId);
     const settledToolIds = new Set<string>();
     for (const block of event.data.message.content) {
@@ -1071,7 +1074,7 @@ export class RunTranslator {
       }
       // 以普通追加到达的落盘输出（补齐时窗口里已有的，或没经 settle-assistant 的）：对上同一步流式过的调用
       case "assistant/message":
-        this.settle(this.attemptByStep.get(`${String(event.data.turn)}:${String(event.data.step)}`) ?? `seq:${String(event.seq)}`, event, events);
+        this.settle(this.attemptByStep.get(stepKey(event.data.turn, event.data.step)) ?? `seq:${String(event.seq)}`, event, events);
         break;
       case "tool/call": {
         if (event.data.turn !== this.turn) break;
@@ -1112,7 +1115,7 @@ export class RunTranslator {
       case "llm/retry": {
         if (event.data.turn !== this.turn) break;
         this.retries += 1;
-        const key = `${String(event.data.turn)}:${String(event.data.step)}`;
+        const key = stepKey(event.data.turn, event.data.step);
         const attemptId = this.attemptByStep.get(key);
         this.attemptByStep.delete(key);
         const discardedTools: string[] = [];
@@ -1184,7 +1187,7 @@ export class RunTranslator {
     const user = this.pendingUser;
     if (user === undefined) return;
     this.pendingUser = undefined;
-    const itemId = `user:${String(user.seq)}`;
+    const itemId = userItemId(user.seq);
     events.push({
       type: "user-message",
       itemId,

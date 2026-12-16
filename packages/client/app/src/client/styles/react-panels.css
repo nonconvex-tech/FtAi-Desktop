@@ -49,16 +49,3 @@ body.panel-tab-dragging .react-mcp-surface { pointer-events: none !important; }
   border: 1px solid var(--document-paper-border);
   box-shadow: var(--document-paper-shadow);
 }
-
-/* 文件面板打开方式拆分按钮：全胶囊左右拼接 + 克制轮廓，不压硬投影。 */
-.file-open-split-main,
-.file-open-split-trigger {
-  border-color: var(--settings-control-border);
-  box-shadow: none;
-}
-.file-open-split-main:hover:not(:disabled),
-.file-open-split-trigger:hover:not(:disabled) {
-  border-color: var(--settings-control-border-hover);
-  background: var(--settings-control-hover-bg);
-}
-

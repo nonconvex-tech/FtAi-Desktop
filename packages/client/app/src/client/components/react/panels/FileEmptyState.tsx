@@ -49,7 +49,6 @@ export function RevealInFolderButton({ path }: { path: string }) {
     <Button
       variant="outline"
       size="sm"
-      className="gap-1.5"
       onClick={() =>
         void app.content
           .revealFile(path)
@@ -61,7 +60,7 @@ export function RevealInFolderButton({ path }: { path: string }) {
           )
       }
     >
-      <IconFolderOpen className="size-3.5" aria-hidden="true" />
+      <IconFolderOpen aria-hidden="true" />
       {t(revealInFileManagerKey())}
     </Button>
   );

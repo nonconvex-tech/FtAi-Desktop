@@ -1,10 +1,17 @@
 import type { GitChangeEntry } from "@/types/host/git";
 
+/** 只有原始状态字母（比对结果、文件树分页）时的显示字母：未跟踪 ? 记 A，空白按修改。所有状态判断都基于它。 */
+export function reviewStatusCode(code: string): string {
+  const value = code.trim();
+  return value === "?" ? "A" : value || "M";
+}
+
 /** 审阅状态字母的配色，与文件头一致：新增（A、未跟踪 ?）绿、含删除红、冲突（U）黄，其余蓝。 */
 export function reviewStatusTone(code: string): string {
-  if (code === "A" || code === "?") return "text-success";
-  if (code.includes("D")) return "text-destructive";
-  if (code === "U") return "text-warning";
+  const value = reviewStatusCode(code);
+  if (value === "A") return "text-success";
+  if (value.includes("D")) return "text-destructive";
+  if (value === "U") return "text-warning";
   return "text-info";
 }
 
@@ -15,16 +22,9 @@ export function gitStatusCode(entry: GitChangeEntry, staged: boolean): string {
   return (staged ? entry.indexStatus : entry.worktreeStatus).trim() || "M";
 }
 
-/** 只有原始状态字母（比对结果、文件树分页）时的显示字母：未跟踪 ? 记 A，空白按修改。 */
-export function reviewStatusCode(code: string): string {
-  const value = code.trim();
-  return value === "?" ? "A" : value || "M";
-}
-
 /** 新增类状态（含未跟踪）没有可恢复的旧版本，不提供丢弃。 */
 export function isAdditionCode(code: string): boolean {
-  const value = code.toUpperCase();
-  return value === "?" || value.includes("A");
+  return reviewStatusCode(code).toUpperCase().includes("A");
 }
 
 /**
@@ -68,26 +68,15 @@ export function reviewTreeRows(
       level = node.children;
     });
   }
-  const rows: {
-    path: string;
-    name: string;
-    directory: boolean;
-    code?: string;
-    depth: number;
-  }[] = [];
+  const rows: (Omit<Node, "children"> & { depth: number })[] = [];
   const walk = (nodes: Map<string, Node>, depth: number) => {
     for (const node of [...nodes.values()].sort(
       (a, b) =>
         Number(b.directory) - Number(a.directory) ||
         a.name.toLowerCase().localeCompare(b.name.toLowerCase()),
     )) {
-      rows.push({
-        path: node.path,
-        name: node.name,
-        directory: node.directory,
-        code: node.code,
-        depth,
-      });
+      const { children, ...row } = node;
+      rows.push({ ...row, depth });
       if (node.directory && !collapsed.has(node.path))
         walk(node.children, depth + 1);
     }

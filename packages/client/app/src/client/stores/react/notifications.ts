@@ -10,6 +10,9 @@ export function createNotifications(service: NotificationService) {
   const callbacks = new Map<string, { owner: object; active(): boolean; onClick(): void }>()
   let unlisten: (() => void) | undefined
   let disposed = false
+  /** 销毁后的通知请求一律视为未展示。 */
+  const guard = <Args extends unknown[]>(send: (...args: Args) => Promise<boolean>) =>
+    (...args: Args) => (disposed ? Promise.resolve(false) : send(...args))
   return {
     store,
     target(sessionId: string) { if (!disposed && sessionId) store.setState({ targetSessionId: sessionId }) },
@@ -36,9 +39,9 @@ export function createNotifications(service: NotificationService) {
         return shown && active()
       } catch (error) { if (tag) callbacks.delete(tag); throw error }
     },
-    show: (...args: Parameters<NotificationService['show']>) => disposed ? Promise.resolve(false) : service.show(...args),
-    notifyTurnCompleted: (...args: Parameters<NotificationService['notifyTurnCompleted']>) => disposed ? Promise.resolve(false) : service.notifyTurnCompleted(...args),
-    notifyApprovalRequired: (...args: Parameters<NotificationService['notifyApprovalRequired']>) => disposed ? Promise.resolve(false) : service.notifyApprovalRequired(...args),
+    show: guard((options: Parameters<NotificationService['show']>[0]) => service.show(options)),
+    notifyTurnCompleted: guard((params: Parameters<NotificationService['notifyTurnCompleted']>[0]) => service.notifyTurnCompleted(params)),
+    notifyApprovalRequired: guard((params: Parameters<NotificationService['notifyApprovalRequired']>[0]) => service.notifyApprovalRequired(params)),
     /** 给了 onClick 时点击走它（如回到已安排页），不再按会话在首页打开。 */
     async notifyAutomationCompleted(params: Parameters<NotificationService['notifyAutomationCompleted']>[0], onClick?: () => void) {
       if (disposed) return false

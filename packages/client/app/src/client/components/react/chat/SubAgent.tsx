@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 import { NO_MESSAGES } from '@/stores/react/session-messages'
-import { IconChevronDown, IconChevronRight, IconCircleCheck, IconCircleMinus, IconLoader2, IconRobotFace } from '@tabler/icons-react'
+import { IconChevronDown, IconChevronRight, IconCircleCheck, IconCircleMinus, IconRobotFace } from '@tabler/icons-react'
 import type { ChatBlock, ChatItem } from '@/types'
 import type { SubAgentStatus } from '@/services/sub-agent.service'
 import { toolDisplayTitle } from '@/lib/tool-display-title'
@@ -11,7 +11,9 @@ import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useOptionalShell } from '@/composables/react/useShell'
 import { useMainSessionId } from '@/composables/react/useMainSessionId'
 import { cn } from '@/lib/utils'
-import { STATUS_CHEVRON, STATUS_DETAIL, STATUS_ICON, STATUS_META, STATUS_ROW, STATUS_ROW_BUTTON, STATUS_TITLE } from './composer-status'
+import { Spinner } from '../ui/Spinner'
+import { StatusDot } from '../ui/StatusDot'
+import { STATUS_CHEVRON, STATUS_DETAIL, STATUS_META, STATUS_ROW, STATUS_ROW_BUTTON, STATUS_TITLE } from './composer-status'
 
 export interface SubAgentTarget { sessionId: string; label: string; cwd: string }
 
@@ -44,7 +46,7 @@ export function useOpenSubAgent() {
 export function SubAgentStatusLabel({ status }: { status: SubAgentStatus }) {
   const { t } = useCoreMessages()
   return <span role="status" aria-live="polite" className="inline-flex shrink-0 items-baseline gap-1 text-xs text-muted-foreground">
-    <span className={'size-1.5 self-center rounded-full '+(status === 'running' ? 'bg-success' : 'bg-muted-foreground/50')} aria-hidden="true" />{t('chat.subAgent.status.'+status)}
+    <StatusDot tone={status === 'running' ? 'success' : 'neutral'} className="self-center" />{t('chat.subAgent.status.'+status)}
   </span>
 }
 
@@ -56,7 +58,7 @@ export function SubAgentCall({ item, cwd = '' }: { item: Extract<ChatItem, { typ
   const { t } = useCoreMessages(), name = toolDisplayTitle(item) ?? t('sidePanel.tabs.subAgent')
   const sessionId = item.subAgentSessionId
   if (!sessionId) return <div className="transcript-row-host" data-tool-id={item.id}>
-    <span className={'transcript-row transcript-row-static transcript-item-row'+(item.status === 'inProgress' ? ' is-running' : '')}>
+    <span className={cn('transcript-row transcript-row-static transcript-item-row', item.status === 'inProgress' && 'is-running')}>
       <IconRobotFace className="transcript-row-icon" aria-hidden="true" /><span className="transcript-row-title">{name}</span>
     </span>
   </div>
@@ -83,7 +85,7 @@ export function SubAgentNote({ note, sessionId }: { note: Extract<ChatBlock, { t
   const icon = <IconRobotFace className="transcript-row-icon" aria-hidden="true" />
   return <div className="transcript-row-host" data-subagent-note={note.itemId}>
     {note.text ? <button type="button" className="transcript-row transcript-row-button transcript-item-row" aria-expanded={open} onClick={() => setOpen(!open)}>
-      {icon}<span className="transcript-row-title">{title}</span><IconChevronRight className={'transcript-disclosure '+(open ? 'is-open' : '')} aria-hidden="true" />
+      {icon}<span className="transcript-row-title">{title}</span><IconChevronRight className={cn('transcript-disclosure', open && 'is-open')} aria-hidden="true" />
     </button> : <span className="transcript-row transcript-row-static transcript-item-row">{icon}<span className="transcript-row-title">{title}</span></span>}
     {open && note.text && <div className="transcript-item-details"><div className="transcript-detail-prose whitespace-pre-wrap text-selectable">{note.text}</div></div>}
   </div>
@@ -123,6 +125,13 @@ export function useSessionSubAgents(sessionId: string) {
   return { agents, known, status }
 }
 
+/** 批量列表里各状态的图标，按状态穷举。 */
+const GLYPH = {
+  running: <Spinner className="text-primary" />,
+  completed: <IconCircleCheck className="size-3 text-success" aria-hidden="true" />,
+  ended: <IconCircleMinus className="size-3 text-muted-foreground" aria-hidden="true" />,
+} satisfies Record<SubAgentStatus, ReactNode>
+
 /**
  * 输入框上方状态卡里的「子 Agent」：这次对话还有子 Agent 在跑时显示一批（lib/chat-summary-items 的 activeSubAgentBatch），都结束了就消失。
  * 写法同旁边的待办：行首转圈表示还有在跑的（这一批里至少一个在跑才会显示），一个时写名字、整行打开它；多个时写进度「已结束/总数」，
@@ -132,8 +141,10 @@ export function useSessionSubAgents(sessionId: string) {
 export function SubAgentStatusRow({ batch, status, idle, cwd }: { batch: readonly SessionSubAgent[]; status(sessionId: string): SubAgentStatus; idle: boolean; cwd: string }) {
   const { t, n } = useCoreMessages(), open = useOpenSubAgent(), [expanded, setExpanded] = useState(false)
   const name = (agent: SessionSubAgent) => agent.label || t('sidePanel.tabs.subAgent')
+  const openAgent = (agent: SessionSubAgent) => open({ sessionId: agent.sessionId, label: name(agent), cwd })
+  const openTitle = (agent: SessionSubAgent) => t('chat.subAgent.openSession', { name: name(agent) })
   const head = (detail: string) => <>
-    <IconLoader2 className={cn(STATUS_ICON, 'animate-spin motion-reduce:animate-none')} aria-hidden="true" />
+    <Spinner className="text-muted-foreground" />
     <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
       <span className={STATUS_TITLE}>{t('chat.subAgent.batch.title', {}, batch.length)}</span>
       <span className={cn(STATUS_DETAIL, 'tabular-nums')}>{detail}</span>
@@ -142,7 +153,7 @@ export function SubAgentStatusRow({ batch, status, idle, cwd }: { batch: readonl
   </>
   if (batch.length === 1) {
     const agent = batch[0]!
-    return <button type="button" className={cn(STATUS_ROW, STATUS_ROW_BUTTON)} title={t('chat.subAgent.openSession', { name: name(agent) })} onClick={() => open({ sessionId: agent.sessionId, label: name(agent), cwd })}>
+    return <button type="button" className={cn(STATUS_ROW, STATUS_ROW_BUTTON)} title={openTitle(agent)} onClick={() => openAgent(agent)}>
       {head(name(agent))}<span className="sr-only">{t('chat.subAgent.status.running')}</span><IconChevronRight className={STATUS_CHEVRON} aria-hidden="true" />
     </button>
   }
@@ -152,13 +163,13 @@ export function SubAgentStatusRow({ batch, status, idle, cwd }: { batch: readonl
       {head(t('chat.subAgent.batch.progress', { done: n(ended), total: n(batch.length) }))}<IconChevronDown className={cn(STATUS_CHEVRON, expanded && 'rotate-180')} aria-hidden="true" />
     </button>
     {expanded && <ul className="min-h-0 overflow-y-auto overscroll-contain pb-1.5">{orderSubAgents(batch, id => status(id) === 'running').map(agent => {
-      const state = status(agent.sessionId), Glyph = state === 'running' ? IconLoader2 : state === 'completed' ? IconCircleCheck : IconCircleMinus
+      const state = status(agent.sessionId)
       return <li key={agent.sessionId} className="px-1.5">
-        <button type="button" className="soft-ring flex h-7 w-full items-center gap-2 rounded-md px-1.5 text-left text-xs hover:bg-accent focus-visible:soft-ring-active" title={t('chat.subAgent.openSession', { name: name(agent) })} onClick={() => open({ sessionId: agent.sessionId, label: name(agent), cwd })}>
+        <button type="button" className={cn(STATUS_ROW_BUTTON, 'flex h-7 items-center gap-2 px-1.5 text-xs hover:bg-accent')} title={openTitle(agent)} onClick={() => openAgent(agent)}>
           {/* 状态图标与组头的转圈同一列，名字与组头标题左对齐 */}
-          <span className="flex size-3.5 shrink-0 items-center justify-center"><Glyph className={cn('size-3', state === 'running' ? 'animate-spin text-primary motion-reduce:animate-none' : state === 'completed' ? 'text-success' : 'text-muted-foreground')} aria-hidden="true" /></span>
+          <span className="flex size-3.5 shrink-0 items-center justify-center">{GLYPH[state]}</span>
           <span className="sr-only">{t('chat.subAgent.status.'+state)}</span>
-          <span className={cn('min-w-0 flex-1 truncate', state === 'running' ? 'text-muted-foreground' : 'text-muted-foreground/70')}>{name(agent)}</span>
+          <span className={cn('min-w-0 flex-1 truncate', state === 'running' ? 'text-muted-foreground' : 'text-tertiary')}>{name(agent)}</span>
           <IconChevronRight className={STATUS_CHEVRON} aria-hidden="true" />
         </button>
       </li>

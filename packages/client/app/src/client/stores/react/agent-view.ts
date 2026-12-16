@@ -154,7 +154,7 @@ export function createAgentView(persistence: Pick<PersistenceService, 'get' | 's
   }
   type Gesture = { kind: 'drag' | 'resize'; token: object }
   /** 用户点到最前的卡片，与点的那一刻这个对话里最新的操作时刻：之后有卡片的操作时刻比它新，就是 agent 又操作了。 */
-  type Pick = { key: string; newest: number }
+  type FrontPick = { key: string; newest: number }
 
   const store = createStore<AgentViewState>(() => ({
     ready: false, alwaysHide: false, sessions: {}, corner: AGENT_VIEW_DEFAULT_CORNER, width: AGENT_VIEW_DEFAULT_WIDTH,
@@ -181,7 +181,7 @@ export function createAgentView(persistence: Pick<PersistenceService, 'get' | 's
   /** 已被接替的旧会话 id：不再给它记默认值，也不算进「隐藏全部」，免得画面源迁卡片之前给死掉的 id 留下记录。 */
   const replaced = new Set<string>()
   /** 按对话记的用户点到最前的卡片（只在内存里）。 */
-  const picks = new Map<string, Pick>()
+  const picks = new Map<string, FrontPick>()
   /** 核心在组件给的画面层里放的容器（交给画面源），以及正在取流的卡片。 */
   const containers = new Map<string, HTMLElement>()
   const streams = new Map<string, Stream>()
@@ -196,13 +196,16 @@ export function createAgentView(persistence: Pick<PersistenceService, 'get' | 's
   let connecting: Promise<void> | undefined
 
   const live = (key: string, card: AgentViewCard, now: number) => !card.done || now - (doneAt.get(key) ?? now) < AGENT_VIEW_DONE_LINGER_MS
+  /** 卡片 key 跨画面源唯一：画面源前缀加卡片 id；前缀同时用来批量找出某个画面源的卡片。 */
+  const keyPrefix = (entry: SourceEntry) => `${entry.prefix}:`
+  const cardKey = (entry: SourceEntry, card: AgentViewCard) => `${keyPrefix(entry)}${card.id}`
   const hiddenFor = (sessionId: string) => alwaysHide || sessions[sessionId] === 'hidden'
 
   /** 一个对话此刻还在的卡片（已退场的不算），跨画面源合在一起；`all` 为真时连被压掉的也算。 */
   function liveEntries(sessionId: string, now: number, all: boolean): StackEntry[] {
     const entries: StackEntry[] = []
     for (const entry of sources) for (const card of entry.cards.get(sessionId) ?? []) {
-      const key = `${entry.prefix}:${card.id}`
+      const key = cardKey(entry, card)
       if (live(key, card, now) && (all || !entry.suppressed.has(card.id))) entries.push({ key, card })
     }
     return entries
@@ -263,7 +266,7 @@ export function createAgentView(persistence: Pick<PersistenceService, 'get' | 's
     // 此刻还在的卡片（哪个对话里的都算，已退场的不算）：停流时据此决定留不留最后一帧。卡片退场了，它留下的那一帧也不要了。
     const liveKeys = new Set<string>()
     for (const entry of sources) for (const list of entry.cards.values()) for (const card of list) {
-      const key = `${entry.prefix}:${card.id}`
+      const key = cardKey(entry, card)
       if (live(key, card, now)) liveKeys.add(key)
     }
     for (const [key, kept] of [...lastFrames]) if (!liveKeys.has(key)) { kept.remove(); lastFrames.delete(key) }
@@ -303,7 +306,7 @@ export function createAgentView(persistence: Pick<PersistenceService, 'get' | 's
     entry.cards.set(sessionId, cards)
     const now = Date.now()
     for (const card of cards) {
-      const key = `${entry.prefix}:${card.id}`
+      const key = cardKey(entry, card)
       if (!card.done) doneAt.delete(key)
       else if (!doneAt.has(key)) doneAt.set(key, now)
     }
@@ -344,11 +347,11 @@ export function createAgentView(persistence: Pick<PersistenceService, 'get' | 's
     }
     if (!wanted) return
     const { key, card } = wanted
-    const kept = lastFrames.get(key), current = streams.get(key)
-    if (current) {
+    const kept = lastFrames.get(key), active = streams.get(key)
+    if (active) {
       // 画面源交出了画面：撤掉顶着的那一帧，露出实时画面。完成态同样按画面源报的：它在完成态还取不取流由它定，
       // 不取就一直不交画面，那一帧一直顶着。
-      if (kept && current.picture) { kept.remove(); lastFrames.delete(key) }
+      if (kept && active.picture) { kept.remove(); lastFrames.delete(key) }
       return
     }
     const container = containers.get(key)!
@@ -468,7 +471,7 @@ export function createAgentView(persistence: Pick<PersistenceService, 'get' | 's
         sources.splice(index, 1)
         for (const stop of entry.watching.values()) stop()
         entry.watching.clear(); entry.cards.clear()
-        for (const key of [...doneAt.keys()]) if (key.startsWith(`${entry.prefix}:`)) doneAt.delete(key)
+        for (const key of [...doneAt.keys()]) if (key.startsWith(keyPrefix(entry))) doneAt.delete(key)
         update()
       }
     },

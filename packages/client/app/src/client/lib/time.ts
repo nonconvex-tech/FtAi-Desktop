@@ -7,13 +7,16 @@ export interface SessionGroup {
   sessions: Session[]
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 /** 取一个时间戳的「本地日」0 点毫秒数，用于按天分组 */
 function startOfDay(ts: number): number {
   const d = new Date(ts);
   d.setHours(0, 0, 0, 0);
   return d.getTime();
+}
+
+/** 昨天的「本地日」0 点：取今天 0 点前一毫秒所在的日子，夏令时切换日也不会差一小时。 */
+function startOfYesterday(todayStart: number): number {
+  return startOfDay(todayStart - 1);
 }
 
 /**
@@ -38,7 +41,7 @@ export function groupSessionsByTime(sessions: Session[]): SessionGroup[] {
   for (const s of rest) {
     const day = startOfDay(s.updatedAt);
     if (day === todayStart) buckets["time.today"].push(s);
-    else if (day === todayStart - DAY_MS) buckets["time.yesterday"].push(s);
+    else if (day === startOfYesterday(todayStart)) buckets["time.yesterday"].push(s);
     else buckets["time.earlier"].push(s);
   }
   for (const labelKey of ["time.today", "time.yesterday", "time.earlier"] as const) {
@@ -90,8 +93,8 @@ export function formatDateTime(timestamp: number, locale: AppLocale): string {
  * 消息发送时间的分级展示（最近时间范围内只显示更简短的格式）：
  * - 今天：HH:mm
  * - 昨天：昨天 HH:mm
- * - 今年：MM月dd日 HH:mm
- * - 更早：yyyy年MM月dd日 HH:mm
+ * - 今年：按界面语言的短日期加 HH:mm（不含年份）
+ * - 更早：按界面语言的短日期加 HH:mm（含年份）
  */
 export function formatMessageTime(ts: number, locale: AppLocale, yesterdayLabel: string): string {
   const d = new Date(ts);
@@ -105,7 +108,7 @@ export function formatMessageTime(ts: number, locale: AppLocale, yesterdayLabel:
   }).format(d);
 
   if (dayStart === todayStart) return time;
-  if (dayStart === todayStart - DAY_MS) return `${yesterdayLabel} ${time}`;
+  if (dayStart === startOfYesterday(todayStart)) return `${yesterdayLabel} ${time}`;
 
   return new Intl.DateTimeFormat(locale, {
     year: d.getFullYear() === now.getFullYear() ? undefined : "numeric",

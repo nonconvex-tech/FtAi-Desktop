@@ -255,7 +255,7 @@ export function createPersonalSettings(
   let accountOperation: object | null = null;
   async function accountAction(
     run: () => Promise<unknown>,
-    success?: string,
+    messages: { success?: string; failure?: string } = {},
     accepted?: () => boolean,
   ) {
     if (disposed || store.getState().busy) return false;
@@ -271,7 +271,8 @@ export function createPersonalSettings(
         (!valid(token) && !accepted?.())
       )
         return false;
-      if (success) notices.showNotice("success", t(success));
+      if (messages.success)
+        notices.showNotice("success", t(messages.success));
       return true;
     } catch (error) {
       if (valid(token))
@@ -279,9 +280,7 @@ export function createPersonalSettings(
           error,
           error instanceof AccountRemoteError && error.code === "keyringFailed"
             ? "settings.providers.auto.errors.keyringFailed"
-            : success === "switchSubject.switched"
-              ? "switchSubject.switchFailed"
-              : "shell.preferenceSaveFailed",
+            : (messages.failure ?? "shell.preferenceSaveFailed"),
         );
       return false;
     } finally {
@@ -455,7 +454,10 @@ export function createPersonalSettings(
       const userId = account()?.user?.id;
       const result = await accountAction(
         () => services.auth.switchCompany({ companyId }),
-        "switchSubject.switched",
+        {
+          success: "switchSubject.switched",
+          failure: "switchSubject.switchFailed",
+        },
         () =>
           account()?.user?.id === userId &&
           (account()?.user?.activeCompanyId ?? null) === companyId,

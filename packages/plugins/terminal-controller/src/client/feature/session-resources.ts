@@ -666,11 +666,7 @@ export function createTerminalSessions(ports: TerminalPorts) {
   /** 把这个窗口里连着的终端告诉宿主，免得被当作无人持有而回收。 */
   function syncRetention(): void {
     if (disposed) return;
-    void retainTerminals(
-      [...sessions.values()].map((session) => session.tab),
-    ).catch((error: unknown) => {
-      logger.warn("retain failed", { error });
-    });
+    retainTerminals([...sessions.values()].map((session) => session.tab));
   }
 
   function hasTerminalSession(handle: string): boolean {

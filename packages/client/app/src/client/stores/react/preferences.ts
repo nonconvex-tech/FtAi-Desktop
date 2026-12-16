@@ -10,15 +10,14 @@ import { logger } from '@/lib/logger'
 const LOCALE_KEY = 'settings:locale'
 const TRANSLUCENT_KEY = 'settings:sidebar-translucent'
 const DEBUG_MODE_KEY = 'settings:debug-mode'
+const ZOOM_MIN = 0.5
+const ZOOM_MAX = 3
 
 /** 偏好属于应用实例；组件只发操作，不负责读取、安装系统监听或同步原生窗口。 */
 export function createPreferences(persistence: PersistenceService, appearance: AppearanceService, messages: ApplicationMessages) {
   const lifetime = createLifetime(error => logger.error('[react:preferences] cleanup failed', error))
   const store = createStore(() => ({ theme: 'auto' as ThemePreference, dark: false, sidebarTranslucent: false, debugMode: false, zoomFactor: 1 }))
   let ready: Promise<void> | undefined
-  let localeRevision = 0
-  let translucentRevision = 0
-  let debugModeRevision = 0
   let transitionFrame: number | undefined
   let writes = Promise.resolve()
   let nativeWrites = Promise.resolve()
@@ -44,6 +43,22 @@ export function createPreferences(persistence: PersistenceService, appearance: A
   function applyDebugMode(enabled: boolean) {
     store.setState({ debugMode: enabled })
   }
+  /** 读取一项持久化偏好并应用；读取期间用户已改过则丢弃读到的旧值。 */
+  function createSetting(key: string, fallback: unknown, unavailable: string, apply: (value: unknown) => void) {
+    let revision = 0
+    return {
+      touch() { revision++ },
+      load() {
+        const started = revision
+        return persistence.get<unknown>(key, fallback).then(value => {
+          if (!lifetime.disposed && started === revision) apply(value)
+        }).catch(error => { if (!lifetime.disposed) logger.warn(`[react:preferences] ${unavailable} unavailable`, error) })
+      },
+    }
+  }
+  const localeSetting = createSetting(LOCALE_KEY, 'system', 'locale', value => messages.apply(isLocalePreference(value) ? value : 'system'))
+  const translucentSetting = createSetting(TRANSLUCENT_KEY, false, 'translucency', value => applyTranslucent(value === true))
+  const debugModeSetting = createSetting(DEBUG_MODE_KEY, false, 'debug mode', value => applyDebugMode(value === true))
   function syncLocale() {
     if (typeof document !== 'undefined') document.documentElement.lang = messages.locale()
   }
@@ -75,18 +90,7 @@ export function createPreferences(persistence: PersistenceService, appearance: A
           window.addEventListener('languagechange', onLanguage)
           lifetime.add(() => { window.removeEventListener('languagechange', onLanguage) })
         }
-        const revision = { locale: localeRevision, translucent: translucentRevision, debugMode: debugModeRevision }
-        ready = Promise.all([
-          persistence.get<unknown>(LOCALE_KEY, 'system').then(value => {
-            if (!lifetime.disposed && revision.locale === localeRevision) messages.apply(isLocalePreference(value) ? value : 'system')
-          }).catch(error => { if (!lifetime.disposed) logger.warn('[react:preferences] locale unavailable', error) }),
-          persistence.get<unknown>(TRANSLUCENT_KEY, false).then(value => {
-            if (!lifetime.disposed && revision.translucent === translucentRevision) applyTranslucent(value === true)
-          }).catch(error => { if (!lifetime.disposed) logger.warn('[react:preferences] translucency unavailable', error) }),
-          persistence.get<unknown>(DEBUG_MODE_KEY, false).then(value => {
-            if (!lifetime.disposed && revision.debugMode === debugModeRevision) applyDebugMode(value === true)
-          }).catch(error => { if (!lifetime.disposed) logger.warn('[react:preferences] debug mode unavailable', error) }),
-        ]).then(() => undefined)
+        ready = Promise.all([localeSetting.load(), translucentSetting.load(), debugModeSetting.load()]).then(() => undefined)
         return ready
       } catch (error) {
         lifetime.dispose()
@@ -95,7 +99,7 @@ export function createPreferences(persistence: PersistenceService, appearance: A
     },
     setLocale(preference: LocalePreference): Promise<void> {
       if (lifetime.disposed) return Promise.resolve()
-      localeRevision++
+      localeSetting.touch()
       messages.apply(preference)
       return persist(LOCALE_KEY, preference)
     },
@@ -111,19 +115,19 @@ export function createPreferences(persistence: PersistenceService, appearance: A
     },
     setSidebarTranslucent(enabled: boolean): Promise<void> {
       if (lifetime.disposed) return Promise.resolve()
-      translucentRevision++
+      translucentSetting.touch()
       applyTranslucent(enabled)
       return persist(TRANSLUCENT_KEY, enabled)
     },
     setDebugMode(enabled: boolean): Promise<void> {
       if (lifetime.disposed) return Promise.resolve()
-      debugModeRevision++
+      debugModeSetting.touch()
       applyDebugMode(enabled)
       return persist(DEBUG_MODE_KEY, enabled)
     },
     setZoom(factor: number) {
       if (lifetime.disposed || !Number.isFinite(factor)) return
-      const zoomFactor = Math.min(3, Math.max(0.5, Math.round(factor * 10) / 10))
+      const zoomFactor = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(factor * 10) / 10))
       store.setState({ zoomFactor })
       try { appearance.setZoom(zoomFactor) } catch (error) { logger.warn('[react:preferences] zoom failed', error) }
     },

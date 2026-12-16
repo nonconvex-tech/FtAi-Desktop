@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  Badge,
   Button,
   Popover,
   PopoverContent,
   PopoverTrigger,
+  Spinner,
+  StatusDot,
   useMessages as useAppMessages,
 } from "@ftai/plugin-sdk/app";
 import { IconRefresh } from "@tabler/icons-react";
@@ -11,9 +14,9 @@ import {
   formatSyncClock,
   formatSyncDateTime,
   resolveMarketSyncStatus,
+  type MarketSyncKind,
 } from "../lib/market-sync-status.ts";
 import { isSignedInAccount, type Environment } from "./context.tsx";
-import { cn } from "./status.tsx";
 import { shallowEqual, useStoreSelector } from "./store-selector.ts";
 
 /**
@@ -24,6 +27,20 @@ import { shallowEqual, useStoreSelector } from "./store-selector.ts";
  */
 const COMPACT_WIDTH_THRESHOLD = 420;
 const DOT_ONLY_WIDTH_THRESHOLD = 260;
+
+/** 状态灯语义色：按同步状态穷举，新增状态时编译即提示补全。 */
+const DOT_TONE = {
+  offline: "danger",
+  live: "success",
+  timed: "info",
+  auction: "warning",
+  preOpen: "warning",
+  lunch: "neutral",
+  closed: "neutral",
+  closedPreOpen: "neutral",
+  closedAllDay: "neutral",
+  syncing: "neutral",
+} as const satisfies Record<MarketSyncKind, "neutral" | "info" | "success" | "warning" | "danger">;
 
 type DisplayMode = "full" | "compact" | "dot";
 
@@ -113,52 +130,38 @@ export function MarketSyncStatus({ env }: { env: Environment }) {
     >
       <Popover>
         <PopoverTrigger asChild>
-          <button
-            type="button"
-            className={cn(
-              "soft-ring focus-visible:soft-ring-active inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs tabular-nums transition-colors hover:bg-accent/80",
-              spec.isError
-                ? "font-medium text-destructive"
-                : "text-muted-foreground hover:text-foreground",
-            )}
+          <Button
+            variant="ghost"
+            size="xs"
+            className="shrink-0 tabular-nums"
             aria-label={triggerAriaLabel}
             title={triggerAriaLabel}
           >
-            <span
-              aria-hidden="true"
-              className="relative inline-flex size-2 shrink-0 items-center justify-center"
-            >
+            <span className="relative inline-flex shrink-0 items-center justify-center">
               {spec.pulse && (
-                <span
-                  className={cn(
-                    "watchlist-sync-pulse absolute inset-0 rounded-full",
-                    spec.dotClass,
-                  )}
+                <StatusDot
+                  tone={DOT_TONE[spec.kind]}
+                  className="watchlist-sync-pulse absolute inset-0"
                 />
               )}
-              <span className={cn("relative size-1.5 rounded-full", spec.dotClass)} />
+              <StatusDot tone={DOT_TONE[spec.kind]} className="relative" />
             </span>
-            {triggerText && <span className="whitespace-nowrap">{triggerText}</span>}
-          </button>
+            {triggerText && <span>{triggerText}</span>}
+          </Button>
         </PopoverTrigger>
         <PopoverContent
           align="end"
           sideOffset={4}
           collisionPadding={16}
-          className="z-[60] w-72 max-w-[calc(100vw-2rem)] rounded-xl p-3 text-xs"
+          className="w-72 max-w-[calc(100vw-2rem)] text-xs"
           aria-label={t("syncStatus.popoverAria")}
         >
           <div className="flex items-center justify-between gap-2 border-b border-border-subtle pb-2">
             <div className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
-              <span
-                aria-hidden="true"
-                className={cn("size-2 shrink-0 rounded-full", spec.dotClass)}
-              />
+              <StatusDot tone={DOT_TONE[spec.kind]} />
               <span className="truncate">{statusTitle}</span>
             </div>
-            <span className="shrink-0 rounded-full bg-secondary px-2 py-0.5 text-2xs text-muted-foreground">
-              {t(spec.badgeKey)}
-            </span>
+            <Badge>{t(spec.badgeKey)}</Badge>
           </div>
 
           <dl className="mt-2 space-y-1.5">
@@ -192,23 +195,17 @@ export function MarketSyncStatus({ env }: { env: Environment }) {
 
           <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border-subtle pt-2">
             <span role="status" className="min-w-0 truncate text-muted-foreground">
-              {state.refreshing ? t("syncStatus.refreshing") : t(spec.hintKey)}
+              {t(spec.hintKey)}
             </span>
             <Button
               variant="outline"
-              size="2xs"
-              className="shrink-0 gap-1"
+              size="sm"
+              className="shrink-0"
               disabled={!state.connected || state.refreshing}
               onClick={() => void env.runtime.refresh()}
             >
-              <IconRefresh
-                aria-hidden="true"
-                className={cn(
-                  "size-3",
-                  state.refreshing && "animate-spin motion-reduce:animate-none",
-                )}
-              />
-              {t(state.refreshing ? "syncStatus.refreshing" : "syncStatus.refresh")}
+              {state.refreshing ? <Spinner /> : <IconRefresh aria-hidden="true" />}
+              {t("syncStatus.refresh")}
             </Button>
           </div>
         </PopoverContent>

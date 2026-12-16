@@ -1,20 +1,18 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { useStore } from "zustand";
 import {
-  IconAlertCircle,
   IconChevronDown,
   IconFolderPlus,
   IconGitBranch,
   IconLink,
-  IconLoader2,
   IconPlus,
+  type TablerIcon,
 } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { capabilityError } from "@/stores/react/capabilities";
 import { pluginDisplayName } from "@/lib/plugin-presentation";
 import { skillDisplayName } from "@/lib/skill-presentation";
-import { cn } from "@/lib/utils";
 import type {
   PackInstallResult,
   PackInstallSource,
@@ -22,6 +20,9 @@ import type {
 import type { SkillInstallSource } from "@/services/skill.service";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
+import { Notice } from "../ui/Notice";
+import { RadioGroup, RadioGroupItem } from "../ui/RadioGroup";
+import { Spinner } from "../ui/Spinner";
 import {
   Dialog,
   DialogContent,
@@ -39,21 +40,11 @@ import {
 import { Confirmation, useCapabilities } from "./common";
 
 type Conflict = Extract<PackInstallResult, { conflict: unknown }>["conflict"];
+type RemoteType = "git" | "url";
 
 /** 手动安装入口：能力包与技能各一套。 */
 export function Install({ skill = false }: { skill?: boolean }) {
   return skill ? <SkillInstall /> : <PackInstall />;
-}
-
-function useMounted() {
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  return mounted;
 }
 
 function isHttpsUrl(value: string) {
@@ -62,6 +53,167 @@ function isHttpsUrl(value: string) {
   } catch {
     return false;
   }
+}
+
+/** 远程来源表单的状态：类型为 null 表示弹窗关闭；输入变化即清除上一次的错误。 */
+function useRemoteSource() {
+  const [type, setType] = useState<RemoteType | null>(null),
+    [url, setUrlValue] = useState(""),
+    [ref, setRefValue] = useState(""),
+    [error, setError] = useState("");
+  return {
+    type,
+    url,
+    ref,
+    error,
+    setError,
+    open(next: RemoteType) {
+      setType(next);
+      setUrlValue("");
+      setRefValue("");
+      setError("");
+    },
+    dismiss() {
+      setType(null);
+      setError("");
+    },
+    setUrl(value: string) {
+      setUrlValue(value);
+      setError("");
+    },
+    setRef(value: string) {
+      setRefValue(value);
+      setError("");
+    },
+  };
+}
+type RemoteSource = ReturnType<typeof useRemoteSource>;
+
+/** 由远程表单得到安装来源；git 的引用留空时不带 ref。 */
+function remoteSource(type: RemoteType, url: string, ref: string) {
+  return type === "git"
+    ? ({ type, url, ...(ref ? { ref } : {}) } as const)
+    : ({ type, url } as const);
+}
+
+/** 添加菜单：本地目录、Git 仓库、压缩包地址三个入口，能力包与技能共用。 */
+function AddMenu({
+  busy,
+  label,
+  items,
+}: {
+  busy: boolean;
+  label?: string;
+  items: readonly { icon: TablerIcon; text: string; onSelect(): void }[];
+}) {
+  const { t } = useCoreMessages();
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button className="shrink-0" aria-label={label} disabled={busy}>
+          {busy ? <Spinner /> : <IconPlus />}
+          <span>{t("common.add")}</span>
+          <IconChevronDown />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {items.map(({ icon: Icon, text, onSelect }) => (
+          <DropdownMenuItem key={text} onSelect={onSelect}>
+            <Icon />
+            {text}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** 远程来源弹窗：Git 多一个可选的引用输入；安装进行中不可关闭。 */
+function RemoteSourceDialog({
+  form,
+  busy,
+  title,
+  description,
+  urlLabel,
+  urlPlaceholder,
+  refLabel,
+  refPlaceholder,
+  submitLabel,
+  onSubmit,
+}: {
+  form: RemoteSource;
+  busy: boolean;
+  title: string;
+  description: string;
+  urlLabel: string;
+  urlPlaceholder: string;
+  refLabel: ReactNode;
+  refPlaceholder: string;
+  submitLabel: string;
+  onSubmit(): void;
+}) {
+  const { t } = useCoreMessages(),
+    urlId = useId(),
+    refId = useId();
+  return (
+    <Dialog
+      open={form.type !== null}
+      onOpenChange={(open) => {
+        if (!open && !busy) form.dismiss();
+      }}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
+        <form
+          className="grid gap-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onSubmit();
+          }}
+        >
+          <label className="grid gap-1.5 text-sm" htmlFor={urlId}>
+            <span className="font-medium">{urlLabel}</span>
+            <Input
+              id={urlId}
+              value={form.url}
+              type={form.type === "url" ? "url" : "text"}
+              placeholder={urlPlaceholder}
+              disabled={busy}
+              autoComplete="off"
+              onChange={(event) => form.setUrl(event.target.value)}
+            />
+          </label>
+          {form.type === "git" && (
+            <label className="grid gap-1.5 text-sm" htmlFor={refId}>
+              <span className="font-medium">{refLabel}</span>
+              <Input
+                id={refId}
+                value={form.ref}
+                type="text"
+                placeholder={refPlaceholder}
+                disabled={busy}
+                autoComplete="off"
+                onChange={(event) => form.setRef(event.target.value)}
+              />
+            </label>
+          )}
+          {form.error && <Notice tone="danger" title={form.error} />}
+        </form>
+        <DialogFooter>
+          <Button variant="ghost" disabled={busy} onClick={form.dismiss}>
+            {t("common.cancel")}
+          </Button>
+          <Button disabled={busy} onClick={onSubmit}>
+            {busy && <Spinner />}
+            {submitLabel}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
 }
 
 /**
@@ -73,15 +225,9 @@ function PackInstall() {
     app = useApplication(),
     { t } = useCoreMessages(),
     busy = useStore(cap.store, (state) => state.busy.has("install:pack")),
-    mounted = useMounted(),
-    urlId = useId(),
-    refId = useId();
-  const [remoteType, setRemoteType] = useState<"git" | "url" | null>(null),
-    [url, setUrl] = useState(""),
-    [ref, setRef] = useState(""),
-    [remoteError, setRemoteError] = useState("");
+    form = useRemoteSource();
   const [trust, setTrust] = useState<PackInstallSource | null>(null),
-    [phase, setPhase] = useState<"checking" | "installing" | null>(null);
+    [checking, setChecking] = useState(false);
   const [pending, setPending] = useState<{
       source: PackInstallSource;
       conflict: Conflict;
@@ -92,12 +238,12 @@ function PackInstall() {
     >(null);
   const notice = app.foundation.notices.showNotice;
   async function install(source: PackInstallSource) {
-    setPhase("checking");
+    setChecking(true);
     try {
       const result = await cap.installPack(source);
       // 另一项能力包安装正占用时状态层直接返回，不算成功也不算失败。
-      if (!mounted.current || !result) return;
-      setRemoteType(null);
+      if (!result) return;
+      form.dismiss();
       if ("conflict" in result) {
         setPending({ source, conflict: result.conflict });
         setTarget(result.conflict.candidates[0]?.id ?? "");
@@ -105,9 +251,9 @@ function PackInstall() {
       }
       notice("success", t("settings.pluginSettings.installedNotice"));
     } catch (error) {
-      if (mounted.current) notice("error", capabilityError(error, t));
+      notice("error", capabilityError(error, t));
     } finally {
-      if (mounted.current) setPhase(null);
+      setChecking(false);
     }
   }
   async function local() {
@@ -115,40 +261,23 @@ function PackInstall() {
       const path = await cap.services.chooseDirectory(
         t("settings.pluginSettings.chooseFolder"),
       );
-      if (path && mounted.current) setTrust({ type: "local", path });
+      if (path) setTrust({ type: "local", path });
     } catch (error) {
-      if (mounted.current) notice("error", capabilityError(error, t));
+      notice("error", capabilityError(error, t));
     }
   }
-  function openRemote(type: "git" | "url") {
-    setRemoteType(type);
-    setUrl("");
-    setRef("");
-    setRemoteError("");
-  }
-  function closeRemote() {
-    if (busy) return;
-    setRemoteType(null);
-    setRemoteError("");
-  }
-  function submit(event?: FormEvent) {
-    event?.preventDefault();
-    const address = url.trim(),
-      gitRef = ref.trim();
-    setRemoteError("");
-    if (!remoteType || !address) {
-      setRemoteError(t("settings.pluginSettings.addressRequired"));
+  function submit() {
+    const address = form.url.trim();
+    form.setError("");
+    if (!form.type || !address) {
+      form.setError(t("settings.pluginSettings.addressRequired"));
       return;
     }
-    if (remoteType === "url" && !isHttpsUrl(address)) {
-      setRemoteError(t("settings.pluginSettings.httpsRequired"));
+    if (form.type === "url" && !isHttpsUrl(address)) {
+      form.setError(t("settings.pluginSettings.httpsRequired"));
       return;
     }
-    setTrust(
-      remoteType === "git"
-        ? { type: "git", url: address, ...(gitRef ? { ref: gitRef } : {}) }
-        : { type: "url", url: address },
-    );
+    setTrust(remoteSource(form.type, address, form.ref.trim()));
   }
   function closeConflict() {
     if (busy) return;
@@ -157,15 +286,13 @@ function PackInstall() {
   }
   async function resolve(action: "installCopy" | "updateExisting") {
     if (!pending) return;
-    const id = target || pending.conflict.candidates[0]?.id;
-    setPhase("installing");
     setResolving(action);
     try {
       const result = await cap.installPack(pending.source, {
         conflictAction: action,
-        ...(action === "updateExisting" && id ? { target: id } : {}),
+        ...(action === "updateExisting" && target ? { target } : {}),
       });
-      if (!mounted.current || !result) return;
+      if (!result) return;
       if ("conflict" in result)
         throw new Error(t("settings.pluginSettings.installNoResult"));
       setPending(null);
@@ -180,152 +307,82 @@ function PackInstall() {
         ),
       );
     } catch (error) {
-      if (mounted.current) notice("error", capabilityError(error, t));
+      notice("error", capabilityError(error, t));
     } finally {
-      if (mounted.current) {
-        setPhase(null);
-        setResolving(null);
-      }
+      setResolving(null);
     }
   }
+  const git = form.type === "git";
   return (
     <>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            size="sm"
-            className="h-8.5 shrink-0 cursor-pointer gap-1 rounded-full bg-foreground px-3.5 text-xs font-medium text-background shadow-xs hover:bg-foreground/90"
-            disabled={busy}
-          >
-            {busy ? (
-              <IconLoader2 className="size-3.5 animate-spin" />
-            ) : (
-              <IconPlus className="size-3.5" />
-            )}
-            <span>{t("common.add")}</span>
-            <IconChevronDown className="size-3.5 opacity-70" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="min-w-44">
-          <DropdownMenuItem onSelect={() => void local()}>
-            <IconFolderPlus className="mr-1.5 size-4" />
-            {t("settings.pluginSettings.installLocal")}
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => openRemote("git")}>
-            <IconGitBranch className="mr-1.5 size-4" />
-            {t("settings.pluginSettings.installGit")}
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => openRemote("url")}>
-            <IconLink className="mr-1.5 size-4" />
-            {t("settings.pluginSettings.installUrl")}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <Dialog
-        open={remoteType !== null}
-        onOpenChange={(open) => {
-          if (!open) closeRemote();
-        }}
-      >
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>
-              {t(
-                remoteType === "git"
-                  ? "settings.pluginSettings.installGit"
-                  : "settings.pluginSettings.installUrl",
-              )}
-            </DialogTitle>
-            <DialogDescription>
-              {t(
-                remoteType === "git"
-                  ? "settings.pluginSettings.gitDescription"
-                  : "settings.pluginSettings.urlDescription",
-              )}
-            </DialogDescription>
-          </DialogHeader>
-          <form className="grid gap-4" onSubmit={submit}>
-            <label className="grid gap-1.5 text-sm" htmlFor={urlId}>
-              <span className="font-medium">
-                {t(
-                  remoteType === "git"
-                    ? "settings.pluginSettings.repositoryAddress"
-                    : "settings.pluginSettings.archiveUrl",
-                )}
-              </span>
-              <Input
-                id={urlId}
-                value={url}
-                type={remoteType === "url" ? "url" : "text"}
-                placeholder={
-                  remoteType === "git"
-                    ? "https://github.com/example/plugin.git"
-                    : "https://example.com/plugin.zip"
-                }
-                disabled={busy}
-                autoComplete="off"
-                onChange={(event) => {
-                  setUrl(event.target.value);
-                  setRemoteError("");
-                }}
-              />
-            </label>
-            {remoteType === "git" && (
-              <label className="grid gap-1.5 text-sm" htmlFor={refId}>
-                <span className="font-medium">
-                  {t("settings.pluginSettings.gitRef")}{" "}
-                  <span className="font-normal text-muted-foreground">
-                    {t("settings.pluginSettings.optional")}
-                  </span>
-                </span>
-                <Input
-                  id={refId}
-                  value={ref}
-                  type="text"
-                  placeholder={t("settings.pluginSettings.gitRefPlaceholder")}
-                  disabled={busy}
-                  autoComplete="off"
-                  onChange={(event) => {
-                    setRef(event.target.value);
-                    setRemoteError("");
-                  }}
-                />
-              </label>
-            )}
-            {remoteError && (
-              <div
-                role="alert"
-                className="flex min-w-0 items-start gap-2 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive"
-              >
-                <IconAlertCircle className="mt-0.5 size-4 shrink-0" />
-                <span className="min-w-0 break-words">{remoteError}</span>
-              </div>
-            )}
-          </form>
-          <DialogFooter>
-            <Button variant="ghost" disabled={busy} onClick={closeRemote}>
-              {t("common.cancel")}
-            </Button>
-            <Button disabled={busy} onClick={() => submit()}>
-              {busy && <IconLoader2 className="size-4 animate-spin" />}
-              {t(
-                busy
-                  ? phase === "checking"
-                    ? "settings.pluginSettings.checking"
-                    : "settings.pluginSettings.installing"
-                  : "settings.pluginSettings.install",
-              )}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <AddMenu
+        busy={busy}
+        items={[
+          {
+            icon: IconFolderPlus,
+            text: t("settings.pluginSettings.installLocal"),
+            onSelect: () => void local(),
+          },
+          {
+            icon: IconGitBranch,
+            text: t("settings.pluginSettings.installGit"),
+            onSelect: () => form.open("git"),
+          },
+          {
+            icon: IconLink,
+            text: t("settings.pluginSettings.installUrl"),
+            onSelect: () => form.open("url"),
+          },
+        ]}
+      />
+      <RemoteSourceDialog
+        form={form}
+        busy={busy}
+        title={t(
+          git
+            ? "settings.pluginSettings.installGit"
+            : "settings.pluginSettings.installUrl",
+        )}
+        description={t(
+          git
+            ? "settings.pluginSettings.gitDescription"
+            : "settings.pluginSettings.urlDescription",
+        )}
+        urlLabel={t(
+          git
+            ? "settings.pluginSettings.repositoryAddress"
+            : "settings.pluginSettings.archiveUrl",
+        )}
+        urlPlaceholder={
+          git
+            ? "https://github.com/example/plugin.git"
+            : "https://example.com/plugin.zip"
+        }
+        refLabel={
+          <>
+            {t("settings.pluginSettings.gitRef")}{" "}
+            <span className="font-normal text-muted-foreground">
+              {t("settings.pluginSettings.optional")}
+            </span>
+          </>
+        }
+        refPlaceholder={t("settings.pluginSettings.gitRefPlaceholder")}
+        submitLabel={t(
+          busy
+            ? checking
+              ? "settings.pluginSettings.checking"
+              : "settings.pluginSettings.installing"
+            : "settings.pluginSettings.install",
+        )}
+        onSubmit={submit}
+      />
       <Dialog
         open={pending !== null}
         onOpenChange={(open) => {
           if (!open) closeConflict();
         }}
       >
-        <DialogContent className="max-w-md">
+        <DialogContent size="lg">
           <DialogHeader>
             <DialogTitle>
               {t("settings.pluginSettings.conflictTitle")}
@@ -334,21 +391,14 @@ function PackInstall() {
               {t("settings.pluginSettings.conflictDescription")}
             </DialogDescription>
           </DialogHeader>
-          <div className="grid gap-2">
+          <RadioGroup
+            aria-label={t("settings.pluginSettings.conflictTitle")}
+            value={target}
+            onValueChange={setTarget}
+          >
             {(pending?.conflict.candidates ?? []).map((candidate) => (
-              <button
-                key={candidate.id}
-                type="button"
-                aria-pressed={target === candidate.id}
-                className={cn(
-                  "min-w-0 rounded-lg border p-3 text-left",
-                  target === candidate.id
-                    ? "border-primary/60 bg-primary/5"
-                    : "border-border/60 bg-muted/25 hover:bg-muted/45",
-                )}
-                onClick={() => setTarget(candidate.id)}
-              >
-                <div className="truncate text-sm font-medium">
+              <RadioGroupItem key={candidate.id} value={candidate.id}>
+                <div className="truncate font-medium">
                   {candidate.displayName}
                 </div>
                 <div className="mt-0.5 break-all text-xs text-muted-foreground">
@@ -359,9 +409,9 @@ function PackInstall() {
                     {candidate.installedFrom.source}
                   </div>
                 )}
-              </button>
+              </RadioGroupItem>
             ))}
-          </div>
+          </RadioGroup>
           <DialogFooter className="gap-2 sm:gap-0">
             <Button variant="ghost" disabled={busy} onClick={closeConflict}>
               {t("settings.pluginSettings.skipInstall")}
@@ -371,9 +421,7 @@ function PackInstall() {
               disabled={busy}
               onClick={() => void resolve("installCopy")}
             >
-              {resolving === "installCopy" && (
-                <IconLoader2 className="size-4 animate-spin" />
-              )}
+              {resolving === "installCopy" && <Spinner />}
               {t(
                 resolving === "installCopy"
                   ? "settings.pluginSettings.installing"
@@ -384,9 +432,7 @@ function PackInstall() {
               disabled={busy || !target}
               onClick={() => void resolve("updateExisting")}
             >
-              {resolving === "updateExisting" && (
-                <IconLoader2 className="size-4 animate-spin" />
-              )}
+              {resolving === "updateExisting" && <Spinner />}
               {t(
                 resolving === "updateExisting"
                   ? "settings.pluginSettings.replacing"
@@ -421,13 +467,7 @@ function SkillInstall() {
     app = useApplication(),
     { t } = useCoreMessages(),
     busy = useStore(cap.store, (state) => state.busy.has("install:skill")),
-    mounted = useMounted(),
-    urlId = useId(),
-    refId = useId();
-  const [remoteType, setRemoteType] = useState<"git" | "url" | null>(null),
-    [url, setUrl] = useState(""),
-    [ref, setRef] = useState(""),
-    [remoteError, setRemoteError] = useState("");
+    form = useRemoteSource();
   const notice = app.foundation.notices.showNotice;
   function failure(error: unknown) {
     return error instanceof Error
@@ -456,143 +496,67 @@ function SkillInstall() {
       const path = await cap.services.chooseDirectory(
         t("capabilityCenter.skills.chooseFolder"),
       );
-      if (!path || !mounted.current) return;
-      await install({ type: "local", path });
+      if (path) await install({ type: "local", path });
     } catch (error) {
-      if (mounted.current) notice("error", failure(error));
+      notice("error", failure(error));
     }
   }
-  function openRemote(type: "git" | "url") {
-    setRemoteType(type);
-    setUrl("");
-    setRef("");
-    setRemoteError("");
-  }
-  function closeRemote() {
-    if (busy) return;
-    setRemoteType(null);
-    setRemoteError("");
-  }
-  async function submit(event?: FormEvent) {
-    event?.preventDefault();
-    const address = url.trim();
-    if (!remoteType || !address) {
-      setRemoteError(t("capabilityCenter.skills.sourceRequired"));
+  async function submit() {
+    const address = form.url.trim();
+    if (!form.type || !address) {
+      form.setError(t("capabilityCenter.skills.sourceRequired"));
       return;
     }
     try {
-      const gitRef = ref.trim();
-      const done = await install(
-        remoteType === "git"
-          ? { type: "git", url: address, ...(gitRef ? { ref: gitRef } : {}) }
-          : { type: "url", url: address },
-      );
-      if (done && mounted.current) setRemoteType(null);
+      if (await install(remoteSource(form.type, address, form.ref.trim())))
+        form.dismiss();
     } catch (error) {
-      if (mounted.current) notice("error", failure(error));
+      notice("error", failure(error));
     }
   }
   return (
     <>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            size="sm"
-            className="h-8.5 shrink-0 cursor-pointer gap-1 rounded-full bg-foreground px-3.5 text-xs font-medium text-background shadow-xs hover:bg-foreground/90"
-            aria-label={t("capabilityCenter.skills.installMenu")}
-            disabled={busy}
-          >
-            {busy ? (
-              <IconLoader2 className="size-3.5 animate-spin" />
-            ) : (
-              <IconPlus className="size-3.5" />
-            )}
-            <span>{t("common.add")}</span>
-            <IconChevronDown className="size-3.5 opacity-70" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="min-w-44">
-          <DropdownMenuItem onSelect={() => void local()}>
-            <IconFolderPlus className="mr-1.5 size-4" />
-            {t("capabilityCenter.skills.installLocal")}
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => openRemote("git")}>
-            <IconGitBranch className="mr-1.5 size-4" />
-            {t("capabilityCenter.skills.installGit")}
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => openRemote("url")}>
-            <IconLink className="mr-1.5 size-4" />
-            {t("capabilityCenter.skills.installUrl")}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <Dialog
-        open={remoteType !== null}
-        onOpenChange={(open) => {
-          if (!open) closeRemote();
-        }}
-      >
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>
-              {t(
-                remoteType === "git"
-                  ? "capabilityCenter.skills.installGit"
-                  : "capabilityCenter.skills.installUrl",
-              )}
-            </DialogTitle>
-            <DialogDescription>
-              {t("capabilityCenter.skills.remoteDescription")}
-            </DialogDescription>
-          </DialogHeader>
-          <form className="grid gap-4" onSubmit={(event) => void submit(event)}>
-            <div className="grid gap-1.5">
-              <label className="text-sm font-medium" htmlFor={urlId}>
-                {t("capabilityCenter.skills.sourceUrl")}
-              </label>
-              <Input
-                id={urlId}
-                value={url}
-                autoComplete="off"
-                placeholder={t("capabilityCenter.skills.sourceUrlPlaceholder")}
-                onChange={(event) => setUrl(event.target.value)}
-              />
-            </div>
-            {remoteType === "git" && (
-              <div className="grid gap-1.5">
-                <label className="text-sm font-medium" htmlFor={refId}>
-                  {t("capabilityCenter.skills.gitRef")}
-                </label>
-                <Input
-                  id={refId}
-                  value={ref}
-                  autoComplete="off"
-                  placeholder={t("capabilityCenter.skills.gitRefPlaceholder")}
-                  onChange={(event) => setRef(event.target.value)}
-                />
-              </div>
-            )}
-            {remoteError && (
-              <p role="alert" className="text-sm text-destructive">
-                {remoteError}
-              </p>
-            )}
-          </form>
-          <DialogFooter>
-            <Button variant="ghost" disabled={busy} onClick={closeRemote}>
-              {t("common.cancel")}
-            </Button>
-            <Button disabled={busy} onClick={() => void submit()}>
-              {busy && <IconLoader2 className="size-4 animate-spin" />}
-              {t(
-                busy
-                  ? "capabilityCenter.skills.installing"
-                  : "capabilityCenter.skills.install",
-              )}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <AddMenu
+        busy={busy}
+        label={t("capabilityCenter.skills.installMenu")}
+        items={[
+          {
+            icon: IconFolderPlus,
+            text: t("capabilityCenter.skills.installLocal"),
+            onSelect: () => void local(),
+          },
+          {
+            icon: IconGitBranch,
+            text: t("capabilityCenter.skills.installGit"),
+            onSelect: () => form.open("git"),
+          },
+          {
+            icon: IconLink,
+            text: t("capabilityCenter.skills.installUrl"),
+            onSelect: () => form.open("url"),
+          },
+        ]}
+      />
+      <RemoteSourceDialog
+        form={form}
+        busy={busy}
+        title={t(
+          form.type === "git"
+            ? "capabilityCenter.skills.installGit"
+            : "capabilityCenter.skills.installUrl",
+        )}
+        description={t("capabilityCenter.skills.remoteDescription")}
+        urlLabel={t("capabilityCenter.skills.sourceUrl")}
+        urlPlaceholder={t("capabilityCenter.skills.sourceUrlPlaceholder")}
+        refLabel={t("capabilityCenter.skills.gitRef")}
+        refPlaceholder={t("capabilityCenter.skills.gitRefPlaceholder")}
+        submitLabel={t(
+          busy
+            ? "capabilityCenter.skills.installing"
+            : "capabilityCenter.skills.install",
+        )}
+        onSubmit={() => void submit()}
+      />
     </>
   );
 }

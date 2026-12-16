@@ -20,7 +20,8 @@ export type StockTradingStatus = (typeof STOCK_TRADING_STATUSES)[number]
 
 /** 行情接口的图表成交量单位为股；进入图表领域后统一换算为手。 */
 export const STOCK_SHARES_PER_LOT = 100
-const SHANGHAI_OFFSET_MILLIS = 8 * 3_600_000
+/** 上海（UTC+8）相对 UTC 的毫秒偏移，无夏令时。 */
+export const SHANGHAI_OFFSET_MILLIS = 8 * 3_600_000
 const DAY_MILLIS = 86_400_000
 const MINUTE_MILLIS = 60_000
 export const MORNING_OPEN_MINUTES = 9 * 60 + 30

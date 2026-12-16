@@ -9,7 +9,7 @@ import {
   type BrowserFoundationService,
 } from "../browser-foundation.service";
 
-export const browserFoundationServiceTauri: BrowserFoundationService = {
+export const browserFoundationServiceDesktop: BrowserFoundationService = {
   async getStatus() {
     const res = await callResult(browserFoundationIpc.status);
     const parsed = res.ok ? parseBrowserFoundationStatus(res.data) : null;

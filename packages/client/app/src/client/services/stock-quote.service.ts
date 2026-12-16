@@ -10,6 +10,7 @@ import {
   type StockSeries,
 } from "@ftai/market-data";
 import { logger } from "@/lib/logger";
+import { isRecord } from "@/lib/utils";
 import { ftaiMarket } from "./rust/market.rust";
 import type {
   StockCardInterval,
@@ -37,10 +38,6 @@ const market = createMarketData({
 });
 
 export const { loadStockQuote, loadStockSeries } = market;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function isStockInterval(value: unknown): value is StockCardInterval {
   return typeof value === "string" && STOCK_INTERVALS.includes(value as StockCardInterval);

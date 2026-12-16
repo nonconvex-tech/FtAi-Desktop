@@ -42,7 +42,7 @@ export function storesLocalCredentials(auth: DataSourceAuthDeclaration): boolean
   return auth.type !== "none" && auth.type !== "enterpriseSso";
 }
 
-/** 宿主错误码 → 文案键；未知错误（含宿主不可用）原样抛出。 */
+/** 宿主错误码 → 文案键；未知错误（含宿主不可用）保留技术说明。 */
 const DATA_SOURCE_ERROR_KEYS: Record<string, string> = {
   "ftai-data-sources/not-found": "dataSources.errors.notFound",
   "ftai-data-sources/manifest-invalid": "dataSources.errors.packageInvalid",
@@ -57,7 +57,7 @@ const DATA_SOURCE_ERROR_KEYS: Record<string, string> = {
   "ftai-data-sources/credentials-store-failed": "dataSources.errors.credentialsStoreFailed",
 };
 
-/** 宿主拒绝的请求：`code` 是宿主的稳定错误码，`message` 是技术说明（日志用）。 */
+/** 宿主拒绝的请求：`code` 是宿主的稳定错误码，`message` 认识的码是翻译后的用户文案，其余是技术说明。 */
 export class DataSourceRequestError extends Error {
   constructor(readonly code: string, message: string) {
     super(message);
@@ -84,15 +84,12 @@ export function credentialFieldsOf(auth: DataSourceAuthDeclaration): string[] | 
 }
 
 /**
- * 宿主的失败：认识的错误码翻成文案（插值参数在 `details` 里），原始码留在 `cause` 上；其余（`internal`、连接断开等）抛
- * {@link DataSourceRequestError}。
+ * 宿主的失败一律抛 {@link DataSourceRequestError}，`code` 是宿主的错误码：认识的码 `message` 换成翻译后的文案
+ * （插值参数在 `details` 里），其余（`internal`、连接断开等）保留技术说明。
  */
 function fail(code: string, message: string, details: unknown): never {
   const key = DATA_SOURCE_ERROR_KEYS[code];
-  if (!key) throw new DataSourceRequestError(code, message);
-  const error = new Error(translate(key, details as Record<string, unknown> | undefined));
-  (error as Error & { cause?: unknown }).cause = code;
-  throw error;
+  throw new DataSourceRequestError(code, key ? translate(key, details as Record<string, unknown> | undefined) : message);
 }
 
 /** 宿主的调用：失败（`RustHostError`）按 {@link fail} 翻译，其余（如中止）原样抛。 */

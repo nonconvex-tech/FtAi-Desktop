@@ -3,9 +3,9 @@ import { cn } from '@/lib/utils'
 
 export interface SurfaceCardProps extends ComponentPropsWithoutRef<'div'> {
   /**
-   * 域 B 表面卡片形态（浅色纯白 `#ffffff`，深色深石墨 `#1f1f1f`，杜绝暗黑融底）：
-   * - `section`（默认）：设置页/功能页/能力中心分组卡片（`16px` 圆角 + 直接子项间自动补 `6%` 发丝分隔线）
-   * - `output`：对话产出卡/内嵌信息卡片（`14px` 圆角，无自动子项分隔线）
+   * 域 B 表面卡片形态（圆角、分隔线与配色由对应样式类定义）：
+   * - `section`（默认）：设置页/功能页/能力中心分组卡片，直接子项间自动分隔
+   * - `output`：对话产出卡/内嵌信息卡片，无自动子项分隔线
    */
   variant?: 'section' | 'output'
   /** 语义标签，默认 `section`。 */

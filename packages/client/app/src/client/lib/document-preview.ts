@@ -1,3 +1,5 @@
+import { localMediaExtension } from "@shared/local-media";
+
 /**
  * 右栏文档预览的格式判断与失败分类。读文件与渲染在 services/document-preview.service.ts。
  */
@@ -28,15 +30,9 @@ const KIND_BY_EXTENSION: Readonly<Record<string, DocumentPreviewKind>> = {
   pptx: "powerpoint",
 };
 
-function extensionOf(path: string): string {
-  const name = path.trim().replace(/\\/g, "/").split("/").pop() ?? "";
-  const dot = name.lastIndexOf(".");
-  return dot <= 0 ? "" : name.slice(dot + 1).toLowerCase();
-}
-
 /** 按扩展名判断文档格式（大小写不敏感）；不是文档时为 undefined。以点开头的文件名没有扩展名。 */
 export function documentPreviewKind(path: string): DocumentPreviewKind | undefined {
-  return KIND_BY_EXTENSION[extensionOf(path)];
+  return KIND_BY_EXTENSION[localMediaExtension(path)];
 }
 
 /**
@@ -49,7 +45,7 @@ export function isDocumentPreviewPath(path: string): boolean {
 
 /** pptx 由宿主插件渲染；ppt 是旧的二进制格式，officecli 不支持，同旧版不预览。 */
 export function isPptxPath(path: string): boolean {
-  return extensionOf(path) === "pptx";
+  return localMediaExtension(path) === "pptx";
 }
 
 /** 宿主 @ftai/plugin-documents 的失败；找不到 officecli 单独标出，界面按不支持预览显示而不是报错。 */

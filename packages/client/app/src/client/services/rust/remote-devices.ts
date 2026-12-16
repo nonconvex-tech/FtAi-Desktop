@@ -21,7 +21,7 @@ import { RemoteJoinError, type RemoteJoinErrorCode } from "@/services/remote-dev
 import type { RemoteConnectEvent, RemoteDevice, RemoteHostInfo, RemoteJoinEvent, RemoteJoinKey, RemoteJoinStart } from "@/types/host/remote-control";
 import { deviceError } from "@/lib/remote-device-status";
 import { forgetDevice } from "./placement";
-import { RustHostError, pause, rustRequest, rustStream, useRemoteTransport } from "./rust-client";
+import { RustHostError, abortReason, pause, rustRequest, rustStream, useRemoteTransport } from "./rust-client";
 
 export type { RemoteDevice };
 
@@ -253,7 +253,7 @@ class Link {
       const abort = () => {
         if (!this.pending.delete(id)) return;
         void send({ cancel: id }).catch(() => {});
-        reject(signal.reason instanceof Error ? signal.reason : new DOMException("aborted", "AbortError"));
+        reject(abortReason(signal.reason));
       };
       this.pending.set(id, {
         ...(onItem === undefined ? {} : { onItem }),
@@ -377,7 +377,7 @@ useRemoteTransport({
     await load().catch(() => undefined);
     const link = links.get(device);
     if (link === undefined) throw new RustHostError("disconnected", `device ${device} is not added`);
-    return await link.invoke(method, params, onItem, signal ?? new AbortController().signal);
+    return await link.invoke(method, params, onItem, signal);
   },
 });
 

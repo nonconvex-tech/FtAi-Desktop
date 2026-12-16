@@ -11,19 +11,21 @@ const SKILL_CREATOR_NAME = "skill-creator";
 const SKILL_CREATOR_SYSTEM_PATH_SUFFIX = "/skills/.system/skill-creator/SKILL.md";
 const DOCUMENTS_PLUGIN_ID = "documents@builtin";
 
+function normalizedSkillPath(skill: SkillPresentationSource) {
+  return skill.path?.replace(/\\/g, "/") || "";
+}
+
 function isBundledSkillCreator(skill: SkillPresentationSource) {
   const configName = skill.configName || skill.name;
   if (configName !== SKILL_CREATOR_NAME) return false;
 
   // 历史消息没有保存 scope，允许通过内置 Skill 的稳定落盘路径恢复本地化展示。
-  const normalizedPath = skill.path?.replace(/\\/g, "/") || "";
-  return skill.scope === "system" || normalizedPath.endsWith(SKILL_CREATOR_SYSTEM_PATH_SUFFIX);
+  return skill.scope === "system" || normalizedSkillPath(skill).endsWith(SKILL_CREATOR_SYSTEM_PATH_SUFFIX);
 }
 
 function isBuiltinDocuments(skill: SkillPresentationSource) {
   if (skill.pluginId === DOCUMENTS_PLUGIN_ID) return true;
-  const normalizedPath = skill.path?.replace(/\\/g, "/") || "";
-  return normalizedPath.includes("/plugins/cache/builtin/documents/");
+  return normalizedSkillPath(skill).includes("/plugins/cache/builtin/documents/");
 }
 
 export function skillDisplayName(skill: SkillPresentationSource, t: Translate) {
@@ -38,11 +40,15 @@ export function skillDisplayDescription(skill: SkillPresentationSource, t: Trans
   return skill.shortDescription || skill.description || "";
 }
 
+const SCOPE_KEYS = new Map([
+  ["repo", "chat.composer.projectSkill"],
+  ["plugin", "chat.composer.pluginSkill"],
+  ["pack", "chat.composer.packSkill"],
+]);
+
 /** 输入框里 Skill 的来源标记：项目里的、能力包里的、插件注册的，其余（用户的、内置的）都算全局。 */
 export function skillScopeKey(scope: string | undefined): string {
-  if (scope === "repo") return "chat.composer.projectSkill";
-  if (scope === "plugin") return "chat.composer.pluginSkill";
-  return scope === "pack" ? "chat.composer.packSkill" : "chat.composer.globalSkill";
+  return SCOPE_KEYS.get(scope ?? "") ?? "chat.composer.globalSkill";
 }
 
 const ISSUE_KEYS: Record<SkillIssueCode, string> = {

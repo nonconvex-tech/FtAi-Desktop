@@ -48,7 +48,6 @@ const zhCN = {
   center: {
     title: '设备',
     description: '管理「允许其他设备远程访问本机」以及「由本机接入并控制其他电脑与 Linux 服务器」。',
-    backToDevices: '返回设备',
     resumeServerSetup: '继续配置服务器',
     localGroupTitle: '允许远程访问本机',
     localGroupDescription: '开启后，可通过手机小程序或其他电脑远程操作本机。关闭此开关不影响本机控制其他设备。',

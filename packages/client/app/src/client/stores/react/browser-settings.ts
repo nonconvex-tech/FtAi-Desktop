@@ -156,7 +156,8 @@ export function createBrowserSettings(services: BrowserSettingsServices) {
       });
     return ready;
   }
-  function save(key: string, value: unknown) {
+  /** 偏好写入串行排队；写成功后由调用方给出的 apply 更新对应的 store 字段。 */
+  function save(key: string, value: unknown, apply: () => Promise<void> | void) {
     const task = writes
       .catch(() => {})
       .then(async () => {
@@ -166,12 +167,7 @@ export function createBrowserSettings(services: BrowserSettingsServices) {
         try {
           await services.persistence.set(key, value);
           if (disposed) return;
-          if (key === "browser:search-engine")
-            store.setState({ engine: value as BrowserSearchEngineId });
-          else {
-            store.setState({ online: value === true });
-            if (!value) await services.guest.clearSuggestions().catch(() => {});
-          }
+          await apply();
         } finally {
           if (!disposed) store.setState({ saving: false });
         }
@@ -187,12 +183,16 @@ export function createBrowserSettings(services: BrowserSettingsServices) {
     },
     connect,
     setEngine(value: unknown) {
-      return isBrowserSearchEngineId(value)
-        ? save("browser:search-engine", value)
-        : Promise.resolve();
+      if (!isBrowserSearchEngineId(value)) return Promise.resolve();
+      const engine: BrowserSearchEngineId = value;
+      return save("browser:search-engine", engine, () => store.setState({ engine }));
     },
     setOnline(value: boolean) {
-      return save("browser:online-suggestions", value === true);
+      const online = value === true;
+      return save("browser:online-suggestions", online, async () => {
+        store.setState({ online });
+        if (!online) await services.guest.clearSuggestions().catch(() => {});
+      });
     },
     dialog(open: boolean) {
       if (!disposed)
@@ -364,13 +364,13 @@ export function createChromeSettings(
       if (disposed || store.getState().opening) return;
       store.setState({ opening: true, error: null });
       try {
-        const result = await (action === "store"
-          ? services.chrome.openWebStore()
-          : action === "download"
-            ? services.chrome.openDownload()
-            : action === "detail"
-              ? services.chrome.openExtensionSettings()
-              : services.chrome.openExtensionsPage());
+        const opener = {
+          store: services.chrome.openWebStore,
+          download: services.chrome.openDownload,
+          detail: services.chrome.openExtensionSettings,
+          extensions: services.chrome.openExtensionsPage,
+        }[action];
+        const result = await opener.call(services.chrome);
         if (!disposed && !result.ok)
           store.setState({ error: code(result.error.code) });
       } catch {
@@ -460,6 +460,8 @@ export function createBrowserData(services: BrowserSettingsServices) {
     loading: false,
     failed: false,
     busy: false,
+    /** 正在移除的站点 origin，供列表只禁用对应那一行。 */
+    removing: null as string | null,
     error: "" as string,
     notice: "",
     visits: [] as VisitListItem[],
@@ -467,22 +469,14 @@ export function createBrowserData(services: BrowserSettingsServices) {
   }));
   let disposed = false,
     revision = 0;
-  async function load(kind: "storage" | "history" | "permissions", query = "") {
+  /** 三种读取共用同一个令牌与加载态：fetch 读数据，apply 写回对应字段。 */
+  async function run<T>(fetch: () => Promise<T>, apply: (value: T) => void) {
     const token = ++revision;
     store.setState({ loading: true, failed: false, error: "" });
     try {
-      const result =
-        kind === "storage"
-          ? await services.storage.getOrCreateDefault()
-          : kind === "history"
-            ? await services.guest.listVisits(query)
-            : await services.permissions.listSitePermissions();
+      const result = await fetch();
       if (disposed || token !== revision) return;
-      if (kind === "storage")
-        store.setState({ descriptor: result as BrowserStorageDescriptor });
-      else if (kind === "history")
-        store.setState({ visits: result as VisitListItem[] });
-      else store.setState({ sites: result as Sites });
+      apply(result);
     } catch {
       if (!disposed && token === revision)
         store.setState({
@@ -493,13 +487,21 @@ export function createBrowserData(services: BrowserSettingsServices) {
       if (!disposed && token === revision) store.setState({ loading: false });
     }
   }
+  function load(kind: "storage" | "history" | "permissions", query = "") {
+    if (kind === "storage")
+      return run(() => services.storage.getOrCreateDefault(), (descriptor) => store.setState({ descriptor }));
+    if (kind === "history")
+      return run(() => services.guest.listVisits(query), (visits) => store.setState({ visits }));
+    return run(() => services.permissions.listSitePermissions(), (sites) => store.setState({ sites }));
+  }
   async function mutate(
     run: () => Promise<unknown>,
     failure: string,
     after?: () => Promise<void>,
+    removing: string | null = null,
   ) {
     if (disposed || store.getState().busy) return false;
-    store.setState({ busy: true, error: "", notice: "" });
+    store.setState({ busy: true, removing, error: "", notice: "" });
     revision++;
     try {
       await run();
@@ -510,7 +512,7 @@ export function createBrowserData(services: BrowserSettingsServices) {
       if (!disposed) store.setState({ error: failure });
       return false;
     } finally {
-      if (!disposed) store.setState({ busy: false });
+      if (!disposed) store.setState({ busy: false, removing: null });
     }
   }
   return {
@@ -548,6 +550,7 @@ export function createBrowserData(services: BrowserSettingsServices) {
         () => services.permissions.revokeSitePermission(origin),
         "settings.browserData.sitePermissions.removeFailed",
         () => load("permissions"),
+        origin,
       );
     },
     dispose() {

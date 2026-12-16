@@ -3,6 +3,9 @@ import {
   type ColumnGeometry,
   type WatchlistDetailColumn,
 } from "../components/watchlist-columns.ts";
+const DEFAULT_MIN_WIDTH = 60;
+const DEFAULT_MAX_WIDTH = 180;
+const WIDE_MAX_WIDTH = 240;
 type ChartKey = "twoDay" | "weeklyDailyKline";
 export const chartColumns = [
   {
@@ -52,7 +55,7 @@ const baseColumns: ListColumn[] = [
     labelKey: "columns.name",
     width: 90,
     min: 52,
-    max: 240,
+    max: WIDE_MAX_WIDTH,
     fixed: true,
   },
   {
@@ -61,8 +64,8 @@ const baseColumns: ListColumn[] = [
     kind: "base",
     labelKey: "columns.close",
     width: 80,
-    min: 60,
-    max: 180,
+    min: DEFAULT_MIN_WIDTH,
+    max: DEFAULT_MAX_WIDTH,
     fixed: false,
   },
   {
@@ -71,8 +74,8 @@ const baseColumns: ListColumn[] = [
     kind: "base",
     labelKey: "columns.change",
     width: 70,
-    min: 60,
-    max: 180,
+    min: DEFAULT_MIN_WIDTH,
+    max: DEFAULT_MAX_WIDTH,
     fixed: false,
   },
 ];
@@ -82,8 +85,8 @@ const detailColumns: ListColumn[] = watchlistDetailColumns.map((detail) => ({
   labelKey: detail.labelKey,
   detail,
   width: detail.width,
-  min: 60,
-  max: 180,
+  min: DEFAULT_MIN_WIDTH,
+  max: DEFAULT_MAX_WIDTH,
   fixed: false,
 }));
 const listColumnById = new Map<string, ListColumn>(
@@ -97,7 +100,7 @@ const listColumnById = new Map<string, ListColumn>(
         chart,
         width: chart.width,
         min: chart.min,
-        max: 240,
+        max: WIDE_MAX_WIDTH,
         fixed: false,
       }),
     ),
@@ -121,11 +124,12 @@ const LEADING_LIST_COLUMN_IDS = [
   "turnover",
   "weeklyDailyKline",
 ] as const;
+const leadingColumnIds: ReadonlySet<string> = new Set(LEADING_LIST_COLUMN_IDS);
 export const listColumns: readonly ListColumn[] = [
   ...LEADING_LIST_COLUMN_IDS.map((id) => listColumnById.get(id)!),
   ...detailColumns.filter(
     (column) =>
-      !(LEADING_LIST_COLUMN_IDS as readonly string[]).includes(column.id),
+      !leadingColumnIds.has(column.id),
   ),
 ];
 
@@ -136,6 +140,10 @@ export type ListColumnConfig = {
 };
 
 export const REQUIRED_LIST_COLUMN_IDS = ["symbol", "name"] as const;
+const requiredColumnIds: ReadonlySet<string> = new Set(REQUIRED_LIST_COLUMN_IDS);
+function isRequiredColumn(id: string): boolean {
+  return requiredColumnIds.has(id);
+}
 const listColumnIds = listColumns.map((column) => column.id);
 const listColumnIdSet = new Set(listColumnIds);
 
@@ -159,15 +167,13 @@ export function normalizeListColumnConfig(value: unknown): ListColumnConfig | nu
         (id): id is string =>
           typeof id === "string" &&
           listColumnIdSet.has(id) &&
-          !REQUIRED_LIST_COLUMN_IDS.includes(id as (typeof REQUIRED_LIST_COLUMN_IDS)[number]),
+          !isRequiredColumn(id),
       )
     : [];
   const uniqueOrder = [...new Set([...order, ...listColumnIds])];
   const normalizedOrder = [
     ...REQUIRED_LIST_COLUMN_IDS,
-    ...uniqueOrder.filter(
-      (id) => !(REQUIRED_LIST_COLUMN_IDS as readonly string[]).includes(id),
-    ),
+    ...uniqueOrder.filter((id) => !isRequiredColumn(id)),
   ];
   const widths: Record<string, number> = {};
   if (typeof record.widths === "object" && record.widths !== null && !Array.isArray(record.widths)) {
@@ -201,8 +207,7 @@ export function setListColumnHidden(
   id: string,
   hidden: boolean,
 ): ListColumnConfig {
-  if (!listColumnIdSet.has(id) || (REQUIRED_LIST_COLUMN_IDS as readonly string[]).includes(id))
-    return config;
+  if (!listColumnIdSet.has(id) || isRequiredColumn(id)) return config;
   const nextHidden = new Set(config.hidden);
   if (hidden) nextHidden.add(id);
   else nextHidden.delete(id);

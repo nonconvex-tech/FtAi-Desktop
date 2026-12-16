@@ -1,6 +1,6 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState } from "react";
 import { useStore } from "zustand";
-import { IconAlertCircle, IconLoader2, IconRefresh } from "@tabler/icons-react";
+import { IconAlertCircle, IconRefresh } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { useShell } from "@/composables/react/useShell";
@@ -9,32 +9,13 @@ import { PluginManagerError, type PluginStorage } from "@/services/plugin-manage
 import { coreSettingsAvailable } from "@/stores/react/settings-pages";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
+import { Progress } from "@/components/react/ui/Progress";
 import { SettingsRow } from "./SettingsRow";
 import { localizedText } from "./FeatureDetail";
+import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
+import { Spinner } from "../ui/Spinner";
 import { Confirmation } from "../capabilities/common";
-
-/** 一行的占比条：这一项占总计的比例。 */
-function Meter({ ratio, label }: { ratio: number; label: string }) {
-  return (
-    <div
-      className="settings-meter"
-      style={
-        {
-          "--settings-meter-value": `${ratio * 100}%`,
-          "--settings-meter-color": "var(--primary)",
-        } as CSSProperties
-      }
-      role="meter"
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={Math.round(ratio * 100)}
-      aria-label={label}
-    >
-      <span className="settings-meter-fill" />
-    </div>
-  );
-}
 
 /**
  * 设置页「存储空间」：FtAi 各类数据在本机的占用。只读，例外是已卸载插件留下的数据可以在这里删；
@@ -89,26 +70,22 @@ export function StorageSettings() {
     // 每行至多一个入口，排在数值之前，数值一列始终在最右才对得齐
     const entry =
       item.kind === "core" && item.id === "browser" && browserPage ? (
-        <Button variant="outline" size="sm" className="h-8 shrink-0 gap-2 px-3" onClick={() => shell.openSettings("browserData")}>
+        <Button variant="outline" onClick={() => shell.openSettings("browserData")}>
           {t("settings.storage.manageBrowser")}
         </Button>
       ) : item.kind === "plugin" && item.uninstalled ? (
         <Button
           variant="outline"
-          size="sm"
-          className="h-8 shrink-0 gap-2 px-3"
           disabled={state.removing !== null}
           aria-label={t("settings.storage.plugins.removeLabel", { name: title })}
           onClick={() => setConfirm({ name: item.name, title, bytes: item.bytes })}
         >
-          {state.removing === item.name && <IconLoader2 className="size-4 animate-spin" />}
+          {state.removing === item.name && <Spinner />}
           {t("settings.storage.plugins.remove")}
         </Button>
       ) : item.kind === "plugin" ? (
         <Button
           variant="outline"
-          size="sm"
-          className="h-8 shrink-0 gap-2 px-3"
           aria-label={t("settings.storage.plugins.manageLabel", { name: title })}
           onClick={() => shell.openCapabilities({ tab: "plugins", id: item.name })}
         >
@@ -122,9 +99,7 @@ export function StorageSettings() {
         {...(description === undefined ? {} : { description })}
         titleSuffix={
           item.kind === "plugin" && item.uninstalled ? (
-            <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
-              {t("settings.storage.plugins.uninstalled")}
-            </span>
+            <Badge>{t("settings.storage.plugins.uninstalled")}</Badge>
           ) : undefined
         }
         action={
@@ -133,7 +108,7 @@ export function StorageSettings() {
             <span className="text-sm font-medium tabular-nums">{size(item.bytes)}</span>
           </>
         }
-        content={<Meter ratio={ratio} label={t("settings.storage.share", { name: title })} />}
+        content={<Progress role="meter" value={ratio} label={t("settings.storage.share", { name: title })} />}
       />
     );
   };
@@ -158,8 +133,8 @@ export function StorageSettings() {
       title={t("settings.storage.title")}
       description={t("settings.storage.description")}
       action={
-        <Button variant="ghost" size="sm" disabled={state.loading} onClick={refresh}>
-          <IconRefresh className={`size-4 ${state.loading ? "animate-spin" : ""}`} />
+        <Button variant="ghost" disabled={state.loading} onClick={refresh}>
+          {state.loading ? <Spinner /> : <IconRefresh />}
           {t("settings.storage.refresh")}
         </Button>
       }
@@ -168,7 +143,7 @@ export function StorageSettings() {
         {/* 没有数据时的加载态优先，其次错误，最后数据；刷新时有数据就原地保留 */}
         {state.loading && !state.usage ? (
           <div role="status" className="flex min-h-24 items-center justify-center gap-2 text-sm text-muted-foreground">
-            <IconLoader2 className="size-4 animate-spin" />
+            <Spinner size="md" />
             {t("settings.storage.loading")}
           </div>
         ) : state.failed ? (
@@ -177,8 +152,8 @@ export function StorageSettings() {
             <p role="alert" className="text-sm text-muted-foreground">
               {t("settings.storage.failed")}
             </p>
-            <Button variant="outline" size="sm" className="h-8 gap-2 px-3" onClick={refresh}>
-              <IconRefresh className="size-4" />
+            <Button variant="outline" onClick={refresh}>
+              <IconRefresh />
               {t("settings.storage.retry")}
             </Button>
           </div>

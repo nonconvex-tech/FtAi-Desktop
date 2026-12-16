@@ -1,5 +1,5 @@
 import type { McpServerConfigInput, McpServerConfigView } from "@/services/mcp.service";
-import type { PairRow } from "./mcp-edit-rows";
+import { secretRowsToRecord, type PairRow } from "./mcp-edit-rows";
 
 /**
  * MCP JSON 导入解析错误码（由界面层按国际化翻译）。
@@ -70,24 +70,42 @@ function parseSecretPairs(
   }
   const rows: PairRow[] = [];
   for (const [key, value] of Object.entries(raw)) {
-    if (value === null) {
-      rows.push({
-        key,
-        value: "",
-        ...(storedKeys.has(key) ? { stored: key } : {}),
-      });
-      continue;
-    }
-    if (typeof value !== "string") {
+    if (value !== null && typeof value !== "string") {
       throw new McpJsonImportError("invalidField", { field: `${field}.${key}` });
     }
     rows.push({
       key,
-      value,
+      value: value ?? "",
       ...(storedKeys.has(key) ? { stored: key } : {}),
     });
   }
   return rows;
+}
+
+/** 只含一个服务器的命名对象：取出名字与配置，条目数不对或配置不是对象时抛对应错误。 */
+function singleServer(servers: Record<string, unknown>): { name: string; config: Record<string, unknown> } {
+  const entries = Object.entries(servers);
+  if (entries.length === 0) {
+    throw new McpJsonImportError("emptyConfig");
+  }
+  if (entries.length > 1) {
+    throw new McpJsonImportError("multipleServers", { count: entries.length });
+  }
+  const [name, config] = entries[0]!;
+  if (!isPlainObject(config)) {
+    throw new McpJsonImportError("invalidField", { field: name });
+  }
+  return { name, config };
+}
+
+/** 可缺省的字符串字段：缺省为空串，类型不对抛错。 */
+function optionalString(obj: Record<string, unknown>, field: string): string {
+  const value = obj[field];
+  if (value === undefined) return "";
+  if (typeof value !== "string") {
+    throw new McpJsonImportError("invalidField", { field });
+  }
+  return value;
 }
 
 function parseStringPairs(raw: unknown, field: string): PairRow[] {
@@ -165,35 +183,11 @@ export function parseMcpJsonSnippet(
     if (!isPlainObject(servers)) {
       throw new McpJsonImportError("invalidField", { field: "mcpServers" });
     }
-    const entries = Object.entries(servers);
-    if (entries.length === 0) {
-      throw new McpJsonImportError("emptyConfig");
-    }
-    if (entries.length > 1) {
-      throw new McpJsonImportError("multipleServers", { count: entries.length });
-    }
-    const [serverName, rawConfig] = entries[0]!;
-    if (!isPlainObject(rawConfig)) {
-      throw new McpJsonImportError("invalidField", { field: serverName });
-    }
-    name = serverName;
-    configObj = rawConfig;
+    ({ name, config: configObj } = singleServer(servers));
   } else if (looksLikeServerConfig(parsed)) {
     configObj = parsed;
   } else {
-    const entries = Object.entries(parsed);
-    if (entries.length === 0) {
-      throw new McpJsonImportError("emptyConfig");
-    }
-    if (entries.length > 1) {
-      throw new McpJsonImportError("multipleServers", { count: entries.length });
-    }
-    const [serverName, rawConfig] = entries[0]!;
-    if (!isPlainObject(rawConfig)) {
-      throw new McpJsonImportError("invalidField", { field: serverName });
-    }
-    name = serverName;
-    configObj = rawConfig;
+    ({ name, config: configObj } = singleServer(parsed));
   }
 
   // 兼容部分客户端使用 `serverUrl` / `httpUrl` 作为 HTTP 地址别名
@@ -225,21 +219,8 @@ export function parseMcpJsonSnippet(
   const url = hasUrl ? (rawUrl as string).trim() : "";
   const args = parseStringArray(configObj.args, "args");
 
-  let cwd = "";
-  if (configObj.cwd !== undefined) {
-    if (typeof configObj.cwd !== "string") {
-      throw new McpJsonImportError("invalidField", { field: "cwd" });
-    }
-    cwd = configObj.cwd;
-  }
-
-  let bearer = "";
-  if (configObj.bearer_token_env_var !== undefined) {
-    if (typeof configObj.bearer_token_env_var !== "string") {
-      throw new McpJsonImportError("invalidField", { field: "bearer_token_env_var" });
-    }
-    bearer = configObj.bearer_token_env_var;
-  }
+  const cwd = optionalString(configObj, "cwd");
+  const bearer = optionalString(configObj, "bearer_token_env_var");
 
   const env = parseSecretPairs(configObj.env, "env", storedEnvKeys);
   const pass = parseEnvPassThrough(configObj.env_vars);
@@ -331,16 +312,8 @@ export function formatMcpFormToJson(params: {
   if (params.transport === "http") {
     body.url = params.url.trim() || "https://example.com/mcp";
     if (params.bearer.trim()) body.bearer_token_env_var = params.bearer.trim();
-    const headerRecord: Record<string, string | null> = {};
-    for (const row of params.headers) {
-      const key = row.key.trim();
-      if (!key) continue;
-      headerRecord[key] =
-        row.stored !== undefined && row.stored === key && row.value === ""
-          ? null
-          : row.value;
-    }
-    if (Object.keys(headerRecord).length) body.http_headers = headerRecord;
+    const headerRecord = secretRowsToRecord(params.headers);
+    if (headerRecord) body.http_headers = headerRecord;
     const envHeaderRecord: Record<string, string> = {};
     for (const row of params.envHeaders) {
       const key = row.key.trim();
@@ -352,16 +325,8 @@ export function formatMcpFormToJson(params: {
     body.command = params.command.trim() || "npx";
     if (params.args.length) body.args = params.args;
     if (params.cwd.trim()) body.cwd = params.cwd.trim();
-    const envRecord: Record<string, string | null> = {};
-    for (const row of params.env) {
-      const key = row.key.trim();
-      if (!key) continue;
-      envRecord[key] =
-        row.stored !== undefined && row.stored === key && row.value === ""
-          ? null
-          : row.value;
-    }
-    if (Object.keys(envRecord).length) body.env = envRecord;
+    const envRecord = secretRowsToRecord(params.env);
+    if (envRecord) body.env = envRecord;
     const passed = params.pass.map((item) => item.trim()).filter(Boolean);
     if (passed.length) body.env_vars = passed;
   }

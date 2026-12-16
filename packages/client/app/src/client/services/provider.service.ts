@@ -33,7 +33,7 @@ const PROVIDER_ERROR_KEYS: Record<ProviderErrorCode, string> = {
   nameDuplicate: "settings.providers.errors.nameDuplicate",
   baseUrlInvalid: "settings.providers.errors.baseUrlInvalid",
   apiKeyMissing: "settings.providers.errors.apiKeyMissing",
-  modelRequired: "settings.providers.editor.modelRequired",
+  modelRequired: "settings.providers.errors.modelRequired",
   settingsRejected: "settings.providers.errors.settingsRejected",
   discoveryFailed: "settings.providers.errors.discoveryFailed",
   unavailable: "settings.providers.errors.unavailable",
@@ -44,7 +44,7 @@ export function localizeProviderError(
   error: unknown,
   t: (key: string, params?: Record<string, unknown>) => string,
 ): string {
-  if (error instanceof ProviderError) return t(PROVIDER_ERROR_KEYS[error.code], { name: error.detail, detail: error.detail })
+  if (error instanceof ProviderError) return t(PROVIDER_ERROR_KEYS[error.code], { detail: error.detail })
   return error instanceof Error ? error.message : String(error)
 }
 

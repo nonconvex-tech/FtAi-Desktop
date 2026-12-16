@@ -3,7 +3,6 @@ import {
   memo,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -29,7 +28,6 @@ import {
   IconLayoutSidebar,
   IconLayoutSidebarRight,
   IconLineHeight,
-  IconLoader2,
   IconPencil,
   IconRefresh,
   IconSearch,
@@ -66,11 +64,16 @@ import { isDocumentPreviewPath } from "@/lib/document-preview";
 import { isCsvPreviewPath } from "@/lib/csv";
 import { revealInFileManagerKey } from "@/lib/reveal-label";
 import { createColumnResize } from "@/lib/column-resize";
+import { cn } from "@/lib/utils";
 import {
   resolveTreeSidebarSide,
   type TreeSidebarPosition,
 } from "@/lib/change-view-options";
+import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
+import { Input } from "../ui/Input";
+import { Spinner } from "../ui/Spinner";
+import { StatusDot } from "../ui/StatusDot";
 import { ColResizeHandle } from "../ui/ColResizeHandle";
 import { SplitButton } from "../ui/SplitButton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
@@ -79,6 +82,8 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
@@ -111,7 +116,7 @@ import {
 } from "./CodeEditor";
 import { CsvPreview } from "./CsvPreview";
 import { DocumentPreview } from "./DocumentPreview";
-import { AudioPreview, VideoPreview } from "./MediaPreview";
+import { AudioPreview, VideoPreview, formatFileSize } from "./MediaPreview";
 import { FileEmptyState, FileFallbackActions } from "./FileEmptyState";
 
 const POSITION_CHOICES: { value: TreeSidebarPosition; labelKey: string }[] = [
@@ -133,26 +138,6 @@ function fileBreadcrumbs(path: string, cwd?: string) {
         ];
   const fileName = segments.pop() ?? normalized;
   return { directories: segments, fileName };
-}
-
-/** 按 MB/KB 换算（MB 保留 1 位小数、KB 取整），单位交给 Intl 按语言排版。 */
-function fileSizeLabel(
-  bytes: number,
-  n: ReturnType<typeof useCoreMessages>["n"],
-) {
-  if (bytes >= 1024 * 1024)
-    return n(Math.round((bytes / 1024 / 1024) * 10) / 10, {
-      style: "unit",
-      unit: "megabyte",
-      unitDisplay: "short",
-    });
-  if (bytes >= 1024)
-    return n(Math.round(bytes / 1024), {
-      style: "unit",
-      unit: "kilobyte",
-      unitDisplay: "short",
-    });
-  return n(bytes, { style: "unit", unit: "byte", unitDisplay: "short" });
 }
 
 /** 根据扩展名给出易读语言/格式标签，供文件名 HoverCard 展示。 */
@@ -185,10 +170,19 @@ function formatLabelForPath(path: string): string {
   return map[ext] ?? ext.toUpperCase();
 }
 
-// 整条路径按自然宽度左对齐；空间不足时外层 RTL 让省略号落在左侧，始终优先保留文件名，内层仍按原顺序排版。
-const truncateFromStart =
-  "min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-left [direction:rtl]";
-const truncateFromStartContent = "[direction:ltr] [unicode-bidi:isolate]";
+// 文件树行缩进：depth 从 0 起，目录箭头与文件图标共用同一起点。
+const treeIndent = (depth: number) => 6 + depth * 12;
+
+// 文件树行与搜索命中行共用的外壳；宽度写成 100% 减两侧外边距，是因为 button 不会自动撑满。
+const TREE_ROW =
+  "mx-1.5 flex h-7 w-[calc(100%-0.75rem)] min-w-0 items-center gap-1.5 rounded-lg text-xs focus-ring hover:bg-sidebar-row-fill/70";
+
+const INITIAL_MANUAL_SAVE: EditorManualSaveState = {
+  savesOnlyOnPress: false,
+  dirty: false,
+  saving: false,
+  hasConflict: false,
+};
 
 export const FilePanel = memo(function FilePanel({
   tab,
@@ -231,12 +225,7 @@ export const FilePanel = memo(function FilePanel({
     // 树内高亮（可以是目录）决定外部打开与新建目标，查看内容跟随文件选择
     [highlight, setHighlight] = useState<string | null>(null),
     [cursorInfo, setCursorInfo] = useState<EditorCursorInfo | null>(null),
-    [manualSave, setManualSave] = useState<EditorManualSaveState>({
-      savesOnlyOnPress: false,
-      dirty: false,
-      saving: false,
-      hasConflict: false,
-    }),
+    [manualSave, setManualSave] = useState<EditorManualSaveState>(INITIAL_MANUAL_SAVE),
     [treeSearchRequest, setTreeSearchRequest] = useState<{
       prefix: string;
       seq: number;
@@ -257,12 +246,7 @@ export const FilePanel = memo(function FilePanel({
     setHighlight(null);
     setCopiedPath(false);
     setCursorInfo(null);
-    setManualSave({
-      savesOnlyOnPress: false,
-      dirty: false,
-      saving: false,
-      hasConflict: false,
-    });
+    setManualSave(INITIAL_MANUAL_SAVE);
   }, [activated, reader, tab.path, tab.ownerId, cwd, refresh]);
   // 换文件回到默认视图，刷新与冲突重读保持当前视图。
   useEffect(() => setSource(false), [tab.path]);
@@ -277,22 +261,25 @@ export const FilePanel = memo(function FilePanel({
     return () => clearTimeout(timer);
   }, [copiedPath]);
 
+  // 只展开不收起：已展开时保持不变。
+  const openTree = useCallback(() => {
+    const scope = panels.find(tab.id);
+    if (!scope?.scope.treeOpen) panels.toggleTree(scope?.key);
+  }, [panels, tab.id]);
+
   // ⇧⌘F / Ctrl+Shift+F：打开文件树并聚焦搜索框，预填 `?` 进入全文搜索（对齐 Claude Desktop）
   useEffect(() => {
     if (!visible || !cwd) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === "f") {
         event.preventDefault();
-        const scopeKey = panels.find(tab.id)?.key;
-        if (!panels.find(tab.id)?.scope.treeOpen) {
-          panels.toggleTree(scopeKey);
-        }
+        openTree();
         setTreeSearchRequest((prev) => ({ prefix: "?", seq: prev.seq + 1 }));
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [visible, cwd, panels, tab.id]);
+  }, [visible, cwd, openTree]);
 
   const copyFilePath = useCallback(
     (targetPath: string) => {
@@ -313,7 +300,7 @@ export const FilePanel = memo(function FilePanel({
         () =>
           app.foundation.notices.showNotice("success", t("sidePanel.file.contentsCopied")),
         () =>
-          app.foundation.notices.showNotice("error", t("sidePanel.tabMenu.file.copyPathFailed")),
+          app.foundation.notices.showNotice("error", t("sidePanel.file.copyContentsFailed")),
       );
     },
     [app, t],
@@ -425,6 +412,7 @@ export const FilePanel = memo(function FilePanel({
       visible={visible}
       searchRequest={treeSearchRequest}
       onSelect={handleSelect}
+      highlight={highlight ?? tab.path}
       onHighlight={setHighlight}
       onCopyPath={copyFilePath}
       onRevealPath={revealFilePath}
@@ -456,26 +444,22 @@ export const FilePanel = memo(function FilePanel({
                   <button
                     type="button"
                     data-file-breadcrumb-content
-                    className={
-                      truncateFromStart +
-                      " soft-ring inline-flex max-w-full cursor-default items-center rounded-md px-1.5 py-0.5 hover:bg-sidebar-row-fill focus-visible:soft-ring-active"
-                    }
+                    className="focus-ring inline-flex min-w-0 max-w-full cursor-default items-center rounded-md px-1.5 py-0.5 hover:bg-sidebar-row-fill"
                   >
-                    <span className={truncateFromStartContent}>
-                      {crumbs.directories.map((segment, index) => (
-                        <span key={index + ":" + segment}>
-                          {index > 0 && (
-                            <span className="mx-1 text-muted-foreground/40">›</span>
-                          )}
-                          <span className="text-muted-foreground">{segment}</span>
-                        </span>
-                      ))}
-                      {crumbs.directories.length > 0 && (
-                        <span className="mx-1 text-muted-foreground/40">›</span>
-                      )}
-                      <span className="font-medium text-foreground">
-                        {crumbs.fileName}
+                    {/* 空间不足时只截断目录段，文件名始终完整保留 */}
+                    {crumbs.directories.length > 0 && (
+                      <span className="min-w-0 truncate text-muted-foreground">
+                        {crumbs.directories.map((segment, index) => (
+                          <span key={index + ":" + segment}>
+                            {index > 0 && <span className="mx-1 text-tertiary">›</span>}
+                            {segment}
+                          </span>
+                        ))}
+                        <span className="mx-1 text-tertiary">›</span>
                       </span>
+                    )}
+                    <span className="shrink-0 font-medium text-foreground">
+                      {crumbs.fileName}
                     </span>
                   </button>
                 </HoverCardTrigger>
@@ -494,31 +478,24 @@ export const FilePanel = memo(function FilePanel({
                       </span>
                     </div>
                     {showCodeEditor && (
-                      <span
-                        className={
-                          "shrink-0 rounded-full px-1.5 py-0.5 text-3xs font-medium " +
-                          (manualSave.savesOnlyOnPress
-                            ? "bg-warning/15 text-warning"
-                            : "bg-success/15 text-success")
-                        }
-                      >
+                      <Badge tone={manualSave.savesOnlyOnPress ? "warning" : "success"}>
                         {t(
                           manualSave.savesOnlyOnPress
                             ? "sidePanel.file.manualSaveMode"
                             : "sidePanel.file.autoSaveEnabled",
                         )}
-                      </span>
+                      </Badge>
                     )}
                   </div>
-                  <p className="text-selectable break-all rounded bg-muted/50 px-2 py-1 font-mono text-2xs text-muted-foreground">
+                  <p className="text-selectable break-all rounded bg-muted/50 px-2 py-1 font-mono text-xs text-muted-foreground">
                     {tab.path}
                   </p>
                   {snapshot?.exists && snapshot.isFile && (
-                    <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-2xs">
+                    <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
                       <div className="flex items-center justify-between gap-1">
                         <dt className="text-muted-foreground">{t("sidePanel.file.infoSize")}</dt>
                         <dd className="tabular-nums text-foreground">
-                          {fileSizeLabel(snapshot.sizeBytes, n)}
+                          {formatFileSize(snapshot.sizeBytes, n)}
                         </dd>
                       </div>
                       <div className="flex items-center justify-between gap-1">
@@ -553,38 +530,32 @@ export const FilePanel = memo(function FilePanel({
                   <div className="flex flex-wrap items-center gap-1 border-t border-border/60 pt-2">
                     <Button
                       variant="ghost"
-                      size="2xs"
-                      className="h-6 gap-1 px-1.5 text-2xs"
+                      size="xs"
                       onClick={() => copyFilePath(tab.path)}
                     >
                       {copiedPath ? (
-                        <IconCheck className="size-3 text-success" />
+                        <IconCheck className="text-success" />
                       ) : (
-                        <IconCopy className="size-3" />
+                        <IconCopy />
                       )}
                       {t(copiedPath ? "sidePanel.file.pathCopied" : "sidePanel.file.copyPath")}
                     </Button>
                     {cwd && (
                       <Button
                         variant="ghost"
-                        size="2xs"
-                        className="h-6 gap-1 px-1.5 text-2xs"
-                        onClick={() => {
-                          const scopeKey = panels.find(tab.id)?.key;
-                          if (!treeOpen) panels.toggleTree(scopeKey);
-                        }}
+                        size="xs"
+                        onClick={openTree}
                       >
-                        <IconFolder className="size-3" />
+                        <IconFolder />
                         {t("sidePanel.file.showInFileTree")}
                       </Button>
                     )}
                     <Button
                       variant="ghost"
-                      size="2xs"
-                      className="h-6 gap-1 px-1.5 text-2xs"
+                      size="xs"
                       onClick={() => revealFilePath(tab.path)}
                     >
-                      <IconFolderOpen className="size-3" />
+                      <IconFolderOpen />
                       {revealLabel}
                     </Button>
                   </div>
@@ -595,13 +566,7 @@ export const FilePanel = memo(function FilePanel({
             {showCodeEditor &&
               ((manualSave.savesOnlyOnPress && manualSave.dirty) ||
                 manualSave.hasConflict) && (
-                <span
-                  aria-hidden="true"
-                  className={
-                    "size-1.5 shrink-0 rounded-full " +
-                    (manualSave.hasConflict ? "bg-destructive" : "bg-primary")
-                  }
-                />
+                <StatusDot tone={manualSave.hasConflict ? "danger" : "info"} />
               )}
           </div>
         </div>
@@ -611,7 +576,7 @@ export const FilePanel = memo(function FilePanel({
             <div className="mr-1 flex items-center gap-1">
               <Button
                 variant="ghost"
-                size="2xs"
+                size="sm"
                 disabled={manualSave.saving}
                 onClick={() => editorRef.current?.discardChanges()}
               >
@@ -619,11 +584,11 @@ export const FilePanel = memo(function FilePanel({
               </Button>
               <Button
                 variant="default"
-                size="2xs"
+                size="sm"
                 disabled={manualSave.saving}
                 onClick={() => void editorRef.current?.saveNow()}
               >
-                {manualSave.saving && <IconLoader2 className="size-3 animate-spin" />}
+                {manualSave.saving && <Spinner />}
                 {t("sidePanel.file.saveFile")}
               </Button>
             </div>
@@ -634,14 +599,13 @@ export const FilePanel = memo(function FilePanel({
               <TooltipTrigger asChild>
                 <Button
                   variant="ghost"
-                  size="2xs"
-                  className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:bg-sidebar-row-fill hover:text-foreground"
+                  size="sm"
                   aria-label={previewToggle.label}
                   aria-pressed={source}
                   disabled={sourceHasPendingEdits}
                   onClick={() => setSource((value) => !value)}
                 >
-                  <previewToggle.Icon className="size-3.5" aria-hidden="true" />
+                  <previewToggle.Icon aria-hidden="true" />
                   <span>{previewToggle.text}</span>
                 </Button>
               </TooltipTrigger>
@@ -654,12 +618,12 @@ export const FilePanel = memo(function FilePanel({
               <TooltipTrigger asChild>
                 <Button
                   variant="ghost"
-                  size="icon-xs"
+                  size="icon-sm"
                   className="page-toolbar-button"
                   aria-label={t("sidePanel.file.findInFile")}
                   onClick={() => editorRef.current?.openFind()}
                 >
-                  <IconSearch className="size-3.5" />
+                  <IconSearch />
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="bottom">
@@ -675,7 +639,7 @@ export const FilePanel = memo(function FilePanel({
                   <DropdownMenuTrigger asChild>
                     <Button
                       variant="ghost"
-                      size="icon-xs"
+                      size="icon-sm"
                       className="page-toolbar-button"
                       aria-label={t("sidePanel.file.options")}
                     >
@@ -706,13 +670,13 @@ export const FilePanel = memo(function FilePanel({
                       editorRef.current?.openGoToLine();
                     }}
                   >
-                    <IconLineHeight className="text-muted-foreground" aria-hidden="true" />
+                    <IconLineHeight aria-hidden="true" />
                     <span>{t("sidePanel.file.goToLine")}</span>
                     <span className="ml-auto text-xs text-muted-foreground">⌃G</span>
                   </DropdownMenuItem>
                 )}
                 <DropdownMenuItem onSelect={() => copyFilePath(openTarget)}>
-                  <IconCopy className="text-muted-foreground" aria-hidden="true" />
+                  <IconCopy aria-hidden="true" />
                   {t("sidePanel.file.copyPath")}
                 </DropdownMenuItem>
                 {snapshot?.text !== null && snapshot?.text !== undefined && (
@@ -721,20 +685,20 @@ export const FilePanel = memo(function FilePanel({
                       copyFileContents(editorRef.current?.getText() ?? snapshot.text ?? "")
                     }
                   >
-                    <IconCopy className="text-muted-foreground" aria-hidden="true" />
+                    <IconCopy aria-hidden="true" />
                     {t("sidePanel.file.copyContents")}
                   </DropdownMenuItem>
                 )}
                 {tab.path && (
                   <DropdownMenuItem onSelect={() => setRefresh((v) => v + 1)}>
-                    <IconRefresh className="text-muted-foreground" aria-hidden="true" />
+                    <IconRefresh aria-hidden="true" />
                     {t("sidePanel.file.refresh")}
                   </DropdownMenuItem>
                 )}
                 <DropdownMenuSeparator />
                 <FileOpen path={openTarget} inMenu visible={visible} />
                 <DropdownMenuItem onSelect={() => revealFilePath(openTarget)}>
-                  <IconFolderOpen className="text-muted-foreground" aria-hidden="true" />
+                  <IconFolderOpen aria-hidden="true" />
                   {revealLabel}
                 </DropdownMenuItem>
                 {cwd && (
@@ -742,26 +706,28 @@ export const FilePanel = memo(function FilePanel({
                     <DropdownMenuSeparator />
                     <DropdownMenuSub>
                       <DropdownMenuSubTrigger>
-                        <TreeToggleIcon className="text-muted-foreground" aria-hidden="true" />
+                        <TreeToggleIcon aria-hidden="true" />
                         {t("sidePanel.fileTree.position")}
                       </DropdownMenuSubTrigger>
                       <DropdownMenuSubContent className="min-w-36">
-                        {POSITION_CHOICES.map((choice) => (
-                          <DropdownMenuItem
-                            key={choice.value}
-                            onSelect={() =>
-                              workbench.setOptions({
-                                ...options,
-                                fileTreePosition: choice.value,
-                              })
-                            }
-                          >
-                            <span>{t(choice.labelKey)}</span>
-                            {options.fileTreePosition === choice.value && (
-                              <IconCheck className="ml-auto size-3.5" />
-                            )}
-                          </DropdownMenuItem>
-                        ))}
+                        <DropdownMenuRadioGroup
+                          value={options.fileTreePosition}
+                          onValueChange={(value) =>
+                            workbench.setOptions({
+                              ...options,
+                              fileTreePosition: value as TreeSidebarPosition,
+                            })
+                          }
+                        >
+                          {POSITION_CHOICES.map((choice) => (
+                            <DropdownMenuRadioItem
+                              key={choice.value}
+                              value={choice.value}
+                            >
+                              {t(choice.labelKey)}
+                            </DropdownMenuRadioItem>
+                          ))}
+                        </DropdownMenuRadioGroup>
                       </DropdownMenuSubContent>
                     </DropdownMenuSub>
                   </>
@@ -775,18 +741,13 @@ export const FilePanel = memo(function FilePanel({
               <TooltipTrigger asChild>
                 <Button
                   variant="ghost"
-                  size="icon-xs"
-                  className={
-                    "shrink-0 " +
-                    (treeOpen
-                      ? "bg-accent/60 text-foreground"
-                      : "text-muted-foreground hover:text-foreground")
-                  }
+                  size="icon-sm"
+                  className="page-toolbar-button"
                   aria-pressed={treeOpen}
                   aria-label={treeLabel}
                   onClick={() => panels.toggleTree(panels.find(tab.id)?.key)}
                 >
-                  <TreeToggleIcon className="size-3.5" />
+                  <TreeToggleIcon />
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="bottom">{treeLabel}</TooltipContent>
@@ -801,7 +762,7 @@ export const FilePanel = memo(function FilePanel({
           {/* 文档预览排在过大/二进制之前：几十 MB 的 PDF 不走通用读取，否则永远到不了预览。 */}
           {!tab.path ? (
             <FileEmptyState>
-              <IconFolderOpen className="size-6 text-muted-foreground/50" />
+              <IconFolderOpen className="size-6 text-tertiary" />
               <p className="font-medium text-foreground">
                 {t("sidePanel.file.emptyTitle")}
               </p>
@@ -818,19 +779,19 @@ export const FilePanel = memo(function FilePanel({
               role="status"
               className="flex min-h-0 flex-1 items-center justify-center gap-2 text-xs text-muted-foreground"
             >
-              <IconLoader2 className="size-3.5 animate-spin" />
+              <Spinner />
               {t("sidePanel.file.loading")}
             </div>
           ) : row.error ? (
             <FileEmptyState>
-              <IconFileUnknown className="size-6 text-muted-foreground/50" />
+              <IconFileUnknown className="size-6 text-tertiary" />
               <p>{t("sidePanel.file.loadFailed")}</p>
             </FileEmptyState>
           ) : (
             snapshot &&
             (!snapshot.exists ? (
               <FileEmptyState>
-                <IconFileUnknown className="size-6 text-muted-foreground/50" />
+                <IconFileUnknown className="size-6 text-tertiary" />
                 <p>{t("sidePanel.file.notFound")}</p>
               </FileEmptyState>
             ) : snapshot.isDirectory ? (
@@ -845,7 +806,7 @@ export const FilePanel = memo(function FilePanel({
               <FileEmptyState>
                 <p>
                   {t("sidePanel.file.tooLarge", {
-                    size: fileSizeLabel(snapshot.sizeBytes, n),
+                    size: formatFileSize(snapshot.sizeBytes, n),
                   })}
                 </p>
                 <FileFallbackActions
@@ -928,12 +889,12 @@ export const FilePanel = memo(function FilePanel({
               ) : (
                 <>
                   {isReadOnlyLargeText && (
-                    <div className="shrink-0 border-b border-border/60 bg-muted/40 px-3 py-1 text-2xs text-muted-foreground">
+                    <div className="shrink-0 border-b border-border/60 bg-muted/40 px-3 py-1 text-xs text-muted-foreground">
                       {t("sidePanel.file.readOnlyLarge")}
                     </div>
                   )}
                   {csvReadOnlyEncoding && (
-                    <div className="shrink-0 border-b border-border/60 bg-muted/40 px-3 py-1 text-2xs text-muted-foreground">
+                    <div className="shrink-0 border-b border-border/60 bg-muted/40 px-3 py-1 text-xs text-muted-foreground">
                       {t("sidePanel.file.csv.readOnlyEncoding", {
                         encoding: (snapshot.textEncoding ?? "utf-8").toUpperCase(),
                       })}
@@ -952,7 +913,7 @@ export const FilePanel = memo(function FilePanel({
               )
             ) : (
               <FileEmptyState>
-                <IconFileUnknown className="size-6 text-muted-foreground/50" />
+                <IconFileUnknown className="size-6 text-tertiary" />
                 <p className="font-medium text-foreground">{t(unsupportedMessageKey)}</p>
                 <p>{t("sidePanel.file.openExternalHint")}</p>
                 <FileFallbackActions
@@ -981,6 +942,7 @@ const emptyFileStore = createStore(() => ({
 type OpenTarget = Awaited<
   ReturnType<ReactWorkbench["services"]["launcher"]["targets"]>
 >[number];
+const FILE_MANAGER_IDS = new Set(["finder", "explorer", "fileManager"]);
 // 标签菜单先收起、再执行动作，避免菜单退场与系统窗口争抢焦点。
 const MENU_ACTION_DELAY_MS = 150;
 
@@ -1037,7 +999,6 @@ export const FileOpen = memo(function FileOpen({
       active = false;
     };
   }, [workbench, path, wanted, attempt]);
-  const FILE_MANAGER_IDS = new Set(["finder", "explorer", "fileManager"]);
   const visibleTargets = inMenu
     ? targets
     : targets.filter((target) => !FILE_MANAGER_IDS.has(target.id));
@@ -1070,12 +1031,11 @@ export const FileOpen = memo(function FileOpen({
   const choices =
     status === "loading" ? (
       <DropdownMenuItem disabled>
-        {!inMenu && <IconLoader2 className="animate-spin" />}
+        {!inMenu && <Spinner />}
         {t("workspaceOpen.loading")}
       </DropdownMenuItem>
     ) : status === "failed" ? (
       <DropdownMenuItem
-        className="cursor-pointer"
         onSelect={() => setAttempt((value) => value + 1)}
       >
         {t("workspaceOpen.loadFailed")}
@@ -1083,12 +1043,13 @@ export const FileOpen = memo(function FileOpen({
     ) : !visibleTargets.length ? (
       <DropdownMenuItem disabled>{t("workspaceOpen.empty")}</DropdownMenuItem>
     ) : (
-      visibleTargets.map((target) => {
+      <DropdownMenuRadioGroup value={selected?.id ?? ""}>
+      {visibleTargets.map((target) => {
         const Fallback = fallbackOpenIcon(target.kind);
         return (
-          <DropdownMenuItem
+          <DropdownMenuRadioItem
             key={target.id}
-            className="cursor-pointer"
+            value={target.id}
             onSelect={() => {
               if (inMenu) setTimeout(() => openIn(target), MENU_ACTION_DELAY_MS);
               else openIn(target);
@@ -1105,16 +1066,16 @@ export const FileOpen = memo(function FileOpen({
               !inMenu && <Fallback />
             )}
             <span className="truncate">{target.label}</span>
-            {selected?.id === target.id && <IconCheck className="ml-auto" />}
-          </DropdownMenuItem>
+          </DropdownMenuRadioItem>
         );
-      })
+      })}
+      </DropdownMenuRadioGroup>
     );
   if (inMenu)
     return (
       <DropdownMenuSub open={open} onOpenChange={setOpen}>
         <DropdownMenuSubTrigger>
-          <IconAppWindow className="text-muted-foreground" aria-hidden="true" />
+          <IconAppWindow aria-hidden="true" />
           {t("sidePanel.tabMenu.file.openWith")}
         </DropdownMenuSubTrigger>
         <DropdownMenuSubContent className="min-w-44">{choices}</DropdownMenuSubContent>
@@ -1130,16 +1091,16 @@ export const FileOpen = memo(function FileOpen({
       <Tooltip>
         <TooltipTrigger asChild>
           <Button
-            variant="ghost"
-            size="icon-xs"
-            className="file-open-split-main window-no-drag w-auto gap-1.5 border border-input px-2.5 text-xs text-foreground hover:text-foreground"
+            variant="outline"
+            size="sm"
+            className="window-no-drag"
             aria-label={primaryLabel}
             disabled={loading || !selected || !!opening}
             onMouseDown={(event) => event.stopPropagation()}
             onClick={() => selected && openIn(selected)}
           >
             {loading || opening ? (
-              <IconLoader2 className="animate-spin" />
+              <Spinner />
             ) : selected?.icon ? (
               <img
                 src={selected.icon}
@@ -1168,14 +1129,14 @@ export const FileOpen = memo(function FileOpen({
             >
               <DropdownMenuTrigger asChild>
                 <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  className="file-open-split-trigger window-no-drag w-6 border border-input px-0 pr-0.5 icon-button-tertiary data-[state=open]:bg-sidebar-row-fill"
+                  variant="outline"
+                  size="icon-sm"
+                  className="window-no-drag"
                   aria-label={t("workspaceOpen.chooseApplication")}
                   disabled={!!opening}
                   onMouseDown={(event) => event.stopPropagation()}
                 >
-                  <IconChevronDown className="size-3" />
+                  <IconChevronDown />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent
@@ -1187,7 +1148,6 @@ export const FileOpen = memo(function FileOpen({
                 {choices}
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
-                  className="cursor-pointer"
                   onSelect={() =>
                     void app.content
                       .revealFile(path)
@@ -1378,6 +1338,7 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
   open,
   position = "right",
   selected,
+  highlight,
   visible,
   searchRequest,
   onSelect,
@@ -1389,6 +1350,8 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
   open: boolean;
   position?: "left" | "right";
   selected?: string;
+  /** 树内当前高亮（可以是目录），由文件面板持有。 */
+  highlight?: string;
   visible: boolean;
   searchRequest?: { prefix: string; seq: number };
   onSelect(path: string, line?: number): void;
@@ -1410,18 +1373,15 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
     host = useRef<HTMLDivElement>(null),
     filterInputRef = useRef<HTMLInputElement>(null),
     inlineInputRef = useRef<HTMLInputElement>(null),
-    visibleRef = useRef(visible),
     hasSearchedRef = useRef(false),
     [panelWidth, setPanelWidth] = useState(0),
     size = useStore(workbench.store, (s) => s.treeWidth),
-    [highlight, setHighlight] = useState(selected),
     rowTooltip = useTreeRowTooltip();
 
   // 对齐 Claude Desktop：以 `?` 开头自动切入工作区全文内容搜索，否则做文件名模糊筛选
   const isContentMode = query.startsWith("?");
   const effectiveQuery = isContentMode ? query.slice(1).trim() : query.trim();
 
-  visibleRef.current = visible;
   const activated = visible || hasBeenVisible;
   useEffect(() => {
     if (visible && !hasBeenVisible) setHasBeenVisible(true);
@@ -1448,7 +1408,6 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
   useEffect(() => {
     if (!visible) rowTooltip.clear();
   }, [visible, rowTooltip.clear]);
-  useEffect(() => setHighlight(selected), [selected]);
 
   useEffect(() => {
     if (!activated) return;
@@ -1506,20 +1465,17 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
     });
   }, [inlineEditSessionKey]);
 
+  // 树宽要在父容器宽度内让出内容区，只能在父容器可见（宽度非 0）时测量。
   useEffect(() => {
-    const n = host.current?.parentElement;
-    if (!n) return;
-    const observer = new ResizeObserver(() => {
-      if (visibleRef.current && n.clientWidth > 0) setPanelWidth(n.clientWidth);
-    });
-    observer.observe(n);
-    if (visibleRef.current && n.clientWidth > 0) setPanelWidth(n.clientWidth);
+    const parent = host.current?.parentElement;
+    if (!parent || !visible) return;
+    const measure = () => {
+      if (parent.clientWidth > 0) setPanelWidth(parent.clientWidth);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(parent);
     return () => observer.disconnect();
-  }, []);
-
-  useEffect(() => {
-    const n = host.current?.parentElement;
-    if (visible && n && n.clientWidth > 0) setPanelWidth(n.clientWidth);
   }, [visible]);
 
   const max =
@@ -1528,9 +1484,7 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
         : TREE_MAX_WIDTH,
     rendered = Math.min(size, max);
   const latest = useRef({ rendered, max });
-  useLayoutEffect(() => {
-    latest.current = { rendered, max };
-  });
+  latest.current = { rendered, max };
 
   const handleEdge = position === "left" ? "right" : "left";
   const resize = useMemo(
@@ -1630,7 +1584,7 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
       role="status"
       className="flex items-center justify-center gap-2 py-6 text-xs text-muted-foreground"
     >
-      <IconLoader2 className="size-3.5 animate-spin" />
+      <Spinner />
       {t(key)}
     </div>
   );
@@ -1638,12 +1592,10 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
   const revealLabel = t(revealInFileManagerKey());
   const isBusySearching = isContentMode ? state.contentSearching : state.searching;
   const inlineInputRow = (depth: number, placeholderKey: string) => (
-    <div
-      className="mx-1.5 my-0.5 flex h-7 items-center gap-1.5 rounded-lg bg-sidebar-row-fill pr-1.5"
-      style={{ paddingLeft: 6 + depth * 12 }}
-    >
-      <input
+    <div className="mx-1.5 my-0.5 pr-1.5" style={{ paddingLeft: treeIndent(depth) }}>
+      <Input
         ref={inlineInputRef}
+        size="sm"
         type="text"
         value={inlineEdit?.value ?? ""}
         disabled={busyAction}
@@ -1661,7 +1613,6 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
         }}
         onBlur={() => setInlineEdit(null)}
         placeholder={t(placeholderKey)}
-        className="h-6 w-full rounded bg-background px-1.5 text-xs text-foreground outline-none ring-1 ring-border"
       />
     </div>
   );
@@ -1707,14 +1658,13 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
 
         {/* 单一静默搜索框（对齐 Claude Desktop："Filter, or ? to search in files"） */}
         <div className="shrink-0 px-2 pb-1.5 pt-2">
-          <div className="flex h-7 w-full items-center gap-1.5 rounded-lg bg-sidebar-row-fill px-2 text-xs transition-colors focus-within:bg-background focus-within:ring-1 focus-within:ring-border">
-            {isBusySearching ? (
-              <IconLoader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground/70" />
-            ) : (
-              <IconSearch className="size-3.5 shrink-0 text-muted-foreground/60" />
-            )}
-            <input
+          <div className="relative">
+            <span className="pointer-events-none absolute left-2.5 top-1/2 flex -translate-y-1/2 text-muted-foreground">
+              {isBusySearching ? <Spinner /> : <IconSearch className="size-3.5" />}
+            </span>
+            <Input
               ref={filterInputRef}
+              size="sm"
               type="text"
               value={query}
               spellCheck={false}
@@ -1728,43 +1678,41 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
               }}
               placeholder={t("sidePanel.fileTree.filterOrSearchContent")}
               aria-label={t("sidePanel.fileTree.filter")}
-              className="min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
+              className={cn("pl-8", (isContentMode || query) && "pr-14")}
             />
-            {isContentMode && (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    aria-pressed={caseSensitive}
-                    aria-label={t("sidePanel.fileTree.caseSensitive")}
-                    className={
-                      "inline-flex h-5 items-center justify-center rounded px-1 font-mono text-3xs font-medium transition-colors " +
-                      (caseSensitive
-                        ? "bg-foreground/12 text-foreground"
-                        : "text-muted-foreground hover:text-foreground")
-                    }
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => setCaseSensitive((v) => !v)}
-                  >
-                    Aa
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="bottom">
-                  {t("sidePanel.fileTree.caseSensitive")}
-                </TooltipContent>
-              </Tooltip>
-            )}
-            {query && (
-              <button
-                type="button"
-                className="inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
-                aria-label={t("sidePanel.browser.find.close")}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => setQuery("")}
-              >
-                <IconX className="size-3" />
-              </button>
-            )}
+            <div className="absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5">
+              {isContentMode && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant={caseSensitive ? "secondary" : "ghost"}
+                      size="xs"
+                      aria-pressed={caseSensitive}
+                      aria-label={t("sidePanel.fileTree.caseSensitive")}
+                      className="px-1 font-mono"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => setCaseSensitive((v) => !v)}
+                    >
+                      Aa
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom">
+                    {t("sidePanel.fileTree.caseSensitive")}
+                  </TooltipContent>
+                </Tooltip>
+              )}
+              {query && (
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={t("sidePanel.browser.find.close")}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setQuery("")}
+                >
+                  <IconX />
+                </Button>
+              )}
+            </div>
           </div>
         </div>
 
@@ -1795,12 +1743,12 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
                           <button
                             type="button"
                             data-tree-tooltip={file.path}
-                            className="flex h-6.5 w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left text-2xs font-medium text-foreground hover:bg-sidebar-row-fill"
+                            className="flex h-6.5 w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left text-xs font-medium text-foreground hover:bg-sidebar-row-fill"
                             onClick={() => onSelect(file.fullPath, file.matches[0]?.line)}
                           >
                             <FileTypeIcon name={file.fileName} />
                             <span className="min-w-0 flex-1 truncate">{file.fileName}</span>
-                            <span className="shrink-0 tabular-nums text-muted-foreground/65">
+                            <span className="shrink-0 tabular-nums text-muted-foreground">
                               {file.matches.length}
                             </span>
                           </button>
@@ -1820,9 +1768,9 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
                                   type="button"
                                   role="treeitem"
                                   onClick={() => onSelect(file.fullPath, hit.line)}
-                                  className="flex w-full min-w-0 items-baseline gap-1.5 rounded-md px-1.5 py-0.5 text-left font-mono text-3xs text-muted-foreground hover:bg-sidebar-row-fill hover:text-foreground"
+                                  className="flex w-full min-w-0 items-baseline gap-1.5 rounded-md px-1.5 py-0.5 text-left font-mono text-xs text-muted-foreground hover:bg-sidebar-row-fill hover:text-foreground"
                                 >
-                                  <span className="shrink-0 tabular-nums text-muted-foreground/55">
+                                  <span className="shrink-0 tabular-nums text-tertiary">
                                     :{hit.line}
                                   </span>
                                   <span className="min-w-0 truncate">
@@ -1860,7 +1808,7 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
                         role="treeitem"
                         data-tree-tooltip={hit.path}
                         onClick={() => onSelect(hit.fullPath)}
-                        className="mx-1.5 flex h-7 w-[calc(100%-0.75rem)] min-w-0 items-center gap-1.5 rounded-lg px-2 text-xs soft-ring hover:bg-sidebar-row-fill focus-visible:soft-ring-active"
+                        className={TREE_ROW + " px-2"}
                       >
                         <FileTypeIcon name={hit.fileName} />
                         <span className="min-w-0 truncate text-left">
@@ -1920,14 +1868,14 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
                                 aria-selected={entry.path === highlight}
                                 aria-expanded={entry.isDir ? expanded : undefined}
                                 className={
-                                  "mx-1.5 flex h-7 w-[calc(100%-0.75rem)] min-w-0 items-center gap-1.5 rounded-lg pr-2 text-xs soft-ring focus-visible:soft-ring-active " +
+                                  TREE_ROW +
+                                  " pr-2 " +
                                   (entry.path === highlight
                                     ? "bg-sidebar-row-fill font-medium text-foreground"
-                                    : "text-muted-foreground hover:bg-sidebar-row-fill/70 hover:text-foreground")
+                                    : "text-muted-foreground hover:text-foreground")
                                 }
-                                style={{ paddingLeft: 6 + depth * 12 }}
+                                style={{ paddingLeft: treeIndent(depth) }}
                                 onClick={() => {
-                                  setHighlight(entry.path);
                                   onHighlight?.(entry.path);
                                   if (entry.isDir) void tree?.toggle(entry.path);
                                   else onSelect(entry.path);
@@ -1956,14 +1904,14 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
                                   <>
                                     <IconChevronRight
                                       className={
-                                        "size-3 shrink-0 text-muted-foreground/55 transition-transform " +
+                                        "size-3 shrink-0 text-tertiary transition-transform " +
                                         (expanded ? "rotate-90" : "")
                                       }
                                     />
                                     {expanded ? (
-                                      <IconFolderOpen className="size-3.5 shrink-0 text-muted-foreground/80" />
+                                      <IconFolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
                                     ) : (
-                                      <IconFolder className="size-3.5 shrink-0 text-muted-foreground/80" />
+                                      <IconFolder className="size-3.5 shrink-0 text-muted-foreground" />
                                     )}
                                   </>
                                 ) : (
@@ -1972,12 +1920,12 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
                                     <FileTypeIcon name={entry.name} />
                                   </>
                                 )}
-                                <span className="min-w-0 truncate">{name.stem}</span>
-                                {name.suffix && (
-                                  <span className="-ml-1.5 shrink-0">{name.suffix}</span>
-                                )}
+                                <span className="flex min-w-0">
+                                  <span className="truncate">{name.stem}</span>
+                                  {name.suffix && <span className="shrink-0">{name.suffix}</span>}
+                                </span>
                                 {expanded && state.loading.has(entry.path) && (
-                                  <IconLoader2 className="size-3 shrink-0 animate-spin text-muted-foreground/60" />
+                                  <Spinner />
                                 )}
                               </button>
                             </ContextMenuTrigger>
@@ -1989,7 +1937,7 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
                                       void startCreate("newFile", entry.path, depth + 1)
                                     }
                                   >
-                                    <IconFilePlus className="size-3.5 text-muted-foreground" />
+                                    <IconFilePlus />
                                     {t("sidePanel.fileTree.newFile")}
                                   </ContextMenuItem>
                                   <ContextMenuItem
@@ -1997,7 +1945,7 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
                                       void startCreate("newFolder", entry.path, depth + 1)
                                     }
                                   >
-                                    <IconFolderPlus className="size-3.5 text-muted-foreground" />
+                                    <IconFolderPlus />
                                     {t("sidePanel.fileTree.newFolder")}
                                   </ContextMenuItem>
                                   <ContextMenuSeparator />
@@ -2013,27 +1961,27 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
                                   })
                                 }
                               >
-                                <IconPencil className="size-3.5 text-muted-foreground" />
+                                <IconPencil />
                                 {t("sidePanel.fileTree.rename")}
                               </ContextMenuItem>
                               {onCopyPath && (
                                 <ContextMenuItem onSelect={() => onCopyPath(entry.path)}>
-                                  <IconCopy className="size-3.5 text-muted-foreground" />
+                                  <IconCopy />
                                   {t("sidePanel.file.copyPath")}
                                 </ContextMenuItem>
                               )}
                               {onRevealPath && (
                                 <ContextMenuItem onSelect={() => onRevealPath(entry.path)}>
-                                  <IconFolderOpen className="size-3.5 text-muted-foreground" />
+                                  <IconFolderOpen />
                                   {revealLabel}
                                 </ContextMenuItem>
                               )}
                               <ContextMenuSeparator />
                               <ContextMenuItem
-                                className="text-destructive focus:text-destructive"
+                                variant="destructive"
                                 onSelect={() => setTrashTarget(entry)}
                               >
-                                <IconTrash className="size-3.5" />
+                                <IconTrash />
                                 {t("sidePanel.fileTree.delete")}
                               </ContextMenuItem>
                             </ContextMenuContent>
@@ -2053,8 +2001,8 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
 
                         {expanded && state.failed.has(entry.path) && (
                           <p
-                            className="py-1 pr-2 text-2xs text-destructive/80"
-                            style={{ paddingLeft: 8 + (depth + 1) * 12 }}
+                            className="py-1 pr-2 text-xs text-destructive"
+                            style={{ paddingLeft: treeIndent(depth + 1) }}
                           >
                             {t("sidePanel.fileTree.loadFailed")}
                           </p>
@@ -2074,16 +2022,16 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
           </ContextMenuTrigger>
           <ContextMenuContent className="w-44">
             <ContextMenuItem onSelect={() => void startCreate("newFile", cwd, 0)}>
-              <IconFilePlus className="size-3.5 text-muted-foreground" />
+              <IconFilePlus />
               {t("sidePanel.fileTree.newFile")}
             </ContextMenuItem>
             <ContextMenuItem onSelect={() => void startCreate("newFolder", cwd, 0)}>
-              <IconFolderPlus className="size-3.5 text-muted-foreground" />
+              <IconFolderPlus />
               {t("sidePanel.fileTree.newFolder")}
             </ContextMenuItem>
             <ContextMenuSeparator />
             <ContextMenuItem onSelect={() => void tree?.refreshAll()}>
-              <IconRefresh className="size-3.5 text-muted-foreground" />
+              <IconRefresh />
               {t("sidePanel.file.refresh")}
             </ContextMenuItem>
           </ContextMenuContent>
@@ -2097,7 +2045,7 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
           if (!next) setTrashTarget(null);
         }}
       >
-        <DialogContent className="max-w-sm">
+        <DialogContent size="sm">
           <DialogHeader>
             <DialogTitle>{t("sidePanel.fileTree.deleteTitle")}</DialogTitle>
             <DialogDescription>
@@ -2109,7 +2057,7 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
           <DialogFooter>
             <Button
               variant="outline"
-              size="sm"
+              size="lg"
               disabled={busyAction}
               onClick={() => setTrashTarget(null)}
             >
@@ -2117,7 +2065,7 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
             </Button>
             <Button
               variant="destructive"
-              size="sm"
+              size="lg"
               disabled={busyAction}
               onClick={() => void confirmTrash()}
             >

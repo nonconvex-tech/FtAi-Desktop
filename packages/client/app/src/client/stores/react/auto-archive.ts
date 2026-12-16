@@ -1,5 +1,6 @@
 import { createStore } from 'zustand/vanilla'
 import { logger } from '@/lib/logger'
+import type { Session } from '@/types'
 import { endedInError, isUnread } from '@/lib/sidebar-sessions'
 import type { ReactWorkspace } from './workspace'
 import type { createSessionOperations } from './session-operations'
@@ -58,28 +59,30 @@ export function createAutoArchive(
       return 0
     }
   }
+  /** 单个会话此刻是否该归档；开关关闭时一律不该。 */
+  function eligible(s: Session, now: number) {
+    const days = store.getState().days
+    return (
+      !!days &&
+      s.updatedAt < now - days * DAY &&
+      !s.pinned &&
+      s.id !== workspace.store.getState().currentSessionId &&
+      s.device === undefined &&
+      !s.worktreeCreationFailure &&
+      !isUnread(s.readState) &&
+      !endedInError(s.readState) &&
+      !host.busy(s.id) &&
+      !host.asking(s.id) &&
+      operations.canOperate(s.id, 'archive')
+    )
+  }
   /** 这一刻该归档的会话，最久没动的在前。 */
   function candidates(now: number) {
-    const days = store.getState().days
-    if (!days) return []
-    const state = workspace.store.getState(),
-      before = now - days * DAY
+    const sessions = workspace.store.getState().sessions
     return workspace
       .visibleIds()
-      .map((id) => state.sessions.get(id)!)
-      .filter(
-        (s) =>
-          s.updatedAt < before &&
-          !s.pinned &&
-          s.id !== state.currentSessionId &&
-          s.device === undefined &&
-          !s.worktreeCreationFailure &&
-          !isUnread(s.readState) &&
-          !endedInError(s.readState) &&
-          !host.busy(s.id) &&
-          !host.asking(s.id) &&
-          operations.canOperate(s.id, 'archive')
-      )
+      .map((id) => sessions.get(id)!)
+      .filter((s) => eligible(s, now))
       .sort((a, b) => a.updatedAt - b.updatedAt)
       .slice(0, PER_RUN)
   }
@@ -91,7 +94,7 @@ export function createAutoArchive(
       for (const session of candidates(now)) {
         if (disposed || !store.getState().days) break
         // 排队期间状态可能变了（用户打开了它、它开始运行），归档前再按同样的条件核对一次
-        if (!candidates(now).some((s) => s.id === session.id)) continue
+        if (!eligible(session, now)) continue
         if (await operations.archive(session.id, false, { unattended: true })) archived++
       }
       if (archived) logger.info('[react:auto-archive] archived inactive chats', { archived })

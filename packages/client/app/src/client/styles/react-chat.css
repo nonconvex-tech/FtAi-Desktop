@@ -5,8 +5,8 @@
 .chat-summary-card { position: absolute; top: 0.5rem; right: 0.75rem; z-index: 25; width: var(--chat-summary-width); max-width: calc(100% - 1.5rem); max-height: calc(100% - 1rem); overflow-y: auto; border-radius: var(--chat-summary-radius); background: var(--chat-summary-bg); box-shadow: var(--chat-summary-shadow); }
 .chat-summary-card > * + * { border-top: 1px solid var(--chat-summary-divider); }
 .chat-summary-section { padding: 0.5rem; }
-.chat-summary-section-head { display: flex; height: 1.5rem; align-items: center; gap: 0.375rem; padding-inline: 0.5rem; font-size: 0.71875rem; font-weight: 500; color: var(--muted-foreground); }
-.chat-summary-row { display: flex; height: 1.875rem; align-items: center; gap: 0.5rem; border-radius: 0.5rem; padding-inline: 0.5rem; font-size: 0.8125rem; }
+.chat-summary-section-head { display: flex; height: 1.5rem; align-items: center; gap: 0.375rem; padding-inline: 0.5rem; font-size: var(--text-xs); font-weight: 500; color: var(--muted-foreground); }
+.chat-summary-row { display: flex; height: 1.875rem; align-items: center; gap: 0.5rem; border-radius: 0.5rem; padding-inline: 0.5rem; font-size: var(--text-sm); }
 .chat-summary-row-label { min-width: 0; flex: 1 1 0%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 聊天区回复底部功能卡（产物卡、本轮改动卡、报告卡、限额/定时任务/会话卡）：
    浅色纯白配 9.5% 发丝框，深色抬升至 #1f1f1f 配 10% 描边，避免深色下沉入 #121212 主画布。 */
@@ -18,8 +18,6 @@
 .chat-output-divider-bottom { border-bottom: 1px solid var(--chat-output-divider); }
 .chat-output-report-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.75rem 1rem; border-bottom: 1px solid var(--chat-output-divider); }
 .chat-output-report-body { padding: 0.875rem 1rem; }
-.chat-output-card button.border-input { border-color: var(--settings-control-border); background: transparent; box-shadow: none; }
-.chat-output-card button.border-input:hover:not(:disabled) { border-color: var(--settings-control-border-hover); background: var(--settings-control-hover-bg); }
 /* 对话内行情卡片周期分段条：复用设置页胶囊轨道与浮起选中段 token，与 03b 纯白/深石墨卡片语言保持一致。 */
 .chat-stock-segmented { display: inline-flex; align-items: center; gap: 0.125rem; border-radius: 9999px; background: var(--settings-segmented-track-bg); padding: 0.125rem; }
 .chat-stock-segmented-item { height: 1.625rem; border-radius: 9999px; padding-inline: 0.625rem; font-size: var(--text-xs); font-weight: 500; color: var(--muted-foreground); }
@@ -33,7 +31,7 @@
 .react-chat-user .user-message-bubble { border-radius: var(--user-message-radius); }
 .react-chat-user .user-message-content { padding: var(--user-message-padding-y) var(--user-message-padding-x); }
 .react-chat-user .user-message-expand { padding: 0 var(--user-message-padding-x) var(--user-message-padding-y); }
-.react-chat-user .user-message-collapsed { max-height: 10.5rem; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, black 70%, transparent 100%); mask-image: linear-gradient(to bottom, black 70%, transparent 100%); }
+.react-chat-user .user-message-collapsed { max-height: 10.5rem; overflow: hidden; mask-image: linear-gradient(to bottom, black 70%, transparent 100%); }
 .react-chat-user .markdown-view p { margin: 0; }
 .react-chat-user .markdown-view p + p,
 .react-chat-user .markdown-view .markdown-html[data-block-kind="p"] + .markdown-html[data-block-kind="p"] > p:first-child { margin-top: 1.25rem; }
@@ -63,14 +61,15 @@
 .react-chat-selection ::selection { background: color-mix(in srgb, var(--primary) 40%, transparent); }
 
 .react-image-lightbox { background: transparent; border: 0; box-shadow: none; }
-/* 全局 * { cursor: default !important } 会盖掉 cursor-* 工具类，连子元素（img）一起逐个覆盖：
+/* 全局箭头光标（base 层）按元素逐个设置，不会从父元素继承，专用光标要连子元素（img）一起覆盖，不需要 !important：
    能点开灯箱的图用放大镜（对齐 Claude Code），灯箱放大后可拖动时用抓手、拖动中用握拳。 */
-.image-zoom-in, .image-zoom-in * { cursor: zoom-in !important; }
-.lightbox-viewport[data-pan="ready"], .lightbox-viewport[data-pan="ready"] * { cursor: grab !important; }
-.lightbox-viewport[data-pan="active"], .lightbox-viewport[data-pan="active"] * { cursor: grabbing !important; }
-/* 灯箱压在深色遮罩上：控件用 ghost 按钮换成浅色字，悬停只换底色与字色、不过渡（规范「hover 变色不做过渡」）。 */
-.lightbox-control { color: var(--lightbox-fg); }
-.lightbox-control:not(:disabled):is(:hover, :active) { background: var(--lightbox-control-hover-bg); color: var(--lightbox-fg-hover); }
+.image-zoom-in, .image-zoom-in * { cursor: zoom-in; }
+.lightbox-viewport[data-pan="ready"], .lightbox-viewport[data-pan="ready"] * { cursor: grab; }
+.lightbox-viewport[data-pan="active"], .lightbox-viewport[data-pan="active"] * { cursor: grabbing; }
+/* 可平移时由 data-pan 推出：禁掉触摸手势交给指针事件平移；拖动中不选中文字。 */
+.lightbox-viewport[data-pan] { touch-action: none; }
+.lightbox-viewport[data-pan="active"] { -webkit-user-select: none; user-select: none; }
+/* 灯箱压在深色遮罩上的页码说明；控件容器自带 dark 作用域，按钮直接用 ghost。 */
 .lightbox-caption { color: var(--lightbox-fg); font-size: var(--text-sm); line-height: var(--text-sm--line-height); }
 .lightbox-image { border-radius: var(--lightbox-image-radius); }
 /* 轨迹缩略图的悬停预览：图铺满卡片宽度，下面一行说明；透明图与竖图露出缩略图同色的底。 */
@@ -84,50 +83,29 @@
 .react-chat-composer-slot {
   transition: bottom var(--app-motion-duration) var(--app-motion-ease);
 }
-/* 居中抬升量取「视口中心微上移」与「为上方品牌标题保留 11.5rem 净空」中的较小值，窗口较矮或草稿变高时自动向底收敛不裁切。 */
-.react-chat-stage.is-intro-centered .react-chat-composer-slot {
-  bottom: calc(
-    0.25rem +
-    max(
-      0px,
-      min(
-        calc(50% - var(--chat-composer-height, 140px) * 0.5 - 3rem),
-        calc(100% - var(--chat-composer-height, 140px) - 11.5rem)
-      )
+/* 居中抬升量取「视口中心微上移」与「为上方品牌标题保留 11.5rem 净空」中的较小值，窗口较矮或草稿变高时自动向底收敛不裁切。
+   百分比在引用处按各自的包含块求值：输入框槽与占位块共用这一份公式。 */
+.react-chat-stage {
+  --chat-intro-lift: max(
+    0px,
+    min(
+      calc(50% - var(--chat-composer-height, 140px) * 0.5 - 3rem),
+      calc(100% - var(--chat-composer-height, 140px) - 11.5rem)
     )
   );
+}
+.react-chat-stage.is-intro-centered .react-chat-composer-slot {
+  bottom: calc(0.25rem + var(--chat-intro-lift));
 }
 .react-chat-stage.is-intro-centered .react-composer-occlusion::before {
   background: transparent;
 }
 .react-chat-intro-spacer {
-  height: calc(
-    0.25rem +
-    var(--chat-composer-height, 140px) +
-    max(
-      0px,
-      min(
-        calc(50% - var(--chat-composer-height, 140px) * 0.5 - 3rem),
-        calc(100% - var(--chat-composer-height, 140px) - 11.5rem)
-      )
-    )
-  );
+  height: calc(0.25rem + var(--chat-composer-height, 140px) + var(--chat-intro-lift));
 }
-/* 显隐只用透明度与指针，不碰 visibility：祖先（如完整视图下被遮住的对话区）设为 hidden 时首页要随之隐藏，
-   显式写 visible 会把它重新画出来。隐藏时的焦点与读屏由组件的 inert、aria-hidden 负责。 */
-.react-chat-intro {
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(0.5rem);
-  transition:
-    opacity var(--app-motion-duration) var(--app-motion-ease),
-    transform var(--app-motion-duration) var(--app-motion-ease);
-}
-.react-chat-intro.is-visible { opacity: 1; pointer-events: auto; transform: translateY(0); }
 @media (prefers-reduced-motion: reduce) {
   .react-chat-message-stage,
-  .react-chat-composer-slot,
-  .react-chat-intro { transition: none; }
+  .react-chat-composer-slot { transition: none; }
 }
 
 /* 消息区自绘滚动条：WebKit 原生滚动条的显隐切换不实时，隐藏后完全自绘。
@@ -169,27 +147,28 @@
 .chat-turn-rail-list { position: relative; display: flex; flex-direction: column; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
 /* 列表不画滚动条，溢出时上下渐隐提示还有更多。 */
 .chat-turn-rail-list[data-overflow] {
-  -webkit-mask-image: linear-gradient(to bottom, transparent, black 1.5rem, black calc(100% - 1.5rem), transparent);
   mask-image: linear-gradient(to bottom, transparent, black 1.5rem, black calc(100% - 1.5rem), transparent);
 }
-.chat-turn-rail-item { display: flex; flex-shrink: 0; align-items: center; width: 2.25rem; height: 0.625rem; cursor: pointer; }
-/* 横线满长 26px，平时缩成 6px；前后第 1、2、3 道分别 20、14、10px。 */
+.chat-turn-rail-item { display: flex; flex-shrink: 0; align-items: center; width: 2.25rem; height: 0.625rem; }
+/* 横线满长 --rail-full（无单位 px 数），平时缩成 6，前后第 1、2、3 道分别 20、14、10；各档只给 --rail-len。 */
 .chat-turn-rail-marker {
-  width: 1.625rem;
+  --rail-full: 26;
+  --rail-len: 6;
+  width: calc(var(--rail-full) * 1px);
   height: 0.125rem;
   border-radius: 999px;
   background: var(--muted-foreground);
   opacity: 0.4;
-  transform: scaleX(calc(6 / 26));
+  transform: scaleX(calc(var(--rail-len) / var(--rail-full)));
   transform-origin: left center;
   transition: transform 160ms ease-out;
 }
 .chat-turn-rail-item[aria-current="true"] .chat-turn-rail-marker { background: var(--foreground); opacity: 0.6; }
 /* 指针或焦点在导航条上时只突出指向的那道，正在看的几轮退回常态。 */
 .chat-turn-rail-list[data-pointed] .chat-turn-rail-item[aria-current="true"]:not([data-distance="0"]) .chat-turn-rail-marker { background: var(--muted-foreground); opacity: 0.4; }
-.chat-turn-rail-item[data-distance="3"] .chat-turn-rail-marker { transform: scaleX(calc(10 / 26)); }
-.chat-turn-rail-item[data-distance="2"] .chat-turn-rail-marker { transform: scaleX(calc(14 / 26)); }
-.chat-turn-rail-item[data-distance="1"] .chat-turn-rail-marker { transform: scaleX(calc(20 / 26)); }
+.chat-turn-rail-item[data-distance="3"] .chat-turn-rail-marker { --rail-len: 10; }
+.chat-turn-rail-item[data-distance="2"] .chat-turn-rail-marker { --rail-len: 14; }
+.chat-turn-rail-item[data-distance="1"] .chat-turn-rail-marker { --rail-len: 20; }
 .chat-turn-rail-item[data-distance="0"] .chat-turn-rail-marker { transform: none; background: var(--foreground); opacity: 1; }
 @media (prefers-reduced-motion: reduce) {
   .chat-turn-rail-marker { transition: none; }

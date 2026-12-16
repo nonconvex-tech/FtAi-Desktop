@@ -1,4 +1,4 @@
-import { fileIconHtml } from "./file-icon-html";
+import { fileIconHtml, strokeIconSvg } from "./file-icon-html";
 
 export type MarkdownLinkKind = "web" | "email" | "file" | "folder" | "link";
 
@@ -48,7 +48,7 @@ function markdownLinkKind(href: string): MarkdownLinkKind {
 }
 
 function linkIcon(content: string): string {
-  return `<svg class="markdown-link-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${content}</svg>`;
+  return strokeIconSvg("markdown-link-icon", content);
 }
 
 // 字形取自 Tabler outline（MIT，许可声明见 file-icon-html.ts）：world-map / mail / folder / link，
@@ -80,7 +80,7 @@ function editorLinkHref(destination: string): string {
  * 写法沿用 0.12，只是前缀不同：0.12 与 0.13.0 写下的是 `dsh-session:`，历史会话一直留着它，所以两种前缀都认，
  * 新写的只用 `ftai-session:`。
  */
-const SESSION_MENTION_SOURCE = String.raw`@\[((?:\\.|[^\\\]\n])*)\]\(((?:ftai|dsh)-session:[A-Za-z0-9_-]+)\)`;
+const SESSION_MENTION_SOURCE = String.raw`@\[(?<sessionLabel>(?:\\.|[^\\\]\n])*)\]\((?<sessionUri>(?:ftai|dsh)-session:[A-Za-z0-9_-]+)\)`;
 const SESSION_REFERENCE_SCHEME = "ftai-session:";
 
 /** 会话 id 的 JSON 文本按 UTF-8 做 base64url（不补 `=`），与 0.12 的写法一致。 */
@@ -112,7 +112,7 @@ export function parseMarkdownEditorTokens(value: string): MarkdownEditorToken[] 
   // 会话、Skill、插件与数据提及都是不可编辑的整体 chip，必须先于普通链接匹配，避免被当作普通 Markdown 链接渲染。
   // 普通链接标签允许转义括号，文件名如 [id].ts 才能在编辑与历史中无损往返。
   const pattern = new RegExp(
-    `${SESSION_MENTION_SOURCE}|${String.raw`\[@([^\]\n]+)\]\(plugin:\/\/([^\n)]+)\)|\[\/([^\]\n]+)\]\(skill:\/\/([^\n)]+)\)|\[@([^\]\n]+)\]\(data:\/\/([^\n)]+)\)|(!?)\[((?:\\.|[^\]\\\n])+)\]\(([^\n)]+)\)`}`,
+    `${SESSION_MENTION_SOURCE}|${String.raw`\[@(?<pluginLabel>[^\]\n]+)\]\(plugin:\/\/(?<pluginId>[^\n)]+)\)|\[\/(?<skillLabel>[^\]\n]+)\]\(skill:\/\/(?<skillPath>[^\n)]+)\)|\[@(?<dataLabel>[^\]\n]+)\]\(data:\/\/(?<dataTarget>[^\n)]+)\)|(?<linkBang>!?)\[(?<linkLabel>(?:\\.|[^\]\\\n])+)\]\((?<linkTarget>[^\n)]+)\)`}`,
     "g",
   );
   let cursor = 0;
@@ -121,37 +121,27 @@ export function parseMarkdownEditorTokens(value: string): MarkdownEditorToken[] 
     const index = match.index ?? 0;
     if (index > cursor) tokens.push({ type: "text", value: value.slice(cursor, index) });
 
-    // 捕获组：1-2 会话提及，3-4 插件，5-6 Skill，7-8 数据，9-11 普通链接
-    if (match[1] !== undefined && match[2] !== undefined) {
-      const sessionId = sessionIdOfReferenceUri(match[2]);
+    const g = match.groups!;
+    if (g.sessionUri !== undefined) {
+      const sessionId = sessionIdOfReferenceUri(g.sessionUri);
       tokens.push(sessionId === null
         ? { type: "text", value: match[0] }
-        : { type: "sessionMention", label: match[1].replace(/\\(.)/g, "$1"), sessionId, serialized: match[0] });
-    } else if (match[3] !== undefined && match[4] !== undefined) {
-      tokens.push({
-        type: "plugin",
-        label: match[3],
-        pluginId: match[4],
-        serialized: match[0],
-      });
-    } else if (match[5] !== undefined && match[6] !== undefined) {
-      tokens.push({
-        type: "skill",
-        label: match[5],
-        skillPath: decodeSkillPath(match[6]),
-        serialized: match[0],
-      });
-    } else if (match[7] !== undefined && match[8] !== undefined) {
-      const target = parseDataMentionTarget(match[8]);
+        : { type: "sessionMention", label: g.sessionLabel.replace(/\\(.)/g, "$1"), sessionId, serialized: match[0] });
+    } else if (g.pluginId !== undefined) {
+      tokens.push({ type: "plugin", label: g.pluginLabel, pluginId: g.pluginId, serialized: match[0] });
+    } else if (g.skillPath !== undefined) {
+      tokens.push({ type: "skill", label: g.skillLabel, skillPath: decodeSkillPath(g.skillPath), serialized: match[0] });
+    } else if (g.dataTarget !== undefined) {
+      const target = parseDataMentionTarget(g.dataTarget);
       tokens.push(target
-        ? { type: "dataMention", label: match[7], ...target, serialized: match[0] }
+        ? { type: "dataMention", label: g.dataLabel, ...target, serialized: match[0] }
         : { type: "text", value: match[0] });
-    } else if (match[9] === "!") {
+    } else if (g.linkBang === "!") {
       tokens.push({ type: "text", value: match[0] });
     } else {
-      const href = editorLinkHref(match[11] ?? "");
+      const href = editorLinkHref(g.linkTarget);
       tokens.push(href
-        ? { type: "link", label: (match[10] ?? "").replace(/\\([\\[\]])/g, "$1"), href, serialized: match[0] }
+        ? { type: "link", label: g.linkLabel.replace(/\\([\\[\]])/g, "$1"), href, serialized: match[0] }
         : { type: "text", value: match[0] });
     }
     cursor = index + match[0].length;
@@ -259,51 +249,43 @@ export function createMarkdownEditorLink(token: Extract<MarkdownEditorToken, { t
 
 // Skill 身份图标统一为 Tabler sparkles，输入框与已发送气泡 chip 共用同一字形。
 export function skillChipIconHtml(className = "skill-composer-chip-icon"): string {
-  return `<svg class="${className}" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 18a2 2 0 0 1 2 2a2 2 0 0 1 2 -2a2 2 0 0 1 -2 -2a2 2 0 0 1 -2 2m0 -12a2 2 0 0 1 2 2a2 2 0 0 1 2 -2a2 2 0 0 1 -2 -2a2 2 0 0 1 -2 2m-7 12a6 6 0 0 1 6 -6a6 6 0 0 1 -6 -6a6 6 0 0 1 -6 6a6 6 0 0 1 6 6"/></svg>`;
+  return strokeIconSvg(className, '<path d="M16 18a2 2 0 0 1 2 2a2 2 0 0 1 2 -2a2 2 0 0 1 -2 -2a2 2 0 0 1 -2 2m0 -12a2 2 0 0 1 2 2a2 2 0 0 1 2 -2a2 2 0 0 1 -2 -2a2 2 0 0 1 -2 2m-7 12a6 6 0 0 1 6 -6a6 6 0 0 1 -6 -6a6 6 0 0 1 -6 6a6 6 0 0 1 6 6"/>');
 }
 
 /**
- * 插件提及 chip：与 Skill chip 同一套不可编辑 token + 图标 + 两侧 ZWSP 边界。
- * 主输入框与消息编辑器的提及渲染共用此工厂，保证两处视觉与行为一致。
+ * 提及 chip（插件、数据、会话共用）：不可编辑 token + 两侧 ZWSP 边界，主输入框与消息编辑器共用，
+ * 保证两处视觉与行为一致。`@` 前缀本身已表明这是提及，不再额外加图标。
+ * `marker` 是区分提及种类的 data 属性名，`extra` 是该种类附带的 data 属性。
  */
+function createMentionChip(
+  marker: "pluginMention" | "dataMention" | "sessionMention",
+  label: string,
+  serialized: string,
+  extra: Record<string, string> = {},
+): HTMLSpanElement {
+  const node = document.createElement("span");
+  node.contentEditable = "false";
+  node.dataset.editorToken = "true";
+  node.dataset[marker] = "true";
+  Object.assign(node.dataset, extra);
+  node.dataset.serialized = serialized;
+  node.className = "plugin-mention-chip";
+  node.append(document.createTextNode(`@${label}`));
+  return node;
+}
+
 export function createMarkdownEditorMention(label: string, pluginId: string, serialized: string): HTMLSpanElement {
-  const node = document.createElement("span");
-  node.contentEditable = "false";
-  node.dataset.editorToken = "true";
-  node.dataset.pluginMention = "true";
-  node.dataset.pluginId = pluginId;
-  node.dataset.serialized = serialized;
-  node.className = "plugin-mention-chip";
-  // `@` 前缀本身已表明这是插件提及，不再额外加图标。
-  node.append(document.createTextNode(`@${label}`));
-  return node;
+  return createMentionChip("pluginMention", label, serialized, { pluginId });
 }
 
-/**
- * 数据提及 chip：与插件提及同一套视觉与交互（不可编辑 token + ZWSP 边界），
- * 发送时由 service 层解析为结构化 dataMentions 并把正文替换回 `@Label`。
- */
+/** 数据提及：发送时由 service 层解析为结构化 dataMentions 并把正文替换回 `@Label`。 */
 export function createMarkdownEditorDataMention(label: string, serialized: string): HTMLSpanElement {
-  const node = document.createElement("span");
-  node.contentEditable = "false";
-  node.dataset.editorToken = "true";
-  node.dataset.dataMention = "true";
-  node.dataset.serialized = serialized;
-  node.className = "plugin-mention-chip";
-  node.append(document.createTextNode(`@${label}`));
-  return node;
+  return createMentionChip("dataMention", label, serialized);
 }
 
-/** 会话提及 chip：与插件、数据提及同一套视觉与交互，正文里保留会话引用的原文。 */
+/** 会话提及：正文里保留会话引用的原文。 */
 export function createMarkdownEditorSessionMention(label: string, serialized: string): HTMLSpanElement {
-  const node = document.createElement("span");
-  node.contentEditable = "false";
-  node.dataset.editorToken = "true";
-  node.dataset.sessionMention = "true";
-  node.dataset.serialized = serialized;
-  node.className = "plugin-mention-chip";
-  node.append(document.createTextNode(`@${label}`));
-  return node;
+  return createMentionChip("sessionMention", label, serialized);
 }
 
 /**
@@ -337,10 +319,10 @@ export function markdownEditorBoundaryText(boundary: HTMLElement): string {
 }
 
 /**
- * \u7F16\u8F91\u5668\u662F `white-space: normal` \u7684 contenteditable\uFF0C\u884C\u9996\u3001\u884C\u5C3E\u4E0E\u8FDE\u7EED\u7A7A\u683C\u4F1A\u88AB\u6298\u53E0\uFF1A
- * \u7A0B\u5E8F\u5199\u5165\u7684 `[@\u6570\u636E] ` \u5C3E\u968F\u7A7A\u683C\u5728\u89C6\u89C9\u4E0A\u6D88\u5931\uFF0C\u5149\u6807\u8D34\u7740 chip\uFF1B\u7528\u6237\u518D\u6572\u4E00\u4E2A\u7A7A\u683C\u5C31\u6210\u4E86\u4E24\u4E2A\u3002
- * \u53C2\u7167 Chromium \u81EA\u8EAB\u5BF9\u952E\u5165\u7A7A\u683C\u7684 rebalance \u89C4\u5219\uFF0C\u628A\u4F1A\u6298\u53E0\u7684\u7A7A\u683C\u6539\u4E3A NBSP \u6E32\u67D3\uFF0C
- * \u9010\u5B57\u7B26\u4E00\u4E00\u5BF9\u5E94\uFF0C\u5149\u6807\u504F\u79FB\u91CF\u4E0D\u53D7\u5F71\u54CD\uFF1B\u5E8F\u5217\u5316\u65F6\u7531 markdownEditorSerializedText \u8FD8\u539F\u3002
+ * 编辑器是 `white-space: normal` 的 contenteditable，行首、行尾与连续空格会被折叠：
+ * 程序写入的 `[@数据] ` 尾随空格在视觉上消失，光标贴着 chip；用户再敲一个空格就成了两个。
+ * 参照 Chromium 自身对键入空格的 rebalance 规则，把会折叠的空格改为 NBSP 渲染，
+ * 逐字符一一对应，光标偏移量不受影响；序列化时由 markdownEditorSerializedText 还原。
  */
 export function markdownEditorRenderableLine(line: string): string {
   let result = "";
@@ -356,7 +338,7 @@ export function markdownEditorRenderableLine(line: string): string {
   return result;
 }
 
-/** \u6587\u672C\u8282\u70B9\u5E8F\u5217\u5316\uFF1ANBSP \u53EA\u662F\u6298\u53E0\u7A7A\u683C\u7684\u6E32\u67D3\u66FF\u8EAB\uFF08\u6D4F\u89C8\u5668\u952E\u5165\u65F6\u4E5F\u4F1A\u4EA7\u751F\uFF09\uFF0C\u7EDF\u4E00\u8FD8\u539F\u4E3A\u666E\u901A\u7A7A\u683C\u3002 */
+/** 文本节点序列化：NBSP 只是折叠空格的渲染替身（浏览器键入时也会产生），统一还原为普通空格。 */
 export function markdownEditorSerializedText(text: string): string {
   return text.replace(/\u00A0/g, " ");
 }
@@ -375,29 +357,35 @@ function caretTouchesBoundaryLink(selection: Selection, boundary: HTMLElement, s
 }
 
 /**
- * 边界之间可整体跨越/删除的不可编辑 token：Markdown 链接、行内 Skill chip 与插件提及 chip。
+ * 边界之间可整体跨越/删除的不可编辑 token：Markdown 链接、行内 Skill chip 与各类提及 chip。
  * 它们都靠两侧的 ZWSP 边界提供真实可编辑的停靠点，光标导航与退格删除走同一套逻辑。
  */
 function isNavigableEditorToken(node: HTMLElement | null): boolean {
-  return !!node && (
-    node.dataset.markdownLink === "true"
-    || node.dataset.skillToken === "true"
-    || node.dataset.pluginMention === "true"
-    || node.dataset.dataMention === "true"
-    || node.dataset.sessionMention === "true"
-  );
+  return node?.dataset.editorToken === "true";
 }
 
-export function moveCaretAcrossMarkdownEditorLink(event: KeyboardEvent, editor: HTMLElement | null): boolean {
-  if (!editor || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return false;
-  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return false;
+/** 无修饰键按下 `keys` 之一、光标折叠在编辑器内的某个 ZWSP 边界上时，返回选区与该边界；否则 null。 */
+function caretAtBoundary(
+  event: KeyboardEvent,
+  editor: HTMLElement | null,
+  keys: readonly string[],
+): { selection: Selection; boundary: HTMLElement } | null {
+  if (!editor || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return null;
+  if (!keys.includes(event.key)) return null;
   const selection = window.getSelection();
-  if (!selection?.rangeCount || !selection.isCollapsed || !selection.anchorNode) return false;
+  if (!selection?.rangeCount || !selection.isCollapsed || !selection.anchorNode) return null;
   const anchor = selection.anchorNode instanceof HTMLElement
     ? selection.anchorNode
     : selection.anchorNode.parentElement;
   const boundary = anchor?.closest<HTMLElement>("[data-editor-boundary='true']");
-  if (!boundary || !editor.contains(boundary)) return false;
+  if (!boundary || !editor.contains(boundary)) return null;
+  return { selection, boundary };
+}
+
+export function moveCaretAcrossMarkdownEditorLink(event: KeyboardEvent, editor: HTMLElement | null): boolean {
+  const caret = caretAtBoundary(event, editor, ["ArrowLeft", "ArrowRight"]);
+  if (!caret) return false;
+  const { selection, boundary } = caret;
 
   const link = event.key === "ArrowRight" ? boundary.nextElementSibling : boundary.previousElementSibling;
   if (!(link instanceof HTMLElement) || !isNavigableEditorToken(link)) return false;
@@ -420,15 +408,9 @@ export function markdownEditorVerticalCaretOffset(
   source: string,
   sourceOffset: number,
 ): number | null {
-  if (!editor || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return null;
-  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return null;
-  const selection = window.getSelection();
-  if (!selection?.rangeCount || !selection.isCollapsed || !selection.anchorNode) return null;
-  const anchor = selection.anchorNode instanceof HTMLElement
-    ? selection.anchorNode
-    : selection.anchorNode.parentElement;
-  const boundary = anchor?.closest<HTMLElement>("[data-editor-boundary='true']");
-  if (!boundary || !editor.contains(boundary)) return null;
+  const caret = caretAtBoundary(event, editor, ["ArrowUp", "ArrowDown"]);
+  if (!caret) return null;
+  const { boundary } = caret;
   if (markdownEditorBoundaryText(boundary)) return null;
 
   const lineStarts = [0];
@@ -452,15 +434,9 @@ export function markdownEditorLinkDeletion(
   source: string,
   sourceOffset: number,
 ): { start: number; end: number } | null {
-  if (!editor || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return null;
-  if (event.key !== "Backspace" && event.key !== "Delete") return null;
-  const selection = window.getSelection();
-  if (!selection?.rangeCount || !selection.isCollapsed || !selection.anchorNode) return null;
-  const anchor = selection.anchorNode instanceof HTMLElement
-    ? selection.anchorNode
-    : selection.anchorNode.parentElement;
-  const boundary = anchor?.closest<HTMLElement>("[data-editor-boundary='true']");
-  if (!boundary || !editor.contains(boundary)) return null;
+  const caret = caretAtBoundary(event, editor, ["Backspace", "Delete"]);
+  if (!caret) return null;
+  const { selection, boundary } = caret;
 
   const link = event.key === "Backspace" ? boundary.previousElementSibling : boundary.nextElementSibling;
   if (!(link instanceof HTMLElement) || !isNavigableEditorToken(link)) return null;

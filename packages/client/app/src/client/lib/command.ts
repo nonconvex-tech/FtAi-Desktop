@@ -21,6 +21,11 @@ const SHELL_PREFIX = /^(?:\S*\/)?(zsh|bash|sh|fish|dash|ksh|powershell|pwsh)\b\s
 // -c / -lc flag：其后即实际命令（可能带引号也可能裸命令）
 const FLAG_C = /(?:^|\s)-l?c(?=\s)/;
 
+/** 剥掉外层成对的单/双引号（整条命令被引号包裹时）。 */
+function stripQuotes(text: string): string {
+  return text.match(/^(['"])([\s\S]*)\1$/)?.[2] ?? text;
+}
+
 /**
  * 解析命令字符串，剥掉 shell 外壳取实际命令与 shell 类型。
  * 兼容带引号（`/bin/zsh -lc 'date'`）与裸命令（`/bin/zsh -lc date`）两种形式：
@@ -35,21 +40,16 @@ export function parseCommand(raw: string): ParsedCommand {
     const shell = (windows[1] ?? windows[2] ?? windows[3]).toLowerCase();
     const body = windows[4].match(/^(?:(?:-NoProfile|-NoLogo|-NonInteractive)\s+)*-(?:Command|c)\s+([\s\S]+)$/i)?.[1];
     if (body !== undefined) {
-      const quote = body.match(/^(['"])([\s\S]*)\1$/);
-      return { command: (quote?.[2] ?? body).trim(), shell, unwrapped: true };
+      return { command: stripQuotes(body).trim(), shell, unwrapped: true };
     }
   }
   const m = stripped.match(SHELL_PREFIX);
   if (!m) return { command: raw, shell: null, unwrapped: false };
   const shell = m[1];
   const rest = m[2];
-  const flagIdx = rest.search(FLAG_C);
-  if (flagIdx < 0) return { command: raw, shell, unwrapped: false };
-  let cmd = rest.slice(flagIdx).replace(/^.*?-l?c\s+/, "");
-  // 剥首尾成对引号（外层单/双引号包裹整条命令）
-  const q = cmd.match(/^(['"])([\s\S]*)\1$/);
-  if (q) cmd = q[2];
-  cmd = cmd.trim();
+  const flag = FLAG_C.exec(rest);
+  if (!flag) return { command: raw, shell, unwrapped: false };
+  const cmd = stripQuotes(rest.slice(flag.index + flag[0].length).trimStart()).trim();
   return { command: cmd || raw, shell, unwrapped: true };
 }
 

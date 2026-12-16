@@ -1,5 +1,5 @@
 import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
-import { Button, StockChart } from "@ftai/plugin-sdk/app";
+import { cn, Button, Skeleton, StockChart } from "@ftai/plugin-sdk/app";
 import { IconRefresh } from "@tabler/icons-react";
 import {
   findWatchlistItem,
@@ -118,13 +118,13 @@ export const ListRow = memo(function ListRow({
     if (ref.current && !geometry.gesture) measureCells(ref.current, layout);
   }, [shapeKey, geometry.gesture, layout]);
   if (!item) return null;
-  const name = formatWatchlistName(item.name, item.symbol);
+  const name = formatWatchlistName(item.name);
   return (
     <tr
       ref={rowRef}
       data-symbol={item.symbol}
       aria-selected={active}
-      className={`cursor-pointer border-b border-border/30 last:border-0 ${active ? "is-active" : ""}`}
+      className={cn("border-b border-border/30 last:border-0", active && "is-active")}
       onDoubleClick={() => {
         if (!selecting) ui.open(item.symbol, item.name);
       }}
@@ -137,8 +137,7 @@ export const ListRow = memo(function ListRow({
     >
       {selecting && (
         <td
-          className="watchlist-column-cell is-fixed px-[5px] py-1"
-          style={{ left: 0 }}
+          className="watchlist-column-cell is-fixed left-0 px-[5px] py-1"
         >
           <SelectBox
             checked={checked}
@@ -166,13 +165,13 @@ export const ListRow = memo(function ListRow({
             data-column-id={column.id}
             data-heat-tier={heatTier}
             style={geometry.style[column.id]}
-            className={`watchlist-column-cell px-[5px] tabular-nums ${column.kind === "chart" ? "py-px" : "py-1"} ${geometry.className[column.id]}`}
+            className={cn("watchlist-column-cell px-[5px] tabular-nums", column.kind === "chart" ? "py-px" : "py-1", geometry.className[column.id])}
           >
             {column.kind === "base" &&
             (column.key === "symbol" || column.key === "name") ? (
               <button
                 type="button"
-                className={`soft-ring block w-full min-w-0 truncate rounded-md text-left text-foreground focus-visible:soft-ring-active ${column.key === "name" ? "font-medium" : ""}`}
+                className={cn("focus-ring block w-full min-w-0 truncate rounded-md text-left text-foreground", column.key === "name" && "font-medium")}
               >
                 {column.key === "symbol"
                   ? formatWatchlistSymbol(item.symbol)
@@ -180,7 +179,7 @@ export const ListRow = memo(function ListRow({
               </button>
             ) : column.kind === "base" ? (
               <span
-                className={`block max-w-full truncate ${getChangeRateClass(item.change_rate)}`}
+                className={cn("block max-w-full truncate", getChangeRateClass(item.change_rate))}
               >
                 {column.key === "close"
                   ? formatClose(item.close, watchlistPriceDigits(item.type))
@@ -194,10 +193,10 @@ export const ListRow = memo(function ListRow({
                 {details[index]}
               </span>
             ) : !cell || cell.status === "loading" ? (
-              <div
+              <Skeleton
                 role="status"
                 aria-label={t("chart.loading")}
-                className="h-6 w-full animate-pulse rounded-md bg-muted"
+                className="h-6 w-full"
               />
             ) : cell.status === "ready" ? (
               near ? (
@@ -226,12 +225,12 @@ export const ListRow = memo(function ListRow({
             ) : (
               <div
                 role="alert"
-                className="flex min-w-0 max-w-full items-center justify-center gap-1 overflow-hidden text-2xs text-destructive"
+                className="flex min-w-0 max-w-full items-center justify-center gap-1 overflow-hidden text-xs text-destructive"
               >
                 <span className="min-w-0 truncate">{t("chart.error")}</span>
                 <Button
                   variant="ghost"
-                  size="icon-2xs"
+                  size="icon-xs"
                   aria-label={t("chart.retry")}
                   title={t("chart.retry")}
                   onClick={(event) => {

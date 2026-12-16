@@ -49,7 +49,7 @@ const DEVICE_GONE = new Set(["disconnected", "device-timeout"]);
 export function deviceNotConnected(error: unknown, device: string | undefined): ChatErrorInfo | undefined {
   if (device === undefined || !(error instanceof RustHostError) || !DEVICE_GONE.has(error.code)) return undefined;
   console.warn("[send] the remote device is not connected:", error.message);
-  return { type: "known", key: DEVICE_NOT_CONNECTED, title: "chat.error.title.deviceNotConnected" };
+  return { type: "known", key: "chat.error.message.deviceNotConnected", code: DEVICE_NOT_CONNECTED, title: "chat.error.title.deviceNotConnected" };
 }
 
 /** `device` 是会话所在的远程设备，本机会话不给。 */

@@ -18,13 +18,10 @@ export interface NoticeOptions {
   /** 页面模式：位于顶栏下方、按内容撑宽，供设置子页与弹窗等使用。 */
   page?: boolean;
 }
-export interface Notice {
+/** 已显示的通知：创建选项（时长由调度使用，不保留）加上标识、正文与关闭入口。 */
+export interface Notice extends Omit<NoticeOptions, "durationMs"> {
   id: number;
   type: NoticeType;
   message: string;
-  messageKey?: string;
-  actions?: NoticeAction[];
-  page?: boolean;
   dismiss: (reason?: NoticeDismissReason) => void;
-  onDismiss?: (reason: NoticeDismissReason) => void;
 }

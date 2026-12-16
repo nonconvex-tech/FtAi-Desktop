@@ -1,9 +1,10 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { forwardRef, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type RefObject } from "react";
 import {
   type StockChartCandle,
   type StockChartCandleRange,
   type StockChartIndicator,
   Button,
+  cn,
   DropdownMenu,
   DropdownMenuTrigger,
   DropdownMenuContent,
@@ -68,6 +69,40 @@ import { ChartOverlayMenu, OverlayMenu } from "./Overlays.tsx";
 import { DayIntradayDialog } from "./DayIntraday.tsx";
 import { INTRADAY_DAYS } from "./ui-state.ts";
 
+/** 把菜单传回的字符串收窄成选项联合类型；不在选项里返回 undefined。 */
+function pickOption<T extends string | number>(options: readonly T[], value: string): T | undefined {
+  return options.find((option) => String(option) === value);
+}
+
+/** 周期文案键：日、周、月 K 用 day、week、month，分钟周期直接用周期值。 */
+function klineKey(value: StockInterval) {
+  return `detail.kline.${value === "1d" ? "day" : value === "1w" ? "week" : value === "1mo" ? "month" : value}`;
+}
+
+/** 周期栏的单个按钮：选中态由 variant 与自选页的选中底共同表达，只传一个 selected。 */
+const PeriodButton = forwardRef<
+  HTMLButtonElement,
+  { selected: boolean; compact: boolean } & Omit<ComponentProps<typeof Button>, "size" | "variant" | "ref">
+>(function PeriodButton({ selected, compact, ...props }, ref) {
+  return (
+    <Button
+      ref={ref}
+      size={compact ? "xs" : "sm"}
+      variant={selected ? "secondary" : "ghost"}
+      className={selected ? "watchlist-chart-pane-selected" : undefined}
+      aria-pressed={selected}
+      {...props}
+    />
+  );
+});
+
+/** 去掉某个周期的缩放窗口（周期范围、复权口径变了，旧窗口作废）。 */
+function withoutZoom<V extends { zooms: Record<string, unknown> }>(value: V, interval: string): V["zooms"] {
+  const zooms = { ...value.zooms };
+  delete zooms[interval];
+  return zooms;
+}
+
 export const INTERVALS = ["intraday", "1d", "1w", "1mo"] as const;
 export function QuadDetail({
   symbol,
@@ -93,8 +128,6 @@ export function QuadDetail({
   // 方案 A 三段阶梯响应：宽态（≥800px，单格 ≥400px）展示 2×2 四周期同屏；中窄态（420–799px）自动降级为单列上下双图
   // （上分时 + 下可切日/周/月 K，切换器内嵌在 K 线首行右侧，不单独占行浪费纵向高度）。
   const stacked = width > 0 && width < WATCHLIST_QUAD_GRID_MIN_WIDTH;
-  const klinePeriodLabel = (interval: "1d" | "1w" | "1mo") =>
-    t(`detail.kline.${interval === "1d" ? "day" : interval === "1w" ? "week" : "month"}`);
   return (
     <div
       ref={ref}
@@ -129,25 +162,21 @@ export function QuadDetail({
               aria-label={t("grid.intervalLabel")}
               // TradingView 基座在首行右侧、价格轴左边放了截图按钮（离右缘约 88–110px，随价格轴宽度变）：
               // 切换器整体让到它左边；其余基座首行右侧只有折叠箭头。
-              className={`absolute ${chartEngine === "lightweightCharts" ? "right-28" : "right-8"} top-2 z-10 flex items-center gap-0.5`}
+              className={cn("absolute top-2 z-10 flex items-center gap-0.5", chartEngine === "lightweightCharts" ? "right-28" : "right-8")}
               onClick={(event) => event.stopPropagation()}
             >
               {(["1d", "1w", "1mo"] as const).map((value) => {
                 const active = stackedKline === value;
                 return (
-                  <button
+                  <Button
                     key={value}
-                    type="button"
+                    size="xs"
+                    variant={active ? "secondary" : "ghost"}
                     aria-pressed={active}
                     onClick={() => setStackedKline(value)}
-                    className={`soft-ring inline-flex h-4.5 cursor-pointer items-center rounded px-1.5 text-2xs leading-none transition-colors focus-visible:soft-ring-active ${
-                      active
-                        ? "bg-accent font-medium text-foreground"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
                   >
                     {t("grid.intervals." + value)}
-                  </button>
+                  </Button>
                 );
               })}
             </div>
@@ -165,7 +194,7 @@ export function QuadDetail({
               pendingHeader
               description={t("detail.aria.kline", {
                 name,
-                interval: klinePeriodLabel(stackedKline),
+                interval: t(klineKey(stackedKline)),
               })}
             />
           </section>
@@ -177,7 +206,7 @@ export function QuadDetail({
             <div className="watchlist-grid grid h-full min-h-0 min-w-0 grid-cols-2 grid-rows-2">
               {(["intraday", "1w", "1d", "1mo"] as const).map((interval) => {
                 const period =
-                  interval === "intraday" ? "" : klinePeriodLabel(interval);
+                  interval === "intraday" ? "" : t(klineKey(interval));
                 return (
                   <section
                     key={interval}
@@ -234,10 +263,7 @@ export function MarketDetail({
     { ui } = useEnvironment(),
     security = useSecurity(symbol),
     [interval, setInterval] = useState<StockInterval>("1d");
-  const displayName = formatWatchlistName(
-      name ?? security.info.data?.symbol_name ?? null,
-      symbol,
-    ),
+  const displayName = formatWatchlistName(name ?? security.info.data?.symbol_name ?? null),
     displaySymbol = formatWatchlistSymbol(symbol),
     klineLabel = t("grid.chartAria", {
       name: displayName,
@@ -316,7 +342,7 @@ export function MarketDetail({
             {INTERVALS.slice(1).map((value) => (
               <Button
                 key={value}
-                size="2xs"
+                size="sm"
                 variant={value === interval ? "secondary" : "ghost"}
                 aria-pressed={value === interval}
                 onClick={() => setInterval(value)}
@@ -476,11 +502,7 @@ export function Detail({
     if (previousAdjust.current === candleAdjust) return;
     previousAdjust.current = candleAdjust;
     if (!candle) return;
-    ui.updateDetail(symbol, (value) => {
-      const zooms = { ...value.zooms };
-      delete zooms[interval];
-      return { ...value, zooms };
-    });
+    ui.updateDetail(symbol, (value) => ({ ...value, zooms: withoutZoom(value, interval) }));
   }, [candleAdjust]);
   // 日 K（周 K）上双击的那一根，非 null 时弹出那一天（那一周）的分时；同时只有一个。
   // 月 K 上双击的那个月 [start, end)：切到日 K 后由图表翻页、缩放到这个月，完成即清空；离开日 K 或换标的也清空，
@@ -547,7 +569,7 @@ export function Detail({
                 overlay:
                   chartState.overlay === value
                     ? null
-                    : (value as typeof chartState.overlay),
+                    : (pickOption(CANDLE_OVERLAY_OPTIONS, value) ?? chartState.overlay),
               }),
           },
         ]
@@ -567,44 +589,27 @@ export function Detail({
                   [candle ? "candlePane" : "intradayPane"]: order,
                 },
               }),
-            onSelect: (value: string) =>
-              candle
-                ? change({
-                    candlePanes: toggleBounded(
-                      chartState.candlePanes,
-                      value as never,
-                      5,
-                    ),
-                  })
-                : change({
-                    intradayPanes: toggleBounded(
-                      chartState.intradayPanes,
-                      value as never,
-                      5,
-                    ),
-                  }),
+            onSelect: (value: string) => {
+              if (candle) {
+                const pane = pickOption(stockChartOptions.candlePanes, value);
+                if (pane) change({ candlePanes: toggleBounded(chartState.candlePanes, pane, 5) });
+              } else {
+                const pane = pickOption(stockChartOptions.intradayPanes, value);
+                if (pane) change({ intradayPanes: toggleBounded(chartState.intradayPanes, pane, 5) });
+              }
+            },
           },
         ]
       : []),
   ];
-  const klineLabel = (value: StockInterval) =>
-    t(
-      "detail.kline." +
-        (value === "1d"
-          ? "day"
-          : value === "1w"
-            ? "week"
-            : value === "1mo"
-              ? "month"
-              : value),
-    );
+  const klineLabel = (value: StockInterval) => t(klineKey(value));
   const description = candle
     ? t("detail.aria.kline", { name, interval: klineLabel(interval) })
     : chartState.days === 1
       ? t("detail.aria.intraday", { name })
       : t("detail.aria.multiDay", { name, days: chartState.days });
-  const activeMinute = MINUTE_CANDLE_INTERVALS.includes(interval as never);
-  const toolSize = compact ? "3xs" : "2xs";
+  const activeMinute = pickOption(MINUTE_CANDLE_INTERVALS, interval) !== undefined;
+  const toolSize = compact ? "xs" : "sm";
   const toolbarItems = [
     ...(!candle || chartEngine === "echarts"
       ? [<OverlayMenu key="overlay" symbol={symbol} kind={candle ? "kline" : "intraday"} size={toolSize} />]
@@ -631,22 +636,20 @@ export function Detail({
         />
       )}
       <div className="flex shrink-0 items-center gap-0.5">
-        <Button
-          size={compact ? "3xs" : "2xs"}
-          variant={!candle && chartState.days === 1 ? "secondary" : "ghost"}
-          className={!candle && chartState.days === 1 ? "watchlist-chart-pane-selected" : ""}
-          aria-pressed={!candle && chartState.days === 1}
+        <PeriodButton
+          compact={compact}
+          selected={!candle && chartState.days === 1}
           // 单独点击「分时」始终回到当日窗口，避免保留之前的多日范围。
           onClick={() => change({ interval: "intraday", days: 1 })}
         >
           {t("detail.periods.intraday")}
-        </Button>
+        </PeriodButton>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button
-              size={compact ? "3xs" : "2xs"}
-              variant={!candle && chartState.days > 1 ? "secondary" : "ghost"}
-              className={!candle && chartState.days > 1 ? "watchlist-chart-pane-selected" : ""}
+            <PeriodButton
+              compact={compact}
+              selected={!candle && chartState.days > 1}
+              aria-pressed={undefined}
               aria-label={t("detail.periods.multiDayLabel")}
             >
               {chartState.days === 1
@@ -656,8 +659,8 @@ export function Detail({
                     { days: n(chartState.days) },
                     chartState.days,
                   )}
-              <IconChevronDown className="size-3 opacity-60" aria-hidden="true" />
-            </Button>
+              <IconChevronDown aria-hidden="true" />
+            </PeriodButton>
           </DropdownMenuTrigger>
           {/* 宽度交给内容自适应（覆盖默认最小宽度），避免中英文「10 日 / 10 days」被定宽截断；
               选项行用规范允许的紧凑档 py-1：10 行 × 28px + 内边距 8px = 288px，正好贴合公共高度上限，不出滚动条。 */}
@@ -666,7 +669,7 @@ export function Detail({
               value={String(chartState.days)}
               aria-label={t("detail.periods.multiDayLabel")}
               onValueChange={(value) => {
-                const days = INTRADAY_DAYS.find((option) => String(option) === value);
+                const days = pickOption(INTRADAY_DAYS, value);
                 if (days) change({ interval: "intraday", days });
               }}
             >
@@ -686,35 +689,33 @@ export function Detail({
       <span aria-hidden="true" className="watchlist-toolbar-divider" />
       <div className="flex shrink-0 items-center gap-0.5">
         {MAIN_CANDLE_INTERVALS.map((value) => (
-          <Button
+          <PeriodButton
             key={value}
-            size={compact ? "3xs" : "2xs"}
-            variant={value === interval ? "secondary" : "ghost"}
-            className={value === interval ? "watchlist-chart-pane-selected" : ""}
-            aria-pressed={value === interval}
+            compact={compact}
+            selected={value === interval}
             onClick={() => change({ interval: value })}
           >
             {klineLabel(value)}
-          </Button>
+          </PeriodButton>
         ))}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button
-              size={compact ? "3xs" : "2xs"}
-              variant={activeMinute ? "secondary" : "ghost"}
-              className={activeMinute ? "watchlist-chart-pane-selected" : ""}
+            <PeriodButton
+              compact={compact}
+              selected={activeMinute}
+              aria-pressed={undefined}
               aria-label={t("detail.periods.minuteLabel")}
             >
               {activeMinute ? klineLabel(interval) : t("detail.periods.minute")}
-              <IconChevronDown className="size-3 opacity-60" aria-hidden="true" />
-            </Button>
+              <IconChevronDown aria-hidden="true" />
+            </PeriodButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="min-w-0">
             <DropdownMenuRadioGroup
               value={activeMinute ? interval : ""}
               aria-label={t("detail.periods.minuteLabel")}
               onValueChange={(value) => {
-                const target = MINUTE_CANDLE_INTERVALS.find((option) => option === value);
+                const target = pickOption(MINUTE_CANDLE_INTERVALS, value);
                 if (target) change({ interval: target });
               }}
             >
@@ -735,21 +736,16 @@ export function Detail({
         {collapsedTools > 0 && (
           <Popover>
             <PopoverTrigger asChild>
-              <Button
-                variant="ghost"
-                size={compact ? "3xs" : "2xs"}
-                className="shrink-0 text-muted-foreground hover:text-foreground"
-                aria-label={t("detail.toolbarMore")}
-              >
+              <Button variant="ghost" size={toolSize} className="shrink-0" aria-label={t("detail.toolbarMore")}>
                 {t("detail.toolbarMore")}
-                <IconChevronDown className="size-3 opacity-60" aria-hidden="true" />
+                <IconChevronDown aria-hidden="true" />
               </Button>
             </PopoverTrigger>
             <PopoverContent
               align="end"
               sideOffset={4}
               collisionPadding={16}
-              className="z-[60] flex w-auto flex-col items-start gap-0.5 rounded-xl p-1.5 !animate-none"
+              className="z-[60] flex w-auto flex-col items-start gap-0.5 p-1.5 !animate-none"
             >
               {toolbarItems.slice(toolbarItems.length - collapsedTools)}
             </PopoverContent>
@@ -806,26 +802,18 @@ export function Detail({
             setDayIntraday({ candle, week: interval === "1w" });
           if (interval === "1mo") {
             setMonthFocus(shanghaiMonthRange(candle.closeTimeMillis));
-            ui.updateDetail(symbol, (value) => {
-              const zooms = { ...value.zooms };
-              delete zooms["1d"];
-              return { ...value, interval: "1d", zooms };
-            });
+            ui.updateDetail(symbol, (value) => ({ ...value, interval: "1d", zooms: withoutZoom(value, "1d") }));
           }
         }}
         focus={interval === "1d" ? monthFocus : null}
         onFocused={() => setMonthFocus(null)}
         zoom={chartState.zooms[interval] ?? null}
         onRange={(range) =>
-          ui.updateDetail(symbol, (value) => {
-            const zooms = { ...value.zooms };
-            delete zooms[interval];
-            return {
-              ...value,
-              ranges: { ...value.ranges, [interval]: range },
-              zooms,
-            };
-          })
+          ui.updateDetail(symbol, (value) => ({
+            ...value,
+            ranges: { ...value.ranges, [interval]: range },
+            zooms: withoutZoom(value, interval),
+          }))
         }
         onZoom={(zoom) =>
           ui.updateDetail(symbol, (value) => {
@@ -877,6 +865,7 @@ export function Detail({
         name,
         symbol: formatWatchlistSymbol(symbol),
       })}
+      data-compact={compact || undefined}
       className="watchlist-detail-container flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
     >
       {compact && (
@@ -890,7 +879,7 @@ export function Detail({
               <Button
                 key={tab}
                 role="tab"
-                size="3xs"
+                size="xs"
                 variant={compactTab === tab ? "secondary" : "ghost"}
                 aria-selected={compactTab === tab}
                 onClick={() => setCompactTab(tab)}
@@ -906,20 +895,18 @@ export function Detail({
         </div>
       )}
       <div className="relative flex min-h-0 min-w-0 flex-1 pb-2">
-        {
-          <Split
-            compact={compact}
-            compactSide={compactTab === "market" ? "left" : "right"}
-            left={market}
-            right={profile}
-            minimum={WATCHLIST_DETAIL_LEFT_MIN_WIDTH}
-            rightMinimum={WATCHLIST_DETAIL_RIGHT_MIN_WIDTH}
-            ratio={splitRatio}
-            onRatio={onSplitRatio}
-            resizeTooltip={t("layout.resizeRight")}
-            handleClass="watchlist-detail-resize-handle"
-          />
-        }
+        <Split
+          compact={compact}
+          compactSide={compactTab === "market" ? "left" : "right"}
+          left={market}
+          right={profile}
+          minimum={WATCHLIST_DETAIL_LEFT_MIN_WIDTH}
+          rightMinimum={WATCHLIST_DETAIL_RIGHT_MIN_WIDTH}
+          ratio={splitRatio}
+          onRatio={onSplitRatio}
+          resizeTooltip={t("layout.resizeRight")}
+          handleClass="watchlist-detail-resize-handle"
+        />
       </div>
       <DayIntradayDialog
         symbol={symbol}

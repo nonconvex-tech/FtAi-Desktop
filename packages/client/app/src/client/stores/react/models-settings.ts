@@ -209,7 +209,6 @@ export function createModelsSettings(
     } | null,
     saving: false,
     connection: "unknown" as "unknown" | "checking" | "connected" | "error",
-    added: 0,
     removed: 0,
     /** 当前连接配置下最近一次从服务商 /models 拉取到的远端目录，供「添加模型」弹窗搜索与勾选。 */
     catalog: [] as CustomProviderModel[],
@@ -221,6 +220,23 @@ export function createModelsSettings(
     serial = 0,
     loadRevision = 0,
     discovery = 0;
+  // 连接配置变了：之前的检测结果与远端目录都不再对应当前表单。
+  const connectionReset = () => ({
+    connection: "unknown" as const,
+    removed: 0,
+    catalog: [] as CustomProviderModel[],
+    catalogLoaded: false,
+    catalogError: "",
+  });
+  // 本机服务的 /models 不给上下文窗口，新出现的模型按预设说明里要求的上下文长度记。
+  const withLocalContext = (
+    item: CustomProviderModel,
+    preset: ProviderPreset | null,
+  ): CustomProviderModel => ({
+    ...item,
+    contextWindow:
+      item.contextWindow ?? (preset?.local ? LOCAL_CONTEXT_WINDOW : undefined),
+  });
   const valid = (token: number) => !disposed && token === generation;
   // 「支持图片」「支持思考强度」两个开关在不同来源下的初始值：
   // - 已保存的模型没写就是不支持（保存时关着的项不写）；
@@ -309,12 +325,7 @@ export function createModelsSettings(
           value,
         })),
       },
-      connection: "unknown",
-      added: 0,
-      removed: 0,
-      catalog: [],
-      catalogLoaded: false,
-      catalogError: "",
+      ...connectionReset(),
     });
   }
   /** 编辑已有的服务；`null` 关掉编辑器。认不出的 id 按新建自定义服务处理。 */
@@ -324,12 +335,7 @@ export function createModelsSettings(
       discovery++;
       store.setState({
         editor: null,
-        connection: "unknown",
-        added: 0,
-        removed: 0,
-        catalog: [],
-        catalogLoaded: false,
-        catalogError: "",
+        ...connectionReset(),
       });
       return;
     }
@@ -364,30 +370,24 @@ export function createModelsSettings(
           endpoints,
         ),
       },
-      connection: "unknown",
-      added: 0,
-      removed: 0,
-      catalog: [],
-      catalogLoaded: false,
-      catalogError: "",
+      ...connectionReset(),
     });
   }
+  // 编辑器身份（serial、id）与 key 状态只由 open/save 决定，不接受 patch。
   function update(
-    patch: Partial<NonNullable<ReturnType<typeof store.getState>["editor"]>>,
+    patch: Partial<
+      Omit<
+        NonNullable<ReturnType<typeof store.getState>["editor"]>,
+        "serial" | "id" | "hasKey" | "keyless"
+      >
+    >,
   ) {
     const editor = store.getState().editor;
     // 保存取调用时的快照，保存中继续编辑不影响这次提交（表单不锁）。
     if (disposed || !editor) return;
     if ("endpoints" in patch || "apiKey" in patch || "headers" in patch) {
       discovery++;
-      store.setState({
-        connection: "unknown",
-        added: 0,
-        removed: 0,
-        catalog: [],
-        catalogLoaded: false,
-        catalogError: "",
-      });
+      store.setState(connectionReset());
     }
     const endpoints = patch.endpoints ?? editor.endpoints;
     store.setState({
@@ -395,10 +395,6 @@ export function createModelsSettings(
         ...editor,
         ...patch,
         models: fitModelProtocols(patch.models ?? editor.models, endpoints),
-        serial: editor.serial,
-        id: editor.id,
-        hasKey: editor.hasKey,
-        keyless: editor.keyless,
       },
     });
   }
@@ -478,8 +474,6 @@ export function createModelsSettings(
       return null;
     // 只合并当前编辑器的模型状态，发现期间的名称/容量修改不被旧快照覆盖。
     const current = store.getState().editor!,
-      // 本机服务的 /models 不给上下文窗口，新出现的模型按预设说明里要求的上下文长度记
-      contextWindow = current.preset?.local ? LOCAL_CONTEXT_WINDOW : undefined,
       featured = current.preset?.featuredModels;
     // 首次拉取（当前还没有任何模型）：
     // - 聚合大目录（带 featuredModels 如 OpenRouter）或返回数量超过上限时，不擅自替用户勾选默认模型，
@@ -487,7 +481,7 @@ export function createModelsSettings(
     // - 小目录服务商直接带出全部返回模型，保持开箱即用。
     if (!current.models.length) {
       if (featured?.length || found.length > AUTO_POPULATE_MODEL_LIMIT) {
-        store.setState({ added: 0, removed: 0 });
+        store.setState({ removed: 0 });
         return "pick";
       }
       store.setState({
@@ -495,19 +489,13 @@ export function createModelsSettings(
           ...current,
           models: fitModelProtocols(
             found.map((item) =>
-              model(
-                {
-                  ...item,
-                  contextWindow: item.contextWindow ?? contextWindow,
-                },
-                current.endpoints,
-                { fresh: true },
-              ),
+              model(withLocalContext(item, current.preset), current.endpoints, {
+                fresh: true,
+              }),
             ),
             current.endpoints,
           ),
         },
-        added: 0,
         removed: 0,
       });
       return "populated";
@@ -538,10 +526,27 @@ export function createModelsSettings(
         ...current,
         models: fitModelProtocols(models, current.endpoints),
       },
-      added: 0,
       removed,
     });
     return "populated";
+  }
+  /** 按 uid 改一个模型；基于最新状态合并，调用方不必持有 editor 快照拼数组。 */
+  function patchModel(
+    uid: string,
+    change: (item: ProviderDraftModel) => ProviderDraftModel,
+  ) {
+    const editor = store.getState().editor;
+    if (!editor) return;
+    update({
+      models: editor.models.map((item) =>
+        item.uid === uid ? change(item) : item,
+      ),
+    });
+  }
+  function removeModel(uid: string) {
+    const editor = store.getState().editor;
+    if (!editor) return;
+    update({ models: editor.models.filter((item) => item.uid !== uid) });
   }
   /** 在「添加模型」弹窗里切换远端目录中的某一条：未添加则加入已选列表，已添加则移出。 */
   function toggleCatalogModel(item: CustomProviderModel) {
@@ -572,20 +577,12 @@ export function createModelsSettings(
       }
       return;
     }
-    const contextWindow = current.preset?.local
-      ? LOCAL_CONTEXT_WINDOW
-      : undefined;
     update({
       models: [
         ...current.models,
-        model(
-          {
-            ...item,
-            contextWindow: item.contextWindow ?? contextWindow,
-          },
-          current.endpoints,
-          { fresh: true },
-        ),
+        model(withLocalContext(item, current.preset), current.endpoints, {
+          fresh: true,
+        }),
       ],
     });
   }
@@ -707,6 +704,8 @@ export function createModelsSettings(
     create,
     switchPreset,
     update,
+    patchModel,
+    removeModel,
     fetchCatalog,
     discover,
     toggleCatalogModel,
@@ -749,12 +748,7 @@ export function createModelsSettings(
         editor: null,
         saving: false,
         deleting: "",
-        connection: "unknown",
-        added: 0,
-        removed: 0,
-        catalog: [],
-        catalogLoaded: false,
-        catalogError: "",
+        ...connectionReset(),
         loading: false,
         error: "",
       });

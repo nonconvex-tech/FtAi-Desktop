@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createRuntime, describeSetup, sourceReady, visibleTickets, type HostPort } from '../src/client/react/runtime.ts'
+import { createRuntime, describeGit, sourceReady, visibleTickets, type HostPort } from '../src/client/react/runtime.ts'
 import type { SetupView, Snapshot, TicketView } from '../src/types.ts'
 
 const view = (id: string, status: TicketView['status']) => ({ id, status }) as TicketView
@@ -119,10 +119,10 @@ describe('配置状态', () => {
   })
 
   it('连不上的地址提示出来，没选仓库时是未配置', () => {
-    expect(describeSetup(base, t, n).git.tone).toBe('off')
-    expect(describeSetup({ ...base, repos: ['a'], hosts: [ok] }, t, n).git.tone).toBe('ok')
-    expect(describeSetup({ ...base, repos: ['a'], hosts: [ok], feeds: [] }, t, n).git.tone).toBe('off')
-    const broken = describeSetup({ ...base, repos: ['a'], hosts: [ok, { ...expired, host: 'git.example.com' }] }, t, n).git
+    expect(describeGit(base, t, n).tone).toBe('off')
+    expect(describeGit({ ...base, repos: ['a'], hosts: [ok] }, t, n).tone).toBe('ok')
+    expect(describeGit({ ...base, repos: ['a'], hosts: [ok], feeds: [] }, t, n).tone).toBe('off')
+    const broken = describeGit({ ...base, repos: ['a'], hosts: [ok, { ...expired, host: 'git.example.com' }] }, t, n)
     expect(broken.tone).toBe('warn')
     expect(broken.text).toContain('git.example.com')
   })

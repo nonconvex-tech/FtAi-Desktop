@@ -51,13 +51,11 @@ export function AccountSettings() {
     messages = useCoreMessages(),
     { t } = messages,
     shell = useShell();
-  const identity = JSON.stringify([
-    account?.user?.id,
-    account?.user?.activeCompanyId,
-  ]);
+  const userId = account?.user?.id,
+    companyId = account?.user?.activeCompanyId;
   useEffect(() => {
     void personal.loadAccount();
-  }, [personal, identity]);
+  }, [personal, userId, companyId]);
   // 读不到状态或名单时按未连接、空名单呈现，「未知」只在数据源页区分。
   const user = account?.user,
     sso = state.sso ?? { connected: false },
@@ -94,8 +92,8 @@ export function AccountSettings() {
               {user && (
                 <Button
                   variant="outline"
-                  size="sm"
-                  className="h-8 shrink-0 gap-2 px-3"
+                  size="md"
+                  className="shrink-0"
                   onClick={() => {
                     void personal.services
                       .openExternal(FTAI_ACCOUNT_MANAGEMENT_URL)
@@ -112,18 +110,14 @@ export function AccountSettings() {
               )}
               <Button
                 variant={user ? "outline" : "default"}
-                size="sm"
-                className={user ? "h-8 shrink-0 gap-2 px-3" : "h-8 gap-2 px-3"}
+                size="md"
+                className="shrink-0"
                 disabled={state.busy}
                 onClick={() => {
                   void (user ? personal.logout() : personal.startLogin());
                 }}
               >
-                {user ? (
-                  <IconLogout className="size-4" />
-                ) : (
-                  <IconLogin2 className="size-4" />
-                )}
+                {user ? <IconLogout /> : <IconLogin2 />}
                 {t(
                   user ? "settings.account.signOut" : "settings.account.signIn",
                 )}
@@ -143,7 +137,7 @@ export function AccountSettings() {
           probes={probeSummaries}
           probing={state.probing}
           locale={messages.locale()}
-          identityKey={identity}
+          identityKey={`${userId}:${companyId}`}
           connect={() => {
             void personal.ssoAction("connect");
           }}

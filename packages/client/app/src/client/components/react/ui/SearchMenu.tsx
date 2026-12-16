@@ -1,6 +1,7 @@
-import { useState } from "react";
-import { IconCheck, IconChevronDown, IconSearch } from "@tabler/icons-react";
+import { useRef, useState } from "react";
+import { IconCheck, IconChevronDown } from "@tabler/icons-react";
 import { Button } from "./Button";
+import { SearchInput } from "./SearchInput";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -27,6 +28,7 @@ export function SearchMenu({
   disabled?: boolean;
 }) {
   const [query, setQuery] = useState("");
+  const list = useRef<HTMLDivElement>(null);
   const filtered = options.filter((option) =>
     (option.label + " " + (option.description ?? ""))
       .toLowerCase()
@@ -55,24 +57,19 @@ export function SearchMenu({
       <DropdownMenuContent
         align="start"
         className="min-w-56 max-w-sm"
-        data-search-menu
       >
-        <div className="flex items-center gap-2 px-2 py-1">
-          <IconSearch className="size-3.5 text-muted-foreground" />
-          <input
+        <div className="p-1">
+          <SearchInput
             autoFocus
             value={query}
             aria-label={searchLabel}
             placeholder={searchLabel}
-            className="min-w-0 flex-1 bg-transparent text-sm outline-none"
-            onChange={(event) => setQuery(event.target.value)}
+            onValueChange={setQuery}
             onKeyDown={(event) => {
               if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                 event.preventDefault();
                 const items = [
-                  ...(event.currentTarget
-                    .closest("[data-search-menu]")
-                    ?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? []),
+                  ...(list.current?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? []),
                 ];
                 (event.key === "ArrowDown" ? items[0] : items[items.length - 1])?.focus();
               } else if (
@@ -84,7 +81,7 @@ export function SearchMenu({
             }}
           />
         </div>
-        <div className="max-h-64 overflow-y-auto">
+        <div ref={list} className="max-h-64 overflow-y-auto">
           {filtered.length ? (
             filtered.map((option) => (
               <DropdownMenuItem
@@ -94,7 +91,7 @@ export function SearchMenu({
                 <span className="min-w-0 flex-1">
                   <span className="block truncate">{option.label}</span>
                   {option.description && (
-                    <span className="block truncate text-2xs text-muted-foreground">
+                    <span className="block truncate text-xs text-muted-foreground">
                       {option.description}
                     </span>
                   )}

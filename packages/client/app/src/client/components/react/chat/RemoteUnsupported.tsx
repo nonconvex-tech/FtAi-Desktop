@@ -8,7 +8,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 export function RemoteUnsupported({ reason, children }: { reason: string; children: ReactElement }) {
   return <Tooltip>
     <TooltipTrigger asChild>
-      <span role="button" tabIndex={0} aria-disabled="true" aria-label={reason} className="inline-flex cursor-not-allowed rounded-full opacity-50 soft-ring focus-visible:soft-ring-active" data-remote-unsupported>
+      <span role="button" tabIndex={0} aria-disabled="true" aria-label={reason} className="inline-flex rounded-full opacity-50 focus-ring" data-remote-unsupported>
         <span className="inline-flex" {...{ inert: '' }}>{children}</span>
       </span>
     </TooltipTrigger>

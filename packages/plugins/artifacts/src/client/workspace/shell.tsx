@@ -11,8 +11,10 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
+  Badge,
   Input,
   ScrollArea,
+  Spinner,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -27,7 +29,6 @@ import {
   IconFileOff,
   IconLayoutSidebarLeftCollapse,
   IconLayoutSidebarLeftExpand,
-  IconLoader2,
   IconMinus,
   IconPlus,
   IconRefresh,
@@ -45,7 +46,7 @@ function TooltipLabel(props: { readonly label: string; readonly shortcut?: strin
     <TooltipContent side={props.side} className="flex items-center gap-1.5">
       <span>{props.label}</span>
       {props.shortcut && (
-        <kbd className="inline-flex min-w-5 items-center justify-center rounded-full bg-muted px-1.5 py-0.5 font-sans text-2xs font-medium leading-none text-muted-foreground">
+        <kbd className="inline-flex min-w-5 items-center justify-center rounded-full bg-muted px-1.5 py-0.5 font-sans text-xs font-medium leading-none text-muted-foreground">
           {props.shortcut}
         </kbd>
       )}
@@ -78,8 +79,8 @@ export function ToolbarButton(props: {
         <Button
           ref={buttonRef}
           variant="ghost"
-          size={wide ? '2xs' : 'icon-xs'}
-          className={`page-toolbar-button${wide ? ' gap-1 px-1.5' : ''}`}
+          size={wide ? 'sm' : 'icon-sm'}
+          className="page-toolbar-button"
           disabled={disabled}
           onClick={onClick}
           aria-label={label}
@@ -87,7 +88,7 @@ export function ToolbarButton(props: {
         >
           <IconComponent aria-hidden="true" />
           {text && <span>{text}</span>}
-          {hasCount && <span className="text-2xs font-medium tabular-nums">{String(count)}</span>}
+          {hasCount && <span className="text-xs font-medium tabular-nums">{String(count)}</span>}
         </Button>
       </TooltipTrigger>
       <TooltipLabel label={label} shortcut={shortcut} side="bottom" />
@@ -119,8 +120,9 @@ function RenameableTitle(props: {
       <Input
         value={draft}
         autoFocus
+        size="sm"
         placeholder={placeholder}
-        className="h-7 min-w-0 max-w-72 flex-1 text-sm"
+        className="min-w-0 max-w-72 flex-1"
         onChange={(event) => setDraft(event.target.value)}
         onBlur={commit}
         onKeyDown={(event) => {
@@ -253,27 +255,39 @@ export function PanelHeader(props: {
   return (
     <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border-subtle px-3">
       <span className="truncate text-xs font-medium text-muted-foreground">{props.title}</span>
-      {props.count && <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">{props.count}</span>}
+      {props.count && <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{props.count}</span>}
       {props.children && <div className="ml-auto flex shrink-0 items-center gap-0.5">{props.children}</div>}
     </div>
   )
 }
 
-/** 侧栏条目上的未解决批注数；有待发批注时用警示色。`solid` 用于压在缩略图上，需要不透明底。 */
-export function CommentCountBadge(props: { readonly total: number; readonly hasDraft: boolean; readonly solid?: boolean }) {
-  const { total, hasDraft, solid } = props
-  const tone = solid
-    ? hasDraft
-      ? 'bg-warning text-background'
-      : 'bg-primary text-primary-foreground'
-    : hasDraft
-      ? 'bg-warning/15 text-warning'
-      : 'bg-primary/15 text-primary'
+/** 侧栏条目上的未解决批注数；有待发批注时用警示色。 */
+export function CommentCountBadge(props: { readonly total: number; readonly hasDraft: boolean }) {
+  return <Badge tone={props.hasDraft ? 'warning' : 'info'} className="tabular-nums">{String(props.total)}</Badge>
+}
+
+/**
+ * 画布上的胶囊浮层：批注提示条、缩放条、全屏控制条共用同一套边框、底色与阴影。
+ * `top` 居中悬在顶部，`bottom-end` 靠右下角。父容器需为 `relative`。
+ */
+export function CanvasPill(props: { readonly placement: 'top' | 'bottom-end'; readonly children: ReactNode }) {
+  const position = props.placement === 'top' ? 'top-3 left-1/2 max-w-full -translate-x-1/2' : 'right-3 bottom-3'
   return (
-    <span
-      className={`inline-flex min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 py-0.5 text-3xs font-medium tabular-nums ${tone}`}
+    <div
+      className={`absolute ${position} z-10 flex items-center gap-0.5 rounded-full border border-border-subtle bg-background/90 p-0.5 shadow-sm backdrop-blur ${MOTION.fade}`}
     >
-      {String(total)}
+      {props.children}
+    </div>
+  )
+}
+
+/** 胶囊浮层里的提示：图标加单行文字，左右留白统一在此给出。 */
+export function CanvasPillHint(props: { readonly icon: Icon; readonly children: ReactNode }) {
+  const IconComponent = props.icon
+  return (
+    <span className="flex min-w-0 items-center gap-1 pr-1 pl-2.5 text-xs">
+      <IconComponent className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+      <span className="truncate">{props.children}</span>
     </span>
   )
 }
@@ -294,8 +308,7 @@ export function ZoomControl(props: {
         <TooltipTrigger asChild>
           <Button
             variant="ghost"
-            size="icon-2xs"
-            className="rounded-full"
+            size="icon-xs"
             disabled={disabled}
             onClick={onClick}
             aria-label={label}
@@ -308,20 +321,18 @@ export function ZoomControl(props: {
     )
   }
   return (
-    <div
-      className={`absolute right-3 bottom-3 z-10 flex items-center gap-0.5 rounded-full border border-border-subtle bg-background/90 p-0.5 shadow-sm backdrop-blur ${MOTION.fade}`}
-    >
+    <CanvasPill placement="bottom-end">
       {iconButton(labels.zoomOut, SHORTCUT_LABELS.zoomOut, IconMinus, onZoomOut, zoom <= ZOOM_MIN)}
       <Tooltip>
         <TooltipTrigger asChild>
-          <Button variant="ghost" size="3xs" className="min-w-12 rounded-full tabular-nums" onClick={onReset}>
+          <Button variant="ghost" size="xs" className="tabular-nums" onClick={onReset}>
             {`${String(Math.round(zoom * 100))}%`}
           </Button>
         </TooltipTrigger>
         <TooltipLabel label={labels.reset} shortcut={SHORTCUT_LABELS.zoomReset} side="top" />
       </Tooltip>
       {iconButton(labels.zoomIn, SHORTCUT_LABELS.zoomIn, IconPlus, onZoomIn, zoom >= ZOOM_MAX)}
-    </div>
+    </CanvasPill>
   )
 }
 
@@ -331,19 +342,18 @@ export function ZoomControl(props: {
  */
 export function ArtifactStatus(props: {
   readonly kind: 'progress' | 'not-found' | 'failed'
-  /** 缩略图等小区域只转圈，不写字。 */
-  readonly message?: string
+  readonly message: string
   readonly retry?: { readonly label: string; readonly onRetry: () => void }
 }) {
   const { kind, message, retry } = props
   return (
     <div className="flex h-full w-full flex-col items-center justify-center gap-2 px-6 text-center text-sm text-muted-foreground">
-      {kind === 'progress' && <IconLoader2 className="size-5 animate-spin" aria-hidden="true" />}
+      {kind === 'progress' && <Spinner size="md" />}
       {kind === 'not-found' && <IconFileOff className="size-6" aria-hidden="true" />}
       {kind === 'failed' && <IconAlertTriangle className="size-6 text-warning" aria-hidden="true" />}
-      {message && <p className={kind === 'failed' ? 'text-foreground' : undefined}>{message}</p>}
+      <p className={kind === 'failed' ? 'text-foreground' : undefined}>{message}</p>
       {kind === 'failed' && retry && (
-        <Button variant="outline" size="2xs" onClick={retry.onRetry} className="mt-1">
+        <Button variant="outline" size="sm" onClick={retry.onRetry} className="mt-1">
           <IconRefresh aria-hidden="true" />
           <span>{retry.label}</span>
         </Button>
@@ -361,7 +371,7 @@ export function SendDraftsButton(props: {
   readonly onSend: () => void
 }) {
   return (
-    <Button variant="default" size="2xs" disabled={props.disabled} onClick={props.onSend} className="mr-0.5 gap-1">
+    <Button variant="default" size="sm" disabled={props.disabled} onClick={props.onSend}>
       <IconSend aria-hidden="true" />
       <span>{props.compact ? props.compactLabel : props.label}</span>
     </Button>
@@ -412,13 +422,12 @@ export function ExportMenu(props: {
     <DropdownMenuTrigger asChild>
       <Button
         variant="outline"
-        size={compact ? 'icon-xs' : '2xs'}
+        size={compact ? 'icon-sm' : 'sm'}
         disabled={disabled || busy !== null}
         aria-label={label}
-        className="ml-0.5"
       >
         {busy !== null ? (
-          <IconLoader2 className="animate-spin" aria-hidden="true" />
+          <Spinner />
         ) : (
           <IconDownload aria-hidden="true" />
         )}
@@ -442,7 +451,7 @@ export function ExportMenu(props: {
           const ItemIcon = item.icon
           return (
             <DropdownMenuItem key={item.key} disabled={busy !== null} onSelect={() => void run(item)}>
-              <ItemIcon className="mr-2 size-4 text-muted-foreground" aria-hidden="true" />
+              <ItemIcon aria-hidden="true" />
               <span>{item.label}</span>
             </DropdownMenuItem>
           )

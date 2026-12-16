@@ -3,6 +3,14 @@ import type { useCoreMessages } from "./useCoreMessages";
 
 type Translate = ReturnType<typeof useCoreMessages>["t"];
 
+/** 这些错误码带有对应字段时，换用说明更具体的文案键；否则走与错误码同名的通用键。 */
+const DETAILED_ERRORS: Partial<Record<PluginManagerError["code"], { field: "latest" | "detail"; key: string }>> = {
+  versionNotFound: { field: "latest", key: "versionNotFoundWithLatest" },
+  dependencyUnavailable: { field: "detail", key: "dependencyUnavailableWithPackage" },
+  releaseCooldown: { field: "detail", key: "releaseCooldownWithPackages" },
+  registryAuthRequired: { field: "detail", key: "registryAuthRequiredWithPackage" },
+};
+
 /** 插件管理的失败按错误码翻译成用户可读结论；其余给通用说明。 */
 export function pluginManagerErrorText(error: unknown, t: Translate) {
   if (!(error instanceof PluginManagerError)) {
@@ -13,17 +21,9 @@ export function pluginManagerErrorText(error: unknown, t: Translate) {
     rows: error.rows.join(", "),
     latest: error.latest ?? "",
   };
-  if (error.code === "versionNotFound" && error.latest) {
-    return t("settings.pluginManager.errors.versionNotFoundWithLatest", params);
-  }
-  if (error.code === "dependencyUnavailable" && error.detail) {
-    return t("settings.pluginManager.errors.dependencyUnavailableWithPackage", params);
-  }
-  if (error.code === "releaseCooldown" && error.detail) {
-    return t("settings.pluginManager.errors.releaseCooldownWithPackages", params);
-  }
-  if (error.code === "registryAuthRequired" && error.detail) {
-    return t("settings.pluginManager.errors.registryAuthRequiredWithPackage", params);
+  const detailedKey = DETAILED_ERRORS[error.code];
+  if (detailedKey && error[detailedKey.field]) {
+    return t(`settings.pluginManager.errors.${detailedKey.key}`, params);
   }
   return t(`settings.pluginManager.errors.${error.code}`, params);
 }

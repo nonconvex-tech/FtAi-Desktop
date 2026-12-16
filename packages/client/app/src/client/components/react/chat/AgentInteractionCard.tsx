@@ -1,4 +1,5 @@
 import { useId, type ReactNode, type Ref } from 'react'
+import { cn } from '@/lib/utils'
 
 /**
  * 两种交互共享几何与语义；业务变体不再各自构造卡片外壳。
@@ -21,7 +22,8 @@ export function AgentInteractionCard({
   cardRef?: Ref<HTMLElement>
   status?: { location: string | null; blocked: string | null; failed: string | null }
 }) {
-  const problem = status?.blocked ?? status?.failed
+  const blocked = status?.blocked
+  const problem = blocked ?? status?.failed
   const titleId = useId()
   return (
     <section
@@ -43,9 +45,9 @@ export function AgentInteractionCard({
       <div className="agent-interaction-content">
         {status?.location && <p className="agent-interaction-meta" data-interaction-location>{status.location}</p>}
         {children}
-        {problem && <p role="alert" className={'agent-interaction-meta ' + (status?.blocked ? 'text-warning' : 'text-destructive')} data-interaction-problem>{problem}</p>}
+        {problem && <p role="alert" className={cn('agent-interaction-meta', blocked ? 'text-warning' : 'text-destructive')} data-interaction-problem>{problem}</p>}
       </div>
-      <footer className={'agent-interaction-footer' + (status?.blocked ? ' opacity-50' : '')} {...(status?.blocked ? { inert: '', 'aria-disabled': true } : {})}>{footer}</footer>
+      <footer className={cn('agent-interaction-footer', blocked && 'opacity-50')} {...(blocked ? { inert: '' } : {})}>{footer}</footer>
     </section>
   )
 }

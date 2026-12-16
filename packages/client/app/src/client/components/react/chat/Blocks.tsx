@@ -1,4 +1,4 @@
-import { Fragment, memo, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { Fragment, memo, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 import { mcpAppKey } from '@/stores/react/mcp-apps'
 import { TodoChecklist } from './RunStatus'
@@ -27,6 +27,8 @@ import { useClipboard } from '@/composables/react/useClipboard'
 import { useOptionalShell } from '@/composables/react/useShell'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import { Button } from '../ui/Button'
+import { Badge } from '../ui/Badge'
+import { cn } from '@/lib/utils'
 import { FilePathLabel } from '../panels/FilePathLabel'
 import { Markdown, type MarkdownStockCards } from './Markdown'
 import { MessageImage, ToolResultImages, TrajectoryThumbnails } from './Images'
@@ -39,8 +41,8 @@ import { dedupeTrajectoryImages, legacyReadImagePath, toolTrajectoryImages } fro
 
 export function CopyButton({ text }: { text: string }) {
   const { copied, copy } = useClipboard(), { t } = useCoreMessages()
-  // 消息操作行的小按钮：20px、muted-foreground/80，复制成功的对勾用 success 色。
-  return <Tooltip><TooltipTrigger asChild><Button size="icon-2xs" variant="ghost" className="size-5 text-muted-foreground/80" aria-label={t(copied ? 'common.copied' : 'common.copy')} title={t(copied ? 'common.copied' : 'common.copy')} onClick={() => void copy(text)}>{copied ? <IconCheck className="size-3.5 text-success" aria-hidden="true" /> : <IconCopy className="size-3.5" aria-hidden="true" />}</Button></TooltipTrigger><TooltipContent>{t(copied ? 'common.copied' : 'common.copy')}</TooltipContent></Tooltip>
+  // 消息操作行的小按钮；复制成功的对勾用 success 色。
+  return <Tooltip><TooltipTrigger asChild><Button size="icon-xs" variant="ghost" aria-label={t(copied ? 'common.copied' : 'common.copy')} title={t(copied ? 'common.copied' : 'common.copy')} onClick={() => void copy(text)}>{copied ? <IconCheck className="text-success" aria-hidden="true" /> : <IconCopy aria-hidden="true" />}</Button></TooltipTrigger><TooltipContent>{t(copied ? 'common.copied' : 'common.copy')}</TooltipContent></Tooltip>
 }
 export function ErrorCard({ error, retryCount, sessionId }: { error: ChatErrorInfo; retryCount?: number; sessionId?: string }) {
   const { t } = useCoreMessages(), application = useApplication(), shell = useOptionalShell(), { copied, copy } = useClipboard()
@@ -61,21 +63,21 @@ export function ErrorCard({ error, retryCount, sessionId }: { error: ChatErrorIn
     details ? `\n${details}` : '',
   ].filter(Boolean).join('\n')
   return <section role="alert" aria-live="assertive" className="flex min-w-0 gap-2 border-l border-destructive/25 py-0.5 pl-2.5">
-    <IconAlertCircle className="mt-0.5 size-3.5 shrink-0 text-destructive/70" aria-hidden="true" />
+    <IconAlertCircle className="mt-0.5 size-3.5 shrink-0 text-destructive" aria-hidden="true" />
     <div className="min-w-0 flex-1">
-      <h3 className="text-sm font-medium tracking-[-0.01em] text-foreground">{t(chatErrorTitleKey(error))}</h3>
+      <h3 className="text-sm font-medium text-foreground">{t(chatErrorTitleKey(error))}</h3>
       <p className="mt-0.5 whitespace-pre-wrap text-sm leading-5 text-muted-foreground">{t(text.key, text.params)}</p>
       {/* 标题已表达错误类型，首屏只留帮助判断下一步的 HTTP 状态。 */}
-      {status && <div className="mt-1.5 text-2xs text-muted-foreground">HTTP {status}</div>}
-      {quota && <Button variant="outline" size="xs" className="mt-2 h-7 gap-1.5 px-2.5 text-2xs" onClick={() => shell.openSettings('account')}><IconWallet className="size-3" aria-hidden="true" />{t('chat.error.card.openQuotaSettings')}</Button>}
+      {status && <div className="mt-1.5 text-xs text-muted-foreground">HTTP {status}</div>}
+      {quota && <Button variant="outline" size="sm" className="mt-2" onClick={() => shell.openSettings('account')}><IconWallet aria-hidden="true" />{t('chat.error.card.openQuotaSettings')}</Button>}
       {details && <details className="group/details mt-1.5 max-w-full">
-        <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded-sm px-1.5 py-0.5 text-2xs text-muted-foreground soft-ring hover:bg-accent/40 hover:text-foreground focus-visible:soft-ring-active [&::-webkit-details-marker]:hidden"><IconChevronDown className="size-3 shrink-0 group-open/details:rotate-180" aria-hidden="true" /><span>{t('chat.error.card.technicalDetails')}</span></summary>
+        <summary className="flex w-fit list-none items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs text-muted-foreground focus-ring hover:bg-accent/40 hover:text-foreground [&::-webkit-details-marker]:hidden"><IconChevronDown className="size-3 shrink-0 group-open/details:rotate-180" aria-hidden="true" /><span>{t('chat.error.card.technicalDetails')}</span></summary>
         <div className="mt-1 max-w-full">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="text-2xs text-muted-foreground">{t('chat.error.card.troubleshootingOnly')}</span>
-            <Button variant="ghost" size="xs" className="h-6 shrink-0 gap-1 px-2.5! text-2xs text-muted-foreground hover:bg-transparent! hover:text-foreground! active:bg-transparent!" onClick={() => void copy(diagnostic)}><IconCopy className="size-3" aria-hidden="true" />{t(copied ? 'common.copied' : 'chat.error.card.copyDetails')}</Button>
+            <span className="text-xs text-muted-foreground">{t('chat.error.card.troubleshootingOnly')}</span>
+            <Button variant="ghost" size="xs" className="shrink-0 text-muted-foreground" onClick={() => void copy(diagnostic)}><IconCopy aria-hidden="true" />{t(copied ? 'common.copied' : 'chat.error.card.copyDetails')}</Button>
           </div>
-          <pre className="mt-1 max-h-36 max-w-full overflow-auto whitespace-pre-wrap break-words text-2xs leading-4 text-muted-foreground">{details}</pre>
+          <pre className="mt-1 max-h-36 max-w-full overflow-auto whitespace-pre-wrap break-words text-xs leading-4 text-muted-foreground">{details}</pre>
         </div>
       </details>}
     </div>
@@ -113,8 +115,20 @@ function UserInputSummary({ block }: { block: Extract<ChatBlock, { type: 'userIn
   const summary = answers || t(block.interrupted ? 'chat.questions.interrupted' : block.continued ? 'chat.questions.continued' : 'chat.questions.cancelled')
   return <div className="my-2 min-w-0"><div className="flex items-start gap-1.5 text-sm text-muted-foreground">
     {block.interrupted ? <IconAlertCircle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" /> : <IconCheck className="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true" />}
-    <div className="min-w-0"><span>{t('chat.questions.title')}</span><span className="mx-1 text-muted-foreground/60">→</span><span className="text-foreground">{summary}</span></div>
+    <div className="min-w-0"><span>{t('chat.questions.title')}</span><span className="mx-1 text-tertiary">→</span><span className="text-foreground">{summary}</span></div>
   </div></div>
+}
+/** 对话记录里可点开的行：种类（单条 item / 分组 group）、进行中、失败与展开箭头集中在这里，各行只给内容。 */
+function TranscriptRowButton({ kind, running = false, error = false, open, chevronVisible = false, onClick, children }: { kind: 'item' | 'group'; running?: boolean; error?: boolean; open: boolean; chevronVisible?: boolean; onClick(): void; children: ReactNode }) {
+  return <button type="button" className={cn('transcript-row transcript-row-button', kind === 'group' ? 'transcript-group-row' : 'transcript-item-row', error && 'is-error', running && 'is-running')} aria-expanded={open} onClick={onClick}>
+    {children}
+    <IconChevronRight className={cn('transcript-disclosure', open && 'is-open', chevronVisible && 'is-visible')} aria-hidden="true" />
+  </button>
+}
+/** 展开状态只有一个来源：用户手动操作过就以手动为准，否则跟随调试模式（调试模式默认全部展开）。 */
+function useRowOpen(debugMode: boolean) {
+  const [manual, setManual] = useState<boolean | null>(null), open = manual ?? debugMode
+  return [open, () => setManual(!open)] as const
 }
 const Reasoning = memo(function Reasoning({ block, streaming, cwd }: { block: Extract<ChatBlock, { type: 'reasoning' }>; streaming: boolean; cwd?: string }) {
   const messages = useCoreMessages(), { t } = messages, [open, setOpen] = useState(false), active = streaming && !block.endedAt, [now, setNow] = useState(Date.now)
@@ -127,12 +141,11 @@ const Reasoning = memo(function Reasoning({ block, streaming, cwd }: { block: Ex
   }, [active])
   const end = active ? now : block.endedAt, elapsed = end === undefined ? null : Math.max(0, end - block.startedAt)
   const duration = elapsed !== null && elapsed >= DURATION_VISIBLE_MS ? formatDuration(elapsed, messages.locale()) : ''
-  return <div className="min-w-0"><button type="button" className={'transcript-row transcript-row-button transcript-item-row '+(active ? 'is-running' : '')} aria-expanded={open} onClick={() => setOpen(!open)}>
+  return <div className="min-w-0"><TranscriptRowButton kind="item" running={active} open={open} onClick={() => setOpen(!open)}>
     <ActivityIcon kind="reasoning" running={active} />
     <span className="transcript-row-title">{t(active ? 'chat.reasoning.item' : 'chat.reasoning.done')}</span>
     {duration && <span className="transcript-row-meta">· {duration}</span>}
-    <IconChevronRight className={'transcript-disclosure '+(open ? 'is-open' : '')} aria-hidden="true" />
-  </button>{open && <div className="transcript-item-details"><Markdown source={block.text} cwd={cwd} className="transcript-detail-prose text-muted-foreground/90 font-normal" /></div>}</div>
+  </TranscriptRowButton>{open && <div className="transcript-item-details"><Markdown source={block.text} cwd={cwd} className="transcript-detail-prose text-muted-foreground font-normal" /></div>}</div>
 })
 
 /** 行首图标按种类统一映射（UI-STYLE-GUIDE「Transcript 活动记录」），各行不另选。 */
@@ -152,20 +165,18 @@ function ActivityIcon({ kind, running = false, aborted = false }: { kind: ToolAc
  * 调试模式下默认展开且不合并连续同类步骤，便于完整排查。
  */
 const ActivityGroupRow = memo(function ActivityGroupRow({ group, streaming, live, debugMode, cwd, sessionId }: { group: ActivityGroup; streaming: boolean; live: boolean; debugMode: boolean; cwd?: string; sessionId?: string }) {
-  const { t } = useCoreMessages(), [open, setOpen] = useState(debugMode)
-  useEffect(() => { setOpen(debugMode) }, [debugMode])
+  const { t } = useCoreMessages(), [open, toggle] = useRowOpen(debugMode)
   const current = live ? currentActivityStep(group.entries) : undefined
   const parts = activitySummary(group.entries)
   const thumbs = useMemo(() => open ? [] : activityEntriesImages(group.entries, cwd), [open, group.entries, cwd])
   const rows: readonly DisplayActivityRow[] = useMemo(() => debugMode ? group.entries : mergeConsecutiveActivityEntries(group.entries), [debugMode, group.entries])
   return <div className="transcript-row-host" data-activity-group={group.key}>
-    <button type="button" className={'transcript-row transcript-row-button transcript-group-row'+(live ? ' is-running' : '')} aria-expanded={open} onClick={() => setOpen(!open)}>
+    <TranscriptRowButton kind="group" running={live} open={open} onClick={toggle}>
       {current ? current.type === 'browserActivity' ? <BrowserRowLabel group={current} running={streaming && browserActivityRunning(current)} />
         : current.type === 'computerActivity' ? <ComputerRowLabel group={current} running={streaming && computerActivityRunning(current)} />
         : <ToolRowLabel item={current.item} cwd={cwd} />
         : <><ActivityIcon kind={parts[0]?.kind ?? 'tool'} /><span className="transcript-row-title is-sentence">{parts.map(part => activitySummaryText(part, t)).join(t('chat.tool.activity.separator'))}</span></>}
-      <IconChevronRight className={'transcript-disclosure '+(open ? 'is-open' : '')} aria-hidden="true" />
-    </button>
+    </TranscriptRowButton>
     {!open && thumbs.length > 0 && <TrajectoryThumbnails items={thumbs} />}
     {open && <div className="transcript-detail-list">{rows.map(entry => <ActivityEntryRow key={displayRowKey(entry)} entry={entry} streaming={streaming} debugMode={debugMode} cwd={cwd} sessionId={sessionId} />)}</div>}
   </div>
@@ -199,13 +210,11 @@ function BrowserRowLabel({ group, running }: { group: BrowserActivityGroup; runn
   </>
 }
 const BrowserGroup = memo(function BrowserGroup({ group, streaming, debugMode = false, cwd, sessionId }: { group: BrowserActivityGroup; streaming: boolean; debugMode?: boolean; cwd?: string; sessionId?: string }) {
-  const [open, setOpen] = useState(debugMode), running = streaming && browserActivityRunning(group)
-  useEffect(() => { setOpen(debugMode) }, [debugMode])
+  const [open, toggle] = useRowOpen(debugMode), running = streaming && browserActivityRunning(group)
   const thumbs = useMemo(() => open ? [] : dedupeTrajectoryImages(group.items.flatMap(item => toolTrajectoryImages(item, cwd))), [open, group.items, cwd])
-  return <div className="transcript-row-host"><button type="button" className={'transcript-row transcript-row-button transcript-group-row '+(running ? 'is-running' : '')} aria-expanded={open} onClick={() => setOpen(!open)}>
+  return <div className="transcript-row-host"><TranscriptRowButton kind="group" running={running} open={open} onClick={toggle}>
     <BrowserRowLabel group={group} running={running} />
-    <IconChevronRight className={'transcript-disclosure '+(open ? 'is-open' : '')} aria-hidden="true" />
-  </button>{!open && thumbs.length > 0 && <TrajectoryThumbnails items={thumbs} />}{open && <div className="transcript-detail-list">{group.items.map(item => <Tool key={item.id} item={item} streaming={streaming} cwd={cwd} sessionId={sessionId} />)}</div>}</div>
+  </TranscriptRowButton>{!open && thumbs.length > 0 && <TrajectoryThumbnails items={thumbs} />}{open && <div className="transcript-detail-list">{group.items.map(item => <Tool key={item.id} item={item} streaming={streaming} cwd={cwd} sessionId={sessionId} />)}</div>}</div>
 }, (prev, next) => prev.streaming === next.streaming && prev.debugMode === next.debugMode && prev.cwd === next.cwd && prev.sessionId === next.sessionId && sameBrowserGroup(prev.group, next.group))
 
 function ComputerRowLabel({ group, running }: { group: ComputerActivityGroup; running: boolean }) {
@@ -216,16 +225,14 @@ function ComputerRowLabel({ group, running }: { group: ComputerActivityGroup; ru
     <span className="transcript-row-meta">· {t('chat.tool.computer.steps', { count: group.items.length }, group.items.length)}</span>
   </>
 }
-/** 电脑操控步骤子组（与 BrowserGroup 对称）：默认收起并在右侧常驻挂出吸收的临时截图缩略图，展开后合并连续同类微操。 */
+/** 电脑操控步骤子组（与 BrowserGroup 对称）：默认收起并在右侧挂出吸收的临时截图缩略图，展开后缩略图收起并合并连续同类微操。 */
 const ComputerGroup = memo(function ComputerGroup({ group, streaming, debugMode = false, cwd, sessionId }: { group: ComputerActivityGroup; streaming: boolean; debugMode?: boolean; cwd?: string; sessionId?: string }) {
-  const [open, setOpen] = useState(debugMode), running = streaming && computerActivityRunning(group)
-  useEffect(() => { setOpen(debugMode) }, [debugMode])
-  const thumbs = useMemo(() => dedupeTrajectoryImages(group.allItems.flatMap(item => toolTrajectoryImages(item, cwd))), [group.allItems, cwd])
+  const [open, toggle] = useRowOpen(debugMode), running = streaming && computerActivityRunning(group)
+  const thumbs = useMemo(() => open ? [] : dedupeTrajectoryImages(group.allItems.flatMap(item => toolTrajectoryImages(item, cwd))), [open, group.allItems, cwd])
   const rows = useMemo(() => debugMode ? group.items : mergeConsecutiveToolItems(group.items), [debugMode, group.items])
-  return <div className="transcript-row-host" data-computer-group={group.key}><button type="button" className={'transcript-row transcript-row-button transcript-group-row '+(running ? 'is-running' : '')} aria-expanded={open} onClick={() => setOpen(!open)}>
+  return <div className="transcript-row-host" data-computer-group={group.key}><TranscriptRowButton kind="group" running={running} open={open} onClick={toggle}>
     <ComputerRowLabel group={group} running={running} />
-    <IconChevronRight className={'transcript-disclosure '+(open ? 'is-open' : '')} aria-hidden="true" />
-  </button>{thumbs.length > 0 && <TrajectoryThumbnails items={thumbs} />}{open && <div className="transcript-detail-list">{rows.map(row => row.type === 'mergedTools' ? <MergedToolsRow key={row.key} run={row} streaming={streaming} cwd={cwd} sessionId={sessionId} /> : <Tool key={row.id} item={row} streaming={streaming} cwd={cwd} sessionId={sessionId} />)}</div>}</div>
+  </TranscriptRowButton>{!open && thumbs.length > 0 && <TrajectoryThumbnails items={thumbs} />}{open && <div className="transcript-detail-list">{rows.map(row => row.type === 'mergedTools' ? <MergedToolsRow key={row.key} run={row} streaming={streaming} cwd={cwd} sessionId={sessionId} /> : <Tool key={row.id} item={row} streaming={streaming} cwd={cwd} sessionId={sessionId} />)}</div>}</div>
 }, (prev, next) => prev.streaming === next.streaming && prev.debugMode === next.debugMode && prev.cwd === next.cwd && prev.sessionId === next.sessionId && sameComputerGroup(prev.group, next.group))
 
 /** 连续多次同类型已完成工具调用（如连续多次悬停、读文件）的合并行，点击后再展开逐条详情。 */
@@ -235,11 +242,10 @@ const MergedToolsRow = memo(function MergedToolsRow({ run, streaming, cwd, sessi
   const firstLabel = mergedToolFirstLabel(first, cwd, t)
   const thumbs = useMemo(() => open ? [] : dedupeTrajectoryImages(run.items.flatMap(item => toolTrajectoryImages(item, cwd))), [open, run.items, cwd])
   return <div className="transcript-row-host" data-merged-tools={run.key}>
-    <button type="button" className="transcript-row transcript-row-button transcript-item-row" aria-expanded={open} onClick={() => setOpen(!open)}>
+    <TranscriptRowButton kind="item" open={open} onClick={() => setOpen(!open)}>
       <ActivityIcon kind={run.kind} />
       <span className="transcript-row-title">{t('chat.tool.merged.summary', { first: firstLabel, count: run.items.length })}</span>
-      <IconChevronRight className={'transcript-disclosure '+(open ? 'is-open' : '')} aria-hidden="true" />
-    </button>
+    </TranscriptRowButton>
     {!open && thumbs.length > 0 && <TrajectoryThumbnails items={thumbs} />}
     {open && <div className="transcript-detail-list">{run.items.map(item => <Tool key={item.id} item={item} streaming={streaming} cwd={cwd} sessionId={sessionId} />)}</div>}
   </div>
@@ -409,8 +415,8 @@ function useToolRow(item: ChatItem, cwd?: string) {
     : visualizeGuide ? visualizeGuideModulesSummary(args, t)
     : filePathTool ? path ? displayFilePath(path, { cwd }) : t('chat.tool.file') : formatMcpToolName(item.tool)
   const summary = title ?? original
-  // 自然语言摘要（展示标题、待办进度、可视化模块名）用正文字体，命令、工具名、路径等用等宽字体。
-  const plainSummary = !!title || item.type === 'todoList' || visualizeGuide
+  // 自然语言摘要（展示标题、待办进度、上下文、数据源名、可视化模块名）用正文字体，命令、工具名、地址等标识符用等宽字体。
+  const plainSummary = !!title || item.type === 'todoList' || item.type === 'contextCompaction' || !!dataKind || visualizeGuide
   const lineRange = item.type === 'toolCall' && item.tool === 'read' ? readLineRangeText(readLineRange(item, args), t) : undefined
   const streamingTokens = streamingInput && streamingInput.estimatedTokens >= STREAMING_TOKEN_VISIBLE_MIN
     ? t('chat.tool.streamingTokens', { tokens: n(streamingInput.estimatedTokens, { notation: 'compact', maximumFractionDigits: 1 }) })
@@ -426,7 +432,7 @@ function useToolRow(item: ChatItem, cwd?: string) {
     {streamingTokens && <span className="transcript-row-meta is-visible tabular-nums">· {streamingTokens}</span>}
     {streamingInput && <StreamingToolElapsed startedAt={streamingInput.startedAt} frozen={!!streamingInput.frozen} />}
     {ftshareLimit && <span className="shrink-0 text-xs text-warning" data-ftshare-limit={ftshareLimit.kind}>{t('dataSources.ftshareLimit.rowBadge.'+ftshareLimit.kind)}</span>}
-    {packName && <span className="shrink-0 rounded-full bg-accent/70 px-1.5 py-0.5 text-3xs leading-4 text-muted-foreground">{t('chat.tool.fromPlugin', { name: packName })}</span>}
+    {packName && <Badge>{t('chat.tool.fromPlugin', { name: packName })}</Badge>}
   </>
   return { t, application, status, running, failed, title, dataKind, webFetch, visualizeGuide, screenshot, read, args, path, verb, original, summary, streamingInput, row }
 }
@@ -468,11 +474,10 @@ function ToolCall({ item, streaming = false, cwd, sessionId }: ToolProps) {
       : item.type === 'todoList' ? item.todos.length > 0
       : item.type === 'toolCall' ? !!item.resultImages?.length || (visualizeGuide ? failed || !!item.error : !webFetch && (read ? canPreviewImageRead || readImageFailed : !!item.output || !!item.error || !!argumentsJson))
       : !!webSearchDetail)))
-  const rowClass = (failed ? ' is-error' : '')+(running ? ' is-running' : '')
   const errorText = 'error' in item && item.error?.message ? t('chat.tool.error', { value: item.error.message }) : ''
   return <div className="transcript-row-host" data-tool-id={item.id}>
-    {hasDetail ? <button type="button" className={'transcript-row transcript-row-button transcript-item-row'+rowClass} aria-expanded={detailOpen} onClick={() => appUsable ? application.mcpApps.toggle(appKey) : setOpen(!open)}>{row}<IconChevronRight className={'transcript-disclosure '+(detailOpen ? 'is-open ' : '')+(hasStreamingPreview ? 'is-visible' : '')} aria-hidden="true" /></button>
-      : <span className={'transcript-row transcript-row-static transcript-item-row'+rowClass}>{row}</span>}
+    {hasDetail ? <TranscriptRowButton kind="item" running={running} error={failed} open={detailOpen} chevronVisible={hasStreamingPreview} onClick={() => appUsable ? application.mcpApps.toggle(appKey) : setOpen(!open)}>{row}</TranscriptRowButton>
+      : <span className={cn('transcript-row transcript-row-static transcript-item-row', failed && 'is-error', running && 'is-running')}>{row}</span>}
     {!detailOpen && thumbs.length > 0 && <TrajectoryThumbnails items={thumbs} />}
     {sessionId && item.type === 'mcpToolCall' && <McpAppAnchor sessionId={sessionId} item={item} active={!streaming} />}
     {open && hasDetail && <div className="transcript-item-details">
@@ -502,6 +507,9 @@ function ToolCall({ item, streaming = false, cwd, sessionId }: ToolProps) {
     </div>}
   </div>
 }
+function CommandCopyButton({ copied, title, label, onCopy }: { copied: boolean; title: string; label: string; onCopy(): void }) {
+  return <button type="button" className="transcript-command-copy-btn" title={title} onClick={event => { event.stopPropagation(); onCopy() }}>{copied ? <IconCheck className="size-3 text-success" aria-hidden="true" /> : <IconCopy className="size-3" aria-hidden="true" />}<span>{label}</span></button>
+}
 /** 命令执行的终端卡片：头部 shell、失败标签、耗时与两个复制按钮，内容区是 $ 提示行与输出。 */
 function CommandCard({ item, failed, titled }: { item: Extract<ChatItem, { type: 'commandExecution' }>; failed: boolean; titled: boolean }) {
   const { t } = useCoreMessages(), command = useClipboard(), output = useClipboard()
@@ -509,14 +517,14 @@ function CommandCard({ item, failed, titled }: { item: Extract<ChatItem, { type:
   return <div className="transcript-command-card">
     <div className="transcript-command-header">
       <div className="transcript-command-meta">
-        <IconTerminal className="size-3 shrink-0 text-muted-foreground/70" aria-hidden="true" />
+        <IconTerminal className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
         <span className="transcript-command-shell">{parsed.shell || 'terminal'}</span>
         {failed && <span className="transcript-status-pill is-error">{t('chat.tool.runFailed')}</span>}
         {!!item.durationMs && <span className="transcript-command-duration">{formatDurationMs(item.durationMs)}</span>}
       </div>
       <div className="transcript-command-actions">
-        <button type="button" className="transcript-command-copy-btn" title={t(command.copied ? 'chat.tool.copied' : 'chat.tool.copyCommand')} onClick={event => { event.stopPropagation(); if (parsed.command) void command.copy(parsed.command) }}>{command.copied ? <IconCheck className="size-3 text-success" aria-hidden="true" /> : <IconCopy className="size-3" aria-hidden="true" />}<span>{t(command.copied ? 'chat.tool.copied' : 'chat.tool.command')}</span></button>
-        {text && <button type="button" className="transcript-command-copy-btn" title={t(output.copied ? 'chat.tool.copied' : 'chat.tool.copyOutput')} onClick={event => { event.stopPropagation(); void output.copy(text) }}>{output.copied ? <IconCheck className="size-3 text-success" aria-hidden="true" /> : <IconCopy className="size-3" aria-hidden="true" />}<span>{t(output.copied ? 'chat.tool.copied' : 'chat.tool.output')}</span></button>}
+        <CommandCopyButton copied={command.copied} title={t(command.copied ? 'chat.tool.copied' : 'chat.tool.copyCommand')} label={t(command.copied ? 'chat.tool.copied' : 'chat.tool.command')} onCopy={() => { if (parsed.command) void command.copy(parsed.command) }} />
+        {text && <CommandCopyButton copied={output.copied} title={t(output.copied ? 'chat.tool.copied' : 'chat.tool.copyOutput')} label={t(output.copied ? 'chat.tool.copied' : 'chat.tool.output')} onCopy={() => void output.copy(text)} />}
       </div>
     </div>
     <div className="transcript-command-content text-selectable">
@@ -541,7 +549,7 @@ function DynamicResults({ results, failed }: { results: readonly DynamicResult[]
     {result.truncated && <p data-tool-result-truncated="" className="transcript-detail-empty">{t('chat.tool.resultTruncated', { count: n(TOOL_RESULT_MAX_CHARS) })}</p>}
   </Fragment> : result.kind === 'screenshot' ? <MessageImage key={`${index}:${result.url}`} source={result.url} name={screenshotName} title={screenshotName} openLabel={t('chat.browserScreenshot.open')} downloadName="screenshot" gallery={screenshots} index={screenshotIndex++} />
     : result.kind === 'image' ? <img key={index} data-tool-result-image="" src={result.url} alt={t('chat.tool.resultImageAlt')} className="transcript-tool-result-image" onDragStart={event => { drag.current = chatImageDrag.start(event.nativeEvent, { kind: 'dataUrl', dataUrl: result.url }) }} onDragEnd={() => { chatImageDrag.end(drag.current); drag.current = null }} />
-    : <a key={index} href="#" className="markdown-resource-link markdown-image-remote soft-ring focus-visible:soft-ring-active" title={result.href} data-resource-href={result.href} onClick={openLink(result.href)}>{result.text}</a>)}</div>
+    : <a key={index} href="#" className="markdown-resource-link markdown-image-remote focus-ring" title={result.href} data-resource-href={result.href} onClick={openLink(result.href)}>{result.text}</a>)}</div>
 }
 /** 数据源工具：入参是模型构造的查询参数，返回内容是查到的数据或读到的文档。 */
 function DataResult({ argumentsJson, output, error }: { argumentsJson: string; output: string; error: string }) {
@@ -552,7 +560,7 @@ function DataResult({ argumentsJson, output, error }: { argumentsJson: string; o
   return <div className="transcript-detail-card text-selectable">
     {argumentsJson && <section className="transcript-detail-section"><span className="transcript-detail-label">{t('chat.tool.argumentsLabel')}</span><pre className="transcript-detail-pre">{argumentsJson}</pre></section>}
     {output && <section className="transcript-detail-section"><span className="transcript-detail-label">{t('chat.tool.resultLabel')}</span><pre className="transcript-detail-pre">{shown}</pre>
-      {collapsible && <button type="button" className="soft-ring mt-1 flex items-center gap-1 self-start rounded-sm text-2xs text-muted-foreground hover:text-foreground focus-visible:soft-ring-active" aria-expanded={expanded} onClick={event => { event.stopPropagation(); setExpanded(!expanded) }}>
+      {collapsible && <button type="button" className="focus-ring mt-1 flex items-center gap-1 self-start rounded-sm text-xs text-muted-foreground hover:text-foreground" aria-expanded={expanded} onClick={event => { event.stopPropagation(); setExpanded(!expanded) }}>
         {t(expanded ? 'chat.tool.data.showLess' : 'chat.tool.data.showAllLines', { count: lines })}<IconChevronDown className={'size-3 transition-transform'+(expanded ? ' rotate-180' : '')} aria-hidden="true" />
       </button>}
     </section>}

@@ -301,18 +301,20 @@ export function createCapabilities(
       return path;
     },
     setMcpEnabled: (name: string, enabled: boolean, pack?: string) =>
-      perform(`mcp:${JSON.stringify([pack, name])}`, async () => {
+      perform(mcpKey(name, pack), async () => {
         await services.mcp.setEnabled(name, enabled, pack);
         services.tracking.trackMcpToggle(name, enabled);
         composer.remindMcpFailure(name, pack);
       }),
     removeMcp: (name: string) =>
-      perform(`mcp:${JSON.stringify([undefined, name])}`, async () => {
-        await services.mcp.remove(name); composer.remindMcpFailure(name);
+      perform(mcpKey(name), async () => {
+        await services.mcp.remove(name);
+        composer.remindMcpFailure(name);
       }),
     saveMcp: (name: string, config: McpServerConfigInput, editing: boolean) =>
-      perform(`mcp:${JSON.stringify([undefined, name])}`, async () => {
-        if (editing) await services.mcp.update(name, config); else await services.mcp.add(name, config);
+      perform(mcpKey(name), async () => {
+        if (editing) await services.mcp.update(name, config);
+        else await services.mcp.add(name, config);
         composer.remindMcpFailure(name);
       }),
     reloadMcp: () => perform("reload:mcp", () => services.mcp.reload()),
@@ -337,7 +339,6 @@ export function createCapabilities(
         }
       }
     },
-    /** 页面独占读取器；卸载立即作废，远端无取消契约时不假称请求已中止。 */
     /** Skill 的正文：插件注册的随列表给出（`content`，没有文件可读），目录里的读 SKILL.md。 */
     document(path: string, content?: string) {
       return reader(
@@ -345,6 +346,7 @@ export function createCapabilities(
         () => !disposed,
       );
     },
+    /** 页面独占读取器（同 document）；卸载立即作废，远端无取消契约时不假称请求已中止。 */
     resources(name: string) {
       return reader<McpResourceList>(
         () => services.mcp.resources(name),
@@ -364,6 +366,10 @@ export function createCapabilities(
       market.dispose();
     },
   };
+}
+/** MCP 的忙碌键；界面用它查 `busy`，不自己拼。 */
+export function mcpKey(name: string, pack?: string) {
+  return `mcp:${JSON.stringify([pack ?? null, name])}`;
 }
 function reader<T>(load: () => Promise<T>, alive: () => boolean) {
   const store = createStore(() => ({

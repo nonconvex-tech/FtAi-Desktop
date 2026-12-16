@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useStore } from 'zustand'
+import { useShallow } from 'zustand/react/shallow'
 import type { AddableDevice, AddableDevices, ConnectedDevice, ConnectedDevices } from '@ftai/plugin-sdk-internal/app'
 import { logger } from '@/lib/logger'
 import { isPending } from '@/lib/sidebar-sessions'
@@ -7,7 +8,8 @@ import type { RemoteDevice } from '@/services/remote-devices.service'
 import { deviceErrorKey } from '@/lib/remote-device-status'
 import { useApplication } from './useApplication'
 import { useCoreMessages } from './useCoreMessages'
-import { NO_REMOTE_DEVICES, useSessionStates } from './useSessionStates'
+import { useRemoteDevicesState, useSessionStates } from './useSessionStates'
+import { deviceDisplayName } from './useRemoteDevice'
 import { useShell } from './useShell'
 
 /**
@@ -21,21 +23,21 @@ export function usePluginConnectedDevices(): ConnectedDevices {
     // t 的引用不随语言变，失败原因与「未命名设备」要跟着语言重算
     language = locale()
   const remote = app.remoteDevices
-  const devices = useStore(remote?.store ?? NO_REMOTE_DEVICES, (state) => state.devices)
-  const supported = useStore(remote?.store ?? NO_REMOTE_DEVICES, (state) => state.supported) === true
-  const loadFailed = useStore(remote?.store ?? NO_REMOTE_DEVICES, (state) => state.loadFailed)
-  // 远程设备上可见的会话与项目：只取轻量签名，正文流不触发重算
+  const devices = useRemoteDevicesState(app, (state) => state.devices)
+  const supported = useRemoteDevicesState(app, (state) => state.supported) === true
+  const loadFailed = useRemoteDevicesState(app, (state) => state.loadFailed)
+  // 远程设备上可见的会话与项目：只取「id 与设备」拼成的签名，正文流不触发重算。
+  // 签名是字符串，选择器每次返回的值可以直接比较，不需要自定义相等函数。
   const placed = useStore(app.workspace.store, (state) =>
     app.workspace.visibleIds(state.sessions).flatMap((id) => {
       const device = state.sessions.get(id)?.device
       return device === undefined ? [] : [`${id}\t${device}`]
     }).join('\n')
   )
-  const placedProjects = useStore(app.workspace.store, (state) =>
-    state.projects.flatMap((project) => (project.device === undefined ? [] : [project.device])).join('\n')
-  )
   const sessions = useMemo(() => (placed ? placed.split('\n').map((line) => line.split('\t') as [string, string]) : []), [placed])
-  const projectDevices = useMemo(() => (placedProjects ? placedProjects.split('\n') : []), [placedProjects])
+  const projectDevices = useStore(app.workspace.store, useShallow((state) =>
+    state.projects.flatMap((project) => (project.device === undefined ? [] : [project.device]))
+  ))
   const ids = useMemo(() => sessions.map(([id]) => id), [sessions])
   const states = useSessionStates(app, shell, ids)
   const actions = useMemo(
@@ -75,7 +77,7 @@ export function usePluginConnectedDevices(): ConnectedDevices {
         const hostInfo = device.hostInfo ?? null
         return {
           id: device.serverId,
-          name: device.name || t('sidebar.remoteDevices.unnamed'),
+          name: deviceDisplayName(device, devices, t),
           os: hostInfo?.os || device.os,
           arch: hostInfo?.arch || '',
           appVersion: hostInfo?.appVersion || null,
@@ -117,7 +119,7 @@ export function usePluginAddableDevices(): AddableDevices {
     { t } = useCoreMessages()
   const remote = app.remoteDevices
   const signedIn = useStore(app.identity, (state) => Boolean(state.account?.user))
-  const added = useStore(remote?.store ?? NO_REMOTE_DEVICES, (state) => state.devices.map((device) => device.serverId).join('\n'))
+  const added = useRemoteDevicesState(app, useShallow((state) => state.devices.map((device) => device.serverId)))
   const [candidates, setCandidates] = useState<readonly RemoteDevice[] | null>(null),
     [failed, setFailed] = useState(false),
     [adding, setAdding] = useState<string | null>(null),
@@ -157,7 +159,7 @@ export function usePluginAddableDevices(): AddableDevices {
       candidates?.map(
         (device): AddableDevice => ({
           id: device.serverId,
-          name: device.name || t('sidebar.remoteDevices.unnamed'),
+          name: deviceDisplayName(device, candidates, t),
           os: device.os,
           arch: device.arch,
           appVersion: device.appVersion,

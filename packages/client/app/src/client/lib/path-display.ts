@@ -58,6 +58,11 @@ function pathWithinRoot(path: string, root: string): boolean {
   return target === comparableRoot || target.startsWith(`${comparableRoot}/`);
 }
 
+/** 参与相对化与越界判断的根目录：仓库根与 cwd 中非空的那些。 */
+function usableRoots(options: DisplayPathOptions): string[] {
+  return [options.repoRoot, options.cwd].filter((root): root is string => Boolean(root?.trim()));
+}
+
 function pathFromRoot(path: string, root: string): string {
   const normalizedPath = trimTrailingSlash(normalizeSlashes(path));
   const normalizedRoot = trimTrailingSlash(normalizeSlashes(root));
@@ -96,15 +101,9 @@ export function displayFilePath(path: string, options: DisplayPathOptions = {}):
   if (!normalized) return normalized;
   if (!isAbsoluteFilePath(normalized)) return normalized.replace(/^\.\//, "");
 
-  const roots = [options.repoRoot, options.cwd]
-    .filter((root): root is string => Boolean(root?.trim()))
-    .map((root) => trimTrailingSlash(normalizeSlashes(root)));
+  const roots = usableRoots(options);
   for (const root of roots) {
-    const comparableRoot = comparablePath(root);
-    const comparableTarget = comparablePath(normalized);
-    if (comparableTarget === comparableRoot || comparableTarget.startsWith(`${comparableRoot}/`)) {
-      return normalized.slice(root.length).replace(/^\/+/, "") || ".";
-    }
+    if (pathWithinRoot(normalized, root)) return pathFromRoot(normalized, root);
   }
 
   for (const root of roots) {
@@ -112,7 +111,7 @@ export function displayFilePath(path: string, options: DisplayPathOptions = {}):
     if (relative) return relative;
   }
 
-  const name = normalized.split("/").filter(Boolean).pop() || normalized;
+  const name = displayFileName(normalized);
   return options.externalLabel ? `${options.externalLabel}/${name}` : name;
 }
 
@@ -141,15 +140,8 @@ export function displayExternalFilePath(path: string, cwd?: string): string {
 
 export function isFilePathOutsideRoots(path: string, options: DisplayPathOptions = {}): boolean {
   if (!isAbsoluteFilePath(path)) return path.replace(/\\/g, "/").startsWith("../");
-  const target = comparablePath(path);
-  const roots = [options.repoRoot, options.cwd].filter(
-    (root): root is string => Boolean(root?.trim()),
-  );
-  if (!roots.length) return true;
-  return !roots.some((root) => {
-    const comparableRoot = comparablePath(root);
-    return target === comparableRoot || target.startsWith(`${comparableRoot}/`);
-  });
+  const roots = usableRoots(options);
+  return !roots.some((root) => pathWithinRoot(path, root));
 }
 
 export function displayFileName(path: string): string {

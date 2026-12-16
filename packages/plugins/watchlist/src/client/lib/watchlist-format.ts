@@ -94,15 +94,6 @@ export function getWatchlistHeatTier(
   return `${value > 0 ? "up" : "down"}-${tier}` as WatchlistHeatTier;
 }
 
-/** 涨跌幅类列悬停时整列铺底色：返回 `.watchlist-heat` 加档位修饰类，缺失值不铺色。 */
-export function getWatchlistHeatClass(
-  value: number | null,
-  tiers: readonly [number, number] = WATCHLIST_HEAT_TIERS,
-): string {
-  const tier = getWatchlistHeatTier(value, tiers);
-  return tier ? `watchlist-heat is-${tier}` : "";
-}
-
 /**
  * 自选各列表预设共用的行情数值格式化；缺失值统一显示占位符，不阻塞整张列表。
  * priceDigits 是价格的缺省位数：单个标的的详情传 watchlistPriceDigits(info.type)，列表逐行按品种在调用时传。

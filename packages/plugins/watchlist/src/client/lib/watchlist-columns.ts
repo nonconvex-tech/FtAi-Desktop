@@ -8,6 +8,11 @@ import {
   type ColumnGeometry,
 } from "../components/watchlist-columns.ts";
 
+/** 指针移动超过这个距离才算拖动，之内仍是点击。 */
+const DRAG_THRESHOLD = 4;
+/** 键盘调整列宽的步长。 */
+const KEY_STEP = 4;
+
 // 拖动或拉宽列之后要拦下的那次尾随点击。放在模块级而不是实例里：换序提交后列定义变了，
 // 页面会在这次 click 到达前（可晚于 pointerup 约 45ms）重建列布局实例，实例里的标记会随之丢失。
 // 同一时刻只有一个指针手势，所有实例共用一个标记即可。
@@ -120,15 +125,15 @@ export function createWatchlistColumns<T extends ColumnGeometry>(
       finish(false);
       return;
     }
-    draggedLeft = dragColumnLeft(
-      g.x,
-      g.grab,
-      rect.left,
-      g.viewport.clientWidth,
-      fixedWidth(),
-      width(g.id),
-      g.viewport.scrollLeft,
-    );
+    draggedLeft = dragColumnLeft({
+      pointerX: g.x,
+      grabOffset: g.grab,
+      viewportLeft: rect.left,
+      viewportWidth: g.viewport.clientWidth,
+      fixedWidth: fixedWidth(),
+      columnWidth: width(g.id),
+      scrollLeft: g.viewport.scrollLeft,
+    });
     preview = reorderColumns(
       columns().map((column) => ({ ...column, width: width(column.id) })),
       g.id,
@@ -208,7 +213,7 @@ export function createWatchlistColumns<T extends ColumnGeometry>(
       );
       if (g.x !== g.startX) manual.add(g.id);
     } else {
-      if (!active && Math.abs(g.x - g.startX) <= 4) return;
+      if (!active && Math.abs(g.x - g.startX) <= DRAG_THRESHOLD) return;
       if (!active) {
         g.target.setPointerCapture(g.pointer);
         active = { id: g.id, kind: "reorder" };
@@ -293,7 +298,7 @@ export function createWatchlistColumns<T extends ColumnGeometry>(
         ? column.min
         : event.key === "End"
           ? column.max
-          : width(column.id) + (event.key === "ArrowRight" ? 4 : -4),
+          : width(column.id) + (event.key === "ArrowRight" ? KEY_STEP : -KEY_STEP),
     );
     manual.add(column.id);
     notify();

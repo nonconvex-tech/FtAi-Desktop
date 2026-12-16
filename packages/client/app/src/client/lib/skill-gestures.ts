@@ -14,7 +14,10 @@ export interface ResolvedInlineSkill {
   description: string;
 }
 
-const SKILL_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const SKILL_NAME = "[a-z0-9]+(?:-[a-z0-9]+)*";
+const SKILL_NAME_RE = new RegExp(`^${SKILL_NAME}$`);
+/** 在 `lastIndex` 处匹配 `/<name>`，名称之后必须是空白或结尾。 */
+const SKILL_GESTURE_RE = new RegExp(`/(${SKILL_NAME})(?=\\s|$)`, "y");
 const MARKDOWN_BLOCK_START_RE = /^(?:#{1,6}(?:\s|$)|[-*+]\s|\d+\.\s|>\s?|```|~~~|\|)/;
 
 /** 与 Rust 宿主 `is_skill_name` 保持一致：全小写 ASCII 字母/数字的 kebab-case。 */
@@ -33,21 +36,9 @@ export function findSkillGestures(text: string): { name: string; start: number; 
     if (text.charCodeAt(index) !== 0x2f) continue;
     if (index > 0 && !/\s/.test(text.charAt(index - 1))) continue;
 
-    let end = index + 1;
-    while (end < text.length) {
-      const code = text.charCodeAt(end);
-      const isNameChar =
-        (code >= 0x61 && code <= 0x7a)
-        || (code >= 0x30 && code <= 0x39)
-        || code === 0x2d;
-      if (!isNameChar) break;
-      end += 1;
-    }
-    const name = text.slice(index + 1, end);
-    const followedBySpace = end >= text.length || /\s/.test(text.charAt(end));
-    if (followedBySpace && isSkillGestureName(name)) {
-      found.push({ name, start: index, end });
-    }
+    SKILL_GESTURE_RE.lastIndex = index;
+    const match = SKILL_GESTURE_RE.exec(text);
+    if (match) found.push({ name: match[1]!, start: index, end: index + match[0].length });
   }
   return found;
 }
@@ -70,6 +61,12 @@ export function inlineSkillGestures(
   const byPath = new Map(skills.map((skill) => [skill.path, skill]));
   const tokens = parseMarkdownEditorTokens(editorContent);
   let output = "";
+  // 下一个 token 输出时的开头：已匹配的 Skill 以 `/` 开头，未匹配的会被清除。
+  const leadingText = (token: (typeof tokens)[number]) => {
+    if (token.type === "text") return token.value;
+    if (token.type === "skill") return byPath.has(token.skillPath) ? "/" : "";
+    return token.serialized;
+  };
 
   for (let index = 0; index < tokens.length; index += 1) {
     const token = tokens[index]!;
@@ -91,7 +88,7 @@ export function inlineSkillGestures(
     // 若后续紧跟非空白内容（如中文正文或下一个紧贴的 Skill chip），补一个空格确保宿主能正确切分手势边界。
     const next = tokens[index + 1];
     if (next) {
-      const nextText = next.type === "text" ? next.value : next.type === "skill" ? (byPath.has(next.skillPath) ? "/" : "") : next.serialized;
+      const nextText = leadingText(next);
       if (nextText.length > 0 && !/^\s/.test(nextText)) output += " ";
     }
   }

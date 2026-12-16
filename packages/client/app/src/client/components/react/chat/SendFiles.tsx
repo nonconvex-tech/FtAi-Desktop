@@ -8,6 +8,7 @@ import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useOptionalShell } from '@/composables/react/useShell'
 import { FileTypeIcon } from '../panels/FileTypeIcon'
+import { formatFileSize } from '../panels/MediaPreview'
 import { MessageImage } from './Images'
 import { Button } from '../ui/Button'
 import { Tooltip, TooltipTrigger, TooltipContent } from '../ui/Tooltip'
@@ -92,16 +93,15 @@ function FileCard({ path, size, sessionId }: { path: string; size: number; sessi
   }
   // 在右栏打开固定的文件标签；没有外壳或右栏不可用时退回内容预览。
   const open = () => { void act(async () => { if (!shell?.panels.openFile(path, sessionId)) await app.content.previewFile(path, sessionId) }) }
-  const unit = size >= 1024 * 1024 ? 'MB' : size >= 1024 ? 'KB' : 'B', amount = unit === 'MB' ? size / 1024 / 1024 : unit === 'KB' ? Math.round(size / 1024) : size
-  return <section data-send-file-card={path} data-send-file-size={size} className="flex cursor-pointer items-center gap-3 rounded-surface border border-border/70 bg-background px-3 py-3" onClick={open}>
-    {/* 主体和系统动作并列，键盘激活子按钮不会再触发预览，避免嵌套 button。 */}
-    <button type="button" className="soft-ring flex min-w-0 flex-1 items-center gap-3 rounded-sm text-left focus-visible:soft-ring-active" onClick={event => { event.stopPropagation(); open() }}>
+  return <section data-send-file-card={path} data-send-file-size={size} className="flex items-center gap-3 rounded-surface border border-border/70 bg-background px-3 py-3" onClick={open}>
+    {/* 整张卡点击打开；主体按钮只提供键盘入口，它的点击冒泡到卡片触发一次打开。系统动作按钮自己截断冒泡。 */}
+    <button type="button" className="focus-ring flex min-w-0 flex-1 items-center gap-3 rounded-sm text-left">
       <span className="flex size-9 shrink-0 items-center justify-center text-primary"><FileTypeIcon name={name} /></span>
-      <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium text-foreground">{name}</span><span className="mt-0.5 block text-xs text-muted-foreground">{t('chat.sendFile.fileSize', { size: n(amount, { maximumFractionDigits: 1 }), unit })}</span></span>
+      <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium text-foreground">{name}</span><span className="mt-0.5 block text-xs text-muted-foreground">{formatFileSize(size, n)}</span></span>
     </button>
     <div className="flex shrink-0 items-center gap-1">
-      <Tooltip><TooltipTrigger asChild><Button data-send-file-action="open-system" size="icon-xs" variant="ghost" className="text-muted-foreground active:bg-accent" aria-label={t('sidePanel.tabMenu.file.openInDefault')} onClick={event => { event.stopPropagation(); void act(() => app.content.openExternalPath(path)) }}><IconExternalLink aria-hidden="true" /></Button></TooltipTrigger><TooltipContent side="top">{t('sidePanel.tabMenu.file.openInDefault')}</TooltipContent></Tooltip>
-      <Tooltip><TooltipTrigger asChild><Button data-send-file-action="reveal" size="icon-xs" variant="ghost" className="text-muted-foreground active:bg-accent" aria-label={t(revealInFileManagerKey())} onClick={event => { event.stopPropagation(); void act(() => app.content.revealFile(path)) }}><IconFolderOpen aria-hidden="true" /></Button></TooltipTrigger><TooltipContent side="top">{t(revealInFileManagerKey())}</TooltipContent></Tooltip>
+      <Tooltip><TooltipTrigger asChild><Button data-send-file-action="open-system" size="icon-sm" variant="ghost" aria-label={t('sidePanel.tabMenu.file.openInDefault')} onClick={event => { event.stopPropagation(); void act(() => app.content.openExternalPath(path)) }}><IconExternalLink aria-hidden="true" /></Button></TooltipTrigger><TooltipContent side="top">{t('sidePanel.tabMenu.file.openInDefault')}</TooltipContent></Tooltip>
+      <Tooltip><TooltipTrigger asChild><Button data-send-file-action="reveal" size="icon-sm" variant="ghost" aria-label={t(revealInFileManagerKey())} onClick={event => { event.stopPropagation(); void act(() => app.content.revealFile(path)) }}><IconFolderOpen aria-hidden="true" /></Button></TooltipTrigger><TooltipContent side="top">{t(revealInFileManagerKey())}</TooltipContent></Tooltip>
     </div>
   </section>
 }

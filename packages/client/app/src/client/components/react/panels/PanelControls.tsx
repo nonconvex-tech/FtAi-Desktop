@@ -7,8 +7,7 @@ import {
   IconLayoutBottombar,
   IconArrowsDiagonal,
   IconArrowsDiagonalMinimize2,
-  IconArrowsLeftRight,
-  IconX
+  IconArrowsLeftRight
 } from '@tabler/icons-react'
 import type { KeybindingId } from '@/lib/keybinding-utils'
 import { useShell } from '@/composables/react/useShell'
@@ -57,7 +56,7 @@ export function PanelAction({
     </Tooltip>
   )
 }
-export const PanelControls = memo(function PanelControls({ bottom = false }: { bottom?: boolean }) {
+export const PanelControls = memo(function PanelControls() {
   const { panels, features } = useShell(),
     { t } = useCoreMessages(),
     // 只订阅控件显隐与按钮态字段，脱离 panels.setSize 等高频尺寸帧更新。
@@ -78,13 +77,8 @@ export const PanelControls = memo(function PanelControls({ bottom = false }: { b
       })
     )
   const registrations = useStore(features.registry.store, (s) => s.registrations)
+  // 功能的 available() 变化只体现在 revision 上，订阅它才会重新判断底部落点。
   useStore(features.registry.store, (s) => s.revision)
-  if (bottom)
-    return (
-      <PanelAction label={t('bottomDock.collapse')} onClick={panels.toggleBottom} side="top">
-        <IconX />
-      </PanelAction>
-    )
   if (!state.available) return null
   // 只有首选落点就是底部的功能才能带出默认底部标签。
   const canBottom =

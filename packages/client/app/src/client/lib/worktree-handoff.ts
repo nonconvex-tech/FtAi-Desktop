@@ -6,6 +6,7 @@ import type {
 } from "../types"
 import type { WorktreeHandoffPreflight, WorktreeHandoffWorkspace } from "@/types/host/git"
 import {
+  cwdWithin,
   isPathWithin,
   remapWorktreeCwd,
   resolveWorktreeSessionCwd,
@@ -27,8 +28,7 @@ export function worktreeHandoffDirection(
   const worktree = session.worktree
   if (!worktree) return null
   const active = worktreeActiveWorkspace(session)
-  const sourcePath = active.kind === "managed" ? worktree.path : active.path
-  if (sameWorkspacePath(sourcePath, targetPath)) return null
+  if (sameWorkspacePath(activeWorkspacePath(session, worktree), targetPath)) return null
   if (active.kind === "managed") return "managedToLocal"
   return sameWorkspacePath(worktree.path, targetPath) ? "localToManaged" : null
 }
@@ -51,9 +51,12 @@ function activeWorkspaceCwd(session: Session, sourcePath: string): string {
   if (active.kind === "managed") {
     return resolveWorktreeSessionCwd(session) ?? sourcePath
   }
-  if (active.cwd && isPathWithin(sourcePath, active.cwd)) return active.cwd
-  if (session.cwd && isPathWithin(sourcePath, session.cwd)) return session.cwd
-  return sourcePath
+  return cwdWithin(sourcePath, active.cwd, session.cwd)
+}
+
+function activeWorkspacePath(session: Session, worktree: NonNullable<Session["worktree"]>): string {
+  const active = worktreeActiveWorkspace(session)
+  return active.kind === "managed" ? worktree.path : active.path
 }
 
 /** 构造必须先于 Git 修改落盘的会话写前日志。 */
@@ -73,7 +76,7 @@ export function createWorktreeHandoffTransaction(input: {
   const direction = worktreeHandoffDirection(session, preflight.target.path)
   const displacedCheckout = displacedCheckoutOf(preflight.target, worktree.branch)
   if (!direction || !displacedCheckout) return null
-  const sourcePath = active.kind === "managed" ? worktree.path : active.path
+  const sourcePath = activeWorkspacePath(session, worktree)
   return {
     id: input.id,
     direction,

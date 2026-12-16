@@ -7,7 +7,7 @@ import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { createPlugin } from './create.ts'
 
-const USAGE = '用法：ftai-create-plugin <目录> --name <包名> [--id <插件 id>] [--framework vue|react] [--sdk <@ftai/plugin-sdk 版本范围>]'
+const USAGE = '用法：ftai-create-plugin <目录> --name <包名> [--id <插件 id>] [--framework react] [--sdk <@ftai/plugin-sdk 版本范围>]'
 
 try {
   const { values, positionals } = parseArgs({

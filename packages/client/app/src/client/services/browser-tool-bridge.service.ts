@@ -48,12 +48,28 @@ function subscribe<K extends keyof BridgeHandlers>(kind: K, handler: BridgeHandl
 // （宿主重启、连接断开、插件停用后再启用）上一条流上的调用都已作废
 let opened = false;
 ftaiBrowser.serve((frame) => {
-  if (frame.type === "ready") {
-    if (opened) for (const handler of handlers.reset) handler();
-    opened = true;
-  } else if (frame.type === "call") for (const handler of handlers.call) handler(frame);
-  else if (frame.type === "cancel") for (const handler of handlers.cancel) handler(frame.callId);
-  else for (const handler of handlers.turnEnd) handler(frame.sessionId, frame.turn, frame.completed);
+  switch (frame.type) {
+    case "ready": {
+      if (opened) for (const handler of handlers.reset) handler();
+      opened = true;
+      break;
+    }
+    case "call": {
+      for (const handler of handlers.call) handler(frame);
+      break;
+    }
+    case "cancel": {
+      for (const handler of handlers.cancel) handler(frame.callId);
+      break;
+    }
+    case "turnEnd": {
+      for (const handler of handlers.turnEnd) handler(frame.sessionId, frame.turn, frame.completed);
+      break;
+    }
+    default:
+      // 新增帧类型必须在这里显式处理，漏了编译不通过
+      frame satisfies never;
+  }
 });
 
 export const browserToolBridge = {

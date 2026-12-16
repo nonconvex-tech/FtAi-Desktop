@@ -73,34 +73,10 @@
   flex: 2 1 0;
 }
 
-.watchlist-market-split-quote-scroll {
-  height: 100%;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
 .watchlist-market-split-kline {
   display: flex;
   flex: 1 1 0;
   flex-direction: column;
-}
-
-.watchlist-market-split-kline-toolbar {
-  display: flex;
-  min-width: 0;
-  flex: 0 0 var(--watchlist-detail-period-row-height);
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  overflow-x: auto;
-  overflow-y: hidden;
-  border-bottom: 1px solid var(--watchlist-hairline);
-  padding: 0 0.5rem;
-}
-
-.watchlist-detail-container {
-  container: watchlist-detail / inline-size;
 }
 
 .watchlist-detail-market-pane {
@@ -119,17 +95,15 @@
   min-height: var(--watchlist-detail-chart-min-height);
 }
 
-/* 右栏打开后只看详情自身宽度切换，不把窗口或导航栏宽度耦合进组件；
-   断点与 Detail 里的紧凑判断（≤ 800px）一致，面板显隐由组件切换，这里只管紧凑态的几何。 */
-@container watchlist-detail (max-width: 50rem) {
-  .watchlist-detail-market-pane {
-    min-width: 0;
-    padding-right: 0.5rem;
-  }
+/* 紧凑态只由 Detail 的 JS 判断（详情自身宽度 ≤ 800px）决定，经 data-compact 下发，避免容器查询与 JS 两处各持一份断点。
+   面板显隐由组件切换，这里只管紧凑态的几何。 */
+.watchlist-detail-container[data-compact] .watchlist-detail-market-pane {
+  min-width: 0;
+  padding-right: 0.5rem;
+}
 
-  .watchlist-detail-market-chart {
-    min-height: 0;
-  }
+.watchlist-detail-container[data-compact] .watchlist-detail-market-chart {
+  min-height: 0;
 }
 
 /* 主分栏右侧详情区：隔离布局与绘制，换股时图表重建不牵动左侧列表。 */
@@ -143,6 +117,13 @@
 .watchlist-chart-pane-selected[data-highlighted] {
   background: var(--watchlist-chart-pane-selected-bg);
   box-shadow: var(--watchlist-chart-pane-selected-shadow);
+}
+
+/* 模块分段控件：宽度随内容、内边距 2px；段高 = 标签条高度减去上下各 2px 内边距。 */
+.settings-segmented.watchlist-module-segmented {
+  width: auto;
+  padding: 2px;
+  --settings-segmented-item-height: calc(var(--tab-strip-height) - 4px);
 }
 
 .watchlist-list-bottom-panel {
@@ -222,6 +203,9 @@
   flex: 2 1 0;
 }
 
+/* 周期工具条：只横向滚动。单写 overflow-x: auto 时 overflow-y 也算成 auto，按钮比行高略高就会在
+   Windows 上出现竖向滚动条，看着像按钮旁的上下箭头，点了只把内容滚动 1px。 */
+.watchlist-market-split-kline-toolbar,
 .watchlist-list-bottom-chart-toolbar {
   display: flex;
   min-width: 0;
@@ -229,14 +213,13 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  /* 只横向滚动。单写 overflow-x: auto 时 overflow-y 也算成 auto，按钮比行高略高就会在
-     Windows 上出现竖向滚动条，看着像按钮旁的上下箭头，点了只把内容滚动 1px。 */
   overflow-x: auto;
   overflow-y: hidden;
   border-bottom: 1px solid var(--watchlist-hairline);
   padding: 0 0.5rem;
 }
 
+.watchlist-market-split-quote-scroll,
 .watchlist-list-bottom-market-scroll {
   height: 100%;
   overflow-x: hidden;
@@ -246,7 +229,7 @@
 
 body.watchlist-list-panel-resizing,
 body.watchlist-list-panel-resizing * {
-  cursor: row-resize !important;
+  cursor: row-resize;
   user-select: none !important;
 }
 

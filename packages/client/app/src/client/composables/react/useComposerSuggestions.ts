@@ -232,25 +232,30 @@ export function useComposerSuggestions(
     if (context?.query !== next?.query || context?.kind !== next?.kind)
       setSelected(0)
   }
+  // 菜单打开后会话被切走或草稿被改写，菜单里的选项就过期了：所有 apply 只认这一份校验。
+  const currentContext = useCallback(
+    () =>
+      context && isSessionVisible(session.id) && workspace.drafts.get(session.id).draft === context.text
+        ? context
+        : null,
+    [context, isSessionVisible, session.id, workspace],
+  )
   const replace = useCallback((replacement: string) => {
-    if (
-      !context ||
-      !isSessionVisible(session.id) ||
-      workspace.drafts.get(session.id).draft !== context.text
-    ) {
+    const current = currentContext()
+    if (!current) {
       close()
       return false
     }
     composer.setText(
       session.id,
-      context.text.slice(0, context.start) +
+      current.text.slice(0, current.start) +
         replacement +
-        context.text.slice(context.end),
+        current.text.slice(current.end),
     )
     close()
-    editor.focusTextareaAt(context.start + replacement.length)
+    editor.focusEditorAt(current.start + replacement.length)
     return true
-  }, [context, isSessionVisible, session.id, workspace, close, composer, editor])
+  }, [currentContext, session.id, close, composer, editor])
   const items = useMemo<SuggestionItem[]>(() => {
     if (!open || !context) return EMPTY_ITEMS
     const nextItems: SuggestionItem[] = []
@@ -263,8 +268,8 @@ export function useComposerSuggestions(
         ...(session.ephemeralKind !== 'sideChat' && !orchestrator
           ? [{
               name: 'goal',
-              title: 'goalCommandTitle',
-              description: 'goalCommandDescription',
+              title: 'chat.composer.goalCommandTitle',
+              description: 'chat.composer.goalCommandDescription',
               keywords: ['target', 'objective'],
               whileBusy: false,
               run: () => {
@@ -274,16 +279,16 @@ export function useComposerSuggestions(
           : []),
         {
           name: 'compact',
-          title: 'compactTitle',
-          description: 'compactDescription',
+          title: 'chat.composer.compactTitle',
+          description: 'chat.composer.compactDescription',
           keywords: ['context', 'compress'],
           whileBusy: false,
           run: () => { if (replace('')) void sending.compact(session.id) },
         },
         {
           name: 'mcp',
-          title: 'mcpTitle',
-          description: 'mcpDescription',
+          title: 'chat.composer.mcpTitle',
+          description: 'chat.composer.mcpDescription',
           keywords: ['server', 'tool', 'auth', 'status'],
           whileBusy: true,
           run: () => {
@@ -293,8 +298,8 @@ export function useComposerSuggestions(
         ...(projectWorkspace
           ? [{
               name: 'init',
-              title: 'initTitle',
-              description: 'initDescription',
+              title: 'chat.composer.initTitle',
+              description: 'chat.composer.initDescription',
               keywords: ['agents', 'claude', 'codex', 'readme', 'project'],
               whileBusy: true,
               // 命令文字落成 /init 后走同一发送编排，发送层把它展开为当前语言的初始化提示词。
@@ -305,28 +310,26 @@ export function useComposerSuggestions(
           : []),
       ].filter((command) => !busy || command.whileBusy)
       const query = context.query.toLowerCase()
-      for (const command of commands)
-        if (
-          command.name.startsWith(query) ||
-          `${t('chat.composer.' + command.title)} ${t('chat.composer.' + command.description)} ${command.keywords.join(' ')}`
-            .toLowerCase()
-            .includes(query)
-        )
+      const matches = (...fields: string[]) => fields.join(' ').toLowerCase().includes(query)
+      for (const command of commands) {
+        const title = t(command.title), description = t(command.description)
+        if (command.name.startsWith(query) || matches(title, description, ...command.keywords))
           nextItems.push({
             id: command.name,
             kind: 'command',
-            label: t('chat.composer.' + command.title),
-            description: t('chat.composer.' + command.description),
+            label: title,
+            description,
             group: '',
             apply: command.run,
           })
+      }
       for (const registration of featureRegistrations) for (const command of registration.feature.slashCommands ?? []) {
         const target = { sessionId: session.id, isNew: !!session.pending, isSideChat: session.ephemeralKind === 'sideChat' }
         try {
-          if ((!command.whileBusy && busy) || !command.available(target) || (query && !`${command.name} ${command.title()} ${command.description()} ${(command.keywords ?? []).join(' ')}`.toLowerCase().includes(query))) continue
+          if ((!command.whileBusy && busy) || !command.available(target) || (query && !matches(command.name, command.title(), command.description(), ...(command.keywords ?? [])))) continue
           nextItems.push({ id: `feature:${registration.feature.id}:${command.id}`, kind: 'command', label: command.title(), description: command.description(), group: '', apply() {
-            const current = context
-            if (!current || !isSessionVisible(session.id) || workspace.drafts.get(session.id).draft !== current.text || !features.registry.store.getState().registrations.includes(registration)) return close()
+            const current = currentContext()
+            if (!current || !features.registry.store.getState().registrations.includes(registration)) return close()
             close()
             void sending.executeCommand(session.id, command.name, { start: current.start, end: current.end, text: current.text.slice(current.start, current.end) })
           } })
@@ -336,7 +339,7 @@ export function useComposerSuggestions(
       if (!busy && !context.text.slice(0, context.start).trim()) {
         const featureNames = featureRegistrations.flatMap(({ feature }) => feature.slashCommands?.map((command) => command.name) ?? [])
         for (const command of hosted ?? []) {
-          if (!hostCommandAllowed(command.name, featureNames) || (query && !`${command.name} ${command.description}`.toLowerCase().includes(query))) continue
+          if (!hostCommandAllowed(command.name, featureNames) || (query && !matches(command.name, command.description))) continue
           nextItems.push({
             id: `host:${command.name}`,
             kind: 'command',
@@ -344,8 +347,8 @@ export function useComposerSuggestions(
             description: command.input ? `${command.description} · ${command.input.hint}` : command.description,
             group: '',
             apply() {
-              const current = context
-              if (!current || !isSessionVisible(session.id) || workspace.drafts.get(session.id).draft !== current.text) return close()
+              const current = currentContext()
+              if (!current) return close()
               const rest = current.text.slice(current.end)
               if (command.input && !rest.trim()) {
                 replace(`/${command.name} `)
@@ -383,19 +386,16 @@ export function useComposerSuggestions(
             scope: skill.scope,
             group: t('chat.composer.skills'),
             apply: () => {
-              if (
-                !context ||
-                workspace.drafts.get(session.id).draft !== context.text
-              )
-                return close()
+              const current = currentContext()
+              if (!current) return close()
               const caret = composer.addSkill(
                 session.id,
                 skill,
-                context.start,
-                context.end,
+                current.start,
+                current.end,
               )
               close()
-              if (caret !== null) editor.focusTextareaAt(caret)
+              if (caret !== null) editor.focusEditorAt(caret)
             },
           })
         }
@@ -515,6 +515,7 @@ export function useComposerSuggestions(
   }, [
     open,
     context,
+    currentContext,
     featureRevision,
     features.registry.store,
     session.id,

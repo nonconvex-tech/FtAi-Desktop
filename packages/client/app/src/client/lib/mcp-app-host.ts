@@ -17,6 +17,9 @@ import type { JsonValue, McpAppResource, McpAppToolResult } from "@/types/host/m
 export const MCP_APP_MAX_HEIGHT = 1440;
 export const MCP_APP_MAX_ACTIVE = 10;
 
+/** 握手与 userAgent 共用的宿主标识，版本取构建注入的应用版本。 */
+const MCP_APP_HOST_INFO = { name: "FtAi Desktop", version: __APP_VERSION__ };
+
 /** 内置可视化核心插件（`ftai-plugin-visualize`）在 MCP App 链路上的固定标识。 */
 export const VISUALIZE_MCP_SERVER = "ftai_visualize";
 export const SHOW_WIDGET_TOOL_NAME = "show_widget";
@@ -121,6 +124,11 @@ export function mcpAppSurfaceStyle(placement: McpAppPlacement): Record<string, s
   };
 }
 
+/** 容器尺寸取整并保证至少 1px；零尺寸会让 App 按空布局重排。 */
+function clampDimension(value: number): number {
+  return Math.max(1, Math.round(value));
+}
+
 /** 推导 Host Context 的 containerDimensions：App 应按尺寸布局，而非按 displayMode 猜测。 */
 export function mcpAppContainerDimensions(
   placement: McpAppPlacement,
@@ -129,13 +137,10 @@ export function mcpAppContainerDimensions(
   if (placement.displayMode === "fullscreen") {
     // 隐藏期间没有宿主几何，沿用最后有效尺寸；上报零尺寸会让 App 按空布局重排。
     const size = placement.hostRect ?? placement.lastSize;
-    return {
-      width: Math.max(1, Math.round(size.width)),
-      height: Math.max(1, Math.round(size.height)),
-    };
+    return { width: clampDimension(size.width), height: clampDimension(size.height) };
   }
   return {
-    width: Math.max(1, Math.round(inlineWidth)),
+    width: clampDimension(inlineWidth),
     maxHeight: MCP_APP_MAX_HEIGHT,
   };
 }
@@ -215,16 +220,16 @@ export function buildMcpAppHostContext(input: {
     availableDisplayModes: MCP_APP_AVAILABLE_DISPLAY_MODES,
     containerDimensions: input.height === undefined
       ? {
-          width: Math.max(1, Math.round(input.width)),
+          width: clampDimension(input.width),
           maxHeight: MCP_APP_MAX_HEIGHT,
         }
       : {
-          width: Math.max(1, Math.round(input.width)),
-          height: Math.max(1, Math.round(input.height)),
+          width: clampDimension(input.width),
+          height: clampDimension(input.height),
         },
     locale: input.locale,
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    userAgent: "FtAi Desktop/0.10",
+    userAgent: `${MCP_APP_HOST_INFO.name}/${MCP_APP_HOST_INFO.version}`,
     platform: "desktop",
     deviceCapabilities: {
       touch: navigator.maxTouchPoints > 0,
@@ -346,7 +351,7 @@ export function createMcpAppBridge(input: {
   const csp = toMcpUiResourceCsp(input.resource);
   const bridge = new AppBridge(
     null,
-    { name: "FtAi Desktop", version: "0.10.0" },
+    MCP_APP_HOST_INFO,
     {
       sandbox: { csp },
       // 只在真正接线了转发器时才声明，避免 App 依据能力声明发起注定失败的调用。

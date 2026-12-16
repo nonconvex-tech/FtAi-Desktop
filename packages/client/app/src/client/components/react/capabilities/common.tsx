@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { IconAlertCircle, IconArrowLeft } from "@tabler/icons-react";
+import { useState, type ReactNode } from "react";
+import { IconArrowLeft } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { capabilityError } from "@/stores/react/capabilities";
@@ -19,8 +19,10 @@ import {
   DialogDescription,
   DialogFooter,
 } from "../ui/Dialog";
+import { Badge, type BadgeTone } from "../ui/Badge";
 import { Button, type ButtonProps } from "../ui/Button";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "../ui/HoverCard";
+import { Notice } from "../ui/Notice";
 import { PageHeading } from "../ui/PageHeading";
 import { SearchInput } from "../ui/SearchInput";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
@@ -111,16 +113,7 @@ export function useMarketPackInstall() {
   const cap = useCapabilities(),
     app = useApplication(),
     { t } = useCoreMessages(),
-    [installing, setInstalling] = useState<ReadonlySet<string>>(new Set()),
-    installingRef = useRef(installing),
-    mounted = useRef(true);
-  installingRef.current = installing;
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
+    [installing, setInstalling] = useState<ReadonlySet<string>>(new Set());
 
   async function install(entry: PackMarketEntry, update: boolean) {
     const key = entry.name,
@@ -129,7 +122,7 @@ export function useMarketPackInstall() {
     setInstalling((current) => new Set(current).add(key));
     try {
       const installed = await cap.installMarketPack(entry.name);
-      if (!installed || !mounted.current) return;
+      if (!installed) return;
       notice(
         "success",
         t(
@@ -140,19 +133,18 @@ export function useMarketPackInstall() {
         ),
       );
     } catch (error) {
-      if (mounted.current) notice("error", capabilityError(error, t));
+      notice("error", capabilityError(error, t));
     } finally {
-      if (mounted.current)
-        setInstalling((current) => {
-          const next = new Set(current);
-          next.delete(key);
-          return next;
-        });
+      setInstalling((current) => {
+        const next = new Set(current);
+        next.delete(key);
+        return next;
+      });
     }
   }
 
   function reset() {
-    if (installingRef.current.size) cap.cancelInstall("pack");
+    if (installing.size) cap.cancelInstall("pack");
     setInstalling(new Set());
   }
 
@@ -184,24 +176,13 @@ export function packSourceLabel(pack: PackEntry, t: Translate) {
 export function ErrorText({
   error,
   className,
-  icon = true,
 }: {
   error: unknown;
   className?: string;
-  icon?: boolean;
 }) {
   const { t } = useCoreMessages();
   return error ? (
-    <div
-      role="alert"
-      className={cn(
-        "flex items-start gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive",
-        className,
-      )}
-    >
-      {icon && <IconAlertCircle className="mt-0.5 size-4 shrink-0" />}
-      <span className="min-w-0 break-words">{capabilityError(error, t)}</span>
-    </div>
+    <Notice tone="danger" title={capabilityError(error, t)} className={className} />
   ) : null;
 }
 
@@ -261,7 +242,7 @@ export function FilterPills<T extends string>({
             role="tab"
             aria-selected={selected}
             className={cn(
-              "cap-filter-pill soft-ring focus-visible:soft-ring-active",
+              "cap-filter-pill focus-ring",
               selected && "is-selected",
             )}
             onClick={() => onChange(item.id)}
@@ -287,16 +268,16 @@ export type StatusTone =
   | "destructive"
   | "info";
 
-const STATUS_TONE_CLASSES: Record<StatusTone, string> = {
-  neutral: "bg-muted text-muted-foreground",
-  primary: "bg-primary/10 text-primary",
-  success: "bg-success/10 text-success",
-  warning: "bg-warning/10 text-warning",
-  destructive: "bg-destructive/10 text-destructive",
-  info: "bg-info/10 text-info",
+const BADGE_TONE: Record<StatusTone, BadgeTone> = {
+  neutral: "neutral",
+  primary: "info",
+  success: "success",
+  warning: "warning",
+  destructive: "danger",
+  info: "info",
 };
 
-/** 只读语义状态徽章（遵循 UI 风格规范「状态徽章」）。 */
+/** 只读语义状态徽章，外观由 Badge 决定。 */
 export function StatusBadge({
   tone = "neutral",
   className,
@@ -307,18 +288,16 @@ export function StatusBadge({
   children: ReactNode;
 }) {
   return (
-    <span
-      className={cn(
-        "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-2xs font-medium",
-        STATUS_TONE_CLASSES[tone],
-        className,
-      )}
-    >
+    <Badge tone={BADGE_TONE[tone]} className={className}>
       {children}
-    </span>
+    </Badge>
   );
 }
 
+/**
+ * 能力包图标：有图显示图，加载中占位、失败回退到按名字/分类挑的线条图标。
+ * 加载状态属于具体图片，所以以图片地址作 key，换能力包时状态自然重置。
+ */
 export function Glyph({
   plugin,
   className = "size-12",
@@ -326,42 +305,46 @@ export function Glyph({
   plugin: { id?: string; name: string; icon?: string; category?: string };
   className?: string;
 }) {
-  const icon = resolveSafePluginIcon(plugin.icon),
-    [failed, setFailed] = useState(false),
-    [loaded, setLoaded] = useState(false),
-    imgRef = useRef<HTMLImageElement | null>(null),
+  const icon = resolveSafePluginIcon(plugin.icon);
+  return <GlyphBox key={icon ?? ""} plugin={plugin} icon={icon} className={className} />;
+}
+
+function GlyphBox({
+  plugin,
+  icon,
+  className,
+}: {
+  plugin: { id?: string; name: string; category?: string };
+  icon: string | undefined;
+  className: string;
+}) {
+  const [status, setStatus] = useState<"loading" | "loaded" | "failed">("loading"),
     Icon = resolvePluginFallbackIcon(plugin.id || plugin.name, plugin.category);
-  // 详情页复用同一实例切换能力包，换图标时重置加载与失败状态；已命中缓存的直接标为已加载。
-  useEffect(() => {
-    setFailed(false);
-    const img = imgRef.current;
-    setLoaded(Boolean(icon && img && img.complete && img.naturalWidth > 0));
-  }, [icon]);
+  const showImage = icon && status !== "failed";
   return (
     <div
       aria-hidden="true"
       className={cn(
         "relative flex shrink-0 items-center justify-center overflow-hidden",
-        icon && !failed
-          ? loaded
+        showImage
+          ? status === "loaded"
             ? "bg-transparent"
             : "bg-muted/60"
-          : "rounded-xl border border-border/80 bg-card text-foreground/85 shadow-2xs dark:border-border/60 dark:bg-card dark:text-foreground/90",
+          : "border border-border bg-card text-foreground shadow-2xs",
         className,
       )}
     >
-      {icon && !failed ? (
+      {showImage ? (
         <img
-          ref={imgRef}
           src={icon}
           alt={plugin.name}
           decoding="async"
           className={cn(
             "size-full object-contain transition-opacity duration-150",
-            loaded ? "opacity-100" : "opacity-0",
+            status === "loaded" ? "opacity-100" : "opacity-0",
           )}
-          onLoad={() => setLoaded(true)}
-          onError={() => setFailed(true)}
+          onLoad={() => setStatus("loaded")}
+          onError={() => setStatus("failed")}
         />
       ) : (
         <Icon className="size-[52%] shrink-0 stroke-[2]" />
@@ -389,11 +372,11 @@ export function CapabilityDetailHeader({
       <div className="settings-page-back">
         <Button
           variant="ghost"
-          size="2xs"
+          size="xs"
           className="settings-page-back-button"
           onClick={onBack}
         >
-          <IconArrowLeft className="size-3.5" aria-hidden="true" />
+          <IconArrowLeft aria-hidden="true" />
           <span className="truncate">{backLabel}</span>
         </Button>
       </div>
@@ -406,28 +389,33 @@ export function SectionTitle({
   title,
   count,
   action,
+  className,
 }: {
   title: string;
   count?: number;
   action?: ReactNode;
+  className?: string;
 }) {
   return (
-    <div className="flex items-center justify-between gap-3">
+    <div className={cn("flex items-center justify-between gap-3", className)}>
       <h2 className="cap-section-title">
         {title}
         {count !== undefined && (
-          <>
-            {" "}
-            <span className="ml-1 font-normal tabular-nums text-muted-foreground">
-              {count}
-            </span>
-          </>
+          <span className="ml-1.5 font-normal tabular-nums text-muted-foreground">
+            {count}
+          </span>
         )}
       </h2>
       {action}
     </div>
   );
 }
+const DESCRIPTION_TONE = {
+  muted: "text-muted-foreground",
+  warning: "text-warning",
+  destructive: "text-destructive",
+} satisfies Record<"muted" | "warning" | "destructive", string>;
+
 /**
  * 能力中心条目的完整信息悬浮窗：当列表/网格里的描述被单行截断时，悬停 320ms 后展示完整名称、说明与元信息，
  * 不必逐个点进详情页。包裹整格卡片/整行，保证悬停高亮区域与浮卡触发热区 1:1 一致，无内边距死区。
@@ -443,7 +431,7 @@ export function CapabilityHoverCard({
   title: string;
   badge?: ReactNode;
   description?: string | null;
-  descriptionTone?: "muted" | "warning" | "destructive";
+  descriptionTone?: keyof typeof DESCRIPTION_TONE;
   meta?: readonly (string | undefined | false | null)[];
   children: ReactNode;
 }) {
@@ -469,11 +457,7 @@ export function CapabilityHoverCard({
           <p
             className={cn(
               "mt-1.5 whitespace-pre-wrap break-words text-xs leading-5",
-              descriptionTone === "destructive"
-                ? "text-destructive"
-                : descriptionTone === "warning"
-                  ? "text-warning"
-                  : "text-muted-foreground",
+              DESCRIPTION_TONE[descriptionTone],
             )}
           >
             {cleanDesc}
@@ -510,6 +494,12 @@ export function TooltipButton({
     </Tooltip>
   );
 }
+const CONFIRM_VARIANT = {
+  primary: "default",
+  solid: "destructive",
+  outline: "outline",
+} as const;
+
 /**
  * 确认框：max-w-md、取消为 ghost。
  * 危险操作默认实底，appearance="outline" 为低饱和描边；busy 由需要防重复提交的调用方选择传入。
@@ -546,7 +536,6 @@ export function Confirmation({
       }}
     >
       <DialogContent
-        className="max-w-md"
         onEscapeKeyDown={(event) => {
           if (busy) event.preventDefault();
         }}
@@ -569,18 +558,7 @@ export function Confirmation({
             {cancelText ?? t("common.cancel")}
           </Button>
           <Button
-            variant={
-              destructive && appearance === "solid"
-                ? "destructive"
-                : destructive
-                  ? "outline"
-                  : "default"
-            }
-            className={
-              destructive && appearance === "outline"
-                ? "border-destructive/30 text-destructive shadow-none hover:border-destructive/45 hover:bg-destructive/8 hover:text-destructive active:bg-destructive/12"
-                : undefined
-            }
+            variant={CONFIRM_VARIANT[destructive ? appearance : "primary"]}
             disabled={busy}
             onClick={onConfirm}
           >

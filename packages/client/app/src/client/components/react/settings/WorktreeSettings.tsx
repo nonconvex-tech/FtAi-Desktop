@@ -1,19 +1,17 @@
 import { useEffect, useState } from "react";
 import { useStore } from "zustand";
-import {
-  IconChevronDown,
-  IconChevronUp,
-  IconRefresh,
-  IconTrash,
-} from "@tabler/icons-react";
+import { IconRefresh, IconTrash } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { worktreeNeedsAttention } from "@/services/worktree.service";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
+import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
+import { Notice } from "../ui/Notice";
+import { Spinner } from "../ui/Spinner";
 import { Switch } from "../ui/Switch";
 import { Confirmation } from "../capabilities/common";
 
@@ -74,7 +72,7 @@ export function WorktreeSettings() {
     if (limit === null) return;
     const value = Number(limit);
     setLimit(null);
-    if (Number.isFinite(value)) void controller.preference("keepLimit", value);
+    if (Number.isFinite(value)) void controller.setKeepLimit(value);
   };
   return (
     <SettingsPage
@@ -83,15 +81,12 @@ export function WorktreeSettings() {
       action={
         <Button
           variant="ghost"
-          size="sm"
           disabled={state.loading}
           onClick={() => {
             void controller.refresh();
           }}
         >
-          <IconRefresh
-            className={`size-4 ${state.loading ? "animate-spin" : ""}`}
-          />
+          {state.loading ? <Spinner /> : <IconRefresh />}
           {t("settings.worktrees.refresh")}
         </Button>
       }
@@ -110,7 +105,7 @@ export function WorktreeSettings() {
               checked={state.autoCleanup}
               aria-label={t("settings.worktrees.autoCleanup")}
               onCheckedChange={(value) => {
-                void controller.preference("autoCleanup", value);
+                void controller.setAutoCleanup(value);
               }}
             />
           }
@@ -119,63 +114,30 @@ export function WorktreeSettings() {
           title={t("settings.worktrees.keepLimit")}
           description={t("settings.worktrees.keepLimitDescription")}
           action={
-            <div className="group/limit relative">
-              <Input
-                type="number"
-                min={1}
-                max={500}
-                className="worktree-limit-input w-24 pr-7 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                aria-label={t("settings.worktrees.keepLimit")}
-                disabled={!state.autoCleanup}
-                value={limit ?? String(state.keepLimit)}
-                onFocus={() => setLimit(String(state.keepLimit))}
-                onChange={(event) => setLimit(event.target.value)}
-                onBlur={commit}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    commit();
-                  }
-                }}
-              />
-              {state.autoCleanup && (
-                <div className="absolute right-1.5 top-1/2 flex -translate-y-1/2 flex-col opacity-0 group-focus-within/limit:opacity-100 group-hover/limit:opacity-100">
-                  {[1, -1].map((delta) => (
-                    <Button
-                      key={delta}
-                      variant="ghost"
-                      size="icon-2xs"
-                      tabIndex={-1}
-                      // 悬停为 accent 底、前景色文字，按下不再加深。
-                      className="h-3.5 w-4 rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground active:bg-accent [&_svg]:size-3"
-                      aria-label={t(
-                        delta === 1
-                          ? "settings.worktrees.increase"
-                          : "settings.worktrees.decrease",
-                      )}
-                      onPointerDown={(event) => event.preventDefault()}
-                      onClick={() => {
-                        setLimit(null);
-                        void controller.preference(
-                          "keepLimit",
-                          state.keepLimit + delta,
-                        );
-                      }}
-                    >
-                      {delta === 1 ? <IconChevronUp /> : <IconChevronDown />}
-                    </Button>
-                  ))}
-                </div>
-              )}
-            </div>
+            <Input
+              type="number"
+              min={1}
+              max={500}
+              className="w-24"
+              aria-label={t("settings.worktrees.keepLimit")}
+              disabled={!state.autoCleanup}
+              value={limit ?? String(state.keepLimit)}
+              onFocus={() => setLimit(String(state.keepLimit))}
+              onChange={(event) => setLimit(event.target.value)}
+              onBlur={commit}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  commit();
+                }
+              }}
+            />
           }
         />
       </SettingsGroup>
       {count > 0 && (
         <SettingsGroup variant="plain">
-          <p className="rounded-surface bg-warning/10 px-3 py-2 text-sm text-warning">
-            {t("settings.worktrees.attentionSummary", { count }, count)}
-          </p>
+          <Notice tone="warning" title={t("settings.worktrees.attentionSummary", { count }, count)} />
         </SettingsGroup>
       )}
       {!state.loading && !state.managed.length && (
@@ -208,14 +170,12 @@ export function WorktreeSettings() {
                 action={
                   <Button
                     variant="outline"
-                    size="sm"
-                    className="group h-8 gap-2 px-3"
                     disabled={state.busyPath === item.path}
                     onClick={() => {
                       void controller.remove(item);
                     }}
                   >
-                    <IconTrash className="size-4 group-hover:text-destructive" />
+                    <IconTrash />
                     {t("common.delete")}
                   </Button>
                 }
@@ -236,19 +196,13 @@ export function WorktreeSettings() {
                       </span>
                     </>
                   ) : (
-                    <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
-                      {t("settings.worktrees.noConversation")}
-                    </span>
+                    <Badge>{t("settings.worktrees.noConversation")}</Badge>
                   )}
                   {item.isDirty && (
-                    <span className="rounded-full bg-warning/10 px-2 py-0.5 text-xs text-warning">
-                      {t("worktree.hasLocalChanges")}
-                    </span>
+                    <Badge tone="warning">{t("worktree.hasLocalChanges")}</Badge>
                   )}
                   {!item.projectPath && (
-                    <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-xs text-destructive">
-                      {t("settings.worktrees.unknownRepo")}
-                    </span>
+                    <Badge tone="danger">{t("settings.worktrees.unknownRepo")}</Badge>
                   )}
                 </div>
               </SettingsRow>

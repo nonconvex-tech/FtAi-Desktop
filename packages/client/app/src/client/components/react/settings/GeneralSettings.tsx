@@ -18,6 +18,7 @@ import {
 import { useShell } from "@/composables/react/useShell";
 import { Switch } from "../ui/Switch";
 import { Button } from "../ui/Button";
+import { Notice } from "../ui/Notice";
 import { UPSTREAM_SOURCES } from "@/lib/licenses/upstream-sources";
 
 const appearanceOptions = [
@@ -275,11 +276,8 @@ export function GeneralSettings() {
     return <LicensesDetail onBack={() => shell.setSettingsDetail(null)} />;
   function setLocale(value: string) {
     if (!isLocalePreference(value)) return;
-    // 偏好即时应用、顺序保存；失败经当前应用提示，销毁后的 controller 不会再发布。
-    void foundation.preferences.setLocale(value).catch((error) => {
-      logger.warn("[react:settings] saving locale failed", error);
-      foundation.notices.showNotice("error", t("shell.preferenceSaveFailed"));
-    });
+    // 偏好即时应用、顺序保存；失败统一经 save 提示。
+    save(foundation.preferences.setLocale(value));
   }
   return (
     <SettingsPage
@@ -380,7 +378,7 @@ export function GeneralSettings() {
           title={t("settings.general.activity.title")}
           description={t("settings.general.activity.description")}
           action={activity.status === "loadFailed" ? (
-            <Button variant="outline" size="sm" onClick={() => void app.activity.load()}>
+            <Button variant="outline" size="lg" onClick={() => void app.activity.load()}>
               {t("common.retry")}
             </Button>
           ) : (
@@ -393,9 +391,10 @@ export function GeneralSettings() {
           )}
         >
           {(activity.status === "loadFailed" || activity.status === "saveFailed") && (
-            <p role="alert" className="text-xs text-destructive">
-              {t(activity.status === "loadFailed" ? "settings.general.activity.loadFailed" : "settings.general.activity.saveFailed")}
-            </p>
+            <Notice
+              tone="danger"
+              title={t(activity.status === "loadFailed" ? "settings.general.activity.loadFailed" : "settings.general.activity.saveFailed")}
+            />
           )}
         </SettingsRow>
       </SettingsGroup>
@@ -406,8 +405,7 @@ export function GeneralSettings() {
           action={
             <Button
               variant="outline"
-              size="sm"
-              className="h-8 shrink-0 px-3"
+              size="md"
               onClick={() => shell.setSettingsDetail("licenses")}
             >
               {t("common.view")}

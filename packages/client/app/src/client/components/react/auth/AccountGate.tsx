@@ -1,10 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useStore } from "zustand";
-import {
-  IconAlertCircle,
-  IconExternalLink,
-  IconLoader2,
-} from "@tabler/icons-react";
+import { IconExternalLink } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { useInternalSsoAvailable } from "@/lib/internal-sso-registry";
@@ -20,6 +16,8 @@ import {
 import type { User } from "@/types";
 import { LoginSubjects } from "./LoginSubjects";
 import { Button } from "../ui/Button";
+import { Notice } from "../ui/Notice";
+import { Spinner } from "../ui/Spinner";
 import { WindowPage } from "../layout/WindowTitlebar";
 import mark from "@/assets/ftai-mark.svg";
 import logo from "@/assets/ftai-logo.svg";
@@ -49,9 +47,6 @@ function Gate({ children }: { children: ReactNode }) {
     </>
   );
 }
-/** 登录流程的圆环转圈，启动与登录中两屏共用。 */
-const SPINNER =
-  "size-8 animate-spin rounded-full border-2 border-primary border-t-transparent";
 function AccountView() {
   const app = useApplication(),
     flow = app.accountFlow!,
@@ -66,11 +61,7 @@ function AccountView() {
     return (
       <WindowPage data-account-view="loading">
         <div className="flex flex-1 items-center justify-center">
-          <div
-            role="status"
-            aria-label={t("shell.starting")}
-            className={SPINNER}
-          />
+          <Spinner size="md" label={t("shell.starting")} />
         </div>
       </WindowPage>
     );
@@ -78,7 +69,7 @@ function AccountView() {
     return (
       <WindowPage data-account-view="signing-in">
         <div className="flex flex-1 flex-col items-center justify-center gap-4 p-8">
-          <div aria-hidden className={SPINNER} />
+          <Spinner size="md" />
           <p className="text-sm text-muted-foreground">
             {t("onboarding.signingIn")}
           </p>
@@ -101,16 +92,14 @@ function AccountView() {
         </div>
         <div className="flex flex-col gap-3 px-12 pb-12">
           {state.errorKey && (
-            <p
-              role="alert"
-              className="window-no-drag flex select-text items-start gap-1.5 text-xs text-destructive"
-            >
-              <IconAlertCircle className="mt-0.5 size-3.5 shrink-0" />
-              <span>{t(state.errorKey)}</span>
-            </p>
+            <Notice
+              tone="danger"
+              title={t(state.errorKey)}
+              className="window-no-drag select-text"
+            />
           )}
           <Button
-            size="lg"
+            size="xl"
             className="window-no-drag w-full"
             onClick={() => {
               void flow.startLogin();
@@ -121,8 +110,8 @@ function AccountView() {
           {(state.allowSkipLogin || hasCustomProviders) && (
             <Button
               variant="ghost"
-              size="sm"
-              className="window-no-drag w-full text-muted-foreground"
+              size="lg"
+              className="window-no-drag w-full"
               onClick={() => {
                 flow.skipLogin();
               }}
@@ -162,18 +151,14 @@ function AccountView() {
           </div>
           <div className="flex shrink-0 flex-col gap-2">
             <Button
-              size="lg"
+              size="xl"
               className="window-no-drag w-full"
               disabled={pending}
               onClick={() => {
                 void flow.startLogin();
               }}
             >
-              {pending ? (
-                <IconLoader2 className="animate-spin" />
-              ) : (
-                <IconExternalLink className="size-4" />
-              )}
+              {pending ? <Spinner /> : <IconExternalLink />}
               {t(
                 state.opening
                   ? "onboarding.browserOpening"
@@ -186,7 +171,7 @@ function AccountView() {
             {state.waiting && (
               <Button
                 variant="ghost"
-                size="sm"
+                size="lg"
                 className="window-no-drag"
                 onClick={() => {
                   void flow.cancel(false);
@@ -209,14 +194,18 @@ function defaultSubjectId(user: User | null) {
 /** 选择登录主体屏只在该视图挂载：默认主体在首帧就选中，确认按钮不闪禁用。 */
 function SelectSubject() {
   const app = useApplication(),
+    user = useStore(app.identity, (state) => state.account)?.user ?? null;
+  // 本屏内换了账号就整块重建，按新账号重选默认主体。
+  return <SubjectPicker key={user?.id ?? ""} user={user} />;
+}
+function SubjectPicker({ user }: { user: User | null }) {
+  const app = useApplication(),
     flow = app.accountFlow!,
     switching = useStore(flow.store, (state) => state.switching),
-    account = useStore(app.identity, (state) => state.account),
     dark = useStore(app.foundation.preferences.store, (state) => state.dark),
     personal = app.personalSettings!,
     plans = useStore(personal.store, (state) => state.plans),
     { t } = useCoreMessages();
-  const user = account?.user ?? null;
   const [selected, setSelected] = useState(() => defaultSubjectId(user));
   const subjects = buildLoginSubjects(user).map((subject) => {
     const subscription = subjectSubscription(subject, plans);
@@ -226,11 +215,10 @@ function SelectSubject() {
       planVariant: resolveSubjectPlanVariant(subscription),
     };
   });
-  // 套餐徽标随登录态拉取，失败不影响选择；本屏内换了账号就按新账号重选默认主体。
+  // 套餐徽标随登录态拉取，失败不影响选择。
   useEffect(() => {
-    setSelected(defaultSubjectId(user));
     void personal.loadPlans();
-  }, [personal, user?.id]);
+  }, [personal]);
   const subject = subjects.find((subject) => subject.id === selected);
   return (
     <WindowPage data-account-view="select-subject">
@@ -254,7 +242,7 @@ function SelectSubject() {
           />
         </div>
         <Button
-          size="lg"
+          size="xl"
           className="window-no-drag w-full shrink-0"
           disabled={!subject || switching}
           onClick={async () => {
@@ -267,7 +255,7 @@ function SelectSubject() {
               app.foundation.notices.showNotice("error", t(after.errorKey));
           }}
         >
-          {switching && <IconLoader2 className="animate-spin" />}
+          {switching && <Spinner />}
           {t(switching ? "selectSubject.entering" : "selectSubject.confirm")}
         </Button>
       </div>

@@ -8,7 +8,6 @@ export function createNotices() {
   let nextId = 0
   let disposed = false
   function dismissNotice(id?: number, reason: NoticeDismissReason = 'close') {
-    if (disposed && store.getState().notice === null) return
     if (id !== undefined && store.getState().notice?.id !== id) return
     clearTimeout(timer)
     timer = undefined

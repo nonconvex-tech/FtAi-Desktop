@@ -6,15 +6,12 @@
  * 徽标是辅助信息，失败时调用方静默降级。
  */
 import { accountHost } from "@/services/account-host";
+import { isRecord } from "@/lib/utils";
 import { AccountRemoteError } from "@/services/auth.service";
 import type {
   LoginSubjectSubscriptions,
   SubjectSubscription,
 } from "@/lib/login-subject";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function stringValue(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value : undefined;

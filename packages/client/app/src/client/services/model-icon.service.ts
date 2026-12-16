@@ -17,6 +17,8 @@ export type ModelIcon = {
   radiusClass?: string;
 };
 
+const standardIcon = (url: string): ModelIcon => ({ url, invertInDark: true });
+
 // 预定义模型提供商图标映射表，按名称长度降序排列以优先匹配更具体的前缀
 const modelIcons: Array<{ name: string; icon: ModelIcon }> = [
   {
@@ -27,17 +29,17 @@ const modelIcons: Array<{ name: string; icon: ModelIcon }> = [
       radiusClass: "rounded-none",
     },
   },
-  { name: "anthropic", icon: { url: anthropicIcon, invertInDark: true } },
-  { name: "claude", icon: { url: anthropicIcon, invertInDark: true } },
-  { name: "deepseek", icon: { url: deepseekIcon, invertInDark: true } },
-  { name: "minimax", icon: { url: minimaxIcon, invertInDark: true } },
-  { name: "gemini", icon: { url: geminiIcon, invertInDark: true } },
-  { name: "doubao", icon: { url: doubaoIcon, invertInDark: true } },
-  { name: "grok", icon: { url: grokIcon, invertInDark: true } },
-  { name: "kimi", icon: { url: kimiIcon, invertInDark: true } },
-  { name: "qwen", icon: { url: qwenIcon, invertInDark: true } },
-  { name: "gpt", icon: { url: gptIcon, invertInDark: true } },
-  { name: "glm", icon: { url: glmIcon, invertInDark: true } },
+  { name: "anthropic", icon: standardIcon(anthropicIcon) },
+  { name: "claude", icon: standardIcon(anthropicIcon) },
+  { name: "deepseek", icon: standardIcon(deepseekIcon) },
+  { name: "minimax", icon: standardIcon(minimaxIcon) },
+  { name: "gemini", icon: standardIcon(geminiIcon) },
+  { name: "doubao", icon: standardIcon(doubaoIcon) },
+  { name: "grok", icon: standardIcon(grokIcon) },
+  { name: "kimi", icon: standardIcon(kimiIcon) },
+  { name: "qwen", icon: standardIcon(qwenIcon) },
+  { name: "gpt", icon: standardIcon(gptIcon) },
+  { name: "glm", icon: standardIcon(glmIcon) },
 ].sort((a, b) => b.name.length - a.name.length);
 
 function modelIconKey(value: string): string {

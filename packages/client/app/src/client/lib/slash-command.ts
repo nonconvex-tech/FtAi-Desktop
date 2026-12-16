@@ -1,10 +1,7 @@
 /**
- * 应用自己的斜杠命令名（由 ChatInput 定义，那里用 {@link CoreSlashCommandName} 约束）。插件的斜杠命令与它们重名时，
- * 在注册时就被跳过（见 feature-registry.ts）。
+ * 应用自己的斜杠命令名，全部小写。插件的斜杠命令与它们重名时，在注册时就被跳过（见 stores/react/features.ts）。
  */
 export const CORE_SLASH_COMMAND_NAMES = ["/goal", "/compact", "/mcp", "/init"] as const;
-
-export type CoreSlashCommandName = (typeof CORE_SLASH_COMMAND_NAMES)[number];
 
 /** 插件斜杠命令的名字：`/` 加一段不含空白与 `/` 的文字，菜单按 `/` 之后的部分匹配输入。 */
 export function isValidSlashCommandName(name: string): boolean {

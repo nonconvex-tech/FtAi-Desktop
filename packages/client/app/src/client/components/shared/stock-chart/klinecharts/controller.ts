@@ -35,8 +35,13 @@ import {
 } from "../colors";
 import { createMarkPopover } from "../mark-popover";
 import {
+  DRAG_DBLCLICK_GUARD_MS,
+  DRAG_THRESHOLD_PX,
+  KEYBOARD_ZOOM_STEP,
   MAX_BAR_SPACE_PX,
   PRICE_AXIS_RANGE_PAD,
+  RIGHT_OFFSET_PX,
+  ZOOM_REPORT_DELAY_MS,
   resolveStockChartInput,
   stockChartInputKeys,
   type ResolvedStockChartInput,
@@ -45,7 +50,7 @@ import {
   type StockChartText,
 } from "../types";
 
-import { createDrawingLayer, registerDrawingOverlays } from "./drawings";
+import { MAIN_PANE_ID, createDrawingLayer, registerDrawingOverlays } from "./drawings";
 
 type KLineChartsModule = typeof import("klinecharts");
 
@@ -67,7 +72,6 @@ type KLineChartsModule = typeof import("klinecharts");
  *   重载后按重载前屏上最右一根仍在的 K 线的像素位置恢复视角，用户看不到跳动（见 resetKeepingView）。
  */
 
-const MAIN_PANE_ID = "candle_pane";
 const PANE_ID_PREFIX = "ftai_pane_";
 /** 自定义指标的模板名；每个实例在创建时覆盖 figures 与 calc。 */
 const INDICATOR_TEMPLATE = "ftai_indicator";
@@ -77,13 +81,6 @@ const MARK_GROUP = "ftai_candle_marks";
 /** 标记方块的边长与离最高价的上移距离，与 ECharts 基座的散点一致。 */
 const MARK_SIZE_PX = 14;
 const MARK_OFFSET_PX = 12;
-/** 视窗变化回报给调用方的去抖时长：拖动、缩放连续触发时只在停下后存一次。 */
-const ZOOM_REPORT_DELAY_MS = 150;
-// 按下到松开移动超过这么多像素算拖动；拖动后这么久内的双击不算数（与 ECharts 控制器一致）。
-const DRAG_THRESHOLD_PX = 4;
-const DRAG_DBLCLICK_GUARD_MS = 500;
-const KEYBOARD_ZOOM_STEP = 1.25;
-const RIGHT_OFFSET_PX = 8;
 const MIN_BAR_SPACE_PX = 0.1;
 
 let modulePromise: Promise<KLineChartsModule> | undefined;
@@ -746,15 +743,15 @@ export function createKLineChartController(
     }
   }
 
-  /**
-   * 按调用方的状态定初始视窗：缩放过的用保存的百分比窗口；没缩放过时 `candleInitialCount` 优先，
-   * 其次按时间范围（如 recent180、今年）取最近若干根铺满绘图区，右缘贴最新一根。
-   */
   /** 超出 barSpaceLimit 的 setBarSpace 会被库静默忽略（视窗原地不动），先夹到上下限内。 */
   function setBarSpace(space: number) {
     chart!.setBarSpace(Math.min(Math.max(space, MIN_BAR_SPACE_PX), MAX_BAR_SPACE_PX));
   }
 
+  /**
+   * 按调用方的状态定初始视窗：缩放过的用保存的百分比窗口；没缩放过时 `candleInitialCount` 优先，
+   * 其次按时间范围（如 recent180、今年）取最近若干根铺满绘图区，右缘贴最新一根。
+   */
   function applyInitialWindow() {
     if (!chart || bars.length === 0) return;
     const width = plotWidth();
@@ -1098,11 +1095,7 @@ export function createKLineChartController(
       )
         // 只读时范围决定装进图表的那段；可缩放时 offset 不变，这里只是重切一次。
         applyCandles(allCandles);
-      if (
-        textChanged ||
-        next.indicators !== previous.indicators ||
-        next.indicatorData !== previous.indicatorData
-      ) {
+      if (textChanged || next.indicators !== previous.indicators) {
         indicatorCache = null;
         createIndicators();
       }

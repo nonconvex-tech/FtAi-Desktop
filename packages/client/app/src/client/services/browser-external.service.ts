@@ -58,7 +58,7 @@ export interface BrowserExternalService {
   onControlCancelled(handler: (payload: { conversationId: string }) => void): UnlistenFn;
 }
 /**
- * 最后一次告诉主进程的管理端开关值。服务层不读 store，所以在这里顺手记下：关着时主进程已撤掉外部浏览器的 IPC，
+ * 最后一次成功告诉主进程的管理端开关值。服务层不读 store，所以在这里顺手记下：关着时主进程已撤掉外部浏览器的 IPC，
  * 对话收尾类的调用不必再发（发了也只是失败），也不会在快照到达之前抢先发出。
  */
 let lastEnabled = false;
@@ -79,9 +79,11 @@ export const browserExternalService: BrowserExternalService = {
   ensureHost: () => callResult(browserExternalIpc.ensureHost),
   openExtensionsPage: () => callResult(browserExternalIpc.openExtensionsPage),
   openExtensionSettings: () => callResult(browserExternalIpc.openExtensionSettings),
-  setEnabled: (params) => {
-    lastEnabled = params.enabled;
-    return callResult(browserExternalIpc.setEnabled, { enabled: params.enabled });
+  setEnabled: async (params) => {
+    const result = await callResult(browserExternalIpc.setEnabled, { enabled: params.enabled });
+    // 主进程确认之后才记下：没告诉成功就不当作已经生效
+    if (result.ok) lastEnabled = params.enabled;
+    return result;
   },
   enabled: () => lastEnabled,
   openWebStore: () => callResult(browserExternalIpc.openWebStore),
@@ -96,3 +98,13 @@ export const browserExternalService: BrowserExternalService = {
     if (typeof conversationId === "string" && conversationId) handler({ conversationId });
   }),
 };
+
+/**
+ * 对话收尾类通知的统一发法：开关关着（最后一次成功告诉主进程的值）不发，主进程那时没有这条通道；
+ * 发出去就不管——Chrome 没连着、IPC 失败、同步抛错都吞掉，不重试，也不记下来等连上再补做
+ * （补做可能在用户早已忘了这件事的时候突然关掉一批页面）。
+ */
+export function fireExternalNotice(call: () => Promise<unknown>): void {
+  if (!browserExternalService.enabled()) return;
+  void Promise.resolve().then(call).catch(() => {});
+}

@@ -7,6 +7,7 @@ import {
   estimateChatMessagesTokens,
   estimateTextTokens,
 } from '@/lib/chat-token-estimate'
+import { Progress } from '../ui/Progress'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '../ui/HoverCard'
 
 const DEFAULT_CONTEXT_WINDOW = 200_000
@@ -60,10 +61,8 @@ export const ContextProgress = memo(function ContextProgress({
       ratio >= 0.95
         ? 'var(--destructive)'
         : ratio >= 0.8
-          ? 'var(--chart-5)'
-          : ratio >= 0.6
-            ? 'var(--chart-2)'
-            : 'var(--primary)',
+          ? 'var(--warning)'
+          : 'var(--primary)',
   } as CSSProperties
   return (
     <span className="react-context-progress-root">
@@ -113,9 +112,8 @@ export const ContextProgress = memo(function ContextProgress({
                 })}
               </span>
             </div>
-            <div className="react-context-progress-popover-track" aria-hidden="true">
-              <span className="react-context-progress-popover-fill" />
-            </div>
+            {/* 触发器已是 meter，这条只是详情卡里的可视化，读屏不重复朗读。 */}
+            <Progress aria-hidden="true" label={label} value={ratio} tone={ratio >= 0.95 ? 'danger' : ratio >= 0.8 ? 'warning' : 'primary'} />
           </div>
         </HoverCardContent>
       </HoverCard>

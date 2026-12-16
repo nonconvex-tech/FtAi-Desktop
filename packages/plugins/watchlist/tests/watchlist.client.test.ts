@@ -221,7 +221,7 @@ describe('watchlist six-grid preset', () => {
 it('formats detail codes', () => {
   expect(formatWatchlistSymbol('sh.600519')).toBe('600519')
   expect(formatWatchlistSymbol('600519.SH')).toBe('600519')
-  expect(formatWatchlistName('贵州茅台','sh.600519')).toBe('贵州茅台')
-  expect(formatWatchlistName(null,'sh.600519')).toBe('-')
+  expect(formatWatchlistName('贵州茅台')).toBe('贵州茅台')
+  expect(formatWatchlistName(null)).toBe('-')
   expect(formatWatchlistSymbol('custom-symbol')).toBe('custom-symbol')
 })

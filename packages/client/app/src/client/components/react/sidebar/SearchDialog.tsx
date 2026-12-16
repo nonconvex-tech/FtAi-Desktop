@@ -10,11 +10,14 @@ import type { Project } from '@/types'
 import { Dialog, DialogClose, DialogTitle, DialogDescription, DialogOpenMark } from '../ui/Dialog'
 import { EscapeLayer } from '../ui/EscapeLayer'
 import { Button } from '../ui/Button'
+import { EmptyState } from '../ui/EmptyState'
 import { ScrollArea } from '../ui/ScrollArea'
 import { ShortcutHint } from '../common/ShortcutHint'
 import { DeviceTag } from './SidebarParts'
 
 const SEARCH_PAGE_SIZE = 50
+// Mod+1…Mod+9 直达前九条结果；提示与按键处理共用此数。
+const QUICK_PICK_COUNT = 9
 
 function Highlight({ title, query }: { title: string; query: string }) {
   const needle = query.trim().toLowerCase()
@@ -70,7 +73,7 @@ const SearchResultRow = memo(function SearchResultRow({
       type="button"
       role="option"
       aria-selected={isActive}
-      className={`soft-ring flex min-h-10 w-full items-center gap-3 rounded-md px-3 py-2 text-left text-sm focus-visible:soft-ring-active ${isActive ? 'bg-accent text-accent-foreground' : 'hover:bg-accent/60'}`}
+      className="focus-ring flex min-h-10 w-full items-center gap-3 rounded-md px-3 py-2 text-left text-sm aria-selected:bg-accent aria-selected:text-accent-foreground"
       onMouseEnter={() => onHover(index)}
       onClick={() => onChoose(id)}
     >
@@ -84,7 +87,7 @@ const SearchResultRow = memo(function SearchResultRow({
       )}
       {/* 远程设备上的会话补上设备名 */}
       {device !== undefined && <DeviceTag device={device} />}
-      {index < 9 && <ShortcutHint className="shrink-0" keys={`mod+${index + 1}`} />}
+      {index < QUICK_PICK_COUNT && <ShortcutHint className="shrink-0" keys={`mod+${index + 1}`} />}
     </button>
   )
 })
@@ -171,8 +174,9 @@ function SearchDialogBody({ app, shell }: { app: ReactApplication; shell: ReactS
             }}
             onKeyDownCapture={(event) => {
               if (event.nativeEvent.isComposing || event.repeat) return
-              const match = /^mod\+([1-9])$/.exec(comboFromEvent(event.nativeEvent) ?? ''),
-                id = match && results[Number(match[1]) - 1]
+              const match = /^mod\+(\d)$/.exec(comboFromEvent(event.nativeEvent) ?? ''),
+                position = match ? Number(match[1]) : 0,
+                id = position >= 1 && position <= QUICK_PICK_COUNT ? results[position - 1] : undefined
               if (id) {
                 event.preventDefault()
                 event.stopPropagation()
@@ -224,9 +228,9 @@ function SearchDialogBody({ app, shell }: { app: ReactApplication; shell: ReactS
               />
               {query && (
                 <Button
-                  size="icon-2xs"
+                  size="icon-xs"
                   variant="ghost"
-                  className="shrink-0 text-muted-foreground hover:text-foreground"
+                  className="shrink-0"
                   aria-label={t('sidebar.clearSearch')}
                   onClick={() => {
                     sidebar.setQuery('')
@@ -281,23 +285,17 @@ function SearchDialogBody({ app, shell }: { app: ReactApplication; shell: ReactS
                 <div
                   id={listId}
                   role="listbox"
-                  className="flex min-h-40 flex-col items-center justify-center px-6 py-8 text-center"
+                  className="flex min-h-40 items-center justify-center"
                 >
-                  <span className="mb-3 flex size-10 items-center justify-center rounded-2xl bg-muted text-muted-foreground">
-                    <IconZoomCancel className="size-5" />
-                  </span>
-                  <div className="text-sm font-medium text-foreground">
-                    {t(query.trim() ? 'sidebar.noSearchResults' : 'sidebar.noChats')}
-                  </div>
-                  {query.trim() && (
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {t('sidebar.noSearchResultsHint')}
-                    </p>
-                  )}
+                  <EmptyState
+                    icon={<IconZoomCancel />}
+                    title={t(query.trim() ? 'sidebar.noSearchResults' : 'sidebar.noChats')}
+                    description={query.trim() ? t('sidebar.noSearchResultsHint') : undefined}
+                  />
                 </div>
               )}
             </ScrollArea>
-            <div className="flex min-h-10 flex-wrap items-center gap-x-4 gap-y-2 border-t border-border/70 px-3 py-2 text-2xs text-muted-foreground">
+            <div className="flex min-h-10 flex-wrap items-center gap-x-4 gap-y-2 border-t border-border/70 px-3 py-2 text-xs text-muted-foreground">
               {!!results.length && (
                 <>
                   <span className="flex items-center gap-1.5">

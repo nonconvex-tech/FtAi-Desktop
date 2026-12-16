@@ -2,12 +2,13 @@ import { onRemoteDevice } from '@/lib/session-location'
 import { createStore } from 'zustand/vanilla'
 import type { FeatureTab, TabSurface } from '@ftai/plugin-sdk/features'
 import type { PanelPreferencesService } from '@/services/panel-preferences.service'
+import { featureKey, isFeatureKey } from '@/lib/feature-ids'
 import { createLifetime } from '@/lib/lifetime'
 import { genId } from '@/lib/utils'
 import { logger } from '@/lib/logger'
 import { resolveFileReference } from '@/lib/local-file-reference'
 import { resolveSessionWorkspace, isPathWithin } from '@/lib/workspace'
-import { normalizeScopeKey, chatScopeKey } from '../side-panel-scope'
+import { normalizeScopeKey, chatScopeKey, isChatScope, ownerOfScope } from '../side-panel-scope'
 import { adjacentFullViewItem, oppositeSide, type WorkspacePane } from '@/lib/workspace-layout'
 import {
   changePanelRatioFromWidth,
@@ -45,9 +46,11 @@ export interface PanelScopeState {
   bottomOpen: boolean
   /** 文件预览标签右侧的工作区目录树开关；对齐 Codex 默认收起，避免单文件预览被目录树挤占。 */
   treeOpen: boolean
-  /** 审阅面板右侧的改动过滤树开关；与文件目录树独立，默认展开以便查看本轮改动列表。 */
+  /** 审阅面板右侧的改动过滤树开关；与文件目录树独立，默认收起，与文件目录树一致。 */
   reviewTreeOpen: boolean
 }
+const activeKeyOf = (surface: 'side' | 'bottom'): 'sideActive' | 'bottomActive' => (surface === 'side' ? 'sideActive' : 'bottomActive')
+const activeOf = (scope: PanelScopeState, surface: 'side' | 'bottom') => scope[activeKeyOf(surface)]
 /** SDK 只接收声明过的标签值，注册所有者与代际记录留在核心内部。 */
 export function featureTabValue(tab: FeatureTab): FeatureTab {
   return { id: tab.id, kind: tab.kind, data: tab.data }
@@ -157,6 +160,16 @@ export function createPanels(
     active = true,
     persistQueued = false,
     transferring = false
+  /** 屏蔽「展开并选中」：期间由资源订阅回来的登记不改面板选择；嵌套时恢复进入前的值。 */
+  function withRevealSuppressed<T>(fn: () => T): T {
+    const previous = suppressReveal
+    suppressReveal = true
+    try {
+      return fn()
+    } finally {
+      suppressReveal = previous
+    }
+  }
   const current = () =>
     store.getState().scopeKey
       ? store.getState().scopes.get(store.getState().scopeKey!) ?? empty()
@@ -236,14 +249,14 @@ export function createPanels(
             !['browser', 'subAgent', ...(app.workbench ? ['file', 'review'] : [])].includes(String(item.kind)) &&
             !(
               typeof item.kind === 'string' &&
-              item.kind.startsWith('feature:') &&
+              isFeatureKey(item.kind) &&
               features.registry.store
                 .getState()
-                .registrations.some((r) => 'feature:' + r.feature.id === item.kind)
+                .registrations.some((r) => featureKey(r.feature.id) === item.kind)
             )
         )
         const tabs: unknown[] = [],
-          selected = scope[(surface + 'Active') as 'sideActive' | 'bottomActive']
+          selected = activeOf(scope, surface)
         let activeIndex = 0
         for (const tab of scope[surface]) {
           const value = serialize(tab)
@@ -270,7 +283,7 @@ export function createPanels(
   }
   const parent = (ownerId: string) => app.sideChats.sourceOf(ownerId) ?? ownerId
   const scopeFor = (ownerId: string) =>
-    ownerId.startsWith('feature:') ? ownerId : chatScopeKey(parent(ownerId))
+    isFeatureKey(ownerId) ? ownerId : chatScopeKey(parent(ownerId))
   function add(
     key: string,
     tab: PanelTab,
@@ -282,7 +295,7 @@ export function createPanels(
     if (existing && existing.key !== key) {
       surface = existing.surface
       const wasActive =
-        existing.scope[(surface + 'Active') as 'sideActive' | 'bottomActive'] === tab.id
+        activeOf(existing.scope, surface) === tab.id
       const wasOpen = surface === 'side' ? existing.scope.open : existing.scope.bottomOpen
       removeNow([tab.id], false)
       reveal = reveal || (wasActive && wasOpen)
@@ -295,9 +308,9 @@ export function createPanels(
       writeScope(key, {
         ...scope,
         [surface]: tabs,
-        [surface + 'Active']: reveal
+        [activeKeyOf(surface)]: reveal
           ? tab.id
-          : scope[(surface + 'Active') as 'sideActive' | 'bottomActive'] ?? tab.id
+          : activeOf(scope, surface) ?? tab.id
       })
     }
     if (existing && existing.key === key) {
@@ -326,7 +339,7 @@ export function createPanels(
     if (!found || lifetime.disposed) return false
     const { key, surface, tab } = found
     patchScope(key, {
-      [surface + 'Active']: id,
+      [activeKeyOf(surface)]: id,
       ...(surface === 'side' ? { open: true } : { bottomOpen: true })
     })
     if (surface === 'side') {
@@ -352,7 +365,7 @@ export function createPanels(
       for (const surface of ['side', 'bottom'] as const) {
         const list = scope[surface],
           tabs = list.filter((tab) => !selected.has(tab.id)),
-          activeKey = (surface + 'Active') as 'sideActive' | 'bottomActive'
+          activeKey = activeKeyOf(surface)
         closing.push(...list.filter((tab) => selected.has(tab.id)))
         patch[surface] = tabs
         if (!tabs.some((tab) => tab.id === scope[activeKey])) {
@@ -372,9 +385,7 @@ export function createPanels(
     if (!release) return
     // 接替的标签上面已经选好。释放资源时各运行时会自己挑接替者（关掉当前网页后浏览器运行时把剩下的某个网页记为当前），
     // 经资源订阅回来不能再「展开并选中」它，否则会盖掉面板的选择，例如新标签页里打开审阅后又跳回网页标签。
-    const reveal = suppressReveal
-    suppressReveal = true
-    try {
+    withRevealSuppressed(() => {
       for (const tab of closing) {
         if (tab.kind === 'browser') app.browserRuntime.closeTab(tab.id)
         else if (tab.kind === 'mcpApp') app.mcpApps.setMode(tab.key, 'inline')
@@ -391,9 +402,7 @@ export function createPanels(
           }
         }
       }
-    } finally {
-      suppressReveal = reveal
-    }
+    })
   }
   function close(ids: readonly string[], confirmed = false) {
     const valid = ids.filter((id) => !!find(id))
@@ -423,7 +432,7 @@ export function createPanels(
     store.setState({ closePrompt: [] })
     const scope = current(),
       surface = store.getState().focusedSurface,
-      id = scope[(surface + 'Active') as 'sideActive' | 'bottomActive']
+      id = activeOf(scope, surface)
     if (id && (surface === 'side' ? scope.open : scope.bottomOpen)) activate(id)
   }
   function restoreItem(
@@ -433,8 +442,8 @@ export function createPanels(
     fromSnapshot = false
   ): PanelTab | undefined {
     if (!record(item)) return
-    const ownerId = key.startsWith('chat:') ? key.slice(5) : key
-    if (app.workbench && key.startsWith('chat:') && (item.kind === 'file' || item.kind === 'review')) {
+    const ownerId = ownerOfScope(key)
+    if (app.workbench && isChatScope(key) && (item.kind === 'file' || item.kind === 'review')) {
       if (item.kind === 'review') return { id: genId('review:'), kind: 'review', ownerId }
       if (typeof item.path === 'string' && (!item.path || resolveFileReference(item.path).kind === 'local')) return { id: genId('file:'), kind: 'file', ownerId, path: item.path }
     }
@@ -468,7 +477,7 @@ export function createPanels(
       item.kind === 'subAgent' &&
       typeof item.sessionId === 'string' &&
       item.sessionId.trim() &&
-      key.startsWith('chat:')
+      isChatScope(key)
     ) {
       const sessionId = item.sessionId.trim(),
         session = app.workspace.getSession(ownerId)
@@ -481,10 +490,10 @@ export function createPanels(
         cwd: resolveSessionWorkspace(session, [...app.workspace.store.getState().projects]).cwd
       }
     }
-    if (typeof item.kind === 'string' && item.kind.startsWith('feature:') && record(item.data)) {
+    if (typeof item.kind === 'string' && isFeatureKey(item.kind) && record(item.data)) {
       const registration = features.registry.store
           .getState()
-          .registrations.find((r) => 'feature:' + r.feature.id === item.kind),
+          .registrations.find((r) => featureKey(r.feature.id) === item.kind),
         spec = registration?.feature.sidePanelTab
       if (
         !registration ||
@@ -504,7 +513,7 @@ export function createPanels(
       try {
         const data = spec.persist.restore(
           item.data,
-          key.startsWith('chat:') ? { sessionId: ownerId } : undefined
+          isChatScope(key) ? { sessionId: ownerId } : undefined
         )
         restoredFeatureItems.set(item, registration)
         if (data !== null)
@@ -519,6 +528,9 @@ export function createPanels(
       }
     }
   }
+  function toggleFlag(key: string | null, flag: 'treeOpen' | 'reviewTreeOpen') {
+    if (key) patchScope(key, { [flag]: !(store.getState().scopes.get(key)?.[flag] ?? false) })
+  }
   function restoreScope(key: string) {
     if (restored.has(key)) return
     restored.add(key)
@@ -531,8 +543,7 @@ export function createPanels(
       treeOpen: original.fileTreeOpen === true,
       reviewTreeOpen: original.reviewTreeOpen === true
     })
-    suppressReveal = true
-    try {
+    withRevealSuppressed(() => {
       for (const surface of ['side', 'bottom'] as const) {
         const list = surface === 'side' ? original : record(original.bottom) ? original.bottom : {},
           source = Array.isArray(list.tabs) ? list.tabs : []
@@ -546,11 +557,9 @@ export function createPanels(
         }
         const selected =
           tabs[typeof list.activeIndex === 'number' ? list.activeIndex : 0] ?? tabs[0]
-        if (selected) patchScope(key, { [surface + 'Active']: selected.id })
+        if (selected) patchScope(key, { [activeKeyOf(surface)]: selected.id })
       }
-    } finally {
-      suppressReveal = false
-    }
+    })
   }
   /**
    * 当前视图托管的会话：已安排页（选中的任务或运行）与声明了 `view.session` 的功能页。这类视图的主列显示自己的会话，
@@ -560,7 +569,7 @@ export function createPanels(
     if (coreView === 'automations') return app.automations ? { session: shownSessionId(app.automations.store.getState()) } : undefined
     if (coreView !== 'chat') return undefined
     const view = features.store.getState().view
-    const definition = view ? features.registry.store.getState().registrations.find((r) => 'feature:' + r.feature.id === view)?.feature.view : undefined
+    const definition = view ? features.registry.store.getState().registrations.find((r) => featureKey(r.feature.id) === view)?.feature.view : undefined
     return definition?.session ? { session: definition.session() } : undefined
   }
   /** 要打开的内容属于别的会话时切过去；托管会话的视图不切，否则会把首页换成那条会话并跳回首页，打开随之落空。 */
@@ -573,11 +582,7 @@ export function createPanels(
   }
   function sync() {
     if (lifetime.disposed) return
-    if (transferring) {
-      dirty = true
-      return
-    }
-    if (syncing) {
+    if (transferring || syncing) {
       dirty = true
       return
     }
@@ -587,7 +592,7 @@ export function createPanels(
         dirty = false
         const registry = features.registry.store.getState().registrations,
           view = features.store.getState().view
-        const feature = registry.find((r) => 'feature:' + r.feature.id === view && r.feature.view)
+        const feature = registry.find((r) => featureKey(r.feature.id) === view && r.feature.view)
         const hosting = hosted(), id = hosting ? hosting.session : app.workspace.store.getState().currentSessionId
         if (id !== store.getState().mainSessionId) store.setState({ mainSessionId: id })
         // 托管会话的视图此刻没有会话、又声明了 `sidePanel` 时，右栏按功能页自己的来（作用域 `feature:<id>`），
@@ -611,7 +616,7 @@ export function createPanels(
           key &&
           app.workspace.store.getState().ready &&
           app.store.getState().phase === 'ready' &&
-          !(key.startsWith('chat:') && session?.archived)
+          !(isChatScope(key) && session?.archived)
         )
           restoreScope(key)
         // 远程设备上的会话没有右栏与底栏：文件、Git、本轮改动、终端、浏览器都是本机的（lib/session-location.ts）
@@ -759,7 +764,7 @@ export function createPanels(
       !(store.getState().fullView && store.getState().mainViewActive)
     )
       activate(id)
-    else patchScope(f.key, { [f.surface + 'Active']: id, open: true })
+    else patchScope(f.key, { [activeKeyOf(f.surface)]: id, open: true })
   }
   /**
    * agent 开新页只让侧栏跟上当前标签，不展开、不改焦点。
@@ -769,8 +774,8 @@ export function createPanels(
   function followResource(id: string) {
     if (suppressReveal || syncing) return
     const f = find(id)
-    if (!f || f.scope[(f.surface + 'Active') as 'sideActive' | 'bottomActive'] === id) return
-    patchScope(f.key, { [f.surface + 'Active']: id })
+    if (!f || activeOf(f.scope, f.surface) === id) return
+    patchScope(f.key, { [activeKeyOf(f.surface)]: id })
   }
   lifetime.add(
     app.browserRuntime.store.subscribe((state, before) => {
@@ -884,7 +889,7 @@ export function createPanels(
     features.registry.store.subscribe((state, before) => {
       for (const r of before.registrations)
         if (!state.registrations.includes(r)) {
-          const kind = 'feature:' + r.feature.id
+          const kind = featureKey(r.feature.id)
           for (const value of raw.values()) {
             if (Array.isArray(value.tabs))
               value.tabs = value.tabs.filter((tab) => !record(tab) || tab.kind !== kind)
@@ -916,7 +921,7 @@ export function createPanels(
               if (
                 !record(item) ||
                 typeof item.kind !== 'string' ||
-                !item.kind.startsWith('feature:')
+                !isFeatureKey(item.kind)
               )
                 continue
               const tab = restoreItem(key, item, surface, true)
@@ -935,7 +940,7 @@ export function createPanels(
       features.registry.store
         .getState()
         .registrations.some(
-          (r) => 'feature:' + r.feature.id === view && r.feature.view?.sidePanel === 'browser'
+          (r) => featureKey(r.feature.id) === view && r.feature.view?.sidePanel === 'browser'
         )
     )
   }
@@ -960,14 +965,14 @@ export function createPanels(
     try {
       if (data === undefined && !spec.create.available()) return false
       const found = [...current().side, ...current().bottom].find(
-        (tab) => tab.kind === 'feature:' + id
+        (tab) => tab.kind === featureKey(id)
       )
       if (spec.singleton && found) return activate(found.id)
       add(
         key,
         {
           id: genId('feature-tab:'),
-          kind: `feature:${id}`,
+          kind: featureKey(id),
           data: data === undefined ? spec.create.data() : data,
           registration
         },
@@ -988,18 +993,15 @@ export function createPanels(
       (surface === 'bottom' && !store.getState().bottomAvailable)
     )
       return false
-    suppressReveal = true
-    try {
-      const tab = app.browserRuntime.openUserTab(key.startsWith('chat:') ? key.slice(5) : key, url)
+    return withRevealSuppressed(() => {
+      const tab = app.browserRuntime.openUserTab(ownerOfScope(key), url)
       if (!tab) return false
       // 资源订阅会同步登记默认位置，统一在此校正指定插入点。
       removeNow([tab.id], false)
       add(key, { id: tab.id, kind: 'browser', ownerId: tab.sessionId }, false, surface, after)
       activate(tab.id)
       return true
-    } finally {
-      suppressReveal = false
-    }
+    })
   }
   function openFile(path = '', ownerId = mainSessionId() ?? '', preview = false, line?: number) {
     if (path && resolveFileReference(path).kind !== 'local') return false
@@ -1072,8 +1074,8 @@ export function createPanels(
     const scope = { ...f.scope },
       source = scope[f.surface].filter((tab) => tab.id !== id)
     scope[f.surface] = source
-    if (scope[(f.surface + 'Active') as 'sideActive' | 'bottomActive'] === id)
-      scope[(f.surface + 'Active') as 'sideActive' | 'bottomActive'] = source[0]?.id ?? null
+    const activeKey = activeKeyOf(f.surface)
+    if (scope[activeKey] === id) scope[activeKey] = source[0]?.id ?? null
     const tabs = [...scope[surface]],
       index = before ? tabs.findIndex((tab) => tab.id === before) : -1
     tabs.splice(index >= 0 ? index : tabs.length, 0, f.tab)
@@ -1144,7 +1146,7 @@ export function createPanels(
       if (!source || source.key !== store.getState().scopeKey || app.browserRuntime.store.getState().tabs.get(id)?.url !== BROWSER_BLANK_URL) return
       const before = new Set([...current().side, ...current().bottom].map(tab => tab.id))
       run()
-      const scope = current(), activeId = scope[(source.surface + 'Active') as 'sideActive' | 'bottomActive']
+      const scope = current(), activeId = activeOf(scope, source.surface)
       const target = activeId && activeId !== id ? find(activeId) : [...scope.side, ...scope.bottom].map(tab => find(tab.id)).find(value => value && !before.has(value.tab.id))
       if (!target || target.tab.id === id) return
       if (!before.has(target.tab.id)) move(target.tab.id, source.surface, id)
@@ -1262,7 +1264,7 @@ export function createPanels(
     adjacent(offset: -1 | 1, surface = store.getState().focusedSurface) {
       const scope = current(),
         tabs = scope[surface],
-        id = scope[(surface + 'Active') as 'sideActive' | 'bottomActive']
+        id = activeOf(scope, surface)
       if (surface === 'side' && store.getState().fullView) {
         const next = adjacentFullViewItem(
           tabs.map((t) => t.id),
@@ -1290,9 +1292,8 @@ export function createPanels(
       if (!key) return false
       const item = closed.get(key)?.pop()
       if (!item) return false
-      suppressReveal = true
       let tab: PanelTab | undefined
-      try {
+      withRevealSuppressed(() => {
         tab = restoreItem(key, item.tab, item.surface)
         if (tab) {
           removeNow([tab.id], false)
@@ -1302,16 +1303,14 @@ export function createPanels(
           move(tab.id, item.surface, before)
           activate(tab.id)
         }
-      } finally {
-        suppressReveal = false
-      }
+      })
       return !!tab
     },
     updateFeature<D>(featureId: string, tabId: string, update: (data: D) => D) {
       const f = find(tabId)
       if (
         !f ||
-        f.tab.kind !== 'feature:' + featureId ||
+        f.tab.kind !== featureKey(featureId) ||
         !('registration' in f.tab) ||
         !features.registry.store.getState().registrations.includes(f.tab.registration)
       )
@@ -1327,8 +1326,8 @@ export function createPanels(
     },
     openFile, updateFile, openReview,
     pinFile(id: string) { const f = find(id); if (f?.tab.kind === 'file') patchScope(f.key, { [f.surface]: f.scope[f.surface].map(t => t.id === id ? { ...f.tab, preview: undefined } : t) }) },
-    toggleTree(key = store.getState().scopeKey) { if (key) patchScope(key, { treeOpen: !(store.getState().scopes.get(key)?.treeOpen ?? false) }) },
-    toggleReviewTree(key = store.getState().scopeKey) { if (key) patchScope(key, { reviewTreeOpen: !(store.getState().scopes.get(key)?.reviewTreeOpen ?? false) }) },
+    toggleTree: (key = store.getState().scopeKey) => toggleFlag(key, 'treeOpen'),
+    toggleReviewTree: (key = store.getState().scopeKey) => toggleFlag(key, 'reviewTreeOpen'),
     reviewState(key: string) { return raw.get(key)?.review },
     setReviewState(key: string, review: unknown) { raw.set(key, { ...(raw.get(key) ?? {}), review }); schedulePersist() },
     persist,

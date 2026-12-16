@@ -16,7 +16,12 @@ const SUPPLEMENTAL_TEXT_TYPES: ReadonlySet<string> = new Set([
   REVIEW_SNAPSHOT_TEXT_TYPE,
 ])
 
-/** 补充文本由 JSON.stringify 生成、type 总在首位：先做前缀判断，避免对每段正文都尝试解析。 */
+/** 序列化补充文本：type 固定写在首位，与下面按前缀识别的解析配对，生成方必须经此函数。 */
+export function stringifyTurnText(type: string, body: Record<string, unknown>): string {
+  return JSON.stringify({ type, ...body })
+}
+
+/** type 总在首位：先做前缀判断，避免对每段正文都尝试解析。 */
 function parseTurnText(text: string): Record<string, unknown> | null {
   if (!text.startsWith('{"type":"')) return null
   try {

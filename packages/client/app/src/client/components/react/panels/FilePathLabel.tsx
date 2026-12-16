@@ -11,11 +11,12 @@ function splitPath(path: string) {
   };
 }
 
-// 目录弱、文件名强；rtl 让省略号落在左侧，
-// 内层强制 ltr 防止路径字符被 bidi 重排；空间不足时目录先压缩，文件名最后才省略。
+// 目录弱、文件名强；rtl 让省略号落在左侧，内层强制 ltr 防止路径字符被 bidi 重排。
+// 空间不足时目录先压缩（SHRINK_FIRST 远大于文件名的默认 1），文件名最后才省略。
 const head = "min-w-0 truncate [direction:rtl] text-left";
 const headText = "[direction:ltr] [unicode-bidi:bidi-override]";
-const directory = "text-[color-mix(in_oklch,var(--muted-foreground)_65%,transparent)]";
+const SHRINK_FIRST = "shrink-[9999]";
+const directory = "text-tertiary";
 
 /** 文件路径标签；`path` 可含改名的「旧 → 新」，tone="inherit" 时两段与行文本同色。 */
 export const FilePathLabel = forwardRef<
@@ -38,7 +39,7 @@ export const FilePathLabel = forwardRef<
             </span>
           )}
           {part.directory && (
-            <span className={cn(head, "shrink-[9999]", !inherit && directory)}>
+            <span className={cn(head, SHRINK_FIRST, !inherit && directory)}>
               <span className={headText}>{part.directory}</span>
             </span>
           )}

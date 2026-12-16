@@ -175,16 +175,16 @@ function unionSchema(checker: ts.TypeChecker, parts: readonly ts.Type[], seen: S
   }
   const branches = [...groups].map(([kind, members]): ParamSchema => {
     if (members.length === 1) return schemaOf(checker, members[0]!, seen)
-    const literals = members.map((member) => literalOf(member))
+    const literals = members.map((member) => literalOf(checker, member))
     if (kind === 'boolean' || literals.some((literal) => literal === undefined)) return { type: kind }
     return { type: kind, enum: literals }
   })
   return branches.length === 1 ? branches[0]! : { oneOf: branches }
 }
 
-function literalOf(type: ts.Type): string | number | boolean | undefined {
+function literalOf(checker: ts.TypeChecker, type: ts.Type): string | number | boolean | undefined {
   if (type.isStringLiteral() || type.isNumberLiteral()) return type.value
-  if (type.flags & ts.TypeFlags.BooleanLiteral) return (type as unknown as { intrinsicName: string }).intrinsicName === 'true'
+  if (type.flags & ts.TypeFlags.BooleanLiteral) return checker.typeToString(type) === 'true'
   return undefined
 }
 
@@ -203,7 +203,7 @@ function schemaOf(checker: ts.TypeChecker, type: ts.Type, seen: Set<ts.Type>): P
   }
   const only = parts[0]!
   if (only !== type) return schemaOf(checker, only, seen)
-  const literal = literalOf(type)
+  const literal = literalOf(checker, type)
   const kind = kindOf(checker, type)
   if (kind === undefined) return {}
   if (literal !== undefined) return { type: kind, const: literal }
@@ -259,7 +259,7 @@ export function findRemoteServices(srcDir: string): RemoteServiceInfo[] {
   const program = hostProgram(srcDir, files)
   const checker = program.getTypeChecker()
   for (const file of files) {
-    const source = program.getSourceFile(file) ?? ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
+    const source = program.getSourceFile(file)!
     const imported = sdkImports(source)
     const base = new Set([...imported].filter(([, original]) => original === 'TypertRemoteService').map(([local]) => local))
     const remote = new Set([...imported].filter(([, original]) => original === 'Remote').map(([local]) => local))

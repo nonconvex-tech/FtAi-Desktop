@@ -258,11 +258,14 @@ interface Listed {
   signature: string;
 }
 
+/** 核心插件的命名空间是编译期固定的表，只建一次；每次宿主推清单时只重建 TS 插件的。 */
+const CORE_LISTED: ReadonlyMap<string, Listed> = new Map(Object.entries(CORE_NAMESPACES).map(([namespace, { protocol = namespace, methods }]) => [
+  namespace,
+  { methods: coreMethods(protocol, methods), signature: `core:${Object.keys(methods).join(",")}` },
+]));
+
 function listing(namespaces: Namespace[]): Map<string, Listed> {
-  const listed = new Map<string, Listed>();
-  for (const [namespace, { protocol = namespace, methods }] of Object.entries(CORE_NAMESPACES)) {
-    listed.set(namespace, { methods: coreMethods(protocol, methods), signature: `core:${Object.keys(methods).join(",")}` });
-  }
+  const listed = new Map(CORE_LISTED);
   for (const namespace of namespaces) {
     listed.set(namespace.namespace, { methods: pluginMethods(namespace), signature: JSON.stringify(namespace.methods) });
   }

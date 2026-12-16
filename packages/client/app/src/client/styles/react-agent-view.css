@@ -7,12 +7,13 @@
 /* 吸附回角、调大小松手、叠放张数变化是几何变化，允许过渡；跟手拖动或调大小时由 is-dragging 关掉，免得落后于指针。 */
 .agent-view.is-settling { transition: left var(--agent-view-snap-ms) ease, top var(--agent-view-snap-ms) ease, width var(--agent-view-snap-ms) ease, height var(--agent-view-snap-ms) ease; }
 .agent-view.is-dragging { transition: none; }
-/* 全局把指针统一成 default !important（index.css），需要别的指针时同样写 !important，靠更高的选择器优先级胜出。 */
-.agent-view.is-dragging[data-gesture="drag"], .agent-view.is-dragging[data-gesture="drag"] * { cursor: grabbing !important; }
-.agent-view.is-dragging[data-gesture="resize"][data-resize-corner="bottom-right"], .agent-view.is-dragging[data-gesture="resize"][data-resize-corner="bottom-right"] *,
-.agent-view.is-dragging[data-gesture="resize"][data-resize-corner="top-left"], .agent-view.is-dragging[data-gesture="resize"][data-resize-corner="top-left"] * { cursor: nwse-resize !important; }
-.agent-view.is-dragging[data-gesture="resize"][data-resize-corner="bottom-left"], .agent-view.is-dragging[data-gesture="resize"][data-resize-corner="bottom-left"] *,
-.agent-view.is-dragging[data-gesture="resize"][data-resize-corner="top-right"], .agent-view.is-dragging[data-gesture="resize"][data-resize-corner="top-right"] * { cursor: nesw-resize !important; }
+/* 全局指针统一成 default（index.css base 层），拖拽、调整大小这类专用指针直接写，不需要 !important。 */
+.agent-view.is-dragging[data-gesture="drag"], .agent-view.is-dragging[data-gesture="drag"] * { cursor: grabbing; }
+/* 角到调大小指针的映射只写一次：手柄（data-corner）与拖动态（data-resize-corner）共用 --resize-cursor。
+   手柄在离停靠角最远的角：右下、左上用左上—右下方向的双箭头，左下、右上用右上—左下方向的。 */
+.agent-view-resize:is([data-corner="bottom-right"], [data-corner="top-left"]), .agent-view:is([data-resize-corner="bottom-right"], [data-resize-corner="top-left"]) { --resize-cursor: nwse-resize; }
+.agent-view-resize:is([data-corner="bottom-left"], [data-corner="top-right"]), .agent-view:is([data-resize-corner="bottom-left"], [data-resize-corner="top-right"]) { --resize-cursor: nesw-resize; }
+.agent-view.is-dragging[data-gesture="resize"], .agent-view.is-dragging[data-gesture="resize"] * { cursor: var(--resize-cursor); }
 .agent-view-card {
   position: absolute; overflow: hidden; border-radius: var(--agent-view-radius);
   background: var(--muted); border: 1px solid var(--agent-view-card-border); box-shadow: var(--agent-view-card-shadow);
@@ -38,11 +39,11 @@
 .agent-view-controls { position: absolute; inset-inline: 0.375rem; top: 0.375rem; z-index: 30; display: none; align-items: center; gap: 0.25rem; }
 .agent-view:hover .agent-view-controls, .agent-view:focus-within .agent-view-controls, .agent-view-controls[data-open] { display: flex; }
 .agent-view-resize { position: absolute; z-index: 30; width: 1rem; height: 1rem; }
-/* 手柄在离停靠角最远的角：右下、左上用左上—右下方向的双箭头，左下、右上用右上—左下方向的。 */
-.agent-view-resize[data-corner="bottom-right"] { right: 0; bottom: 0; cursor: nwse-resize !important; }
-.agent-view-resize[data-corner="top-left"] { left: 0; top: 0; cursor: nwse-resize !important; }
-.agent-view-resize[data-corner="bottom-left"] { left: 0; bottom: 0; cursor: nesw-resize !important; }
-.agent-view-resize[data-corner="top-right"] { right: 0; top: 0; cursor: nesw-resize !important; }
+.agent-view-resize { cursor: var(--resize-cursor); }
+.agent-view-resize[data-corner="bottom-right"] { right: 0; bottom: 0; }
+.agent-view-resize[data-corner="top-left"] { left: 0; top: 0; }
+.agent-view-resize[data-corner="bottom-left"] { left: 0; bottom: 0; }
+.agent-view-resize[data-corner="top-right"] { right: 0; top: 0; }
 .agent-view-capsule { position: absolute; pointer-events: auto; height: var(--agent-view-capsule-height); }
 .agent-view-capsule-icon { width: var(--agent-view-capsule-icon); height: var(--agent-view-capsule-icon); }
 @media (prefers-reduced-motion: reduce) {

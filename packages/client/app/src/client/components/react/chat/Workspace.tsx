@@ -3,6 +3,7 @@ import { useRemoteUnsupported } from '@/composables/react/useRemoteDevice'
 import { chatImageDrag, isExternalFileDrag } from '@/lib/chat-image-drag'
 import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { useStore } from 'zustand'
+import { cn } from '@/lib/utils'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import type { FeatureHost } from '@/stores/react/feature-host'
 import { ChatFeatures } from './context'
@@ -129,10 +130,10 @@ const WorkspaceContent = memo(function WorkspaceContent({ application, features,
       {session && !remote && <FeatureChatOverlay sessionId={session.id} blocked={notice || settingsOpen || !active || !visible || dragging} />}
       {session?.archived && <p role="status" className="react-chat-content py-2 text-xs text-muted-foreground">{t('chat.archivedPreview')}</p>}
       {/* composer 在新对话空态与品牌标题居中成组，首条消息发出后平滑回落到底部（不卸载重挂，保留焦点与输入法上下文）。 */}
-      {session ? <div className={'react-chat-stage relative flex min-h-0 flex-1 flex-col' + (summaryShown && summaryWide ? ' chat-summary-docked' : '') + (intro && !appSession && lostPreset === undefined ? ' is-intro-centered' : '')} style={{ '--chat-composer-height': `${session.archived ? 0 : composerHeight}px` } as CSSProperties}>
-        {dropTarget && dragging && <div className={'pointer-events-none absolute inset-0 z-50 flex items-center justify-center border bg-background/85 px-4 text-center text-sm font-medium backdrop-blur-sm ' + (canDropFiles ? 'border-primary/40 text-foreground' : 'border-border text-muted-foreground')} role="status" aria-live="polite" data-drop-overlay>{unsupported('attachments') ?? t('chat.attachments.dropOverlay')}</div>}
+      {session ? <div className={cn('react-chat-stage relative flex min-h-0 flex-1 flex-col', summaryShown && summaryWide && 'chat-summary-docked', intro && !appSession && lostPreset === undefined && 'is-intro-centered')} style={{ '--chat-composer-height': `${session.archived ? 0 : composerHeight}px` } as CSSProperties}>
+        {dropTarget && dragging && <div className={cn('pointer-events-none absolute inset-0 z-50 flex items-center justify-center border bg-background/85 px-4 text-center text-sm font-medium backdrop-blur-sm', canDropFiles ? 'border-primary/40 text-foreground' : 'border-border text-muted-foreground')} role="status" aria-live="polite" data-drop-overlay>{unsupported('attachments') ?? t('chat.attachments.dropOverlay')}</div>}
         {/* 新对话舞台常驻挂载，与消息列表互相淡入淡出；隐藏的一方退出焦点序列与无障碍树。 */}
-        <div className={'react-chat-message-stage flex min-h-0 flex-1 flex-col pb-2'+(intro ? ' is-intro' : '')} aria-hidden={intro || undefined} {...(intro ? { inert: '' } : {})}>
+        <div className={cn('react-chat-message-stage flex min-h-0 flex-1 flex-col pb-2', intro && 'is-intro')} aria-hidden={intro || undefined} {...(intro ? { inert: '' } : {})}>
           <MessageList mainSessionId={mainSessionId} bottomInset={session.archived ? 4 : composerHeight + 4} paused={!active} />
         </div>
         <ChatIntro visible={intro} />

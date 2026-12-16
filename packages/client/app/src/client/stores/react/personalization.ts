@@ -42,7 +42,6 @@ export interface PersonalizationServices {
 }
 
 function normalizeTarget(target: MemoryTarget): { scope: MemoryScope; project: string | null } {
-  if (typeof target === "string") return { scope: "project", project: target };
   if (target.scope === "account") return { scope: "account", project: null };
   return { scope: "project", project: target.project };
 }

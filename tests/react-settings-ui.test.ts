@@ -108,7 +108,7 @@ it("自定义服务的名称与请求头收在高级选项里：默认收起，�
   const f = await fixture(),
     { t } = f.app.foundation.messages,
     labels = () =>
-      [...f.el.querySelectorAll("input")].map((el) => el.getAttribute("aria-label"));
+      [...f.el.querySelectorAll("input")].map((el) => el.getAttribute("aria-label") ?? el.labels?.[0]?.textContent ?? null);
   await act(async () => f.shell.openSettings("models"));
   await f.render(h(ModelsSettings));
   await act(async () => f.shell.setSettingsDetail("__new__:custom"));
@@ -183,7 +183,8 @@ it("编辑已接入的 OpenRouter 时点添加模型自动拉取目录、支持�
   await f.render(h(ModelsSettings));
   await click(t("settings.providers.editor.addModel"));
   expect(document.body.textContent).toContain("Google: Gemini 2.5 Pro");
-  const geminiRow = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+  // 目录里每个模型是一行「复选框 + 名称」的 label，点整行即勾选
+  const geminiRow = [...document.querySelectorAll<HTMLLabelElement>("label")].find(
     (el) => el.textContent?.includes("Google: Gemini 2.5 Pro"),
   )!;
   expect(geminiRow).toBeTruthy();
@@ -245,8 +246,8 @@ it("FTShare 数据源详情在已登录且未手填时提示自动使用账号 K
   expect(f.el.textContent).toContain(
     t("settings.dataSources.credentials.usingAccountKey"),
   );
-  const input = f.el.querySelector<HTMLInputElement>(
-    'input[aria-label="FTSHARE_API_KEY"]',
+  const input = [...f.el.querySelectorAll<HTMLInputElement>("input")].find(
+    (el) => (el.getAttribute("aria-label") ?? el.labels?.[0]?.textContent) === "FTSHARE_API_KEY",
   );
   expect(input?.placeholder).toBe(
     t("settings.dataSources.credentials.placeholderAccountKey"),

@@ -19,7 +19,7 @@ export const Slider = forwardRef<
       <Primitive.Track className="relative h-1 w-full grow overflow-hidden rounded-full bg-muted">
         <Primitive.Range className="absolute h-full bg-foreground" />
       </Primitive.Track>
-      <Primitive.Thumb className="soft-ring block size-3 rounded-full border border-border bg-background shadow-xs transition-transform hover:scale-110 focus-visible:soft-ring-active" />
+      <Primitive.Thumb className="focus-ring block size-3 rounded-full border border-border bg-background shadow-xs transition-transform hover:scale-110" />
     </Primitive.Root>
   );
 });

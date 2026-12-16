@@ -1,9 +1,13 @@
 import type { AppWorkspace } from "@ftai/plugin-sdk/app";
-import type { ClientTerminals } from "../service.ts";
+import type { ClientTerminals, RetainedTab } from "../service.ts";
 import type { TerminalTabIdentity } from "../feature/ports.ts";
 import type { TerminalTabData } from "../feature/tab.ts";
 import type { TerminalSessions } from "../feature/session-resources.ts";
-type SessionId = string;
+
+/** 侧栏出现的标签以内容身份同时作为占位身份。 */
+function toRetained(tab: TerminalTabIdentity): RetainedTab {
+  return { sessionId: tab.sessionId, tabId: tab.contentId, contentId: tab.contentId };
+}
 
 export interface AppPorts {
   workspace: AppWorkspace;
@@ -77,13 +81,7 @@ export function createTerminalBridge(invalidate: () => void) {
     bindModel(next: ClientTerminals) {
       if (disposed) return () => {};
       model = next;
-      next.retainTabs(
-        retained.map((tab) => ({
-          sessionId: tab.sessionId as SessionId,
-          tabId: tab.contentId,
-          contentId: tab.contentId,
-        })),
-      );
+      next.retainTabs(retained.map(toRetained));
       changed();
       return () => {
         if (model === next) model = undefined;
@@ -100,7 +98,7 @@ export function createTerminalBridge(invalidate: () => void) {
       signal.throwIfAborted();
       lifetime.signal.throwIfAborted();
       return current.view(
-        tab.sessionId as SessionId,
+        tab.sessionId,
         tab.contentId,
         tab.contentId,
       );
@@ -108,18 +106,12 @@ export function createTerminalBridge(invalidate: () => void) {
     async closeTerminal(tab: TerminalTabIdentity) {
       const current = await ready(() => model, lifetime.signal);
       lifetime.signal.throwIfAborted();
-      current.close(tab.sessionId as SessionId, tab.contentId, tab.contentId);
+      current.close(tab.sessionId, tab.contentId, tab.contentId);
     },
-    async retainTerminals(tabs: readonly TerminalTabIdentity[]) {
+    retainTerminals(tabs: readonly TerminalTabIdentity[]) {
       if (disposed) return;
       retained = tabs;
-      model?.retainTabs(
-        tabs.map((tab) => ({
-          sessionId: tab.sessionId as SessionId,
-          tabId: tab.contentId,
-          contentId: tab.contentId,
-        })),
-      );
+      model?.retainTabs(tabs.map(toRetained));
     },
     dispose() {
       if (disposed) return;

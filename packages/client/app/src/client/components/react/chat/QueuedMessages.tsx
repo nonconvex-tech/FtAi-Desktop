@@ -7,11 +7,11 @@ import type { ReactApplication } from '@/stores/react/application'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { cn } from '@/lib/utils'
+import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Message } from './Message'
 import { STATUS_ICON, STATUS_ROW } from './composer-status'
 
-const PILL = 'shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-2xs leading-4 text-muted-foreground'
 /** 行尾操作平时不显示、仍占着位置，悬停这一行或行内有键盘焦点时出现；操作进行中一直显示。 */
 const REVEAL = 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
 const NO_UNREAD: readonly QueuedMessage[] = []
@@ -66,19 +66,18 @@ function useItemActions() {
  * - 停着（停止或重启后）「发送」：直接作为新的一轮发出。
  * - 「撤回」：文字回到输入框。
  */
-export function QueuedMessageList({ sessionId, items, running, className }: {
+export function QueuedMessageList({ sessionId, items, running }: {
   sessionId: string
   /** 排队的消息（不含插话，插话画在对话末尾）。 */
   items: readonly QueuedMessage[]
   /** 宿主在运行（压缩也算）：排队的可以插话；不在运行时它们停着，可以直接发送。 */
   running: boolean
-  className?: string
 }) {
   const app = useApplication(), { t } = useCoreMessages()
   const stopping = useStore(app.chat.store, (state) => !!state.sessions.get(sessionId)?.stopping)
   const { busy, run } = useItemActions()
   return (
-    <section className={cn('flex min-h-0 flex-col overflow-hidden', className)} role="region" aria-label={t('chat.composer.queue.listLabel')}>
+    <section className="flex min-h-0 flex-col overflow-hidden" role="region" aria-label={t('chat.composer.queue.listLabel')}>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain" role="list">
         {items.map((item) => {
           const disabled = busy.has(item.id)
@@ -86,11 +85,11 @@ export function QueuedMessageList({ sessionId, items, running, className }: {
             <article key={item.id} role="listitem" className={cn('group', STATUS_ROW)} data-queued-id={item.id}>
               <IconClock className={STATUS_ICON} aria-hidden="true" />
               <QueuedPreview item={item} />
-              <div className={cn('flex shrink-0 items-center gap-0.5', !disabled && REVEAL)}>
+              {/* 行尾操作和输入框工具条一样整体用次级色，悬停按钮时回到正文色。 */}
+              <div className={cn('flex shrink-0 items-center gap-0.5 text-muted-foreground', !disabled && REVEAL)}>
                 <Button
                   variant="ghost"
-                  size="2xs"
-                  className="px-2 font-normal text-muted-foreground hover:text-foreground"
+                  size="sm"
                   disabled={disabled || stopping}
                   onClick={() => void run(item.id, () => app.sending.updateQueue(sessionId, item.id, 'steer'))}
                 >
@@ -98,8 +97,7 @@ export function QueuedMessageList({ sessionId, items, running, className }: {
                 </Button>
                 <Button
                   variant="ghost"
-                  size="2xs"
-                  className="px-2 font-normal text-muted-foreground hover:text-foreground"
+                  size="sm"
                   disabled={disabled}
                   onClick={() => void run(item.id, () => withdraw(app, t, sessionId, item))}
                 >
@@ -127,10 +125,10 @@ function QueuedPreview({ item }: { item: QueuedMessage }) {
   ].filter((part): part is string => !!part)
   return (
     <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
-      {summary.map((part) => <span key={part} className={PILL}>{part}</span>)}
+      {summary.map((part) => <Badge key={part}>{part}</Badge>)}
       {preview
-        ? <span className={cn('min-w-0 flex-1 truncate whitespace-nowrap text-xs leading-5 text-muted-foreground', summary.length && 'ml-1')}>{preview}</span>
-        : !summary.length && <span className="truncate text-xs leading-5 text-muted-foreground/70">{t('chat.composer.queue.structuredMessage')}</span>}
+        ? <span className={cn('min-w-0 flex-1 truncate text-xs leading-5 text-muted-foreground', summary.length && 'ml-1')}>{preview}</span>
+        : !summary.length && <span className="truncate text-xs leading-5 text-tertiary">{t('chat.composer.queue.structuredMessage')}</span>}
     </div>
   )
 }
@@ -153,11 +151,11 @@ export function UnreadMessages({ sessionId, cwd }: { sessionId: string; cwd?: st
     return (
       <div key={item.id} className="group pt-2.5 pb-0.5" data-unread-id={item.id}>
         <Message entry={{ message, turnContinues: false }} cwd={cwd} embedded />
-        <div className="flex items-center justify-end gap-1 text-2xs text-muted-foreground">
+        <div className="flex items-center justify-end gap-1 text-xs text-muted-foreground">
           <Button
             variant="ghost"
-            size="3xs"
-            className={cn('font-normal text-muted-foreground hover:text-foreground', !disabled && REVEAL)}
+            size="xs"
+            className={cn(!disabled && REVEAL)}
             disabled={disabled}
             onClick={() => void run(item.id, () => withdraw(app, t, sessionId, item))}
           >

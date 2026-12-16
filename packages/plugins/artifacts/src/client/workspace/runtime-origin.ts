@@ -10,5 +10,5 @@ export function artifactOrigin(artifactId: string): string {
 
 /** 宿主页的源，作为 `hostOrigin` 查询参数交给沙箱页。 */
 export function currentHostOrigin(): string {
-  return typeof window !== 'undefined' ? window.location.origin : ''
+  return window.location.origin
 }

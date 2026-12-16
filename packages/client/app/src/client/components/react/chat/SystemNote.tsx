@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
 import { useStore } from 'zustand'
-import { IconArrowFork, IconChevronDown, IconClock, IconLoader2, IconRefresh } from '@tabler/icons-react'
+import { IconArrowFork, IconChevronDown, IconClock, IconRefresh } from '@tabler/icons-react'
 import type { Message } from '@/types'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
+import { cn } from '@/lib/utils'
 import { Button } from '../ui/Button'
+import { Spinner } from '../ui/Spinner'
 
 /**
  * 系统记录卡：定时任务提醒与 worktree 创建/清理等旧式记录共用一个外壳。子 agent 的回报与结束
@@ -32,16 +34,16 @@ export function SystemNote({ message }: { message: Message }) {
   }
   const Icon = schedule ? IconClock : IconArrowFork
   return <article data-message-id={message.id} className="pb-2 pt-3">
-    <button type="button" className="soft-ring flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:soft-ring-active" aria-expanded={body ? open : undefined} onClick={() => setOpen(!open)}>
+    <button type="button" className="focus-ring flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-accent-foreground" aria-expanded={body ? open : undefined} onClick={() => setOpen(!open)}>
       <Icon className="size-3.5 shrink-0" aria-hidden="true" />
       <span>{title}</span>
-      {body && <IconChevronDown className={'size-3 shrink-0 '+(open ? '' : '-rotate-90')} aria-hidden="true" />}
+      {body && <IconChevronDown className={cn('size-3 shrink-0', !open && '-rotate-90')} aria-hidden="true" />}
     </button>
-    {open && body && <div className={'surface-card mt-2 rounded-surface px-3 py-2.5 text-xs leading-5 '+(note?.kind === 'worktreeCreateFailed' ? 'text-destructive' : 'text-muted-foreground')}>
+    {open && body && <div className={cn('surface-card mt-2 rounded-surface px-3 py-2.5 text-xs leading-5', note?.kind === 'worktreeCreateFailed' ? 'text-destructive' : 'text-muted-foreground')}>
       {/* 定时任务的指令是自然语言，worktree 记录是日志。 */}
-      <div className={'whitespace-pre-wrap '+(schedule ? '' : 'font-mono')}>{body}</div>
-      {failure && <Button type="button" variant="outline" size="xs" className="mt-2 gap-1.5 font-sans" disabled={retrying} aria-label={t('worktree.retryCreation')} onClick={() => { if (!retrying) void app.sending.retryWorktree(message.sessionId) }}>
-        {retrying ? <IconLoader2 className="size-3.5 animate-spin" aria-hidden="true" /> : <IconRefresh className="size-3.5" aria-hidden="true" />}
+      <div className={cn('whitespace-pre-wrap', !schedule && 'font-mono')}>{body}</div>
+      {failure && <Button type="button" variant="outline" size="xs" className="mt-2" disabled={retrying} aria-label={t('worktree.retryCreation')} onClick={() => { if (!retrying) void app.sending.retryWorktree(message.sessionId) }}>
+        {retrying ? <Spinner /> : <IconRefresh aria-hidden="true" />}
         {t(retrying ? 'worktree.retryingCreation' : 'common.retry')}
       </Button>}
     </div>}

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import {
@@ -7,19 +7,19 @@ import {
   IconChevronDown,
   IconFolder,
   IconMessageCircle,
-  IconSearch,
   IconTrash,
 } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
-import { NO_REMOTE_DEVICES } from "@/composables/react/useSessionStates";
+import { useRemoteDevicesState } from "@/composables/react/useSessionStates";
 import { useShell } from "@/composables/react/useShell";
 import { formatDateTime } from "@/lib/time";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
 import { Button } from "../ui/Button";
-import { Input } from "../ui/Input";
+import { EmptyState } from "../ui/EmptyState";
+import { SearchInput } from "../ui/SearchInput";
 import { Select } from "../ui/Select";
 import { AUTO_ARCHIVE_DAYS, type AutoArchiveDays } from "@/stores/react/auto-archive";
 import {
@@ -33,11 +33,33 @@ import {
 
 const SORT_OPTIONS = ["updatedAt", "alphabetical"] as const;
 
+function MenuTrigger({ icon, label, ariaLabel }: { icon: ReactNode; label: string; ariaLabel: string }) {
+  return (
+    <DropdownMenuTrigger asChild>
+      <Button variant="outline" size="lg" className="min-w-44 justify-between" aria-label={ariaLabel}>
+        <span className="flex min-w-0 items-center gap-2 text-muted-foreground">
+          {icon}
+          <span className="truncate text-foreground">{label}</span>
+        </span>
+        <IconChevronDown className="text-muted-foreground" />
+      </Button>
+    </DropdownMenuTrigger>
+  );
+}
+
+function EmptyGroup({ icon, title, description }: { icon?: ReactNode; title: string; description: string }) {
+  return (
+    <SettingsGroup variant="plain">
+      <EmptyState icon={icon} title={title} description={description} className="min-h-48" />
+    </SettingsGroup>
+  );
+}
+
 export function ArchivedSettings() {
   const app = useApplication(),
     workspace = useStore(app.workspace.store),
     pending = useStore(app.sessionOperations.store, (state) => state.pending),
-    devices = useStore(app.remoteDevices?.store ?? NO_REMOTE_DEVICES, (state) => state.devices),
+    devices = useRemoteDevicesState(app, (state) => state.devices),
     shell = useShell(),
     messages = useCoreMessages(),
     { t } = messages;
@@ -53,13 +75,17 @@ export function ArchivedSettings() {
   const projectOptions = workspace.projects
     .map((project) => ({ value: project.id, label: project.name }))
     .sort((a, b) => a.label.localeCompare(b.label, messages.locale()));
+  // 筛选的项目被删除后回到「全部项目」，标签与过滤共用这一个值。
+  const activeFilter =
+    filter === "__all__" || filter === "__none__" || projectOptions.some((option) => option.value === filter)
+      ? filter
+      : "__all__";
   const filterLabel =
-    filter === "__all__"
+    activeFilter === "__all__"
       ? t("settings.archivedProjects.allProjects")
-      : filter === "__none__"
+      : activeFilter === "__none__"
         ? t("settings.archivedProjects.conversations")
-        : projectOptions.find((option) => option.value === filter)?.label ??
-          t("settings.archivedProjects.allProjects");
+        : projectOptions.find((option) => option.value === activeFilter)?.label ?? "";
   const groups = new Map<string | null, typeof archived>();
   const projectName = (id: string | null) =>
     id
@@ -68,8 +94,8 @@ export function ArchivedSettings() {
       : t("settings.archivedProjects.conversations");
   for (const session of archived) {
     if (
-      filter !== "__all__" &&
-      session.projectId !== (filter === "__none__" ? null : filter)
+      activeFilter !== "__all__" &&
+      session.projectId !== (activeFilter === "__none__" ? null : activeFilter)
     )
       continue;
     const search = query.trim().toLocaleLowerCase(messages.locale());
@@ -123,41 +149,26 @@ export function ArchivedSettings() {
       description={t("settings.archivedProjects.description")}
       toolbar={
         <>
-          <div className="relative min-w-0 flex-1">
-            <IconSearch className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              className="h-9 pl-9"
-              aria-label={t("settings.archivedProjects.searchLabel")}
-              placeholder={t("settings.archivedProjects.searchPlaceholder")}
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-          </div>
+          <SearchInput
+            variant="surface"
+            size="md"
+            containerClassName="min-w-0 flex-1"
+            aria-label={t("settings.archivedProjects.searchLabel")}
+            placeholder={t("settings.archivedProjects.searchPlaceholder")}
+            value={query}
+            onValueChange={setQuery}
+          />
           {/* 排序与项目筛选用下拉菜单单选，先排序后筛选；选中项右侧打勾。 */}
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="outline"
-                size="sm"
-                className="min-w-44 justify-between gap-3 px-3"
-                aria-label={t("settings.archivedProjects.sortLabel")}
-              >
-                <span className="flex items-center gap-2">
-                  <IconAdjustmentsHorizontal className="size-4 text-muted-foreground" />
-                  {t(`settings.archivedProjects.sort.${sort}`)}
-                </span>
-                <IconChevronDown className="size-4 text-muted-foreground" />
-              </Button>
-            </DropdownMenuTrigger>
+            <MenuTrigger
+              icon={<IconAdjustmentsHorizontal />}
+              label={t(`settings.archivedProjects.sort.${sort}`)}
+              ariaLabel={t("settings.archivedProjects.sortLabel")}
+            />
             <DropdownMenuContent align="end" className="w-48">
               <DropdownMenuRadioGroup value={sort} onValueChange={setSort}>
                 {SORT_OPTIONS.map((value) => (
-                  <DropdownMenuRadioItem
-                    key={value}
-                    value={value}
-                    indicator="check"
-                    indicatorPosition="right"
-                  >
+                  <DropdownMenuRadioItem key={value} value={value}>
                     {t(`settings.archivedProjects.sort.${value}`)}
                   </DropdownMenuRadioItem>
                 ))}
@@ -165,50 +176,24 @@ export function ArchivedSettings() {
             </DropdownMenuContent>
           </DropdownMenu>
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="outline"
-                size="sm"
-                className="min-w-44 justify-between gap-3 px-3"
-                aria-label={t("settings.archivedProjects.projectFilterLabel")}
-              >
-                <span className="flex min-w-0 items-center gap-2">
-                  {filter === "__none__" ? (
-                    <IconMessageCircle className="size-4 shrink-0 text-muted-foreground" />
-                  ) : (
-                    <IconFolder className="size-4 shrink-0 text-muted-foreground" />
-                  )}
-                  <span className="truncate">{filterLabel}</span>
-                </span>
-                <IconChevronDown className="size-4 shrink-0 text-muted-foreground" />
-              </Button>
-            </DropdownMenuTrigger>
+            <MenuTrigger
+              icon={activeFilter === "__none__" ? <IconMessageCircle /> : <IconFolder />}
+              label={filterLabel}
+              ariaLabel={t("settings.archivedProjects.projectFilterLabel")}
+            />
             <DropdownMenuContent align="end" className="w-56">
-              <DropdownMenuRadioGroup value={filter} onValueChange={setFilter}>
-                <DropdownMenuRadioItem
-                  value="__all__"
-                  indicator="check"
-                  indicatorPosition="right"
-                >
+              <DropdownMenuRadioGroup value={activeFilter} onValueChange={setFilter}>
+                <DropdownMenuRadioItem value="__all__">
                   {t("settings.archivedProjects.allProjects")}
                 </DropdownMenuRadioItem>
                 {projectOptions.length > 0 && <DropdownMenuSeparator />}
                 {projectOptions.map((option) => (
-                  <DropdownMenuRadioItem
-                    key={option.value}
-                    value={option.value}
-                    indicator="check"
-                    indicatorPosition="right"
-                  >
+                  <DropdownMenuRadioItem key={option.value} value={option.value}>
                     {option.label}
                   </DropdownMenuRadioItem>
                 ))}
                 <DropdownMenuSeparator />
-                <DropdownMenuRadioItem
-                  value="__none__"
-                  indicator="check"
-                  indicatorPosition="right"
-                >
+                <DropdownMenuRadioItem value="__none__">
                   {t("settings.archivedProjects.conversations")}
                 </DropdownMenuRadioItem>
               </DropdownMenuRadioGroup>
@@ -220,28 +205,16 @@ export function ArchivedSettings() {
       <AutoArchiveGroup />
       {/* 空状态与无匹配态是整页态，不进卡片；没有任何归档对话时不论筛选都显示空状态。 */}
       {!archived.length ? (
-        <SettingsGroup variant="plain">
-          <div className="flex min-h-48 flex-col items-center justify-center text-center">
-            <IconArchiveOff className="mb-3 size-8 text-muted-foreground/60" />
-            <div className="text-sm font-medium">
-              {t("settings.archivedProjects.empty")}
-            </div>
-            <div className="mt-1 text-xs text-muted-foreground">
-              {t("settings.archivedProjects.emptyDescription")}
-            </div>
-          </div>
-        </SettingsGroup>
+        <EmptyGroup
+          icon={<IconArchiveOff />}
+          title={t("settings.archivedProjects.empty")}
+          description={t("settings.archivedProjects.emptyDescription")}
+        />
       ) : !sorted.length ? (
-        <SettingsGroup variant="plain">
-          <div className="flex min-h-48 flex-col items-center justify-center text-center">
-            <div className="text-sm font-medium">
-              {t("settings.archivedProjects.noMatches")}
-            </div>
-            <div className="mt-1 text-xs text-muted-foreground">
-              {t("settings.archivedProjects.noMatchesDescription")}
-            </div>
-          </div>
-        </SettingsGroup>
+        <EmptyGroup
+          title={t("settings.archivedProjects.noMatches")}
+          description={t("settings.archivedProjects.noMatchesDescription")}
+        />
       ) : (
         sorted.map((group) => (
           <SettingsGroup
@@ -279,8 +252,6 @@ export function ArchivedSettings() {
                     <div className="flex shrink-0 items-center gap-2">
                       <Button
                         variant="outline"
-                        size="sm"
-                        className="h-8 shrink-0 px-3"
                         disabled={
                           offline ||
                           pending.has(session.id) ||
@@ -294,8 +265,6 @@ export function ArchivedSettings() {
                       </Button>
                       <Button
                         variant="outline"
-                        size="sm"
-                        className="group h-8 shrink-0 gap-1.5 px-3"
                         disabled={
                           offline ||
                           pending.has(session.id) ||
@@ -305,7 +274,7 @@ export function ArchivedSettings() {
                           void app.sessionOperations.requestDelete(session.id);
                         }}
                       >
-                        <IconTrash className="size-4 group-hover:text-destructive" />
+                        <IconTrash />
                         {t("common.delete")}
                       </Button>
                     </div>
@@ -338,7 +307,7 @@ function AutoArchiveGroup() {
         description={t("settings.archivedProjects.autoArchive.description")}
         action={
           <Select
-            className="h-8 w-36"
+            className="w-36"
             aria-label={title}
             value={String(days)}
             options={AUTO_ARCHIVE_DAYS.map((value) => ({

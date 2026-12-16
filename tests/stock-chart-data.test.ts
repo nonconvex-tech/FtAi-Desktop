@@ -34,7 +34,6 @@ import {
   calculateRelativeChangePercent,
   calculateCandlestickAveragePrice,
   calculateCandlestickAmplitudePercent,
-  isDedicatedCandlestickDetail,
   calculateTurnoverRate,
   calculateIntradayMacd,
   calculateIntradayIndicatorLines,
@@ -43,7 +42,7 @@ import {
   calculateStockIndicators,
   createCandlestickAxisFormatter,
   inferCandlestickAxisPeriod,
-  STOCK_INDICATORS,
+  DETAIL_STOCK_OVERLAY_INDICATORS,
   STOCK_MA_INDICATORS,
   KDJ_PERIODS,
   CANDLE_PANES,
@@ -109,13 +108,6 @@ test("详情 K 线振幅按最高最低价与前收计算", () => {
   expect(calculateCandlestickAmplitudePercent(120, 100, 100)).toBe(20);
   expect(calculateCandlestickAmplitudePercent(120, 100, null)).toBeNull();
   expect(calculateCandlestickAmplitudePercent(120, 100, 0)).toBeNull();
-});
-
-test("完整 K 线 header 只由双击详情页显式启用", () => {
-  expect(isDedicatedCandlestickDetail(true, true, "candlesticks")).toBe(true);
-  expect(isDedicatedCandlestickDetail(true, false, "candlesticks")).toBe(false);
-  expect(isDedicatedCandlestickDetail(false, false, "candlesticks")).toBe(false);
-  expect(isDedicatedCandlestickDetail(true, true, "intraday")).toBe(false);
 });
 
 test("K 线换手率使用流通股本并拒绝无效输入", () => {
@@ -450,7 +442,7 @@ test("DMA(10,50,10) 仅在详情副图绘制 DDD 与 AMA，历史不足时保留
   const candles = Array.from({ length: 60 }, (_, index) =>
     indicatorCandle(1, index, index === 59 ? index + 101 : index + 1));
   expect(CANDLE_PANES).toContain("DMA");
-  expect(STOCK_INDICATORS).not.toContain("DMA");
+  expect(DETAIL_STOCK_OVERLAY_INDICATORS).not.toContain("DMA");
   const result = calculateStockIndicators(candles, ["DMA"]);
   expect(result.overlays).toEqual([]);
   expect(result.panes.map((pane) => pane.indicator)).toEqual(["DMA"]);

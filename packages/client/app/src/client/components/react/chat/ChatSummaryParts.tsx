@@ -1,7 +1,7 @@
 import type { ChatSummaryRowProps, ChatSummarySectionProps } from '@ftai/plugin-sdk/app'
 import { forwardRef, type ButtonHTMLAttributes } from 'react'
-import { IconLoader2 } from '@tabler/icons-react'
 import { Button } from '@/components/react/ui/Button'
+import { Spinner } from '@/components/react/ui/Spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/react/ui/Tooltip'
 import { cn } from '@/lib/utils'
 
@@ -10,7 +10,7 @@ export function ChatSummarySection({ title, count, action, children }: ChatSumma
   return <section className="chat-summary-section">
     <header className="chat-summary-section-head">
       <h3 className="min-w-0 truncate font-medium">{title}</h3>
-      {count !== undefined && <span className="shrink-0 tabular-nums text-muted-foreground/75">{count}</span>}
+      {count !== undefined && <span className="shrink-0 tabular-nums text-muted-foreground">{count}</span>}
       {action && <span className="ms-auto flex shrink-0 items-center">{action}</span>}
     </header>
     {children}
@@ -31,7 +31,7 @@ export function ChatSummaryRow({ icon, label, meta, title, onClick, action }: Ch
   // 悬停底色画在整行外壳上：指针移到行尾操作上时，这一行仍是高亮的。`title` 只挂在行主体上，免得悬停操作时
   // 原生提示与操作的 tooltip 叠在一起。
   const main = onClick
-    ? <button type="button" className="chat-summary-row soft-ring min-w-0 flex-1 text-left focus-visible:soft-ring-active" title={title} onClick={onClick}>{body}</button>
+    ? <button type="button" className="chat-summary-row focus-ring min-w-0 flex-1 text-left" title={title} onClick={onClick}>{body}</button>
     : <div className="chat-summary-row min-w-0 flex-1" title={title}>{body}</div>
   return <div className={cn('group/summary-row flex items-center rounded-lg', onClick && 'hover:bg-accent')}>
     {main}
@@ -53,7 +53,7 @@ function ChatSummaryRowBody({ icon: Icon, label, meta }: Pick<ChatSummaryRowProp
  */
 export const ChatSummaryRowButton = forwardRef<HTMLButtonElement, Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'> & Pick<ChatSummaryRowProps, 'icon' | 'label' | 'meta'>>(
   function ChatSummaryRowButton({ icon, label, meta, className, ...rest }, ref) {
-    return <button ref={ref} type="button" className={cn('chat-summary-row soft-ring w-full text-left hover:bg-accent focus-visible:soft-ring-active', className)} {...rest}>
+    return <button ref={ref} type="button" className={cn('chat-summary-row focus-ring w-full text-left hover:bg-accent', className)} {...rest}>
       <ChatSummaryRowBody icon={icon} label={label} meta={meta} />
     </button>
   },
@@ -70,7 +70,7 @@ function ChatSummaryRowAction({ icon: Icon, label, onClick, busy = false }: NonN
     <TooltipTrigger asChild>
       <Button
         variant="ghost"
-        size="icon-2xs"
+        size="icon-xs"
         className={cn(
           'icon-button-tertiary me-1 shrink-0',
           !busy && 'opacity-0 group-hover/summary-row:opacity-100 group-has-[:focus-visible]/summary-row:opacity-100',
@@ -79,7 +79,7 @@ function ChatSummaryRowAction({ icon: Icon, label, onClick, busy = false }: NonN
         disabled={busy}
         onClick={onClick}
       >
-        {busy ? <IconLoader2 className="animate-spin" /> : <Icon />}
+        {busy ? <Spinner /> : <Icon />}
       </Button>
     </TooltipTrigger>
     <TooltipContent>{label}</TooltipContent>

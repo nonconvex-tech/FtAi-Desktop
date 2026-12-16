@@ -22,17 +22,30 @@ import { Button, SettingsPage, useWorkspace } from '@ftai/plugin-sdk/app'
 
 | 组件       | props                                                                                                                                                                                                  | 说明                                                       |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------- |
-| `Button`   | `variant?`：`default`、`destructive`、`outline`、`secondary`、`ghost`、`link`<br>`size?`：`default`、`sm`、`xs`、`2xs`、`3xs`、`lg`、`icon`、`icon-sm`、`icon-lg`、`icon-xs`、`icon-2xs`<br>`asChild?` | 默认 `type="button"`。`asChild` 把按钮样式交给唯一的子元素 |
-| `Switch`   | `checked`、`onCheckedChange(value)`                                                                                                                                                                    | 受控开关                                                   |
-| `Input`    | 原生 `input` 属性，如 `value`、`onChange`、`defaultValue`                                                                                                                                              | 单行输入框                                                 |
+| `Button`   | `variant?`：`default`、`destructive`、`outline`、`secondary`、`ghost`、`link`<br>`size?`：`xs`（24px）、`sm`（28px）、`md`（32px，默认）、`lg`（36px）、`xl`（44px，只用于整窗引导、登录、授权页的全宽主操作），图标按钮 `icon-xs`、`icon-sm`、`icon`、`icon-lg`<br>`asChild?` | 默认 `type="button"`。按钮里图标的尺寸由 `size` 决定。`asChild` 把按钮样式交给唯一的子元素 |
+| `Switch`   | `checked`、`onCheckedChange(value)`、`size?`：`md`（默认）、`sm` | 受控开关。`sm` 用于菜单和工具条里的行内开关 |
+| `Checkbox` | `checked`（`true`、`false` 或 `'indeterminate'`）、`onCheckedChange(value)` | 受控复选框。`label` 用 `htmlFor` 指向它的 `id` 即可点击切换 |
+| `Input`    | 原生 `input` 属性，如 `value`、`onChange`、`defaultValue`；`size?`：`md`（32px，默认）、`sm`（28px） | 单行输入框，高度与按钮同档。出错时设 `aria-invalid` |
 | `Textarea` | 原生 `textarea` 属性                                                                                                                                                                                   | 多行输入框                                                 |
+
+## 状态与提示
+
+| 组件        | props | 说明 |
+| ----------- | ----- | ---- |
+| `Badge`     | `tone?`：`neutral`（默认）、`info`、`success`、`warning`、`danger` | 小标签、状态胶囊和计数。颜色只给需要用户留意的状态 |
+| `StatusDot` | `tone?`（同上）、`label?` | 6px 状态圆点。有 `label` 时朗读，否则对读屏隐藏 |
+| `Spinner`   | `size?`：`sm`（14px，默认）、`md`（16px）、`label?` | 加载转圈，颜色跟随文字 |
+| `Notice`    | `tone?`：`info`（默认）、`success`、`warning`、`danger`；`title`、`children?`、`action?` | 行内结果与错误提示。`title` 是一句话结论，`children` 是灰色补充说明，`action` 放右侧操作 |
+| `EmptyState` | `icon?`、`title`、`description?`、`action?` | 列表、页面、搜索没有内容时显示。图标传元素，尺寸和颜色由组件决定 |
+| `Progress`  | `value?`（0–1）、`tone?`：`primary`（默认）、`warning`、`danger`；`label` | 进度条。不给 `value` 表示进行中但总量未知；用量类指标可传 `role="meter"` |
+| `Skeleton`  | 原生 `div` 属性 | 加载占位条，尺寸由调用方给 |
 
 ## 弹窗
 
 | 组件                | props                                                 | 说明                                                                 |
 | ------------------- | ----------------------------------------------------- | -------------------------------------------------------------------- |
 | `Dialog`            | `open?`、`onOpenChange?(open)`                        | 弹窗的外层容器                                                       |
-| `DialogContent`     | `hideClose?`、`onOpenAutoFocus?`、`onCloseAutoFocus?` | 内容区，管理焦点。`hideClose` 隐藏关闭按钮，例如提交过程中不允许关闭 |
+| `DialogContent`     | `size?`：`sm`（384px）、`md`（448px，默认）、`lg`（576px）；`hideClose?`、`onOpenAutoFocus?`、`onCloseAutoFocus?` | 内容区，管理焦点。宽度用 `size`，不写 `max-w-*`。`hideClose` 隐藏关闭按钮，例如提交过程中不允许关闭 |
 | `DialogHeader`      | 原生 `div` 属性                                       | 头部，放置标题和说明                                                 |
 | `DialogTitle`       | 原生 `h2` 属性                                        | 标题，用于无障碍关联                                                 |
 | `DialogDescription` | 原生 `p` 属性                                         | 说明，屏幕阅读器也会朗读                                             |
@@ -88,14 +101,15 @@ import { Button, SettingsPage, useWorkspace } from '@ftai/plugin-sdk/app'
 | `DropdownMenu`            | `open?`、`onOpenChange?(open)`                                           | 下拉菜单的外层容器                                                         |
 | `DropdownMenuTrigger`     | `asChild?`                                                               | 打开菜单的元素                                                             |
 | `DropdownMenuContent`     | `side?`、`align?`、`onCloseAutoFocus?`                                   | 菜单内容                                                                   |
-| `DropdownMenuItem`        | `disabled?`、`onSelect?(event)`                                          | 菜单项，`onSelect` 可以阻止默认的关闭                                      |
+| `DropdownMenuItem`        | `disabled?`、`variant?`：`default`、`warning`、`destructive`、`onSelect?(event)` | 菜单项，`onSelect` 可以阻止默认的关闭。删除、移除用 `destructive`，需要留意的项用 `warning`，不要自己写颜色 |
 | `DropdownMenuRadioGroup`  | `value?`、`onValueChange?(value)`                                        | 一组单选项                                                                 |
-| `DropdownMenuRadioItem`   | `value`、`disabled?`、`onSelect?(event)`                                 | 单选项                                                                     |
+| `DropdownMenuRadioItem`   | `value`、`disabled?`、`onSelect?(event)`                                 | 单选项，选中时右侧显示对勾                                                  |
+| `DropdownMenuCheckboxItem` | `checked?`、`onCheckedChange?(checked)`、`disabled?`、`onSelect?(event)` | 勾选项，选中时右侧显示对勾                                                  |
 | `DropdownMenuSeparator`   | `className?`                                                             | 分隔线                                                                     |
 | `ContextMenu`             | `onOpenChange?(open)`、`modal?`                                          | 右键菜单的外层容器。列表可以设置 `modal={false}`，允许直接右键换目标       |
 | `ContextMenuTrigger`      | `asChild?`、`disabled?`                                                  | 响应右键和键盘的区域                                                       |
 | `ContextMenuContent`      | `onCloseAutoFocus?`                                                      | 菜单内容                                                                   |
-| `ContextMenuItem`         | `disabled?`、`onSelect?(event)`                                          | 菜单项，图标放在文字之前                                                   |
+| `ContextMenuItem`         | `disabled?`、`variant?`（同 `DropdownMenuItem`）、`onSelect?(event)` | 菜单项，图标放在文字之前                                                   |
 | `ContextMenuCheckboxItem` | `checked?`、`onCheckedChange?(checked)`、`disabled?`、`onSelect?(event)` | 勾选项。在 `onSelect` 中调用 `preventDefault()` 后菜单不关闭，可以连续勾选 |
 | `ContextMenuSeparator`    | 无                                                                       | 分隔线                                                                     |
 | `ContextMenuSub`          | `open?`、`onOpenChange?(open)`                                           | 子菜单的外层容器                                                           |
@@ -347,6 +361,12 @@ interface StockChartCandle {
 | ------------------- | ----------------------------------------------------------------------------------------- |
 | `useOpenInApp()`    | 返回一个函数，在当前页面的作用域中打开内置浏览器。只接受 http(s) 地址，组件卸载后不再生效 |
 | `openExternal(url)` | 在系统浏览器中打开链接。只接受 http(s) 地址，无法打开时返回的 Promise 被拒绝              |
+
+## 工具函数
+
+| 导出 | 说明 |
+| ---- | ---- |
+| `cn(...classes)` | 合并 class 名，后写的 Tailwind 工具类覆盖先写的同类。只用于布局，组件外观交给组件自己的 `variant`、`size` |
 
 ## 未开放的能力
 

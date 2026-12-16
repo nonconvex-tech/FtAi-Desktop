@@ -1,14 +1,11 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import {
-  IconCheck,
   IconChevronDown,
   IconChevronUp,
   IconDots,
   IconExternalLink,
-  IconLoader2,
   IconRefresh,
-  IconSearch,
   IconTrash,
   IconWorldMap,
 } from "@tabler/icons-react";
@@ -44,8 +41,12 @@ import {
   type ChromeSettings,
 } from "./BrowserExtensionSettings";
 import { Button } from "../ui/Button";
-import { Input } from "../ui/Input";
+import { Checkbox } from "../ui/Checkbox";
+import { EmptyState } from "../ui/EmptyState";
+import { SearchInput } from "../ui/SearchInput";
 import { Select } from "../ui/Select";
+import { Spinner } from "../ui/Spinner";
+import { SurfaceCard } from "../ui/SurfaceCard";
 import { Switch } from "../ui/Switch";
 import {
   Dialog,
@@ -71,6 +72,14 @@ const visitKey = (visit: VisitListItem) => visit.visitMs + ":" + visit.url;
 /** 一个展开的分组一次最多画这么多条，其余点「显示更多」再画；记录最多上万条，全部画出来会卡住设置页。 */
 const HISTORY_PAGE_SIZE = 200;
 
+function EmptyGroup({ title, description }: { title: string; description?: string }) {
+  return (
+    <SettingsGroup variant="plain">
+      <EmptyState title={title} description={description} className="min-h-48" />
+    </SettingsGroup>
+  );
+}
+
 interface HistoryRowActions {
   open(url: string): void;
   remove(url: string): void;
@@ -82,18 +91,17 @@ const HistoryRow = memo(function HistoryRow({ visit, checked, time, actions }: {
   const { t } = useCoreMessages();
   return (
     <li
-      className="group flex cursor-pointer items-center gap-3 px-4 py-2 text-sm hover:bg-accent/50"
+      className="group flex items-center gap-3 px-4 py-2 text-sm hover:bg-accent/50"
       onClick={() => actions.open(visit.url)}
     >
       {/* 勾选与菜单都挡住冒泡，否则点它们会连带打开页面；菜单在门户里也会冒泡到行。 */}
-      <input
-        type="checkbox"
-        className="size-3.5 shrink-0 cursor-pointer accent-primary"
-        aria-label={visit.title || visit.url}
-        checked={checked}
-        onClick={(event) => event.stopPropagation()}
-        onChange={() => actions.toggle(visitKey(visit))}
-      />
+      <span className="flex shrink-0" onClick={(event) => event.stopPropagation()}>
+        <Checkbox
+          aria-label={visit.title || visit.url}
+          checked={checked}
+          onCheckedChange={() => actions.toggle(visitKey(visit))}
+        />
+      </span>
       {visit.faviconUrl ? (
         <img
           src={visit.faviconUrl}
@@ -101,7 +109,7 @@ const HistoryRow = memo(function HistoryRow({ visit, checked, time, actions }: {
           className="size-4 shrink-0 rounded-sm"
         />
       ) : (
-        <IconWorldMap className="size-4 shrink-0 text-muted-foreground/70" />
+        <IconWorldMap className="size-4 shrink-0 text-muted-foreground" />
       )}
       <span className="max-w-[45%] shrink-0 truncate group-hover:underline">
         {visit.title || visit.url}
@@ -116,12 +124,12 @@ const HistoryRow = memo(function HistoryRow({ visit, checked, time, actions }: {
         <DropdownMenuTrigger asChild>
           <Button
             variant="ghost"
-            size="icon-2xs"
+            size="icon-xs"
             className="shrink-0 opacity-0 group-hover:opacity-100 data-[state=open]:opacity-100"
             aria-label={t("settings.browserData.history.more")}
             onClick={(event) => event.stopPropagation()}
           >
-            <IconDots className="size-4" />
+            <IconDots />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent
@@ -129,14 +137,11 @@ const HistoryRow = memo(function HistoryRow({ visit, checked, time, actions }: {
           onClick={(event) => event.stopPropagation()}
         >
           <DropdownMenuItem onSelect={() => actions.open(visit.url)}>
-            <IconExternalLink className="size-4" />
+            <IconExternalLink />
             {t("settings.browserData.history.open")}
           </DropdownMenuItem>
-          <DropdownMenuItem
-            className="text-destructive"
-            onSelect={() => actions.remove(visit.url)}
-          >
-            <IconTrash className="size-4" />
+          <DropdownMenuItem variant="destructive" onSelect={() => actions.remove(visit.url)}>
+            <IconTrash />
             {t("settings.browserData.history.remove")}
           </DropdownMenuItem>
         </DropdownMenuContent>
@@ -194,7 +199,7 @@ export function BrowserSettings() {
       settings={browserSettings!}
       model={model}
       chrome={chrome}
-      chromeHere={chromeHere}
+      chromeEnabled={chromeEnabled}
       detail={detail}
     />
   );
@@ -203,28 +208,26 @@ function BrowserSettingsBody({
   settings,
   model,
   chrome,
-  chromeHere,
+  chromeEnabled,
   detail,
 }: {
   settings: ReactBrowserSettings;
   model: DataModel;
   chrome: ChromeSettings | null;
-  /** Chrome 扩展放不放在这一页（没有电脑操控页时才放）。 */
-  chromeHere: boolean;
+  /** Chrome 扩展是否放在这一页（没有电脑操控页且功能可用）。 */
+  chromeEnabled: boolean;
   detail: string | null;
 }) {
   const app = useApplication(),
     notices = app.foundation.notices,
     shell = useShell(),
     { t } = useCoreMessages(),
-    chromeEnabled = useFeatureAvailability().available(BROWSER_EXTENSION_PACKAGE) && chromeHere,
     state = useStore(model.store),
     prefs = useStore(settings.store),
     [clear, setClear] = useState(false),
     [selected, setSelected] = useState<BrowserStorageDataCategory[]>([
       ...BROWSER_STORAGE_DATA_CATEGORIES,
-    ]),
-    [removing, setRemoving] = useState<string | null>(null);
+    ]);
   const back = () => shell.setSettingsDetail(null),
     report = (ok: boolean) => reportResult(notices, model, ok),
     failure = (error: unknown) => {
@@ -238,10 +241,7 @@ function BrowserSettingsBody({
   async function revoke(origin: string) {
     // 读取器同一时刻只接受一项变更；只禁用正在移除的那一行。
     if (model.store.getState().busy) return;
-    setRemoving(origin);
-    const ok = await model.revoke(origin);
-    setRemoving(null);
-    report(ok);
+    report(await model.revoke(origin));
   }
   if (detail === "history")
     return (
@@ -281,16 +281,14 @@ function BrowserSettingsBody({
                 action={
                   <Button
                     variant="outline"
-                    size="sm"
-                    className="group h-8 shrink-0 gap-2 px-3"
-                    disabled={removing === site.origin}
+                    disabled={state.removing === site.origin}
                     aria-label={t(
                       "settings.browserData.sitePermissions.removeLabel",
                       { origin: site.origin },
                     )}
                     onClick={() => void revoke(site.origin)}
                   >
-                    <IconTrash className="size-4 group-hover:text-destructive" />
+                    <IconTrash />
                     {t("settings.browserData.sitePermissions.remove")}
                   </Button>
                 }
@@ -299,16 +297,10 @@ function BrowserSettingsBody({
           </SettingsGroup>
         ) : (
           !state.loading && (
-            <SettingsGroup variant="plain">
-              <div className="flex min-h-48 flex-col items-center justify-center text-center">
-                <div className="text-sm font-medium">
-                  {t("settings.browserData.sitePermissions.empty")}
-                </div>
-                <div className="mt-1 text-xs text-muted-foreground">
-                  {t("settings.browserData.sitePermissions.emptyDescription")}
-                </div>
-              </div>
-            </SettingsGroup>
+            <EmptyGroup
+              title={t("settings.browserData.sitePermissions.empty")}
+              description={t("settings.browserData.sitePermissions.emptyDescription")}
+            />
           )
         )}
       </SettingsPage>
@@ -329,7 +321,7 @@ function BrowserSettingsBody({
           action={
             // 偏好写入在 store 内等待就绪并串行执行，控件不随加载、保存禁用。
             <Select
-              className="h-8 w-44"
+              className="w-44"
               aria-label={t("settings.browserData.search.label")}
               value={prefs.engine}
               options={BROWSER_SEARCH_ENGINE_IDS.map((value) => ({
@@ -363,8 +355,6 @@ function BrowserSettingsBody({
           action={
             <Button
               variant="outline"
-              size="sm"
-              className="h-8 shrink-0 px-3"
               onClick={() => shell.setSettingsDetail("history")}
             >
               {t("settings.browserData.history.manage")}
@@ -379,8 +369,6 @@ function BrowserSettingsBody({
           action={
             <Button
               variant="outline"
-              size="sm"
-              className="h-8 shrink-0 px-3"
               onClick={() => shell.setSettingsDetail("permissions")}
             >
               {t("settings.browserData.sitePermissions.manage")}
@@ -395,8 +383,6 @@ function BrowserSettingsBody({
           action={
             <Button
               variant="outline"
-              size="sm"
-              className="group h-8 shrink-0 gap-2 px-3"
               disabled={
                 state.loading ||
                 state.busy ||
@@ -411,11 +397,11 @@ function BrowserSettingsBody({
               }}
             >
               {state.loading || state.busy ? (
-                <IconLoader2 className="size-4 animate-spin" />
+                <Spinner />
               ) : state.failed ? (
-                <IconRefresh className="size-4" />
+                <IconRefresh />
               ) : (
-                <IconTrash className="size-4 group-hover:text-destructive" />
+                <IconTrash />
               )}
               {t(
                 "settings.browserData.action." +
@@ -433,60 +419,41 @@ function BrowserSettingsBody({
       </SettingsGroup>
       {chrome && <ChromeExtensionGroupView model={chrome} />}
       <Dialog open={clear} onOpenChange={setClear}>
-        <DialogContent className="max-w-md">
+        <DialogContent>
           <DialogHeader>
             <DialogTitle>{t("settings.browserData.dialog.title")}</DialogTitle>
             <DialogDescription>
               {t("settings.browserData.dialog.description")}
             </DialogDescription>
           </DialogHeader>
-          <div
-            role="group"
-            aria-label={t("settings.browserData.dialog.categoriesLabel")}
-            className="divide-y divide-border/60 overflow-hidden rounded-surface-inner border border-border/70 bg-card"
-          >
-            {/* 整行是复选按钮：方框自绘，焦点环落在整行上。 */}
+          <SurfaceCard as="div" role="group" aria-label={t("settings.browserData.dialog.categoriesLabel")}>
             {BROWSER_STORAGE_DATA_CATEGORIES.map((category) => {
               const key = category === "site_data" ? "siteData" : category,
-                checked = selected.includes(category);
+                id = "browser-clear-" + category;
               return (
-                <button
-                  key={category}
-                  type="button"
-                  role="checkbox"
-                  aria-checked={checked}
-                  data-state={checked ? "checked" : "unchecked"}
-                  className="group flex w-full items-start gap-3 px-3 py-2.5 text-left soft-ring hover:bg-accent/30 focus-visible:soft-ring-active"
-                  onClick={() =>
-                    setSelected((old) =>
-                      checked
-                        ? old.filter((item) => item !== category)
-                        : [...old, category],
-                    )
-                  }
-                >
-                  <span
-                    aria-hidden="true"
-                    className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-sm border border-input bg-background group-data-[state=checked]:border-primary group-data-[state=checked]:bg-primary group-data-[state=checked]:text-primary-foreground"
-                  >
-                    {checked && <IconCheck className="size-3.5" />}
-                  </span>
+                <label key={category} htmlFor={id} className="flex items-start gap-3 px-3 py-2.5 hover:bg-accent/30">
+                  <Checkbox
+                    id={id}
+                    className="mt-0.5"
+                    checked={selected.includes(category)}
+                    onCheckedChange={(on) =>
+                      setSelected((old) =>
+                        on ? [...old, category] : old.filter((item) => item !== category),
+                      )
+                    }
+                  />
                   <span className="min-w-0">
                     <span className="block text-sm font-medium">
                       {t("settings.browserData.categories." + key + ".title")}
                     </span>
                     <span className="mt-0.5 block text-xs leading-5 text-muted-foreground">
-                      {t(
-                        "settings.browserData.categories." +
-                          key +
-                          ".description",
-                      )}
+                      {t("settings.browserData.categories." + key + ".description")}
                     </span>
                   </span>
-                </button>
+                </label>
               );
             })}
-          </div>
+          </SurfaceCard>
           <p className="text-xs leading-5 text-muted-foreground">
             {t("settings.browserData.dialog.consequence")}
           </p>
@@ -590,16 +557,14 @@ function BrowserHistory({
     <>
       <SettingsGroup variant="plain">
         <div className="flex flex-col gap-4">
-          <div className="relative">
-            <IconSearch className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              aria-label={t("settings.browserData.history.searchPlaceholder")}
-              placeholder={t("settings.browserData.history.searchPlaceholder")}
-              className="h-9 pl-8"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-          </div>
+          <SearchInput
+            variant="surface"
+            size="md"
+            aria-label={t("settings.browserData.history.searchPlaceholder")}
+            placeholder={t("settings.browserData.history.searchPlaceholder")}
+            value={query}
+            onValueChange={setQuery}
+          />
           <div className="flex items-center justify-between gap-2">
             <span className="text-sm font-medium">
               {t("settings.browserData.history.allRecords")}
@@ -608,18 +573,14 @@ function BrowserHistory({
               {selectedUrls.length > 0 && (
                 <Button
                   variant="outline"
-                  size="sm"
-                  className="h-8 gap-1.5"
                   onClick={() => remove(selectedUrls)}
                 >
-                  <IconTrash className="size-3.5" />
+                  <IconTrash />
                   {t("settings.browserData.history.removeSelected")}
                 </Button>
               )}
               <Button
                 variant="outline"
-                size="sm"
-                className="h-8"
                 disabled={!state.visits.length && !query}
                 onClick={() => setClear(true)}
               >
@@ -632,19 +593,12 @@ function BrowserHistory({
       {/* 读取失败降级为空列表，不在页内报错。 */}
       {state.loading && !state.visits.length ? (
         <SettingsGroup variant="plain">
-          <div className="flex justify-center py-10">
-            <IconLoader2
-              className="size-5 animate-spin text-muted-foreground"
-              aria-label={t("settings.browserData.action.loading")}
-            />
+          <div className="flex justify-center py-10 text-muted-foreground">
+            <Spinner size="md" label={t("settings.browserData.action.loading")} />
           </div>
         </SettingsGroup>
       ) : !state.visits.length ? (
-        <SettingsGroup variant="plain">
-          <p className="rounded-lg border border-border/70 py-10 text-center text-sm text-muted-foreground">
-            {t("settings.browserData.history." + (query ? "noMatch" : "empty"))}
-          </p>
-        </SettingsGroup>
+        <EmptyGroup title={t("settings.browserData.history." + (query ? "noMatch" : "empty"))} />
       ) : (
         groups.map((group) => {
           // 默认全部收起，有搜索词时全部展开：结果藏在收起的分组里等于没搜。
@@ -654,7 +608,7 @@ function BrowserHistory({
               <button
                 type="button"
                 aria-expanded={show}
-                className="flex w-full items-center justify-between px-4 py-3 text-sm font-medium soft-ring focus-visible:soft-ring-active"
+                className="flex w-full items-center justify-between px-4 py-3 text-sm font-medium focus-ring"
                 onClick={() => setExpanded((old) => toggle(old, group.dayKey))}
               >
                 <span>{day.format(group.dayStartMs)}</span>
@@ -686,7 +640,7 @@ function BrowserHistory({
                 <div className="px-4 pb-3">
                   <Button
                     variant="ghost"
-                    size="sm"
+                    size="lg"
                     onClick={() => setLimits((old) => new Map(old).set(group.dayKey, (old.get(group.dayKey) ?? HISTORY_PAGE_SIZE) + HISTORY_PAGE_SIZE))}
                   >
                     {t("settings.browserData.history.showMore", { count: messages.n(group.items.length - (limits.get(group.dayKey) ?? HISTORY_PAGE_SIZE)) })}
@@ -699,7 +653,7 @@ function BrowserHistory({
       )}
       {/* 清空不可撤销，加一道确认；与按类别清理浏览数据的对话框是两件事。 */}
       <Dialog open={clear} onOpenChange={setClear}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent>
           <DialogHeader>
             <DialogTitle>
               {t("settings.browserData.history.clearTitle")}
@@ -709,12 +663,12 @@ function BrowserHistory({
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="ghost" size="sm" onClick={() => setClear(false)}>
+            <Button variant="ghost" size="lg" onClick={() => setClear(false)}>
               {t("common.cancel")}
             </Button>
             <Button
               variant="destructive"
-              size="sm"
+              size="lg"
               onClick={() => {
                 setClear(false);
                 setSelected(new Set());

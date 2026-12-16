@@ -69,8 +69,29 @@ function invalidSnapshot(field?: string): BrowserSnapshotParseResult {
   return { ok: false, error: { code: "BROWSER_SNAPSHOT_INVALID_DATA", field } };
 }
 
+/** 单个快照最多保留的标签数。 */
+const MAX_SNAPSHOT_TABS = 128;
+
+/** 新旧快照共用的头部校验：未知字段、scopeKey 格式与归属；通过时返回 null。 */
+function validateSnapshotHeader(
+  value: Record<string, unknown>,
+  expectedScopeKey: string,
+  knownFields: readonly string[],
+): BrowserSnapshotParseResult | null {
+  const unknownField = firstUnknownBrowserField(value, knownFields);
+  if (unknownField) return invalidSnapshot(unknownField);
+  if (!isBrowserIdentityPart(value.scopeKey)) return invalidSnapshot("scopeKey");
+  if (value.scopeKey !== expectedScopeKey) {
+    return {
+      ok: false,
+      error: { code: "BROWSER_SNAPSHOT_SCOPE_MISMATCH", field: "scopeKey" },
+    };
+  }
+  return null;
+}
+
 function validateSnapshotTabs(value: unknown, scopeKey: string): BrowserTabShell[] | null {
-  if (!Array.isArray(value) || value.length > 128) return null;
+  if (!Array.isArray(value) || value.length > MAX_SNAPSHOT_TABS) return null;
   const tabs: BrowserTabShell[] = [];
   const tabIds = new Set<string>();
   let activeCount = 0;
@@ -89,15 +110,8 @@ function parseCurrentSnapshot(
   value: Record<string, unknown>,
   expectedScopeKey: string,
 ): BrowserSnapshotParseResult {
-  const unknownField = firstUnknownBrowserField(value, CURRENT_SNAPSHOT_FIELDS);
-  if (unknownField) return invalidSnapshot(unknownField);
-  if (!isBrowserIdentityPart(value.scopeKey)) return invalidSnapshot("scopeKey");
-  if (value.scopeKey !== expectedScopeKey) {
-    return {
-      ok: false,
-      error: { code: "BROWSER_SNAPSHOT_SCOPE_MISMATCH", field: "scopeKey" },
-    };
-  }
+  const headerError = validateSnapshotHeader(value, expectedScopeKey, CURRENT_SNAPSHOT_FIELDS);
+  if (headerError) return headerError;
   if (!isBrowserSafeInteger(value.savedAtMs)) return invalidSnapshot("savedAtMs");
   const tabs = validateSnapshotTabs(value.tabs, expectedScopeKey);
   if (!tabs) return invalidSnapshot("tabs");
@@ -117,16 +131,9 @@ function migrateLegacySnapshot(
   value: Record<string, unknown>,
   expectedScopeKey: string,
 ): BrowserSnapshotParseResult {
-  const unknownField = firstUnknownBrowserField(value, LEGACY_SNAPSHOT_FIELDS);
-  if (unknownField) return invalidSnapshot(unknownField);
-  if (!isBrowserIdentityPart(value.scopeKey)) return invalidSnapshot("scopeKey");
-  if (value.scopeKey !== expectedScopeKey) {
-    return {
-      ok: false,
-      error: { code: "BROWSER_SNAPSHOT_SCOPE_MISMATCH", field: "scopeKey" },
-    };
-  }
-  if (!isBrowserSafeInteger(value.savedAtMs) || !Array.isArray(value.tabs) || value.tabs.length > 128) {
+  const headerError = validateSnapshotHeader(value, expectedScopeKey, LEGACY_SNAPSHOT_FIELDS);
+  if (headerError) return headerError;
+  if (!isBrowserSafeInteger(value.savedAtMs) || !Array.isArray(value.tabs) || value.tabs.length > MAX_SNAPSHOT_TABS) {
     return invalidSnapshot("legacySnapshot");
   }
 

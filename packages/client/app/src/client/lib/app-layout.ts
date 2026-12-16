@@ -8,10 +8,7 @@ export const CHANGE_PANEL_MIN_WIDTH = 320;
 /** 右栏开着时拖到最宽也至少留给对话区的宽度（照 Codex 右侧面板常规模式的 352）。 */
 export const CHANGE_PANEL_CHAT_RESERVE = 352;
 
-/** 方案 C+ 单栏架构下已移除最左图标条，保留 0 值常量兼容历史引用与计算公式。 */
-export const APP_NAVIGATION_RAIL_WIDTH = 0;
 export const APP_PAGE_GUTTER = 4;
-export const APP_SHELL_RESERVED_WIDTH = APP_NAVIGATION_RAIL_WIDTH + APP_PAGE_GUTTER;
 /**
  * 统一导航侧栏宽度：默认 256px（较旧双栏 52+288=340px 释放约 84px 画布横向空间），
  * 最小 220px 保证底部「账号 + 设备 + 设置」不拥挤，最大 468px。
@@ -164,24 +161,24 @@ export function defaultChangePanelWidth(workspaceWidth: number, shellHeight: num
   );
 }
 
-/** 旧键存的是整段左栏宽度；继续保存总宽度，使升级前后的用户偏好含义一致。 */
+/** 偏好键存的是左栏宽度，缺失或非法时用默认宽度。 */
 export function contextualSidebarWidthFromStored(stored: string | null): number {
   const totalWidth = Number.parseFloat(stored ?? "");
   return clamp(
-    Number.isFinite(totalWidth) ? totalWidth - APP_NAVIGATION_RAIL_WIDTH : NAVIGATION_SIDEBAR_DEFAULT_WIDTH,
+    Number.isFinite(totalWidth) ? totalWidth : NAVIGATION_SIDEBAR_DEFAULT_WIDTH,
     NAVIGATION_SIDEBAR_MIN_WIDTH,
     NAVIGATION_SIDEBAR_MAX_WIDTH,
   );
 }
 
 /**
- * 左侧导航栏当前允许的最大宽度（照 Codex）：左栏连同图标栏不超过 520，也不超过窗口宽度减 240，
- * 再夹在 238～468。窗口窄到连最窄都放不下时仍给最窄，由窗口越过 720 时的自动收起让位。
+ * 左侧导航栏当前允许的最大宽度（照 Codex）：不超过窗口宽度减 `NAVIGATION_CONTENT_RESERVE`，
+ * 再夹在最窄与最宽之间。窗口窄到连最窄都放不下时仍给最窄，由窗口越过 720 时的自动收起让位。
  */
 export function navigationSidebarWidthLimitFor(rootWidth: number): number {
   if (!Number.isFinite(rootWidth) || rootWidth <= 0) return NAVIGATION_SIDEBAR_MAX_WIDTH;
   return clamp(
-    rootWidth - NAVIGATION_CONTENT_RESERVE - APP_NAVIGATION_RAIL_WIDTH,
+    rootWidth - NAVIGATION_CONTENT_RESERVE,
     NAVIGATION_SIDEBAR_MIN_WIDTH,
     NAVIGATION_SIDEBAR_MAX_WIDTH,
   );

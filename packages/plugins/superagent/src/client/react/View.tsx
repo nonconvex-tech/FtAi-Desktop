@@ -7,15 +7,14 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ComponentPropsW
 import type { MessageScope } from '@ftai/plugin-sdk/features'
 import {
   Button, ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger, Dialog, DialogContent, DialogDescription, DialogFooter,
-  DialogHeader, DialogTitle, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger, FeaturePage, Input, openExternal, Tooltip, TooltipContent, TooltipTrigger, useFeatureActions, useMessages, useOpenInApp, useShellNotice,
+  DialogHeader, DialogTitle, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger, FeaturePage, openExternal, SearchInput, Tooltip, TooltipContent, TooltipTrigger, useFeatureActions, useMessages, useOpenInApp, useShellNotice,
 } from '@ftai/plugin-sdk/app'
 import { SessionChat, SessionStatusMark } from '@ftai/plugin-sdk-internal/app'
 import { IconAlertCircle, IconChevronDown, IconFilter, IconFilterFilled, IconRadar, IconSearch, IconSettings } from '@tabler/icons-react'
 import type { Mode, SetupView, TicketAction, TicketView, UnappliedChanges } from '../../types.ts'
 import { FEATURE_ID } from './Settings.tsx'
-import { describeSetup, feedOn, groupOf, localize, selectedTicket, sourceFilters, sourceLabel, sourceReady, visibleTickets, type HostPort, type Runtime, type TicketFilter, type TicketGroup } from './runtime.ts'
+import { describeGit, feedOn, groupOf, localize, selectedTicket, sourceFilters, sourceLabel, sourceReady, visibleTickets, type HostPort, type Runtime, type TicketGroup } from './runtime.ts'
 
-const buttonClass = 'h-8 shrink-0 gap-2 px-3'
 const MODES: readonly Mode[] = ['observe', 'auto']
 /** 左栏分组的先后：待我处理、进行中、建议、已结束。 */
 const GROUPS: readonly TicketGroup[] = ['needsMe', 'running', 'suggested', 'ended']
@@ -24,15 +23,7 @@ const GROUPS: readonly TicketGroup[] = ['needsMe', 'running', 'suggested', 'ende
  * 行高与圆角不写在这里：行带 `data-size="sm"`，由应用样式表里主侧栏的行规则统一给（30px、10px 圆角）。
  * 商业插件的源码不在应用 Tailwind 的扫描范围内，只能用应用自己也用到的类，任意值类（如 `py-[5px]`）不会生成。
  */
-const ROW_CLASS = 'sidebar-menu-button-motion soft-ring flex w-full items-center gap-2 overflow-hidden rounded-md px-2 text-left text-nav leading-5 outline-none hover:bg-sidebar-row-fill hover:text-sidebar-accent-foreground focus-visible:soft-ring-active active:bg-sidebar-row-fill-strong data-[active=true]:bg-sidebar-row-fill-strong data-[active=true]:text-sidebar-accent-foreground data-[active=true]:hover:bg-sidebar-row-fill-strong'
-
-/** 卡片副标题：只有时间；来源、会话、人与 Issue / MR 在正文的「来自」一行。 */
-function useOriginLine(ticket: TicketView, messages: MessageScope): string | null {
-  const { t, d } = useMessages(messages)
-  const { origin } = ticket
-  if (!origin) return null
-  return d(origin.at, { dateStyle: 'short', timeStyle: 'short' })
-}
+const ROW_CLASS = 'sidebar-menu-button-motion focus-ring flex w-full items-center gap-2 overflow-hidden rounded-md px-2 text-left text-base leading-5 hover:bg-sidebar-row-fill hover:text-sidebar-accent-foreground active:bg-sidebar-row-fill-strong data-[active=true]:bg-sidebar-row-fill-strong data-[active=true]:text-sidebar-accent-foreground data-[active=true]:hover:bg-sidebar-row-fill-strong'
 
 /**
  * 正文里的「来自」一行。
@@ -48,12 +39,12 @@ function OriginSource({ origin, setup, messages }: { origin: NonNullable<TicketV
   const open = (href: string) => { void openInApp(href).catch(() => openExternal(href)) }
   if (origin.source !== 'git') return <p className="text-sm text-muted-foreground">
     {t('ticket.fromFeed', { source: sourceLabel(origin.source, setup, m), chat })}
-    {url && <> <button type="button" className="soft-ring rounded-sm text-foreground underline-offset-2 hover:underline focus-visible:soft-ring-active" onClick={() => open(url)}>{t('ticket.openOriginal')}</button></>}
+    {url && <> <Button variant="link" size="xs" onClick={() => open(url)}>{t('ticket.openOriginal')}</Button></>}
   </p>
   return <p className="text-sm text-muted-foreground">
     {t('ticket.fromGit', { kind: t(`ticket.gitKinds.${git?.kind ?? 'todo'}`) })}
     {git && (url
-      ? <button type="button" className="soft-ring rounded-sm text-foreground underline-offset-2 hover:underline focus-visible:soft-ring-active" onClick={() => open(url)}>{t(`ticket.gitTargets.${git.target}`)} {git.ref}</button>
+      ? <Button variant="link" size="xs" onClick={() => open(url)}>{t(`ticket.gitTargets.${git.target}`)} {git.ref}</Button>
       : <span className="text-foreground">{t(`ticket.gitTargets.${git.target}`)} {git.ref}</span>)}
   </p>
 }
@@ -128,7 +119,7 @@ function TicketRow({ ticket, active, select, host, setup, messages }: { ticket: 
         <ContextMenuTrigger asChild>{button}</ContextMenuTrigger>
         <ContextMenuContent className="min-w-32">
           {/* 破坏性操作：红字，悬停浅红底（同自选的「删除」） */}
-          <ContextMenuItem className="text-destructive data-[highlighted]:bg-destructive/10 data-[highlighted]:text-destructive" disabled={busy} onSelect={() => { void terminate() }}>{t('ticket.terminate')}</ContextMenuItem>
+          <ContextMenuItem variant="destructive" disabled={busy} onSelect={() => { void terminate() }}>{t('ticket.terminate')}</ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>
       {tip}
@@ -143,12 +134,12 @@ function ModeMenu({ mode, host, messages }: { mode: Mode; host: HostPort; messag
   const { showNotice } = useShellNotice()
   return <DropdownMenu>
     <DropdownMenuTrigger asChild>
-      <Button variant="ghost" size="xs" className="window-no-drag shrink-0 gap-0.5 text-xs text-muted-foreground" aria-label={t('settings.mode')}>
-        {t(`settings.modes.${mode}`)}<IconChevronDown className="size-3" aria-hidden />
+      <Button variant="ghost" size="xs" className="window-no-drag" aria-label={t('settings.mode')}>
+        {t(`settings.modes.${mode}`)}<IconChevronDown aria-hidden />
       </Button>
     </DropdownMenuTrigger>
     <DropdownMenuContent align="end">
-      <DropdownMenuRadioGroup value={mode} onValueChange={value => { host.setMode(value as Mode).catch(() => { showNotice('error', t('settings.saveFailed')) }) }}>
+      <DropdownMenuRadioGroup value={mode} onValueChange={value => { const next = MODES.find(key => key === value); if (next) host.setMode(next).catch(() => { showNotice('error', t('settings.saveFailed')) }) }}>
         {MODES.map(key => <DropdownMenuRadioItem key={key} value={key}>{t(`settings.modes.${key}`)}</DropdownMenuRadioItem>)}
       </DropdownMenuRadioGroup>
     </DropdownMenuContent>
@@ -162,12 +153,12 @@ function ModeMenu({ mode, host, messages }: { mode: Mode; host: HostPort; messag
 function SetupStatus({ setup, host, messages, configure }: { setup: SetupView; host: HostPort; messages: MessageScope; configure: () => void }) {
   const m = useMessages(messages)
   const { t, n } = m
-  const { git } = describeSetup(setup, t, n)
+  const git = describeGit(setup, t, n)
   const problem = !sourceReady(setup) ? t('context.noSource') : git.tone === 'warn' ? git.text : null
   const others = setup.feeds.filter(feed => feed.id !== 'git' && feedOn(setup, feed.id)).map(feed => sourceLabel(feed.id, setup, m))
   const sources = [git.tone === 'ok' ? t('filters.git') : null, ...others].filter(Boolean).join(' · ')
   return <div className="window-no-drag mb-0.5 flex min-w-0 items-center gap-1">
-    <button type="button" className={`soft-ring flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs hover:bg-sidebar-row-fill focus-visible:soft-ring-active ${problem ? 'text-warning' : 'text-muted-foreground'}`} onClick={configure}>
+    <button type="button" className={`focus-ring flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs hover:bg-sidebar-row-fill ${problem ? 'text-warning' : 'text-muted-foreground'}`} onClick={configure}>
       {problem && <IconAlertCircle className="size-3.5 shrink-0" aria-hidden />}
       <span className="truncate">{problem ?? sources}</span>
     </button>
@@ -183,9 +174,9 @@ function NameList({ names, messages }: { names: string[]; messages: MessageScope
   const shown = open ? names : names.slice(0, PREVIEW)
   return <>
     {shown.map((name, index) => <p key={index} className="truncate" title={name}>{name}</p>)}
-    {names.length > PREVIEW && <button type="button" className="soft-ring rounded-md text-xs text-muted-foreground hover:text-foreground focus-visible:soft-ring-active" aria-expanded={open} onClick={() => setOpen(!open)}>
+    {names.length > PREVIEW && <Button variant="ghost" size="xs" className="-ml-2" aria-expanded={open} onClick={() => setOpen(!open)}>
       {open ? t('setup.less') : t('setup.more', { count: n(names.length) })}
-    </button>}
+    </Button>}
   </>
 }
 
@@ -196,7 +187,7 @@ function NameList({ names, messages }: { names: string[]; messages: MessageScope
 function SetupCard({ setup, host, messages, configure }: { setup: SetupView; host: HostPort; messages: MessageScope; configure: () => void }) {
   const m = useMessages(messages)
   const { t, n } = m
-  const { git } = describeSetup(setup, t, n)
+  const git = describeGit(setup, t, n)
   // 插件来源：注册过的（含插件关着、现在不在的）决定这一行出不出现，行里只写开着的
   const plugins = setup.feeds.filter(feed => !feed.builtin)
   const pluginsOn = plugins.filter(feed => feedOn(setup, feed.id))
@@ -207,10 +198,10 @@ function SetupCard({ setup, host, messages, configure }: { setup: SetupView; hos
   return <section className="mt-5 overflow-hidden rounded-md border border-border text-left">
     <header className="flex items-center gap-2 bg-muted/50 px-4 py-2">
       <h3 className="min-w-0 flex-1 text-sm font-medium">{t('setup.title')}</h3>
-      <Button variant="outline" size="sm" className={buttonClass} onClick={configure}>{t('setup.settings')}</Button>
+      <Button variant="outline" onClick={configure}>{t('setup.settings')}</Button>
     </header>
     <dl>
-      {row(t('settings.mode'), <div className="-my-1 -ml-2"><ModeMenu mode={setup.mode} host={host} messages={messages} /></div>)}
+      {row(t('settings.mode'), <div className="-ml-2"><ModeMenu mode={setup.mode} host={host} messages={messages} /></div>)}
       {row(t('filters.git'), !feedOn(setup, 'git') ? <p className="text-muted-foreground">{t('setup.feedOff')}</p> : setup.repos.length ? <>
         <NameList names={setup.repos} messages={messages} />
         {git.tone === 'warn' && <p className="break-words text-xs text-warning">{git.text}</p>}
@@ -226,7 +217,7 @@ function SetupCard({ setup, host, messages, configure }: { setup: SetupView; hos
 /** 左栏头部的一个图标按钮：带 tooltip 与可访问名称。 */
 function HeaderButton({ label, children, ...props }: { label: string; children: ReactNode } & ComponentPropsWithoutRef<'button'>) {
   return <Tooltip><TooltipTrigger asChild>
-    <Button variant="ghost" size="icon-xs" className="window-no-drag" aria-label={label} {...props}>{children}</Button>
+    <Button variant="ghost" size="icon-sm" className="window-no-drag" aria-label={label} {...props}>{children}</Button>
   </TooltipTrigger><TooltipContent>{label}</TooltipContent></Tooltip>
 }
 
@@ -248,21 +239,22 @@ export function createContextPane(runtime: Runtime, messages: MessageScope) {
     const shown = visibleTickets(all, filter, search)
     const filtered = filter.group !== 'all' || filter.source !== 'all'
     const narrowed = filtered || !!search.trim()
+    const renderRow = (ticket: TicketView) => host && snapshot && <TicketRow key={ticket.id} ticket={ticket} active={selected?.id === ticket.id} select={() => runtime.select(ticket.id)} host={host} setup={snapshot.setup} messages={messages} />
     return <aside className="window-drag-region flex h-full min-h-0 flex-col px-1 pb-1 text-sidebar-foreground" aria-label={t('page.title')}>
       <div className="px-1 pb-1">
         <div className="app-shell-context-header">
           <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{t('page.title')}</h2>
           <DropdownMenu>
             <Tooltip><TooltipTrigger asChild><DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon-xs" className="window-no-drag" aria-label={t('filters.label')}>{filtered ? <IconFilterFilled /> : <IconFilter />}</Button>
+              <Button variant="ghost" size="icon-sm" className="window-no-drag" aria-label={t('filters.label')}>{filtered ? <IconFilterFilled /> : <IconFilter />}</Button>
             </DropdownMenuTrigger></TooltipTrigger><TooltipContent>{t('filters.label')}</TooltipContent></Tooltip>
             <DropdownMenuContent align="end">
-              {/* 两组单选：分组与来源，可以叠加；SDK 没有菜单小标题，靠「全部分组」「全部来源」区分 */}
-              <DropdownMenuRadioGroup value={filter.group} onValueChange={value => runtime.setFilter({ group: value as TicketFilter['group'] })}>
+              {/* 两组单选：分组与来源，可以叠加 */}
+              <DropdownMenuRadioGroup value={filter.group} onValueChange={value => { const group = (['all', ...GROUPS] as const).find(key => key === value); if (group) runtime.setFilter({ group }) }}>
                 {(['all', ...GROUPS] as const).map(key => <DropdownMenuRadioItem key={key} value={key}>{t(key === 'all' ? 'filters.allGroups' : `list.${key}`)}</DropdownMenuRadioItem>)}
               </DropdownMenuRadioGroup>
               <DropdownMenuSeparator />
-              <DropdownMenuRadioGroup value={filter.source} onValueChange={value => runtime.setFilter({ source: value as TicketFilter['source'] })}>
+              <DropdownMenuRadioGroup value={filter.source} onValueChange={value => { const source = sourceFilters(snapshot?.setup).find(key => key === value); if (source) runtime.setFilter({ source }) }}>
                 {sourceFilters(snapshot?.setup).map(key => <DropdownMenuRadioItem key={key} value={key}>{key === 'all' ? t('filters.allSources') : sourceLabel(key, snapshot?.setup, m)}</DropdownMenuRadioItem>)}
               </DropdownMenuRadioGroup>
             </DropdownMenuContent>
@@ -274,7 +266,7 @@ export function createContextPane(runtime: Runtime, messages: MessageScope) {
           }}><IconSearch /></HeaderButton>
           <HeaderButton label={t('setup.settings')} onClick={configure}><IconSettings /></HeaderButton>
         </div>
-        {searchOpen && <Input autoFocus type="search" className="window-no-drag mb-1 h-8" aria-label={t('search.label')} placeholder={t('search.placeholder')} value={search} onChange={event => runtime.setSearch(event.target.value)} />}
+        {searchOpen && <SearchInput autoFocus variant="surface" size="sm" containerClassName="window-no-drag mb-1" aria-label={t('search.label')} placeholder={t('search.placeholder')} value={search} onValueChange={runtime.setSearch} />}
         {host && snapshot && <SetupStatus setup={snapshot.setup} host={host} messages={messages} configure={configure} />}
       </div>
       <div className="window-no-drag min-h-0 flex-1 overflow-y-auto px-1">
@@ -282,18 +274,18 @@ export function createContextPane(runtime: Runtime, messages: MessageScope) {
         {/* 已接上来源但尚无工单时仅出一行轻提示，不铺四个空分组标题占用高度。 */}
         {host && snapshot && !all.length && sourceReady(snapshot.setup) && <p className="px-2 py-1.5 text-xs text-muted-foreground">{t('list.empty')}</p>}
         {/* 筛了某个分组时只列这一组的工单，不画分组标题（同已安排页按状态筛选） */}
-        {host && snapshot && filter.group !== 'all' && <div className="flex flex-col gap-px">{shown.map(ticket => <TicketRow key={ticket.id} ticket={ticket} active={selected?.id === ticket.id} select={() => runtime.select(ticket.id)} host={host} setup={snapshot.setup} messages={messages} />)}</div>}
+        {host && snapshot && filter.group !== 'all' && <div className="flex flex-col gap-px">{shown.map(renderRow)}</div>}
         {host && snapshot && filter.group === 'all' && <div className="flex flex-col gap-3">{GROUPS.map(group => {
           const tickets = shown.filter(ticket => groupOf(ticket.status) === group)
           if (!tickets.length) return null
           const open = !!search.trim() || !collapsed.has(group)
           return <section key={group}>
             {/* 整行是折叠按钮；展开时箭头悬浮才出现，折叠时常显并转向右（同已安排页与主侧栏的分组标题）。搜索时强制展开，点了不切换 */}
-            <button type="button" className="app-shell-context-section-title group/row soft-ring flex w-full items-center gap-1 rounded-md px-2 text-left text-nav font-medium leading-5 text-text-tertiary/75 focus-visible:soft-ring-active" aria-expanded={open} onClick={() => { if (!search.trim()) runtime.toggleGroup(group) }}>
+            <button type="button" className="app-shell-context-section-title group/row focus-ring flex w-full items-center gap-1 rounded-md px-2 text-left text-base font-medium leading-5 text-tertiary" aria-expanded={open} onClick={() => { if (!search.trim()) runtime.toggleGroup(group) }}>
               <span className="min-w-0 truncate">{t(`list.${group}`)}</span>
               <IconChevronDown className={`size-3.5 shrink-0 ${open ? 'opacity-0 group-hover/row:opacity-100 group-focus-visible/row:opacity-100' : '-rotate-90'}`} aria-hidden />
             </button>
-            {open && <div className="flex flex-col gap-px pt-1">{tickets.map(ticket => <TicketRow key={ticket.id} ticket={ticket} active={selected?.id === ticket.id} select={() => runtime.select(ticket.id)} host={host} setup={snapshot.setup} messages={messages} />)}</div>}
+            {open && <div className="flex flex-col gap-px pt-1">{tickets.map(renderRow)}</div>}
           </section>
         })}</div>}
       </div>
@@ -306,17 +298,16 @@ export function createContextPane(runtime: Runtime, messages: MessageScope) {
  * 点了「执行」，会话建好后主列自己换成对话。被忽略的建议（已终止、没有会话）只读地留着这一句。
  */
 function TicketPane({ ticket, host, setup, messages }: { ticket: TicketView; host: HostPort; setup: SetupView | undefined; messages: MessageScope }) {
-  const { t } = useMessages(messages)
+  const { t, d } = useMessages(messages)
   const { busy, run } = useTicketActions(ticket, host, messages)
-  const origin = useOriginLine(ticket, messages)
   const suggested = ticket.status === 'suggested'
-  return <FeaturePage title={ticket.title} description={origin ?? undefined}>
+  return <FeaturePage title={ticket.title} description={ticket.origin ? d(ticket.origin.at, { dateStyle: 'short', timeStyle: 'short' }) : undefined}>
     <div className="space-y-4">
       {ticket.origin && <OriginSource origin={ticket.origin} setup={setup} messages={messages} />}
       {ticket.judgment && <p className="whitespace-pre-wrap text-sm">{ticket.judgment}</p>}
       {suggested && <div className="flex flex-wrap gap-2 pt-1">
-        <Button size="sm" className={buttonClass} disabled={busy} onClick={() => { void run('accept') }}>{t('ticket.accept')}</Button>
-        <Button size="sm" variant="outline" className={buttonClass} disabled={busy} onClick={() => { void run('dismiss') }}>{t('ticket.dismiss')}</Button>
+        <Button disabled={busy} onClick={() => { void run('accept') }}>{t('ticket.accept')}</Button>
+        <Button variant="outline" disabled={busy} onClick={() => { void run('dismiss') }}>{t('ticket.dismiss')}</Button>
       </div>}
     </div>
   </FeaturePage>

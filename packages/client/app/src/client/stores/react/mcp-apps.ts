@@ -43,7 +43,7 @@ interface Runtime {
   context?: Parameters<Bridge['setHostContext']>[0]
   slot: boolean
   initialized: boolean
-  phase?: string
+  waitLabel?: 'resource_read' | 'sandbox_proxy' | 'bridge_connect' | 'resource_delivery' | 'view_initialize' | 'tool_input' | 'tool_result'
   delivering?: Promise<void>
   deliveryDirty?: boolean
   visible?: boolean
@@ -55,6 +55,15 @@ interface Runtime {
   lastPartialAt?: number
   partialTimer?: ReturnType<typeof setTimeout>
 }
+/** 工具参数只接受普通对象；快照用于判定同一份参数是否已送达 App。 */
+function argumentsSnapshot(item: Item) {
+  const raw = item.arguments
+  const args = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : undefined
+  return { args, snapshot: JSON.stringify(args) ?? 'null' }
+}
+/** 收集消息里全部 MCP 工具调用，按条目 id 索引。 */
+const mcpItemsOf = (messages: readonly Message[]) => new Map(messages.flatMap(message => message.blocks?.flatMap(block => block.type === 'tool' && block.item.type === 'mcpToolCall' ? [[block.item.id, block.item] as const] : []) ?? []))
+const initialState = () => ({ entries: new Map<string, McpAppEntry>(), hosts: new Map<string, Hosts>(), panels: new Map<string, string>() })
 export const mcpAppKey = (sessionId: string, itemId: string) => JSON.stringify([sessionId, itemId])
 
 /**
@@ -67,7 +76,7 @@ export function createMcpApps(services: McpAppServices, host: {
   openLink(url: string): Promise<void>
   onFullscreen?(sessionId: string): void
 }) {
-  const store = createStore<{ entries: ReadonlyMap<string, McpAppEntry>; hosts: ReadonlyMap<string, Hosts>; panels: ReadonlyMap<string, string> }>(() => ({ entries: new Map(), hosts: new Map(), panels: new Map() }))
+  const store = createStore<{ entries: ReadonlyMap<string, McpAppEntry>; hosts: ReadonlyMap<string, Hosts>; panels: ReadonlyMap<string, string> }>(initialState)
   const runtimes = new Map<string, Runtime>()
   let hostEvacuator: ((element: HTMLElement) => void) | undefined
   let disposed = false
@@ -90,8 +99,8 @@ export function createMcpApps(services: McpAppServices, host: {
     else logger.info('[react:mcp-app] lifecycle', payload)
   }
   /** 只取消本地等待，不声称能中断已经发往宿主的资源/工具请求；清理后不留超时器或监听。 */
-  function wait<T>(run: Runtime, pending: Promise<T>, label: string, timeout = MCP_APP_LIFECYCLE_TIMEOUT_MS): Promise<T> {
-    run.phase = label
+  function wait<T>(run: Runtime, pending: Promise<T>, label: NonNullable<Runtime['waitLabel']>, timeout = MCP_APP_LIFECYCLE_TIMEOUT_MS): Promise<T> {
+    run.waitLabel = label
     log(run, label, 'started')
     return new Promise((resolve, reject) => {
       const end = () => { clearTimeout(timer); run.abort.signal.removeEventListener('abort', cancel) }
@@ -120,7 +129,7 @@ export function createMcpApps(services: McpAppServices, host: {
     if (!live(run)) return
     patch(run, { phase: 'failed', errorKey, hostToggle: false, mode: 'inline' })
     if (errorKey === 'chat.mcpApp.closed' || errorKey === 'chat.mcpApp.closedByApp') log(run, 'close', 'accepted')
-    else log(run, run.phase ?? 'load', 'rejected', error ?? new Error(errorKey))
+    else log(run, run.waitLabel ?? 'load', 'rejected', error ?? new Error(errorKey))
     void stop(run)
   }
   /** 将已滚出视口且完成定稿的内联实例转入休眠：保留最后测量高度与条目身份，释放 iframe 与活跃名额。 */
@@ -159,17 +168,16 @@ export function createMcpApps(services: McpAppServices, host: {
     run.lastActiveAt = Date.now()
     patch(run, { mode, collapsed: false })
     const panels = new Map(store.getState().panels)
-    if (mode === 'fullscreen') host.onFullscreen?.(run.entry.sessionId)
-    if (mode === 'fullscreen') panels.set(run.entry.sessionId, key)
-    else if (panels.get(run.entry.sessionId) === key) panels.delete(run.entry.sessionId)
+    if (mode === 'fullscreen') {
+      host.onFullscreen?.(run.entry.sessionId)
+      panels.set(run.entry.sessionId, key)
+    } else if (panels.get(run.entry.sessionId) === key) panels.delete(run.entry.sessionId)
     store.setState({ panels })
   }
   function flushPartial(run: Runtime) {
     run.partialTimer = undefined
     if (!live(run) || !run.initialized || !run.bridge || run.entry.item.status !== 'inProgress') return
-    const rawArgs = run.entry.item.arguments
-    const args = rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) ? rawArgs : undefined
-    const snapshot = JSON.stringify(args) ?? 'null'
+    const { args, snapshot } = argumentsSnapshot(run.entry.item)
     if (run.partial === snapshot) return
     run.partial = snapshot
     run.lastPartialAt = Date.now()
@@ -179,9 +187,7 @@ export function createMcpApps(services: McpAppServices, host: {
   }
   function schedulePartial(run: Runtime, immediate = false) {
     if (!live(run) || !run.initialized || !run.bridge || run.entry.item.status !== 'inProgress') return
-    const rawArgs = run.entry.item.arguments
-    const args = rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) ? rawArgs : undefined
-    const snapshot = JSON.stringify(args) ?? 'null'
+    const { snapshot } = argumentsSnapshot(run.entry.item)
     if (run.partial === snapshot) return
     const elapsed = Date.now() - (run.lastPartialAt ?? 0)
     if (immediate || elapsed >= PARTIAL_INPUT_THROTTLE_MS) {
@@ -206,8 +212,8 @@ export function createMcpApps(services: McpAppServices, host: {
       // 更新在等待中到达时，按最新快照继续送；相同参数/结果不会因 React 重渲染而重发。
       while (live(run) && run.bridge && run.entry.item.status === 'completed') {
         const item = run.entry.item
-        const args = item.arguments && typeof item.arguments === 'object' && !Array.isArray(item.arguments) ? item.arguments : undefined
-        const input = JSON.stringify(args) ?? 'null', result = JSON.stringify(item.result)
+        const { args, snapshot: input } = argumentsSnapshot(item)
+        const result = JSON.stringify(item.result)
         if (run.input === input && run.result === result) break
         if (run.input !== input) {
           await wait(run, run.bridge.sendToolInput({ arguments: toMcpAppJsonPayload(args) as Record<string, unknown> | undefined }), 'tool_input')
@@ -328,17 +334,25 @@ export function createMcpApps(services: McpAppServices, host: {
     runtimes.set(key, { entry, abort: new AbortController(), slot: false, initialized: false, lastActiveAt: Date.now() })
     store.setState({ entries: new Map(store.getState().entries).set(key, entry) })
   }
+  function canMoveSession(oldId: string, newId: string) {
+    return !disposed && [...runtimes.values()].filter(run => run.entry.sessionId === oldId).every(run => {
+      const target = runtimes.get(mcpAppKey(newId, run.entry.item.id))
+      return !target || target.entry.phase === 'failed' || target.entry.phase === 'hibernated'
+    })
+  }
+  function setVisible(key: string, visible: boolean) {
+    const run = runtimes.get(key)
+    if (!run || !live(run)) return undefined
+    run.visible = visible
+    if (visible) run.lastActiveAt = Date.now()
+    return run
+  }
   return {
     store, setMode, ensure,
-    canMoveSession(oldId: string, newId: string) {
-      return !disposed && [...runtimes.values()].filter(run => run.entry.sessionId === oldId).every(run => {
-        const target = runtimes.get(mcpAppKey(newId, run.entry.item.id))
-        return !target || target.entry.phase === 'failed' || target.entry.phase === 'hibernated'
-      })
-    },
+    canMoveSession,
     moveSession(oldId: string, newId: string, messages: readonly Message[]) {
-      if (!this.canMoveSession(oldId, newId)) throw new Error('mcp_app_destination_busy')
-      const items = new Map(messages.flatMap(message => message.blocks?.flatMap(block => block.type === 'tool' && block.item.type === 'mcpToolCall' ? [[block.item.id, block.item] as const] : []) ?? []))
+      if (!canMoveSession(oldId, newId)) throw new Error('mcp_app_destination_busy')
+      const items = mcpItemsOf(messages)
       const moved = [...runtimes.values()].filter(run => {
         const item = items.get(run.entry.item.id)
         return run.entry.sessionId === oldId && item?.server === run.entry.item.server && item.tool === run.entry.item.tool && item.resourceUri === run.entry.item.resourceUri
@@ -392,17 +406,10 @@ export function createMcpApps(services: McpAppServices, host: {
       hostEvacuator = evacuate
       return () => { if (hostEvacuator === evacuate) hostEvacuator = undefined }
     },
-    setVisible(key: string, visible: boolean) {
-      const run = runtimes.get(key)
-      if (!run || !live(run)) return
-      run.visible = visible
-      if (visible) run.lastActiveAt = Date.now()
-    },
+    setVisible,
     setContext(key: string, context: Parameters<Bridge['setHostContext']>[0], visible: boolean) {
-      const run = runtimes.get(key)
-      if (!run || !live(run)) return
-      run.visible = visible
-      if (visible) run.lastActiveAt = Date.now()
+      const run = setVisible(key, visible)
+      if (!run) return
       if (JSON.stringify(run.context) === JSON.stringify(context)) return
       run.context = context
       if (run.initialized) run.bridge?.setHostContext(context)
@@ -411,7 +418,7 @@ export function createMcpApps(services: McpAppServices, host: {
     reconcile(sessionId: string, messages: readonly Message[], previous: readonly Message[] = messages) {
       const entries = [...runtimes.values()].filter(run => run.entry.sessionId === sessionId)
       if (!entries.length) return
-      const items = new Map(messages.flatMap(message => message.blocks?.flatMap(block => block.type === 'tool' && block.item.type === 'mcpToolCall' ? [[block.item.id, block.item] as const] : []) ?? []))
+      const items = mcpItemsOf(messages)
       for (const run of entries) {
         const item = items.get(run.entry.item.id)
         const source = messages.find(message => message.blocks?.some(block => block.type === 'tool' && block.item.id === run.entry.item.id))
@@ -430,7 +437,7 @@ export function createMcpApps(services: McpAppServices, host: {
       if (disposed) return Promise.resolve()
       disposed = true
       const stopped = [...runtimes.values()].map(stop)
-      runtimes.clear(); store.setState({ entries: new Map(), hosts: new Map(), panels: new Map() })
+      runtimes.clear(); store.setState(initialState())
       return Promise.all(stopped).then(() => {})
     },
   }

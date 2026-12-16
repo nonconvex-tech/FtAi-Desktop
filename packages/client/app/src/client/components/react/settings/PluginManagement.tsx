@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useStore } from "zustand";
-import { IconLoader2, IconRefresh } from "@tabler/icons-react";
+import { IconRefresh } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { useFeatureAvailability } from "@/composables/react/useFeatureAvailability";
@@ -15,6 +15,8 @@ import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
+import { Notice } from "../ui/Notice";
+import { Spinner } from "../ui/Spinner";
 import { InternalUserMark } from "./AccountSettings";
 import { FeatureDetail, localizedText, managedDescription } from "./FeatureDetail";
 import { capabilityLabel } from "../capabilities/PluginCapabilities";
@@ -34,10 +36,11 @@ export function PluginManagement() {
       shell.features.registry.store,
       (s) => s.registrations,
     ),
-    revision = useStore(shell.features.registry.store, (s) => s.revision),
     account = useStore(app.identity, (s) => s.account),
     detail = useStore(shell.store, (s) => s.settingsDetail),
     availability = useFeatureAvailability();
+  // 功能的 listed() 等判断随注册表修订号变化，订阅它才会在变化时重渲。
+  useStore(shell.features.registry.store, (s) => s.revision);
   const credentialAccess = app.credentialAccess;
   const localized = (text: Readonly<Record<string, string>> | null) =>
     localizedText(text, locale());
@@ -84,7 +87,6 @@ export function PluginManagement() {
     installedPlugins = rows.flatMap(({ row, internal }) =>
       row.kind === "plugin" ? [{ plugin: row.plugin, internal }] : [],
     );
-  void revision;
   // 契约没有跨窗口列表事件，重进本页与远程可用性变了时重新取快照；注册表仍即时控制功能视图。
   useEffect(() => {
     void manager.refresh();
@@ -113,20 +115,16 @@ export function PluginManagement() {
         </SettingsGroup>
       ) : listFailed ? (
         <SettingsGroup variant="plain">
-          <div className="flex items-center gap-3">
-            <p role="alert" className="text-sm text-destructive">
-              {t("settings.pluginManager.listFailed")}
-            </p>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 shrink-0 gap-2 px-3"
-              onClick={() => void manager.refresh()}
-            >
-              <IconRefresh className="size-4" />
-              {t("settings.pluginManager.retry")}
-            </Button>
-          </div>
+          <Notice
+            tone="danger"
+            title={t("settings.pluginManager.listFailed")}
+            action={
+              <Button variant="outline" onClick={() => void manager.refresh()}>
+                <IconRefresh />
+                {t("settings.pluginManager.retry")}
+              </Button>
+            }
+          />
         </SettingsGroup>
       ) : (
         <>
@@ -242,8 +240,6 @@ function PluginTrustGroups({ access }: { access: ReactPluginTrust }) {
                 action={
                   <Button
                     variant="outline"
-                    size="sm"
-                    className="h-8 shrink-0 gap-2 px-3"
                     disabled={busy}
                     aria-label={t("settings.pluginManager.trust.revokeLabel", params)}
                     onClick={() => void access.revoke(grant.plugin, grant.capability, grant.user)}
@@ -268,8 +264,6 @@ function PluginTrustGroups({ access }: { access: ReactPluginTrust }) {
             action={
               <Button
                 variant="outline"
-                size="sm"
-                className="h-8 shrink-0 gap-2 px-3"
                 disabled={busy}
                 aria-label={t("settings.pluginManager.trust.removeLabel", { host: entry })}
                 onClick={() => void access.removeHost(entry)}
@@ -296,7 +290,6 @@ function PluginTrustGroups({ access }: { access: ReactPluginTrust }) {
               >
                 <Input
                   value={host}
-                  className="h-8"
                   autoComplete="off"
                   spellCheck={false}
                   aria-label={t("settings.pluginManager.trust.addHost")}
@@ -310,8 +303,6 @@ function PluginTrustGroups({ access }: { access: ReactPluginTrust }) {
                 <Button
                   type="submit"
                   variant="outline"
-                  size="sm"
-                  className="h-8 shrink-0 gap-2 px-3"
                   disabled={!host.trim() || busy}
                 >
                   {t("settings.pluginManager.trust.add")}
@@ -364,8 +355,6 @@ function CredentialAccessGroup({ access }: { access: ReactCredentialAccess }) {
             action={
               <Button
                 variant="outline"
-                size="sm"
-                className="h-8 shrink-0 gap-2 px-3"
                 disabled={pending}
                 aria-label={t(
                   granted
@@ -377,7 +366,7 @@ function CredentialAccessGroup({ access }: { access: ReactCredentialAccess }) {
                   void (granted ? access.revoke(entry) : access.allow(entry))
                 }
               >
-                {pending && <IconLoader2 className="size-4 animate-spin" />}
+                {pending && <Spinner />}
                 {t(
                   granted
                     ? "settings.pluginManager.credentials.revoke"

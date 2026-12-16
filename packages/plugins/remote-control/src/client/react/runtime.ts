@@ -24,7 +24,7 @@ export interface PairingResult {
 export interface ControlSnapshot {
   identity: string | null
   host: RemoteControlState | null
-  /** 二维码视图是否处于展开状态（驱动按需拉取小程序码，离开页面或收起时自动取消）。 */
+  /** 二维码区是否展开：只此一处记录，展开时按需拉取小程序码，收起、离开主页或离开页面时取消。 */
   open: boolean
   /** 「设备」专属页当前的页内子视图（接入应用前进/后退历史）。 */
   pageView: DevicesPageView
@@ -330,6 +330,20 @@ export function createRemoteControl(
     }
     if (succeeded && valid(token)) done?.()
   }
+  function setOpen(open: boolean) {
+    // 状态还没收到时没有可展开的二维码区
+    if (disposed || (open && !state.host)) return
+    pair++
+    publish({ open, qr: null, pairing: 'idle' })
+    if (open) void pairing()
+  }
+  /** 切换「设备」专属页内子视图；默认通知核心以写入前进/后退历史。二维码只在主页展开。 */
+  function setPageView(pageView: DevicesPageView, options?: { notify?: boolean }) {
+    if (disposed || state.pageView === pageView) return
+    if (pageView !== 'main' && state.open) setOpen(false)
+    publish({ pageView })
+    if (options?.notify !== false) invalidate()
+  }
   return {
     getSnapshot: () => state,
     subscribe(listener: () => void) {
@@ -344,11 +358,10 @@ export function createRemoteControl(
       publish({ identity, open: false, pageView: 'main' })
       connect()
     },
-    /** 切换「设备」专属页内子视图；默认通知核心以写入前进/后退历史。 */
-    setPageView(pageView: DevicesPageView, options?: { notify?: boolean }) {
-      if (disposed || state.pageView === pageView) return
-      publish({ pageView })
-      if (options?.notify !== false) invalidate()
+    setPageView,
+    /** 从入口重新进入设备页：临时的「添加设备」回到主页，「接入服务器」向导保留进度。 */
+    leaveAddPage() {
+      if (state.pageView === 'add') setPageView('main')
     },
     setPreference(value: PermissionMode, ready: boolean, write: typeof remember) {
       if (disposed) return
@@ -371,13 +384,7 @@ export function createRemoteControl(
         }
       }
     },
-    setOpen(open: boolean) {
-      // 没登录时也能打开：弹层里是「登录后才能开启」的引导卡，给去登录的出路；登录着却还没收到状态时不开
-      if (disposed || (open && state.identity && !state.host)) return
-      pair++
-      publish({ open, qr: null, pairing: 'idle' })
-      if (open) void pairing()
-    },
+    setOpen,
     retryQr() {
       if (state.pairing === 'failed') void pairing()
     },

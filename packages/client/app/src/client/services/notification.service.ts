@@ -1,6 +1,5 @@
 import {
   notificationIpc,
-  type NativeNotificationOptions,
   type NotificationClickedPayload,
 } from "@shared/ipc/notification";
 import { windowIpc } from "@shared/ipc/window";
@@ -122,7 +121,7 @@ export class DefaultNotificationService implements NotificationService {
 
   async show(options: AppNotificationOptions): Promise<boolean> {
     // 智能防打扰：如果配置了仅后台提醒且当前窗口处于前台活跃状态，则不弹出系统通知
-    const onlyWhenBackground = options.onlyWhenBackground ?? true;
+    const { onlyWhenBackground = true, ...nativeOptions } = options;
     if (onlyWhenBackground) {
       // macOS 隐藏窗口后 Chromium 可能保留页面焦点；桌面通知以现有原生窗口状态为准。
       const focused = hasDesktopBridge()
@@ -137,16 +136,6 @@ export class DefaultNotificationService implements NotificationService {
     }
 
     try {
-      const nativeOptions: NativeNotificationOptions = {
-        title: options.title,
-        body: options.body,
-        subtitle: options.subtitle,
-        silent: options.silent,
-        icon: options.icon,
-        urgency: options.urgency,
-        sessionId: options.sessionId,
-        tag: options.tag,
-      };
       return await call(notificationIpc.show, nativeOptions);
     } catch {
       return false;
@@ -179,12 +168,9 @@ export class DefaultNotificationService implements NotificationService {
 
   async notifyAutomationCompleted(params: AutomationCompletedNotificationParams): Promise<boolean> {
     const isSuccess = params.status === "completed";
-    const title = isSuccess
-      ? translate("systemNotifications.automationSuccessTitle", { name: params.name })
-      : translate("systemNotifications.automationFailedTitle", { name: params.name });
-    const body = isSuccess
-      ? translate("systemNotifications.automationSuccessBody", { name: params.name })
-      : translate("systemNotifications.automationFailedBody", { name: params.name });
+    const keyPrefix = isSuccess ? "systemNotifications.automationSuccess" : "systemNotifications.automationFailed";
+    const title = translate(`${keyPrefix}Title`, { name: params.name });
+    const body = translate(`${keyPrefix}Body`, { name: params.name });
 
     return this.show({
       title,

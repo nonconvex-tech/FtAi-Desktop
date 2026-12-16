@@ -4,7 +4,7 @@ import {
   useState,
   type ComponentPropsWithoutRef,
 } from "react";
-import { Button, MarkdownView, useOpenInApp } from '@ftai/plugin-sdk/app'
+import { cn, Button, MarkdownView, Notice, Spinner, useOpenInApp } from '@ftai/plugin-sdk/app'
 import { useAccount } from '@ftai/plugin-sdk-internal/app'
 import {
   STOCK_NEWS_FEED_PAGE_SIZE,
@@ -19,7 +19,7 @@ import {
   useRuntimeSelector,
 } from "./context.tsx";
 import { shallowEqual } from "./store-selector.ts";
-import { Skeleton, Spinner } from "./status.tsx";
+import { Skeleton } from "./status.tsx";
 
 /** 页签切回时，首页加载已超过这么久就重新取：面板常驻挂载（隐藏而不卸载），不刷新的话会一直停在打开详情时的内容。 */
 const NEWS_FEED_STALE_MS = 5 * 60_000;
@@ -29,7 +29,7 @@ export function NewsFeed({
   symbol,
   name,
   visible,
-  className = "",
+  className,
   ...html
 }: { symbol: string; name: string; visible: boolean } & ComponentPropsWithoutRef<"section">) {
   const { api, logger } = useEnvironment(),
@@ -45,9 +45,15 @@ export function NewsFeed({
     ),
     openInApp = useOpenInApp(),
     { signIn } = useAccount();
-  const [feed, setFeed] = useState({
+  const [feed, setFeed] = useState<{
+    owner: string;
+    items: StockNewsFeedItem[];
+    status: "loading" | "unauthorized" | "error" | "empty" | "ready";
+    more: "idle" | "loading" | "error";
+    hasMore: boolean;
+  }>({
     owner: "",
-    items: [] as StockNewsFeedItem[],
+    items: [],
     status: "loading",
     more: "idle",
     hasMore: false,
@@ -112,18 +118,12 @@ export function NewsFeed({
           logger.warn("news feed refresh failed", { error });
           return;
         }
-        setFeed((value) => ({
-          ...value,
-          ...(more
-            ? { more: "error" }
-            : {
-                status:
-                  error instanceof WatchlistError &&
-                  error.kind === "unauthorized"
-                    ? "unauthorized"
-                    : "error",
-              }),
-        }));
+        if (more) {
+          setFeed((value) => ({ ...value, more: "error" }));
+          return;
+        }
+        const unauthorized = error instanceof WatchlistError && error.kind === "unauthorized";
+        setFeed((value) => ({ ...value, status: unauthorized ? "unauthorized" : "error" }));
       } finally {
         loading = false;
       }
@@ -179,19 +179,18 @@ export function NewsFeed({
         name,
         symbol: formatWatchlistSymbol(symbol),
       })}
-      className={"flex min-h-0 flex-1 flex-col " + className}
+      className={cn("flex min-h-0 flex-1 flex-col", className)}
     >
       <div
         ref={root}
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-2"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2.5 py-2"
       >
-        {/* 空态、未登录与出错的提示补 pl-2，与分红面板（px-2）同宽居中，切换 Tab 时位置不跳。 */}
         {status === "loading" ? (
-          <Skeleton rows={8} className="px-1.5 py-2" />
+          <Skeleton rows={8} />
         ) : status === "unauthorized" ? (
           <div
             role="status"
-            className="flex flex-col items-center gap-2 py-4 pl-2 text-center text-xs text-muted-foreground"
+            className="flex flex-col items-center gap-2 py-4 text-center text-xs text-muted-foreground"
           >
             <p>{t("detail.news.loginRequired")}</p>
             {typeof signIn === "function" && (
@@ -201,19 +200,17 @@ export function NewsFeed({
             )}
           </div>
         ) : status === "error" ? (
-          <div role="alert" className="flex flex-col items-center py-4 pl-2">
-            <p className="text-xs text-destructive">{t("detail.error")}</p>
-            <Button
-              variant="outline"
-              size="xs"
-              className="mt-2"
-              onClick={() => setRetry((n) => n + 1)}
-            >
-              {t("detail.retry")}
-            </Button>
-          </div>
+          <Notice
+            tone="danger"
+            title={t("detail.error")}
+            action={
+              <Button variant="outline" size="xs" onClick={() => setRetry((n) => n + 1)}>
+                {t("detail.retry")}
+              </Button>
+            }
+          />
         ) : status === "empty" ? (
-          <div className="py-4 pl-2 text-center text-xs text-muted-foreground">
+          <div className="py-4 text-center text-xs text-muted-foreground">
             {t("detail.empty")}
           </div>
         ) : (
@@ -224,28 +221,11 @@ export function NewsFeed({
                 return (
                   <li
                     key={item.id}
-                    className={
-                      "cursor-pointer px-1.5 py-2 hover:bg-accent/60 " +
-                      (expanded === item.id ? "bg-accent/40" : "")
-                    }
-                    onClick={(event) => {
-                      if (
-                        (event.target as Element).closest("[data-news-summary]")
-                      )
-                        return;
-                      const selection = window.getSelection();
-                      if (
-                        selection &&
-                        !selection.isCollapsed &&
-                        selection.containsNode(event.currentTarget, true)
-                      )
-                        return;
-                      setExpanded(expanded === item.id ? null : item.id);
-                    }}
+                    className={cn("py-2 hover:bg-accent/60", expanded === item.id && "bg-accent/40")}
                   >
                     <time
                       dateTime={item.date_time}
-                      className="block text-2xs font-semibold leading-4 tabular-nums text-foreground"
+                      className="block text-xs font-semibold leading-4 tabular-nums text-foreground"
                     >
                       {Number.isNaN(date.getTime())
                         ? item.date_time
@@ -260,16 +240,17 @@ export function NewsFeed({
                     </time>
                     <button
                       type="button"
-                      className={
-                        "mt-0.5 block w-full rounded-sm text-left text-xs leading-5 soft-ring focus-visible:soft-ring-active " +
-                        (expanded === item.id ? "font-medium" : "line-clamp-3")
-                      }
+                      className={cn(
+                        "mt-0.5 block w-full rounded-sm text-left text-xs leading-5 focus-ring",
+                        expanded === item.id ? "font-medium" : "line-clamp-3",
+                      )}
                       aria-expanded={expanded === item.id}
+                      onClick={() => setExpanded(expanded === item.id ? null : item.id)}
                     >
                       {item.data.title}
                     </button>
                     {expanded === item.id && (
-                      <div data-news-summary className="cursor-auto pt-1.5">
+                      <div className="pt-1.5">
                         <MarkdownView
                           className="watchlist-news-summary"
                           source={item.data.summary}
@@ -278,12 +259,8 @@ export function NewsFeed({
                         {item.data.source_urls[0] && (
                           <Button
                             variant="link"
-                            size="2xs"
-                            className="mt-1 h-auto px-0 text-2xs text-muted-foreground"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              open(item.data.source_urls[0]!);
-                            }}
+                            size="xs"
+                            onClick={() => open(item.data.source_urls[0]!)}
                           >
                             {t("detail.news.openSource")}
                           </Button>
@@ -296,30 +273,28 @@ export function NewsFeed({
             </ul>
             <div ref={sentinel} className="h-px w-full" aria-hidden="true" />
             {feed.more === "loading" ? (
-              <Spinner
-                label={t("detail.loading")}
-                className="justify-center py-2 text-2xs"
-              />
-            ) : feed.more === "error" ? (
               <div
-                role="alert"
-                className="flex items-center justify-center gap-2 py-2"
+                role="status"
+                className="flex items-center justify-center gap-1.5 py-2 text-xs text-muted-foreground"
               >
-                <span className="text-2xs text-destructive">
-                  {t("detail.news.loadMoreError")}
-                </span>
-                <Button
-                  size="2xs"
-                  variant="outline"
-                  onClick={() => loadNext.current()}
-                >
-                  {t("detail.retry")}
-                </Button>
+                <Spinner />
+                {t("detail.loading")}
               </div>
+            ) : feed.more === "error" ? (
+              <Notice
+                tone="danger"
+                title={t("detail.news.loadMoreError")}
+                className="my-2"
+                action={
+                  <Button size="xs" variant="outline" onClick={() => loadNext.current()}>
+                    {t("detail.retry")}
+                  </Button>
+                }
+              />
             ) : !feed.hasMore &&
               feed.items.length > STOCK_NEWS_FEED_PAGE_SIZE ? (
               // 只有翻过页才提示到底，首屏不足一页时不添噪音。
-              <div className="py-2 text-center text-2xs text-muted-foreground">
+              <div className="py-2 text-center text-xs text-muted-foreground">
                 {t("detail.news.end")}
               </div>
             ) : null}

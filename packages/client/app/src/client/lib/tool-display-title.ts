@@ -1,7 +1,8 @@
 import type { ChatItem } from "@/types";
 import { isSubAgentToolCall } from "./chat-task";
 
-function record(value: unknown): Record<string, unknown> | null {
+/** 普通对象（非 null、非数组）才返回，否则 null。 */
+export function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? value as Record<string, unknown>
     : null;
@@ -20,7 +21,7 @@ export function toolDisplayTitle(item: ChatItem): string | null {
     return title !== null && title !== normalizeTitle(item.command) ? title : null;
   }
   if (item.type !== "toolCall" && item.type !== "dynamicToolCall" && item.type !== "mcpToolCall") return null;
-  const args = record(item.arguments);
+  const args = asRecord(item.arguments);
   // 委派子 agent 的调用以委派时的描述为标题（失败的调用才显示成工具行，成功的由胶囊代替）
   if (isSubAgentToolCall(item)) return normalizeTitle(args?.description);
   // 插件工具自己给的卡片标题（presentCall、presentResult）
@@ -31,15 +32,15 @@ export function toolDisplayTitle(item: ChatItem): string | null {
   return isTitledRepl(item) ? normalizeTitle(args?.title) : null;
 }
 
-function isTitledRepl(item: ChatItem): boolean {
+function isTitledRepl(item: ChatItem): item is Extract<ChatItem, { type: "mcpToolCall" }> {
   return item.type === "mcpToolCall" && item.tool === "js"
     && (item.server === "node_repl" || item.server === "cua_repl");
 }
 
 /** 脚本保持原文，不能像单行标题一样压缩空白或截断。 */
 export function toolDisplayScript(item: ChatItem): string | null {
-  if (!isTitledRepl(item) || item.type !== "mcpToolCall") return null;
-  const code = record(item.arguments)?.code;
+  if (!isTitledRepl(item)) return null;
+  const code = asRecord(item.arguments)?.code;
   return typeof code === "string" && code.length > 0 ? code : null;
 }
 

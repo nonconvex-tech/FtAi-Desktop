@@ -11,5 +11,5 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
 ) {
   const Component = asChild ? Slot : 'button'
   return <Component {...props} ref={ref} type={asChild ? type : type ?? 'button'}
-    className={cn(buttonAppearance({ variant, size }), 'soft-ring focus-visible:soft-ring-active', className)} />
+    className={cn(buttonAppearance({ variant, size }), 'focus-ring', className)} />
 })

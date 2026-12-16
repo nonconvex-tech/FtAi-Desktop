@@ -38,11 +38,10 @@ export function createWorktreeLaunch(app: ReactApplication, git: WorktreeLaunchG
     blockedFiles: [] as BlockedFileStat[],
     createOpen: false,
     createPending: false,
-    createError: '',
-    /** 每次打开新建分支弹窗换一代，表单草稿随之重置。 */
-    createRevision: 0
+    createError: ''
   }
-  const store = createStore(() => idle)
+  // createRevision 每次打开新建分支弹窗换一代，表单草稿随之重置；不属于可复位的 idle 字段。
+  const store = createStore(() => ({ ...idle, createRevision: 0 }))
   const probes = new Map<string, GitWorkspaceAvailability>()
   let sessionId: string | null = null,
     folder = '',
@@ -83,7 +82,7 @@ export function createWorktreeLaunch(app: ReactApplication, git: WorktreeLaunchG
     const token = ++ticket
     clearInterval(timer)
     timer = undefined
-    store.setState({ ...idle, createRevision: store.getState().createRevision })
+    store.setState(idle)
     if (!next) return
     try {
       let probe = probes.get(next)
@@ -207,7 +206,7 @@ export function createWorktreeLaunch(app: ReactApplication, git: WorktreeLaunchG
       ticket++
       owner = undefined
       sessionId = null
-      store.setState({ ...idle })
+      store.setState(idle)
     }
   }
 }

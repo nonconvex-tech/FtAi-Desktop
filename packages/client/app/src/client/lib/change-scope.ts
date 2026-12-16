@@ -12,10 +12,7 @@ export const CHANGE_SCOPE_OPTIONS: Array<{ id: ChangeScope; labelKey: string }> 
  * 旧版「已暂存 / 未暂存」已移除，统一迁移至默认「所有更改」（branch → 工作树），
  * 避免升级后落入失效枚举值。
  */
-export function normalizeChangeScope(
-  value: unknown,
-  legacyGitMode = false,
-): ChangeScope {
+export function normalizeChangeScope(value: unknown): ChangeScope {
   if (
     value === "branch" ||
     value === "uncommitted" ||
@@ -23,9 +20,6 @@ export function normalizeChangeScope(
     value === "lastTurn"
   ) {
     return value;
-  }
-  if (value === "staged" || value === "unstaged" || legacyGitMode) {
-    return "branch";
   }
   return "branch";
 }

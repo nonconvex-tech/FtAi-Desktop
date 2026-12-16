@@ -4,6 +4,6 @@ export function formatWatchlistSymbol(symbol: string): string {
 }
 
 /** 服务端无法识别标的时 name 为 null，展示层用占位符表示名称缺失。 */
-export function formatWatchlistName(name: string | null, symbol: string): string {
+export function formatWatchlistName(name: string | null): string {
   return name ?? '-'
 }

@@ -14,7 +14,7 @@ import { ProjectNameConflictError, type ProjectCatalog, type ProjectService } fr
 import type { HostSession, SessionCatalog, SessionService } from "@/services/session.service";
 import { readStateOf, toHostProject, workspaceMembership } from "./session-catalog";
 import { presetOfMode } from "./permission-presets";
-import type { CatalogSnapshot, PermissionPresetParams, SelectModelParams, SessionRun, WorkspaceSnapshot, WorkspaceView } from "./protocol";
+import type { CatalogSession, CatalogSnapshot, PermissionPresetParams, SelectModelParams, SessionRun, WorkspaceSnapshot, WorkspaceView } from "./protocol";
 import { RustHostError, rustRequest, rustWatch } from "./rust-client";
 import { onSideChatsChanged, sideChatIndex } from "./side-chats.rust";
 import { placeProject, placeSession } from "./placement";
@@ -169,7 +169,7 @@ export function onSessionRuns(handler: (runs: SessionRun[]) => void): () => void
 }
 
 /** 本机与各远程设备目录里的这个会话。 */
-function listedSession(sessionId: string): CatalogSnapshot["sessions"][number] | undefined {
+function listedSession(sessionId: string): CatalogSession | undefined {
   const local = latest?.sessions.find((session) => session.id === sessionId);
   if (local !== undefined) return local;
   for (const remote of remotes.values()) {

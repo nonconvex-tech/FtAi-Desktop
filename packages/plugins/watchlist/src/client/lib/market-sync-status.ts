@@ -1,9 +1,8 @@
 import type { StockTradingStatus } from "@ftai/market-data";
 import type { MessageScope } from "@ftai/plugin-sdk/features";
+import { shanghaiDay } from "../components/watchlist-financials.ts";
 
 const SHANGHAI_TIME_ZONE = "Asia/Shanghai";
-const SHANGHAI_OFFSET_MILLIS = 8 * 60 * 60 * 1000;
-const DAY_MILLIS = 24 * 60 * 60 * 1000;
 
 export type MarketSyncKind =
   | "offline"
@@ -48,6 +47,15 @@ export interface MarketSyncStatusSpec {
   hintKey: string;
 }
 
+/** 休市类状态共用的展示差异之外的默认值：灰点、不呼吸、非异常。 */
+const IDLE_BASE = {
+  dotClass: "bg-status-idle",
+  pulse: false,
+  isError: false,
+  compactFallbackKey: null,
+  channelKey: null,
+} as const;
+
 /**
  * 将运行时连接态、交易时段与订阅能力映射为标题栏同步控件的展示规格。
  * 优先级：连接或同步异常 > 交易状态 > 首次同步中。
@@ -71,20 +79,26 @@ export function resolveMarketSyncStatus(
   }
 
   const realtime = input.signedIn && input.hasRealtimeSymbols;
-  const timedHintKey = input.signedIn
-    ? "syncStatus.hint.timed"
-    : "syncStatus.hint.timedSignedOut";
+  const channel = realtime ? "realtime" : "timed";
+  // 竞价与预开盘共用：通道随订阅能力走，灰点换成待开盘色。
+  const pendingBase = {
+    ...IDLE_BASE,
+    dotClass: "bg-status-pending",
+    pulse: realtime,
+    badgeKey: `syncStatus.badge.${channel}`,
+    channelKey: `syncStatus.channel.${channel}`,
+    hintKey: "syncStatus.hint.auction",
+  } as const;
 
   switch (input.marketStatus) {
     case "open":
       if (realtime) {
         return {
+          ...IDLE_BASE,
           kind: "live",
           dotClass: "bg-status-online",
           pulse: true,
-          isError: false,
           shortKey: null,
-          compactFallbackKey: null,
           statusTitleKey: "syncStatus.title.open",
           badgeKey: "syncStatus.badge.realtime",
           channelKey: "syncStatus.channel.realtime",
@@ -92,112 +106,73 @@ export function resolveMarketSyncStatus(
         };
       }
       return {
+        ...IDLE_BASE,
         kind: "timed",
         dotClass: "bg-primary",
-        pulse: false,
-        isError: false,
         shortKey: "syncStatus.short.timed",
-        compactFallbackKey: null,
         statusTitleKey: "syncStatus.title.open",
         badgeKey: "syncStatus.badge.timed",
         channelKey: "syncStatus.channel.timed",
-        hintKey: timedHintKey,
+        hintKey: input.signedIn
+          ? "syncStatus.hint.timed"
+          : "syncStatus.hint.timedSignedOut",
       };
     case "open_call_auction":
       return {
+        ...pendingBase,
         kind: "auction",
-        dotClass: "bg-status-pending",
-        pulse: realtime,
-        isError: false,
         shortKey: "syncStatus.short.auction",
-        compactFallbackKey: null,
         statusTitleKey: "syncStatus.title.open_call_auction",
-        badgeKey: realtime
-          ? "syncStatus.badge.realtime"
-          : "syncStatus.badge.timed",
-        channelKey: realtime
-          ? "syncStatus.channel.realtime"
-          : "syncStatus.channel.timed",
-        hintKey: "syncStatus.hint.auction",
       };
     case "pre_open":
       return {
+        ...pendingBase,
         kind: "preOpen",
-        dotClass: "bg-status-pending",
-        pulse: false,
-        isError: false,
         shortKey: "syncStatus.short.preOpen",
-        compactFallbackKey: null,
         statusTitleKey: "syncStatus.title.pre_open",
-        badgeKey: realtime
-          ? "syncStatus.badge.realtime"
-          : "syncStatus.badge.timed",
-        channelKey: realtime
-          ? "syncStatus.channel.realtime"
-          : "syncStatus.channel.timed",
-        hintKey: "syncStatus.hint.auction",
       };
     case "lunch_break":
       return {
+        ...IDLE_BASE,
         kind: "lunch",
-        dotClass: "bg-status-idle",
-        pulse: false,
-        isError: false,
         shortKey: "syncStatus.short.lunch",
-        compactFallbackKey: null,
         statusTitleKey: "syncStatus.title.lunch_break",
         badgeKey: "syncStatus.badge.paused",
-        channelKey: null,
         hintKey: "syncStatus.hint.lunch",
       };
     case "closed_post_close":
       return {
+        ...IDLE_BASE,
         kind: "closed",
-        dotClass: "bg-status-idle",
-        pulse: false,
-        isError: false,
         shortKey: "syncStatus.short.closed",
-        compactFallbackKey: null,
         statusTitleKey: "syncStatus.title.closed_post_close",
         badgeKey: "syncStatus.badge.closed",
-        channelKey: null,
         hintKey: "syncStatus.hint.closed",
       };
     case "closed_pre_open":
       return {
+        ...IDLE_BASE,
         kind: "closedPreOpen",
-        dotClass: "bg-status-idle",
-        pulse: false,
-        isError: false,
         shortKey: "syncStatus.short.closedPreOpen",
-        compactFallbackKey: null,
         statusTitleKey: "syncStatus.title.closed_pre_open",
         badgeKey: "syncStatus.badge.paused",
-        channelKey: null,
         hintKey: "syncStatus.hint.closedPreOpen",
       };
     case "closed_all_day":
       return {
+        ...IDLE_BASE,
         kind: "closedAllDay",
-        dotClass: "bg-status-idle",
-        pulse: false,
-        isError: false,
         shortKey: "syncStatus.short.closedAllDay",
-        compactFallbackKey: null,
         statusTitleKey: "syncStatus.title.closed_all_day",
         badgeKey: "syncStatus.badge.closedAllDay",
-        channelKey: null,
         hintKey: "syncStatus.hint.closed",
       };
     case null:
     default:
       return {
+        ...IDLE_BASE,
         kind: "syncing",
-        dotClass: "bg-status-idle",
-        pulse: false,
-        isError: false,
         shortKey: "syncStatus.short.syncing",
-        compactFallbackKey: null,
         statusTitleKey: "syncStatus.title.syncing",
         badgeKey: "syncStatus.badge.syncing",
         channelKey: "syncStatus.channel.syncing",
@@ -208,10 +183,7 @@ export function resolveMarketSyncStatus(
 
 /** 按北京时间（UTC+8）判断两个时间戳是否落在同一自然日。 */
 export function isSameShanghaiDay(a: number, b: number): boolean {
-  return (
-    Math.floor((a + SHANGHAI_OFFSET_MILLIS) / DAY_MILLIS) ===
-    Math.floor((b + SHANGHAI_OFFSET_MILLIS) / DAY_MILLIS)
-  );
+  return shanghaiDay(a) === shanghaiDay(b);
 }
 
 /**

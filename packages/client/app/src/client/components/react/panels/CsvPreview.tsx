@@ -9,7 +9,6 @@ import {
 import {
   IconAlertTriangle,
   IconCopy,
-  IconLoader2,
   IconTable,
 } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
@@ -23,7 +22,10 @@ import {
   parseCsvAsync,
   type CsvParseResult,
 } from "@/lib/csv";
+import { cn } from "@/lib/utils";
 import { Button } from "../ui/Button";
+import { Notice } from "../ui/Notice";
+import { Spinner } from "../ui/Spinner";
 import { FileEmptyState } from "./FileEmptyState";
 
 /** 固定行高让虚拟滚动只需按滚动位移换算可见行，不必逐行测量。 */
@@ -37,6 +39,9 @@ const FALLBACK_VIEWPORT_HEIGHT = 600;
 const WIDTH_SAMPLE_ROWS = 200;
 const MIN_COLUMN_WIDTH = 88;
 const MAX_COLUMN_WIDTH = 320;
+/** 列宽 = 展示字符数 × 每格宽度 + 单元格左右内边距。 */
+const CHAR_WIDTH = 7;
+const CELL_PADDING = 28;
 
 type ParseState =
   | { status: "loading" }
@@ -137,9 +142,12 @@ export function CsvPreview({
       let max = 0;
       for (const row of sample) {
         max = Math.max(max, cellDisplayWidth(row[column] ?? ""));
-        if (max >= 44) break;
+        if (max * CHAR_WIDTH + CELL_PADDING >= MAX_COLUMN_WIDTH) break;
       }
-      return Math.min(MAX_COLUMN_WIDTH, Math.max(MIN_COLUMN_WIDTH, max * 7 + 28));
+      return Math.min(
+        MAX_COLUMN_WIDTH,
+        Math.max(MIN_COLUMN_WIDTH, max * CHAR_WIDTH + CELL_PADDING),
+      );
     });
   }, [rows, columnCount]);
 
@@ -155,7 +163,6 @@ export function CsvPreview({
     setScrollTop(node.scrollTop);
     const measure = () => setViewportHeight(node.clientHeight);
     measure();
-    if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
@@ -164,10 +171,6 @@ export function CsvPreview({
   const onScroll = useCallback(() => {
     const node = scrollRef.current;
     if (!node) return;
-    if (typeof requestAnimationFrame === "undefined") {
-      setScrollTop(node.scrollTop);
-      return;
-    }
     if (frameRef.current !== null) return;
     frameRef.current = requestAnimationFrame(() => {
       frameRef.current = null;
@@ -218,7 +221,7 @@ export function CsvPreview({
   if (state.status === "loading") {
     return (
       <FileEmptyState>
-        <IconLoader2 className="size-5 animate-spin text-muted-foreground" />
+        <Spinner size="md" />
         <p>{t("sidePanel.file.csv.loading")}</p>
       </FileEmptyState>
     );
@@ -227,7 +230,7 @@ export function CsvPreview({
   if (state.status === "error") {
     return (
       <FileEmptyState>
-        <IconAlertTriangle className="size-6 text-muted-foreground/50" />
+        <IconAlertTriangle className="size-6" />
         <p>{t("sidePanel.file.csv.parseFailed")}</p>
         {onShowSource && (
           <Button variant="outline" size="sm" onClick={onShowSource}>
@@ -241,7 +244,7 @@ export function CsvPreview({
   if (rows.length === 0) {
     return (
       <FileEmptyState>
-        <IconTable className="size-6 text-muted-foreground/50" />
+        <IconTable className="size-6" />
         <p>{t("sidePanel.file.csv.empty")}</p>
       </FileEmptyState>
     );
@@ -277,24 +280,20 @@ export function CsvPreview({
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {notices.length > 0 && (
-        <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-warning/30 bg-warning/10 px-3 py-1.5 text-xs text-foreground">
-          {notices.map((notice, index) => (
-            <span key={index} className="flex min-w-0 items-start gap-1.5">
-              <IconAlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warning" />
-              <span>{notice}</span>
-            </span>
+        <Notice
+          tone="warning"
+          className="m-2 shrink-0"
+          title={notices.map((notice, index) => (
+            <div key={index}>{notice}</div>
           ))}
-          {onShowSource && (
-            <Button
-              variant="ghost"
-              size="2xs"
-              className="h-6 shrink-0 px-1.5 text-2xs"
-              onClick={onShowSource}
-            >
-              {t("sidePanel.file.viewSource")}
-            </Button>
-          )}
-        </div>
+          action={
+            onShowSource && (
+              <Button variant="ghost" size="xs" onClick={onShowSource}>
+                {t("sidePanel.file.viewSource")}
+              </Button>
+            )
+          }
+        />
       )}
       <div
         ref={scrollRef}
@@ -316,7 +315,7 @@ export function CsvPreview({
             <tr style={{ height: HEADER_HEIGHT }}>
               <th
                 scope="col"
-                className="sticky left-0 top-0 z-30 border-b border-r border-border/60 bg-muted px-2 text-right text-2xs font-medium text-muted-foreground"
+                className="sticky left-0 top-0 z-30 border-b border-r border-border/60 bg-muted px-2 text-right text-xs font-medium text-muted-foreground"
               >
                 #
               </th>
@@ -342,7 +341,7 @@ export function CsvPreview({
               const dataRowIndex = startRow + offset;
               return (
                 <tr key={dataRowIndex} style={{ height: ROW_HEIGHT }} className="group">
-                  <td className="sticky left-0 z-10 border-b border-r border-border/60 bg-background px-2 text-right tabular-nums text-2xs text-muted-foreground group-hover:bg-muted">
+                  <td className="sticky left-0 z-10 border-b border-r border-border/60 bg-background px-2 text-right tabular-nums text-xs text-muted-foreground group-hover:bg-muted">
                     {n(dataRowIndex + 2)}
                   </td>
                   {columnIndexes.map((column) => {
@@ -354,12 +353,12 @@ export function CsvPreview({
                         key={column}
                         title={value}
                         onClick={() => setSelected({ row: dataRowIndex, col: column })}
-                        className={
-                          "text-selectable cursor-default overflow-hidden border-b border-r border-border/60 px-2.5 " +
-                          (isSelected
-                            ? "bg-foreground/10 group-hover:bg-foreground/10"
-                            : "bg-background group-hover:bg-muted")
-                        }
+                        className={cn(
+                          "text-selectable cursor-default overflow-hidden border-b border-r border-border/60 px-2.5",
+                          isSelected
+                            ? "bg-foreground/10"
+                            : "bg-background group-hover:bg-muted",
+                        )}
                       >
                         <span className="block truncate">{value || "\u00a0"}</span>
                       </td>
@@ -376,7 +375,7 @@ export function CsvPreview({
           </tbody>
         </table>
       </div>
-      <footer className="flex h-8 shrink-0 items-center gap-3 border-t border-border/60 bg-background px-3 text-2xs text-muted-foreground">
+      <footer className="flex h-8 shrink-0 items-center gap-3 border-t border-border/60 bg-background px-3 text-xs text-muted-foreground">
         <span className="shrink-0 tabular-nums">
           {selectionSummary ??
             t("sidePanel.file.csv.summary", {
@@ -391,18 +390,18 @@ export function CsvPreview({
         {selected !== null && (
           <>
             <span
-              className="min-w-0 flex-1 truncate text-foreground/80"
+              className="min-w-0 flex-1 truncate text-foreground"
               title={selectedValue}
             >
               {selectedValue || "\u00a0"}
             </span>
             <Button
               variant="ghost"
-              size="2xs"
-              className="h-6 shrink-0 gap-1 px-1.5 text-2xs"
+              size="xs"
+              className="shrink-0"
               onClick={copyCell}
             >
-              <IconCopy className="size-3" aria-hidden="true" />
+              <IconCopy aria-hidden="true" />
               {t("sidePanel.file.csv.copyCell")}
             </Button>
           </>

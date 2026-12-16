@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useState, useSyncExternalStore } from 'react'
 import { useStore } from 'zustand'
 import { IconPuzzle, IconRefresh, IconX } from '@tabler/icons-react'
 import { useApplication } from '@/composables/react/useApplication'
@@ -8,6 +8,8 @@ import { capabilityError } from '@/stores/react/capabilities'
 import type { McpServerEntry } from '@/services/mcp.service'
 import { authLabelKey, stateLabelKey } from '../../app/mcp/mcp-presentation'
 import { Button } from '../ui/Button'
+import { Notice } from '../ui/Notice'
+import { Spinner } from '../ui/Spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 
 // 只有要引起注意的状态才上色，正常的就绪、停用与认证方式都用次级色，免得一列颜色抢眼。
@@ -35,14 +37,6 @@ export function McpStatusPanel({ onClose }: { onClose(): void }) {
     () => capabilities?.store.getState().oauth,
   )
   const [reloading, setReloading] = useState(false)
-  const reloadActive = useRef(false),
-    alive = useRef(true)
-  useEffect(() => {
-    alive.current = true
-    return () => {
-      alive.current = false
-    }
-  }, [])
   // 插件登记的服务器由插件自己展示；被同名盖住、不会启动的不列。
   const rows = servers.filter(
     (server) => server.shadowed !== true && server.provider === undefined,
@@ -59,23 +53,15 @@ export function McpStatusPanel({ onClose }: { onClose(): void }) {
         ? 'text-warning'
         : 'text-muted-foreground'
   const busy = reloading || loading
+  // 重载中按钮已禁用，不会重入；面板关闭后结果提示仍然有用，所以不跟随卸载取消。
   function reload() {
-    if (reloadActive.current) return
-    reloadActive.current = true
     setReloading(true)
     void composer
       .reloadMcp()
-      .catch(() => {
-        if (alive.current)
-          foundation.notices.showNotice('error', t('shell.noticeActionFailed'))
-      })
-      .finally(() => {
-        reloadActive.current = false
-        if (alive.current) setReloading(false)
-      })
+      .catch(() => foundation.notices.showNotice('error', t('shell.noticeActionFailed')))
+      .finally(() => setReloading(false))
   }
   const centerAvailable = !!shell && !!capabilities
-  const headerButton = 'size-7 rounded-full text-muted-foreground'
   return (
     <div
       className="react-mcp-status-panel glass-panel"
@@ -88,13 +74,12 @@ export function McpStatusPanel({ onClose }: { onClose(): void }) {
             <TooltipTrigger asChild>
               <Button
                 variant="ghost"
-                size="icon-sm"
-                className={headerButton}
+                size="icon-xs"
                 aria-label={t('settings.reloadMcp')}
                 disabled={busy}
                 onClick={reload}
               >
-                <IconRefresh className={'size-4' + (busy ? ' animate-spin' : '')} />
+                {busy ? <Spinner /> : <IconRefresh />}
               </Button>
             </TooltipTrigger>
             <TooltipContent side="top">{t('settings.mcp.reload')}</TooltipContent>
@@ -104,15 +89,14 @@ export function McpStatusPanel({ onClose }: { onClose(): void }) {
               <TooltipTrigger asChild>
                 <Button
                   variant="ghost"
-                  size="icon-sm"
-                  className={headerButton}
+                  size="icon-xs"
                   aria-label={t('capabilityCenter.mcp.manage')}
                   onClick={() => {
                     shell.openCapabilities({ tab: 'mcp' })
                     onClose()
                   }}
                 >
-                  <IconPuzzle className="size-4" />
+                  <IconPuzzle />
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="top">{t('capabilityCenter.mcp.manage')}</TooltipContent>
@@ -122,12 +106,11 @@ export function McpStatusPanel({ onClose }: { onClose(): void }) {
             <TooltipTrigger asChild>
               <Button
                 variant="ghost"
-                size="icon-sm"
-                className={headerButton}
+                size="icon-xs"
                 aria-label={t('settings.mcp.closeStatus')}
                 onClick={onClose}
               >
-                <IconX className="size-4" />
+                <IconX />
               </Button>
             </TooltipTrigger>
             <TooltipContent side="top">{t('common.close')}</TooltipContent>
@@ -135,9 +118,7 @@ export function McpStatusPanel({ onClose }: { onClose(): void }) {
         </div>
       </div>
       {error !== undefined ? (
-        <div className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
-          {capabilityError(error, t)}
-        </div>
+        <Notice tone="danger" title={capabilityError(error, t)} />
       ) : (
         // 只有列表滚动：标题栏固定在上面，滚动条落在卡片内边距里、不贴着圆角边缘。
         <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain">
@@ -153,7 +134,7 @@ export function McpStatusPanel({ onClose }: { onClose(): void }) {
             rows.map((row) => (
               <div key={`${row.pack ?? ''}/${row.name}`} className="react-mcp-status-row">
                 <div className="flex min-w-0 items-center gap-2 text-sm">
-                  <span className="max-w-[60%] flex-none truncate text-foreground">{row.name}</span>
+                  <span className="max-w-3/5 flex-none truncate text-foreground">{row.name}</span>
                   <span className={'min-w-0 flex-1 truncate ' + STATE_CLASSES[row.state]}>
                     {t(stateLabelKey(row))}
                   </span>

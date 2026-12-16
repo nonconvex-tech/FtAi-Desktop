@@ -27,7 +27,7 @@ import { ImportSettings } from './ImportSettings'
 import { StorageSettings } from './StorageSettings'
 import { IconChartDonut } from '@tabler/icons-react'
 import { SettingsParentBack } from './SettingsPage'
-import { coreSettingsAvailable, COMPUTER_USE_PLUGIN_NAME, COMPUTER_USE_SETTINGS_ID, computerUseListed } from '@/stores/react/settings-pages'
+import { coreSettingsAvailable, COMPUTER_USE_FEATURE_ID, COMPUTER_USE_PLUGIN_NAME, COMPUTER_USE_SETTINGS_ID, computerUseListed } from '@/stores/react/settings-pages'
 import { BROWSER_EXTENSION_PACKAGE } from '@/stores/react/browser-settings'
 import { useFeatureAvailability } from '@/composables/react/useFeatureAvailability'
 import { useStore } from 'zustand'
@@ -81,7 +81,7 @@ export function settingsPages(host: FeatureHost, messages: MessageScope, app?: R
 /** 其余插件的设置页不占侧栏：入口在「功能与插件」页的行上（一方功能与已安装的插件都是这一行的详情），位置仍是 feature:<id>，输入框等入口可以直达。 */
 export function settingsDetailPages(host: FeatureHost): SettingsDetailPage[] {
   // 电脑操控已占侧栏（见上面那条一级页），不再作为「功能与插件」的二级页，否则会同时存在两个同 id 的页。
-  return featureSettings(host).filter(({ feature }) => !feature.alwaysOn && feature.id !== 'computer-use').map(({ feature }) => ({
+  return featureSettings(host).filter(({ feature }) => !feature.alwaysOn && feature.id !== COMPUTER_USE_FEATURE_ID).map(({ feature }) => ({
     id: featureKey(feature.id), label: feature.settings!.label(), parent: 'features', content: <FeatureSettingsDetail host={host} featureId={feature.id} />,
   }))
 }
@@ -103,7 +103,7 @@ function ComputerUseSettings() {
   return <ChromeSettingsProvider value={chrome}>
     {chromeDetail
       ? chrome && <ChromeExtensionDetail model={chrome} />
-      : <FeatureDetail row={{ kind: 'feature', plugin }} featureId="computer-use" standalone trailing={chrome && <ChromeExtensionGroupView model={chrome} />} />}
+      : <FeatureDetail row={{ kind: 'feature', plugin }} featureId={COMPUTER_USE_FEATURE_ID} standalone trailing={chrome && <ChromeExtensionGroupView model={chrome} />} />}
   </ChromeSettingsProvider>
 }
 

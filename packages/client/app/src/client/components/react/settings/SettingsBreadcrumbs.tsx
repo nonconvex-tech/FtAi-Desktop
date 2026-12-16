@@ -6,8 +6,29 @@ import { useManagedModelExtension } from "@/lib/managed-provider-registry";
 import { parseNewProviderDetail } from "@/lib/provider-presets";
 import { resolveDataSourceDisplay } from "@/services/data-sources.service";
 import { COMPUTER_USE_SETTINGS_ID } from "@/stores/react/settings-pages";
-import { localizedText } from "./FeatureDetail";
+import { localizedText, useFeaturePlugin } from "./FeatureDetail";
 import { PERSONALIZATION_DETAILS } from "./PersonalizationSettings";
+
+function Separator() {
+  return (
+    <span aria-hidden className="shrink-0 text-tertiary">
+      /
+    </span>
+  );
+}
+
+/** 可点击的上级路径。 */
+function Crumb({ onClick, children }: { onClick: () => void; children: string }) {
+  return (
+    <button
+      type="button"
+      className="focus-ring min-w-0 truncate rounded-md text-muted-foreground hover:text-foreground"
+      onClick={onClick}
+    >
+      {children}
+    </button>
+  );
+}
 
 /** 顶栏只描述当前设置位置；返回父页与页内返回共用同一个详情状态。`parent` 是插件设置页挂的父页，它不走详情状态。 */
 export function SettingsBreadcrumbs({ label, parent }: { label: string; parent?: { id: string; label: string } | undefined }) {
@@ -17,6 +38,11 @@ export function SettingsBreadcrumbs({ label, parent }: { label: string; parent?:
     messages = useCoreMessages(),
     managedSettings = useManagedModelExtension()?.settings,
     { t } = messages;
+  // 插件列表与数据源都是异步读到的：订阅它们，晚到时末段标签才会补上。
+  const featurePlugin = useFeaturePlugin(
+    state.settingsId === "features" ? (state.settingsDetail ?? undefined) : undefined,
+  );
+  useStore(app.composer.store, (composer) => composer.sources);
   /** 子视图的名字；认不出的不显示，不把它说成别的页面。 */
   function detailLabel(id: string, detail: string): string | null {
     switch (id) {
@@ -43,12 +69,8 @@ export function SettingsBreadcrumbs({ label, parent }: { label: string; parent?:
       // 有电脑操控页时 Chrome 扩展在那一页最下面，「管理」进的详情同样记 `chrome`
       case COMPUTER_USE_SETTINGS_ID:
         return detail === "chrome" ? t("settings.browserExtension.chrome") : null;
-      case "features": {
-        const plugin = app.pluginManagement?.store
-          .getState()
-          .features.find((plugin) => plugin.name === detail);
-        return plugin ? localizedText(plugin.title, messages.locale()) : null;
-      }
+      case "features":
+        return featurePlugin ? localizedText(featurePlugin.title, messages.locale()) : null;
       case "dataSources": {
         const source = app.dataSourcesSettings
           ?.sources()
@@ -69,39 +91,21 @@ export function SettingsBreadcrumbs({ label, parent }: { label: string; parent?:
     // 整条路径在标题栏拖拽区内：可选中文字、不拖动窗口。
     <div className="page-toolbar-path text-selectable window-no-drag">
       <span className="shrink-0">{t("settings.title")}</span>
-      <span aria-hidden className="shrink-0 text-muted-foreground/30">
-        /
-      </span>
+      <Separator />
       {parent && (
         <>
-          <button
-            type="button"
-            className="soft-ring min-w-0 truncate rounded-md text-muted-foreground hover:text-foreground focus-visible:soft-ring-active"
-            onClick={() => shell.openSettings(parent.id)}
-          >
-            {parent.label}
-          </button>
-          <span aria-hidden className="shrink-0 text-muted-foreground/30">
-            /
-          </span>
+          <Crumb onClick={() => shell.openSettings(parent.id)}>{parent.label}</Crumb>
+          <Separator />
         </>
       )}
       {detail ? (
-        <button
-          type="button"
-          className="soft-ring min-w-0 truncate rounded-md text-muted-foreground hover:text-foreground focus-visible:soft-ring-active"
-          onClick={() => shell.setSettingsDetail(null)}
-        >
-          {label}
-        </button>
+        <Crumb onClick={() => shell.setSettingsDetail(null)}>{label}</Crumb>
       ) : (
         <span className="min-w-0 truncate text-muted-foreground">{label}</span>
       )}
       {detail && (
         <>
-          <span aria-hidden className="shrink-0 text-muted-foreground/30">
-            /
-          </span>
+          <Separator />
           <span className="min-w-0 truncate text-muted-foreground">
             {detail}
           </span>

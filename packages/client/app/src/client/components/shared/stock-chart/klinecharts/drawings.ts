@@ -1,9 +1,11 @@
 import { stockChartDrawingLimits, stockChartDrawingPointCounts } from "@ftai/plugin-sdk/stock-chart";
 import type { StockChartDrawing, StockChartDrawingProps, StockChartDrawingTool } from "@ftai/plugin-sdk/app";
+import { DRAG_DBLCLICK_GUARD_MS } from "../types";
 import type { Chart, OverlayCreate, OverlayCreateFiguresCallback, OverlayMode, Point } from "klinecharts";
 
 const GROUP = "ftai_drawings";
-const PANE = "candle_pane";
+/** 主图窗格 id；控制器引用同一个常量。 */
+export const MAIN_PANE_ID = "candle_pane";
 const PASSIVE_FIGURE = "ftai_drawing_passive";
 const OVERLAYS: Record<StockChartDrawingTool, string> = {
   horizontalLine: "horizontalStraightLine",
@@ -168,7 +170,7 @@ export function createDrawingLayer(
   }
   function editText(drawing: StockChartDrawing, creating: boolean, point: Partial<Point>) {
     closeEditor();
-    const xy = chart.convertToPixel(point, { paneId: PANE, absolute: true }) as { x?: number; y?: number };
+    const xy = chart.convertToPixel(point, { paneId: MAIN_PANE_ID, absolute: true }) as { x?: number; y?: number };
     if (xy.x === undefined || xy.y === undefined) return;
     const input = container.ownerDocument.createElement("input");
     input.type = "text";
@@ -253,7 +255,7 @@ export function createDrawingLayer(
     const { id, tool } = drawing;
     const editable = canEdit();
     return {
-      id: overlayId(id), name: editable ? editableName(OVERLAYS[tool]) : readonlyName(OVERLAYS[tool]), groupId: GROUP, paneId: PANE,
+      id: overlayId(id), name: editable ? editableName(OVERLAYS[tool]) : readonlyName(OVERLAYS[tool]), groupId: GROUP, paneId: MAIN_PANE_ID,
       ...(points ? { points } : {}),
       mode: mode(),
       lock: !editable || drawing.locked || (points !== undefined && selected !== id),
@@ -290,10 +292,12 @@ export function createDrawingLayer(
         if (canEdit() && current && !current.locked && point && Number.isFinite(point.timestamp) &&
             Number.isFinite(point.value) &&
             (press.start.timestamp !== point.timestamp || press.start.value !== point.value)) {
+          // 水平线与时间没动的锚点保持原时间。
+          const keepTime = tool === "horizontalLine" || press.start.timestamp === point.timestamp;
           emit({
             ...current,
             points: current.points.map((value, index) => index === press.point
-              ? { timeMillis: tool === "horizontalLine" || press.start.timestamp === point.timestamp ? value.timeMillis : point.timestamp!, price: point.value! }
+              ? { timeMillis: keepTime ? value.timeMillis : point.timestamp!, price: point.value! }
               : value),
           }, "move");
         }
@@ -402,10 +406,10 @@ export function createDrawingLayer(
       drawingClick = false;
     });
   };
-  chart.getDom(PANE, "main")?.addEventListener("click", clearSelection);
+  chart.getDom(MAIN_PANE_ID, "main")?.addEventListener("click", clearSelection);
   return {
     sync,
-    suppressDoubleClick: () => !!draft || !!editor || performance.now() - settledAt < 500,
+    suppressDoubleClick: () => !!draft || !!editor || performance.now() - settledAt < DRAG_DBLCLICK_GUARD_MS,
     keydown(event: KeyboardEvent) {
       if (!canEdit() || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
       if (event.key === "Escape" && draft) {
@@ -421,7 +425,7 @@ export function createDrawingLayer(
     },
     dispose() {
       disposed = true;
-      chart.getDom(PANE, "main")?.removeEventListener("click", clearSelection);
+      chart.getDom(MAIN_PANE_ID, "main")?.removeEventListener("click", clearSelection);
       closeEditor();
     },
   };

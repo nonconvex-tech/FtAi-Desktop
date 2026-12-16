@@ -7,7 +7,7 @@ import type { ClientRemote, RemoteResult } from '@ftai/plugin-sdk/remote'
 import { createLogger } from '@ftai/plugin-sdk/app'
 import { track } from '@ftai/plugin-sdk-internal/app'
 import type { RemoteControlState } from './host-types.ts'
-import { createRemoteControl } from './react/runtime.ts'
+import { createRemoteControl, type DevicesPageView } from './react/runtime.ts'
 import { createPairingDialog } from './react/PairingDialog.tsx'
 import { createRailEntry } from './react/RailEntry.tsx'
 import { createDevicesPage } from './react/DevicesPage.tsx'
@@ -17,6 +17,14 @@ import zhCN from './i18n/zh-CN.ts'
 import enUS from './i18n/en-US.ts'
 import zhMeta from '../../locale/zh-CN.json'
 import enMeta from '../../locale/en.json'
+
+/** 设备页的三个视图及其工具栏标题键；新增视图只改这里。 */
+const PAGE_VIEW_TITLES = {
+  main: 'center.title',
+  add: 'addPage.title',
+  addServer: 'addServer.title',
+} as const satisfies Record<DevicesPageView, string>
+const isPageView = (key: string): key is DevicesPageView => Object.keys(PAGE_VIEW_TITLES).includes(key)
 
 export const name = '@ftai/plugin-remote-control'
 export const inject = ['ftaiFeatures', 'remote']
@@ -41,20 +49,15 @@ export function apply(ctx: Context) {
       component: createDevicesPage(runtime, messages),
       renderWhenOff: true,
       toolbar: () => {
-        const view = runtime.getSnapshot().pageView
-        const title = view === 'addServer'
-          ? messages.t('addServer.title')
-          : view === 'add'
-            ? messages.t('addPage.title')
-            : messages.t('center.title')
+        const title = messages.t(PAGE_VIEW_TITLES[runtime.getSnapshot().pageView])
         return { title: () => title }
       },
       history: {
         current: () => runtime.getSnapshot().pageView,
         restore: (key) => {
-          runtime.setPageView(key === 'add' || key === 'addServer' ? key : 'main', { notify: false })
+          runtime.setPageView(isPageView(key) ? key : 'main', { notify: false })
         },
-        isRestorable: (key) => key === 'main' || key === 'add' || key === 'addServer',
+        isRestorable: isPageView,
       },
     },
     railFooter: createRailEntry(runtime, messages),

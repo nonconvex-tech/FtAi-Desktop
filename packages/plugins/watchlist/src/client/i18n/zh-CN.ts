@@ -406,7 +406,6 @@ const zhCN = {
       relatedActions: {
         view: '查看详情',
         toggle: '加入或移出自选',
-        updating: '正在更新{name}的自选状态',
         failed: '修改自选股失败，请稍后重试',
       },
       marketStatus: {
@@ -610,6 +609,7 @@ const zhCN = {
     add: '加自选',
     added: '已自选',
     remove: '移除',
+    updating: '正在更新{name}的自选状态',
   },
   search: {
     placeholder: '通过股票代码/名称搜索并添加自选',

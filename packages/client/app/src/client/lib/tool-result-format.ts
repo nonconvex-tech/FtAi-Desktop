@@ -47,7 +47,6 @@ export interface ComputerChangeItem {
   kind: "added" | "removed" | "changed";
   element?: ComputerElementEntry;
   /** 消失的元素没有编号，按 `role` + 解析后的字段展示。 */
-  removedRole?: string;
   removedEntry?: Omit<ComputerElementEntry, "indent" | "index">;
   before?: string;
 }
@@ -182,6 +181,8 @@ const COMPUTER_SELECTED_TEXT_RE = /^Selected text:\s+"((?:\\.|[^"\\])*)"$/;
 // 同时兼容新版无 scale 的 `Screenshot: 1568x820 px.` 与旧版带 scale 的 `Screenshot: 1280x720 px, scale 1 px/pt.`
 const COMPUTER_SCREENSHOT_META_RE = /^Screenshot:\s+(\d+x\d+)\s+px(?:,\s+scale\s+([^\s]+)\s+px\/pt)?\.$/;
 const COMPUTER_SCREENSHOT_FILE_RE = /^Screenshot file:\s+"((?:\\.|[^"\\])*)"$/;
+const ELEMENT_KV_RE = /^(title|value|desc)="((?:\\.|[^"\\])*)"(?:\s+|$)/;
+const ELEMENT_ACTIONS_RE = /^actions=((?:"(?:\\.|[^"\\])*"(?:,)?)+)(?:\s+|$)/;
 const COMPUTER_SCREENSHOT_UNAVAILABLE_RE = /^Screenshot unavailable:\s+(.+)$/;
 
 const BROWSER_URL_OPEN = "<browser__document__url>";
@@ -262,14 +263,14 @@ function parseElementDetail(detail: string): Pick<
 
   const flags: ComputerElementFlag[] = [];
   while (cursor.length > 0) {
-    const kv = /^(title|value|desc)="((?:\\.|[^"\\])*)"(?:\s+|$)/.exec(cursor);
+    const kv = ELEMENT_KV_RE.exec(cursor);
     if (kv) {
       const key = kv[1] as "title" | "value" | "desc";
       parsed[key] = unescapeQuoted(kv[2]!);
       cursor = cursor.slice(kv[0].length);
       continue;
     }
-    const actionsMatch = /^actions=((?:"(?:\\.|[^"\\])*"(?:,)?)+)(?:\s+|$)/.exec(cursor);
+    const actionsMatch = ELEMENT_ACTIONS_RE.exec(cursor);
     if (actionsMatch) {
       const actions: string[] = [];
       const itemRe = /"((?:\\.|[^"\\])*)"/g;
@@ -338,7 +339,7 @@ function parseChangeItemLine(line: string): ComputerChangeItem | null {
     if (element) return { kind: "added", element };
   } else if (line.startsWith("- ")) {
     const removedEntry = parseUnnumberedElement(line.slice(2));
-    if (removedEntry) return { kind: "removed", removedRole: removedEntry.role, removedEntry };
+    if (removedEntry) return { kind: "removed", removedEntry };
   } else if (line.startsWith("~ ")) {
     const raw = line.slice(2);
     const beforeMatch = /\s+\(before:\s+([\s\S]+)\)$/.exec(raw);
@@ -658,9 +659,6 @@ function parseComputerExternal(text: string): StructuredToolResult | null {
 
 /** 按 `<browser__redacted_form_control />` 拆分浏览器正文，返回安全的纯文本与脱敏占位段。 */
 export function splitBrowserRedactedSegments(text: string): BrowserContentSegment[] {
-  if (!text.includes(BROWSER_REDACTED_TAG)) {
-    return text.length > 0 ? [{ kind: "text", text }] : [];
-  }
   const parts = text.split(BROWSER_REDACTED_TAG);
   const segments: BrowserContentSegment[] = [];
   for (let i = 0; i < parts.length; i++) {
@@ -761,10 +759,7 @@ function parseSkillContent(text: string): StructuredToolResult | null {
   if (instCloseIdx === -1 || remainder.slice(instCloseIdx + instClose.length).trim() !== "") {
     return null;
   }
-  const instructions = remainder
-    .slice(instOpen.length, instCloseIdx)
-    .replace(/^\r?\n/, "")
-    .replace(/\r?\n$/, "");
+  const instructions = stripOuterNewlines(remainder.slice(instOpen.length, instCloseIdx));
 
   return {
     kind: "skillContent",
@@ -773,6 +768,11 @@ function parseSkillContent(text: string): StructuredToolResult | null {
     resourceNotes,
     instructions,
   };
+}
+
+/** 包装标签内正文首尾各去掉一个换行。 */
+function stripOuterNewlines(body: string): string {
+  return body.replace(/^\r?\n/, "").replace(/\r?\n$/, "");
 }
 
 function parseFileOutput(text: string): StructuredToolResult | null {
@@ -795,10 +795,7 @@ function parseFileOutput(text: string): StructuredToolResult | null {
     return null;
   }
 
-  const content = rest
-    .slice(contentOpen.length, closeIdx)
-    .replace(/^\r?\n/, "")
-    .replace(/\r?\n$/, "");
+  const content = stripOuterNewlines(rest.slice(contentOpen.length, closeIdx));
 
   return {
     kind: "fileOutput",
@@ -846,19 +843,17 @@ export function truncateBrowserDocument(
       remaining -= [...segment.text].length;
       continue;
     }
-    let count = 0;
-    let end = 0;
-    for (const ch of segment.text) {
-      if (count === remaining) {
-        cut = true;
-        break;
-      }
-      count++;
-      end += ch.length;
+    const codePoints = [...segment.text];
+    if (codePoints.length <= remaining) {
+      // UTF-16 长度超出预算，但码点数没有超出：整段保留。
+      nextSegments.push(segment);
+      remaining -= codePoints.length;
+      continue;
     }
-    if (end > 0) {
-      nextSegments.push({ kind: "text", text: segment.text.slice(0, end) });
+    if (remaining > 0) {
+      nextSegments.push({ kind: "text", text: codePoints.slice(0, remaining).join("") });
     }
+    cut = true;
     remaining = 0;
   }
 

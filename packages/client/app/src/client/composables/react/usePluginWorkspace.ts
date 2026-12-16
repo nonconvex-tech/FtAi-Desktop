@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { useStore } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 import { resolveSessionWorkspace } from "@/lib/workspace";
 import { useApplication } from "./useApplication";
 import { useShell } from "./useShell";
@@ -9,7 +10,6 @@ import { useMainSessionId } from "./useMainSessionId";
 export function usePluginWorkspace() {
   const app = useApplication(),
     shell = useShell();
-  const state = useStore(app.workspace.store);
   const phase = useStore(app.store, (state) => state.phase);
   const settingsOpen = useStore(shell.store, (state) => state.settingsOpen);
   const localAvailable = useStore(
@@ -18,20 +18,35 @@ export function usePluginWorkspace() {
   );
   // 插件的会话和目录跟随主列；已安排页不能误用首页仍保留的选中会话。
   const sessionId = useMainSessionId();
-  const session = sessionId ? state.sessions.get(sessionId) : undefined;
+  const sessionState = useStore(
+    app.workspace.store,
+    useShallow((state) => {
+    const session = sessionId ? state.sessions.get(sessionId) : undefined;
+    return {
+      sessionId: session?.id ?? null,
+      hostSessionId: hostSessionIdOf(session),
+      cwd: session
+        ? resolveSessionWorkspace(session, [...state.projects]).cwd || null
+        : null,
+    };
+  }),
+  );
   return {
-    sessionId: session?.id ?? null,
-    hostSessionId:
-      session && !session.pending && !session.archived ? session.id : null,
-    cwd: session
-      ? resolveSessionWorkspace(session, [...state.projects]).cwd || null
-      : null,
+    ...sessionState,
     localAvailable: localAvailable && phase === "ready",
     settingsOpen,
   };
 }
 
-function useLive() {
+/** 只有已落库且未归档的会话才算宿主会话。 */
+export function hostSessionIdOf(
+  session: { id: string; pending?: boolean; archived?: boolean } | undefined,
+) {
+  return session && !session.pending && !session.archived ? session.id : null;
+}
+
+/** 卸载后旧句柄失效：插件持有的回调在页面离开后不再触碰应用。 */
+export function useLive() {
   const live = useRef(false);
   useLayoutEffect(() => {
     live.current = true;

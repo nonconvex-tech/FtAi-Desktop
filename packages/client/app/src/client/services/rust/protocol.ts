@@ -2,7 +2,7 @@
  * Rust 宿主协议里会话与对话组用到的方法与载荷（宿主侧 apps/rust-host/crates/agent 的 remote.rs）。
  * 会话事件就是会话文件里的 v4 记录（session-events.ts），由 chat-events.ts、chat-history.ts 翻译。手写，宿主协议的类型生成在 R0 报告里定。
  */
-import type { AskUserQuestionItem, SessionEvent } from "./session-events";
+import type { ApprovalOutcome as DecidedOutcome, AskUserQuestionItem, SessionEvent } from "./session-events";
 import type { ModelCatalogView } from "@/services/provider.service";
 import type { HostSession } from "@/services/session.service";
 
@@ -75,7 +75,8 @@ export type InteractionItem =
   | { type: "question"; id: string; sessionId: string; callId: string; questions: AskUserQuestionItem[]; standalone?: boolean }
   | { type: "resolved"; id: string };
 
-export type ApprovalOutcome = "allowed-once" | "rejected" | "cancelled";
+/** 用户能给出的审批结论：事件里的结论去掉宿主自己给出的 `unavailable`。 */
+export type ApprovalOutcome = Exclude<DecidedOutcome, "unavailable">;
 
 /** `goals.get`、`goals.watch` 给出的会话 Goal（宿主侧 crates/agent 的 goal）。 */
 export interface GoalView {
@@ -113,8 +114,7 @@ export interface ImageAttachment {
  */
 export type PromptAttachment = { type: "file"; receiptId: string } | { type: "image"; mediaType: string; data: string; name?: string };
 
-/** `session.prompt` 的参数：发送前要对齐的会话设置随这次发送一起给出。 */
-/** 一次发送。运行中追加的输入（排队、插话）不带设置，用会话当前的模型与权限。 */
+/** `session.prompt` 的参数：一次发送，发送前要对齐的会话设置随之给出。运行中追加的输入（排队、插话）不带设置，用会话当前的模型与权限。 */
 export interface PromptRequest {
   sessionId: string;
   requestId: string;
@@ -150,10 +150,13 @@ export interface PermissionPresetParams {
   preset: string;
 }
 
+/** 宿主队列里的一条用户输入（会话文件里的 `user/message` 记录）。 */
+export type InboxMessage = SessionEvent<"user/message">["data"];
+
 /** `session.queue` 的推送：会话的待处理输入（inbox 投影）与宿主是否在运行。 */
 export interface QueueView {
   running: boolean;
-  inbox: { "next-turn": unknown[]; "next-step": unknown[] };
+  inbox: { "next-turn": InboxMessage[]; "next-step": InboxMessage[] };
 }
 
 export type { ModelCatalogView };

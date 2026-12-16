@@ -16,6 +16,7 @@ import { browserEntryPlacement, intersectsViewport, VISIBLE_SIZE_SETTLE_MS, type
 import { removeGuestContainer } from '@/lib/browser/browser-guest-lifecycle'
 import { resolveBrowserSurfaceMask, type CornerRadii } from '@/lib/browser/browser-surface-clip'
 import { siteOriginOf } from '@shared/browser/browser-site-origin'
+import { isFeatureKey } from '@/lib/feature-ids'
 import { createLifetime } from '@/lib/lifetime'
 import { genId } from '@/lib/utils'
 import { logger } from '@/lib/logger'
@@ -378,7 +379,7 @@ export function createBrowser(services: BrowserServices, host: {
   /** 高频布局触发（window.resize / ResizeObserver）统一经 rAF 合帧，单帧内只跑一次两阶段同步。 */
   function scheduleSyncGeometry() {
     if (syncFrame !== undefined || lifetime.disposed) return
-    syncFrame = requestAnimationFrame(() => { syncFrame = undefined; if (!lifetime.disposed) syncGeometryNow() })
+    syncFrame = requestAnimationFrame(() => { syncFrame = undefined; if (!lifetime.disposed) syncGeometry() })
   }
   function patch(id: string, changes: Partial<BrowserTab>) {
     const tab = store.getState().tabs.get(id)
@@ -386,7 +387,7 @@ export function createBrowser(services: BrowserServices, host: {
     store.setState({ tabs: new Map(store.getState().tabs).set(id, { ...tab, ...changes }) })
     wake()
     if ('url' in changes || 'failure' in changes || 'turnId' in changes || 'captureSurface' in changes) {
-      syncGeometryNow()
+      syncGeometry()
     } else if (viewWatchers.size > 0 || viewMounts.has(id)) {
       refreshView()
     }
@@ -457,7 +458,7 @@ export function createBrowser(services: BrowserServices, host: {
     const viewport = { width: window.innerWidth, height: window.innerHeight }
     return readPlacement(tab, viewport, state, layoutManaged ? null : host.currentSession()).place
   }
-  function syncGeometryNow() {
+  function syncGeometry() {
     cancelSyncGeometry()
     // 刚算出的落点交给 refreshView 复用：写完样式后不再把全部落点重读一遍，免得每帧多一轮强制布局。
     const placed = new Map<string, BrowserEntryPlacement>()
@@ -557,7 +558,6 @@ export function createBrowser(services: BrowserServices, host: {
     if (seen.length) markDisplayed(seen)
     refreshView(placed)
   }
-  const syncGeometry = syncGeometryNow
   /** 记下这些 agent 标签显示给用户过（见 BrowserTab.displayed），一次写进 store。 */
   function markDisplayed(ids: readonly string[]) {
     if (lifetime.disposed) return
@@ -753,7 +753,7 @@ export function createBrowser(services: BrowserServices, host: {
   }
   /** `id`：预先生成的编号（agent 开要等着显示的标签时先登记再建）；不给时新生成，从快照恢复时用快照的。 */
   function openTab(sessionId: string, turnId: string | undefined, url = BROWSER_BLANK_URL, activate = true, snapshot?: Partial<BrowserTab>, id?: string) {
-    if ((!host.available(sessionId) && !(turnId === undefined && sessionId.startsWith('feature:'))) || lifetime.disposed || !(turnId ? isAllowedBrowserUrl(url) : isAllowedBrowserTabUrl(url))) return null
+    if ((!host.available(sessionId) && !(turnId === undefined && isFeatureKey(sessionId))) || lifetime.disposed || !(turnId ? isAllowedBrowserUrl(url) : isAllowedBrowserTabUrl(url))) return null
     // 初始标题为空：标签条在文档标题出来前按地址回退，空白页的名称由标签条按网址判断。
     const tab: BrowserTab = { id: id ?? snapshot?.id ?? genId('browser:'), sessionId, title: snapshot?.title ?? '', url, openedBy: snapshot?.openedBy ?? (turnId ? 'agent' : 'user'), turnId, generation: 0, timedOut: false,
       ...(turnId ? {} : { userSiteOrigin: siteOriginOf(url) ?? undefined }) }
@@ -893,7 +893,7 @@ export function createBrowser(services: BrowserServices, host: {
       cancelAwaitShow: id => { if (owned(sessionId, id) && awaitingShow.delete(id)) pushCards() },
       closeTab: id => { const tab = owned(sessionId, id); if (!tab) return 'not_found'; if (tab.openedBy !== 'agent') return 'not_closable'; if (!active()) return 'not_found'; closeTab(id); return 'closed' },
       // 显示与收起都算这一轮用过这个标签（轮末据此决定关不关），但不碰页面：不挂调试、不出画中画卡片。
-      // 要求显示的 agent 标签马上记为显示过，不等几何同步认出（见 syncGeometryNow）：用户停在别的对话、要等切回才展开时
+      // 要求显示的 agent 标签马上记为显示过，不等几何同步认出（见 syncGeometry）：用户停在别的对话、要等切回才展开时
       // 也算，免得切回之前这一轮就结束、标签先被关掉。
       showTab: (id, visible) => {
         const tab = owned(sessionId, id)
@@ -1009,10 +1009,6 @@ export function createBrowser(services: BrowserServices, host: {
     if (click) record.pulse++
     pushCards()
   }
-  function siteLabel(tab: BrowserTab) {
-    try { const hostname = new URL(tab.url).hostname; if (hostname) return hostname } catch {}
-    return tab.title || tab.url
-  }
   /** 卡片是否已是完成态：标签已不归记录里的那一轮（会话被接替）。轮末与重连时记录直接删掉，卡片退场而不是完成。 */
   function viewDone(id: string) {
     const tab = store.getState().tabs.get(id), record = viewTabs.get(id)
@@ -1028,7 +1024,7 @@ export function createBrowser(services: BrowserServices, host: {
       const { width, height } = placeOf(tab).rect
       const done = viewDone(tab.id), id = tab.id
       cards.push({
-        id, label: siteLabel(tab), icon: tab.faviconUrl ?? undefined, aspect: width > 0 && height > 0 ? width / height : null,
+        id, label: chromeViewLabel(tab.url, tab.title), icon: tab.faviconUrl ?? undefined, aspect: width > 0 && height > 0 ? width / height : null,
         activeAt: record.activeAt, done, cursor: done || !record.cursor ? null : { ...record.cursor, pulse: record.pulse },
         mount: (container, onPicture) => mountView(id, container, onPicture),
         focus: () => revealTab(id),
@@ -1149,7 +1145,7 @@ export function createBrowser(services: BrowserServices, host: {
       // 帧固定是 1280×720（见取流服务），网页按原比例放在中间、四周补黑边：网页沿用了竖长的侧栏尺寸时两边是大段黑边，
       // 窗口放不下 1280×720 时是一两像素的边。卡片的宽高比就是网页落点的宽高比，用 cover 正好把黑边裁掉，不留黑条。
       video.style.cssText = 'display:block;width:100%;height:100%;object-fit:cover;pointer-events:none'
-      ;(video as HTMLVideoElement & { srcObject: MediaStream | null }).srcObject = stream
+      video.srcObject = stream
       mount.stream = stream; mount.video = video
       mount.container.append(video)
       // 流中途被 Chromium 结束（网页导航、换进程等；自己 stop 不会触发 ended）。这次尝试早已结束，
@@ -1219,7 +1215,7 @@ export function createBrowser(services: BrowserServices, host: {
     const hadPicture = mount.painted && !mount.stopped
     clearTimeout(mount.firstFrameTimer)
     stopTracks(mount.stream)
-    if (mount.video) { (mount.video as HTMLVideoElement & { srcObject: MediaStream | null }).srcObject = null; mount.video.remove() }
+    if (mount.video) { mount.video.srcObject = null; mount.video.remove() }
     mount.stream = undefined; mount.video = undefined; mount.webContentsId = undefined; mount.attempt = undefined; mount.firstFrameTimer = undefined; mount.painted = false
     if (hadPicture) mount.onPicture(null)
   }
@@ -1476,8 +1472,9 @@ export function createBrowser(services: BrowserServices, host: {
   lifetime.add(store.subscribe(() => scheduleRefresh()))
   lifetime.add(() => cancelRefresh())
   lifetime.add(() => cancelSyncGeometry())
+  function canMoveSession(oldId: string, newId: string) { return !lifetime.disposed && !executions.has(oldId) && !executions.has(newId) }
   return {
-    store, closeTab, showPanel, syncGeometry, syncGeometryNow, scheduleSyncGeometry, followLayout, viewSource, chromeViewSource,
+    store, closeTab, showPanel, syncGeometry, scheduleSyncGeometry, followLayout, viewSource, chromeViewSource,
     attachUI(id: string, handler: (action: string) => void) { ui.set(id, handler); return () => { if (ui.get(id) === handler) ui.delete(id) } },
     blockTab(id: string, blocked: boolean) { if (blocked) modalTabs.add(id); else modalTabs.delete(id); syncGeometry() },
     flushNavigation() { for (const guest of guests.values()) guest.flushNavigation() },
@@ -1510,12 +1507,12 @@ export function createBrowser(services: BrowserServices, host: {
     },
     manageLayout(managed: boolean) { layoutManaged = managed; syncGeometry() },
     blockInteraction(blocked: boolean) { interactionBlocked = blocked; syncGeometry() },
-    reload(id: string) { clearTimeout(recovery.get(id)?.timer); recovery.delete(id); markUserNavigation(id); const currentGuest = guests.get(id); if (currentGuest) currentGuest.nextVisit = 'reload'; const tab = store.getState().tabs.get(id); if (!tab) return; const guest = guests.get(id); if (guest && !tab.failure) guest.frame.reload(); else { removeGuest(id); patch(id, { webContentsId: undefined, generation: tab.generation + 1, failure: undefined, recovering: false }); createGuest(store.getState().tabs.get(id)!) } },
-    canMoveSession(oldId: string, newId: string) { return !lifetime.disposed && !executions.has(oldId) && !executions.has(newId) },
+    reload(id: string) { clearTimeout(recovery.get(id)?.timer); recovery.delete(id); markUserNavigation(id); const guest = guests.get(id); if (guest) guest.nextVisit = 'reload'; const tab = store.getState().tabs.get(id); if (!tab) return; if (guest && !tab.failure) guest.frame.reload(); else { removeGuest(id); patch(id, { webContentsId: undefined, generation: tab.generation + 1, failure: undefined, recovering: false }); createGuest(store.getState().tabs.get(id)!) } },
+    canMoveSession,
     moveSession(oldId: string, newId: string) {
       if (lifetime.disposed || oldId === newId) return
       // 取消只丢结果，已发出的命令仍会执行；必须等实际 settle 才能改 Guest 所有权。
-      if (!this.canMoveSession(oldId, newId)) throw new Error('browser_execution_in_progress')
+      if (!canMoveSession(oldId, newId)) throw new Error('browser_execution_in_progress')
       const state = store.getState(), tabs = new Map(state.tabs), active = new Map(state.active), panels = new Set(state.panels)
       for (const tab of tabs.values()) if (tab.sessionId === oldId) {
         // 保留 Guest/标签身份，但旧轮次的调试控制不能越过会话接替边界。
@@ -1588,7 +1585,7 @@ export function createBrowser(services: BrowserServices, host: {
     reconcile() {
       for (const [id, turn] of [...usedChrome]) if (!host.available(id)) endChrome(id, turn)
       // 归档仅阻断新执行；撤销窗口结束由会话操作关闭 Agent 标签，用户标签继续保留。
-      for (const tab of [...store.getState().tabs.values()]) if (!tab.sessionId.startsWith('feature:') && !host.retained(tab.sessionId)) closeTab(tab.id)
+      for (const tab of [...store.getState().tabs.values()]) if (!isFeatureKey(tab.sessionId) && !host.retained(tab.sessionId)) closeTab(tab.id)
     },
     dispose() {
       if (lifetime.disposed) return

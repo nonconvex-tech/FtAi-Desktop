@@ -1,3 +1,5 @@
+const SEMVER_RE = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+
 /**
  * 取插件安装规格里的包名。第三方插件只从私有源安装，规格只能是「包名」或「包名@版本」；
  * 地址、路径、git 等来源返回 undefined（白名单钩子也会拒绝它们，这里提前拦下，免得白跑一次 pnpm）。
@@ -11,10 +13,8 @@ export function pluginSpecVersion(spec: string): string | undefined {
   const name = pluginPackageName(spec);
   if (!name) return undefined;
   const version = spec.trim().slice(name.length + 1);
-  return /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version) ? version : undefined;
+  return SEMVER_RE.test(version) ? version : undefined;
 }
-
-const SEMVER_RE = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
 
 /** 比较两个 semver 版本号：`candidate` 是否严格高于 `current`（解析失败时返回 false，避免误提示更新）。 */
 export function isNewerVersion(candidate: string, current: string): boolean {

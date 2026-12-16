@@ -1,5 +1,5 @@
 import type { AnnouncementRemote } from './host-remote.ts'
-/** 公告 React 入口：保留原 remote 和送达规则，状态只属于当前插件代际。 */
+/** 公告 React 入口：状态只属于当前插件代际。 */
 import type { Context } from 'cordis'
 import type {} from '@ftai/plugin-sdk/remote'
 import type {} from '@ftai/plugin-sdk/features'

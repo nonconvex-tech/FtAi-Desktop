@@ -44,6 +44,16 @@ export function createNetworkSettings(
   let disposed = false,
     read = 0,
     probeRevision = 0;
+  // 可编辑表单：未销毁且没有读写在进行。
+  function editable() {
+    const { saving, loading } = store.getState();
+    return !disposed && !saving && !loading;
+  }
+  // 可提交或切换模式：可编辑，且已成功读到当前生效配置。
+  function ready() {
+    const { loadFailed, applied } = store.getState();
+    return editable() && !loadFailed && applied !== null;
+  }
   // 这个 store 只服务网络设置页，全部提示按 page 模式。
   function failure(error: unknown) {
     logger.warn("[react:network-settings] request failed", error);
@@ -85,14 +95,8 @@ export function createNetworkSettings(
     }
   }
   async function submit(input: ProxyConfigInput, announce = true) {
-    if (
-      disposed ||
-      store.getState().saving ||
-      store.getState().loading ||
-      store.getState().loadFailed ||
-      !store.getState().applied
-    )
-      return false;
+    if (!ready()) return false;
+    // 保存开始后，进行中的读取结果已过期，让它作废。
     ++read;
     store.setState({ saving: true });
     try {
@@ -120,14 +124,7 @@ export function createNetworkSettings(
       duration: null,
       testing: false,
     });
-    try {
-      services.preferences.setNetworkTestUrl(value);
-    } catch (error) {
-      logger.warn(
-        "[react:network-settings] test URL preference unavailable",
-        error,
-      );
-    }
+    services.preferences.setNetworkTestUrl(value);
   }
   return {
     store,
@@ -138,30 +135,18 @@ export function createNetworkSettings(
       const defaultUrl =
         (internal ? getInternalNetworkTestUrl() : null) ||
         "https://api.github.com";
-      try {
-        store.setState({
-          testUrl: services.preferences.networkTestUrl(defaultUrl),
-        });
-      } catch {
-        store.setState({ testUrl: defaultUrl });
-      }
+      store.setState({
+        testUrl: services.preferences.networkTestUrl(defaultUrl),
+      });
       void load();
     },
     update(patch: Partial<FetchProxyFormState>) {
-      if (!disposed && !store.getState().saving && !store.getState().loading)
+      if (editable())
         store.setState((state) => ({ form: { ...state.form, ...patch } }));
     },
     async mode(mode: ProxyMode) {
       const state = store.getState();
-      if (
-        disposed ||
-        state.saving ||
-        state.loading ||
-        state.loadFailed ||
-        !state.applied ||
-        mode === state.form.mode
-      )
-        return;
+      if (!ready() || mode === state.form.mode) return;
       probeRevision++;
       store.setState({
         form: { ...state.form, mode },

@@ -17,7 +17,20 @@ export type SkillDeepLinkAccess =
   | "authenticationRequired"
   | "internalOriginRequired";
 
-const SKILL_NAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
+/** 与宿主 `is_skill_name` 一致的 kebab-case 名称；长度须小于 64。 */
+const SKILL_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/** 只接受不带用户名密码的 http(s) 地址；其它情况返回 null。 */
+function parseHttpUrl(value: string): URL | null {
+  let url: URL;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    return null;
+  }
+  if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password) return null;
+  return url;
+}
 
 /** deeplink 是整体请求：未登录时全部拒绝；外部身份携带 Origin 时也不能降级安装。 */
 export function getSkillDeepLinkAccess(
@@ -59,37 +72,14 @@ export function parseSkillDeepLink(value: string): SkillDeepLinkParseResult {
   const name = names[0].trim();
   if (name.length >= 64 || !SKILL_NAME_PATTERN.test(name)) return { kind: "invalid" };
 
-  let source: URL;
-  try {
-    source = new URL(urls[0].trim());
-  } catch {
-    return { kind: "invalid" };
-  }
-  if (
-    (source.protocol !== "http:" && source.protocol !== "https:")
-    || source.username
-    || source.password
-  ) {
-    return { kind: "invalid" };
-  }
+  const source = parseHttpUrl(urls[0]);
+  if (!source) return { kind: "invalid" };
 
   let origin: string | undefined;
   if (origins.length === 1) {
-    let parsedOrigin: URL;
-    try {
-      parsedOrigin = new URL(origins[0].trim());
-    } catch {
-      return { kind: "invalid" };
-    }
+    const parsedOrigin = parseHttpUrl(origins[0]);
     // 白名单按精确 origin 授权，不接受会在宿主规范化时被悄悄丢弃的路径或查询参数。
-    if (
-      (parsedOrigin.protocol !== "http:" && parsedOrigin.protocol !== "https:")
-      || parsedOrigin.username
-      || parsedOrigin.password
-      || parsedOrigin.pathname !== "/"
-      || parsedOrigin.search
-      || parsedOrigin.hash
-    ) {
+    if (!parsedOrigin || parsedOrigin.pathname !== "/" || parsedOrigin.search || parsedOrigin.hash) {
       return { kind: "invalid" };
     }
     origin = parsedOrigin.origin;

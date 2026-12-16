@@ -15,8 +15,8 @@ export function ColResizeHandle({
   onPointerCancel,
   ...props
 }: ColResizeHandleProps) {
-  const [hovering, setHovering] = useState(false),
-    [dragging, setDragging] = useState(false);
+  // 高亮由 CSS 的 hover 与 data-dragging 决定；拖动时指针可能已离开手柄，所以拖动态要单独记。
+  const [dragging, setDragging] = useState(false);
   const pointer = useRef<number>();
   const handle = (
     <div
@@ -25,14 +25,13 @@ export function ColResizeHandle({
       aria-orientation="vertical"
       aria-label={tooltip}
       aria-disabled={disabled || undefined}
+      data-dragging={dragging || undefined}
       className={cn(
         "change-sidebar-resize-handle group absolute inset-y-0 z-30 flex w-2 touch-none items-center",
         edge === "right" ? "right-0 justify-end" : "left-0 justify-start",
         disabled ? "cursor-default" : "cursor-col-resize",
         className,
       )}
-      onPointerEnter={() => setHovering(!disabled)}
-      onPointerLeave={() => setHovering(false)}
       onPointerDown={(event) => {
         if (disabled) return;
         if (event.button === 0) {
@@ -49,14 +48,12 @@ export function ColResizeHandle({
         if (pointer.current !== event.pointerId) return;
         pointer.current = undefined;
         setDragging(false);
-        setHovering(event.currentTarget.matches(":hover"));
         onPointerUp?.(event);
       }}
       onPointerCancel={(event) => {
         if (pointer.current !== event.pointerId) return;
         pointer.current = undefined;
         setDragging(false);
-        setHovering(false);
         onPointerCancel?.(event);
       }}
       onLostPointerCapture={(event) => {
@@ -68,13 +65,12 @@ export function ColResizeHandle({
       }}
     >
       <div className="col-resize-track h-full w-px bg-border/70" />
-      {highlight && (
+      {highlight && !disabled && (
         <div
           aria-hidden
           className={cn(
-            "col-resize-accent pointer-events-none absolute inset-y-0 w-px",
+            "pointer-events-none absolute inset-y-0 w-px bg-linear-to-b from-transparent via-foreground to-transparent opacity-0 transition-opacity duration-(--app-motion-duration) ease-(--app-motion-ease) group-hover:opacity-30 group-data-[dragging]:opacity-30",
             edge === "right" ? "right-0" : "left-0",
-            !disabled && (hovering || dragging) && "is-visible",
           )}
         />
       )}

@@ -4,7 +4,7 @@ import {
   createReviewComment,
   reviewCommentsFromTurnPayload,
   normalizeReviewDiffSelection,
-  reviewCommentSidesForDiffKind,
+  reviewCommentSideForDiffKind,
   reviewCommentsConflict,
   reviewCommentsForFileView,
   reviewCommentsForReviewView,
@@ -38,11 +38,11 @@ function comment(overrides: Partial<ReviewCommentDraft> = {}): ReviewComment {
 }
 
 test("Review 单列 gutter 为删除行使用左侧，其余源码行使用右侧", () => {
-  expect(reviewCommentSidesForDiffKind("remove")).toStrictEqual(["left"])
-  expect(reviewCommentSidesForDiffKind("add")).toStrictEqual(["right"])
-  expect(reviewCommentSidesForDiffKind("context")).toStrictEqual(["right"])
-  expect(reviewCommentSidesForDiffKind("fold")).toStrictEqual([])
-  expect(reviewCommentSidesForDiffKind("meta")).toStrictEqual([])
+  expect(reviewCommentSideForDiffKind("remove")).toBe("left")
+  expect(reviewCommentSideForDiffKind("add")).toBe("right")
+  expect(reviewCommentSideForDiffKind("context")).toBe("right")
+  expect(reviewCommentSideForDiffKind("fold")).toBeUndefined()
+  expect(reviewCommentSideForDiffKind("meta")).toBeUndefined()
 })
 
 test("Review 拖动以终点侧归一化跨侧与空位范围", () => {

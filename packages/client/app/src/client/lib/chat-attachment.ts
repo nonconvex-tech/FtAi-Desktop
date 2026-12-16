@@ -1,8 +1,5 @@
 import type { ChatAttachment, ChatAttachmentKind } from "../types"
 
-/** 作为图片发给模型的格式，与宿主接受的一致；BMP 等其余图片按普通文件附加。 */
-const NATIVE_IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "webp", "gif"])
-
 const DOCUMENT_EXTENSIONS = new Set(["doc", "docx", "odt", "pages", "rtf"])
 const SPREADSHEET_EXTENSIONS = new Set(["csv", "numbers", "ods", "tsv", "xls", "xlsm", "xlsx"])
 const PRESENTATION_EXTENSIONS = new Set(["key", "odp", "ppt", "pptx"])
@@ -18,6 +15,7 @@ const ARCHIVE_EXTENSIONS = new Set(["7z", "bz2", "dmg", "gz", "iso", "rar", "tar
 const AUDIO_EXTENSIONS = new Set(["aac", "flac", "m4a", "mp3", "ogg", "opus", "wav"])
 const VIDEO_EXTENSIONS = new Set(["avi", "m4v", "mkv", "mov", "mp4", "webm"])
 
+/** 作为图片发给模型的格式，与宿主接受的一致；BMP 等其余图片按普通文件附加。 */
 const IMAGE_MIME_TYPES: Record<string, string> = {
   png: "image/png",
   jpg: "image/jpeg",
@@ -33,11 +31,12 @@ export function fileExtension(path: string): string {
 }
 
 export function attachmentKindForPath(path: string): ChatAttachmentKind {
-  return NATIVE_IMAGE_EXTENSIONS.has(fileExtension(path)) ? "image" : "file"
+  return Object.prototype.hasOwnProperty.call(IMAGE_MIME_TYPES, fileExtension(path)) ? "image" : "file"
 }
 
 export function imageMimeTypeForPath(path: string): string | undefined {
-  return IMAGE_MIME_TYPES[fileExtension(path)]
+  const extension = fileExtension(path)
+  return Object.prototype.hasOwnProperty.call(IMAGE_MIME_TYPES, extension) ? IMAGE_MIME_TYPES[extension] : undefined
 }
 
 export type AttachmentFileCategory =

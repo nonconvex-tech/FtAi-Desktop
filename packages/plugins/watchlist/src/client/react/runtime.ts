@@ -3,8 +3,10 @@ import {
   type StockCandleAdjust,
   type StockSeries,
   type StockTradingStatus,
+  SHANGHAI_OFFSET_MILLIS,
 } from "@ftai/market-data";
 import type {
+  StockChartDrawingMagnet,
   StockChartEngine,
   StockChartPriceScaleMode,
   StockChartStyle,
@@ -103,7 +105,7 @@ export interface WatchlistState {
   /** TradingView 基座的主图画法与价格轴模式，全局一份（偏好）。 */
   chartStyle: StockChartStyle;
   priceScaleMode: StockChartPriceScaleMode;
-  drawingMagnet: import("@ftai/plugin-sdk/app").StockChartDrawingMagnet;
+  drawingMagnet: StockChartDrawingMagnet;
   drawingsHidden: boolean;
   /** 五档盘口挂单列显示挂单量（手）还是挂单金额（元），全局一份（偏好）：详情、底部面板、行情分栏同一口径。 */
   depthMeasure: DepthMeasure;
@@ -158,6 +160,7 @@ const DEPTH_MEASURE_PREFERENCE = "depthMeasure";
 const MA_INDICATORS_PREFERENCE = "maIndicators";
 export type DepthMeasure = "amount" | "volume";
 const COLUMN_CONFIG_PREFERENCE = "columns";
+const DRAWING_MAGNET_PREFERENCE = "drawingMagnet";
 /** 小窗表头里能排序的列。 */
 export const MINI_SORT_KEYS: readonly WatchlistSortKey[] = ["close", "change_rate"];
 export const CANDLE_ADJUSTS: readonly StockCandleAdjust[] = [
@@ -193,6 +196,9 @@ export function isChartStyle(value: unknown): value is StockChartStyle {
 }
 function isPriceScaleMode(value: unknown): value is StockChartPriceScaleMode {
   return value === "normal" || value === "percentage" || value === "logarithmic";
+}
+function isDrawingMagnet(value: unknown): value is StockChartDrawingMagnet {
+  return value === "off" || value === "weak" || value === "strong";
 }
 
 /**
@@ -309,8 +315,8 @@ export function createWatchlist(ports: WatchlistPorts) {
   const chartMinutes = new Map<string, number>();
   const currentMinute = () => {
     const minute = tradingMinuteOf(Date.now());
-    // dayStartMillis 是上海 0 点，加 8 小时落在 UTC 同一天，getUTCDay 即上海的星期
-    const weekday = new Date(minute.dayStartMillis + 8 * 3_600_000).getUTCDay();
+    // dayStartMillis 是上海 0 点，加上海时差落在 UTC 同一天，getUTCDay 即上海的星期
+    const weekday = new Date(minute.dayStartMillis + SHANGHAI_OFFSET_MILLIS).getUTCDay();
     return weekday === 0 || weekday === 6
       ? minute.dayStartMillis
       : minute.closeTimeMillis;
@@ -668,10 +674,9 @@ export function createWatchlist(ports: WatchlistPorts) {
             ...state.charts,
             [symbol]: only
               ? { ...state.charts[symbol]!, [only]: { status: "error" } }
-              : {
-                  twoDay: { status: "error" },
-                  weeklyDailyKline: { status: "error" },
-                },
+              : (Object.fromEntries(
+                  chartKeys.map((key) => [key, { status: "error" }]),
+                ) as RowCharts),
           },
         });
     } finally {
@@ -991,9 +996,8 @@ export function createWatchlist(ports: WatchlistPorts) {
     if (isPriceScaleMode(value) && !priceScaleModeTouched) publish({ priceScaleMode: value });
   });
   // 选择暂不开放时不读回，固定前复权；开放后同样异步读回，读回前已选过时以用户的为准，坏值忽略。
-  void ports.preferences.get("drawingMagnet", null).then(value => {
-    if (!drawingMagnetTouched && (value === "off" || value === "weak" || value === "strong"))
-      publish({ drawingMagnet: value });
+  void ports.preferences.get(DRAWING_MAGNET_PREFERENCE, null).then((value) => {
+    if (isDrawingMagnet(value) && !drawingMagnetTouched) publish({ drawingMagnet: value });
   });
   if (CANDLE_ADJUST_SELECTABLE)
     void ports.preferences.get(CANDLE_ADJUST_PREFERENCE, null).then((value) => {
@@ -1165,7 +1169,7 @@ export function createWatchlist(ports: WatchlistPorts) {
     setDrawingMagnet(drawingMagnet: WatchlistState["drawingMagnet"]) {
       drawingMagnetTouched = true;
       publish({ drawingMagnet });
-      ports.preferences.set("drawingMagnet", drawingMagnet);
+      ports.preferences.set(DRAWING_MAGNET_PREFERENCE, drawingMagnet);
     },
     setDrawingsHidden(drawingsHidden: boolean) {
       publish({ drawingsHidden });
@@ -1252,9 +1256,8 @@ export function createWatchlist(ports: WatchlistPorts) {
       publish({ miniSort });
       ports.preferences.set(MINI_SORT_PREFERENCE, miniSort);
     },
-    /** 新建后直接切到新分组。名称由界面去掉首尾空白并保证非空。 */
     /**
-     * 新建分组。标签条的「+」建完切到新组；行右键菜单「新建分组…」带上这一行的标的、留在当前列表（select: false），
+     * 新建分组。名称由界面去掉首尾空白并保证非空。标签条的「+」建完切到新组；行右键菜单「新建分组…」带上这一行的标的、留在当前列表（select: false），
      * 用户常在「全部」里连着给多只股票分组，每建一次就被带走会打断操作。
      */
     createGroup(

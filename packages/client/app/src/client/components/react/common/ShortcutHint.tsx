@@ -12,5 +12,5 @@ export function ShortcutHint({ actionId, keys, className }: { actionId?: Keybind
   const bound = useStore(app.foundation.keybindings.store, state => actionId ? state.effective.get(actionId) : undefined)
   const combo = keys ?? bound
   if (!combo) return null
-  return <kbd className={cn('inline-flex min-w-5 items-center justify-center rounded-full bg-muted px-1.5 py-0.5 font-sans text-2xs font-medium leading-none text-muted-foreground', className)}>{formatShortcut(combo)}</kbd>
+  return <kbd className={cn('inline-flex min-w-5 items-center justify-center rounded-full bg-muted px-1.5 py-0.5 font-sans text-xs font-medium leading-none text-muted-foreground', className)}>{formatShortcut(combo)}</kbd>
 }

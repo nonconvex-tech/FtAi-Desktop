@@ -21,6 +21,26 @@ function valueToText(value: unknown, maxChars: number): string {
   }
 }
 
+/** 以换行拼接若干片段，总长（含分隔符）不超过 maxChars；预算用尽后的片段被丢弃。 */
+function createBudgetedJoiner(maxChars: number) {
+  const pieces: string[] = []
+  let remaining = maxChars
+  return {
+    get remaining() {
+      return remaining
+    },
+    append(value: string) {
+      if (!value) return
+      const separatorLength = pieces.length ? 1 : 0
+      if (remaining <= separatorLength) return
+      const text = bounded(value, remaining - separatorLength)
+      pieces.push(text)
+      remaining -= text.length + separatorLength
+    },
+    text: () => pieces.join("\n"),
+  }
+}
+
 function toolItemToText(item: ChatItem, maxChars: number): string {
   const record = item as Record<string, unknown>
   const keys = [
@@ -35,21 +55,9 @@ function toolItemToText(item: ChatItem, maxChars: number): string {
     "aggregatedOutput",
     "error",
   ]
-  const pieces: string[] = []
-  let remaining = maxChars
-  for (const key of keys) {
-    if (remaining <= 0) break
-    const separatorLength = pieces.length ? 1 : 0
-    if (remaining <= separatorLength) break
-    const text = valueToText(
-      record[key],
-      Math.min(remaining - separatorLength, MAX_FIELD_ESTIMATE_CHARS),
-    )
-    if (!text) continue
-    pieces.push(text)
-    remaining -= text.length + separatorLength
-  }
-  return pieces.join("\n")
+  const joiner = createBudgetedJoiner(maxChars)
+  for (const key of keys) joiner.append(valueToText(record[key], MAX_FIELD_ESTIMATE_CHARS))
+  return joiner.text()
 }
 
 function blockToText(block: ChatBlock, maxChars: number): string {
@@ -82,28 +90,20 @@ function blockToText(block: ChatBlock, maxChars: number): string {
 }
 
 function messageToText(message: Message, maxChars: number): string {
-  const pieces: string[] = []
-  let remaining = Math.min(maxChars, MAX_MESSAGE_ESTIMATE_CHARS)
-  const append = (value: string) => {
-    if (!value || remaining <= 0) return
-    const separatorLength = pieces.length ? 1 : 0
-    if (remaining <= separatorLength) return
-    const text = bounded(value, remaining - separatorLength)
-    pieces.push(text)
-    remaining -= text.length + separatorLength
-  }
+  const joiner = createBudgetedJoiner(Math.min(maxChars, MAX_MESSAGE_ESTIMATE_CHARS))
+  const { append } = joiner
 
   append(message.role)
   if (message.blocks?.length) {
     for (const block of message.blocks) {
-      if (remaining <= 0) break
-      append(blockToText(block, remaining))
+      if (joiner.remaining <= 0) break
+      append(blockToText(block, joiner.remaining))
     }
   } else {
     append(message.content)
     append(message.reasoning ?? "")
     for (const step of message.steps ?? []) {
-      if (remaining <= 0) break
+      if (joiner.remaining <= 0) break
       append([
         step.toolName,
         step.toolLabel ?? "",
@@ -114,11 +114,11 @@ function messageToText(message: Message, maxChars: number): string {
     }
   }
   append(message.report?.markdown ?? "")
-  return pieces.join("\n")
+  return joiner.text()
 }
 
-const messageTokenCache = new WeakMap<Message, number>()
-const messageCharLengthCache = new WeakMap<Message, number>()
+/** 完整预算下的估算结果：token 数与对应的文本长度总是一起读写。 */
+const messageEstimateCache = new WeakMap<Message, { tokens: number; chars: number }>()
 
 function isWhitespaceCode(code: number): boolean {
   if (code === 0x20 || (code >= 0x09 && code <= 0x0d)) return true
@@ -148,30 +148,11 @@ export function createTokenEstimateCounter(): TokenEstimateCounter {
 
 /** 增量统计一段文本的字符构成，供流式工具参数在 O(delta) 内累计估算 token 数。 */
 export function addTextToTokenCounter(counter: TokenEstimateCounter, text: string): void {
-  for (let index = 0; index < text.length; index += 1) {
-    const code = text.charCodeAt(index)
-    if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length) {
-      const low = text.charCodeAt(index + 1)
-      if (low >= 0xdc00 && low <= 0xdfff) {
-        const codePoint = ((code - 0xd800) << 10) + (low - 0xdc00) + 0x10000
-        index += 1
-        if (isCjkCodePoint(codePoint)) counter.cjk += 1
-        else counter.other += 1
-        continue
-      }
-    }
-    if (code <= 0x20) {
-      if (code === 0x20 || (code >= 0x09 && code <= 0x0d)) counter.whitespace += 1
-      else counter.other += 1
-    } else if (code < 0x80) {
-      counter.other += 1
-    } else if (isWhitespaceCode(code)) {
-      counter.whitespace += 1
-    } else if (isCjkCodePoint(code)) {
-      counter.cjk += 1
-    } else {
-      counter.other += 1
-    }
+  for (const char of text) {
+    const codePoint = char.codePointAt(0)!
+    if (isWhitespaceCode(codePoint)) counter.whitespace += 1
+    else if (isCjkCodePoint(codePoint)) counter.cjk += 1
+    else counter.other += 1
   }
 }
 
@@ -196,18 +177,16 @@ export function estimateChatMessagesTokens(messages: readonly Message[]): number
   // 不可变历史消息按对象引用做 WeakMap 缓存，避免流式帧或打字重绘重复扫描历史文本。
   for (let index = messages.length - 1; index >= 0 && remaining > 0; index -= 1) {
     const message = messages[index]
-    const cachedTokens = messageTokenCache.get(message)
-    const cachedChars = messageCharLengthCache.get(message)
-    if (cachedTokens !== undefined && cachedChars !== undefined && cachedChars <= remaining) {
-      total += cachedTokens
-      remaining -= cachedChars
+    const cached = messageEstimateCache.get(message)
+    if (cached && cached.chars <= remaining) {
+      total += cached.tokens
+      remaining -= cached.chars
       continue
     }
     if (remaining >= MAX_MESSAGE_ESTIMATE_CHARS) {
       const text = messageToText(message, MAX_MESSAGE_ESTIMATE_CHARS)
       const tokens = estimateTextTokens(text)
-      messageTokenCache.set(message, tokens)
-      messageCharLengthCache.set(message, text.length)
+      messageEstimateCache.set(message, { tokens, chars: text.length })
       total += tokens
       remaining -= text.length
     } else {

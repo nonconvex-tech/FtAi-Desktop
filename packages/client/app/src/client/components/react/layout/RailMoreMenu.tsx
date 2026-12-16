@@ -60,19 +60,17 @@ export function RailMoreMenu({ items, active }: { items: ReturnType<typeof moreV
         <span className="min-w-0 flex-1 truncate">{t('sidebar.moreFeatures')}</span>
       </button>
     </DropdownMenuTrigger>
-    <DropdownMenuContent side="right" align="start" sideOffset={8} className="w-60 rounded-surface p-1">
+    <DropdownMenuContent side="right" align="start" sideOffset={8} className="w-60">
       {items.map(({ serial, feature, owner }) => {
         const entry = feature.view!.more!, label = entry.label()
         // 行尾的固定按钮与打开项并列：两个菜单项，方向键都能到，不嵌套按钮；不固定时按钮隐形但占位，行宽不跳。
-        // 悬停底色画在行容器上（两个菜单项各自去掉自己的高亮底色），所以图钉落在同一块底色里，不会漂到行外。
-        return <div key={serial} className="group/more-row flex items-center rounded-sm hover:bg-accent/80 has-[[data-highlighted]]:bg-accent/80">
-          <DropdownMenuItem className="min-w-0 flex-1 gap-2 data-[highlighted]:bg-transparent" onSelect={() => shell.openView(feature.id)}>
-            <entry.icon className="size-4" /><span className="min-w-0 truncate">{label}</span>{(feature.view!.internal || availability.internalMark(owner)) && <InternalUserMark />}
+        return <div key={serial} className="group/more-row flex items-stretch">
+          <DropdownMenuItem className="min-w-0 flex-1" onSelect={() => shell.openView(feature.id)}>
+            <entry.icon /><span className="min-w-0 truncate">{label}</span>{(feature.view!.internal || availability.internalMark(owner)) && <InternalUserMark />}
           </DropdownMenuItem>
           <Tooltip>
             <TooltipTrigger asChild>
-              {/* 基础件给菜单项留了 px-2 py-1.5，这里用 !p-0 收成 24px 的方钮；图标尺寸也走 [&>svg] 覆盖基础件的 size-4。 */}
-              <DropdownMenuItem className="mr-1 size-6 shrink-0 justify-center rounded-md !p-0 text-muted-foreground opacity-0 group-hover/more-row:opacity-100 group-has-[[data-highlighted]]/more-row:opacity-100 data-[highlighted]:bg-transparent hover:!bg-foreground/10 hover:text-foreground [&>svg]:size-3.5" aria-label={t('sidebar.pinFeature', { name: label })} onSelect={() => shell.railPins.pin(feature.id)}>
+              <DropdownMenuItem className="shrink-0 opacity-0 group-hover/more-row:opacity-100 group-has-[[data-highlighted]]/more-row:opacity-100" aria-label={t('sidebar.pinFeature', { name: label })} onSelect={() => shell.railPins.pin(feature.id)}>
                 <IconPin aria-hidden="true" />
               </DropdownMenuItem>
             </TooltipTrigger>
@@ -82,7 +80,7 @@ export function RailMoreMenu({ items, active }: { items: ReturnType<typeof moreV
       })}
       {application.pluginManagement && <>
         {items.length > 0 && <DropdownMenuSeparator />}
-        <DropdownMenuItem className="gap-2" onSelect={() => shell.openSettings('features')}><IconApps className="size-4" /><span>{t('settings.tabs.features')}</span></DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => shell.openSettings('features')}><IconApps /><span>{t('settings.tabs.features')}</span></DropdownMenuItem>
       </>}
     </DropdownMenuContent>
   </DropdownMenu>

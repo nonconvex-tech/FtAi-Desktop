@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useId, useState, useRef } from "react";
 import { useStore } from "zustand";
 import {
   IconAdjustments,
@@ -9,7 +9,6 @@ import {
   IconEye,
   IconEyeOff,
   IconKey,
-  IconLoader2,
   IconRefresh,
   IconShieldCheck,
   IconTrash,
@@ -28,8 +27,12 @@ import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
 import { InternalUserMark } from "./AccountSettings";
+import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
+import { EmptyState } from "../ui/EmptyState";
 import { Input } from "../ui/Input";
+import { Notice } from "../ui/Notice";
+import { Spinner } from "../ui/Spinner";
 import { Switch } from "../ui/Switch";
 import { Tooltip, TooltipTrigger, TooltipContent } from "../ui/Tooltip";
 import {
@@ -39,10 +42,6 @@ import {
   DialogTitle,
   DialogDescription,
 } from "../ui/Dialog";
-
-/** 源列表标题后的状态徽标 */
-const BADGE =
-  "inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-2xs font-medium";
 
 export function DataSourcesSettings() {
   const app = useApplication(),
@@ -56,7 +55,8 @@ export function DataSourcesSettings() {
     detail = useStore(shell.store, (state) => state.settingsDetail),
     messages = useCoreMessages(),
     { t } = messages;
-  const currentDetail = useRef(detail);
+  const fieldId = useId(),
+    currentDetail = useRef(detail);
   currentDetail.current = detail;
   const [draft, setDraft] = useState<Record<string, string>>({}),
     [show, setShow] = useState(false),
@@ -131,9 +131,7 @@ export function DataSourcesSettings() {
   };
   const error = state.error && (
     <SettingsGroup variant="plain">
-      <p role="alert" className="py-2 text-sm text-destructive">
-        {state.error}
-      </p>
+      <Notice tone="danger" title={state.error} />
     </SettingsGroup>
   );
   /** 源的服务 origin 是否已授权；无 origin 或名单未读到时为 null（未知）。 */
@@ -154,7 +152,17 @@ export function DataSourcesSettings() {
         source.auth.names.some(
           (header) => header.toUpperCase() === "FTSHARE_API_KEY",
         ),
-      ftshareSignedIn = usesFtshareAccountKey && Boolean(account?.user);
+      ftshareSignedIn = usesFtshareAccountKey && Boolean(account?.user),
+      toggleLabel = t(
+        show
+          ? "settings.dataSources.credentials.hide"
+          : "settings.dataSources.credentials.show",
+      );
+    /** 写入（values 为 null 时清除）凭证；成功后若仍停在这个源上就清空草稿。 */
+    const saveCredentials = (values: Record<string, string> | null) =>
+      void controller.credentials(source.id, values).then((saved) => {
+        if (saved && currentDetail.current === source.id) setDraft({});
+      });
     return (
       <SettingsPage
         back
@@ -201,17 +209,15 @@ export function DataSourcesSettings() {
               action={
                 <Button
                   variant="outline"
-                  size="sm"
-                  className="h-8 shrink-0 gap-2 px-3"
                   disabled={busy}
                   onClick={() => {
                     void controller.install(update);
                   }}
                 >
                   {busy ? (
-                    <IconLoader2 className="size-4 animate-spin" />
+                    <Spinner />
                   ) : (
-                    <IconDownload className="size-4" />
+                    <IconDownload />
                   )}
                   {t("settings.dataSources.market.update")}
                 </Button>
@@ -224,14 +230,12 @@ export function DataSourcesSettings() {
             action={
               <Button
                 variant="destructive"
-                size="sm"
-                className="h-8 shrink-0 gap-2 px-3"
                 disabled={busy}
                 onClick={() => {
                   void controller.uninstall(source.id);
                 }}
               >
-                <IconTrash className="size-4" />
+                <IconTrash />
                 {t("settings.dataSources.detail.uninstallAction")}
               </Button>
             }
@@ -254,11 +258,9 @@ export function DataSourcesSettings() {
               action={
                 <Button
                   variant="outline"
-                  size="sm"
-                  className="h-8 shrink-0 gap-2 px-3"
                   onClick={() => shell.openSettings("account")}
                 >
-                  <IconShieldCheck className="size-4" />
+                  <IconShieldCheck />
                   {t("settings.dataSources.credentials.sso.openAccount")}
                 </Button>
               }
@@ -282,8 +284,6 @@ export function DataSourcesSettings() {
                 action={
                   canAuthorize && (
                     <Button
-                      size="sm"
-                      className="h-8 shrink-0 gap-2 px-3"
                       disabled={state.busy.has("origin")}
                       onClick={() => {
                         setOriginError(null);
@@ -305,9 +305,9 @@ export function DataSourcesSettings() {
                       }}
                     >
                       {state.busy.has("origin") ? (
-                        <IconLoader2 className="size-4 animate-spin" />
+                        <Spinner />
                       ) : (
-                        <IconShieldCheck className="size-4" />
+                        <IconShieldCheck />
                       )}
                       {t("settings.dataSources.credentials.sso.authorize")}
                     </Button>
@@ -335,23 +335,23 @@ export function DataSourcesSettings() {
                 </p>
               ) : (
                 <>
-                  {fields.map((field) => (
-                    <div key={field} className="grid gap-1.5">
-                      <label className="text-sm font-medium leading-none">
-                        {field === BEARER_TOKEN_FIELD
+                  {fields.map((field) => {
+                    const fieldLabel =
+                        field === BEARER_TOKEN_FIELD
                           ? t("settings.dataSources.credentials.tokenLabel")
-                          : field}
+                          : field,
+                      inputId = `${fieldId}-${field}`;
+                    return (
+                    <div key={field} className="grid gap-1.5">
+                      <label htmlFor={inputId} className="text-sm font-medium leading-none">
+                        {fieldLabel}
                       </label>
                       <div className="relative">
                         <Input
+                          id={inputId}
                           type={show ? "text" : "password"}
                           autoComplete="off"
                           className="pr-10"
-                          aria-label={
-                            field === BEARER_TOKEN_FIELD
-                              ? t("settings.dataSources.credentials.tokenLabel")
-                              : field
-                          }
                           placeholder={
                             configured.includes(field)
                               ? t(
@@ -375,35 +375,26 @@ export function DataSourcesSettings() {
                           <TooltipTrigger asChild>
                             <Button
                               variant="ghost"
-                              size="icon-xs"
+                              size="icon-sm"
                               className="absolute right-1.5 top-1/2 -translate-y-1/2"
-                              aria-label={t(
-                                show
-                                  ? "settings.dataSources.credentials.hide"
-                                  : "settings.dataSources.credentials.show",
-                              )}
+                              aria-label={toggleLabel}
                               onClick={() => setShow(!show)}
                             >
                               {show ? (
-                                <IconEyeOff className="size-4" />
+                                <IconEyeOff />
                               ) : (
-                                <IconEye className="size-4" />
+                                <IconEye />
                               )}
                             </Button>
                           </TooltipTrigger>
-                          <TooltipContent side="top">
-                            {t(
-                              show
-                                ? "settings.dataSources.credentials.hide"
-                                : "settings.dataSources.credentials.show",
-                            )}
-                          </TooltipContent>
+                          <TooltipContent side="top">{toggleLabel}</TooltipContent>
                         </Tooltip>
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                   <div className="flex items-center justify-between gap-4">
-                    <p className="text-xs text-muted-foreground/70">
+                    <p className="text-xs text-muted-foreground">
                       {t(
                         fields.every((field) => configured.includes(field))
                           ? ftshareSignedIn
@@ -419,24 +410,13 @@ export function DataSourcesSettings() {
                     <div className="flex shrink-0 gap-2">
                       <Button
                         variant="outline"
-                        size="sm"
-                        className="h-8 shrink-0 gap-2 px-3"
                         disabled={credentialBusy || !configured.length}
-                        onClick={() => {
-                          void controller
-                            .credentials(source.id, null)
-                            .then((saved) => {
-                              if (saved && currentDetail.current === source.id)
-                                setDraft({});
-                            });
-                        }}
+                        onClick={() => saveCredentials(null)}
                       >
-                        <IconTrash className="size-4" />
+                        <IconTrash />
                         {t("settings.dataSources.credentials.clear")}
                       </Button>
                       <Button
-                        size="sm"
-                        className="h-8 shrink-0 gap-2 px-3"
                         disabled={
                           credentialBusy ||
                           !Object.values(draft).some((value) => value.trim())
@@ -447,18 +427,13 @@ export function DataSourcesSettings() {
                               .map(([field, value]) => [field, value.trim()])
                               .filter(([, value]) => value),
                           );
-                          void controller
-                            .credentials(source.id, values)
-                            .then((saved) => {
-                              if (saved && currentDetail.current === source.id)
-                                setDraft({});
-                            });
+                          saveCredentials(values);
                         }}
                       >
                         {credentialBusy ? (
-                          <IconLoader2 className="size-4 animate-spin" />
+                          <Spinner />
                         ) : (
-                          <IconKey className="size-4" />
+                          <IconKey />
                         )}
                         {t("settings.dataSources.credentials.save")}
                       </Button>
@@ -527,9 +502,7 @@ export function DataSourcesSettings() {
         </SettingsGroup>
       ) : !data.loading && !sources.length ? (
         <SettingsGroup variant="plain">
-          <p className="py-6 text-sm text-muted-foreground">
-            {t("settings.dataSources.empty")}
-          </p>
+          <EmptyState title={t("settings.dataSources.empty")} />
         </SettingsGroup>
       ) : (
         <SettingsGroup
@@ -545,43 +518,31 @@ export function DataSourcesSettings() {
                 description={name.description}
                 titleSuffix={
                   <>
-                    <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
+                    <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                       v{source.version}
                     </span>
                     {/* 只有内部用户看得到内部源，标记是提醒「外部用户不可见」 */}
                     {source.visibility === "internal" && <InternalUserMark />}
                     {!source.supported ? (
-                      <span className={`${BADGE} bg-warning/10 text-warning`}>
-                        {t("settings.dataSources.badges.unsupported")}
-                      </span>
+                      <Badge tone="warning">{t("settings.dataSources.badges.unsupported")}</Badge>
                     ) : (
                       !controller.enablementOf(source.id).enabled && (
-                        <span className={`${BADGE} bg-accent/60 text-muted-foreground`}>
-                          {t("settings.dataSources.badges.disabled")}
-                        </span>
+                        <Badge>{t("settings.dataSources.badges.disabled")}</Badge>
                       )
                     )}
                     {controller.updateFor(source.id) && (
-                      <span className={`${BADGE} bg-primary/10 text-primary`}>
-                        {t("settings.dataSources.badges.updateAvailable")}
-                      </span>
+                      <Badge tone="info">{t("settings.dataSources.badges.updateAvailable")}</Badge>
                     )}
                     {credentialsMissing(source) && (
-                      <span className={`${BADGE} bg-warning/10 text-warning`}>
-                        {t("settings.dataSources.badges.credentialsMissing")}
-                      </span>
+                      <Badge tone="warning">{t("settings.dataSources.badges.credentialsMissing")}</Badge>
                     )}
                     {/* 未登录时只显示「未登录 SSO」，不叠「服务地址未授权」；状态未知时都不显示 */}
                     {source.auth.type === "enterpriseSso" &&
                       (sso.sso?.connected === false ? (
-                        <span className={`${BADGE} bg-warning/10 text-warning`}>
-                          {t("settings.dataSources.badges.ssoMissing")}
-                        </span>
+                        <Badge tone="warning">{t("settings.dataSources.badges.ssoMissing")}</Badge>
                       ) : (
                         originAuthorized(source) === false && (
-                          <span className={`${BADGE} bg-warning/10 text-warning`}>
-                            {t("settings.dataSources.badges.ssoOriginMissing")}
-                          </span>
+                          <Badge tone="warning">{t("settings.dataSources.badges.ssoOriginMissing")}</Badge>
                         )
                       ))}
                   </>
@@ -589,12 +550,10 @@ export function DataSourcesSettings() {
                 action={
                   <Button
                     variant="outline"
-                    size="sm"
-                    className="h-8 shrink-0 gap-2 px-3"
                     disabled={!source.supported}
                     onClick={() => shell.setSettingsDetail(source.id)}
                   >
-                    <IconAdjustments className="size-4" />
+                    <IconAdjustments />
                     {t("settings.dataSources.manage")}
                   </Button>
                 }
@@ -606,26 +565,22 @@ export function DataSourcesSettings() {
       <SettingsGroup variant="plain">
         <div className="settings-list-actions">
           <Button
-            size="sm"
-            className="h-8 shrink-0 gap-2 px-3"
             onClick={() => controller.market(true)}
           >
-            <IconBuildingStore className="size-4" />
+            <IconBuildingStore />
             {t("settings.dataSources.market.browse")}
           </Button>
           <Button
             variant="outline"
-            size="sm"
-            className="h-8 shrink-0 gap-2 px-3"
             disabled={refreshing}
             onClick={() => {
               void controller.refresh(true);
             }}
           >
             {refreshing ? (
-              <IconLoader2 className="size-4 animate-spin" />
+              <Spinner />
             ) : (
-              <IconRefresh className="size-4" />
+              <IconRefresh />
             )}
             {t("settings.dataSources.refresh")}
           </Button>
@@ -649,7 +604,7 @@ function DataSourceMarket() {
       open={state.marketOpen}
       onOpenChange={(value) => controller.market(value)}
     >
-      <DialogContent className="max-w-xl">
+      <DialogContent size="lg">
         <DialogHeader>
           <DialogTitle>{t("settings.dataSources.market.title")}</DialogTitle>
           <DialogDescription>
@@ -663,7 +618,7 @@ function DataSourceMarket() {
             aria-label={t("settings.dataSources.market.loading")}
             className="flex items-center justify-center py-6 text-muted-foreground"
           >
-            <IconLoader2 className="size-5 animate-spin" />
+            <Spinner size="md" />
           </div>
         ) : failed && !entries.length ? (
           <div className="flex flex-col items-center gap-3 py-5">
@@ -672,27 +627,20 @@ function DataSourceMarket() {
             </p>
             <Button
               variant="outline"
-              size="sm"
-              className="h-8 gap-2 px-3"
               onClick={() => {
                 void controller.loadMarket(true);
               }}
             >
-              <IconRefresh className="size-4" />
+              <IconRefresh />
               {t("settings.dataSources.market.retry")}
             </Button>
           </div>
         ) : !entries.length ? (
-          <p className="py-5 text-center text-sm text-muted-foreground">
-            {t("settings.dataSources.market.empty")}
-          </p>
+          <EmptyState title={t("settings.dataSources.market.empty")} />
         ) : (
           // 两侧 4px 留白让行内按钮的聚焦环不被滚动区裁掉。
           <div className="-mx-1 max-h-[60vh] overflow-y-auto px-1">
-            <div
-              role="list"
-              className="divide-y divide-border/60 rounded-surface-inner border border-border/70 bg-card"
-            >
+            <SettingsGroup>
               {entries.map((entry) => {
                 // 展示要装的版本；没有能装的版本时展示最新的（它的 minAppVersion 就是「需升级」的原因）
                 const shown =
@@ -723,92 +671,73 @@ function DataSourceMarket() {
                     .filter(Boolean)
                     .join(" · ");
                 return (
-                  <div
+                  <SettingsRow
                     key={entry.id}
-                    role="listitem"
-                    className="flex items-center gap-3 px-3 py-2.5"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <span className="min-w-0 truncate text-sm font-medium">
-                          {name.name}
-                        </span>
-                        <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
+                    title={name.name}
+                    description={description}
+                    titleSuffix={
+                      <>
+                        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                           v{shown.version}
                         </span>
                         {shown.visibility === "internal" && <InternalUserMark />}
-                      </div>
-                      {description && (
-                        <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
-                          {description}
-                        </p>
-                      )}
-                      {origin && (
-                        <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
-                          {t("settings.dataSources.market.ssoOriginHint", {
-                            origin,
-                          })}
-                        </p>
-                      )}
-                    </div>
-                    {/* 客户端装不上 / 已安装且无更新：只读状态文本，与按钮同高保持行高一致 */}
-                    {entry.status === "incompatible" ? (
-                      <span
-                        title={
-                          shown.minAppVersion
-                            ? t("settings.dataSources.market.requiresVersion", {
-                                version: shown.minAppVersion,
-                                current: __APP_VERSION__,
-                              })
-                            : undefined
-                        }
-                        className="inline-flex h-8 shrink-0 items-center gap-1.5 px-3 text-xs text-muted-foreground"
-                      >
-                        <IconCircleArrowUp className="size-3.5" />
-                        {t("settings.dataSources.market.requiresUpdate")}
-                      </span>
-                    ) : entry.status === "installed" ? (
-                      <span className="inline-flex h-8 shrink-0 items-center gap-1.5 px-3 text-xs text-muted-foreground">
-                        <IconCheck className="size-3.5" />
-                        {t("settings.dataSources.market.installed")}
-                      </span>
-                    ) : (
-                      <Button
-                        variant={
-                          entry.status === "updateAvailable" ? "outline" : "default"
-                        }
-                        size="sm"
-                        className="h-8 shrink-0 gap-2 px-3"
-                        disabled={busy}
-                        onClick={() => {
-                          void controller.install(entry, origin ? [origin] : []);
-                        }}
-                      >
-                        {busy ? (
-                          <IconLoader2 className="size-4 animate-spin" />
-                        ) : (
-                          <IconDownload className="size-4" />
-                        )}
-                        {t(
-                          entry.status === "updateAvailable"
-                            ? "settings.dataSources.market.update"
-                            : origin
-                              ? "settings.dataSources.market.installAndAuthorize"
-                              : "settings.dataSources.market.install",
-                        )}
-                      </Button>
+                      </>
+                    }
+                    action={
+                      entry.status === "incompatible" ? (
+                        <span
+                          title={
+                            shown.minAppVersion
+                              ? t("settings.dataSources.market.requiresVersion", {
+                                  version: shown.minAppVersion,
+                                  current: __APP_VERSION__,
+                                })
+                              : undefined
+                          }
+                          className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
+                        >
+                          <IconCircleArrowUp className="size-3.5" />
+                          {t("settings.dataSources.market.requiresUpdate")}
+                        </span>
+                      ) : entry.status === "installed" ? (
+                        <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                          <IconCheck className="size-3.5" />
+                          {t("settings.dataSources.market.installed")}
+                        </span>
+                      ) : (
+                        <Button
+                          variant={
+                            entry.status === "updateAvailable" ? "outline" : "default"
+                          }
+                          disabled={busy}
+                          onClick={() => {
+                            void controller.install(entry, origin ? [origin] : []);
+                          }}
+                        >
+                          {busy ? <Spinner /> : <IconDownload />}
+                          {t(
+                            entry.status === "updateAvailable"
+                              ? "settings.dataSources.market.update"
+                              : origin
+                                ? "settings.dataSources.market.installAndAuthorize"
+                                : "settings.dataSources.market.install",
+                          )}
+                        </Button>
+                      )
+                    }
+                  >
+                    {origin && (
+                      <p className="text-xs text-muted-foreground">
+                        {t("settings.dataSources.market.ssoOriginHint", { origin })}
+                      </p>
                     )}
-                  </div>
+                  </SettingsRow>
                 );
               })}
-            </div>
+            </SettingsGroup>
           </div>
         )}
-        {state.error && (
-          <p role="alert" className="text-sm text-destructive">
-            {state.error}
-          </p>
-        )}
+        {state.error && <Notice tone="danger" title={state.error} />}
       </DialogContent>
     </Dialog>
   );

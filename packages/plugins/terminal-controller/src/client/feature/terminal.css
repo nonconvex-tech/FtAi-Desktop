@@ -53,23 +53,23 @@
 
 .terminal-host .xterm {
   height: 100%;
-  /* 全局 `* { cursor: default !important }` 压掉了 xterm.css 的光标三态，这里按同样权重逐态
+  /* 应用的全局 `* { cursor: default }` 会盖住 xterm.css 的光标三态，这里带上 .terminal-host 逐态
      恢复：文本区 text；TUI 开启鼠标上报后 default（点击归 TUI，不再是选区语义）；悬停链接
      pointer（写在最后，鼠标模式下悬停链接仍显示手型）。 */
-  cursor: text !important;
+  cursor: text;
 }
 
 .terminal-host .xterm.enable-mouse-events {
-  cursor: default !important;
+  cursor: default;
 }
 
 .terminal-host .xterm.column-select.focus {
-  cursor: crosshair !important;
+  cursor: crosshair;
 }
 
 .terminal-host .xterm.xterm-cursor-pointer,
 .terminal-host .xterm .xterm-cursor-pointer {
-  cursor: pointer !important;
+  cursor: pointer;
 }
 
 .terminal-host .xterm:not(.allow-transparency) .xterm-viewport {
@@ -77,7 +77,7 @@
      `.xterm:not(.allow-transparency) .xterm-viewport` 与三层 class 同权重，这里照抄它再多一层
      class，不依赖与 xterm.css 的加载先后。 */
   background-color: var(--terminal-bg);
-  cursor: default !important;
+  cursor: default;
 }
 
 .terminal-host .xterm-accessibility-tree,

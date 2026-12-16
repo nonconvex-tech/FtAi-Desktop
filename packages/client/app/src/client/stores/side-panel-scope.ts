@@ -8,8 +8,19 @@ export type PanelScope =
   | { kind: "chat"; sessionId: string }
   | { kind: "feature"; id: string };
 
+const CHAT_SCOPE_PREFIX = "chat:";
+
 export function chatScopeKey(sessionId: string): string {
-  return `chat:${sessionId}`;
+  return `${CHAT_SCOPE_PREFIX}${sessionId}`;
+}
+
+export function isChatScope(key: string): boolean {
+  return key.startsWith(CHAT_SCOPE_PREFIX);
+}
+
+/** 作用域的所有者：聊天作用域是会话 id，功能作用域是键本身（与标签的 ownerId 同一口径）。 */
+export function ownerOfScope(key: string): string {
+  return isChatScope(key) ? key.slice(CHAT_SCOPE_PREFIX.length) : key;
 }
 
 /**
@@ -38,10 +49,7 @@ export function sidePanelScopeKey(scope: PanelScope): string {
  *   `aiqa:home`），丢弃。
  */
 export function normalizeScopeKey(rawKey: string): string | null {
-  if (
-    rawKey.startsWith("chat:")
-    || rawKey.startsWith("feature:")
-  ) return rawKey;
+  if (isChatScope(rawKey) || rawKey.startsWith("feature:")) return rawKey;
   if (rawKey.endsWith(LEGACY_FEATURE_SCOPE_SUFFIX)) {
     return featureScopeKey(rawKey.slice(0, -LEGACY_FEATURE_SCOPE_SUFFIX.length));
   }

@@ -5,11 +5,11 @@ import { cn } from '@/lib/utils'
 export interface SearchInputProps extends Omit<ComponentPropsWithoutRef<'input'>, 'size'> {
   /**
    * 视觉形态：
-   * - `pill`（默认）：全胶囊软凹槽（常态无硬边，聚焦转清晰输入面；适合域 C 工具栏与密集视图）
-   * - `surface`：柔和圆角实体面（适合域 B 配置页、能力中心与弹窗搜索）
+   * - `pill`（默认）：全胶囊软凹槽，适合域 C 工具栏与密集视图
+   * - `surface`：柔和圆角实体面，适合域 B 配置页、能力中心与弹窗搜索
    */
   variant?: 'pill' | 'surface'
-  /** 高度档位：`sm`（28px，工具栏默认）或 `md`（36px，页面/弹窗搜索）。 */
+  /** 高度档位：`sm`（工具栏默认）或 `md`（页面/弹窗搜索）。 */
   size?: 'sm' | 'md'
   /** 便捷值变更回调，可与原生 `onChange` 并存。 */
   onValueChange?: (value: string) => void
@@ -72,7 +72,7 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(functi
         disabled={disabled}
         onChange={handleChange}
         className={cn(
-          'ui-search-input soft-ring focus-visible:soft-ring-active',
+          'ui-search-input focus-ring',
           hasClear && 'has-clear',
           className,
         )}
@@ -80,7 +80,7 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(functi
       {hasClear && (
         <button
           type="button"
-          className="ui-search-clear soft-ring focus-visible:soft-ring-active"
+          className="ui-search-clear focus-ring"
           aria-label={clearLabel}
           onClick={handleClear}
         >

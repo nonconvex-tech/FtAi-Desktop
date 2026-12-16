@@ -1,14 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useStore } from "zustand";
-import { IconAlertTriangle, IconLoader2 } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { DANGEROUS_CAPABILITIES, capabilityMessageKey, grantsForUser, sortedCapabilities } from "@/lib/plugin-capabilities";
-import { cn } from "@/lib/utils";
 import type { PublishedPlugin } from "@/services/plugin-manager.service";
 import type { Capability, GrantRequest } from "@/services/plugin-trust.service";
 import type { ReactPluginTrust } from "@/stores/react/plugin-trust";
+import { SettingsRow } from "../settings/SettingsRow";
+import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
+import { Checkbox } from "../ui/Checkbox";
 import {
   Dialog,
   DialogContent,
@@ -17,6 +18,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../ui/Dialog";
+import { Notice } from "../ui/Notice";
+import { Spinner } from "../ui/Spinner";
 
 /**
  * 插件声明的能力（docs/plugins/capabilities.md）在界面上的三处：详情页的「能力」一节、安装确认里的清单，以及按包名
@@ -97,57 +100,45 @@ function Capabilities({
   return (
     <div className="grid gap-2">
       {capabilities === null ? (
-        <p className="text-sm leading-6 text-muted-foreground">{t("capabilityCenter.tsPlugins.capabilities.undeclared")}</p>
+        <p className="text-sm text-muted-foreground">{t("capabilityCenter.tsPlugins.capabilities.undeclared")}</p>
       ) : capabilities.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t("capabilityCenter.tsPlugins.capabilities.none")}</p>
       ) : (
-        // 统一使用 16px 纯白现代卡片承载能力清单，与详情页其他分区和弹窗内嵌列表保持一致。
         <ul className="settings-card">
           {sortedCapabilities(capabilities).map((capability) => {
             const key = capabilityMessageKey(capability);
             const dangerous = DANGEROUS_CAPABILITIES.has(capability);
             const allowed = dangerous && !!granted?.(capability);
             return (
-              <li key={capability} className="flex items-center gap-3 px-4.5 py-3">
-                <div className="min-w-0 flex-1">
-                  <p className="cap-row-title">{capabilityLabel(capability, t)}</p>
-                  {key && (
-                    <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
-                      {t(`capabilityCenter.tsPlugins.capabilities.descriptions.${key}`)}
-                    </p>
-                  )}
-                </div>
-                {dangerous && (
-                  <span
-                    className={cn(
-                      "shrink-0 rounded-full px-2 py-0.5 text-2xs font-medium",
-                      allowed ? "bg-success/10 text-success" : "bg-warning/10 text-warning",
-                    )}
-                  >
-                    {t(
-                      allowed
-                        ? "capabilityCenter.tsPlugins.capabilities.allowed"
-                        : "capabilityCenter.tsPlugins.capabilities.asks",
-                    )}
-                  </span>
-                )}
-                {allowed && onRevoke && (
-                  <Button
-                    variant="outline"
-                    size="xs"
-                    className="shrink-0"
-                    disabled={busy}
-                    onClick={() => onRevoke(capability)}
-                  >
-                    {t("capabilityCenter.tsPlugins.capabilities.revoke")}
-                  </Button>
-                )}
+              <li key={capability}>
+                <SettingsRow
+                  title={capabilityLabel(capability, t)}
+                  description={key ? t(`capabilityCenter.tsPlugins.capabilities.descriptions.${key}`) : undefined}
+                  action={
+                    <>
+                      {dangerous && (
+                        <Badge tone={allowed ? "success" : "warning"}>
+                          {t(
+                            allowed
+                              ? "capabilityCenter.tsPlugins.capabilities.allowed"
+                              : "capabilityCenter.tsPlugins.capabilities.asks",
+                          )}
+                        </Badge>
+                      )}
+                      {allowed && onRevoke && (
+                        <Button variant="outline" size="xs" disabled={busy} onClick={() => onRevoke(capability)}>
+                          {t("capabilityCenter.tsPlugins.capabilities.revoke")}
+                        </Button>
+                      )}
+                    </>
+                  }
+                />
               </li>
             );
           })}
         </ul>
       )}
-      <p className="text-xs leading-5 text-muted-foreground">{t("capabilityCenter.tsPlugins.capabilities.boundary")}</p>
+      <p className="text-xs text-muted-foreground">{t("capabilityCenter.tsPlugins.capabilities.boundary")}</p>
     </div>
   );
 }
@@ -174,7 +165,8 @@ export function InstallPluginDialog({
   onConfirm(): void;
 }) {
   const { t, locale } = useCoreMessages(),
-    [understood, setUnderstood] = useState(false);
+    [understood, setUnderstood] = useState(false),
+    understoodId = useId();
   const rows = offMarket && published
     ? [
         [t("capabilityCenter.tsPlugins.package"), name],
@@ -193,27 +185,29 @@ export function InstallPluginDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent className="max-w-md">
+      <DialogContent>
         <DialogHeader>
           <DialogTitle>
             {offMarket
               ? t("capabilityCenter.tsPlugins.offMarket.title")
               : t("settings.pluginManager.confirmInstall.title", { name })}
           </DialogTitle>
-          <DialogDescription asChild>
-            {offMarket ? (
-              <div className="flex items-start gap-2 rounded-lg bg-warning/10 px-3 py-2 text-sm text-warning">
-                <IconAlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
-                <span>{t("capabilityCenter.tsPlugins.offMarket.warning")}</span>
-              </div>
-            ) : (
-              <p>{t("settings.pluginManager.confirmInstall.description")}</p>
-            )}
-          </DialogDescription>
+          {offMarket ? (
+            <Notice
+              tone="warning"
+              title={
+                <DialogDescription asChild className="text-foreground">
+                  <span>{t("capabilityCenter.tsPlugins.offMarket.warning")}</span>
+                </DialogDescription>
+              }
+            />
+          ) : (
+            <DialogDescription>{t("settings.pluginManager.confirmInstall.description")}</DialogDescription>
+          )}
         </DialogHeader>
         {offMarket && published === undefined && (
           <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
-            <IconLoader2 className="size-3.5 animate-spin" />
+            <Spinner />
             {t("capabilityCenter.tsPlugins.offMarket.loading")}
           </p>
         )}
@@ -234,15 +228,12 @@ export function InstallPluginDialog({
           </div>
         )}
         {offMarket && (
-          <label className="flex cursor-pointer items-start gap-2.5 text-sm">
-            <input
-              type="checkbox"
-              className="soft-ring mt-0.5 size-4 shrink-0 cursor-pointer rounded-sm accent-primary focus-visible:soft-ring-active"
-              checked={understood}
-              onChange={(event) => setUnderstood(event.target.checked)}
-            />
-            <span>{t("capabilityCenter.tsPlugins.offMarket.understood")}</span>
-          </label>
+          <div className="flex items-start gap-2.5 text-sm">
+            <Checkbox id={understoodId} checked={understood} onCheckedChange={setUnderstood} />
+            <label htmlFor={understoodId}>
+              {t("capabilityCenter.tsPlugins.offMarket.understood")}
+            </label>
+          </div>
         )}
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>
@@ -269,14 +260,13 @@ export function GrantRequestPrompt() {
 }
 
 /** 请求的标题与说明：切到完全访问写明是哪个对话，FTShare 令牌写明会以用户的账号访问、消耗套餐额度。 */
-function useRequestText(request: GrantRequest | undefined): { title: string; description: string } | null {
-  const app = useApplication(),
-    { t } = useCoreMessages();
-  if (!request) return null;
+function requestText(request: GrantRequest, app: ReturnType<typeof useApplication>, t: Translate) {
   if (request.capability === "ftshare.token") {
     return {
       title: t("capabilityCenter.tsPlugins.ftshareToken.title"),
-      description: t("capabilityCenter.tsPlugins.ftshareToken.description", { plugin: request.plugin }),
+      description: t("capabilityCenter.tsPlugins.ftshareToken.description", {
+        plugin: request.plugin,
+      }),
     };
   }
   const session =
@@ -284,17 +274,21 @@ function useRequestText(request: GrantRequest | undefined): { title: string; des
     t("capabilityCenter.tsPlugins.fullAccess.untitled");
   return {
     title: t("capabilityCenter.tsPlugins.fullAccess.title"),
-    description: t("capabilityCenter.tsPlugins.fullAccess.description", { plugin: request.plugin, session }),
+    description: t("capabilityCenter.tsPlugins.fullAccess.description", {
+      plugin: request.plugin,
+      session,
+    }),
   };
 }
 
 function GrantRequestDialog({ access }: { access: ReactPluginTrust }) {
-  const { t } = useCoreMessages(),
+  const app = useApplication(),
+    { t } = useCoreMessages(),
     request = useStore(access.store, (state) => state.requests[0]),
-    answering = useStore(access.store, (state) => state.answering),
-    text = useRequestText(request);
-  if (!request || !text) return null;
-  const busy = answering === request.id;
+    answering = useStore(access.store, (state) => state.answering);
+  if (!request) return null;
+  const text = requestText(request, app, t),
+    busy = answering === request.id;
   return (
     <Dialog
       open
@@ -302,7 +296,7 @@ function GrantRequestDialog({ access }: { access: ReactPluginTrust }) {
         if (!open && !busy) void access.answer(request.id, "deny");
       }}
     >
-      <DialogContent className="max-w-md">
+      <DialogContent>
         <DialogHeader>
           <DialogTitle>{text.title}</DialogTitle>
           <DialogDescription>{text.description}</DialogDescription>

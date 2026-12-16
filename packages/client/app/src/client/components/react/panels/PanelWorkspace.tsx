@@ -34,7 +34,8 @@ import { isMac } from '@/lib/platform-info'
 import type { WorkspaceView } from '../layout/workspace-view'
 import { TabContent } from './TabContent'
 import { TabsBar, TAB_DRAG_TYPE } from './TabsBar'
-import { PanelControls } from './PanelControls'
+import { IconX } from '@tabler/icons-react'
+import { PanelAction, PanelControls } from './PanelControls'
 import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogFooter } from '../ui/Dialog'
 import { Button } from '../ui/Button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
@@ -111,7 +112,7 @@ export const SplitToolbar = memo(function SplitToolbar({ view, children }: { vie
     '--react-header-panel-width': `${columns.changePanelWidth}px`,
     '--react-header-main-width': `${columns.chatWidth}px`,
     '--react-header-inset': isMac
-      ? 'max(0px, calc(var(--app-shell-window-navigation-end) - var(--app-shell-rail-width) - var(--app-shell-context-width)))'
+      ? 'max(0px, calc(var(--app-shell-window-navigation-end) - var(--app-shell-context-width)))'
       : '0px'
   } as CSSProperties
   // macOS 顶栏在横向窗口栏中伸展；其他平台位于纵向主列，不能分走正文高度。
@@ -171,6 +172,15 @@ function css(name: string, fallback: number) {
     return n
   }
   return fallback
+}
+
+function dockBounds(workspaceHeight: number) {
+  return resolveDockHeightBounds({
+    workspaceHeight,
+    configuredMin: css('--bottom-dock-min-height', 120),
+    chatMin: css('--bottom-dock-chat-min-height', 240),
+    maxRatio: css('--bottom-dock-max-ratio', 0.6)
+  })
 }
 
 /**
@@ -464,6 +474,7 @@ export function PanelWorkspace({
     open = state.available && scope.open,
     full = open && state.fullView,
     left = open && !full && state.contentSide === 'left',
+    dragging = state.dragging,
     bottom = state.available && state.bottomAvailable && scope.bottomOpen && !!scope.bottom.length,
     liveWidth = state.width || panels.store.getState().width,
     liveHeight = state.height || panels.store.getState().height
@@ -471,12 +482,7 @@ export function PanelWorkspace({
   // 保留原宽度排版与滚动位置，切回时不重排；设置打开时整个工作区已由 AppShell 移出可视区。
   const mainCovered = full && !state.mainViewActive,
     contentVisible = !hidden && open && !(full && state.mainViewActive)
-  const bounds = resolveDockHeightBounds({
-    workspaceHeight: Math.max(0, liveHeight),
-    configuredMin: css('--bottom-dock-min-height', 120),
-    chatMin: css('--bottom-dock-chat-min-height', 240),
-    maxRatio: css('--bottom-dock-max-ratio', 0.6)
-  })
+  const bounds = dockBounds(Math.max(0, liveHeight))
   const dockHeight = clampDockHeight(state.dockHeight || panels.store.getState().dockHeight, bounds),
     height = bottom ? dockHeight : 0
   const leaving = usePanelMotion(
@@ -573,7 +579,7 @@ export function PanelWorkspace({
       const s = panels.store.getState(),
         p = panels.current(),
         surface = s.focusedSurface === 'bottom' && p.bottomOpen ? 'bottom' : 'side',
-        id = p[(surface + 'Active') as 'sideActive' | 'bottomActive']
+        id = surface === 'bottom' ? p.bottomActive : p.sideActive
       if (shortcut === 'new-tab') panels.openBrowser(surface, id ?? undefined)
       else if (shortcut === 'reopen-closed-tab') panels.reopen()
       else if (shortcut === 'close-other-tabs') {
@@ -708,7 +714,9 @@ export function PanelWorkspace({
                 <TabsBar surface="bottom" />
               </div>
               <div className="page-toolbar-actions">
-                <PanelControls bottom />
+                <PanelAction label={t('bottomDock.collapse')} onClick={panels.toggleBottom} side="top">
+                  <IconX />
+                </PanelAction>
               </div>
             </div>
             <div
@@ -743,10 +751,7 @@ export function PanelWorkspace({
                 ? {
                     left: 0,
                     right: 0,
-                    top:
-                      liveHeight -
-                      (exiting ? leaving.bottom!.dockHeight : dockHeight) +
-                      css('--page-toolbar-panel-height', 40),
+                    top: `calc(100% - ${exiting ? leaving.bottom!.dockHeight : dockHeight}px + var(--page-toolbar-panel-height))`,
                     bottom: 0
                   }
                 : exiting
@@ -779,14 +784,12 @@ export function PanelWorkspace({
       {((contentVisible && !full) || state.resizing) && <ResizeHandle edge={left ? 'right' : 'left'} />}
       {/* 跨面板落点（VS Code DropOverlay 的简化版）：只盖另一个可见面板标签条以下的内容区；
           画在常驻层与 webview 之上，拖到网页上方也能命中。 */}
-      {state.dragging && (
-        <>
-          {(['side', 'bottom'] as const)
+      {dragging &&
+        (['side', 'bottom'] as const)
             .filter(
               (surface) =>
-                !!state.dragging &&
-                state.dragging.surface !== surface &&
-                panels.canMove(state.dragging.id, surface) &&
+                dragging.surface !== surface &&
+                panels.canMove(dragging.id, surface) &&
                 (surface === 'side' ? contentVisible : bottom)
             )
             .map((surface) => (
@@ -800,7 +803,7 @@ export function PanelWorkspace({
                         left: 0,
                         right: 0,
                         bottom: 0,
-                        height: Math.max(0, dockHeight - css('--page-toolbar-panel-height', 40))
+                        height: `max(0px, calc(${dockHeight}px - var(--page-toolbar-panel-height)))`
                       }
                     : {
                         top: 0,
@@ -810,12 +813,10 @@ export function PanelWorkspace({
                       }
                 }
                 onDragOver={(e) => over(e, surface)}
-                onDragLeave={() => panels.dropTarget(null)}
+                onDragLeave={clearDropTarget}
                 onDrop={(e) => drop(e, surface)}
               />
             ))}
-        </>
-      )}
       <Dialog
         open={state.closePrompt.length > 0}
         onOpenChange={(open) => {
@@ -907,6 +908,8 @@ const PanelBody = memo(function PanelBody({
  * 侧栏把手只给热区与渐变高亮，静态分界线由内容层绘制，
  * 不接收键盘焦点；底部把手可聚焦并用方向键调高。
  */
+/** 侧栏把手的热区宽度，位置计算与样式共用。 */
+const SIDE_HANDLE_WIDTH = 8
 const ResizeHandle = memo(function ResizeHandle({
   bottom = false,
   edge = 'left'
@@ -932,7 +935,11 @@ const ResizeHandle = memo(function ResizeHandle({
           available: s.available,
           fullView: s.fullView,
           open: currentScope?.open ?? false,
-          bottomOpen: currentScope?.bottomOpen ?? false,
+          dockOpen:
+            s.available &&
+            s.bottomAvailable &&
+            (currentScope?.bottomOpen ?? false) &&
+            (currentScope?.bottom.length ?? 0) > 0,
           minWidth:
             activeTab && 'registration' in activeTab
               ? activeTab.registration.feature.sidePanelTab?.minWidth
@@ -957,12 +964,7 @@ const ResizeHandle = memo(function ResizeHandle({
       last: number
     } | null>(null),
     [dragging, setDragging] = useState(false)
-  const bounds = resolveDockHeightBounds({
-    workspaceHeight: state.height,
-    configuredMin: css('--bottom-dock-min-height', 120),
-    chatMin: css('--bottom-dock-chat-min-height', 240),
-    maxRatio: css('--bottom-dock-max-ratio', 0.6)
-  })
+  const bounds = dockBounds(state.height)
   const value = bottom ? clampDockHeight(state.dockHeight, bounds) : columns.changePanelWidth,
     min = bottom ? bounds.min : columns.changePanelMinWidth,
     max = bottom ? bounds.max : columns.changePanelMaxWidth,
@@ -1057,7 +1059,7 @@ const ResizeHandle = memo(function ResizeHandle({
       aria-valuemax={Math.round(max)}
       aria-valuenow={Math.round(value)}
       tabIndex={0}
-      className="bottom-dock-resize-handle soft-ring focus-visible:soft-ring-active"
+      className="bottom-dock-resize-handle focus-ring"
       data-dragging={dragging}
       style={{
         position: 'fixed',
@@ -1085,16 +1087,17 @@ const ResizeHandle = memo(function ResizeHandle({
       data-variant="workspace"
       data-dragging={dragging}
       className={
-        'react-panel-resize-handle change-sidebar-resize-handle group absolute inset-y-0 z-30 flex w-2 touch-none cursor-col-resize items-center ' +
+        'react-panel-resize-handle change-sidebar-resize-handle group flex touch-none cursor-col-resize items-center ' +
         (edge === 'right' ? 'justify-end' : 'justify-start')
       }
       style={{
         position: 'fixed',
+        width: SIDE_HANDLE_WIDTH,
         left:
-          state.left + (edge === 'right' ? columns.changePanelWidth - 8 : columns.chatWidth),
+          state.left +
+          (edge === 'right' ? columns.changePanelWidth - SIDE_HANDLE_WIDTH : columns.chatWidth),
         top: state.top,
-        height: state.height - (panels.current().bottomOpen ? state.dockHeight : 0),
-        bottom: 'auto',
+        height: state.height - (state.dockOpen ? state.dockHeight : 0),
         zIndex: 45
       }}
       {...pointer}

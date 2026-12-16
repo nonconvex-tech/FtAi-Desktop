@@ -5,6 +5,7 @@
  */
 import type { SkillInstallSource, SkillIssue, SkillList } from "@/types/host/skills";
 import type { AsyncControlOptions } from "@/lib/async-control";
+import { createChangeFeed } from "@/lib/utils";
 import { ftaiFiles } from "./rust/files.rust";
 import { RustHostError } from "./rust/rust-client";
 import { ftaiSkills } from "./rust/skills.rust";
@@ -20,22 +21,7 @@ export type { SkillEntry, SkillInstallSource, SkillIssue, SkillIssueCode, SkillL
  * - 开关：`stateUnreadable`（`skills.json` 读不了，`detail` 原样显示）、`writeFailed`；
  * - `failed`：其余失败（连接断开等），`detail` 是说明。
  */
-export type SkillErrorCode =
-  | "sourceInvalid"
-  | "sourceNotDirectory"
-  | "sourceTooLarge"
-  | "sourceUnreadable"
-  | "documentMissing"
-  | "multipleSkills"
-  | "invalidFolderName"
-  | "invalidSkill"
-  | "conflict"
-  | "symlinkUnsupported"
-  | "writeFailed"
-  | "notUninstallable"
-  | "notFound"
-  | "stateUnreadable"
-  | "failed";
+export type SkillErrorCode = (typeof CODES)[keyof typeof CODES] | "failed";
 
 export class SkillError extends Error {
   constructor(
@@ -49,8 +35,8 @@ export class SkillError extends Error {
   }
 }
 
-// 错误码与 details 的键照 0.12；认不出的码落到 `failed`
-const CODES: Record<string, SkillErrorCode> = {
+// 错误码与 details 的键照 0.12；认不出的码落到 `failed`。错误码类型由这张表推出，只维护这一份
+const CODES = {
   "ftai-skills/source-invalid": "sourceInvalid",
   "ftai-skills/source-not-directory": "sourceNotDirectory",
   "ftai-skills/source-too-large": "sourceTooLarge",
@@ -65,13 +51,13 @@ const CODES: Record<string, SkillErrorCode> = {
   "ftai-skills/not-uninstallable": "notUninstallable",
   "ftai-skills/not-found": "notFound",
   "ftai-skills/state-unreadable": "stateUnreadable",
-};
+} as const;
 
 /** 宿主的失败翻成 {@link SkillError}：说明取 `details.reason`，其次 `details.detail`，都没有时用宿主的说明。 */
 function fail(code: string, message: string, details: unknown): never {
   const known = details as { reason?: unknown; detail?: unknown; issue?: unknown } | undefined;
   const detail = typeof known?.reason === "string" ? known.reason : typeof known?.detail === "string" ? known.detail : message;
-  throw new SkillError(CODES[code] ?? "failed", detail, typeof known?.issue === "string" ? known.issue as SkillIssue["code"] : undefined);
+  throw new SkillError((CODES as Record<string, SkillErrorCode>)[code] ?? "failed", detail, typeof known?.issue === "string" ? known.issue as SkillIssue["code"] : undefined);
 }
 
 /** 只翻译宿主的失败，撤销等其余异常原样抛出。 */
@@ -84,26 +70,11 @@ async function rescue<T>(pending: Promise<T>): Promise<T> {
   }
 }
 
-const handlers = new Set<() => void>();
-
-function subscribe(handler: () => void): () => void {
-  handlers.add(handler);
-  return () => { handlers.delete(handler); };
-}
-
-let watching = false;
-
 /**
  * 第一个订阅者到来时常驻订阅，之后一直跟随。宿主重启后 `rustWatch` 自动重订，宿主每次订阅先推一次 changed，
  * 订阅方因此重新读列表。
  */
-function watch(): void {
-  if (watching) return;
-  watching = true;
-  ftaiSkills.watch(() => {
-    for (const handler of handlers) handler();
-  });
-}
+const subscribeChanges = createChangeFeed((notify) => { ftaiSkills.watch(notify); });
 
 export const skillService = {
   /**
@@ -137,8 +108,6 @@ export const skillService = {
 
   /** 宿主推送的变化（收到后重读列表）；返回取消订阅。 */
   onChanged(handler: () => void): () => void {
-    const unsubscribe = subscribe(handler);
-    watch();
-    return unsubscribe;
+    return subscribeChanges(handler);
   },
 };

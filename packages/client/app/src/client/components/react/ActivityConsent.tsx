@@ -20,7 +20,7 @@ function ActivityDetails() {
   ] as const
   return <HoverCard open={open} onOpenChange={setOpen} openDelay={200} closeDelay={140}>
     <HoverCardTrigger asChild onFocus={event => { event.preventDefault(); setOpen(true) }}>
-      <Button variant="ghost" size="xs" className="-ml-2 gap-1 px-2 text-muted-foreground" aria-describedby={id}
+      <Button variant="ghost" size="xs" className="-ml-2" aria-describedby={id}
         onClick={() => setOpen(true)} onPointerDown={event => { if (event.pointerType === 'touch') setOpen(true) }}>
         <IconInfoCircle aria-hidden="true" />{t('settings.general.activity.details')}
       </Button>
@@ -28,7 +28,7 @@ function ActivityDetails() {
     {/* 读屏说明保留在模态内部，不依赖 Portal 是否已挂载或被隐藏。 */}
     <span id={id} hidden>{sections.map(([label, text]) => `${label}: ${text}`).join(' ')} {t('settings.general.activity.choice')}</span>
     <HoverCardContent side="top" align="end" sideOffset={8} role="tooltip"
-      className="cap-hover-card window-no-drag-clip pointer-events-auto max-h-(--radix-hover-card-content-available-height) space-y-2 overflow-y-auto overscroll-contain text-xs leading-5 animate-none!">
+      className="cap-hover-card window-no-drag-clip pointer-events-auto max-h-(--radix-hover-card-content-available-height) space-y-2 overflow-y-auto overscroll-contain text-xs leading-5">
       {sections.map(([label, text]) => <div key={label}>
         <p className="font-semibold text-foreground">{label}</p>
         <p className="text-muted-foreground">{text}</p>
@@ -68,7 +68,7 @@ export function ActivityConsent({ app, focused }: { app: ReactApplication; focus
   }
   // 仅同意按钮可传 true；Esc、遮罩、关闭键和「不参与」共享拒绝路径。初始焦点不落在同意上。
   return <Dialog open onOpenChange={value => { if (!value) void choose(false) }}>
-    <DialogContent className="max-w-md" onOpenAutoFocus={event => { event.preventDefault(); heading.current?.focus() }}>
+    <DialogContent onOpenAutoFocus={event => { event.preventDefault(); heading.current?.focus() }}>
       <DialogHeader className="gap-y-2 pr-5">
         <DialogTitle ref={heading} tabIndex={-1} className="leading-snug outline-none">{t('settings.general.activity.prompt')}</DialogTitle>
         <DialogDescription className="leading-relaxed">{t('settings.general.activity.purpose')}</DialogDescription>

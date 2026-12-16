@@ -4,7 +4,6 @@ import { useStore } from "zustand";
 import {
   IconArrowsLeftRight,
   IconChevronRight,
-  IconLoader2,
   IconLogin2,
   IconLogout,
   IconSettings,
@@ -21,12 +20,15 @@ import {
   subjectCompanyId,
   subjectSubscription,
 } from "@/lib/login-subject";
+import { cn } from "@/lib/utils";
 import { APP_DISPLAY_NAME } from "@shared/app-name";
 import { Button } from "../ui/Button";
+import { Spinner } from "../ui/Spinner";
 import { ShortcutHint } from "../common/ShortcutHint";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuLabel,
   DropdownMenuTrigger,
   DropdownMenuItem,
   DropdownMenuSeparator,
@@ -41,6 +43,48 @@ import {
 } from "../ui/Dialog";
 import { InternalUserMark } from "./AccountSettings";
 
+// 触发按钮与菜单账号卡片共用头像：侧栏底栏 24px、菜单卡片 36px。
+const AVATAR_SIZE = {
+  trigger: { box: "size-6", text: "text-xs" },
+  card: { box: "size-9", text: "text-sm" },
+} satisfies Record<string, { box: string; text: string }>;
+
+/** 已登录显示头像图（加载失败回退首字母），未登录显示登录图标；头像地址换了就重新尝试加载。 */
+function AccountAvatar({
+  avatar,
+  initial,
+  size,
+}: {
+  avatar?: string | null;
+  /** 已登录时的首字母；未登录传 undefined。 */
+  initial?: string;
+  size: keyof typeof AVATAR_SIZE;
+}) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const { box, text } = AVATAR_SIZE[size];
+  return (
+    <span
+      className={cn(
+        "flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary/10 text-primary",
+        box,
+      )}
+    >
+      {avatar && failedSrc !== avatar ? (
+        <img
+          src={avatar}
+          alt=""
+          className="size-full object-cover"
+          onError={() => setFailedSrc(avatar)}
+        />
+      ) : initial ? (
+        <span className={cn("font-medium", text)}>{initial}</span>
+      ) : (
+        <IconLogin2 className="size-3.5" />
+      )}
+    </span>
+  );
+}
+
 export function AccountMenu() {
   const app = useApplication(),
     shell = useShell(),
@@ -53,33 +97,8 @@ export function AccountMenu() {
     (state) => state.commands,
   );
   const [menuOpen, setMenuOpen] = useState(false);
-  const [failedAvatar, setFailedAvatar] = useState(false);
-  useEffect(() => setFailedAvatar(false), [account?.user?.avatar]);
   const user = account?.user,
     name = user?.name || user?.email || t("sidebar.account.userFallback");
-  // 触发按钮与菜单账号卡片共用头像内容，尺寸分两档：侧栏底栏 24px、菜单卡片 36px。
-  const avatar = (size: "trigger" | "card") => (
-    <span
-      className={`flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary/10 text-primary ${size === "card" ? "size-9" : "size-6"}`}
-    >
-      {user?.avatar && !failedAvatar ? (
-        <img
-          src={user.avatar}
-          alt=""
-          className="size-full object-cover"
-          onError={() => setFailedAvatar(true)}
-        />
-      ) : user ? (
-        <span
-          className={`${size === "card" ? "text-sm" : "text-2xs"} font-medium`}
-        >
-          {name[0]?.toUpperCase()}
-        </span>
-      ) : (
-        <IconLogin2 className="size-3.5" />
-      )}
-    </span>
-  );
   const active = buildLoginSubjects(user ?? null).find(
       (subject) => subject.active,
     ),
@@ -91,10 +110,14 @@ export function AccountMenu() {
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          className="app-shell-account-trigger soft-ring window-no-drag flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left text-nav leading-5 text-sidebar-foreground outline-none hover:bg-sidebar-row-fill active:bg-sidebar-row-fill-strong data-[state=open]:bg-sidebar-row-fill focus-visible:soft-ring-active"
+          className="app-shell-account-trigger focus-ring window-no-drag flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left text-base leading-5 text-sidebar-foreground hover:bg-accent active:bg-sidebar-row-fill-strong data-[state=open]:bg-sidebar-row-fill"
           aria-label={t("sidebar.accountMenu", { name })}
         >
-          {avatar("trigger")}
+          <AccountAvatar
+            avatar={user?.avatar}
+            initial={user ? name[0]?.toUpperCase() : undefined}
+            size="trigger"
+          />
           <span className="min-w-0 flex-1 truncate">
             {user ? name : t("sidebar.account.signIn")}
           </span>
@@ -104,16 +127,20 @@ export function AccountMenu() {
         align="start"
         side="top"
         sideOffset={8}
-        className="w-64 rounded-surface p-1"
+        className="w-64"
       >
           <DropdownMenuItem
-            className="group/account-item flex min-w-0 cursor-pointer items-center gap-3 rounded-md px-2 py-2.5"
+            className="group/account-item min-w-0 gap-3 py-2.5"
             onSelect={() => {
               if (user) shell.openSettings("account");
               else void personal.startLogin();
             }}
           >
-            {avatar("card")}
+            <AccountAvatar
+              avatar={user?.avatar}
+              initial={user ? name[0]?.toUpperCase() : undefined}
+              size="card"
+            />
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-popover-foreground">
                 <span className="truncate">
@@ -135,23 +162,21 @@ export function AccountMenu() {
                   )}
               </div>
             </div>
-            <IconChevronRight className="size-4 shrink-0 text-muted-foreground group-hover/account-item:translate-x-0.5" />
+            <IconChevronRight className="group-hover/account-item:translate-x-0.5" />
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           {canSwitchLoginSubject(user ?? null) && (
             <DropdownMenuItem
-              className="cursor-pointer"
-              onSelect={() => personal.openSwitch()}
+                onSelect={() => personal.openSwitch()}
             >
-              <IconArrowsLeftRight className="size-4" />
+              <IconArrowsLeftRight />
               {t("switchSubject.menu")}
             </DropdownMenuItem>
           )}
           <DropdownMenuItem
-            className="cursor-pointer"
             onSelect={() => shell.openSettings()}
           >
-            <IconSettings className="size-4" />
+            <IconSettings />
             {t("sidebar.account.settings")}
             <ShortcutHint actionId="toggleSettings" className="ml-auto" />
           </DropdownMenuItem>
@@ -165,32 +190,30 @@ export function AccountMenu() {
               return (
                 <DropdownMenuItem
                   key={command.key}
-                  className="cursor-pointer"
-                  onSelect={() => {
+                        onSelect={() => {
                     app.foundation.keybindings.run(command.key);
                   }}
                 >
-                  <Icon className="size-4" />
+                  <Icon />
                   {command.label()}
                 </DropdownMenuItem>
               );
             })}
           {user && (
             <DropdownMenuItem
-              className="cursor-pointer"
-              disabled={state.busy}
+                disabled={state.busy}
               onSelect={() => {
                 void personal.logout();
               }}
             >
-              <IconLogout className="size-4" />
+              <IconLogout />
               {t("sidebar.account.signOut")}
             </DropdownMenuItem>
           )}
           <DropdownMenuSeparator />
-          <div className="px-2 py-1 text-xs tabular-nums text-muted-foreground">
+          <DropdownMenuLabel>
             {t("common.appVersion", { version: __APP_VERSION__ })}
-          </div>
+          </DropdownMenuLabel>
         </DropdownMenuContent>
       </DropdownMenu>
   );
@@ -228,7 +251,7 @@ export function AccountDialogs() {
         }}
       >
         {/* 切换中保留关闭按钮；关闭请求由 closeSwitch 在切换期间忽略。 */}
-        <DialogContent className="max-w-md">
+        <DialogContent>
           <DialogHeader>
             <DialogTitle>{t("switchSubject.title")}</DialogTitle>
             <DialogDescription>
@@ -258,7 +281,7 @@ export function AccountDialogs() {
                   void personal.switchSubject(subjectCompanyId(subject));
               }}
             >
-              {state.busy && <IconLoader2 className="animate-spin" />}
+              {state.busy && <Spinner />}
               {t(
                 state.busy
                   ? "switchSubject.switching"
@@ -275,7 +298,7 @@ export function AccountDialogs() {
         }}
       >
         <DialogContent
-          className="max-w-sm"
+          size="sm"
           {...(state.version ? {} : { "aria-describedby": undefined })}
         >
           <DialogHeader>

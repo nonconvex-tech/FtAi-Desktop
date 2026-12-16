@@ -23,7 +23,7 @@ export function TurnUsageButton({ sessionId, usage }: { sessionId: string; usage
   const title = t('chat.message.usage.title')
   return <Popover>
     <Tooltip><TooltipTrigger asChild><PopoverTrigger asChild>
-      <Button size="icon-2xs" variant="ghost" className="invisible size-5 text-muted-foreground/80 group-hover:visible aria-expanded:visible" aria-label={title}><IconInfoCircle className="size-3.5" aria-hidden="true" /></Button>
+      <Button size="icon-xs" variant="ghost" className="opacity-0 focus-visible:opacity-100 group-hover:opacity-100 aria-expanded:opacity-100" aria-label={title}><IconInfoCircle aria-hidden="true" /></Button>
     </PopoverTrigger></TooltipTrigger><TooltipContent side="top">{title}</TooltipContent></Tooltip>
     <PopoverContent side="top" align="start" className="w-64 p-2.5" data-turn-usage="">
       <div className="mb-1.5 text-xs font-medium">{title}</div>

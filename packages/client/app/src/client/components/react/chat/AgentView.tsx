@@ -297,7 +297,6 @@ function Stack({ view, sessionId, cards, corner, width, gesture, geometry, measu
   const cancel = () => { pointer.current?.drag?.cancel(); pointer.current?.resize?.cancel(); pointer.current = null; setMotion(null) }
   // 窄卡片上域名胶囊和按钮会挡住画面上沿一大块（复验 11-13）：只留图标，按钮缩小。可访问名称不变。
   const compact = rect.width < COMPACT_CONTROLS_BELOW_PX
-  const controlButton = cn('rounded-full', compact && 'size-5 [&_svg]:size-3')
   // 后面每一张往对话区里面错开的一步（停右上角：往左、往下），交给样式按层数乘。
   const step = agentViewStackShift(corner, 1)
   // 每张卡片按自己的宽高比、长边与最前那张相同（照 Codex 26.1117 实测）；最前那张就是小窗本身的大小。
@@ -317,16 +316,16 @@ function Stack({ view, sessionId, cards, corner, width, gesture, geometry, measu
     {cards.map((entry, index) => <CardView key={entry.key} view={view} entry={entry} layer={shown.indexOf(entry)} count={shown.length} live={index === 0} size={sizeOf(entry)} nodes={nodes}
       selected={selected === entry.key} onHover={hovered => setSelected(value => hovered ? entry.key : value === entry.key ? null : value)} />)}
     <div className="agent-view-controls" data-agent-view-control {...(menuOpen ? { 'data-open': '' } : {})} {...(compact ? { 'data-compact': '' } : {})}>
-      <span className={compact ? 'sr-only' : 'popover-card min-w-0 truncate rounded-full px-2 py-0.5 text-2xs text-popover-foreground'}>{top?.card.label}</span>
+      <span className={compact ? 'sr-only' : 'popover-card min-w-0 truncate rounded-full px-2 py-0.5 text-xs text-popover-foreground'}>{top?.card.label}</span>
       <span className="ms-auto inline-flex shrink-0 items-center gap-0.5 popover-card rounded-full p-0.5">
         <Tooltip>
-          <TooltipTrigger asChild><Button variant="ghost" size="icon-2xs" className={controlButton} aria-label={t('chat.agentView.collapse')} onClick={() => view.collapse()}><IconArrowsDiagonalMinimize2 /></Button></TooltipTrigger>
+          <TooltipTrigger asChild><Button variant="ghost" size="icon-xs" aria-label={t('chat.agentView.collapse')} onClick={() => view.collapse()}><IconArrowsDiagonalMinimize2 /></Button></TooltipTrigger>
           <TooltipContent side="bottom">{t('chat.agentView.collapse')}</TooltipContent>
         </Tooltip>
         <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
           {/* 菜单开着时不弹 tooltip，免得盖住菜单（同 ProjectPicker）。 */}
           <Tooltip open={hideTip && !menuOpen} onOpenChange={setHideTip}>
-            <TooltipTrigger asChild><DropdownMenuTrigger asChild><Button variant="ghost" size="icon-2xs" className={controlButton} aria-label={t('chat.agentView.hide')}><IconEyeOff /></Button></DropdownMenuTrigger></TooltipTrigger>
+            <TooltipTrigger asChild><DropdownMenuTrigger asChild><Button variant="ghost" size="icon-xs" aria-label={t('chat.agentView.hide')}><IconEyeOff /></Button></DropdownMenuTrigger></TooltipTrigger>
             <TooltipContent side="bottom">{t('chat.agentView.hide')}</TooltipContent>
           </Tooltip>
           <DropdownMenuContent align="end">
@@ -379,7 +378,7 @@ function CardView({ view, entry, layer, count, live, size, nodes, selected, onHo
     </div>}
     {live && <Cursor cursor={card.cursor} width={size.width} height={size.height} />}
     {/* 铺满卡片的按钮给键盘与读屏用：看得见的最上面一张「转到」，后面的「挪到最前」。点击冒泡到卡片处理。 */}
-    <button type="button" className="agent-view-screen soft-ring rounded-[inherit] focus-visible:soft-ring-active"
+    <button type="button" className="agent-view-screen focus-ring rounded-[inherit]"
       aria-label={top ? t('chat.agentView.focus', { label: card.label }) : t('chat.agentView.bringToFront', { label: card.label })} />
   </div>
 }
@@ -437,7 +436,7 @@ function Capsule({ view, cards, corner, width, geometry }: { view: ReactAgentVie
   const done = cards.every(entry => entry.card.done)
   return <Tooltip>
     <TooltipTrigger asChild>
-      <button type="button" className="agent-view-capsule popover-card soft-ring inline-flex items-center gap-2 rounded-full px-2 focus-visible:soft-ring-active" style={style}
+      <button type="button" className="agent-view-capsule popover-card focus-ring inline-flex items-center gap-2 rounded-full px-2" style={style}
         aria-label={t('chat.agentView.expand')} onClick={() => view.expand()}>
         <span className="flex -space-x-1.5">{cards.slice(0, AGENT_VIEW_CAPSULE_ICONS).map(entry => <SiteIcon key={entry.key} icon={entry.card.icon} className="agent-view-capsule-icon rounded-full bg-muted ring-2 ring-popover" />)}</span>
         {done

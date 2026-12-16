@@ -55,9 +55,9 @@ function failureText(error: RustHostError): string {
   const details = (error.details ?? {}) as { reference?: string; path?: string; detail?: string };
   switch (error.code) {
     case "ftai-git/cwd-missing":
-      return translate("changes.git.backend.cwdMissing");
+      return translate(UNAVAILABLE_KEYS["cwd-missing"]);
     case "ftai-git/protected-cwd":
-      return translate("changes.git.backend.protectedCwd");
+      return translate(UNAVAILABLE_KEYS["protected-cwd"]);
     case "ftai-git/not-repository":
       return translate("changes.git.backend.notRepository");
     case "ftai-git/untracked-discard":

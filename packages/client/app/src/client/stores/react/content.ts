@@ -34,6 +34,8 @@ export interface ContentNotices {
   remote?(sessionId: string): boolean
 }
 const RESOLUTION_ERRORS: readonly ExternalResourceResolutionErrorCode[] = ['invalidLink', 'unsupportedProtocol', 'missingBaseDirectory', 'pathResolutionFailed']
+/** 数据 URL 可能较大，图片缓存只保留最近触及的这些条。 */
+const MAX_CACHED_IMAGES = 32
 export type ContentPreview =
   | { kind: 'file'; path: string; snapshot: FileViewSnapshot; sessionId?: string }
   | { kind: 'diff'; summary: TurnChangeSummary; index: number; contents: TurnFileContents | null }
@@ -58,11 +60,18 @@ export function createContent(services: ContentServices, notices: ContentNotices
   const artifacts = new Map<string, Promise<(GeneratedArtifactCandidate & { title: string })[]>>()
   const images = new Map<string, Promise<string | undefined>>()
   function close() { request++; if (!disposed) store.setState({ target: null, preview: null, pending: null, error: null, opening: false }) }
+  const openUnavailable = () => Object.assign(new Error('openUnavailable'), { code: 'openUnavailable' })
+  /** 存在的普通文件；宿主快照里 isFile 与 isDirectory 互斥，只认前者。 */
+  const isRegularFile = (stat: { exists: boolean, isFile: boolean }) => stat.exists && stat.isFile
   function code(error: unknown, fallback: string) { return error && typeof error === 'object' && 'code' in error ? String(error.code) : fallback }
   function image(key: string, read: () => Promise<string | undefined>, immutable = true) {
     if (disposed) return Promise.resolve(undefined)
     let result = images.get(key)
-    if (!result) {
+    if (result) {
+      // 命中时移到末尾，淘汰的才是最久未触及的图片。
+      images.delete(key)
+      images.set(key, result)
+    } else {
       result = read().catch(error => { logger.warn('[react:content] image unavailable', { key, error }); return undefined }).then(value => {
         if (!value) images.delete(key)
         return disposed ? undefined : value
@@ -71,7 +80,7 @@ export function createContent(services: ContentServices, notices: ContentNotices
       if (!immutable) void result.finally(() => { if (images.get(key) === result) images.delete(key) })
       // 宿主附件按 id 不变，本机文件只合并在途读取，不能把旧图缓存到后续轮次。
       // 数据 URL 可能较大，只保留最近触及的图片；已挂载图片仍持有自己的结果。
-      if (images.size > 32) images.delete(images.keys().next().value!)
+      if (images.size > MAX_CACHED_IMAGES) images.delete(images.keys().next().value!)
     }
     return result
   }
@@ -140,9 +149,9 @@ export function createContent(services: ContentServices, notices: ContentNotices
       const candidates = generatedArtifactCandidates(summary, presented, (cwd, path) => { const resolved = resolveFileReference(path, cwd); return resolved.kind === 'local' ? resolved.path : path }).filter(candidate => resolveFileReference(candidate.path).kind === 'local')
       const result = await Promise.all(candidates.map(async candidate => {
         const stat = await services.files.stat(candidate.path)
-        if (disposed || !stat.exists || !stat.isFile || stat.isDirectory) return null
+        if (disposed || !isRegularFile(stat)) return null
         const snapshot = candidate.kind === 'website' ? await services.files.read(candidate.path) : null
-        if (snapshot && (!snapshot.exists || !snapshot.isFile || snapshot.isDirectory)) return null
+        if (snapshot && !isRegularFile(snapshot)) return null
         return { ...candidate, title: snapshot ? generatedWebsiteTitle(snapshot.text, candidate.fallbackTitle) : candidate.fallbackTitle }
       }))
       return disposed ? [] : result.filter((candidate): candidate is NonNullable<typeof candidate> => candidate !== null)
@@ -160,10 +169,10 @@ export function createContent(services: ContentServices, notices: ContentNotices
       if (pending) return pending
       if (target.kind === 'builtInPreview') {
         const port = workspace
-        if (artifact.kind !== 'website') return port?.file(artifact.path, ownerId) ? Promise.resolve() : Promise.reject(Object.assign(new Error('openUnavailable'), { code: 'openUnavailable' }))
+        if (artifact.kind !== 'website') return port?.file(artifact.path, ownerId) ? Promise.resolve() : Promise.reject(openUnavailable())
         return services.web.resolve ? services.web.resolve({ kind: 'path', value: artifact.path }).then(url => {
-          if (disposed || workspace !== port || !port?.browser(url, ownerId)) throw Object.assign(new Error('openUnavailable'), { code: 'openUnavailable' })
-        }) : Promise.reject(Object.assign(new Error('openUnavailable'), { code: 'openUnavailable' }))
+          if (disposed || workspace !== port || !port?.browser(url, ownerId)) throw openUnavailable()
+        }) : Promise.reject(openUnavailable())
       }
       const request = Promise.resolve().then(() => { if (disposed) throw new Error('content_disposed'); return artifact.kind === 'website' ? services.web.open({ kind: 'path', value: artifact.path }, target) : services.documents.open(artifact.path, target) })
       openingArtifacts.set(artifact.path, request)
@@ -184,9 +193,9 @@ export function createContent(services: ContentServices, notices: ContentNotices
       if (resolution.kind !== 'local' || !isImageFilePath(resolution.path)) return Promise.resolve(undefined)
       return image(path, async () => {
         const stat = await services.files.stat(path)
-        if (disposed || !stat.exists || !stat.isFile || stat.isDirectory) return undefined
+        if (disposed || !isRegularFile(stat)) return undefined
         const snapshot = await services.files.read(path)
-        return snapshot.exists && snapshot.isFile && !snapshot.isDirectory && !snapshot.tooLarge && snapshot.base64 && snapshot.mimeType?.startsWith('image/')
+        return isRegularFile(snapshot) && !snapshot.tooLarge && snapshot.base64 && snapshot.mimeType?.startsWith('image/')
           ? `data:${snapshot.mimeType};base64,${snapshot.base64}` : undefined
       }, false)
     },

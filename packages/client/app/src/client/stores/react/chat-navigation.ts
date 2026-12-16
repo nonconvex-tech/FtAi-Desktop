@@ -45,7 +45,8 @@ export function createChatNavigation(workspace: ReactWorkspace, sides: ReactSide
     /** `device` 只在不进项目时用：在那台远程设备上开无项目对话；进项目时跟着项目的设备。 */
     newChat(projectId?: string | null, device?: string) {
       const current = workspace.getSession(workspace.store.getState().currentSessionId)
-      const target = projectId === undefined ? normalizeSessionProjectId(current?.projectId) : normalizeSessionProjectId(projectId, normalizeSessionProjectId(current?.projectId))
+      const fallback = normalizeSessionProjectId(current?.projectId)
+      const target = projectId === undefined ? fallback : normalizeSessionProjectId(projectId, fallback)
       if (lifetime.disposed || !ready() || !workspace.newChat(target, target === null ? device : undefined)) return false
       reveal(workspace.store.getState().currentSessionId!)
       return true

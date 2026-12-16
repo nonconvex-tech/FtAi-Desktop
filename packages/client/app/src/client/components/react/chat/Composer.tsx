@@ -13,6 +13,7 @@ import {
   type ClipboardEvent,
   type DragEvent,
   type KeyboardEvent,
+  type ReactNode,
 } from 'react'
 import { useStore } from 'zustand'
 import {
@@ -59,6 +60,7 @@ import type { ChatSkill, Session } from '@/types'
 import type { SuggestionItem } from '@/composables/react/useComposerSuggestions'
 import { ProjectPicker } from '../sidebar/ProjectPicker'
 import { FileTypeIcon } from '../panels/FileTypeIcon'
+import { Badge } from '../ui/Badge'
 import { WorktreeRecovery } from '../panels/Worktrees'
 import { ComposerToolbar, type ComposerMenu, type ComposerToolbarSession } from './ComposerToolbar'
 import { DraftChips } from './DraftChips'
@@ -80,6 +82,11 @@ const motionAllowed = () =>
   !window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
 const MemoDraftChips = memo(DraftChips)
+
+/** 联想浮层里的分组标题。 */
+function SuggestionGroupLabel({ children }: { children: ReactNode }) {
+  return <div className="px-2 pb-1 pt-1.5 text-xs font-medium text-muted-foreground">{children}</div>
+}
 
 /** contenteditable 的子树只由共享 DOM 适配写入；React 不参与子节点协调，避免重绘打断输入法和撤销栈。 */
 export function Composer({ session, globalKeyboardNavigation = true }: { session: Session; globalKeyboardNavigation?: boolean }) {
@@ -135,7 +142,7 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
   )
   useEffect(() => {
     if (focusToken !== null && application.threads.consumeFocus(focusToken))
-      editor.focusTextareaAt(workspace.drafts.get(session.id).draft?.length ?? 0)
+      editor.focusEditorAt(workspace.drafts.get(session.id).draft?.length ?? 0)
   }, [application.threads, editor, focusToken, session.id, workspace])
   const features = useChatFeatures(), unsupported = useRemoteUnsupported(session)
   const openMcp = useCallback(() => setMcp(true), [])
@@ -222,7 +229,7 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
   function changed(value: string, caret?: number) {
     composer.setText(session.id, value)
     history.current = null
-    if (caret !== undefined) editor.focusTextareaAt(caret)
+    if (caret !== undefined) editor.focusEditorAt(caret)
   }
   function onInput() {
     const node = element.current
@@ -286,7 +293,7 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
         list[history.current.index],
         composer.store.getState().skills.get(session.id)?.items ?? [],
       )
-      editor.focusTextareaAt(caret)
+      editor.focusEditorAt(caret)
     } else if (
       history.current &&
       editor.isCaretAtVisualEdge('down', value, selection.start)
@@ -295,7 +302,7 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
       const navigation = history.current
       if (navigation.index > 0) {
         navigation.index--
-        editor.focusTextareaAt(
+        editor.focusEditorAt(
           composer.restoreHistory(
             session.id,
             list[navigation.index],
@@ -303,9 +310,9 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
           ),
         )
       } else {
-        composer.applyContent(session.id, navigation.text, navigation.skills)
+        composer.setText(session.id, navigation.text, navigation.skills)
         history.current = null
-        editor.focusTextareaAt(navigation.text.length)
+        editor.focusEditorAt(navigation.text.length)
       }
     }
   }
@@ -525,16 +532,16 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
       // 数据行不用图标而用「接口 / 分类 / 数据源」药丸标出层级，辅助文字紧跟标题而不靠右。
       return (
         <>
-          <span className={'react-composer-suggestion-kind' + (item.kind === 'item' ? ' is-item' : '')}>
+          <Badge tone={item.kind === 'item' ? 'info' : 'neutral'} className="min-w-9 justify-center">
             {t('chat.composer.dataMentionKind.' + item.kind)}
-          </span>
+          </Badge>
           <span className="flex min-w-0 flex-1 items-baseline gap-2">
             {label(
               item,
               'min-w-0 shrink truncate text-xs font-medium' +
                 (IDENTIFIER_LABEL.test(item.label) ? ' font-mono' : ''),
             )}
-            <span className="min-w-0 flex-1 truncate text-2xs text-muted-foreground">
+            <span className="react-composer-suggestion-description min-w-0 flex-1 truncate text-xs">
               {item.description}
             </span>
           </span>
@@ -564,16 +571,16 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
         ) : (
           <span className="flex min-w-0 flex-1 items-baseline gap-3">
             {label(item, 'min-w-0 flex-1 truncate text-xs font-medium')}
-            <span className="min-w-0 flex-1 truncate text-right text-2xs text-muted-foreground">
+            <span className="react-composer-suggestion-description min-w-0 flex-1 truncate text-right text-xs">
               {item.description}
             </span>
           </span>
         )}
         {item.kind === 'pack' && (
-          <span className="react-composer-suggestion-name text-2xs">@{item.badge}</span>
+          <span className="react-composer-suggestion-name text-xs">@{item.badge}</span>
         )}
         {item.kind === 'skill' && (
-          <span className="react-composer-suggestion-scope">{t(skillScopeKey(item.scope))}</span>
+          <Badge>{t(skillScopeKey(item.scope))}</Badge>
         )}
       </>
     )
@@ -624,7 +631,7 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
               }}
               onDrop={dropped}
             >
-              <MemoDraftChips session={session} />
+              <MemoDraftChips session={session} cwd={cwd ?? undefined} />
               <div
                 ref={element}
                 contentEditable={!preparing}
@@ -705,9 +712,7 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
               <Fragment key={item.kind + ':' + item.id}>
                 {item.group &&
                   suggestions.items[index - 1]?.group !== item.group && (
-                    <div className="px-2 pb-1 pt-1.5 text-2xs font-medium text-muted-foreground">
-                      {item.group}
-                    </div>
+                    <SuggestionGroupLabel>{item.group}</SuggestionGroupLabel>
                   )}
                 <button
                   type="button"
@@ -740,9 +745,7 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
               <>
                 {/* 会话有工作目录时文件分节始终在：没有候选也留标题和状态行。 */}
                 {!!cwd && !pathItems && (
-                  <div className="px-2 pb-1 pt-1.5 text-2xs font-medium text-muted-foreground">
-                    {t('chat.composer.mentionPaths')}
-                  </div>
+                  <SuggestionGroupLabel>{t('chat.composer.mentionPaths')}</SuggestionGroupLabel>
                 )}
                 {!!cwd && (suggestions.pathsLoading || suggestions.pathsFailed || !pathItems) && (
                   <div className="react-composer-suggestion-empty" role="status" aria-live="polite">

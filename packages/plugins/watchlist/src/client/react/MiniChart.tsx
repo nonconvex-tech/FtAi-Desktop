@@ -93,12 +93,15 @@ const DOWN = "var(--market-down)";
 /** 折线、影线不随 viewBox 拉伸变粗变细。 */
 const LINE = { vectorEffect: "non-scaling-stroke", fill: "none" } as const;
 
+/** 与 getChangeRateClass 同一规则：缺失为次级色，平盘为前景色。 */
 const colorOf = (rate: number | null) =>
-  rate === null || rate === 0
-    ? "var(--foreground)"
-    : rate > 0
-      ? UP
-      : DOWN;
+  rate === null
+    ? "var(--muted-foreground)"
+    : rate === 0
+      ? "var(--foreground)"
+      : rate > 0
+        ? UP
+        : DOWN;
 
 /** 日 K 最近 KLINE_COUNT 根与各均线，叠上实时报价；复权口径跟主页面同一份；多取 MA_PREHEAT 根只用来算均线。 */
 function useDailyCandles(symbol: string) {
@@ -239,7 +242,7 @@ export function MiniChartPanel({
     onToggleKind();
   };
   return (
-    <div className="shrink-0 border-b border-border/60">
+    <div className="shrink-0 border-b border-border-subtle">
       {open && (
         <div
           role="button"
@@ -249,7 +252,7 @@ export function MiniChartPanel({
             current: kindLabel(kind),
             next: kindLabel(next),
           })}
-          className="watchlist-mini-chart soft-ring focus-visible:soft-ring-active group relative flex cursor-default flex-col border-b border-border/60 outline-none"
+          className="watchlist-mini-chart focus-ring group relative flex cursor-default flex-col border-b border-border-subtle"
           onClick={onToggleKind}
           onKeyDown={onChartKey}
           onPointerMove={onChartPointer}
@@ -299,7 +302,7 @@ export function MiniChartPanel({
       >
         <div ref={info.left} className="flex min-w-0 flex-col items-start gap-0.5">
           <span className="w-fit max-w-full truncate text-sm font-semibold">{name}</span>
-          <span className="w-fit max-w-full truncate text-2xs text-muted-foreground">
+          <span className="w-fit max-w-full truncate text-xs text-muted-foreground">
             {symbolText}
           </span>
         </div>
@@ -312,7 +315,7 @@ export function MiniChartPanel({
               tabIndex={-1}
               aria-label={toggleLabel}
               aria-expanded={open}
-              className="watchlist-mini-spark w-full soft-ring focus-visible:soft-ring-active group relative cursor-default overflow-hidden rounded-md border border-border bg-muted/40 outline-none"
+              className="min-w-[var(--watchlist-mini-spark-width)] w-full focus-ring group relative cursor-default overflow-hidden rounded-md border border-border bg-muted/40"
               onClick={onToggleOpen}
             >
               {sparkKline ? (
@@ -323,13 +326,12 @@ export function MiniChartPanel({
               ) : (
                 <Sparkline plot={plot} rate={rate} />
               )}
-              {/* 收起时箭头外指（显示大图），展开时内指（关闭大图） */}
+              {/* 收起时箭头朝下（展开大图），展开时朝上（收起大图） */}
               <span
                 aria-hidden="true"
-                className={`absolute inset-0 flex items-center justify-center text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 ${open ? "flex-col-reverse" : "flex-col"}`}
+                className="absolute inset-0 flex items-center justify-center text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"
               >
-                <IconChevronUp className="-my-0.5 size-3.5" />
-                <IconChevronDown className="-my-0.5 size-3.5" />
+                {open ? <IconChevronUp className="size-4" /> : <IconChevronDown className="size-4" />}
               </span>
             </button>
           </TooltipTrigger>
@@ -363,7 +365,7 @@ function ChartPlaceholder({ status, emptyText }: { status: Status; emptyText?: s
 /** 上下刻度带：最高、最低刻度靠左，右侧可附一段说明（分时的今开）。 */
 function AxisBand({ value, format, extra }: { value: number; format: Format; extra?: ReactNode }) {
   return (
-    <div className="watchlist-mini-axis-band flex shrink-0 items-center justify-between gap-2 px-0.5 text-3xs leading-none tabular-nums">
+    <div className="watchlist-mini-axis-band flex shrink-0 items-center justify-between gap-2 px-0.5 text-xs leading-none tabular-nums">
       <span>{format(String(value))}</span>
       {extra}
     </div>
@@ -373,7 +375,7 @@ function AxisBand({ value, format, extra }: { value: number; format: Format; ext
 /** 悬停读数：占上刻度带的位置，一行放不下时截掉末尾。 */
 function Readout({ children }: { children: ReactNode }) {
   return (
-    <div className="watchlist-mini-axis-band flex shrink-0 items-center gap-0.5 overflow-hidden whitespace-nowrap px-0.5 text-3xs leading-none tabular-nums">
+    <div className="watchlist-mini-axis-band flex shrink-0 items-center gap-0.5 overflow-hidden whitespace-nowrap px-0.5 text-xs leading-none tabular-nums">
       {children}
     </div>
   );
@@ -475,7 +477,7 @@ function IntradayChart({
         {active !== null && <VolumeCursor x={x(active)} />}
       </svg>
       {/* 横轴按沪深 241 分钟铺满，两端就是开盘与收盘（只支持沪深） */}
-      <div className="watchlist-mini-axis-band flex shrink-0 items-center justify-between px-0.5 text-3xs leading-none tabular-nums">
+      <div className="watchlist-mini-axis-band flex shrink-0 items-center justify-between px-0.5 text-xs leading-none tabular-nums">
         <span>09:30</span>
         <span>15:00</span>
       </div>
@@ -575,7 +577,7 @@ function KlineChart({
         ))}
         {active !== null && <VolumeCursor x={active + 0.5} />}
       </svg>
-      <div className="watchlist-mini-axis-band relative shrink-0 text-3xs leading-none tabular-nums">
+      <div className="watchlist-mini-axis-band relative shrink-0 text-xs leading-none tabular-nums">
         {monthTicks(candles.map(candleTradeDate)).map(({ index, label }) => (
           <span
             key={index}

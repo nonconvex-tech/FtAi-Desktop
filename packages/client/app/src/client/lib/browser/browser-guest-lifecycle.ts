@@ -76,23 +76,16 @@ export function isElectronWebViewDisconnectError(
  *
  * 按 HTML Custom Elements 规范，DOM 移除同步触发 `WebViewElement.disconnectedCallback` 时，
  * 回调内抛出的异常不会被外层 `try/catch` 接住，而是由 Blink 同步派发全局 `window` `error` 事件。
- * 由于在 `window` 目标本身上后注册的监听会晚于 `logger` 已安装的全局监听执行，必须通过
- * `addWindowErrorFilter` 在全局入口处前置拦截，并在未安装全局日志的独立环境里用兜底监听抑制
- * 控制台未捕获报错；命中已知 Electron 摘除异常时降级交由 `onError` 记录。
+ * 在 `window` 目标本身上后注册的监听会晚于 `logger` 已安装的全局监听执行，因此只能通过
+ * `addWindowErrorFilter` 在全局入口处前置拦截；命中已知 Electron 摘除异常时降级交由 `onError` 记录。
  */
 export function removeGuestContainer(
   container: { remove(): void },
   onError: (error: unknown) => void,
-  options?: {
-    target?: Pick<Window, "addEventListener" | "removeEventListener">;
-    registerWindowErrorFilter?: (filter: (event: ErrorEvent) => boolean) => () => void;
-  },
 ): void {
-  const target = options?.target ?? (typeof window !== "undefined" ? window : undefined);
-  const registerFilter = options?.registerWindowErrorFilter ?? addWindowErrorFilter;
   let caught: unknown;
   let hasCaught = false;
-  const matchAndCapture = (event: ErrorEvent): boolean => {
+  const unregisterFilter = addWindowErrorFilter((event) => {
     if (!isElectronWebViewDisconnectError({
       message: event.message,
       filename: event.filename,
@@ -105,14 +98,7 @@ export function removeGuestContainer(
       caught = event.error ?? event.message;
     }
     return true;
-  };
-  const handleFallbackWindowError = (event: ErrorEvent) => {
-    if (event.defaultPrevented || !matchAndCapture(event)) return;
-    event.preventDefault();
-  };
-
-  const unregisterFilter = registerFilter(matchAndCapture);
-  target?.addEventListener("error", handleFallbackWindowError);
+  });
   try {
     container.remove();
   } catch (error) {
@@ -122,7 +108,6 @@ export function removeGuestContainer(
     }
   } finally {
     unregisterFilter();
-    target?.removeEventListener("error", handleFallbackWindowError);
   }
 
   if (hasCaught) onError(caught);

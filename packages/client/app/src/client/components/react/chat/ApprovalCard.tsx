@@ -15,6 +15,7 @@ import { useApprovalCardProviders } from '@/lib/approval-cards-registry'
 import { useApplication } from '@/composables/react/useApplication'
 import { useInteractionStatus } from '@/composables/react/useInteractionStatus'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
+import { cn } from '@/lib/utils'
 import { Button } from '../ui/Button'
 import {
   DropdownMenu,
@@ -26,6 +27,49 @@ import { AgentInteractionCard } from './AgentInteractionCard'
 
 /** 「批准，以后让插件代答」的选项 id：不是宿主的审批选项，卡片自己处理。 */
 const PLUGIN_ANSWER = 'plugin-answer'
+
+/**
+ * 审批卡底栏的操作按钮：没有备选项时是单个按钮，有备选项时是主按钮加下拉触发器的分裂按钮；
+ * 菜单第一项是主选项本身，保证备选项展开后仍能选回它。
+ */
+function ApprovalButton({ primary, choice, others, open, onOpenChange, moreLabel, menuWidth, onDecide }: {
+  primary: boolean
+  choice: ApprovalChoice
+  others: readonly ApprovalChoice[]
+  open: boolean
+  onOpenChange(open: boolean): void
+  moreLabel: string
+  menuWidth: string
+  onDecide(choice: ApprovalChoice): void
+}) {
+  const variant = primary ? 'default' : 'outline'
+  const tone = primary ? 'agent-interaction-primary-button' : ''
+  const main = (
+    <Button size="sm" variant={variant} className={cn(tone, others.length > 0 && 'agent-interaction-split-button-main')} onClick={() => onDecide(choice)}>
+      {choice.label}
+    </Button>
+  )
+  if (!others.length) return main
+  return (
+    <DropdownMenu open={open} onOpenChange={onOpenChange}>
+      <div className="agent-interaction-split-button">
+        {main}
+        <DropdownMenuTrigger asChild>
+          <Button size="icon-sm" variant={variant} className={cn('agent-interaction-split-button-trigger', primary ? tone : 'agent-interaction-split-button-trigger-outline')} aria-label={moreLabel}>
+            <IconChevronDown aria-hidden />
+          </Button>
+        </DropdownMenuTrigger>
+      </div>
+      <DropdownMenuContent align="end" side="top" className={cn(menuWidth, 'max-w-[calc(100vw-1.5rem)]')}>
+        {[choice, ...others].map((item) => (
+          <DropdownMenuItem key={item.id} onSelect={() => onDecide(item)}>
+            <span className="min-w-0 flex-1 whitespace-normal break-words">{item.label}</span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
 
 export function ApprovalCard({
   request,
@@ -160,10 +204,6 @@ export function ApprovalCard({
     )
   }
   useEffect(() => {
-    setExpanded(false)
-    setOpenMenu(null)
-  }, [request])
-  useEffect(() => {
     if (!globalKeyboardNavigation || openMenu !== null || !primary || status.blocked) return
     const keydown = (event: KeyboardEvent) => {
       // 设置页只隐藏工作区以保活资源；隐藏/inert 卡片不能继续监听全局批准键。
@@ -212,109 +252,30 @@ export function ApprovalCard({
       }
       footer={
         <>
-          {decline &&
-            (declineAlternatives.length ? (
-              <DropdownMenu
-                open={openMenu === 'decline'}
-                onOpenChange={(open) => setOpenMenu(open ? 'decline' : null)}
-              >
-                <div className="agent-interaction-split-button">
-                  <Button
-                    size="icon-2xs"
-                    variant="outline"
-                    className="agent-interaction-button agent-interaction-split-button-main"
-                    onClick={() => decide(decline)}
-                  >
-                    {decline.label}
-                  </Button>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      size="icon-2xs"
-                      variant="outline"
-                      className="agent-interaction-split-button-trigger agent-interaction-split-button-trigger-outline"
-                      aria-label={t('chat.approval.moreDeclineOptions')}
-                    >
-                      <IconChevronDown className="size-3.5" aria-hidden />
-                    </Button>
-                  </DropdownMenuTrigger>
-                </div>
-                <DropdownMenuContent
-                  align="end"
-                  side="top"
-                  className="w-64 max-w-[calc(100vw-1.5rem)]"
-                >
-                  {[decline, ...declineAlternatives].map((choice) => (
-                    <DropdownMenuItem
-                      key={choice.id}
-                      onSelect={() => decide(choice)}
-                    >
-                      <span className="min-w-0 flex-1 whitespace-normal break-words">
-                        {choice.label}
-                      </span>
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            ) : (
-              <Button
-                size="icon-2xs"
-                variant="outline"
-                className="agent-interaction-button"
-                onClick={() => decide(decline)}
-              >
-                {decline.label}
-              </Button>
-            ))}
-          {primary &&
-            (alternatives.length ? (
-              <DropdownMenu
-                open={openMenu === 'accept'}
-                onOpenChange={(open) => setOpenMenu(open ? 'accept' : null)}
-              >
-                <div className="agent-interaction-split-button">
-                  <Button
-                    size="icon-2xs"
-                    className="agent-interaction-button agent-interaction-primary-button agent-interaction-split-button-main"
-                    onClick={() => decide(primary)}
-                  >
-                    {primary.label}
-                  </Button>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      size="icon-2xs"
-                      className="agent-interaction-primary-button agent-interaction-split-button-trigger"
-                      aria-label={t('chat.approval.moreAllowOptions')}
-                    >
-                      <IconChevronDown className="size-3.5" aria-hidden />
-                    </Button>
-                  </DropdownMenuTrigger>
-                </div>
-                <DropdownMenuContent
-                  align="end"
-                  side="top"
-                  className="w-80 max-w-[calc(100vw-1.5rem)]"
-                >
-                  {[primary, ...alternatives].map((choice) => (
-                    <DropdownMenuItem
-                      key={choice.id}
-                      onSelect={() => decide(choice)}
-                    >
-                      <span className="min-w-0 flex-1 whitespace-normal break-words">
-                        {choice.label}
-                      </span>
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            ) : (
-              <Button
-                size="icon-2xs"
-                className="agent-interaction-button agent-interaction-primary-button"
-                onClick={() => decide(primary)}
-              >
-                {primary.label}
-              </Button>
-            ))}
+          {decline && (
+            <ApprovalButton
+              primary={false}
+              choice={decline}
+              others={declineAlternatives}
+              open={openMenu === 'decline'}
+              onOpenChange={(open) => setOpenMenu(open ? 'decline' : null)}
+              moreLabel={t('chat.approval.moreDeclineOptions')}
+              menuWidth="w-64"
+              onDecide={decide}
+            />
+          )}
+          {primary && (
+            <ApprovalButton
+              primary
+              choice={primary}
+              others={alternatives}
+              open={openMenu === 'accept'}
+              onOpenChange={(open) => setOpenMenu(open ? 'accept' : null)}
+              moreLabel={t('chat.approval.moreAllowOptions')}
+              menuWidth="w-80"
+              onDecide={decide}
+            />
+          )}
         </>
       }
     >
@@ -328,10 +289,7 @@ export function ApprovalCard({
             })}
           </p>
           <p
-            className={
-              'agent-interaction-meta text-selectable ' +
-              (!expanded ? 'agent-interaction-meta-clamp' : '')
-            }
+            className={cn('agent-interaction-meta text-selectable', !expanded && 'agent-interaction-meta-clamp')}
           >
             {t('chat.browserPermission.page', { url: permission.url })}
           </p>
@@ -339,7 +297,7 @@ export function ApprovalCard({
             <Button
               variant="link"
               size="xs"
-              className="h-auto self-start px-0"
+              className="self-start px-0"
               aria-expanded={expanded}
               aria-label={t(
                 expanded
@@ -380,11 +338,7 @@ export function ApprovalCard({
           {customPresentation.meta?.map((item, index) => (
             <p
               key={index}
-              className={
-                'agent-interaction-meta' +
-                (item.selectable ? ' text-selectable' : '') +
-                (item.clamp ? ' agent-interaction-meta-clamp' : '')
-              }
+              className={cn('agent-interaction-meta', item.selectable && 'text-selectable', item.clamp && 'agent-interaction-meta-clamp')}
             >
               {item.text}
             </p>

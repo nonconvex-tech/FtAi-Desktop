@@ -8,10 +8,33 @@
 
 import { BROWSER_AGENT_MAX_SCROLL_DELTA } from "@shared/browser/agent/browser-agent-ipc-params";
 
+
 const REF_PATTERN = /^@?e\d{1,4}$/;
 
 function finite(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
+}
+
+/** 元素编号的参数名检查：合法返回 null，否则返回 "ref"。 */
+export function invalidRef(value: unknown): "ref" | null {
+  return typeof value === "string" && REF_PATTERN.test(value) ? null : "ref";
+}
+
+/** 只取给出的字段（没给的不出现），原样交给下游复核。 */
+export function pick(args: Record<string, unknown>, fields: readonly string[]): Record<string, unknown> {
+  return Object.fromEntries(fields.filter((field) => args[field] !== undefined).map((field) => [field, args[field]]));
+}
+
+/** 点击、悬停的落点：编号或坐标（二选一已在要权限前校验过）。 */
+export function pointerFields(args: Record<string, unknown>): Record<string, unknown> {
+  return args.ref !== undefined ? { ref: args.ref } : { x: args.x, y: args.y };
+}
+
+/** browser_navigate 恰好给出 url 与 direction 之一，direction 只能是 back / forward。url 本身是否可去由各后端按自己的白名单判。 */
+export function invalidNavigationShape(args: Record<string, unknown>): "direction" | null {
+  const hasUrl = args.url !== undefined;
+  if (hasUrl === (args.direction !== undefined)) return "direction";
+  return hasUrl || args.direction === "back" || args.direction === "forward" ? null : "direction";
 }
 
 /** 点击、悬停：ref 与 x、y 二选一；坐标要成对、都是有限数。 */
@@ -20,7 +43,7 @@ export function invalidPointerField(args: Record<string, unknown>): string | nul
   const hasX = args.x !== undefined;
   const hasY = args.y !== undefined;
   if (hasRef && (hasX || hasY)) return "ref";
-  if (hasRef) return typeof args.ref === "string" && REF_PATTERN.test(args.ref) ? null : "ref";
+  if (hasRef) return invalidRef(args.ref);
   if (!hasX && !hasY) return "ref";
   if (!finite(args.x)) return "x";
   if (!finite(args.y)) return "y";
@@ -63,7 +86,7 @@ export function invalidDragField(args: Record<string, unknown>): string | null {
 /** 逐字输入：编号可省略（输入到当前焦点），给了就必须是合法编号。文本由各后端照旧校验。 */
 export function invalidOptionalRefField(args: Record<string, unknown>): string | null {
   if (args.ref === undefined) return null;
-  return typeof args.ref === "string" && REF_PATTERN.test(args.ref) ? null : "ref";
+  return invalidRef(args.ref);
 }
 
 /**

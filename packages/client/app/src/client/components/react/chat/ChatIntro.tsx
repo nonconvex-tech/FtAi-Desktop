@@ -1,4 +1,5 @@
 import { memo, useId, useState } from "react";
+import { cn } from "@/lib/utils";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 
 /**
@@ -18,10 +19,10 @@ export const ChatIntro = memo(function ChatIntro({ visible = true }: { visible?:
   return (
     <div
       data-chat-intro
-      className={
-        "react-chat-intro flex min-h-0 w-full flex-col overflow-y-auto pt-6" +
-        (visible ? " is-visible" : "")
-      }
+      className={cn(
+        "react-chat-intro flex min-h-0 w-full flex-col overflow-y-auto pt-6",
+        visible && "is-visible",
+      )}
       aria-hidden={!visible || undefined}
       {...(visible ? {} : { inert: "" })}
     >
@@ -29,11 +30,11 @@ export const ChatIntro = memo(function ChatIntro({ visible = true }: { visible?:
         <div className="flex min-h-28 w-full flex-col items-center justify-end gap-5">
           <button
             type="button"
-            className={
-              "ftai-mark-magnet soft-ring rounded-md focus-visible:soft-ring-active" +
-              (playing ? " is-playing" : "") +
-              (pressed ? " is-pressed" : "")
-            }
+            className={cn(
+              "ftai-mark-magnet focus-ring rounded-md",
+              playing && "is-playing",
+              pressed && "is-pressed",
+            )}
             aria-label={t("chat.view.markPlayLabel")}
             onPointerDown={() => {
               if (!playing) setPressed(true);

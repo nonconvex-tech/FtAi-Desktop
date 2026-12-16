@@ -1,3 +1,4 @@
+import { cn } from '@/lib/utils'
 import { useMemo, useState, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 import {
@@ -8,7 +9,6 @@ import {
   IconCheck,
   IconDeviceDesktop,
   IconDevices,
-  IconLoader2,
   IconPinned,
   IconTrash,
   IconX
@@ -16,13 +16,16 @@ import {
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useDeviceName } from '@/composables/react/useRemoteDevice'
 import { useApplication } from '@/composables/react/useApplication'
-import { NO_REMOTE_DEVICES, useSessionStates } from '@/composables/react/useSessionStates'
+import { useRemoteDevicesState, useSessionStates } from '@/composables/react/useSessionStates'
 import { useShell } from '@/composables/react/useShell'
 import { deviceHealth } from '@/lib/remote-device-status'
 import { DeviceStatusDot, deviceHealthKey } from '../remote/DeviceStatus'
 import type { ReactShell } from '@/stores/react/shell'
 import type { Aggregate, SessionStatus, SidebarOrganization } from '@/lib/sidebar-sessions'
+import { Badge, type BadgeTone } from '../ui/Badge'
 import { Button } from '../ui/Button'
+import { Spinner } from '../ui/Spinner'
+import { StatusDot } from '../ui/StatusDot'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import {
   DropdownMenu,
@@ -37,10 +40,9 @@ import {
 
 /** 侧栏会话列表的小部件：头部「需要处理」开关、分区头组织菜单、行上的状态与设备标、组头聚合、批量栏。 */
 
-const pillBase = 'inline-flex h-4.5 shrink-0 items-center rounded-full px-1.5 text-2xs font-medium leading-4.5'
-const pillTone: Record<'question' | 'approval', string> = {
-  question: `${pillBase} bg-primary/12 text-primary`,
-  approval: `${pillBase} bg-success/12 text-success`
+const pillTone: Record<'question' | 'approval', BadgeTone> = {
+  question: 'info',
+  approval: 'success'
 }
 
 function Tip({ label, children }: { label: string; children: ReactNode }) {
@@ -50,6 +52,12 @@ function Tip({ label, children }: { label: string; children: ReactNode }) {
       <TooltipContent side="top">{label}</TooltipContent>
     </Tooltip>
   )
+}
+
+/** 行上状态标的统一槽位；给了 tip 就带悬浮提示，纯转圈不带。 */
+function MarkSlot({ tip, children }: { tip?: string; children: ReactNode }) {
+  const slot = <span className="flex size-4 shrink-0 items-center justify-center">{children}</span>
+  return tip ? <Tip label={tip}>{slot}</Tip> : slot
 }
 
 /** 一条会话此刻的状态标，规则同侧栏会话行（没连上的设备上的、空闲的不画）；给一方插件自己的会话列表用。 */
@@ -64,28 +72,24 @@ export function SessionStatusMark({ sessionId }: { sessionId: string }) {
 export function StatusMark({ status }: { status: SessionStatus }) {
   const { t } = useCoreMessages()
   if (status === 'question' || status === 'approval')
-    return <span className={pillTone[status]}>{t(`sidebar.status.${status}`)}</span>
+    return <Badge tone={pillTone[status]}>{t(`sidebar.status.${status}`)}</Badge>
   if (status === 'error')
     return (
-      <Tip label={t('sidebar.status.error')}>
-        <span className="flex size-4 shrink-0 items-center justify-center">
-          <IconAlertCircle className="size-4 text-destructive" aria-label={t('sidebar.status.error')} />
-        </span>
-      </Tip>
+      <MarkSlot tip={t('sidebar.status.error')}>
+        <IconAlertCircle className="size-4 text-destructive" aria-label={t('sidebar.status.error')} />
+      </MarkSlot>
     )
   if (status === 'running')
     return (
-      <span className="flex size-4 shrink-0 items-center justify-center">
-        <IconLoader2 className="size-4 animate-spin text-muted-foreground" aria-label={t('sidebar.status.running')} />
-      </span>
+      <MarkSlot>
+        <Spinner className="text-muted-foreground" label={t('sidebar.status.running')} />
+      </MarkSlot>
     )
   if (status === 'unread')
     return (
-      <Tip label={t('sidebar.unreadReply')}>
-        <span className="flex size-4 shrink-0 items-center justify-center">
-          <span className="size-2 rounded-full bg-primary" aria-label={t('sidebar.unreadReply')} />
-        </span>
-      </Tip>
+      <MarkSlot tip={t('sidebar.unreadReply')}>
+        <StatusDot tone="info" label={t('sidebar.unreadReply')} />
+      </MarkSlot>
     )
   return null
 }
@@ -95,23 +99,23 @@ export function AggregateMark({ value }: { value: Aggregate }) {
   const { t } = useCoreMessages()
   if (!value) return null
   if (value === 'question' || value === 'approval')
-    return <span className={pillTone[value]}>{t(`sidebar.status.${value}`)}</span>
+    return <Badge tone={pillTone[value]}>{t(`sidebar.status.${value}`)}</Badge>
   if (value === 'error')
     return (
-      <span className="flex size-4 shrink-0 items-center justify-center" title={t('sidebar.status.error')}>
+      <MarkSlot tip={t('sidebar.status.error')}>
         <IconAlertCircle className="size-4 text-destructive" aria-label={t('sidebar.status.error')} />
-      </span>
+      </MarkSlot>
     )
   if (value === 'running')
     return (
-      <span className="flex size-4 shrink-0 items-center justify-center">
-        <IconLoader2 className="size-3.5 animate-spin text-muted-foreground" aria-label={t('sidebar.status.runningInside')} />
-      </span>
+      <MarkSlot>
+        <Spinner className="text-muted-foreground" label={t('sidebar.status.runningInside')} />
+      </MarkSlot>
     )
   return (
-    <span className="flex size-4 shrink-0 items-center justify-center" title={t('sidebar.status.unreadInside')}>
-      <span className="size-2 rounded-full bg-primary" aria-label={t('sidebar.status.unreadInside')} />
-    </span>
+    <MarkSlot tip={t('sidebar.status.unreadInside')}>
+      <StatusDot tone="info" label={t('sidebar.status.unreadInside')} />
+    </MarkSlot>
   )
 }
 
@@ -121,20 +125,15 @@ export function AggregateMark({ value }: { value: Aggregate }) {
  */
 export function DeviceTag({ device }: { device: string }) {
   const { t } = useCoreMessages(), app = useApplication()
-  const state = useStore(app.remoteDevices?.store ?? NO_REMOTE_DEVICES, (s) => s.devices.find((d) => d.serverId === device))
+  const state = useRemoteDevicesState(app, (s) => s.devices.find((d) => d.serverId === device))
   const name = useDeviceName(state)
   const health = deviceHealth(state?.status ?? { kind: 'failed' })
   const label = `${t('sidebar.deviceTag', { device: name })} · ${t(deviceHealthKey(health))}`
   return (
-    <span
-      className="inline-flex h-4.5 max-w-24 shrink-0 items-center gap-0.5 rounded-sm bg-sidebar-row-fill px-1 text-2xs text-muted-foreground"
-      title={label}
-      aria-label={label}
-      data-device-tag
-    >
-      {state ? <DeviceStatusDot status={state.status} className="size-1.5" decorative /> : <IconDeviceDesktop className="size-3 shrink-0" aria-hidden />}
+    <Badge className="max-w-24" title={label} aria-label={label} data-device-tag>
+      {state ? <DeviceStatusDot status={state.status} decorative /> : <IconDeviceDesktop aria-hidden />}
       <span className="min-w-0 truncate">{name}</span>
-    </span>
+    </Badge>
   )
 }
 
@@ -146,15 +145,13 @@ export function DrivenMark({ feature }: { feature: string }) {
   const { t } = useCoreMessages()
   const label = t('sidebar.drivenBy', { feature })
   return (
-    <Tip label={label}>
-      <span className="flex size-4 shrink-0 items-center justify-center" data-driven-mark>
-        <IconDevices className="size-3.5 text-muted-foreground" aria-label={label} />
-      </span>
-    </Tip>
+    <MarkSlot tip={label}>
+      <IconDevices className="size-4 text-muted-foreground" aria-label={label} data-driven-mark />
+    </MarkSlot>
   )
 }
 
-const headerButton = 'window-no-drag icon-button-tertiary rounded-md hover:bg-sidebar-row-fill-strong'
+const headerButton = 'window-no-drag icon-button-tertiary'
 
 /** 头部的「需要处理」开关：数字是待处理与未读的会话数（运行中不计）。 */
 export function AttentionToggle({
@@ -174,8 +171,8 @@ export function AttentionToggle({
     <Tip label={label}>
       <Button
         variant="ghost"
-        size="icon-xs"
-        className={`${headerButton} ${count ? 'w-auto gap-1 px-1.5' : ''}`}
+        size={count ? 'sm' : 'icon-sm'}
+        className={headerButton}
         aria-label={label}
         aria-pressed={on}
         onClick={() => {
@@ -184,7 +181,7 @@ export function AttentionToggle({
           if (turningOn) onActivate?.()
         }}
       >
-        <IconBell className="size-4" />
+        <IconBell />
         {count > 0 && <span className="text-xs font-medium tabular-nums">{n(count)}</span>}
       </Button>
     </Tip>
@@ -217,11 +214,16 @@ export function OrganizeMenu({
           <DropdownMenuTrigger asChild>
             <Button
               variant="ghost"
-              size="icon-2xs"
-              className={`text-muted-foreground hover:bg-sidebar-row-fill-strong hover:text-sidebar-accent-foreground ${open ? 'opacity-100' : 'pointer-events-none opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100'}`}
+              size="icon-xs"
+              className={cn(
+                '',
+                open
+                  ? 'opacity-100'
+                  : 'pointer-events-none opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100'
+              )}
               aria-label={t('sidebar.organize.title')}
             >
-              <IconAdjustmentsHorizontal className="size-3.5" />
+              <IconAdjustmentsHorizontal />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="min-w-44">
@@ -240,7 +242,7 @@ export function OrganizeMenu({
               <>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onSelect={onViewArchived}>
-                  <IconArchive className="size-4" />
+                  <IconArchive />
                   {t('sidebar.viewArchived')}
                 </DropdownMenuItem>
               </>
@@ -263,31 +265,30 @@ export function BatchBar({ shell, ids, allPinned }: { shell: ReactShell; ids: re
           {t('sidebar.batch.selected', { count: n(ids.length) })}
         </span>
         <Tip label={t('sidebar.batch.cancel')}>
-          <Button variant="ghost" size="icon-2xs" aria-label={t('sidebar.batch.cancel')} onClick={sidebar.clearSelection}>
-            <IconX className="size-3.5" />
+          <Button variant="ghost" size="icon-xs" aria-label={t('sidebar.batch.cancel')} onClick={sidebar.clearSelection}>
+            <IconX />
           </Button>
         </Tip>
       </div>
       <div className="flex flex-wrap items-center gap-1">
-        <Button variant="ghost" size="2xs" className="gap-1 px-1.5" onClick={() => void sidebar.batchPin(ids)}>
-          <IconPinned className="size-3.5" />
+        <Button variant="ghost" size="sm" onClick={() => void sidebar.batchPin(ids)}>
+          <IconPinned />
           {t(allPinned ? 'sidebar.batch.unpin' : 'sidebar.batch.pin')}
         </Button>
-        <Button variant="ghost" size="2xs" className="gap-1 px-1.5" onClick={() => sidebar.batchRead(ids)}>
-          <IconCheck className="size-3.5" />
+        <Button variant="ghost" size="sm" onClick={() => sidebar.batchRead(ids)}>
+          <IconCheck />
           {t('sidebar.batch.read')}
         </Button>
-        <Button variant="ghost" size="2xs" className="gap-1 px-1.5" onClick={() => void sidebar.requestBatchArchive(ids)}>
-          <IconArchive className="size-3.5" />
+        <Button variant="ghost" size="sm" onClick={() => void sidebar.requestBatchArchive(ids)}>
+          <IconArchive />
           {t('sidebar.batch.archive')}
         </Button>
         <Button
           variant="ghost"
-          size="2xs"
-          className="gap-1 px-1.5 text-destructive hover:text-destructive"
+          size="sm"
           onClick={() => void sidebar.requestBatchDelete(ids)}
         >
-          <IconTrash className="size-3.5" />
+          <IconTrash />
           {t('sidebar.batch.delete')}
         </Button>
       </div>

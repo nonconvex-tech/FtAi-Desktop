@@ -15,7 +15,7 @@ import type {
   WatchTarget,
   WriteTextCheckedResult,
 } from "@/types/host/files";
-import { base64ToBytes } from "@/lib/base64";
+import { base64ToBytes, bytesToBase64 } from "@/lib/base64";
 import { rustRequest, rustStream } from "./rust-client";
 
 export const ftaiFiles = {
@@ -66,7 +66,7 @@ export const ftaiFiles = {
       signal,
     ),
   /** 写二进制；宿主协议是 JSON 文本帧，字节以 base64 传，与 `read` 对称。 */
-  writeBytes: (path: string, data: string): Promise<void> => rustRequest("ftaiFiles.writeBytes", { path, data }),
+  writeBytes: (path: string, bytes: Uint8Array): Promise<void> => rustRequest("ftaiFiles.writeBytes", { path, data: bytesToBase64(bytes) }),
   createProjectDirectory: (name: string): Promise<ProjectDirectory> => rustRequest("ftaiFiles.createProjectDirectory", { name }),
   /** 监听：每一帧交给 `onFrame`；宿主断开时以 `RustHostError` 拒绝，`signal` 中止时取消。 */
   watch: (targets: WatchTarget[], onFrame: (frame: WatchFrame) => void, signal: AbortSignal): Promise<void> =>

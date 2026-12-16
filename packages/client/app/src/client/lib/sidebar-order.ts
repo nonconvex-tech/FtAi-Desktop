@@ -54,49 +54,28 @@ export function defaultPinnedOrder(
   ]
 }
 
+/** 新增（不在 `savedOrder` 里）的项排在最前并保持传入顺序，已有项严格按 `savedOrder` 排列。 */
+function orderBySaved<T extends { key: PinnedItemKey }>(savedOrder: readonly PinnedItemKey[], items: readonly T[]): T[] {
+  const savedSet = new Set(savedOrder)
+  const byKey = new Map(items.map((item) => [item.key, item]))
+  const known = savedOrder.flatMap((key) => byKey.get(key) ?? [])
+  return [...items.filter((item) => !savedSet.has(item.key)), ...known]
+}
+
 /**
  * 将持久化顺序与当前实际置顶的会话、项目合并为渲染用的混排列表：
- * - 尚未保存过顺序（`savedOrder` 为空）时沿用默认顺序（置顶对话在上、置顶项目在下）；
- * - 已有顺序时：未记录在 `savedOrder` 中的新增置顶项排在最前，已有项严格按 `savedOrder` 排列，
- *   因此已置顶对话再次发送消息（`updatedAt` 变化）不会打乱手动顺序。
+ * 未记录在 `savedOrder` 中的新增置顶项（`savedOrder` 为空时即全部：置顶对话在上、置顶项目在下）排在最前，
+ * 已有项严格按 `savedOrder` 排列，因此已置顶对话再次发送消息（`updatedAt` 变化）不会打乱手动顺序。
  */
 export function orderPinnedItems(
   savedOrder: readonly PinnedItemKey[],
   pinnedSessions: readonly Session[],
   pinnedProjects: readonly Project[]
 ): PinnedItem[] {
-  if (!pinnedSessions.length && !pinnedProjects.length) return []
-  if (!savedOrder.length) {
-    return [
-      ...pinnedSessions.map((session): PinnedItem => ({ key: pinnedSessionKey(session.id), kind: 'session', session })),
-      ...pinnedProjects.map((project): PinnedItem => ({ key: pinnedProjectKey(project.id), kind: 'project', project }))
-    ]
-  }
-  const byKey = new Map<PinnedItemKey, PinnedItem>()
-  for (const session of pinnedSessions) {
-    const key = pinnedSessionKey(session.id)
-    byKey.set(key, { key, kind: 'session', session })
-  }
-  for (const project of pinnedProjects) {
-    const key = pinnedProjectKey(project.id)
-    byKey.set(key, { key, kind: 'project', project })
-  }
-  const savedSet = new Set(savedOrder)
-  const fresh: PinnedItem[] = []
-  for (const session of pinnedSessions) {
-    const key = pinnedSessionKey(session.id)
-    if (!savedSet.has(key)) fresh.push(byKey.get(key)!)
-  }
-  for (const project of pinnedProjects) {
-    const key = pinnedProjectKey(project.id)
-    if (!savedSet.has(key)) fresh.push(byKey.get(key)!)
-  }
-  const ordered: PinnedItem[] = [...fresh]
-  for (const key of savedOrder) {
-    const item = byKey.get(key)
-    if (item) ordered.push(item)
-  }
-  return ordered
+  return orderBySaved(savedOrder, [
+    ...pinnedSessions.map((session): PinnedItem => ({ key: pinnedSessionKey(session.id), kind: 'session', session })),
+    ...pinnedProjects.map((project): PinnedItem => ({ key: pinnedProjectKey(project.id), kind: 'project', project }))
+  ])
 }
 
 /** 仅提取置顶会话的顺序（供「需要处理」视图的置顶分区复用，保持与普通视图一致）。 */
@@ -104,19 +83,10 @@ export function orderPinnedSessions(
   savedOrder: readonly PinnedItemKey[],
   pinnedSessions: readonly Session[]
 ): Session[] {
-  if (!savedOrder.length || pinnedSessions.length <= 1) return [...pinnedSessions]
-  const byKey = new Map<PinnedItemKey, Session>()
-  for (const session of pinnedSessions) byKey.set(pinnedSessionKey(session.id), session)
-  const savedSet = new Set(savedOrder)
-  const result: Session[] = []
-  for (const session of pinnedSessions) {
-    if (!savedSet.has(pinnedSessionKey(session.id))) result.push(session)
-  }
-  for (const key of savedOrder) {
-    const session = byKey.get(key)
-    if (session) result.push(session)
-  }
-  return result
+  return orderBySaved(
+    savedOrder,
+    pinnedSessions.map((session) => ({ key: pinnedSessionKey(session.id), session }))
+  ).map((item) => item.session)
 }
 
 /**
@@ -134,14 +104,8 @@ export function reorderPinnedOrder(
   if (activeKey === overKey || oldVisible < 0 || newVisible < 0) return [...savedOrder]
 
   // 先把当前可见项补齐进完整基线，未落盘的新项排在最前，与渲染顺序一致。
-  let baseline: PinnedItemKey[]
-  if (!savedOrder.length) {
-    baseline = [...visibleKeys]
-  } else {
-    const savedSet = new Set(savedOrder)
-    const missing = visibleKeys.filter((key) => !savedSet.has(key))
-    baseline = [...missing, ...savedOrder]
-  }
+  const savedSet = new Set(savedOrder)
+  const baseline = [...visibleKeys.filter((key) => !savedSet.has(key)), ...savedOrder]
   const withoutActive = baseline.filter((key) => key !== activeKey)
   const overIndex = withoutActive.indexOf(overKey)
   if (overIndex < 0) return [...savedOrder]

@@ -33,7 +33,7 @@ export interface WorkspaceBannerProps {
 /**
  * 主内容区顶部信息横幅（遵守 项目规格文档「主内容区横幅」）：
  * - 采用顶部对齐（`items-start`）+ 正文自然换行，确保含动态列表的长提示无需悬停即可一眼读完；
- * - 图标（`size-4` + `mt-0.5`）与关闭按钮（`size-6` + `-my-0.5`）均与 `leading-5`（20px）首行垂直居中对齐；
+ * - 图标与关闭按钮各放在与正文首行等高的 `h-5` 行内居中，不靠外边距微调；
  * - 仅正文文本节点开启 `.text-selectable`，避免按钮区域被意外选中。
  */
 export function WorkspaceBanner({
@@ -56,7 +56,7 @@ export function WorkspaceBanner({
     >
       <span
         aria-hidden="true"
-        className="mt-0.5 flex size-4 shrink-0 items-center justify-center [&_svg]:size-4"
+        className="flex h-5 shrink-0 items-center [&_svg]:size-4"
       >
         {icon}
       </span>
@@ -79,20 +79,21 @@ export function WorkspaceBanner({
         )}
       </p>
       {dismiss && (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              size="icon-2xs"
-              variant="ghost"
-              className="icon-button-tertiary -my-0.5 shrink-0"
-              aria-label={dismiss.label}
-              onClick={dismiss.onClick}
-            >
-              <IconX />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side="bottom">{dismiss.label}</TooltipContent>
-        </Tooltip>
+        <span className="flex h-5 shrink-0 items-center">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={dismiss.label}
+                onClick={dismiss.onClick}
+              >
+                <IconX />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">{dismiss.label}</TooltipContent>
+          </Tooltip>
+        </span>
       )}
     </div>
   );

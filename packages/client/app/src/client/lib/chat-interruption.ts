@@ -13,14 +13,25 @@ function failedItem<T extends object>(item: T): T {
   return itemIsInProgress(item) ? { ...item, status: "failed" } as T : item;
 }
 
+type Step = NonNullable<Message["steps"]>[number];
+type Block = NonNullable<Message["blocks"]>[number];
+
+// 「未收尾」只在这两个谓词里定义：reconcile 的判断与中断收尾共用，两处不会漂移。
+function isOpenStep(step: Step): boolean {
+  return step.status === "pending" || step.status === "running";
+}
+
+function isOpenBlock(block: Block): boolean {
+  return (
+    (block.type === "reasoning" && !block.endedAt) ||
+    (block.type === "tool" && itemIsInProgress(block.item))
+  );
+}
+
 function hasOpenDetails(message: Message): boolean {
   return (
-    message.steps?.some((step) => step.status === "pending" || step.status === "running") === true ||
-    message.blocks?.some(
-      (block) =>
-        (block.type === "reasoning" && !block.endedAt) ||
-        (block.type === "tool" && itemIsInProgress(block.item)),
-    ) === true ||
+    message.steps?.some(isOpenStep) === true ||
+    message.blocks?.some(isOpenBlock) === true ||
     message.items?.some(itemIsInProgress) === true
   );
 }
@@ -72,7 +83,7 @@ export function markMessageInterrupted(
   const steps = message.steps ?? [];
   for (let index = 0; index < steps.length; index++) {
     const step = steps[index]!;
-    if (step.status === "pending" || step.status === "running") steps[index] = { ...step, status: "failed", endedAt: occurredAt };
+    if (isOpenStep(step)) steps[index] = { ...step, status: "failed", endedAt: occurredAt };
   }
   const blocks = message.blocks ?? [];
   for (let index = 0; index < blocks.length; index++) {

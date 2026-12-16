@@ -42,6 +42,27 @@ import { highlightMatches } from "@/lib/text-highlight";
 import { Button } from "../ui/Button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 
+/** 候选项的展示分类只在这里推导：图标与动作文案的键各读同一个候选。 */
+function candidatePresentation(item: OmniboxCandidate) {
+  const label =
+    item.kind === "tab"
+      ? "switchTab"
+      : item.kind === "query"
+        ? "historySearch"
+        : item.action.kind === "search"
+          ? "searchWith"
+          : "visit";
+  const Icon =
+    item.kind === "query"
+      ? IconHistory
+      : item.action.kind === "search"
+        ? IconSearch
+        : item.kind === "tab"
+          ? IconArrowUpRight
+          : IconWorldMap;
+  return { label, Icon };
+}
+
 export interface BrowserAddressHandle {
   focus(suggestions?: boolean): void;
   blur(): void;
@@ -493,10 +514,9 @@ export function BrowserAddress({
     };
   }, [model]);
   const actionLabel = (item: OmniboxCandidate) =>
-    t(
-      `sidePanel.browser.suggestions.${item.kind === "tab" ? "switchTab" : item.kind === "query" ? "historySearch" : item.action.kind === "search" ? "searchWith" : "visit"}`,
-      { engine: t(`browserSearchEngines.${preferences.engine}`) },
-    );
+    t(`sidePanel.browser.suggestions.${candidatePresentation(item).label}`, {
+      engine: t(`browserSearchEngines.${preferences.engine}`),
+    });
   // 标题行命中只加粗；描述行是灰字，命中片段另用前景色。
   const highlight = (text: string, match = "font-semibold") =>
     highlightMatches(text, e.edited ? state.raw : "").map((part, i) => (
@@ -527,9 +547,9 @@ export function BrowserAddress({
         autoComplete="off"
         spellCheck={false}
         inputMode="url"
-        placeholder={focused ? t("sidePanel.browser.addressPlaceholder") : ""}
+        placeholder={t("sidePanel.browser.addressPlaceholder")}
         className={
-          "browser-address-input soft-ring flex h-7 w-full px-3 text-xs outline-none placeholder:text-muted-foreground focus-visible:soft-ring-active " +
+          "browser-address-input focus-ring flex h-7 w-full px-3 text-xs placeholder:text-muted-foreground " +
           (focused ? "text-left" : "text-center")
         }
         onFocus={() => focus()}
@@ -560,14 +580,6 @@ export function BrowserAddress({
         }}
         onKeyDown={keydown}
       />
-      {!focused && !compactBrowserAddress(url) && (
-        <span
-          aria-hidden
-          className="pointer-events-none absolute inset-0 flex items-center justify-center truncate px-2 text-xs text-muted-foreground"
-        >
-          {t("sidePanel.browser.addressPlaceholder")}
-        </span>
-      )}
       {expanded &&
         createPortal(
           <div
@@ -587,14 +599,7 @@ export function BrowserAddress({
             }}
           >
             {state.items.map((item, index) => {
-              const Icon =
-                item.kind === "query"
-                  ? IconHistory
-                  : item.action.kind === "search"
-                    ? IconSearch
-                    : item.kind === "tab"
-                      ? IconArrowUpRight
-                      : IconWorldMap;
+              const { Icon } = candidatePresentation(item);
               const selected = item.id === state.selectedId;
               const forget = t(
                 "sidePanel.browser.suggestions." +
@@ -612,7 +617,7 @@ export function BrowserAddress({
                   data-suggestion-index={index}
                   data-suggestion-kind={item.kind}
                   data-highlighted={selected ? "" : undefined}
-                  className="browser-suggestion group soft-ring flex cursor-default select-none items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-foreground outline-none data-[highlighted]:soft-ring-active"
+                  className="browser-suggestion group soft-ring flex cursor-default select-none items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-foreground data-[highlighted]:soft-ring-active"
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => choose(item)}
                 >
@@ -632,13 +637,13 @@ export function BrowserAddress({
                   )}
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-xs">{highlight(item.title)}</p>
-                    <p className="truncate text-2xs text-muted-foreground">
+                    <p className="truncate text-xs text-muted-foreground">
                       {item.detail
                         ? highlight(item.detail, "font-semibold text-foreground")
                         : actionLabel(item)}
                     </p>
                     {item.kind === "tab" && (
-                      <span className="text-2xs text-muted-foreground">
+                      <span className="text-xs text-muted-foreground">
                         {actionLabel(item)}
                       </span>
                     )}
@@ -649,17 +654,17 @@ export function BrowserAddress({
                       <TooltipTrigger asChild>
                         <Button
                           type="button"
-                          size="icon-2xs"
+                          size="icon-xs"
                           variant="ghost"
                           aria-label={forget}
-                          className="shrink-0 text-muted-foreground opacity-0 focus-visible:opacity-100 group-hover:opacity-100 group-data-[highlighted]:opacity-100"
+                          className="shrink-0 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 group-data-[highlighted]:opacity-100"
                           onClick={(event) => {
                             event.stopPropagation();
                             void model.remove(item);
                           }}
                           onMouseDown={(event) => event.preventDefault()}
                         >
-                          <IconX className="size-3.5" />
+                          <IconX />
                         </Button>
                       </TooltipTrigger>
                       <TooltipContent>{forget}</TooltipContent>
@@ -672,7 +677,7 @@ export function BrowserAddress({
               <p
                 role="status"
                 aria-live="polite"
-                className="px-2 py-2 text-2xs text-muted-foreground"
+                className="p-2 text-xs text-muted-foreground"
               >
                 {t(
                   "sidePanel.browser.suggestions." +

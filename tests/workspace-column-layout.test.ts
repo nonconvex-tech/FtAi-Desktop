@@ -1,6 +1,5 @@
 import { test, expect } from "vitest";
 import {
-  APP_NAVIGATION_RAIL_WIDTH,
   navigationSidebarWidthLimitFor,
   CHANGE_PANEL_CHAT_RESERVE,
   CHANGE_PANEL_MIN_WIDTH,
@@ -85,7 +84,7 @@ test("工作区比 320 还窄时右栏不超出工作区", () => {
 
 test("统一侧栏上限给窗口其余部分保留 240（夹在 220～468）", () => {
   expect(navigationSidebarWidthLimitFor(1000)).toBe(468);
-  expect(navigationSidebarWidthLimitFor(700)).toBe(700 - 240 - APP_NAVIGATION_RAIL_WIDTH);
+  expect(navigationSidebarWidthLimitFor(700)).toBe(700 - 240);
   expect(navigationSidebarWidthLimitFor(400)).toBe(220);
   // 偏好不被窗口测量改写，另由 react-shell-layout.test.ts 的真实控制器覆盖。
 });

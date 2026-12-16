@@ -131,8 +131,7 @@ function clearMessageAnnotationHighlights(root: HTMLElement) {
 }
 
 function textNodesWithin(root: HTMLElement): Text[] {
-  const showText = root.ownerDocument.defaultView?.NodeFilter.SHOW_TEXT ?? 4
-  const walker = root.ownerDocument.createTreeWalker(root, showText)
+  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT)
   const nodes: Text[] = []
   let node = walker.nextNode()
   while (node) {
@@ -202,7 +201,7 @@ export function applyMessageAnnotationHighlights(
       selection.end,
     )
     if (!slices.length) continue
-    let markerAnchor: { element: HTMLElement; append: boolean } | null = null
+    let markerAnchor: HTMLElement | null = null
     // 从后往前包裹，前方 Text 节点的偏移不会被后方 split/surround 改写。
     for (let sliceIndex = slices.length - 1; sliceIndex >= 0; sliceIndex -= 1) {
       const slice = slices[sliceIndex]
@@ -218,7 +217,7 @@ export function applyMessageAnnotationHighlights(
       highlight.className = "chat-message-annotation-highlight"
       highlight.setAttribute(HIGHLIGHT_ATTR, annotation.reference.id)
       range.surroundContents(highlight)
-      markerAnchor ??= { element: highlight, append: false }
+      markerAnchor ??= highlight
     }
 
     if (!markerAnchor) continue
@@ -238,8 +237,7 @@ export function applyMessageAnnotationHighlights(
     } else {
       marker.setAttribute("aria-hidden", "true")
     }
-    if (markerAnchor.append) markerAnchor.element.append(marker)
-    else markerAnchor.element.after(marker)
+    markerAnchor.after(marker)
     applied += 1
   }
 

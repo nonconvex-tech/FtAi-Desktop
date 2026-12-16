@@ -12,23 +12,28 @@ import {
   type BrowserAgentPageTool,
 } from "@shared/browser/agent/browser-agent-contract";
 import { BROWSER_READONLY_CATEGORIES } from "@shared/browser/agent/browser-action-policy";
-import { BROWSER_AGENT_MAX_UPLOAD_FILES, type BrowserAgentArmedSize } from "@shared/browser/agent/browser-agent-ipc-params";
+import { isAgentUploadPaths, type BrowserAgentArmedSize } from "@shared/browser/agent/browser-agent-ipc-params";
 import { armedPlacementSize, isTabShownInWindow } from "../../lib/browser/browser-capture-visibility.ts";
 import { normalizeSiteOrigin, siteOriginOf } from "@shared/browser/browser-site-origin";
+import { BROWSER_AGENT_ALLOWED_PROTOCOLS } from "@shared/browser/agent/browser-url-policy";
+import { isRecord } from "@shared/browser/external/protocol";
 import { callResult } from "../../lib/ipc.ts";
 import type { InvokeContract } from "@shared/ipc/contract";
 import type { IpcResult } from "@shared/ipc/result";
 import { browserAgentIpc, type BrowserAgentCommand } from "@shared/ipc/browser-agent";
 import type { BrowserTabTarget, BrowserToolContext, BrowserToolOutcome, BrowserToolTab } from "../browser-tool.service.ts";
 import type { BrowserTabKeepPurpose } from "../../lib/browser/agent/browser-tab-lease.ts";
-import { browserReadBody, permissionRefusal, screenshotOutcome } from "./browser-tool-result.ts";
+import { browserReadBody, okOutcome, permissionRefusal, screenshotOutcome } from "./browser-tool-result.ts";
 import {
   invalidDragField,
+  invalidNavigationShape,
   invalidOptionalRefField,
   invalidPointerField,
   invalidScreenshotField,
   invalidScrollField,
   isCoordinateAction,
+  pick,
+  pointerFields,
 } from "./browser-tool-params.ts";
 
 /** 主进程错误码的前缀；传输层的兜底码（ipc_unavailable 等）不带它。 */
@@ -57,7 +62,7 @@ function fail(code: string, extra: { details?: unknown } = {}): BrowserToolOutco
 function unwrap(result: IpcResult<unknown>): Unwrapped {
   if (result.ok) return { ok: true, data: result.data };
   const { code, message, details } = result.error;
-  const internal = code ? code.replace(MAIN_CODE_PREFIX, "") : "command_failed";
+  const internal = !code ? "command_failed" : code.startsWith(MAIN_CODE_PREFIX) ? code.slice(MAIN_CODE_PREFIX.length) : code;
   return {
     ok: false,
     code: internal,
@@ -103,19 +108,14 @@ function ipcPayload(
     case "browser_reload":
       return { ...target, action: "reload" };
     case "browser_click":
-      return {
-        ...target,
-        ...pointerFields(toolArgs),
-        ...(toolArgs.button !== undefined ? { button: toolArgs.button } : {}),
-        ...(toolArgs.clickCount !== undefined ? { clickCount: toolArgs.clickCount } : {}),
-      };
+      return { ...target, ...pointerFields(toolArgs), ...pick(toolArgs, ["button", "clickCount"]) };
     case "browser_hover":
       return { ...target, ...pointerFields(toolArgs) };
     case "browser_fill":
       return { ...target, ref: toolArgs.ref, text: toolArgs.text };
     case "browser_type":
       // 编号可省略，省略时主进程输入到当前焦点
-      return { ...target, ...(toolArgs.ref !== undefined ? { ref: toolArgs.ref } : {}), text: toolArgs.text };
+      return { ...target, ...pick(toolArgs, ["ref"]), text: toolArgs.text };
     case "browser_select":
       return { ...target, ref: toolArgs.ref, value: toolArgs.value };
     case "browser_upload":
@@ -134,21 +134,11 @@ function ipcPayload(
           : {}),
       };
     case "browser_scroll":
-      return {
-        ...target,
-        ...(toolArgs.deltaX !== undefined ? { deltaX: toolArgs.deltaX } : {}),
-        ...(toolArgs.deltaY !== undefined ? { deltaY: toolArgs.deltaY } : {}),
-        ...(toolArgs.x !== undefined ? { x: toolArgs.x } : {}),
-        ...(toolArgs.y !== undefined ? { y: toolArgs.y } : {}),
-      };
+      return { ...target, ...pick(toolArgs, ["deltaX", "deltaY", "x", "y"]) };
     case "browser_drag":
       return { ...target, fromX: toolArgs.fromX, fromY: toolArgs.fromY, toX: toolArgs.toX, toY: toolArgs.toY };
     case "browser_screenshot":
-      return {
-        ...target,
-        ...(toolArgs.fullPage !== undefined ? { fullPage: toolArgs.fullPage } : {}),
-        ...(toolArgs.region !== undefined ? { region: toolArgs.region } : {}),
-      };
+      return { ...target, ...pick(toolArgs, ["fullPage", "region"]) };
     case "browser_wait":
       return toolArgs.until === "text"
         ? { ...target, until: "text", text: toolArgs.text }
@@ -156,11 +146,6 @@ function ipcPayload(
     default:
       return { ...target };
   }
-}
-
-/** 点击、悬停的落点——编号或坐标原样透传（二选一已在要权限前校验过）。 */
-function pointerFields(toolArgs: Record<string, unknown>): Record<string, unknown> {
-  return toolArgs.ref !== undefined ? { ref: toolArgs.ref } : { x: toolArgs.x, y: toolArgs.y };
 }
 
 /**
@@ -192,7 +177,7 @@ function pageResult(
   target: BrowserTabTarget,
   context: BrowserToolContext,
 ): BrowserToolOutcome {
-  const record = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
+  const record = isRecord(data) ? data : {};
   switch (tool) {
     case "browser_snapshot":
       return { kind: "page", source: "snapshot", body: String(record.text ?? "") };
@@ -214,15 +199,8 @@ function pageResult(
     case "browser_reload":
       // 到达页面的地址与标题来自网页，整份包边界
       return { kind: "page", source: "navigate", body: JSON.stringify(record) };
-    default: {
-      const { selected, dialog, ...rest } = record;
-      return {
-        kind: "ok",
-        fields: rest,
-        ...(selected !== undefined ? { selected } : {}),
-        ...(dialog !== undefined ? { dialog } : {}),
-      };
-    }
+    default:
+      return okOutcome(record);
   }
 }
 
@@ -281,20 +259,15 @@ async function reloadAgentTab(
   return { kind: "page", source: "navigate", body: JSON.stringify({ url: tab?.url ?? "", title: tab?.title ?? "" }) };
 }
 
-/** 新开标签页前先校验网址，免得为一个打不开的网址留下一个空白标签页。协议白名单与主进程一致。 */
+/** 新开标签页前先校验网址，免得为一个打不开的网址留下一个空白标签页。协议白名单与主进程共用同一份。 */
 function isOpenableUrl(value: unknown): value is string {
-  if (typeof value !== "string") return false;
-  try {
-    return ["http:", "https:", "file:"].includes(new URL(value).protocol);
-  } catch {
-    return false;
-  }
+  if (typeof value !== "string" || !URL.canParse(value)) return false;
+  return (BROWSER_AGENT_ALLOWED_PROTOCOLS as readonly string[]).includes(new URL(value).protocol);
 }
 
-/** 上传路径的形状：与主进程同一规则（1～20 个绝对路径），在要权限之前先挡住，卡上不出现坏路径。 */
-function isUploadPaths(value: unknown): value is string[] {
-  return Array.isArray(value) && value.length > 0 && value.length <= BROWSER_AGENT_MAX_UPLOAD_FILES
-    && value.every((path) => typeof path === "string" && path.length > 0 && (path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path)));
+/** 按站点要访问权限：目标站点与完整网址交给权限入口，卡片、名单、审查都在那里。 */
+async function requestAccess(context: BrowserToolContext, origin: string, url: string): Promise<BrowserToolOutcome | null> {
+  return permissionRefusal(await context.requestPermission({ kind: "access", origin, url }));
 }
 
 /**
@@ -309,7 +282,7 @@ async function pageAccess(
 ): Promise<BrowserToolOutcome | null> {
   if (!origin) return null;
   if (tab?.handedOver && normalizeSiteOrigin(context.userSiteOrigin(tab.id)) === origin) return null;
-  return permissionRefusal(await context.requestPermission({ kind: "access", origin, url }));
+  return requestAccess(context, origin, url);
 }
 
 /** 本对话里已停在同一地址的内置标签（地址按 `new URL` 规范化后比较；要打开的地址已校验过能解析）。 */
@@ -336,13 +309,11 @@ function shownFields(context: BrowserToolContext, tabId: string, visible: unknow
   return shown ? { fields: { visible: true, pending: shown.pending } } : {};
 }
 
-/** browser_navigate 必须恰好给出 url 与 direction 之一；不合格时返回出问题的参数名。 */
+/** browser_navigate 的形状与网址校验；不合格时返回出问题的参数名。 */
 function invalidNavigationField(toolArgs: Record<string, unknown>): string | null {
-  const hasUrl = toolArgs.url !== undefined;
-  const hasDirection = toolArgs.direction !== undefined;
-  if (hasUrl === hasDirection) return "direction";
-  if (hasUrl) return isOpenableUrl(toolArgs.url) ? null : "url";
-  return toolArgs.direction === "back" || toolArgs.direction === "forward" ? null : "direction";
+  const shape = invalidNavigationShape(toolArgs);
+  if (shape) return shape;
+  return toolArgs.url !== undefined && !isOpenableUrl(toolArgs.url) ? "url" : null;
 }
 
 /**
@@ -401,7 +372,7 @@ export async function runBuiltinTool(
     // 本机文件没有站点，不问；localhost 是普通的 http 站点，照常问
     const origin = siteOriginOf(url);
     if (origin) {
-      const refused = permissionRefusal(await context.requestPermission({ kind: "access", origin, url }));
+      const refused = await requestAccess(context, origin, url);
       if (refused) return refused;
     }
     // 要显示的标签先说明「等着显示」：页面打开成功、展开右栏之前，画中画不给它卡片（否则会闪一下就被右栏压掉）
@@ -417,7 +388,7 @@ export async function runBuiltinTool(
       return failedCommand(result);
     }
     // 到达页面的标题与地址来自网页：整份结果包边界，新标签页编号在边界里照样读得到
-    const data = (result.data && typeof result.data === "object" ? result.data : {}) as Record<string, unknown>;
+    const data = isRecord(result.data) ? result.data : {};
     return {
       kind: "page",
       source: "open",
@@ -430,7 +401,7 @@ export async function runBuiltinTool(
     const field = invalidNavigationField(toolArgs);
     if (field) return fail("invalid_navigation", { details: { field } });
   }
-  if (tool === "browser_upload" && !isUploadPaths(toolArgs.paths)) {
+  if (tool === "browser_upload" && !isAgentUploadPaths(toolArgs.paths)) {
     return fail("invalid_upload", { details: { field: "paths" } });
   }
   const invalidField = invalidActionField(tool, toolArgs);
@@ -448,7 +419,7 @@ export async function runBuiltinTool(
     const url = toolArgs.url;
     const origin = siteOriginOf(url);
     if (origin) {
-      const refused = permissionRefusal(await context.requestPermission({ kind: "access", origin, url }));
+      const refused = await requestAccess(context, origin, url);
       if (refused) return refused;
     }
   } else if (tool === "browser_navigate") {
@@ -456,7 +427,7 @@ export async function runBuiltinTool(
     // 站点随命令下发，主进程跳之前再比一次，审批期间历史变了就不跳
     const peeked = unwrap(await context.invoke(browserAgentIpc.historyPeek, { ...target, direction: toolArgs.direction }));
     if (!peeked.ok) return failedCommand(peeked);
-    const entry = (peeked.data && typeof peeked.data === "object" ? peeked.data : {}) as Record<string, unknown>;
+    const entry = isRecord(peeked.data) ? peeked.data : {};
     const entryUrl = typeof entry.url === "string" ? entry.url : "";
     const origin = siteOriginOf(entryUrl);
     const refused = await pageAccess(context, tab, origin, entryUrl);
@@ -493,10 +464,8 @@ export async function runBuiltinTool(
   const send = (armedSize?: BrowserAgentArmedSize) =>
     context.invoke(ipc, ipcPayload(tool, toolArgs, armedSize ? { ...sent, armed: armedSize } : sent));
   // 截图要求 Guest 落在视口里：它要从合成表面拷画面。别的命令走调试通道，与合成无关——
-  // 例外是不可见标签上的坐标动作与区域截图：坐标按视口截图换算，而不可见标签的视口截图是在 armed 落点
-  // 截的。当初挪进 armed，是因为 armed（半窗宽、满高）与 parked（上次可见尺寸）视口不同，在 parked 执行会一直报 screenshot_required。
-  // 现在两者尺寸相同（都按这个标签上次的侧栏尺寸，没有就 1280×720，窗口放不下时等比缩小），这个理由已不成立；实测不挪时，坐标点击与带落点的滚动
-  // 在 parked 也能生效。拖动、悬停、逐字输入还没验证，所以暂时保留这一步，验完再决定删不删。
+  // 例外是不可见标签上的坐标动作与区域截图：坐标按视口截图换算，而不可见标签的视口截图是在 armed 落点截的，
+  // 动作也放在 armed 落点执行，坐标才与截图对得上。
   // 可见标签本来就在视口里、视口与截图时一致，不必挪；按编号的动作、不带落点的滚动与视口无关，也不挪。
   // 「可见」与常驻层摆放 webview 用同一个判据：有宿主几何并且落点与窗口有交集。设置页打开时主内容整块移出窗口，
   // 标签虽仍是当前标签，落点已不在窗口里，照样要进 armed。常驻层没挂上（查不到落点）时按不可见处理

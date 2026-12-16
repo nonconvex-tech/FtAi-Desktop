@@ -20,7 +20,7 @@ export function createFeatureActions(
   const active = () => mounted() && registered()
   const identity = () => {
     const user = app.identity.getState().account?.user
-    return JSON.stringify([user?.id ?? null, user?.activeCompanyId ?? null])
+    return `${user?.id ?? ''}:${user?.activeCompanyId ?? ''}`
   }
   return {
     openView() {
@@ -30,20 +30,11 @@ export function createFeatureActions(
         !shell.features.canOpen(registration)
       )
         return false
-      shell.openView(registration.feature.id)
-      return (
-        shell.features.store.getState().view ===
-        `feature:${registration.feature.id}`
-      )
+      return shell.openView(registration.feature.id)
     },
     openSettings() {
       if (!active() || !registration || !shell.features.canOpenSettings(registration)) return false
-      shell.openSettings(registration.feature.id)
-      return (
-        shell.store.getState().settingsOpen &&
-        shell.features.store.getState().settings ===
-          `feature:${registration.feature.id}`
-      )
+      return shell.openSettings(registration.feature.id)
     },
     async openSession(id) {
       if (!active()) return false

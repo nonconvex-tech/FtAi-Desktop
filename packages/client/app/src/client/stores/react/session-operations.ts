@@ -5,6 +5,7 @@ import type { worktreeService } from '@/services/worktree.service'
 import type { NoticeController } from './notices'
 import type { ReactWorkspace } from './workspace'
 import { logger } from '@/lib/logger'
+import type { Session } from '@/types'
 
 export interface SessionOperationServices {
   schedules: Pick<typeof scheduleService, 'catalog' | 'transfer'>
@@ -19,6 +20,13 @@ export interface DeletePromptState {
   taskCount: number
   hasUnsharedWorktree: boolean
 }
+
+/** 工作树快照与删除接口要的引用；清理归档与永久删除共用。 */
+function worktreeRef(worktree: NonNullable<Session['worktree']>) {
+  return { projectPath: worktree.projectPath, worktreePath: worktree.path, branch: worktree.branch, baseBranch: worktree.baseBranch, worktreeId: worktree.id }
+}
+const withEntry = <K, V>(map: ReadonlyMap<K, V>, key: K, value: V) => new Map(map).set(key, value)
+const withoutEntry = <K, V>(map: ReadonlyMap<K, V>, key: K) => { const next = new Map(map); next.delete(key); return next }
 
 /** 元数据由宿主确认，操作与撤销窗口归应用实例；行卸载不丢提示或提前清理资源。 */
 export function createSessionOperations(workspace: ReactWorkspace,
@@ -88,7 +96,7 @@ export function createSessionOperations(workspace: ReactWorkspace,
   /** `quiet`：用户没有发起的操作（自动归档）失败时只记日志，不弹提示。 */
   function report(id: string, action: Action, key: string, error: unknown, quiet = false) {
     if (disposed) return
-    store.setState(state => ({ errors: new Map(state.errors).set(id, { action, error }) }))
+    store.setState(state => ({ errors: withEntry(state.errors, id, { action, error }) }))
     logger.warn('[react:session-operations] operation failed', { sessionId: id, key, error })
     if (!quiet) notices.showNotice('error', host.t(key, { detail: error instanceof Error ? error.message : String(error) }))
   }
@@ -97,13 +105,13 @@ export function createSessionOperations(workspace: ReactWorkspace,
     const release = workspace.acquireOperation(id)
     if (!release) return false
     releases.add(release)
-    store.setState(state => { const errors = new Map(state.errors); errors.delete(id); return { pending: new Map(state.pending).set(id, action), errors } })
+    store.setState(state => ({ pending: withEntry(state.pending, id, action), errors: withoutEntry(state.errors, id) }))
     try { const result = await work(); return result !== false && !disposed }
     catch (error) { report(id, action, key, error, quiet); return false }
     finally {
       release()
       releases.delete(release)
-      if (!disposed) store.setState(state => { const pending = new Map(state.pending); pending.delete(id); return { pending } })
+      if (!disposed) store.setState(state => ({ pending: withoutEntry(state.pending, id) }))
     }
   }
   async function cleanup(id: string, includeExisting = false, quiet = false) {
@@ -122,7 +130,7 @@ export function createSessionOperations(workspace: ReactWorkspace,
       if (!worktree) { windows.delete(id); return }
       // 共享绑定仍有活跃拥有者时不删目录；后续会话替换也必须先迁走绑定。
       if ([...workspace.store.getState().sessions.values()].some(s => s.id !== id && !s.archived && s.worktree?.path === worktree.path)) { windows.delete(id); return }
-      const ref = { projectPath: worktree.projectPath, worktreePath: worktree.path, branch: worktree.branch, baseBranch: worktree.baseBranch, worktreeId: worktree.id }
+      const ref = worktreeRef(worktree)
       const stillArchived = () => {
         const current = workspace.getSession(id)
         return active() && current?.archived && current.worktree?.path === worktree.path && current.worktree.id === worktree.id && !current.worktree.handoff
@@ -272,7 +280,7 @@ export function createSessionOperations(workspace: ReactWorkspace,
       const { sessionId } = prompt
       if (store.getState().pending.has(sessionId)) return false
       if (host.busy(sessionId)) {
-        store.setState(state => ({ pending: new Map(state.pending).set(sessionId, 'archive') }))
+        store.setState(state => ({ pending: withEntry(state.pending, sessionId, 'archive') }))
         try {
           host.stop?.(sessionId)
           const idle = host.waitUntilIdle ? await host.waitUntilIdle(sessionId) : !host.busy(sessionId)
@@ -282,7 +290,7 @@ export function createSessionOperations(workspace: ReactWorkspace,
             return false
           }
         } finally {
-          if (!disposed) store.setState(state => { const pending = new Map(state.pending); pending.delete(sessionId); return { pending } })
+          if (!disposed) store.setState(state => ({ pending: withoutEntry(state.pending, sessionId) }))
         }
       }
       return this.archive(sessionId, true)
@@ -293,13 +301,12 @@ export function createSessionOperations(workspace: ReactWorkspace,
      * 先让宿主永久删除磁盘日志与附属记录，再清理前端状态；若绑定了未被其他会话共享的托管工作树，直接删除目录与分支而不留快照。
      */
     async deleteSession(id: string, options?: { silent?: boolean }) {
-      type DeleteWorktreeRef = { projectPath: string; worktreePath: string; branch: string; baseBranch: string; worktreeId: string }
-      const pendingWorktree: { ref: DeleteWorktreeRef | null } = { ref: null }
+      // run 的工作函数在同一同步段内开始执行，这里先算出引用与独享判断，不必靠闭包回传。
+      const worktree = workspace.getSession(id)?.worktree
+      const ref = worktree && hasUnsharedWorktree(id) ? worktreeRef(worktree) : null
       const deleted = await run(id, 'delete', 'sidebar.deleteFailed', async () => {
         const session = workspace.getSession(id)
         if (!session) return false
-        const worktree = session.worktree
-        const shouldRemove = hasUnsharedWorktree(id)
         await workspace.hostWritesSettled(id)
         if (!active() || host.busy(id)) return false
         await service.delete(id)
@@ -310,12 +317,8 @@ export function createSessionOperations(workspace: ReactWorkspace,
           archivePrompt: state.archivePrompt?.sessionId === id ? null : state.archivePrompt,
         }))
         workspace.removeSession(id)
-        if (shouldRemove && worktree) {
-          pendingWorktree.ref = { projectPath: worktree.projectPath, worktreePath: worktree.path, branch: worktree.branch, baseBranch: worktree.baseBranch, worktreeId: worktree.id }
-        }
         if (!options?.silent) notices.showNotice('success', host.t('sidebar.deleteToast.message'))
       })
-      const ref = pendingWorktree.ref
       if (deleted && !disposed && ref) {
         // 会话本身已永久删除，后续清理工作树失败只提示不回滚会话删除结果。
         try {
@@ -383,7 +386,7 @@ export function createSessionOperations(workspace: ReactWorkspace,
       const { sessionId } = prompt
       if (store.getState().pending.has(sessionId)) return false
       if (host.busy(sessionId)) {
-        store.setState(state => ({ pending: new Map(state.pending).set(sessionId, 'delete') }))
+        store.setState(state => ({ pending: withEntry(state.pending, sessionId, 'delete') }))
         try {
           host.stop?.(sessionId)
           const idle = host.waitUntilIdle ? await host.waitUntilIdle(sessionId) : !host.busy(sessionId)
@@ -393,7 +396,7 @@ export function createSessionOperations(workspace: ReactWorkspace,
             return false
           }
         } finally {
-          if (!disposed) store.setState(state => { const pending = new Map(state.pending); pending.delete(sessionId); return { pending } })
+          if (!disposed) store.setState(state => ({ pending: withoutEntry(state.pending, sessionId) }))
         }
       }
       return this.deleteSession(sessionId)

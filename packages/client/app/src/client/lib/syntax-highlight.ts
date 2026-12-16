@@ -53,7 +53,7 @@ export function languageForPath(path: string): string | undefined {
   const dotIndex = fileName.lastIndexOf(".");
   if (dotIndex <= 0) return undefined;
   const extension = fileName.slice(dotIndex + 1).toLowerCase();
-  return EXTENSION_LANGUAGES[extension] ?? extension;
+  return Object.prototype.hasOwnProperty.call(EXTENSION_LANGUAGES, extension) ? EXTENSION_LANGUAGES[extension] : extension;
 }
 
 let hljsPromise: Promise<HLJSApi> | undefined;
@@ -109,37 +109,37 @@ export function parseHighlightedHtml(html: string): SyntaxNode[] {
  */
 export function splitSyntaxLines(nodes: readonly SyntaxNode[]): SyntaxNode[][] {
   const lines: SyntaxNode[][] = [];
-  // 当前打开的 span 类名（外到内），与 frames 一一对应；frames[0] 是当前行
-  const open: string[] = [];
-  let frames: SyntaxNode[][] = [[]];
+  // 当前行的根节点列表，以及当前打开的 span（外到内）；新内容写进最内层 span，没有打开的 span 时写进行根
+  let line: SyntaxNode[] = [];
+  let open: SyntaxSpan[] = [];
   const openSpan = (className: string) => {
     const span: SyntaxSpan = { className, children: [] };
-    frames[frames.length - 1].push(span);
-    frames.push(span.children);
+    (open[open.length - 1]?.children ?? line).push(span);
+    open.push(span);
   };
   const breakLine = () => {
-    lines.push(frames[0]);
-    frames = [[]];
-    open.forEach(openSpan);
+    lines.push(line);
+    const classNames = open.map((span) => span.className);
+    line = [];
+    open = [];
+    classNames.forEach(openSpan);
   };
   const walk = (list: readonly SyntaxNode[]) => {
     for (const node of list) {
       if (typeof node === "string") {
         node.split("\n").forEach((part, index) => {
           if (index) breakLine();
-          if (part) frames[frames.length - 1].push(part);
+          if (part) (open[open.length - 1]?.children ?? line).push(part);
         });
         continue;
       }
       openSpan(node.className);
-      open.push(node.className);
       walk(node.children);
       open.pop();
-      frames.pop();
     }
   };
   walk(nodes);
-  lines.push(frames[0]);
+  lines.push(line);
   return lines;
 }
 

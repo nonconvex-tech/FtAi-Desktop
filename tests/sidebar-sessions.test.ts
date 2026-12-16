@@ -9,7 +9,6 @@ import {
   isUnread,
   rangeBetween,
   sessionStatus,
-  splitByDay,
   stepIn
 } from '@/lib/sidebar-sessions'
 import { comboFromEvent, CORE_KEYBINDINGS } from '@/lib/keybinding-utils'
@@ -55,14 +54,8 @@ test('上一条、下一条首尾相接；当前会话不在可见行里时从�
   expect(stepIn([], 'a', 1)).toBeNull()
 })
 
-test('按本地日分到今天、昨天、更早；需要处理视图另把近一周按星期几分桶', () => {
+test('按本地日分到今天、昨天、近一周内按星期几分桶、更早', () => {
   const now = new Date(2026, 10, 19, 15).getTime()
-  const days = splitByDay(
-    [{ updatedAt: new Date(2026, 10, 19, 1).getTime() }, { updatedAt: new Date(2026, 10, 18, 23).getTime() }, { updatedAt: new Date(2026, 10, 10).getTime() }],
-    now
-  )
-  expect([days.today.length, days.yesterday.length, days.earlier.length]).toEqual([1, 1, 1])
-
   const grouped = groupByDay(
     [
       { id: 't', updatedAt: new Date(2026, 10, 19, 1).getTime() },

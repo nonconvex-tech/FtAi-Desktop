@@ -13,6 +13,16 @@ export type { TrayMenuSection, TraySectionItemEvent, TraySession } from "@shared
 /** 托盘菜单里除最近会话以外的部分：正在跑一轮的会话与插件的块。 */
 export type TrayMenuExtras = Pick<TrayMenuPayload, "running" | "sections">;
 
+/** 桌面端才有原生菜单；调用返回 false 表示主进程没找到目标菜单，抛错也只记告警。 */
+async function syncNative(send: () => Promise<boolean>, missingMsg: string, failMsg: string): Promise<void> {
+  if (!isDesktopRuntime()) return;
+  try {
+    if (!(await send())) logger.warn(missingMsg);
+  } catch (error) {
+    logger.warn(failMsg, error);
+  }
+}
+
 /**
  * 原生应用菜单与菜单栏图标（托盘）菜单。
  *
@@ -22,63 +32,57 @@ export type TrayMenuExtras = Pick<TrayMenuPayload, "running" | "sections">;
  */
 export const appMenuService = {
   /** 内置菜单项文案按当前语言翻译；功能命令由调用方给出（已翻译、已按可用性过滤）。 */
-  async sync(commands: AppMenuCommand[]): Promise<void> {
-    if (!isDesktopRuntime()) return;
-    try {
-      const updated = await call(menuIpc.sync, {
-        commands,
-        labels: {
-          open_settings: translate("appMenu.settings"),
-          new_chat: translate("appMenu.newChat"),
-          open_folder: translate("appMenu.openFolder"),
-          log_out: translate("appMenu.logOut"),
-          close_tab_or_window: translate("appMenu.closeTab"),
-          edit_delete: translate("appMenu.delete"),
-          zoom_in: translate("appMenu.zoomIn"),
-          zoom_out: translate("appMenu.zoomOut"),
-          zoom_reset: translate("appMenu.actualSize"),
-        },
-      });
-      if (!updated) logger.warn("未找到原生应用菜单，无法同步文案");
-    } catch (error) {
-      logger.warn("同步原生应用菜单文案失败", error);
-    }
+  sync(commands: AppMenuCommand[]): Promise<void> {
+    return syncNative(
+      () =>
+        call(menuIpc.sync, {
+          commands,
+          labels: {
+            open_settings: translate("appMenu.settings"),
+            new_chat: translate("appMenu.newChat"),
+            open_folder: translate("appMenu.openFolder"),
+            log_out: translate("appMenu.logOut"),
+            close_tab_or_window: translate("appMenu.closeTab"),
+            edit_delete: translate("appMenu.delete"),
+            zoom_in: translate("appMenu.zoomIn"),
+            zoom_out: translate("appMenu.zoomOut"),
+            zoom_reset: translate("appMenu.actualSize"),
+          },
+        }),
+      "未找到原生应用菜单，无法同步文案",
+      "同步原生应用菜单文案失败",
+    );
   },
 
   /** 菜单栏图标的菜单由桌面端持有：文案、会话列表与插件的块都在这里整份重建。 */
-  async syncTray(sessions: TraySession[], extras: TrayMenuExtras): Promise<void> {
-    if (!isDesktopRuntime()) return;
-    try {
-      const updated = await call(trayIpc.syncMenu, {
-        labels: {
-          recent: translate("tray.recent"),
-          more: translate("tray.more"),
-          newChat: translate("tray.newChat"),
-          openApp: translate("tray.openApp", { app: APP_DISPLAY_NAME }),
-          quit: translate("tray.quit", { app: APP_DISPLAY_NAME }),
-          running: translate("tray.running"),
-        },
-        sessions,
-        running: extras.running,
-        sections: extras.sections,
-      });
-      if (!updated) logger.warn("未找到菜单栏图标菜单，无法同步内容");
-    } catch (error) {
-      logger.warn("同步菜单栏图标菜单失败", error);
-    }
+  syncTray(sessions: TraySession[], extras: TrayMenuExtras): Promise<void> {
+    return syncNative(
+      () =>
+        call(trayIpc.syncMenu, {
+          labels: {
+            recent: translate("tray.recent"),
+            more: translate("tray.more"),
+            newChat: translate("tray.newChat"),
+            openApp: translate("tray.openApp", { app: APP_DISPLAY_NAME }),
+            quit: translate("tray.quit", { app: APP_DISPLAY_NAME }),
+            running: translate("tray.running"),
+          },
+          sessions,
+          running: extras.running,
+          sections: extras.sections,
+        }),
+      "未找到菜单栏图标菜单，无法同步内容",
+      "同步菜单栏图标菜单失败",
+    );
   },
 
   /** 让 macOS 原生「设置…」菜单展示并响应当前用户绑定；null 表示不绑定。 */
-  async syncSettingsAccelerator(combo: string | null): Promise<void> {
-    if (!isDesktopRuntime()) return;
-    try {
-      const updated = await call(menuIpc.setSettingsAccelerator, {
-        accelerator: combo ? toNativeAccelerator(combo) : null,
-      });
-      if (!updated) logger.warn("未找到原生设置菜单，无法同步快捷键");
-    } catch (error) {
-      logger.warn("同步设置菜单快捷键失败", error);
-    }
+  syncSettingsAccelerator(combo: string | null): Promise<void> {
+    return syncNative(
+      () => call(menuIpc.setSettingsAccelerator, { accelerator: combo ? toNativeAccelerator(combo) : null }),
+      "未找到原生设置菜单，无法同步快捷键",
+      "同步设置菜单快捷键失败",
+    );
   },
 
   onOpenSettings(handler: () => void): UnlistenFn {

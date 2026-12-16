@@ -17,17 +17,17 @@
  * 一轮的产出（宿主的改动记录、`present` 交付的文件）记在那一轮最后一条回答上，显示成本轮改动与生成文件卡片。
  * 一轮用的模型与用量按 chat-events.ts 的 `addTurnUsage` 合计，同样记在那一轮最后一条回答上（与实时一致）。
  */
-import type { AskUserQuestionAnswer, AskUserQuestionItem, ContentBlock, SessionEvent } from "./session-events";
+import type { AskUserQuestionAnswer, ContentBlock, SessionEvent } from "./session-events";
 import type { ChatBlock, Message, TurnUsage } from "@/types";
 import { chatTurnId } from "@/services/chat.service";
 import { failureError } from "@/lib/chat-error";
 import { markMessageInterrupted } from "@/lib/chat-interruption";
 import { appendHandback, appendSubAgent, appendSubAgentNote, appendTerminalError, appendText, applyToolLifecycle, finalizeAssistantMessage, setReasoning } from "@/lib/chat-stream-blocks";
 import { assistantForTurn, applyTurnOutput } from "@/lib/turn-outputs";
-import { addTurnUsage, ASK_USER_TOOL, compactionItem, goalChangeOf, interruptionCause, invokedSkillName, isOrchestratorReviewRequest, orchestratorNoteId, orchestratorNoteOf, scheduleNoteId, scheduleNoteOf, subAgentNoteId, subAgentNoteOf, subAgentStartOf, textOf, toolCardItem, toolResultOf, toolViewOf, type ScheduleReminder, type ToolCallRecord } from "./chat-events";
+import { addTurnUsage, ASK_USER_TOOL, compactionItem, goalChangeOf, interruptionCause, invokedSkillName, isOrchestratorReviewRequest, orchestratorNoteId, orchestratorNoteOf, scheduleNoteId, scheduleNoteOf, subAgentNoteId, subAgentNoteOf, subAgentStartOf, textOf, toolCardItem, toolResultOf, toolViewOf, userItemId, type ScheduleReminder, type ToolCallRecord } from "./chat-events";
 import { userInputFromPrompt } from "./prompt-content";
 import { turnOutputOf } from "./turn-outputs";
-import { cardAnswers, cardQuestion } from "./user-questions";
+import { cardAnswers, cardQuestionFromArgument, type AskUserQuestionArgument } from "./user-questions";
 
 /** 正在还原的用户消息与它的原始内容块：之后到达的 Skill 注入消息要据此重算正文。 */
 interface UserState {
@@ -36,10 +36,13 @@ interface UserState {
   skills: string[];
 }
 
+/** 还原出的助手消息：内容块从建出时就有。 */
+type AssistantMessage = Message & { blocks: ChatBlock[] };
+
 interface TurnState {
   turnId: string;
   user: UserState | undefined;
-  assistant: Message | undefined;
+  assistant: AssistantMessage | undefined;
   calls: Map<string, ToolCallRecord>;
   /** 这一轮走到过第一步。 */
   stepped: boolean;
@@ -63,7 +66,7 @@ function applyUserInput(state: UserState, sessionId: string): void {
   if (input.skills.length) message.skills = input.skills;
 }
 
-function assistantMessage(sessionId: string, id: string, turnId: string, createdAt: number, respondsTo: Message | undefined): Message {
+function assistantMessage(sessionId: string, id: string, turnId: string, createdAt: number, respondsTo: Message | undefined): AssistantMessage {
   return {
     id,
     sessionId,
@@ -108,8 +111,7 @@ function parseJson(text: string): unknown {
  * 用户关掉了提问（`ASK_CANCELLED`），或轮次停止、出错时中断。参数认不出时返回 undefined，不显示。
  */
 function questionBlock(callId: string, call: ToolCallRecord, result: SessionEvent<"tool/result">): ChatBlock | undefined {
-  type AskArgument = Omit<AskUserQuestionItem, "multiSelect"> & { multi_select?: boolean };
-  const args = parseJson(call.args) as { questions?: AskArgument[] } | undefined;
+  const args = parseJson(call.args) as { questions?: AskUserQuestionArgument[] } | undefined;
   if (!Array.isArray(args?.questions)) return undefined;
   const { output, failed } = toolResultOf(result);
   const answer = failed ? undefined : parseJson(output) as AskUserQuestionAnswer | undefined;
@@ -118,7 +120,7 @@ function questionBlock(callId: string, call: ToolCallRecord, result: SessionEven
     type: "userInput",
     blockId: `question:${callId}`,
     requestId: callId,
-    questions: args.questions.map(({ multi_select, ...item }) => cardQuestion({ ...item, ...(multi_select === undefined ? {} : { multiSelect: multi_select }) })),
+    questions: args.questions.map(cardQuestionFromArgument),
     ...(Array.isArray(answer?.answers) ? { answers: cardAnswers(answer) } : dismissed ? { continued: true } : { interrupted: true }),
     decided: true,
   };
@@ -174,7 +176,7 @@ export function messagesFromSessionEvents(sessionId: string, cwd: string, events
   const manualCompactionStarts = new Map<string, number>();
 
   // 取当前轮的助手消息；还没有时（轮次刚开始，或刚插入了一条用户消息）新建一条接在后面
-  const assistantOf = (state: TurnState, event: SessionEvent): Message => {
+  const assistantOf = (state: TurnState, event: SessionEvent): AssistantMessage => {
     if (state.assistant === undefined) {
       state.assistant = assistantMessage(sessionId, `assistant:${String(event.seq)}`, state.turnId, event.time, state.user?.message);
       messages.push(state.assistant);
@@ -190,7 +192,7 @@ export function messagesFromSessionEvents(sessionId: string, cwd: string, events
       if (turn !== undefined && call !== undefined) {
         call.view = { ...call.view, ...presented.view };
         const message = assistantOf(turn, event);
-        applyToolLifecycle(message.blocks ??= [], { stage: "updated", item: toolCardItem(sessionId, presented.callId, call, cwd, undefined) });
+        applyToolLifecycle(message.blocks, { stage: "updated", item: toolCardItem(sessionId, presented.callId, call, cwd, undefined) });
       }
       continue;
     }
@@ -215,7 +217,7 @@ export function messagesFromSessionEvents(sessionId: string, cwd: string, events
         const note = subAgentNoteOf(event);
         // 子 agent 的回报与结束是这一轮轨迹里的一步，记进当前的助手消息，不把输出切段（与实时的 `subagent-note` 一致）
         if (note !== undefined) {
-          appendSubAgentNote(assistantOf(turn, event).blocks ??= [], { itemId: subAgentNoteId(event.seq), ...note });
+          appendSubAgentNote(assistantOf(turn, event).blocks, { itemId: subAgentNoteId(event.seq), ...note });
           break;
         }
         // Orchestrator 要求执行模型交回：不显示、不切段，只让随后的交回标成「按要求」（与实时一致）
@@ -227,7 +229,7 @@ export function messagesFromSessionEvents(sessionId: string, cwd: string, events
         // 那一行表示，交回记成一个块
         const handover = orchestratorNoteOf(event);
         if (handover !== undefined) {
-          if (handover.form === "handback") appendHandback(assistantOf(turn, event).blocks ??= [], { itemId: orchestratorNoteId(event.seq), text: handover.text, ...(reviewRequested ? { requested: true } : {}) });
+          if (handover.form === "handback") appendHandback(assistantOf(turn, event).blocks, { itemId: orchestratorNoteId(event.seq), text: handover.text, ...(reviewRequested ? { requested: true } : {}) });
           reviewRequested = false;
           break;
         }
@@ -245,8 +247,8 @@ export function messagesFromSessionEvents(sessionId: string, cwd: string, events
           break;
         }
         const message: Message = {
-          id: `user:${String(event.seq)}`,
-          backendItemId: `user:${String(event.seq)}`,
+          id: userItemId(event.seq),
+          backendItemId: userItemId(event.seq),
           // 发送时用界面的用户消息 id 作为提示词的 requestId，宿主记在消息来源上
           ...("rpcId" in source && typeof source.rpcId === "string" ? { clientUserMessageId: source.rpcId } : {}),
           sessionId,
@@ -265,7 +267,6 @@ export function messagesFromSessionEvents(sessionId: string, cwd: string, events
         if (turn === undefined) break;
         turn.usage = addTurnUsage(turn.usage, event);
         const message = assistantOf(turn, event);
-        message.blocks ??= [];
         const reasoning = textOf(event.data.message.content, "reasoning");
         if (reasoning) {
           if (!message.reasoning) message.reasoning = reasoning;
@@ -285,7 +286,6 @@ export function messagesFromSessionEvents(sessionId: string, cwd: string, events
         // 提问等有了结果再显示成提问摘要
         if (call.name === ASK_USER_TOOL) break;
         const message = assistantOf(turn, event);
-        message.blocks ??= [];
         applyToolLifecycle(message.blocks, { stage: "started", item: toolCardItem(sessionId, event.data.callId, call, cwd, undefined) });
         break;
       }
@@ -294,7 +294,6 @@ export function messagesFromSessionEvents(sessionId: string, cwd: string, events
         const callId = event.data.message.toolCallId;
         const call = turn.calls.get(callId) ?? { name: "", args: "", startedAt: event.time };
         const message = assistantOf(turn, event);
-        message.blocks ??= [];
         if (call.name === ASK_USER_TOOL) {
           const block = questionBlock(callId, call, event);
           if (block !== undefined) message.blocks.push(block);
@@ -313,7 +312,6 @@ export function messagesFromSessionEvents(sessionId: string, cwd: string, events
         }
         if (turn === undefined) break;
         const message = assistantOf(turn, event);
-        message.blocks ??= [];
         applyToolLifecycle(message.blocks, { stage: "started", item: compactionItem(event.data.compactionId, undefined, false) });
         break;
       }
@@ -328,7 +326,6 @@ export function messagesFromSessionEvents(sessionId: string, cwd: string, events
         }
         if (turn === undefined) break;
         const message = assistantOf(turn, event);
-        message.blocks ??= [];
         applyToolLifecycle(message.blocks, { stage: "completed", item: compactionItem(event.data.compactionId, event.data.error, true) });
         break;
       }
@@ -376,7 +373,7 @@ export function messagesFromSessionEvents(sessionId: string, cwd: string, events
         const subAgent = subAgentStartOf(event);
         if (subAgent !== undefined && turn !== undefined) {
           const message = assistantOf(turn, event);
-          appendSubAgent(message.blocks ??= [], subAgent.sessionId, subAgent.label);
+          appendSubAgent(message.blocks, subAgent.sessionId, subAgent.label);
         }
         // 一轮的产出挂在那一轮最后一条助手消息上；中断的轮次在轮次结束之后才写改动记录
         const produced = turnOutputOf(sessionId, event);

@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  cn,
   Button,
   Tooltip,
   TooltipTrigger,
@@ -16,6 +17,7 @@ import {
   DropdownMenu,
   DropdownMenuTrigger,
   DropdownMenuContent,
+  DropdownMenuCheckboxItem,
   DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
@@ -33,7 +35,6 @@ import {
 } from '@ftai/plugin-sdk/app'
 import {
   IconAdjustmentsHorizontal,
-  IconCheck,
   IconChevronDown,
   IconPlus,
   IconX,
@@ -63,9 +64,7 @@ import {
   CANDLE_ADJUST_SELECTABLE,
   CANDLE_ADJUSTS,
   CHART_ENGINES,
-  isChartEngine,
   CHART_STYLES,
-  isChartStyle,
 } from "./runtime.ts";
 import { MarketSyncStatus } from "./MarketSyncStatus.tsx";
 import { isPinnedTab } from "./ui-state.ts";
@@ -144,20 +143,18 @@ export function OptionBar({
     <div
       role="group"
       aria-label={label}
-      className={
-        "watchlist-option-bar relative flex w-fit items-center gap-0.5 p-0.5 " +
-        (wrap ? "max-w-full flex-wrap rounded-xl" : "")
-      }
+      className={cn(
+        "watchlist-option-bar relative flex w-fit items-center gap-0.5 p-0.5",
+        wrap && "max-w-full flex-wrap rounded-xl",
+      )}
       style={maxWidth == null ? undefined : { maxWidth }}
     >
       {visible.map((o) => (
         <Fragment key={o.value}>
           <Button
-            size="3xs"
+            size="xs"
             variant={selected.includes(o.value) ? "secondary" : "ghost"}
-            className={
-              selected.includes(o.value) ? "watchlist-chart-pane-selected" : ""
-            }
+            className={cn(selected.includes(o.value) && "watchlist-chart-pane-selected")}
             aria-pressed={selected.includes(o.value)}
             onClick={() => onSelect(o.value)}
           >
@@ -169,9 +166,8 @@ export function OptionBar({
                 <TooltipTrigger asChild>
                   <DropdownMenuTrigger asChild>
                     <Button
-                      size="3xs"
+                      size="icon-xs"
                       variant="ghost"
-                      className="-ml-0.5 px-0.5"
                       aria-label={settings.label}
                     >
                       <IconChevronDown />
@@ -195,11 +191,9 @@ export function OptionBar({
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button
-                    size="3xs"
+                    size="xs"
                     variant={moreSelected ? "secondary" : "ghost"}
-                    className={
-                      moreSelected ? "watchlist-chart-pane-selected" : ""
-                    }
+                    className={cn(moreSelected && "watchlist-chart-pane-selected")}
                     aria-label={t("detail.moreIndicators")}
                   >
                     <IconPlus />
@@ -214,12 +208,10 @@ export function OptionBar({
                     <DropdownMenuItem
                       key={o.value}
                       aria-pressed={selected.includes(o.value)}
-                      className={
-                        "h-6 justify-center rounded-full px-2.5 text-xs " +
-                        (selected.includes(o.value)
-                          ? "watchlist-chart-pane-selected"
-                          : "")
-                      }
+                      className={cn(
+                        "h-6 justify-center rounded-full px-2.5 text-xs",
+                        selected.includes(o.value) && "watchlist-chart-pane-selected",
+                      )}
                       onSelect={() => {
                         onOrder?.(
                           swapIntoView(
@@ -250,16 +242,16 @@ export function OptionBar({
       >
         <div ref={mirror} className="flex w-max gap-0.5">
           {ordered.map((o) => (
-            <Button key={o.value} size="3xs" tabIndex={-1} className="shrink-0">
+            <Button key={o.value} size="xs" tabIndex={-1} className="shrink-0">
               {o.label}
             </Button>
           ))}
           {showSettings && (
-            <Button size="3xs" tabIndex={-1} className="-ml-0.5 shrink-0 px-0.5">
+            <Button size="icon-xs" tabIndex={-1} className="shrink-0">
               <IconChevronDown />
             </Button>
           )}
-          <Button size="3xs" tabIndex={-1} className="shrink-0">
+          <Button size="xs" tabIndex={-1} className="shrink-0">
             <IconPlus />
           </Button>
         </div>
@@ -268,8 +260,7 @@ export function OptionBar({
   );
 }
 /**
- * MA 旁下拉箭头里的均线勾选：可选周期由应用给出，勾选结果是全局偏好。SDK 没有开放勾选菜单项，
- * 同 GroupPicker 用普通菜单项自画对勾；勾选时不关菜单，可以连着勾几条；只剩一条时不能取消。
+ * MA 旁下拉箭头里的均线勾选：可选周期由应用给出，勾选结果是全局偏好。用 DropdownMenuCheckboxItem；勾选时阻止默认关闭菜单，可以连着勾几条；只剩一条时不能取消。
  */
 export function MaSettingsItems() {
   const { runtime } = useEnvironment(),
@@ -278,12 +269,10 @@ export function MaSettingsItems() {
     const checked = selected.includes(indicator),
       last = checked && selected.length === 1;
     return (
-      <DropdownMenuItem
+      <DropdownMenuCheckboxItem
         key={indicator}
-        role="menuitemcheckbox"
-        aria-checked={checked}
+        checked={checked}
         disabled={last}
-        className="pl-8"
         onSelect={(event) => {
           event.preventDefault();
           runtime.setMaIndicators(
@@ -295,11 +284,8 @@ export function MaSettingsItems() {
           );
         }}
       >
-        <span className="absolute left-2 flex size-3.5 items-center justify-center">
-          {checked && <IconCheck className="size-4" aria-hidden="true" />}
-        </span>
         {indicator}
-      </DropdownMenuItem>
+      </DropdownMenuCheckboxItem>
     );
   });
 }
@@ -349,7 +335,7 @@ export function IndicatorPanel({
       <PopoverTrigger asChild>
         <Button
           variant="ghost"
-          size="2xs"
+          size="xs"
           className="watchlist-toolbar-indicator-button gap-1.5"
           aria-label={
             summary
@@ -357,23 +343,23 @@ export function IndicatorPanel({
               : t("chartIndicators.menu")
           }
         >
-          <IconAdjustmentsHorizontal className="size-3.5" />
+          <IconAdjustmentsHorizontal aria-hidden="true" />
           <span className="watchlist-toolbar-indicator-label max-w-40 truncate">
             {summary || t("chartIndicators.menu")}
           </span>
         </Button>
       </PopoverTrigger>
-      {/* 层级高于其他浮层，间距 4、碰撞留白 16，开合不做动画（覆盖公共 PopoverContent 的动画类）。 */}
+      {/* 层级高于其他浮层，间距 4、碰撞留白 16。 */}
       <PopoverContent
         align="end"
         sideOffset={4}
         collisionPadding={16}
-        className="z-[60] flex w-[22rem] max-w-[calc(100vw-2rem)] flex-col gap-3 rounded-xl p-3 !animate-none"
+        className="z-[60] flex w-[22rem] max-w-[calc(100vw-2rem)] flex-col gap-3 rounded-xl p-3"
         aria-label={t("chartIndicators.menu")}
       >
         {groups.map((g) => (
           <section key={g.group} className="flex min-w-0 flex-col gap-1">
-            <h4 className="text-2xs text-muted-foreground">
+            <h4 className="text-xs text-muted-foreground">
               {t(g.key + ".label")}
             </h4>
             <OptionBar
@@ -401,90 +387,89 @@ export function IndicatorPanel({
     </Popover>
   );
 }
+/** 三个图表口径选择器共用的单选下拉：触发按钮显示当前项，菜单只认 options 里列出的值。 */
+function RadioMenu<T extends string>({
+  size,
+  label,
+  value,
+  options,
+  optionLabel,
+  onChange,
+}: {
+  size: "xs" | "sm" | "md";
+  label: string;
+  value: T;
+  options: readonly T[];
+  optionLabel(option: T): string;
+  onChange(value: T): void;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size={size}
+          className="shrink-0"
+          aria-label={label}
+          title={label}
+        >
+          {optionLabel(value)}
+          <IconChevronDown aria-hidden="true" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-0">
+        <DropdownMenuRadioGroup
+          value={value}
+          aria-label={label}
+          onValueChange={(next) => {
+            const option = options.find((candidate) => candidate === next);
+            if (option && option !== value) onChange(option);
+          }}
+        >
+          {options.map((option) => (
+            <DropdownMenuRadioItem key={option} value={option}>
+              {optionLabel(option)}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
 /**
- * 详情 K 线的图表库选择器：全局一份，切换后各处详情 K 线当场换库重画。
+ * 详情 K 线的图表库选择器：全局一份，切换后各处详情 K 线当场换库重画；选 TradingView 基座时紧跟画法选择器。
  * 只放在 K 线的周期按钮旁；分时只有 ECharts 一种画法，调用方在分时下不渲染它。
  */
 export function ChartEngineMenu({
-  size = "2xs",
+  size = "sm",
 }: {
-  size?: "3xs" | "2xs" | "xs";
+  size?: "xs" | "sm" | "md";
 }) {
   const { t } = useMessages(),
     { runtime } = useEnvironment(),
-    chartEngine = useRuntimeSelector((state) => state.chartEngine);
-  return (
-    <>
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="ghost"
-          size={size}
-          className="shrink-0 text-muted-foreground hover:text-foreground"
-          aria-label={t("detail.engine.label")}
-          title={t("detail.engine.label")}
-        >
-          {t(`detail.engine.${chartEngine}`)}
-          <IconChevronDown className="size-3 opacity-60" aria-hidden="true" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="min-w-0">
-        <DropdownMenuRadioGroup
-          value={chartEngine}
-          aria-label={t("detail.engine.label")}
-          onValueChange={(value) => {
-            if (isChartEngine(value) && value !== chartEngine)
-              runtime.setChartEngine(value);
-          }}
-        >
-          {CHART_ENGINES.map((engine) => (
-            <DropdownMenuRadioItem key={engine} value={engine} className="py-1">
-              {t(`detail.engine.${engine}`)}
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
-    {chartEngine === "lightweightCharts" && <ChartStyleMenu size={size} />}
-    </>
-  );
-}
-/** TradingView 基座的主图画法（K 线、空心、美国线、折线、面积、基线），全局一份；只跟在基座选择器后面出现。 */
-function ChartStyleMenu({ size }: { size: "3xs" | "2xs" | "xs" }) {
-  const { t } = useMessages(),
-    { runtime } = useEnvironment(),
+    chartEngine = useRuntimeSelector((state) => state.chartEngine),
     chartStyle = useRuntimeSelector((state) => state.chartStyle);
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="ghost"
+    <>
+      <RadioMenu
+        size={size}
+        label={t("detail.engine.label")}
+        value={chartEngine}
+        options={CHART_ENGINES}
+        optionLabel={(engine) => t(`detail.engine.${engine}`)}
+        onChange={(engine) => runtime.setChartEngine(engine)}
+      />
+      {chartEngine === "lightweightCharts" && (
+        <RadioMenu
           size={size}
-          className="shrink-0 text-muted-foreground hover:text-foreground"
-          aria-label={t("detail.chartStyle.label")}
-          title={t("detail.chartStyle.label")}
-        >
-          {t(`detail.chartStyle.${chartStyle}`)}
-          <IconChevronDown className="size-3 opacity-60" aria-hidden="true" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="min-w-0">
-        <DropdownMenuRadioGroup
+          label={t("detail.chartStyle.label")}
           value={chartStyle}
-          aria-label={t("detail.chartStyle.label")}
-          onValueChange={(value) => {
-            if (isChartStyle(value) && value !== chartStyle)
-              runtime.setChartStyle(value);
-          }}
-        >
-          {CHART_STYLES.map((style) => (
-            <DropdownMenuRadioItem key={style} value={style} className="py-1">
-              {t(`detail.chartStyle.${style}`)}
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+          options={CHART_STYLES}
+          optionLabel={(style) => t(`detail.chartStyle.${style}`)}
+          onChange={(style) => runtime.setChartStyle(style)}
+        />
+      )}
+    </>
   );
 }
 /**
@@ -493,46 +478,23 @@ function ChartStyleMenu({ size }: { size: "3xs" | "2xs" | "xs" }) {
  * 复权选择暂不开放时整个不渲染，各处调用方不用分别判断。
  */
 export function CandleAdjustMenu({
-  size = "2xs",
+  size = "sm",
 }: {
-  size?: "3xs" | "2xs" | "xs";
+  size?: "xs" | "sm" | "md";
 }) {
   const { t } = useMessages(),
     { runtime } = useEnvironment(),
     candleAdjust = useRuntimeSelector((state) => state.candleAdjust);
   if (!CANDLE_ADJUST_SELECTABLE) return null;
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="ghost"
-          size={size}
-          className="shrink-0 text-muted-foreground hover:text-foreground"
-          aria-label={t("detail.adjust.label")}
-        >
-          {t(`detail.adjust.${candleAdjust}`)}
-          <IconChevronDown className="size-3 opacity-60" aria-hidden="true" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="min-w-0">
-        <DropdownMenuRadioGroup
-          value={candleAdjust}
-          aria-label={t("detail.adjust.label")}
-          onValueChange={(value) => {
-            // 菜单给回的是选中项的 value，只认列出的三种口径。
-            const adjust = CANDLE_ADJUSTS.find((option) => option === value);
-            if (adjust && adjust !== candleAdjust)
-              runtime.setCandleAdjust(adjust);
-          }}
-        >
-          {CANDLE_ADJUSTS.map((adjust) => (
-            <DropdownMenuRadioItem key={adjust} value={adjust} className="py-1">
-              {t(`detail.adjust.${adjust}`)}
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <RadioMenu
+      size={size}
+      label={t("detail.adjust.label")}
+      value={candleAdjust}
+      options={CANDLE_ADJUSTS}
+      optionLabel={(adjust) => t(`detail.adjust.${adjust}`)}
+      onChange={(adjust) => runtime.setCandleAdjust(adjust)}
+    />
   );
 }
 const DRAG_TYPE = "application/x-ftai-watchlist-tab";
@@ -622,8 +584,7 @@ export function createTabs(env: Environment) {
         <div
           role="radiogroup"
           aria-label={t("tabs.modules")}
-          className="settings-segmented window-no-drag shrink-0"
-          style={{ width: "auto", padding: 2 }}
+          className="settings-segmented watchlist-module-segmented window-no-drag shrink-0"
         >
           {modules.map((module) => {
             const selected = state.active === module.id;
@@ -633,11 +594,10 @@ export function createTabs(env: Environment) {
                 type="button"
                 role="radio"
                 aria-checked={selected}
-                className={
-                  "settings-segmented-item soft-ring focus-visible:soft-ring-active px-3 text-xs " +
-                  (selected ? "is-selected" : "")
-                }
-                style={{ height: "calc(var(--tab-strip-height) - 4px)" }}
+                className={cn(
+                  "settings-segmented-item focus-ring px-3 text-xs",
+                  selected && "is-selected",
+                )}
                 onClick={() => ui.activate(module.id)}
               >
                 {module.label}
@@ -688,12 +648,10 @@ export function createTabs(env: Environment) {
                       draggable={!isPinnedTab(tab.id)}
                       aria-selected={tab.id === state.active}
                       data-watchlist-tab-id={tab.id}
-                      className={
-                        "tab-strip-tab soft-ring focus-visible:soft-ring-active group text-xs " +
-                        (indicator?.id === tab.id
-                          ? "drop-target-" + indicator.side
-                          : "")
-                      }
+                      className={cn(
+                        "tab-strip-tab focus-ring group text-xs",
+                        indicator?.id === tab.id && "drop-target-" + indicator.side,
+                      )}
                       onClick={() => ui.activate(tab.id)}
                       onKeyDown={(event) => {
                         if (event.key === "Enter") {
@@ -725,12 +683,12 @@ export function createTabs(env: Environment) {
                         <button
                           type="button"
                           aria-label={t("tabs.close")}
-                          className={
-                            "tab-strip-close soft-ring focus-visible:soft-ring-active " +
-                            (tab.id === state.active
+                          className={cn(
+                            "tab-strip-close focus-ring",
+                            tab.id === state.active
                               ? "opacity-100"
-                              : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100")
-                          }
+                              : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
+                          )}
                           onClick={(event) => {
                             event.stopPropagation();
                             ui.close(tab.id);

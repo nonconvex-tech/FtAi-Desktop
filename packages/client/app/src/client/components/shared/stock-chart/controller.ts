@@ -9,6 +9,8 @@ import {
   type StockChartView,
 } from "./model";
 import {
+  DRAG_DBLCLICK_GUARD_MS,
+  DRAG_THRESHOLD_PX,
   resolveStockChartInput,
   stockChartInputKeys,
   type ResolvedStockChartInput,
@@ -27,9 +29,6 @@ import {
 
 // 多个列表格子的 tooltip 挂在 body：接管前收起上一实例，只共享悬浮所有权，不共享图表状态。
 let activeTooltipHide: (() => void) | undefined;
-// 按下到松开移动超过这么多像素算拖动；拖动后这么久内的双击不算数。
-const DRAG_THRESHOLD_PX = 4;
-const DRAG_DBLCLICK_GUARD_MS = 500;
 const CANDLE_CHART_KEYS: Partial<Record<string, CandleChartKey>> = {
   ArrowUp: "zoomIn",
   ArrowDown: "zoomOut",
@@ -120,7 +119,7 @@ function shiftZoomForPrepended(
   );
 }
 
-/** 一次组件挂载拥有一个控制器；没有 React 状态、全局实例缓存或宿主 IO。 */
+/** 一次组件挂载拥有一个控制器；没有 React 状态或宿主 IO，唯一的模块级共享是 tooltip 悬浮所有权（activeTooltipHide）。 */
 export function createStockChartController(
   input: StockChartInput,
   text: StockChartText,
@@ -421,14 +420,14 @@ export function createStockChartController(
    * 窗口左边剩不到一屏就通知调用方往前翻页：提前一屏，快速拖动时多半撞不到边界。
    * 去重、在途与到头都由调用方判断，这里每次满足条件都发。
    */
-  function checkReachStart(window = model.currentCandleWindow()) {
+  function checkReachStart(candleWindow = model.currentCandleWindow()) {
     if (
       disposed ||
       !model.candleZoomEnabled() ||
       model.visibleCandles().length === 0
     )
       return;
-    if (window.start < window.end - window.start + 1) ports.onReachStart?.();
+    if (candleWindow.start < candleWindow.end - candleWindow.start + 1) ports.onReachStart?.();
   }
   function keyboardCursorIndex(): number | null {
     if (keyboardCursorTime === null || !model.keyboardEnabled()) return null;
@@ -487,13 +486,13 @@ export function createStockChartController(
     const start = Number(range.start),
       end = Number(range.end);
     if (!Number.isFinite(start) || !Number.isFinite(end)) return;
-    const window = { start, end };
-    props = { ...props, candleZoomRange: window };
+    const candleWindow = { start, end };
+    props = { ...props, candleZoomRange: candleWindow };
     // 先保存用户窗口，再更新刻度；后续指标、主题和尺寸重绘使用同一窗口。
     model = createStockChartModel(props, text, geometry);
     chart?.setOption(model.zoomAxisPatch({ start, end }), { lazyUpdate: true });
-    ports.onZoom?.(window);
-    checkReachStart(model.candleWindowOf(window));
+    ports.onZoom?.(candleWindow);
+    checkReachStart(model.candleWindowOf(candleWindow));
   }
   /**
    * 平时用 notMerge 整体替换。但 ECharts 的拖动状态挂在坐标系上，notMerge 会重建坐标系，鼠标按着拖到一半时
@@ -626,18 +625,17 @@ export function createStockChartController(
             raw[key] !== next[key],
         ) ||
         next.series.kind !== raw.series.kind;
-      const range = rangeChanged
-        ? next.candleRange ?? "recent60"
-        : props.candleRange;
-      const window = zoomChanged
+      const defaults = resolveStockChartInput(next);
+      const range = rangeChanged ? defaults.candleRange : props.candleRange;
+      const candleWindow = zoomChanged
         ? next.candleZoomRange ?? null
         : rangeChanged
           ? null
           : props.candleZoomRange;
       const resolved = {
-        ...resolveStockChartInput(next),
+        ...defaults,
         candleRange: range,
-        candleZoomRange: window,
+        candleZoomRange: candleWindow,
       };
       // 补页时当场平移再画，不会按旧百分比画一帧；新窗口随后交回调用方，回声与这里同值，不再重绘。
       const shifted = shiftZoomForPrepended(resolved, props.series);
@@ -716,17 +714,17 @@ export function createStockChartController(
       // 方向键默认会滚动外层页面。
       event.preventDefault();
       const candles = model.visibleCandles();
-      const window = model.currentCandleWindow();
+      const candleWindow = model.currentCandleWindow();
       const next = candleChartKeyStep(
         key,
-        window,
+        candleWindow,
         keyboardCursorIndex() ?? activeIndex,
         candles.length,
         model.minZoomCandles(),
       );
       if (
-        next.window.start !== window.start ||
-        next.window.end !== window.end
+        next.window.start !== candleWindow.start ||
+        next.window.end !== candleWindow.end
       ) {
         const axisEnd = Math.max(candles.length - 1, 1);
         chart.dispatchAction({

@@ -63,7 +63,7 @@ export function createSidebar(
   const store = createStore(() => ({
     searchOpen: false,
     query: '',
-    collapsed: new Set(preferences?.readCollapsed?.() ?? []),
+    collapsed: new Set(safely('collapse preference', () => preferences?.readCollapsed?.()) ?? []),
     dialog: null as ProjectDialog | null,
     busy: false,
     error: '',
@@ -93,13 +93,18 @@ export function createSidebar(
   }))
   let revealRevision = 0,
     savedScrollTop = 0
-  function readOrganization(): SidebarOrganization {
+  /** 偏好读写失败只记警告：偏好不可用不能让侧栏创建失败或操作中断。 */
+  function safely<T>(what: string, action: () => T): T | undefined {
     try {
-      const saved = preferences?.readSidebarOrganization?.()
-      return isSidebarOrganization(saved) ? saved : 'project'
-    } catch {
-      return 'project'
+      return action()
+    } catch (error) {
+      logger.warn(`[react:sidebar] ${what} failed`, error)
+      return undefined
     }
+  }
+  function readOrganization(): SidebarOrganization {
+    const saved = safely('organization preference', () => preferences?.readSidebarOrganization?.())
+    return isSidebarOrganization(saved) ? saved : 'project'
   }
   const projectReleases = new Set<() => void>()
   let request = 0,
@@ -218,11 +223,7 @@ export function createSidebar(
   }
   function saveCollapsed(collapsed: Set<string>) {
     store.setState({ collapsed })
-    try {
-      preferences?.writeCollapsed?.([...collapsed])
-    } catch (error) {
-      logger.warn('[react:sidebar] collapse preference failed', error)
-    }
+    safely('collapse preference', () => preferences?.writeCollapsed?.([...collapsed]))
   }
   /**
    * 一批会话在侧栏上的状态：会话行把它名下侧聊的请求、运行与未读一起算；
@@ -271,14 +272,50 @@ export function createSidebar(
   function currentId() {
     return app.workspace.store.getState().currentSessionId
   }
+  const BATCH = {
+    archive: { dialog: 'batchArchive', nothing: 'sidebar.batch.nothingToArchive', failed: 'sidebar.archiveFailed' },
+    delete: { dialog: 'batchDelete', nothing: 'sidebar.batch.nothingToDelete', failed: 'sidebar.deleteFailed' }
+  } as const
+  function requestBatch(kind: keyof typeof BATCH, ids: readonly string[]) {
+    const operable = ids.filter((id) => app.sessionOperations.canOperate(id, kind))
+    if (!operable.length) {
+      app.foundation.notices.showNotice('error', t(BATCH[kind].nothing))
+      return Promise.resolve(false)
+    }
+    // 删除要数出会连带删掉的独享工作树；同批会话共用的工作树不算。
+    const worktreePaths = new Set<string>()
+    if (kind === 'delete') {
+      const selectedSet = new Set(operable)
+      for (const id of operable) {
+        const worktree = app.workspace.getSession(id)?.worktree
+        if (worktree && app.sessionOperations.hasUnsharedWorktree(id, selectedSet)) worktreePaths.add(worktree.path)
+      }
+    }
+    return run(async () => {
+      const tasks = await services!.schedules.catalog()
+      if (!active()) return
+      const batch = {
+        ids: operable,
+        skipped: ids.length - operable.length,
+        taskCount: tasks.filter((task) => operable.includes(task.sessionId) && task.status !== 'inactive').length
+      }
+      store.setState({
+        dialog: kind === 'archive' ? { kind: 'batchArchive', ...batch } : { kind: 'batchDelete', ...batch, worktreeCount: worktreePaths.size },
+        error: ''
+      })
+    }, BATCH[kind].failed)
+  }
+  async function confirmBatch(kind: keyof typeof BATCH) {
+    const dialog = store.getState().dialog
+    if (!dialog || (dialog.kind !== 'batchArchive' && dialog.kind !== 'batchDelete') || dialog.kind !== BATCH[kind].dialog || !active()) return false
+    store.setState({ dialog: null, selection: new Set(), anchor: null })
+    const result = kind === 'archive' ? await app.sessionOperations.archiveMany(dialog.ids) : await app.sessionOperations.deleteMany(dialog.ids)
+    return result.failed === 0
+  }
   function setOrganization(organization: SidebarOrganization) {
     if (lifetime.disposed) return
     store.setState({ organization, selection: new Set(), anchor: null })
-    try {
-      preferences?.writeSidebarOrganization?.(organization)
-    } catch (error) {
-      logger.warn('[react:sidebar] organization preference failed', error)
-    }
+    safely('organization preference', () => preferences?.writeSidebarOrganization?.(organization))
   }
   function newChat(projectId?: string | null, device?: string) {
     if (!active()) return false
@@ -756,70 +793,13 @@ export function createSidebar(
       store.setState({ selection: new Set(), anchor: null })
     },
     /** 批量归档先确认一次：写明条数、其中带定时任务的会一并删除任务、正在运行的不归档。 */
-    requestBatchArchive(ids: readonly string[]) {
-      const operable = ids.filter((id) => app.sessionOperations.canOperate(id, 'archive'))
-      if (!operable.length) {
-        app.foundation.notices.showNotice('error', t('sidebar.batch.nothingToArchive'))
-        return Promise.resolve(false)
-      }
-      return run(async () => {
-        const tasks = await services!.schedules.catalog()
-        if (active())
-          store.setState({
-            dialog: {
-              kind: 'batchArchive',
-              ids: operable,
-              skipped: ids.length - operable.length,
-              taskCount: tasks.filter((task) => operable.includes(task.sessionId) && task.status !== 'inactive').length
-            },
-            error: ''
-          })
-      }, 'sidebar.archiveFailed')
-    },
+    requestBatchArchive: (ids: readonly string[]) => requestBatch('archive', ids),
     /** 确认即关闭对话框、清空选择，逐条归档；确认之后又跑起来的会话在会话操作里被拒绝，计为失败。 */
-    async confirmBatchArchive() {
-      const dialog = store.getState().dialog
-      if (!dialog || dialog.kind !== 'batchArchive' || !active()) return false
-      store.setState({ dialog: null, selection: new Set(), anchor: null })
-      const result = await app.sessionOperations.archiveMany(dialog.ids)
-      return result.failed === 0
-    },
+    confirmBatchArchive: () => confirmBatch('archive'),
     /** 批量永久删除先弹破坏性确认框：写明条数、连带删除的已安排任务与独享工作树、以及跳过的运行中会话。 */
-    requestBatchDelete(ids: readonly string[]) {
-      const operable = ids.filter((id) => app.sessionOperations.canOperate(id, 'delete'))
-      if (!operable.length) {
-        app.foundation.notices.showNotice('error', t('sidebar.batch.nothingToDelete'))
-        return Promise.resolve(false)
-      }
-      const selectedSet = new Set(operable)
-      const worktreePaths = new Set<string>()
-      for (const id of operable) {
-        const worktree = app.workspace.getSession(id)?.worktree
-        if (worktree && app.sessionOperations.hasUnsharedWorktree(id, selectedSet)) worktreePaths.add(worktree.path)
-      }
-      return run(async () => {
-        const tasks = await services!.schedules.catalog()
-        if (active())
-          store.setState({
-            dialog: {
-              kind: 'batchDelete',
-              ids: operable,
-              skipped: ids.length - operable.length,
-              taskCount: tasks.filter((task) => operable.includes(task.sessionId) && task.status !== 'inactive').length,
-              worktreeCount: worktreePaths.size
-            },
-            error: ''
-          })
-      }, 'sidebar.deleteFailed')
-    },
+    requestBatchDelete: (ids: readonly string[]) => requestBatch('delete', ids),
     /** 确认即关闭对话框、清空选择，逐条永久删除；不可撤销。 */
-    async confirmBatchDelete() {
-      const dialog = store.getState().dialog
-      if (!dialog || dialog.kind !== 'batchDelete' || !active()) return false
-      store.setState({ dialog: null, selection: new Set(), anchor: null })
-      const result = await app.sessionOperations.deleteMany(dialog.ids)
-      return result.failed === 0
-    },
+    confirmBatchDelete: () => confirmBatch('delete'),
     /** 快捷键：按侧栏可见顺序切到上一条或下一条，首尾相接。 */
     openRelative(delta: 1 | -1) {
       open(stepIn(visibleOrder(), currentId(), delta))

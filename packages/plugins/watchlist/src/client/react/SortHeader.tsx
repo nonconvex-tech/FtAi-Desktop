@@ -1,3 +1,4 @@
+import { cn } from "@ftai/plugin-sdk/app";
 import { IconArrowDown, IconArrowUp } from "@tabler/icons-react";
 import type { MouseEvent } from "react";
 import {
@@ -7,46 +8,33 @@ import {
   type WatchlistSortKey,
 } from "../lib/watchlist-sort.ts";
 import { useEnvironment, useMessages, useRuntimeSelector } from "./context.tsx";
-import { cn } from "./status.tsx";
 
 /**
- * 表头里的排序按钮：点击循环降序 → 升序 → 原顺序，只有当前排序列显示方向箭头。
+ * 表头里的排序按钮（受控）：只有当前排序列显示方向箭头。
  * 不拦 pointerdown，列头拖动换序仍由外层 th 接管。
- * mini：读写小窗自己的排序，不动主窗口的。
- * value 与 onToggle 同时传时改为受控：排序状态由调用方自己保存（如右栏成分股表），不读写运行时。
  */
-export function SortHeader({
-  sortKey,
+function SortButton({
   label,
   measureColumn,
-  mini = false,
-  value,
+  direction,
   onToggle,
 }: {
-  sortKey: WatchlistSortKey;
   label: string;
-  measureColumn?: string;
-  mini?: boolean;
-  value?: { key: WatchlistSortKey; direction: "desc" | "asc" } | null;
-  onToggle?(): void;
+  measureColumn?: string | undefined;
+  direction: "desc" | "asc" | null;
+  onToggle(): void;
 }) {
-  const runtimeSort = useRuntimeSelector((state) => (mini ? state.miniSort : state.sort)),
-    sort = onToggle ? value ?? null : runtimeSort,
-    { runtime } = useEnvironment(),
-    { t } = useMessages();
-  const direction = sort?.key === sortKey ? sort.direction : null;
+  const { t } = useMessages();
   return (
     <button
       type="button"
       data-measure-column={measureColumn}
       className={cn(
-        "soft-ring inline-flex max-w-full items-center gap-0.5 rounded-sm align-middle font-medium hover:text-foreground focus-visible:soft-ring-active",
+        "focus-ring inline-flex max-w-full items-center gap-0.5 rounded-sm align-middle font-medium hover:text-foreground",
         direction && "text-foreground",
       )}
       aria-label={t("sort.toggle", { name: label })}
-      onClick={() =>
-        onToggle ? onToggle() : mini ? runtime.toggleMiniSort(sortKey) : runtime.toggleSort(sortKey)
-      }
+      onClick={onToggle}
     >
       <span className="min-w-0 truncate">{label}</span>
       {direction === "desc" && (
@@ -56,6 +44,33 @@ export function SortHeader({
         <IconArrowUp className="size-3 shrink-0" aria-hidden="true" />
       )}
     </button>
+  );
+}
+
+/**
+ * 表头排序按钮：点击循环降序 → 升序 → 原顺序，读写运行时里的排序。
+ * mini：读写小窗自己的排序，不动主窗口的。
+ */
+export function SortHeader({
+  sortKey,
+  label,
+  measureColumn,
+  mini = false,
+}: {
+  sortKey: WatchlistSortKey;
+  label: string;
+  measureColumn?: string;
+  mini?: boolean;
+}) {
+  const sort = useRuntimeSelector((state) => (mini ? state.miniSort : state.sort)),
+    { runtime } = useEnvironment();
+  return (
+    <SortButton
+      label={label}
+      measureColumn={measureColumn}
+      direction={sort?.key === sortKey ? sort.direction : null}
+      onToggle={() => (mini ? runtime.toggleMiniSort(sortKey) : runtime.toggleSort(sortKey))}
+    />
   );
 }
 
@@ -89,14 +104,13 @@ export function RelatedSortHeaderCells({
       <th
         key={key}
         scope="col"
-        className="cursor-pointer text-right"
+        className="text-right"
         aria-sort={watchlistAriaSort(sort, key)}
         onClick={sortCellClick(toggle)}
       >
-        <SortHeader
-          sortKey={key}
+        <SortButton
           label={t(key === "close" ? "columns.close" : "columns.change")}
-          value={sort}
+          direction={sort?.key === key ? sort.direction : null}
           onToggle={toggle}
         />
       </th>

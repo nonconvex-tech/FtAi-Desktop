@@ -1,5 +1,5 @@
 import { onRemoteDevice } from '@/lib/session-location'
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import { chatCreateSessionIds, FTSHARE_WEBSITE_URL, ftshareLimitNoticeInMessages, scheduleToolTaskIds } from '@/lib/answer-cards'
 import { scheduleFrequencyLabel, systemTimeZone } from '@/lib/schedule-timing'
@@ -14,6 +14,7 @@ import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useOptionalShell } from '@/composables/react/useShell'
 import { Markdown } from './Markdown'
 import { TurnFileDiff, turnChangeDisplayPath } from './ContentDialog'
+import { HoverCard, HoverCardContent, HoverCardTrigger } from '../ui/HoverCard'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import { FilePathLabel } from '../panels/FilePathLabel'
 import { FileTypeIcon } from '../panels/FileTypeIcon'
@@ -70,8 +71,8 @@ function ReportCard({ report, cwd }: { report: NonNullable<ChatMessage['report']
   const application = useApplication(), { t } = useCoreMessages()
   const failed = () => application.foundation.notices.showNotice('error', t('shell.noticeActionFailed'))
   return <section className="chat-output-card w-full"><header className="chat-output-report-head"><h3 className="text-sm font-semibold leading-none tracking-tight">{report.title}</h3><div className="flex gap-1">
-    <Button variant="ghost" size="icon-xs" className="text-muted-foreground hover:text-foreground" aria-label={t('common.copy')} onClick={() => void application.content.copy(report.markdown).catch(failed)}><IconCopy aria-hidden="true" /></Button>
-    <Button variant="ghost" size="icon-xs" className="text-muted-foreground hover:text-foreground" aria-label={t('chatContent.export')} onClick={() => void application.content.exportReport(report.title, report.markdown).catch(failed)}><IconDownload aria-hidden="true" /></Button>
+    <Button variant="ghost" size="icon-sm" aria-label={t('common.copy')} onClick={() => void application.content.copy(report.markdown).catch(failed)}><IconCopy aria-hidden="true" /></Button>
+    <Button variant="ghost" size="icon-sm" aria-label={t('chatContent.export')} onClick={() => void application.content.exportReport(report.title, report.markdown).catch(failed)}><IconDownload aria-hidden="true" /></Button>
   </div></header><div className="chat-output-report-body"><Markdown source={report.markdown} cwd={cwd} /></div></section>
 }
 
@@ -93,8 +94,8 @@ function LocalOutputs({ message, cwd }: { message: ChatMessage; cwd?: string }) 
         <div className="chat-output-icon is-artifact"><Icon className="size-4" aria-hidden="true" /></div>
         <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium text-foreground">{artifact.title}</p><p className="mt-0.5 text-xs text-muted-foreground">{type}</p>{error && <p className="mt-1 text-xs text-destructive" role="alert">{t(error)}</p>}</div>
         {isSidebarPreviewArtifactKind(artifact.kind) ? <div className="flex shrink-0 items-center gap-1.5">
-          <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon-xs" className="text-muted-foreground hover:text-foreground" aria-label={revealLabel} onClick={() => void application.content.revealFile(artifact.path).catch(() => application.foundation.notices.showNotice('error', t('sidePanel.tabMenu.file.revealFailed')))}><IconFolderOpen aria-hidden="true" /></Button></TooltipTrigger><TooltipContent side="top">{revealLabel}</TooltipContent></Tooltip>
-          <Button variant="outline" size="2xs" onClick={() => void application.content.previewFile(artifact.path, message.sessionId)}>{t('generatedArtifact.open')}</Button>
+          <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon-sm" aria-label={revealLabel} onClick={() => void application.content.revealFile(artifact.path).catch(() => application.foundation.notices.showNotice('error', t('sidePanel.tabMenu.file.revealFailed')))}><IconFolderOpen aria-hidden="true" /></Button></TooltipTrigger><TooltipContent side="top">{revealLabel}</TooltipContent></Tooltip>
+          <Button variant="outline" size="sm" onClick={() => void application.content.previewFile(artifact.path, message.sessionId)}>{t('generatedArtifact.open')}</Button>
         </div> : <ArtifactOpen artifact={artifact} ownerId={message.sessionId} onOpened={() => clearError(artifact.path)} onFailed={key => setErrors(value => ({ ...value, [artifact.path]: key }))} />}
       </div></section> })}
     {message.turnChanges && message.turnChanges.files.length > 0 && <TurnChanges key={message.turnChanges.sessionId+':'+message.turnChanges.turnId} summary={message.turnChanges} />}
@@ -105,7 +106,7 @@ function LocalOutputs({ message, cwd }: { message: ChatMessage; cwd?: string }) 
 function ArtifactOpen({ artifact, ownerId, onOpened, onFailed }: { artifact: GeneratedArtifactCandidate; ownerId: string; onOpened(): void; onFailed(key: string): void }) {
   const { t } = useCoreMessages()
   return <ArtifactOpenMenu artifact={artifact} ownerId={ownerId} onOpened={onOpened} onFailed={onFailed}>
-    <Button variant="outline" size="2xs" className="shrink-0 gap-1.5">{t(artifact.kind === 'website' ? 'webOpen.chooseBrowser' : 'documentOpen.chooseApplication')}<IconChevronDown className="size-3.5 text-muted-foreground" aria-hidden="true" /></Button>
+    <Button variant="outline" size="sm" className="shrink-0">{t(artifact.kind === 'website' ? 'webOpen.chooseBrowser' : 'documentOpen.chooseApplication')}<IconChevronDown aria-hidden="true" /></Button>
   </ArtifactOpenMenu>
 }
 
@@ -136,33 +137,30 @@ function TurnChanges({ summary }: { summary: TurnChangeSummary }) {
         <p className="mt-0.5 text-xs tabular-nums"><span className="text-success">+{n(totals.added)}</span><span className="ml-2 text-destructive">−{n(totals.removed)}</span></p>
       </div>
       {/* 「审核」打开整轮审阅，不定位文件；没有右栏外壳时退回第一个文件的对比。 */}
-      <Button variant="outline" size="2xs" onClick={() => { if (!shell?.panels.openReview(summary.sessionId, summary.turnId)) select(0) }}>{t('chat.turnChanges.review')}</Button>
+      <Button variant="outline" size="sm" onClick={() => { if (!shell?.panels.openReview(summary.sessionId, summary.turnId)) select(0) }}>{t('chat.turnChanges.review')}</Button>
     </header>
     {!single && <div>
       <div ref={list} className={expanded ? 'max-h-40 overflow-y-auto' : ''}><div className={'py-1.5 '+(hidden ? '' : 'pb-2')}>
         {files.slice(0, count).map(entry => <div key={entry.index} data-turn-change-preview-anchor className="flex w-full min-w-0 items-baseline gap-2 px-3.5 py-1.5 text-left text-sm tabular-nums hover:bg-accent/60">{path(entry)}<span className="shrink-0 text-xs text-success">+{n(entry.file.added)}</span><span className="shrink-0 text-xs text-destructive">−{n(entry.file.removed)}</span></div>)}
         {more && <div ref={sentinel} className="h-px w-full" aria-hidden="true" />}
       </div></div>
-      {hidden > 0 && <button type="button" className="chat-output-divider-top soft-ring flex w-full items-center justify-start gap-1 px-3.5 py-2 text-left text-xs text-muted-foreground hover:bg-accent/60 focus-visible:soft-ring-active" aria-expanded={expanded} onClick={() => { setCount(expanded ? PREVIEW_LIMIT : PREVIEW_LIMIT + FILE_BATCH_SIZE); setExpanded(!expanded) }}>
+      {hidden > 0 && <button type="button" className="chat-output-divider-top focus-ring flex w-full items-center justify-start gap-1 px-3.5 py-2 text-left text-xs text-muted-foreground hover:bg-accent/60" aria-expanded={expanded} onClick={() => { setCount(expanded ? PREVIEW_LIMIT : PREVIEW_LIMIT + FILE_BATCH_SIZE); setExpanded(!expanded) }}>
         {t(expanded ? 'chat.turnChanges.showLess' : 'chat.turnChanges.showMore', { count: hidden })}<IconChevronDown className={'size-3 '+(expanded ? 'rotate-180' : '')} aria-hidden="true" />
       </button>}
     </div>}
   </section>
 }
 
-/**
- * 路径悬停浮出本文件的对比：对比内容在预览打开时才读。
- * Radix Tooltip 只能以触发器定位，宽度按所在文件行（多文件时的 data-turn-change-preview-anchor）换算。
- */
+/** 路径悬停浮出本文件的对比：对比内容在预览打开时才读。 */
 function DiffPreview({ summary, entry, onSelect }: { summary: TurnChangeSummary; entry: { file: TurnChangeFileSummary; index: number; path: string }; onSelect(): void }) {
-  const { n } = useCoreMessages(), trigger = useRef<HTMLButtonElement>(null), [rowWidth, setRowWidth] = useState(0)
-  return <Tooltip disableHoverableContent={false} onOpenChange={open => { const button = trigger.current; if (open && button) setRowWidth((button.closest<HTMLElement>('[data-turn-change-preview-anchor]') ?? button).getBoundingClientRect().width) }}>
-    <TooltipTrigger asChild><button ref={trigger} type="button" className="soft-ring inline-flex min-w-0 flex-1 items-baseline rounded-md text-left focus-visible:soft-ring-active" onClick={onSelect}><FilePathLabel path={entry.path} className="min-w-0 flex-1" /></button></TooltipTrigger>
-    <TooltipContent side="bottom" align="center" sideOffset={8} collisionPadding={12} style={{ '--turn-change-preview-row-width': `${rowWidth}px` } as CSSProperties} className="w-[min(48rem,calc(var(--turn-change-preview-row-width)-1.5rem),calc(100vw-1.5rem))] max-w-none rounded-surface bg-popover p-0 backdrop-blur-none">
+  const { n } = useCoreMessages()
+  return <HoverCard openDelay={400} closeDelay={100}>
+    <HoverCardTrigger asChild><button type="button" className="focus-ring inline-flex min-w-0 flex-1 items-baseline rounded-md text-left" onClick={onSelect}><FilePathLabel path={entry.path} className="min-w-0 flex-1" /></button></HoverCardTrigger>
+    <HoverCardContent side="bottom" align="center" sideOffset={8} className="w-3xl max-w-(--radix-hover-card-content-available-width) p-0">
       <div className="flex min-w-0 items-baseline gap-3 px-3 py-2 text-xs"><FilePathLabel path={entry.path} className="min-w-0 flex-1" /><span className="shrink-0 text-success">+{n(entry.file.added)}</span><span className="shrink-0 text-destructive">−{n(entry.file.removed)}</span></div>
-      <div className="max-h-[min(28rem,calc(100vh-5rem))] overflow-y-auto overscroll-contain border-t border-border/60"><TurnFileDiff summary={summary} index={entry.index} /></div>
-    </TooltipContent>
-  </Tooltip>
+      <div className="max-h-112 overflow-y-auto overscroll-contain border-t border-border"><TurnFileDiff summary={summary} index={entry.index} /></div>
+    </HoverCardContent>
+  </HoverCard>
 }
 
 /**
@@ -192,9 +190,9 @@ function FtshareLimitCard({ notice, sessionId }: { notice: FtshareLimitNotice; s
       </div>
       <div className="flex shrink-0 gap-1.5">
         {openSettings ? <>
-          <Button variant="ghost" size="2xs" onClick={openWebsite}>{t(key+'openWebsite')}</Button>
-          <Button variant="outline" size="2xs" onClick={openSettings}>{t(key+'openSettings')}</Button>
-        </> : <Button variant="outline" size="2xs" onClick={openWebsite}>{t(key+'openWebsite')}</Button>}
+          <Button variant="ghost" size="sm" onClick={openWebsite}>{t(key+'openWebsite')}</Button>
+          <Button variant="outline" size="sm" onClick={openSettings}>{t(key+'openSettings')}</Button>
+        </> : <Button variant="outline" size="sm" onClick={openWebsite}>{t(key+'openWebsite')}</Button>}
       </div>
     </div>
   </section>
@@ -234,21 +232,24 @@ export function AnswerCards({ messages }: { messages: readonly ChatMessage[] }) 
   const sessionId = messages[0]?.sessionId ?? ''
   // 没有聊天卡时不订阅会话表：流式增量每次都换新的 sessions，订阅了就会逐 token 重绘。
   const schedules = useStore(application.content.store, state => state.schedules), sessions = useStore(application.workspace.store, state => chats.length ? state.sessions : NO_SESSIONS)
-  const [opening, setOpening] = useState(false), busy = useRef(false)
+  const [opening, setOpening] = useState(false)
+  // 日程或会话尚未加载到的 id 不出卡片。
+  const tasks = ids.flatMap(id => schedules.find(entry => entry.id === id) ?? [])
+  const openable = chats.flatMap(id => sessions.get(id) ?? [])
   useEffect(() => { if (ids.length) void application.content.ensureSchedules() }, [application, ids])
   // 归档的对话先恢复再打开；统一走聊天定位入口，切回聊天视图并清侧聊未读。打开期间整组按钮禁用。
   async function openChat(id: string) {
-    if (busy.current) return
-    busy.current = true; setOpening(true)
+    if (opening) return
+    setOpening(true)
     try {
       const session = application.workspace.getSession(id)
       const restored = !!session && (!session.archived || await application.sessionOperations.restore(id))
       // 打开失败的提示走 page 模式。
       if (!restored || !application.chatNavigation.openSession(id)) application.foundation.notices.showNotice('error', t('chat.chatCreateResult.openFailed'), { page: true })
-    } finally { busy.current = false; setOpening(false) }
+    } finally { setOpening(false) }
   }
   return <>{ftshareLimit && <FtshareLimitCard notice={ftshareLimit} sessionId={messages[0]!.sessionId} />}
-    {ids.flatMap(id => { const task = schedules.find(entry => entry.id === id); return task ? [<section key={id} className="chat-output-card" aria-label={t('automations.chatCard.label', { name: task.title })}><div className="chat-output-row"><div className="min-w-0 flex-1"><p className="truncate text-sm font-medium text-foreground">{task.title}</p><p className="mt-0.5 truncate text-xs text-muted-foreground">{scheduleFrequencyLabel(task, scope.locale(), t, systemTimeZone())}</p></div>{application.automations && <Button variant="outline" size="2xs" className="shrink-0" aria-label={t('automations.chatCard.openLabel', { name: task.title })} onClick={() => application.automations!.reveal({ mode: 'edit', automationId: task.id })}>{t('common.open')}</Button>}</div></section>] : [] })}
-    {chats.flatMap(id => { const session = sessions.get(id); return session ? [<div key={id} className="chat-output-card chat-output-row"><p className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{session.title}</p><Button variant="outline" size="2xs" className="shrink-0" disabled={opening} aria-label={t('chat.chatCreateResult.openLabel', { title: session.title })} onClick={() => void openChat(id)}>{t('chat.chatCreateResult.open')}</Button></div>] : [] })}
+    {tasks.map(task => <section key={task.id} className="chat-output-card" aria-label={t('automations.chatCard.label', { name: task.title })}><div className="chat-output-row"><div className="min-w-0 flex-1"><p className="truncate text-sm font-medium text-foreground">{task.title}</p><p className="mt-0.5 truncate text-xs text-muted-foreground">{scheduleFrequencyLabel(task, scope.locale(), t, systemTimeZone())}</p></div>{application.automations && <Button variant="outline" size="sm" className="shrink-0" aria-label={t('automations.chatCard.openLabel', { name: task.title })} onClick={() => application.automations!.reveal({ mode: 'edit', automationId: task.id })}>{t('common.open')}</Button>}</div></section>)}
+    {openable.map(session => <div key={session.id} className="chat-output-card chat-output-row"><p className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{session.title}</p><Button variant="outline" size="sm" className="shrink-0" disabled={opening} aria-label={t('chat.chatCreateResult.openLabel', { title: session.title })} onClick={() => void openChat(session.id)}>{t('chat.chatCreateResult.open')}</Button></div>)}
     {turnTools.length > 0 && turnCardProviders.map(provider => { const Card = provider.component; return <Card key={provider.id} sessionId={sessionId} tools={turnTools} /> })}</>
 }

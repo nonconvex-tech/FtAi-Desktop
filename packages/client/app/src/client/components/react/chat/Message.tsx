@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
-import { IconChevronDown, IconChevronRight, IconLoader2, IconPlayerStop, IconPrompt } from '@tabler/icons-react'
-import type { ChatRetryState } from '@/types'
+import { IconChevronDown, IconChevronRight, IconPlayerStop, IconPrompt } from '@tabler/icons-react'
+import type { ChatInterruptionSource, ChatRetryState } from '@/types'
 import type { StockCardSnapshot } from '@/types/stock-quote'
 import type { PresentedChatMessage } from '@/lib/chat-turn-presentation'
 import { messageLayout, answerText, DURATION_VISIBLE_MS, formatDuration, markdownAsText, isPromptMessage } from '@/composables/react/chat-presentation'
@@ -21,6 +21,7 @@ import { Blocks, CopyButton, ErrorCard } from './Blocks'
 import { AnswerCards, Outputs } from './Outputs'
 import { AttachmentList } from './AttachmentList'
 import { ReferencePill, ReviewCommentChip, SentFileSelections, SentMessageAnnotations } from './ReferenceChips'
+import { Spinner } from '../ui/Spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import { HandoffMilestone } from '../panels/Worktrees'
 import { MessageAction, MessageEditCard } from './MessageEdit'
@@ -30,6 +31,16 @@ import type { Skill } from '@/types'
 
 const EMPTY_ANSWER: ReturnType<typeof messageLayout>['answer'] = []
 const EMPTY_SKILLS: readonly Skill[] = []
+// 悬停才出现的消息时间，用户与助手消息共用。
+const MESSAGE_TIME = 'whitespace-nowrap text-xs text-tertiary'
+const INTERRUPTION_LABEL = {
+  user: 'chat.message.stopped',
+  backend: 'chat.message.interrupted',
+  appRestart: 'chat.message.interruptedAfterRestart',
+  streamEnded: 'chat.message.interrupted',
+  autoReviewLimit: 'chat.message.interruptedByAutoReview',
+  maxTokens: 'chat.message.interruptedByMaxTokens',
+} as const satisfies Record<ChatInterruptionSource, string>
 
 function hasMoreThanLines(text: string, max: number): boolean {
   let lines = 1, pos = -1
@@ -40,7 +51,8 @@ function hasMoreThanLines(text: string, max: number): boolean {
   return false
 }
 
-function useElapsed(start: number, end: number, running: boolean) {
+/** running 时每秒刷新的当前时间。 */
+function useNow(running: boolean) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     if (!running) return
@@ -48,6 +60,11 @@ function useElapsed(start: number, end: number, running: boolean) {
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
   }, [running])
+  return now
+}
+
+function useElapsed(start: number, end: number, running: boolean) {
+  const now = useNow(running)
   return Math.max(0, (running ? now : end) - start)
 }
 
@@ -79,9 +96,9 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
   })
   const reasoning = useStore(application.workspace.store, state => state.showReasoning)
   const debugMode = useStore(application.foundation.preferences.store, state => state.debugMode)
-  const [open, setOpen] = useState(debugMode), [expanded, setExpanded] = useState(false)
-  // 切换调试模式时同步折叠态：开启默认展开轨迹方便排查，关闭收回保持清爽。
-  useEffect(() => { setOpen(debugMode) }, [debugMode])
+  // 轨迹默认跟随调试模式（开启时展开方便排查），用户手动切换或引用定位后以用户的选择为准。
+  const [openChoice, setOpenChoice] = useState<boolean>(), [expanded, setExpanded] = useState(false)
+  const open = openChoice ?? debugMode
   const working = message.status === 'streaming'
   const turnStart = message.createdAt
   const turnEnd = message.endedAt ?? message.lastActivityAt ?? turnStart
@@ -150,7 +167,7 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
     const reference = references?.find(item => item.id === activeAnnotation)
     const segmentId = reference?.origin.type === 'message' ? reference.origin.selection?.segmentId : undefined
     if (element && [...element.querySelectorAll<HTMLElement>('[data-quote-segment-id]')].some(node => node.dataset.quoteSegmentId === segmentId)) return
-    setOpen(true); setExpanded(true)
+    setOpenChoice(true); setExpanded(true)
   }, [requestedSource, activeAnnotation, references, message.id, element])
   // 编辑卡和正文只消费同一 references；无批注且从未画过高亮时跳过 MutationObserver 与整树扫描。
   useEffect(() => {
@@ -189,11 +206,18 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
       {editing ? <MessageEditCard sessionId={message.sessionId} cwd={cwd} /> : displayContent && <div className="user-message-bubble text-chat text-foreground">
         {/* 长消息默认收起：限高与底部渐隐只作用在正文层，展开按钮留在气泡内。 */}
         <div className={'user-message-content text-selectable'+(long && !expanded ? ' user-message-collapsed' : '')}><Markdown source={body} cwd={cwd} messageId={message.id} role="user" trusted stockCards={false} skills={resolvedSkills} /></div>
-        {digest ? <Tooltip><TooltipTrigger asChild><button type="button" className="user-message-expand flex w-full items-center gap-1 text-xs text-muted-foreground hover:text-foreground" onClick={() => setExpanded(!expanded)}><IconPrompt className="size-3" aria-hidden="true" />{t('chat.message.promptDigest.badge')}<IconChevronDown className={'size-3 '+(expanded ? 'rotate-180' : '')} aria-hidden="true" /></button></TooltipTrigger><TooltipContent side="top">{t(expanded ? 'chat.message.promptDigest.hideOriginal' : 'chat.message.promptDigest.showOriginal')}</TooltipContent></Tooltip>
-          : long && <button type="button" className="user-message-expand flex w-full items-center gap-1 text-xs text-muted-foreground hover:text-foreground" onClick={() => setExpanded(!expanded)}><IconChevronDown className={'size-3 '+(expanded ? 'rotate-180' : '')} aria-hidden="true" />{t(expanded ? 'chat.message.collapse' : 'chat.message.expandAll')}</button>}
+        {(digest || long) && (() => {
+          const chevron = <IconChevronDown className={'size-3 '+(expanded ? 'rotate-180' : '')} aria-hidden="true" />
+          const toggle = <button type="button" className="user-message-expand flex w-full items-center gap-1 text-xs text-muted-foreground hover:text-foreground" onClick={() => setExpanded(!expanded)}>
+            {digest ? <><IconPrompt className="size-3" aria-hidden="true" />{t('chat.message.promptDigest.badge')}{chevron}</> : <>{chevron}{t(expanded ? 'chat.message.collapse' : 'chat.message.expandAll')}</>}
+          </button>
+          return digest
+            ? <Tooltip><TooltipTrigger asChild>{toggle}</TooltipTrigger><TooltipContent side="top">{t(expanded ? 'chat.message.promptDigest.hideOriginal' : 'chat.message.promptDigest.showOriginal')}</TooltipContent></Tooltip>
+            : toggle
+        })()}
       </div>}
       {!editing && !embedded && <div className="absolute right-0 top-full mt-1 hidden items-center justify-end gap-1.5 text-xs text-muted-foreground group-hover:flex">
-        <span className="whitespace-nowrap text-2xs text-muted-foreground/70">{formatMessageTime(message.createdAt, messages.locale(), t('time.yesterday'))}</span>
+        <span className={MESSAGE_TIME}>{formatMessageTime(message.createdAt, messages.locale(), t('time.yesterday'))}</span>
         <CopyButton text={displayContent} />{message.role === 'user' && canEdit !== false && <MessageAction sessionId={message.sessionId} messageId={message.id} kind="edit" shown={canEdit} hasTurnId={!!message.turnId} />}
       </div>}
     </div>
@@ -205,27 +229,27 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
   const stockCardScope = (block: (typeof textBlocks)[number]) => 'text-'+textBlocks.indexOf(block)
   return <article ref={setElement} data-message-id={message.id} className={'group min-w-0 space-y-3 '+(embedded ? 'py-1.5' : 'pt-3 pb-2')+(virtualized ? ' react-chat-message-historical' : '')}>
     {/* 计时头与折叠头都放在 min-h-6 的行里，流式与完成态切换时行高不跳。 */}
-    {collapsed && !failed && hasTrajectory && <div className="flex min-h-6 items-center"><button type="button" className="chat-turn-header" aria-expanded={open} onClick={() => setOpen(!open)}><TurnDurationText start={turnStart} end={turnEnd} working={working} /><IconChevronRight className={'chat-turn-disclosure '+(open ? 'rotate-90 text-foreground' : '')} aria-hidden="true" /></button></div>}
+    {collapsed && !failed && hasTrajectory && <div className="flex min-h-6 items-center"><button type="button" className="chat-turn-header" aria-expanded={open} onClick={() => setOpenChoice(!open)}><TurnDurationText start={turnStart} end={turnEnd} working={working} /><IconChevronRight className={'chat-turn-disclosure '+(open ? 'rotate-90 text-foreground' : '')} aria-hidden="true" /></button></div>}
     {streaming && !collapsed && !embedded && !entry.turnContinues && layout.startedWork && !failed && <><div className="flex min-h-6 items-center"><span className="chat-turn-status"><TurnDurationText start={turnStart} end={turnEnd} working /></span></div><div className="chat-turn-divider" /></>}
     {(!collapsed || open || failed || embedded) && <div className={'space-y-3'+(collapsed && !failed ? ' pt-1' : '')}><Blocks blocks={failed ? layout.visible : intermediate} streaming={streaming} live={streaming && !collapsed} cwd={cwd} messageId={message.id} sessionId={message.sessionId} stockCard={stockCard} stockCardScope={stockCardScope} /></div>}
     {!failed && collapsed && compaction.length > 0 && <Blocks blocks={compaction} streaming={streaming} cwd={cwd} messageId={message.id} sessionId={message.sessionId} stockCard={stockCard} stockCardScope={stockCardScope} />}
     {!failed && collapsed && hasTrajectory && answer.length > 0 && !preAnswerCards && <div className="chat-turn-divider" />}
-    {stopped && !embedded && !entry.turnContinues && <div className="flex min-h-6 items-center gap-1.5 text-chat tabular-nums font-medium text-muted-foreground"><span className="inline-flex items-center gap-1 text-muted-foreground" role="status" aria-live={last ? 'polite' : 'off'} title={t('chat.message.interruptionHint')}><IconPlayerStop className="size-3.5" aria-hidden="true" />{t(message.interruption?.source === 'user' ? 'chat.message.stopped' : message.interruption?.source === 'appRestart' ? 'chat.message.interruptedAfterRestart' : message.interruption?.source === 'autoReviewLimit' ? 'chat.message.interruptedByAutoReview' : message.interruption?.source === 'maxTokens' ? 'chat.message.interruptedByMaxTokens' : 'chat.message.interrupted')}</span></div>}
+    {stopped && !embedded && !entry.turnContinues && <div className="flex min-h-6 items-center gap-1.5 text-chat tabular-nums font-medium text-muted-foreground"><span className="inline-flex items-center gap-1" role="status" aria-live={last ? 'polite' : 'off'} title={t('chat.message.interruptionHint')}><IconPlayerStop className="size-3.5" aria-hidden="true" />{t(INTERRUPTION_LABEL[message.interruption?.source ?? 'backend'])}</span></div>}
     {message.retryState?.status === 'retrying' && !stopped && <ChatRetryStatus state={message.retryState} />}
     {!failed && collapsed && cards.length > 0 && <Blocks blocks={cards} streaming={streaming} cwd={cwd} messageId={message.id} sessionId={message.sessionId} stockCard={stockCard} stockCardScope={stockCardScope} />}
     {!failed && answer.map(block => { const segment = 'text:'+(block.itemId ?? message.blocks?.indexOf(block)); return <Markdown key={segment} source={block.text} cwd={cwd} messageId={message.id} role="assistant" segment={segment} stockCard={stockCard} stockCardScope={stockCardScope(block)} streaming={streaming} /> })}
     {!layout.blocks.length && message.content && !failed && <Markdown source={message.content} cwd={cwd} messageId={message.id} role="assistant" stockCard={stockCard} stockCardScope="content" streaming={streaming} />}
     {failed && !layout.blocks.some(block => block.type === 'error') && <ErrorCard error={message.error ?? chatErrorOf(message.content ?? '')} retryCount={message.retryState?.attempt} sessionId={message.sessionId} />}
     {streaming && message.retryState?.status !== 'retrying' && (!activeTranscript || !executingLocalTool) && (
-      <RunStatus phase={runPhase} phaseStartedAt={runPhase === 'thinking' ? message.hiddenReasoningStartedAt : undefined} lastActivityAt={lastStreamActivityAt} onlyWhenStalled={activeTranscript} />
+      <RunStatus key={`${runPhase}:${runPhase === 'thinking' ? message.hiddenReasoningStartedAt : ''}`} phase={runPhase} phaseStartedAt={runPhase === 'thinking' ? message.hiddenReasoningStartedAt : undefined} lastActivityAt={lastStreamActivityAt} onlyWhenStalled={activeTranscript} />
     )}
     {!embedded && <AnswerCards messages={turnMessages} />}
     {!streaming && !embedded && <Outputs message={message} cwd={cwd} />}
     {/* 复制与分叉只在最后一条、目标完成或分叉中常显，其余悬停才出现；模型与用量、完成时间始终悬停显现。 */}
     {!streaming && !entry.turnContinues && !embedded && <div className="flex items-center gap-1.5 pt-1">
       <div className={'flex items-center gap-1 text-muted-foreground'+(last || message.completedGoalRounds !== undefined || forking ? '' : ' invisible group-hover:visible')}><AssistantCopyButton answer={answer} content={message.content} />{canFork !== false && <MessageAction sessionId={message.sessionId} messageId={message.id} kind="fork" shown={canFork} hasTurnId={!!message.turnId} />}{message.turnUsage && <TurnUsageButton sessionId={message.sessionId} usage={message.turnUsage} />}</div>
-      {completedGoalRounds !== undefined && <span className="inline-flex items-center gap-1 text-2xs text-muted-foreground"><span aria-hidden="true">|</span><span className="tabular-nums">{completedGoalRounds !== null ? t('chat.goal.completedSummary', { count: n(completedGoalRounds) }, completedGoalRounds) : t('chat.goal.completed')}</span></span>}
-      <span className="invisible text-2xs text-muted-foreground/60 group-hover:visible">{formatMessageTime(message.endedAt ?? message.createdAt, messages.locale(), t('time.yesterday'))}</span>
+      {completedGoalRounds !== undefined && <span className="inline-flex items-center gap-1 text-xs text-muted-foreground"><span aria-hidden="true">|</span><span className="tabular-nums">{completedGoalRounds !== null ? t('chat.goal.completedSummary', { count: n(completedGoalRounds) }, completedGoalRounds) : t('chat.goal.completed')}</span></span>}
+      <span className={MESSAGE_TIME+' invisible group-hover:visible'}>{formatMessageTime(message.endedAt ?? message.createdAt, messages.locale(), t('time.yesterday'))}</span>
     </div>}
   </article>
 })
@@ -235,7 +259,7 @@ function ChatRetryStatus({ state }: { state: ChatRetryState }) {
   const { t } = useCoreMessages()
   const attempt = state.attempt ? t(state.maxAttempts ? 'chat.message.retryAttemptOf' : 'chat.message.retryAttempt', { attempt: state.attempt, maxAttempts: state.maxAttempts }) : ''
   return <div className="flex min-h-7 items-start gap-1.5 text-sm text-muted-foreground" role="status" aria-live="polite" aria-atomic="true">
-    <IconLoader2 className="mt-0.5 size-4 shrink-0 animate-spin text-primary motion-reduce:animate-none" aria-hidden="true" />
+    <Spinner size="md" className="mt-0.5" />
     <div className="min-w-0 flex-1">
       <div className="flex flex-wrap items-center gap-1.5"><span className="font-medium text-foreground">{t('chat.message.retrying')}</span>{attempt && <><span aria-hidden="true">·</span><span className="text-xs tabular-nums">{attempt}</span></>}</div>
       <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{t('chat.message.retryReason', { reason: t(chatErrorTitleKey(state.error)) })}</p>
@@ -255,14 +279,9 @@ function RunStatus({ phase, phaseStartedAt, lastActivityAt, onlyWhenStalled = fa
   onlyWhenStalled?: boolean
 }) {
   const scope = useCoreMessages(), { t } = scope
-  const [start, setStart] = useState(() => phaseStartedAt ?? Date.now())
-  useEffect(() => { setStart(phaseStartedAt ?? Date.now()) }, [phase, phaseStartedAt])
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    setNow(Date.now())
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [])
+  // 阶段或阶段起点变化时由调用方换 key 重建，起点只在挂载时取一次。
+  const [start] = useState(() => phaseStartedAt ?? Date.now())
+  const now = useNow(true)
   const idleElapsed = Math.max(0, now - lastActivityAt)
   const stalled = idleElapsed >= STREAM_IDLE_SLOW_MS
   if (onlyWhenStalled && !stalled) return null

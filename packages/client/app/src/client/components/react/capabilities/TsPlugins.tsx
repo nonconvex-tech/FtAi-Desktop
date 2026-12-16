@@ -9,7 +9,6 @@ import {
   IconCircleArrowUp,
   IconCopy,
   IconExternalLink,
-  IconLoader2,
   IconPackage,
   IconRefresh,
   IconRosetteDiscountCheckFilled,
@@ -35,9 +34,13 @@ import { readmeVersion, updatablePlugins } from "@/stores/react/plugin-managemen
 import { localizedText, managedDescription } from "../settings/FeatureDetail";
 import { InternalUserMark } from "../settings/AccountSettings";
 import { ContentDialog } from "../chat/ContentDialog";
+import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
+import { Checkbox } from "../ui/Checkbox";
 import { Input } from "../ui/Input";
+import { Notice } from "../ui/Notice";
 import { PageHeading } from "../ui/PageHeading";
+import { Spinner } from "../ui/Spinner";
 import { Switch } from "../ui/Switch";
 import {
   Dialog,
@@ -94,53 +97,71 @@ function usePluginTitle() {
     name;
 }
 
-/** 一个插件的设置页与功能页入口：插件停用时没有注册，按钮随之消失。 */
+/** 一个插件的设置页与功能页入口：插件停用时没有注册，按钮随之消失。有设置页的列设置页，否则列带「更多」页的功能页。 */
 function PluginPages({ name, title }: { name: string; title: string }) {
   const shell = useShell(),
     { t } = useCoreMessages(),
     registry = useStore(shell.features.registry.store, (s) => s.registrations);
-  const pages = registry.filter(
-    (registration) =>
-      registration.owner === name &&
-      shell.features.canOpenSettings(registration),
-  );
-  if (!pages.length)
-    return registry
-      .filter(
-        (registration) =>
-          registration.owner === name &&
-          registration.feature.view?.more &&
-          shell.features.canOpen(registration),
-      )
-      .map(({ feature }) => (
-        <Button
-          key={feature.id}
-          variant="outline"
-          size="sm"
-          className="h-8 shrink-0 px-3"
-          aria-label={t("settings.features.openPageLabel", { name: title })}
-          onClick={() => shell.openView(feature.id)}
-        >
-          {t("settings.features.openPage")}
-        </Button>
-      ));
-  return pages.map(({ feature }) => {
-    const label = feature.settings!.label();
-    return (
-      <Button
-        key={feature.id}
-        variant="outline"
-        size="sm"
-        className="h-8 shrink-0 px-3"
-        aria-label={t("settings.features.openSettingsLabel", {
-          name: pages.length > 1 ? label : title,
-        })}
-        onClick={() => shell.openSettings(feature.id)}
-      >
-        {pages.length > 1 ? label : t("settings.features.openSettings")}
-      </Button>
+  const owned = registry.filter((registration) => registration.owner === name);
+  const pages = owned.filter((registration) => shell.features.canOpenSettings(registration));
+  const entries = pages.length
+    ? pages.map(({ feature }) => {
+        const label = feature.settings!.label();
+        return {
+          id: feature.id,
+          ariaLabel: t("settings.features.openSettingsLabel", {
+            name: pages.length > 1 ? label : title,
+          }),
+          text: pages.length > 1 ? label : t("settings.features.openSettings"),
+          open: () => shell.openSettings(feature.id),
+        };
+      })
+    : owned
+        .filter(
+          (registration) =>
+            registration.feature.view?.more && shell.features.canOpen(registration),
+        )
+        .map(({ feature }) => ({
+          id: feature.id,
+          ariaLabel: t("settings.features.openPageLabel", { name: title }),
+          text: t("settings.features.openPage"),
+          open: () => shell.openView(feature.id),
+        }));
+  return entries.map((entry) => (
+    <Button key={entry.id} variant="outline" aria-label={entry.ariaLabel} onClick={entry.open}>
+      {entry.text}
+    </Button>
+  ));
+}
+
+/** 异步取数的结果：取数中（或没在取）为 undefined。 */
+type Fetched<T> = { value: T } | { error: unknown } | undefined;
+
+/**
+ * 按 `deps` 重新取数：`fetcher` 为 null 时不取；依赖变了丢弃上一次还没回来的结果。
+ * 取不到的错误交给调用方按场景处理。
+ */
+function useFetched<T>(fetcher: (() => Promise<T>) | null, deps: readonly unknown[]): Fetched<T> {
+  const [result, setResult] = useState<Fetched<T>>(undefined);
+  useEffect(() => {
+    setResult(undefined);
+    if (!fetcher) return;
+    let live = true;
+    fetcher().then(
+      (value) => {
+        if (live) setResult({ value });
+      },
+      (error: unknown) => {
+        if (live) setResult({ error });
+      },
     );
-  });
+    return () => {
+      live = false;
+    };
+    // fetcher 每次渲染都是新函数，重取只由调用方给的 deps 决定
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+  return result;
 }
 
 /**
@@ -149,74 +170,9 @@ function PluginPages({ name, title }: { name: string; title: string }) {
  */
 function usePluginStorage(name: string, enabled: boolean, revision?: string | null) {
   const manager = usePluginManagement(),
-    [storage, setStorage] = useState<PluginStorage | null | undefined>(undefined);
-  useEffect(() => {
-    if (!enabled) return;
-    let live = true;
-    setStorage(undefined);
-    manager.storage(name).then(
-      (item) => {
-        if (live) setStorage(item ?? null);
-      },
-      () => {
-        if (live) setStorage(null);
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [manager, name, enabled, revision]);
-  return storage;
-}
-
-/** 详情页的 README：读取中为 undefined；读到了给 `source`（没有 README 时为 null）；读取失败给 `error`。 */
-type ReadmeState = { source: string | null } | { error: unknown } | undefined;
-
-/**
- * 详情页的 README。`revision` 变了（装着的版本、
- * 要显示的市场版本、市场读到与否）重新读；`waiting` 时先不读：市场第一次读取期间读的话，会先显示本机的再换成市场的。
- */
-function usePluginReadme(name: string, revision: string, waiting: boolean) {
-  const manager = usePluginManagement(),
-    [readme, setReadme] = useState<ReadmeState>(undefined),
-    [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    if (waiting) return;
-    let live = true;
-    setReadme(undefined);
-    manager.readme(name).then(
-      (source) => {
-        if (live) setReadme({ source });
-      },
-      (error: unknown) => {
-        if (live) setReadme({ error });
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [manager, name, revision, waiting, attempt]);
-  return { readme, retry: () => setAttempt((count) => count + 1) };
-}
-
-/** 未上架的已安装插件：静默向当前源查一次 `latestVersion`，供详情页展示与一键更新；取不到时为 null。 */
-function useUnlistedLatest(name: string, enabled: boolean, revision?: string | null) {
-  const manager = usePluginManagement(),
-    [latest, setLatest] = useState<string | null>(null);
-  useEffect(() => {
-    if (!enabled) {
-      setLatest(null);
-      return;
-    }
-    let live = true;
-    manager.inspect(name).then((published) => {
-      if (live) setLatest(published?.latestVersion ?? null);
-    });
-    return () => {
-      live = false;
-    };
-  }, [manager, name, enabled, revision]);
-  return latest;
+    result = useFetched(enabled ? () => manager.storage(name) : null, [manager, name, enabled, revision]);
+  if (!result) return undefined;
+  return "value" in result ? (result.value ?? null) : null;
 }
 
 /** 详情页的版本列表最多先列几个，其余折叠。 */
@@ -267,7 +223,7 @@ function RemovePluginDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent className="max-w-md">
+      <DialogContent>
         <DialogHeader>
           <DialogTitle>
             {t("settings.pluginManager.confirmRemove.title", { name: title })}
@@ -280,17 +236,16 @@ function RemovePluginDialog({
         </DialogHeader>
         {storage === undefined ? (
           <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
-            <IconLoader2 className="size-3.5 animate-spin" />
+            <Spinner />
             {t("settings.pluginManager.confirmRemove.measuring")}
           </p>
         ) : (
           !!storage?.dataBytes && (
-            <label className="flex cursor-pointer items-start gap-2.5 text-sm">
-              <input
-                type="checkbox"
-                className="soft-ring mt-0.5 size-4 shrink-0 cursor-pointer rounded-sm accent-primary focus-visible:soft-ring-active"
+            <label className="flex items-start gap-2.5 text-sm">
+              <Checkbox
+                className="mt-0.5"
                 checked={removeData}
-                onChange={(event) => setRemoveData(event.target.checked)}
+                onCheckedChange={setRemoveData}
               />
               <span className="min-w-0">
                 <span className="block">
@@ -340,29 +295,13 @@ function TechnicalDetails({ detail }: { detail: string }) {
   return (
     <div className="mt-2 border-t border-border/50 pt-2">
       <div className="flex items-center justify-between gap-2">
-        <button
-          type="button"
-          className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-          onClick={() => setOpen((value) => !value)}
-        >
-          {open ? (
-            <IconChevronDown className="size-3.5 shrink-0" />
-          ) : (
-            <IconChevronRight className="size-3.5 shrink-0" />
-          )}
+        <Button variant="ghost" size="xs" onClick={() => setOpen((value) => !value)}>
+          {open ? <IconChevronDown /> : <IconChevronRight />}
           <span>{t("capabilityCenter.tsPlugins.errorDialog.technicalDetails")}</span>
-        </button>
+        </Button>
         {open && (
-          <button
-            type="button"
-            className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-            onClick={() => void copy()}
-          >
-            {copied ? (
-              <IconCheck className="size-3.5 shrink-0" />
-            ) : (
-              <IconCopy className="size-3.5 shrink-0" />
-            )}
+          <Button variant="ghost" size="xs" onClick={() => void copy()}>
+            {copied ? <IconCheck /> : <IconCopy />}
             <span>
               {t(
                 copied
@@ -370,7 +309,7 @@ function TechnicalDetails({ detail }: { detail: string }) {
                   : "capabilityCenter.tsPlugins.errorDialog.copyDetails",
               )}
             </span>
-          </button>
+          </Button>
         )}
       </div>
       {open && (
@@ -408,10 +347,10 @@ function PluginErrorDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent className="max-w-md">
+      <DialogContent>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <IconAlertCircle className="size-4.5 shrink-0 text-destructive" />
+            <IconAlertCircle className="size-4 shrink-0 text-destructive" />
             <span>{report.title}</span>
           </DialogTitle>
           {report.summary && <DialogDescription>{report.summary}</DialogDescription>}
@@ -445,6 +384,24 @@ function PluginErrorDialog({
 }
 
 /**
+ * 要装的「包名@版本」的来源：是否已装着，以及市场上有没有这个上架着、能装的版本（有则按市场确认，没有就是商店外的插件）。
+ * 按包名安装的提交与安装两处共用，判断不会分叉。
+ */
+function installSource(
+  manager: ReturnType<typeof usePluginManagement>,
+  name: string,
+  exact: string | undefined,
+) {
+  const { plugins, market } = manager.store.getState();
+  return {
+    alreadyInstalled: plugins.some((plugin) => plugin.name === name),
+    listed: market?.plugins
+      .find((plugin) => plugin.package === name)
+      ?.versions.find((version) => version.version === exact && version.compatible && !version.withdrawn),
+  };
+}
+
+/**
  * 插件页的操作：跑一个操作并给出结果提示（失败按错误码翻译）；第一次装某个包前请用户确认信任（插件与应用同权限），已装的
  * 换版本时不再问。安装、更新与卸载失败用清晰对话框承载，避免长诊断铺满顶部提示条。
  */
@@ -454,7 +411,6 @@ function usePluginActions() {
     app = useApplication(),
     { t, n } = useCoreMessages(),
     pluginTitle = usePluginTitle(),
-    plugins = useStore(manager.store, (s) => s.plugins),
     [confirm, setConfirm] = useState<
       | InstallConfirm
       | { kind: "remove"; plugin: ManagedPlugin; title: string }
@@ -490,11 +446,9 @@ function usePluginActions() {
     }
     return false;
   }
-  const installed = (name: string) =>
-    plugins.some((plugin) => plugin.name === name);
   /** 安装前确认信任；已装着的直接换版本（产品约束 17）。 */
   function guard(confirm: Omit<InstallConfirm, "kind">) {
-    if (installed(confirm.name)) confirm.run();
+    if (installSource(manager, confirm.name, undefined).alreadyInstalled) confirm.run();
     else setConfirm({ kind: "install", ...confirm });
   }
   const actions = {
@@ -544,11 +498,7 @@ function usePluginActions() {
       const name = pluginPackageName(spec);
       if (!name) return;
       const exact = pluginSpecVersion(spec);
-      const listed = manager.store
-        .getState()
-        .market?.plugins.find((plugin) => plugin.package === name)
-        ?.versions.find((version) => version.version === exact && version.compatible && !version.withdrawn);
-      const alreadyInstalled = installed(name);
+      const { listed, alreadyInstalled } = installSource(manager, name, exact);
       const install = () =>
         void run(
           t(
@@ -761,32 +711,25 @@ function TsPluginActions({ onInstallSpec }: { onInstallSpec(): void }) {
       <TooltipButton
         label={t("capabilityCenter.tsPlugins.refresh")}
         size="icon"
-        className="size-8.5 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
         disabled={busy}
         onClick={() => {
           void manager.refresh();
           void manager.loadMarket(true);
         }}
       >
-        <IconRefresh className={cn("size-4", state.marketLoading && "animate-spin")} />
+        <IconRefresh className={cn(state.marketLoading && "animate-spin")} />
       </TooltipButton>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button
-            size="sm"
-            className="h-8.5 shrink-0 cursor-pointer gap-1 rounded-full bg-foreground px-3.5 text-xs font-medium text-background shadow-xs hover:bg-foreground/90"
-            disabled={state.operation !== null}
-          >
-            {state.operation?.startsWith("install:") && (
-              <IconLoader2 className="size-3.5 animate-spin" />
-            )}
+          <Button disabled={state.operation !== null}>
+            {state.operation?.startsWith("install:") && <Spinner />}
             <span>{t("common.add")}</span>
-            <IconChevronDown className="size-3.5 opacity-70" />
+            <IconChevronDown />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="min-w-44">
+        <DropdownMenuContent align="end">
           <DropdownMenuItem onSelect={onInstallSpec}>
-            <IconPackage className="mr-1.5 size-4" />
+            <IconPackage />
             {t("capabilityCenter.tsPlugins.installByName")}
           </DropdownMenuItem>
         </DropdownMenuContent>
@@ -817,8 +760,7 @@ function InstallSpecDialog({
     id = useId();
   const trimmed = spec.trim(),
     name = pluginPackageName(trimmed),
-    valid = name !== undefined,
-    invalid = trimmed !== "" && !valid,
+    invalid = trimmed !== "" && !name,
     busy = phase !== "idle";
   const suggestedSpec =
     error instanceof PluginManagerError &&
@@ -830,14 +772,10 @@ function InstallSpecDialog({
   const technicalDetail = error ? pluginManagerErrorDetail(error) : undefined;
 
   async function submit() {
-    if (!valid || !name || busy) return;
+    if (!name || busy) return;
     setError(null);
     const exact = pluginSpecVersion(trimmed);
-    const { plugins, market } = manager.store.getState();
-    const alreadyInstalled = plugins.some((plugin) => plugin.name === name);
-    const listed = market?.plugins
-      .find((plugin) => plugin.package === name)
-      ?.versions.find((version) => version.version === exact && version.compatible && !version.withdrawn);
+    const { listed, alreadyInstalled } = installSource(manager, name, exact);
 
     // 未命中已上架兼容版本时先向源预检：包 404 或精确版本不存在直接就地拦截，不必跑一遍 pnpm
     let published: PublishedPlugin | null = null;
@@ -865,8 +803,7 @@ function InstallSpecDialog({
           setPhase("idle");
           return;
         }
-        // 非致命预检错误（如元数据过大）不阻断安装，交由 pnpm 正式路径处理
-        published = null;
+        // 非致命预检错误（如元数据过大）不阻断安装，published 保持 null，交由 pnpm 正式路径处理
       }
     }
 
@@ -900,7 +837,7 @@ function InstallSpecDialog({
         if (!open && !busy) onClose();
       }}
     >
-      <DialogContent className="max-w-md">
+      <DialogContent>
         <DialogHeader>
           <DialogTitle>{t("settings.pluginManager.install.title")}</DialogTitle>
           <DialogDescription>
@@ -935,40 +872,30 @@ function InstallSpecDialog({
             </p>
           )}
           {error !== null && (
-            <div
-              role="alert"
-              className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-xs"
-            >
-              <div className="flex items-start gap-2 text-destructive">
-                <IconAlertCircle className="mt-0.5 size-4 shrink-0" />
-                <div className="min-w-0 flex-1 space-y-2">
-                  <p className="leading-5">{pluginManagerErrorText(error, t)}</p>
-                  {suggestedSpec && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="xs"
-                      onClick={() => {
-                        setSpec(suggestedSpec);
-                        setError(null);
-                      }}
-                    >
-                      {t("settings.pluginManager.install.useLatestAction", {
-                        spec: suggestedSpec,
-                      })}
-                    </Button>
-                  )}
-                </div>
-              </div>
+            <Notice tone="danger" title={pluginManagerErrorText(error, t)}>
+              {suggestedSpec && (
+                <Button
+                  variant="outline"
+                  className="mt-2"
+                  onClick={() => {
+                    setSpec(suggestedSpec);
+                    setError(null);
+                  }}
+                >
+                  {t("settings.pluginManager.install.useLatestAction", {
+                    spec: suggestedSpec,
+                  })}
+                </Button>
+              )}
               {technicalDetail && <TechnicalDetails detail={technicalDetail} />}
-            </div>
+            </Notice>
           )}
           <DialogFooter className="mt-1">
             <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>
               {t("common.cancel")}
             </Button>
-            <Button type="submit" disabled={!valid || busy}>
-              {busy && <IconLoader2 className="mr-1.5 size-3.5 animate-spin" />}
+            <Button type="submit" disabled={!name || busy}>
+              {busy && <Spinner />}
               {phase === "checking"
                 ? t("settings.pluginManager.install.checking")
                 : phase === "installing"
@@ -982,17 +909,30 @@ function InstallSpecDialog({
   );
 }
 
-/** 安装、更新进行中的按钮：不可点，转圈。 */
+/** 安装、更新进行中的按钮：不可点，转圈；与 {@link UpdateButton} 同尺寸，状态切换时不跳。 */
 function PendingButton({ children }: { children: ReactNode }) {
   return (
-    <Button
-      variant="secondary"
-      size="sm"
-      disabled
-      className="h-7.5 shrink-0 rounded-full bg-muted px-3.5 text-xs font-medium text-muted-foreground"
-    >
-      <IconLoader2 className="mr-1 size-3 animate-spin" />
+    <Button variant="secondary" size="sm" disabled>
+      <Spinner />
       {children}
+    </Button>
+  );
+}
+
+/** 「更新」按钮：列表、详情、全部更新共用。 */
+function UpdateButton({
+  disabled,
+  onClick,
+  children,
+}: {
+  disabled: boolean;
+  onClick(): void;
+  children: ReactNode;
+}) {
+  return (
+    <Button variant="secondary" size="sm" disabled={disabled} onClick={onClick}>
+      <IconCircleArrowUp />
+      <span>{children}</span>
     </Button>
   );
 }
@@ -1019,15 +959,9 @@ function MarketButton({
   if (installing) return <PendingButton>{t("capabilityCenter.tsPlugins.installing")}</PendingButton>;
   if (plugin.status === "updateAvailable")
     return (
-      <button
-        type="button"
-        disabled={busy}
-        className="cap-update-btn soft-ring focus-visible:soft-ring-active disabled:pointer-events-none disabled:opacity-50"
-        onClick={onInstall}
-      >
-        <IconCircleArrowUp className="size-3.5 shrink-0" stroke={1.9} />
-        <span>{t("capabilityCenter.tsPlugins.update")}</span>
-      </button>
+      <UpdateButton disabled={busy} onClick={onInstall}>
+        {t("capabilityCenter.tsPlugins.update")}
+      </UpdateButton>
     );
   if (plugin.status === "installed")
     return (
@@ -1038,18 +972,10 @@ function MarketButton({
     );
   if (plugin.status === "incompatible")
     return (
-      <span className="inline-flex items-center rounded-full bg-muted px-2.5 py-1 text-xs text-muted-foreground">
-        {t("capabilityCenter.tsPlugins.incompatible")}
-      </span>
+      <Badge>{t("capabilityCenter.tsPlugins.incompatible")}</Badge>
     );
   return (
-    <Button
-      variant="outline"
-      size="sm"
-      disabled={busy}
-      className="h-7 shrink-0 cursor-pointer rounded-full px-3 text-xs font-medium text-foreground"
-      onClick={onInstall}
-    >
+    <Button variant="outline" size="sm" disabled={busy} onClick={onInstall}>
       {t("capabilityCenter.tsPlugins.install")}
     </Button>
   );
@@ -1155,31 +1081,22 @@ export function TsPluginCenter({
       />
       <section className="mt-6">
         {/* 留出按钮的高度：按钮出现、消失时列表不跳 */}
-        <div className="flex min-h-7 items-center justify-between gap-3">
-          <h2 className="cap-section-title">
-            {t("capabilityCenter.tsPlugins.installedSection")}
-            <span className="ml-1.5 font-normal tabular-nums text-muted-foreground">
-              {installed.length}
-            </span>
-          </h2>
-          {updatingAll ? (
-            <PendingButton>{t("capabilityCenter.tsPlugins.updatingAll")}</PendingButton>
-          ) : (
-            !!updatable.length && (
-              <button
-                type="button"
-                disabled={busy}
-                className="cap-update-btn soft-ring focus-visible:soft-ring-active disabled:pointer-events-none disabled:opacity-50"
-                onClick={() => void actions.updateAll()}
-              >
-                <IconCircleArrowUp className="size-3.5 shrink-0" stroke={1.9} />
-                <span>
+        <SectionTitle
+          className="min-h-7"
+          title={t("capabilityCenter.tsPlugins.installedSection")}
+          count={installed.length}
+          action={
+            updatingAll ? (
+              <PendingButton>{t("capabilityCenter.tsPlugins.updatingAll")}</PendingButton>
+            ) : (
+              !!updatable.length && (
+                <UpdateButton disabled={busy} onClick={() => void actions.updateAll()}>
                   {t("capabilityCenter.tsPlugins.updateAll", { count: n(updatable.length) })}
-                </span>
-              </button>
+                </UpdateButton>
+              )
             )
-          )}
-        </div>
+          }
+        />
         {!state.loaded ? (
           <p role="status" className="mt-3 text-xs text-muted-foreground">
             {t("settings.pluginManager.loading")}
@@ -1189,12 +1106,7 @@ export function TsPluginCenter({
             <p role="alert" className="text-xs text-destructive">
               {t("settings.pluginManager.listFailed")}
             </p>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-7 shrink-0 rounded-full text-xs"
-              onClick={() => void manager.refresh()}
-            >
+            <Button variant="outline" size="sm" onClick={() => void manager.refresh()}>
               {t("settings.pluginManager.retry")}
             </Button>
           </div>
@@ -1209,13 +1121,7 @@ export function TsPluginCenter({
                 <CapabilityHoverCard
                   key={plugin.name}
                   title={title}
-                  badge={
-                    plugin.version ? (
-                      <span className="font-mono text-2xs tabular-nums text-muted-foreground">
-                        {t("settings.pluginManager.version", { version: plugin.version })}
-                      </span>
-                    ) : undefined
-                  }
+                  badge={plugin.version ? <VersionLabel version={plugin.version} /> : undefined}
                   description={description}
                   descriptionTone={attention ? "destructive" : "muted"}
                   meta={[
@@ -1231,7 +1137,7 @@ export function TsPluginCenter({
                       t("capabilityCenter.tsPlugins.viewDetails", { name: title }),
                       () => open(plugin.name),
                     )}
-                    className="cap-row soft-ring focus-visible:soft-ring-active"
+                    className="cap-row focus-ring"
                   >
                     <Glyph
                       plugin={{ name: plugin.name, icon: listing?.icon ?? undefined }}
@@ -1240,18 +1146,12 @@ export function TsPluginCenter({
                     <div className="min-w-0 flex-1">
                       <div className="flex min-w-0 flex-wrap items-baseline gap-2">
                         <span className="cap-row-title truncate">{title}</span>
-                        {plugin.version && (
-                          <span className="shrink-0 font-mono text-2xs tabular-nums text-muted-foreground">
-                            {t("settings.pluginManager.version", { version: plugin.version })}
-                          </span>
-                        )}
+                        {plugin.version && <VersionLabel version={plugin.version} />}
                         {listing?.installedWithdrawn && (
-                          <span className="shrink-0 rounded-full bg-warning/10 px-2 py-0.5 text-2xs font-medium text-warning">
-                            {t("capabilityCenter.tsPlugins.withdrawn")}
-                          </span>
+                          <Badge tone="warning">{t("capabilityCenter.tsPlugins.withdrawn")}</Badge>
                         )}
                         {!listing && market && (
-                          <span className="shrink-0 text-2xs text-muted-foreground">
+                          <span className="shrink-0 text-xs text-muted-foreground">
                             {t("capabilityCenter.tsPlugins.notListed")}
                           </span>
                         )}
@@ -1303,25 +1203,17 @@ export function TsPluginCenter({
       </section>
       <section className="mt-7 space-y-6">
         {!!state.marketError && (
-          <div className="flex items-start justify-between gap-3 rounded-surface border border-destructive/30 bg-destructive/10 p-3.5 text-xs text-destructive">
-            <div className="flex items-start gap-2">
-              <IconAlertCircle className="mt-0.5 size-4 shrink-0" />
-              <div>
-                <div className="font-medium">{t("capabilityCenter.tsPlugins.marketError")}</div>
-                <div className="mt-0.5 text-destructive/80">
-                  {pluginManagerErrorText(state.marketError, t)}
-                </div>
-              </div>
-            </div>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-7 shrink-0 rounded-full border-destructive/40 text-xs hover:bg-destructive/10"
-              onClick={() => void manager.loadMarket(true)}
-            >
-              {t("common.retry")}
-            </Button>
-          </div>
+          <Notice
+            tone="danger"
+            title={t("capabilityCenter.tsPlugins.marketError")}
+            action={
+              <Button variant="outline" size="sm" onClick={() => void manager.loadMarket(true)}>
+                {t("common.retry")}
+              </Button>
+            }
+          >
+            {pluginManagerErrorText(state.marketError, t)}
+          </Notice>
         )}
         {!market && state.marketLoading ? (
           <p role="status" className="text-xs text-muted-foreground">
@@ -1339,12 +1231,7 @@ export function TsPluginCenter({
         ) : (
           groups.map((group) => (
             <div key={group.id}>
-              <h3 className="cap-section-title mb-2.5">
-                {group.name}
-                <span className="ml-1.5 font-normal tabular-nums text-muted-foreground">
-                  {group.items.length}
-                </span>
-              </h3>
+              <SectionTitle className="mb-2.5" title={group.name} count={group.items.length} />
               <div className="cap-grid">
                 {group.items.map((plugin) => {
                   const name = localized(plugin.name);
@@ -1361,7 +1248,9 @@ export function TsPluginCenter({
                       meta={[
                         plugin.author,
                         plugin.package,
-                        plugin.targetVersion ? `v${plugin.targetVersion}` : undefined,
+                        plugin.targetVersion
+                          ? t("settings.pluginManager.version", { version: plugin.targetVersion })
+                          : undefined,
                       ]}
                     >
                       <div
@@ -1369,7 +1258,7 @@ export function TsPluginCenter({
                           t("capabilityCenter.tsPlugins.viewDetails", { name }),
                           () => open(plugin.package),
                         )}
-                        className="cap-grid-cell soft-ring group focus-visible:soft-ring-active"
+                        className="cap-grid-cell focus-ring group"
                       >
                         <div className="flex min-w-0 flex-1 items-center gap-3">
                           <Glyph
@@ -1452,9 +1341,19 @@ function StorageSummary({
   );
 }
 
+/** 版本号的统一写法：列表、悬浮卡与详情页标题共用。 */
+function VersionLabel({ version }: { version: string }) {
+  const { t } = useCoreMessages();
+  return (
+    <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
+      {t("settings.pluginManager.version", { version })}
+    </span>
+  );
+}
+
 /**
  * 市场管理员标注的来源：卡片上名称旁与详情页头部各一处，和管理员写的普通标签分开。
- * 「官方」用带认证图标的品牌蓝胶囊醒目标识；卡片上的「社区」保持克制灰字，避免喧宾夺主。
+ * 「官方」用带认证图标的信息色徽标醒目标识；卡片上的「社区」保持克制灰字，避免喧宾夺主。
  */
 function OriginMark({
   origin,
@@ -1464,26 +1363,17 @@ function OriginMark({
   inlineCommunity?: boolean;
 }) {
   const { t } = useCoreMessages();
-  if (origin === "official") {
+  const label = t(`capabilityCenter.tsPlugins.origin.${origin}`);
+  if (origin === "official")
     return (
-      <span className="cap-origin-official">
-        <IconRosetteDiscountCheckFilled className="size-3 shrink-0" aria-hidden="true" />
-        <span>{t("capabilityCenter.tsPlugins.origin.official")}</span>
-      </span>
+      <Badge tone="info">
+        <IconRosetteDiscountCheckFilled aria-hidden="true" />
+        <span>{label}</span>
+      </Badge>
     );
-  }
-  if (inlineCommunity) {
-    return (
-      <span className="shrink-0 text-2xs text-muted-foreground">
-        {t(`capabilityCenter.tsPlugins.origin.${origin}`)}
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex shrink-0 items-center rounded-full bg-secondary px-2 py-0.5 text-2xs font-medium text-muted-foreground">
-      {t(`capabilityCenter.tsPlugins.origin.${origin}`)}
-    </span>
-  );
+  if (inlineCommunity)
+    return <span className="shrink-0 text-xs text-muted-foreground">{label}</span>;
+  return <Badge>{label}</Badge>;
 }
 
 /** 详情页里能点开的地址：系统浏览器打开，同主页与仓库。 */
@@ -1492,7 +1382,7 @@ function ExternalAddress({ url }: { url: string }) {
   return (
     <button
       type="button"
-      className="cap-inline-link inline-flex max-w-full cursor-pointer items-center gap-1 text-primary hover:underline"
+      className="cap-inline-link inline-flex max-w-full items-center gap-1 text-primary hover:underline"
       title={url}
       onClick={() => void cap.services.openExternal(url)}
     >
@@ -1544,11 +1434,28 @@ export function TsPluginDetail({ name }: { name: string }) {
     busy = state.operation !== null,
     removing = state.operation === `remove:${name}`,
     storage = usePluginStorage(name, !!plugin, plugin?.version),
-    unlistedLatest = useUnlistedLatest(name, Boolean(plugin && !listing && state.market), plugin?.version),
-    { readme, retry: retryReadme } = usePluginReadme(
+    // 未上架的已安装插件：静默向当前源查一次最新版本，供详情页展示与一键更新；取不到时为 null
+    checkLatest = Boolean(plugin && !listing && state.market),
+    latest = useFetched(checkLatest ? () => manager.inspect(name) : null, [
+      manager,
       name,
-      `${plugin?.version ?? ""}|${readmeVersion(listing, plugin?.version) ?? ""}|${state.market ? "market" : ""}`,
-      !state.market && state.marketLoading,
+      checkLatest,
+      plugin?.version,
+    ]),
+    unlistedLatest = latest && "value" in latest ? (latest.value?.latestVersion ?? null) : null,
+    [readmeAttempt, setReadmeAttempt] = useState(0),
+    // README：市场第一次读取期间先不读，否则会先显示本机的再换成市场的；之后装着的版本、要显示的市场版本、市场读到与否变了重读
+    readme = useFetched(
+      !state.market && state.marketLoading ? null : () => manager.readme(name),
+      [
+        manager,
+        name,
+        plugin?.version,
+        readmeVersion(listing, plugin?.version),
+        !!state.market,
+        state.marketLoading,
+        readmeAttempt,
+      ],
     ),
     // 展开了全部版本的插件：换到别的插件的详情时不沿用
     [expandedVersions, setExpandedVersions] = useState<string | null>(null),
@@ -1559,19 +1466,14 @@ export function TsPluginDetail({ name }: { name: string }) {
       <div className="pt-12">
         <Placeholder icon={IconBox}>
           <span>{t("capabilityCenter.tsPlugins.notFound")}</span>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-7 rounded-full text-xs"
-            onClick={() => cap.navigate({ tab: "plugins" })}
-          >
+          <Button variant="ghost" size="sm" onClick={() => cap.navigate({ tab: "plugins" })}>
             {t("capabilityCenter.tsPlugins.backToList")}
           </Button>
         </Placeholder>
       </div>
     ) : (
       <div className="pt-12 text-sm text-muted-foreground">
-        <IconLoader2 className="mr-2 inline size-4 animate-spin" />
+        <Spinner size="md" className="mr-2 inline" />
         {t("settings.pluginManager.loading")}
       </div>
     );
@@ -1619,9 +1521,7 @@ export function TsPluginDetail({ name }: { name: string }) {
           (plugin?.version || listing?.targetVersion || listing?.origin || listing?.internalOnly) && (
             <div className="flex flex-wrap items-center gap-1.5">
               {(plugin?.version || listing?.targetVersion) && (
-                <span className="font-mono text-xs tabular-nums text-muted-foreground">
-                  v{plugin?.version ?? listing?.targetVersion}
-                </span>
+                <VersionLabel version={(plugin?.version ?? listing?.targetVersion)!} />
               )}
               {listing?.origin && <OriginMark origin={listing.origin} />}
               {listing?.internalOnly && <InternalUserMark />}
@@ -1657,15 +1557,12 @@ export function TsPluginDetail({ name }: { name: string }) {
               state.operation === `install:${name}` ? (
                 <PendingButton>{t("capabilityCenter.tsPlugins.updating")}</PendingButton>
               ) : (
-                <button
-                  type="button"
+                <UpdateButton
                   disabled={busy}
-                  className="cap-update-btn soft-ring focus-visible:soft-ring-active disabled:pointer-events-none disabled:opacity-50"
                   onClick={() => actions.updateUnlisted(name, title, unlistedLatest)}
                 >
-                  <IconCircleArrowUp className="size-3.5 shrink-0" stroke={1.9} />
-                  <span>{t("capabilityCenter.tsPlugins.updateToVersion", { version: unlistedLatest })}</span>
-                </button>
+                  {t("capabilityCenter.tsPlugins.updateToVersion", { version: unlistedLatest })}
+                </UpdateButton>
               )
             )}
             {plugin && (
@@ -1692,26 +1589,19 @@ export function TsPluginDetail({ name }: { name: string }) {
         }
       />
       {plugin && (plugin.problem || plugin.contractIssue) && description && (
-        <div className="cap-banner is-destructive mt-5 flex items-start gap-2">
-          <IconAlertCircle className="mt-0.5 size-4 shrink-0" />
-          <span className="min-w-0 break-words">{description}</span>
-        </div>
+        <Notice tone="danger" title={description} className="mt-5" />
       )}
       {community && (
-        <div className="cap-banner is-warning mt-5 flex items-start gap-2">
-          <IconAlertCircle className="mt-0.5 size-4 shrink-0" />
-          <span>{t("capabilityCenter.tsPlugins.origin.disclaimer")}</span>
-        </div>
+        <Notice tone="warning" title={t("capabilityCenter.tsPlugins.origin.disclaimer")} className="mt-5" />
       )}
       {listing?.installedWithdrawn && (
-        <div className="cap-banner is-warning mt-5 flex items-start gap-2">
-          <IconAlertCircle className="mt-0.5 size-4 shrink-0" />
-          <span>
-            {t("capabilityCenter.tsPlugins.installedWithdrawn", {
-              version: listing.installedVersion ?? "",
-            })}
-          </span>
-        </div>
+        <Notice
+          tone="warning"
+          title={t("capabilityCenter.tsPlugins.installedWithdrawn", {
+            version: listing.installedVersion ?? "",
+          })}
+          className="mt-5"
+        />
       )}
       <section className="mt-7">
         <dl className="cap-meta-grid">
@@ -1729,7 +1619,7 @@ export function TsPluginDetail({ name }: { name: string }) {
               {!!listing.versions.length && (
                 <button
                   type="button"
-                  className="cap-inline-link ml-2.5 cursor-pointer font-sans text-primary hover:underline"
+                  className="cap-inline-link ml-2.5 font-sans text-primary hover:underline"
                   onClick={() => document.getElementById(versionsId)?.scrollIntoView({ block: "start" })}
                 >
                   {t("capabilityCenter.tsPlugins.versionHistory")}
@@ -1801,32 +1691,24 @@ export function TsPluginDetail({ name }: { name: string }) {
               {t("capabilityCenter.tsPlugins.readmeLoading")}
             </p>
           ) : "error" in readme ? (
-            <div className="cap-banner is-destructive flex items-start justify-between gap-3">
-              <div className="flex items-start gap-2">
-                <IconAlertCircle className="mt-0.5 size-4 shrink-0" />
-                <div>
-                  <div className="font-medium">{t("capabilityCenter.tsPlugins.readmeError")}</div>
-                  <div className="mt-0.5 opacity-85">
-                    {pluginManagerErrorText(readme.error, t)}
-                  </div>
-                </div>
-              </div>
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-7 shrink-0 rounded-full border-destructive/40 text-xs hover:bg-destructive/10"
-                onClick={retryReadme}
-              >
-                {t("common.retry")}
-              </Button>
-            </div>
-          ) : readme.source === null ? (
+            <Notice
+              tone="danger"
+              title={t("capabilityCenter.tsPlugins.readmeError")}
+              action={
+                <Button variant="outline" size="sm" onClick={() => setReadmeAttempt((count) => count + 1)}>
+                  {t("common.retry")}
+                </Button>
+              }
+            >
+              {pluginManagerErrorText(readme.error, t)}
+            </Notice>
+          ) : readme.value === null ? (
             <p className="text-xs text-muted-foreground">
               {t("capabilityCenter.tsPlugins.noReadme")}
             </p>
           ) : (
             <div className="cap-doc-card">
-              <ReadmeView source={readme.source} onOpenLink={openReadmeLink} />
+              <ReadmeView source={readme.value} onOpenLink={openReadmeLink} />
             </div>
           )}
         </div>
@@ -1841,7 +1723,7 @@ export function TsPluginDetail({ name }: { name: string }) {
             {versions.map((version) => {
               const notes = version.releaseNotes ? localized(version.releaseNotes) : "";
               return (
-                <div key={version.version} className="px-4.5 py-3.5">
+                <div key={version.version} className="px-4 py-3">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="cap-row-title tabular-nums">{version.version}</span>
                     {version.publishedAt && (
@@ -1850,20 +1732,12 @@ export function TsPluginDetail({ name }: { name: string }) {
                       </span>
                     )}
                     {version.version === listing.installedVersion && (
-                      <span className="rounded-full bg-success/10 px-2 py-0.5 text-2xs font-medium text-success">
-                        {t("capabilityCenter.tsPlugins.current")}
-                      </span>
+                      <Badge tone="success">{t("capabilityCenter.tsPlugins.current")}</Badge>
                     )}
                     {version.withdrawn ? (
-                      <span className="rounded-full bg-warning/15 px-2 py-0.5 text-2xs font-medium text-warning">
-                        {t("capabilityCenter.tsPlugins.withdrawn")}
-                      </span>
+                      <Badge tone="warning">{t("capabilityCenter.tsPlugins.withdrawn")}</Badge>
                     ) : (
-                      !version.compatible && (
-                        <span className="rounded-full bg-muted px-2 py-0.5 text-2xs font-medium text-muted-foreground">
-                          {t("capabilityCenter.tsPlugins.incompatible")}
-                        </span>
-                      )
+                      !version.compatible && <Badge>{t("capabilityCenter.tsPlugins.incompatible")}</Badge>
                     )}
                   </div>
                   {notes && (
@@ -1877,7 +1751,7 @@ export function TsPluginDetail({ name }: { name: string }) {
             {listing.versions.length > VERSION_LIMIT && !allVersions && (
               <button
                 type="button"
-                className="cap-version-more soft-ring focus-visible:soft-ring-active"
+                className="cap-version-more focus-ring"
                 onClick={() => setExpandedVersions(name)}
               >
                 {t("capabilityCenter.tsPlugins.showAllVersions", { count: listing.versions.length })}
@@ -1899,5 +1773,5 @@ export function TsPluginTitle({ name }: { name: string }) {
     state = useStore(manager.store);
   const plugin = state.plugins.find((item) => item.name === name),
     listing = state.market?.plugins.find((item) => item.package === name);
-  return <span className="truncate text-foreground/80">{pluginTitle(name, plugin, listing)}</span>;
+  return <span className="truncate text-foreground">{pluginTitle(name, plugin, listing)}</span>;
 }

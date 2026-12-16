@@ -1,13 +1,16 @@
 import type { ChatGoal } from "@/types";
 
+/** 还没完成的 Goal：状态栏只展示这些，已完成的不进入状态栏。 */
+export type OpenGoal = ChatGoal & { phase: Exclude<ChatGoal["phase"], "complete"> };
+
 export type GoalToggleAction = "pause" | "resume";
 
 /** 状态栏上的状态：进行中的 Goal 宿主没在安排轮次时（重启、恢复会话或出错之后）是「未激活」。 */
 export type GoalDisplayStatus = "active" | "inactive" | "paused" | "blocked";
 
-export function goalDisplayStatus(goal: ChatGoal): GoalDisplayStatus {
+export function goalDisplayStatus(goal: OpenGoal): GoalDisplayStatus {
   if (goal.phase === "active") return goal.armed ? "active" : "inactive";
-  return goal.phase === "complete" ? "paused" : goal.phase;
+  return goal.phase;
 }
 
 /**
@@ -20,8 +23,12 @@ export function goalToggleAction(goal: ChatGoal): GoalToggleAction | null {
 }
 
 /** 已完成的 Goal 不再占用输入框上方的状态栏。 */
-export function composerVisibleGoal(goal: ChatGoal | null | undefined): ChatGoal | null {
-  return !goal || goal.phase === "complete" ? null : goal;
+export function composerVisibleGoal(goal: ChatGoal | null | undefined): OpenGoal | null {
+  return goal && isOpenGoal(goal) ? goal : null;
+}
+
+function isOpenGoal(goal: ChatGoal): goal is OpenGoal {
+  return goal.phase !== "complete";
 }
 
 /**

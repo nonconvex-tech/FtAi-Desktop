@@ -5,7 +5,8 @@ import type { FeatureIcon, MessageScope, TabSurface } from './features.js'
 
 export interface ButtonProps extends ComponentPropsWithoutRef<'button'> {
   variant?: 'default' | 'destructive' | 'outline' | 'secondary' | 'ghost' | 'link' | null
-  size?: 'default' | 'sm' | 'xs' | '2xs' | '3xs' | 'lg' | 'icon' | 'icon-sm' | 'icon-lg' | 'icon-xs' | 'icon-2xs' | null
+  /** 高度 xs 24、sm 28、md 32（默认）、lg 36；icon-* 为同高正圆。按钮里图标的尺寸由档位决定，不要另写。 */
+  size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl' | 'icon-xs' | 'icon-sm' | 'icon' | 'icon-lg' | null
   asChild?: boolean
 }
 export interface SegmentedControlOption<T extends string = string> {
@@ -135,6 +136,8 @@ export interface AppLogger {
 export interface DialogProps { open?: boolean; onOpenChange?(open: boolean): void; children?: ReactNode }
 export interface DialogContentProps extends ComponentPropsWithoutRef<'div'> {
   hideClose?: boolean
+  /** 宽度档：sm 384px（单个确认）、md 448px（默认，普通表单）、lg 576px（列表与较长内容）。不要再写 max-w-*。 */
+  size?: 'sm' | 'md' | 'lg'
   onOpenAutoFocus?(event: Event): void
   onCloseAutoFocus?(event: Event): void
 }
@@ -150,6 +153,49 @@ export interface ScrollAreaProps extends Omit<ComponentPropsWithoutRef<'div'>, '
 export interface SwitchProps extends Omit<ComponentPropsWithoutRef<'button'>, 'onChange'> {
   checked: boolean
   onCheckedChange(value: boolean): void
+  /** md 20×36（默认，设置行）；sm 16×28（菜单与工具条里的行内开关）。 */
+  size?: 'md' | 'sm'
+}
+export interface CheckboxProps extends Omit<ComponentPropsWithoutRef<'button'>, 'onChange'> {
+  /** 'indeterminate' 表示部分选中。 */
+  checked: boolean | 'indeterminate'
+  onCheckedChange(value: boolean): void
+}
+export type StatusTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger'
+export interface BadgeProps extends ComponentPropsWithoutRef<'span'> { tone?: StatusTone }
+export interface StatusDotProps { tone?: StatusTone; label?: string; className?: string }
+export interface SpinnerProps { size?: 'sm' | 'md'; label?: string; className?: string }
+export interface NoticeProps {
+  tone?: Exclude<StatusTone, 'neutral'>
+  /** 一句话结论。 */
+  title: ReactNode
+  /** 补充说明，灰色小字。 */
+  children?: ReactNode
+  /** 右侧操作，如「重试」按钮。 */
+  action?: ReactNode
+  className?: string
+}
+export interface EmptyStateProps {
+  /** 图标元素，尺寸和颜色由组件决定。 */
+  icon?: ReactNode
+  /** 一句话说明现状。 */
+  title: ReactNode
+  /** 灰色补充说明。 */
+  description?: ReactNode
+  /** 下方的操作按钮。 */
+  action?: ReactNode
+  className?: string
+}
+export interface ProgressProps extends Omit<ComponentPropsWithoutRef<'div'>, 'children'> {
+  /** 0–1；不给表示总量未知，显示循环滚动的进行态。 */
+  value?: number
+  tone?: 'primary' | 'warning' | 'danger'
+  /** 读屏朗读的名称。 */
+  label: string
+}
+export interface InputProps extends Omit<ComponentPropsWithoutRef<'input'>, 'size'> {
+  /** md 32px（默认）、sm 28px，与按钮同档；不要再写 h-*。 */
+  size?: 'md' | 'sm'
 }
 export interface AppWorkspace {
   readonly sessionId: string | null
@@ -202,14 +248,17 @@ export declare const DropdownMenuTrigger: ForwardRefExoticComponent<ComponentPro
 /** 下拉菜单浮层；支持方向、对齐及关闭后的焦点交接。 */
 export declare const DropdownMenuContent: ForwardRefExoticComponent<ComponentPropsWithoutRef<'div'> & { side?: 'top' | 'right' | 'bottom' | 'left'; align?: 'start' | 'center' | 'end'; onCloseAutoFocus?(event: Event): void } & RefAttributes<HTMLDivElement>>
 
-/** 下拉菜单操作项；onSelect 可阻止默认关闭，disabled 时不可选。 */
-export declare const DropdownMenuItem: ForwardRefExoticComponent<Omit<ComponentPropsWithoutRef<'div'>, 'onSelect'> & { disabled?: boolean; onSelect?(event: Event): void } & RefAttributes<HTMLDivElement>>
+/** 下拉菜单操作项；onSelect 可阻止默认关闭，disabled 时不可选。删除、移除这类操作用 variant="destructive"，需要留意的项用 variant="warning"，不要自己写颜色。 */
+export declare const DropdownMenuItem: ForwardRefExoticComponent<Omit<ComponentPropsWithoutRef<'div'>, 'onSelect'> & { disabled?: boolean; variant?: 'default' | 'warning' | 'destructive'; onSelect?(event: Event): void } & RefAttributes<HTMLDivElement>>
 
 /** 菜单单选组；使用 value/onValueChange。 */
 export declare const DropdownMenuRadioGroup: ForwardRefExoticComponent<ComponentPropsWithoutRef<'div'> & { value?: string; onValueChange?(value: string): void } & RefAttributes<HTMLDivElement>>
 
-/** 菜单单选项；value 必填，沿用键盘导航与禁用语义。 */
+/** 菜单单选项；value 必填，选中项在右侧显示对勾，沿用键盘导航与禁用语义。 */
 export declare const DropdownMenuRadioItem: ForwardRefExoticComponent<Omit<ComponentPropsWithoutRef<'div'>, 'onSelect'> & { value: string; disabled?: boolean; onSelect?(event: Event): void } & RefAttributes<HTMLDivElement>>
+
+/** 菜单勾选项；选中时在右侧显示对勾，只有勾选与不勾选两态。 */
+export declare const DropdownMenuCheckboxItem: ForwardRefExoticComponent<Omit<ComponentPropsWithoutRef<'div'>, 'onSelect'> & { checked?: boolean; onCheckedChange?(checked: boolean): void; disabled?: boolean; onSelect?(event: Event): void } & RefAttributes<HTMLDivElement>>
 
 /** 下拉菜单分隔线；接收 className。 */
 export declare const DropdownMenuSeparator: ComponentType<{ className?: string }>
@@ -230,7 +279,7 @@ export declare const ContextMenuTrigger: ForwardRefExoticComponent<ComponentProp
 export declare const ContextMenuContent: ForwardRefExoticComponent<ComponentPropsWithoutRef<'div'> & { onCloseAutoFocus?(event: Event): void } & RefAttributes<HTMLDivElement>>
 
 /** 上下文菜单项；onSelect 可阻止默认关闭，禁用项不执行。 */
-export declare const ContextMenuItem: ForwardRefExoticComponent<Omit<ComponentPropsWithoutRef<'div'>, 'onSelect'> & { disabled?: boolean; onSelect?(event: Event): void } & RefAttributes<HTMLDivElement>>
+export declare const ContextMenuItem: ForwardRefExoticComponent<Omit<ComponentPropsWithoutRef<'div'>, 'onSelect'> & { disabled?: boolean; variant?: 'default' | 'warning' | 'destructive'; onSelect?(event: Event): void } & RefAttributes<HTMLDivElement>>
 
 /** 上下文菜单分隔线。 */
 export declare const ContextMenuSeparator: ComponentType
@@ -275,7 +324,7 @@ export declare const useShellNotice: () => {
 }
 
 /** 页面标题与可选说明、后缀和操作区域，均用 React 节点传递。 */
-export declare const PageHeading: ComponentType<{ title: string; description?: ReactNode; titleSuffix?: ReactNode; actions?: ReactNode }>
+export declare const PageHeading: ComponentType<{ title: string; description?: ReactNode; titleSuffix?: ReactNode; actions?: ReactNode; onBack?(): void }>
 
 /** 功能页外壳：整页滚动，列宽与设置页相同，页头右侧放设置入口等操作；ref 指向滚动容器。 */
 export declare const FeaturePage: ForwardRefExoticComponent<FeaturePageProps & RefAttributes<HTMLDivElement>>
@@ -331,6 +380,33 @@ export declare const appInfo: { readonly version: string }
 /** 受控开关；使用 checked/onCheckedChange，转发按钮 ref。 */
 export declare const Switch: ForwardRefExoticComponent<SwitchProps & RefAttributes<HTMLButtonElement>>
 
+/** 受控复选框；label 用 htmlFor 指向它的 id 即可点击切换。 */
+export declare const Checkbox: ForwardRefExoticComponent<CheckboxProps & RefAttributes<HTMLButtonElement>>
+
+/** 状态与分类徽标（20px 胶囊、12px 字）；颜色只给需要用户留意的状态，className 只用于布局。 */
+export declare const Badge: ComponentType<BadgeProps>
+
+/** 6px 状态圆点；有 label 时朗读，否则对读屏隐藏。 */
+export declare const StatusDot: ComponentType<StatusDotProps>
+
+/** 加载转圈，颜色跟随文字；放进 Button 时尺寸由按钮档位决定。 */
+export declare const Spinner: ComponentType<SpinnerProps>
+
+/** 行内提示条：表单、卡片、面板里的结果与错误提示。 */
+export declare const Notice: ComponentType<NoticeProps>
+
+/** 空状态：列表、页面或搜索没有内容时显示。 */
+export declare const EmptyState: ComponentType<EmptyStateProps>
+
+/** 进度条；value 取 0–1，不给表示进行中但总量未知。用量类指标可传 role="meter"。 */
+export declare const Progress: ComponentType<ProgressProps>
+
+/** 加载占位条；尺寸由调用方给。 */
+export declare const Skeleton: ComponentType<ComponentPropsWithoutRef<'div'>>
+
+/** 合并 class 名；后写的 Tailwind 工具类覆盖先写的同类。只用于布局，组件外观交给组件自己。 */
+export declare function cn(...inputs: Array<string | false | null | undefined | 0>): string
+
 /** 提示根；子项组合触发器和内容，隐藏后撤销提示。 */
 export declare const Tooltip: ComponentType<{ children?: ReactNode }>
 
@@ -356,7 +432,7 @@ export declare const SplitButton: ForwardRefExoticComponent<SplitButtonProps & R
 export declare const SurfaceCard: ForwardRefExoticComponent<SurfaceCardProps & RefAttributes<HTMLDivElement>>
 
 /** 输入框；使用原生 value/onChange 或 defaultValue，转发 input ref。 */
-export declare const Input: ForwardRefExoticComponent<ComponentPropsWithoutRef<'input'> & RefAttributes<HTMLInputElement>>
+export declare const Input: ForwardRefExoticComponent<InputProps & RefAttributes<HTMLInputElement>>
 
 /** 多行输入框；使用原生表单 props，转发 textarea ref。 */
 export declare const Textarea: ForwardRefExoticComponent<ComponentPropsWithoutRef<'textarea'> & RefAttributes<HTMLTextAreaElement>>

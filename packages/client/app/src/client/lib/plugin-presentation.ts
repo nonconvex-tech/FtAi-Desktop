@@ -5,6 +5,33 @@ type Translate = (key: string) => string;
 
 const DOCUMENTS_PLUGIN_ID = "documents@builtin";
 
+function resolveLocale(targetLocale?: AppLocale): AppLocale {
+  return targetLocale || getEffectiveLocale();
+}
+
+/** 翻译函数对缺失的键原样返回键本身，据此判断有没有译文。 */
+function translateIfPresent(t: Translate | undefined, key: string): string | undefined {
+  const translated = t?.(key);
+  return translated && translated !== key ? translated : undefined;
+}
+
+/**
+ * 按「当前语种 → 清单顶层 → 其他语种」取一个文本字段，空白串视为缺失；都没有时为 undefined。
+ */
+function localizedText(
+  plugin: Partial<Pick<Plugin, "locales">> & Partial<Record<"displayName" | "description", string>>,
+  field: "displayName" | "description",
+  locale: AppLocale,
+): string | undefined {
+  const current = plugin.locales?.[locale]?.[field];
+  if (current?.trim()) return current;
+  const topLevel = plugin[field];
+  if (topLevel?.trim()) return topLevel;
+  return Object.values(plugin.locales ?? {})
+    .map((entry) => entry?.[field]?.trim())
+    .find(Boolean);
+}
+
 /**
  * 获取插件在当前语言环境下的展示名称。
  *
@@ -23,24 +50,7 @@ export function pluginDisplayName(
     return t("builtInPlugins.documents.title");
   }
 
-  const locale = targetLocale || getEffectiveLocale();
-  const localized = plugin.locales?.[locale]?.displayName;
-  if (localized && localized.trim()) {
-    return localized;
-  }
-
-  if (plugin.displayName && plugin.displayName.trim()) {
-    return plugin.displayName;
-  }
-
-  const fallbackLocalized = Object.values(plugin.locales ?? {})
-    .map((entry) => entry?.displayName?.trim())
-    .find(Boolean);
-  if (fallbackLocalized) {
-    return fallbackLocalized;
-  }
-
-  return plugin.name;
+  return localizedText(plugin, "displayName", resolveLocale(targetLocale)) ?? plugin.name;
 }
 
 /**
@@ -61,20 +71,7 @@ export function pluginDisplayDescription(
     return t("builtInPlugins.documents.description");
   }
 
-  const locale = targetLocale || getEffectiveLocale();
-  const localized = plugin.locales?.[locale]?.description;
-  if (localized && localized.trim()) {
-    return localized;
-  }
-
-  if (plugin.description && plugin.description.trim()) {
-    return plugin.description;
-  }
-
-  const fallbackLocalized = Object.values(plugin.locales ?? {})
-    .map((entry) => entry?.description?.trim())
-    .find(Boolean);
-  return fallbackLocalized ?? plugin.description ?? "";
+  return localizedText(plugin, "description", resolveLocale(targetLocale)) ?? plugin.description ?? "";
 }
 
 /**
@@ -84,7 +81,7 @@ export function pluginDisplayTags(
   plugin: Partial<Pick<Plugin, "id" | "tags" | "locales">>,
   targetLocale?: AppLocale,
 ): string[] {
-  const locale = targetLocale || getEffectiveLocale();
+  const locale = resolveLocale(targetLocale);
   const localizedTags = plugin.locales?.[locale]?.tags;
   if (localizedTags && localizedTags.length > 0) {
     return localizedTags;
@@ -157,39 +154,23 @@ export function categoryDisplayName(
   t?: Translate,
   targetLocale?: AppLocale,
 ): string {
-  const locale = targetLocale || getEffectiveLocale();
-  if (category.id === "all" && t) {
-    const allKey = "settings.pluginSettings.marketplace.allCategories";
-    const translated = t(allKey);
-    if (translated && translated !== allKey) return translated;
+  const locale = resolveLocale(targetLocale);
+  if (category.id === "all") {
+    const label = translateIfPresent(t, "settings.pluginSettings.marketplace.allCategories");
+    if (label) return label;
   }
 
   // 新版自建能力包市场分类：`name` 为按语种映射的字典（如 `{ "zh-CN": "协同效率", "en-US": "Productivity" }`）
+  let localized: string | undefined;
   if (typeof category.name === "object" && category.name !== null) {
-    const localized = category.name[locale]?.trim();
-    if (localized) return localized;
-    const fallback = Object.values(category.name).find((value) => value?.trim())?.trim();
-    if (fallback) return fallback;
-    if (t) {
-      const key = `settings.pluginSettings.marketplace.categories.${category.id}`;
-      const translated = t(key);
-      if (translated && translated !== key) return translated;
-    }
-    return category.id;
+    localized = category.name[locale]?.trim() || Object.values(category.name).find((value) => value?.trim())?.trim();
+  } else if ("locales" in category && category.locales?.[locale]?.name?.trim()) {
+    localized = category.locales[locale].name;
   }
+  if (localized) return localized;
 
-  const localized = "locales" in category ? category.locales?.[locale]?.name : undefined;
-  if (localized && localized.trim()) {
-    return localized;
-  }
-
-  if (t) {
-    const key = `settings.pluginSettings.marketplace.categories.${category.id}`;
-    const translated = t(key);
-    if (translated && translated !== key) {
-      return translated;
-    }
-  }
+  const standard = translateIfPresent(t, `settings.pluginSettings.marketplace.categories.${category.id}`);
+  if (standard) return standard;
 
   return (typeof category.name === "string" ? category.name : "") || category.id;
 }

@@ -9,8 +9,8 @@ import { RustHostError, rustRequest, rustWatch } from "./rust-client";
 export const pluginTrustServiceRust: PluginTrustService = {
   read: () => rustRequest<PluginTrust>("tsPlugins.trust"),
   grant: (plugin, capability) => rustRequest<PluginTrust>("tsPlugins.grant", { plugin, capability }),
-  revokeGrant: (plugin, capability, user) =>
-    rustRequest<PluginTrust>("tsPlugins.revokeGrant", user === undefined ? { plugin, capability } : { plugin, capability, user }),
+  // user 缺省时 JSON 序列化会丢掉该字段
+  revokeGrant: (plugin, capability, user) => rustRequest<PluginTrust>("tsPlugins.revokeGrant", { plugin, capability, user }),
   async addTrustedHost(host) {
     try {
       return await rustRequest<PluginTrust>("tsPlugins.addTrustedHost", { host });

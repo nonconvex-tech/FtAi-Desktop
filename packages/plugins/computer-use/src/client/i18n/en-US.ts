@@ -15,7 +15,6 @@ const enUS = {
     request: 'Grant',
     retry: 'Retry',
     refresh: 'Refresh permission status',
-    refreshed: 'Permission status refreshed',
     accessibility: {
       name: 'Accessibility',
       description: 'Needed to read window contents and click buttons.',

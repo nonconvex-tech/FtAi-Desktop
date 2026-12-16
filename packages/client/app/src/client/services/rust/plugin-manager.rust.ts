@@ -27,15 +27,6 @@ export interface TsPluginItem {
   capabilities?: string[];
 }
 
-/** 插件契约核对不过的错误码（安装时的门禁与启动时的再核对同一套）。 */
-const CONTRACT_ISSUES: Readonly<Record<string, ManagedPlugin["contractIssue"]>> = {
-  plugin_unsupported: "unsupported",
-  plugin_incompatible: "incompatible",
-  plugin_client_unavailable: "clientUnavailable",
-  plugin_capabilities_invalid: "unsupported",
-  reserved_plugin_name: "reservedName",
-};
-
 /** 安装被拒、常见安装故障与删不掉插件数据的错误码；涉及的包在错误的 `details.packages` 里。 */
 const REJECTIONS: Readonly<Record<string, Exclude<PluginManagerErrorCode, "operationFailed">>> = {
   package_not_allowed: "notAllowed",
@@ -62,6 +53,15 @@ const REJECTIONS: Readonly<Record<string, Exclude<PluginManagerErrorCode, "opera
   inspect_failed: "inspectFailed",
 };
 
+/** 插件契约核对不过的几类错误（安装门禁与启动再核对同一套），在列表页归并成 `contractIssue`；错误码只在 REJECTIONS 登记一次。 */
+const CONTRACT_ISSUES: Readonly<Partial<Record<PluginManagerErrorCode, NonNullable<ManagedPlugin["contractIssue"]>>>> = {
+  unsupportedPlugin: "unsupported",
+  capabilitiesInvalid: "unsupported",
+  incompatiblePlugin: "incompatible",
+  clientUnavailable: "clientUnavailable",
+  reservedName: "reservedName",
+};
+
 function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
@@ -79,7 +79,8 @@ function firstLine(message: string): string | undefined {
 /** 「功能与插件」页第三方插件组的一项；一方插件不归它管。 */
 export function toManagedPlugin(item: TsPluginItem): ManagedPlugin | null {
   if (item.firstParty) return null;
-  const contractIssue = item.failure === null ? null : CONTRACT_ISSUES[item.failure.code] ?? null;
+  const rejection = item.failure === null ? undefined : REJECTIONS[item.failure.code];
+  const contractIssue = (rejection === undefined ? undefined : CONTRACT_ISSUES[rejection]) ?? null;
   const problem = contractIssue === null ? item.failure : null;
   // 缺服务时界面按服务名翻译；其余加载失败没有可翻译的参数，附上诊断原文，作者与用户才看得出原因
   const missingService = problem?.code === "service_unavailable" ? problem.service : undefined;
@@ -133,6 +134,17 @@ async function request<T>(method: string, params: unknown = null): Promise<T> {
     return await rustRequest<T>(method, params);
   } catch (error) {
     throw pluginManagerError(error);
+  }
+}
+
+/** unknown_plugin 时读列表确认是否因应用缺客户端所需的行；列表也不可用时返回 undefined，保留原始操作错误。 */
+async function clientUnavailableOf(name: string): Promise<PluginManagerError | undefined> {
+  try {
+    const item = (await rustRequest<TsPluginItem[]>("tsPlugins.list")).find((plugin) => plugin.name === name);
+    if (item?.failure?.code !== "plugin_client_unavailable") return undefined;
+    return new PluginManagerError("clientUnavailable", item.version ? `${item.name}@${item.version}` : item.name, strings(item.failure.rows));
+  } catch {
+    return undefined;
   }
 }
 
@@ -190,18 +202,8 @@ export const pluginManagerServiceRust: PluginManagerService = {
       await rustRequest("tsPlugins.setEnabled", { name, enabled });
     } catch (error) {
       // 整包不兼容时不在运行清单中，开关只会返回 unknown_plugin；再读列表取结构化原因，不能把它误报成普通操作失败。
-      if (error instanceof RustHostError && error.code === "unknown_plugin") {
-        let item: TsPluginItem | undefined;
-        try {
-          item = (await rustRequest<TsPluginItem[]>("tsPlugins.list")).find((plugin) => plugin.name === name);
-        } catch {
-          // 列表也不可用时保留原始操作错误，不重试写入，也不猜测这个包的兼容状态。
-        }
-        if (item?.failure?.code === "plugin_client_unavailable") {
-          throw new PluginManagerError("clientUnavailable", item.version ? `${item.name}@${item.version}` : item.name, strings(item.failure.rows));
-        }
-      }
-      throw pluginManagerError(error);
+      const missing = error instanceof RustHostError && error.code === "unknown_plugin" ? await clientUnavailableOf(name) : undefined;
+      throw missing ?? pluginManagerError(error);
     }
   },
 

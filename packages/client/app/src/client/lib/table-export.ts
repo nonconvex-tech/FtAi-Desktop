@@ -22,8 +22,7 @@ const SKIPPED = "[data-chat-annotation-marker]";
 
 /** 元素里看得到的文字（连续空白合并、首尾去空），以及这些文字是否全部加粗。 */
 function readText(element: Element): { text: string; bold: boolean } {
-  const showText = element.ownerDocument.defaultView?.NodeFilter.SHOW_TEXT ?? 4;
-  const walker = element.ownerDocument.createTreeWalker(element, showText);
+  const walker = element.ownerDocument.createTreeWalker(element, NodeFilter.SHOW_TEXT);
   let text = "", bold = true;
   for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
     const parent = node.parentElement;
@@ -42,14 +41,23 @@ export function readTable(table: HTMLTableElement): TableData {
   }));
 }
 
-/** 表格的标题：紧邻上方的标题，或整段只有加粗文字的段落（模型常把「**表格二：…**」当小标题）；没有时为空串。 */
-export function tableHeading(card: Element): string {
-  const previous = card.previousElementSibling;
-  if (!previous) return "";
-  if (/^H[1-6]$/.test(previous.tagName)) return readText(previous).text;
-  if (previous.tagName !== "P") return "";
-  const { text, bold } = readText(previous);
+/** 一个块元素若是标题，或整段只有加粗文字的段落（模型常把「**表格二：…**」当小标题），返回它的文字；否则为空串。 */
+function headingOf(block: Element | null | undefined): string {
+  if (!block) return "";
+  if (/^H[1-6]$/.test(block.tagName)) return readText(block).text;
+  if (block.tagName !== "P") return "";
+  const { text, bold } = readText(block);
   return bold ? text : "";
+}
+
+/**
+ * 表格的标题：紧邻上方的标题或加粗段落；没有时为空串。
+ * 表格是 `.markdown-html` 容器里的首个块时，上方的块在前一个容器的末尾，一并查看。
+ */
+export function tableHeading(card: Element): string {
+  const wrapper = card.parentElement;
+  const previousWrapper = wrapper?.classList.contains("markdown-html") ? wrapper.previousElementSibling : null;
+  return headingOf(card.previousElementSibling) || headingOf(previousWrapper?.lastElementChild);
 }
 
 /** 纯数字：可带正负号、千分位逗号、小数与末尾百分号。 */
@@ -65,7 +73,7 @@ function csvField(text: string): string {
 
 /** UTF-8 带 BOM（Excel 才按 UTF-8 读中文），CRLF 换行，字段按 RFC 4180 转义。 */
 export function tableToCsv(table: TableData): string {
-  return `﻿${table.map((row) => row.map((cell) => csvField(cell.text)).join(",")).join("\r\n")}\r\n`;
+  return `\uFEFF${table.map((row) => row.map((cell) => csvField(cell.text)).join(",")).join("\r\n")}\r\n`;
 }
 
 const MARKDOWN_ALIGN: Record<TableAlign | "none", string> = { left: ":---", center: ":---:", right: "---:", none: "---" };
@@ -110,7 +118,7 @@ export function excelNumber(text: string): { value: number; format: string } | n
 }
 
 /** 中日韩文字与 emoji 在表格软件里约占两个字符宽。 */
-const WIDE = /[ᄀ-ᅟ⺀-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦]|\p{Extended_Pictographic}/u;
+const WIDE = /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6]|\p{Extended_Pictographic}/u;
 
 function displayWidth(text: string): number {
   let width = 0;

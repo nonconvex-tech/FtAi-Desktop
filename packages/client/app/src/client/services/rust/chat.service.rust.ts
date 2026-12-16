@@ -10,35 +10,29 @@ import { turnOfTurnId, type ChatApprovalRequest, type ChatInteractionRequest, ty
 import type { ChatAttachment, Session } from "@/types";
 import { getEffectiveLocale, translate } from "@/i18n";
 import { getApprovalCardProvider } from "@/lib/approval-cards-registry";
-import { ChatError, chatErrorOf, failureError, knownError } from "@/lib/chat-error";
+import { ChatError, chatErrorOf, failureError, knownError, type ChatErrorInfo } from "@/lib/chat-error";
 import { logger } from "@/lib/logger";
 import { browserToolBridge } from "../browser-tool-bridge.service";
-import { approvalDetail, approvalKind } from "./approvals";
+import { APPROVAL_OUTCOMES, approvalDetail, approvalKind } from "./approvals";
 import { chatTodos, compactionItem, RunTranslator, forkSeq, type RunEntry } from "./chat-events";
 import { messagesFromSessionEvents } from "./chat-history";
 import { composerSkill } from "./composer-skills";
 import { mcpApprovalTool, rememberMcpApproval } from "./mcp-approvals";
 import { createEventQueue } from "./event-queue";
 import { attachStreamConsumer, createDeliveryLog, historyPosition, pushBatch, type DeliveryItem, type StreamConsumer, type StreamQueue } from "./stream-consumer";
-import { presetOfMode } from "./permission-presets";
+import { sessionSetupOf } from "./permission-presets";
 import { promptTexts, queuedPrompts } from "./prompt-content";
 import { deviceNotConnected, sendErrorInfo } from "./send-errors";
 import { stockCardSnapshotInput, turnOutputOf } from "./turn-outputs";
 import { cardQuestion, hostAnswer } from "./user-questions";
 import { allowCommandPrefix, commandPrefixProposal } from "./command-rules.rust";
 import { ftaiMarket } from "./market.rust";
-import type { ApprovalOutcome, FollowItem, ImageAttachment, InteractionItem, PromptAttachment, PromptRequest, QueueView, SessionRun } from "./protocol";
+import type { FollowItem, ImageAttachment, InteractionItem, PromptAttachment, PromptRequest, QueueView, SessionRun } from "./protocol";
 import { RustHostError, rustRequest, rustStream, rustWatch } from "./rust-client";
 import { onSessionRuns, sessionCwd, sessionListed, sessionServiceRust, sessionTitle } from "./session.service.rust";
 import { sessionDevice } from "./placement";
 import { onEachDevice } from "./remote-devices";
 import { forkSideChat, sideChatStart } from "./side-chats.rust";
-
-const APPROVAL_OUTCOMES: Record<"accept" | "decline" | "cancel", ApprovalOutcome> = {
-  accept: "allowed-once",
-  decline: "rejected",
-  cancel: "cancelled",
-};
 
 const interactionHandlers = new Set<(request: ChatInteractionRequest) => void>();
 const interactionResolvedHandlers = new Set<(id: string) => void>();
@@ -113,17 +107,21 @@ function watchInteractions(): void {
     return () => {
       stop();
       for (const id of [...pendingQuestions.keys(), ...pendingApprovals.keys()]) {
-        if (interactionTarget(id).device === device) routeInteraction({ type: "resolved", id } as InteractionItem);
+        if (interactionTarget(id).device === device) resolveInteraction(id);
       }
     };
   });
 }
 
+function resolveInteraction(id: string): void {
+  pendingQuestions.delete(id);
+  pendingApprovals.delete(id);
+  for (const handler of interactionResolvedHandlers) handler(id);
+}
+
 function routeInteraction(item: InteractionItem, device?: string): void {
   if (item.type === "resolved") {
-    pendingQuestions.delete(item.id);
-    pendingApprovals.delete(item.id);
-    for (const handler of interactionResolvedHandlers) handler(item.id);
+    resolveInteraction(item.id);
     return;
   }
   if (item.type === "question") {
@@ -259,18 +257,23 @@ async function* followRun(
     queue.close();
     follow.abort();
   };
+  const pushTranslated = (events: ChatStreamEvent[]): void => {
+    const openTurnSeq = translator.openTurnSeq;
+    pushBatch(queue, events, { through: translator.through, ...(openTurnSeq === undefined ? {} : { openTurnSeq }) });
+  };
+  /** 先交出挂起的用户消息，再以错误收尾。 */
+  const fail = (error: ChatErrorInfo): void => {
+    const pending = translator.flushPending();
+    if (pending.length > 0) pushTranslated(pending);
+    queue.push({ event: { type: "error", error } });
+    ended = true;
+    queue.close();
+    follow.abort();
+  };
   const following = rustStream<FollowItem>("session.follow", { sessionId, afterSeq: translator.through }, (item) => {
     if (ended || consumer.detached) return;
     if (item.type === "error") {
-      const pending = translator.flushPending();
-      if (pending.length > 0) {
-        const openTurnSeq = translator.openTurnSeq;
-        pushBatch(queue, pending, { through: translator.through, ...(openTurnSeq === undefined ? {} : { openTurnSeq }) });
-      }
-      queue.push({ event: { type: "error", error: failureError({ code: item.code, message: item.message }) } });
-      ended = true;
-      queue.close();
-      follow.abort();
+      fail(failureError({ code: item.code, message: item.message }));
       return;
     }
     if (item.type === "status") {
@@ -280,21 +283,11 @@ async function* followRun(
         everRan = true;
       } else if (everRan && translator.turnOpen) {
         // 兜底：宿主已回到空闲但本轮未落盘 turn/end（如老宿主或未捕获异常中断），主动结束流并提示错误，避免界面一直转圈
-        const pending = translator.flushPending();
-        if (pending.length > 0) {
-          const openTurnSeq = translator.openTurnSeq;
-          pushBatch(queue, pending, { through: translator.through, ...(openTurnSeq === undefined ? {} : { openTurnSeq }) });
-        }
-        queue.push({ event: { type: "error", error: failureError({ code: "UNKNOWN", message: "Turn stopped without completing" }) } });
-        ended = true;
-        queue.close();
-        follow.abort();
+        fail(failureError({ code: "UNKNOWN", message: "Turn stopped without completing" }));
         return;
       }
     } else {
-      const events = translator.translate([entryOf(item)]);
-      const openTurnSeq = translator.openTurnSeq;
-      pushBatch(queue, events, { through: translator.through, ...(openTurnSeq === undefined ? {} : { openTurnSeq }) });
+      pushTranslated(translator.translate([entryOf(item)]));
     }
     settle();
   }, follow.signal).catch((error: unknown) => {
@@ -604,13 +597,7 @@ export const chatServiceRust: ChatService = {
       requestId: request.clientUserMessageId ?? crypto.randomUUID(),
       texts,
       ...clientTimeZone(),
-      setup: {
-        ...(request.cwd === undefined ? {} : { cwd: request.cwd }),
-        permissionPreset: presetOfMode(request.permissionMode),
-        provider: request.providerName,
-        model: request.model,
-        ...(request.effort === undefined ? {} : { reasoningEffort: request.effort }),
-      },
+      setup: sessionSetupOf(request),
     };
     const run = async function* (): AsyncGenerator<ChatStreamEvent, void, void> {
       // 调用时已经停止或解绑：不提交，也不接手这个会话

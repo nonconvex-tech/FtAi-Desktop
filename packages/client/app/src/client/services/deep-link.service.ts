@@ -32,15 +32,13 @@ export async function takePendingDeepLinks(): Promise<string[] | null> {
 export async function showDeepLinkOnboardingRequired(
   descriptionKey = "skillDeepLink.onboardingRequiredDescription",
 ) {
+  if (!hasDesktopBridge()) return;
   try {
-    if (hasDesktopBridge()) {
-      await call(dialogIpc.showMessageBox, {
-        type: "info",
-        title: translate("skillDeepLink.onboardingRequiredTitle"),
-        message: translate(descriptionKey),
-      });
-      return;
-    }
+    await call(dialogIpc.showMessageBox, {
+      type: "info",
+      title: translate("skillDeepLink.onboardingRequiredTitle"),
+      message: translate(descriptionKey),
+    });
   } catch (error) {
     logger.warn("Could not show the Skill deep-link onboarding requirement", error);
   }

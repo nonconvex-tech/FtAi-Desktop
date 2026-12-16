@@ -65,6 +65,16 @@ export function isBrowserScreenshotSource(url: string): boolean {
   return url.startsWith("data:image/") || browserScreenshotAttachment(url) !== null;
 }
 
+function isBrowserKind(value: unknown): value is BrowserKind {
+  return (BROWSER_KINDS as readonly unknown[]).includes(value);
+}
+
+/** 工具调用的参数：只认普通对象，其余（缺失、数组、原始值）一律当没有。 */
+export function argumentsRecord(item: { arguments?: unknown }): Record<string, unknown> | null {
+  const args = item.arguments;
+  return args && typeof args === "object" && !Array.isArray(args) ? args as Record<string, unknown> : null;
+}
+
 /**
  * 这次浏览器调用用的是哪个浏览器（供折叠文案用）。
  *
@@ -74,13 +84,11 @@ export function isBrowserScreenshotSource(url: string): boolean {
  */
 export function browserOfToolCall(item: ChatItem): BrowserKind | null {
   if (item.type !== "dynamicToolCall" || item.namespace !== BROWSER_AGENT_TOOL_NAMESPACE) return null;
-  const args = item.arguments && typeof item.arguments === "object" && !Array.isArray(item.arguments)
-    ? item.arguments as Record<string, unknown>
-    : null;
+  const args = argumentsRecord(item);
   if (!args || item.tool === "browser_tabs") return null;
   if (item.tool === "browser_open") {
     if (args.browser === undefined) return "builtin";
-    return (BROWSER_KINDS as readonly unknown[]).includes(args.browser) ? args.browser as BrowserKind : null;
+    return isBrowserKind(args.browser) ? args.browser : null;
   }
   return browserKindOfTabId(args.tabId);
 }
@@ -91,10 +99,14 @@ export function browserOfToolCall(item: ChatItem): BrowserKind | null {
  * 只有内置、或一个都没认出来时显示内置：没有 tabId 的旧调用、只列标签页的组都落在这里，
  * 旧记录照旧显示「已使用内置浏览器」。只有 Chrome 显示 Chrome，两种都有显示「浏览器」。
  */
-export function browserActivityBrowser(group: BrowserActivityGroup): BrowserKind | "mixed" {
-  const used = new Set(group.items.map(browserOfToolCall).filter((kind): kind is BrowserKind => kind !== null));
+export function browserOfItems(items: readonly ChatItem[]): BrowserKind | "mixed" {
+  const used = new Set(items.map(browserOfToolCall).filter((kind): kind is BrowserKind => kind !== null));
   if (used.has("chrome")) return used.has("builtin") ? "mixed" : "chrome";
   return "builtin";
+}
+
+export function browserActivityBrowser(group: BrowserActivityGroup): BrowserKind | "mixed" {
+  return browserOfItems(group.items);
 }
 
 export function isBrowserToolBlock(

@@ -60,7 +60,9 @@ export function createSessionReplacements(workspace: ReactWorkspace,
     // 入口只看旧会话：目标此时可能还没进目录，由后面的等待和核对负责。
     if (oldId === newId || !source || blocked.inactive || blocked.sourcePending || blocked.sourceHandoff || blocked.sourceArchived || anyTrue(blocked.sourceBusy)) return refuse(oldId, newId, blocked)
     // 编辑重发把分叉前取得的占用直接交进来，不能先释放再抢占而留下发送窗口。
-    const releaseSource = sourceLease ? workspace.ownsOperation(oldId, sourceLease) ? sourceLease : null : workspace.acquireOperation(oldId)
+    let releaseSource: (() => void) | null
+    if (!sourceLease) releaseSource = workspace.acquireOperation(oldId)
+    else releaseSource = workspace.ownsOperation(oldId, sourceLease) ? sourceLease : null
     if (!releaseSource) return refuse(oldId, newId, blocked)
     releases.add(releaseSource)
     const step = previous ?? { newId, pinned: false, local: false, panels: false }

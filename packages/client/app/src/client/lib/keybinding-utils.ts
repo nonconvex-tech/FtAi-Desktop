@@ -1,3 +1,4 @@
+import { isFeatureKey, type FeatureKey } from "./feature-ids";
 import { isMac } from "./platform-info";
 
 /**
@@ -22,15 +23,7 @@ export type KeybindingActionId =
   | "previousSession"
   | "nextSession"
   | "nextAttentionSession"
-  | "openSession1"
-  | "openSession2"
-  | "openSession3"
-  | "openSession4"
-  | "openSession5"
-  | "openSession6"
-  | "openSession7"
-  | "openSession8"
-  | "openSession9"
+  | `openSession${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}`
   | "togglePinSession"
   | "archiveSession"
   | "markSessionUnread"
@@ -43,7 +36,7 @@ export type KeybindingActionId =
   | "zoomReset";
 
 /** 快捷键 id：核心动作，或功能命令的 key（`feature:<功能 id>:<命令 id>`）。 */
-export type KeybindingId = KeybindingActionId | `feature:${string}`;
+export type KeybindingId = KeybindingActionId | FeatureKey;
 
 export type KeybindingCategory = "general" | "session";
 
@@ -54,7 +47,7 @@ export interface KeybindingDefinition {
   /** 可选的同义/备用默认组合键（如底部面板同时支持 Cmd+J 和 Ctrl+`） */
   aliasKeys?: string[];
   category: KeybindingCategory;
-  /** 核心动作的稳定语义键；翻译由各框架的消费方完成。 */
+  /** 核心动作的稳定语义键；翻译由消费方完成。 */
   labelKey: string;
 }
 
@@ -102,8 +95,8 @@ export const CORE_KEYBINDINGS: readonly KeybindingDefinition[] = [
 ];
 
 /** 功能命令的快捷键 id；按下时交给注册表执行。 */
-export function isFeatureKeybinding(id: KeybindingId): id is `feature:${string}` {
-  return id.startsWith("feature:");
+export function isFeatureKeybinding(id: string): id is FeatureKey {
+  return isFeatureKey(id);
 }
 
 /**
@@ -163,6 +156,7 @@ export function isEditableTarget(e: KeyboardEvent): boolean {
   return el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable;
 }
 
+const NATIVE_MODIFIERS: Record<string, string> = { mod: "CmdOrCtrl", ctrl: "Control", alt: "Alt", shift: "Shift" };
 const MAC_MODIFIERS: Record<string, string> = { mod: "⌘", ctrl: "⌃", alt: "⌥", shift: "⇧" };
 const WIN_MODIFIERS: Record<string, string> = { mod: "Ctrl", ctrl: "Ctrl", alt: "Alt", shift: "Shift" };
 
@@ -215,12 +209,6 @@ export function formatShortcut(combo: string): string {
 export function toNativeAccelerator(combo: string): string {
   const parts = combo.split("+");
   const mainKey = parts[parts.length - 1];
-  const modifiers = parts.slice(0, -1).map((modifier) => {
-    if (modifier === "mod") return "CmdOrCtrl";
-    if (modifier === "ctrl") return "Control";
-    if (modifier === "alt") return "Alt";
-    if (modifier === "shift") return "Shift";
-    return modifier;
-  });
+  const modifiers = parts.slice(0, -1).map((modifier) => NATIVE_MODIFIERS[modifier] ?? modifier);
   return [...modifiers, NATIVE_ACCELERATOR_KEYS[mainKey] ?? mainKey].join("+");
 }

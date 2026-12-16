@@ -40,7 +40,10 @@ function pathsOf(item: Extract<ChatItem, { type: "dynamicToolCall" }>): string[]
   return args.paths as string[];
 }
 
-function successfulFiles(item: Extract<ChatItem, { type: "dynamicToolCall" }>): SendFileDisplayFile[] | null {
+type SendFileResult = { status: "error" } | { status: "ok"; files: SendFileDisplayFile[] } | null;
+
+/** 解析工具结果：明确失败、成功带文件，或没有可用的结构化结果（null）。 */
+function parseResult(item: Extract<ChatItem, { type: "dynamicToolCall" }>): SendFileResult {
   const text = (item.contentItems ?? []).find((content) => content.type === "inputText")?.text;
   if (!text) return null;
   let result: unknown;
@@ -50,7 +53,7 @@ function successfulFiles(item: Extract<ChatItem, { type: "dynamicToolCall" }>): 
     return null;
   }
   if (!isRecord(result)) return null;
-  if (result.status === "error") return null;
+  if (result.status === "error") return { status: "error" };
   if (result.status !== "ok" || !Array.isArray(result.files) || result.files.length === 0) return null;
   const files: SendFileDisplayFile[] = [];
   for (const value of result.files) {
@@ -59,18 +62,7 @@ function successfulFiles(item: Extract<ChatItem, { type: "dynamicToolCall" }>): 
     if (typeof value.size !== "number" || !Number.isFinite(value.size) || value.size < 0) return null;
     files.push({ path: value.path, kind: value.kind, size: value.size });
   }
-  return files;
-}
-
-function failedResult(item: Extract<ChatItem, { type: "dynamicToolCall" }>): boolean {
-  const text = (item.contentItems ?? []).find((content) => content.type === "inputText")?.text;
-  if (!text) return false;
-  try {
-    const result: unknown = JSON.parse(text);
-    return isRecord(result) && result.status === "error";
-  } catch {
-    return false;
-  }
+  return { status: "ok", files };
 }
 
 /** 参数里的相对路径要按消息所属对话的 cwd 还原，绝对路径与 file:// 不受影响。 */
@@ -107,9 +99,10 @@ export function sendFileDisplayPayload(
   const call = item as Extract<ChatItem, { type: "dynamicToolCall" }>;
   // 调用本身就失败时，参数仍然存在，若先按参数重建会误显示一份从未发出的文件。
   if (call.status === "failed" || call.success === false) return null;
-  if (failedResult(call)) return null;
+  const result = parseResult(call);
+  if (result?.status === "error") return null;
   const caption = captionOf(call);
-  const files = successfulFiles(call) ?? filesFromArguments(call, cwd);
+  const files = result?.files ?? filesFromArguments(call, cwd);
   if (!files || files.length === 0) return null;
   return { caption, files };
 }

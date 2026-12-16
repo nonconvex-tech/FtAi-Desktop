@@ -207,39 +207,25 @@ export function createWorkbench(
       return own(createReview(services, context));
     },
     async document(path: string, signal: AbortSignal) {
-      const controller = new AbortController(),
-        abort = () => controller.abort();
-      signal.addEventListener("abort", abort, { once: true });
-      lifetime.signal.addEventListener("abort", abort, { once: true });
-      if (signal.aborted || lifetime.disposed) controller.abort();
-      try {
-        const preview = await services.documents.open(path, controller.signal);
-        if (controller.signal.aborted) {
-          preview.close();
-          throw controller.signal.reason;
-        }
-        const owned = own({
-          dispose: () => {
-            controller.abort();
-            signal.removeEventListener("abort", abort);
-            lifetime.signal.removeEventListener("abort", abort);
-            preview.close();
-          },
-        });
-        return { ...preview, close: owned.dispose };
-      } catch (error) {
-        signal.removeEventListener("abort", abort);
-        lifetime.signal.removeEventListener("abort", abort);
-        throw error;
+      // 外部取消、工作台销毁、关闭预览任一发生都终止打开与后续监听。
+      const controller = new AbortController();
+      const merged = AbortSignal.any([signal, lifetime.signal, controller.signal]);
+      const preview = await services.documents.open(path, merged);
+      if (merged.aborted) {
+        preview.close();
+        throw merged.reason;
       }
+      const owned = own({
+        dispose: () => {
+          controller.abort();
+          preview.close();
+        },
+      });
+      return { ...preview, close: owned.dispose };
     },
     scopeAvailable(id: string, cwd: string) {
-      return (
-        !lifetime.disposed &&
-        !!workspace.getSession(id) &&
-        !workspace.getSession(id)?.archived &&
-        !!cwd
-      );
+      const session = workspace.getSession(id);
+      return !lifetime.disposed && !!session && !session.archived && !!cwd;
     },
     dispose() {
       lifetime.dispose();
@@ -629,6 +615,32 @@ function sameReviewEntries(
   return true;
 }
 
+/** 变更列表与变更树各自的分页大小。 */
+const LIST_PAGE_SIZE = 20;
+const TREE_PAGE_SIZE = 50;
+
+/** 「上一轮」文件摘要切片成审阅条目；A/D/M 码由文件变更类型决定。 */
+function turnEntries(
+  files: TurnChangeSummary["files"],
+  start: number,
+  count: number,
+): ReviewEntry[] {
+  return files.slice(start, start + count).map((file, index) => ({
+    ...file,
+    index: start + index,
+    code: file.kind === "add" ? "A" : file.kind === "delete" ? "D" : "M",
+  }));
+}
+
+/** 只比较会影响界面的字段；probe 每次返回新对象（含 watchPaths 数组），整体浅比较会恒为不同。 */
+const AVAILABILITY_KEYS = ["available", "canInitialize", "repoRoot", "reason", "reasonCode"] as const;
+function sameAvailability(
+  a: { [K in (typeof AVAILABILITY_KEYS)[number]]?: unknown } | null,
+  b: { [K in (typeof AVAILABILITY_KEYS)[number]]?: unknown },
+): boolean {
+  return !!a && AVAILABILITY_KEYS.every((key) => a[key] === b[key]);
+}
+
 /** 每个审阅标签有独立分页/代际；监听只在可见时建立，取消后的旧 ready 也必须立刻释放。 */
 function createReview(services: WorkbenchServices, context: ReviewContext) {
   const store = createStore(() => ({
@@ -813,6 +825,10 @@ function createReview(services: WorkbenchServices, context: ReviewContext) {
     requests.set(entry.path, request);
     return request;
   }
+  function clearEntries() {
+    stalePaths.clear();
+    store.setState({ entries: [], total: 0, nextOffset: null, contents: new Map(), stats: new Map() });
+  }
   async function loadTree(more = false) {
     if (disposed || (more && store.getState().treeLoading)) return;
     const ticket = ++treeRequest,
@@ -824,19 +840,15 @@ function createReview(services: WorkbenchServices, context: ReviewContext) {
       let entries: ReviewEntry[], next: number | null;
       if (context.scope === "lastTurn") {
         const all = context.summary?.files ?? [];
-        entries = all.slice(offset, offset + 50).map((file, index) => ({
-          ...file,
-          index: offset + index,
-          code: file.kind === "add" ? "A" : file.kind === "delete" ? "D" : "M",
-        }));
-        next = offset + 50 < all.length ? offset + 50 : null;
+        entries = turnEntries(all, offset, TREE_PAGE_SIZE);
+        next = offset + TREE_PAGE_SIZE < all.length ? offset + TREE_PAGE_SIZE : null;
       } else if (context.project && store.getState().availability?.available) {
         const page = await services.git.comparisonStatusPage(
           context.cwd,
           context.scope as "branch" | "uncommitted" | "commit",
           context.reference,
           offset,
-          50,
+          TREE_PAGE_SIZE,
         );
         entries = page.changes.map((entry) => ({
           path: entry.path,
@@ -913,13 +925,8 @@ function createReview(services: WorkbenchServices, context: ReviewContext) {
     try {
       if (context.scope === "lastTurn") {
         const all = context.summary?.files ?? [],
-          limit = (more ? store.getState().entries.length : 0) + 20;
-        const nextEntries = all.slice(0, limit).map((file, index) => ({
-          ...file,
-          index,
-          code:
-            file.kind === "add" ? "A" : file.kind === "delete" ? "D" : "M",
-        }));
+          limit = (more ? store.getState().entries.length : 0) + LIST_PAGE_SIZE;
+        const nextEntries = turnEntries(all, 0, limit);
         store.setState((s) => ({
           entries: !more && sameReviewEntries(s.entries, nextEntries) ? s.entries : nextEntries,
           total: all.length,
@@ -928,18 +935,9 @@ function createReview(services: WorkbenchServices, context: ReviewContext) {
       } else if (context.project && context.cwd) {
         const availability = await services.git.probe(context.cwd);
         if (!current() || token !== generation) return;
-        const prevAvail = store.getState().availability;
-        const availChanged =
-          !prevAvail ||
-          prevAvail.available !== availability.available ||
-          prevAvail.canInitialize !== availability.canInitialize ||
-          prevAvail.repoRoot !== availability.repoRoot ||
-          prevAvail.reason !== availability.reason ||
-          prevAvail.reasonCode !== availability.reasonCode;
-        if (availChanged) store.setState({ availability });
+        if (!sameAvailability(store.getState().availability, availability)) store.setState({ availability });
         if (!availability.available) {
-          stalePaths.clear();
-          store.setState({ entries: [], total: 0, nextOffset: null, contents: new Map(), stats: new Map() });
+          clearEntries();
           return;
         }
         const offset = more ? store.getState().nextOffset : 0;
@@ -949,7 +947,7 @@ function createReview(services: WorkbenchServices, context: ReviewContext) {
           context.scope as "branch" | "uncommitted" | "commit",
           context.reference,
           offset,
-          20,
+          LIST_PAGE_SIZE,
         );
         if (!current() || token !== generation) return;
         const entries = page.changes.map((entry) => ({
@@ -1013,8 +1011,7 @@ function createReview(services: WorkbenchServices, context: ReviewContext) {
           };
         });
       } else {
-        stalePaths.clear();
-        store.setState({ entries: [], total: 0, nextOffset: null, contents: new Map(), stats: new Map() });
+        clearEntries();
       }
     } catch (error) {
       if (current() && token === generation)
@@ -1034,7 +1031,7 @@ function createReview(services: WorkbenchServices, context: ReviewContext) {
           }
         }
         if (refreshPending && visible) {
-          (refreshPending = false), (treeRequest = 0);
+          refreshPending = false;
           void refresh();
         }
       }
@@ -1076,10 +1073,8 @@ function createReview(services: WorkbenchServices, context: ReviewContext) {
         paths.map((path) => ({ path, recursive: true })),
         (changedPaths) => {
           if (visible && !disposed && ticket === watching) {
-            // 忙时只记下要补刷，补刷按全部核验，不会漏掉期间的变化。
-            if (store.getState().busy || store.getState().loading)
-              refreshPending = true;
-            else void refresh(false, changedInRepo(changedPaths));
+            // 忙时 refresh 只记下要补刷，补刷按全部核验，不会漏掉期间的变化。
+            void refresh(false, changedInRepo(changedPaths));
           }
         },
       );

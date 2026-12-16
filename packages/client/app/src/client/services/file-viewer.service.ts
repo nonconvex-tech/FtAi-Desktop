@@ -11,7 +11,6 @@ import {
   isUnsupportedBinaryMediaPath,
   playableAudioMimeType,
   playableVideoMimeType,
-  streamableImageMimeType,
 } from "@shared/local-media";
 
 /**
@@ -68,8 +67,10 @@ function fileViewMimeType(path: string): string | null {
   const name = path.split(/[\\/]/).pop() ?? "";
   const dot = name.lastIndexOf(".");
   if (dot <= 0) return null;
-  return FILE_VIEW_MIME_BY_EXTENSION[name.slice(dot + 1).toLowerCase()] ?? streamableImageMimeType(path);
+  return FILE_VIEW_MIME_BY_EXTENSION[name.slice(dot + 1).toLowerCase()] ?? null;
 }
+
+const MISSING_STAT: FileStat = { exists: false, isDirectory: false, isFile: false, sizeBytes: 0 };
 
 function emptyFileViewSnapshot(mimeType: string | null): FileViewSnapshot {
   return {
@@ -82,6 +83,11 @@ function emptyFileViewSnapshot(mimeType: string | null): FileViewSnapshot {
     tooLarge: false,
     sizeBytes: 0,
   };
+}
+
+/** 存在的普通文件、但不读内容（流式播放 / 不支持预览）：只回元信息。 */
+function metadataOnlySnapshot(mimeType: string | null, sizeBytes: number): FileViewSnapshot {
+  return { ...emptyFileViewSnapshot(mimeType), exists: true, isFile: true, sizeBytes };
 }
 
 /** 严格解码：同时拒绝非法 UTF-8 字节与前 8KB 内的 NUL 字节，避免二进制文件头被伪装成源码正文。 */
@@ -119,51 +125,16 @@ export const fileViewerService = {
       }
       // 音视频由主进程自定义协议按 HTTP Range 流式播放，不经宿主整文件 base64 读入内存，也不受 10MB 文本上限限制。
       if (mimeType?.startsWith("video/") || mimeType?.startsWith("audio/")) {
-        return {
-          exists: true,
-          isDirectory: false,
-          isFile: true,
-          text: null,
-          base64: null,
-          mimeType,
-          tooLarge: false,
-          sizeBytes: metadata.size,
-        };
+        return metadataOnlySnapshot(mimeType, metadata.size);
       }
       // 明确不支持预览的二进制媒体/压缩包（如 .mov/.mkv/.zip）直接只取元信息，不读字节也不误判为文本。
       if (isUnsupportedBinaryMediaPath(filePath)) {
-        return {
-          exists: true,
-          isDirectory: false,
-          isFile: true,
-          text: null,
-          base64: null,
-          mimeType: null,
-          tooLarge: false,
-          sizeBytes: metadata.size,
-        };
+        return metadataOnlySnapshot(null, metadata.size);
       }
       if (metadata.size > MAX_FILE_VIEW_BYTES) {
         // 大图片（>10MB）同样交由本地媒体流式协议按需读取，避免误报超出预览上限。
-        if (mimeType?.startsWith("image/") && streamableImageMimeType(filePath)) {
-          return {
-            exists: true,
-            isDirectory: false,
-            isFile: true,
-            text: null,
-            base64: null,
-            mimeType,
-            tooLarge: false,
-            sizeBytes: metadata.size,
-          };
-        }
-        return {
-          ...emptyFileViewSnapshot(mimeType),
-          exists: true,
-          isFile: true,
-          tooLarge: true,
-          sizeBytes: metadata.size,
-        };
+        if (mimeType?.startsWith("image/")) return metadataOnlySnapshot(mimeType, metadata.size);
+        return { ...metadataOnlySnapshot(mimeType, metadata.size), tooLarge: true };
       }
       const { data: bytes } = await ftaiFiles.read(filePath);
       const isImage = Boolean(mimeType?.startsWith("image/"));
@@ -197,7 +168,7 @@ export const fileViewerService = {
   },
   /** 调用方判定「产物还在不在」靠的是 exists，Office/PDF 产物卡只走这条；不抛错。 */
   async stat(path: string): Promise<FileStat> {
-    if (!path) return { exists: false, isDirectory: false, isFile: false, sizeBytes: 0 };
+    if (!path) return MISSING_STAT;
     try {
       const metadata = await ftaiFiles.stat(path);
       return {
@@ -207,7 +178,7 @@ export const fileViewerService = {
         sizeBytes: metadata.size,
       };
     } catch {
-      return { exists: false, isDirectory: false, isFile: false, sizeBytes: 0 };
+      return MISSING_STAT;
     }
   },
   /** 读取带 SHA-256 哈希与受保护标记的文本快照，供轻量编辑器启用在线编辑与冲突锁。 */

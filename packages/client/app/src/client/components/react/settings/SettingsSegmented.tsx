@@ -20,7 +20,7 @@ export function SettingsSegmented({ value, onValueChange, options, groupLabel, m
     {/* 选项图标统一定为 14px 且不收缩，调用方只给图标本身。 */}
     {options.map(option => <label key={option.value} className={cn(
       'settings-segmented-item soft-ring has-[:focus-visible]:soft-ring-active [&>svg]:size-3.5 [&>svg]:shrink-0', value === option.value && 'is-selected',
-      (disabled || option.disabled) && 'cursor-not-allowed opacity-50',
+      (disabled || option.disabled) && 'opacity-50',
     )}>
       {/* 原生同名 radio 负责方向键与单一 Tab 入口；每个实例独立 name，不会互相取消选择。 */}
       <input className="sr-only" type="radio" name={name} value={option.value} checked={value === option.value}

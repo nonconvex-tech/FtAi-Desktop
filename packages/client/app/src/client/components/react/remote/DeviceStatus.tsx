@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import { IconLoader2 } from '@tabler/icons-react'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { deviceError, deviceErrorKey, deviceHealth, formatPairingCode, type DeviceHealth } from '@/lib/remote-device-status'
 import { cn } from '@/lib/utils'
@@ -7,6 +6,8 @@ import type { RemoteDeviceState } from '@/services/remote-devices.service'
 import type { ReactApplication } from '@/stores/react/application'
 import type { ReactShell } from '@/stores/react/shell'
 import { Button } from '../ui/Button'
+import { Spinner } from '../ui/Spinner'
+import { StatusDot, type StatusDotTone } from '../ui/StatusDot'
 
 /**
  * 远程设备连接状态的共用小件。侧栏的设备组、会话行的设备标签、顶栏与
@@ -14,11 +15,11 @@ import { Button } from '../ui/Button'
  * lib/remote-device-status.ts 的错误码表。
  */
 
-const DOT: Record<DeviceHealth, string> = {
-  ready: 'bg-status-online',
-  connecting: 'bg-status-pending',
-  pairing: 'bg-status-pending',
-  offline: 'bg-status-idle'
+const DOT_TONE: Record<DeviceHealth, StatusDotTone> = {
+  ready: 'success',
+  connecting: 'warning',
+  pairing: 'warning',
+  offline: 'neutral'
 }
 
 /** 状态的一句话（状态点的读屏文字与 tooltip）。 */
@@ -27,16 +28,12 @@ export function deviceHealthKey(health: DeviceHealth) {
 }
 
 /**
- * 状态点：颜色只是辅助，读屏读的是旁边的文字（`sr-only`）。外层已经用 aria-label 说了状态时传 `decorative`，免得读两遍。
+ * 状态点：颜色只是辅助，读屏读的是 label。外层已经用 aria-label 说了状态时传 `decorative`，免得读两遍。
  */
 export function DeviceStatusDot({ status, className, decorative = false }: { status: RemoteDeviceState['status']; className?: string; decorative?: boolean }) {
   const { t } = useCoreMessages()
   const health = deviceHealth(status)
-  return (
-    <span className={cn('inline-flex size-2 shrink-0 rounded-full', DOT[health], className)} data-device-health={health} aria-hidden={decorative || undefined}>
-      {!decorative && <span className="sr-only">{t(deviceHealthKey(health))}</span>}
-    </span>
-  )
+  return <StatusDot tone={DOT_TONE[health]} label={decorative ? undefined : t(deviceHealthKey(health))} className={className} />
 }
 
 /** 离下一次自动重连还有几秒；没在退避时为 undefined。每秒重渲染一次。 */
@@ -80,7 +77,7 @@ export function DeviceProblem({
   if (status.kind === 'connecting')
     return (
       <span className="flex min-w-0 items-center gap-2">
-        <IconLoader2 className="size-3.5 shrink-0 animate-spin" aria-hidden />
+        <Spinner />
         <span className="min-w-0 truncate">{t(status.after ? 'sidebar.remoteDevices.reconnecting' : 'sidebar.remoteDevices.connecting')}</span>
       </span>
     )
@@ -97,33 +94,30 @@ export function DeviceProblem({
       </span>
     )
   const rule = deviceError(status.code)
-  // 出路是次级按钮，不是夹在说明里的小链接：一眼认得出能点
-  const action = (label: string, run: () => void) => (
-    <Button variant="outline" size="3xs" className="shrink-0" onClick={run}>
-      {label}
-    </Button>
-  )
   const retry = () => app.remoteDevices?.retry(device.serverId)
+  // 出路按错误码表决定；无法执行的出路（无外壳、未接个人设置）回落为「重试」
+  const actions: Array<{ label: string; run: () => void }> = status.retrying
+    ? [{ label: t('sidebar.remoteDevices.retryNow'), run: retry }]
+    : rule.action === 'remove' && shell
+      ? [
+          { label: t('sidebar.remoteDevices.remove'), run: () => shell.sidebar.removeDevice(device.serverId) },
+          { label: t('sidebar.remoteDevices.retry'), run: retry }
+        ]
+      : rule.action === 'signIn' && app.personalSettings
+        ? [{ label: t('sidebar.remoteDevices.signIn'), run: () => void app.personalSettings?.startLogin() }]
+        : [{ label: t('sidebar.remoteDevices.retry'), run: retry }]
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-x-2">
       <span className={cn('min-w-0', compact && 'truncate')}>{t(deviceErrorKey(status.code))}</span>
-      {status.retrying ? (
-        <>
-          {seconds !== undefined && (
-            <span className="shrink-0 text-text-tertiary">{t('sidebar.remoteDevices.retryIn', { seconds: n(seconds) }, seconds)}</span>
-          )}
-          {action(t('sidebar.remoteDevices.retryNow'), retry)}
-        </>
-      ) : rule.action === 'remove' && shell ? (
-        <>
-          {action(t('sidebar.remoteDevices.remove'), () => shell.sidebar.removeDevice(device.serverId))}
-          {action(t('sidebar.remoteDevices.retry'), retry)}
-        </>
-      ) : rule.action === 'signIn' && app.personalSettings ? (
-        action(t('sidebar.remoteDevices.signIn'), () => void app.personalSettings?.startLogin())
-      ) : (
-        action(t('sidebar.remoteDevices.retry'), retry)
+      {status.retrying && seconds !== undefined && (
+        <span className="shrink-0 text-tertiary">{t('sidebar.remoteDevices.retryIn', { seconds: n(seconds) }, seconds)}</span>
       )}
+      {/* 出路是次级按钮，不是夹在说明里的小链接：一眼认得出能点 */}
+      {actions.map(({ label, run }) => (
+        <Button key={label} variant="outline" size="xs" className="shrink-0" onClick={run}>
+          {label}
+        </Button>
+      ))}
     </span>
   )
 }

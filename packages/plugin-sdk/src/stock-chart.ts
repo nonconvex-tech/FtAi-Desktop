@@ -71,10 +71,10 @@ export type StockChartIndicator =
   | "ENE"
   | "BOLL"
   | StockChartPane;
-/** K 线的时间范围；`recent60`、`recent180` 只作初始范围（最近 60 / 180 根），不在范围菜单里。 */
 /** K 线的复权口径：不复权、前复权、后复权。 */
 export type StockChartAdjust = "None" | "Forward" | "Backward";
 
+/** K 线的时间范围；`recent60`、`recent180` 只作初始范围（最近 60 / 180 根），不在范围菜单里。 */
 export type StockChartCandleRange =
   | "ytd"
   | "1mo"

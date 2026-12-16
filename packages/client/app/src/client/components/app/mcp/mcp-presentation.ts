@@ -10,13 +10,6 @@ const STATE_LABELS: Record<McpServerState, string> = {
   failed: "settings.mcpStatus.failed",
 };
 
-const STATE_CLASSES: Record<McpServerState, string> = {
-  disabled: "bg-accent/60 text-muted-foreground",
-  starting: "bg-info/10 text-info",
-  ready: "bg-success/10 text-success",
-  failed: "bg-destructive/10 text-destructive",
-};
-
 const AUTH_LABELS: Record<McpAuthStatus, string> = {
   notLoggedIn: "settings.auth.unverified",
   oAuth: "settings.auth.oauth",
@@ -28,18 +21,8 @@ export function stateLabelKey(server: Pick<McpServerEntry, "state">): string {
   return STATE_LABELS[server.state];
 }
 
-export function stateClass(server: Pick<McpServerEntry, "state">): string {
-  return STATE_CLASSES[server.state];
-}
-
 export function authLabelKey(status: McpAuthStatus): string {
   return AUTH_LABELS[status];
-}
-
-export function authClass(status: McpAuthStatus): string {
-  if (status === "notLoggedIn") return "bg-warning/10 text-warning";
-  if (status === "oAuth" || status === "bearerToken") return "bg-success/10 text-success";
-  return "bg-accent/60 text-muted-foreground";
 }
 
 /** 去掉用户名、口令、查询串与片段：地址里可能带着令牌，界面上不显示。 */

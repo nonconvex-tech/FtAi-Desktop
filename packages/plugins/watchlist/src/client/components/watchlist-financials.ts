@@ -110,15 +110,18 @@ export function shanghaiDay(millis: number): string {
   return SHANGHAI_DAY_FORMATTER.format(millis)
 }
 
+/** 最近一期晚于最新年报的非年报（Q1 / H1 / Q3），连同它的报告类型一起返回。 */
 function latestInterimAfter<T extends Periodic>(
   reports: readonly T[],
   latestAnnual: T | undefined,
-): T | undefined {
-  return [...reports]
-    .sort((left, right) => right.reporting_period.localeCompare(left.reporting_period))
-    .find((report) => reportType(report.reporting_period) !== 'annual'
-      && reportType(report.reporting_period) !== null
-      && (!latestAnnual || report.reporting_period > latestAnnual.reporting_period))
+): { report: T; type: Exclude<FinancialReportType, 'annual'> } | undefined {
+  const sorted = [...reports].sort((left, right) => right.reporting_period.localeCompare(left.reporting_period))
+  for (const report of sorted) {
+    const type = reportType(report.reporting_period)
+    if (type === null || type === 'annual') continue
+    if (!latestAnnual || report.reporting_period > latestAnnual.reporting_period) return { report, type }
+  }
+  return undefined
 }
 
 const INDICATOR_ANNUAL_PERIODS = 2
@@ -129,7 +132,7 @@ export function indicatorPeriods<T extends Periodic>(reports: readonly T[]): T[]
   const annual = annualReports(reports)
   const result = annual.slice(0, INDICATOR_ANNUAL_PERIODS).reverse()
   const interim = latestInterimAfter(reports, annual[0])
-  return interim ? [...result, interim] : result
+  return interim ? [...result, interim.report] : result
 }
 
 export function profitBars(reports: readonly FinancialReport[]): ProfitBar[] {
@@ -145,10 +148,10 @@ export function profitBars(reports: readonly FinancialReport[]): ProfitBar[] {
   const interim = latestInterimAfter(reports, latestAnnual)
   if (interim) {
     actual.push({
-      ...interim,
+      ...interim.report,
       kind: 'interim',
-      label: interim.reporting_period.slice(2, 4),
-      suffix: reportType(interim.reporting_period)!.toUpperCase(),
+      label: interim.report.reporting_period.slice(2, 4),
+      suffix: interim.type.toUpperCase(),
     })
   }
   const year = Number(latestAnnual.reporting_period.slice(0, 4))

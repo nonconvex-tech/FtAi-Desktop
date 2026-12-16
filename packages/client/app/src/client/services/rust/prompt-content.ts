@@ -9,7 +9,8 @@
  * 还原时按同一约定拆开：补充文本还原成引用与行评论，其余文本原样保留为正文（包含行内 `/<name>` 手势，气泡内联渲染为 Skill 芯片）；
  * 图片与文件块还原成附件，本地原路径已不可知，图片按宿主附件 id 读预览。
  */
-import type { ContentBlock, SessionEvent } from "./session-events";
+import type { ContentBlock } from "./session-events";
+import type { QueueView } from "./protocol";
 import type { QueuedPrompt } from "@/services/chat.service";
 import type { AppLocale } from "@/i18n";
 import type { ChatAttachment, ChatReference, ChatSkill, ChatUserInput, ReviewComment } from "@/types";
@@ -115,13 +116,12 @@ export function userInputFromPrompt(
 }
 
 /** 宿主队列（`inbox` 投影）里用户发出的消息：等着插进当前这一轮的在前，排队的在后。 */
-export function queuedPrompts(sessionId: string, value: unknown): QueuedPrompt[] {
-  type InboxMessage = SessionEvent<"user/message">["data"];
-  const inbox = value as { "next-turn"?: unknown; "next-step"?: unknown } | null;
+export function queuedPrompts(sessionId: string, inbox: QueueView["inbox"] | null | undefined): QueuedPrompt[] {
   const prompts: QueuedPrompt[] = [];
+  // 远程控制时队列可能来自旧版宿主，字段缺失按空队列处理，不让整个会话视图报错
   for (const [list, steering] of [[inbox?.["next-step"], true], [inbox?.["next-turn"], false]] as const) {
     if (!Array.isArray(list)) continue;
-    for (const message of list as InboxMessage[]) {
+    for (const message of list) {
       if (message.source.kind !== "user") continue;
       const rpcId = "rpcId" in message.source && typeof message.source.rpcId === "string" ? message.source.rpcId : undefined;
       prompts.push({

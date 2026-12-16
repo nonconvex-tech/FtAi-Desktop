@@ -43,49 +43,15 @@ function normalizePosition(
 
 export function normalizeChangeViewOptions(value: unknown): ChangeViewOptions {
   if (!value || typeof value !== "object") return { ...DEFAULT_CHANGE_VIEW_OPTIONS };
-  const candidate = value as Partial<Record<keyof ChangeViewOptions, unknown>>;
-  return {
-    wordWrap:
-      typeof candidate.wordWrap === "boolean"
-        ? candidate.wordWrap
-        : DEFAULT_CHANGE_VIEW_OPTIONS.wordWrap,
-    loadFullFiles:
-      typeof candidate.loadFullFiles === "boolean"
-        ? candidate.loadFullFiles
-        : DEFAULT_CHANGE_VIEW_OPTIONS.loadFullFiles,
-    richPreview:
-      typeof candidate.richPreview === "boolean"
-        ? candidate.richPreview
-        : DEFAULT_CHANGE_VIEW_OPTIONS.richPreview,
-    wordDiffs:
-      typeof candidate.wordDiffs === "boolean"
-        ? candidate.wordDiffs
-        : DEFAULT_CHANGE_VIEW_OPTIONS.wordDiffs,
-    showWhitespace:
-      typeof candidate.showWhitespace === "boolean"
-        ? candidate.showWhitespace
-        : DEFAULT_CHANGE_VIEW_OPTIONS.showWhitespace,
-    sideBySide:
-      typeof candidate.sideBySide === "boolean"
-        ? candidate.sideBySide
-        : DEFAULT_CHANGE_VIEW_OPTIONS.sideBySide,
-    groupByFolder:
-      typeof candidate.groupByFolder === "boolean"
-        ? candidate.groupByFolder
-        : DEFAULT_CHANGE_VIEW_OPTIONS.groupByFolder,
-    separateGenerated:
-      typeof candidate.separateGenerated === "boolean"
-        ? candidate.separateGenerated
-        : DEFAULT_CHANGE_VIEW_OPTIONS.separateGenerated,
-    fileListPosition: normalizePosition(
-      candidate.fileListPosition,
-      DEFAULT_CHANGE_VIEW_OPTIONS.fileListPosition,
-    ),
-    fileTreePosition: normalizePosition(
-      candidate.fileTreePosition,
-      DEFAULT_CHANGE_VIEW_OPTIONS.fileTreePosition,
-    ),
-  };
+  const candidate = value as Record<string, unknown>;
+  const options: Record<string, unknown> = {};
+  for (const [key, fallback] of Object.entries(DEFAULT_CHANGE_VIEW_OPTIONS)) {
+    // 布尔选项按默认值的类型校验；位置选项单独校验枚举。
+    options[key] = typeof fallback === "boolean"
+      ? (typeof candidate[key] === "boolean" ? candidate[key] : fallback)
+      : normalizePosition(candidate[key], fallback as TreeSidebarPosition);
+  }
+  return options as unknown as ChangeViewOptions;
 }
 
 /** 根据「自动/左/右」偏好与当前面板停靠方向，算出文件树实际停靠侧。 */
@@ -93,9 +59,8 @@ export function resolveTreeSidebarSide(
   position: TreeSidebarPosition,
   contentSide: "left" | "right" = "right",
 ): "left" | "right" {
-  if (position === "left" || position === "right") return position;
-  // 面板在右栏时树默认放最右侧，紧贴对话区的是代码正文；面板在左栏时反之。
-  return contentSide === "left" ? "left" : "right";
+  // 自动时树放在面板停靠侧：面板在右栏时树在最右侧，紧贴对话区的是代码正文；面板在左栏时反之。
+  return position === "auto" ? contentSide : position;
 }
 
 const AUXILIARY_PATH_PATTERNS = [

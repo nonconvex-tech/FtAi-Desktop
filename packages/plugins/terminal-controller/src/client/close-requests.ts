@@ -1,6 +1,5 @@
 /** Unfinished close requests survive reload independently of the removed sidebar tabs. */
-import type { SessionId } from './model.ts'
-import type { WebTerminalId } from './model.ts'
+import { isWebTerminalId, type SessionId, type WebTerminalId } from './model.ts'
 import { STORAGE_PREFIX } from './legacy-storage.ts'
 
 /** An explicit cleanup request; no process or open-tab metadata is mirrored here. */
@@ -59,7 +58,7 @@ export class TerminalCloseRequests {
       const raw = localStorage.getItem(key)
       if (raw === null) return
       const parsed: unknown = JSON.parse(raw)
-      if (!isRequest(parsed) || key !== PREFIX + parsed.id) throw new Error('Invalid terminal cleanup request')
+      if (!isRequest(parsed) || key !== PREFIX + parsed.id) return console.error('Terminal cleanup recovery failed: invalid request', key)
       this.requests.set(parsed.id, parsed)
     } catch (error) { console.error('Terminal cleanup recovery failed:', error) }
   }
@@ -69,6 +68,6 @@ function isRequest(value: unknown): value is TerminalCloseRequest {
   if (typeof value !== 'object' || value === null) return false
   const request = value as Record<string, unknown>
   return typeof request.sessionId === 'string' && request.sessionId.length > 0
-    && typeof request.id === 'string' && /^[\w-]{1,128}$/u.test(request.id)
+    && isWebTerminalId(request.id)
     && typeof request.title === 'string'
 }

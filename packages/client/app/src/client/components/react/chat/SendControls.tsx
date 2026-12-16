@@ -1,6 +1,6 @@
-import { memo, useMemo, useRef } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { useStore } from 'zustand'
-import { IconAlertTriangle, IconArrowUp, IconCpu, IconLoader2, IconPlayerStopFilled, IconX } from '@tabler/icons-react'
+import { IconAlertTriangle, IconArrowUp, IconCpu, IconPlayerStopFilled, IconX } from '@tabler/icons-react'
 import type { Session } from '@/types'
 import { composerPrimaryAction } from '@/lib/before-send'
 import { composerVisibleGoal } from '@/lib/chat-goal'
@@ -14,6 +14,7 @@ import { modelsOn } from '@/stores/react/workspace'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { Button } from '../ui/Button'
+import { Spinner } from '../ui/Spinner'
 import { Tooltip, TooltipTrigger, TooltipContent } from '../ui/Tooltip'
 import { OrchestratorStatus, GoalStatus, TodoStatus } from './RunStatus'
 import { SubAgentStatusRow, useSessionSubAgents } from './SubAgent'
@@ -24,12 +25,11 @@ import { useChatFeatures } from './context'
 import { useOptionalShell } from '@/composables/react/useShell'
 import { useDeviceName, useRemoteDevice } from '@/composables/react/useRemoteDevice'
 import { DeviceProblem } from '../remote/DeviceStatus'
-import { STATUS_ROW } from './composer-status'
+import { STATUS_ICON, STATUS_ROW } from './composer-status'
 import { NO_DRAFT } from '@/stores/react/workspace'
 
-const PRIMARY ='size-7 rounded-full bg-foreground text-background shadow-none hover:bg-foreground/90 active:bg-foreground/80'
-// 还原卡里的深色小按钮。
-const CARD_ACTION = 'h-6 shrink-0 rounded-md bg-foreground px-2.5 text-background shadow-none hover:bg-foreground/90 hover:text-background active:bg-foreground/80'
+// 反色实底：发送按钮与还原卡按钮共用，搭配 variant="ghost"（无投影）。
+const INVERSE = 'bg-foreground text-background hover:bg-foreground/90 hover:text-background active:bg-foreground/80'
 
 /** 发送按钮的提示与无障碍名称：工作树挡着发送时说明先做什么。 */
 function sendLabelKey(session: Session | undefined, goal: boolean, restorePrompted: boolean, settingUpWorktree: boolean) {
@@ -83,8 +83,7 @@ export const SendControls = memo(function SendControls({ sessionId }: { sessionI
   if (action !== 'send') {
     const label = t(action === 'cancelPreparing' ? 'chat.composer.cancelPreparingSend' : 'chat.composer.stop')
     return <div className="flex items-center gap-1">
-      <Tooltip><TooltipTrigger asChild><Button size="icon-sm" className={cn(PRIMARY, '[&_svg]:!size-[15px]')} disabled={state?.stopping} aria-label={label} onClick={() => app.sending.stop(sessionId)}>
-        {/* 实心停止方块只占 24 网格中的 16 格，图标放到 15px，方块才约 10px */}
+      <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon-sm" className={INVERSE} disabled={state?.stopping} aria-label={label} onClick={() => app.sending.stop(sessionId)}>
         <IconPlayerStopFilled />
       </Button></TooltipTrigger><TooltipContent side="top">{label}</TooltipContent></Tooltip>
     </div>
@@ -98,7 +97,7 @@ export const SendControls = memo(function SendControls({ sessionId }: { sessionI
     ? t('chat.composer.configureModelToSend')
     : label
   return <div className="flex items-center gap-1">
-    <Tooltip><TooltipTrigger asChild><span tabIndex={disabled ? 0 : undefined} className="inline-flex"><Button size="icon-sm" className={cn(PRIMARY, 'disabled:opacity-30 disabled:hover:bg-foreground disabled:active:bg-foreground')} disabled={disabled} aria-label={label} onClick={() => { void app.composer.requestSubmit(sessionId) }}><IconArrowUp className="size-4" stroke={2.5} /></Button></span></TooltipTrigger><TooltipContent side="top">{tooltip}</TooltipContent></Tooltip>
+    <Tooltip><TooltipTrigger asChild><span tabIndex={disabled ? 0 : undefined} className="inline-flex"><Button variant="ghost" size="icon-sm" className={INVERSE} disabled={disabled} aria-label={label} onClick={() => { void app.composer.requestSubmit(sessionId) }}><IconArrowUp stroke={2.5} /></Button></span></TooltipTrigger><TooltipContent side="top">{tooltip}</TooltipContent></Tooltip>
   </div>
 })
 
@@ -145,7 +144,12 @@ function useComposerStatusRows(session: Session | undefined) {
  * （MCP 启动失败、插件状态行、宿主队列、待办与 Goal）。
  * 工作树还原卡与交接恢复卡不受联想浮层与交互卡片影响，由 Composer 排在输入区最前。
  */
-export const SendStatus = memo(function SendStatus({ sessionId, hidden = false, onViewMcp }: { sessionId: string; hidden?: boolean; onViewMcp?(): void }) {
+export const SendStatus = memo(function SendStatus(props: { sessionId: string; hidden?: boolean; onViewMcp?(): void }) {
+  // 按会话重挂：侧聊的待办继承标记与各行内部状态都属于某一个会话。
+  return <SendStatusBody key={props.sessionId} {...props} />
+})
+
+function SendStatusBody({ sessionId, hidden = false, onViewMcp }: { sessionId: string; hidden?: boolean; onViewMcp?(): void }) {
   const app = useApplication()
   const session = useStore(app.workspace.store, state => state.sessions.get(sessionId))
   // 发送错误（errorInfo）读自发送状态，订阅它才能随错误出现与清除重渲染。
@@ -181,10 +185,9 @@ export const SendStatus = memo(function SendStatus({ sessionId, hidden = false, 
   const batch = activeSubAgentBatch(subAgents.agents, id => subAgents.known(id) === 'running')
   const failures = app.composer.startupFailures()
   // 侧聊继承了主对话分叉那一刻的待办，宿主到侧聊自己的第一轮开始时才清空：还没有自己的轮次时先不显示，等宿主清空之后再跟随。
-  const inherited = useRef<{ sessionId: string; active: boolean } | null>(null)
-  if (inherited.current?.sessionId !== sessionId) inherited.current = { sessionId, active: sideChat && !app.workspace.messages.get(sessionId).length }
-  if (inherited.current.active && !state?.todos.length) inherited.current.active = false
-  const todos = inherited.current.active ? [] : state?.todos ?? []
+  const [inherited, setInherited] = useState(() => sideChat && !app.workspace.messages.get(sessionId).length)
+  if (inherited && !state?.todos.length) setInherited(false)
+  const todos = inherited ? [] : state?.todos ?? []
   if (hidden || interaction) return null
   // 还没发出第一条消息的新对话不提示 MCP 启动失败：新对话页上方不出现状态栏。
   const mcpVisible = !!session && session.pending !== true && failures.length > 0
@@ -196,32 +199,34 @@ export const SendStatus = memo(function SendStatus({ sessionId, hidden = false, 
       {remoteVisible && session && <RemoteDeviceRow session={session} />}
       {noModelsVisible && <NoModelsRow />}
       {mcpVisible && <McpStartupFailureRow names={failures.map(server => server.name)} onView={onViewMcp} />}
-      {/* MCP 提示与它下面的第一行之间不画分隔线；插件行之间、插件行与之后的行之间画。 */}
-      {rows.map(({ serial, component: Row, session: target }, index) => <div key={serial} className={cn(index > 0 && 'border-t border-border/60')}><Row session={target} /></div>)}
-      {orchestratorModel && state?.orchestratorPhase && <div className={cn(!!rows.length && 'border-t border-border/60')}><OrchestratorStatus phase={state.orchestratorPhase} model={orchestratorModel} /></div>}
-      {!!queued.length && <QueuedMessageList className={cn((rows.length || orchestratorModel) && 'border-t border-border/60')} sessionId={sessionId} items={queued} running={!!queue?.running || !!state?.running} />}
-      {!!batch.length && <div className={cn('flex min-h-0 flex-col', (rows.length || orchestratorModel || queued.length) && 'border-t border-border/60')}><SubAgentStatusRow key={sessionId} batch={batch} status={subAgents.status} idle={!state?.running && !queue?.running} cwd={session?.cwd ?? ''} /></div>}
-      {!!todos.length && <div className={cn('flex min-h-0 flex-col', (rows.length || orchestratorModel || queued.length || batch.length) && 'border-t border-border/60')}><TodoStatus key={sessionId} todos={todos} /></div>}
-      {goal && <div className={cn('shrink-0', (rows.length || orchestratorModel || queued.length || batch.length || todos.length) && 'border-t border-border/60')}><GoalStatus key={sessionId} sessionId={sessionId} /></div>}
+      {/* MCP 提示与它下面的第一行之间不画分隔线；插件行及其后的各行之间由 divide-y 画。 */}
+      <div className="flex min-h-0 flex-col divide-y divide-border/60">
+        {rows.map(({ serial, component: Row, session: target }) => <div key={serial}><Row session={target} /></div>)}
+        {orchestratorModel && state?.orchestratorPhase && <div><OrchestratorStatus phase={state.orchestratorPhase} model={orchestratorModel} /></div>}
+        {!!queued.length && <QueuedMessageList sessionId={sessionId} items={queued} running={!!queue?.running || !!state?.running} />}
+        {!!batch.length && <div className="flex min-h-0 flex-col"><SubAgentStatusRow key={sessionId} batch={batch} status={subAgents.status} idle={!state?.running && !queue?.running} cwd={session?.cwd ?? ''} /></div>}
+        {!!todos.length && <div className="flex min-h-0 flex-col"><TodoStatus key={sessionId} todos={todos} /></div>}
+        {goal && <div className="shrink-0"><GoalStatus key={sessionId} sessionId={sessionId} /></div>}
+      </div>
     </div>}
   </div>
-})
+}
 
 /** 本机暂无可用模型时的引导行：一步打开「设置 → 模型」配置自定义服务，未登录时同时提供登录入口。 */
 function NoModelsRow() {
   const app = useApplication(), shell = useOptionalShell(), { t } = useCoreMessages()
   const signedIn = useStore(app.identity, state => Boolean(state.account?.user))
-  return <div className={cn(STATUS_ROW, 'text-xs text-muted-foreground')} role="status" data-no-models-status>
-    <IconCpu className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-    <p className="min-w-0 flex-1 truncate">{t(signedIn ? 'chat.composer.noModelsGuideSignedIn' : 'chat.composer.noModelsGuideSignedOut')}</p>
+  return <div className={cn(STATUS_ROW, 'text-xs')} role="status" data-no-models-status>
+    <IconCpu className={STATUS_ICON} aria-hidden="true" />
+    <p className="min-w-0 flex-1 truncate text-muted-foreground">{t(signedIn ? 'chat.composer.noModelsGuideSignedIn' : 'chat.composer.noModelsGuideSignedOut')}</p>
     <div className="flex shrink-0 items-center gap-1">
       {!signedIn && app.personalSettings && (
-        <Button variant="ghost" size="3xs" className="shrink-0 text-xs" onClick={() => { void app.personalSettings!.startLogin() }}>
+        <Button variant="ghost" size="xs" onClick={() => { void app.personalSettings!.startLogin() }}>
           {t('chat.composer.signInAction')}
         </Button>
       )}
       {shell && (
-        <Button variant="ghost" size="3xs" className="shrink-0 text-xs font-medium text-foreground" onClick={() => shell.openSettings('models')}>
+        <Button variant="ghost" size="xs" onClick={() => shell.openSettings('models')}>
           {t('chat.composer.configureModel')}
         </Button>
       )}
@@ -239,11 +244,11 @@ function McpStartupFailureRow({ names, onView }: { names: readonly string[]; onV
     : names.length > 3
       ? t('chat.mcpStartupFailure.summaryMore', { names: listed, count: app.foundation.messages.n(names.length) })
       : t('chat.mcpStartupFailure.summary', { names: listed })
-  return <div className="flex items-center gap-2 px-3 pb-1 text-xs leading-5 text-muted-foreground" role="status" data-mcp-startup-warning>
-    <IconAlertTriangle className="size-3.5 shrink-0 text-warning" aria-hidden="true" />
-    <p className="min-w-0 flex-1 truncate">{summary}</p>
-    <Button variant="ghost" size="3xs" className="shrink-0 text-xs" onClick={onView}>{t('chat.mcpStartupFailure.view')}</Button>
-    <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon-2xs" className="shrink-0 text-muted-foreground" aria-label={t('chat.mcpStartupFailure.ignore')} onClick={() => { void app.composer.ignoreStartupFailures() }}><IconX className="size-3.5" aria-hidden="true" /></Button></TooltipTrigger><TooltipContent side="top">{t('chat.mcpStartupFailure.ignore')}</TooltipContent></Tooltip>
+  return <div className={cn(STATUS_ROW, 'text-xs')} role="status" data-mcp-startup-warning>
+    <IconAlertTriangle className={cn(STATUS_ICON, 'text-warning')} aria-hidden="true" />
+    <p className="min-w-0 flex-1 truncate text-muted-foreground">{summary}</p>
+    <Button variant="ghost" size="xs" onClick={onView}>{t('chat.mcpStartupFailure.view')}</Button>
+    <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon-xs" aria-label={t('chat.mcpStartupFailure.ignore')} onClick={() => { void app.composer.ignoreStartupFailures() }}><IconX aria-hidden="true" /></Button></TooltipTrigger><TooltipContent side="top">{t('chat.mcpStartupFailure.ignore')}</TooltipContent></Tooltip>
   </div>
 }
 
@@ -257,23 +262,23 @@ export function WorktreeRestoreCard({ sessionId }: { sessionId: string }) {
   const sending = useStore(app.sending.store, state => state.sessions.get(sessionId))
   if (!snapshot || !sending?.restorePrompted) return null
   const { restoreStatus: status, restoring } = sending, unavailable = status === 'unavailable'
-  return <div className={cn('surface-card mb-2 rounded-surface border px-3 py-2', unavailable ? 'border-destructive/20 bg-destructive/8' : 'border-border/70 bg-card')} role="status" aria-live="polite">
+  return <div className={cn('surface-card mb-2 rounded-surface px-3 py-2', unavailable ? 'bg-destructive/8' : 'bg-card')} role="status" aria-live="polite">
     <div className="flex items-center gap-3">
       <div className="min-w-0 flex-1 text-xs">
         <span className="font-semibold text-foreground">{t(unavailable ? 'worktree.restoreUnavailableTitle' : 'worktree.restoreCardTitle')}</span>
         <span className="ml-2 text-muted-foreground">{t(unavailable ? 'worktree.restoreUnavailableDescription' : 'worktree.restoreCardDescription')}</span>
       </div>
       {status === 'restorable'
-        ? <Button size="xs" className={cn(CARD_ACTION, 'gap-1')} disabled={sending.preparing || restoring || sending.transferring} onClick={() => { void app.sending.restore(sessionId) }}>
-          {restoring && <IconLoader2 className="size-3.5 animate-spin" />}
+        ? <Button variant="ghost" size="xs" className={cn(INVERSE, 'shrink-0')} disabled={sending.preparing || restoring || sending.transferring} onClick={() => { void app.sending.restore(sessionId) }}>
+          {restoring && <Spinner />}
           {t(restoring ? 'worktree.restoring' : 'worktree.restoreWorktree')}
         </Button>
         : status === 'checking'
-          ? <Button size="xs" className="shrink-0 gap-1.5" disabled>
-            <IconLoader2 className="size-3.5 animate-spin" />
+          ? <Button variant="ghost" size="xs" className={cn(INVERSE, 'shrink-0')} disabled>
+            <Spinner />
             {t('worktree.restoreCardChecking')}
           </Button>
-          : <Button size="xs" className={CARD_ACTION} onClick={() => { void app.sending.inspectRestore(sessionId) }}>{t('worktree.retryRestoreInspection')}</Button>}
+          : <Button variant="ghost" size="xs" className={cn(INVERSE, 'shrink-0')} onClick={() => { void app.sending.inspectRestore(sessionId) }}>{t('worktree.retryRestoreInspection')}</Button>}
     </div>
   </div>
 }

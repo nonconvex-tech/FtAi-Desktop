@@ -47,19 +47,6 @@ function normalizeAbsolutePath(path: string): NormalizedAbsolutePath | null {
   }
 }
 
-/** 候选路径是否等于根目录或位于其下；路径不存在时也能安全判断。 */
-export function isPathWithin(root: string, candidate: string): boolean {
-  const normalizedRoot = normalizeAbsolutePath(root)
-  const normalizedCandidate = normalizeAbsolutePath(candidate)
-  if (!normalizedRoot || !normalizedCandidate) return false
-  if (normalizedRoot.caseInsensitive !== normalizedCandidate.caseInsensitive) return false
-  if (normalizedCandidate.comparisonValue === normalizedRoot.comparisonValue) return true
-  const prefix = normalizedRoot.comparisonValue.endsWith("/")
-    ? normalizedRoot.comparisonValue
-    : `${normalizedRoot.comparisonValue}/`
-  return normalizedCandidate.comparisonValue.startsWith(prefix)
-}
-
 /** 提取候选 cwd 相对 source worktree 的安全词法后缀；越界或格式异常返回 null。 */
 function workspaceRelativeCwd(sourceRoot: string, candidate: string): string | null {
   const normalizedRoot = normalizeAbsolutePath(sourceRoot)
@@ -72,6 +59,16 @@ function workspaceRelativeCwd(sourceRoot: string, candidate: string): string | n
     : `${normalizedRoot.comparisonValue}/`
   if (!normalizedCandidate.comparisonValue.startsWith(prefix)) return null
   return normalizedCandidate.value.slice(prefix.length)
+}
+
+/** 候选路径是否等于根目录或位于其下；路径不存在时也能安全判断。 */
+export function isPathWithin(root: string, candidate: string): boolean {
+  return workspaceRelativeCwd(root, candidate) !== null
+}
+
+/** 按顺序取第一个位于根目录内的候选 cwd；都不在根内时回退根目录。 */
+export function cwdWithin(root: string, ...candidates: Array<string | null | undefined>): string {
+  return candidates.find((candidate): candidate is string => !!candidate && isPathWithin(root, candidate)) ?? root
 }
 
 /**
@@ -98,10 +95,7 @@ export function remapWorktreeCwd(
 export function resolveWorktreeSessionCwd(session: Session): string | null {
   const worktreeRoot = session.worktree?.path
   if (!worktreeRoot) return null
-  const rememberedCwd = session.worktree?.cwd
-  if (rememberedCwd && isPathWithin(worktreeRoot, rememberedCwd)) return rememberedCwd
-  if (session.cwd && isPathWithin(worktreeRoot, session.cwd)) return session.cwd
-  return worktreeRoot
+  return cwdWithin(worktreeRoot, session.worktree?.cwd, session.cwd)
 }
 
 function isValidDisplacedCheckout(value: unknown): boolean {
@@ -173,8 +167,7 @@ export function resolveSessionWorkspace(
   if (session?.worktree) {
     const active = worktreeActiveWorkspace(session)
     if (active.kind === "local") {
-      const cwd = active.cwd && isPathWithin(active.path, active.cwd) ? active.cwd : active.path
-      return { cwd, isProjectWorkspace: true }
+      return { cwd: cwdWithin(active.path, active.cwd), isProjectWorkspace: true }
     }
     return { cwd: resolveWorktreeSessionCwd(session) ?? session.worktree.path, isProjectWorkspace: true }
   }

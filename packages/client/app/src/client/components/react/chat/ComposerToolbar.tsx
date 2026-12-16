@@ -12,7 +12,6 @@ import {
   IconChevronDown,
   IconChevronRight,
   IconDatabase,
-  IconLoader2,
   IconMinus,
   IconPaperclip,
   IconPlus,
@@ -49,6 +48,9 @@ import type {
 } from '@/types'
 import { Button } from '../ui/Button'
 import { Switch } from '../ui/Switch'
+import { Badge } from '../ui/Badge'
+import { Spinner } from '../ui/Spinner'
+import { MENU_INDICATOR } from '../ui/menu-styles'
 import { SendControls } from './SendControls'
 import { ContextProgress } from './ContextProgress'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
@@ -59,18 +61,17 @@ import {
   DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuCheckboxItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
 } from '../ui/DropdownMenu'
 
-// 用 size="sm" 再覆盖高度与内边距：图标沿用该档的 16px，文字取工具条字号。
-const control =
-  'h-7 gap-1.5 rounded-full px-2 py-0 text-composer font-normal text-muted-foreground/70 hover:bg-muted/60 hover:text-muted-foreground/70'
-// 数据菜单直接用原语画三态方框：基础勾选项只画勾不画框，十几行分类里看不出哪些没勾。
+// 数据菜单的源行要三态（全选、部分、未选）并双向 sticky，基础勾选项只有两态，所以源行用原语自己画；
+// 标记与分类行（基础勾选项）共用右侧槽位 MENU_INDICATOR：全选为对勾、部分为短横、未选为空，整份菜单只有一种多选标记。
+// 行高 h-7（1.75rem）：源行双向 sticky 的偏移按 DATA_ROW_REM 累加，两者必须一致。
+const DATA_ROW_REM = 1.75
 const dataRow =
-  'group relative flex h-7 cursor-default select-none items-center gap-2 rounded-sm px-2 text-xs outline-none data-[highlighted]:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50'
-const dataBox =
-  'flex size-3.5 shrink-0 items-center justify-center rounded border border-muted-foreground/40 text-primary-foreground group-data-[state=checked]:border-primary group-data-[state=checked]:bg-primary group-data-[state=indeterminate]:border-primary group-data-[state=indeterminate]:bg-primary'
+  'group relative flex h-7 cursor-default select-none items-center gap-2 pl-2.5 pr-8 text-sm outline-none data-[highlighted]:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50'
 // 视图切换时新视图从上方淡入；打开菜单时已有浮层自身的动画，不再叠加。
 const viewEnter = 'animate-in fade-in-0 slide-in-from-top-2 duration-200 motion-reduce:animate-none'
 const efforts = ['low', 'medium', 'high', 'xhigh'] as const
@@ -117,7 +118,9 @@ export const ComposerToolbar = memo(function ComposerToolbar({
   const webBusy = useStore(workspace.store, (state) =>
     state.updatingSettings.has(session.id + ':webSearchEnabled'),
   )
-  const catalog = useStore(composer.store, (state) => state),
+  const sources = useStore(composer.store, (state) => state.sources),
+    enablement = useStore(composer.store, (state) => state.enablement),
+    showContextUsage = useStore(composer.store, (state) => state.showContextUsage),
     internal = useStore(identity, (state) => state.account?.internal === true),
     // 联网搜索以 FtAi 账号发出：登录了就能用，与会话选的模型无关（宿主插件 web-search 同样按登录态开放工具）。
     // 联网搜索依赖登录态（与后端 web-search 的 signed_in 判据一致）；未登录时静默隐藏。
@@ -153,6 +156,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
     model = provider?.models.find((item) => item.id === selection.model)
   // Orchestrator 项没有可选的推理强度：触发器上不显示强度，菜单直接进模型列表。
   const orchestrator = !!model?.orchestrator
+  const hasModels = models.providers.some((group) => group.models.length)
   const effort = session.reasoningEffort ?? defaultEffort,
     [displayEffort, setDisplayEffort] =
       useState<ActiveChatReasoningEffort>(effort)
@@ -203,12 +207,12 @@ export const ComposerToolbar = memo(function ComposerToolbar({
   }
   const permission = session.permissionMode ?? 'autoReview',
     Shield = permissionIcons[permission]
-  const visibleSources = catalog.sources.filter(
+  const visibleSources = sources.filter(
     (source) =>
       (internal || source.visibility !== 'internal') &&
-      sourceSelection(source, catalog.enablement),
+      sourceSelection(source, enablement),
   )
-  const sourceName = (source: (typeof catalog.sources)[number]) =>
+  const sourceName = (source: (typeof sources)[number]) =>
     (
       source.locales[foundation.messages.locale()] ??
       source.locales['zh-CN'] ??
@@ -217,7 +221,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
     )?.name ?? source.id
   const effective = effectiveDataSelections(
     visibleSources,
-    catalog.enablement,
+    enablement,
     session.dataSourceSelections ?? [],
   )
   const replaceSource = (
@@ -298,7 +302,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
             requestedFocus.current = null
             // 每次打开都从强度视图开始（Orchestrator 没有强度、目录里一个模型都没有时要说明原因，都从模型列表开始），且不带视图切换动画。
             if (name === 'model') {
-              setView(orchestrator || !models.providers.some((group) => group.models.length) ? 'models' : 'effort')
+              setView(orchestrator || !hasModels ? 'models' : 'effort')
               setViewSwitched(false)
             }
           }
@@ -361,27 +365,25 @@ export const ComposerToolbar = memo(function ComposerToolbar({
     <Button
       variant="ghost"
       size="icon-sm"
-      className="size-7 rounded-full text-foreground hover:bg-muted/60 hover:text-foreground"
       aria-label={t('chat.composer.addContent')}
     >
-      <IconPlus className="size-4" />
+      <IconPlus />
     </Button>
   )
   return (
     <div className="composer-toolbar flex min-h-8 items-center justify-between gap-2 px-2 pb-2 pt-0.5">
-      <div className="flex items-center gap-0.5">
+      <div className="flex items-center gap-0.5 text-muted-foreground">
         {remote ? <RemoteUnsupported reason={unsupported('attachments')!}>{addButton}</RemoteUnsupported> : dropdown(
           'add',
           addButton,
           <>
             <DropdownMenuItem
-              className="gap-2"
               onSelect={() => {
                 setMenu(null)
                 attach()
               }}
             >
-              <IconPaperclip className="size-4" />
+              <IconPaperclip />
               <span>{t('chat.composer.attachFile')}</span>
             </DropdownMenuItem>
             {webSearchSupported && (
@@ -399,7 +401,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
                       <span className="min-w-0 truncate">{t('chat.composer.webSearch')}</span>
                     </span>
                     <Switch
-                      className="scale-75"
+                      size="sm"
                       checked={webSearchEnabled}
                       disabled={webBusy}
                       aria-label={t('chat.composer.webSearch')}
@@ -426,26 +428,26 @@ export const ComposerToolbar = memo(function ComposerToolbar({
           <Button
             variant="ghost"
             size="sm"
-            className={control}
             aria-label={t('chat.composer.agentPreset.selectCurrent', {
               preset: presetName(chosenPreset, t),
             })}
           >
-            <IconUserCircle className="size-3.5" />
+            <IconUserCircle />
             <span className="composer-toolbar-detail">
               {presetName(chosenPreset, t)}
             </span>
           </Button>,
           <>
-            <DropdownMenuLabel className="text-xs text-muted-foreground">
+            <DropdownMenuLabel>
               {t('chat.composer.agentPreset.label')}
             </DropdownMenuLabel>
+            <DropdownMenuRadioGroup value={chosenPreset.id}>
             {presetChoice.presets.map((row) => {
               const description = presetDescription(row, t)
               return (
-                <DropdownMenuItem
+                <DropdownMenuRadioItem
                   key={row.id}
-                  className="items-center gap-2 py-1.5"
+                  value={row.id}
                   onSelect={() => {
                     // 选的就是默认预设时不记，宿主按建立时的默认定下
                     workspace.setAgentPreset(
@@ -462,12 +464,10 @@ export const ComposerToolbar = memo(function ComposerToolbar({
                       </span>
                     )}
                   </div>
-                  {row.id === chosenPreset.id && (
-                    <IconCheck className="size-4 shrink-0 text-foreground" />
-                  )}
-                </DropdownMenuItem>
+                </DropdownMenuRadioItem>
               )
             })}
+            </DropdownMenuRadioGroup>
           </>,
           'w-max min-w-64 max-w-80',
         )}
@@ -476,33 +476,30 @@ export const ComposerToolbar = memo(function ComposerToolbar({
           <Button
             variant="ghost"
             size="sm"
-            className={
-              control +
-              (permission === 'full'
-                ? ' text-destructive hover:text-destructive'
-                : '')
-            }
+            className={permission === 'full' ? 'text-warning hover:text-warning' : undefined}
             disabled={permissionLocked}
             aria-label={t('chat.composer.selectPermissionModeCurrent', {
               mode: t('chat.composer.' + permissionKeys[permission]),
             })}
           >
-            <Shield className="size-3.5" />
+            <Shield />
             <span className="composer-toolbar-detail">
               {t('chat.composer.' + permissionKeys[permission])}
             </span>
           </Button>,
           <>
-            <DropdownMenuLabel className="text-xs text-muted-foreground">
+            <DropdownMenuLabel>
               {t('chat.composer.permissionMode')}
             </DropdownMenuLabel>
+            <DropdownMenuRadioGroup value={permission}>
             {(['request', 'autoReview', 'full'] as PermissionMode[]).map(
               (mode) => {
                 const Icon = permissionIcons[mode]
                 return (
-                  <DropdownMenuItem
+                  <DropdownMenuRadioItem
                     key={mode}
-                    className="items-center gap-2 py-1.5"
+                    value={mode}
+                    variant={mode === 'full' ? 'warning' : 'default'}
                     onSelect={() => {
                       void workspace
                         .setPermission(session.id, mode)
@@ -512,23 +509,12 @@ export const ComposerToolbar = memo(function ComposerToolbar({
                         })
                     }}
                   >
-                    <Icon
-                      className={
-                        'size-4 shrink-0' +
-                        (mode === 'full' ? ' text-destructive' : '')
-                      }
-                    />
+                    <Icon />
                     <div className="min-w-0 flex-1">
-                      <div
-                        className={
-                          'font-medium' +
-                          (mode === 'full' ? ' text-destructive' : '')
-                        }
-                      >
+                      <div className="font-medium">
                         {t('chat.composer.' + permissionKeys[mode])}
                       </div>
-                      {/* 说明不换行，菜单宽度由最长一条撑开（w-max）。 */}
-                      <span className="whitespace-nowrap text-xs text-muted-foreground">
+                      <span className="text-xs text-muted-foreground">
                         {t(
                           'chat.composer.' +
                             permissionKeys[mode] +
@@ -536,25 +522,18 @@ export const ComposerToolbar = memo(function ComposerToolbar({
                         )}
                       </span>
                     </div>
-                    {mode === permission && (
-                      <IconCheck
-                        className={
-                          'size-4 shrink-0 ' +
-                          (mode === 'full' ? 'text-destructive' : 'text-foreground')
-                        }
-                      />
-                    )}
-                  </DropdownMenuItem>
+                  </DropdownMenuRadioItem>
                 )
               },
             )}
+            </DropdownMenuRadioGroup>
           </>,
           'w-max min-w-80',
         )}
         {!!visibleSources.length && remote && (
           <RemoteUnsupported reason={unsupported('dataSources')!}>
-            <Button variant="ghost" size="sm" className={control} aria-label={t('chat.composer.dataMenu')}>
-              <IconDatabase className="size-3.5" />
+            <Button variant="ghost" size="sm" aria-label={t('chat.composer.dataMenu')}>
+              <IconDatabase />
               <span className="composer-toolbar-detail">{t('chat.composer.dataMenu')}</span>
             </Button>
           </RemoteUnsupported>
@@ -565,12 +544,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
             <Button
               variant="ghost"
               size="sm"
-              className={
-                control +
-                (effective.length
-                  ? ' text-foreground hover:text-foreground'
-                  : '')
-              }
+              className={effective.length ? 'text-foreground hover:text-foreground' : undefined}
               aria-label={t(
                 effective.length
                   ? 'chat.composer.dataMenuWithCount'
@@ -578,17 +552,14 @@ export const ComposerToolbar = memo(function ComposerToolbar({
                 { count: effective.length },
               )}
             >
-              <IconDatabase className="size-3.5" />
+              <IconDatabase />
               <span className="composer-toolbar-detail">
                 {t('chat.composer.dataMenu')}
               </span>
               {effective.length > 0 && (
-                <span
-                  className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary/15 px-1 text-3xs font-medium tabular-nums text-primary"
-                  aria-hidden="true"
-                >
+                <Badge tone="info" className="tabular-nums" aria-hidden="true">
                   {effective.length}
-                </span>
+                </Badge>
               )}
             </Button>,
             <>
@@ -598,7 +569,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
                 {/* 不画滚动条：8px thumb 会压住行尾的条目数，底摞的源行本身已经提示下面还有内容 */}
                 <div className="scrollbar-none min-h-0 flex-1 overflow-y-auto overscroll-contain">
                   {visibleSources.map((source, index) => {
-                    const allowed = sourceSelection(source, catalog.enablement)!,
+                    const allowed = sourceSelection(source, enablement)!,
                       categories = source.categories.filter(
                         (category) =>
                           !allowed.categoryIds ||
@@ -623,13 +594,13 @@ export const ComposerToolbar = memo(function ComposerToolbar({
                     return (
                       <Fragment key={source.id}>
                         {index > 0 && <DropdownMenuSeparator className="mx-0" />}
-                        {/* 源行双向 sticky：滚过的源行钉在顶部、未滚到的钉在底部，偏移按行高 1.75rem 累加。
+                        {/* 源行双向 sticky：滚过的源行钉在顶部、未滚到的钉在底部，偏移按行高累加。
                             钉住时要盖住底下滚动的分类行：满宽、直角、不透明底，高亮也用不透明的 accent。 */}
                         <DropdownMenuPrimitive.CheckboxItem
-                          className={dataRow + ' sticky z-10 rounded-none bg-popover px-2.5 font-medium data-[highlighted]:bg-accent'}
+                          className={dataRow + ' sticky z-10 bg-popover font-medium data-[highlighted]:bg-accent'}
                           style={{
-                            top: `${index * 1.75}rem`,
-                            bottom: `${(visibleSources.length - 1 - index) * 1.75}rem`,
+                            top: `${index * DATA_ROW_REM}rem`,
+                            bottom: `${(visibleSources.length - 1 - index) * DATA_ROW_REM}rem`,
                           }}
                           checked={checked}
                           onSelect={(event) => event.preventDefault()}
@@ -640,26 +611,22 @@ export const ComposerToolbar = memo(function ComposerToolbar({
                             )
                           }
                         >
-                          <span className={dataBox} aria-hidden="true">
-                            {checked === true ? (
-                              <IconCheck className="size-3" />
-                            ) : checked === 'indeterminate' ? (
-                              <IconMinus className="size-3" />
-                            ) : null}
-                          </span>
                           <span className="min-w-0 flex-1 truncate">
                             {sourceName(source)}
                           </span>
-                          <span className="shrink-0 text-2xs font-normal tabular-nums text-muted-foreground">
+                          <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">
                             {t('chat.composer.dataMenuItemCount', {
                               count: source.totalItemCount,
                             })}
                           </span>
+                          <span className={MENU_INDICATOR} aria-hidden="true">
+                            {checked === true ? <IconCheck className="size-4" /> : checked === 'indeterminate' ? <IconMinus className="size-4" /> : null}
+                          </span>
                         </DropdownMenuPrimitive.CheckboxItem>
                         {categories.map((category) => (
-                          <DropdownMenuPrimitive.CheckboxItem
+                          <DropdownMenuCheckboxItem
                             key={`${source.id}/${category.id}`}
-                            className={dataRow + ' mx-1 pl-7 text-muted-foreground data-[highlighted]:bg-accent/80 data-[state=checked]:text-foreground'}
+                            className="pl-6"
                             checked={ids.has(category.id)}
                             onSelect={(event) => event.preventDefault()}
                             onCheckedChange={(value) => {
@@ -679,18 +646,15 @@ export const ComposerToolbar = memo(function ComposerToolbar({
                               )
                             }}
                           >
-                            <span className={dataBox} aria-hidden="true">
-                              {ids.has(category.id) && <IconCheck className="size-3" />}
-                            </span>
                             <span className="min-w-0 flex-1 truncate">
                               {category.title}
                             </span>
-                            <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
+                            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                               {t('chat.composer.dataMenuItemCount', {
                                 count: category.itemCount,
                               })}
                             </span>
-                          </DropdownMenuPrimitive.CheckboxItem>
+                          </DropdownMenuCheckboxItem>
                         ))}
                       </Fragment>
                     )
@@ -699,22 +663,19 @@ export const ComposerToolbar = memo(function ComposerToolbar({
               </div>
               {shell && (
                 <div className="border-t border-muted p-1">
-                  <DropdownMenuItem
-                    className="gap-2 text-xs text-muted-foreground"
-                    onSelect={() => shell.openSettings('dataSources')}
-                  >
-                    <IconSettings className="size-3.5" />
+                  <DropdownMenuItem onSelect={() => shell.openSettings('dataSources')}>
+                    <IconSettings />
                     <span>{t('chat.composer.dataMenuManage')}</span>
                   </DropdownMenuItem>
                 </div>
               )}
             </>,
-            'flex w-80 max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))] flex-col overflow-hidden p-0',
+            'flex w-80 flex-col overflow-hidden p-0',
             'start',
             t('chat.composer.dataMenu'),
           )}
         {goalDraft && (
-          <div className="flex h-7 items-center gap-1 rounded-full bg-muted pl-2 pr-1 text-composer font-normal text-foreground">
+          <div className="flex h-7 items-center gap-1 rounded-full bg-muted pl-2 pr-1 text-sm font-normal text-foreground">
             <Tooltip>
               <TooltipTrigger asChild>
                 <span className="inline-flex items-center gap-1.5">
@@ -728,12 +689,11 @@ export const ComposerToolbar = memo(function ComposerToolbar({
               <TooltipTrigger asChild>
                 <Button
                   variant="ghost"
-                  size="icon-2xs"
-                  className="size-5 text-muted-foreground hover:bg-background/80 hover:text-foreground"
+                  size="icon-xs"
                   aria-label={t('chat.composer.goalDraftCancel')}
                   onClick={() => composer.setGoal(session.id, false)}
                 >
-                  <IconX className="size-3" />
+                  <IconX />
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="top">{t('chat.composer.goalDraftCancel')}</TooltipContent>
@@ -742,8 +702,8 @@ export const ComposerToolbar = memo(function ComposerToolbar({
         )}
         <FeatureComposerToolbar session={session} unsupported={unsupported('pluginTools')} />
       </div>
-      <div className="flex min-w-0 items-center gap-1.5 pr-0.25">
-        {catalog.showContextUsage && session.ephemeralKind !== 'sideChat' && (
+      <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+        {showContextUsage && session.ephemeralKind !== 'sideChat' && (
           <ContextProgress sessionId={session.id} hasModel={!!model} />
         )}
         {dropdown(
@@ -751,7 +711,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
           <Button
             variant="ghost"
             size="sm"
-            className={control + ' min-w-0 max-w-[20rem]'}
+            className="min-w-0 max-w-80"
             aria-label={t('chat.composer.chooseModel')}
             // 主对话的模型按钮是不推荐模型提示的锚点（stores/react/deprecated-model-tip.ts）；侧边对话不提示。
             data-feature-tip={session.ephemeralKind === 'sideChat' ? undefined : 'composer:model'}
@@ -772,7 +732,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
                 {effortLabel(effort)}
               </span>
             )}
-            <IconChevronDown className="size-3" />
+            <IconChevronDown />
           </Button>,
           view === 'effort' ? (
             <div key="effort" className={viewSwitched ? viewEnter : undefined}>
@@ -805,7 +765,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
                   className="relative flex h-7 w-full touch-none select-none items-center"
                   value={[efforts.indexOf(displayEffort)]}
                   min={0}
-                  max={3}
+                  max={efforts.length - 1}
                   step={1}
                   onValueChange={([value]) => setDisplayEffort(efforts[value])}
                   onValueCommit={([value]) => {
@@ -818,7 +778,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
                   <Slider.Track className="react-effort-track relative h-6 flex-1 overflow-hidden rounded-full bg-switch-track">
                     <Slider.Range className="absolute h-full rounded-l-full bg-primary" />
                     {efforts.map((value, index) => {
-                      const percent = (index / 3) * 100
+                      const percent = (index / (efforts.length - 1)) * 100
                       return (
                         <span
                           key={value}
@@ -837,7 +797,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
                   </Slider.Track>
                   <Slider.Thumb
                     ref={slider}
-                    className="react-effort-thumb top-0 block size-7 rounded-full soft-ring focus-visible:soft-ring-active"
+                    className="react-effort-thumb top-0 block size-7 rounded-full focus-ring"
                     aria-label={t('chat.composer.reasoningEffort')}
                     aria-valuetext={effortLabel(displayEffort)}
                     onKeyDown={(event) => {
@@ -872,7 +832,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
                   <div key={group.name}>
                     <div className="flex items-center gap-2 pr-1">
                       {/* 上下等距，文字与 24px 的刷新按钮同在 24px 行高里居中，两者中线对齐 */}
-                      <DropdownMenuLabel className="min-w-0 flex-1 truncate py-1 text-xs font-normal text-muted-foreground">
+                      <DropdownMenuLabel className="min-w-0 flex-1 truncate">
                         {group.displayName ?? group.name}
                       </DropdownMenuLabel>
                       {group.name === managedExt?.providerId && (
@@ -891,16 +851,9 @@ export const ComposerToolbar = memo(function ComposerToolbar({
                               }}
                             >
                               {refreshState === 'refreshed' ? (
-                                <IconCheck className="!size-3.5" />
+                                <IconCheck />
                               ) : (
-                                <IconRefresh
-                                  className={
-                                    '!size-3.5' +
-                                    (refreshState === 'refreshing'
-                                      ? ' animate-spin'
-                                      : '')
-                                  }
-                                />
+                                <IconRefresh className={refreshState === 'refreshing' ? 'animate-spin' : undefined} />
                               )}
                             </DropdownMenuItem>
                           </TooltipTrigger>
@@ -920,9 +873,6 @@ export const ComposerToolbar = memo(function ComposerToolbar({
                         <ModelProfileCard key={candidate.id} model={candidate}>
                           <DropdownMenuRadioItem
                             value={group.name + '\0' + candidate.id}
-                            indicator="check"
-                            indicatorPosition="right"
-                            className="gap-2"
                             textValue={candidate.name}
                             onSelect={(event) => {
                               event.preventDefault()
@@ -958,10 +908,10 @@ export const ComposerToolbar = memo(function ComposerToolbar({
                   </div>
                 ))}
               </DropdownMenuRadioGroup>
-              {!models.providers.some((group) => group.models.length) && (
+              {!hasModels && (
                 <>
                   <div className="flex items-center gap-1.5 px-2 py-1.5 text-xs text-muted-foreground" role="status" data-models-empty>
-                    {catalogPending && !deviceOffline && <IconLoader2 className="size-3 shrink-0 animate-spin" aria-hidden />}
+                    {catalogPending && !deviceOffline && <Spinner />}
                     {deviceOffline && catalogPending
                       ? t('chat.composer.deviceModelsOffline', { device: deviceName })
                       : catalogPending
@@ -970,13 +920,12 @@ export const ComposerToolbar = memo(function ComposerToolbar({
                   </div>
                   {!catalogPending && !deviceOffline && !remote && shell && (
                     <DropdownMenuItem
-                      className="gap-2"
                       onSelect={() => {
                         setMenu(null)
                         shell.openSettings('models')
                       }}
                     >
-                      <IconSettings className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                      <IconSettings aria-hidden="true" />
                       <span>{t('chat.composer.configureModel')}</span>
                     </DropdownMenuItem>
                   )}

@@ -1,3 +1,4 @@
+import { featureIdOf } from '@/lib/feature-ids'
 import { createChatSummary, type ChatSummaryGit } from './chat-summary'
 import { coreSettingsAvailable } from './settings-pages'
 import { createStore } from 'zustand/vanilla'
@@ -32,6 +33,7 @@ export interface ShellServices {
 
 /** 能力中心各 Tab 的 feature_key：技能沿用与 Web 端同名的 `skill_hub`。 */
 const CAPABILITY_AREAS: Record<CapabilityTab, TrackingFeatureKey> = { plugins: 'plugins', packs: 'packs', skills: 'skill_hub', mcp: 'mcp' }
+
 
 /** 窗口、布局与导航由应用实例持有；组件和 StrictMode 只订阅，不重复登记原生菜单/快捷键。 */
 export function createShell(application: ReactApplication, features: FeatureHost, closeWindow: () => Promise<void> = async () => {}, services: ShellServices = {}) {
@@ -114,16 +116,14 @@ export function createShell(application: ReactApplication, features: FeatureHost
   }))
   const active = () => !lifetime.disposed && !['failed', 'disposed'].includes(application.store.getState().phase)
   const coreSettings = (id: string) => coreSettingsAvailable(application, id)
-  function openSettings(id?: string) {
-    if (!active()) return
+  function openSettings(id?: string): boolean {
+    if (!active()) return false
     // 不指定页面时进账户（侧栏第一项）；没有账户页的应用实例退回常规。正在看的页面消失时仍回常规，不算「打开」。
     if (id === undefined || coreSettings(id)) { features.closeSettings(); store.setState({ settingsId: id ?? (coreSettings('account') ? 'account' : 'general') }) }
-    else if (!features.openSettings(id)) return
+    else if (!features.openSettings(id)) return false
     store.setState(state => ({ settingsOpen: true, settingsDetail: null, settingsRevision: state.settingsRevision + 1 }))
+    return true
   }
-  if (application.importSettings) lifetime.add(application.importSettings.store.subscribe(() => {
-    if (store.getState().settingsId === 'import' && !coreSettings('import')) store.setState({ settingsId: 'general', settingsDetail: null })
-  }))
   function closeSettings() { if (active()) store.setState({ settingsOpen: false, settingsDetail: null }) }
   const chatAvailable = () => active() && application.store.getState().phase === 'ready'
   const keyboardChatAvailable = () => chatAvailable() && !store.getState().settingsOpen && store.getState().coreView === 'chat'
@@ -150,7 +150,7 @@ export function createShell(application: ReactApplication, features: FeatureHost
     if (store.getState().coreView === 'automations' && application.automations) return { kind: 'automations' }
     const view = features.store.getState().view
     if (view) {
-      const id = view.slice('feature:'.length), state = viewHistory(id)?.current()
+      const id = featureIdOf(view), state = viewHistory(id)?.current()
       return state === undefined ? { kind: 'feature', id } : { kind: 'feature', id, state }
     }
     const sessionId = application.workspace.store.getState().currentSessionId
@@ -168,7 +168,8 @@ export function createShell(application: ReactApplication, features: FeatureHost
         return !!session && (!session.archived || location.readOnlyArchived === true) && !session.ephemeralKind
       }
       if (location.kind === 'settings' && coreSettings(location.id)) return true
-      const open = features.registry.store.getState().registrations.some(registration => registration.feature.id === (location.kind === 'feature' ? location.id : location.id.slice('feature:'.length)) && (location.kind === 'feature' ? registration.feature.view && features.canOpen(registration) : features.canOpenSettings(registration)))
+      const featureId = location.kind === 'feature' ? location.id : featureIdOf(location.id)
+      const open = features.registry.store.getState().registrations.some(registration => registration.feature.id === featureId && (location.kind === 'feature' ? registration.feature.view && features.canOpen(registration) : features.canOpenSettings(registration)))
       // 视图内部的位置由功能判断还在不在（如标签已关掉），失效时前进、后退跳过这条。
       if (!open || location.kind !== 'feature' || location.state === undefined) return open
       return viewHistory(location.id)?.isRestorable(location.state) ?? true
@@ -176,11 +177,11 @@ export function createShell(application: ReactApplication, features: FeatureHost
     apply(location) {
       if (location.kind === 'automations') openAutomations()
       else if (location.kind === 'capability') openCapabilities(location.location)
-      else if (location.kind === 'settings') { openSettings(coreSettings(location.id) ? location.id : location.id.slice('feature:'.length)); if (location.detail) store.setState({ settingsDetail: location.detail }) }
+      else if (location.kind === 'settings') { openSettings(coreSettings(location.id) ? location.id : featureIdOf(location.id)); if (location.detail) store.setState({ settingsDetail: location.detail }) }
       else if (location.kind === 'feature') {
         // 先打开视图（onOpen 可能复位二级状态），再切到记下的内部位置。
         if (features.openView(location.id)) {
-          store.setState({ coreView: 'chat' }); closeSettings()
+          closeSettings()
           if (location.state !== undefined) viewHistory(location.id)?.restore(location.state)
         }
       }
@@ -191,6 +192,7 @@ export function createShell(application: ReactApplication, features: FeatureHost
   if (application.capabilities) lifetime.add(application.capabilities.store.subscribe(() => history.changed()))
   lifetime.add(store.subscribe(() => history.changed()))
   lifetime.add(features.store.subscribe((state, previous) => {
+    // 功能视图开着时核心视图必为对话：这是 coreView 与功能视图对齐的唯一写入点。
     if (state.view && store.getState().coreView !== 'chat') store.setState({ coreView: 'chat' })
     // 撤权或卸载时同步回到常规，连同旧详情一起清掉；重新获权不能自动复活旧页面。
     if (previous.settings && !state.settings) store.setState({ settingsId: 'general', settingsDetail: null })
@@ -205,7 +207,7 @@ export function createShell(application: ReactApplication, features: FeatureHost
   if (tracking) {
     const area = (): { feature: string } | { core: TrackingFeatureKey } => {
       const view = features.store.getState().view
-      if (view) return { feature: view.slice('feature:'.length) }
+      if (view) return { feature: featureIdOf(view) }
       const core = store.getState().coreView
       if (core === 'capabilities' && application.capabilities) return { core: CAPABILITY_AREAS[application.capabilities.store.getState().location.tab] }
       return { core: core === 'automations' ? 'automations' : 'ai_chat' }
@@ -297,11 +299,21 @@ export function createShell(application: ReactApplication, features: FeatureHost
     return scheduler
   }
   showScheduledNotice()
+  /** 上一步满足 matches 时沿历史后退，否则用 fallback 替换当前这一条；两种走法都不把当前页留在后退路径上。 */
+  function backOrReplace(matches: (previous: ShellLocation) => boolean, fallback: () => void) {
+    const previous = history.previous()
+    if (previous && matches(previous)) history.back()
+    else history.replace(fallback)
+  }
   const shell = {
     store, features, layout, windowChrome, sidebar, history, panels, chatSummary, railPins, tips, openSettings, closeSettings, closeTab,
     openHome, openCapabilities, openAutomations,
     setSettingsDetail(detail: string | null) { if (active() && store.getState().settingsOpen) store.setState({ settingsDetail: detail }) },
-    openView(id: string) { if (active() && features.openView(id)) { store.setState({ coreView: 'chat' }); closeSettings() } },
+    openView(id: string) {
+      if (!active() || !features.openView(id)) return false
+      closeSettings()
+      return true
+    },
     /**
      * 功能设置页（「功能与插件」里那一行的详情、直达的 `feature:<id>`）的页内返回：回这个插件的功能页或「功能与插件」列表。
      * 上一步就是其中之一时沿历史退回去，与窗口栏的后退同一步；否则去列表并替换掉当前这一条。两种走法都不把这一页留在
@@ -309,11 +321,10 @@ export function createShell(application: ReactApplication, features: FeatureHost
      * 不看设置底下盖着哪一页：历史退回设置页时只盖上设置，底下留着的可能是之后才去的功能页。
      */
     backFromFeatureSettings(featureIds: readonly string[]) {
-      const previous = history.previous()
-      const fromFeature = previous?.kind === 'feature' && featureIds.includes(previous.id)
-      const fromList = previous?.kind === 'settings' && previous.id === 'features' && previous.detail === undefined
-      if (fromFeature || fromList) history.back()
-      else history.replace(() => openSettings('features'))
+      backOrReplace(previous =>
+        (previous.kind === 'feature' && featureIds.includes(previous.id)) ||
+        (previous.kind === 'settings' && previous.id === 'features' && previous.detail === undefined),
+      () => openSettings('features'))
     },
     /**
      * 能力中心详情页与 MCP 编辑页的页内层级返回（方案 A：层级向上 + 历史防乒乓）：
@@ -323,15 +334,13 @@ export function createShell(application: ReactApplication, features: FeatureHost
      */
     backFromCapabilityDetail(target: CapabilityLocation) {
       if (!active() || !application.capabilities) return
-      const previous = history.previous()
-      const matchesTarget =
-        previous?.kind === 'capability' &&
+      backOrReplace(previous =>
+        previous.kind === 'capability' &&
         previous.location.tab === target.tab &&
         previous.location.id === target.id &&
         previous.location.pack === target.pack &&
-        previous.location.editor === target.editor
-      if (matchesTarget) history.back()
-      else history.replace(() => openCapabilities(target))
+        previous.location.editor === target.editor,
+      () => openCapabilities(target))
     },
     dispose,
   }

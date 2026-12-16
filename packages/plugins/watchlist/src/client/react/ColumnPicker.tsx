@@ -2,13 +2,13 @@ import {
   Button,
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
+  DropdownMenuCheckboxItem,
   DropdownMenuTrigger,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@ftai/plugin-sdk/app";
-import { IconAdjustmentsHorizontal, IconCheck } from "@tabler/icons-react";
+import { IconAdjustmentsHorizontal } from "@tabler/icons-react";
 import {
   REQUIRED_LIST_COLUMN_IDS,
   type ListColumn,
@@ -41,22 +41,18 @@ export function ColumnPicker(props: {
             const required = (REQUIRED_LIST_COLUMN_IDS as readonly string[]).includes(column.id);
             const visible = !props.hidden.has(column.id);
             return (
-              <DropdownMenuItem
+              <DropdownMenuCheckboxItem
                 key={column.id}
-                role="menuitemcheckbox"
-                aria-checked={visible}
+                checked={visible}
                 disabled={required}
-                className="pl-8"
                 onSelect={(event) => {
+                  // 勾选后不关菜单，可以连着勾几项。
                   event.preventDefault();
-                  if (!required) props.onToggle(column.id, !visible);
+                  props.onToggle(column.id, !visible);
                 }}
               >
-                <span className="absolute left-2 flex size-3.5 items-center justify-center">
-                  {visible && <IconCheck className="size-4" aria-hidden="true" />}
-                </span>
                 <span className="truncate">{t(column.labelKey)}</span>
-              </DropdownMenuItem>
+              </DropdownMenuCheckboxItem>
             );
           })}
         </DropdownMenuContent>

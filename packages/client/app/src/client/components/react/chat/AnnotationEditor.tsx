@@ -9,6 +9,7 @@ import {
 import { createPortal } from 'react-dom'
 import { useStore } from 'zustand'
 import { IconArrowUp, IconCheck, IconTrash } from '@tabler/icons-react'
+import { cn } from '@/lib/utils'
 import { isMessageChatReference } from '@/lib/chat-annotation'
 import { annotationDockSide } from '@/lib/chat-quote-menu'
 import { normalizeReferenceComment } from '@/lib/chat-reference'
@@ -186,9 +187,7 @@ export function AnnotationEditor({
         ),
       ]
       if (!markers.length) return
-      const compositor = element!
-          .closest('[data-chat-pane]')
-          ?.querySelector<HTMLElement>('[data-composer]'),
+      const compositor = compositorElement(),
         viewport = element!.getBoundingClientRect(),
         composerRect = compositor?.getBoundingClientRect() ?? viewport,
         bounds = content!.getBoundingClientRect()
@@ -323,10 +322,7 @@ export function AnnotationEditor({
             ref={card}
             data-annotation-comment-card
             data-comment-mode={quick ? 'quick' : 'edit'}
-            className={
-              'react-annotation-card animate-in fade-in-0 zoom-in-95 motion-reduce:animate-none ' +
-              (quick ? 'w-72' : 'w-80')
-            }
+            className={cn('react-annotation-card animate-in fade-in-0 zoom-in-95 motion-reduce:animate-none', quick ? 'w-72' : 'w-80')}
             style={{
               left: position?.left ?? 0,
               top: position?.top ?? 0,
@@ -364,8 +360,8 @@ export function AnnotationEditor({
                   <TooltipTrigger asChild>
                     <span className="inline-flex shrink-0">
                       <Button
-                        size="icon"
-                        className="size-7 shrink-0 bg-foreground text-background shadow-none hover:bg-foreground/90 hover:text-background active:bg-foreground/80"
+                        size="icon-sm"
+                        className="agent-interaction-primary-button"
                         disabled={!draft.trim()}
                         aria-label={t(
                           command
@@ -375,9 +371,9 @@ export function AnnotationEditor({
                         onClick={(event) => save(command || event.metaKey)}
                       >
                         {command ? (
-                          <IconArrowUp className="size-4" />
+                          <IconArrowUp />
                         ) : (
-                          <IconCheck className="size-4" />
+                          <IconCheck />
                         )}
                       </Button>
                     </span>
@@ -385,11 +381,11 @@ export function AnnotationEditor({
                   <TooltipContent side="top" align="end" className="flex items-center gap-3 text-xs">
                     <span className="flex items-center gap-2">
                       <span>{t('chat.quote.saveCommentAction')}</span>
-                      <kbd className="rounded-full bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">↵</kbd>
+                      <kbd className="rounded-full bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">↵</kbd>
                     </span>
                     <span className="flex items-center gap-2">
                       <span>{t('chat.quote.sendCommentAction')}</span>
-                      <kbd className="rounded-full bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">⌘↵</kbd>
+                      <kbd className="rounded-full bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">⌘↵</kbd>
                     </span>
                   </TooltipContent>
                 </Tooltip>
@@ -418,9 +414,8 @@ export function AnnotationEditor({
                 />
                 <div className="mt-auto flex items-center justify-between gap-2 px-3 pb-3">
                   <Button
-                    size="icon-2xs"
+                    size="icon-xs"
                     variant="ghost"
-                    className="text-foreground hover:bg-transparent hover:text-foreground active:bg-transparent"
                     aria-label={t('chat.quote.deleteAnnotation')}
                     onClick={() => {
                       if (sessionId)
@@ -428,20 +423,19 @@ export function AnnotationEditor({
                       composer.closeAnnotation()
                     }}
                   >
-                    <IconTrash className="size-4" />
+                    <IconTrash />
                   </Button>
                   <div className="flex items-center gap-2">
                     <Button
-                      size="xs"
+                      size="sm"
                       variant="outline"
-                      className="h-7 px-3"
                       onClick={() => composer.closeAnnotation()}
                     >
                       {t('common.cancel')}
                     </Button>
                     <Button
-                      size="xs"
-                      className="h-7 bg-foreground px-3 text-background shadow-none hover:bg-foreground/90 hover:text-background active:bg-foreground/80"
+                      size="sm"
+                      className="agent-interaction-primary-button"
                       disabled={!changed}
                       onClick={() => save()}
                     >

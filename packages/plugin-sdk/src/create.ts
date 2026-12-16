@@ -54,16 +54,14 @@ export function createPlugin(options: CreatePluginOptions): CreatedPlugin {
   const { targetDir, packageName } = options
   if (options.framework !== undefined && options.framework !== 'vue' && options.framework !== 'react') throw new Error('不支持的界面框架')
   if (options.framework === 'vue') throw new Error('Vue 模板已退役，请按移植指南改写为 React；生成新插件时使用默认模板或 --framework react')
-  const templateDir = TEMPLATE_DIR
-  const templatePackage = TEMPLATE_PACKAGE
   if (!PACKAGE_NAME.test(packageName)) throw new Error(`包名不合法：${packageName}`)
   const id = options.id ?? packageName.replace(/^@[^/]+\//, '')
   if (!PLUGIN_ID.test(id)) throw new Error(`插件 id 不合法：${id}（只用小写字母、数字与单个连字符，以字母开头）`)
   if (existsSync(targetDir) && readdirSync(targetDir).length > 0) throw new Error(`目标目录不为空：${targetDir}`)
 
-  cpSync(templateDir, targetDir, {
+  cpSync(TEMPLATE_DIR, targetDir, {
     recursive: true,
-    filter: source => !SKIPPED.has(relative(templateDir, source).split(/[\\/]/)[0] ?? ''),
+    filter: source => !SKIPPED.has(relative(TEMPLATE_DIR, source).split(/[\\/]/)[0] ?? ''),
   })
   const files = listFiles(targetDir)
   const service = id.replace(/-([a-z0-9])/g, (_, char: string) => char.toUpperCase())
@@ -71,7 +69,7 @@ export function createPlugin(options: CreatePluginOptions): CreatedPlugin {
     const path = join(targetDir, file)
     const text = readFileSync(path, 'utf8')
     const replaced = text
-      .replaceAll(templatePackage, packageName)
+      .replaceAll(TEMPLATE_PACKAGE, packageName)
       .replaceAll(TEMPLATE_TOOL_PREFIX, id.replaceAll('-', '_'))
       .replaceAll(TEMPLATE_ID, id)
       .replaceAll(TEMPLATE_SERVICE, service)

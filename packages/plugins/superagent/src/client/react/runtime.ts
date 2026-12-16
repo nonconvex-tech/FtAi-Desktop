@@ -85,18 +85,17 @@ export type Tone = 'ok' | 'off' | 'warn'
 interface SourceLine { tone: Tone; text: string }
 
 /** Git 的一句话状态，给左栏顶部的配置提示。 */
-export function describeSetup(setup: SetupView, t: (key: string, values?: Record<string, unknown>, plural?: number) => string, n: (value: number) => string) {
+export function describeGit(setup: SetupView, t: Messages['t'], n: (value: number) => string): SourceLine {
   // 有一个地址连不上就提示它（多个时只提第一个，进设置页看全部）
   const broken = setup.hosts.find(host => host.error)
-  const git: SourceLine = !feedOn(setup, 'git') || !setup.repos.length || !setup.hosts.length ? { tone: 'off', text: t('setup.gitOff') }
+  return !feedOn(setup, 'git') || !setup.repos.length || !setup.hosts.length ? { tone: 'off', text: t('setup.gitOff') }
     : broken ? { tone: 'warn', text: t('setup.gitError', { host: broken.host, reason: t(`setup.hostErrors.${broken.error}`) }) }
     : { tone: 'ok', text: t('setup.gitOn', { count: n(setup.repos.length) }, setup.repos.length) }
-  return { git }
 }
 
 /** 至少一个来源能用：Git 开着并有一个连接正常的地址，或别的来源（收件箱、注册的）在并开着。 */
 export const sourceReady = (setup: SetupView) => (feedOn(setup, 'git') && setup.hosts.some(host => !host.error))
-  || setup.feeds.some(feed => feed.id !== 'git' && feed.available && feed.enabled)
+  || setup.feeds.some(feed => feed.id !== 'git' && feedOn(setup, feed.id))
 
 
 /** 页面按「在等谁」分的组。每种状态归哪一组只在这里写一次，列表、侧栏排序与通知都按它。 */
@@ -124,6 +123,21 @@ export function createRuntime(onChange: () => void = () => {}) {
     for (const listener of listeners) listener()
     onChange()
   }
+  /**
+   * 选中一个工单。页面左栏点行用它；通知与聊天标题栏的「← 主动助理」给 `reveal`：被筛选或搜索藏起来时清掉条件、
+   * 展开它所在的分组，让它在左栏里看得见（同已安排页点通知）。
+   */
+  function select(id: string | null, reveal = false) {
+    const next: Partial<Bindings> = {}
+    if (id !== bindings.selected) next.selected = id
+    const ticket = reveal && id ? bindings.snapshot?.tickets.find(item => item.id === id) : undefined
+    if (ticket) {
+      if (!visibleTickets([ticket], bindings.filter, bindings.search).length) Object.assign(next, { filter: NO_FILTER, search: '' })
+      const group = groupOf(ticket.status)
+      if (group && bindings.collapsed.has(group)) next.collapsed = new Set([...bindings.collapsed].filter(item => item !== group))
+    }
+    if (Object.keys(next).length) publish(next)
+  }
   return {
     getSnapshot: () => bindings,
     subscribe(listener: () => void) {
@@ -139,21 +153,7 @@ export function createRuntime(onChange: () => void = () => {}) {
         if (bindings.host === port) publish({ host: null, snapshot: null })
       }
     },
-    /**
-     * 选中一个工单。页面左栏点行用它；通知与聊天标题栏的「← 主动助理」给 `reveal`：被筛选或搜索藏起来时清掉条件、
-     * 展开它所在的分组，让它在左栏里看得见（同已安排页点通知）。
-     */
-    select(id: string | null, reveal = false) {
-      const next: Partial<Bindings> = {}
-      if (id !== bindings.selected) next.selected = id
-      const ticket = reveal && id ? bindings.snapshot?.tickets.find(item => item.id === id) : undefined
-      if (ticket) {
-        if (!visibleTickets([ticket], bindings.filter, bindings.search).length) Object.assign(next, { filter: NO_FILTER, search: '' })
-        const group = groupOf(ticket.status)
-        if (group && bindings.collapsed.has(group)) next.collapsed = new Set([...bindings.collapsed].filter(item => item !== group))
-      }
-      if (Object.keys(next).length) publish(next)
-    },
+    select,
     /** 改分组或来源中的一项，另一项不动。 */
     setFilter(change: Partial<TicketFilter>) {
       const filter = { ...bindings.filter, ...change }
@@ -172,7 +172,7 @@ export function createRuntime(onChange: () => void = () => {}) {
     /** 主列挂上时调用，返回卸下时的清理。 */
     mountView() { viewing++; return () => { viewing-- } },
     /** 导航栏图标被点（`view.onOpen`）：已在页内时清掉选中，主列回到默认页（功能名与说明）。 */
-    reopen() { if (viewing) this.select(null) },
+    reopen() { if (viewing) select(null) },
     dispose() { listeners.clear() },
   }
 }

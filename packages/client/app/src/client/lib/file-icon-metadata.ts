@@ -1,3 +1,5 @@
+import { localMediaExtension } from "@shared/local-media";
+
 /** 文件类型外观的共享数据，不依赖视图运行时；品牌色沿用原版。 */
 export type FileIconName =
   | "IconFile"
@@ -31,15 +33,22 @@ export interface FileBadge {
   fontSize?: number;
 }
 
+/** 同一品牌的扩展名共用一个徽章，与图标的别名表同一做法。 */
+const BADGE_ALIASES: Record<string, string> = {
+  tsx: "ts",
+  mts: "ts",
+  cts: "ts",
+  jsx: "js",
+  mjs: "js",
+  cjs: "js",
+  docx: "doc",
+  xlsx: "xls",
+  pptx: "ppt",
+};
+
 const BADGES_BY_EXTENSION: Record<string, FileBadge> = {
   ts: { text: "TS", bg: "#3178C6", fg: "#FFFFFF" },
-  tsx: { text: "TS", bg: "#3178C6", fg: "#FFFFFF" },
-  mts: { text: "TS", bg: "#3178C6", fg: "#FFFFFF" },
-  cts: { text: "TS", bg: "#3178C6", fg: "#FFFFFF" },
   js: { text: "JS", bg: "#F7DF1E", fg: "#1E1E1E" },
-  jsx: { text: "JS", bg: "#F7DF1E", fg: "#1E1E1E" },
-  mjs: { text: "JS", bg: "#F7DF1E", fg: "#1E1E1E" },
-  cjs: { text: "JS", bg: "#F7DF1E", fg: "#1E1E1E" },
   rs: { text: "RS", bg: "#CE5C2C", fg: "#FFFFFF" },
   py: { text: "PY", bg: "#3776AB", fg: "#FFFFFF" },
   go: { text: "GO", bg: "#00ADD8", fg: "#FFFFFF" },
@@ -50,28 +59,24 @@ const BADGES_BY_EXTENSION: Record<string, FileBadge> = {
     fontSize: 6,
   },
   doc: { text: "W", bg: "var(--primary)", fg: "var(--primary-foreground)" },
-  docx: { text: "W", bg: "var(--primary)", fg: "var(--primary-foreground)" },
   xls: { text: "X", bg: "var(--success)", fg: "var(--primary-foreground)" },
-  xlsx: { text: "X", bg: "var(--success)", fg: "var(--primary-foreground)" },
   ppt: { text: "P", bg: "var(--primary)", fg: "var(--primary-foreground)" },
-  pptx: { text: "P", bg: "var(--primary)", fg: "var(--primary-foreground)" },
 };
 
 export function fileBadgeForName(name: string): FileBadge | null {
-  return BADGES_BY_EXTENSION[extensionOf(name)] ?? null;
+  const extension = localMediaExtension(name);
+  return BADGES_BY_EXTENSION[BADGE_ALIASES[extension] ?? extension] ?? null;
 }
+
+/** Vue 官方双三角 logo 的路径与品牌色（16×16 视口），渲染方只管绘制，不再各写一份。 */
+export const VUE_LOGO_PATHS = [
+  { d: "M1 2.5h3.2L8 8.9l3.8-6.4H15L8 14.3Z", fill: "#41B883" },
+  { d: "M4.2 2.5h2.3L8 5.1l1.5-2.6h2.3L8 9Z", fill: "#35495E" },
+] as const;
 
 /** Vue 单文件组件（.vue）用官方双三角 logo（见 file-icon-html.ts） */
 export function isVueFile(name: string): boolean {
-  return extensionOf(name) === "vue";
-}
-
-function extensionOf(name: string): string {
-  // 同时供文件树的 basename 和消息里的完整路径使用，目录名中的点不参与扩展名判定。
-  name = name.replace(/\\/g, "/").split("/").pop() ?? name;
-  const dotIndex = name.lastIndexOf(".");
-  if (dotIndex <= 0) return "";
-  return name.slice(dotIndex + 1).toLowerCase();
+  return localMediaExtension(name) === "vue";
 }
 
 const DEFAULT_ICON: FileIconMetadata = {
@@ -172,7 +177,7 @@ const EXTENSION_ALIASES: Record<string, string> = {
 
 /** 按文件名取彩色图标（无品牌徽章的类型走这里） */
 export function fileIconMetadata(name: string): FileIconMetadata {
-  const extension = extensionOf(name);
+  const extension = localMediaExtension(name);
   if (!extension) return DEFAULT_ICON;
   return (
     ICONS_BY_EXTENSION[EXTENSION_ALIASES[extension] ?? extension] ??

@@ -45,33 +45,29 @@ export function resolveBrowserSurfaceMask(
   const placeRight = placeRect.left + placeRect.width
   const placeBottom = placeRect.top + placeRect.height
 
-  // 正值表示宿主超出了主画布对应边缘；负值或 0 表示留在画布内。
-  const overTop = pageRect.top - placeRect.top
-  const overRight = placeRight - pageRect.right
-  const overBottom = placeBottom - pageRect.bottom
-  const overLeft = pageRect.left - placeRect.left
+  // 宿主边缘到主画布对应边缘的距离：正值在画布内，负值表示越出画布。
+  const gapTop = placeRect.top - pageRect.top
+  const gapRight = pageRect.right - placeRight
+  const gapBottom = pageRect.bottom - placeBottom
+  const gapLeft = placeRect.left - pageRect.left
 
-  const touchesTop = placeRect.top - pageRect.top <= EDGE_EPSILON_PX
-  const touchesRight = pageRect.right - placeRight <= EDGE_EPSILON_PX
-  const touchesBottom = pageRect.bottom - placeBottom <= EDGE_EPSILON_PX
-  const touchesLeft = placeRect.left - pageRect.left <= EDGE_EPSILON_PX
+  const touchesTop = gapTop <= EDGE_EPSILON_PX
+  const touchesRight = gapRight <= EDGE_EPSILON_PX
+  const touchesBottom = gapBottom <= EDGE_EPSILON_PX
+  const touchesLeft = gapLeft <= EDGE_EPSILON_PX
 
   const tl = touchesTop && touchesLeft ? normalizeCorner(radii.topLeft) : '0px'
   const tr = touchesTop && touchesRight ? normalizeCorner(radii.topRight) : '0px'
   const br = touchesBottom && touchesRight ? normalizeCorner(radii.bottomRight) : '0px'
   const bl = touchesBottom && touchesLeft ? normalizeCorner(radii.bottomLeft) : '0px'
 
-  const hasOverflow =
-    overTop > EDGE_EPSILON_PX ||
-    overRight > EDGE_EPSILON_PX ||
-    overBottom > EDGE_EPSILON_PX ||
-    overLeft > EDGE_EPSILON_PX
+  const hasOverflow = Math.min(gapTop, gapRight, gapBottom, gapLeft) < -EDGE_EPSILON_PX
 
   if (hasOverflow) {
-    const top = Math.max(0, overTop)
-    const right = Math.max(0, overRight)
-    const bottom = Math.max(0, overBottom)
-    const left = Math.max(0, overLeft)
+    const top = Math.max(0, -gapTop)
+    const right = Math.max(0, -gapRight)
+    const bottom = Math.max(0, -gapBottom)
+    const left = Math.max(0, -gapLeft)
     return {
       borderRadius: '',
       clipPath: `inset(${top}px ${right}px ${bottom}px ${left}px round ${tl} ${tr} ${br} ${bl})`,

@@ -50,7 +50,6 @@ const enUS = {
   center: {
     title: 'Devices',
     description: 'Manage remote access to this device, and connect other computers or Linux servers controlled from here.',
-    backToDevices: 'Back to Devices',
     resumeServerSetup: 'Resume server setup',
     localGroupTitle: 'Remote access to this device',
     localGroupDescription: 'Allow mobile or other computers to operate this device remotely. Turning this off does not affect remote devices you control from here.',

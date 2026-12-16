@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
+  Badge,
   Button,
   Textarea,
   useMessages,
@@ -25,17 +26,20 @@ import type {
   ArtifactCommentAnchor,
   ArtifactCommentThread,
   SlideAspect,
+  SlideItemInfo,
   SlideRuntimeDiagnostic,
   SlidesSnapshot,
 } from '../types.ts'
 import { formatCommentsForChatDispatch } from './comment-dispatch.ts'
 import { CommentsPanel } from './CommentsPanel.tsx'
-import type { ArtifactsClientBridge } from './remote-store.ts'
+import { hasErrorCode, type ArtifactsClientBridge } from './remote-store.ts'
 import { artifactOrigin, currentHostOrigin } from './workspace/runtime-origin.ts'
 import {
   ArtifactSidebar,
   ArtifactStatus,
   ArtifactToolbar,
+  CanvasPill,
+  CanvasPillHint,
   CommentCountBadge,
   ExportMenu,
   PanelHeader,
@@ -54,6 +58,13 @@ import { isEditableTarget, panelKey, SHORTCUT_LABELS, zoomAction, type KeyInput 
 import { useArtifactPanelLayout } from './workspace/use-panel-layout.ts'
 import { clampZoom, wheelZoom, ZOOM_STEP } from './workspace/zoom.ts'
 
+/** 幻灯片批注锚点（整页、点、区域）都带 slideId。界面一半只能类型引用宿主的 types.ts，运行时判断写在这一侧。 */
+type SlideCommentAnchor = Extract<ArtifactCommentAnchor, { readonly slideId: string }>
+
+function isSlideAnchor(anchor: ArtifactCommentAnchor): anchor is SlideCommentAnchor {
+  return anchor.kind !== 'text-quote' && anchor.kind !== 'section'
+}
+
 function buildStageUrl(params: {
   artifactId: string
   mode: 'stage' | 'thumb'
@@ -61,13 +72,12 @@ function buildStageUrl(params: {
   aspect: SlideAspect
   version: number
 }): string {
-  const hostOrigin = currentHostOrigin()
   const query = new URLSearchParams({
     mode: params.mode,
     slide: params.slideId,
     aspect: params.aspect,
     v: String(params.version),
-    ...(params.mode === 'stage' && hostOrigin ? { hostOrigin } : {}),
+    ...(params.mode === 'stage' ? { hostOrigin: currentHostOrigin() } : {}),
   })
   return `${artifactOrigin(params.artifactId)}/_stage/stage.html?${query.toString()}`
 }
@@ -88,10 +98,11 @@ export function createSlidesTabComponent(deps: {
 
     const [activeSlideId, setActiveSlideId] = useState('')
     const [commentMode, setCommentMode] = useState(false)
-    const prevReadySlideCountRef = useRef(0)
+    // 舞台 iframe 发出 ready 后记下它的窗口：新建的 iframe 窗口不同，所有向舞台同步的 effect 随之重发
+    const [stageWindow, setStageWindow] = useState<Window | null>(null)
     // 换产物时回到初始：先于快照读取，避免沿用上一份的停留页
     useEffect(() => {
-      prevReadySlideCountRef.current = 0
+      setStageWindow(null)
       setCommentMode(false)
     }, [artifactId])
 
@@ -103,17 +114,11 @@ export function createSlidesTabComponent(deps: {
       read: (id) => bridge.readSlidesSnapshot(id),
       invalidate,
       onLoaded: (snap) => {
-        const readySlides = snap.slides.filter((item) => item.exists)
-        // 流式写入期间保持当前停留页不跳转；仅首次从空骨架产出页面或当前页被删除时切到首张可用页
+        // 流式写入期间保持当前停留页不跳转；当前页不存在（首次产出页面或被删除）时切到首张可用页
         setActiveSlideId((prev) => {
-          const prevStillExists = prev && snap.slides.some((item) => item.id === prev)
-          if (prevReadySlideCountRef.current === 0 && readySlides.length > 0 && !prevStillExists) {
-            return readySlides[0]!.id
-          }
-          if (prevStillExists) return prev
-          return readySlides[0]?.id ?? snap.slides[0]?.id ?? ''
+          if (prev && snap.slides.some((item) => item.id === prev)) return prev
+          return snap.slides.find((item) => item.exists)?.id ?? snap.slides[0]?.id ?? ''
         })
-        prevReadySlideCountRef.current = readySlides.length
       },
     })
 
@@ -127,23 +132,17 @@ export function createSlidesTabComponent(deps: {
       return idx >= 0 ? idx : 0
     }, [slides, activeSlideId])
     const activeSlide = activeIndex >= 0 ? slides[activeIndex] : undefined
+    const canPrev = activeIndex > 0
+    const canNext = activeIndex >= 0 && activeIndex < slides.length - 1
 
     const layout = useArtifactPanelLayout(!loading && !error)
     const [notesOpen, setNotesOpen] = useState(false)
     const [isFullscreen, setIsFullscreen] = useState(false)
     const [zoom, setZoom] = useState(1)
 
-    const [notesDraft, setNotesDraft] = useState('')
-    const [notesFocused, setNotesFocused] = useState(false)
-    // 备注从哪一页、哪份原文改起（聚焦编辑框时记下）。保存只写回这一页：当前页被删后回退到别的页时，备注不会跟着写到那一页上
-    const notesBaseRef = useRef<{ slideId: string; notes: string } | null>(null)
-    const [notesState, setNotesState] = useState<'idle' | 'saving' | 'saved'>('idle')
-
     const stageWrapRef = useRef<HTMLDivElement | null>(null)
     const stageIframeRef = useRef<HTMLIFrameElement | null>(null)
-    const stageReadyRef = useRef(false)
     const pendingHighlightRef = useRef<string | null>(null)
-    const notesSavedTimerRef = useRef<number | null>(null)
     // 翻页（含键盘与舞台里翻页）时缩略图栏跟到当前页
     const activeThumbRef = useRef<HTMLButtonElement | null>(null)
     useRevealActive(activeThumbRef, activeSlide?.id ?? null, layout.sidebarOpen && !isFullscreen)
@@ -171,22 +170,9 @@ export function createSlidesTabComponent(deps: {
     const { comments, activeCommentId, setActiveCommentId, pendingAnchor, setPendingAnchor } = review
     const unresolvedBySlide = useMemo(
       () =>
-        countUnresolvedBy(comments, (anchor) =>
-          anchor.kind === 'text-quote' || anchor.kind === 'section' ? null : anchor.slideId,
-        ),
+        countUnresolvedBy(comments, (anchor) => (isSlideAnchor(anchor) ? anchor.slideId : null)),
       [comments],
     )
-
-    // 用户不在编辑时，把当前页的演讲者备注同步到编辑框
-    useEffect(() => {
-      if (!notesFocused) setNotesDraft(activeSlide?.notes ?? '')
-    }, [activeSlide?.id, activeSlide?.notes, notesFocused])
-
-    useEffect(() => {
-      return () => {
-        if (notesSavedTimerRef.current !== null) window.clearTimeout(notesSavedTimerRef.current)
-      }
-    }, [])
 
     // 全屏演示状态跟随浏览器全屏
     useEffect(() => {
@@ -208,11 +194,9 @@ export function createSlidesTabComponent(deps: {
 
     const postToStage = useCallback(
       (message: Record<string, unknown>) => {
-        const win = stageIframeRef.current?.contentWindow
-        if (!win || !stageReadyRef.current) return
-        win.postMessage(message, artifactOrigin(artifactId))
+        stageWindow?.postMessage(message, artifactOrigin(artifactId))
       },
-      [artifactId],
+      [artifactId, stageWindow],
     )
 
     // 切换当前页或版本递增时，通知已就绪的舞台 iframe 原地热渲染（不刷新整帧）
@@ -237,8 +221,7 @@ export function createSlidesTabComponent(deps: {
 
     const jumpToIndex = useCallback(
       (nextIndex: number) => {
-        if (!slides.length) return
-        const target = slides[Math.max(0, Math.min(slides.length - 1, nextIndex))]
+        const target = slides[nextIndex]
         if (target) setActiveSlideId(target.id)
       },
       [slides],
@@ -246,14 +229,14 @@ export function createSlidesTabComponent(deps: {
 
     // 先交给舞台推进分步动画，舞台没有可推进的再翻页（见 step-result）
     const stepNext = useCallback(() => {
-      if (stageReadyRef.current && activeSlide?.exists) postToStage({ type: 'step-fragment', direction: 'next' })
+      if (stageWindow && activeSlide?.exists) postToStage({ type: 'step-fragment', direction: 'next' })
       else jumpToIndex(activeIndex + 1)
-    }, [activeIndex, activeSlide?.exists, jumpToIndex, postToStage])
+    }, [activeIndex, activeSlide?.exists, jumpToIndex, postToStage, stageWindow])
 
     const stepPrev = useCallback(() => {
-      if (stageReadyRef.current && activeSlide?.exists) postToStage({ type: 'step-fragment', direction: 'prev' })
+      if (stageWindow && activeSlide?.exists) postToStage({ type: 'step-fragment', direction: 'prev' })
       else jumpToIndex(activeIndex - 1)
-    }, [activeIndex, activeSlide?.exists, jumpToIndex, postToStage])
+    }, [activeIndex, activeSlide?.exists, jumpToIndex, postToStage, stageWindow])
 
     const zoomIn = useCallback(() => setZoom((prev) => clampZoom(prev + ZOOM_STEP)), [])
     const zoomOut = useCallback(() => setZoom((prev) => clampZoom(prev - ZOOM_STEP)), [])
@@ -268,7 +251,7 @@ export function createSlidesTabComponent(deps: {
     const handleSelectComment = useCallback(
       (thread: ArtifactCommentThread) => {
         setActiveCommentId(thread.id)
-        if (thread.anchor.kind === 'text-quote' || thread.anchor.kind === 'section') return
+        if (!isSlideAnchor(thread.anchor)) return
         if (thread.anchor.slideId !== activeSlide?.id) {
           // 换页后等舞台渲染完再高亮（见 rendered）
           pendingHighlightRef.current = thread.id
@@ -293,9 +276,8 @@ export function createSlidesTabComponent(deps: {
           await bridge.patchSlideText(artifactId, baseVersion, slideId, textPath, newText, expectedText)
           showNotice('success', t('edit.textSaved'))
         } catch (cause) {
-          const code = (cause as { code?: string } | null)?.code
           logger.warn('patch slide static text failed', { artifactId, slideId, textPath, error: cause })
-          if (code === 'ftai-artifacts/conflict') {
+          if (hasErrorCode(cause, 'ftai-artifacts/conflict')) {
             showNotice('error', t('edit.textConflict'))
             void reload()
           } else {
@@ -306,36 +288,6 @@ export function createSlidesTabComponent(deps: {
       },
       [artifactId, postToStage, reload, showNotice, t],
     )
-
-    const commitSpeakerNotes = useCallback(async () => {
-      const base = notesBaseRef.current
-      if (!base || notesDraft.trim() === base.notes.trim()) return
-      // 改起的那一页已被删掉或备注被别处改过（重读后快照变了）时按冲突处理：不写到别的页上，也不覆盖别人的改动。
-      // 写回时的版本号随重读前进，只防重读之后的并发写入，页级的冲突要在这里先挡住。
-      const slide = slides.find((item) => item.id === base.slideId)
-      if (!slide?.exists || (slide.notes ?? '') !== base.notes) {
-        showNotice('error', t('edit.textConflict'))
-        return
-      }
-      setNotesState('saving')
-      try {
-        await bridge.patchSlideNotes(artifactId, version, base.slideId, notesDraft)
-        // 还在编辑框里（Cmd+Enter 保存）时接着改，下一次以刚存的内容为原文；宿主存的是去掉首尾空白的备注，读回来也是
-        notesBaseRef.current = { slideId: base.slideId, notes: notesDraft.trim() }
-        setNotesState('saved')
-        if (notesSavedTimerRef.current !== null) window.clearTimeout(notesSavedTimerRef.current)
-        notesSavedTimerRef.current = window.setTimeout(() => {
-          setNotesState('idle')
-          notesSavedTimerRef.current = null
-        }, 1600)
-      } catch (cause) {
-        setNotesState('idle')
-        const code = (cause as { code?: string } | null)?.code
-        logger.warn('patch speaker notes failed', { artifactId, slideId: base.slideId, error: cause })
-        showNotice('error', code === 'ftai-artifacts/conflict' ? t('edit.textConflict') : t('notes.saveFailed'))
-        if (code === 'ftai-artifacts/conflict') void reload()
-      }
-    }, [artifactId, notesDraft, reload, showNotice, slides, t, version])
 
     /**
      * 舞台与面板共用的快捷键（舞台 iframe 里的按键经消息转来）：翻页、全屏、批注模式、缩放与 Esc。返回是否处理。
@@ -397,14 +349,7 @@ export function createSlidesTabComponent(deps: {
         if (!data || data.source !== 'ftai-slides-stage' || data.mode !== 'stage') return
 
         if (data.type === 'ready') {
-          stageReadyRef.current = true
-          postToStage({ type: 'set-zoom', zoom })
-          postToStage({ type: 'set-presentation-mode', presenting: isFullscreen })
-          postToStage({ type: 'set-comment-mode', enabled: !isFullscreen && commentMode })
-          postToStage({ type: 'sync-comments', comments, activeCommentId, draftAnchor: pendingAnchor })
-          if (activeSlide?.exists) {
-            postToStage({ type: 'render', slideId: activeSlide.id, version, aspect, revealAllFragments: false })
-          }
+          setStageWindow(event.source as Window)
           return
         }
         if (data.type === 'rendered') {
@@ -438,8 +383,8 @@ export function createSlidesTabComponent(deps: {
           return
         }
         if (data.type === 'step-result' && data.handled === false) {
-          if (data.direction === 'next' && activeIndex < slides.length - 1) jumpToIndex(activeIndex + 1)
-          else if (data.direction === 'prev' && activeIndex > 0) jumpToIndex(activeIndex - 1)
+          if (data.direction === 'next') jumpToIndex(activeIndex + 1)
+          else if (data.direction === 'prev') jumpToIndex(activeIndex - 1)
           return
         }
         if (data.type === 'keydown' && typeof data.key === 'string') {
@@ -463,27 +408,17 @@ export function createSlidesTabComponent(deps: {
       window.addEventListener('message', onMessage)
       return () => window.removeEventListener('message', onMessage)
     }, [
-      activeCommentId,
       activeIndex,
-      activeSlide?.exists,
-      activeSlide?.id,
       applyWheelZoom,
       artifactId,
-      aspect,
-      commentMode,
-      comments,
       handleInlineTextCommit,
       handleShortcut,
-      isFullscreen,
       jumpToIndex,
       layout.openComments,
-      pendingAnchor,
       postToStage,
       setActiveCommentId,
       setPendingAnchor,
-      slides.length,
       version,
-      zoom,
     ])
 
     // 舞台外层捕获 Ctrl/Cmd + 滚轮与触控板捏合
@@ -512,7 +447,6 @@ export function createSlidesTabComponent(deps: {
     )
 
     const stageInitialUrl = useMemo(() => {
-      stageReadyRef.current = false
       return buildStageUrl({
         artifactId,
         mode: 'stage',
@@ -585,7 +519,7 @@ export function createSlidesTabComponent(deps: {
               label={t('toolbar.prevSlide')}
               icon={IconChevronLeft}
               shortcut={SHORTCUT_LABELS.prev}
-              disabled={activeIndex <= 0}
+              disabled={!canPrev}
               onClick={stepPrev}
             />
             <span className="min-w-10 text-center text-xs tabular-nums text-muted-foreground">{counter}</span>
@@ -593,7 +527,7 @@ export function createSlidesTabComponent(deps: {
               label={t('toolbar.nextSlide')}
               icon={IconChevronRight}
               shortcut={SHORTCUT_LABELS.next}
-              disabled={activeIndex < 0 || activeIndex >= slides.length - 1}
+              disabled={!canNext}
               onClick={stepNext}
             />
             <ToolbarDivider />
@@ -661,7 +595,7 @@ export function createSlidesTabComponent(deps: {
                   return (
                     <div key={slide.id} className="flex flex-col gap-1">
                       {slide.sectionTitle && (
-                        <div className="truncate px-1 pt-1 text-2xs font-medium text-muted-foreground">
+                        <div className="truncate px-1 pt-1 text-xs font-medium text-muted-foreground">
                           {slide.sectionTitle}
                         </div>
                       )}
@@ -694,12 +628,13 @@ export function createSlidesTabComponent(deps: {
                             // 本页还在生成：骨架底色占位，不在每张小图上转圈
                             <div className="h-full w-full animate-pulse bg-muted motion-reduce:animate-none" />
                           )}
-                          <span className="absolute bottom-1 left-1 rounded bg-background/85 px-1.5 py-0.5 text-2xs tabular-nums text-foreground">
-                            {idx + 1}
+                          {/* 压在缩略图上，垫一层不透明底保证可读 */}
+                          <span className="absolute bottom-1 left-1 rounded-full bg-background">
+                            <Badge className="tabular-nums">{String(idx + 1)}</Badge>
                           </span>
                           {badge && badge.total > 0 && (
-                            <span className="absolute top-1 right-1">
-                              <CommentCountBadge total={badge.total} hasDraft={badge.hasDraft} solid />
+                            <span className="absolute top-1 right-1 rounded-full bg-background">
+                              <CommentCountBadge total={badge.total} hasDraft={badge.hasDraft} />
                             </span>
                           )}
                         </div>
@@ -713,16 +648,13 @@ export function createSlidesTabComponent(deps: {
 
           <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
             {!isFullscreen && commentMode && activeSlide?.exists && (
-              <div
-                className={`absolute top-3 left-1/2 z-10 flex max-w-[calc(100%-16px)] -translate-x-1/2 items-center gap-2 rounded-full border border-border-subtle bg-background/95 py-0.5 pr-0.5 pl-3 text-xs text-foreground shadow-sm backdrop-blur ${MOTION.fade}`}
-              >
-                <IconMessagePlus className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-                <span className="truncate">{t('comments.modeBanner')}</span>
-                <Button variant="ghost" size="3xs" className="rounded-full" onClick={() => setCommentMode(false)}>
+              <CanvasPill placement="top">
+                <CanvasPillHint icon={IconMessagePlus}>{t('comments.modeBanner')}</CanvasPillHint>
+                <Button variant="ghost" size="xs" onClick={() => setCommentMode(false)}>
                   <IconX aria-hidden="true" />
                   <span>{t('comments.exitMode')}</span>
                 </Button>
-              </div>
+              </CanvasPill>
             )}
 
             <div
@@ -755,26 +687,20 @@ export function createSlidesTabComponent(deps: {
               />
             )}
 
-            {/* 全屏演示的浮动控制条，与缩放条同一胶囊样式 */}
+            {/* 全屏演示的浮动控制条，与缩放条同一胶囊 */}
             {isFullscreen && (
-              <div
-                className={`absolute right-4 bottom-4 flex items-center gap-0.5 rounded-full border border-border-subtle bg-background/90 p-0.5 shadow-md backdrop-blur ${MOTION.fade}`}
-              >
-                <PresentButton label={t('toolbar.prevSlide')} disabled={activeIndex <= 0} onClick={stepPrev}>
+              <CanvasPill placement="bottom-end">
+                <PresentButton label={t('toolbar.prevSlide')} disabled={!canPrev} onClick={stepPrev}>
                   <IconChevronLeft aria-hidden="true" />
                 </PresentButton>
                 <span className="min-w-10 text-center text-xs tabular-nums text-foreground">{counter}</span>
-                <PresentButton
-                  label={t('toolbar.nextSlide')}
-                  disabled={activeIndex < 0 || activeIndex >= slides.length - 1}
-                  onClick={stepNext}
-                >
+                <PresentButton label={t('toolbar.nextSlide')} disabled={!canNext} onClick={stepNext}>
                   <IconChevronRight aria-hidden="true" />
                 </PresentButton>
                 <PresentButton label={t('toolbar.exitFullscreen')} onClick={toggleFullscreen}>
                   <IconMinimize aria-hidden="true" />
                 </PresentButton>
-              </div>
+              </CanvasPill>
             )}
           </div>
 
@@ -798,40 +724,16 @@ export function createSlidesTabComponent(deps: {
 
         {/* 底部演讲者备注（就地编辑，经乐观并发写回 `<aside>`） */}
         {!isFullscreen && notesOpen && (
-          <div className={`flex shrink-0 flex-col border-t border-border-subtle bg-background ${MOTION.footer}`}>
-            <PanelHeader title={t('notes.title')}>
-              {notesState !== 'idle' && (
-                <span className={`text-2xs ${notesState === 'saved' ? 'text-success' : 'text-muted-foreground'}`}>
-                  {notesState === 'saving' ? t('notes.saving') : t('notes.saved')}
-                </span>
-              )}
-            </PanelHeader>
-            <div className="px-3 py-2">
-              <Textarea
-                rows={3}
-                disabled={!activeSlide?.exists}
-                value={notesDraft}
-                placeholder={t('notes.placeholder')}
-                onFocus={() => {
-                  // 没聚焦时编辑框一直跟着当前页同步，聚焦这一刻的内容就是这一页的原文
-                  notesBaseRef.current = activeSlide ? { slideId: activeSlide.id, notes: activeSlide.notes ?? '' } : null
-                  setNotesFocused(true)
-                }}
-                onChange={(event) => setNotesDraft(event.target.value)}
-                onBlur={() => {
-                  setNotesFocused(false)
-                  void commitSpeakerNotes()
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-                    event.preventDefault()
-                    void commitSpeakerNotes()
-                  }
-                }}
-                className="min-h-16 max-h-32 resize-y border-transparent bg-transparent px-0 py-0 text-xs leading-relaxed shadow-none focus-visible:border-border focus-visible:bg-background focus-visible:px-2 focus-visible:py-1.5"
-              />
-            </div>
-          </div>
+          <SpeakerNotes
+            key={activeSlide?.id ?? ''}
+            slide={activeSlide}
+            version={version}
+            artifactId={artifactId}
+            bridge={bridge}
+            logger={logger}
+            messages={scope}
+            reload={reload}
+          />
         )}
       </div>
     )
@@ -839,7 +741,7 @@ export function createSlidesTabComponent(deps: {
 }
 
 /**
- * 全屏演示控制条上的按钮：与顶栏同一档 28px 图标按钮，胶囊内用圆形。
+ * 全屏演示控制条上的按钮：与顶栏同一档 28px 图标按钮，
  * 不挂 Tooltip：提示浮层挂在全屏元素之外，全屏时显示不出来，只留 aria-label。
  */
 function PresentButton(props: {
@@ -851,13 +753,111 @@ function PresentButton(props: {
   return (
     <Button
       variant="ghost"
-      size="icon-xs"
-      className="rounded-full"
+      size="icon-sm"
       disabled={props.disabled}
       onClick={props.onClick}
       aria-label={props.label}
     >
       {props.children}
     </Button>
+  )
+}
+
+/**
+ * 底部演讲者备注：按页（key 为页 id）重建，草稿与保存状态只属于这一页。
+ * 未聚焦时编辑框跟随快照；聚焦时记下原文，保存只写回这一页，原文被别处改过则按冲突处理，不覆盖别人的改动。
+ */
+function SpeakerNotes(props: {
+  readonly slide: SlideItemInfo | undefined
+  readonly version: number
+  readonly artifactId: string
+  readonly bridge: ArtifactsClientBridge
+  readonly logger: AppLogger
+  readonly messages: MessageScope
+  readonly reload: () => Promise<void>
+}) {
+  const { slide, version, artifactId, bridge, logger, messages, reload } = props
+  const { t } = useMessages(messages)
+  const { showNotice } = useShellNotice()
+  const [draft, setDraft] = useState(slide?.notes ?? '')
+  const [focused, setFocused] = useState(false)
+  const baseRef = useRef<string | null>(null)
+  const [state, setState] = useState<'idle' | 'saving' | 'saved'>('idle')
+  const savedTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    if (!focused) setDraft(slide?.notes ?? '')
+  }, [slide?.notes, focused])
+
+  useEffect(() => {
+    return () => {
+      if (savedTimerRef.current !== null) window.clearTimeout(savedTimerRef.current)
+    }
+  }, [])
+
+  const commit = async () => {
+    const base = baseRef.current
+    if (!slide || base === null || draft.trim() === base.trim()) return
+    // 备注在别处被改过（重读后快照变了）或这一页已被删时按冲突处理。
+    // 写回时的版本号随重读前进，只防重读之后的并发写入，页级的冲突要在这里先挡住。
+    if (!slide.exists || slide.notes !== base) {
+      showNotice('error', t('edit.textConflict'))
+      return
+    }
+    setState('saving')
+    try {
+      await bridge.patchSlideNotes(artifactId, version, slide.id, draft)
+      // 还在编辑框里（Cmd+Enter 保存）时接着改，下一次以刚存的内容为原文；宿主存的是去掉首尾空白的备注，读回来也是
+      baseRef.current = draft.trim()
+      setState('saved')
+      if (savedTimerRef.current !== null) window.clearTimeout(savedTimerRef.current)
+      savedTimerRef.current = window.setTimeout(() => {
+        setState('idle')
+        savedTimerRef.current = null
+      }, 1600)
+    } catch (cause) {
+      setState('idle')
+      const conflict = hasErrorCode(cause, 'ftai-artifacts/conflict')
+      logger.warn('patch speaker notes failed', { artifactId, slideId: slide.id, error: cause })
+      showNotice('error', conflict ? t('edit.textConflict') : t('notes.saveFailed'))
+      if (conflict) void reload()
+    }
+  }
+
+  return (
+    <div className={`flex shrink-0 flex-col border-t border-border-subtle bg-background ${MOTION.footer}`}>
+      <PanelHeader title={t('notes.title')}>
+        {state !== 'idle' && (
+          <span className={`text-xs ${state === 'saved' ? 'text-success' : 'text-muted-foreground'}`}>
+            {state === 'saving' ? t('notes.saving') : t('notes.saved')}
+          </span>
+        )}
+      </PanelHeader>
+      <div className="px-3 py-2">
+        <Textarea
+          rows={3}
+          disabled={!slide?.exists}
+          value={draft}
+          placeholder={t('notes.placeholder')}
+          onFocus={() => {
+            // 没聚焦时编辑框一直跟着快照同步，聚焦这一刻的内容就是这一页的原文
+            baseRef.current = slide?.notes ?? ''
+            setFocused(true)
+          }}
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={() => {
+            setFocused(false)
+            void commit()
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+              event.preventDefault()
+              void commit()
+            }
+          }}
+          className="max-h-32 resize-y"
+        />
+      </div>
+    </div>
   )
 }

@@ -408,7 +408,6 @@ const enUS = {
       relatedActions: {
         view: 'View details',
         toggle: 'Add to or remove from watchlist',
-        updating: 'Updating watchlist for {name}',
         failed: 'Failed to update your watchlist. Please try again later.',
       },
       marketStatus: {
@@ -612,6 +611,7 @@ const enUS = {
     add: 'Add',
     added: 'Added',
     remove: 'Remove',
+    updating: 'Updating watchlist for {name}',
   },
   search: {
     placeholder: 'Search by stock code or name and add to your watchlist',

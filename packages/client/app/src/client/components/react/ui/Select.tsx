@@ -10,6 +10,7 @@ import {
 } from "react";
 import * as Primitive from "@radix-ui/react-popover";
 import { IconCheck, IconChevronDown } from "@tabler/icons-react";
+import { FIELD, FIELD_SIZE, type FieldSize } from "./field-styles";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { cn } from "@/lib/utils";
 import { EscapeLayer } from "./EscapeLayer";
@@ -31,6 +32,8 @@ export interface SelectProps
   onValueChange?(value: string): void;
   /** 当前值不在选项里时显示，默认「请选择」。 */
   placeholder?: string;
+  /** md 32px（默认）、sm 28px，与按钮和输入框同档。 */
+  size?: FieldSize;
   /** 个别长标识菜单可独立于触发器展开，其他选择器保留默认几何。 */
   contentClassName?: string;
 }
@@ -82,6 +85,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
     defaultValue,
     onValueChange,
     placeholder,
+    size = "md",
     contentClassName,
     className,
     disabled,
@@ -100,7 +104,6 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
   const current = value ?? uncontrolled;
   const selected = options.find((option) => option.value === current);
   const [open, setOpen] = useState(false);
-  const [highlighted, setHighlighted] = useState<string | null>(null);
   const listId = useId();
   const trigger = useRef<HTMLButtonElement | null>(null),
     list = useRef<HTMLDivElement | null>(null);
@@ -182,7 +185,9 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
           data-state={open ? "open" : "closed"}
           data-placeholder={selected ? undefined : ""}
           className={cn(
-            "flex h-10 w-full items-center justify-between rounded-md border border-input bg-background px-3 py-2 text-sm soft-ring focus:border-ring/70 focus:soft-ring-active placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1",
+            "flex items-center justify-between gap-2 data-[placeholder]:text-muted-foreground",
+            FIELD,
+            FIELD_SIZE[size],
             className,
           )}
           onPointerDown={(event) => {
@@ -220,8 +225,8 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
             show();
           }}
         >
-          <span className="pointer-events-none">{selected?.label ?? placeholder ?? t("common.select")}</span>
-          <IconChevronDown aria-hidden="true" className="size-4 opacity-50" />
+          <span className="pointer-events-none min-w-0 truncate">{selected?.label ?? placeholder ?? t("common.select")}</span>
+          <IconChevronDown aria-hidden="true" className="size-4 shrink-0 opacity-50" />
         </button>
       </Primitive.Anchor>
       <EscapeLayer>
@@ -270,10 +275,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
                       tabIndex={-1}
                       aria-selected={checked}
                       data-state={checked ? "checked" : "unchecked"}
-                      data-highlighted={highlighted === option.value ? "" : undefined}
-                      className="relative flex w-full cursor-pointer select-none items-center rounded-sm py-1.5 pl-8 pr-2 text-sm hover:bg-accent/80 hover:text-accent-foreground data-[highlighted]:bg-accent/80 data-[highlighted]:text-accent-foreground data-[highlighted]:outline-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50"
-                      onFocus={() => setHighlighted(option.value)}
-                      onBlur={() => setHighlighted((value) => (value === option.value ? null : value))}
+                      className="relative flex w-full select-none items-center rounded-sm py-1.5 pl-8 pr-2 text-sm focus:bg-accent/80 focus:text-accent-foreground focus:outline-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50"
                       onPointerMove={(event) => {
                         if (document.activeElement !== event.currentTarget) event.currentTarget.focus({ preventScroll: true });
                       }}

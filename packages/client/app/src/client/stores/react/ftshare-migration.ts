@@ -136,9 +136,7 @@ export function isFtshareMcpServer(server: McpServerEntry): boolean {
   if (matchesFtshareUrl(server.config.url)) return true;
   if (matchesFtshareText(server.config.command)) return true;
   if (
-    server.config.args?.some(
-      (arg) => matchesFtshareText(arg) || matchesFtshareUrl(arg),
-    )
+    server.config.args?.some(matchesFtshareUrl)
   ) {
     return true;
   }
@@ -317,48 +315,32 @@ export function createFtshareMigration(services: FtshareMigrationServices) {
       const plan = planFtshareConflictDisable(packs, skillList.skills, servers);
       const disabled: FtshareDisabledItem[] = [];
 
-      for (const pack of plan.packs) {
+      // 三类冲突项逐个停用：单项失败只记日志，不影响其余项。
+      const steps: { item: FtshareDisabledItem; id: Record<string, unknown>; run: () => Promise<unknown> }[] = [
+        ...plan.packs.map((pack) => ({
+          item: { kind: "pack" as const, label: pack.displayName?.trim() || pack.name },
+          id: { id: pack.id },
+          run: () => services.packs.setEnabled(pack.id, false),
+        })),
+        ...plan.skills.map((skill) => ({
+          item: { kind: "skill" as const, label: skill.displayName?.trim() || skill.name },
+          id: { id: skill.id },
+          run: () => services.skills.setEnabled(skill.id, false),
+        })),
+        ...plan.servers.map((server) => ({
+          item: { kind: "mcp" as const, label: server.name },
+          id: { name: server.name, pack: server.pack },
+          run: () => services.mcp.setEnabled(server.name, false, server.pack),
+        })),
+      ];
+      for (const step of steps) {
         if (disposed) return;
         try {
-          await services.packs.setEnabled(pack.id, false);
-          disabled.push({
-            kind: "pack",
-            label: pack.displayName?.trim() || pack.name,
-          });
+          await step.run();
+          disabled.push(step.item);
         } catch (error) {
-          logger.warn("[react:ftshare-migration] disabling pack failed", {
-            id: pack.id,
-            error,
-          });
-        }
-      }
-      for (const skill of plan.skills) {
-        if (disposed) return;
-        try {
-          await services.skills.setEnabled(skill.id, false);
-          disabled.push({
-            kind: "skill",
-            label: skill.displayName?.trim() || skill.name,
-          });
-        } catch (error) {
-          logger.warn("[react:ftshare-migration] disabling skill failed", {
-            id: skill.id,
-            error,
-          });
-        }
-      }
-      for (const server of plan.servers) {
-        if (disposed) return;
-        try {
-          await services.mcp.setEnabled(server.name, false, server.pack);
-          disabled.push({
-            kind: "mcp",
-            label: server.name,
-          });
-        } catch (error) {
-          logger.warn("[react:ftshare-migration] disabling MCP server failed", {
-            name: server.name,
-            pack: server.pack,
+          logger.warn(`[react:ftshare-migration] disabling ${step.item.kind} failed`, {
+            ...step.id,
             error,
           });
         }

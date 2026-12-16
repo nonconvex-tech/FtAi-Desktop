@@ -23,7 +23,6 @@ import {
   type QuestionForm,
 } from '@/stores/react/question-form'
 import { Button } from '../ui/Button'
-import { Input } from '../ui/Input'
 import { AgentInteractionCard } from './AgentInteractionCard'
 import { useInteractionStatus } from '@/composables/react/useInteractionStatus'
 import { Markdown } from './Markdown'
@@ -98,6 +97,8 @@ export function QuestionCard({
     if (!question || !answer || question.isMultiSelect || !answer.draft.trim()) return
     update((state) => editQuestionAnswer(state, question, { manual: true }))
   }
+  // 手写答案是否正在生效：多选只要有草稿，单选还要已切到手写。
+  const manualActive = !!question && !!answer && !!answer.draft.trim() && (question.isMultiSelect || answer.manual)
   const title = reviewing
     ? t('chat.questions.reviewTitle')
     : (question?.header ?? t('chat.questions.title'))
@@ -115,7 +116,7 @@ export function QuestionCard({
         multiple && (
           <>
             <Button
-              size="icon-2xs"
+              size="icon-xs"
               variant="ghost"
               disabled={form.step === 0}
               aria-label={t('chat.questions.previous')}
@@ -128,7 +129,7 @@ export function QuestionCard({
                 })
               }
             >
-              <IconChevronLeft className="size-3.5" aria-hidden />
+              <IconChevronLeft aria-hidden />
             </Button>
             <span className="agent-interaction-progress">
               {reviewing
@@ -139,7 +140,7 @@ export function QuestionCard({
                   })}
             </span>
             <Button
-              size="icon-2xs"
+              size="icon-xs"
               variant="ghost"
               aria-label={t('chat.questions.next')}
               disabled={
@@ -155,7 +156,7 @@ export function QuestionCard({
                 update((state) => advanceQuestion(state, questions))
               }
             >
-              <IconChevronRight className="size-3.5" aria-hidden />
+              <IconChevronRight aria-hidden />
             </Button>
           </>
         )
@@ -163,16 +164,15 @@ export function QuestionCard({
       footer={
         <>
           <Button
-            size="icon-2xs"
+            size="sm"
             variant="outline"
-            className="agent-interaction-button"
             onClick={() => void interactions.answer(request, null)}
           >
             {t('chat.questions.continueDiscussion')}
           </Button>
           <Button
-            size="icon-2xs"
-            className="agent-interaction-button agent-interaction-primary-button"
+            size="sm"
+            className="agent-interaction-primary-button"
             disabled={
               reviewing ? !allQuestionsConfirmed(form, questions) : !ready
             }
@@ -311,9 +311,8 @@ export function QuestionCard({
                         : value}
                     </span>
                     <Button
-                      size="icon-2xs"
+                      size="icon-xs"
                       variant="ghost"
-                      className="text-muted-foreground hover:text-foreground"
                       aria-label={t('chat.questions.removeCustomAnswer', {
                         answer: question.isSecret
                           ? t('chatContent.answerHidden')
@@ -329,16 +328,14 @@ export function QuestionCard({
                         )
                       }
                     >
-                      <IconX className="size-3.5" aria-hidden />
+                      <IconX aria-hidden />
                     </Button>
                   </div>
                 ))}
                 <div
                   className={
                     'agent-interaction-option ' +
-                    (focused === question.id ||
-                    (answer.draft.trim() &&
-                      (question.isMultiSelect || answer.manual))
+                    (focused === question.id || manualActive
                       ? 'is-highlighted'
                       : '')
                   }
@@ -347,8 +344,7 @@ export function QuestionCard({
                   <span
                     className={
                       'agent-interaction-option-marker ' +
-                      (answer.draft.trim() &&
-                      (question.isMultiSelect || answer.manual)
+                      (manualActive
                         ? 'is-selected'
                         : '')
                     }
@@ -358,10 +354,11 @@ export function QuestionCard({
                       aria-hidden
                     />
                   </span>
-                  <Input
+                  {/* 嵌在选项行里的行内输入，不是表单字段：无边框无底色，聚焦由整行表达。 */}
+                  <input
                     value={answer.draft}
                     type={question.isSecret ? 'password' : 'text'}
-                    className="agent-interaction-manual-input h-5 min-w-0 flex-1 rounded-none border-0 bg-transparent px-0 py-0"
+                    className="agent-interaction-manual-input min-w-0 flex-1 bg-transparent text-sm placeholder:text-muted-foreground"
                     placeholder={t('chat.questions.manualInputPlaceholder')}
                     aria-label={t('chat.questions.manualInputPlaceholder')}
                     onFocus={() => {
@@ -396,14 +393,13 @@ export function QuestionCard({
                   />
                   {question.isMultiSelect && (
                     <Button
-                      size="icon-2xs"
+                      size="icon-xs"
                       variant="ghost"
-                      className="text-muted-foreground hover:text-foreground"
                       disabled={!answer.draft.trim()}
                       aria-label={t('chat.questions.addCustomAnswer')}
                       onClick={add}
                     >
-                      <IconPlus className="size-3.5" aria-hidden />
+                      <IconPlus aria-hidden />
                     </Button>
                   )}
                 </div>

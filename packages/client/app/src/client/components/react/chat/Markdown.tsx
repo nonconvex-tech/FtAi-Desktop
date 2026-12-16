@@ -43,6 +43,10 @@ export const Markdown = memo(function Markdown({ source, cwd, messageId, role, s
   const nodes = useMarkdownNodes(prepared)
   const sourceGeneration = useRef(0), linkTooltip = useMarkdownTooltip(source, skills), tables = useTableActions(linkTooltip.root, streaming)
   useEffect(() => { sourceGeneration.current++; return () => { sourceGeneration.current++ } }, [source, cwd, messageId])
+  /** 点击目标所属的会话：优先取资源标注，其次对话容器，最后是当前会话。 */
+  function ownerIdOf(target: Element | null) {
+    return target?.closest<HTMLElement>('[data-resource-session], [data-chat-session]')?.dataset.resourceSession ?? target?.closest<HTMLElement>('[data-chat-session]')?.dataset.chatSession ?? application.workspace.store.getState().currentSessionId ?? undefined
+  }
   function click(event: MouseEvent<HTMLDivElement>) {
     const target = event.target instanceof Element ? event.target : null
     const tableAction = target?.closest<HTMLElement>('[data-table-action]')
@@ -52,13 +56,17 @@ export const Markdown = memo(function Markdown({ source, cwd, messageId, role, s
     if (skill) {
       event.preventDefault(); event.stopPropagation(); linkTooltip.clear()
       const path = skill.dataset.skillPath
-      const ownerId = target?.closest<HTMLElement>('[data-resource-session], [data-chat-session]')?.dataset.resourceSession ?? target?.closest<HTMLElement>('[data-chat-session]')?.dataset.chatSession ?? application.workspace.store.getState().currentSessionId ?? undefined
+      const ownerId = ownerIdOf(target)
       if (path && (event.button === 0 || event.button === 1)) void application.content.previewFile(path, ownerId)
       return
     }
     // 图片提示 span 只提供悬停地址，点击仍属于外层链接，沿用原 resourceAnchorFromTarget 的语义。
     const link = target?.closest<HTMLElement>('a[data-resource-href]')
-    if (link) { event.preventDefault(); event.stopPropagation(); linkTooltip.clear(); const generation = sourceGeneration.current; const ownerId = target?.closest<HTMLElement>('[data-resource-session], [data-chat-session]')?.dataset.resourceSession ?? target?.closest<HTMLElement>('[data-chat-session]')?.dataset.chatSession ?? application.workspace.store.getState().currentSessionId ?? undefined; if (event.button === 0 || event.button === 1) void application.content.requestLink(link.dataset.resourceHref ?? '', cwd, ownerId, () => sourceGeneration.current === generation) }
+    if (link) {
+      event.preventDefault(); event.stopPropagation(); linkTooltip.clear()
+      const generation = sourceGeneration.current, ownerId = ownerIdOf(target)
+      if (event.button === 0 || event.button === 1) void application.content.requestLink(link.dataset.resourceHref ?? '', cwd, ownerId, () => sourceGeneration.current === generation)
+    }
   }
   return <div ref={linkTooltip.root} className={`markdown-view text-selectable relative ${className}`} data-streaming={streaming || undefined} onClick={click} onAuxClick={click} {...linkTooltip.handlers} onCopy={event => {
     const selection = window.getSelection()
@@ -82,6 +90,9 @@ export const Markdown = memo(function Markdown({ source, cwd, messageId, role, s
     {tables.menu}
   </div>
 })
+
+/** 复制成功后「已复制」状态的保持时间，代码块与表格一致。 */
+const COPIED_FEEDBACK_MS = 1800
 
 function blockKindOf(html: string): string | undefined {
   if (html.startsWith('<p')) return 'p'
@@ -108,7 +119,7 @@ const CodeHtml = memo(function CodeHtml({ html, messageId, role, segment, allowR
         if (!active || !target.isConnected) return
         clearTimeout(timers.get(target)); target.classList.add('is-copied')
         const label = target.querySelector('.code-block-copy-text'); if (label) label.textContent = tRef.current('common.copied')
-        timers.set(target, setTimeout(() => { timers.delete(target); if (!target.isConnected) return; target.classList.remove('is-copied'); if (label) label.textContent = tRef.current('common.copy') }, 1800))
+        timers.set(target, setTimeout(() => { timers.delete(target); if (!target.isConnected) return; target.classList.remove('is-copied'); if (label) label.textContent = tRef.current('common.copy') }, COPIED_FEEDBACK_MS))
       }).catch(() => application.foundation.notices.showNotice('error', tRef.current('shell.noticeActionFailed')))
     }
     host.addEventListener('click', copied)
@@ -218,21 +229,12 @@ function useTableActions(root: RefObject<HTMLDivElement | null>, streaming: bool
     const found = find(button), host = root.current
     if (streaming || !found || !host) return
     if (button.dataset.tableAction === 'download') { setMenu({ button, keyboard, ...anchorOf(button, host) }); return }
-    // 复制成功后图标换成对勾，1.8 秒后复原（同代码块）；按钮已被重渲染替换时不再改它。
+    // 复制成功后图标换成对勾，同代码块的时长后复原；按钮已被重渲染替换时不再改它。
     void application.content.copyTable(readTable(found.table)).then(() => {
       if (!button.isConnected) return
       clearTimeout(copied.current.get(button)); button.classList.add('is-copied')
-      copied.current.set(button, setTimeout(() => { copied.current.delete(button); button.classList.remove('is-copied') }, 1800))
+      copied.current.set(button, setTimeout(() => { copied.current.delete(button); button.classList.remove('is-copied') }, COPIED_FEEDBACK_MS))
     }).catch(failed)
-  }
-  function headingFor(card: Element): string {
-    const direct = tableHeading(card)
-    if (direct) return direct
-    const wrapper = card.parentElement
-    const previousBlock = wrapper?.classList.contains('markdown-html')
-      ? wrapper.previousElementSibling?.lastElementChild
-      : null
-    return previousBlock ? tableHeading({ previousElementSibling: previousBlock } as unknown as Element) : ''
   }
   function download(format: TableFileFormat) {
     const found = menu && find(menu.button)
@@ -240,7 +242,7 @@ function useTableActions(root: RefObject<HTMLDivElement | null>, streaming: bool
     // 文件名的候选：表格上方的标题、表格所在会话的标题、默认名。
     const sessionId = menu.button.closest<HTMLElement>('[data-chat-session]')?.dataset.chatSession
     const sessionTitle = sessionId ? application.workspace.store.getState().sessions.get(sessionId)?.title ?? '' : ''
-    void application.content.exportTable(readTable(found.table), format, [headingFor(found.card), sessionTitle, t('chat.table.defaultFileName')]).catch(failed)
+    void application.content.exportTable(readTable(found.table), format, [tableHeading(found.card), sessionTitle, t('chat.table.defaultFileName')]).catch(failed)
   }
   return {
     run,

@@ -49,7 +49,7 @@ export function repositoryPath(summary: Pick<TurnChangeSummary, "repositoryPrefi
  */
 export function turnFilePatch(oldPath: string, newPath: string, before: string | null, after: string | null): string {
   const patch = structuredPatch(oldPath, newPath, before ?? "", after ?? "", undefined, undefined, { context: 3 });
-  if (patch.hunks.length === 0 && oldPath === newPath) return "";
+  if (before === after && oldPath === newPath) return "";
   const lines = [`diff --git a/${oldPath} b/${newPath}`];
   if (before === null) lines.push("new file mode 100644");
   if (after === null) lines.push("deleted file mode 100644");

@@ -4,7 +4,7 @@
  * 开源默认构建不安装托管模型插件，此处保持 `null`，登录后补充授权、模型设置托管行、
  * 远程服务器凭据共享与旧版导入报告扩展均自动隐藏；下游发行版可由独立插件在激活时注册、卸载时撤销。
  */
-import { useEffect, useState } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import { createStore } from "zustand/vanilla";
 import { useStore } from "zustand";
 import type { ManagedModelExtension } from "@ftai/plugin-sdk-internal/app";
@@ -63,19 +63,12 @@ export function subscribeManagedModelExtension(
   });
 }
 
-/** 订阅给定托管模型扩展的授权状态，便于组件内即时响应。 */
+/** 订阅当前已注册扩展的授权状态；直接读扩展本身，不另存副本。 */
 export function useManagedModelAuthorized(): boolean {
   const extension = useManagedModelExtension();
-  const [authorized, setAuthorized] = useState(
-    () => extension?.isAuthorized() ?? false,
+  const subscribe = useCallback(
+    (listener: () => void) => extension?.subscribe(listener) ?? (() => {}),
+    [extension],
   );
-  useEffect(() => {
-    if (!extension) {
-      setAuthorized(false);
-      return;
-    }
-    setAuthorized(extension.isAuthorized());
-    return extension.subscribe(() => setAuthorized(extension.isAuthorized()));
-  }, [extension]);
-  return authorized;
+  return useSyncExternalStore(subscribe, () => extension?.isAuthorized() ?? false);
 }

@@ -84,6 +84,7 @@ export async function openPdfDocument(data: Uint8Array): Promise<PdfDocument> {
     }, { once: true });
   });
   failed.catch(() => {});
+  const raceWorker = <T>(promise: Promise<T>): Promise<T> => Promise.race([promise, failed]);
   let loading: PDFDocumentLoadingTask | undefined;
   let closed = false;
   const close = (): void => {
@@ -110,17 +111,17 @@ export async function openPdfDocument(data: Uint8Array): Promise<PdfDocument> {
       // 字体等可恢复的问题 pdf.js 会照常画出来，警告只会刷屏
       verbosity: VerbosityLevel.ERRORS,
     });
-    const pdf = await Promise.race([loading.promise, failed]);
-    const pages = await Promise.race([Promise.all(Array.from({ length: pdf.numPages }, async (_, index) => {
+    const pdf = await raceWorker(loading.promise);
+    const pages = await raceWorker(Promise.all(Array.from({ length: pdf.numPages }, async (_, index) => {
       const page = await pdf.getPage(index + 1);
       const { width, height } = page.getViewport({ scale: 1 });
       page.cleanup();
       return { number: index + 1, widthPt: width, heightPt: height };
-    })), failed]);
+    })));
 
     const renderPage = async (number: number, scale: number, signal: AbortSignal): Promise<string> => {
       signal.throwIfAborted();
-      const page = await Promise.race([pdf.getPage(number), failed]);
+      const page = await raceWorker(pdf.getPage(number));
       try {
         const natural = page.getViewport({ scale: 1 });
         const clamped = Math.min(Math.max(scale, MIN_RENDER_SCALE), MAX_RENDER_SCALE);
@@ -134,7 +135,7 @@ export async function openPdfDocument(data: Uint8Array): Promise<PdfDocument> {
         const cancel = (): void => { task.cancel(); };
         signal.addEventListener("abort", cancel, { once: true });
         try {
-          await Promise.race([task.promise, failed]);
+          await raceWorker(task.promise);
         } finally {
           signal.removeEventListener("abort", cancel);
         }

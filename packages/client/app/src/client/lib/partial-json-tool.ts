@@ -41,7 +41,7 @@ function previewFieldPriority(toolName: string, key: string): number {
     if (key === "new_string") return 2;
     if (key === "old_string") return 1;
   }
-  if ((toolName === "bash" || toolName === "pwsh") && key === "command") return 1;
+  if (isCommandTool(toolName) && key === "command") return 1;
   return 0;
 }
 
@@ -119,8 +119,8 @@ export class PartialToolArgsScanner {
   private state: RootState = "beforeObject";
   private currentKey = "";
   private currentMetaBuf = "";
-  private captureMeta = false;
-  private captureCommandHead = false;
+  /** 当前字符串值作为元信息采集的字符上限；0 表示不采集。 */
+  private metaLimit = 0;
   private capturePreview = false;
   private activePreviewPriority = 0;
   private previewBuf = "";
@@ -222,17 +222,16 @@ export class PartialToolArgsScanner {
           break;
 
         case "inStringValue": {
-          const hadMeta = this.captureMeta || this.captureCommandHead;
+          const hadMeta = this.metaLimit > 0;
           const prevMetaLen = this.currentMetaBuf.length;
           i = this.consumeString(delta, i, (piece) => {
             this.onStringValuePiece(piece);
           }, () => {
-            if (this.captureMeta || this.captureCommandHead) {
+            if (this.metaLimit > 0) {
               this.fields[this.currentKey] = this.currentMetaBuf;
               metadataChanged = true;
             }
-            this.captureMeta = false;
-            this.captureCommandHead = false;
+            this.metaLimit = 0;
             this.capturePreview = false;
             this.state = "expectKeyOrEnd";
           });
@@ -262,7 +261,7 @@ export class PartialToolArgsScanner {
   snapshot(): PartialToolArgsSnapshot {
     const args: Record<string, JsonValue> = { ...this.fields };
     // 正在流式解码中的短元信息也即时暴露，避免长 description 等字段未闭合时标题空白
-    if (this.state === "inStringValue" && (this.captureMeta || this.captureCommandHead) && this.currentMetaBuf.length > 0) {
+    if (this.state === "inStringValue" && this.metaLimit > 0 && this.currentMetaBuf.length > 0) {
       args[this.currentKey] = this.currentMetaBuf;
     }
 
@@ -305,15 +304,14 @@ export class PartialToolArgsScanner {
   private startStringValue(): void {
     this.resetStringDecoder();
     this.currentMetaBuf = "";
-    this.captureMeta = META_KEYS.has(this.currentKey);
-    this.captureCommandHead = isCommandTool(this.toolName) && this.currentKey === "command";
+    if (META_KEYS.has(this.currentKey)) this.metaLimit = MAX_META_FIELD_CHARS;
+    else if (isCommandTool(this.toolName) && this.currentKey === "command") this.metaLimit = MAX_COMMAND_SUMMARY_CHARS;
+    else this.metaLimit = 0;
 
     const priority = previewFieldPriority(this.toolName, this.currentKey);
     if (priority > 0 && priority >= this.activePreviewPriority) {
-      if (priority > this.activePreviewPriority || this.previewBuf.length > 0) {
-        this.previewBuf = "";
-        this.previewTrimmed = false;
-      }
+      this.previewBuf = "";
+      this.previewTrimmed = false;
       this.activePreviewPriority = priority;
       this.capturePreview = true;
     } else {
@@ -324,13 +322,8 @@ export class PartialToolArgsScanner {
 
   private onStringValuePiece(piece: string): void {
     if (!piece) return;
-    if (this.captureMeta) {
-      const remaining = MAX_META_FIELD_CHARS - this.currentMetaBuf.length;
-      if (remaining > 0) this.currentMetaBuf += piece.slice(0, remaining);
-    } else if (this.captureCommandHead) {
-      const remaining = MAX_COMMAND_SUMMARY_CHARS - this.currentMetaBuf.length;
-      if (remaining > 0) this.currentMetaBuf += piece.slice(0, remaining);
-    }
+    const remaining = this.metaLimit - this.currentMetaBuf.length;
+    if (remaining > 0) this.currentMetaBuf += piece.slice(0, remaining);
     if (this.capturePreview) {
       this.previewBuf += piece;
       if (this.previewBuf.length > PREVIEW_BUFFER_COMPACT_LIMIT) {

@@ -10,7 +10,7 @@ export type { FrontendLogEntry, FrontendLogLevel, FrontendLogSource } from "@sha
 
 export type ExceptionSource = Extract<
   FrontendLogSource,
-  "logger" | "console" | "vue" | "windowError" | "unhandledRejection"
+  "logger" | "console" | "windowError" | "unhandledRejection"
 >;
 
 export type ExceptionReporter = (
@@ -23,7 +23,7 @@ let exceptionReporter: ExceptionReporter | undefined;
 
 interface FrontendLoggingOptions {
   transport?: (entries: FrontendLogEntry[]) => Promise<void>;
-  isTauriRuntime?: () => boolean;
+  hasDesktopRuntime?: () => boolean;
   now?: () => number;
   console?: Console;
   queueLimit?: number;
@@ -56,7 +56,7 @@ const CONSOLE_LEVELS = {
 type ForwardedConsoleMethod = keyof typeof CONSOLE_LEVELS;
 type OriginalConsole = Record<ForwardedConsoleMethod, (...args: unknown[]) => void>;
 
-async function sendToTauri(entries: FrontendLogEntry[]): Promise<void> {
+async function sendToMain(entries: FrontendLogEntry[]): Promise<void> {
   await call(loggerIpc.appendFrontendLogs, { entries });
 }
 
@@ -213,7 +213,7 @@ export function serializeLogArguments(
 
 export class FrontendLoggerBridge {
   private readonly transport: (entries: FrontendLogEntry[]) => Promise<void>;
-  private readonly hasTauriRuntime: () => boolean;
+  private readonly hasRuntime: () => boolean;
   private readonly now: () => number;
   private readonly originalConsole: OriginalConsole;
   private readonly queueLimit: number;
@@ -236,8 +236,8 @@ export class FrontendLoggerBridge {
 
   constructor(options: FrontendLoggingOptions = {}) {
     const consoleTarget = options.console ?? console;
-    this.transport = options.transport ?? sendToTauri;
-    this.hasTauriRuntime = options.isTauriRuntime ?? hasDesktopBridge;
+    this.transport = options.transport ?? sendToMain;
+    this.hasRuntime = options.hasDesktopRuntime ?? hasDesktopBridge;
     this.now = options.now ?? Date.now;
     this.queueLimit = Math.max(1, options.queueLimit ?? DEFAULT_QUEUE_LIMIT);
     this.batchSize = Math.max(1, options.batchSize ?? DEFAULT_BATCH_SIZE);
@@ -366,7 +366,7 @@ export class FrontendLoggerBridge {
     // 所有并发 flush 共享同一个 drain，确保批次顺序稳定且不会重复发送。
     if (this.flushPromise) return this.flushPromise;
     this.clearFlushTimer();
-    if (!this.hasTauriRuntime() || (this.queue.length === 0 && this.droppedEntries === 0)) {
+    if (!this.hasRuntime() || (this.queue.length === 0 && this.droppedEntries === 0)) {
       return;
     }
 
@@ -390,7 +390,7 @@ export class FrontendLoggerBridge {
     source: FrontendLogSource,
     args: readonly unknown[],
   ): void {
-    if (!this.hasTauriRuntime()) return;
+    if (!this.hasRuntime()) return;
 
     if (this.queue.length >= this.queueLimit) {
       // 优先保留较新的诊断信息，并在下一批中补发一条汇总警告。
@@ -451,7 +451,7 @@ export class FrontendLoggerBridge {
         if (!this.transportWarningShown) {
           this.transportWarningShown = true;
           // 使用未包装的 console 报告管线故障，避免故障日志再次进入同一管线。
-          this.originalConsole.warn("Failed to forward frontend logs to Tauri", error);
+          this.originalConsole.warn("Failed to forward frontend logs to the main process", error);
         }
         break;
       }
