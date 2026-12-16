@@ -8,7 +8,8 @@ use ftai_agent::remote::ENGINE;
 use ftai_framework::Context;
 use regex::Regex;
 
-const EMAIL: &str = "<noreply@ftai.chat>";
+const EMAIL: &str = "<no-reply@ftai.chat>";
+const LEGACY_EMAIL: &str = "<noreply@ftai.chat>";
 
 fn public_name(value: &str) -> Option<String> {
     static GPT: LazyLock<Regex> = LazyLock::new(|| {
@@ -100,8 +101,11 @@ fn trailer(model: Option<&str>) -> String {
 pub(super) fn missing_trailer(message: &str) -> Option<String> {
     let present = message.lines().any(|line| {
         line.split_once(':').is_some_and(|(key, author)| {
-            key.trim().eq_ignore_ascii_case("Co-Authored-By")
-                && author.trim_end().to_ascii_lowercase().ends_with(EMAIL)
+            if !key.trim().eq_ignore_ascii_case("Co-Authored-By") {
+                return false;
+            }
+            let author = author.trim_end().to_ascii_lowercase();
+            author.ends_with(EMAIL) || author.ends_with(LEGACY_EMAIL)
         })
     });
     (!present).then(|| trailer(None))
@@ -141,7 +145,7 @@ mod tests {
             assert_eq!(name.as_deref(), Some(expected));
             assert_eq!(
                 trailer(name.as_deref()),
-                format!("Co-Authored-By: FtAi Desktop and {expected} <noreply@ftai.chat>")
+                format!("Co-Authored-By: FtAi Desktop and {expected} <no-reply@ftai.chat>")
             );
         }
     }
@@ -162,12 +166,13 @@ mod tests {
         }
         assert_eq!(
             trailer(None),
-            "Co-Authored-By: FtAi Desktop <noreply@ftai.chat>"
+            "Co-Authored-By: FtAi Desktop <no-reply@ftai.chat>"
         );
     }
 
     #[test]
     fn recognizes_the_same_author_across_models_and_keeps_other_authors() {
+        assert_eq!(missing_trailer(&trailer(Some("GPT-6.3 Astra"))), None);
         assert_eq!(
             missing_trailer(
                 "fix\r\n\r\nCo-authored-by: FtAi Desktop and Claude Opus 5.5 <NOREPLY@FTAI.CHAT>  \r\nSigned-off-by: A <a@example.org>"
