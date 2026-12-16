@@ -14,7 +14,7 @@ import { ChatError, chatErrorOf, failureError, knownError, type ChatErrorInfo } 
 import { logger } from "@/lib/logger";
 import { browserToolBridge } from "../browser-tool-bridge.service";
 import { APPROVAL_OUTCOMES, approvalDetail, approvalKind } from "./approvals";
-import { chatTodos, compactionItem, RunTranslator, forkSeq, type RunEntry } from "./chat-events";
+import { chatTodos, compactionError, compactionItem, RunTranslator, forkSeq, type RunEntry } from "./chat-events";
 import { messagesFromSessionEvents } from "./chat-history";
 import { composerSkill } from "./composer-skills";
 import { mcpApprovalTool, rememberMcpApproval } from "./mcp-approvals";
@@ -360,13 +360,14 @@ async function* compactRun(sessionId: string, stream: RunStream): AsyncGenerator
       commandId = event.data.commandId;
       queue.push({ event: { type: "turn-started", turnId: `${sessionId}:compact:${commandId}`, operation: "compaction" } });
     } else if (event.type === "compaction/start" && event.data.sourceCommandId === commandId && commandId !== undefined) {
-      queue.push({ event: { type: "tool-lifecycle", event: { stage: "started", item: compactionItem(event.data.compactionId, undefined, false) } } });
+      queue.push({ event: { type: "tool-lifecycle", event: { stage: "started", item: compactionItem(event) } } });
     } else if (event.type === "compaction/end" && event.data.sourceCommandId === commandId && commandId !== undefined) {
-      compacted = event.data.error === undefined;
-      queue.push({ event: { type: "tool-lifecycle", event: { stage: "completed", item: compactionItem(event.data.compactionId, event.data.error, true) } } });
+      const item = compactionItem(event);
+      compacted = item.status === "completed";
+      queue.push({ event: { type: "tool-lifecycle", event: { stage: "completed", item } } });
     } else if (event.type === "command/done" && event.data.commandId === commandId) {
       if (stream.stop?.aborted === true) queue.push({ event: { type: "interrupted", endedAt: event.time } });
-      else if (event.data.kind === "error") queue.push({ event: { type: "error", error: chatErrorOf(event.data.text ?? "") } });
+      else if (event.data.kind === "error") queue.push({ event: { type: "error", error: compactionError(event) } });
       // 没有可压缩的历史时命令也算成功，但没有压缩事件
       else if (!compacted) queue.push({ event: { type: "error", error: knownError("chat.compaction.nothingToCompact") } });
       else queue.push({ event: { type: "done", messageId: `${sessionId}:compact:${commandId}` } });

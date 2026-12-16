@@ -3326,6 +3326,12 @@ const enUS = {
     },
     compaction: {
       nothingToCompact: "There is no history to compact yet",
+      timeout: "Model request timed out",
+      noSummary: "The model did not produce a usable summary",
+      requestFailed: "Model request failed",
+      retry: "Your conversation is intact. Try compacting it again later.",
+      contextWindow: "This conversation is too long to summarize. Switch to a model with a larger context window or start a new chat.",
+      checkHistory: "Check that the conversation looks as expected before trying again.",
     },
     context: {
       noModel: "Context length: no model selected",

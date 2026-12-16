@@ -103,6 +103,7 @@ fn provide_routes(app: &App, url: &str, api: ModelApi) {
 /// 编排好的一次回复（Chat Completions）：排着的先用，用完了按默认剧本。
 enum Scripted {
     Status(u16),
+    GatewayTimeout,
     Sse(String),
     /// 先送出这段，之后不再有数据也不结束（等着被取消）。
     Stall(String),
@@ -143,6 +144,17 @@ async fn completions(State(gateway): State<Gateway>, body: String) -> Response {
     match scripted {
         Some(Scripted::Status(status)) => {
             return (StatusCode::from_u16(status).unwrap(), "upstream failed").into_response();
+        }
+        Some(Scripted::GatewayTimeout) => {
+            // 模拟代理返回的 HTML 错误页；由响应头允许立即重试，不依赖真实退避时间。
+            return (
+                StatusCode::GATEWAY_TIMEOUT,
+                [("retry-after", "0")],
+                axum::response::Html(
+                    "<!doctype html><html><body>gateway-page-marker</body></html>",
+                ),
+            )
+                .into_response();
         }
         Some(Scripted::Sse(body)) => return body.into_response(),
         Some(Scripted::Stall(prefix)) => {
@@ -1632,6 +1644,229 @@ async fn compaction_records_the_raw_summary_reply_and_its_usage() {
     assert!(checkpoint.contains("Summary."));
     assert!(!checkpoint.contains("Weigh what to keep."));
     assert!(!checkpoint.contains("call_1"));
+    session_shapes::check(home.path());
+}
+
+/// 先跑出一段足够长的历史。单独声明路由，避免压缩忽略路由策略、误用默认重试次数也能通过。
+async fn compaction_history(
+    home: &Path,
+    workspace: &Path,
+    id: &str,
+    max_retries: u32,
+) -> (App, Arc<Engine>, Gateway) {
+    let (url, gateway) = start_gateway().await;
+    let (app, engine) = engine(home, workspace, &url, ModelApi::OpenaiCompletions).await;
+    let routes = app.context().get(LLM).unwrap();
+    let mut route = routes.routes().remove(0);
+    route.provider = "limited".into();
+    let mut input = prompt(id);
+    input.setup.as_mut().unwrap().provider = route.provider.clone();
+    input.texts = vec!["history-item ".repeat(300)];
+    routes
+        .register_declared(
+            &app.context().child("limited-route"),
+            ftai_ext::RouteDeclaration {
+                route,
+                retry_policy: Some(ftai_ext::RetryPolicyConfig {
+                    mode: ftai_ext::RetryMode::Normal,
+                    max_retries: Some(max_retries),
+                    retryable_codes: None,
+                    backoff: None,
+                }),
+                model_options: None,
+            },
+            Arc::new(GatewayRoute(url)),
+        )
+        .unwrap();
+    gateway.then(Scripted::Sse(text_reply("seed", "stop")));
+    let session = engine.create(id, None).await.unwrap();
+    let mut follow = session.follow(-1);
+    turn::prompt(&engine, input).await.unwrap();
+    let events = events_of(&follow_until_idle(&mut follow).await);
+    assert_eq!(
+        find(&events, "turn/end")["data"]["reason"]["kind"],
+        "completed"
+    );
+    (app, engine, gateway)
+}
+
+fn compaction_end(events: &[Value]) -> &Value {
+    let start = find(events, "compaction/start");
+    let end = find(events, "compaction/end");
+    assert_eq!(start["data"]["compactionId"], end["data"]["compactionId"]);
+    for event in events {
+        match event["type"].as_str() {
+            Some("llm/retry" | "llm/retry-started") => panic!("{event}"),
+            // 溢出时原请求有一次失败，恢复后还要正常回复；摘要本身不属于这些对话事件。
+            Some("assistant/attempt" | "assistant/message") => {
+                let seq = event["seq"].as_u64().unwrap();
+                assert!(seq < start["seq"].as_u64().unwrap() || seq > end["seq"].as_u64().unwrap());
+            }
+            _ => {}
+        }
+    }
+    &end["data"]
+}
+
+fn assert_retried_checkpoint(events: &[Value]) {
+    let end = compaction_end(events);
+    assert!(end.get("error").is_none());
+    assert!(end.get("errorCode").is_none());
+    assert!(end.get("status").is_none());
+    let summary = &find(events, "compaction/summary")["data"];
+    assert_eq!(summary["compactionId"], end["compactionId"]);
+    assert_eq!(
+        summary["summary"],
+        json!([{ "type": "text", "text": "summary-marker" }])
+    );
+    let checkpoint = events
+        .iter()
+        .find(|event| {
+            event["type"] == "user/message"
+                && event["data"]["source"]["kind"] == "compact-checkpoint"
+        })
+        .unwrap();
+    assert_eq!(checkpoint["surfaceOp"]["op"], "replace");
+    assert_eq!(
+        checkpoint["data"]["source"]["compactionId"],
+        end["compactionId"]
+    );
+    assert!(
+        checkpoint["data"]["content"]
+            .as_array()
+            .unwrap()
+            .contains(&summary["summary"][0])
+    );
+}
+
+#[tokio::test]
+async fn manual_compaction_retries_a_gateway_timeout() {
+    let home = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let id = "session-manual-retry";
+    let (_app, engine, gateway) = compaction_history(home.path(), workspace.path(), id, 1).await;
+    gateway.then(Scripted::GatewayTimeout);
+    gateway.then(Scripted::Sse(text_reply("summary-marker", "stop")));
+    let outcome = compaction::compact_now(&engine, id).await.unwrap();
+    assert_eq!(outcome.kind, "success");
+    let events = engine.session(id).unwrap().unwrap().events_json();
+    assert_retried_checkpoint(&events);
+    let done = &find(&events, "command/done")["data"];
+    assert_eq!(done["kind"], "success");
+    assert_eq!(
+        done["sourceEventSeq"],
+        find(&events, "compaction/summary")["seq"]
+    );
+    assert!(done.get("errorCode").is_none() && done.get("status").is_none());
+    session_shapes::check(home.path());
+}
+
+#[tokio::test]
+async fn overflow_compaction_retries_a_gateway_timeout_and_resumes_the_turn() {
+    let home = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let id = "session-overflow-retry";
+    let (_app, engine, gateway) = compaction_history(home.path(), workspace.path(), id, 1).await;
+    gateway.then(Scripted::Sse(sse(&[
+        json!({ "error": { "code": "context_length_exceeded" } }),
+    ])));
+    gateway.then(Scripted::GatewayTimeout);
+    gateway.then(Scripted::Sse(text_reply("summary-marker", "stop")));
+    gateway.then(Scripted::Sse(text_reply("resumed", "stop")));
+    let session = engine.session(id).unwrap().unwrap();
+    let mut follow = session.follow(session.events_json().len() as i64 - 1);
+    turn::prompt(
+        &engine,
+        follow_up(id, "req-2", "continue-marker", Mode::Queue),
+    )
+    .await
+    .unwrap();
+    let events = events_of(&follow_until_idle(&mut follow).await);
+    assert_retried_checkpoint(&events);
+    let reply = &find(&events, "assistant/message")["data"];
+    assert_eq!(
+        reply["turn"],
+        find(&events, "compaction/end")["data"]["turn"]
+    );
+    assert_eq!(reply["message"]["content"][0]["text"], "resumed");
+    assert_eq!(
+        find(&events, "turn/end")["data"]["reason"]["kind"],
+        "completed"
+    );
+    let resumed = gateway.requests.lock().unwrap().last().unwrap()["messages"].to_string();
+    assert!(resumed.contains("summary-marker"));
+    assert!(!resumed.contains("history-item"));
+    session_shapes::check(home.path());
+}
+
+fn assert_compaction_failure(events: &[Value], code: &str, status: Option<u16>) {
+    let end = compaction_end(events);
+    let done = &find(events, "command/done")["data"];
+    assert_eq!(done["kind"], "error");
+    assert_eq!(done["commandId"], end["sourceCommandId"]);
+    for data in [end, done] {
+        assert_eq!(data["errorCode"], code);
+        assert_eq!(data.get("status"), status.map(Value::from).as_ref());
+    }
+    let error = end["error"].as_str().unwrap();
+    assert!(
+        !error.is_empty() && !error.contains("<html>") && !error.contains("gateway-page-marker")
+    );
+    assert!(!events.iter().any(
+        |event| event["type"] == "compaction/summary" || event["surfaceOp"]["op"] == "replace"
+    ));
+}
+
+#[tokio::test]
+async fn compaction_stops_at_the_route_retry_limit_and_reports_the_timeout() {
+    for max_retries in [0, 1] {
+        let home = tempfile::tempdir().unwrap();
+        let workspace = tempfile::tempdir().unwrap();
+        let id = "session-compact-timeout";
+        let (_app, engine, gateway) =
+            compaction_history(home.path(), workspace.path(), id, max_retries).await;
+        for _ in 0..=max_retries {
+            gateway.then(Scripted::GatewayTimeout);
+        }
+        // 多重试一次就会成功，不能把禁用重试或已用尽重试次数的失败变成检查点。
+        gateway.then(Scripted::Sse(text_reply("unexpected-summary", "stop")));
+        let outcome = compaction::compact_now(&engine, id).await.unwrap();
+        assert_eq!(outcome.kind, "error");
+        let events = engine.session(id).unwrap().unwrap().events_json();
+        assert_compaction_failure(&events, "TIMEOUT", Some(504));
+        session_shapes::check(home.path());
+    }
+}
+
+#[tokio::test]
+async fn compaction_stops_on_auth_error_and_reports_the_last_failure() {
+    let home = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let id = "session-compact-auth";
+    let (_app, engine, gateway) = compaction_history(home.path(), workspace.path(), id, 2).await;
+    gateway.then(Scripted::GatewayTimeout);
+    gateway.then(Scripted::Status(401));
+    gateway.then(Scripted::Sse(text_reply("unexpected-summary", "stop")));
+    let outcome = compaction::compact_now(&engine, id).await.unwrap();
+    assert_eq!(outcome.error_code.as_deref(), Some("AUTH"));
+    assert_eq!(outcome.status, Some(401));
+    let events = engine.session(id).unwrap().unwrap().events_json();
+    assert_compaction_failure(&events, "AUTH", Some(401));
+    session_shapes::check(home.path());
+}
+
+#[tokio::test]
+async fn compaction_does_not_retry_a_truncated_summary() {
+    let home = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let id = "session-compact-truncated";
+    let (_app, engine, gateway) = compaction_history(home.path(), workspace.path(), id, 1).await;
+    gateway.then(Scripted::Sse(text_reply("partial", "length")));
+    gateway.then(Scripted::Sse(text_reply("unexpected-summary", "stop")));
+    let outcome = compaction::compact_now(&engine, id).await.unwrap();
+    assert_eq!(outcome.kind, "error");
+    let events = engine.session(id).unwrap().unwrap().events_json();
+    assert_compaction_failure(&events, "COMPACTION_SUMMARY", None);
     session_shapes::check(home.path());
 }
 

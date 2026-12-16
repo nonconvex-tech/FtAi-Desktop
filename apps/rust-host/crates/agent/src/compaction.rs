@@ -15,6 +15,7 @@
 //! 服务端的前缀缓存因此可以复用。目标模型是日志里最后一次请求的模型，输出上限 65536，推理强度用模型的默认档位。
 
 use std::sync::{Arc, Weak};
+use std::time::Duration;
 
 use anyhow::Context as _;
 use ftai_ext::{
@@ -23,7 +24,7 @@ use ftai_ext::{
     CompactionTrigger, LlmPurpose, LlmStreamRequest,
 };
 use ftai_llm::context::{Context, Message};
-use ftai_llm::{ErrorCode, FinishReason, LlmError, Request, StreamEvent, ToolSpec};
+use ftai_llm::{ErrorCode, FinishReason, LlmError, Request, ToolSpec};
 use ftai_session::{Event, SurfaceOp};
 use futures::future::BoxFuture;
 use futures::{FutureExt, StreamExt};
@@ -119,8 +120,11 @@ pub(crate) enum Failure {
     Changed(String),
     /// 摘要失败或没有更短。
     Summary(String),
-    /// 摘要请求本身失败，带模型层的错误码（`compaction/summary-error` 的监听者据此判断能不能救）。
-    Request { code: String, message: String },
+    /// 用本次请求实际走的路由决定是否可重试，只有图片和插件都没有接手时才使用这个延迟。
+    Request {
+        error: LlmError,
+        retry_delay_ms: Option<f64>,
+    },
     /// 摘要请求里的图片超过路由的预算，还要卸载最早的这么多张（0.12 的 IMAGE_OFFLOAD_REQUIRED）。
     ImagesOverBudget { count: usize, message: String },
     /// 写日志失败。
@@ -137,32 +141,49 @@ impl Failure {
             Failure::Busy(message)
             | Failure::Changed(message)
             | Failure::Summary(message)
-            | Failure::Request { message, .. }
             | Failure::ImagesOverBudget { message, .. }
             | Failure::Other(message)
             | Failure::Config { message, .. } => message.clone(),
+            // 网关可能返回带整张图片的 HTML 错误页。会话和界面只需要可诊断的错误码与状态。
+            Failure::Request { error, .. } if error.message.trim_start().starts_with('<') => {
+                self.request_description()
+            }
+            Failure::Request { error, .. } => error.message.clone(),
             Failure::Cancelled => ABORTED.into(),
             Failure::Commit(error) => format!("{error:#}"),
         }
     }
 
     /// 给 `compaction/summary-error` 的监听者的错误码：模型层的失败才有。
-    fn code(&self) -> Option<String> {
+    fn code(&self) -> Option<&str> {
         match self {
-            Failure::Request { code, .. } => Some(code.clone()),
-            Failure::ImagesOverBudget { .. } => {
-                Some(ErrorCode::ImageOffloadRequired(0).as_str().to_owned())
-            }
+            Failure::Request { error, .. } => Some(error.code_str()),
+            Failure::ImagesOverBudget { .. } => Some(ErrorCode::ImageOffloadRequired(0).as_str()),
             _ => None,
         }
     }
-}
 
-/// 模型请求的失败变成压缩的失败。
-fn request_failed(error: LlmError) -> Failure {
-    Failure::Request {
-        code: error.code_str().to_owned(),
-        message: error.message,
+    /// 两个结束事件共用诊断字段。摘要校验不是模型请求错误，不改变插件收到的错误码。
+    fn event_code(&self) -> Option<&str> {
+        match self {
+            Failure::Summary(_) => Some("COMPACTION_SUMMARY"),
+            _ => self.code(),
+        }
+    }
+
+    fn status(&self) -> Option<u16> {
+        match self {
+            Failure::Request { error, .. } => error.status,
+            _ => None,
+        }
+    }
+
+    fn request_description(&self) -> String {
+        let code = self.code().unwrap_or_default();
+        match self.status() {
+            Some(status) => format!("Compaction model request failed ({code}, HTTP {status})."),
+            None => format!("Compaction model request failed ({code})."),
+        }
     }
 }
 
@@ -568,8 +589,7 @@ async fn summarize_through_adapter(
     events: &[Event],
     nodes: &[usize],
     route: &ftai_llm::routes::Resolved,
-    cancel: &mut watch::Receiver<bool>,
-) -> Result<Reply, Failure> {
+) -> Result<Reply, LlmError> {
     let mut messages = context::request_messages(events, nodes.iter().copied());
     messages.push(
         json!({ "role": "user", "content": [{ "type": "text", "text": COMPACTION_INSTRUCTION }] }),
@@ -590,31 +610,26 @@ async fn summarize_through_adapter(
     };
     let mut stream = engine.generator().adapter_summary(route, options);
     let mut reply = Reply::default();
-    let streamed = or_cancelled(cancel, async {
-        let mut assembling = ChunkReply::default();
-        while let Some(chunk) = stream.next().await {
-            if let Some(ended) = assembling.push(&mut reply, &chunk) {
-                return ended;
-            }
+    let mut assembling = ChunkReply::default();
+    while let Some(chunk) = stream.next().await {
+        if let Some(ended) = assembling.push(&mut reply, &chunk) {
+            ended?;
+            break;
         }
-        Ok(())
-    })
-    .await;
-    match streamed {
-        None => Err(Failure::Cancelled),
-        Some(Err(error)) => Err(request_failed(error)),
-        Some(Ok(())) => Ok(reply),
     }
+    Ok(reply)
 }
 
-/// 请求模型写摘要（0.12 的 summarizeWithLlm）：直接请求，不经轮次的扩展点与重试；只留正文，推理与工具调用不进检查点。
+/// 一次摘要尝试：每次重新解析路由、组装消息和收流，不能把失败前的部分输出拼到重试结果里。
 async fn summarize(
     engine: &Engine,
     session: &LiveSession,
-    nodes: &[usize],
+    prepared: &Prepared,
+    retried: u32,
     cancel: &mut watch::Receiver<bool>,
 ) -> Result<Summarized, Failure> {
     let events = session.model_events();
+    let nodes = summary_nodes(&events, &prepared.measurement, &prepared.shadowed);
     let (provider, model) = routed_target(&events)
         .or_else(|| {
             let selection = events
@@ -626,37 +641,64 @@ async fn summarize(
             Some((provider.to_owned(), model.to_owned()))
         })
         .ok_or_else(|| {
-            Failure::Summary("no provider/model available for summarization: set both BasicCompactionConfig summarization fields, route one request, or set both AgentOptions fields".into())
+            Failure::Other("no provider/model available for summarization: set both BasicCompactionConfig summarization fields, route one request, or set both AgentOptions fields".into())
         })?;
-    let route = engine.routes.resolve(&provider, &model).ok_or_else(|| {
-        Failure::Summary(format!(
-            "model \"{model}\" is not available on route \"{provider}\""
-        ))
-    })?;
-    if route.extras.adapter.is_some() {
-        let reply =
-            summarize_through_adapter(engine, session, &events, nodes, &route, cancel).await?;
-        return summarized(reply, provider, model);
-    }
-    let attachments = engine.ctx.get(ATTACHMENTS);
-    let projection = Projection {
-        attachments: attachments.as_deref(),
-        images: route.model.images,
+    let route = engine
+        .routes
+        .resolve(&provider, &model)
+        .ok_or_else(|| Failure::Request {
+            error: LlmError::unrecoverable(
+                ErrorCode::ModelUnavailable,
+                format!("model \"{model}\" is not available on route \"{provider}\""),
+            ),
+            retry_delay_ms: None,
+        })?;
+    let attempt = async {
+        if route.extras.adapter.is_some() {
+            summarize_through_adapter(engine, session, &events, &nodes, &route).await
+        } else {
+            request_summary(engine, session, &events, &nodes, &route).await
+        }
     };
-    let context = summary_context(&events, nodes, projection)
+    let reply = or_cancelled(cancel, attempt)
         .await
+        .ok_or(Failure::Cancelled)?
         .map_err(|error| match error.code {
             ErrorCode::ImageOffloadRequired(count) => Failure::ImagesOverBudget {
                 count,
                 message: error.message,
             },
-            _ => request_failed(error),
+            _ => Failure::Request {
+                retry_delay_ms: crate::turn::retry_delay(
+                    &route.extras.retry_policy,
+                    &error,
+                    retried,
+                ),
+                error,
+            },
         })?;
+    summarized(reply, provider, model)
+}
+
+/// 内置协议的单次摘要请求。和普通对话一样，凭据获取失败不做网络重试。
+async fn request_summary(
+    engine: &Engine,
+    session: &LiveSession,
+    events: &[Event],
+    nodes: &[usize],
+    route: &ftai_llm::routes::Resolved,
+) -> Result<Reply, LlmError> {
+    let attachments = engine.ctx.get(ATTACHMENTS);
+    let projection = Projection {
+        attachments: attachments.as_deref(),
+        images: route.model.images,
+    };
+    let context = summary_context(events, nodes, projection).await?;
     // 输出上限换成摘要的（pi-ai 里请求的 maxTokens 优先于模型的），推理强度用模型的默认档位
     let mut spec = route.model.clone();
     spec.max_output_tokens = SUMMARY_MAX_TOKENS;
     let request = Request {
-        provider: provider.clone(),
+        provider: route.provider.clone(),
         reasoning_effort: (!spec.reasoning_efforts.is_empty())
             .then(|| spec.default_reasoning_effort.clone())
             .flatten(),
@@ -671,27 +713,21 @@ async fn summarize(
         .client()
         .unwrap_or_else(|| engine.http.clone());
     let mut reply = Reply::default();
-    let streamed = or_cancelled(cancel, async {
-        let credentials = route
-            .source
-            .credentials(&route.provider, route.model.api)
-            .await?;
-        let mut stream = ftai_llm::stream(&http, &credentials, &request)
-            .await?
-            .boxed();
-        while let Some(event) = stream.next().await {
-            let event: StreamEvent = event?;
-            reply.apply(event);
-        }
-        Ok::<(), LlmError>(())
-    })
-    .await;
-    match streamed {
-        None => return Err(Failure::Cancelled),
-        Some(Err(error)) => return Err(request_failed(error)),
-        Some(Ok(())) => {}
+    let credentials = route
+        .source
+        .credentials(&route.provider, route.model.api)
+        .await
+        .map_err(|error| LlmError {
+            recoverable: false,
+            ..error
+        })?;
+    let mut stream = ftai_llm::stream(&http, &credentials, &request)
+        .await?
+        .boxed();
+    while let Some(event) = stream.next().await {
+        reply.apply(event?);
     }
-    summarized(reply, provider, model)
+    Ok(reply)
 }
 
 /// 模型的回复变成摘要：截断的、没有正文的不算。
@@ -829,7 +865,7 @@ async fn recovered_by_listener(
         source_event_seqs: shadowed.to_vec(),
         error: CompactionSummaryFailure {
             message: failure.message(),
-            code: failure.code(),
+            code: failure.code().map(str::to_owned),
         },
     };
     let asked = engine
@@ -845,6 +881,32 @@ async fn recovered_by_listener(
     }
 }
 
+/// 等待期间停止压缩也要正常收尾、释放会话，不能把上一次的网络错误当成最终结果。
+async fn wait_for_retry(
+    session_id: &str,
+    failure: Failure,
+    retried: u32,
+    cancel: &mut watch::Receiver<bool>,
+) -> Result<(), Failure> {
+    let Failure::Request {
+        error,
+        retry_delay_ms: Some(delay_ms),
+    } = failure
+    else {
+        return Err(failure);
+    };
+    tracing::info!(
+        session = session_id,
+        retry = retried + 1,
+        delay_ms,
+        code = error.code_str(),
+        status = error.status,
+        "retrying compaction request"
+    );
+    let wait = tokio::time::sleep(Duration::from_secs_f64(delay_ms / 1000.0));
+    or_cancelled(cancel, wait).await.ok_or(Failure::Cancelled)
+}
+
 /// 压缩一段表层（按事件 seq 给出两端，含两端；0.12 的 compactSurfaceRegion）。先记 `compaction/start` 持锁，再请求
 /// 摘要；摘要回来后核对没有变（自动的要求整个表层不变，手动的只要求被压缩的那段不变），再记摘要、检查点与
 /// `compaction/end`。之后的任何失败都记一次带错误的 `compaction/end`。
@@ -856,9 +918,8 @@ async fn compact_region(
     owner: Owner<'_>,
     cancel: &mut watch::Receiver<bool>,
 ) -> Result<Compacted, Failure> {
-    let events = session.model_events();
     let mut prepared = prepare(engine, session, start, end)?;
-    let (open_turn, locked) = entry_state(&events);
+    let (open_turn, locked) = entry_state(&session.model_events());
     if locked {
         return Err(busy("compaction"));
     }
@@ -890,13 +951,14 @@ async fn compact_region(
 
     let outcome = async {
         let mut recoveries = 0;
+        // 普通轮次重试会撤销对应步骤的流式输出，摘要不属于该步骤。只复用退避策略，
+        // 在同一对 start/end 内重试；插件修复不消耗也不重置这一段的网络重试次数。
+        let mut retried = 0;
         let summarized = loop {
-            let nodes = summary_nodes(
-                &session.model_events(),
-                &prepared.measurement,
-                &prepared.shadowed,
-            );
-            match summarize(engine, session, &nodes, cancel).await {
+            if *cancel.borrow() {
+                return Err(Failure::Cancelled);
+            }
+            match summarize(engine, session, &prepared, retried, cancel).await {
                 Ok(summarized) => break summarized,
                 Err(Failure::Cancelled) => return Err(Failure::Cancelled),
                 Err(failure) => {
@@ -912,6 +974,8 @@ async fn compact_region(
                         ),
                         _ => None,
                     };
+                    // 长对话的快照可能很大，等待插件或退避时不再持有。
+                    drop(current);
                     if let Some(offload) = offload {
                         session.record_one(offload).map_err(Failure::Commit)?;
                     } else if !recovered_by_listener(
@@ -924,7 +988,11 @@ async fn compact_region(
                     )
                     .await?
                     {
-                        return Err(failure);
+                        wait_for_retry(&session.id, failure, retried, cancel).await?;
+                        retried += 1;
+                        // 退避时插件仍可能改写历史，不能把变化后的同一范围当作原摘要重发。
+                        stable(engine, owner, &prepared, start, end, &session.model_events())?;
+                        continue;
                     }
                     prepared = prepare(engine, session, start, end)?;
                 }
@@ -998,6 +1066,12 @@ async fn compact_region(
         Err(failure) => {
             let mut closing = lifecycle;
             closing["error"] = failure.message().into();
+            if let Some(code) = failure.event_code() {
+                closing["errorCode"] = code.into();
+            }
+            if let Some(status) = failure.status() {
+                closing["status"] = status.into();
+            }
             session
                 .record_one(Event::new("compaction/end", closing))
                 .map_err(Failure::Commit)?;
@@ -1195,7 +1269,7 @@ pub(crate) async fn recover_overflow(
     }
 }
 
-/// 手动压缩的结局（`command/done` 的 kind、text 与 sourceEventSeq；文本同 0.12 的 `command-compact`）。
+/// 手动压缩的命令结果与 `command/done` 共用同一份序列化，老客户端仍可以只读 text。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandOutcome {
@@ -1204,6 +1278,10 @@ pub struct CommandOutcome {
     pub text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_event_seq: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
 }
 
 /// 手动压缩时会话还在做别的（0.12 的 `command-compact` 的 busy）。
@@ -1221,25 +1299,24 @@ pub async fn compact_now(engine: &Arc<Engine>, session_id: &str) -> anyhow::Resu
         "command/run",
         json!({ "commandId": command_id, "name": "compact", "args": "", "source": { "kind": "user" } }),
     ))?;
-    let (kind, text, source_event_seq) = match session.start_maintenance() {
-        None => ("error", BUSY_TEXT.to_owned(), None),
+    let result = match session.start_maintenance() {
+        None => Err(Failure::Busy(BUSY_TEXT.into())),
         Some(mut cancel) => {
-            let outcome = manual(engine, &session, &command_id, &mut cancel).await;
+            let result = compact_idle(engine, &session, Some(&command_id), &mut cancel).await;
+            let cancelled = *cancel.borrow();
             finish_maintenance(engine, &session);
-            outcome
+            result.map_err(|failure| {
+                if cancelled {
+                    Failure::Cancelled
+                } else {
+                    failure
+                }
+            })
         }
     };
-    let mut done = json!({ "commandId": command_id, "kind": kind, "text": text });
-    if let Some(seq) = source_event_seq {
-        done["sourceEventSeq"] = seq.into();
-    }
-    session.record_one(Event::new("command/done", done))?;
-    Ok(CommandOutcome {
-        command_id,
-        kind,
-        text,
-        source_event_seq,
-    })
+    let outcome = command_outcome(command_id, result);
+    session.record_one(Event::new("command/done", json!(&outcome)))?;
+    Ok(outcome)
 }
 
 /// 放开维护占用的会话（手动压缩、插件的维护任务）：期间排进队列的发送接着跑，否则进行中的 Goal 接着排下一轮（同驱动回到空闲时）。
@@ -1273,16 +1350,14 @@ async fn compact_idle(
         .map(Some)
 }
 
-/// 手动压缩本身，结局按 0.12 的 `command-compact` 的措辞。
-async fn manual(
-    engine: &Engine,
-    session: &LiveSession,
-    command_id: &str,
-    cancel: &mut watch::Receiver<bool>,
-) -> (&'static str, String, Option<u64>) {
-    let result = compact_idle(engine, session, Some(command_id), cancel).await;
+/// 命令结果不透传服务商的响应体。界面按结构化字段翻译，文本供旧客户端和命令行诊断。
+fn command_outcome(
+    command_id: String,
+    result: Result<Option<Compacted>, Failure>,
+) -> CommandOutcome {
+    let failure = result.as_ref().err();
     let error = |text: &str| ("error", text.to_owned(), None);
-    match result {
+    let (kind, text, source_event_seq) = match &result {
         Ok(None) => ("success", "No compactable history yet.".into(), None),
         Ok(Some(compacted)) => (
             "success",
@@ -1293,7 +1368,9 @@ async fn manual(
             ),
             Some(compacted.summary_seq),
         ),
-        Err(_) if *cancel.borrow() => error("Compaction cancelled."),
+        Err(failure @ (Failure::Request { .. } | Failure::ImagesOverBudget { .. })) => {
+            error(&failure.request_description())
+        }
         Err(Failure::Busy(_)) => error(BUSY_TEXT),
         Err(Failure::Cancelled) => error("Compaction cancelled."),
         Err(Failure::Changed(_)) => error(
@@ -1305,6 +1382,14 @@ async fn manual(
         Err(_) => error(
             "Compaction could not produce a useful summary. The attempt is recorded in the session log.",
         ),
+    };
+    CommandOutcome {
+        command_id,
+        kind,
+        text,
+        source_event_seq,
+        error_code: failure.and_then(Failure::event_code).map(str::to_owned),
+        status: failure.and_then(Failure::status),
     }
 }
 
@@ -1443,6 +1528,21 @@ impl CompactionApi for Service {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn cancelling_compaction_during_backoff_stops_the_retry() {
+        let (stop, mut cancel) = watch::channel(false);
+        let failure = Failure::Request {
+            error: LlmError::new(ErrorCode::Timeout, "timeout"),
+            retry_delay_ms: Some(500.0),
+        };
+        let wait = wait_for_retry("test", failure, 0, &mut cancel);
+        tokio::pin!(wait);
+        // 用暂停的时钟确认已进入退避，再发停止信号，不靠真实等待和调度时序。
+        assert!(futures::poll!(&mut wait).is_pending());
+        stop.send(true).unwrap();
+        assert!(matches!(wait.await, Err(Failure::Cancelled)));
+    }
 
     #[test]
     fn spec_matches_0_12_defaults() {

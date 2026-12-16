@@ -829,8 +829,8 @@ export type ChatItem =
     }
   /** 模型写下的待办清单（todo_write）。 */
   | { type: "todoList"; id: string; todos: ChatTodo[]; status: ChatItemStatus }
-  /** 上下文压缩；失败时原因在 `error`。 */
-  | { type: "contextCompaction"; id: string; status?: ChatItemStatus; error?: { message?: string } | null }
+  /** 自动压缩的失败原因随工具行展示；手动压缩由消息的终态错误展示。 */
+  | { type: "contextCompaction"; id: string; status?: ChatItemStatus; error?: Extract<ChatErrorInfo, { type: "compaction" }> | null }
 
 /** 模型向用户提的单个问题。 */
 export interface UserInputQuestion {

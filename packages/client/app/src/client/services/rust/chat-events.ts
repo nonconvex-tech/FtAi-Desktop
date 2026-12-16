@@ -14,7 +14,7 @@ import type { McpAppResultMeta } from "@/types/host/mcp";
 import type { FtshareAuthMode, FtshareLimitKind, FtshareLimitNotice } from "@/types/host/data-sources";
 import type { ChatRequestUsage, ChatStreamEvent } from "@/services/chat.service";
 import type { ChatGoal, ChatItem, ChatTodo, JsonValue, ToolInputStreamState, TurnUsage } from "@/types";
-import { failureError } from "@/lib/chat-error";
+import { failureError, type ChatErrorInfo } from "@/lib/chat-error";
 import { logger } from "@/lib/logger";
 import { browserScreenshotAttachmentUrl } from "@/lib/chat-browser-activity";
 import { dataToolKindOfName, isSubAgentToolName } from "@/lib/chat-task";
@@ -687,13 +687,26 @@ export function invokedSkillName(source: { kind: string }): string | undefined {
   return typeof name === "string" ? name : undefined;
 }
 
-/** 上下文压缩在界面上的卡片；id 是宿主的压缩 id。 */
-export function compactionItem(id: string, error: string | undefined, done: boolean): ChatItem {
+/** 手动命令的实时结果和压缩记录共用错误模型。旧会话可能存有整页网关 HTML，不带到界面或复制详情里。 */
+export function compactionError(event: SessionEvent<"compaction/end" | "command/done">): Extract<ChatErrorInfo, { type: "compaction" }> {
+  const { errorCode, status } = event.data;
+  const text = (event.type === "command/done" ? event.data.text : event.data.error)?.trim() ?? "";
+  return {
+    type: "compaction",
+    message: /^<|<(?:!doctype\s+html|html|head|body|title)\b/i.test(text) ? "" : text,
+    ...(errorCode === undefined ? {} : { code: errorCode }),
+    ...(status === undefined ? {} : { status }),
+  };
+}
+
+/** 手动压缩已有独立的终态错误卡片；自动压缩只在工具行里说明失败原因，不中止所在轮次。 */
+export function compactionItem(event: SessionEvent<"compaction/start" | "compaction/end">): Extract<ChatItem, { type: "contextCompaction" }> {
+  const failed = event.type === "compaction/end" && (event.data.error !== undefined || event.data.errorCode !== undefined);
   return {
     type: "contextCompaction",
-    id,
-    status: !done ? "inProgress" : error === undefined ? "completed" : "failed",
-    error: error === undefined ? null : { message: error },
+    id: event.data.compactionId,
+    status: event.type === "compaction/start" ? "inProgress" : failed ? "failed" : "completed",
+    error: failed && event.data.turn !== null ? compactionError(event) : null,
   };
 }
 
@@ -1143,7 +1156,7 @@ export class RunTranslator {
       // 轮次中的自动压缩显示在这一轮的回复里；手动压缩（turn 为 null）由压缩流处理
       case "compaction/start":
         if (event.data.turn === null || event.data.turn !== this.turn) break;
-        events.push({ type: "tool-lifecycle", event: { stage: "started", item: compactionItem(event.data.compactionId, undefined, false) } });
+        events.push({ type: "tool-lifecycle", event: { stage: "started", item: compactionItem(event) } });
         break;
       // 摘要请求不带轮次：手动压缩在两轮之间，这时没有进行中的轮次
       case "compaction/summary":
@@ -1151,7 +1164,7 @@ export class RunTranslator {
         break;
       case "compaction/end":
         if (event.data.turn === null || event.data.turn !== this.turn) break;
-        events.push({ type: "tool-lifecycle", event: { stage: "completed", item: compactionItem(event.data.compactionId, event.data.error, true) } });
+        events.push({ type: "tool-lifecycle", event: { stage: "completed", item: compactionItem(event) } });
         break;
       case "turn/end":
         if (event.data.turn !== this.turn) break;

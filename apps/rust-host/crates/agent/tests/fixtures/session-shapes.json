@@ -458,7 +458,9 @@
   "command/done.data<kind=error>": {
    "keys": [
     "commandId",
+    "errorCode",
     "kind",
+    "status",
     "text"
    ],
    "required": [
@@ -534,7 +536,9 @@
    "keys": [
     "compactionId",
     "error",
+    "errorCode",
     "sourceCommandId",
+    "status",
     "turn"
    ],
    "required": [
@@ -2126,6 +2130,8 @@
   "assistant/message.surfaceOp: string",
   "assistant/message.time: number",
   "command/done.data<kind=error>.commandId: string",
+  "command/done.data<kind=error>.errorCode: string",
+  "command/done.data<kind=error>.status: number",
   "command/done.data<kind=error>.text: string",
   "command/done.data<kind=success>.commandId: string",
   "command/done.data<kind=success>.sourceEventSeq: number",
@@ -2139,7 +2145,9 @@
   "command/run.time: number",
   "compaction/end.data.compactionId: string",
   "compaction/end.data.error: string",
+  "compaction/end.data.errorCode: string",
   "compaction/end.data.sourceCommandId: string",
+  "compaction/end.data.status: number",
   "compaction/end.data.turn: null",
   "compaction/end.data.turn: number",
   "compaction/end.seq: number",

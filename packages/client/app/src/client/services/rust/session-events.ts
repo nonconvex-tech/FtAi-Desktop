@@ -158,7 +158,7 @@ export interface SessionEventMap {
   "session/end-seed": { inherited?: true };
   /** 上下文压缩的开始与结束；`turn` 为 null 是两轮之间手动发起的。 */
   "compaction/start": { compactionId: string; sourceCommandId?: string; turn: number | null };
-  "compaction/end": { compactionId: string; sourceCommandId?: string; turn: number | null; error?: string };
+  "compaction/end": { compactionId: string; sourceCommandId?: string; turn: number | null; error?: string; errorCode?: string; status?: number };
   /** 压缩的摘要请求：用的模型与用量（摘要正文等界面不读）。 */
   "compaction/summary": { compactionId: string; provider?: string; model?: string; usage?: TokenUsage };
   /** 模型请求失败后安排了一次重试；`always` 是不限次数地重试，没有上限。 */
@@ -166,7 +166,7 @@ export interface SessionEventMap {
     & ({ mode: "normal"; maxRetries: number } | { mode: "always" });
   /** 斜杠命令开始执行与执行完，按 `commandId` 配对。 */
   "command/run": { commandId: string; name: string; args?: string; source: string };
-  "command/done": { commandId: string; kind: "success" | "error"; text?: string; sourceEventSeq?: number };
+  "command/done": { commandId: string; kind: "success" | "error"; text?: string; sourceEventSeq?: number; errorCode?: string; status?: number };
   /** 一次审批提问与它的结果，按 `id` 配对。 */
   "approval/asked": { id: string; toolName: string; callId?: string; reason?: string };
   "approval/decided": { id: string; outcome: ApprovalOutcome };
