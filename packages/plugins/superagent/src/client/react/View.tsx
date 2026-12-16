@@ -10,7 +10,7 @@ import {
   Tooltip, TooltipContent, TooltipTrigger, useFeatureActions, useMessages, useOpenInApp, useShellNotice,
 } from '@ftai/plugin-sdk/app'
 import { SessionChat, SessionStatusMark } from '@ftai/plugin-sdk-internal/app'
-import { IconChevronDown, IconSearch, IconSettings } from '@tabler/icons-react'
+import { IconCheck, IconChevronDown, IconSearch, IconSettings } from '@tabler/icons-react'
 import type { Mode, SetupView, TicketAction, TicketView } from '../../types.ts'
 import { FEATURE_ID, SettingsLoadState, SourcesGroup, useSettingsEditor } from './Settings.tsx'
 import { awaitsUser, groupOf, selectedTicket, sidebarList, sourceLabel, visibleTickets, type HostPort, type Runtime } from './runtime.ts'
@@ -199,6 +199,45 @@ function TicketSummary({ ticket, setup, messages }: { ticket: TicketView; setup:
 }
 
 /**
+ * 回复下面的选项（模型交回状态时给的，推荐的在前）：点一行选中，同一行右边出现「确认」，确认后当作用户发了这一条，
+ * 卡片随选项清掉而消失。也可以不点，直接在输入框里回复。换了一组选项时选中清空。
+ */
+function ReplyOptions({ ticket, host, messages }: { ticket: TicketView; host: HostPort; messages: MessageScope }) {
+  const { t } = useMessages(messages)
+  const { showNotice } = useShellNotice()
+  const options = ticket.options ?? []
+  const [picked, setPicked] = useState<number | null>(null)
+  const [busy, setBusy] = useState(false)
+  const key = options.join('\n')
+  useEffect(() => { setPicked(null) }, [key])
+  async function confirm(index: number) {
+    setBusy(true)
+    try {
+      await host.ticketAnswer(ticket.id, index)
+    } catch {
+      showNotice('error', t('ticket.actionFailed'))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return <div role="radiogroup" aria-label={t('ticket.optionsLabel')} className="mt-3 max-w-lg overflow-hidden rounded-xl border border-border bg-card text-sm">
+    {options.map((option, index) => {
+      const on = picked === index
+      return <div key={option} className={'flex min-h-10 items-center gap-2.5 px-3.5 py-1.5'+(index ? ' border-t border-border' : '')+(on ? ' bg-primary/5' : '')}>
+        <button type="button" role="radio" aria-checked={on} className="flex min-w-0 flex-1 items-center gap-2.5 py-0.5 text-left" onClick={() => setPicked(index)}>
+          <span aria-hidden="true" className={'flex size-4.5 flex-none items-center justify-center rounded-full text-xs tabular-nums '+(on ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground')}>
+            {on ? <IconCheck className="size-3" /> : index + 1}
+          </span>
+          <span className={'min-w-0 flex-1 break-words'+(on ? ' font-medium' : '')}>{option}</span>
+        </button>
+        {on ? <Button size="xs" disabled={busy} onClick={() => { void confirm(index) }}>{t('ticket.confirm')}</Button>
+          : index === 0 && <span className="text-xs text-muted-foreground">{t('ticket.recommended')}</span>}
+      </div>
+    })}
+  </div>
+}
+
+/**
  * 中断标记后面的「继续」：上一轮没交回状态就停了（应用退出、被停止）的工单才有，点了给会话发一条继续消息。暂停时灰掉。
  */
 function ResumeLink({ ticket, host, setup, messages }: { ticket: TicketView; host: HostPort; setup: SetupView | undefined; messages: MessageScope }) {
@@ -211,14 +250,15 @@ function ResumeLink({ ticket, host, setup, messages }: { ticket: TicketView; hos
 
 /**
  * 工单会话：已结束的顶上是结束横条；下面是应用画的会话（`view.session` 托管的那条）。出处不另起一行：开头的工单摘要里有
- * （谁 · 来源 · 在哪 · 时间与正文）。中断了的在最后的中断标记后面给「继续」。
+ * （谁 · 来源 · 在哪 · 时间与正文）。中断了的在最后的中断标记后面给「继续」；交回状态时给了选项的，画在最后一条回复下面。
  */
 function TicketChat({ ticket, host, setup, messages }: { ticket: TicketView; host: HostPort; setup: SetupView | undefined; messages: MessageScope }) {
   const resumable = !!ticket.interrupted && (ticket.status === 'blocked' || ticket.status === 'waiting' || ticket.status === 'ready')
   return <div className="flex h-full min-h-0 flex-col">
     {groupOf(ticket.status) === 'ended' && <EndedBar ticket={ticket} host={host} messages={messages} />}
     <div className="min-h-0 flex-1"><SessionChat header={<TicketSummary ticket={ticket} setup={setup} messages={messages} />}
-      interruptedAction={resumable ? <ResumeLink ticket={ticket} host={host} setup={setup} messages={messages} /> : undefined} /></div>
+      interruptedAction={resumable ? <ResumeLink ticket={ticket} host={host} setup={setup} messages={messages} /> : undefined}
+      replyFooter={ticket.options?.length && groupOf(ticket.status) === 'needsMe' ? <ReplyOptions ticket={ticket} host={host} messages={messages} /> : undefined} /></div>
   </div>
 }
 

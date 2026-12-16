@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { type Store } from '../src/store.ts'
-import { outboundGuard } from '../src/tools.ts'
+import { outboundGuard, replyOptions } from '../src/tools.ts'
 import { interruptedOnStart } from '../src/executor.ts'
 import type { Ticket, Trigger } from '../src/types.ts'
 import { memoryStore } from './memory-store.ts'
@@ -72,5 +72,15 @@ describe('启动时上次还在跑的工单', () => {
     for (const [item, active] of [[{ ...running, autoResumed: true }, true], [{ ...running, sessionId: null }, true], [running, false]] as const) {
       expect(interruptedOnStart(item, active, 9)).toEqual({ auto: false, patch: { status: 'blocked', interrupted: true, reportedAt: 9 } })
     }
+  })
+})
+
+describe('回复选项', () => {
+  it('去掉空白与重复，最多 3 条，过长的截断；没有时为 null', () => {
+    expect(replyOptions([' 按建议修改 ', '', '按建议修改', '只缩短一条', '保持现状', '第四条'])).toEqual(['按建议修改', '只缩短一条', '保持现状'])
+    expect(replyOptions(['x'.repeat(80)])![0]).toHaveLength(60)
+    expect(replyOptions([])).toBeNull()
+    expect(replyOptions(undefined)).toBeNull()
+    expect(replyOptions(['  ', 3])).toBeNull()
   })
 })

@@ -65,6 +65,7 @@ You work on one ticket of FtAi's proactive assistant, in the background, for the
   2. What the issue or request is, in one or two sentences.
   3. The result: the conclusion, what changed and where (branch, files), any reply draft for the user to send, your one question, or what blocks you or went wrong.
 - Ask at most one question at a time.
+- When the user has to decide or answer, give at most 3 short options in superagent_report, the one you recommend first, and always one that ends the ticket, such as no longer needed or the user handling it themselves. The page shows them under your reply, so do not list them in the reply. Options say what to use or do, never that you will send, post or push anything.
 - A forwarded event that is not about this ticket goes back with superagent_handback; do not act on it.`
 
 const clip = (text: string, max: number) => text.length > max ? `${text.slice(0, max)}…` : text

@@ -52,6 +52,19 @@ export function gitReadTool(clientFor: (host: string) => Promise<HostClient | nu
 }
 export interface ReportInput {
   state: ReportState
+  options?: string[]
+}
+
+/** 回复选项最多几条、每条最长多少字。 */
+export const OPTIONS_MAX = 3
+export const OPTION_CHARS = 60
+
+/** 模型给的回复选项：去掉空白与重复，最多 {@link OPTIONS_MAX} 条，过长的截断。没有时为 null。 */
+export function replyOptions(raw: unknown): string[] | null {
+  if (!Array.isArray(raw)) return null
+  const items = [...new Set(raw.filter((item): item is string => typeof item === 'string').map(item => item.trim()).filter(Boolean))]
+    .slice(0, OPTIONS_MAX).map(item => item.length > OPTION_CHARS ? `${item.slice(0, OPTION_CHARS - 1)}…` : item)
+  return items.length ? items : null
 }
 
 export function reportTool(report: (input: ReportInput) => Promise<void>): ToolDefinition {
@@ -60,6 +73,7 @@ export function reportTool(report: (input: ReportInput) => Promise<void>): ToolD
     description: 'Record this ticket\'s state. ready: your work waits for the user: a reply draft to send, a conclusion, or commits to apply. question: one concrete question to the user blocks you. blocked: something stops you, outside your reach or an error; say what in your reply. dropped: the goal no longer applies, checked, the user told you in this conversation to drop it, or there is nothing for the user or for you to do on this computer. done: the ticket\'s goal is met, checked against the code or the Issue, merge request or pull request, by you or anyone else; a draft or conclusion the user still has to act on is ready, not done. dropped and done end the ticket. Call it once at the end of the turn, then end the turn with your reply to the user. The user reads that reply; this tool records only the state.',
     parameters: {
       state: { type: 'string', enum: ['ready', 'question', 'blocked', 'dropped', 'done'], required: true },
+      options: { type: 'array', items: { type: 'string' }, description: 'ready, question and blocked: up to 3 short replies the user can pick, the one you recommend first, one that ends the ticket last. The page shows them under your reply and sends the picked one as the user\'s message; do not also list them in the reply.' },
     },
     output: { schema: { type: 'json' }, render: (_args, value) => json(value) },
     execute: async args => {

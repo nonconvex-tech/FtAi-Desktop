@@ -126,6 +126,8 @@ export interface Ticket {
   interrupted?: boolean
   /** 因应用退出中断后已自动续过一次：再中断就不自动续，交给用户。交回状态时清掉。 */
   autoResumed?: boolean
+  /** 模型交回状态时给的回复选项（推荐的在前）：页面画在回复下面，点了确认就当用户发了这一条。会话再跑起来时清掉。 */
+  options?: string[] | null
   id: string
   title: string
   status: TicketStatus

@@ -483,6 +483,17 @@ export class Superagent extends TypertRemoteService {
     }
   }
 
+  /** 页面上点选并确认的回复选项（`index` 是工单 `options` 里的下标）；选项已变或状态不对时报 `superagent/action-failed`。 */
+  @Remote
+  async ticketAnswer(id: string, index: number): Promise<void> {
+    const executor = await this.executor
+    try {
+      await executor.answer(id, index)
+    } catch (error) {
+      throw new RemoteError('superagent/action-failed', String(error instanceof Error ? error.message : error), { action: 'answer' })
+    }
+  }
+
   /**
    * 设置与能勾选的仓库（已登记的工作区）。只带本机就有的，页面拿到就画：要联网的两样不在这里等——
    * 托管地址的连接状态在推给页面的状态里，这里只顺手重校一次（变了随状态推过去）；默认模型由 {@link defaultModels} 另取。

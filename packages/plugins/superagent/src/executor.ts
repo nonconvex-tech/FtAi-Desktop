@@ -20,7 +20,7 @@ import type { HostClient } from './sources/hosting.ts'
 import { state, type Store } from './store.ts'
 import { commitAll, currentBranch, isDirty, pruneWorktrees, removeWorktreeKeepBranch, switchBase, unmergedCommits } from './git.ts'
 import { RETRY_MS } from './eval.ts'
-import { gitReadTool, handbackTool, outboundGuard, reportTool, sourceOffGuard, switchBaseTool, type ReportInput } from './tools.ts'
+import { gitReadTool, handbackTool, outboundGuard, replyOptions, reportTool, sourceOffGuard, switchBaseTool, type ReportInput } from './tools.ts'
 import type { Ticket, TicketStatus, Trigger } from './types.ts'
 
 /** 工单会话的权限预设：「替我审批」，审批请求交给审查者，后台运行时不停下来等人。 */
@@ -206,7 +206,7 @@ export class Executor {
     const entry = [...this.tickets.entries()].find(([, ticket]) => ticket.sessionId === sessionId && isLive(ticket))
     if (!entry || this.active.has(entry[0])) return
     const [id, ticket] = entry
-    if (status === 'running' && NEEDS_ME.includes(ticket.status)) await this.update(id, { status: 'running', interrupted: false })
+    if (status === 'running' && NEEDS_ME.includes(ticket.status)) await this.update(id, { status: 'running', interrupted: false, options: null })
     else if (status === 'idle' && ticket.status === 'running') await this.update(id, { status: 'blocked', reportedAt: Date.now(), interrupted: true })
   }
 
@@ -285,7 +285,10 @@ export class Executor {
   private async report(id: string, input: ReportInput): Promise<void> {
     const ticket = this.tickets.get(id)
     if (!ticket || !isLive(ticket)) throw new Error('This ticket has ended; do not continue it.')
-    await this.update(id, { status: REPORT_STATUS[input.state], reportedAt: Date.now(), interrupted: false, autoResumed: false })
+    const status = REPORT_STATUS[input.state]
+    // 选项只给还要用户处理的状态；结束了的不留
+    const options = NEEDS_ME.includes(status) ? replyOptions(input.options) : null
+    await this.update(id, { status, reportedAt: Date.now(), interrupted: false, autoResumed: false, options })
   }
 
   /** 退回一个转来的事件：重新评估，不再转给这个工单。 */
@@ -376,6 +379,19 @@ export class Executor {
       if (message.source?.kind === 'superagent-ticket' && message.content.some(part => part.type === 'text' && part.text === RESUME_INPUT)) await owned.agent.inbox.remove(message.id)
     }
     await owned.agent.followup(createUserMessage({ content: [{ type: 'text', text: RESUME_INPUT }], source: { kind: 'superagent-ticket' } }))
+  }
+
+  /**
+   * 页面上点选并确认的回复选项：当作用户在会话里发了这一条（同用户自己打字，不经排队、不占执行位置，`onStatus` 跟着改状态）。
+   * 暂停时也能发，同用户在已有对话里自行回复。先清掉选项，免得连点发两次。
+   */
+  async answer(id: string, index: number): Promise<void> {
+    const ticket = this.tickets.get(id)
+    const text = ticket?.options?.[index]
+    if (!ticket || !text || !NEEDS_ME.includes(ticket.status) || !ticket.sessionId || this.active.has(id)) throw new Error(`ticket ${id} cannot answer`)
+    await this.update(id, { options: null })
+    const owned = await this.session(ticket)
+    await owned.agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
   }
 
   async dismiss(id: string): Promise<void> { await this.transition(id, ['suggested'], { status: 'dismissed' }); await this.finalize(id) }
