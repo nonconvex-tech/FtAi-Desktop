@@ -86,6 +86,7 @@
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-info: var(--info);
+  --color-market-report-accent: var(--market-report-accent);
   /* 状态指示灯专用色：小圆点与图标角标用明快色阶，与需要保证浅底对比度的文本语义色分离 */
   --color-status-online: var(--status-online);
   --color-status-pending: var(--status-pending);
@@ -512,6 +513,7 @@
   --market-overlay-6: #4a5b7a;
   /* 分时均价线取调色板第 1 色（分时图上没有均线，不撞色）。 */
   --market-vwap: var(--market-line-1);
+  --market-report-accent: var(--primary);
   /* KLineChart 画线图形与文字输入框的边框色。 */
   --market-drawing: #315ac9;
   /* K 线顶部的事件标记（除权除息等）：橙色小方块配白字。 */
@@ -708,6 +710,7 @@
   --success-foreground: oklch(0.2 0 0);
   --warning: oklch(0.879 0.169 91.605);
   --info: oklch(0.809 0.105 251.813);
+  --market-report-accent: var(--info);
   /* 状态指示灯（深色版；idle 取不透明中灰，在半透明深灰与纯黑侧栏上均清晰且不透底层线条） */
   --status-online: oklch(0.792 0.185 150.5);
   --status-pending: oklch(0.828 0.169 84.429);

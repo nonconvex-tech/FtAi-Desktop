@@ -253,11 +253,6 @@
   background: var(--watchlist-depth-bid-bar);
 }
 
-/* 净利润/营收柱图微圆角顶帽 */
-.watchlist-profit-bar {
-  border-radius: 4px 4px 0 0;
-}
-
 /* 个股详情底部指标 Dock */
 .watchlist-detail-option-dock {
   margin-top: 0.25rem;

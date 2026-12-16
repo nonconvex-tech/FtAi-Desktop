@@ -1,3 +1,4 @@
+import { ReportMatrix } from "./ReportMatrix.tsx";
 type RetryKey = "info" | "description" | "reports" | "related" | "dividends";
 import { marketStatusOf } from "./runtime.ts";
 import { Fragment, useMemo, useState, useId, type ReactNode } from "react";
@@ -50,9 +51,9 @@ import {
   MAX_INDICATOR_PERIODS,
   mergeIntraday,
   priorYearReport,
-  profitBars,
   range52w,
   RANGE_FIELDS,
+  matrixReports,
   reportPeriodLabel,
   reportType,
   toLots,
@@ -63,7 +64,6 @@ import {
   type AsideField,
   type Block,
   type BlockStatus,
-  type ProfitBar,
   type Range52w,
 } from "../components/watchlist-financials.ts";
 import {
@@ -943,6 +943,7 @@ function DetailAsideBody(props: DetailAsideProps) {
   );
   const infoData = props.info.status === "ready" ? props.info.data : undefined;
   const reportData = props.reports.data ?? [];
+  const validMatrixReports = matrixReports(reportData);
   // 相关股票（指数为成分股）表的排序只在本表内。
   const [relatedSort, setRelatedSort] = useState<RelatedSort | null>(null);
   const locale = messages.locale();
@@ -980,14 +981,8 @@ function DetailAsideBody(props: DetailAsideProps) {
           report: undefined,
         }));
   })();
-  const bars = profitBars(reportData);
   // 财报按报告期降序，首位即最新披露的一期。
   const disclosureReport = reportData[0];
-  const chartMax = Math.max(
-    0,
-    ...bars.map((bar) => Math.abs(parseWatchlistNumber(bar[chartMetric]) ?? 0)),
-  );
-
   // 标题栏按钮的失败提示单独放在标题下，不借相关股票那一处（它在「基本」Tab 里，切到别的 Tab 时看不见）。
   const [headerMutationMessage, setHeaderMutationMessage] = useState<
     string | null
@@ -1065,28 +1060,6 @@ function DetailAsideBody(props: DetailAsideProps) {
     ...fieldRows(RANGE_FIELDS),
     ...range52wRows(mergedRange52w, t, formatWatchlistValue),
   ];
-
-  function barValue(bar: ProfitBar): number | null {
-    return parseWatchlistNumber(bar[chartMetric]);
-  }
-
-  // 预测柱画满高度、只靠虚线边框区分；其余柱按数值占最大绝对值的比例。
-  function barHeight(bar: ProfitBar): string {
-    if (bar.kind === "forecast") return "100%";
-    const value = barValue(bar);
-    return `${value === null || chartMax === 0 ? 0 : (Math.abs(value) / chartMax) * 100}%`;
-  }
-
-  function barClass(bar: ProfitBar): string {
-    if (bar.kind === "forecast")
-      return "border border-dashed border-border";
-    if ((barValue(bar) ?? 0) < 0) return "bg-market-down";
-    return bar.kind === "interim" ? "bg-primary/50" : "bg-primary";
-  }
-
-  function barTitle(bar: ProfitBar): string {
-    return formatWatchlistValue(bar[chartMetric], "compact");
-  }
 
   function disclosureYoy(report: FinancialReport): number | null {
     return yoy(
@@ -1379,37 +1352,8 @@ function DetailAsideBody(props: DetailAsideProps) {
                         ))}
                       </tbody>
                     </table>
-                  ) : section === "profitChart" && bars.length ? (
-                    <div className="text-xs tabular-nums">
-                      <div className="flex h-22 items-end gap-1.5 border-b border-border-subtle pb-0.5">
-                        {bars.map((bar) => (
-                          <div
-                            key={bar.reporting_period}
-                            className="flex h-full min-w-0 flex-1 items-end justify-center"
-                          >
-                            <div
-                              title={barTitle(bar)}
-                              className={cn(
-                                "watchlist-profit-bar w-full max-w-7",
-                                barClass(bar),
-                              )}
-                              style={{ height: barHeight(bar) }}
-                            ></div>
-                          </div>
-                        ))}
-                      </div>
-                      {/* 单行年份坐标（如 21 / 22 / 26Q3 / 27E），避免在窄列中拆成上下两行碎字。 */}
-                      <div className="mt-1.5 flex gap-1.5 text-xs text-muted-foreground">
-                        {bars.map((bar) => (
-                          <span
-                            key={bar.reporting_period}
-                            className="min-w-0 flex-1 truncate text-center"
-                          >
-                            {`${bar.label}${bar.suffix}`}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
+                  ) : section === "profitChart" && validMatrixReports.length ? (
+                    <ReportMatrix key={symbol} reports={validMatrixReports} metric={chartMetric} />
                   ) : section === "profitChart" ? (
                     <div className="py-4 text-center text-xs text-muted-foreground">
                       {t("detail.empty")}
