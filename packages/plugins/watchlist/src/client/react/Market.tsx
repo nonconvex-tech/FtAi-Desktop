@@ -124,9 +124,9 @@ const HEAT_TIERS: Partial<Record<MarketColumnId, readonly [number, number]>> = {
   ytd: MARKET_PERIOD_HEAT_TIERS.day20,
 };
 
-function resolveColumnDefs(columns: readonly MarketColumnId[]) {
-  let left = 0,
-    fixedLeft = 0;
+function resolveColumnDefs(columns: readonly MarketColumnId[], offset: number) {
+  let left = offset,
+    fixedLeft = offset;
   return columns.map((id) => {
     const width = COLUMN_WIDTHS[id] ?? NUMERIC_COLUMN_WIDTH,
       fixed = FIXED_COLUMNS.has(id) && fixedLeft === left,
@@ -167,6 +167,7 @@ function relativeOffsetTop(el: HTMLElement, ancestor: HTMLElement): number {
 
 /** 约 500 行的表：实时报价只替换变了的行，其余行靠 memo 跳过重绘。 */
 const MarketRow = memo(function MarketRow({
+  ordinal,
   symbol,
   info,
   defs,
@@ -176,6 +177,7 @@ const MarketRow = memo(function MarketRow({
   onOpen,
 }: {
   symbol: string;
+  ordinal: number | undefined;
   info: SecurityInfo | null | undefined;
   defs: readonly ColumnDef[];
   selected: boolean;
@@ -226,6 +228,7 @@ const MarketRow = memo(function MarketRow({
       onClick={() => onSelect(symbol)}
       onDoubleClick={() => onOpen(symbol)}
     >
+      {ordinal !== undefined && <td className="watchlist-column-cell is-fixed left-0 px-1 tabular-nums text-muted-foreground">{ordinal}</td>}
       {defs.map((column) => (
         <td
           key={column.id}
@@ -318,7 +321,9 @@ function MarketTable({
     () => ({ t, ...createWatchlistFormat(messages) }),
     [messages, locale],
   );
-  const defs = useMemo(() => resolveColumnDefs(columns), [columns]);
+  const numbered = columns === INDEX_COLUMNS;
+  const ordinalWidth = numbered ? 2.5 : 0;
+  const defs = useMemo(() => resolveColumnDefs(columns, ordinalWidth), [columns, ordinalWidth]);
   const rows = useMemo(
     () =>
       presorted
@@ -326,7 +331,7 @@ function MarketTable({
         : sortMarketSymbols(symbols, sort, (symbol) => infos[symbol], locale),
     [presorted, symbols, sort, infos, locale],
   );
-  const tableWidth = `${defs.reduce((sum, column) => sum + column.width, 0)}rem`;
+  const tableWidth = `${defs.reduce((sum, column) => sum + column.width, ordinalWidth)}rem`;
   const tableRef = useRef<HTMLTableElement>(null);
   function setHeatColumn(id: MarketColumnId | null) {
     const el = tableRef.current;
@@ -432,12 +437,14 @@ function MarketTable({
       onPointerLeave={() => setHeatColumn(null)}
     >
       <colgroup>
+        {numbered && <col style={{ width: `${ordinalWidth}rem` }} />}
         {defs.map((column) => (
           <col key={column.id} style={{ width: `${column.width}rem` }} />
         ))}
       </colgroup>
       <thead className="watchlist-sticky-head text-xs text-muted-foreground">
         <tr>
+          {numbered && <th scope="col" className="watchlist-column-cell is-fixed left-0 px-1 text-left font-medium">{t("columns.index")}</th>}
           {defs.map((column) => {
             const active = sort?.column === column.id;
             return (
@@ -492,12 +499,13 @@ function MarketTable({
       <tbody>
         {topSpacer > 0 && (
           <tr aria-hidden="true" data-virtual-spacer="top">
-            <td colSpan={defs.length} style={{ height: topSpacer, padding: 0, border: 0 }} />
+            <td colSpan={defs.length + Number(numbered)} style={{ height: topSpacer, padding: 0, border: 0 }} />
           </tr>
         )}
-        {renderedRows.map((symbol) => (
+        {renderedRows.map((symbol, index) => (
           <MarketRow
             key={symbol}
+            ordinal={numbered ? start + index + 1 : undefined}
             symbol={symbol}
             info={infos[symbol]}
             defs={defs}
@@ -509,7 +517,7 @@ function MarketTable({
         ))}
         {bottomSpacer > 0 && (
           <tr aria-hidden="true" data-virtual-spacer="bottom">
-            <td colSpan={defs.length} style={{ height: bottomSpacer, padding: 0, border: 0 }} />
+            <td colSpan={defs.length + Number(numbered)} style={{ height: bottomSpacer, padding: 0, border: 0 }} />
           </tr>
         )}
       </tbody>

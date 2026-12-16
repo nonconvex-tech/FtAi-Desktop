@@ -18,7 +18,7 @@
   --watchlist-toolbar-control-size: 28px;
   --watchlist-toolbar-search-icon-width: var(--watchlist-toolbar-control-size);
   --watchlist-group-bar-height: 32px;
-  /* 自选列表左内距：并入代码列宽（见 WATCHLIST_BASE_COLUMN_WIDTHS），随 sticky 列固定。 */
+  /* 自选列表左内距由首列承担（勾选、序号或代码列），随 sticky 列固定。 */
   --watchlist-list-inset: 12px;
   --watchlist-column-resize-hit: 8px;
   /* 表格层级：拖动列 < 固定列 < 冻结表头 < 拖动表头 < 固定列表头，固定列盖住横向滚动内容，表头盖住滚上来的行。 */

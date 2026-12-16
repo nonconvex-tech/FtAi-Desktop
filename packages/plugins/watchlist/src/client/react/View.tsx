@@ -145,6 +145,8 @@ function columnSortKey(column: ListColumn): WatchlistSortKey | null {
  * 批量管理的勾选列宽：首列另有 `--watchlist-list-inset` 与 5px 的左内距（12 + 5），再放 16px 的框和 5px 右内距，取整为 40。
  */
 const SELECT_COLUMN_WIDTH = 40;
+// 普通列表的序号列还要容纳首列左内距，给中文标题和多位序号留足空间。
+const ORDINAL_COLUMN_WIDTH = 56;
 const isInterval = (value: string): value is (typeof INTERVALS)[number] =>
   (INTERVALS as readonly string[]).includes(value);
 /** 列表行只需要代码与名称：顺序或名称变了才重渲染整张表，报价变化由各行自己订阅。 */
@@ -713,16 +715,18 @@ export function createView(env: Environment) {
       showOverlay,
       messages.locale(),
     ]);
-    const selectExtra = selecting ? SELECT_COLUMN_WIDTH : 0;
-    // 列几何只随列布局版本与勾选列变：表头与各行共用一份，行的 memo 才不被每次渲染的新对象打破。
+    const numbered = view.preset === "list";
+    const ordinalLeft = selecting ? SELECT_COLUMN_WIDTH : 0;
+    const leadingWidth = ordinalLeft + (numbered ? ORDINAL_COLUMN_WIDTH : 0);
+    // 列几何只随列布局版本与前置列变：表头与各行共用一份，行的 memo 才不被每次渲染的新对象打破。
     const geometry = useMemo<ListGeometry>(() => {
       const columns = layout.columns(),
         active = layout.active();
       const style = (column: ListColumn) => {
         const value = layout.style(column);
-        // 勾选列钉在最左，原有固定列的 sticky 偏移整体右移一个勾选列宽。
-        return selectExtra && column.fixed && value["left"]
-          ? { ...value, left: `${parseFloat(value["left"]) + selectExtra}px` }
+        // 勾选列和序号列依次钉在左侧，其余固定列整体右移。
+        return leadingWidth && column.fixed && value["left"]
+          ? { ...value, left: `${parseFloat(value["left"]) + leadingWidth}px` }
           : value;
       };
       const className = (column: ListColumn) =>
@@ -743,13 +747,14 @@ export function createView(env: Environment) {
         ].join(" ");
       return {
         columns,
+        ordinalLeft,
         style: Object.fromEntries(columns.map((column) => [column.id, style(column)])),
         className: Object.fromEntries(
           columns.map((column) => [column.id, className(column)]),
         ),
         gesture: active !== null,
       };
-    }, [layout, layoutVersion, selectExtra]);
+    }, [layout, layoutVersion, leadingWidth, ordinalLeft]);
     // 行的回调引用保持稳定（只用 setState 与 ref），否则每次整页渲染都会让全部行重渲染。
     const toggleSelected = useCallback(
       (symbol: string) =>
@@ -914,12 +919,13 @@ export function createView(env: Environment) {
             onPointerLeave={() => setHeatColumn(null)}
             className="watchlist-list-table table-fixed border-collapse text-sm"
             style={{
-              width: layout.totalWidth() + selectExtra,
-              minWidth: layout.totalWidth() + selectExtra,
+              width: layout.totalWidth() + leadingWidth,
+              minWidth: layout.totalWidth() + leadingWidth,
             }}
           >
             <colgroup>
               {selecting && <col style={{ width: SELECT_COLUMN_WIDTH }} />}
+              {numbered && <col style={{ width: ORDINAL_COLUMN_WIDTH }} />}
               {columns.map((column) => (
                 <col
                   key={column.id}
@@ -943,6 +949,7 @@ export function createView(env: Environment) {
                     />
                   </th>
                 )}
+                {numbered && <th scope="col" className="watchlist-column-cell is-fixed px-1 text-left font-medium" style={{ left: geometry.ordinalLeft }}>{t("columns.index")}</th>}
                 {columns.map((column) => (
                   <th
                     key={column.id}
@@ -1022,6 +1029,7 @@ export function createView(env: Environment) {
                         style={{ left: 0 }}
                       />
                     )}
+                    {numbered && <td />}
                     {columns.map((col) => (
                       <td
                         key={col.id}
@@ -1041,7 +1049,7 @@ export function createView(env: Environment) {
               ) : state.error ? (
                 <tr>
                   <td
-                    colSpan={columns.length + (selecting ? 1 : 0)}
+                    colSpan={columns.length + Number(selecting) + Number(numbered)}
                     className="overflow-hidden px-[5px] py-12 text-center"
                   >
                     <IconAlertCircle className="mx-auto size-8 text-destructive" />
@@ -1064,7 +1072,7 @@ export function createView(env: Environment) {
               ) : state.empty ? (
                 <tr>
                   <td
-                    colSpan={columns.length + (selecting ? 1 : 0)}
+                    colSpan={columns.length + Number(selecting) + Number(numbered)}
                     className="py-12 text-sm text-muted-foreground"
                   >
                     {/* 表格比可视区宽：提示钉在可视区左缘、按可视区宽度居中，否则会居中到滚动区外。 */}
@@ -1082,8 +1090,9 @@ export function createView(env: Environment) {
                   </td>
                 </tr>
               ) : (
-                sortedItems.map((item) => (
+                sortedItems.map((item, index) => (
                   <ListRow
+                    ordinal={numbered ? index + 1 : undefined}
                     key={item.symbol}
                     symbol={item.symbol}
                     layout={layout}

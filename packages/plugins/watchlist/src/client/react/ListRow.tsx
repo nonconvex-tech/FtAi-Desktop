@@ -30,6 +30,7 @@ export type ListLayout = ReturnType<typeof createWatchlistColumns<ListColumn>>;
 
 /** 列表这一刻的列几何：列序、每列的单元格样式与类名。由 View 按列布局版本与勾选列算一次，表头与各行共用。 */
 export interface ListGeometry {
+  ordinalLeft: number;
   columns: readonly ListColumn[];
   style: Readonly<Record<string, Record<string, string>>>;
   className: Readonly<Record<string, string>>;
@@ -58,6 +59,7 @@ interface ListRowProps {
   symbol: string;
   layout: ListLayout;
   geometry: ListGeometry;
+  ordinal: number | undefined;
   selecting: boolean;
   checked: boolean;
   batchDeleting: boolean;
@@ -74,6 +76,7 @@ export const ListRow = memo(function ListRow({
   symbol,
   layout,
   geometry,
+  ordinal,
   selecting,
   checked,
   batchDeleting,
@@ -154,6 +157,7 @@ export const ListRow = memo(function ListRow({
           />
         </td>
       )}
+      {ordinal !== undefined && <td className="watchlist-column-cell is-fixed px-1 tabular-nums text-muted-foreground" style={{ left: geometry.ordinalLeft }}>{ordinal}</td>}
       {geometry.columns.map((column, index) => {
         const value =
           column.kind === "detail"
