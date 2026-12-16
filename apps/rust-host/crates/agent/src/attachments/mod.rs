@@ -36,6 +36,7 @@ use tokio::io::AsyncWriteExt;
 pub use ftai_ext::{Dimensions, FileRef, ImageMediaType, ImageRef};
 pub use images::{IMAGE_LIMITS, ImageInput, ImageLimits, decode_image_base64};
 pub use names::file_leaf_name;
+pub use raster::sniff_image_media_type;
 pub use request::{RequestImage, TargetedImage};
 
 use durable::{Temporary, ensure_durable_directory};
@@ -104,10 +105,19 @@ impl AttachmentErrorCode {
     }
 }
 
+/// 图片格式错误的展示信息。只返回清洗后的文件名和已知格式，不回传本机路径、原始字节或解码器报错。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct ImageFailure {
+    pub name: Option<String>,
+    pub declared: Option<ImageMediaType>,
+    pub detected: Option<ImageMediaType>,
+}
+
 /// 附件失败（0.12 的 `AttachmentError`）：调用方按 `code` 分流；说明照抄 0.12，不含字节与本机路径。
 #[derive(Debug)]
 pub struct AttachmentError {
     pub code: AttachmentErrorCode,
+    pub(crate) image: Option<ImageFailure>,
     message: Cow<'static, str>,
     cause: Option<anyhow::Error>,
 }
@@ -123,6 +133,7 @@ impl AttachmentError {
     ) -> AttachmentError {
         AttachmentError {
             code,
+            image: None,
             message: message.into(),
             cause: None,
         }
@@ -143,6 +154,7 @@ impl AttachmentError {
     ) -> AttachmentError {
         AttachmentError {
             code,
+            image: None,
             message: message.into(),
             cause: Some(cause.into()),
         }

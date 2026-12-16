@@ -1,7 +1,7 @@
 //! read_image（0.12 的 `tool-fs` 的 read-image）：读一个 PNG、JPEG、WebP 或 GIF 文件，经附件服务准入、规范化后把图片本身交给
 //! 模型。说明、参数、各处的报错、给模型的文本与 `meta` 照搬。
 //!
-//! - 格式：有扩展名时按扩展名声明（不认识的扩展名直接拒绝），没有扩展名时按文件签名认；附件服务的完整解码说了算。
+//! - 格式：不认识的扩展名直接拒绝；支持的扩展名和无扩展名文件按签名认格式，附件服务的完整解码说了算。
 //! - 模型：当前路由没有明确声明收图时拒绝。比上传的检查更严，因为读出来模型看不了就没有意义。
 //! - 顺序同 0.12：先查路由，再定位、读文件、存图片，存下之后发 `fs/observed`（在）。
 
@@ -16,7 +16,9 @@ use serde_json::{Value, json};
 
 use super::{Call, Failure, file_path, regular_target};
 use crate::args;
-use crate::attachments::{ATTACHMENTS, AttachmentErrorCode, ImageInput, ImageRef};
+use crate::attachments::{
+    ATTACHMENTS, AttachmentErrorCode, ImageInput, ImageMediaType, ImageRef, sniff_image_media_type,
+};
 use crate::fs::FileSystem;
 use crate::registry::{ToolContent, ToolExecutor, ToolResult};
 use crate::remote::ENGINE;
@@ -127,12 +129,13 @@ async fn read_image(call: &Call<'_>, value: &Value) -> Result<ToolResult, Failur
             }
         })?;
     let shown = &target.display_path;
-    let Some(media_type) = declared.or_else(|| sniff_media_type(&data)) else {
+    // 与本地聊天附件一致：扩展名只作提示，避免把 .gif 后缀的 WebP 当成 GIF 送检。
+    let Some(media_type) = sniff_media_type(&data).or(declared) else {
         return Err(Failure::Plain(format!(
             "cannot read \"{shown}\": the file content is not a supported image format; read_image accepts PNG/JPEG/WebP/GIF"
         )));
     };
-    if declared.is_none() {
+    if declared != Some(media_type) {
         accepts(media_type, shown)?;
     }
     let name = Path::new(shown)
@@ -160,7 +163,7 @@ async fn read_image(call: &Call<'_>, value: &Value) -> Result<ToolResult, Failur
             AttachmentErrorCode::InvalidImage if declared.is_none() => format!(
                 "cannot read \"{shown}\": the bytes do not decode as a supported PNG/JPEG/WebP/GIF image; the file may be truncated or corrupt"
             ),
-            AttachmentErrorCode::ImageTypeMismatch if declared.is_none() => format!(
+            AttachmentErrorCode::ImageTypeMismatch if declared != Some(media_type) => format!(
                 "cannot read \"{shown}\": the file signature claims {media_type}, but the bytes decode as a different image format; the file may be corrupt"
             ),
             AttachmentErrorCode::ImageTypeMismatch => format!(
@@ -233,19 +236,8 @@ fn declared_media_type(extension: &str) -> Option<&'static str> {
     }
 }
 
-/// 按文件签名认格式（0.12 的 sniffImageMediaType），只用于没有扩展名的路径。
 fn sniff_media_type(data: &[u8]) -> Option<&'static str> {
-    if data.starts_with(&[0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n']) {
-        Some("image/png")
-    } else if data.starts_with(&[0xff, 0xd8, 0xff]) {
-        Some("image/jpeg")
-    } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
-        Some("image/gif")
-    } else if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP") {
-        Some("image/webp")
-    } else {
-        None
-    }
+    sniff_image_media_type(data).map(ImageMediaType::as_str)
 }
 
 /// 给模型的文本（0.12 的 formatImageReadOutput），图片本身在随后的图片块里。缩小过的说明原尺寸与把坐标换回原图的倍数。

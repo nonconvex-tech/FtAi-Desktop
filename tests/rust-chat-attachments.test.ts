@@ -29,6 +29,7 @@ vi.mock("@/services/rust/rust-client", async (original) => ({
 }));
 
 const { RustHostError } = await import("@/services/rust/rust-client");
+const { sendErrorInfo } = await import("@/services/rust/send-errors");
 const { chatServiceRust: chat } = await import("@/services/rust/chat.service.rust");
 
 const attachments: ChatAttachment[] = [
@@ -60,6 +61,27 @@ async function send(extra: Partial<ChatMessageRequest>): Promise<ChatStreamEvent
 beforeEach(() => {
   host.calls.length = 0;
   host.answers.clear();
+});
+
+test("图片发送错误区分文件签名、解码与标注格式，兼容只返回原因码的宿主", () => {
+  const failure = (reason: string, image?: unknown) => sendErrorInfo(
+    new RustHostError("session/attachment-invalid", "", { reason, image }),
+  );
+  const image = { name: "sticker.gif", declared: "image/gif", detected: "image/webp" };
+  expect(failure("IMAGE_TYPE_MISMATCH", image)).toMatchObject({
+    type: "known", title: "chat.attachments.imageSendFailed", key: "chat.attachments.imageFormatMismatch",
+    params: { declared: "GIF", format: "WebP" },
+  });
+  expect(failure("INVALID_IMAGE", { ...image, detected: "image/gif" })).toMatchObject({
+    key: "chat.attachments.imageDecodeFailed", params: { name: image.name, format: "GIF" },
+  });
+  expect(failure("INVALID_IMAGE", { ...image, detected: null })).toMatchObject({
+    key: "chat.attachments.imageUnrecognized", params: { name: image.name },
+  });
+  expect(failure("IMAGE_TYPE_MISMATCH")).toMatchObject({ key: "chat.attachments.imageTypeMismatch" });
+  expect(failure("INVALID_IMAGE")).toMatchObject({ key: "chat.attachments.imageInvalid" });
+  expect(failure("UNSUPPORTED_IMAGE_TYPE")).toMatchObject({ key: "chat.attachments.imageUnsupported" });
+  expect(failure("INVALID_IMAGE_BASE64")).toMatchObject({ key: "chat.attachments.imageDataInvalid" });
 });
 
 describe("发送带附件", () => {

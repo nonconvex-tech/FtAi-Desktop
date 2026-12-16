@@ -11,9 +11,52 @@ function megabytes(bytes: number): number {
   return Math.floor(bytes / (1024 * 1024));
 }
 
+interface AttachmentErrorDetails {
+  name?: string;
+  limitBytes?: number;
+  reason?: string;
+  image?: { name?: string | null; declared?: string | null; detected?: string | null };
+}
+
+function imageFormat(type: string | null | undefined): string | undefined {
+  switch (type) {
+    case "image/png": return "PNG";
+    case "image/jpeg": return "JPEG";
+    case "image/gif": return "GIF";
+    case "image/webp": return "WebP";
+  }
+}
+
+/** 图片在发送前被拒，不是模型回复失败。旧宿主只有原因码，不能据此推断文件格式或断言原图损坏。 */
+function imageError({ reason, image }: AttachmentErrorDetails): ChatErrorInfo | undefined {
+  const failed = (key: string, params?: Record<string, string>): ChatErrorInfo => ({
+    type: "known", title: "chat.attachments.imageSendFailed", key, ...(params && { params }),
+  });
+  const format = imageFormat(image?.detected);
+  switch (reason) {
+    case "UNSUPPORTED_IMAGE_TYPE":
+      return failed("chat.attachments.imageUnsupported");
+    case "IMAGE_TYPE_MISMATCH": {
+      const declared = imageFormat(image?.declared);
+      return declared && format
+        ? failed("chat.attachments.imageFormatMismatch", { declared, format })
+        : failed("chat.attachments.imageTypeMismatch");
+    }
+    case "INVALID_IMAGE":
+      if (!image?.name) return failed("chat.attachments.imageInvalid");
+      return format
+        ? failed("chat.attachments.imageDecodeFailed", { name: image.name, format })
+        : failed("chat.attachments.imageUnrecognized", { name: image.name });
+    case "INVALID_IMAGE_BASE64":
+      return failed("chat.attachments.imageDataInvalid");
+    default:
+      return undefined;
+  }
+}
+
 /** 附件相关的失败对应的文案；不是这几种时为 undefined。 */
 function attachmentError(error: RustHostError): ChatErrorInfo | undefined {
-  const details = (error.details ?? {}) as { name?: string; limitBytes?: number; reason?: string };
+  const details = (error.details ?? {}) as AttachmentErrorDetails;
   switch (error.code) {
     case "ftai-sessions/attachment-unreadable":
       return knownError("chat.attachments.unreadable", { name: details.name ?? "" });
@@ -30,12 +73,8 @@ function attachmentError(error: RustHostError): ChatErrorInfo | undefined {
         case "IMAGE_TOO_MANY_PIXELS":
         case "IMAGE_DIMENSION_TOO_LARGE":
           return knownError("chat.attachments.imagesTooLarge");
-        case "UNSUPPORTED_IMAGE_TYPE":
-        case "IMAGE_TYPE_MISMATCH":
-        case "INVALID_IMAGE":
-          return knownError("chat.attachments.imageInvalid");
         default:
-          return undefined;
+          return imageError(details);
       }
     default:
       return undefined;

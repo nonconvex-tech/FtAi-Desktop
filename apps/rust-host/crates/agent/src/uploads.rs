@@ -19,7 +19,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::attachments::{
-    ATTACHMENTS, AttachmentError, FileRef, ImageInput, ImageRef, decode_image_base64,
+    ATTACHMENTS, AttachmentError, FileRef, ImageFailure, ImageInput, ImageRef, decode_image_base64,
 };
 use crate::engine::{Engine, LiveSession};
 use crate::turn::PromptAttachment;
@@ -33,11 +33,14 @@ pub struct StagedFile {
 }
 
 /// 附件不对（0.12 的 `session/attachment-invalid`）：`reason` 是稳定的原因码（`FILE_NOT_STAGED` 与附件存储的错误码），
-/// 放在 details 里给界面翻译。
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// 放在 details 里给界面翻译。图片格式出错时附上显示名、声明格式和识别到的格式，旧客户端仍可只读 reason。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AttachmentInvalid {
     pub reason: &'static str,
+    #[serde(skip)]
     pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) image: Option<ImageFailure>,
 }
 
 impl fmt::Display for AttachmentInvalid {
@@ -53,14 +56,15 @@ impl From<AttachmentError> for AttachmentInvalid {
         AttachmentInvalid {
             reason: error.code.as_str(),
             message: error.to_string(),
+            image: error.image,
         }
     }
 }
 
 impl From<AttachmentInvalid> for RemoteError {
     fn from(invalid: AttachmentInvalid) -> RemoteError {
-        RemoteError::new("session/attachment-invalid", invalid.message)
-            .with_details(json!({ "reason": invalid.reason }))
+        let details = json!(invalid);
+        RemoteError::new("session/attachment-invalid", invalid.message).with_details(details)
     }
 }
 
@@ -125,6 +129,7 @@ impl LiveSession {
                     .ok_or_else(|| AttachmentInvalid {
                         reason: "FILE_NOT_STAGED",
                         message: "File was not uploaded for this session.".into(),
+                        image: None,
                     })
             })
             .collect()

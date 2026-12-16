@@ -8,7 +8,9 @@ mod common;
 use std::path::Path;
 
 use common::{call, host, session};
-use ftai_agent::attachments::{ATTACHMENTS, AttachmentStore, FileRef};
+use ftai_agent::attachments::{
+    ATTACHMENTS, AttachmentStore, FileRef, ImageInput, decode_image_base64,
+};
 use serde_json::{Value, json};
 
 fn attachment(kind: &str, path: &Path, name: &str) -> Value {
@@ -84,6 +86,45 @@ async fn images_become_image_parts_and_files_upload_receipts_in_order() {
         .unwrap();
         assert_eq!(path, json!(store.file_host_path(&file).unwrap()));
         assert_eq!(std::fs::read(path.as_str().unwrap()).unwrap(), bytes);
+    }
+}
+
+#[tokio::test]
+async fn gif_and_webp_images_are_staged_with_their_encoded_format() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dunce::canonicalize(dir.path()).unwrap();
+    let (app, remote) = host(&home).await;
+    let store = app.context().get(ATTACHMENTS).unwrap();
+    // 同一张纯色图分别存成 GIF87a 和 WebP，模拟导出时统一使用 .gif 后缀的表情包。
+    let gif = "R0lGODdhBAAEAIEAAACAAAAAAAAAAAAAACwAAAAABAAEAAAICQABCBxIsCCAgAA7";
+    let webp = "UklGRhwAAABXRUJQVlA4TA8AAAAvA8AAAAdQwIj+ByKi/wEA";
+    for (name, media_type, encoded) in [
+        ("sticker.gif", "image/gif", gif),
+        ("sticker.WEBP", "image/webp", webp),
+        ("sticker.gif", "image/webp", webp),
+        ("sticker.webp", "image/gif", gif),
+    ] {
+        let path = home.join(name);
+        std::fs::write(&path, decode_image_base64(encoded).unwrap()).unwrap();
+        let staged = call(
+            &remote,
+            "ftaiSessions.stageAttachments",
+            stage(vec![attachment("image", &path, name)]),
+        )
+        .await
+        .unwrap();
+        let part = &staged[0];
+        store
+            .validate_image(ImageInput {
+                data: decode_image_base64(part["data"].as_str().unwrap()).unwrap(),
+                media_type: part["mediaType"].as_str().unwrap().to_owned(),
+                name: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(part["mediaType"], media_type);
+        assert_eq!(part["name"], name);
+        assert_eq!(part["data"], encoded);
     }
 }
 
