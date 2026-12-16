@@ -476,7 +476,7 @@ export const TabsBar = memo(function TabsBar({
                           }
                     }
                     className={cn(
-                      'tab-strip-tab focus-ring group text-xs',
+                      'tab-strip-tab focus-ring group',
                       indicator?.id === tab.id && 'drop-target-' + indicator.side
                     )}
                     onClick={() => panels.activate(tab.id)}
@@ -541,7 +541,7 @@ export const TabsBar = memo(function TabsBar({
                           }}
                           onDoubleClick={(e) => e.stopPropagation()}
                         >
-                          <IconX className="size-3" />
+                          <IconX className="size-3.5" />
                         </button>
                       </TooltipTrigger>
                       <TooltipContent side="bottom">{t('sidePanel.tabs.close')}</TooltipContent>
@@ -557,9 +557,10 @@ export const TabsBar = memo(function TabsBar({
       {tabs.length > 0 && (
         <DropdownMenu open={menu} onOpenChange={setMenu}>
           <DropdownMenuTrigger asChild disabled>
+            {/* 新建按钮右侧留白，加上工具条 6px 间距共 34px，不和右侧窗格控制连成一组（对齐 Codex）。 */}
             <div
               data-side-panel-tab-add
-              className="shrink-0"
+              className="shrink-0 pe-7"
               onContextMenu={(e) => {
                 e.preventDefault()
                 if (actions.length) setMenu(true)
@@ -654,7 +655,7 @@ function MainTab({
         aria-label={t('sidePanel.tabs.ariaLabel', { title })}
         aria-selected={selected}
         tabIndex={selected ? 0 : -1}
-        className="tab-strip-tab window-no-drag focus-ring flex-[0_1_var(--tab-strip-max-width)] text-xs"
+        className="tab-strip-tab window-no-drag focus-ring flex-[0_1_var(--tab-strip-max-width)]"
         onClick={panels.showMainView}
         onContextMenu={(e) => {
           e.preventDefault()
@@ -673,7 +674,7 @@ function MainTab({
         <DropdownMenuTrigger asChild>
           <span className="pointer-events-none absolute inset-0" aria-hidden="true" tabIndex={-1} />
         </DropdownMenuTrigger>
-        <Icon className="size-3.5 shrink-0" />
+        <Icon className="size-4 shrink-0" />
         <span className={TITLE_CLASS}>{title}</span>
       </div>
       <DropdownMenuContent
@@ -931,14 +932,14 @@ function TabIcon({ tab, dimmed }: { tab: PanelTab; dimmed: boolean }) {
   // 功能声明降灰的标签（如 shell 已退出的终端）图标与标题一起降灰
   if ('registration' in tab) {
     const Icon = tab.registration.feature.sidePanelTab!.icon
-    return <Icon className={cn('size-3.5 shrink-0', dimmed && 'opacity-50')} />
+    return <Icon className={cn('size-4 shrink-0', dimmed && 'opacity-50')} />
   }
-  if (tab.kind === 'review') return <IconGitCompare className="size-3.5 shrink-0" />
-  if (tab.kind === 'subAgent') return <IconRobotFace className="size-3.5 shrink-0" />
+  if (tab.kind === 'review') return <IconGitCompare className="size-4 shrink-0" />
+  if (tab.kind === 'subAgent') return <IconRobotFace className="size-4 shrink-0" />
   if (tab.kind === 'browser') return <BrowserTabIcon id={tab.id} />
-  if (tab.kind === 'mcpApp') return <IconAppWindow className="size-3.5 shrink-0" />
+  if (tab.kind === 'mcpApp') return <IconAppWindow className="size-4 shrink-0" />
   if (tab.kind === 'sideChat') return <SideChatTabIcon id={tab.id} />
-  return tab.path ? <FileTypeIcon name={displayFileName(tab.path)} /> : <IconFileText className="size-3.5 shrink-0" />
+  return tab.path ? <FileTypeIcon name={displayFileName(tab.path)} className="size-4" /> : <IconFileText className="size-4 shrink-0" />
 }
 
 /** 侧聊标签的状态位：待处理交互红点、未读回复主色点，否则是侧聊图标。 */
@@ -949,13 +950,13 @@ function SideChatTabIcon({ id }: { id: string }) {
     action = useStore(app.interactions.store, (s) => !!sessionId && s.requests.some((item) => item.sessionId === sessionId)),
     unread = useStore(app.workspace.store, (s) => !!sessionId && isUnread(s.sessions.get(sessionId)?.readState))
   return (
-    <span className="flex size-3.5 shrink-0 items-center justify-center">
+    <span className="flex size-4 shrink-0 items-center justify-center">
       {action ? (
         <StatusDot tone="danger" label={t('sidebar.actionRequired')} />
       ) : unread ? (
         <StatusDot tone="info" label={t('sidebar.unreadReply')} />
       ) : (
-        <IconMessageCirclePlus className="size-3.5" />
+        <IconMessageCirclePlus className="size-4" />
       )}
     </span>
   )
@@ -966,14 +967,14 @@ function BrowserTabIcon({ id }: { id: string }) {
   // Agent 正在控制的标签显示与光标同款的圆点（带外圈），不显示 favicon
   if (tab?.turnId)
     return (
-      <span data-browser-tab-agent-icon className="flex size-3.5 shrink-0 items-center justify-center">
-        <span className="relative flex size-3.5 items-center justify-center">
-          <span className="absolute size-3.5 rounded-full bg-primary/15" aria-hidden="true" />
+      <span data-browser-tab-agent-icon className="flex size-4 shrink-0 items-center justify-center">
+        <span className="relative flex size-4 items-center justify-center">
+          <span className="absolute size-4 rounded-full bg-primary/15" aria-hidden="true" />
           <span className="relative size-2 rounded-full bg-primary ring-2 ring-primary-foreground" aria-hidden="true" />
         </span>
       </span>
     )
   // 加载中先顶掉 favicon：切走的后台标签也能看出还没加载完；空白页不发起导航，不算加载
   if (tab?.loading && tab.url !== BROWSER_BLANK_URL) return <Spinner />
-  return tab?.faviconUrl && tab.faviconUrl !== failed ? <img data-browser-tab-favicon src={tab.faviconUrl} alt="" aria-hidden="true" className="size-3.5 shrink-0 object-contain" onError={() => setFailed(tab.faviconUrl!)} /> : <IconWorldMap data-browser-tab-favicon-fallback className="size-3.5 shrink-0" />
+  return tab?.faviconUrl && tab.faviconUrl !== failed ? <img data-browser-tab-favicon src={tab.faviconUrl} alt="" aria-hidden="true" className="size-4 shrink-0 object-contain" onError={() => setFailed(tab.faviconUrl!)} /> : <IconWorldMap data-browser-tab-favicon-fallback className="size-4 shrink-0" />
 }

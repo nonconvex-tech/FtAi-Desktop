@@ -649,7 +649,7 @@ export function createTabs(env: Environment) {
                       aria-selected={tab.id === state.active}
                       data-watchlist-tab-id={tab.id}
                       className={cn(
-                        "tab-strip-tab focus-ring group text-xs",
+                        "tab-strip-tab focus-ring group",
                         indicator?.id === tab.id && "drop-target-" + indicator.side,
                       )}
                       onClick={() => ui.activate(tab.id)}
@@ -694,7 +694,7 @@ export function createTabs(env: Environment) {
                             ui.close(tab.id);
                           }}
                         >
-                          <IconX className="size-3" />
+                          <IconX className="size-3.5" />
                         </button>
                       )}
                     </div>

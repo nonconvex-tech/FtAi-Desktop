@@ -127,7 +127,7 @@ export const SplitToolbar = memo(function SplitToolbar({ view, children }: { vie
       {/* 两份顶栏的分界线画在靠右那份的左缘：标签窗格在左侧分屏时归主顶栏，其余情况归标签顶栏。
           macOS 主顶栏有标题时另画标题前的分割线。 */}
       <div
-        className="react-panel-main-toolbar page-toolbar overflow-hidden"
+        className="react-panel-main-toolbar page-toolbar overflow-x-clip"
         data-size={isMac ? 'window' : 'page'}
         data-tabs={toolbarTabs}
         data-divided={(isMac && !!view.toolbar) || left}

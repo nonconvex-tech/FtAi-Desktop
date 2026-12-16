@@ -158,26 +158,27 @@
   --page-toolbar-action-gap: 6px;
   --page-toolbar-control-size: 28px;
   --page-toolbar-divider-width: 0.5px;
+  /* 右栏与主栏的分界线：1px、卡片描边色，比页内工具栏的发丝线重一档（对齐 Codex 右栏的左边框）。 */
+  --panel-divider-width: 1px;
+  --panel-divider: var(--border);
   --page-toolbar-divider: var(--border-subtle);
   --page-heading-gap: 16px;
   --page-heading-description-gap: 6px;
   --page-heading-copy-basis: 18rem;
   --tab-strip-height: var(--page-toolbar-control-size);
-  --tab-strip-min-width: 88px;
-  --tab-strip-max-width: 160px;
-  --tab-strip-gap: 4px;
-  --tab-strip-content-gap: 6px;
-  --tab-strip-padding-start: 8px;
-  --tab-strip-padding-end: 4px;
+  /* 标签条对齐 Codex 右栏标签：宽 90–240px、相邻 2px；选中与悬停同一层轻遮罩，不做浮卡、描边与投影。
+     顶栏与画布同为主画布底色，窗口栏和页面内工具栏用同一套选中态。 */
+  --tab-strip-min-width: 90px;
+  --tab-strip-max-width: 240px;
+  --tab-strip-gap: 2px;
+  --tab-strip-content-gap: 8px;
+  --tab-strip-padding-start: 10px;
+  --tab-strip-padding-end: 7px;
   --tab-strip-radius: 0.5rem;
-  --tab-strip-close-size: 18px;
-  --tab-strip-hover: var(--sidebar-row-fill);
+  --tab-strip-close-size: 20px;
+  --tab-strip-hover: var(--sidebar-row-fill-strong);
   --tab-strip-selected: var(--sidebar-row-fill-strong);
-  /* 窗口顶栏底色浅色为 #f9f9f9、深色为 #0a0a0a：选中标签在壳层上采用浮起卡片态；
-     页面内工具栏与底栏底色为纯白/主画布，保持 --tab-strip-selected 轻遮罩避免白底叠白块。 */
-  --tab-strip-window-selected: #ffffff;
-  --tab-strip-window-selected-shadow: 0 0 0 0.5px rgb(0 0 0 / 7%), 0 1px 2px rgb(0 0 0 / 5%);
-  --tab-strip-sep: rgb(0 0 0 / 6%);
+  --tab-strip-sep: var(--border);
   /* 右侧工作区：文档阅读台托底、内置浏览器胶囊地址栏/工具卡与 Review 吸顶头 token */
   --document-stage-bg: oklch(0.967 0 0);
   --document-paper-border: rgb(0 0 0 / 7%);
@@ -656,9 +657,6 @@
   --agent-interaction-highlight-border: rgb(255 255 255 / 22%);
   --agent-interaction-divider: rgb(255 255 255 / 6.5%);
   --page-toolbar-panel-divider: rgb(255 255 255 / 6%);
-  --tab-strip-window-selected: oklch(0.24 0 0);
-  --tab-strip-window-selected-shadow: 0 0 0 0.5px rgb(255 255 255 / 9%), 0 1px 2px rgb(0 0 0 / 28%);
-  --tab-strip-sep: rgb(255 255 255 / 6%);
   --document-stage-bg: oklch(0.155 0 0);
   --document-paper-border: rgb(255 255 255 / 8%);
   --document-paper-shadow: 0 2px 10px rgb(0 0 0 / 45%);
@@ -1423,8 +1421,13 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   min-width: 0;
   overflow: hidden;
 }
+/* 浏览器工具条 32px 高、与网页之间不画横线（对齐 Codex）；其他面板工具条仍是 38px。 */
+.page-toolbar.browser-panel-toolbar {
+  height: 2rem;
+  border-bottom-width: 0;
+}
 .browser-panel-toolbar .page-toolbar-content {
-  gap: var(--tab-strip-gap);
+  gap: var(--page-toolbar-action-gap);
 }
 .page-toolbar-actions {
   display: flex;
@@ -4757,22 +4760,19 @@ body.bottom-dock-resizing .bottom-dock {
   gap: var(--tab-strip-content-gap);
   padding-inline: var(--tab-strip-padding-start) var(--tab-strip-padding-end);
   border-radius: var(--tab-strip-radius);
-  color: var(--muted-foreground);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  color: var(--text-tertiary);
   cursor: pointer;
   user-select: none;
 }
+/* 未选中的标签悬停只铺底色、字色不变；选中标签用正文色，字重与其他标签相同。 */
 .tab-strip-tab:hover {
-  color: var(--foreground);
   background: var(--tab-strip-hover);
 }
 .tab-strip-tab[aria-selected="true"] {
   color: var(--foreground);
-  font-weight: 500;
   background: var(--tab-strip-selected);
-}
-.page-toolbar[data-size="window"] .tab-strip-tab[aria-selected="true"] {
-  background: var(--tab-strip-window-selected);
-  box-shadow: var(--tab-strip-window-selected-shadow);
 }
 .tab-strip-close {
   display: flex;
@@ -4782,7 +4782,7 @@ body.bottom-dock-resizing .bottom-dock {
   width: var(--tab-strip-close-size);
   height: var(--tab-strip-close-size);
   border-radius: var(--radius-sm);
-  color: var(--muted-foreground);
+  color: var(--text-tertiary);
 }
 .tab-strip-close:hover {
   color: var(--foreground);
@@ -4810,10 +4810,10 @@ body.bottom-dock-resizing .bottom-dock {
 .tab-strip-tab::before {
   content: "";
   position: absolute;
-  left: calc((var(--tab-strip-gap) + var(--page-toolbar-divider-width)) / -2);
+  left: calc((var(--tab-strip-gap) + 1px) / -2);
   top: 50%;
-  height: 13px;
-  width: var(--page-toolbar-divider-width);
+  height: 12px;
+  width: 1px;
   transform: translateY(-50%);
   background: var(--tab-strip-sep);
 }
