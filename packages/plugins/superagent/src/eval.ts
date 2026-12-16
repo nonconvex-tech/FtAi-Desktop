@@ -42,6 +42,8 @@ export interface EvaluatorDeps {
    * 不止勾选的：勾选只决定读哪些仓库的 Git 事件，别的来源（如聊天）提到的代码任务也要能落到用户应用里的任一仓库。
    */
   repos(): Promise<Map<string, string>>
+  /** 用户应用里不是 Git 仓库的项目：路径 → 名字。只给模型判断本机有没有相关内容。 */
+  projects(): Promise<Map<string, string>>
   /** 记录变了（事件的去向、新工单）。 */
   changed(): void
 }
@@ -101,7 +103,7 @@ export class Evaluator {
     let failed = false
     try {
       const { agent } = await this.session()
-      const text = batchInput(candidates, liveTickets(this.store), await this.deps.repos())
+      const text = batchInput(candidates, liveTickets(this.store), await this.deps.repos(), await this.deps.projects())
       await agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'superagent-batch' } }))
       const timer = new AbortController()
       const finished = await Promise.race([agent.whenIdle().then(() => true), sleep(this.timeoutMs, false, { signal: timer.signal })])

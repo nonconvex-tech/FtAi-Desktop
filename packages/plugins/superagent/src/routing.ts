@@ -80,6 +80,8 @@ export interface RouteDecision {
   reason: string
   /** accept：工单标题。 */
   title?: string
+  /** accept：在本机靠什么做（列出的仓库、项目或来源本身给的内容）。必填：说不出来的不该开工单，只用来逼模型先想清楚，不存。 */
+  uses?: string
   /** accept：涉及代码时所在的勾选仓库（路径）。 */
   repo?: string
   /** accept：同一件事的其他候选。 */
@@ -141,6 +143,7 @@ export async function applyRoute(store: Store, settings: Settings, batch: Readon
     // accept
     const title = decision.title?.trim()
     if (!title) { results.push({ ...head, refused: 'accept needs a title' }); continue }
+    if (!decision.uses?.trim()) { results.push({ ...head, refused: 'accept needs uses: what on this computer the work is done with; if nothing, ignore it' }); continue }
     if (decision.repo && !repos.some(repo => repo.path === decision.repo)) { results.push({ ...head, refused: 'repo is not one of the listed repositories' }); continue }
     const members = [trigger, ...(decision.also_trigger_ids ?? []).filter(id => id !== trigger.id).map(open).filter((item): item is Trigger => item !== undefined)]
     const id = newTicketId(now)

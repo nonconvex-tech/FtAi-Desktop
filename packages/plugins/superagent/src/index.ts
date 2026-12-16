@@ -88,6 +88,7 @@ export class Superagent extends TypertRemoteService {
       blockedTools: () => this.feeds.blockedTools(store),
       hints: () => this.feeds.hints(state(store).settings),
       repos: () => this.localRepos(store),
+      projects: () => this.localProjects(),
       changed: () => this.changed(),
     }))
     this.executor = this.store.then(store => new Executor(ctx, store, {
@@ -590,6 +591,12 @@ export class Superagent extends TypertRemoteService {
     const workspaces = await this.home.workspaceRegistry.list().catch(() => [])
     const paths = new Set([...state(store).settings.repos.map(repo => repo.path), ...workspaces.map(workspace => workspace.path).filter(path => existsSync(join(path, '.git')))])
     return new Map(await Promise.all([...paths].map(async path => [path, (await repoRemote(path))?.project ?? ''] as const)))
+  }
+
+  /** 用户应用里不是 Git 仓库的项目（路径 → 名字），给评估判断本机有没有相关内容。 */
+  private async localProjects(): Promise<Map<string, string>> {
+    const workspaces = await this.home.workspaceRegistry.list().catch(() => [])
+    return new Map(workspaces.filter(workspace => !existsSync(join(workspace.path, '.git'))).map(workspace => [workspace.path, workspace.title] as const))
   }
 
   private async repoCandidates(): Promise<RepoCandidate[]> {
