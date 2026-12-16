@@ -202,6 +202,8 @@ export interface StockChartProps extends StockChartDrawingProps {
   pricePrecision?: number | undefined;
   /** 流通股本，算换手率用。 */
   floatShares?: Decimal | null | undefined;
+  /** 均价（成交额 ÷ 成交量）对这个品种有没有意义，缺省 `true`；指数传 `false`。目前用于区间统计的均价一项。 */
+  averagePrice?: boolean | undefined;
   /** 列表里的小图：不画坐标轴与十字线。 */
   compact?: boolean | undefined;
   /** 两日分时，按首日收盘标注次日涨跌。 */
@@ -260,6 +262,30 @@ export interface StockChartProps extends StockChartDrawingProps {
   /** 主图价格轴模式，只对 `lightweightCharts` 生效，缺省 `normal`；图下方的 % / log 开关经 `onPriceScaleModeChange` 回报，由调用方保存。 */
   priceScaleMode?: StockChartPriceScaleMode | undefined;
   onPriceScaleModeChange?(mode: StockChartPriceScaleMode): void;
+  /** 区间统计：在详情图主图上按住左键拖选一段，松开弹出统计框；K 线的左键拖动随之不再平移，改用触控板左右滑、Shift+滚轮与方向键平移。只对 `echarts` 生效（分时总是 `echarts`），六宫格（`gridNavigation`）与 `compact` 图不生效。 */
+  rangeStats?: boolean | undefined;
+  /** 叠加对比的品种，最多 6 个。有可见品种时 K 线纵轴改成涨跌幅。只对 `echarts` 生效（分时总是 `echarts`）。 */
+  overlays?: readonly StockChartOverlay[] | undefined;
+  /** K 线叠加的画法：细折线（默认）或单色 K 线（涨空心、跌实心）；分时只有折线。 */
+  overlayStyle?: StockChartOverlayStyle | undefined;
+}
+
+/** K 线叠加的画法：`line` 细折线，`candle` 单色 K 线（涨空心、跌实心）。 */
+export type StockChartOverlayStyle = "line" | "candle";
+
+/**
+ * 叠加对比的一个品种，图表把它换算成涨跌幅画在主图上。K 线以可视区第一根的开盘价为 0，各品种各取自己那一根；
+ * 单日分时以 `previousClose` 为 0；多日分时以主图第一个展示日之前它自己的最后一点为 0，所以要多带一个交易日。
+ * 颜色按数组顺序取叠加色板的第 1–6 色，`hidden` 的也占位。
+ */
+export interface StockChartOverlay {
+  /** 稳定的标识，通常是代码。 */
+  key: string;
+  name: string;
+  /** 与主图同一种：K 线的周期、复权与主图一致。按时间与主图逐点对齐，主图有、它没有的点断开不画。 */
+  series: StockChartSeries;
+  previousClose?: Decimal | null | undefined;
+  hidden?: boolean | undefined;
 }
 
 /** K 线顶部的外部事件标记（如除权除息）。 */

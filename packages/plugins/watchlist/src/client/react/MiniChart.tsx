@@ -100,23 +100,24 @@ const colorOf = (rate: number | null) =>
       ? UP
       : DOWN;
 
-/** 前复权日 K 最近 KLINE_COUNT 根与各均线，叠上实时报价；多取 MA_PREHEAT 根只用来算均线。 */
+/** 日 K 最近 KLINE_COUNT 根与各均线，叠上实时报价；复权口径跟主页面同一份；多取 MA_PREHEAT 根只用来算均线。 */
 function useDailyCandles(symbol: string) {
   const { data } = useEnvironment();
   const quote = useQuote(symbol);
+  const adjust = useRuntimeSelector((state) => state.candleAdjust);
   const { block } = useBlock(
-    `mini-kline:${symbol}`,
+    `mini-kline:${symbol}:${adjust}`,
     (signal) =>
       data.loadStockSeries(symbol, "1d", signal, {
         limit: KLINE_COUNT + MA_PREHEAT,
-        adjust: "Forward",
+        adjust,
       }),
     { poll: true, empty: seriesEmpty, enabled: !!symbol },
   );
   return useMemo(() => {
     const series =
       block.data && quote
-        ? applyQuoteToSeries(block.data, "1d", quote, "Forward")
+        ? applyQuoteToSeries(block.data, "1d", quote, adjust)
         : block.data;
     const candles = series?.kind === "candlesticks" ? series.candles : null;
     return {
@@ -124,7 +125,7 @@ function useDailyCandles(symbol: string) {
       candles: candles?.slice(-KLINE_COUNT) ?? null,
       averages: candles ? movingAverages(candles, KLINE_COUNT) : {},
     };
-  }, [block, quote]);
+  }, [block, quote, adjust]);
 }
 
 // 信息行开启 tabular-nums，数字等宽：把数字统一换成 0 后形状不变则文字宽度不变，跳过重复测量。

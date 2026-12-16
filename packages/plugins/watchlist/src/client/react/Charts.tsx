@@ -30,9 +30,12 @@ import {
   useSeries,
   selectionKlineIndicators,
   useMaIndicators,
+  useOverlaySeries,
 } from "./context.tsx";
+import { overlayStore, resolveOverlays } from "../lib/chart-overlays.ts";
 import { DrawingToolbar, drawingHistoryKey } from "./Drawings.tsx";
 import { chartDrawingChange } from "../lib/drawing-store.ts";
+import { anchorDrawing, drawingCloses, drawingForChart, drawingNeedsCandles, needsAnchor, type StoredDrawing } from "../lib/drawing-adjust.ts";
 import { shallowEqual } from "./store-selector.ts";
 import type { WatchlistChartSelection } from "../lib/chart-selection.ts";
 import { IconRefresh } from "@tabler/icons-react";
@@ -178,9 +181,11 @@ export function Chart(props: ChartProps) {
   useEffect(() => { setTool(null); }, [symbol, interval, editable, drawingsHidden]);
   const earliestDrawing = useMemo(() => {
     if (!editable || drawingsHidden || isMinuteInterval(interval)) return undefined;
-    const dates = drawing.current.flatMap(item => item.tool === "horizontalLine" ? [] : item.points.map(point => point.timeMillis));
+    // 水平线只在要按它那根 K 线换算（换了复权口径）或补比例（旧画线）时才往前翻页；同口径下直接用存的价格。
+    const dates = drawing.current.flatMap(item =>
+      drawingNeedsCandles(item as StoredDrawing, adjust) ? item.points.map(point => point.timeMillis) : []);
     return dates.length ? Math.min(...dates) : undefined;
-  }, [drawing.current, editable, interval, drawingsHidden]);
+  }, [drawing.current, editable, interval, drawingsHidden, adjust]);
   const selected = drawing.current.find(item => item.id === drawing.selectedDrawingId);
   function apply(change: Parameters<typeof drawings.apply>[1]) {
     void drawings.apply(symbol, change).then(saved => {
@@ -188,8 +193,11 @@ export function Chart(props: ChartProps) {
     });
   }
   function changeFromChart(next: StockChartDrawing[], reason: StockChartDrawingChange) {
-    const change = chartDrawingChange(drawing.current, drawing.selectedDrawingId, next, reason);
-    if (change) apply(change);
+    // 图表上的是换算后的图形：先和画出来的那份比出改了哪条，改动的那条（图表回传的对象）按当前口径补比例再存。
+    const change = chartDrawingChange(shownDrawings, drawing.selectedDrawingId, next, reason);
+    if (!change) return;
+    const fromChart = new Set<StockChartDrawing>(next);
+    apply(current => change(current).map(item => fromChart.has(item) ? anchorDrawing(item, adjust, drawingCloseMap) as StockChartDrawing : item));
   }
   // 详情与列表分别提供 Decimal 和原始报价，但基准及指数均价线规则必须一致。
   const quote = props.security ?? props.quote;
@@ -220,6 +228,35 @@ export function Chart(props: ChartProps) {
         props.compactIndicators,
         maIndicators,
       ],
+    );
+  // 画线按复权口径换算（见 drawing-adjust.ts）：收盘价表取当前周期、当前口径已加载的 K 线。
+  const drawingCloseMap = useMemo(
+      () => drawingCloses(!intraday && block.data?.kind === "candlesticks" ? block.data.candles : []),
+      [intraday, block.data],
+    ),
+    shownDrawings = useMemo(
+      () => drawing.current.flatMap(item => drawingForChart(item as StoredDrawing, adjust, drawingCloseMap) ?? []),
+      [drawing.current, adjust, drawingCloseMap],
+    );
+  useEffect(() => {
+    if (!drawingEnabled || drawing.status !== "ready" || intraday || block.status !== "ready") return;
+    if (drawing.current.some(item => needsAnchor(item as StoredDrawing, adjust, drawingCloseMap)))
+      drawings.rewrite(symbol, item =>
+        needsAnchor(item as StoredDrawing, adjust, drawingCloseMap)
+          ? anchorDrawing(item as StoredDrawing, adjust, drawingCloseMap) as StockChartDrawing
+          : item);
+  }, [drawingEnabled, drawing.status, drawing.current, intraday, block.status, adjust, drawingCloseMap]);
+  const overlayState = useSyncExternalStore(overlayStore.subscribe, overlayStore.getSnapshot),
+    overlayItems = useMemo(
+      () => resolveOverlays(overlayState, intraday ? "intraday" : "kline", symbol),
+      [overlayState, intraday, symbol],
+    ),
+    overlays = useOverlaySeries(
+      overlayItems,
+      interval,
+      days,
+      block.data?.kind === "candlesticks" ? block.data.candles[0]?.openTimeMillis : undefined,
+      intraday || chartEngine === "echarts",
     );
   useEffect(() => {
     const focus = props.focus;
@@ -318,7 +355,7 @@ export function Chart(props: ChartProps) {
             chartStyle={chartStyle}
             priceScaleMode={priceScaleMode}
             onPriceScaleModeChange={(mode) => runtime.setPriceScaleMode(mode)}
-            drawings={drawingEnabled ? drawing.current : undefined}
+            drawings={drawingEnabled ? shownDrawings : undefined}
             drawingsEditable={editable && drawing.status === "ready"}
             drawingsHidden={drawingEnabled ? drawingsHidden : undefined}
             drawingMagnet={editable ? drawingMagnet : undefined}
@@ -351,7 +388,12 @@ export function Chart(props: ChartProps) {
             previousClose={
               intraday && quote ? intradayReferenceClose(quote.close, quote.change, quote.prev_close) : null
             }
-            floatShares={intraday ? null : props.security?.float_a_shares}
+            // 区间统计：换手率要流通股本（拿不到就不显示）；均价只有指数不显示，与分时均价线同一规则。
+            floatShares={props.security?.float_a_shares}
+            averagePrice={showsIntradayVwap(quote)}
+            rangeStats={!props.grid}
+            overlays={overlays}
+            overlayStyle={overlayState.style ?? "line"}
             showIntradayVwap={intraday && showsIntradayVwap(quote)}
             gridNavigation={props.grid}
             interactive={props.interactive ?? true}

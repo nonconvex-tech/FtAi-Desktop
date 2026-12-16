@@ -47,6 +47,7 @@ import {
 } from "./context.tsx";
 import { shallowEqual } from "./store-selector.ts";
 import { DeleteMenu } from "./DeleteMenu.tsx";
+import { ChartOverlayMenu } from "./Overlays.tsx";
 import { SortHeader, sortCellClick } from "./SortHeader.tsx";
 import { Chart } from "./Charts.tsx";
 import { QuoteHeader, QuotePanel } from "./Quote.tsx";
@@ -679,7 +680,8 @@ export function BottomPanel({
                     {t("grid.intervals." + value)}
                   </Button>
                 ))}
-                {/* 排在周期之后：窄宽度下先被截掉的是它们，不是周期按钮。分时不复权、只用 ECharts，都不显示。 */}
+                {/* 排在周期之后：窄宽度下先被截掉的是它们，不是周期按钮。顺序同详情：叠加 → 复权 → 底座；分时不复权、只用 ECharts，后两个不显示。 */}
+                {item && <ChartOverlayMenu symbol={item.symbol} interval={interval} />}
                 {interval !== "intraday" && <CandleAdjustMenu />}
                 {interval !== "intraday" && <ChartEngineMenu />}
               </div>

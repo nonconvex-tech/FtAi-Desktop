@@ -35,7 +35,10 @@ export function isDrawings(value: unknown): value is StockChartDrawing[] {
         || !Object.hasOwn(DRAWING_POINT_COUNTS, item.tool)) return false
     const count = DRAWING_POINT_COUNTS[item.tool as StockChartDrawingTool]
     if (!Array.isArray(item.points) || item.points.length !== count ||
-        !item.points.every(point => record(point) && Number.isFinite(point.timeMillis) && Number.isFinite(point.price))) return false
+        !item.points.every(point => record(point) && Number.isFinite(point.timeMillis) && Number.isFinite(point.price)
+          && (point.ratio === undefined || Number.isFinite(point.ratio)))) return false
+    // 复权换算：画线时的口径，与每个点对所在 K 线收盘价的比例（界面侧 drawing-adjust.ts）；旧画线两者都没有。
+    if (item.adjust !== undefined && item.adjust !== 'None' && item.adjust !== 'Forward' && item.adjust !== 'Backward') return false
     if (item.tool === 'text'
       ? typeof item.text !== 'string' || Array.from(item.text).length > DRAWING_LIMITS.textLength
       : item.text !== undefined) return false
