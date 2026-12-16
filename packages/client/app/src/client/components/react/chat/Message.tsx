@@ -82,11 +82,11 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
   const [open, setOpen] = useState(debugMode), [expanded, setExpanded] = useState(false)
   // 切换调试模式时同步折叠态：开启默认展开轨迹方便排查，关闭收回保持清爽。
   useEffect(() => { setOpen(debugMode) }, [debugMode])
-  const working = message.status === 'streaming' || entry.turnProgressAnchor
-  const turnStart = entry.turnStartedAt ?? message.createdAt
+  const working = message.status === 'streaming'
+  const turnStart = message.createdAt
   const turnEnd = message.endedAt ?? message.lastActivityAt ?? turnStart
   const layout = useMemo(() => messageLayout(message, reasoning), [message, reasoning])
-  const streaming = message.status === 'streaming', collapsed = layout.collapsed && !entry.turnContinues && !embedded
+  const streaming = message.status === 'streaming', collapsed = layout.collapsed && !embedded
   const activeTranscript = layout.visible.some(block => block.type === 'reasoning' ? !block.endedAt : block.type === 'tool' && taskItemStatus(block.item) === 'inProgress')
   // 本地工具执行期间不会有模型流式增量到达，不应据此判定上游网络静默；只有等待或接收模型流式输出时才监测静默超时。
   const executingLocalTool = layout.visible.some(block => block.type === 'tool' && taskItemStatus(block.item) === 'inProgress' && !('streamingInput' in block.item && block.item.streamingInput !== undefined))
@@ -95,7 +95,7 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
   const lastStreamActivityAt = message.lastActivityAt ?? message.createdAt
   const completedGoalRounds = message.completedGoalRounds === undefined ? undefined : goalVisibleRounds(message.completedGoalRounds)
   const answer = collapsed ? layout.answer : EMPTY_ANSWER, intermediate = collapsed ? layout.intermediate : layout.visible
-  const hasTrajectory = intermediate.length > 0 || entry.turnHistory.length > 0
+  const hasTrajectory = intermediate.length > 0
   const hasSkills = isPromptMessage(message) && !!message.skills?.length
   // 仅含 Skill 的用户消息才订阅会话 Skill 目录，避免目录加载唤醒普通消息重渲染。
   const sessionSkills = useStore(application.composer.store, state => hasSkills ? state.skills.get(message.sessionId)?.items : undefined)
@@ -107,8 +107,8 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
   const long = !digest && (displayContent.length > 600 || hasMoreThanLines(displayContent, 8))
   // 已发送的引用分成审阅评论、编号批注、文件选区与其余引用四类；批注和选区直接展示所引内容。
   const sent = useMemo(() => { const references = message.references ?? []; return { annotations: numberMessageAnnotations(references), files: fileSelectionReferences(references), others: otherNonMessageReferences(references) } }, [message.references])
-  // 定时任务卡与打开聊天卡按整轮（含同轮前置片段）收集 id，流式期间也显示。
-  const turnMessages = useMemo(() => [...entry.turnHistory, message], [entry.turnHistory, message])
+  // 定时任务卡与打开聊天卡按这一段收集 id，流式期间也显示。
+  const turnMessages = useMemo(() => [message], [message])
   // 行情卡片：只有新一轮的回答采集快照；快照先写进会话，失败时卡片照常显示实时行情。
   const captureStockCards = message.stockCardSnapshotVersion === 1 && message.operation === 'turn'
   const saveStockCard = useCallback((snapshot: StockCardSnapshot) => application.stockCards.saveSnapshot(message.sessionId, message.id, snapshot).then(() => true, (error: unknown) => {
@@ -146,13 +146,12 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
   const requestedSource = reference?.origin.type === 'message' ? reference.origin.messageId : undefined
   useEffect(() => {
     // 只有来源段落尚未渲染时才展开轨迹，普通激活不改子树，保留既有 marker 节点。
-    if (requestedSource !== message.id && !entry.turnHistory.some(item => item.id === requestedSource)) return
+    if (requestedSource !== message.id) return
     const reference = references?.find(item => item.id === activeAnnotation)
     const segmentId = reference?.origin.type === 'message' ? reference.origin.selection?.segmentId : undefined
-    const source = requestedSource === message.id ? element : [...(element?.querySelectorAll<HTMLElement>('[data-message-id]') ?? [])].find(node => node.dataset.messageId === requestedSource)
-    if (source && [...source.querySelectorAll<HTMLElement>('[data-quote-segment-id]')].some(node => node.dataset.quoteSegmentId === segmentId)) return
+    if (element && [...element.querySelectorAll<HTMLElement>('[data-quote-segment-id]')].some(node => node.dataset.quoteSegmentId === segmentId)) return
     setOpen(true); setExpanded(true)
-  }, [requestedSource, activeAnnotation, references, message.id, entry.turnHistory, element])
+  }, [requestedSource, activeAnnotation, references, message.id, element])
   // 编辑卡和正文只消费同一 references；无批注且从未画过高亮时跳过 MutationObserver 与整树扫描。
   useEffect(() => {
     if (!element) return
@@ -171,7 +170,7 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
     if (!element || (!annotations.length && !hasHighlighted.current)) return
     updateMessageAnnotationActiveState(element, annotations, { activeReferenceId: activeAnnotation, markerLabel: annotation => t('chat.quote.openReferenceComment', { number: annotation.number }) })
   }, [element, annotations, activeAnnotation, t])
-  const virtualized = historical && !embedded && !streaming && !entry.turnProgressAnchor && !editing && !annotations.length && !hasMcp
+  const virtualized = historical && !embedded && !streaming && !editing && !annotations.length && !hasMcp
   // 用户输入（含 Goal prompt）：右对齐气泡，时间与操作在悬停时浮在气泡下方，不占版面。
   if (isPromptMessage(message)) return <article ref={setElement} data-message-id={message.id} className={'react-chat-user group relative flex justify-end '+(embedded ? 'py-1.5' : 'pt-4 pb-2')+(virtualized ? ' react-chat-message-historical' : '')}>
     <div className={'relative flex flex-col items-end '+(editing ? 'w-full max-w-full' : 'max-w-(--user-chat-width)')}>
@@ -206,13 +205,12 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
   const stockCardScope = (block: (typeof textBlocks)[number]) => 'text-'+textBlocks.indexOf(block)
   return <article ref={setElement} data-message-id={message.id} className={'group min-w-0 space-y-3 '+(embedded ? 'py-1.5' : 'pt-3 pb-2')+(virtualized ? ' react-chat-message-historical' : '')}>
     {/* 计时头与折叠头都放在 min-h-6 的行里，流式与完成态切换时行高不跳。 */}
-    {(collapsed && (failed ? entry.turnHistory.length > 0 : hasTrajectory) || entry.turnProgressAnchor) && <div className="flex min-h-6 items-center"><button type="button" className="chat-turn-header" aria-expanded={open} onClick={() => setOpen(!open)}><TurnDurationText start={turnStart} end={turnEnd} working={working} /><IconChevronRight className={'chat-turn-disclosure '+(open ? 'rotate-90 text-foreground' : '')} aria-hidden="true" /></button></div>}
-    {failed && collapsed && open && entry.turnHistory.length > 0 && <div className="chat-turn-divider" />}
+    {collapsed && !failed && hasTrajectory && <div className="flex min-h-6 items-center"><button type="button" className="chat-turn-header" aria-expanded={open} onClick={() => setOpen(!open)}><TurnDurationText start={turnStart} end={turnEnd} working={working} /><IconChevronRight className={'chat-turn-disclosure '+(open ? 'rotate-90 text-foreground' : '')} aria-hidden="true" /></button></div>}
     {streaming && !collapsed && !embedded && !entry.turnContinues && layout.startedWork && !failed && <><div className="flex min-h-6 items-center"><span className="chat-turn-status"><TurnDurationText start={turnStart} end={turnEnd} working /></span></div><div className="chat-turn-divider" /></>}
-    {(!collapsed || open || failed || embedded) && <div className={'space-y-3'+(collapsed && !failed ? ' pt-1' : '')}>{(open || !collapsed || embedded) && entry.turnHistory.length > 0 && <div className="flex flex-col gap-(--conversation-grouped-item-gap)">{entry.turnHistory.map(history => <Message key={history.id} entry={{ message: history, turnHistory: [], turnContinues: false, turnProgressAnchor: false }} cwd={cwd} embedded />)}</div>}<Blocks blocks={failed ? layout.visible : intermediate} streaming={streaming} live={streaming && !collapsed} cwd={cwd} messageId={message.id} sessionId={message.sessionId} stockCard={stockCard} stockCardScope={stockCardScope} /></div>}
+    {(!collapsed || open || failed || embedded) && <div className={'space-y-3'+(collapsed && !failed ? ' pt-1' : '')}><Blocks blocks={failed ? layout.visible : intermediate} streaming={streaming} live={streaming && !collapsed} cwd={cwd} messageId={message.id} sessionId={message.sessionId} stockCard={stockCard} stockCardScope={stockCardScope} /></div>}
     {!failed && collapsed && compaction.length > 0 && <Blocks blocks={compaction} streaming={streaming} cwd={cwd} messageId={message.id} sessionId={message.sessionId} stockCard={stockCard} stockCardScope={stockCardScope} />}
     {!failed && collapsed && hasTrajectory && answer.length > 0 && !preAnswerCards && <div className="chat-turn-divider" />}
-    {stopped && !embedded && (!entry.turnContinues || entry.turnProgressAnchor) && <div className="flex min-h-6 items-center gap-1.5 text-chat tabular-nums font-medium text-muted-foreground"><span className="inline-flex items-center gap-1 text-muted-foreground" role="status" aria-live={last ? 'polite' : 'off'} title={t('chat.message.interruptionHint')}><IconPlayerStop className="size-3.5" aria-hidden="true" />{t(message.interruption?.source === 'user' ? 'chat.message.stopped' : message.interruption?.source === 'appRestart' ? 'chat.message.interruptedAfterRestart' : message.interruption?.source === 'autoReviewLimit' ? 'chat.message.interruptedByAutoReview' : message.interruption?.source === 'maxTokens' ? 'chat.message.interruptedByMaxTokens' : 'chat.message.interrupted')}</span></div>}
+    {stopped && !embedded && !entry.turnContinues && <div className="flex min-h-6 items-center gap-1.5 text-chat tabular-nums font-medium text-muted-foreground"><span className="inline-flex items-center gap-1 text-muted-foreground" role="status" aria-live={last ? 'polite' : 'off'} title={t('chat.message.interruptionHint')}><IconPlayerStop className="size-3.5" aria-hidden="true" />{t(message.interruption?.source === 'user' ? 'chat.message.stopped' : message.interruption?.source === 'appRestart' ? 'chat.message.interruptedAfterRestart' : message.interruption?.source === 'autoReviewLimit' ? 'chat.message.interruptedByAutoReview' : message.interruption?.source === 'maxTokens' ? 'chat.message.interruptedByMaxTokens' : 'chat.message.interrupted')}</span></div>}
     {message.retryState?.status === 'retrying' && !stopped && <ChatRetryStatus state={message.retryState} />}
     {!failed && collapsed && cards.length > 0 && <Blocks blocks={cards} streaming={streaming} cwd={cwd} messageId={message.id} sessionId={message.sessionId} stockCard={stockCard} stockCardScope={stockCardScope} />}
     {!failed && answer.map(block => { const segment = 'text:'+(block.itemId ?? message.blocks?.indexOf(block)); return <Markdown key={segment} source={block.text} cwd={cwd} messageId={message.id} role="assistant" segment={segment} stockCard={stockCard} stockCardScope={stockCardScope(block)} streaming={streaming} /> })}

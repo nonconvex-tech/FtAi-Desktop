@@ -89,8 +89,8 @@ pub struct Setup {
     pub reasoning_effort: Option<String>,
 }
 
-/// 发送的方式：排队（`queue`，当前这一轮之后单独成一轮）或插话（`steer`，当前这一轮的下一步交给模型）。
-/// 空闲时两者一样，都开始新的一轮。
+/// 发送的方式：排队（`queue`，当前这一轮正常跑完之后单独成一轮）或插话（`steer`，尽快交给模型：打断正在流式输出的回复，
+/// 工具在跑时等它跑完）。空闲时两者一样，都开始新的一轮。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Mode {
@@ -894,7 +894,7 @@ impl Engine {
                     break Ending::failed_with("UNKNOWN", message);
                 }
                 None => {
-                    session.return_claimed(claimed)?;
+                    session.return_claimed(claimed, target == Target::NextTurn)?;
                     break Ending::Aborted;
                 }
             }
@@ -906,7 +906,7 @@ impl Engine {
                 PreStepOutcome::Enter(prepared) => prepared,
                 PreStepOutcome::Reject => break Ending::Blocked,
                 PreStepOutcome::Cancelled => {
-                    session.return_claimed(claimed)?;
+                    session.return_claimed(claimed, target == Target::NextTurn)?;
                     break Ending::Aborted;
                 }
                 PreStepOutcome::Failed(message) => {
@@ -1680,7 +1680,8 @@ impl Turn<'_> {
             // agent/request 在每次请求之前跑（0.12 的 prepareRequest 在重试的循环里），监听者可以在重试时换路由
             let Some(selected) = self.request_config(step, &proposal).await else {
                 if input.is_some() {
-                    self.session.return_claimed(claimed)?;
+                    // 第一步认领的是开轮时取的输入（见 run 的认领）
+                    self.session.return_claimed(claimed, step == 1)?;
                 }
                 return Ok(StepOutcome::Done(Ending::Aborted));
             };
@@ -1710,6 +1711,7 @@ impl Turn<'_> {
             let error = match self.attempt(step, &selected).await? {
                 Attempt::Replied(reply) => break (reply, selected),
                 Attempt::Cancelled => return Ok(StepOutcome::Done(Ending::Aborted)),
+                Attempt::Steered => return Ok(StepOutcome::Continue),
                 Attempt::Failed(error) => error,
             };
             // 图片超过路由的预算：卸载最早的几张后重建再发（0.12 的 `compaction-image-offload` 在 agent/request-error 给出 retry，
@@ -1836,6 +1838,10 @@ impl Turn<'_> {
         let mut chunks = Chunks::new(selected.route.model.api);
         let engine = self.engine;
         let session = self.session;
+        // 这次请求期间用户插话就让流式输出打住（见 [`steer`]）；先登记，准备期间来的插话也算，请求不再发出
+        let steered = session.steered.notified();
+        tokio::pin!(steered);
+        steered.as_mut().enable();
         let attachments = engine.ctx.get(ATTACHMENTS);
         let images = selected.route.model.images;
         let adapter = selected.route.extras.adapter.is_some();
@@ -1928,7 +1934,7 @@ impl Turn<'_> {
         let reply_ref = &mut reply;
         let live_ref = &mut live;
         let chunks_ref = &mut chunks;
-        let streamed = or_cancelled(&mut self.cancel, async {
+        let streaming = async {
             if let Some(mut stream) = intercepted {
                 let mut assembling = ChunkReply::new(errors);
                 while let Some(chunk) = stream.next().await {
@@ -1964,8 +1970,22 @@ impl Turn<'_> {
                 }
             }
             Ok::<(), LlmError>(())
+        };
+        let streamed = or_cancelled(&mut self.cancel, async {
+            tokio::select! {
+                // 先看插话：准备期间已经来了插话时，请求不再发出
+                biased;
+                () = &mut steered => None,
+                result = streaming => Some(result),
+            }
         })
         .await;
+        // 取消与插话都让流在半路打住，收尾相同：流出来的正文与推理记成中断的回复
+        let (streamed, steered) = match streamed {
+            Some(Some(result)) => (Some(result), false),
+            Some(None) => (None, true),
+            None => (None, false),
+        };
         match streamed {
             Some(Ok(())) => {
                 // 非 max_tokens 结束却没有任何可见正文或工具调用（例如仅输出推理块后异常停止，
@@ -2046,7 +2066,11 @@ impl Turn<'_> {
                     }
                     live.settle("assistant/message", data).await?;
                 }
-                Ok(Attempt::Cancelled)
+                Ok(if steered {
+                    Attempt::Steered
+                } else {
+                    Attempt::Cancelled
+                })
             }
         }
     }
@@ -2617,6 +2641,8 @@ enum Attempt {
     Replied(Reply),
     Failed(LlmError),
     Cancelled,
+    /// 用户插话打断了流式输出：已流出的部分记成中断的回复，这一步就此结束，下一步带上插话。
+    Steered,
 }
 
 /// 同时在跑的工具调用最多几个（0.12 的 `agent-loop` 的 `maxParallelToolCalls` 默认值）。
@@ -2763,11 +2789,15 @@ pub async fn prompt(engine: &Arc<Engine>, prompt: Prompt) -> anyhow::Result<()> 
         source["clientTimeZone"] = zone.clone().into();
     }
     let message = json!({ "content": content, "source": source, "role": "user", "id": uuid() });
-    let target = match prompt.mode {
-        Mode::Queue => Target::NextTurn,
-        Mode::Steer => Target::NextStep,
-    };
-    send(engine, &session, message, target)?;
+    // 空闲时新发的消息直接开下一轮，停着的排队消息不抢在它前面（开轮只取插话，见 LiveSession::claim）
+    if !session.running() {
+        send(engine, &session, message, Target::NextStep)?;
+    } else {
+        match prompt.mode {
+            Mode::Queue => send(engine, &session, message, Target::NextTurn)?,
+            Mode::Steer => steer(engine, &session, message)?,
+        }
+    }
     session.retire_staged_files(&receipts);
     Ok(())
 }
@@ -2869,7 +2899,8 @@ pub async fn execute_tool(
     Ok((token, runner.settle(&call, result).await?))
 }
 
-/// 排进队列并唤醒驱动（0.12 的 ReactLoopAgent.send）。这一轮已经取消、驱动还没退出时，插话也改为排队，驱动退出后接着跑。
+/// 排进队列并唤醒驱动（0.12 的 ReactLoopAgent.send）。这一轮已经取消、驱动还没退出时，驱动退出后接着跑：插话留在插话里，
+/// 下一轮开轮时先发它（见 LiveSession::claim）。
 pub(crate) fn send(
     engine: &Arc<Engine>,
     session: &Arc<LiveSession>,
@@ -2878,13 +2909,16 @@ pub(crate) fn send(
 ) -> anyhow::Result<()> {
     engine.presets.ensure_available(session)?;
     let after_abort = session.cancel_requested();
-    let target = if after_abort {
-        Target::NextTurn
-    } else {
-        target
-    };
     session.splice(target, usize::MAX, 0, vec![message], true)?;
     wake(engine, session, after_abort);
+    Ok(())
+}
+
+/// 用户插话：排进下一步，并让正在流式输出的模型回复就此打住（已流出的部分记成中断的回复），下一步立即带上插话。
+/// 工具在跑时不打断工具，跑完进入下一步时交给模型；空闲时同新发的消息，开始新的一轮。
+fn steer(engine: &Arc<Engine>, session: &Arc<LiveSession>, message: Value) -> anyhow::Result<()> {
+    send(engine, session, message, Target::NextStep)?;
+    session.steered.notify_waiters();
     Ok(())
 }
 
@@ -2902,7 +2936,7 @@ pub(crate) fn wake(engine: &Arc<Engine>, session: &Arc<LiveSession>, after_abort
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum QueueAction {
     Remove,
-    /// 排队的一条转成插话，只在运行中可用。
+    /// 排队的一条转成插话；空闲时（停止或重启后停着的）直接作为新的一轮发出。
     Steer,
 }
 
@@ -2911,7 +2945,7 @@ pub enum QueueAction {
 pub enum QueueRejection {
     /// `session/queue-item-not-found`：这一条已经不在队列里。
     NotFound,
-    /// `session/steer-unavailable`：会话不在运行，或这一条本来就是插话。
+    /// `session/steer-unavailable`：这一条本来就是插话。
     SteerUnavailable,
 }
 
@@ -2935,23 +2969,22 @@ pub fn update_queue(
         return Ok(Err(QueueRejection::NotFound));
     };
     engine.open_for_writing(&session)?;
-    let (located, running) = {
+    let located = {
         let state = session.state.lock().unwrap();
-        let located = state
+        state
             .inbox
             .locate(item_id)
-            .map(|(target, index)| (target, index, state.inbox.list(target)[index].clone()));
-        (located, state.running)
+            .map(|(target, index)| (target, index, state.inbox.list(target)[index].clone()))
     };
     let Some((target, index, message)) = located else {
         return Ok(Err(QueueRejection::NotFound));
     };
-    if action == QueueAction::Steer && (target != Target::NextTurn || !running) {
+    if action == QueueAction::Steer && target != Target::NextTurn {
         return Ok(Err(QueueRejection::SteerUnavailable));
     }
     session.splice(target, index, 1, Vec::new(), true)?;
     if action == QueueAction::Steer {
-        send(engine, &session, message, Target::NextStep)?;
+        steer(engine, &session, message)?;
     }
     Ok(Ok(()))
 }
@@ -2971,7 +3004,7 @@ pub(crate) fn proposed_selection(events: &[Event]) -> Value {
         .unwrap_or_default()
 }
 
-/// 取消会话正在运行的这一轮，队列留着（同 0.12 界面的停止）；没有在运行时什么也不做。
+/// 取消会话正在运行的这一轮（界面的停止）：没读到的插话在驱动退出后随即作为新一轮发出，排队的留着；没有在运行时什么也不做。
 pub fn cancel(engine: &Engine, session_id: &str) -> anyhow::Result<()> {
     if let Some(session) = engine.session(session_id)? {
         cancel_turn(&session, json!({ "kind": "user" }));

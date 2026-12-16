@@ -392,12 +392,18 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
       finally { if (locks.get(id) === token) { locks.delete(id); patch(id, { preparing: false }) } }
     },
     stop(id: string) { if (gate.cancel(id)) return true; const token = locks.get(id); if (token) token.cancelled = true; return chat.stop(id) || !!token },
+    /** 撤下宿主队列里的一条，或把排队的一条改成插话（空闲时宿主直接把它作为新的一轮发出）。 */
     async updateQueue(id: string, itemId: string, action: 'remove' | 'steer') {
       const key = JSON.stringify([id, itemId]), state = chat.store.getState().sessions.get(id)
-      const session = workspace.getSession(id)
-      if (disposed || !host.ready() || !session || session.archived || session.worktree?.handoff || workspace.store.getState().operatingSessionIds.has(id) || queueUpdates.has(key) || !state?.queue.items.some(item => item.id === itemId) || (action === 'steer' && (!state.queue.running || state.stopping))) return false
+      const session = workspace.getSession(id), item = state?.queue.items.find(item => item.id === itemId)
+      if (disposed || !host.ready() || !session || session.archived || session.worktree?.handoff || workspace.store.getState().operatingSessionIds.has(id) || queueUpdates.has(key) || !item || (action === 'steer' && state!.stopping)) return false
       queueUpdates.add(key)
-      try { await services.chat.updateQueuedPrompt(id, itemId, action); return !disposed }
+      try {
+        await services.chat.updateQueuedPrompt(id, itemId, action)
+        // 撤下的不会再有用户气泡，本机留着的输入随之丢掉（也让它离开未读）
+        if (action === 'remove' && item.clientUserMessageId !== undefined) chat.forgetPayload(id, item.clientUserMessageId)
+        return !disposed
+      }
       catch (error) { patch(id, { error: chatErrorOf(error) }); return false }
       finally { queueUpdates.delete(key) }
     },

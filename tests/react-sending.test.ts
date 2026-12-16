@@ -162,7 +162,7 @@ it('接受后即可排队；停止真正发 stop，流跟到空闲；队列停�
   expect(f.services.chat.streamMessage).toHaveBeenCalledTimes(2)
 })
 
-it('队列按宿主顺序显示，删除/转插话同条同步防重，停放期间禁止转插话', async () => {
+it('队列按宿主顺序显示，删除/转插话同条同步防重，停着时也能转插话（宿主直接发出）', async () => {
   const f = await fixture(), update = deferred<void>(), input = { content: 'queued', attachments: [], references: [], reviewComments: [], skills: [] }
   f.queues.get('a')!.emit({ running: true, items: [{ id: '2', steering: false, input }, { id: '1', steering: false, input }] })
   expect(f.chat.store.getState().sessions.get('a')?.queue.items.map(item => item.id)).toEqual(['2', '1'])
@@ -171,7 +171,7 @@ it('队列按宿主顺序显示，删除/转插话同条同步防重，停放期
   expect(await f.sending.updateQueue('a', '2', 'steer')).toBe(false)
   update.resolve(); expect(await removing).toBe(true)
   f.queues.get('a')!.emit({ running: false, items: [{ id: '1', steering: false, input }] })
-  expect(await f.sending.updateQueue('a', '1', 'steer')).toBe(false)
+  expect(await f.sending.updateQueue('a', '1', 'steer')).toBe(true)
   expect(await f.sending.updateQueue('a', '1', 'remove')).toBe(true)
 })
 

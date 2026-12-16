@@ -434,18 +434,12 @@ export function createApplication(services: ApplicationServices) {
   })
   const sideChats: ReactSideChats = createSideChats(workspace, { chat: services.chat, session: services.session }, foundation.notices, {
     ready: () => !lifetime.disposed && store.getState().phase === 'ready', history: id => chat.ensureHistory(id),
-    submit: sending.submitEdited,
     release(id) {
       chat.releaseSession(id); interactions.dismissSession(id); threads.releaseSession(id); sending.releaseSession(id); composer.releaseSession(id); hostCommands.releaseSession(id); content.releaseSession(id)
       const replacement = replacements.store.getState().sessions.get(id)
       if (replacement && replacement.stage !== 'done') void sideChats.discard(replacement.newId)
     },
     reveal(sourceId) { for (const related of relatedSessionIds(sourceId)) browserRuntime.showPanel(related, false); subAgents.close() },
-    queueStillPresent(id, itemId) { const queue = chat.store.getState().sessions.get(id)?.queue; return !queue?.running && !!queue?.items.some(item => item.id === itemId) },
-    async removeQueue(id, itemId) {
-      try { await services.chat.updateQueuedPrompt(id, itemId, 'remove'); return true }
-      catch (error) { logger.warn('[react:side-chats] source queue removal failed', { sessionId: id, itemId, error }); return false }
-    },
     t: foundation.messages.t,
   })
   // 无论是本窗口删除、其他窗口删除还是远程设备移除，工作区移出某会话时统一释放该会话的全部外围态与侧聊标签。

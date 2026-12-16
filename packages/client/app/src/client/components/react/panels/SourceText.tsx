@@ -692,10 +692,7 @@ export const SourceText = memo(function SourceText({
               <ContextMenuItem
                 onSelect={() => {
                   if (!sourceContext.target) return;
-                  void app.sideChats.open(ownerId, {
-                    kind: "references",
-                    references: [fileReference(sourceContext.target)],
-                  });
+                  void app.sideChats.open(ownerId, [fileReference(sourceContext.target)]);
                 }}
               >
                 <IconMessageCircle />
@@ -1982,10 +1979,7 @@ export const DiffContent = memo(function DiffContent({
                       startLine: diffContext.startLine!,
                       endLine: diffContext.endLine!,
                     });
-                    void app.sideChats.open(ownerId, {
-                      kind: "references",
-                      references: [reference],
-                    });
+                    void app.sideChats.open(ownerId, [reference]);
                   }}
                 >
                   <IconMessageCircle />

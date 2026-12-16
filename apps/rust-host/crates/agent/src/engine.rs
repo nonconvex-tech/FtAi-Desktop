@@ -244,6 +244,8 @@ pub struct LiveSession {
     introducing: tokio::sync::Mutex<()>,
     /// 消息投影的折叠一次只跑一个（[`Engine::project_messages`]）。
     pub(crate) projecting: tokio::sync::Mutex<()>,
+    /// 用户插话时通知正在流式输出的模型请求就此打住（[`crate::turn::steer`]），下一步带上插话；没有在等的请求时不留通知。
+    pub(crate) steered: tokio::sync::Notify,
     /// 最近一次被取用（[`Engine::session`]）、运行结束，或卸下前核对时还占着的时刻：空闲时长从这里算。单独一把锁，
     /// 拿着会话锁时也能记。
     used: Mutex<Instant>,
@@ -413,13 +415,15 @@ impl LiveSession {
         let steering = state.inbox.next_step.len();
         let mut claimed =
             self.splice_locked(state, Target::NextStep, 0, steering, Vec::new(), false)?;
-        if target == Target::NextTurn {
+        // 排队的消息要等一轮正常跑完才发：开轮时有插话（停止后接着发的插话、空闲时新发的消息）就只带插话，
+        // 排着的留到这一轮跑完；没有插话时才取排队的一条
+        if target == Target::NextTurn && claimed.is_empty() {
             claimed.extend(self.splice_locked(state, Target::NextTurn, 0, 1, Vec::new(), false)?);
         }
         Ok(claimed)
     }
 
-    /// 认领这一步的输入（0.12 的 ReactLoopInbox.claim）：插话全部，轮次开始时再加排队的一条。
+    /// 认领这一步的输入（0.12 的 ReactLoopInbox.claim）：插话全部；轮次开始时没有插话才取排队的一条。
     pub(crate) fn claim(&self, target: Target) -> anyhow::Result<Vec<Value>> {
         let mut state = self.state.lock().unwrap();
         self.claim_locked(&mut state, target)
@@ -466,15 +470,24 @@ impl LiveSession {
         Ok(Some((turn, claimed, retry.is_some())))
     }
 
-    /// 认领的输入还没写进对话就取消了：放回排队的最前面，下一轮先发（0.12 在这里丢掉，用户的输入就两边都没有了）。输入不写进对话就
-    /// 总在队列里，界面按队列显示。插话也放回排队：这一轮已经结束，没有可以插进去的地方，同 0.12 取消之后发来的插话。
+    /// 认领的输入还没写进对话就取消了：放回收件箱的最前面（0.12 在这里丢掉，用户的输入就两边都没有了）。输入不写进对话就总在
+    /// 队列里，界面按队列显示。
+    /// - 开轮时认领的（这一轮就是为它开的）放回排队，同发送后马上停止：放回插话的话驱动退出时又会发出，停不下来。
+    /// - 之后的步骤认领的是这一轮里插进来的话，放回插话，驱动退出时随即作为新一轮发出（[`LiveSession::stop_running`]）。
+    ///
     /// 取消时要求丢掉待处理的输入（[`crate::turn::cancel_dropping_queue`]）就不放回：等 TS 插件的钩子时这个窗口最长一分钟，不能
     /// 让「丢掉」落空。
-    pub(crate) fn return_claimed(&self, claimed: Vec<Value>) -> anyhow::Result<()> {
-        if self.state.lock().unwrap().drop_claimed {
+    pub(crate) fn return_claimed(&self, claimed: Vec<Value>, opening: bool) -> anyhow::Result<()> {
+        let mut state = self.state.lock().unwrap();
+        if state.drop_claimed {
             return Ok(());
         }
-        self.splice(Target::NextTurn, 0, 0, claimed, false)?;
+        let target = if opening {
+            Target::NextTurn
+        } else {
+            Target::NextStep
+        };
+        self.splice_locked(&mut state, target, 0, 0, claimed, false)?;
         Ok(())
     }
 
@@ -697,10 +710,13 @@ impl LiveSession {
         );
     }
 
-    /// 驱动或手动压缩退出：回到空闲。返回是否要接着跑（取消或压缩期间又来了发送，队列里还有）。
+    /// 驱动或手动压缩退出：回到空闲。返回是否要接着跑（取消或压缩期间又来了发送，或有模型没读到的插话，队列里还有）。
     pub(crate) fn stop_running(&self) -> bool {
         self.touch();
         let mut state = self.state.lock().unwrap();
+        // 插话不留到下一次发送：这一轮不管是停止、失败还是被插件停下，模型没读到的插话都随即作为新一轮发出（开轮只取插话，
+        // 排队的照旧等一轮正常跑完）。正常跑完时插话都已读到；丢掉待处理输入的取消已经清空了收件箱
+        let flush_steering = !state.inbox.next_step.is_empty();
         state.running = false;
         state.maintenance = false;
         state.cancel = None;
@@ -708,7 +724,8 @@ impl LiveSession {
         // 驱动没能记下这次调用的结局就退出了（见 Engine::drive 的 turn failed）：留着的增量不再属于任何调用
         state.streaming.clear();
         state.streaming_through = None;
-        let again = std::mem::take(&mut state.wake_requested) && state.inbox.has_pending();
+        let again = (std::mem::take(&mut state.wake_requested) || flush_steering)
+            && state.inbox.has_pending();
         state.restarting = again;
         LiveSession::broadcast(&mut state, FollowItem::Status { running: false });
         if !again && std::mem::take(&mut state.reported_running) {
@@ -1712,6 +1729,7 @@ impl Engine {
                     admission: tokio::sync::Mutex::new(()),
                     introducing: tokio::sync::Mutex::new(()),
                     projecting: tokio::sync::Mutex::new(()),
+                    steered: tokio::sync::Notify::new(),
                     used: Mutex::new(Instant::now()),
                 })
             })
