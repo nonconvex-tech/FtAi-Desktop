@@ -51,15 +51,19 @@ Download installers from the [website](https://ftai.chat/desktop/):
 - Windows 10 or later (64-bit)
 - Linux servers: install the `ftai` command line; see [Linux servers](https://ftai.chat/desktop/docs/linux)
 
-## Optional anonymous activity statistics
+## Privacy and anonymous usage statistics
 
-**No reports before you opt in.** The first time you enter the main window after installing or upgrading to a version with this feature, FtAi asks once. Only **Agree and continue** enables reporting. Choosing **Decline** or closing the dialog keeps it off. Your choice is remembered across upgrades.
+You can use FtAi Desktop with your own API key or a local model without signing in. Account statistics miss this usage. Optional anonymous statistics give us a fuller picture of how widely FtAi Desktop is used and help us decide which features to prioritize and where to invest development time.
 
-Hover over or select **Details** in the dialog to see what is sent, how often, and how long it is kept. Change your choice at any time under **Settings → General → Privacy → Anonymous activity statistics**.
+**Anonymous usage statistics are off by default. FtAi Desktop sends these reports only if you explicitly opt in.**
 
-If you opt in, the desktop app sends six fields to FtAi whether or not you are signed in: a random ID that changes monthly, app edition, version, operating system, sign-in status, and event type (interaction, successful chat, or sign-in observed).
+We count how many installations are active each day and month and how many complete at least one chat, including those used without signing in. We group these counts by edition and sign-in status. A random ID that changes monthly prevents double counting. FtAi uses the app version and operating system type sent with each report only to validate the request.
 
-These reports contain no account ID, chat content, model name, file path, or credentials. Turning this off stops new reports and clears the local statistics ID. It does not change existing signed-in usage statistics or affect app functionality. See [Data and privacy](./docs/security/privacy-and-credentials.md#匿名活跃统计) (in Chinese).
+These reports contain no account ID, chat content, model name, file path, or API key. We keep only aggregate counts over the long term.
+
+Participation is entirely up to you and does not affect any features. You can change your choice at any time under **Settings → General → Privacy**.
+
+Learn more: [What we send, how often, and how long we keep it](./docs/security/privacy-and-credentials.md#匿名活跃统计) (in Chinese).
 
 ## Contributing
 
