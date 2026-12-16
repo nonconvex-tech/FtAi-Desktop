@@ -3,10 +3,13 @@ import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useApplication } from '@/composables/react/useApplication'
 import { createMarkdown, type MarkdownDocument } from '@/composables/react/markdown'
 import type { ResolvedInlineSkill } from '@/lib/skill-gestures'
+import { markdownLinkKind } from '@/lib/markdown-links'
+import type { ChatLinkBrowser } from '@/stores/react/browser-settings'
+import { IconBrowser, IconExternalLink, IconLink } from '@tabler/icons-react'
 import { FeatureMarkdown } from '../FeatureSlot'
 import { useChatFeatures } from './context'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/DropdownMenu'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../ui/DropdownMenu'
 import { readTable, tableHeading, type TableFileFormat } from '@/lib/table-export'
 import { logger } from '@/lib/logger'
 import type { StockCardSnapshot } from '@/types/stock-quote'
@@ -42,10 +45,31 @@ export const Markdown = memo(function Markdown({ source, cwd, messageId, role, s
   const prepared = useMemo(() => renderer.prepare(source, { cwd, allowRemoteImages: trusted, stockCards, locale, cache: !streaming, streaming, skills, readImage: path => application.content.readImage(path) }), [source, cwd, trusted, stockCards, renderer, application, locale, streaming, skills])
   const nodes = useMarkdownNodes(prepared)
   const sourceGeneration = useRef(0), linkTooltip = useMarkdownTooltip(source, skills), tables = useTableActions(linkTooltip.root, streaming)
+  const [linkMenu, setLinkMenu] = useState<{ link: HTMLElement; href: string; ownerId: string; left: number; top: number; keyboard: boolean } | null>(null)
   useEffect(() => { sourceGeneration.current++; return () => { sourceGeneration.current++ } }, [source, cwd, messageId])
+  useEffect(() => { setLinkMenu(null) }, [cwd, messageId])
   /** 点击目标所属的会话：优先取资源标注，其次对话容器，最后是当前会话。 */
   function ownerIdOf(target: Element | null) {
     return target?.closest<HTMLElement>('[data-resource-session], [data-chat-session]')?.dataset.resourceSession ?? target?.closest<HTMLElement>('[data-chat-session]')?.dataset.chatSession ?? application.workspace.store.getState().currentSessionId ?? undefined
+  }
+  // Markdown 也用于文件预览和能力详情。只有对话正文（含消息内的报告）使用对话偏好。
+  function isMessageLink(link: HTMLElement) { return !!role || !!link.closest('[data-message-id]') }
+  function openLink(href: string, ownerId: string | undefined, browser?: ChatLinkBrowser) {
+    const generation = sourceGeneration.current
+    void application.content.requestLink(href, cwd, ownerId, () => sourceGeneration.current === generation, browser)
+  }
+  function contextMenu(event: MouseEvent<HTMLDivElement>) {
+    const target = event.target instanceof Element ? event.target : null
+    if (!target || target.closest('[data-resource-link-ignore], [data-skill-path]')) return
+    const link = target.closest<HTMLElement>('a[data-resource-href]'), href = link?.dataset.resourceHref
+    if (!link || !href || !isMessageLink(link) || markdownLinkKind(href) !== 'web') return
+    const ownerId = ownerIdOf(link)
+    if (!ownerId) return
+    event.preventDefault(); event.stopPropagation(); linkTooltip.clear()
+    // 仅命中网页链接时挂载菜单，不接管正文选区的右键。流式重绘也不能把选中的地址换成新链接。
+    const host = event.currentTarget.getBoundingClientRect(), keyboard = event.button !== 2
+    const point = keyboard ? link.getBoundingClientRect() : null
+    setLinkMenu({ link, href, ownerId, keyboard, left: (point?.left ?? event.clientX) - host.left, top: (point?.bottom ?? event.clientY) - host.top })
   }
   function click(event: MouseEvent<HTMLDivElement>) {
     const target = event.target instanceof Element ? event.target : null
@@ -64,11 +88,13 @@ export const Markdown = memo(function Markdown({ source, cwd, messageId, role, s
     const link = target?.closest<HTMLElement>('a[data-resource-href]')
     if (link) {
       event.preventDefault(); event.stopPropagation(); linkTooltip.clear()
-      const generation = sourceGeneration.current, ownerId = ownerIdOf(target)
-      if (event.button === 0 || event.button === 1) void application.content.requestLink(link.dataset.resourceHref ?? '', cwd, ownerId, () => sourceGeneration.current === generation)
+      if (event.button !== 0 && event.button !== 1) return
+      // 点击时才读偏好，保存立即生效，不让历史消息订阅整个浏览器设置。
+      const browser = isMessageLink(link) ? application.browserSettings?.store.getState().chatLinkBrowser : undefined
+      openLink(link.dataset.resourceHref ?? '', ownerIdOf(target), browser)
     }
   }
-  return <div ref={linkTooltip.root} className={`markdown-view text-selectable relative ${className}`} data-streaming={streaming || undefined} onClick={click} onAuxClick={click} {...linkTooltip.handlers} onCopy={event => {
+  return <div ref={linkTooltip.root} className={`markdown-view text-selectable relative ${className}`} data-streaming={streaming || undefined} onClick={click} onAuxClick={click} onContextMenu={contextMenu} {...linkTooltip.handlers} onCopy={event => {
     const selection = window.getSelection()
     if (!selection?.rangeCount || selection.isCollapsed) return
     const range = selection.getRangeAt(0)
@@ -88,6 +114,18 @@ export const Markdown = memo(function Markdown({ source, cwd, messageId, role, s
     })}
     {linkTooltip.tooltip}
     {tables.menu}
+    {linkMenu && <DropdownMenu open onOpenChange={open => { if (!open) setLinkMenu(null) }}>
+      <DropdownMenuTrigger asChild><span aria-hidden="true" className="pointer-events-none absolute" style={{ left: linkMenu.left, top: linkMenu.top }} /></DropdownMenuTrigger>
+      <DropdownMenuContent align="start" onCloseAutoFocus={event => {
+        event.preventDefault()
+        if (linkMenu.keyboard && linkMenu.link.isConnected) linkMenu.link.focus({ preventScroll: true })
+      }}>
+        <DropdownMenuItem onSelect={() => openLink(linkMenu.href, linkMenu.ownerId, 'system')}><IconExternalLink />{t('webOpen.openInSystem')}</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => openLink(linkMenu.href, linkMenu.ownerId, 'builtin')}><IconBrowser />{t('webOpen.openInBuiltIn')}</DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => void application.content.copy(linkMenu.href).catch(() => application.foundation.notices.showNotice('error', t('shell.noticeActionFailed')))}><IconLink />{t('sidePanel.browser.contextMenu.copyLink')}</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>}
   </div>
 })
 

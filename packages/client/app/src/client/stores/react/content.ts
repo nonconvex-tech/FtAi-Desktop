@@ -11,6 +11,7 @@ import type { ChatAttachment, PresentedFile, TurnChangeSummary } from '@/types'
 import { isImageFilePath, resolveFileReference } from '@/lib/local-file-reference'
 import type { scheduleService, ScheduleCatalogEntry } from '@/services/schedule.service'
 import { logger } from '@/lib/logger'
+import type { ChatLinkBrowser } from './browser-settings'
 
 /** 复用已有公开服务签名；不在状态层镜像 IPC/宿主协议。 */
 export interface ContentServices {
@@ -205,18 +206,29 @@ export function createContent(services: ContentServices, notices: ContentNotices
         return value.startsWith('data:image/') ? value : undefined
       })
     },
-    async requestLink(href: string, cwd?: string, ownerId?: string, sourceActive?: () => boolean) {
+    async requestLink(href: string, cwd?: string, ownerId?: string, sourceActive?: () => boolean, browser?: ChatLinkBrowser) {
       // 远程设备上的会话里只开网页链接：文件链接指向那台设备上的路径
       if (disposed || (!/^https?:/i.test(href) && remoteFile(ownerId))) return
       const version = ++request
       store.setState({ target: null, preview: null, error: null, pending: 'link' })
       try {
         const target = await services.links.resolve(href, cwd)
-        if (!disposed && request === version && sourceActive && !sourceActive()) { close(); return }
-        if (!disposed && request === version && target.kind === 'path' && workspace?.file(target.value, ownerId, target.line)) { close(); return }
-        // 会话消息里的网页链接（带来源会话）直接在内置浏览器侧栏打开，不弹确认；会话已归档或此处开不了浏览器时退回确认后用系统浏览器打开。
-        // 不带来源会话的调用方（插件正文、附件按钮等）照旧走确认。
-        if (!disposed && request === version && target.kind === 'url' && ownerId && workspace?.browser(target.value, ownerId)) { close(); return }
+        if (disposed || request !== version) return
+        if (sourceActive && !sourceActive()) { close(); return }
+        if (target.kind === 'path' && workspace?.file(target.value, ownerId, target.line)) { close(); return }
+        // 只把解析器确认的会话网页交给所选浏览器，不能把原始 href 或本机文件直接传给系统。
+        if (target.kind === 'url' && ownerId) {
+          if (browser === 'system') {
+            try { await services.links.open(target) }
+            catch {
+              if (!disposed && request === version) notices.notice('error', notices.t('webOpen.errors.openFailed'))
+            }
+            if (!disposed && request === version) close()
+            return
+          }
+          if (workspace?.browser(target.value, ownerId)) { close(); return }
+        }
+        // 归档等原因使内置浏览器不可用时，仍须确认才能改用系统浏览器；无来源的链接同样保留确认。
         if (!disposed && request === version) store.setState({ target, pending: null })
       } catch (error) {
         if (disposed || request !== version) return

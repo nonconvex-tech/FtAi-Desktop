@@ -234,7 +234,7 @@ function BrowserSettingsBody({
       if (error)
         notices.showNotice(
           "error",
-          t("settings.browserData.search.saveFailed"),
+          t("settings.browserData.saveFailed"),
           PAGE,
         );
     };
@@ -314,7 +314,25 @@ function BrowserSettingsBody({
           : "settings.browserData.description",
       )}
     >
-      <SettingsGroup title={t("settings.browserData.search.title")}>
+      <SettingsGroup title={t("settings.browserData.linksAndSearch")}>
+        <SettingsRow
+          title={t("settings.browserData.chatLinks.label")}
+          description={t("settings.browserData.chatLinks.description")}
+          action={
+            <Select
+              className="w-44"
+              aria-label={t("settings.browserData.chatLinks.label")}
+              value={prefs.chatLinkBrowser}
+              options={[
+                { value: "builtin", label: t("webOpen.builtInBrowser") },
+                { value: "system", label: t("settings.browserData.chatLinks.system") },
+              ]}
+              onValueChange={(value) => {
+                void settings.setChatLinkBrowser(value).catch(failure);
+              }}
+            />
+          }
+        />
         <SettingsRow
           title={t("settings.browserData.search.label")}
           description={t("settings.browserData.search.description")}
