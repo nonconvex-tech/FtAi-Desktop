@@ -153,13 +153,6 @@ export interface TicketView extends Ticket {
 /** 用户在页面上对工单的操作：执行、忽略建议，右键的结束，与已结束的恢复。工单的完成由执行模型在会话里报 `done`。 */
 export type TicketAction = 'accept' | 'dismiss' | 'terminate' | 'restore'
 
-/** 终止前确认用：工单分支上还没应用到其他本地分支的提交数，与 worktree 里有没有未提交的改动。 */
-export interface UnappliedChanges {
-  branch: string
-  commits: number
-  uncommitted: boolean
-}
-
 /** 页面的状态：经 `watch` 推送。已结束的只带最近 50 个。 */
 export interface Snapshot {
   tickets: TicketView[]

@@ -21,7 +21,7 @@ import { state, type Store } from './store.ts'
 import { commitAll, currentBranch, isDirty, pruneWorktrees, removeWorktreeKeepBranch, switchBase, unmergedCommits } from './git.ts'
 import { RETRY_MS } from './eval.ts'
 import { gitReadTool, handbackTool, outboundGuard, reportTool, sourceOffGuard, switchBaseTool, type ReportInput } from './tools.ts'
-import type { Ticket, TicketStatus, Trigger, UnappliedChanges } from './types.ts'
+import type { Ticket, TicketStatus, Trigger } from './types.ts'
 
 /** 工单会话的权限预设：「替我审批」，审批请求交给审查者，后台运行时不停下来等人。 */
 export const TICKET_PRESET = 'guardian'
@@ -358,16 +358,6 @@ export class Executor {
       await this.home.workspaceRegistry.unarchiveSession(ticket.sessionId).catch((error: unknown) => this.home.logger.warn(`superagent: unarchive ticket ${id} failed: ${String(error)}`))
       void this.reattach(id)
     }
-  }
-
-  /** 终止前确认用：工单分支上还没应用的提交与未提交的改动；没有 worktree 时为 null。 */
-  async unappliedChanges(id: string): Promise<UnappliedChanges | null> {
-    const ticket = this.tickets.get(id)
-    if (!ticket?.worktree || !ticket.repo) return null
-    const { path, branch } = ticket.worktree
-    // 读不出（如 worktree 被手动删了）时不问：收尾只在确认没有未应用的提交时才删分支，读不出就留着
-    return await Promise.all([unmergedCommits(ticket.repo, branch), isDirty(path)])
-      .then(([commits, uncommitted]) => ({ branch, commits, uncommitted }), () => null)
   }
 
   private async transition(id: string, from: readonly TicketStatus[], patch: Partial<Ticket> | ((ticket: Ticket) => Partial<Ticket>)): Promise<Ticket> {

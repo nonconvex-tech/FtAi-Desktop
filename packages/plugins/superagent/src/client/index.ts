@@ -69,7 +69,8 @@ export function apply(ctx: Context) {
       setGitToken: (gitHost, token) => unwrap(host.setGitToken(gitHost, token)),
       clearGitToken: gitHost => unwrap(host.clearGitToken(gitHost)),
       ticketAction: (id, action) => unwrap(host.ticketAction(id, action)),
-      unappliedChanges: id => unwrap(host.unappliedChanges(id)),
+      setActive: on => unwrap(host.setActive(on)),
+      lookback: go => unwrap(host.lookback(go)),
       feedChoices: (feed, key) => unwrap(host.feedChoices(feed, key)),
       watch(update, failed) {
         const stream = (scope.get('remote') as unknown as ClientRemote).$stream<Snapshot>({ name: 'superagent-state', open: signal => host.watch(signal), ended: () => new Error('superagent state stream ended') })

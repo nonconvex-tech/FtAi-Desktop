@@ -25,7 +25,7 @@ import { repoRemote } from './repos.ts'
 import { validateSettings } from './settings.ts'
 import { DOMAIN, patchState, state, type Store } from './store.ts'
 import { snapshot } from './snapshot.ts'
-import { UI_LOCALES, type DefaultModels, type FeedChoice, type FeedView, type Mode, type GitHostView, type ModelChoice, type ModelOption, type RepoCandidate, type Settings, type SettingsView, type Snapshot, type TicketAction, type Trigger, type UiLocale, type UnappliedChanges } from './types.ts'
+import { UI_LOCALES, type DefaultModels, type FeedChoice, type FeedView, type Mode, type GitHostView, type ModelChoice, type ModelOption, type RepoCandidate, type Settings, type SettingsView, type Snapshot, type TicketAction, type Trigger, type UiLocale } from './types.ts'
 
 export type * from './types.ts'
 
@@ -472,12 +472,6 @@ export class Superagent extends TypertRemoteService {
     } catch (error) {
       throw new RemoteError('superagent/action-failed', String(error instanceof Error ? error.message : error), { action })
     }
-  }
-
-  /** 终止前确认用：工单分支上还没应用到其他本地分支的提交与未提交的改动；没有 worktree 或读不出时为 null。 */
-  @Remote
-  async unappliedChanges(id: string): Promise<UnappliedChanges | null> {
-    return (await this.executor).unappliedChanges(id)
   }
 
   /**
