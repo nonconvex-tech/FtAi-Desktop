@@ -76,7 +76,7 @@ pub fn read_guide_schema() -> ToolSchema {
 pub fn show_widget_schema() -> ToolSchema {
     ToolSchema {
         name: SHOW_WIDGET_TOOL.into(),
-        description: "Render a self-contained SVG or HTML visual inline (load tokens with visualize_read_guide first). Each call permanently appends a new visual and never replaces an earlier one: verify markup and script before calling, and do not re-emit in the same turn. Provide title and loading_messages before widget_code for immediate streaming progress. Keep surrounding chat prose concise without repeating visible canvas details.".into(),
+        description: "Submit a self-contained SVG or HTML visual for inline rendering (load tokens with visualize_read_guide first). Each call permanently appends a new visual and never replaces an earlier one: verify markup and script before calling, and do not re-emit in the same turn. Provide title and loading_messages before widget_code for immediate streaming progress. Keep surrounding chat prose concise without repeating visible canvas details.".into(),
         parameters: json!({
             "type": "object",
             "additionalProperties": false,
@@ -190,7 +190,7 @@ impl ToolExecutor for ShowWidgetExecutor {
             }
 
             let summary = format!(
-                "Widget \"{title}\" is now rendered inline (append-only: do not call show_widget again to revise unless asked). Summarize the takeaway concisely without repeating visible canvas details."
+                "Widget \"{title}\" was submitted for inline rendering. Display and interaction are unverified. Do not call show_widget again to revise unless asked. Summarize the takeaway without repeating canvas details."
             );
             let meta = McpAppResultMeta {
                 server: SERVER_NAME.into(),

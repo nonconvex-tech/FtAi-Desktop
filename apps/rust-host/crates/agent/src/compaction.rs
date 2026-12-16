@@ -66,7 +66,7 @@ const SUMMARY_CLOSE_TAG: &str = "</compacted-summary>";
 /// 压缩指令：作为摘要请求最后一条用户消息（由 0.12 的 `compaction-basic` 更新：补充 Data and Sources，避免投研/分析类会话丢失关键数据与来源）。
 const COMPACTION_INSTRUCTION: &str = "You are now acting as a compaction engine for this AI assistant. Condense the conversation ABOVE into a structured checkpoint that lets another model resume the work with no loss of essential context.
 
-Output EXACTLY the Markdown structure below: keep every section, in order. Use terse bullets, not prose paragraphs. Write \"(none)\" for an empty section — never drop a section.
+Use the Markdown headings below in order. Omit empty sections.
 
 ## Primary Request and Intent
 - [the user's original and evolving goals; quote verbatim where the exact wording matters]
@@ -90,7 +90,7 @@ Output EXACTLY the Markdown structure below: keep every section, in order. Use t
 - [precisely what was in progress at this checkpoint]
 
 ## Next Step
-- [the single next action, directly in line with the most recent request, or \"(none)\"]
+- [the next action, if any, consistent with the latest request]
 
 ## Critical Context
 - [decisions and their rationale, constraints, user preferences, open questions, data needed to continue]

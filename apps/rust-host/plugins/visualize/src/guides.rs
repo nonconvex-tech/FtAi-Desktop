@@ -52,7 +52,7 @@ const DIAGRAM_GUIDE: &str = r#"## Module: `diagram` (Architecture, Flowcharts, S
 - Prefer clean hand-crafted `<svg>` for architecture diagrams, system topologies, state machines, timelines, and annotated flows; use `/vendor/mermaid.min.js` only when dense automatic graph layout (e.g., large sequence or ER diagrams) is clearer.
 - Always set `viewBox="0 0 W H"` with `width="100%"` (typically `W` between `680` and `920`) and leave at least `24px` outer padding on all four sides so strokes, shadows, and labels never clip.
 - Geometry & spacing:
-  - Use rounded rectangles (`rx="10"`) with `stroke-width="1.25"` or `"1.5"`.
+  - Choose shapes that convey meaning; rounded rectangles (`rx="10"`) work well for ordinary steps.
   - Pair fill, stroke, and label tokens from the same ramp (e.g., `fill="var(--node-blue-fill)" stroke="var(--node-blue-stroke)"` and `<text fill="var(--node-blue-text)">`). Use at most 3–4 node color ramps per diagram so color encodes category or layer rather than decoration.
   - Size node boxes generously for CJK and English text (`width >= text_chars * 9 + 36` for ASCII, `width >= cjk_chars * 15 + 36` for Chinese; `height >= 44` for single-line, `>= 64` for title + subtitle).
   - Leave `>= 48px` gap between connected ranks so orthogonal or curved connectors and edge labels never collide with boxes.
@@ -75,7 +75,7 @@ const MOCKUP_GUIDE: &str = r#"## Module: `mockup` (UI Wireframes, Product Protot
 "#;
 
 const INTERACTIVE_GUIDE: &str = r#"## Module: `interactive` (Explainers, Calculators, Step-Through Simulators)
-- Structure interactive widgets into three clear zones inside a `var(--surface-1)` card (`border: 1px solid var(--border); border-radius: var(--radius-xl); padding: 18px 20px;`):
+- Use the parts that help explain the interaction. For example, a calculator might combine:
   1. **Control bar**: sliders (`<input type="range">`), segmented presets, or play/step buttons with live numeric readouts (`var(--font-mono)`, `tabular-nums`).
   2. **Primary stage**: live SVG visualization, canvas, formula breakdown (KaTeX via `/vendor/katex.min.js` + `/vendor/katex.min.css`), or comparison grid that updates synchronously on input.
   3. **Summary strip**: 2–4 KPI callouts in `var(--surface-2)` tiles (`border-radius: var(--radius-md); padding: 10px 12px;`) highlighting computed outcomes.
@@ -87,7 +87,7 @@ const INTERACTIVE_GUIDE: &str = r#"## Module: `interactive` (Explainers, Calcula
 
 const CHART_GUIDE: &str = r#"## Module: `chart` (Data Charts, Dashboards & Quantitative Comparisons)
 - Prefer `/vendor/echarts.min.js` (`window.echarts`) for multi-series line, bar, area, candlestick, scatter, heatmap, radar, sankey, or funnel charts; use crisp `<svg>` or HTML bars for compact sparklines and KPI scorecards.
-- Always wrap the chart in a `var(--surface-1)` card (`border: 1px solid var(--border); border-radius: var(--radius-xl); padding: 16px 18px;`) with a concise header (metric title + unit/timeframe subtitle in `var(--text-secondary)`) and an explicit chart container height (e.g., `style="width: 100%; height: 340px;"`).
+- Label the metric, unit and timeframe. Use a `var(--surface-1)` card when it helps group related content. Give the chart container an explicit height (e.g., `style="width: 100%; height: 340px;"`).
 - Theme-adaptive ECharts styling:
   - Read computed CSS tokens from `getComputedStyle(document.documentElement)` (`--text-primary`, `--text-secondary`, `--border`, `--surface-1`, `--surface-2`, `--chart-1` .. `--chart-6`) so axis labels, split lines, legends, and tooltips stay legible in both light and dark themes.
   - `--chart-1` through `--chart-6` resolve to `#rrggbb` hex strings; for translucent area fills pass ECharts `opacity` directly (e.g., `areaStyle: { color: c1, opacity: 0.12 }`) rather than parsing CSS color strings by hand.

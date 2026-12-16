@@ -233,7 +233,7 @@ export interface ReferenceTurnPayload {
 
 /**
  * 把一次发送的引用序列化成两段文本：被引内容与针对它们的评论。
- * 正文保持用户原文，不插入占位符：引用按 references 里的顺序编号，instruction 据此要求模型逐条回应。
+ * 正文保持用户原文。评论索引按全部引用的位置计算，与回复是否编号无关。
  */
 export function buildReferenceTurnPayload(
   references: readonly ChatReference[],
@@ -250,7 +250,7 @@ export function buildReferenceTurnPayload(
 
   return {
     referenceText: stringifyTurnText(REFERENCE_TEXT_TYPE, {
-      // 文件选区只是上下文；只有对话消息 annotation 才要求模型按“引用 N”逐条作答。
+      // 文件选区只是上下文；只有对话消息引用需要明确回应。
       instruction: getReferenceInstruction(
         locale,
         references.some((reference) => reference.origin.type === "message"),
