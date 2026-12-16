@@ -617,8 +617,12 @@ pub(crate) fn bound_summary(summary: &str) -> String {
     bounded
 }
 
-/// 一次请求失败后等多久再试（毫秒）；不重试时为 None。`retried` 是这一步里已经重试过的次数。
-fn retry_delay(policy: &ResolvedRetryPolicy, error: &LlmError, retried: u32) -> Option<f64> {
+/// 普通请求和压缩摘要共用路由的退避策略；`retried` 分别按当前步骤或当前压缩计数。
+pub(crate) fn retry_delay(
+    policy: &ResolvedRetryPolicy,
+    error: &LlmError,
+    retried: u32,
+) -> Option<f64> {
     ftai_llm::policy_retry_delay_ms(policy, error, retried, rand::random::<f64>())
 }
 

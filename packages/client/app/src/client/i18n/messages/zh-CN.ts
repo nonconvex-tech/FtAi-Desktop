@@ -3314,6 +3314,12 @@ const zhCN = {
     },
     compaction: {
       nothingToCompact: "还没有可以压缩的历史",
+      timeout: "模型请求超时",
+      noSummary: "模型未生成可用摘要",
+      requestFailed: "模型请求失败",
+      retry: "原对话已保留，请稍后重试压缩。",
+      contextWindow: "当前对话过长，无法生成摘要。请换用上下文窗口更大的模型，或新建对话。",
+      checkHistory: "请检查当前对话，确认无误后再试。",
     },
     context: {
       noModel: "上下文长度：未选择模型",

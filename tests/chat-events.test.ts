@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { deliveredTurnOutcome, RunTranslator, forkSeq, scheduleRemindersOf, type RunEntry } from "@/services/rust/chat-events";
+import { chatErrorMessage, chatErrorTitleKey } from "@/lib/chat-error";
+import { compactionError, deliveredTurnOutcome, RunTranslator, forkSeq, scheduleRemindersOf, type RunEntry } from "@/services/rust/chat-events";
 import type { SessionEvent } from "@/services/rust/session-events";
 import { chatTurnId, turnOfTurnId } from "@/services/chat.service";
 import { messagesFromSessionEvents } from "@/services/rust/chat-history";
@@ -217,6 +218,45 @@ describe("宿主的会话事件翻译成 ChatStreamEvent", () => {
       { type: "tool-lifecycle", event: { stage: "completed", item: { type: "contextCompaction", id: "k1", status: "completed", error: null } } },
     ]);
     expect(translator.translate(append({ type: "compaction/end", seq: 4, time: 0, data: { compactionId: "k2", turn: null } }))).toEqual([]);
+  });
+
+  it("手动压缩的命令结果与历史记录保留相同的超时诊断，不展示网关页面", () => {
+    const failure = { errorCode: "TIMEOUT", status: 504 };
+    const done: SessionEvent<"command/done"> = {
+      type: "command/done", seq: 2, time: 2, data: { commandId: "cmd", kind: "error", ...failure },
+    };
+    const live = compactionError(done);
+    expect(live).toEqual({ type: "compaction", code: "TIMEOUT", status: 504, message: "" });
+    expect(chatErrorTitleKey(live)).toBe("chat.compaction.timeout");
+    expect(chatErrorMessage(live).key).toBe("chat.compaction.retry");
+    const history = messagesFromSessionEvents(SESSION, "/w", [
+      { type: "compaction/end", seq: 1, time: 1, data: {
+        compactionId: "k", sourceCommandId: "cmd", turn: null, error: "HTTP 504: <!DOCTYPE html><html>...</html>", ...failure,
+      } },
+      done,
+    ]);
+    expect(history).toMatchObject([{ operation: "compaction", status: "error", error: live, blocks: [{ type: "tool", item: { status: "failed" } }] }]);
+  });
+
+  it("只有摘要校验码才提示摘要不可用，旧记录不从原文推断失败类型", () => {
+    const data = { compactionId: "k", turn: null, error: "TIMEOUT" };
+    const summary = compactionError({ type: "compaction/end", seq: 1, time: 1, data: { ...data, errorCode: "COMPACTION_SUMMARY" } });
+    const legacy = compactionError({ type: "compaction/end", seq: 2, time: 2, data });
+    expect(chatErrorTitleKey(summary)).toBe("chat.compaction.noSummary");
+    expect(chatErrorTitleKey(legacy)).toBe("chat.tool.compactFailed");
+    expect(chatErrorMessage(legacy).key).toBe("chat.compaction.checkHistory");
+  });
+
+  it("自动压缩失败只更新工具行，实时和历史都允许所在轮次正常完成", () => {
+    const events: SessionEvent[] = [
+      { type: "turn/start", seq: 1, time: 1, data: { turn: 1 } },
+      { type: "compaction/end", seq: 2, time: 2, data: { compactionId: "k", turn: 1, error: "<html>...</html>", errorCode: "RATE_LIMIT", status: 429 } },
+      { type: "turn/end", seq: 3, time: 3, data: { turn: 1, reason: { kind: "completed" } } },
+    ];
+    const item = { type: "contextCompaction", status: "failed", error: { type: "compaction", code: "RATE_LIMIT", status: 429, message: "" } };
+    const live = new RunTranslator(SESSION, 0, "/w").translate(append(...events));
+    expect(live).toMatchObject([{ type: "turn-started" }, { type: "tool-lifecycle", event: { stage: "completed", item } }, { type: "done" }]);
+    expect(messagesFromSessionEvents(SESSION, "/w", events)).toMatchObject([{ status: "done", blocks: [{ type: "tool", item }] }]);
   });
 
   it("补齐窗口里已有的事件：已落盘的模型输出整段翻译，翻译到的位置随之前进", () => {

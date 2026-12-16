@@ -24,7 +24,7 @@ import { failureError } from "@/lib/chat-error";
 import { markMessageInterrupted } from "@/lib/chat-interruption";
 import { appendHandback, appendSubAgent, appendSubAgentNote, appendTerminalError, appendText, applyToolLifecycle, finalizeAssistantMessage, setReasoning } from "@/lib/chat-stream-blocks";
 import { assistantForTurn, applyTurnOutput } from "@/lib/turn-outputs";
-import { addTurnUsage, ASK_USER_TOOL, compactionItem, goalChangeOf, interruptionCause, invokedSkillName, isOrchestratorReviewRequest, orchestratorNoteId, orchestratorNoteOf, scheduleNoteId, scheduleNoteOf, subAgentNoteId, subAgentNoteOf, subAgentStartOf, textOf, toolCardItem, toolResultOf, toolViewOf, userItemId, type ScheduleReminder, type ToolCallRecord } from "./chat-events";
+import { addTurnUsage, ASK_USER_TOOL, compactionError, compactionItem, goalChangeOf, interruptionCause, invokedSkillName, isOrchestratorReviewRequest, orchestratorNoteId, orchestratorNoteOf, scheduleNoteId, scheduleNoteOf, subAgentNoteId, subAgentNoteOf, subAgentStartOf, textOf, toolCardItem, toolResultOf, toolViewOf, userItemId, type ScheduleReminder, type ToolCallRecord } from "./chat-events";
 import { userInputFromPrompt } from "./prompt-content";
 import { turnOutputOf } from "./turn-outputs";
 import { cardAnswers, cardQuestionFromArgument, type AskUserQuestionArgument } from "./user-questions";
@@ -143,7 +143,7 @@ export function scheduleNoteMessage(sessionId: string, event: { seq: number; tim
 
 /** 一次手动压缩（`/compact`）单独一条助手消息，与实时的压缩流一致；用时从压缩开始算起。 */
 function compactionMessage(sessionId: string, event: SessionEvent<"compaction/end">, startedAt: number): Message {
-  const failed = event.data.error !== undefined;
+  const item = compactionItem(event);
   return {
     id: `compaction:${String(event.seq)}`,
     sessionId,
@@ -152,11 +152,12 @@ function compactionMessage(sessionId: string, event: SessionEvent<"compaction/en
     reasoning: "",
     steps: [],
     items: [],
-    blocks: [{ type: "tool", item: compactionItem(event.data.compactionId, event.data.error, true) }],
+    blocks: [{ type: "tool", item }],
     createdAt: startedAt,
     lastActivityAt: event.time,
     endedAt: event.time,
-    status: failed ? "error" : "done",
+    status: item.status === "failed" ? "error" : "done",
+    ...(item.status === "failed" ? { error: compactionError(event) } : {}),
     operation: "compaction",
   };
 }
@@ -312,7 +313,7 @@ export function messagesFromSessionEvents(sessionId: string, cwd: string, events
         }
         if (turn === undefined) break;
         const message = assistantOf(turn, event);
-        applyToolLifecycle(message.blocks, { stage: "started", item: compactionItem(event.data.compactionId, undefined, false) });
+        applyToolLifecycle(message.blocks, { stage: "started", item: compactionItem(event) });
         break;
       }
       // 摘要请求不带轮次：手动压缩在两轮之间，这时 turn 为 undefined
@@ -326,7 +327,7 @@ export function messagesFromSessionEvents(sessionId: string, cwd: string, events
         }
         if (turn === undefined) break;
         const message = assistantOf(turn, event);
-        applyToolLifecycle(message.blocks, { stage: "completed", item: compactionItem(event.data.compactionId, event.data.error, true) });
+        applyToolLifecycle(message.blocks, { stage: "completed", item: compactionItem(event) });
         break;
       }
       case "turn/end": {

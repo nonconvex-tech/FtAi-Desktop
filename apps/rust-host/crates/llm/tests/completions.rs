@@ -107,6 +107,31 @@ async fn tool_call_turn_is_decoded_in_order() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn stream_times_out_after_ten_idle_minutes_not_ten_minutes_total() {
+    use std::time::Duration;
+    use tokio::time::advance;
+
+    let (tx, bytes) = futures::channel::mpsc::unbounded::<Result<&str, Infallible>>();
+    let mut events = parse_completions(bytes, "m").boxed();
+    let mut next = events.next();
+    assert!(futures::poll!(&mut next).is_pending());
+
+    // 旧的五分钟上限已过，SSE 心跳即使没有生成正文，也会重置空闲计时。
+    advance(Duration::from_secs(599)).await;
+    assert!(futures::poll!(&mut next).is_pending());
+    tx.unbounded_send(Ok(": keep-alive\n\n")).unwrap();
+    assert!(futures::poll!(&mut next).is_pending());
+    advance(Duration::from_secs(599)).await;
+    assert!(futures::poll!(&mut next).is_pending());
+    advance(Duration::from_secs(1)).await;
+    assert!(matches!(
+        futures::poll!(&mut next),
+        std::task::Poll::Ready(Some(Err(error))) if error.code == ErrorCode::Timeout
+    ));
+    assert!(events.next().await.is_none());
+}
+
 #[tokio::test]
 async fn stream_without_finish_reason_is_transport_error() {
     let events = parse(

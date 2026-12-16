@@ -32,8 +32,6 @@ use crate::{Bridge, CancelOnDrop};
 const MAX_BATCH: usize = 64;
 /// 监听者多久没有产出、也没有在等下游算超时。模型自己的沉默由下游的空闲超时管，不算在这里。
 const LISTENER_STALL_LIMIT: Duration = Duration::from_secs(60);
-/// 自带流式实现的路由多久没有产出算超时（同协议层的空闲超时）。
-const ADAPTER_STALL_LIMIT: Duration = Duration::from_secs(300);
 /// 监听者出错（抛错、进程不在、超时）时 finish 的错误码。
 const LISTENER_FAILED: &str = "LLM_STREAM_LISTENER_FAILED";
 
@@ -315,7 +313,7 @@ impl Bridge {
         Arc::new(move |input| {
             bridge.pull_stream(
                 json!({ "registration": registration, "input": input }),
-                ADAPTER_STALL_LIMIT,
+                ftai_llm::stream::IDLE_TIMEOUT,
                 None,
             )
         })

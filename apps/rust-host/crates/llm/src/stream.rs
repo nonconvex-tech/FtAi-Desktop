@@ -9,8 +9,8 @@ use serde_json::Value;
 
 use crate::error::{ErrorCode, LlmError};
 
-/// 首个事件之前与两个事件之间的最长等待（同 0.12 的 LLM_STREAM_IDLE_TIMEOUT）。
-pub(crate) const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
+/// 等待模型响应头和每个后续数据块的上限，插件模型适配器也用它。收到数据后重新计时，不限制生成总时长。
+pub const IDLE_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// 发给模型的工具。参数 schema 只能经 [`ToolSpec::new`] 放进来，构造时规整一次（见 crate::tool_schema），三种协议原样发出。
 #[derive(Debug, Clone, Serialize)]

@@ -44,17 +44,11 @@ export function CopyButton({ text }: { text: string }) {
   // 消息操作行的小按钮；复制成功的对勾用 success 色。
   return <Tooltip><TooltipTrigger asChild><Button size="icon-xs" variant="ghost" aria-label={t(copied ? 'common.copied' : 'common.copy')} title={t(copied ? 'common.copied' : 'common.copy')} onClick={() => void copy(text)}>{copied ? <IconCheck className="text-success" aria-hidden="true" /> : <IconCopy aria-hidden="true" />}</Button></TooltipTrigger><TooltipContent>{t(copied ? 'common.copied' : 'common.copy')}</TooltipContent></Tooltip>
 }
-export function ErrorCard({ error, retryCount, sessionId }: { error: ChatErrorInfo; retryCount?: number; sessionId?: string }) {
-  const { t } = useCoreMessages(), application = useApplication(), shell = useOptionalShell(), { copied, copy } = useClipboard()
-  // 标题与说明只按错误的数据在渲染时取当前语言的文案；服务商或宿主给的原文只进技术详情。
-  const text = chatErrorMessage(error)
-  const status = error.type === 'failure' ? error.status : undefined
+/** 技术详情和复制内容使用同一组诊断字段；网关正文被丢弃后仍可按错误码和 HTTP 状态排查。 */
+function errorDiagnostic(error: ChatErrorInfo, t: ReturnType<typeof useCoreMessages>['t'], providerName?: string, retryCount?: number) {
+  const status = error.type === 'failure' || error.type === 'compaction' ? error.status : undefined
   const code = error.type === 'known' ? undefined : error.code
   const details = error.type === 'known' ? undefined : error.message.trim() || undefined
-  // 宿主的失败不带路由，按会话所用的路由判断；只有 FtAi 托管路由消耗设置页额度分区里的 Credits，
-  // 其他托管扩展路由与第三方用的是各自的 Key，引到额度页只会指错地方。
-  const providerName = useStore(application.workspace.store, state => sessionId ? state.sessions.get(sessionId)?.selectedProviderName : undefined)
-  const quota = !!shell && chatErrorCopy(error) === 'quotaExhausted' && providerName === FTAI_PROVIDER
   const diagnostic = [
     providerName ? t('chat.error.card.diagnosticProvider', { value: providerName }) : '',
     status ? t('chat.error.card.diagnosticStatus', { value: `HTTP ${status}` }) : '',
@@ -62,6 +56,17 @@ export function ErrorCard({ error, retryCount, sessionId }: { error: ChatErrorIn
     retryCount ? t('chat.error.card.retryCount', { count: retryCount }) : '',
     details ? `\n${details}` : '',
   ].filter(Boolean).join('\n')
+  return { status, diagnostic, details: error.type === 'compaction' && (code || status) ? diagnostic : details }
+}
+export function ErrorCard({ error, retryCount, sessionId }: { error: ChatErrorInfo; retryCount?: number; sessionId?: string }) {
+  const { t } = useCoreMessages(), application = useApplication(), shell = useOptionalShell(), { copied, copy } = useClipboard()
+  // 标题与说明只按错误的数据在渲染时取当前语言的文案；服务商或宿主给的原文只进技术详情。
+  const text = chatErrorMessage(error)
+  // 宿主的失败不带路由，按会话所用的路由判断；只有 FtAi 托管路由消耗设置页额度分区里的 Credits，
+  // 其他托管扩展路由与第三方用的是各自的 Key，引到额度页只会指错地方。
+  const providerName = useStore(application.workspace.store, state => sessionId ? state.sessions.get(sessionId)?.selectedProviderName : undefined)
+  const quota = !!shell && chatErrorCopy(error) === 'quotaExhausted' && providerName === FTAI_PROVIDER
+  const { status, diagnostic, details } = errorDiagnostic(error, t, providerName, retryCount)
   return <section role="alert" aria-live="assertive" className="flex min-w-0 gap-2 border-l border-destructive/25 py-0.5 pl-2.5">
     <IconAlertCircle className="mt-0.5 size-3.5 shrink-0 text-destructive" aria-hidden="true" />
     <div className="min-w-0 flex-1">
@@ -407,7 +412,7 @@ function useToolRow(item: ChatItem, cwd?: string) {
   // 原操作信息：无展示标题时作为主行摘要，有标题时保留在详情顶部；无标题的浏览器截图与网页搜索一样只展示动词文案。
   const original = item.type === 'commandExecution' ? parseCommand(item.command).command
     : item.type === 'mcpToolCall' ? `${item.server} · ${item.tool}`
-    : item.type === 'contextCompaction' ? t('chat.tool.context')
+    : item.type === 'contextCompaction' ? t(item.error?.code ? chatErrorTitleKey(item.error) : 'chat.tool.context')
     : item.type === 'todoList' ? t('chat.todo.progress', { done: n(item.todos.filter(todo => todo.status === 'completed').length), total: n(item.todos.length) })
     : screenshot || item.type === 'webSearch' ? ''
     : item.type === 'dynamicToolCall' ? item.tool
@@ -474,7 +479,9 @@ function ToolCall({ item, streaming = false, cwd, sessionId }: ToolProps) {
       : item.type === 'todoList' ? item.todos.length > 0
       : item.type === 'toolCall' ? !!item.resultImages?.length || (visualizeGuide ? failed || !!item.error : !webFetch && (read ? canPreviewImageRead || readImageFailed : !!item.output || !!item.error || !!argumentsJson))
       : !!webSearchDetail)))
-  const errorText = 'error' in item && item.error?.message ? t('chat.tool.error', { value: item.error.message }) : ''
+  const errorText = item.type === 'contextCompaction' && item.error
+    ? [t(chatErrorMessage(item.error).key), errorDiagnostic(item.error, t).details].filter(Boolean).join('\n')
+    : 'error' in item && item.error?.message ? t('chat.tool.error', { value: item.error.message }) : ''
   return <div className="transcript-row-host" data-tool-id={item.id}>
     {hasDetail ? <TranscriptRowButton kind="item" running={running} error={failed} open={detailOpen} chevronVisible={hasStreamingPreview} onClick={() => appUsable ? application.mcpApps.toggle(appKey) : setOpen(!open)}>{row}</TranscriptRowButton>
       : <span className={cn('transcript-row transcript-row-static transcript-item-row', failed && 'is-error', running && 'is-running')}>{row}</span>}
