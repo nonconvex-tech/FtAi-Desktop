@@ -1306,8 +1306,10 @@ export const Sidebar = memo(function Sidebar({
             }}
           >
             {/* 右侧固定留出覆盖式滚动条的轨道和间隙，避免滚动条显隐时行宽跳动。
-                无上下文区时顶部 8px 加上方头部 4px，使一级导航区与首个分组头相隔 12px；有分隔线时收紧为 4px。 */}
-            <div className={`pl-1 pr-3 ${contextPane ? 'pt-1' : 'pt-2'} pb-2 text-base leading-5`}>
+                无上下文区时顶部 8px 加上方头部 4px，使一级导航区与首个分组头相隔 12px；有分隔线时收紧为 4px。
+                底部留白与滚动区底部常驻的 20px 渐隐（.sidebar-scroll-mask）等高：列表不满一屏、滚动区收缩到内容高度时，
+                渐隐只落在留白上，不会把最后一行的底部淡成白色。 */}
+            <div className={`pl-1 pr-3 ${contextPane ? 'pt-1' : 'pt-2'} pb-5 text-base leading-5`}>
               {ready ? (
                 <div className="flex flex-col gap-4">{body}</div>
               ) : (

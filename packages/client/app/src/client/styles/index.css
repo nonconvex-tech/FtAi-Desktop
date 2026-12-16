@@ -1781,7 +1781,8 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 }
 
 /* 侧栏平滑滚动遮罩（参考 Codex App 的侧栏）：
-   未滚动时顶部不遮罩保持清晰，滚动时顶部产生平滑淡出，底部保持常驻淡出 */
+   未滚动时顶部不遮罩保持清晰，滚动时顶部产生平滑淡出，底部保持常驻淡出。
+   底部淡出高度与 Sidebar.tsx 列表的底部留白（pb-5）成对，改一处要同步另一处，否则最后一行会被淡出。 */
 .sidebar-scroll-mask {
   --sidebar-scroll-header-fade: 0px;
   --sidebar-scroll-footer-fade: 20px;
