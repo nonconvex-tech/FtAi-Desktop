@@ -48,7 +48,7 @@ describe('页面状态里的工单起因', () => {
   it('只带起因那一条的来源、作者、标题、时间、链接与类型，GitLab 带上 Issue / MR 的引用；不带正文', async () => {
     const store = memoryStore()
     await seed(store, [ticket('t1', { triggerIds: ['a'], inbox: [] })], [trigger('a', { ticketId: 't1', at: 1 }), trigger('b', { ticketId: 't1', at: 2 })])
-    const view = snapshot(store, [], [], '/inbox').tickets.find(item => item.id === 't1')!
+    const view = snapshot(store, [], [], Date.now()).tickets.find(item => item.id === 't1')!
     expect(view.origin).toEqual({ source: 'git', author: '李四', title: 'p #1', at: 1, url: null, kind: 'assigned', git: { ref: 'p#1', target: 'issue', kind: 'todo' } })
   })
 
@@ -58,7 +58,7 @@ describe('页面状态里的工单起因', () => {
       trigger('git:gh:review:3', { ticketId: 't1', thread: 'git:gh:o/r!7' }), trigger('git:gh:notification:n1:5', { ticketId: 't2', thread: 'git:gh:o/r!7' }),
     ])
     const hosts = [{ host: 'gh', platform: 'github' as const, account: 'me', source: 'token' as const, error: null }]
-    const { tickets } = snapshot(store, hosts, [], '/inbox')
+    const { tickets } = snapshot(store, hosts, [], Date.now())
     expect(tickets.find(item => item.id === 't1')!.origin!.git).toEqual({ ref: 'o/r#7', target: 'pr', kind: 'comment' })
     expect(tickets.find(item => item.id === 't2')!.origin!.git).toEqual({ ref: 'o/r#7', target: 'pr', kind: 'notification' })
   })

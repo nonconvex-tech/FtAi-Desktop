@@ -10,11 +10,11 @@ import { GitFeed, type GitCursor } from '../src/sources/git-feed.ts'
 import { patchState, state, type Store } from '../src/store.ts'
 import { memoryStore } from './memory-store.ts'
 
-/** 来源开关都开着的存储（新用户默认全关，关着的来源不读）。 */
+/** 总开关与来源开关都开着的存储（新用户总开关关着，关着时一个来源也不读）。 */
 function feedStore(): Store {
   const store = memoryStore()
   const value = store.global.get()
-  void store.global.set({ ...value, settings: { ...value.settings, feeds: { git: true, chat: true, mail: true } } })
+  void store.global.set({ ...value, settings: { ...value.settings, active: true, feeds: { git: true, chat: true, mail: true } } })
   return store
 }
 
@@ -195,16 +195,36 @@ describe('来源调度', () => {
 })
 
 describe('来源开关', () => {
-  it('关着的来源不读，打开后读', async () => {
+  it('总开关关着时一个来源也不读；打开后没设过的注册来源算开着，收件箱算关着；关掉的来源不读', async () => {
     const store = memoryStore()
     const feeds = new Feeds(ctx(), Promise.resolve(store), () => {})
     const poll = vi.fn(async () => ({ events: [], cursor: 1 }))
+    const inbox = vi.fn(async () => ({ events: [], cursor: 1 }))
     feeds.add({ id: 'chat', name: 'Chat', threadIsTask: false, poll })
-    await feeds.poll('chat')
+    feeds.add({ id: 'inbox-mail', name: 'Mail', threadIsTask: false, poll: inbox }, true)
+    await Promise.all([feeds.poll('chat'), feeds.poll('inbox-mail')])
     expect(poll).not.toHaveBeenCalled()
-    await patchState(store, current => ({ settings: { ...current.settings, feeds: { chat: true } } }))
+    await patchState(store, current => ({ settings: { ...current.settings, active: true } }))
+    await Promise.all([feeds.poll('chat'), feeds.poll('inbox-mail')])
+    expect(poll).toHaveBeenCalledTimes(1)
+    expect(inbox).not.toHaveBeenCalled()
+    await patchState(store, current => ({ settings: { ...current.settings, feeds: { chat: false } } }))
     await feeds.poll('chat')
     expect(poll).toHaveBeenCalledTimes(1)
+  })
+
+  it('回看：给了 since 的开着的来源换成从那时读起的游标，再读一轮', async () => {
+    const store = feedStore()
+    const feeds = new Feeds(ctx(), Promise.resolve(store), () => {})
+    const poll = vi.fn(async (cursor: number | null) => ({ events: [], cursor: cursor ?? 100 }))
+    const plain = vi.fn(async () => ({ events: [], cursor: 7 }))
+    feeds.add({ id: 'chat', name: 'Chat', threadIsTask: false, poll, since: at => at / 1000 })
+    feeds.add({ id: 'mail', name: 'Mail', threadIsTask: false, poll: plain })
+    await Promise.all([feeds.poll('chat'), feeds.poll('mail')])
+    await feeds.rewind(5000)
+    await Promise.all([feeds.poll('chat'), feeds.poll('mail')])
+    expect(poll).toHaveBeenLastCalledWith(5, expect.any(AbortSignal), {})
+    expect(plain).toHaveBeenLastCalledWith(7, expect.any(AbortSignal), {})
   })
 })
 
@@ -216,7 +236,7 @@ describe('关着的来源的工具', () => {
     const off = feeds.add({ id: 'chat', name: 'Chat', threadIsTask: false, tools: ['chat_read', 'shared_read'], poll })
     feeds.add({ id: 'mail', name: 'Mail', threadIsTask: false, tools: ['shared_read'], poll })
     await feeds.poll('chat')
-    await patchState(store, current => ({ settings: { ...current.settings, feeds: { mail: true } } }))
+    await patchState(store, current => ({ settings: { ...current.settings, feeds: { chat: false, mail: true } } }))
     off()
     expect([...feeds.blockedTools(store)]).toEqual(['chat_read'])
   })

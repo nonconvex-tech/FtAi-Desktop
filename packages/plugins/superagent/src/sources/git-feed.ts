@@ -20,6 +20,8 @@ import type { GitHostView } from '../types.ts'
 
 /** 一个托管地址的游标：只处理这之后（毫秒）的事件。首次开启时是本机时间，之后是托管平台给的时间。 */
 export type GitCursor = Record<string, { since: number }>
+/** 回看时游标里不分地址的那一项，见 {@link GitFeed.poll}。 */
+export const ANY_HOST = '*'
 
 /** 一个托管地址的令牌与账号：`source` 是令牌从哪来（自己存的或本机命令行工具的）。 */
 type HostAuth = { client: HostClient; user: HostUser; source: 'token' | 'cli' } | { error: HostError['code'] | 'no-token' }
@@ -98,13 +100,14 @@ export class GitFeed implements MessageFeed<GitCursor> {
 
   async poll(cursor: GitCursor | null, signal?: AbortSignal): Promise<{ events: FeedEvent[]; cursor: GitCursor }> {
     const store = await this.store
-    const next: GitCursor = { ...cursor }
+    // 回看（`since`）给的是不分地址的 `*`：这一轮每个地址都从它读起，读完换成各地址自己的游标
+    const { [ANY_HOST]: rewound, ...next }: GitCursor = { ...cursor }
     const events: FeedEvent[] = []
     const now = this.now()
     for (const [host, projects] of await this.projectsByHost()) {
       const auth = await this.authOf(host)
       if ('error' in auth) continue
-      const current = next[host]
+      const current = rewound ?? next[host]
       // 首次开启只设游标（本机时间），之前已有的不处理
       if (!current) { next[host] = { since: now }; continue }
       try {

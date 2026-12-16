@@ -8,7 +8,10 @@ import type { FeedView, GitHostView, Snapshot, TicketView } from './types.ts'
 /** 已结束的工单在页面上最多带几个。 */
 const ENDED_SHOWN = 50
 
-export function snapshot(store: Store, hosts: GitHostView[], feeds: FeedView[]): Snapshot {
+/** 本机时区今天零点（毫秒）。 */
+const startOfDay = (now: number) => { const day = new Date(now); day.setHours(0, 0, 0, 0); return day.getTime() }
+
+export function snapshot(store: Store, hosts: GitHostView[], feeds: FeedView[], now: number): Snapshot {
   const triggers = store.table('triggers')
   const all = [...store.table('tickets').entries()].map(([, ticket]) => ticket).sort((a, b) => b.updatedAt - a.updatedAt)
   const shown = [...all.filter(isLive), ...all.filter(ticket => !isLive(ticket)).slice(0, ENDED_SHOWN)]
@@ -25,8 +28,13 @@ export function snapshot(store: Store, hosts: GitHostView[], feeds: FeedView[]):
     } : null
     return { ...ticket, origin: head ? { source: head.source, author: head.author, title: head.title, at: head.at, url: head.url, kind: head.kind, git } : null }
   })
-  const { settings } = state(store)
+  const { settings, lookbackOffer } = state(store)
+  // 首页统计：今天读到的消息（按事件时间）与新开的工单
+  const today = startOfDay(now)
+  let read = 0
+  for (const [, trigger] of triggers.entries()) if (trigger.at >= today) read++
+  const picked = all.filter(ticket => ticket.createdAt >= today).length
   return { tickets,
-    setup: { repos: settings.repos.map(repo => basename(repo.path)), hosts, mode: settings.mode, feeds },
+    setup: { repos: settings.repos.map(repo => basename(repo.path)), hosts, mode: settings.mode, feeds, active: settings.active, today: { read, picked }, lookback: lookbackOffer },
   }
 }

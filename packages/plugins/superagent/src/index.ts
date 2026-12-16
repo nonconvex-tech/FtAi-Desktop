@@ -15,7 +15,7 @@ import { Executor } from './executor.ts'
 import { defaultModel } from './models.ts'
 import { FEED_POLL_MS, Feeds, MessageFeeds } from './feeds.ts'
 import { HostError } from './sources/hosting.ts'
-import { GitFeed } from './sources/git-feed.ts'
+import { ANY_HOST, GitFeed } from './sources/git-feed.ts'
 import { INBOX_FILE, INBOX_MAX_BYTES, inboxFeed, INBOX_PREFIX, readSourceConfig, SOURCE_FILE, SUB_FOLDER, subFolders, sourceFingerprint, subSourceFeed, watchInbox, type SubSourceConfig } from './sources/inbox.ts'
 import { SOURCES_SKILL, sourceTools, type InboxSourceInput, type InboxSourceResult, type SourceInfo, type SourceOptionInfo } from './source-tools.ts'
 import { existsSync } from 'node:fs'
@@ -35,6 +35,10 @@ declare module 'cordis' {
   }
 }
 
+/** 页面能发的工单操作：remote 传来的名字只认这几个，免得调到执行器的其他方法。 */
+const TICKET_ACTIONS: readonly TicketAction[] = ['accept', 'dismiss', 'terminate', 'restore']
+/** 回看多久、多久没读过来源才问回看（产品约束）。 */
+const LOOKBACK_MS = 24 * 3600_000
 /** 来源选项给模型的候选上限：企微的群可能上千个，按名字过滤后再取。 */
 const OPTION_CHOICES_MAX = 200
 
@@ -94,7 +98,7 @@ export class Superagent extends TypertRemoteService {
       changed: () => this.changed(),
     }))
     // 启动时续上开着的工单、接着评估上次留下的候选
-    void this.executor.then(executor => executor.restore(), (error: unknown) => ctx.logger.warn(`superagent: restore failed: ${String(error)}`))
+    void this.executor.then(executor => executor.resumeAll(), (error: unknown) => ctx.logger.warn(`superagent: resume failed: ${String(error)}`))
     void this.evaluator.then(evaluator => evaluator.kick(), () => {})
     ctx.effect(() => () => {
       void this.evaluator.then(evaluator => evaluator.dispose(), () => {})
@@ -104,14 +108,19 @@ export class Superagent extends TypertRemoteService {
     // 别的插件经 `ctx.messageFeeds` 注册来源
     ctx.plugin(MessageFeeds, this.feeds)
     ctx.effect(() => {
-      const timer = setInterval(() => this.feeds.tick(), FEED_POLL_MS)
+      const timer = setInterval(() => { this.feeds.tick(); void this.heartbeat() }, FEED_POLL_MS)
       return () => clearInterval(timer)
     }, 'superagent: feed poll')
+    // 启动时总开关开着：上次读来源已是 24 小时以前（应用很久没开）时问一句回看
+    void this.store.then(store => this.offerLookback(store)).catch(() => {})
     // Git：检查中发现令牌失效会丢掉缓存的连接，每轮之后重算连接状态（第一轮也给页面一份初始状态）
     const git = this.git
     ctx.effect(() => this.feeds.add({
       id: git.id, name: git.name, threadIsTask: git.threadIsTask, hint: git.hint,
+      since: at => ({ [ANY_HOST]: { since: at } }),
       poll: async (cursor, signal) => {
+        // 项目里新加的仓库先勾上，这一轮就读
+        await this.syncRepos().catch(() => {})
         try {
           return await git.poll(cursor as Parameters<GitFeed['poll']>[0], signal)
         } finally {
@@ -346,6 +355,63 @@ export class Superagent extends TypertRemoteService {
     await this.saveSettings({ ...settings, feedOptions: { ...settings.feedOptions, [id]: { ...settings.feedOptions[id], [key]: unique } } })
   }
 
+  /** 总开关开着时每轮记下读来源的时间，给「要不要问回看」用。 */
+  private async heartbeat(): Promise<void> {
+    const store = await this.store
+    if (state(store).settings.active) await patchState(store, { lastPollAt: Date.now() })
+  }
+
+  /** 总开关开着、上次读来源已是 {@link LOOKBACK_MS} 以前（或从没读过）时，首页问一句要不要回看。 */
+  private async offerLookback(store: Store): Promise<void> {
+    const { settings, lastPollAt } = state(store)
+    if (!settings.active || (lastPollAt !== null && Date.now() - lastPollAt < LOOKBACK_MS)) return
+    await patchState(store, { lookbackOffer: true, lastPollAt: Date.now() })
+    this.changed()
+  }
+
+  /**
+   * 首页回看卡片的两个按钮：都让卡片消失；`go` 时开着的来源从 24 小时前读起（来源要给了 `since`），读过的按 id 去重。
+   */
+  @Remote
+  async lookback(go: boolean): Promise<void> {
+    const store = await this.store
+    await patchState(store, { lookbackOffer: false })
+    this.changed()
+    if (go && state(store).settings.active) await this.feeds.rewind(Date.now() - LOOKBACK_MS)
+  }
+
+  /** 只改总开关：首页右上角的开关用。从关到开时立刻读一轮，并按 {@link offerLookback} 决定要不要问回看。 */
+  @Remote
+  async setActive(on: boolean): Promise<void> {
+    if (typeof on !== 'boolean') return
+    const store = await this.store
+    if (state(store).settings.active === on) return
+    await patchState(store, current => ({ settings: { ...current.settings, active: on } }))
+    this.changed()
+    if (!on) return
+    await this.offerLookback(store)
+    this.feeds.tick()
+  }
+
+  /**
+   * 项目里有认得的远程的仓库自动勾上：没给用户看过的（不在 `knownRepos`）加进勾选，用户取消勾选的不再勾回。
+   * 第一次记（`knownRepos` 为 null）时，已经勾过仓库的旧数据只记下现有的、不改选择。
+   */
+  private async syncRepos(): Promise<void> {
+    const store = await this.store
+    const usable = (await this.usableRepos()).map(repo => repo.path)
+    let changed = false
+    await patchState(store, current => {
+      const known = new Set(current.knownRepos ?? (current.settings.repos.length ? usable : []))
+      const fresh = usable.filter(path => !known.has(path))
+      const knownRepos = [...new Set([...known, ...usable])]
+      if (!fresh.length && current.knownRepos && knownRepos.length === current.knownRepos.length) return {}
+      changed = fresh.length > 0
+      return { knownRepos, settings: { ...current.settings, repos: [...current.settings.repos, ...fresh.map(path => ({ path }))] } }
+    })
+    if (changed) { this.changed(); void this.refreshHosts().catch(() => {}) }
+  }
+
   /** 新事件写进存储之后：交给评估。 */
   private onTriggers(triggers: Trigger[]): void {
     this.home.logger.info(`superagent: ${triggers.length} new trigger(s)`)
@@ -385,7 +451,7 @@ export class Superagent extends TypertRemoteService {
       while (!signal.aborted) {
         if (dirty) {
           dirty = false
-          yield snapshot(store, this.hosts, this.feedList(store))
+          yield snapshot(store, this.hosts, this.feedList(store), Date.now())
           continue
         }
         await new Promise<void>((resolve) => { wake = resolve })
@@ -399,6 +465,7 @@ export class Superagent extends TypertRemoteService {
   /** 页面上对工单的操作；状态不对时报 `superagent/action-failed`。 */
   @Remote
   async ticketAction(id: string, action: TicketAction): Promise<void> {
+    if (!TICKET_ACTIONS.includes(action)) throw new RemoteError('superagent/action-failed', `unknown action ${String(action)}`, { action })
     const executor = await this.executor
     try {
       await executor[action](id)
@@ -420,6 +487,7 @@ export class Superagent extends TypertRemoteService {
   @Remote
   async settingsView(): Promise<SettingsView> {
     const store = await this.store
+    await this.syncRepos().catch(() => {})
     void this.refreshHosts().catch(() => {})
     const [models, repos] = await Promise.all([this.models(), this.repoCandidates()])
     return { settings: state(store).settings, repos, models }
@@ -455,8 +523,11 @@ export class Superagent extends TypertRemoteService {
   async saveSettings(input: Settings): Promise<Settings> {
     const settings = validateSettings(input)
     const prints = await this.fingerprints()
-    await patchState(await this.store, current => ({ settings, approvedCommands: this.approvals(prints, current.approvedCommands, current.settings, settings) }))
+    const store = await this.store
+    const wasActive = state(store).settings.active
+    await patchState(store, current => ({ settings, approvedCommands: this.approvals(prints, current.approvedCommands, current.settings, settings) }))
     this.changed()
+    if (settings.active && !wasActive) await this.offerLookback(store)
     // 刚打开的来源立刻读一轮（关着的跳过）
     this.feeds.tick()
     // 刚关掉的来源：积压的待评估事件立刻记为忽略，不等下一条新事件

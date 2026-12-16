@@ -1,7 +1,7 @@
 /**
  * 消息来源的调度：内置的（Git、收件箱）与其他插件经 `ctx.messageFeeds` 注册的都是 `MessageFeed`，走同一条路。
  *
- * - 每 60 秒（`FEED_POLL_MS`）给每个开着的来源（设置里的 `feeds[id]`）跑一轮 `poll`；同一个来源同时只跑一轮，上一轮没完时跳过。
+ * - 总开关（`settings.active`）关着时一个来源也不读。开着时每 60 秒（`FEED_POLL_MS`）给每个开着的来源（`isFeedOn`）跑一轮 `poll`；同一个来源同时只跑一轮，上一轮没完时跳过。
  *   加入时与用户打开开关时立刻跑一轮；关着的来源不调用，游标留着，打开后接着读（内置来源最多补 24 小时）。
  * - 游标按来源 id 存在全局槽的 `cursors` 里，原样交回下一轮；先写事件、再推游标，抛错时游标不动。来源撤销后游标留着，再注册时接着读。
  * - 别的插件经 `ctx.messageFeeds.register` 注册（{@link MessageFeeds}），与内置的同等对待，只是不能用内置来源的 id。
@@ -218,6 +218,22 @@ export class Feeds {
       .slice(0, CHOICES_MAX).map(item => ({ id: item.id, label: clip(item.label, NAME_MAX) }))
   }
 
+  /**
+   * 回看：开着、给了 `since` 的来源把游标换成从 `at` 读起，再各跑一轮。没给 `since` 的（收件箱）不动。
+   * 在跑的一轮会在之后写回自己的游标，盖掉这里换的：先等它跑完再换。
+   */
+  async rewind(at: number): Promise<void> {
+    const store = await this.store
+    const cursors: Record<string, unknown> = {}
+    for (const [id, entry] of this.entries) {
+      if (!entry.feed.since || !isFeedOn(state(store).settings, id)) continue
+      await entry.running
+      try { cursors[id] = entry.feed.since(at) } catch (error) { this.home.logger.warn(`superagent: feed ${id} since failed: ${String(error)}`) }
+    }
+    if (Object.keys(cursors).length) await patchState(store, current => ({ cursors: { ...current.cursors, ...cursors } }))
+    this.tick()
+  }
+
   /** 每个来源跑一轮（定时器调用）。 */
   tick(): void {
     for (const id of this.entries.keys()) void this.poll(id)
@@ -236,7 +252,7 @@ export class Feeds {
     try {
       const store = await this.store
       const { settings, cursors } = state(store)
-      if (!isFeedOn(settings, id)) return
+      if (!settings.active || !isFeedOn(settings, id)) return
       const previous = cursors[id] ?? null
       // 只交回这个来源声明了的选项：撤掉的选项留在设置里的旧值不给
       const chosen = settings.feedOptions[id] ?? {}

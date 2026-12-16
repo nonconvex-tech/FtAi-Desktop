@@ -2,7 +2,7 @@
 import type { Platform } from './sources/hosting.ts'
 export type { Platform }
 
-/** 只观察：判断结果记成建议，用户点「执行」才开工；自动：命中就开工。 */
+/** 只观察：判断结果记成建议，用户同意了才开工；自动：命中就开工。 */
 export type Mode = 'observe' | 'auto'
 /** 应用界面的语言（界面一半告诉宿主一半）；给用户看的模型输出按它写。 */
 export type UiLocale = 'zh-CN' | 'en-US'
@@ -20,9 +20,11 @@ export interface RepoChoice {
 }
 
 export interface Settings {
+  /** 总开关：关着时不读任何来源（不花额度），模式与来源照样能先调好。新用户关着；旧数据没有这一项时按有没有打开过的来源推（见 `store.ts`）。 */
+  active: boolean
   mode: Mode
   repos: RepoChoice[]
-  /** 来源的开关：来源 id → 开着。没有这一项的来源关着（新用户全部关着）；注册的来源撤销后这一项留着。 */
+  /** 来源的开关：来源 id → 开着。没有这一项时 Git 与插件注册的来源算开着、收件箱的算关着（见 `isFeedOn`）；注册的来源撤销后这一项留着。 */
   feeds: Record<string, boolean>
   /** 来源声明的选项选了什么：来源 id → 选项 key → 勾中的 id。注册的来源撤销后照样留着。 */
   feedOptions: Record<string, Record<string, string[]>>
@@ -108,9 +110,9 @@ export interface Trigger {
 /**
  * 工单状态。分组：建议 = `suggested`；进行中 = `queued`、`running`；待我处理 = `waiting`（要我回答）、`ready`、`blocked`（卡住了：
  * 受阻、出错）；已结束 = `done`（执行模型核实目标已达成，不论谁做的）、`dropped`（无需处理：核实目标已不需要、用户在会话里说不做了，或建议的 Issue / MR 已关闭或合并）、`dismissed`（已终止：
- * 忽略建议或页面上终止）。已结束的都归档、不能恢复。
+ * 忽略建议或页面上终止）。已结束的都归档，用户可以在页面上恢复（`Executor.restore`）。
  * 分组表宿主一半在 `routing.ts`（`ENDED`），界面一半在 `client/react/runtime.ts`（`GROUP`）。
- * 旧版本的 `failed`、`stopped` 在启动时改成 `blocked`（`Executor.restore`）。
+ * 旧版本的 `failed`、`stopped` 在启动时改成 `blocked`（`Executor.resumeAll`）。
  */
 export type TicketStatus = 'suggested' | 'queued' | 'running' | 'waiting' | 'ready' | 'blocked' | 'done' | 'dropped' | 'dismissed'
 
@@ -148,8 +150,8 @@ export interface TicketView extends Ticket {
   origin: (Pick<Trigger, 'source' | 'author' | 'title' | 'at' | 'url' | 'kind'> & { git: { ref: string; target: 'issue' | 'mr' | 'pr'; kind: 'comment' | 'todo' | 'notification' } | null }) | null
 }
 
-/** 用户在页面上对工单的操作：执行、忽略建议，与右键的终止。工单的完成由执行模型在会话里报 `done`。 */
-export type TicketAction = 'accept' | 'dismiss' | 'terminate'
+/** 用户在页面上对工单的操作：执行、忽略建议，右键的结束，与已结束的恢复。工单的完成由执行模型在会话里报 `done`。 */
+export type TicketAction = 'accept' | 'dismiss' | 'terminate' | 'restore'
 
 /** 终止前确认用：工单分支上还没应用到其他本地分支的提交数，与 worktree 里有没有未提交的改动。 */
 export interface UnappliedChanges {
@@ -175,6 +177,12 @@ export interface SetupView {
   /** 来源与开关：内置的、收件箱的子来源、此刻注册着的，与注册过、现在不在的（`available` 为否，提示先打开提供它的插件）。 */
   feeds: FeedView[]
   mode: Mode
+  /** 总开关（{@link Settings.active}）。 */
+  active: boolean
+  /** 今天（本机时区）读到的消息条数与新开的工单数，给首页的统计。 */
+  today: { read: number; picked: number }
+  /** 要不要问用户回看最近 24 小时：打开总开关时已有 24 小时以上没读过来源；用户点了任一按钮后不再问。 */
+  lookback: boolean
 }
 
 /** 设置页的文案：中英两份（同 SDK 的 `LocalizedText`）。 */

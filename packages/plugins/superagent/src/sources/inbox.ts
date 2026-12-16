@@ -17,6 +17,10 @@ import { mkdir, readdir, readFile, rename, stat, unlink } from 'node:fs/promises
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type { FeedEvent, MessageFeed } from '@ftai/plugin-sdk/host'
+import { INBOX_PREFIX } from '../feed-on.ts'
+
+/** 子来源的 id 前缀：注册的来源不能用（定义在 `feed-on.ts`，界面也要用）。 */
+export { INBOX_PREFIX }
 
 export const INBOX_MAX_BYTES = 1024 * 1024
 const TEXT_MAX = 2000
@@ -90,8 +94,6 @@ export function inboxFeed(dir: string, warn: (line: string) => void, now: () => 
   }
 }
 
-/** 子来源的 id 前缀：注册的来源不能用。 */
-export const INBOX_PREFIX = 'inbox-'
 /** 子文件夹名：同来源 id 的写法，加上前缀不超过 64 字。不合规的文件夹不当来源。 */
 export const SUB_FOLDER = /^[a-z0-9][a-z0-9_-]{0,57}$/
 export const SOURCE_FILE = 'source.json'

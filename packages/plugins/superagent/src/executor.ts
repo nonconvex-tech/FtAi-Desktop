@@ -283,7 +283,7 @@ export class Executor {
   }
 
   /** 启动时续上开着的、有会话的工单（重新挂上工具），让用户进会话时能照常交回结果。 */
-  async restore(): Promise<void> {
+  async resumeAll(): Promise<void> {
     // 结束了、会话却没归档的（归档没成功，或结束在会归档之前）：补上，免得留在侧栏里
     const archived = new Set(await this.home.workspaceRegistry.archivedSessionIds().catch(() => null) ?? [])
     // 旧版本的「失败」「已停止」并进「卡住了」：停止的原先算已结束，记过结束时间，清掉。旧版本「继续」排着队的、有会话的同样交给用户
@@ -345,6 +345,19 @@ export class Executor {
     this.delayed.delete(id)
     await this.agents.get(id)?.then(({ agent }) => agent.cancel({ kind: 'user' }), () => {})
     if (!this.active.has(id)) await this.finalize(id)
+  }
+
+  /**
+   * 恢复已结束的工单：回到等用户（有会话的回到「要你回答」、会话取消归档；没会话的建议回到建议），不自动开工，用户在会话里回复或点「执行」才接着做。
+   * 结束时删掉的 worktree 不恢复：工单分支还在时由执行模型按需要重新切出来。
+   */
+  async restore(id: string): Promise<void> {
+    const ticket = await this.transition(id, ENDED, current => ({ status: current.sessionId ? 'waiting' : 'suggested', endedAt: null }))
+    this.finishing.delete(id)
+    if (ticket.sessionId) {
+      await this.home.workspaceRegistry.unarchiveSession(ticket.sessionId).catch((error: unknown) => this.home.logger.warn(`superagent: unarchive ticket ${id} failed: ${String(error)}`))
+      void this.reattach(id)
+    }
   }
 
   /** 终止前确认用：工单分支上还没应用的提交与未提交的改动；没有 worktree 时为 null。 */

@@ -118,7 +118,7 @@ describe('记录去向', () => {
   it('评估这一批时来源被关掉：不开工单、不转进工单，记为忽略', async () => {
     const store = memoryStore()
     await seed(store, [trigger('a', { status: 'evaluating' }), trigger('b', { status: 'evaluating', thread: 'chat:c2' })], [ticket('t1')])
-    const results = await applyRoute(store, DEFAULT_SETTINGS, batch('a', 'b'), [
+    const results = await applyRoute(store, { ...DEFAULT_SETTINGS, feeds: { chat: false } }, batch('a', 'b'), [
       { trigger_id: 'a', kind: 'accept', reason: '', title: 'A' },
       { trigger_id: 'b', kind: 'attach', reason: '', ticket_id: 't1' },
     ], 5)
