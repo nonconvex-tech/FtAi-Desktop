@@ -170,7 +170,7 @@ async fn git_attribution_follows_live_settings_and_survives_reload() {
     assert_eq!(settings["gitCommitAttribution"], true);
     assert_eq!(
         trailer("fix").as_deref(),
-        Some("Co-Authored-By: FtAi Desktop <noreply@ftai.chat>")
+        Some("Co-Authored-By: FtAi Desktop <no-reply@ftai.chat>")
     );
     for enabled in [false, true] {
         settings["gitCommitAttribution"] = enabled.into();
