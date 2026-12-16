@@ -254,9 +254,10 @@ export class MenuManager {
               : []),
           ],
         },
-        // 5. 窗口菜单
+        // 5. 窗口菜单：保留中文子项，用 windowMenu 让 macOS 在展开时补入平铺等原生命令。
         {
           label: "窗口",
+          role: "windowMenu",
           submenu: [
             { role: "minimize", label: "最小化" },
             { role: "zoom", label: "缩放" },
