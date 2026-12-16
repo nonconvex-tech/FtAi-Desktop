@@ -11,6 +11,23 @@ import type { Settings, Ticket, TicketStatus, Trigger } from './types.ts'
 export const ENDED: readonly TicketStatus[] = ['done', 'dropped', 'dismissed']
 export const isLive = (ticket: Ticket) => !ENDED.includes(ticket.status)
 
+/** 结束超过这么久的工单连同它的事件一起删掉（产品约定 7 天）。 */
+export const ENDED_KEEP_MS = 7 * 24 * 60 * 60 * 1000
+
+/**
+ * 删掉结束超过 {@link ENDED_KEEP_MS} 的工单和归它的事件，返回删了几个。会话在结束时已归档，这里不动。
+ * 来源的游标不变，删掉的事件不会被重新读进来。旧数据没有 `endedAt` 的按 `updatedAt` 算。
+ */
+export async function purgeEnded(store: Store, now: number): Promise<number> {
+  const tickets = store.table('tickets'), triggers = store.table('triggers')
+  const expired = [...tickets.entries()].filter(([, ticket]) => !isLive(ticket) && now - (ticket.endedAt ?? ticket.updatedAt) > ENDED_KEEP_MS)
+  for (const [id, ticket] of expired) {
+    for (const trigger of ticket.triggerIds) await triggers.delete(trigger)
+    await tickets.delete(id)
+  }
+  return expired.length
+}
+
 export function liveTickets(store: Store): Ticket[] {
   return [...store.table('tickets').entries()].map(([, ticket]) => ticket).filter(isLive)
 }

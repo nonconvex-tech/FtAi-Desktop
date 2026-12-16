@@ -12,6 +12,7 @@ import { Remote, RemoteError, TypertRemoteService } from '@ftai/plugin-sdk/host'
 import type {} from '@ftai/plugin-sdk-internal/host'
 import { Evaluator } from './eval.ts'
 import { Executor } from './executor.ts'
+import { purgeEnded } from './routing.ts'
 import { defaultModel } from './models.ts'
 import { FEED_POLL_MS, Feeds, MessageFeeds } from './feeds.ts'
 import { HostError } from './sources/hosting.ts'
@@ -360,6 +361,7 @@ export class Superagent extends TypertRemoteService {
   private async heartbeat(): Promise<void> {
     const store = await this.store
     if (state(store).settings.active) await patchState(store, { lastPollAt: Date.now() })
+    if (await purgeEnded(store, Date.now())) this.changed()
   }
 
   /** 总开关开着、上次读来源已是 {@link LOOKBACK_MS} 以前（或从没读过）时，首页问一句要不要回看。 */

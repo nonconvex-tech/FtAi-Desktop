@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { admit, applyRoute } from '../src/routing.ts'
+import { admit, applyRoute, ENDED_KEEP_MS, purgeEnded } from '../src/routing.ts'
 import { DEFAULT_SETTINGS } from '../src/settings.ts'
 import { patchState, type Store } from '../src/store.ts'
 import type { Ticket, Trigger } from '../src/types.ts'
@@ -113,6 +113,20 @@ describe('记录去向', () => {
     await seed(store, [trigger('a', { status: 'evaluating' })])
     const results = await applyRoute(store, { ...ON, mode: 'auto' }, batch('a'), [{ trigger_id: 'a', kind: 'accept', reason: '', title: 'A', uses: 'repo' }], 5)
     expect(store.table('tickets').get(results[0]!.ticket_id!)).toMatchObject({ status: 'queued' })
+  })
+
+  it('结束超过 7 天的工单连同事件删掉，没到期的和进行中的留着', async () => {
+    const store = memoryStore()
+    const now = ENDED_KEEP_MS * 2
+    await seed(store, [trigger('a', { status: 'routed', ticketId: 'old' }), trigger('b', { status: 'routed', ticketId: 'recent' })], [
+      ticket('old', { status: 'done', endedAt: now - ENDED_KEEP_MS - 1, triggerIds: ['a'] }),
+      ticket('recent', { status: 'dismissed', endedAt: now - ENDED_KEEP_MS + 1, triggerIds: ['b'] }),
+      ticket('live', { status: 'waiting', updatedAt: 0 }),
+    ])
+    expect(await purgeEnded(store, now)).toBe(1)
+    expect([...store.table('tickets').entries()].map(([id]) => id).sort()).toEqual(['live', 'recent'])
+    expect(store.table('triggers').get('a')).toBeUndefined()
+    expect(store.table('triggers').get('b')).toBeDefined()
   })
 
   it('开工单要写明在本机靠什么做，没写的拒绝、事件留给下一次决定', async () => {
