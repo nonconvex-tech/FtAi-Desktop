@@ -298,7 +298,7 @@ impl Generator {
             None => resolve(&self.routes, &request.provider, &request.model)
                 .map_err(|(code, message)| Failure::new(code, message))?,
         };
-        let mut spec = route.model.clone();
+        let spec = route.model.clone();
         let effort = reasoning_effort(&route, request.reasoning_effort.clone())
             .map_err(|(code, message)| Failure::new(code, message))?;
         if let Some(adapter) = route.extras.adapter.clone() {
@@ -346,10 +346,6 @@ impl Generator {
         let built = context::build_messages(&messages, projection)
             .await
             .map_err(Failure::from)?;
-        // 请求给的输出上限优先于模型的（pi-ai 的 options.maxTokens），同样按上下文估算往下裁
-        if let Some(max_tokens) = request.max_tokens {
-            spec.max_output_tokens = max_tokens;
-        }
         // 消息开头的 system 排在 `system` 后面
         let system_prompt = match (request.system, built.system_prompt.is_empty()) {
             (Some(system), true) => system,
@@ -365,6 +361,7 @@ impl Generator {
         let request = Request {
             provider: route.provider.clone(),
             model: spec,
+            max_output_tokens: request.max_tokens,
             context: LlmContext {
                 system_prompt,
                 tools,
@@ -480,7 +477,7 @@ fn plugin_options(request: &GenerateRequest) -> LlmStreamRequest {
     }
 }
 
-/// Agent 回路的请求交给监听者与适配器的样子：工具与输出上限是这次请求实际发的。
+/// 监听者和适配器收到本步的工具与本地预算；内置协议可能不支持把预算发给服务端。
 fn agent_options(request: &Request, messages: Vec<Value>) -> LlmStreamRequest {
     LlmStreamRequest {
         provider: request.provider.clone(),
@@ -564,27 +561,33 @@ fn resolve(
 
 /// 一次失败的事实（0.12 的 `LlmFailure` 里我们给出的几项）。
 struct Failure {
-    code: String,
-    message: String,
-    /// 服务端的 HTTP 状态。
-    status: Option<u16>,
+    details: ftai_ext::RequestFailure,
     offload_images: Option<usize>,
 }
 
 impl Failure {
     fn new(code: &str, message: impl Into<String>) -> Failure {
         Failure {
-            code: code.to_owned(),
-            message: message.into(),
-            status: None,
+            details: ftai_ext::RequestFailure {
+                code: code.to_owned(),
+                message: message.into(),
+                status: None,
+                provider_error: None,
+                provider_retry_after_ms: None,
+            },
             offload_images: None,
         }
     }
 
     fn finish(self) -> Value {
-        let mut failure = json!({ "message": self.message, "code": self.code });
-        if let Some(status) = self.status {
-            failure["status"] = status.into();
+        let mut failure = json!(self.details);
+        // LlmFailure 在结构化诊断字段之前已经有 requestId，保留这个读取入口。
+        if let Some(id) = self
+            .details
+            .provider_error
+            .and_then(|details| details.request_id)
+        {
+            failure["requestId"] = id.into();
         }
         if let Some(count) = self.offload_images {
             failure["offloadImages"] = count.into();
@@ -600,9 +603,7 @@ impl From<LlmError> for Failure {
             _ => None,
         };
         Failure {
-            code: error.code_str().to_owned(),
-            message: error.message,
-            status: error.status,
+            details: ftai_ext::RequestFailure::from(&error),
             offload_images,
         }
     }
@@ -857,7 +858,29 @@ fn chunks(
 mod tests {
     use super::*;
 
-    /// 工具调用块的结束：Responses 在这一项结束时给出，Chat Completions 等整个回复结束。
+    #[test]
+    fn stream_failures_expose_the_same_diagnostics_as_request_errors() {
+        let error = LlmError {
+            status: Some(429),
+            retry_after_ms: Some(500),
+            provider: Some(Box::new(ftai_ext::ProviderErrorDetails {
+                code: Some("insufficient_quota".into()),
+                param: None,
+                request_id: Some("req_demo".into()),
+            })),
+            ..LlmError::new(ftai_llm::ErrorCode::Quota, "limit")
+        };
+        let chunk = Failure::from(error).finish();
+        let failure = &chunk["reason"]["failure"];
+        assert_eq!(failure["code"], "QUOTA");
+        assert_eq!(failure["status"], 429);
+        assert_eq!(failure["providerError"]["code"], "insufficient_quota");
+        assert_eq!(failure["providerRetryAfterMs"], 500);
+        assert_eq!(failure["requestId"], "req_demo");
+        assert_eq!(failure["providerError"]["requestId"], failure["requestId"]);
+    }
+
+    /// 工具调用块的结束：Responses 一收到协议层定稿就关闭，Chat Completions 等整个回复结束。
     #[test]
     fn tool_call_blocks_end_like_the_protocol() {
         let types = |api| {

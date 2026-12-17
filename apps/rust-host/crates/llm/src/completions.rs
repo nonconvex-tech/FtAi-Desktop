@@ -338,7 +338,10 @@ fn has_tool_history(messages: &[Message]) -> bool {
 /// 请求体，字段顺序同 pi-ai 的 buildParams。`base_url` 决定没有给兼容设置时的格式与是否带提示缓存键。
 pub(crate) fn body(request: &Request, max_tokens: u32, base_url: &str) -> Value {
     let detected = detect_compat(base_url, &request.model.id);
-    let compat = request.model.compat.unwrap_or(detected.compat);
+    let compat = match request.model.compat {
+        Some(ftai_ext::ModelCompat::Completions(compat)) => compat,
+        _ => detected.compat,
+    };
     let mut body = json!({
         "model": request.model.id,
         "messages": messages(request, &compat, detected.thinking),

@@ -53,6 +53,7 @@ fn request(model: &str, messages: Vec<Message>, effort: Option<&str>) -> Request
         },
         reasoning_effort: effort.map(str::to_owned),
         session_id: Some("session-1".into()),
+        max_output_tokens: None,
         temperature: Some(0.3),
         stop: vec!["END".into()],
     }

@@ -694,11 +694,11 @@ async fn request_summary(
         images: route.model.images,
     };
     let context = summary_context(events, nodes, projection).await?;
-    // 输出上限换成摘要的（pi-ai 里请求的 maxTokens 优先于模型的），推理强度用模型的默认档位
-    let mut spec = route.model.clone();
-    spec.max_output_tokens = SUMMARY_MAX_TOKENS;
+    // 摘要有独立预算，推理强度用模型的默认档位。
+    let spec = route.model.clone();
     let request = Request {
         provider: route.provider.clone(),
+        max_output_tokens: Some(SUMMARY_MAX_TOKENS),
         reasoning_effort: (!spec.reasoning_efforts.is_empty())
             .then(|| spec.default_reasoning_effort.clone())
             .flatten(),

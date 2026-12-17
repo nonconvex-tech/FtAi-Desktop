@@ -153,7 +153,9 @@ export type RequestFailure = { message: string, code: string,
 /**
  * 服务端的 HTTP 状态码。
  */
-status?: number, };
+status?: number, providerError?: ProviderErrorDetails, providerRetryAfterMs?: number, };
+
+export type ProviderErrorDetails = { code?: string, param?: string, requestId?: string, };
 
 export type RequestErrorAction = { "kind": "retry" };
 
@@ -692,6 +694,10 @@ export type RouteDeclaration = { retryPolicy?: RetryPolicyConfig,
  */
 modelOptions?: { [key in string]: RouteModelOptions }, provider: string, displayName: string, models: Array<ModelSpec>, };
 
+export type ModelApi = "openai-completions" | "openai-responses" | "anthropic-messages" | "google-generative-ai";
+
+export type ModelCompat = CompletionsCompat | ResponsesCompat;
+
 export type CompletionsCompat = { 
 /**
  * 推理模型的系统提示用 developer 角色；不支持时用 system。
@@ -708,7 +714,11 @@ supportsReasoningEffort: boolean, };
 
 export type MaxTokensField = "max_tokens" | "max_completion_tokens";
 
-export type ModelApi = "openai-completions" | "openai-responses" | "anthropic-messages" | "google-generative-ai";
+export type ResponsesCompat = { instructions: ResponsesInstructions, tools: ResponsesTools, supportsMaxOutputTokens: boolean, supportsTemperature: boolean, };
+
+export type ResponsesInstructions = "instructions" | "developer" | "system";
+
+export type ResponsesTools = "function" | "namespace" | "additional_tools";
 
 export type ModelSpec = { 
 /**
@@ -720,7 +730,7 @@ id: string,
  */
 name: string, api: ModelApi, contextWindow: number, 
 /**
- * 请求的输出上限（发出前按上下文估算再往下裁）。
+ * 模型的默认输出预算。调用方可以单独指定本次预算，服务端是否接受上限由协议能力决定。
  */
 maxOutputTokens: number, 
 /**
@@ -741,9 +751,9 @@ hidden: boolean,
  */
 reserveOutput: boolean, 
 /**
- * 只对 Chat Completions 有效；不给时按协议的默认格式发。
+ * 只读取当前协议对应的设置；未声明时保留该协议原有的请求格式。
  */
-compat?: CompletionsCompat, };
+compat?: ModelCompat, };
 
 export type RetryPolicyConfig = { mode: RetryMode, maxRetries?: number, retryableCodes?: Array<string>, backoff?: BackoffConfig, };
 

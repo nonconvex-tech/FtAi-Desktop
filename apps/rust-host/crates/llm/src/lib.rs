@@ -51,19 +51,22 @@ pub struct Request {
     pub reasoning_effort: Option<String>,
     /// 会话 id：Responses 拿它作提示缓存的键（`prompt_cache_key`）与会话亲和的请求头（同 0.12 经 pi-ai 发出的）。
     pub session_id: Option<String>,
-    /// 原样发给服务端。
+    /// 本次调用单独要求的预算（如标题、压缩或子 Agent）。不改动模型目录的默认值和压缩预留。
+    pub max_output_tokens: Option<u32>,
+    /// 仅在协议支持时发给服务端。
     pub temperature: Option<f64>,
     /// 停止词。Chat Completions 与 Anthropic Messages 发给服务端；Responses 没有这个字段，在流里截断（[`stop`]）。
     pub stop: Vec<String>,
 }
 
 impl Request {
-    /// 按上下文估算裁过的输出上限。
+    /// 本地预算按上下文余量裁剪，是否能作为硬上限发给服务端由协议能力决定。
     pub fn max_tokens(&self) -> u32 {
         context::clamp_max_tokens(
             &self.context,
             self.model.context_window,
-            self.model.max_output_tokens,
+            self.max_output_tokens
+                .unwrap_or(self.model.max_output_tokens),
         )
     }
 
@@ -157,6 +160,10 @@ pub async fn stream(
     credentials: &RouteCredentials,
     request: &Request,
 ) -> Result<impl Stream<Item = Result<StreamEvent, LlmError>> + Send + use<>, LlmError> {
+    // 发出前检查命名空间冲突，解码时沿用本次请求的绑定，不重新查询插件注册表。
+    let responses_decoder = (request.model.api == ModelApi::OpenaiResponses)
+        .then(|| responses::ResponsesDecoder::for_request(request))
+        .transpose()?;
     let base = credentials.base_url.trim_end_matches('/');
     let builder = http
         .post(endpoint(request, base))
@@ -167,25 +174,29 @@ pub async fn stream(
         .map_err(|_| LlmError::unrecoverable(ErrorCode::Timeout, "request timed out"))?
         .map_err(|error| LlmError::new(ErrorCode::Transport, format!("network error: {error}")))?;
     let status = response.status();
+    let retry_after = retry_after_ms(response.headers());
+    let request_id = ["x-request-id", "request-id"]
+        .into_iter()
+        .find_map(|name| response.headers().get(name)?.to_str().ok())
+        .map(str::to_owned);
     if !status.is_success() {
-        let retry_after_ms = retry_after_ms(response.headers());
         let body = response.text().await.unwrap_or_default();
-        // 完整的响应体只记进日志（warn 不上报），失败里留服务商给的错误说明
-        tracing::warn!(
-            status = status.as_u16(),
-            body = %body.chars().take(16_000).collect::<String>(),
-            "model request failed"
-        );
-        return Err(LlmError::from_http(status.as_u16(), &body, retry_after_ms));
+        let error = LlmError::from_http(status.as_u16(), &body, retry_after)
+            .with_response_meta(request_id.as_deref(), None);
+        tracing::warn!(status = status.as_u16(), code = error.code_str(), provider = ?error.provider, "model request failed");
+        return Err(error);
     }
     let bytes = response.bytes_stream();
     let events = match request.model.api {
         ModelApi::OpenaiCompletions => parse_completions(bytes, &request.model.id)
             .left_stream()
             .left_stream(),
-        ModelApi::OpenaiResponses => stop::truncated(parse_responses(bytes), &request.stop)
-            .right_stream()
-            .left_stream(),
+        ModelApi::OpenaiResponses => stop::truncated(
+            stream::decode(bytes, responses_decoder.expect("validated before sending")),
+            &request.stop,
+        )
+        .right_stream()
+        .left_stream(),
         ModelApi::AnthropicMessages => parse_messages(bytes, &request.model.id)
             .left_stream()
             .right_stream(),
@@ -212,7 +223,7 @@ pub async fn stream(
             }
             _ => {}
         }
-        event
+        event.map_err(|error| error.with_response_meta(request_id.as_deref(), retry_after))
     }))
 }
 
@@ -258,7 +269,7 @@ where
     stream::decode(bytes, messages::MessagesDecoder::new(requested_model))
 }
 
-/// 把 Responses 的 SSE 字节流解读成 [`StreamEvent`]。
+/// 单独回放 Responses 字节流时，命名空间工具用限定名显示。实际派发须用 [`stream`]，按本次请求的工具声明绑定本地名称。
 pub fn parse_responses<S, B, E>(
     bytes: S,
 ) -> impl Stream<Item = Result<StreamEvent, LlmError>> + Send + use<S, B, E>
@@ -346,6 +357,7 @@ mod tests {
             context: Context::default(),
             reasoning_effort: Some("high".into()),
             session_id: None,
+            max_output_tokens: None,
             temperature: None,
             stop: Vec::new(),
         };

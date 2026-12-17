@@ -17,8 +17,7 @@
 //! 与走查核对。
 //!
 //! 暂停中：这里的用例要在临时目录里读写文件、起整套宿主组合并经本机网关跑完整轮次，属于集成测试，全部标了 `#[ignore]`，
-//! CI 的 `cargo test` 不跑；手动跑加 `-- --include-ignored`。集成测试整理好之后去掉 `#[ignore]` 恢复。已知问题：
-//! 采集文本里有没有 Skill 目录取决于机器上能不能找到 Skill，没有时 [`NON_TOOL_NAMES`] 的新鲜度检查会失败。
+//! CI 的 `cargo test` 不跑；手动跑加 `-- --include-ignored`。集成测试整理好之后去掉 `#[ignore]` 恢复。
 
 #[path = "support/composed.rs"]
 mod composed;
@@ -251,12 +250,12 @@ fn route() -> ModelRoute {
             images: true,
             hidden: false,
             reserve_output: false,
-            compat: Some(CompletionsCompat {
+            compat: Some(ftai_ext::ModelCompat::Completions(CompletionsCompat {
                 supports_developer_role: false,
                 supports_store: false,
                 max_tokens_field: MaxTokensField::MaxTokens,
                 supports_reasoning_effort: false,
-            }),
+            })),
         }],
     }
 }
@@ -330,6 +329,14 @@ async fn collect_variant(browser_extension: bool) -> Collected {
         std::fs::create_dir_all(home).unwrap();
         std::fs::write(home.join("AGENTS.md"), "global rules\n").unwrap();
     }
+    // 临时目录默认没有 Skill。提供一份最小样例，让真实插件生成目录和标签，守卫不依赖本机安装状态。
+    let skill = paths.agents_home.join("skills/example");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: example\ndescription: Format a sample table.\n---\nUse a header row.\n",
+    )
+    .unwrap();
     // 回复风格选了非默认值，系统提示词里才有这一段，守卫才看得到它（「更多」「更少」各占几项）
     std::fs::write(
         paths.data_home.join("personalization.json"),

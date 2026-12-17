@@ -18,6 +18,9 @@ pub struct ToolSpec {
     pub name: String,
     pub description: String,
     parameters: Value,
+    /// 可选的协议侧别名，不改动本地注册名、其他协议的工具定义或插件的 schema。
+    #[serde(skip)]
+    pub(crate) responses_name: Option<crate::responses::FunctionName>,
 }
 
 impl ToolSpec {
@@ -30,6 +33,7 @@ impl ToolSpec {
             name: name.into(),
             description: description.into(),
             parameters: crate::tool_schema::normalize(parameters),
+            responses_name: None,
         }
     }
 
@@ -107,7 +111,7 @@ pub enum StreamEvent {
         name: String,
         arguments_delta: String,
     },
-    /// 一个完整的工具调用（参数是拼好的 JSON 字符串）。`signature` 是续聊时要原样写回的重放签名（Gemini 的 `thoughtSignature`）。
+    /// 单个工具项的定稿，不代表整轮成功。`name` 用于本地派发，`signature` 保留同模型回放所需的协议身份。
     ToolCall {
         index: usize,
         id: String,
@@ -128,7 +132,7 @@ pub(crate) type Pending = VecDeque<Result<StreamEvent, LlmError>>;
 /// 解码器读完一行 data 之后怎么继续。
 pub(crate) enum Flow {
     Continue,
-    /// 协议上的结束（`[DONE]`）：收尾后不再读后面的字节。
+    /// 协议上的结束（如 Responses 终态或 `[DONE]`）：收尾后不再读后面的字节。
     End,
     /// 出错：错误已经放进队列，不收尾。
     Stop,

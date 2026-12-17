@@ -126,12 +126,12 @@ async fn harness() -> Harness {
                     images: true,
                     hidden: false,
                     reserve_output: false,
-                    compat: Some(CompletionsCompat {
+                    compat: Some(ftai_ext::ModelCompat::Completions(CompletionsCompat {
                         supports_developer_role: false,
                         supports_store: false,
                         max_tokens_field: MaxTokensField::MaxTokens,
                         supports_reasoning_effort: true,
-                    }),
+                    })),
                 }],
             },
             Arc::new(GatewayRoute(url)),
