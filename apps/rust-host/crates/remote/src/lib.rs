@@ -16,7 +16,7 @@
 //!
 //! 远程控制的控制端（手机、别的桌面端）经加密流里的虚拟连接调用同一张表（[`serve`] 的 [`Caller::Controller`]），只能调
 //! 登记它的插件声明了对控制端放开的方法（[`Remote::open_to_controllers`]），其余答 `unknown_method`，与方法不存在一样。
-//! 默认不放开；放开的方法对本机与控制端行为完全相同，要按来源区别对待的不放开、另写专门的方法。放开的全部方法由宿主的
+//! 默认不放开；方法若包含分级数据或能力，另按传输层给的 [`Caller::current`] 限制。放开的全部方法由宿主的
 //! 测试与仓库里的清单比对（crates/host/tests/controller_methods.rs）。
 
 use std::collections::HashMap;
@@ -103,13 +103,27 @@ struct Registered {
     disposal: Disposal,
     /// 对远程控制的控制端放开（[`Remote::open_to_controllers`]）。
     for_controllers: bool,
+    desktop_only: bool,
+}
+
+tokio::task_local! {
+    static CALLER: Caller;
+}
+
+impl Caller {
+    /// 仅在协议调用所在任务内有效。不从 JSON 取值，也不向插件回调或新起的任务传播。
+    pub fn current() -> Self {
+        CALLER.try_with(|caller| *caller).unwrap_or(Self::Local)
+    }
 }
 
 /// 谁在调。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Caller {
-    /// 本机的客户端（渲染进程、命令行、插件进程）。
+    /// 命令行、插件进程等普通本机客户端。
     Local,
+    /// 与桌面主进程生命周期绑定的本机应用页面。
+    Desktop,
     /// 经远程控制连上来的控制端：只能调对它放开的方法。
     Controller,
 }
@@ -162,6 +176,59 @@ impl Remote {
         self.open.send_replace(true);
     }
 
+    /// 仅本机桌面可见，登记时即限定权限，不存在先发布再收紧的窗口。
+    pub fn desktop(&self) -> Registration<'_> {
+        Registration {
+            remote: self,
+            desktop_only: true,
+        }
+    }
+
+    pub fn call<P, R, F, Fut>(
+        &self,
+        ctx: &Context,
+        name: &'static str,
+        handler: F,
+    ) -> anyhow::Result<()>
+    where
+        P: DeserializeOwned + Send + 'static,
+        R: Serialize + Send + 'static,
+        F: Fn(P) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<R, RemoteError>> + Send + 'static,
+    {
+        Registration {
+            remote: self,
+            desktop_only: false,
+        }
+        .call(ctx, name, handler)
+    }
+
+    pub fn stream<P, I, F, S>(
+        &self,
+        ctx: &Context,
+        name: &'static str,
+        handler: F,
+    ) -> anyhow::Result<()>
+    where
+        P: DeserializeOwned + Send + 'static,
+        I: Serialize + Send + 'static,
+        F: Fn(P) -> S + Send + Sync + 'static,
+        S: Stream<Item = Result<I, RemoteError>> + Send + 'static,
+    {
+        Registration {
+            remote: self,
+            desktop_only: false,
+        }
+        .stream(ctx, name, handler)
+    }
+}
+
+pub struct Registration<'a> {
+    remote: &'a Remote,
+    desktop_only: bool,
+}
+
+impl Registration<'_> {
     /// 登记一个请求/应答方法，随 `ctx` 撤销。同名方法已存在时返回错误。
     pub fn call<P, R, F, Fut>(
         &self,
@@ -205,7 +272,7 @@ impl Remote {
 
     fn insert(&self, ctx: &Context, name: &'static str, method: Method) -> anyhow::Result<()> {
         {
-            let mut methods = self.methods.lock().unwrap();
+            let mut methods = self.remote.methods.lock().unwrap();
             if methods.contains_key(name) {
                 anyhow::bail!("remote method `{name}` is already registered");
             }
@@ -215,6 +282,7 @@ impl Remote {
                     method,
                     disposal: ctx.disposal(),
                     for_controllers: false,
+                    desktop_only: self.desktop_only,
                 },
             );
         }
@@ -227,13 +295,18 @@ impl Remote {
         });
         Ok(())
     }
+}
 
+impl Remote {
     /// 把登记过的这些方法对控制端放开。由登记它们的插件在登记之后调用，谁的方法谁决定；方法撤销时放开随之撤销，插件再启用时
     /// 重新登记、重新声明。有没登记过的名字时报错，一个也不放开。
     pub fn open_to_controllers(&self, names: &[&'static str]) -> anyhow::Result<()> {
         let mut methods = self.methods.lock().unwrap();
         if let Some(missing) = names.iter().find(|name| !methods.contains_key(*name)) {
             anyhow::bail!("remote method `{missing}` is not registered");
+        }
+        if let Some(name) = names.iter().find(|name| methods[**name].desktop_only) {
+            anyhow::bail!("remote method `{name}` is desktop only");
         }
         for name in names {
             if let Some(registered) = methods.get_mut(name) {
@@ -386,7 +459,11 @@ async fn run(
     let resolved = remote
         .resolve(method)
         .await
-        .filter(|registered| caller == Caller::Local || registered.for_controllers);
+        .filter(|registered| match caller {
+            Caller::Desktop => true,
+            Caller::Local => !registered.desktop_only,
+            Caller::Controller => registered.for_controllers && !registered.desktop_only,
+        });
     let outcome = match resolved {
         None => Err(RemoteError::new(
             "unknown_method",
@@ -398,7 +475,7 @@ async fn run(
             disposal,
             ..
         }) => disposal
-            .until_disposed(invoke(registered, id, params, &emit))
+            .until_disposed(CALLER.scope(caller, invoke(registered, id, params, &emit)))
             .await
             .unwrap_or_else(|| {
                 Err(RemoteError::new(

@@ -121,7 +121,7 @@ export function isTaskModelUnavailable(
 ): boolean {
   if (!ready || !session || session.archived || onRemoteDevice(session)) return false;
   if (!session.selectedProviderName || !session.selectedModel) return false;
-  return !isModelAvailable(providers, session.selectedProviderName, session.selectedModel);
+  return !isModelAvailable(providers.filter(provider => !provider.subscription), session.selectedProviderName, session.selectedModel);
 }
 
 /** 是否存在至少一个处于开启状态（active）且模型不可用的定时任务，用于侧边栏「已安排」图标的克制红点。 */
@@ -421,6 +421,9 @@ export function createAutomations(
       current?.title ??
       (suggestion ? t(`automations.suggestions.${suggestion.id}.name`) : "");
     const bound = current ? workspace.getSession(current.sessionId) : undefined;
+    // 只在会话从未选择模型时采用非订阅默认值；旧记录的两项必须成对使用，不从另一条路由拼接。
+    const choice = bound && (bound.selectedProviderName !== undefined || bound.selectedModel !== undefined)
+      ? { providerName: bound.selectedProviderName ?? "", model: bound.selectedModel ?? "" } : selection;
     const draft: AutomationDraft = {
       name,
       prompt: current?.prompt ?? suggestion?.prompt ?? "",
@@ -428,8 +431,7 @@ export function createAutomations(
       archiveSuccessfulRuns: current?.archiveSuccessfulRuns === true,
       session: {
         projectId: bound?.projectId ?? null,
-        providerName: bound?.selectedProviderName ?? selection.providerName,
-        model: bound?.selectedModel ?? selection.model,
+        ...choice,
         reasoningEffort: bound?.reasoningEffort ?? workspace.store.getState().defaultEffort,
       },
       timeZone,
@@ -490,9 +492,10 @@ export function createAutomations(
     if (!d.prompt.trim()) return "automations.validation.prompt";
     if (!e.expected && d.session.projectId && (!state.projects.some(p => p.id === d.session.projectId && !p.device) || state.blockedProjects.has(d.session.projectId)))
       return "automations.validation.projectUnavailable";
+    if (state.models.providers.some(p => p.subscription && p.name === d.session.providerName)) return "automations.validation.modelUnavailable";
     if (!e.expected || serialized(d.session) !== serialized(e.baseline.session)) {
       if (!d.session.providerName || !d.session.model) return "automations.validation.model";
-      if (!state.models.providers.find(p => p.name === d.session.providerName)?.models.some(m => m.id === d.session.model))
+      if (!state.models.providers.find(p => !p.subscription && p.name === d.session.providerName)?.models.some(m => m.id === d.session.model))
         return "automations.validation.modelUnavailable";
     }
     return scheduleFormProblem(d.schedule);
@@ -528,6 +531,12 @@ export function createAutomations(
         ? s => ({ busyTasks: s.busyTasks.filter(id => id !== taskId) })
         : { busy: null });
     }
+  }
+  function taskModelBlocked(entry: ScheduleCatalogEntry) {
+    const state = workspace.store.getState();
+    if (!isTaskModelUnavailable(state.sessions.get(entry.sessionId), state.models.providers, state.ready)) return false;
+    store.setState({ error: "automations.errors.modelUnavailable" });
+    return true;
   }
   function modelChoice(settings: AutomationDraft["session"]) {
     const { providerName, model, reasoningEffort } = settings;
@@ -697,6 +706,7 @@ export function createAutomations(
     },
     async toggle(entry: ScheduleCatalogEntry) {
       const enabled = entry.status === "paused";
+      if (enabled && taskModelBlocked(entry)) return false;
       const ok = await operation({ taskId: entry.id }, () =>
         enabled
           ? services.schedules.resume(entry)
@@ -706,6 +716,7 @@ export function createAutomations(
       return ok;
     },
     async runNow(entry: ScheduleCatalogEntry) {
+      if (taskModelBlocked(entry)) return false;
       const ok = await operation(
         { taskId: entry.id },
         () => services.schedules.trigger(entry),

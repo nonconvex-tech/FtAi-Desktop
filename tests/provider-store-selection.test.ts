@@ -2,6 +2,9 @@ import { afterEach, expect, test } from 'vitest';
 import { createApplication } from '@/stores/react/application';
 import type { ModelCatalogView } from '@/services/provider.service';
 import { applicationFixture } from './helpers/react-application';
+import { subscriptionFixture } from './helpers/subscription-provider';
+import { modelsOn } from '@/stores/react/workspace';
+import { isTaskModelUnavailable } from '@/stores/react/automations';
 const fixture: {push?: (view: ModelCatalogView) => void} = {};
 const cleanup: (() => void)[] = [];
 afterEach(() => cleanup.splice(0).forEach(dispose => dispose()));
@@ -26,10 +29,9 @@ const selection = (store: Awaited<ReturnType<typeof storeAfter>>) => {
   return `${choice.providerName}/${choice.model}`;
 };
 
-test("默认模型不在目录里时显示第一个可用的；之后的目录里有了就回到它", async () => {
-  // 当前主体下没有托管扩展路由：临时用 FTAI 的第一个；切回原主体后恢复
+test("已存默认服务商不在目录时留空，不借用其他服务商同名模型；目录恢复后再选回", async () => {
   const store = await storeAfter(view(proxyDefault, ftai, cpa));
-  expect(selection(store)).toBe("ftai/qwen3.7-plus");
+  expect(selection(store)).toBe("/");
   fixture.push!(view(proxyDefault, proxy, cpa));
   expect(selection(store)).toBe("managed-ext/deepseek-v4.1-flash");
 });
@@ -37,6 +39,41 @@ test("默认模型不在目录里时显示第一个可用的；之后的目录�
 test("登录的路由晚于第一份目录到达时，选择是默认模型，不是先到的第一项", async () => {
   expect(selection(await storeAfter(view(proxyDefault), view(proxyDefault, proxy, cpa)))).toBe("managed-ext/deepseek-v4.1-flash");
   expect(selection(await storeAfter(view(proxyDefault, cpa), view(proxyDefault, proxy, cpa)))).toBe("managed-ext/deepseek-v4.1-flash");
+});
+
+test("订阅目录与插件独立到达：可用时只供本机选择，旧代撤销或失效后保留选择但禁止发送", async () => {
+  const paid = { ...proxy, name: 'personal', subscription: true };
+  const choice = { providerName: paid.name, model: 'deepseek-v4.1-flash' };
+  const catalog = view(choice, paid, cpa);
+  const store = await storeAfter(catalog);
+  const id = store.store.getState().currentSessionId!;
+  expect(selection(store)).toBe('/');
+  expect(await store.selectModel(id, choice)).toBe(false);
+  const sub = subscriptionFixture(false);
+  cleanup.push(sub.unregister);
+  expect(await store.selectModel(id, choice)).toBe(false);
+  sub.publish(true);
+  expect(selection(store)).toBe('/');
+  expect(await store.selectModel(id, choice)).toBe(true);
+  expect(selection(store)).toBe('/');
+  expect(isTaskModelUnavailable(store.getSession(id)!, store.store.getState().models.providers, true)).toBe(true);
+  store.applyDeviceModels('device', catalog);
+  expect(modelsOn(store.store.getState(), 'device').models.providers).toEqual([cpa]);
+  sub.publish(false);
+  expect(store.store.getState().models.providers).toEqual([cpa]);
+  expect(store.getSession(id)).toMatchObject({ selectedProviderName: paid.name, selectedModel: choice.model });
+  sub.publish(true);
+  expect(store.store.getState().models.providers).toEqual([paid, cpa]);
+  sub.unregister();
+  expect(store.store.getState().models.providers).toEqual([cpa]);
+  expect(selection(store)).toBe('/');
+});
+
+test("从未选过模型时跳过首行订阅；只有订阅时不自动选择", async () => {
+  const paid = { ...proxy, name: 'personal', subscription: true };
+  cleanup.push(subscriptionFixture().unregister);
+  expect(selection(await storeAfter(view(null, paid, cpa)))).toBe('cpa/deepseek-v4.1-flash');
+  expect(selection(await storeAfter(view(null, paid)))).toBe('/');
 });
 
 test("宿主没有默认模型时显示第一个可用的，目录为空时清空", async () => {
@@ -50,11 +87,11 @@ test("经过内部账号、退出、外部账号三份目录，与重启后直�
   expect(selection(longLived)).toBe(selection(restarted));
 });
 
-test("用户选过的模型优先于宿主的默认：路由消失时临时回退，再出现时回到用户选的", async () => {
+test("用户选过的模型优先于宿主的默认：路由消失时留空，再出现时回到用户选的", async () => {
   const store = await storeAfter(view(proxyDefault, proxy, ftai, cpa));
   await store.selectModel(store.store.getState().currentSessionId!, { providerName: "ftai", model: "deepseek-v4-flash" });
   fixture.push!(view(proxyDefault, proxy, cpa));
-  expect(selection(store)).toBe("managed-ext/gpt-5.6");
+  expect(selection(store)).toBe("/");
   fixture.push!(view(proxyDefault, proxy, ftai, cpa));
   expect(selection(store)).toBe("ftai/deepseek-v4-flash");
 });

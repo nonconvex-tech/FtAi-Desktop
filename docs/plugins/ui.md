@@ -406,7 +406,9 @@ function WeatherPage() {
 
 ## 增加设置页
 
-`settings` 为插件增加一个设置页：
+`settings` 为插件增加一个设置页。它不会向「设置 → 模型」注册个人订阅，也不会授权插件使用用户的订阅额度。[订阅模型接口](../architecture.md#一方插件的订阅模型接口)只供一方插件使用。
+
+例如：
 
 ```ts
 import { IconSun } from '@tabler/icons-react'

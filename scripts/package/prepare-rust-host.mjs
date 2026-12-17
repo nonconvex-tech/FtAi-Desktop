@@ -32,6 +32,8 @@ function replaceFile(source, target) {
  */
 function buildExecutable(pkg, bin, target, debug) {
   const args = ["build", "--manifest-path", "apps/rust-host/Cargo.toml", "--locked", "-p", pkg, "--bin", bin, "--message-format=json-render-diagnostics"];
+  // 只在桌面宿主里提供订阅，独立 CLI 的打包入口不启用。
+  if (pkg === "ftai-host") args.push("--features", "chatgpt");
   if (!debug) args.push("--release");
   // 读取 Cargo 返回的真实 executable，兼容 target triple 与 CARGO_TARGET_DIR，避免猜路径拷错
   const output = execFileSync("cargo", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 32 * 1024 * 1024 });

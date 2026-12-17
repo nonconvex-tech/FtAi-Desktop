@@ -226,6 +226,7 @@ fn apply_options(
     options: &AgentOptions,
 ) -> anyhow::Result<()> {
     if let (Some(provider), Some(model)) = (&options.provider, &options.model) {
+        engine.ensure_external(session)?;
         engine.record_model(
             session,
             provider,
@@ -581,6 +582,7 @@ impl TurnApi for Service {
         self.with(move |engine| async move {
             let message = checked(&engine, message).await?;
             let session = writable(&engine, &session_id)?;
+            engine.ensure_external(&session)?;
             if wakeup {
                 turn::send(&engine, &session, message, target(list))
             } else {
@@ -695,6 +697,7 @@ impl TurnApi for Service {
                 messages.push(checked(&engine, message).await?);
             }
             let session = writable(&engine, &session_id)?;
+            engine.ensure_external(&session)?;
             session.splice_relative(target(list), start, delete_count as usize, messages)
         })
     }
@@ -719,7 +722,9 @@ impl TurnApi for Service {
     ) -> BoxFuture<'static, anyhow::Result<bool>> {
         self.with(move |engine| async move {
             let message = checked(&engine, message).await?;
-            writable(&engine, &session_id)?.replace_pending(&message_id, message)
+            let session = writable(&engine, &session_id)?;
+            engine.ensure_external(&session)?;
+            session.replace_pending(&message_id, message)
         })
     }
 

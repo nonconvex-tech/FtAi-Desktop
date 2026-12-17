@@ -68,6 +68,6 @@ export type ModelTag = "recommended" | "expensive" | "not_recommended" | "beta";
  */
 export type ModelDescription = { "zh-CN": string, "en-US": string, };
 
-export type CatalogProvider = { name: string, displayName: string, models: Array<CatalogModel>, };
+export type CatalogProvider = { name: string, displayName: string, subscription?: boolean, models: Array<CatalogModel>, };
 
 export type ModelSelection = { providerName: string, model: string, reasoningEffort?: string, };

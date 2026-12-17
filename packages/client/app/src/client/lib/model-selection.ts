@@ -1,4 +1,5 @@
 import type { ProviderEntry, ProviderModel } from "@/types/provider";
+import type { PermissionMode } from "@/types";
 import { isManagedProvider } from "./managed-providers";
 
 export interface ModelSelection {
@@ -20,24 +21,28 @@ export function isModelAvailable(
   return findProvider(providers, providerName)?.models.some((model) => model.id === modelId) ?? false;
 }
 
+export const NO_MODEL: ModelSelection = Object.freeze({ providerName: "", model: "" });
+
+/** 订阅不授权自动审批。只收紧当前任务，不改用户记住的全局偏好。 */
+export function modelPermission(provider: ProviderEntry | undefined, mode: PermissionMode = "autoReview"): PermissionMode {
+  return provider?.subscription && mode === "autoReview" ? "request" : mode;
+}
+
 /**
- * 把会话记住的模型快照折算成当前真正可用的选择。
- *
- * 会话在创建与选模型时快照了 provider 与模型，但可用 provider 会随登录主体变化：
- * 不同主体下托管模型路由可能切换，切主体后快照可能指向一条已经不存在的通道。此时不能继续沿用快照——界面会显示一个裸模型 id，发送
- * 也会因找不到 provider 而静默失败——而要回退到全局选择，后者已由 provider store
- * 在主体变化时校正为可用项。快照仍可用则原样返回，保住用户对该会话的明确选择。
+ * 一旦会话记过选择，服务商和模型就是不可拆分的计费来源。路由下线或记录不完整时保留原快照但禁止发送，
+ * 等用户重选或原路由恢复。只有从未选择模型的会话可以采用非订阅默认值。
  */
 export function resolveModelSelection(
   providers: readonly ProviderEntry[],
   snapshot: { providerName?: string; model?: string },
   fallback: ModelSelection,
 ): ModelSelection {
-  const { providerName, model } = snapshot;
-  if (providerName && model && isModelAvailable(providers, providerName, model)) {
-    return { providerName, model };
-  }
-  return fallback;
+  const explicit = snapshot.providerName !== undefined || snapshot.model !== undefined;
+  const { providerName, model } = explicit ? snapshot : fallback;
+  if (!providerName || !model) return NO_MODEL;
+  const provider = findProvider(providers, providerName);
+  if (!provider || (!explicit && provider.subscription) || !provider.models.some(item => item.id === model)) return NO_MODEL;
+  return { providerName, model };
 }
 
 /** 发给宿主的推理强度：只在模型支持这一档时带上，没有可选档位的模型（第三方提供方多半如此）带了宿主会拒绝。 */

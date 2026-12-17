@@ -201,6 +201,13 @@ pub fn bundled_ts_plugins_with_extensions(
         always_on: true,
         ..Bundled::new(name, None, config)
     };
+    #[cfg(feature = "chatgpt")]
+    if install.channel != Some(Channel::Cli) {
+        rows.push(Bundled {
+            core: &["chatgpt"],
+            ..built_in("@ftai/plugin-chatgpt", Value::Null)
+        });
+    }
     rows.extend([
         built_in("@ftai/plugin-watchlist", Value::Null),
         Bundled::new("@ftai/plugin-market", Some("ftai-market"), Value::Null),
@@ -551,6 +558,8 @@ pub fn register_plugins_with_extensions(
     app.register(ftai_plugin_packs::plugin())?;
     app.register(ftai_plugin_ftai_account::plugin())?;
     app.register(ftai_plugin_data_sources::plugin())?;
+    #[cfg(feature = "chatgpt")]
+    app.register(ftai_plugin_chatgpt::plugin())?;
     app.register(ftai_plugin_providers::plugin())?;
     app.register(ftai_plugin_announcement::plugin())?;
     app.register(ftai_plugin_web_search::plugin())?;
@@ -771,6 +780,13 @@ pub fn composition_with_extensions(
                 "builtinDir": install.packs_dir,
             }),
         ),
+    ];
+    #[cfg(feature = "chatgpt")]
+    if install.channel != Some(Channel::Cli) {
+        // 在加载用户配置之前保留内置通道名，避免同名自定义配置接管订阅会话。
+        rows.push(("chatgpt", json!({ "home": data_home })));
+    }
+    rows.extend([
         // 用户添加的第三方模型提供方（profile 补丁里的 llm-pi-ai 行）
         ("providers", json!({ "home": data_home })),
         // 模型的 web_search：经账号插件的 FTAI 联网搜索，已登录且会话开关开着时可见（与模型路由无关）；条数与时限同组合包（10 条、60 秒）
@@ -799,7 +815,7 @@ pub fn composition_with_extensions(
         ),
         // 系统公告：定向用的应用版本（同组合包）
         ("announcement", json!({ "appVersion": install.version })),
-    ];
+    ]);
     if let Some(extra) = extensions.composition {
         rows.extend(extra(paths)?);
     }

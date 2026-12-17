@@ -496,6 +496,15 @@ describe("宿主的会话事件翻译成 ChatStreamEvent", () => {
     expect(translator.translate(append(turnEnd(7, 3, { kind: "blocked" })))[0]?.type).toBe("done");
   });
 
+  it("已流出正文后失败，错误卡保留失败路由、服务商错误码和状态，不透传额外载荷", () => {
+    const translator = new RunTranslator(SESSION, 0, "/w");
+    translator.translate(append(turnStart(1, 1)));
+    translator.translate(chunk("a", 1, { type: "text-delta", text: "partial" }));
+    const error = { message: "limited", code: "QUOTA", status: 429, provider: "personal", providerCode: "limit" };
+    const events = translator.translate(append(turnEnd(2, 1, { kind: "error", error: { ...error, extra: "private" } })));
+    expect(events).toEqual([{ type: "error", error: { type: "failure", ...error } }]);
+  });
+
   it("请求失败后重试：显示重试中并撤掉失败那次流出的临时块；完成时带上请求次数与最后一次请求的用量", () => {
     const translator = new RunTranslator(SESSION, 0, "/w");
     translator.translate(append(turnStart(1, 1)));

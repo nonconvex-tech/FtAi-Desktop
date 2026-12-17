@@ -60,6 +60,8 @@ export interface LlmFailure {
   message: string;
   code: string;
   status?: number;
+  provider?: string;
+  providerCode?: string;
 }
 
 /**

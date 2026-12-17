@@ -21,6 +21,7 @@ export const goalService: GoalService = goalServiceRust;
 export const sessionService: SessionService = sessionServiceRust;
 /** 远程设备（这台桌面端当控制端），见 rust/remote-devices.ts。 */
 export { remoteDeviceService } from "./rust/remote-devices";
+export { provideSubscriptionRemote } from "./rust/plugin-remote.rust";
 export const projectService: ProjectService = projectServiceRust;
 export const providerService: ProviderService = providerServiceRust;
 export const subAgentService: SubAgentService = subAgentServiceRust;

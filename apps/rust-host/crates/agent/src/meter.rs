@@ -322,7 +322,7 @@ impl ImagePrices {
         let model = header["config"]["model"].as_str()?;
         Some(ImagePrices {
             pricing: routes.image_pricing(provider, model)?,
-            images: routes.resolve(provider, model)?.model.images,
+            images: routes.accepts_images(provider, model)?,
             marks: offload_marks(events),
         })
     }

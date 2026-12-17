@@ -76,6 +76,8 @@ export type ChatStreamEvent =
 
 export type ChatMessageRequest = {
   sessionId: string
+  /** 插件、自动化或 MCP App 代发；只能收紧权限，不代表用户同意使用订阅。 */
+  delegated?: boolean
   /** 前端用户消息 ID，用于后端历史与本地附件元数据稳定对齐。 */
   clientUserMessageId?: string
   content: string
@@ -130,6 +132,7 @@ export type ChatRunSetup = Pick<ChatMessageRequest, "model" | "providerName" | "
 
 /** 会话运行中追加的一条输入（排队或插话），带界面给这条用户消息分配的 id。 */
 export type ChatFollowUpRequest = ChatUserInput & {
+  delegated?: boolean
   sessionId: string
   clientUserMessageId: string
 }

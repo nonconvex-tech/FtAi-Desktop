@@ -118,6 +118,8 @@ export type PromptAttachment = { type: "file"; receiptId: string } | { type: "im
 export interface PromptRequest {
   sessionId: string;
   requestId: string;
+  /** 代发时标记为 true，尤其是没有 setup 的插话与排队，宿主不可借用当前轮的订阅。 */
+  delegated?: boolean;
   texts: string[];
   attachments?: PromptAttachment[];
   setup?: {

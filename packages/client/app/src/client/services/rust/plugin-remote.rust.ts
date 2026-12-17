@@ -408,6 +408,23 @@ class PluginRemoteNamespace extends Service {
   }
 }
 
+/** 订阅只在对应的一方界面插件存活期间挂载。方法集合固定，不能将任意宿主方法转成插件接口。 */
+export function provideSubscriptionRemote(ctx: Context, provider: string): void {
+  if (!/^[a-z][a-z0-9-]*$/.test(provider) || ctx.get(`remote.${provider}`) !== undefined) {
+    throw new Error("Invalid or duplicate subscription provider");
+  }
+  const methods = coreMethods(`subscription.${provider}`, {
+    status: call(() => null),
+    watch: stream(() => null),
+    signIn: call((params: { id: string | null }) => params),
+    cancel: call(() => null),
+    refresh: call(() => null),
+    switchAccount: call((params: { id: string }) => params),
+    signOut: call((params: { id: string }) => params),
+  });
+  new PluginRemoteNamespace(ctx, provider, methods);
+}
+
 /**
  * 在客户端插件的上下文上提供 `remote` 根（页面上还没有时），并跟随宿主上的命名空间挂成 `remote.<命名空间>` 服务，随上下文撤销。
  * @param ctx - 客户端插件的上下文。

@@ -1,6 +1,7 @@
 import { onRemoteDevice } from '@/lib/session-location'
 import { sessionRunning, sideChatsBySource } from '@/lib/sidebar-sessions'
 import { getManagedModelExtension } from '@/lib/managed-provider-registry'
+import { subscribeSubscriptionProviders } from '@/lib/subscription-providers'
 import { createAccountFlow, type AccountFlowServices } from './account-flow'
 import { createActivity } from './activity'
 import type { ActivityService } from '@/services/account-host'
@@ -248,6 +249,12 @@ export function createApplication(services: ApplicationServices) {
   const automations = services.automations ? createAutomations(services.automations, workspace, foundation.messages, foundation.notices, foundation.notifications,
     async (id, text) => composer.requestSubmit(id, { content: text }), id => chat.ensureHistory(id), id => threads.requestFocus(id)) : undefined
   lifetime.add(() => automations?.dispose())
+  if (automations) lifetime.add(automations.store.subscribe((next, previous) => {
+    if (next.tasks === previous.tasks && next.creationSessionId === previous.creationSessionId) return
+    const ids = new Set(next.tasks.map(task => task.sessionId))
+    if (next.creationSessionId) ids.add(next.creationSessionId)
+    workspace.store.setState({ scheduledSessionIds: ids })
+  }))
   // 消息卡片沿用同一宿主目录的投影，不再单独发 catalog 请求或登记 schedule/changed。
   const content = createContent(automations ? { ...services.content, schedules: {
     catalog: async () => [...automations.store.getState().tasks],
@@ -585,6 +592,11 @@ export function createApplication(services: ApplicationServices) {
       workspace.applyModels(models)
       return true
     })
+    // 模型目录与插件状态分别推送；任一方晚到、撤销或热替换，都按最新一对快照重新裁剪可选路由。
+    lifetime.add(subscribeSubscriptionProviders(() => {
+      const models = identity.getState().models
+      if (models && !lifetime.disposed) workspace.applyModels(models)
+    }))
     // 远程设备的模型目录随设备到来，不等它们：本机的目录齐了就能用
     lifetime.add(services.provider.onDeviceCatalogs((device, models) => workspace.applyDeviceModels(device, models)))
     const accountReady = observe<AccountSnapshot>(handler => services.auth.onAccountChanged(handler), account => {

@@ -38,7 +38,7 @@ import {
   reviewCommentsConflict,
   type ReviewCommentDraft,
 } from '@/lib/review-comment'
-import { resolveModelSelection } from '@/lib/model-selection'
+import { modelPermission, resolveModelSelection } from '@/lib/model-selection'
 import { skillDisplayName } from '@/lib/skill-presentation'
 import {
   WORKSPACE_MENTION_LIMIT,
@@ -77,6 +77,7 @@ export interface ComposerSnapshot {
   sessionId: string
   payload: QueuedMessagePayload
   config: {
+    delegated?: boolean
     providerName: string
     model: string
     reasoningEffort: ChatReasoningEffort
@@ -442,7 +443,7 @@ export function createComposer(
       !payload.skills.length
     )
       return null
-    const scope = modelsOn(state, session.device)
+    const scope = modelsOn(state, session.device, id)
     const selection = resolveModelSelection(
       scope.models.providers,
       {
@@ -456,8 +457,10 @@ export function createComposer(
       payload,
       config: {
         ...selection,
+        // 由调用方提供独立正文的是代发，只有直接提交当前输入框才是用户手动发送。
+        ...(message ? { delegated: true } : {}),
         reasoningEffort: session.reasoningEffort ?? state.defaultEffort,
-        permissionMode: session.permissionMode ?? 'autoReview',
+        permissionMode: modelPermission(scope.models.providers.find(item => item.name === selection.providerName), session.permissionMode),
       },
     }
   }

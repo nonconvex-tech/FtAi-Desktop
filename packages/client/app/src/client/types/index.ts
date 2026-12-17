@@ -173,6 +173,8 @@ export interface WorktreePlan {
 
 /** 工作树创建失败时持久化的原始首轮请求；重试成功后必须原样继续该任务。 */
 export interface WorktreeCreationRequest {
+  /** 工作树创建失败再试也不能把代发升级成用户主动发送。 */
+  delegated?: boolean
   /** 创建工作树前已经落盘的用户气泡；重试成功后复用它启动 turn，不能重复追加。 */
   userMessageId?: string
   content: string

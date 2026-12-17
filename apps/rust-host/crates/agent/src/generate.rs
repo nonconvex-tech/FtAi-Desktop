@@ -194,7 +194,8 @@ impl Generator {
         request: Arc<Request>,
         errors: ErrorSlot,
     ) -> BoxStream<'static, Value> {
-        let http = self.routes.client().unwrap_or_else(|| self.http.clone());
+        let routes = self.routes.clone();
+        let http = route.client(|| self.routes.client().unwrap_or_else(|| self.http.clone()));
         stream::once(async move {
             let target = ReplayTarget::of(&request);
             // 取不到凭据时 0.12 的适配器直接抛出，不经重试
@@ -206,9 +207,11 @@ impl Generator {
                     recoverable: false,
                     ..error
                 });
-            let events = match credentials {
-                Ok(credentials) => ftai_llm::stream(&http, &credentials, &request).await,
-                Err(error) => Err(error),
+            let events = match (credentials, http) {
+                (Ok(credentials), Ok(http)) => {
+                    route.stream(&routes, &http, &credentials, &request).await
+                }
+                (Err(error), _) | (_, Err(error)) => Err(error),
             };
             match events {
                 Ok(events) => chunks(request.model.api, events, Some(target), Some(errors)).boxed(),
@@ -294,6 +297,10 @@ impl Generator {
         replay: bool,
     ) -> Result<BoxStream<'static, Value>, Failure> {
         let route = match bound {
+            // 即使调用者递来已解析的快照，通用生成接口也不能代为使用桌面授权。
+            Some(route) if route.is_subscription() => {
+                return Err(Failure::new("NO_ADAPTER", "restricted model route"));
+            }
             Some(route) => route,
             None => resolve(&self.routes, &request.provider, &request.model)
                 .map_err(|(code, message)| Failure::new(code, message))?,
@@ -373,10 +380,15 @@ impl Generator {
             stop: request.stop.unwrap_or_default(),
         };
         // 出网客户端每次请求现取（按设置页的代理）；代理插件不在时用宿主自建的
-        let http = self.routes.client().unwrap_or_else(|| self.http.clone());
+        let http = route
+            .client(|| self.routes.client().unwrap_or_else(|| self.http.clone()))
+            .map_err(Failure::from)?;
         let api = request.model.api;
         let target = replay.then(|| ReplayTarget::of(&request));
-        match ftai_llm::stream(&http, &credentials, &request).await {
+        match route
+            .stream(&self.routes, &http, &credentials, &request)
+            .await
+        {
             Ok(events) => Ok(chunks(api, events, target, None).boxed()),
             // HTTP 层的失败在 pi-ai 里是流里的 error 事件：照样先给 usage 再给 finish
             Err(error) => Ok(chunks(api, stream::iter([Err(error)]), target, None).boxed()),

@@ -217,6 +217,10 @@ impl Guardian {
         let Some(current) = current else {
             return ReviewOutcome::Failed("the session has not sent a model request yet".into());
         };
+        // 审批不能消费桌面授权，也不能改用其他计费来源；即使旧会话还记着此权限预设也拒绝。
+        if engine.generator().routes.is_subscription(&current.provider) {
+            return ReviewOutcome::NotConfigured;
+        }
         let reviewer = match self.models.resolve(&current).await {
             Ok(Some(reviewer)) => reviewer,
             Ok(None) => return ReviewOutcome::NotConfigured,

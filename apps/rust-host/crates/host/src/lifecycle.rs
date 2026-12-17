@@ -28,7 +28,13 @@ use tokio::sync::{mpsc, oneshot, watch};
 pub enum HostEvent<'a> {
     /// 宿主协议已在 `url` 上就绪（带鉴权参数）；生命周期通道在同一端口的 `/lifecycle`，用同一个令牌。`pid` 是宿主的进程：
     /// 已有宿主在跑时不是写这条消息的进程。
-    Ready { url: &'a str, pid: u32 },
+    Ready {
+        url: &'a str,
+        pid: u32,
+        /// 只声明协议能力，不含票据。旧宿主没有此字段，主进程连接后仍按旧协议就绪。
+        #[serde(rename = "desktopTickets")]
+        desktop_tickets: bool,
+    },
     /// 另一份安装起的宿主在用这个数据目录，它有效，没动它（daemon.rs）：`executable` 是起它的可执行文件，`version` 是它的
     /// 安装说明里的版本。客户端要改用这一份安装时带 `--takeover` 再拉起。
     Occupied {

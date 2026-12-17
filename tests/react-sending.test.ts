@@ -8,6 +8,7 @@ import { chatTurnId, type ChatStreamEvent, type SessionQueue } from '@/services/
 import { applicationFixture, channel, deferred, hostSession } from './helpers/react-application'
 import type { SessionWorktree } from '@/types'
 import type { AppLocale } from '@/i18n/locale'
+import { subscriptionFixture } from './helpers/subscription-provider'
 
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
 const disposers: (() => void)[] = []
@@ -38,6 +39,41 @@ async function fixture() {
   disposers.push(() => { sending.dispose(); composer.dispose(); chat.dispose(); workspace.dispose() })
   return { ...f, workspace, composer, sending, chat, queues, clearCancelled, ready: (value: boolean) => { ready = value }, deviceReady: (value: boolean) => { deviceReady = value } }
 }
+
+it('订阅只允许本机手动发送，拒绝代发和 Goal，自动审批收紧为手动且不改全局偏好', async () => {
+  const f = await fixture(), sub = subscriptionFixture()
+  disposers.push(sub.unregister)
+  const paid = { ...models.providers[0]!, name: 'personal', subscription: true }
+  f.workspace.applyModels({ ...models, providers: [paid, ...models.providers] })
+  await f.workspace.selectModel('a', { providerName: 'personal', model: 'm' })
+  f.composer.setText('a', 'draft')
+  expect(f.sending.canSubmit('a')).toBe(true)
+  expect(await f.sending.submit('a', { content: 'auto' })).toBe(false)
+  f.composer.setGoal('a', true)
+  expect(f.sending.canSubmit('a')).toBe(false)
+  expect(await f.sending.submit('a')).toBe(false)
+  f.composer.setGoal('a', false)
+  expect(f.composer.capture('a')?.config).toMatchObject({ providerName: 'personal', model: 'm', permissionMode: 'request' })
+  expect(f.workspace.store.getState().defaultPermission).toBe('autoReview')
+  expect(await f.sending.submit('a')).toBe(true)
+  f.workspace.applyModels(models)
+  f.composer.setText('a', 'keep')
+  expect(f.sending.canSubmit('a')).toBe(false)
+  expect(await f.sending.submit('a')).toBe(false)
+  expect(f.workspace.drafts.get('a').draft).toBe('keep')
+})
+
+it('普通模型的代发和运行中的追加均向宿主标明来源，用户草稿不携带代发标记', async () => {
+  const f = await fixture()
+  f.composer.setText('a', 'draft')
+  expect(f.composer.capture('a')?.config.delegated).toBeUndefined()
+  expect(await f.sending.submit('a', { content: 'plugin' })).toBe(true)
+  expect(f.services.chat.streamMessage.mock.calls[0]?.[0].delegated).toBe(true)
+  f.queues.get('a')!.emit({ running: true, items: [] })
+  expect(await f.sending.submit('a', { content: 'follow-up' })).toBe(true)
+  expect(f.services.chat.submitFollowUp.mock.calls[0]?.[0].delegated).toBe(true)
+  expect(f.workspace.drafts.get('a').draft).toBe('draft')
+})
 
 it('会话操作同步占用发送门禁，普通输入、App 代发与压缩均拒绝，释放后可发送', async () => {
   const f = await fixture(); f.composer.setText('a', 'keep')

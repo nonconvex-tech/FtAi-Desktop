@@ -881,6 +881,8 @@
    "keys": [
     "code",
     "message",
+    "provider",
+    "providerCode",
     "status"
    ],
    "required": [
@@ -1670,6 +1672,8 @@
    "keys": [
     "code",
     "message",
+    "provider",
+    "providerCode",
     "status"
    ],
    "required": [
@@ -2222,6 +2226,8 @@
   "llm/retry.data.delayMs: number",
   "llm/retry.data.failure.code: string",
   "llm/retry.data.failure.message: string",
+  "llm/retry.data.failure.provider: string",
+  "llm/retry.data.failure.providerCode: string",
   "llm/retry.data.failure.status: number",
   "llm/retry.data.maxRetries: number",
   "llm/retry.data.mode: string",
@@ -2349,6 +2355,8 @@
   "turn/end.data.reason<kind=aborted>.reason<kind=hook>.reason: string",
   "turn/end.data.reason<kind=error>.error.code: string",
   "turn/end.data.reason<kind=error>.error.message: string",
+  "turn/end.data.reason<kind=error>.error.provider: string",
+  "turn/end.data.reason<kind=error>.error.providerCode: string",
   "turn/end.data.reason<kind=error>.error.status: number",
   "turn/end.data.turn: number",
   "turn/end.seq: number",

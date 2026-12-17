@@ -119,6 +119,10 @@ pub(crate) struct SessionState {
     pub cancel_reason: Value,
     /// 待处理的输入，从日志折叠出来，随 `agent/inbox/spliced` 更新。
     pub inbox: Inbox,
+    /// 只有宿主认可的输入才携带本次任务的订阅授权；历史、插件传来的 source 和 requestId 都不能恢复它。
+    /// 轮次内固定来源，排队的下一轮按自己的输入认领。令牌不进事件或投影。
+    pub(crate) subscription: Option<Arc<ftai_llm::routes::Resolved>>,
+    pub(crate) queued_subscriptions: HashMap<String, Arc<ftai_llm::routes::Resolved>>,
     /// 取消之后、驱动退出之前又来了发送：驱动退出时接着跑（0.12 的 wakeRequested）。
     pub wake_requested: bool,
     /// 这个宿主进程里已经向模型发过请求（决定 request/header 写 initial / resume 还是 change）。
@@ -244,7 +248,7 @@ pub struct LiveSession {
     introducing: tokio::sync::Mutex<()>,
     /// 消息投影的折叠一次只跑一个（[`Engine::project_messages`]）。
     pub(crate) projecting: tokio::sync::Mutex<()>,
-    /// 用户插话时通知正在流式输出的模型请求就此打住（[`crate::turn::steer`]），下一步带上插话；没有在等的请求时不留通知。
+    /// 用户插话时通知正在流式输出的模型请求就此打住，下一步带上插话；没有在等的请求时不留通知。
     pub(crate) steered: tokio::sync::Notify,
     /// 最近一次被取用（[`Engine::session`]）、运行结束，或卸下前核对时还占着的时刻：空闲时长从这里算。单独一把锁，
     /// 拿着会话锁时也能记。
@@ -345,6 +349,7 @@ impl LiveSession {
             .splice(target, index, 1, Vec::new(), true)
             .expect("a located message is removed");
         self.record_locked(&mut state, vec![Event::new("agent/inbox/spliced", data)])?;
+        state.queued_subscriptions.remove(id);
         Ok(true)
     }
 
@@ -360,6 +365,43 @@ impl LiveSession {
     ) -> anyhow::Result<Vec<Value>> {
         let mut state = self.state.lock().unwrap();
         self.splice_locked(&mut state, target, start, delete_count, inserted, discard)
+    }
+
+    /// 授权随宿主新生成的消息 id 一起入队，在和认领相同的锁内登记，不能晚于下一步开始。
+    pub(crate) fn enqueue(
+        &self,
+        target: Target,
+        message: Value,
+        subscription: Option<Arc<ftai_llm::routes::Resolved>>,
+    ) -> anyhow::Result<()> {
+        let id = message["id"].as_str().unwrap_or_default().to_owned();
+        let mut state = self.state.lock().unwrap();
+        if let Some(route) = &subscription {
+            let selected = crate::turn::proposed_selection(&state.events);
+            anyhow::ensure!(
+                selected["provider"] == route.provider && selected["model"] == route.model.id,
+                "model selection changed before admission"
+            );
+            // 发送、停止重启与认领可以交错；不能仅核对跑着的那一轮，混入了不同世代的插话会一起发给同一个账号。
+            anyhow::ensure!(
+                state
+                    .subscription
+                    .iter()
+                    .chain(state.queued_subscriptions.values())
+                    .all(|pending| route.same_subscription(pending)),
+                "subscription source changed during the task"
+            );
+        } else {
+            anyhow::ensure!(
+                state.subscription.is_none() && state.queued_subscriptions.is_empty(),
+                "restricted model route"
+            );
+        }
+        self.splice_locked(&mut state, target, usize::MAX, 0, vec![message], true)?;
+        if let Some(route) = subscription {
+            state.queued_subscriptions.insert(id, route);
+        }
+        Ok(())
     }
 
     fn splice_locked(
@@ -379,6 +421,13 @@ impl LiveSession {
             return Ok(Vec::new());
         };
         self.record_locked(state, vec![Event::new("agent/inbox/spliced", data)])?;
+        if discard {
+            for message in &removed {
+                if let Some(id) = message["id"].as_str() {
+                    state.queued_subscriptions.remove(id);
+                }
+            }
+        }
         Ok(removed)
     }
 
@@ -419,6 +468,17 @@ impl LiveSession {
         // 排着的留到这一轮跑完；没有插话时才取排队的一条
         if target == Target::NextTurn && claimed.is_empty() {
             claimed.extend(self.splice_locked(state, Target::NextTurn, 0, 1, Vec::new(), false)?);
+        }
+        let mut subscription = None;
+        for input in &claimed {
+            if let Some(id) = input["id"].as_str()
+                && let Some(route) = state.queued_subscriptions.remove(id)
+            {
+                subscription = Some(route);
+            }
+        }
+        if target == Target::NextTurn {
+            state.subscription = subscription;
         }
         Ok(claimed)
     }
@@ -487,6 +547,15 @@ impl LiveSession {
         } else {
             Target::NextStep
         };
+        if let Some(subscription) = state.subscription.clone() {
+            for input in &claimed {
+                if let Some(id) = input["id"].as_str() {
+                    state
+                        .queued_subscriptions
+                        .insert(id.to_owned(), subscription.clone());
+                }
+            }
+        }
         self.splice_locked(&mut state, target, 0, 0, claimed, false)?;
         Ok(())
     }
@@ -718,6 +787,7 @@ impl LiveSession {
         // 排队的照旧等一轮正常跑完）。正常跑完时插话都已读到；丢掉待处理输入的取消已经清空了收件箱
         let flush_steering = !state.inbox.next_step.is_empty();
         state.running = false;
+        state.subscription = None;
         state.maintenance = false;
         state.cancel = None;
         state.pending_network_retry = None;
@@ -1369,10 +1439,7 @@ impl Engine {
     pub fn current_model(&self, agent_id: &str) -> Option<CurrentModel> {
         let session = self.live.lock().unwrap().get(agent_id)?.clone();
         let (provider, model, _) = latest_route(&session.state.lock().unwrap().events)?;
-        let images = self
-            .routes
-            .resolve(&provider, &model)
-            .map(|route| route.model.images);
+        let images = self.routes.accepts_images(&provider, &model);
         Some(CurrentModel {
             provider,
             model,
@@ -1386,10 +1453,7 @@ impl Engine {
         let selection = crate::turn::proposed_selection(events);
         let provider = selection["provider"].as_str().filter(|s| !s.is_empty())?;
         let model = selection["model"].as_str().filter(|s| !s.is_empty())?;
-        let images = self
-            .routes
-            .resolve(provider, model)
-            .map(|route| route.model.images);
+        let images = self.routes.accepts_images(provider, model);
         Some(CurrentModel {
             provider: provider.to_owned(),
             model: model.to_owned(),
@@ -1722,6 +1786,8 @@ impl Engine {
                         streaming: Vec::new(),
                         streaming_through: None,
                         pending_network_retry: None,
+                        subscription: None,
+                        queued_subscriptions: HashMap::new(),
                     }),
                     notify,
                     catalog: self.catalog.clone(),

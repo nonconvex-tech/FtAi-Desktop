@@ -8,7 +8,7 @@ import { modelsOn, type ReactWorkspace } from './workspace'
 import type { createComposer } from './composer'
 import type { createChat } from './chat'
 import { createSendWorktree, type SendWorktreeService } from './send-worktree'
-import { resolveModelSelection, supportedEffort } from '@/lib/model-selection'
+import { modelPermission, resolveModelSelection, supportedEffort } from '@/lib/model-selection'
 import { knownError, chatErrorOf, isDeviceNotConnected, type ChatErrorInfo } from '@/lib/chat-error'
 import { resolveSessionWorkspace } from '@/lib/workspace'
 import { getInitProjectPrompt } from '@/prompts/init-project'
@@ -85,26 +85,30 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
     const state = chat.store.getState().sessions.get(id)
     return state?.running || state?.queue.running ? workspace.store.getState().queueModeEnabled ? 'queue' : 'steer' : 'send'
   }
-  function model(snapshot: ComposerSnapshot) {
-    const { providers } = modelsOn(workspace.store.getState(), workspace.getSession(snapshot.sessionId)?.device).models
-    return providers.find(provider => provider.name === snapshot.config.providerName)?.models.find(item => item.id === snapshot.config.model)
+  function model(snapshot: ComposerSnapshot, explicit = true) {
+    const { providers } = modelsOn(workspace.store.getState(), workspace.getSession(snapshot.sessionId)?.device, snapshot.sessionId).models
+    const provider = providers.find(item => item.name === snapshot.config.providerName)
+    // 插件、自动化、MCP App 的代发和自动续轮不能借用用户在当前会话选择的订阅。
+    if ((!explicit || snapshot.config.delegated) && provider?.subscription) return undefined
+    return provider?.models.find(item => item.id === snapshot.config.model)
   }
-  function hasSelectedModel(id: string) {
+  function hasSelectedModel(id: string, explicit = true) {
     const state = workspace.store.getState(), session = workspace.getSession(id)
     if (!session) return false
-    const scope = modelsOn(state, session.device)
+    const scope = modelsOn(state, session.device, id)
     const selection = resolveModelSelection(
       scope.models.providers,
       { providerName: session.selectedProviderName, model: session.selectedModel },
       scope.selection,
     )
-    return !!scope.models.providers.find(provider => provider.name === selection.providerName)?.models.find(item => item.id === selection.model)
+    return !!selection.model && (explicit || !scope.models.providers.find(provider => provider.name === selection.providerName)?.subscription)
   }
   /** 还原卡已揭示：还原或检查到目录已在之前不再发送（按钮与回车一致）。 */
   function restoreBlocked(id: string) { return !!store.getState().sessions.get(id)?.restorePrompted }
   function canSubmit(id: string) {
-    if (!allowed(id) || restoreBlocked(id) || !composer.hasPayload(id) || !hasSelectedModel(id)) return false
-    return !workspace.drafts.get(id).draftGoal || (mode(id) === 'send' && composer.hasTextContent(id) && !workspace.getSession(id)?.ephemeralKind)
+    const goal = workspace.drafts.get(id).draftGoal
+    if (!allowed(id) || restoreBlocked(id) || !composer.hasPayload(id) || !hasSelectedModel(id, !goal)) return false
+    return !goal || (mode(id) === 'send' && composer.hasTextContent(id) && !workspace.getSession(id)?.ephemeralKind)
   }
   function request(snapshot: ComposerSnapshot): WorktreeCreationRequest {
     const { editorContent: _, ...input } = structuredClone(snapshot.payload)
@@ -262,9 +266,15 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
         chat.rememberPayload(id, clientUserMessageId, snapshot.payload, onSuccess)
         try {
           await workspace.hostWritesSettled(id)
-          if (!active()) { chat.forgetPayload(id, clientUserMessageId); return false }
+          // 追加请求不带模型，宿主沿用当前轮。等待写入期间改选模型或撤销订阅，不能按新通道消耗旧请求。
+          const current = workspace.getSession(id)
+          if (!active() || !model(snapshot) || current?.selectedProviderName !== session?.selectedProviderName || current?.selectedModel !== session?.selectedModel) {
+            chat.forgetPayload(id, clientUserMessageId)
+            return false
+          }
           const { editorContent: _, ...payload } = structuredClone(snapshot.payload)
-          await services.chat.submitFollowUp({ sessionId: id, clientUserMessageId, ...payload, content: expand(snapshot.payload.content.trim()) }, submitMode === 'steer' ? 'steer' : 'queue')
+          await services.chat.submitFollowUp({ sessionId: id, clientUserMessageId, ...payload, content: expand(snapshot.payload.content.trim()),
+            ...(snapshot.config.delegated ? { delegated: true } : {}) }, submitMode === 'steer' ? 'steer' : 'queue')
           if (!disposed && !message) composer.clearTransferred(snapshot, true)
           return !disposed
         } catch (error) { chat.forgetPayload(id, clientUserMessageId); throw error }
@@ -286,7 +296,7 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
   }
   async function startGoal(id: string) {
     const snapshot = composer.capture(id), session = workspace.getSession(id)
-    if (!snapshot || !snapshot.payload.content.trim() || !session || !workspace.drafts.get(id).draftGoal || session.ephemeralKind || !allowed(id) || restoreBlocked(id) || !model(snapshot) || mode(id) !== 'send') return false
+    if (!snapshot || !snapshot.payload.content.trim() || !session || !workspace.drafts.get(id).draftGoal || session.ephemeralKind || !allowed(id) || restoreBlocked(id) || !model(snapshot, false) || mode(id) !== 'send') return false
     const token = { cancelled: false }, promptId = genId('m-')
     locks.set(id, token); patch(id, { preparing: true, error: null })
     const active = () => stillActive(id, token)
@@ -304,7 +314,7 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
       if (session.worktreePlan && !session.worktree && !await worktree.create(id, { ...session.worktreePlan }, undefined, undefined, active)) return false
       if (!await workspace.promote(id) || !active()) return false
       await workspace.hostWritesSettled(id)
-      if (!active() || !model(snapshot) || mode(id) !== 'send') return false
+      if (!active() || !model(snapshot, false) || mode(id) !== 'send') return false
       const target = workspace.getSession(id)!, cwd = resolveSessionWorkspace(target, [...workspace.store.getState().projects])
       // 宿主可在 create 回包前开始运行，先放目标记录，随后所有轮次仍只由 chat 跟随。
       workspace.updateMessages(id, messages => [...messages, { id: promptId, sessionId: id, role: 'system', content: snapshot.payload.content.trim(),
@@ -325,7 +335,7 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
   }
   function canCompact(id: string) {
     const session = workspace.getSession(id)
-    return allowed(id) && !!session && !session.pending && mode(id) === 'send'
+    return allowed(id) && !!session && !session.pending && mode(id) === 'send' && hasSelectedModel(id)
   }
   async function compact(id: string) {
     if (!canCompact(id)) return false
@@ -333,7 +343,7 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
     try {
       if (!await worktree.ready(id)) { promptRestore(id); return false }
       await workspace.hostWritesSettled(id)
-      if (!stillActive(id, token) || mode(id) !== 'send') return false
+      if (!stillActive(id, token) || mode(id) !== 'send' || !hasSelectedModel(id)) return false
       // 流开始后释放准备占用，让压缩期间的输入直接进入宿主队列，不另排前端任务。
       locks.delete(id); patch(id, { preparing: false })
       let done = false
@@ -352,6 +362,10 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
   async function changeGoal(id: string, goal: ChatGoal, action: GoalAction, objective?: string) {
     const session = workspace.getSession(id)
     if (disposed || !host.ready() || !session || session.archived || (session.projectId && workspace.store.getState().blockedProjects.has(session.projectId)) || session.worktree?.handoff || locks.has(id) || workspace.store.getState().operatingSessionIds.has(id) || (action === 'edit' && !objective?.trim())) return false
+    if (action === 'resume' && !hasSelectedModel(id, false)) {
+      patch(id, { error: knownError(hasSelectedModel(id) ? 'chat.composer.subscriptionGoalUnsupported' : 'chat.errors.modelUnavailable') })
+      return false
+    }
     const token = { cancelled: false }; locks.set(id, token); patch(id, { goalAction: action, error: null })
     try {
       if (action === 'resume') host.clearCancelled(id)
@@ -431,9 +445,12 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
         const original = workspace.getSession(id)!.worktreeCreationFailure!.request
         if (!await worktree.create(id, failure.plan, original, failure, active)) return false
         if (!original) return true
+        const session = workspace.getSession(id)
+        const provider = modelsOn(workspace.store.getState(), session?.device, id).models.providers.find(item => item.name === original.providerName)
         const snapshot: ComposerSnapshot = { sessionId: id, payload: { content: original.content, editorContent: original.content,
           attachments: original.attachments ?? [], references: original.references ?? [], reviewComments: original.reviewComments ?? [], skills: original.skills ?? [] },
-          config: { providerName: original.providerName, model: original.model, permissionMode: workspace.getSession(id)?.permissionMode ?? 'autoReview', reasoningEffort: original.reasoningEffort } }
+          config: { providerName: original.providerName, model: original.model, permissionMode: modelPermission(provider, session?.permissionMode),
+            ...(original.delegated ? { delegated: true } : {}), reasoningEffort: original.reasoningEffort } }
         return await run(snapshot, false, active, original.userMessageId, onSuccess)
       } catch (error) { patch(id, { error: chatErrorOf(error) }); return false }
       finally { if (locks.get(id) === token) { locks.delete(id); patch(id, { preparing: false }) } }

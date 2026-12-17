@@ -152,15 +152,22 @@ enum Ending {
         message: String,
         code: String,
         status: Option<u16>,
+        provider: Option<String>,
+        provider_code: Option<String>,
     },
 }
 
 impl Ending {
-    fn failed(error: &LlmError) -> Ending {
+    fn failed(error: &LlmError, provider: &str) -> Ending {
         Ending::Failed {
             message: error.message.clone(),
             code: error.code_str().to_owned(),
             status: error.status,
+            provider: Some(provider.to_owned()),
+            provider_code: error
+                .provider
+                .as_deref()
+                .and_then(|details| details.code.clone()),
         }
     }
 
@@ -170,13 +177,28 @@ impl Ending {
             message: message.into(),
             code: code.into(),
             status: None,
+            provider: None,
+            provider_code: None,
         }
     }
 }
 
 /// 写进会话日志的失败（0.12 的 LlmFailure）：说明与错误码，有 HTTP 状态时带上，界面据此显示状态。
-fn failure_json(message: &str, code: &str, status: Option<u16>) -> Value {
+fn failure_json(
+    message: &str,
+    code: &str,
+    status: Option<u16>,
+    provider: Option<&str>,
+    provider_code: Option<&str>,
+) -> Value {
     let mut failure = json!({ "message": message, "code": code });
+    // 仅保留恢复操作需要的两个结构化标识，不把响应体、请求头或凭据写进会话。
+    if let Some(provider) = provider {
+        failure["provider"] = provider.into();
+    }
+    if let Some(code) = provider_code {
+        failure["providerCode"] = code.into();
+    }
     if let Some(status) = status {
         failure["status"] = status.into();
     }
@@ -990,6 +1012,8 @@ impl Engine {
                 message,
                 code,
                 status,
+                provider,
+                provider_code,
             } => {
                 // 先通知再记 turn/end（同 0.12 的 throwError 在 finally 之前）
                 self.ctx
@@ -1003,7 +1027,7 @@ impl Engine {
                         },
                     })
                     .await;
-                json!({ "kind": "error", "error": failure_json(&message, &code, status) })
+                json!({ "kind": "error", "error": failure_json(&message, &code, status, provider.as_deref(), provider_code.as_deref()) })
             }
         };
         session.record_one(Event::new(
@@ -1041,10 +1065,14 @@ impl Engine {
     }
 
     /// 解析调用配置：provider 要有注册的路由，模型在它的清单里。凭据每次请求向路由现取。
-    fn resolve_config(&self, config: LlmCallConfig) -> Result<Selected, Ending> {
+    fn resolve_config(
+        &self,
+        config: LlmCallConfig,
+        subscription: Option<&Resolved>,
+    ) -> Result<Selected, Ending> {
         let route = self
             .routes
-            .resolve(&config.provider, &config.model)
+            .resolve_task(&config.provider, &config.model, subscription)
             .ok_or_else(|| {
                 Ending::failed_with(
                     "INVALID_REQUEST",
@@ -1060,15 +1088,65 @@ impl Engine {
 
     /// 发送时对齐界面给的设置：权限预设（[`Engine::set_permission_preset`]）与模型（[`Engine::select_model`]）。
     pub(crate) fn apply_setup(&self, session: &LiveSession, setup: &Setup) -> anyhow::Result<()> {
+        self.apply_setup_for(session, setup, None)
+    }
+
+    fn apply_setup_for(
+        &self,
+        session: &LiveSession,
+        setup: &Setup,
+        subscription: Option<&Resolved>,
+    ) -> anyhow::Result<()> {
         // 模型不可用时什么都不记；先对齐权限再对齐模型（同 0.12 界面发送前的顺序）
-        self.ensure_model(&setup.provider, &setup.model)?;
+        self.ensure_choice(&setup.provider, &setup.model, subscription)?;
         self.set_permission_preset(session, &setup.permission_preset)?;
-        self.select_model(
+        self.select_for(
             session,
             &setup.provider,
             &setup.model,
             setup.reasoning_effort.as_deref(),
+            subscription,
         )
+    }
+
+    pub(crate) fn ensure_choice(
+        &self,
+        provider: &str,
+        model: &str,
+        subscription: Option<&Resolved>,
+    ) -> anyhow::Result<()> {
+        if subscription.is_none() {
+            return self.ensure_model(provider, model);
+        }
+        if self
+            .routes
+            .resolve_task(provider, model, subscription)
+            .is_none()
+        {
+            return Err(ProviderUnavailable::of(&self.routes, provider).into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn restricted(&self, session: &LiveSession) -> bool {
+        let state = session.state.lock().unwrap();
+        state.subscription.is_some()
+            || !state.queued_subscriptions.is_empty()
+            || proposed_selection(&state.events)["provider"]
+                .as_str()
+                .is_some_and(|provider| self.routes.is_subscription(provider))
+    }
+
+    /// 不给历史、定时或第三方 API 借用已选的受限通道，包括向在跑的桌面任务追加插话。
+    pub(crate) fn ensure_external(&self, session: &LiveSession) -> anyhow::Result<()> {
+        if self.restricted(session) {
+            return Err(ProviderUnavailable::of(
+                &self.routes,
+                &self.request_proposal(session).provider,
+            )
+            .into());
+        }
+        Ok(())
     }
 
     pub(crate) fn ensure_model(&self, provider: &str, model: &str) -> anyhow::Result<()> {
@@ -1129,6 +1207,25 @@ impl Engine {
         model: &str,
         reasoning_effort: Option<&str>,
     ) -> anyhow::Result<()> {
+        self.select_for(session, provider, model, reasoning_effort, None)
+    }
+
+    pub(crate) fn select_for(
+        &self,
+        session: &LiveSession,
+        provider: &str,
+        model: &str,
+        reasoning_effort: Option<&str>,
+        subscription: Option<&Resolved>,
+    ) -> anyhow::Result<()> {
+        // 运行中的受限任务不能被远控、插件或桌面另一次选择切到别的计费来源，反向也不行。
+        if session.active() && (subscription.is_some() || self.restricted(session)) {
+            let selected = self.request_proposal(session);
+            anyhow::ensure!(
+                selected.provider == provider && selected.model == model,
+                "cannot switch restricted model during a task"
+            );
+        }
         // 选的是 Orchestrator 的合成项：开这个模式，会话的模型记成规划模型。选了别的模型：这个模式随之关掉
         let selection = if let Some(entry) = crate::orchestrator::entry_of(model) {
             let pair = self
@@ -1143,9 +1240,9 @@ impl Engine {
             selection
         } else {
             // 先核对模型：不可用时什么都不记，这个模式也不动
-            self.ensure_model(provider, model)?;
+            self.ensure_choice(provider, model, subscription)?;
             let turned_off = self.select_orchestrator(session, None)?;
-            match self.record_model(session, provider, model, reasoning_effort)? {
+            match self.record_choice(session, provider, model, reasoning_effort, subscription)? {
                 Some(selection) => selection,
                 // 从这个模式换回它的规划模型：会话的模型没变，新对话的默认模型要改回普通的
                 None if turned_off => {
@@ -1158,6 +1255,10 @@ impl Engine {
                 None => return Ok(()),
             }
         };
+        let mut selection = selection;
+        if subscription.is_some() {
+            selection["subscription"] = true.into();
+        }
         let profile = self.profile.clone();
         self.ctx.spawn(async move {
             let (row, name) = crate::models::DEFAULT_MODEL_ROW;
@@ -1177,7 +1278,18 @@ impl Engine {
         model: &str,
         reasoning_effort: Option<&str>,
     ) -> anyhow::Result<Option<Value>> {
-        self.ensure_model(provider, model)?;
+        self.record_choice(session, provider, model, reasoning_effort, None)
+    }
+
+    fn record_choice(
+        &self,
+        session: &LiveSession,
+        provider: &str,
+        model: &str,
+        reasoning_effort: Option<&str>,
+        subscription: Option<&Resolved>,
+    ) -> anyhow::Result<Option<Value>> {
+        self.ensure_choice(provider, model, subscription)?;
         anyhow::ensure!(
             crate::orchestrator::entry_of(model).is_none(),
             "model {model} is not a concrete model"
@@ -1554,6 +1666,14 @@ impl Turn<'_> {
         step: u64,
         proposal: &LlmCallConfig,
     ) -> Option<Result<Selected, Ending>> {
+        // 受限请求不能交给插件改写，避免换模型、重放 next() 额外收费，或因账号失效改用另一条路由。
+        let pinned = self.session.state.lock().unwrap().subscription.clone();
+        if pinned.is_some() || self.engine.routes.is_subscription(&proposal.provider) {
+            return Some(
+                self.engine
+                    .resolve_config(proposal.clone(), pinned.as_deref()),
+            );
+        }
         let proposal = proposal.clone();
         let decision = self.engine.ctx.waterfall::<AgentRequestPoint, _, _>(
             AgentRequest {
@@ -1567,7 +1687,7 @@ impl Turn<'_> {
             },
         );
         Some(match or_cancelled(&mut self.cancel, decision).await? {
-            AgentRequestDecision::Use(config) => self.engine.resolve_config(config),
+            AgentRequestDecision::Use(config) => self.engine.resolve_config(config, None),
             AgentRequestDecision::Failed(reason) => Err(Ending::failed_with("UNKNOWN", reason)),
         })
     }
@@ -1579,6 +1699,9 @@ impl Turn<'_> {
         provider: &str,
         error: &LlmError,
     ) -> Option<Option<RequestErrorAction>> {
+        if self.session.state.lock().unwrap().subscription.is_some() {
+            return Some(None);
+        }
         let waiting = self.engine.ctx.waterfall::<AgentRequestErrorPoint, _, _>(
             AgentRequestError {
                 agent: self.session.agent_ref(),
@@ -1753,7 +1876,10 @@ impl Turn<'_> {
             }
             let policy = &selected.route.extras.retry_policy;
             let Some(delay_ms) = retry_delay(policy, &error, retried) else {
-                return Ok(StepOutcome::Done(Ending::failed(&error)));
+                return Ok(StepOutcome::Done(Ending::failed(
+                    &error,
+                    &selected.route.provider,
+                )));
             };
             retried += 1;
             self.session.record_one(Event::new(
@@ -1768,7 +1894,7 @@ impl Turn<'_> {
                     "retry": retried,
                     "maxRetries": policy.max_retries,
                     "delayMs": delay_ms,
-                    "failure": failure_json(&error.message, error.code_str(), error.status),
+                    "failure": failure_json(&error.message, error.code_str(), error.status, Some(&selected.route.provider), error.provider.as_deref().and_then(|details| details.code.as_deref())),
                 }),
             ))?;
             // 等待可以取消；等完先记 llm/retry-started，再按日志重建上下文请求一次
@@ -1835,7 +1961,7 @@ impl Turn<'_> {
         let mut chunks = Chunks::new(selected.route.model.api);
         let engine = self.engine;
         let session = self.session;
-        // 这次请求期间用户插话就让流式输出打住（见 [`steer`]）；先登记，准备期间来的插话也算，请求不再发出
+        // 这次请求期间用户插话就让流式输出打住（见 用户插话）；先登记，准备期间来的插话也算，请求不再发出
         let steered = session.steered.notified();
         tokio::pin!(steered);
         steered.as_mut().enable();
@@ -1909,25 +2035,20 @@ impl Turn<'_> {
         };
         // 有 `llm/stream` 的监听者或路由自带流式实现时走 StreamChunk 的路径，写进会话的是它们给出的结果；否则照旧，不多出任何跨进程往返
         let errors = ErrorSlot::default();
-        let intercepted = (adapter || generator.listened()).then(|| {
-            generator.agent_chunks(AgentCall {
-                route: selected.route.clone(),
-                request: request.clone(),
-                messages: context::request_messages(&events, context::surface(&events)),
-                errors: errors.clone(),
-            })
-        });
+        let intercepted = (!selected.route.is_subscription() && (adapter || generator.listened()))
+            .then(|| {
+                generator.agent_chunks(AgentCall {
+                    route: selected.route.clone(),
+                    request: request.clone(),
+                    messages: context::request_messages(&events, context::surface(&events)),
+                    errors: errors.clone(),
+                })
+            });
         // 流里的失败已经作为 chunk 发给观察者了，不再补一遍
         let mut failure_published = false;
         let failure_published_ref = &mut failure_published;
         let mut reply = Reply::default();
         // 出网客户端每次请求现取（按设置页的代理）；代理插件不在时用宿主自建的
-        let http = self
-            .engine
-            .routes
-            .client()
-            .unwrap_or_else(|| self.engine.http.clone());
-        let http = &http;
         let route = &selected.route;
         let reply_ref = &mut reply;
         let live_ref = &mut live;
@@ -1955,9 +2076,15 @@ impl Turn<'_> {
                     ..error
                 })?;
             let reply = reply_ref;
-            let mut stream = ftai_llm::stream(http, &credentials, &request)
-                .await?
-                .boxed();
+            let http = route.client(|| {
+                engine
+                    .routes
+                    .client()
+                    .unwrap_or_else(|| engine.http.clone())
+            })?;
+            let mut stream = route
+                .stream(&engine.routes, &http, &credentials, &request)
+                .await?;
             while let Some(event) = stream.next().await {
                 let event = event?;
                 let mut out = Vec::new();
@@ -2718,6 +2845,21 @@ impl ToolResult {
 /// 一次发送（0.12 会话服务的 prompt）：对齐界面给的设置，把消息排进队列并唤醒驱动。同一个请求 id 已经在队列或
 /// 日志里时什么也不做（界面重发）。
 pub async fn prompt(engine: &Arc<Engine>, prompt: Prompt) -> anyhow::Result<()> {
+    prompt_from(engine, prompt, false).await
+}
+
+pub(crate) async fn prompt_from(
+    engine: &Arc<Engine>,
+    prompt: Prompt,
+    desktop: bool,
+) -> anyhow::Result<()> {
+    // 快照在进入异步的建会话、附件准入之前取得；不能在准备期间切到另一个账号。
+    let mut subscription = prompt
+        .setup
+        .as_ref()
+        .filter(|_| desktop)
+        .and_then(|setup| engine.routes.subscription(&setup.provider, &setup.model))
+        .map(Arc::new);
     let cwd = prompt.setup.as_ref().and_then(|setup| setup.cwd.as_deref());
     // 新会话在这里交出之前发 agent/created：被拒绝时输入还没排进队列，原样退回
     let session = engine.create(&prompt.session_id, cwd).await?;
@@ -2734,6 +2876,17 @@ pub async fn prompt(engine: &Arc<Engine>, prompt: Prompt) -> anyhow::Result<()> 
     };
     if sent {
         return Ok(());
+    }
+    if prompt.setup.is_none() && desktop && session.running() {
+        // 只有运行中的本机插话/排队可以省略设置，且必须沿用该任务原有授权。
+        let state = session.state.lock().unwrap();
+        subscription = state
+            .subscription
+            .clone()
+            .or_else(|| state.queued_subscriptions.values().next().cloned());
+    }
+    if subscription.is_none() && (prompt.setup.is_none() || !desktop) {
+        engine.ensure_external(&session)?;
     }
     if let Some(zone) = &prompt.client_time_zone {
         anyhow::ensure!(
@@ -2767,7 +2920,7 @@ pub async fn prompt(engine: &Arc<Engine>, prompt: Prompt) -> anyhow::Result<()> 
     .into_iter();
     if let Some(setup) = &prompt.setup {
         engine.await_routes(Some(&setup.provider)).await;
-        engine.apply_setup(&session, setup)?;
+        engine.apply_setup_for(&session, setup, subscription.as_deref())?;
     }
     let mut content: Vec<Value> = prompt
         .texts
@@ -2788,13 +2941,15 @@ pub async fn prompt(engine: &Arc<Engine>, prompt: Prompt) -> anyhow::Result<()> 
     }
     let message = json!({ "content": content, "source": source, "role": "user", "id": uuid() });
     // 空闲时新发的消息直接开下一轮，停着的排队消息不抢在它前面（开轮只取插话，见 LiveSession::claim）
-    if !session.running() {
-        send(engine, &session, message, Target::NextStep)?;
+    let running = session.running();
+    let target = if running && prompt.mode == Mode::Queue {
+        Target::NextTurn
     } else {
-        match prompt.mode {
-            Mode::Queue => send(engine, &session, message, Target::NextTurn)?,
-            Mode::Steer => steer(engine, &session, message)?,
-        }
+        Target::NextStep
+    };
+    send_with(engine, &session, message, target, subscription)?;
+    if running && prompt.mode == Mode::Steer {
+        session.steered.notify_waiters();
     }
     session.retire_staged_files(&receipts);
     Ok(())
@@ -2905,18 +3060,25 @@ pub(crate) fn send(
     message: Value,
     target: Target,
 ) -> anyhow::Result<()> {
-    engine.presets.ensure_available(session)?;
-    let after_abort = session.cancel_requested();
-    session.splice(target, usize::MAX, 0, vec![message], true)?;
-    wake(engine, session, after_abort);
-    Ok(())
+    send_with(engine, session, message, target, None)
 }
 
-/// 用户插话：排进下一步，并让正在流式输出的模型回复就此打住（已流出的部分记成中断的回复），下一步立即带上插话。
-/// 工具在跑时不打断工具，跑完进入下一步时交给模型；空闲时同新发的消息，开始新的一轮。
-fn steer(engine: &Arc<Engine>, session: &Arc<LiveSession>, message: Value) -> anyhow::Result<()> {
-    send(engine, session, message, Target::NextStep)?;
-    session.steered.notify_waiters();
+pub(crate) fn send_with(
+    engine: &Arc<Engine>,
+    session: &Arc<LiveSession>,
+    message: Value,
+    target: Target,
+    subscription: Option<Arc<Resolved>>,
+) -> anyhow::Result<()> {
+    if let Some(route) = &subscription {
+        engine.ensure_choice(&route.provider, &route.model.id, Some(route))?;
+    } else {
+        engine.ensure_external(session)?;
+    }
+    engine.presets.ensure_available(session)?;
+    let after_abort = session.cancel_requested();
+    session.enqueue(target, message, subscription)?;
+    wake(engine, session, after_abort);
     Ok(())
 }
 
@@ -2969,20 +3131,37 @@ pub fn update_queue(
     engine.open_for_writing(&session)?;
     let located = {
         let state = session.state.lock().unwrap();
-        state
-            .inbox
-            .locate(item_id)
-            .map(|(target, index)| (target, index, state.inbox.list(target)[index].clone()))
+        state.inbox.locate(item_id).map(|(target, index)| {
+            (
+                target,
+                state.inbox.list(target)[index].clone(),
+                state.queued_subscriptions.get(item_id).cloned(),
+            )
+        })
     };
-    let Some((target, index, message)) = located else {
+    let Some((target, message, subscription)) = located else {
         return Ok(Err(QueueRejection::NotFound));
     };
-    if action == QueueAction::Steer && target != Target::NextTurn {
-        return Ok(Err(QueueRejection::SteerUnavailable));
-    }
-    session.splice(target, index, 1, Vec::new(), true)?;
     if action == QueueAction::Steer {
-        steer(engine, &session, message)?;
+        if target != Target::NextTurn {
+            return Ok(Err(QueueRejection::SteerUnavailable));
+        }
+        // 先验权再出队，防止来源已撤销时丢掉用户输入；旧日志里只有消息，没有这份内存授权。
+        if let Some(route) = subscription
+            .as_deref()
+            .filter(|_| ftai_remote::Caller::current() == ftai_remote::Caller::Desktop)
+        {
+            engine.ensure_choice(&route.provider, &route.model.id, Some(route))?;
+        } else {
+            engine.ensure_external(&session)?;
+        }
+    }
+    if !session.withdraw(item_id)? {
+        return Ok(Err(QueueRejection::NotFound));
+    }
+    if action == QueueAction::Steer {
+        send_with(engine, &session, message, Target::NextStep, subscription)?;
+        session.steered.notify_waiters();
     }
     Ok(Ok(()))
 }

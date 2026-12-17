@@ -3,6 +3,7 @@ import { createAccountFlow } from "@/stores/react/account-flow";
 import { registerManagedModelExtension } from "@/lib/managed-provider-registry";
 import type { AccountSnapshot } from "@/services/auth.service";
 import { deferred } from "./helpers/react-application";
+import { subscriptionFixture } from "./helpers/subscription-provider";
 vi.mock("@/lib/logger", () => ({
   logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn() },
 }));
@@ -49,6 +50,43 @@ function fixture(user: AccountSnapshot["user"] = null, custom = false) {
   };
 }
 const user = { id: "a", name: "A", email: "a@test" };
+it("仅有订阅时等待首次状态，按访客进入；不重复引导、不绕过显式退出", async () => {
+  const sub = subscriptionFixture(null), f = fixture();
+  try {
+    f.model.initialize();
+    expect(f.model.store.getState().view).toBe("loading");
+    sub.publish(true);
+    expect(f.model.store.getState()).toMatchObject({ view: "app", skipped: true, skipLandingToken: 0 });
+    await f.model.startLogin();
+    await f.model.cancel();
+    expect(f.model.store.getState().view).toBe("app");
+    sub.publish(false);
+    f.emit({ user: null });
+    expect(f.model.store.getState().view).toBe("app");
+    f.model.logout();
+    sub.publish(true);
+    expect(f.model.store.getState().view).toBe("onboarding");
+    f.model.skipLogin();
+    expect(f.model.store.getState()).toMatchObject({ view: "app", skipLandingToken: 0 });
+  } finally {
+    f.model.dispose();
+    sub.unregister();
+  }
+});
+it("订阅插件晚于账号首帧注册：未取得调用许可不能放行，得到可用状态才进入", () => {
+  const f = fixture();
+  f.model.initialize();
+  const sub = subscriptionFixture(false);
+  try {
+    f.model.skipLogin();
+    expect(f.model.store.getState().view).toBe("onboarding");
+    sub.publish(true);
+    expect(f.model.store.getState().view).toBe("app");
+  } finally {
+    f.model.dispose();
+    sub.unregister();
+  }
+});
 it("登录回跳早于发起回包时补读，成功进入主体选择且不打开过期地址", async () => {
   const f = fixture(),
     start = deferred<{ id: string; loginUrl: string }>();

@@ -106,6 +106,20 @@ it('模型临时回退不覆盖会话快照或写宿主，目录恢复后仍可�
   f.app.dispose()
 })
 
+it('宿主拒绝切换时回到该会话最后确认的选择，不保留被拒绝的模型', async () => {
+  const f = await fixture({}, [hostSession('a', { model: { providerName: 'p', model: 'm' } })])
+  try {
+    f.workspace.selectSession('a')
+    await f.workspace.selectModel('a', { providerName: 'p', model: 'plain' })
+    f.services.session.selectModel.mockRejectedValueOnce(new Error())
+    await expect(f.workspace.selectModel('a', { providerName: 'p', model: 'm' })).rejects.toThrow()
+    expect(f.workspace.getSession('a')).toMatchObject({ selectedProviderName: 'p', selectedModel: 'plain' })
+    expect(f.workspace.store.getState().selection).toEqual({ providerName: 'p', model: 'plain' })
+  } finally {
+    f.app.dispose()
+  }
+})
+
 it('选 Orchestrator 项时撤掉还没发出的目标草稿，照普通模型写给宿主、不带强度', async () => {
   const f = await fixture({}, [hostSession('a', { model: { providerName: 'p', model: 'm', reasoningEffort: 'high' } })])
   f.events.models.emit({ ...models, providers: [{ ...models.providers[0]!, models: [...models.providers[0]!.models, { id: 'orchestrator:default', name: 'Orchestrator', reasoningEfforts: [], orchestrator: { planner: 'm', executor: 'plain' } }] }] })

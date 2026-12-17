@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils'
 import { orchestratorModelName, resolveModelSelection } from '@/lib/model-selection'
 import { draftHasPayload, draftHasTextContent } from '@/stores/react/composer'
 import { modelsOn } from '@/stores/react/workspace'
+import { useSubscriptionProviders } from '@/lib/subscription-providers'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { Button } from '../ui/Button'
@@ -59,7 +60,7 @@ export const SendControls = memo(function SendControls({ sessionId }: { sessionI
     return draft.draftGoal ? draftHasTextContent(draft) : false
   })
   useStore(app.workspace.store, state => state.ready)
-  const localModels = useStore(app.workspace.store, state => state.models)
+  const localModels = useStore(app.workspace.store, state => modelsOn(state, undefined, sessionId).models)
   const localModelsLoaded = useStore(app.identity, state => state.models !== null)
   useStore(app.workspace.store, state => state.selection)
   useStore(app.workspace.store, state => state.deviceModels)
@@ -93,9 +94,9 @@ export const SendControls = memo(function SendControls({ sessionId }: { sessionI
   const label = device && device.status.kind !== 'ready'
     ? t('sidebar.remoteDevices.notConnected', { device: deviceName })
     : t(sendLabelKey(session, goal, restorePrompted, settingUpWorktree))
-  const tooltip = disabled && hasDraftPayload && noLocalModels
-    ? t('chat.composer.configureModelToSend')
-    : label
+  const subscriptionGoal = goal && !session?.device && localModels.providers.some(provider => provider.subscription && provider.name === session?.selectedProviderName)
+  const tooltip = subscriptionGoal ? t('chat.composer.subscriptionGoalUnsupported')
+    : disabled && hasDraftPayload && noLocalModels ? t('chat.composer.configureModelToSend') : label
   return <div className="flex items-center gap-1">
     <Tooltip><TooltipTrigger asChild><span tabIndex={disabled ? 0 : undefined} className="inline-flex"><Button variant="ghost" size="icon-sm" className={INVERSE} disabled={disabled} aria-label={label} onClick={() => { void app.composer.requestSubmit(sessionId) }}><IconArrowUp stroke={2.5} /></Button></span></TooltipTrigger><TooltipContent side="top">{tooltip}</TooltipContent></Tooltip>
   </div>
@@ -168,9 +169,11 @@ function SendStatusBody({ sessionId, hidden = false, onViewMcp }: { sessionId: s
   const device = useRemoteDevice(session)
   const remoteVisible = !!device && device.status.kind !== 'ready'
   const localModelsLoaded = useStore(app.identity, state => state.models !== null)
-  const localModels = useStore(app.workspace.store, state => state.models)
+  const localModels = useStore(app.workspace.store, state => modelsOn(state, undefined, sessionId).models)
   // 本机会话没有任何可用模型（例如跳过登录尚未配置 API Key 或删光自定义模型）：在输入框顶部给出一步直达配置/登录的提示行。
   const noModelsVisible = !session?.device && localModelsLoaded && !localModels.providers.some(group => group.models.length > 0)
+  const scheduled = useStore(app.workspace.store, workspace => workspace.scheduledSessionIds.has(sessionId))
+  const canConnectSubscription = useSubscriptionProviders().length > 0 && !scheduled && !session?.app
   // 「设备没连上、内容已放回输入框」在设备连上后就过时了，不再显示（下一次发送会清掉它）
   const error = rawError && !(isDeviceNotConnected(rawError) && device?.status.kind === 'ready') ? rawError : null
   // Orchestrator 会话运行中：这一轮的阶段与实际在跑的模型（模型按会话的选择从目录里取）。
@@ -197,7 +200,7 @@ function SendStatusBody({ sessionId, hidden = false, onViewMcp }: { sessionId: s
     {error && <ErrorCard error={error} sessionId={sessionId} />}
     {(remoteVisible || noModelsVisible || mcpVisible || !!rows.length || !!orchestratorModel || !!queued.length || !!batch.length || !!todos.length || !!goal) && <div className="relative z-0 -mb-4 mx-4 flex max-h-60 flex-col overflow-hidden rounded-2xl border border-border bg-card/95 pb-4">
       {remoteVisible && session && <RemoteDeviceRow session={session} />}
-      {noModelsVisible && <NoModelsRow />}
+      {noModelsVisible && <NoModelsRow subscription={canConnectSubscription} />}
       {mcpVisible && <McpStartupFailureRow names={failures.map(server => server.name)} onView={onViewMcp} />}
       {/* MCP 提示与它下面的第一行之间不画分隔线；插件行及其后的各行之间由 divide-y 画。 */}
       <div className="flex min-h-0 flex-col divide-y divide-border/60">
@@ -213,12 +216,12 @@ function SendStatusBody({ sessionId, hidden = false, onViewMcp }: { sessionId: s
 }
 
 /** 本机暂无可用模型时的引导行：一步打开「设置 → 模型」配置自定义服务，未登录时同时提供登录入口。 */
-function NoModelsRow() {
+function NoModelsRow({ subscription }: { subscription: boolean }) {
   const app = useApplication(), shell = useOptionalShell(), { t } = useCoreMessages()
   const signedIn = useStore(app.identity, state => Boolean(state.account?.user))
   return <div className={cn(STATUS_ROW, 'text-xs')} role="status" data-no-models-status>
     <IconCpu className={STATUS_ICON} aria-hidden="true" />
-    <p className="min-w-0 flex-1 truncate text-muted-foreground">{t(signedIn ? 'chat.composer.noModelsGuideSignedIn' : 'chat.composer.noModelsGuideSignedOut')}</p>
+    <p className="min-w-0 flex-1 truncate text-muted-foreground">{t(subscription ? 'chat.composer.noModelsGuideSubscription' : signedIn ? 'chat.composer.noModelsGuideSignedIn' : 'chat.composer.noModelsGuideSignedOut')}</p>
     <div className="flex shrink-0 items-center gap-1">
       {!signedIn && app.personalSettings && (
         <Button variant="ghost" size="xs" onClick={() => { void app.personalSettings!.startLogin() }}>

@@ -596,6 +596,7 @@ export const chatServiceRust: ChatService = {
     const prompt: PromptRequest = {
       sessionId: request.sessionId,
       requestId: request.clientUserMessageId ?? crypto.randomUUID(),
+      ...(request.delegated ? { delegated: true } : {}),
       texts,
       ...clientTimeZone(),
       setup: sessionSetupOf(request),
@@ -658,6 +659,7 @@ export const chatServiceRust: ChatService = {
       await rustRequest("session.prompt", {
         sessionId: request.sessionId,
         requestId: request.clientUserMessageId,
+        ...(request.delegated ? { delegated: true } : {}),
         texts,
         ...(attachments.length === 0 ? {} : { attachments }),
         mode,
