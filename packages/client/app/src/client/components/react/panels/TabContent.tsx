@@ -21,7 +21,7 @@ import { Spinner } from '../ui/Spinner'
 import { StatusDot } from '../ui/StatusDot'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 
-/** 固定树位置的内容宿主：跨面板移动只改外壳几何，不换 portal 容器或 key；memo 隔离避免外壳尺寸变动重渲染内部重内容。 */
+/** 固定树位置的内容宿主：面板开合与切换完整视图只改外壳几何，不换 portal 容器或 key；memo 隔离避免外壳尺寸变动重渲染内部重内容。 */
 export const TabContent = memo(function TabContent({ tab, visible }: { tab: PanelTab; visible: boolean }) {
   const { panels } = useShell()
   // 只有当前可见的功能标签需要响应 focusRevision，避免隐藏标签或核心标签被无关聚焦事件唤醒。

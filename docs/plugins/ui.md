@@ -477,7 +477,7 @@ function WeatherSettings() {
 
 ## 增加右侧栏标签
 
-`sidePanelTab` 声明一种标签，它可以显示在右侧栏或底部面板中，与应用自带的浏览器、终端等标签共用标签栏。每个功能最多声明一种标签，但同一种标签可以打开多个。
+用 `sidePanelTab` 声明的插件标签与浏览器、终端共用右侧标签栏。每个功能最多声明一种标签，同一种标签可以打开多个。
 
 ```ts
 import type { FeatureSidePanelTab, FeatureTab } from '@ftai/plugin-sdk/features'
@@ -491,7 +491,7 @@ const forecastTab: FeatureSidePanelTab<ForecastTabData> = {
   component: ForecastTab,
   icon: IconSun,
   title: tab => t('tab.title', { city: tab.data.city }),
-  surfaces: ['side', 'bottom'],
+  surfaces: ['side'],
   create: {
     label: () => t('tab.new'),
     available: () => true,
@@ -511,7 +511,9 @@ ctx.ftaiFeatures.register({
 })
 ```
 
-用户可以通过右侧栏的「＋」菜单新建标签，新标签的数据来自 `create.data()`。`surfaces` 列出标签可以放置的面板，第一项是默认位置，同时列出两个面板时，标签才能在它们之间移动。提供 `persist` 后，标签在应用重启后依然保留，`restore` 返回 `null` 表示丢弃这一项；不提供时，标签只保存在内存中。
+推荐设置 `surfaces: ['side']`。为兼容旧插件，SDK 保留 `TabSurface` 类型、`surfaces` 数组和 `openFeatureTab` 的 `surface` 参数。旧插件在声明或调用时指定的 `'bottom'` 统一映射到右侧栏。
+
+用户可以右键点击右侧标签栏的「＋」打开新建菜单，也可以使用浏览器新标签页中的工具。新标签的数据来自 `create.data()`。提供 `persist` 后，标签在应用重启后依然保留，`restore` 返回 `null` 表示丢弃这一项；不提供时，标签只保存在内存中。
 
 其他可选字段包括：`singleton` 限制每个会话或固定页面只能打开一个标签，`minWidth` 提高右侧栏的最小宽度，`dispose` 在标签销毁时回收资源。
 

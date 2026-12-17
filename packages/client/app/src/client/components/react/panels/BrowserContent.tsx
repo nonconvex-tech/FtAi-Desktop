@@ -37,7 +37,7 @@ import { Spinner } from "../ui/Spinner";
 import { ShortcutHint } from "../common/ShortcutHint";
 import { useSidePanelCreateActions } from "./TabsBar";
 
-/** 面板只持有地址编辑与查找状态；导航/Guest/工具执行仍由应用持有，换位置不会重新挂载网页。 */
+/** 面板只持有地址编辑与查找状态；导航/Guest/工具执行仍由应用持有，标签重排不会重新挂载网页。 */
 export function BrowserContent({
   id,
   visible,
@@ -75,7 +75,6 @@ export function BrowserContent({
                 url: tab.url,
                 title: tab.title,
                 faviconUrl: tab.faviconUrl,
-                surface: location.surface,
               },
             ]
           : [];
@@ -279,8 +278,9 @@ export function BrowserContent({
           handle={address}
           navigate={(raw) => void navigate(raw)}
           switchTab={(target) => {
-            const found = panels.find(target);
-            if (found) panels.activate(target);
+            // 生成候选后可能切换过会话，只激活当前右栏仍在的标签。
+            if (panels.find(target)?.key === panels.store.getState().scopeKey)
+              panels.activate(target);
           }}
           focusPage={focusPage}
         />
@@ -486,10 +486,8 @@ function BrowserNewTab({
       document.removeEventListener("visibilitychange", sync);
     };
   }, [visible, service]);
-  const found = panels.find(id),
-    surface = found?.surface ?? "side";
   // 工具卡片与「＋」菜单同源同序；单例已开着也列出，点它切过去并撤掉新标签页。
-  const tools = useSidePanelCreateActions(surface, found?.key);
+  const tools = useSidePanelCreateActions(panels.find(id)?.key);
   return (
     <div
       data-browser-new-tab-page

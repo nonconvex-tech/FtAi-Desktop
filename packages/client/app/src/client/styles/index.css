@@ -298,16 +298,6 @@
   --chat-pulse-indicator: color-mix(in oklch, var(--primary) 70%, transparent);
   --chat-disclosure-color: color-mix(in oklch, var(--muted-foreground) 70%, transparent);
   --chat-disclosure-hover-color: var(--foreground);
-  /* 聊天底部面板（dock）：工作区级覆盖层与聊天主列消费同一实时高度。 */
-  --bottom-dock-default-height: 240px;
-  --bottom-dock-min-height: 120px;
-  --bottom-dock-chat-min-height: 240px;
-  --bottom-dock-max-ratio: 0.6;
-  --bottom-dock-keyboard-step: 16px;
-  --bottom-dock-motion-duration: 240ms;
-  --bottom-dock-motion-ease: var(--sidebar-layout-motion-ease);
-  --bottom-dock-resize-handle-size: 1rem;
-  --bottom-dock-z-index: 30;
   /* 设置页：页头、章节、卡片与设置行的统一几何（纯白现代版）。所有设置子页面必须消费这些 token，
      不在组件里散写列宽、圆角、分隔线和控件宽度——设置页的漂移全部来自这些魔法值
      被逐页复制后各自演化。
@@ -3507,80 +3497,6 @@ button.feature-tile:hover {
 .scrollbar-visible::-webkit-scrollbar-thumb {
   border-radius: 9999px;
   background: var(--border-heavy);
-}
-
-/*
- * 聊天主列与右栏共同避让底部 dock（消费同一个实时高度变量），避免各自再维护
- * 第二份 bottom inset。dock 全宽（VS Code panel 的 justify 对齐），两列都不被覆盖。
- */
-.chat-workspace-pane,
-.side-panel {
-  padding-bottom: var(--bottom-dock-visible-height, 0px);
-  transition: padding-bottom var(--bottom-dock-motion-duration) var(--bottom-dock-motion-ease);
-}
-
-/* 底部 dock：workspace 的直接子项，全宽横贯两列底部；两列内容靠上方的 padding 避让。 */
-.bottom-dock {
-  position: absolute;
-  z-index: var(--bottom-dock-z-index);
-  inset-inline: 0;
-  bottom: 0;
-  display: flex;
-  min-width: 0;
-  min-height: 0;
-  height: var(--bottom-dock-current-height, var(--bottom-dock-default-height));
-  /* 不能 overflow: hidden：拖拽把手跨骑顶边（一半在 dock 外），裁掉就点不到上半段 */
-  border-top: var(--page-toolbar-divider-width) solid var(--page-toolbar-divider);
-  background: var(--background);
-  color: var(--foreground);
-  transition: height var(--bottom-dock-motion-duration) var(--bottom-dock-motion-ease);
-}
-
-/* 跨骑 dock 顶边的拖拽把手（VS Code sash 的做法）：上下各一半，命中区不挤占标签条 */
-.bottom-dock-resize-handle {
-  position: absolute;
-  z-index: 1;
-  inset-inline: 0;
-  top: calc(var(--bottom-dock-resize-handle-size) / -2);
-  height: var(--bottom-dock-resize-handle-size);
-  touch-action: none;
-  cursor: row-resize;
-}
-
-/* hover/拖拽/键盘聚焦时高亮 dock 顶部分割线（与右侧栏 ColResizeHandle 的反馈一致） */
-.bottom-dock-resize-accent {
-  position: absolute;
-  inset-inline: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  height: 1px;
-  background: linear-gradient(to right, transparent 0%, var(--foreground) 50%, transparent 100%);
-  opacity: 0;
-  transition: opacity var(--app-motion-duration) var(--app-motion-ease);
-}
-
-.bottom-dock-resize-accent.is-visible,
-.bottom-dock-resize-handle:focus-visible .bottom-dock-resize-accent {
-  opacity: 0.3;
-}
-
-body.bottom-dock-resizing,
-body.bottom-dock-resizing * {
-  cursor: row-resize;
-  user-select: none !important;
-}
-
-body.bottom-dock-resizing .chat-workspace-pane,
-body.bottom-dock-resizing .side-panel,
-body.bottom-dock-resizing .bottom-dock {
-  transition: none !important;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .chat-workspace-pane,
-  .side-panel {
-    transition: none;
-  }
 }
 
 /* 流式「正在生成…」指示器：灰色文字 + 高光从左到右循环扫过（background-clip:text 让渐变透过文字） */

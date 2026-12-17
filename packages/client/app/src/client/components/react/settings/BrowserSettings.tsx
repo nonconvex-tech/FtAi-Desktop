@@ -556,7 +556,7 @@ function BrowserHistory({
     const session = shell.sidebar.newChat();
     if (!session) return;
     shell.closeSettings();
-    shell.panels.openBrowser("side", undefined, url);
+    shell.panels.openBrowser(undefined, url);
   }
   function remove(urls: string[]) {
     if (!urls.length) return;

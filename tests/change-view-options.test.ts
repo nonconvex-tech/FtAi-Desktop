@@ -43,12 +43,10 @@ describe("change-view-options", () => {
     });
   });
 
-  it("自动侧边栏位置贴近面板外缘（远离主对话区），显式选择优先", () => {
-    // contentSide 为面板自身所在侧：面板在右侧时自动停靠在右侧，面板在左侧时自动停靠在左侧
-    expect(resolveTreeSidebarSide("auto", "right")).toBe("right");
-    expect(resolveTreeSidebarSide("auto", "left")).toBe("left");
-    expect(resolveTreeSidebarSide("left", "right")).toBe("left");
-    expect(resolveTreeSidebarSide("right", "left")).toBe("right");
+  it("文件树自动靠右，显式选择左右位置时按偏好停靠", () => {
+    expect(resolveTreeSidebarSide("auto")).toBe("right");
+    expect(resolveTreeSidebarSide("left")).toBe("left");
+    expect(resolveTreeSidebarSide("right")).toBe("right");
   });
 
   it("识别测试、锁文件与构建生成路径，普通源码路径不误判", () => {

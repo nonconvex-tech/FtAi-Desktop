@@ -1,7 +1,6 @@
 /*
  * 终端的配色与宿主样式，随终端功能一起装载（由 terminal-session-manager 在 xterm.css 之后引入）。
- * xterm 主题解析器最终消费 sRGB，颜色单列 RGB token 保证 WebKit/Canvas 兼容；
- * 底部面板本身的几何与动效是核心样式，见 @/styles/index.css 的 --bottom-dock-*。
+ * xterm 主题解析器最终消费 sRGB，颜色单列 RGB token 保证 WebKit/Canvas 兼容。
  */
 :root {
   --terminal-padding-block: 0.5rem;

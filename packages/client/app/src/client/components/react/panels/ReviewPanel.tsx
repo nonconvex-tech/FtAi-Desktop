@@ -237,8 +237,7 @@ export const ReviewPanel = memo(function ReviewPanel({
     treeOpen = useStore(
       panels.store,
       (s) => s.scopes.get(scopeKey)?.reviewTreeOpen ?? false,
-    ),
-    contentSide = useStore(panels.store, (s) => s.contentSide);
+    );
 
   const [selection, setSelection] = useState(() => {
       const saved = panels.reviewState(scopeKey) as
@@ -840,10 +839,7 @@ export const ReviewPanel = memo(function ReviewPanel({
     );
   })();
 
-  const treePosition = resolveTreeSidebarSide(
-    options.fileListPosition,
-    contentSide,
-  );
+  const treePosition = resolveTreeSidebarSide(options.fileListPosition);
   const treeToggleLabel = t(
     treeOpen ? "sidePanel.fileTree.close" : "sidePanel.fileTree.open",
   );

@@ -54,13 +54,9 @@ export function normalizeChangeViewOptions(value: unknown): ChangeViewOptions {
   return options as unknown as ChangeViewOptions;
 }
 
-/** 根据「自动/左/右」偏好与当前面板停靠方向，算出文件树实际停靠侧。 */
-export function resolveTreeSidebarSide(
-  position: TreeSidebarPosition,
-  contentSide: "left" | "right" = "right",
-): "left" | "right" {
-  // 自动时树放在面板停靠侧：面板在右栏时树在最右侧，紧贴对话区的是代码正文；面板在左栏时反之。
-  return position === "auto" ? contentSide : position;
+/** 自动时树贴右栏外缘，让代码正文靠近对话区；显式选择只影响面板内部。 */
+export function resolveTreeSidebarSide(position: TreeSidebarPosition): "left" | "right" {
+  return position === "auto" ? "right" : position;
 }
 
 const AUXILIARY_PATH_PATTERNS = [

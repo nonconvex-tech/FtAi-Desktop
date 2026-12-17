@@ -10,7 +10,7 @@ it('旧 toggleTerminal 迁移、别名和未启用功能的自定义键位保持
   persistence.get.mockResolvedValue({ toggleTerminal: 'mod+shift+j', 'feature:late:open': 'mod+shift+l', unknown: 'mod+u', newChat: 'shift+n' })
   const keys = createKeybindings(persistence)
   await keys.connect()
-  expect(keys.store.getState().overrides).toEqual({ toggleBottomDock: 'mod+shift+j', 'feature:late:open': 'mod+shift+l' })
+  expect(keys.store.getState().overrides).toEqual({ focusTerminal: 'mod+shift+j', 'feature:late:open': 'mod+shift+l' })
   expect(keys.store.getState().byCombo.has('mod+shift+l')).toBe(false)
   const run = vi.fn()
   const remove = keys.registerAction('feature:late:open', run, 'mod+l')
@@ -18,11 +18,28 @@ it('旧 toggleTerminal 迁移、别名和未启用功能的自定义键位保持
   remove()
   expect(keys.store.getState().byCombo.has('mod+shift+l')).toBe(false)
   expect(keys.store.getState().overrides['feature:late:open']).toBe('mod+shift+l')
-  await keys.resetBinding('toggleBottomDock')
-  for (const combo of CORE_KEYBINDINGS.find(binding => binding.id === 'toggleBottomDock')?.aliasKeys ?? []) {
-    expect(keys.store.getState().byCombo.get(combo)).toBe('toggleBottomDock')
+  await keys.resetBinding('focusTerminal')
+  for (const combo of CORE_KEYBINDINGS.find(binding => binding.id === 'focusTerminal')?.aliasKeys ?? []) {
+    expect(keys.store.getState().byCombo.get(combo)).toBe('focusTerminal')
   }
   keys.dispose()
+})
+
+it('终端唤起保留底栏自定义键；已有新绑定时不被旧值覆盖', async () => {
+  const persistence = applicationFixture().services.foundation.persistence
+  for (const [saved, expected] of [
+    [{ toggleBottomDock: 'mod+alt+j', toggleTerminal: 'mod+shift+j' }, 'mod+alt+j'],
+    [{ focusTerminal: 'mod+u', toggleBottomDock: 'mod+alt+j' }, 'mod+u'],
+  ] as const) {
+    persistence.get.mockResolvedValue(saved)
+    const keys = createKeybindings(persistence)
+    await keys.connect()
+    expect(keys.store.getState().byCombo.get(expected)).toBe('focusTerminal')
+    expect(keys.store.getState().byCombo.has('mod+j')).toBe(false)
+    await keys.resetBinding('focusTerminal')
+    expect(keys.store.getState().byCombo.get('mod+j')).toBe('focusTerminal')
+    keys.dispose()
+  }
 })
 
 it('水合中修改只覆盖改过的项目，保存要等合并完其余已存键位', async () => {

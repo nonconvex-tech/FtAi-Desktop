@@ -30,7 +30,7 @@ import {
  * 终端会话管理器（每代插件一份资源集）。
  *
  * xterm 实例、DOM 宿主与到宿主终端的连接归这里所有；组件（TerminalView）只是可 attach/detach 的视图。
- * 这样终端标签在底部 dock / 侧栏之间移动、或随 scope 切换隐藏时，只发生 DOM reparent，连接与回滚区不受影响。
+ * 收起右栏或切换会话时，终端视图可以暂时隐藏，连接与回滚区不受影响。
  * shell 进程在宿主上（见 terminals.ts）：标签隐藏时连接照常跟随输出，xterm 照常应答 TUI 的查询。
  * 插件撤销时 {@link disposeTerminalSessions} 收回这里的一切：应用随之移除终端标签，却不再调用它们的 dispose。
  */
@@ -694,7 +694,7 @@ export function createTerminalSessions(ports: TerminalPorts) {
   /**
    * 从容器摘下 DOM 宿主；xterm 与 PTY 保活，等待下一次 attach。
    *
-   * 传入 container 时只在宿主仍在该容器内才移除：跨面板移动时新视图的 attach
+   * 传入 container 时只在宿主仍在该容器内才移除：视图重挂时新视图的 attach
    * 可能先于旧视图的 unmount 执行，无条件 remove 会把刚 reparent 过去的宿主误删。
    */
   function detachTerminalSession(

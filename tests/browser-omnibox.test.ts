@@ -84,12 +84,12 @@ describe("地址栏候选与默认动作", () => {
     expect(online.items[1].action).toEqual({ kind: "search", query: "vue.js" });
     expect(browserSearchUrl("vue.js", "google")).toBe("https://www.google.com/search?q=vue.js");
   });
-  it("标签与同网址历史合并，保留切换位置与删除来源", () => {
+  it("标签与同网址历史合并，保留切换目标与删除来源", () => {
     // 这条历史 frecency 没过补全阈值，首行仍是原词搜索，标签排在它之后
-    const result = buildOmniboxCandidates("f", { queries: [], urls: [visit("https://ftai.chat/", "", 1, 0, 5)] }, [{ id: "b", url: "https://ftai.chat/", title: "FtAi", surface: "bottom" }]);
+    const result = buildOmniboxCandidates("f", { queries: [], urls: [visit("https://ftai.chat/", "", 1, 0, 5)] }, [{ id: "b", url: "https://ftai.chat/", title: "FtAi" }]);
     const tabs = result.items.filter((item) => item.kind === "tab");
     expect(tabs).toHaveLength(1);
-    expect(tabs[0].action).toEqual({ kind: "switch", tabId: "b", surface: "bottom" });
+    expect(tabs[0].action).toEqual({ kind: "switch", tabId: "b" });
     expect(tabs[0].remove).toEqual({ url: "https://ftai.chat/" });
     // 未手输过的标签不再抢占首行（默认回车仍是原词搜索），但仍排在其余候选之前。
     expect(result.items[1].kind).toBe("tab");
@@ -124,7 +124,7 @@ describe("在线请求输入边界", () => {
 });
 
 describe("方向键选中行回填地址栏", () => {
-  const tabs = [{ id: "t1", url: "https://github.com/foo", title: "Foo", surface: "side" as const }];
+  const tabs = [{ id: "t1", url: "https://github.com/foo", title: "Foo" }];
   const row = (candidate: Partial<OmniboxCandidate> & Pick<OmniboxCandidate, "action">): OmniboxCandidate =>
     ({ id: "url:x", kind: "history", title: "标题", ...candidate });
 
@@ -143,10 +143,10 @@ describe("方向键选中行回填地址栏", () => {
   });
 
   it("切换标签行回填该标签的完整地址", () => {
-    expect(omniboxFillText(row({ kind: "tab", detail: "github.com/foo", action: { kind: "switch", tabId: "t1", surface: "side" } }), "g", tabs)).toBe("https://github.com/foo");
+    expect(omniboxFillText(row({ kind: "tab", detail: "github.com/foo", action: { kind: "switch", tabId: "t1" } }), "g", tabs)).toBe("https://github.com/foo");
   });
 
   it("标签已不在列表里时退回原始输入，不回填残缺地址", () => {
-    expect(omniboxFillText(row({ kind: "tab", detail: "github.com/foo", action: { kind: "switch", tabId: "gone", surface: "side" } }), "g", tabs)).toBe("g");
+    expect(omniboxFillText(row({ kind: "tab", detail: "github.com/foo", action: { kind: "switch", tabId: "gone" } }), "g", tabs)).toBe("g");
   });
 });

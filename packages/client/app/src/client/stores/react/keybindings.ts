@@ -104,8 +104,10 @@ export function createKeybindings(persistence: PersistenceService) {
         const next: Partial<Record<KeybindingId, string>> = {}
         if (!resetBeforeLoad && saved && typeof saved === 'object' && !Array.isArray(saved)) {
           for (const [savedId, combo] of Object.entries(saved)) {
-            // 旧版本的终端键位 id 迁移为底部面板。
-            const id = savedId === 'toggleTerminal' && !('toggleBottomDock' in saved) ? 'toggleBottomDock' : savedId
+            // 延续两代旧自定义键位；若同时存在，始终以新版为准，不依赖 JSON 键顺序。
+            const legacy = savedId === 'toggleTerminal' || savedId === 'toggleBottomDock'
+            if (legacy && ('focusTerminal' in saved || (savedId === 'toggleTerminal' && 'toggleBottomDock' in saved))) continue
+            const id = legacy ? 'focusTerminal' : savedId
             if (isKnownId(id) && typeof combo === 'string' && isValidCombo(combo)) next[id] = combo
           }
         }

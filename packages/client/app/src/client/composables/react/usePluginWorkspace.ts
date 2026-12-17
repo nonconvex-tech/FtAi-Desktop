@@ -14,7 +14,7 @@ export function usePluginWorkspace() {
   const settingsOpen = useStore(shell.store, (state) => state.settingsOpen);
   const localAvailable = useStore(
     shell.panels.store,
-    (state) => state.bottomAvailable,
+    (state) => state.localAvailable,
   );
   // 插件的会话和目录跟随主列；已安排页不能误用首页仍保留的选中会话。
   const sessionId = useMainSessionId();

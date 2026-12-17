@@ -1,4 +1,5 @@
 import type { FeatureActions } from '@ftai/plugin-sdk/app'
+import { pluginWebLink } from '@/lib/plugin-web-link'
 import type { ReactApplication } from './application'
 import type { ReactShell } from './shell'
 import type { FeatureRegistration } from './features'
@@ -54,9 +55,7 @@ export function createFeatureActions(
       return true
     },
     async openInSidePanel(url) {
-      const parsed = new URL(url)
-      if (!['http:', 'https:'].includes(parsed.protocol))
-        throw new Error('unsupported_protocol')
+      const href = pluginWebLink(url)
       if (!active()) return
       shell.openHome()
       if (
@@ -64,7 +63,7 @@ export function createFeatureActions(
         !app.chatNavigation.newChat()
       )
         throw new Error('openUnavailable')
-      if (!shell.panels.openBrowser('side', undefined, parsed.href))
+      if (!shell.panels.openBrowser(undefined, href))
         throw new Error('openUnavailable')
     },
     notify(notification) {

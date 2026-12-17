@@ -80,7 +80,7 @@ export function createTerminalComponents(
         ensureHostSession,
         isAppShortcut,
         openFeatureTab: () =>
-          panel.openFeatureTab(TERMINAL_FEATURE_ID, "bottom"),
+          panel.openFeatureTab(TERMINAL_FEATURE_ID),
       }),
       [
         sessionId,

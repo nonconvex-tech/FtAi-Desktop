@@ -6,8 +6,8 @@ import type { VisitSearchResult, VisitSuggestion } from "./browser-visit";
 export type OmniboxAction =
   | { kind: "navigate"; url: string }
   | { kind: "search"; query: string }
-  | { kind: "switch"; tabId: string; surface: "side" | "bottom" };
-export interface OmniboxTab { id: string; url: string; title: string; faviconUrl?: string | null; surface: "side" | "bottom" }
+  | { kind: "switch"; tabId: string };
+export interface OmniboxTab { id: string; url: string; title: string; faviconUrl?: string | null }
 export interface OmniboxCandidate {
   id: string;
   kind: "visit" | "search" | "history" | "query" | "online" | "tab";
@@ -113,7 +113,7 @@ export function buildOmniboxCandidates(query: string, history: VisitSearchResult
   }
   const webItems = [...urls.entries()].filter(matched).map(([key, { record, tab }]): OmniboxCandidate => ({
     id: `url:${key}`, kind: tab ? "tab" : "history", title: record.title || addressSuggestionText(record.url), detail: addressSuggestionText(record.url), faviconUrl: record.faviconUrl ?? tab?.faviconUrl,
-    action: tab ? { kind: "switch", tabId: tab.id, surface: tab.surface } : { kind: "navigate", url: record.url },
+    action: tab ? { kind: "switch", tabId: tab.id } : { kind: "navigate", url: record.url },
     ...(history.urls.some((item) => canonicalUrl(item.url) === key) ? { remove: { url: record.url } } : {}),
   }));
   local.push(...webItems.filter((item) => item.kind === "tab"), ...webItems.filter((item) => item.kind !== "tab"));

@@ -110,7 +110,7 @@ export const McpAppLayer = memo(function McpAppLayer({ visible }: { visible: boo
       if (!shell || mcpApps.store.getState().entries.size === 0) return ''
       const s = shell.panels.store.getState()
       const scope = s.scopeKey ? s.scopes.get(s.scopeKey) : undefined
-      return `${s.scopeKey ?? ''}|${s.available ? 1 : 0}|${s.fullView ? 1 : 0}|${s.mainViewActive ? 1 : 0}|${scope?.open ? 1 : 0}|${scope?.sideActive ?? ''}|${scope?.bottomOpen ? 1 : 0}|${scope?.bottomActive ?? ''}`
+      return `${s.scopeKey ?? ''}|${s.available ? 1 : 0}|${s.fullView ? 1 : 0}|${s.mainViewActive ? 1 : 0}|${scope?.open ? 1 : 0}|${scope?.sideActive ?? ''}`
     },
   )
   const [stash, setStash] = useState<HTMLDivElement | null>(null)

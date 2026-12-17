@@ -82,7 +82,7 @@ FtAi 的插件接口有意沿用 DeepSeek Harness（dsh）的写法。如果你�
 | 把模型回复中的数据显示成卡片             | [`markdownBlocks`](./ui.md#把工具结果显示成卡片)       |
 | 增加与聊天并列的页面                     | [`view`](./ui.md#增加页面)                             |
 | 增加设置页                               | [`settings`](./ui.md#增加设置页)                       |
-| 在右侧栏或底部面板增加标签               | [`sidePanelTab`](./ui.md#增加右侧栏标签)               |
+| 在右侧栏增加标签                         | [`sidePanelTab`](./ui.md#增加右侧栏标签)               |
 | 增加菜单命令和快捷键                     | [`commands`](./ui.md#增加菜单命令和快捷键)             |
 | 增加输入框斜杠命令                       | [`slashCommands`](./ui.md#增加斜杠命令)                |
 | 在输入框旁增加控件，或者在发送前进行检查 | [`composer`](./ui.md#扩展输入框)                       |
