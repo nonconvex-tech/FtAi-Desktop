@@ -65,4 +65,28 @@ export const attachmentServiceDesktop: AttachmentService = {
     const { path } = await call(attachmentsIpc.imageDataUrlSaveTemp, { dataUrl })
     return path
   },
+
+  async copyImage(dataUrl) {
+    const blob = await (await fetch(dataUrl)).blob()
+    const write = (png: Blob) => navigator.clipboard.write([new ClipboardItem({ "image/png": png })])
+    // 渲染进程剪贴板只保证支持 image/png；WebP/GIF/SVG 等先经画布转成 PNG 再写入。
+    // 原图就是 PNG 时直接写入，个别 PNG 过不了剪贴板校验再退回画布重编码。
+    if (blob.type === "image/png") {
+      try { await write(blob); return } catch { /* 走下方画布重编码 */ }
+    }
+    const image = new Image()
+    image.src = dataUrl
+    await image.decode()
+    if (!image.naturalWidth || !image.naturalHeight) throw new Error("image_decode_failed")
+    const canvas = document.createElement("canvas")
+    canvas.width = image.naturalWidth
+    canvas.height = image.naturalHeight
+    const context = canvas.getContext("2d")
+    if (!context) throw new Error("image_canvas_unavailable")
+    context.drawImage(image, 0, 0)
+    const png = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((result) => result ? resolve(result) : reject(new Error("image_encode_failed")), "image/png")
+    })
+    await write(png)
+  },
 }

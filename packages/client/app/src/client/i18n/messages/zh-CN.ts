@@ -2837,6 +2837,10 @@ const zhCN = {
       ignore: "忽略",
     },
     image: {
+      copy: "复制图片",
+      copied: "已复制图片",
+      copyFailed: "复制图片失败，请重试。",
+      open: "查看大图",
       unavailable: "图片无法显示：{alt}",
       unavailableNoAlt: "图片无法显示",
       link: "图片：{alt}",

@@ -106,7 +106,7 @@ export function createApplicationFixture(spy: typeof vi.fn) {
       documents: { targets: spy(async () => []), open: spy(async () => {}) },
       chat: { readImageAttachment: spy(async () => ''), fileAttachmentPath: spy(async () => '') },
       schedules: { catalog: spy<ContentServices['schedules']['catalog']>(async () => []), onChanged: spy<ContentServices['schedules']['onChanged']>(() => () => {}) },
-      attachments: { downloadImageDataUrl: spy(async () => ({ fileName: 'image.png', path: '/tmp/image.png' })) },
+      attachments: { downloadImageDataUrl: spy(async () => ({ fileName: 'image.png', path: '/tmp/image.png' })), copyImage: spy(async () => {}) },
       report: { exportMarkdown: spy(async () => {}), exportHtml: spy(async () => {}), copyMarkdown: spy(async () => {}) },
       tables: { save: spy<ContentServices['tables']['save']>(async () => {}), copy: spy<ContentServices['tables']['copy']>(async () => {}) },
     },

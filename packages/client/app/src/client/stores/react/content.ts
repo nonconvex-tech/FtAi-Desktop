@@ -22,7 +22,7 @@ export interface ContentServices {
   documents: { targets: typeof listDocumentOpenTargets; open: typeof openDocumentWith }
   chat: Pick<ChatService, 'readImageAttachment' | 'fileAttachmentPath'>
   schedules: Pick<typeof scheduleService, 'catalog' | 'onChanged'>
-  attachments: Pick<AttachmentService, 'downloadImageDataUrl'>
+  attachments: Pick<AttachmentService, 'downloadImageDataUrl' | 'copyImage'>
   report: ReportService
   tables: TableExportService
 }
@@ -131,6 +131,10 @@ export function createContent(services: ContentServices, notices: ContentNotices
       if (disposed) return
       const contents = format === 'csv' ? tableToCsv(table) : await tableToXlsx(table)
       if (!disposed) await services.tables.save(tableFileName(titles, format), format, contents)
+    },
+    copyImage(url: string) {
+      if (disposed) return Promise.reject(new Error('content_disposed'))
+      return services.attachments.copyImage(url)
     },
     downloadImage(url: string, name: string) {
       if (disposed) return Promise.reject(new Error('content_disposed'))

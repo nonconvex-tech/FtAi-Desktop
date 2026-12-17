@@ -17,4 +17,6 @@ export interface AttachmentService {
   downloadImageDataUrl(dataUrl: string, fileName: string): Promise<AttachmentDownloadResult>
   /** 把 data: 图片存成临时文件，返回绝对路径；失败时抛错。 */
   saveImageDataUrlToTemp(dataUrl: string): Promise<string>
+  /** 把 data: 图片写入系统剪贴板（统一编码为 PNG，兼容 WebP/GIF 等来源）。 */
+  copyImage(dataUrl: string): Promise<void>
 }
