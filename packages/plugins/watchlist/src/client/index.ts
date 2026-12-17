@@ -9,7 +9,7 @@ import { createTabs } from "./react/Controls.tsx";
 import type { Context } from "cordis";
 import {
   createMarketData,
-  type StockDescription,
+  type SecurityProfile,
   type SecurityInfo,
   type StockSeries,
 } from "@ftai/market-data";
@@ -17,7 +17,7 @@ import { createLogger, preferences } from '@ftai/plugin-sdk/app'
 import { IconGraph, IconGraphFilled } from "@tabler/icons-react";
 import { createWatchlistService } from "./services/watchlist-api.ts";
 import { createLocalWatchlist } from "./services/local-watchlist.ts";
-import { createQuoteSubscription } from "./services/quote-subscription.ts";
+import { createQuoteSubscription, createRealtimeExchanges } from "./services/quote-subscription.ts";
 import { createRemoteBinding } from "./lib/remote-binding.ts";
 import { isSignedInAccount } from "./react/context.tsx";
 import { createDrawingStore } from "./lib/drawing-store.ts";
@@ -35,7 +35,7 @@ export const inject = ["ftaiFeatures", "remote"];
 type ChartResult = PromiseSettledResult<StockSeries | null>;
 export function hideInactiveTwoDaySeries(
   twoDay: ChartResult,
-  description: PromiseSettledResult<StockDescription | null>,
+  description: PromiseSettledResult<SecurityProfile | null>,
 ): ChartResult {
   const status = description.status === "fulfilled" ? description.value?.status : null;
   return status === "suspended" || status === "delisted"
@@ -69,14 +69,14 @@ export function apply(ctx: Context) {
   const prefs = preferences("watchlist");
   // 小图只用 description 判断停牌、退市（见 hideInactiveTwoDaySeries），盘中后台刷新不必每轮为每行重拉：
   // 首次加载、手动刷新与重试照常重拉并记下，后台刷新沿用记下的结果；只记成功的，失败的下次照常请求。
-  const descriptions = new Map<string, StockDescription | null>();
+  const descriptions = new Map<string, SecurityProfile | null>();
   async function loadDescription(
     symbol: string,
     signal: AbortSignal,
     background: boolean,
   ) {
     if (background && descriptions.has(symbol)) return descriptions.get(symbol)!;
-    const description = await data.loadStockDescription(symbol, signal);
+    const description = await data.loadSecurityProfile(symbol, signal);
     descriptions.set(symbol, description);
     return description;
   }
@@ -103,6 +103,7 @@ export function apply(ctx: Context) {
     logger,
   });
   const subscribeQuotes = createQuoteSubscription(market.ready, logger);
+  const loadRealtimeExchanges = createRealtimeExchanges(market.ready);
   const signedIn = () => isSignedInAccount(runtime.getSnapshot().account);
   const runtime = createWatchlist({
     // 登录时走账号云端自选，未登录时自动切到本机持久化自选 + 公开行情接口。
@@ -136,6 +137,7 @@ export function apply(ctx: Context) {
       signedIn()
         ? subscribeQuotes(symbols, handler)
         : () => {},
+    realtimeExchanges: () => (signedIn() ? loadRealtimeExchanges() : Promise.resolve([])),
     // 主窗口与所有开着的小窗都不可见才算隐藏：主窗口收进托盘时，小窗盯盘仍要按时刷新
     hidden: () => document.hidden && [...auxDocuments].every((doc) => doc.hidden),
     preferences: runtimePreferences,

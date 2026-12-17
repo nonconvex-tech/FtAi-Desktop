@@ -1,9 +1,10 @@
 import Decimal from "decimal.js";
 import {
   createMarketData,
-  resolveChinaMarketStatus,
-  STOCK_SHARES_PER_LOT,
+  marketOfSymbol,
+  resolveMarketStatus,
   StockMarketError,
+  type MarketDefinition,
   type StockInstrumentType,
   type StockMarketStatus,
   type StockQuote,
@@ -123,7 +124,8 @@ function serializeQuote(quote: StockQuote): StockQuoteSnapshot {
   };
 }
 
-function serializeSeries(series: StockSeries): StockSeriesSnapshot {
+/** 快照里的成交量按股存（与接口同口径），读回时按代码所属市场的每手股数换回手。 */
+function serializeSeries(series: StockSeries, lotSize: number): StockSeriesSnapshot {
   if (series.kind === "intraday") {
     return {
       kind: "intraday",
@@ -131,7 +133,7 @@ function serializeSeries(series: StockSeries): StockSeriesSnapshot {
         timeMillis: point.timeMillis,
         price: point.price.toString(),
         turnover: point.turnover.toString(),
-        volume: point.volume.mul(STOCK_SHARES_PER_LOT).toString(),
+        volume: point.volume.mul(lotSize).toString(),
       })),
     };
   }
@@ -145,7 +147,7 @@ function serializeSeries(series: StockSeries): StockSeriesSnapshot {
       low: candle.low.toString(),
       close: candle.close.toString(),
       turnover: candle.turnover.toString(),
-      volume: candle.volume.mul(STOCK_SHARES_PER_LOT).toString(),
+      volume: candle.volume.mul(lotSize).toString(),
     })),
   };
 }
@@ -159,11 +161,14 @@ export function createStockCardSnapshot(
   series: ReadonlyMap<StockCardInterval, StockSeries>,
   capturedAtMillis = Date.now(),
 ): StockCardSnapshot | null {
+  // 不属于已登记市场的代码取不到行情，也就没有快照
+  const market = marketOfSymbol(params.symbol);
+  if (!market) return null;
   const serializedSeries = {} as Record<StockCardInterval, StockSeriesSnapshot>;
   for (const interval of STOCK_INTERVALS) {
     const value = series.get(interval);
     if (!value) return null;
-    serializedSeries[interval] = serializeSeries(value);
+    serializedSeries[interval] = serializeSeries(value, market.lotSize);
   }
   return {
     schemaVersion: 1,
@@ -177,7 +182,7 @@ export function createStockCardSnapshot(
       interval: params.interval,
       instrumentType: params.instrumentType,
     },
-    marketStatus: resolveChinaMarketStatus(quote.updatedAtMillis, capturedAtMillis),
+    marketStatus: resolveMarketStatus(market, quote.updatedAtMillis, capturedAtMillis),
     quote: serializeQuote(quote),
     series: serializedSeries,
   };
@@ -296,11 +301,19 @@ export function stockQuoteFromSnapshot(snapshot: StockCardSnapshot): StockQuote 
   };
 }
 
+/** 快照所属的市场（按卡片代码）；只会为已登记市场的代码写快照，认不出时按快照不合法处理。 */
+function snapshotMarket(snapshot: StockCardSnapshot): MarketDefinition {
+  const market = marketOfSymbol(snapshot.params.symbol);
+  if (!market) throw new StockMarketError("Unsupported stock-card snapshot symbol");
+  return market;
+}
+
 export function stockSeriesFromSnapshot(
   snapshot: StockCardSnapshot,
   interval: StockCardInterval,
 ): StockSeries {
   const value = snapshot.series[interval];
+  const { lotSize } = snapshotMarket(snapshot);
   const decimal = (entry: string) => new Decimal(entry);
   if (value.kind === "intraday") {
     return {
@@ -309,7 +322,7 @@ export function stockSeriesFromSnapshot(
         timeMillis: point.timeMillis,
         price: decimal(point.price),
         turnover: decimal(point.turnover),
-        volume: decimal(point.volume).div(STOCK_SHARES_PER_LOT),
+        volume: decimal(point.volume).div(lotSize),
       })),
     };
   }
@@ -323,7 +336,7 @@ export function stockSeriesFromSnapshot(
       low: decimal(candle.low),
       close: decimal(candle.close),
       turnover: decimal(candle.turnover),
-      volume: decimal(candle.volume).div(STOCK_SHARES_PER_LOT),
+      volume: decimal(candle.volume).div(lotSize),
     })),
   };
 }

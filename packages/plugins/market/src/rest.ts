@@ -1,6 +1,6 @@
 /**
- * 行情的 REST 接口（从界面的 stock-quote 与自选服务移来）：公开的行情接口（标的信息、分时、K 线、
- * 财报 / 分红 / 相关股票、交易状态、证券搜索）与按身份下发的实时行情源列表。
+ * 行情的 REST 接口（服务端 `/api/v2/market`，按市场组织；v1 只提供 A 股，留给旧版客户端）：公开的行情接口
+ * （标的信息、实时详情与基础信息、分时、K 线、财报 / 分红 / 相关股票、按市场的交易状态、证券搜索）与按身份下发的实时行情源列表。
  * 请求经宿主的账号服务发到 FTAI 服务端（同一个地址配置，出网按设置页的代理）；这里只拼路径、校验参数、
  * 归类失败，原样返回 JSON，解析与「404 当作没有数据」由界面做。
  * @module @ftai/plugin-market/rest
@@ -10,17 +10,17 @@ import { RemoteError } from '@ftai/plugin-sdk/host'
 import type { FtaiResponse } from '@ftai/plugin-sdk-internal/host'
 import type { CandlestickAdjust, CandlestickQuery, JsonValue, MarketStreamSource, SecurityListKind } from './types.ts'
 
+const MARKET_PATH = '/api/v2/market'
 /** 行情源按身份下发，要带登录头。 */
-export const REALTIME_SOURCES_PATH = '/api/v1/desktop/market/realtime-sources'
-export const MARKET_STATUS_PATH = '/api/v1/market/status'
-const SECURITY_PATH = '/api/v1/market/security/'
-/** FTShare 数据源的股票资料，原样转发 FTShare 的响应；只覆盖 A 股股票。 */
-const FTSHARE_SECURITY_PATH = '/api/v1/ftshare/security/'
+export const REALTIME_SOURCES_PATH = `${MARKET_PATH}/realtime-sources`
+const SECURITIES_PATH = `${MARKET_PATH}/securities/`
 /** 代码长度上限，与报价流一致。 */
 export const MAX_SYMBOL_LENGTH = 32
 const MAX_SEARCH_LENGTH = 64
 const MAX_SEARCH_LIMIT = 50
 const CANDLESTICK_ADJUSTS: readonly CandlestickAdjust[] = ['None', 'Forward', 'Backward']
+/** 市场标识（如 `cn`），拼进路径前先限定形状。 */
+const MARKET_ID = /^[a-z]{1,16}$/
 
 function invalid(message: string): RemoteError<'ftai-market/invalid-argument'> {
   return new RemoteError('ftai-market/invalid-argument', message, {})
@@ -30,26 +30,31 @@ function isSafeCount(value: number): boolean {
   return Number.isSafeInteger(value) && value > 0
 }
 
-/** 代码只做 URL 编码，不换算后缀（服务端认 `600519.SH` 与 `sh.600519` 等多种写法）。 */
+/** 代码只做 URL 编码，不换算后缀（服务端认 `600519.SH` 与 `600519.XSHG` 等写法，不属于已登记市场的回 400）。 */
 function encodedSymbol(symbol: string): string {
   if (symbol.length === 0 || symbol.length > MAX_SYMBOL_LENGTH) throw invalid('invalid symbol')
   return encodeURIComponent(symbol)
 }
 
 function securityBase(symbol: string): string {
-  return SECURITY_PATH + encodedSymbol(symbol)
+  return SECURITIES_PATH + encodedSymbol(symbol)
 }
 
 export function securityPath(symbol: string): string {
-  return `${securityBase(symbol)}/info`
+  return securityBase(symbol)
 }
 
-export function stockDetailPath(symbol: string): string {
-  return `${FTSHARE_SECURITY_PATH}${encodedSymbol(symbol)}/detail`
+export function detailPath(symbol: string): string {
+  return `${securityBase(symbol)}/detail`
 }
 
-export function stockDescriptionPath(symbol: string): string {
-  return `${FTSHARE_SECURITY_PATH}${encodedSymbol(symbol)}/description`
+export function profilePath(symbol: string): string {
+  return `${securityBase(symbol)}/profile`
+}
+
+export function marketStatusPath(market: string): string {
+  if (!MARKET_ID.test(market)) throw invalid('invalid market')
+  return `${MARKET_PATH}/markets/${market}/status`
 }
 
 export function intradayPath(symbol: string): string {
@@ -82,7 +87,7 @@ export function searchPath(query: string, limit: number): string {
   const trimmed = query.trim()
   if (trimmed.length === 0 || trimmed.length > MAX_SEARCH_LENGTH) throw invalid('invalid search query')
   if (!isSafeCount(limit) || limit > MAX_SEARCH_LIMIT) throw invalid('invalid search limit')
-  return `${SECURITY_PATH}search?${new URLSearchParams({ q: trimmed, limit: String(limit) }).toString()}`
+  return `${SECURITIES_PATH}search?${new URLSearchParams({ q: trimmed, limit: String(limit) }).toString()}`
 }
 
 /**
@@ -114,17 +119,28 @@ export function freshForMs(headers: Headers): number {
   return Math.max(0, maxAge - (Number.isFinite(age) ? age : 0)) * 1000
 }
 
-/** 服务端下发的行情源（已按优先级排序），只留 `wss://` 且带私有 CA 的；形状不对时为空。 */
+/**
+ * 服务端下发的行情源（已按优先级排序），只留 `wss://`、带私有 CA 且声明了覆盖哪些交易所的；形状不对时为空。
+ * 交易所统一成大写短后缀，与代码的后缀比较。
+ */
 export function parseRealtimeSources(payload: unknown): MarketStreamSource[] {
   if (!Array.isArray(payload)) return []
   return payload.flatMap((item: unknown) => {
     if (typeof item !== 'object' || item === null) return []
-    const { id, url, ca_pem: caPem } = item as Record<string, unknown>
-    if (typeof id !== 'string' || typeof url !== 'string' || typeof caPem !== 'string') return []
-    return isSource({ id, url, caPem }) ? [{ id, url, caPem }] : []
+    const { id, url, ca_pem: caPem, exchanges } = item as Record<string, unknown>
+    if (typeof id !== 'string' || typeof url !== 'string' || typeof caPem !== 'string' || !Array.isArray(exchanges)) return []
+    if (!exchanges.every((exchange): exchange is string => typeof exchange === 'string' && exchange.length > 0)) return []
+    const source = { id, url, caPem, exchanges: exchanges.map((exchange) => exchange.toUpperCase()) }
+    return isSource(source) ? [source] : []
   })
 }
 
 export function isSource(value: MarketStreamSource): boolean {
-  return value.url.startsWith('wss://') && value.caPem.trim().length > 0 && URL.canParse(value.url)
+  return value.url.startsWith('wss://') && value.caPem.trim().length > 0 && URL.canParse(value.url) && value.exchanges.length > 0
+}
+
+/** 代码的交易所后缀（大写），没有后缀时为空串。 */
+export function exchangeOf(symbol: string): string {
+  const dot = symbol.lastIndexOf('.')
+  return dot < 0 ? '' : symbol.slice(dot + 1).toUpperCase()
 }

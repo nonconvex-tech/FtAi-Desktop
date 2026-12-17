@@ -18,6 +18,7 @@ import {
   getDetailValueClass,
   getWatchlistHeatTier,
   parseWatchlistNumber,
+  watchlistLotSize,
   watchlistPriceDigits,
 } from "../lib/watchlist-format.ts";
 import {
@@ -108,7 +109,13 @@ export const ListRow = memo(function ListRow({
   );
   const details = geometry.columns.map((column) =>
     item && column.kind === "detail"
-      ? formatWatchlistValue(item[column.detail.key], column.detail.format, false, watchlistPriceDigits(item.type))
+      ? formatWatchlistValue(
+          item[column.detail.key],
+          column.detail.format,
+          false,
+          watchlistPriceDigits(item.symbol, item.type),
+          watchlistLotSize(item.symbol),
+        )
       : "",
   );
   // 挂载时，以及详情列的文字宽度可能变了（位数、符号、单位变化，如 9.99 → 10.00；换语言）时才量这一行；
@@ -182,7 +189,7 @@ export const ListRow = memo(function ListRow({
                 className={cn("block max-w-full truncate", getChangeRateClass(item.change_rate))}
               >
                 {column.key === "close"
-                  ? formatClose(item.close, watchlistPriceDigits(item.type))
+                  ? formatClose(item.close, watchlistPriceDigits(item.symbol, item.type))
                   : formatChangeRate(item.change_rate)}
               </span>
             ) : column.kind === "detail" ? (
@@ -202,7 +209,7 @@ export const ListRow = memo(function ListRow({
               near ? (
                 <StockChart
                   series={cell.series}
-                  pricePrecision={watchlistPriceDigits(item?.type)}
+                  pricePrecision={watchlistPriceDigits(item?.symbol, item?.type)}
                   compact
                   twoDay={column.chart.key === "twoDay"}
                   description={t(column.chart.ariaKey, { name })}

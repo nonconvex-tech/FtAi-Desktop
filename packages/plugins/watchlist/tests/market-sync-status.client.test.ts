@@ -2,10 +2,11 @@
 /** 标题栏行情同步时间控件：跨日时间格式化。 */
 import { describe, expect, it } from "vitest";
 import type { MessageScope } from "@ftai/plugin-sdk/features";
+import { MARKETS } from "@ftai/market-data";
 import {
   formatSyncClock,
   formatSyncDateTime,
-  isSameShanghaiDay,
+  isSameMarketDay,
 } from "../src/client/lib/market-sync-status.ts";
 import zhCN from "../src/client/i18n/zh-CN.ts";
 
@@ -52,10 +53,10 @@ describe("market-sync-status 状态映射与时间格式化", () => {
     // 次日 09:00:00 UTC+8
     const nextDay = Date.UTC(2026, 10, 30, 1, 0, 0);
 
-    expect(isSameShanghaiDay(afternoon, sameDay)).toBe(true);
-    expect(isSameShanghaiDay(afternoon, nextDay)).toBe(false);
-    expect(formatSyncClock(afternoon, sameDay, scope.d)).toBe("14:32:08");
-    expect(formatSyncClock(afternoon, nextDay, scope.d)).toBe("11/29 14:32");
-    expect(formatSyncDateTime(afternoon, scope.d)).toBe("2026/11/29 14:32:08");
+    expect(isSameMarketDay(MARKETS.cn, afternoon, sameDay)).toBe(true);
+    expect(isSameMarketDay(MARKETS.cn, afternoon, nextDay)).toBe(false);
+    expect(formatSyncClock(MARKETS.cn, afternoon, sameDay, scope.d)).toBe("14:32:08");
+    expect(formatSyncClock(MARKETS.cn, afternoon, nextDay, scope.d)).toBe("11/29 14:32");
+    expect(formatSyncDateTime(MARKETS.cn, afternoon, scope.d)).toBe("2026/11/29 14:32:08");
   });
 });

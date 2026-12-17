@@ -2,12 +2,13 @@
  * 小窗盯盘的图表（方案 A）：顶栏下一张可收起的大图（分时 / 日 K），下面固定一行标的信息（名称、代码、小图、现价、涨跌幅）。
  *
  * - 点大图在分时与日 K 之间切换；悬停时底部时间轴正中两个点只做指示（左分时、右日 K）。
- * - 时间轴：分时两端标 09:30、15:00；日 K 在每月第一根 K 线上标月份。
+ * - 时间轴：分时两端标所属市场的开盘、收盘时刻（A 股 09:30、15:00）；日 K 在每月第一根 K 线上标月份。
  * - 点小图开合大图。小图收起时是分时；展开时与大图相反（大图分时则小图是最近几根日 K，大图日 K 则小图是分时）。
  * - 图都用 SVG 按归一化坐标画（preserveAspectRatio="none" + 不缩放描边），宽度随小窗伸缩，不用测量元素尺寸；
  *   刻度文字是 HTML，放在图上下各留的刻度带里，线和 K 线只画在两条带之间，不被文字压住。
  * 数据与自选页同源：分时走 useSeries（含一分钟 K 兜底与实时报价），日 K 固定前复权，均线取自技术指标接口。
  */
+import { marketStatusOf } from "./runtime.ts";
 import {
   useEffect,
   useLayoutEffect,
@@ -24,7 +25,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@ftai/plugin-sdk/app";
-import { type StockCandlestick, tradingMinuteOf } from "@ftai/market-data";
+import { marketOfSymbol, tradingMinuteOf, type MarketDefinition, type StockCandlestick } from "@ftai/market-data";
 import type { Block } from "../components/watchlist-financials.ts";
 import {
   seriesEmpty,
@@ -58,18 +59,23 @@ import {
   type MovingAverages,
 } from "../lib/mini-chart.ts";
 
-/** 悬停读数的时间与日期按交易所所在的上海时区格式化，不随本机时区变。 */
-const SHANGHAI_MINUTE: Intl.DateTimeFormatOptions = {
-    timeZone: "Asia/Shanghai",
+/** 悬停读数的时间与日期按标的所属市场的时区格式化，不随本机时区变。 */
+const minuteFormat = (timeZone: string): Intl.DateTimeFormatOptions => ({
+    timeZone,
     hour: "2-digit",
     minute: "2-digit",
     hourCycle: "h23",
-  },
-  SHANGHAI_MONTH_DAY: Intl.DateTimeFormatOptions = {
-    timeZone: "Asia/Shanghai",
+  }),
+  monthDayFormat = (timeZone: string): Intl.DateTimeFormatOptions => ({
+    timeZone,
     month: "2-digit",
     day: "2-digit",
-  };
+  });
+
+/** 当地分钟数写成 `HH:mm`（横轴两端的开盘、收盘时刻）。 */
+function clockLabel(minutes: number): string {
+  return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+}
 import { isAbortError } from "../lib/abort.ts";
 import {
   createWatchlistFormat,
@@ -205,26 +211,28 @@ export function MiniChartPanel({
     setHover(rect && rect.width > 0 ? Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)) : null);
   };
   const { symbol } = item;
+  const market = marketOfSymbol(symbol);
   const name = item.name ?? symbol;
   const intraday = useSeries(symbol, "intraday", 1, true).block;
   const daily = useDailyCandles(symbol);
   const plot = useMemo(() => {
-    if (intraday.data?.kind !== "intraday") return null;
+    if (intraday.data?.kind !== "intraday" || !market) return null;
     const reference = intradayReferenceClose(
       item.close,
       item.change,
       item.prev_close,
     );
     return intradayPlot(
+      market,
       intraday.data.points,
       reference?.toNumber() ?? null,
       showsIntradayVwap(item),
     );
-  }, [intraday.data, item.close, item.change, item.prev_close, item.type]);
+  }, [market, intraday.data, item.close, item.change, item.prev_close, item.type]);
   const rate = item.change_rate;
   const symbolText = formatWatchlistSymbol(symbol);
   // 小窗的现价、分时与日 K 的十字线读数都按品种定位数。
-  const digits = watchlistPriceDigits(item.type);
+  const digits = watchlistPriceDigits(item.symbol, item.type);
   const formatPrice = (value: string | null) => formatClose(value, digits);
   const closeText = formatPrice(item.close);
   const rateText = formatChangeRate(rate);
@@ -260,6 +268,8 @@ export function MiniChartPanel({
         >
           {kind === "intraday" ? (
             <IntradayChart
+              symbol={symbol}
+              market={market}
               plot={plot}
               status={intraday.status}
               format={formatPrice}
@@ -269,6 +279,7 @@ export function MiniChartPanel({
             />
           ) : (
             <KlineChart
+              market={market}
               candles={daily.candles}
               averages={daily.averages}
               status={daily.status}
@@ -407,6 +418,8 @@ function points(values: readonly (number | null)[], x: (index: number) => number
  * 不悬停时上刻度带右侧标今开；悬停时上刻度带换成「时间 价格 涨跌幅（相对昨收）」，并画十字线。
  */
 function IntradayChart({
+  symbol,
+  market,
   plot,
   status,
   format,
@@ -414,6 +427,9 @@ function IntradayChart({
   hover,
   open,
 }: {
+  symbol: string;
+  /** 代码所属市场；不属于已登记市场时为 null，plot 也为 null。 */
+  market: MarketDefinition | null;
   plot: IntradayPlot | null;
   status: Status;
   format: Format;
@@ -422,8 +438,8 @@ function IntradayChart({
   open: number | null;
 }) {
   const { t, d } = useMessages(),
-    marketStatus = useRuntimeSelector((state) => state.marketStatus);
-  if (!plot)
+    marketStatus = useRuntimeSelector((state) => marketStatusOf(state, symbol));
+  if (!plot || !market)
     return (
       <ChartPlaceholder
         status={status === "ready" ? "empty" : status}
@@ -441,8 +457,8 @@ function IntradayChart({
     <>
       {active !== null && price !== null ? (
         <Readout>
-          {/* 取该点所属分钟 K 的收盘时刻（向上取整到整分、午休并入 11:30），与横轴两端的 09:30、15:00 同口径 */}
-          <span>{d(tradingMinuteOf(plot.times[active]!).closeTimeMillis, SHANGHAI_MINUTE)}</span>
+          {/* 取该点所属分钟 K 的收盘时刻（向上取整到整分、两段之间并入前一段收盘），与横轴两端的开盘、收盘同口径 */}
+          <span>{d(tradingMinuteOf(market, plot.times[active]!).closeTimeMillis, minuteFormat(market.timeZone))}</span>
           <span style={{ color: colorOf(price - reference) }}>{format(String(price))}</span>
           <span style={{ color: colorOf(price - reference) }}>{formatRate((price - reference) / reference)}</span>
         </Readout>
@@ -476,10 +492,10 @@ function IntradayChart({
         ))}
         {active !== null && <VolumeCursor x={x(active)} />}
       </svg>
-      {/* 横轴按沪深 241 分钟铺满，两端就是开盘与收盘（只支持沪深） */}
+      {/* 横轴按所属市场一天的交易分钟铺满，两端就是开盘与收盘 */}
       <div className="watchlist-mini-axis-band flex shrink-0 items-center justify-between px-0.5 text-xs leading-none tabular-nums">
-        <span>09:30</span>
-        <span>15:00</span>
+        <span>{clockLabel(market.sessions[0]!.open)}</span>
+        <span>{clockLabel(market.sessions[market.sessions.length - 1]!.close)}</span>
       </div>
     </>
   );
@@ -510,6 +526,7 @@ function Candles({ candles, y, body }: { candles: readonly StockCandlestick[]; y
  * 悬停时上刻度带换成「日期 开 高 低 收 涨跌幅（相对前一根收盘，第一根没有）」，并画十字线（横线在收盘价）。
  */
 function KlineChart({
+  market,
   candles,
   averages,
   status,
@@ -517,6 +534,7 @@ function KlineChart({
   formatRate,
   hover,
 }: {
+  market: MarketDefinition | null;
   candles: readonly StockCandlestick[] | null;
   averages: MovingAverages;
   status: Status;
@@ -526,7 +544,7 @@ function KlineChart({
 }) {
   const { t, d } = useMessages();
   const range = candles ? klineRange(candles, averages) : null;
-  if (!candles || !range) return <ChartPlaceholder status={status === "ready" ? "empty" : status} />;
+  if (!candles || !range || !market) return <ChartPlaceholder status={status === "ready" ? "empty" : status} />;
   const { high, low } = range;
   const y = (value: number) => ((high - value) / (high - low)) * 100;
   const volumes = candles.map((candle) => candle.volume.toNumber());
@@ -540,7 +558,7 @@ function KlineChart({
     <>
       {active !== null && candle ? (
         <Readout>
-          <span>{d(candle.closeTimeMillis, SHANGHAI_MONTH_DAY)}</span>
+          <span>{d(candle.closeTimeMillis, monthDayFormat(market.timeZone))}</span>
           {/* 涨跌幅放在日期后面：最窄的小窗放不下四位数价格的整行时，截掉的是末尾的低、收而不是涨跌幅 */}
           {rate !== null && <span style={{ color }}>{formatRate(rate)}</span>}
           {(["open", "high", "low", "close"] as const).map((field) => (
@@ -578,7 +596,7 @@ function KlineChart({
         {active !== null && <VolumeCursor x={active + 0.5} />}
       </svg>
       <div className="watchlist-mini-axis-band relative shrink-0 text-xs leading-none tabular-nums">
-        {monthTicks(candles.map(candleTradeDate)).map(({ index, label }) => (
+        {monthTicks(candles.map((item) => candleTradeDate(market, item))).map(({ index, label }) => (
           <span
             key={index}
             className="absolute top-1/2 -translate-y-1/2"

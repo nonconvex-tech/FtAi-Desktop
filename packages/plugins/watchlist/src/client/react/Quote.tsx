@@ -1,4 +1,5 @@
 type RetryKey = "info" | "description" | "reports" | "related" | "dividends";
+import { marketStatusOf } from "./runtime.ts";
 import { Fragment, useMemo, useState, useId, type ReactNode } from "react";
 import {
   cn,
@@ -23,6 +24,7 @@ import {
   getDetailValueClass,
   parseWatchlistNumber,
   type WatchlistValueFormat,
+  watchlistLotSize,
   watchlistPriceDigits,
 } from "../lib/watchlist-format.ts";
 import { watchlistDetailColumns } from "../components/watchlist-columns.ts";
@@ -32,11 +34,12 @@ import {
 } from "../lib/watchlist-sort.ts";
 import { RelatedSortHeaderCells } from "./SortHeader.tsx";
 import {
+  marketOfSymbol,
   quoteDataTimeMillis,
   type SecurityInfo,
   type SecurityStatus,
-  type StockDescription,
-  type StockDetail,
+  type SecurityDetail,
+  type SecurityProfile,
   type FinancialReport,
   type RelatedSecurity,
   type DividendRecord,
@@ -97,7 +100,7 @@ function asideFieldRows(
     t: Translate;
     formatWatchlistValue: FormatValue;
     infoData: SecurityInfo | undefined;
-    extrasData: StockDetail | undefined;
+    extrasData: SecurityDetail | undefined;
     previousClose: number | null;
     changeRate: number | null;
   },
@@ -111,7 +114,7 @@ function asideFieldRows(
     if (typeof field !== "string") {
       const raw = extrasData?.[field.extra];
       // 委差上游按股给出，展示按手。
-      const value = field.format === "integer" ? toLots(raw) : raw?.toNumber() ?? null;
+      const value = field.format === "integer" ? toLots(raw, watchlistLotSize(infoData?.symbol)) : raw?.toNumber() ?? null;
       return {
         key: field.extra,
         label: t(`detail.aside.field.${field.extra}`),
@@ -152,7 +155,13 @@ type AsideTab = "basic" | "news" | "dividends";
 type IndicatorKey = "eps" | "bvps" | "netMargin" | "debtRatio";
 
 const RIGHT_SECTIONS: readonly SectionKey[] = ["range", "indicators", "profitChart", "disclosure", "industry"];
-const INDEX_RIGHT_SECTIONS: readonly SectionKey[] = ["range"];
+/** 右栏板块依赖的数据能力；没写的板块随基础行情，总是画。 */
+const SECTION_CAPABILITY: Partial<Record<SectionKey, "financialReports" | "profile">> = {
+  indicators: "financialReports",
+  profitChart: "financialReports",
+  disclosure: "financialReports",
+  industry: "profile",
+};
 // 右栏参考行情终端做底部 Tab：「基本」承载财务资料、简介与相关股票，「资讯」「分红」从图表底部收编过来；
 // 三个面板始终挂载、只切显示，切换 Tab 不丢资讯已加载条目与滚动位置。
 const ASIDE_TABS: readonly AsideTab[] = ["basic", "news", "dividends"];
@@ -191,8 +200,8 @@ const INDICATOR_ROWS: ReadonlyArray<{
   { key: "debtRatio", field: "debt_to_asset_ratio", label: "detail.aside.field.debtRatio", format: "percent" },
 ];
 
-const SELL_LEVELS = [5, 4, 3, 2, 1] as const;
-const BUY_LEVELS = [1, 2, 3, 4, 5] as const;
+/** 数据能力还没到（标的信息加载中）时盘口占位的档数，与 A 股一致，免得加载完成时版面跳动。 */
+const PLACEHOLDER_DEPTH_LEVELS = 5;
 /** 挂单量能微条占行宽的最大与最小百分比：最大档留出右侧数字位置，最小档保证有挂单时可见。 */
 const DEPTH_BAR_MAX_PERCENT = 56;
 const DEPTH_BAR_MIN_PERCENT = 8;
@@ -339,7 +348,11 @@ export function QuoteHeader(props: QuoteHeaderProps) {
   const { name, symbol, info } = props;
 
   const infoData = props.info.status === "ready" ? props.info.data : undefined;
-  const { formatWatchlistValue } = createWatchlistFormat(messages, watchlistPriceDigits(infoData?.type));
+  const { formatWatchlistValue } = createWatchlistFormat(
+    messages,
+    watchlistPriceDigits(infoData?.symbol, infoData?.type),
+    watchlistLotSize(infoData?.symbol),
+  );
   const displayName = infoData?.symbol_name ?? props.name;
   // 名称下的代码保留交易所后缀（601318.SH），与列表、图表里去掉后缀的代码区分开；symbol 是请求用的完整代码。
   const displaySymbol = symbol;
@@ -349,7 +362,8 @@ export function QuoteHeader(props: QuoteHeaderProps) {
     infoData?.board && SPECIAL_BOARDS.has(infoData.board)
       ? t(`detail.aside.board.${infoData.board}`)
       : null;
-  const marketStatus = useRuntimeSelector((state) => state.marketStatus);
+  const marketStatus = useRuntimeSelector((state) => marketStatusOf(state, symbol));
+  const market = marketOfSymbol(symbol);
   const statusLabel = props.securityStatus
     ? t(`detail.aside.securityStatus.${props.securityStatus}`)
     : marketStatus ? t(`detail.aside.marketStatus.${marketStatus}`) : null;
@@ -362,7 +376,7 @@ export function QuoteHeader(props: QuoteHeaderProps) {
       hour: "2-digit",
       minute: "2-digit",
       second: "2-digit",
-      timeZone: "Asia/Shanghai",
+      ...(market ? { timeZone: market.timeZone } : {}),
     });
   }
 
@@ -452,7 +466,9 @@ export function QuoteHeader(props: QuoteHeaderProps) {
                 <StatusDot tone={isLiveMarket ? "success" : "neutral"} />
                 {statusLabel ? <span>{statusLabel}</span> : null}
                 {statusLabel ? <span aria-hidden="true">·</span> : null}
-                <span className="truncate">{formatUpdatedAt(quoteDataTimeMillis(infoData.updatedAtMillis))}</span>
+                <span className="truncate">
+                  {formatUpdatedAt(market ? quoteDataTimeMillis(market, infoData.updatedAtMillis) : infoData.updatedAtMillis)}
+                </span>
               </p>
             </div>
           )}
@@ -494,7 +510,11 @@ export function MarketQuoteList({
   const messages = useMessages(),
     { t } = messages,
     infoData = info.status === "ready" ? info.data : undefined,
-    { formatWatchlistValue } = createWatchlistFormat(messages, watchlistPriceDigits(infoData?.type));
+    { formatWatchlistValue } = createWatchlistFormat(
+    messages,
+    watchlistPriceDigits(infoData?.symbol, infoData?.type),
+    watchlistLotSize(infoData?.symbol),
+  );
   const changeRate = infoData?.change_rate?.toNumber() ?? null;
   const previousClose = previousCloseOf(infoData);
   const range = useRange52w(symbol, infoData);
@@ -623,7 +643,7 @@ const INDEX_RANGE_FIELDS = [
 
 type QuotePanelProps = {
   info: Block<SecurityInfo>;
-  detail: Block<StockDetail>;
+  detail: Block<SecurityDetail>;
   stacked?: boolean;
 } & { onRetry(): void };
 /** 标签不截断：栏太窄放不下「标签 数值」时，数值折到下一行靠右，而不是把标签截成「52...」。 */
@@ -651,12 +671,22 @@ export function QuotePanel(props: QuotePanelProps) {
 
   const infoData = props.info.status === "ready" ? props.info.data : undefined;
   // 挂单档位价、开高低、涨跌停与 52 周区间都按品种定位数（ETF 三位）。
-  const { formatWatchlistValue } = createWatchlistFormat(messages, watchlistPriceDigits(infoData?.type));
+  const { formatWatchlistValue } = createWatchlistFormat(
+    messages,
+    watchlistPriceDigits(infoData?.symbol, infoData?.type),
+    watchlistLotSize(infoData?.symbol),
+  );
   const extrasData =
     props.detail.status === "ready" ? props.detail.data : undefined;
   const changeRate = infoData?.change_rate?.toNumber() ?? null;
   const previousClose = previousCloseOf(infoData);
-  // 指数没有挂单、涨跌停、换手与个股估值：盘口与估值两段整段不画，成交一段换成 INDEX_FIELDS（三处共用本组件，一并生效）。
+  // 盘口与估值两段按数据能力画：没有盘口（如 A 股指数）不画盘口，没有估值不画估值；能力还没到时两段都画出占位。
+  // 两段都没有时只剩成交一段。成交字段按标的类型取：指数没有换手与个股字段，换成 INDEX_FIELDS（三处共用本组件，一并生效）。
+  const capabilities = infoData?.capabilities;
+  const showDepth = capabilities ? capabilities.orderBookLevels > 0 : true;
+  const showValuation = capabilities ? capabilities.valuation : true;
+  const onlyTrade = !showDepth && !showValuation;
+  const depthLevels = capabilities?.orderBookLevels ?? PLACEHOLDER_DEPTH_LEVELS;
   const isIndex = infoData?.type === "index";
   const withRange = isIndex && !stacked;
   const range = useRange52w(infoData?.symbol ?? "", infoData, withRange);
@@ -683,13 +713,13 @@ export function QuotePanel(props: QuotePanelProps) {
 
   function depthRows(side: "asks" | "bids", levels: readonly number[]) {
     return levels.map((level) => {
-      // bids/asks 都从一档起（[0] 为买一/卖一）；卖盘自上而下的倒序已由 SELL_LEVELS 表达，这里不能再倒一次。
+      // bids/asks 都从一档起（[0] 为买一/卖一）；卖盘自上而下的倒序已由传入的档位顺序表达，这里不能再倒一次。
       const entry = extrasData?.[side]?.[level - 1];
       const price = entry?.price?.toNumber() ?? null;
       // 挂单列按偏好显示挂单金额（价格 × 股数，单位元）或挂单量（手），紧凑记数取整，如「296万」。
       const amount =
         depthMeasure === "volume"
-          ? toLots(entry?.volume)
+          ? toLots(entry?.volume, watchlistLotSize(infoData?.symbol))
           : entry?.price && entry.volume
             ? entry.price.mul(entry.volume).toNumber()
             : null;
@@ -715,8 +745,10 @@ export function QuotePanel(props: QuotePanelProps) {
   }
 
   // 十档挂单统一按最大挂单金额归一化，右侧铺极轻红/绿量能微条，不增行高也不影响列对齐。
-  const askRows = depthRows("asks", SELL_LEVELS);
-  const bidRows = depthRows("bids", BUY_LEVELS);
+  // 卖盘自上而下从卖 N 到卖一，买盘从买一到买 N。
+  const buyLevels = Array.from({ length: depthLevels }, (_, index) => index + 1);
+  const askRows = depthRows("asks", [...buyLevels].reverse());
+  const bidRows = depthRows("bids", buyLevels);
   const maxDepthAmount = Math.max(
     0,
     ...askRows.map((row) => row.rawAmount ?? 0),
@@ -750,10 +782,10 @@ export function QuotePanel(props: QuotePanelProps) {
           <div
             className={cn(
               "min-w-0",
-              stacked || isIndex ? undefined : "@min-[18rem]:grid @min-[18rem]:grid-cols-[4fr_3fr]",
+              stacked || !showDepth ? undefined : "@min-[18rem]:grid @min-[18rem]:grid-cols-[4fr_3fr]",
             )}
           >
-            {!isIndex && (
+            {showDepth && (
               <section
                 aria-label={t("detail.aside.sections.depth")}
                 className={cn(
@@ -802,14 +834,14 @@ export function QuotePanel(props: QuotePanelProps) {
             <div
               className={cn(
                 "min-w-0 border-border-subtle",
-                !stacked && !isIndex && "@min-[18rem]:border-l",
+                !stacked && showDepth && "@min-[18rem]:border-l",
               )}
             >
               <section
                 aria-label={t("detail.aside.sections.trade")}
                 className={cn(
                   "min-w-0 border-border-subtle px-2.5 py-2",
-                  !isIndex && "border-b",
+                  showValuation && "border-b",
                 )}
               >
                 {stacked && (
@@ -822,10 +854,10 @@ export function QuotePanel(props: QuotePanelProps) {
                 <dl
                   className={cn(
                     "watchlist-aside-quote grid text-xs leading-4.5 tabular-nums",
-                    // 个股详情里指数只剩这一段，按产品要求排成一列。
-                    !stacked && !isIndex
+                    // 个股详情里只剩这一段时（如 A 股指数），按产品要求排成一列。
+                    !stacked && showDepth
                       ? AUTO_FIT_GRID
-                      : stacked && isIndex
+                      : stacked && onlyTrade
                         ? "grid-cols-1"
                         : "grid-cols-2 gap-x-5",
                   )}
@@ -838,7 +870,7 @@ export function QuotePanel(props: QuotePanelProps) {
                   ))}
                 </dl>
               </section>
-              {!isIndex && (
+              {showValuation && (
                 <section
                   aria-label={t("detail.aside.sections.valuation")}
                   className="min-w-0 px-2.5 py-2"
@@ -874,8 +906,8 @@ type DetailAsideProps = {
   symbol: string;
   name: string;
   info: Block<SecurityInfo>;
-  detail: Block<StockDetail>;
-  description: Block<StockDescription>;
+  detail: Block<SecurityDetail>;
+  description: Block<SecurityProfile>;
   reports: Block<FinancialReport[]>;
   related: Block<RelatedSecurity[]>;
   dividends: Block<DividendRecord[]>;
@@ -894,7 +926,11 @@ function DetailAsideBody(props: DetailAsideProps) {
 
   const { runtime, ui, logger } = useEnvironment();
   const { formatChangeRate, formatClose, formatWatchlistValue } =
-    createWatchlistFormat(messages, watchlistPriceDigits(props.info.data?.type));
+    createWatchlistFormat(
+      messages,
+      watchlistPriceDigits(props.info.data?.symbol, props.info.data?.type),
+      watchlistLotSize(props.info.data?.symbol),
+    );
 
   const [asideTab, setAsideTab] = useState<AsideTab>("basic");
   const asideTabsId = `watchlist-aside-${useId()}`;
@@ -914,8 +950,9 @@ function DetailAsideBody(props: DetailAsideProps) {
     [props.related.data, relatedSort],
   );
   const isIndex = infoData?.type === "index";
-  // 指数没有分红：不给「分红」Tab；停在分红时按「基本」显示。
-  const asideTabs = isIndex ? ASIDE_TABS.filter((tab) => tab !== "dividends") : ASIDE_TABS;
+  const capabilities = infoData?.capabilities;
+  // 没有分红资料（如 A 股指数）：不给「分红」Tab；停在分红时按「基本」显示。能力还没到时照常给出。
+  const asideTabs = capabilities && !capabilities.dividends ? ASIDE_TABS.filter((tab) => tab !== "dividends") : ASIDE_TABS;
   const currentTab = asideTabs.includes(asideTab) ? asideTab : "basic";
   const displayName = infoData?.symbol_name ?? props.name;
   const displaySymbol = formatWatchlistSymbol(infoData?.symbol ?? props.symbol);
@@ -1128,13 +1165,13 @@ function DetailAsideBody(props: DetailAsideProps) {
     return `${asideTabsId}-${tab}-panel`;
   }
 
-  /** `YYYY-MM-DD` 被 Date 解析为 UTC 零点，必须按上海时区输出，否则西半球会显示成前一天。 */
+  /** `YYYY-MM-DD` 被 Date 解析为 UTC 零点，必须按 UTC 输出，否则西半球会显示成前一天。 */
   function formatPeriod(value: string): string {
     return d(new Date(value), {
       year: "numeric",
       month: "2-digit",
       day: "2-digit",
-      timeZone: "Asia/Shanghai",
+      timeZone: "UTC",
     });
   }
 
@@ -1146,7 +1183,10 @@ function DetailAsideBody(props: DetailAsideProps) {
     });
   }
 
-  const rightSections = isIndex ? INDEX_RIGHT_SECTIONS : RIGHT_SECTIONS;
+  // 财务指标、利润柱图与披露来自财报，行业来自基础信息：没有这份资料（如 A 股指数）的板块不画；能力还没到时都画出占位。
+  const rightSections = RIGHT_SECTIONS.filter((section) =>
+    !capabilities || SECTION_CAPABILITY[section] === undefined || capabilities[SECTION_CAPABILITY[section]],
+  );
 
   return (
     <Fragment>

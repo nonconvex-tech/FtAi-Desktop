@@ -1,4 +1,10 @@
-import { STOCK_SHARES_PER_LOT, type StockCandlestick, type StockIntradayPoint, tradingMinuteOf } from "@ftai/market-data";
+import { MARKETS, type StockCandlestick, type StockIntradayPoint, tradingMinuteOf } from "@ftai/market-data";
+
+/**
+ * 共用图表目前只按 A 股的交易时段、时区与每手股数画：SDK 的 StockChart 还没有带上标的所属市场。
+ * 带上市场之前，这里的轴、午休压缩与单位换算都按 A 股。
+ */
+const CHART_MARKET = MARKETS.cn;
 import Decimal from "decimal.js";
 
 export type StockCandleChartData = {
@@ -264,7 +270,7 @@ export function calculateCandlestickAveragePrice(
 ): Decimal | null {
   if (!candle.turnover.isFinite() || candle.turnover.lt(0)
     || !candle.volume.isFinite() || candle.volume.lte(0)) return null;
-  const result = candle.turnover.div(candle.volume.mul(STOCK_SHARES_PER_LOT));
+  const result = candle.turnover.div(candle.volume.mul(CHART_MARKET.lotSize));
   return result.isFinite() ? result : null;
 }
 
@@ -288,7 +294,7 @@ export function calculateTurnoverRate(
 ): Decimal | null {
   if (!volumeLots.isFinite() || volumeLots.lt(0) || !floatShares
     || !floatShares.isFinite() || floatShares.lte(0)) return null;
-  const result = volumeLots.mul(STOCK_SHARES_PER_LOT).div(floatShares);
+  const result = volumeLots.mul(CHART_MARKET.lotSize).div(floatShares);
   return result.isFinite() ? result : null;
 }
 
@@ -629,7 +635,7 @@ export function calculateIntradayVwap(
     if (invalid) return null;
     amount = amount.plus(point.turnover);
     volumeLots = volumeLots.plus(point.volume);
-    return volumeLots.isZero() ? null : amount.div(volumeLots.mul(STOCK_SHARES_PER_LOT));
+    return volumeLots.isZero() ? null : amount.div(volumeLots.mul(CHART_MARKET.lotSize));
   });
 }
 
@@ -1199,7 +1205,7 @@ export function calculateIntradayMacd(
   assumeSorted = false,
 ): StockIndicatorLine[] {
   const ordered = assumeSorted ? points : normalizeIntradayPoints(points);
-  const tradingIndices = ordered.flatMap((point, index) => tradingMinuteOf(point.timeMillis).slot > 0 ? [index] : []);
+  const tradingIndices = ordered.flatMap((point, index) => tradingMinuteOf(CHART_MARKET, point.timeMillis).slot > 0 ? [index] : []);
   return calculateMacd(tradingIndices.map((index) => ordered[index]!.price.toNumber())).map((line) => {
     const values = Array<number | null>(ordered.length).fill(null);
     tradingIndices.forEach((index, position) => { values[index] = line.values[position] ?? null; });
@@ -1237,7 +1243,7 @@ function calculateKdj(candles: readonly StockCandlestick[]): StockIndicatorLine[
 function intradayIndicatorCandles(candles: readonly StockCandlestick[]): StockCandlestick[] {
   return [...candles]
     .sort((left, right) => left.closeTimeMillis - right.closeTimeMillis)
-    .filter((candle) => tradingMinuteOf(candle.closeTimeMillis).slot > 0);
+    .filter((candle) => tradingMinuteOf(CHART_MARKET, candle.closeTimeMillis).slot > 0);
 }
 
 export function calculateIntradayIndicatorLines(
@@ -1267,7 +1273,7 @@ export function alignIntradayIndicatorLines(
   return lines.map((line) => ({
     ...line,
     values: points.map((point) => {
-      const index = candleIndexByTime.get(tradingMinuteOf(point.timeMillis).closeTimeMillis);
+      const index = candleIndexByTime.get(tradingMinuteOf(CHART_MARKET, point.timeMillis).closeTimeMillis);
       return index === undefined ? null : line.values[index] ?? null;
     }),
   }));
@@ -1304,7 +1310,7 @@ export function calculateIntradayVolumeRatios(
   };
   const baseDays = new Map<number, { total: number; complete: boolean }>();
   for (const point of basePoints) {
-    const minute = tradingMinuteOf(point.timeMillis);
+    const minute = tradingMinuteOf(CHART_MARKET, point.timeMillis);
     const day = baseDays.get(minute.dayStartMillis) ?? { total: 0, complete: false };
     day.total += volumeOf(point);
     day.complete ||= minute.slot <= OPENING_BAR_SLOT;
@@ -1320,7 +1326,7 @@ export function calculateIntradayVolumeRatios(
   let total = 0;
   let perMinute = 0;
   for (const point of points) {
-    const minute = tradingMinuteOf(point.timeMillis);
+    const minute = tradingMinuteOf(CHART_MARKET, point.timeMillis);
     if (minute.dayStartMillis !== dayStart) {
       dayStart = minute.dayStartMillis;
       total = 0;

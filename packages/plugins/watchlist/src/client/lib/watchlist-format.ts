@@ -1,5 +1,5 @@
 import type { MessageScope } from "@ftai/plugin-sdk/features";
-import { STOCK_SHARES_PER_LOT } from "@ftai/market-data";
+import { marketOfSymbol, priceDecimalsOf } from "@ftai/market-data";
 
 export type WatchlistValueFormat =
   | "number"
@@ -10,12 +10,18 @@ export type WatchlistValueFormat =
   | "lots";
 
 /**
- * 报价位数按品种取交易所的最小报价单位：ETF 0.001 元显示三位，其余（A 股、指数点位等）两位。
+ * 报价位数按所属市场与品种取交易所的最小报价单位（见市场注册表的 priceDecimals，如 A 股 ETF 0.001 元显示三位）。
  * 接口给的是去掉末尾 0 的十进制串（如 ETF 的 2.32），位数不足时由这里补零；复权价、均价等算出来的值在这里舍入。
- * 只认 `type === "etf"`：LOF、转债等品种暂按两位，需要时在这里加。
+ * 代码不属于已登记市场时按两位。
  */
-export function watchlistPriceDigits(type: unknown): 2 | 3 {
-  return type === "etf" ? 3 : 2;
+export function watchlistPriceDigits(symbol: string | null | undefined, type: unknown): number {
+  const market = symbol ? marketOfSymbol(symbol) : null;
+  return market ? priceDecimalsOf(market, typeof type === "string" ? type : null) : 2;
+}
+
+/** 代码所属市场的每手股数；不属于已登记市场时为 1，成交量直接按股显示。 */
+export function watchlistLotSize(symbol: string | null | undefined): number {
+  return (symbol ? marketOfSymbol(symbol)?.lotSize : undefined) ?? 1;
 }
 
 export function parseWatchlistNumber(value: unknown): number | null {
@@ -25,10 +31,10 @@ export function parseWatchlistNumber(value: unknown): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-/** 自选列表与详情接口的成交量原始单位是股，统一换算为手。 */
-export function toWatchlistLots(value: unknown): number | null {
+/** 自选列表与详情接口的成交量原始单位是股，按所属市场的每手股数换算为手。 */
+export function toWatchlistLots(value: unknown, lotSize: number): number | null {
   const parsed = parseWatchlistNumber(value);
-  return parsed === null ? null : Math.trunc(parsed / STOCK_SHARES_PER_LOT);
+  return parsed === null ? null : Math.trunc(parsed / lotSize);
 }
 
 export type WatchlistDetailColorRule =
@@ -96,11 +102,13 @@ export function getWatchlistHeatTier(
 
 /**
  * 自选各列表预设共用的行情数值格式化；缺失值统一显示占位符，不阻塞整张列表。
- * priceDigits 是价格的缺省位数：单个标的的详情传 watchlistPriceDigits(info.type)，列表逐行按品种在调用时传。
+ * priceDigits 与 lotSize 是价格位数与每手股数的缺省值：单个标的的详情按它的代码与品种传
+ * （watchlistPriceDigits、watchlistLotSize），列表逐行在调用时传。
  */
 export function createWatchlistFormat(
   { t, n }: Pick<MessageScope, "t" | "n">,
   defaultPriceDigits: number = 2,
+  defaultLotSize: number = 1,
 ) {
   function formatChangeRate(rate: number | null): string {
     if (rate === null) return t("detail.placeholder");
@@ -130,6 +138,7 @@ export function createWatchlistFormat(
     format: WatchlistValueFormat,
     signed = false,
     priceDigits = defaultPriceDigits,
+    lotSize = defaultLotSize,
   ): string {
     const parsed = parseWatchlistNumber(value);
     if (parsed === null) return t("detail.placeholder");
@@ -143,7 +152,7 @@ export function createWatchlistFormat(
       });
     }
     if (format === "lots") {
-      return n(toWatchlistLots(parsed)!, {
+      return n(toWatchlistLots(parsed, lotSize)!, {
         notation: "compact",
         minimumFractionDigits: 2,
         maximumFractionDigits: 2,

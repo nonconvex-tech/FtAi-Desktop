@@ -515,7 +515,7 @@ function MiniQuotes({
                     <span
                       className={`truncate text-right ${getChangeRateClass(item.change_rate)}`}
                     >
-                      {formatClose(item.close, watchlistPriceDigits(item.type))}
+                      {formatClose(item.close, watchlistPriceDigits(item.symbol, item.type))}
                     </span>
                     <span
                       className={`truncate text-right ${getChangeRateClass(item.change_rate)}`}
@@ -602,7 +602,7 @@ function IndexBar() {
               <div className="truncate text-muted-foreground">{name}</div>
               <div className={`truncate ${getChangeRateClass(rate)}`}>
                 {info?.close
-                  ? formatClose(info.close.toString(), watchlistPriceDigits(info.type))
+                  ? formatClose(info.close.toString(), watchlistPriceDigits(info.symbol, info.type))
                   : t("detail.placeholder")}
               </div>
               <div className={`truncate ${getChangeRateClass(rate)}`}>
@@ -902,7 +902,7 @@ function IndexCell({ symbol, infos, cell }: { symbol: string; infos: MarketQuote
     >
       <span className="w-full truncate">{info?.symbol_name ?? symbol}</span>
       <span className={`w-full truncate ${getChangeRateClass(rate)}`}>
-        {formatClose(info?.close?.toString() ?? null, watchlistPriceDigits(info?.type))}
+        {formatClose(info?.close?.toString() ?? null, watchlistPriceDigits(info?.symbol, info?.type))}
       </span>
       <span
         className={`flex w-full justify-center gap-1.5 truncate text-xs ${getChangeRateClass(rate)}`}
@@ -912,7 +912,7 @@ function IndexCell({ symbol, infos, cell }: { symbol: string; infos: MarketQuote
             info?.change?.toString() ?? null,
             "price",
             true,
-            watchlistPriceDigits(info?.type),
+            watchlistPriceDigits(info?.symbol, info?.type),
           )}
         </span>
         <span>{formatWatchlistValue(rate, "percent", true)}</span>

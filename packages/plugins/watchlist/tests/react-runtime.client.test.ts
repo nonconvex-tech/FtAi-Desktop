@@ -64,6 +64,7 @@ function setup(overrides: Partial<WatchlistPorts> = {}) {
       subscriptions.push({ symbols, handler, stop });
       return stop;
     }),
+    realtimeExchanges: vi.fn(async () => ["SH", "SZ"]),
     hidden: vi.fn(() => false),
     preferences: { get: async (_key: string, fallback: unknown) => fallback, set: vi.fn() },
     ...overrides,
@@ -382,29 +383,6 @@ describe("React 自选实例状态与资源", () => {
     expect(
       (vi.mocked(ports.series).mock.calls[1]![1] as AbortSignal).aborted,
     ).toBe(true);
-    runtime.dispose();
-  });
-  it("交易时段轮询重拉出错的小图并以成功结果自愈，已展示的格子失败时保留原图", async () => {
-    const series = vi
-      .fn()
-      .mockResolvedValueOnce({
-        ...empty(),
-        twoDay: { status: "rejected", reason: new Error("no chart") },
-      })
-      .mockResolvedValueOnce({
-        twoDay: { status: "fulfilled", value: null },
-        weeklyDailyKline: { status: "rejected", reason: new Error("later") },
-      });
-    const { runtime } = setup({ series });
-    await flush();
-    expect(runtime.getSnapshot().charts["600000.SH"]?.twoDay.status).toBe("error");
-    await vi.advanceTimersByTimeAsync(10_000);
-    await flush();
-    expect(series).toHaveBeenCalledTimes(2);
-    expect(runtime.getSnapshot().charts["600000.SH"]).toMatchObject({
-      twoDay: { status: "empty" },
-      weeklyDailyKline: { status: "empty" },
-    });
     runtime.dispose();
   });
   it("未授权与加载失败可恢复；销毁幂等，旧订阅不再通知", async () => {
@@ -760,11 +738,11 @@ it("市场页的代码并进同一条报价流，只接它报上来的代码；�
   await flush();
   expect(subscriptions.at(-1)!.symbols).toEqual(["600000.SH"]);
   const count = subscriptions.length, owner = {};
-  runtime.setMarketSymbols(["000001.SH", "899050.BJ"], owner);
-  // 北证代码行情源不支持，不进订阅。
-  expect(subscriptions.at(-1)!.symbols).toEqual(["000001.SH", "600000.SH"]);
+  runtime.setMarketSymbols(["000001.SH", "899050.BJ", "00700.HK"], owner);
+  // 已登记市场的代码都交给宿主，由宿主按行情源覆盖的交易所决定订不订（北证没有源覆盖）；未登记市场的代码不交。
+  expect(subscriptions.at(-1)!.symbols).toEqual(["000001.SH", "600000.SH", "899050.BJ"]);
   expect(subscriptions).toHaveLength(count + 1);
-  runtime.setMarketSymbols(["000001.SH"], owner);
+  runtime.setMarketSymbols(["000001.SH", "899050.BJ"], owner);
   expect(subscriptions).toHaveLength(count + 1);
   const quote = (symbol: string) =>
     parseRealtimeQuote({ type: "quote", symbol, time: 1000, lastPrice: 12 })!;

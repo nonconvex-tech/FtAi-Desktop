@@ -3,10 +3,10 @@ import { act, createElement as h } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import Decimal from 'decimal.js'
-import { parseSecurityInfo, type SecurityInfo, type StockDescription, type StockDetail } from '@ftai/market-data'
+import { MARKETS, parseSecurityInfo, type SecurityDetail, type SecurityInfo, type SecurityProfile } from '@ftai/market-data'
 import type { RealtimeQuote } from '../src/client/lib/realtime-quote.ts'
 import { useSecurity, EnvironmentContext, type Environment } from '../src/client/react/context.tsx'
-const market = { loadSecurityInfo: vi.fn(), loadStockDetail: vi.fn(), loadStockDescription: vi.fn() }
+const market = { loadSecurityInfo: vi.fn(), loadSecurityDetail: vi.fn(), loadSecurityProfile: vi.fn() }
 const views: { render(): Promise<void>; dispose(): Promise<void> }[] = []
 afterEach(async () => { for (const view of views.splice(0)) await view.dispose() })
 async function renderSecurity(symbol: () => string) {
@@ -39,6 +39,17 @@ function securityInfo(symbol: string, close: string, updatedAtMillis = 1_780_000
   return parseSecurityInfo({
     ...Object.fromEntries(NUMERIC_FIELDS.map((key) => [key, null])),
     type: 'stock',
+    market: 'cn',
+    capabilities: {
+      intraday: true,
+      candlestick_intervals: ['Minute', 'Minute5', 'Day', 'Week', 'Month'],
+      order_book_levels: 5,
+      valuation: true,
+      profile: true,
+      financial_reports: true,
+      dividends: true,
+      related: true,
+    },
     symbol,
     symbol_id: symbol,
     symbol_name: symbol,
@@ -49,7 +60,7 @@ function securityInfo(symbol: string, close: string, updatedAtMillis = 1_780_000
   })
 }
 
-function stockDetail(): StockDetail {
+function securityDetail(): SecurityDetail {
   return {
     bids: [{ price: new Decimal('12.00'), volume: new Decimal(100) }],
     asks: [{ price: new Decimal('12.01'), volume: new Decimal(100) }],
@@ -61,13 +72,14 @@ function stockDetail(): StockDetail {
   }
 }
 
-function stockDescription(industry: string): StockDescription {
+function securityProfile(industry: string): SecurityProfile {
   return { status: null, industry, marginable: null, listingDate: null }
 }
 
 function quote(symbol: string, timeMillis: number): RealtimeQuote {
   return {
     symbol,
+    market: MARKETS.cn,
     timeMillis,
     price: new Decimal('12.34'),
     prevClose: null,
@@ -102,11 +114,11 @@ beforeEach(() => {
 
 test('基础行情先到先显示，实时详情与基础信息各自到达后再补上', async () => {
   const info = deferred<SecurityInfo | null>()
-  const detail = deferred<StockDetail | null>()
-  const description = deferred<StockDescription | null>()
+  const detail = deferred<SecurityDetail | null>()
+  const description = deferred<SecurityProfile | null>()
   market.loadSecurityInfo.mockReturnValue(info.promise)
-  market.loadStockDetail.mockReturnValue(detail.promise)
-  market.loadStockDescription.mockReturnValue(description.promise)
+  market.loadSecurityDetail.mockReturnValue(detail.promise)
+  market.loadSecurityProfile.mockReturnValue(description.promise)
   const state = await renderSecurity(() => '600000.SH')
   expect(state.info.status).toBe('loading')
   expect(state.detail.status).toBe('loading')
@@ -117,12 +129,12 @@ test('基础行情先到先显示，实时详情与基础信息各自到达后�
   expect(state.detail.status).toBe('loading')
   expect(state.description.status).toBe('loading')
 
-  description.resolve(stockDescription('银行'))
+  description.resolve(securityProfile('银行'))
   await flush()
   expect(state.description.data?.industry).toBe('银行')
   expect(state.detail.status).toBe('loading')
 
-  detail.resolve(stockDetail())
+  detail.resolve(securityDetail())
   await flush()
   expect(state.detail.data?.volumeRatio?.toString()).toBe('0.8')
   await state.dispose()
@@ -130,8 +142,8 @@ test('基础行情先到先显示，实时详情与基础信息各自到达后�
 
 test('指数等没有 FTShare 资料的标的：两块按没有数据处理', async () => {
   market.loadSecurityInfo.mockResolvedValue(securityInfo('000001.SH', '3000'))
-  market.loadStockDetail.mockResolvedValue(null)
-  market.loadStockDescription.mockResolvedValue(null)
+  market.loadSecurityDetail.mockResolvedValue(null)
+  market.loadSecurityProfile.mockResolvedValue(null)
   const state = await renderSecurity(() => '000001.SH')
   await flush()
   expect(state.detail).toEqual({ status: 'empty' })
@@ -141,18 +153,18 @@ test('指数等没有 FTShare 资料的标的：两块按没有数据处理', as
 
 test('换标的后旧标的的迟到结果不写回', async () => {
   const oldInfo = deferred<SecurityInfo | null>()
-  const oldDescription = deferred<StockDescription | null>()
+  const oldDescription = deferred<SecurityProfile | null>()
   market.loadSecurityInfo.mockReturnValueOnce(oldInfo.promise).mockResolvedValueOnce(securityInfo('600036.SH', '40.00'))
-  market.loadStockDetail.mockResolvedValue(stockDetail())
-  market.loadStockDescription.mockReturnValueOnce(oldDescription.promise).mockResolvedValueOnce(stockDescription('银行'))
+  market.loadSecurityDetail.mockResolvedValue(securityDetail())
+  market.loadSecurityProfile.mockReturnValueOnce(oldDescription.promise).mockResolvedValueOnce(securityProfile('银行'))
   let symbol = '600000.SH'
   const state = await renderSecurity(() => symbol)
 
   symbol = '600036.SH'
   await flush()
-  expect(market.loadStockDescription.mock.calls[0]![1].aborted).toBe(true)
+  expect(market.loadSecurityProfile.mock.calls[0]![1].aborted).toBe(true)
   oldInfo.resolve(securityInfo('600000.SH', '12.00'))
-  oldDescription.resolve(stockDescription('旧行业'))
+  oldDescription.resolve(securityProfile('旧行业'))
   await flush()
   expect(state.info.data?.symbol).toBe('600036.SH')
   expect(state.description.data?.industry).toBe('银行')
@@ -161,8 +173,8 @@ test('换标的后旧标的的迟到结果不写回', async () => {
 
 test('基础信息失败只影响它自己，重试只重发基础信息', async () => {
   market.loadSecurityInfo.mockResolvedValue(securityInfo('600000.SH', '12.00'))
-  market.loadStockDetail.mockResolvedValue(stockDetail())
-  market.loadStockDescription.mockRejectedValueOnce(new Error('timeout')).mockResolvedValueOnce(stockDescription('银行'))
+  market.loadSecurityDetail.mockResolvedValue(securityDetail())
+  market.loadSecurityProfile.mockRejectedValueOnce(new Error('timeout')).mockResolvedValueOnce(securityProfile('银行'))
   const state = await renderSecurity(() => '600000.SH')
   await flush()
   expect(state.info.status).toBe('ready')
@@ -173,14 +185,14 @@ test('基础信息失败只影响它自己，重试只重发基础信息', async
   await flush()
   expect(state.description.data?.industry).toBe('银行')
   expect(market.loadSecurityInfo).toHaveBeenCalledTimes(1)
-  expect(market.loadStockDetail).toHaveBeenCalledTimes(1)
+  expect(market.loadSecurityDetail).toHaveBeenCalledTimes(1)
   await state.dispose()
 })
 
 test('实时报价叠加到基础行情与盘口，比拉到的标的信息旧的报价不替换盘口', async () => {
   market.loadSecurityInfo.mockResolvedValue(securityInfo('600000.SH', '12.00', 1_780_000_000_500))
-  market.loadStockDetail.mockResolvedValue(stockDetail())
-  market.loadStockDescription.mockResolvedValue(stockDescription('银行'))
+  market.loadSecurityDetail.mockResolvedValue(securityDetail())
+  market.loadSecurityProfile.mockResolvedValue(securityProfile('银行'))
   const state = await renderSecurity(() => '600000.SH')
   await flush()
 
@@ -202,10 +214,10 @@ test('实时报价叠加到基础行情与盘口，比拉到的标的信息旧�
 
 test('股票实时详情失败时，实时报价仍可兜底显示五档与委差，后续轮询可自愈补齐扩展字段', async () => {
   market.loadSecurityInfo.mockResolvedValue(securityInfo('600000.SH', '12.00', 1_780_000_000_500))
-  market.loadStockDetail
+  market.loadSecurityDetail
     .mockRejectedValueOnce(new Error('502'))
-    .mockResolvedValueOnce(stockDetail())
-  market.loadStockDescription.mockResolvedValue(stockDescription('银行'))
+    .mockResolvedValueOnce(securityDetail())
+  market.loadSecurityProfile.mockResolvedValue(securityProfile('银行'))
   const state = await renderSecurity(() => '600000.SH')
   await flush()
   expect(state.detail).toEqual({ status: 'error' })
@@ -236,10 +248,10 @@ test('重试基础行情时一并重拉失败的股票详情，但不重复请�
   market.loadSecurityInfo
     .mockRejectedValueOnce(new Error('502'))
     .mockResolvedValueOnce(securityInfo('600000.SH', '12.00'))
-  market.loadStockDetail
+  market.loadSecurityDetail
     .mockRejectedValueOnce(new Error('502'))
-    .mockResolvedValueOnce(stockDetail())
-  market.loadStockDescription.mockResolvedValue(stockDescription('银行'))
+    .mockResolvedValueOnce(securityDetail())
+  market.loadSecurityProfile.mockResolvedValue(securityProfile('银行'))
   const state = await renderSecurity(() => '600000.SH')
   await flush()
   expect(state.info.status).toBe('error')
@@ -254,6 +266,6 @@ test('重试基础行情时一并重拉失败的股票详情，但不重复请�
   // 详情已就绪后再触发 retryInfo，不重复拉取详情
   await state.retryInfo()
   await flush()
-  expect(market.loadStockDetail).toHaveBeenCalledTimes(2)
+  expect(market.loadSecurityDetail).toHaveBeenCalledTimes(2)
   await state.dispose()
 })

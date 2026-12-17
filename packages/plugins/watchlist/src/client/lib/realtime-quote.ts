@@ -1,8 +1,9 @@
 import {
   minuteCandleIndex,
+  parseMarketSymbol,
+  type MarketDefinition,
   type OrderLevel,
   type SecurityInfo,
-  STOCK_SHARES_PER_LOT,
   type StockCandleAdjust,
   type StockCandlestick,
   type StockInterval,
@@ -22,8 +23,10 @@ import type { WatchlistItem } from "../services/watchlist-api.ts";
  */
 
 export interface RealtimeQuote {
-  /** 与自选一致的代码形态，如 `600000.SH`。 */
+  /** 与自选一致的代码形态（短后缀），如 `600000.SH`。 */
   symbol: string;
+  /** 代码所属市场：并入图表时按它的交易时段定位分钟，成交量按它的每手股数换算。 */
+  market: MarketDefinition;
   timeMillis: number;
   price: Decimal | null;
   prevClose: Decimal | null;
@@ -41,30 +44,6 @@ export interface RealtimeQuote {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-const REALTIME_SYMBOL_PATTERN = /^\d{6}\.(SH|SZ)$/;
-
-/**
- * 行情源只支持沪深两市；一次订阅里混入任何不支持的代码，整个订阅都会被拒，
- * 所以北交所、港股等代码必须在这里剔除，继续走拉取。
- */
-export function isRealtimeSymbol(symbol: string): boolean {
-  return REALTIME_SYMBOL_PATTERN.test(symbol);
-}
-
-const EXCHANGE_SUFFIX: Record<string, string> = {
-  XSHG: "SH",
-  XSHE: "SZ",
-  SH: "SH",
-  SZ: "SZ",
-};
-
-/** 行情源回推的是 `600000.XSHG` 形态，换回自选使用的 `600000.SH`。 */
-function toWatchlistSymbol(symbol: string): string | null {
-  const [code, suffix] = symbol.split(".");
-  const exchange = suffix ? EXCHANGE_SUFFIX[suffix.toUpperCase()] : undefined;
-  return code && exchange ? `${code}.${exchange}` : null;
 }
 
 /** 上游未提供的数值填 0，价格与成交量为 0 时一律按缺失处理，不覆盖拉取值。 */
@@ -89,10 +68,11 @@ export function parseRealtimeQuote(value: unknown): RealtimeQuote | null {
     typeof value.symbol !== "string"
   )
     return null;
-  const symbol = toWatchlistSymbol(value.symbol);
+  // 行情源回推的是 `600000.XSHG` 形态，按市场注册表换回自选使用的短后缀；不属于已登记市场的丢弃
+  const parsed = parseMarketSymbol(value.symbol);
   const time = value.time;
   if (
-    !symbol ||
+    !parsed ||
     typeof time !== "number" ||
     !Number.isSafeInteger(time) ||
     time <= 0
@@ -102,9 +82,10 @@ export function parseRealtimeQuote(value: unknown): RealtimeQuote | null {
   const price = positiveDecimal(value.lastPrice);
   // 沪市指数的推送按手计量，其余标的（含深市指数、沪市个股）与拉取接口一样按股计；不换算的话，
   // 推送与 10 秒一次的轮询交替覆盖，成交量来回跳 100 倍。2026-11-05 盘中实测 26 个沪市指数皆如此。
+  // 这是行情源的单位问题，应由行情源统一成股后去掉这里的特判。
   const volume = positiveDecimal(value.totalVolume)?.mul(
     value.exchange === "sse" && value.securityType === "index"
-      ? STOCK_SHARES_PER_LOT
+      ? parsed.market.lotSize
       : 1,
   ) ?? null;
   // 深市盘后定价的帧没有最新价，累计量额与盘口都只属于盘后定价，盖上去全天成交就只剩几百手，整条丢弃。
@@ -120,7 +101,8 @@ export function parseRealtimeQuote(value: unknown): RealtimeQuote | null {
     typeof value.changePercent === "number" &&
     Number.isFinite(value.changePercent);
   return {
-    symbol,
+    symbol: parsed.symbol,
+    market: parsed.market,
     timeMillis: time,
     price,
     prevClose,
@@ -268,7 +250,7 @@ function currentAmounts<T extends Amounts>(
   }
   return {
     volume: quote.volume
-      ? Decimal.max(0, quote.volume.div(STOCK_SHARES_PER_LOT).minus(volume))
+      ? Decimal.max(0, quote.volume.div(quote.market.lotSize).minus(volume))
       : replaced?.volume ?? new Decimal(0),
     turnover: quote.turnover
       ? Decimal.max(0, quote.turnover.minus(turnover))
@@ -283,7 +265,7 @@ function applyQuoteToCandles(
   price: Decimal,
 ): StockCandlestick[] | null {
   const last = candles[candles.length - 1];
-  const minute = tradingMinuteOf(quote.timeMillis);
+  const minute = tradingMinuteOf(quote.market, quote.timeMillis);
   if (
     !last ||
     last.closeTimeMillis <= minute.dayStartMillis ||
@@ -304,7 +286,7 @@ function applyQuoteToCandles(
         close: price,
         volume:
           daily && quote.volume
-            ? quote.volume.div(STOCK_SHARES_PER_LOT)
+            ? quote.volume.div(quote.market.lotSize)
             : last.volume,
         turnover: daily && quote.turnover ? quote.turnover : last.turnover,
       },
@@ -312,7 +294,7 @@ function applyQuoteToCandles(
   }
   const sameCandle =
     index ===
-    minuteCandleIndex(tradingMinuteOf(last.closeTimeMillis).slot, interval);
+    minuteCandleIndex(tradingMinuteOf(quote.market, last.closeTimeMillis).slot, interval);
   const earlier = sameCandle ? candles.slice(0, -1) : candles;
   const amounts = currentAmounts(
     earlier,
@@ -355,7 +337,7 @@ function applyQuoteToPoints(
   price: Decimal,
 ): StockIntradayPoint[] | null {
   const last = points[points.length - 1];
-  const minute = tradingMinuteOf(quote.timeMillis);
+  const minute = tradingMinuteOf(quote.market, quote.timeMillis);
   if (
     !last ||
     last.timeMillis <= minute.dayStartMillis ||

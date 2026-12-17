@@ -494,12 +494,12 @@ export function MultiColumn({
                       <td
                         className={cn("watchlist-column-cell px-2.5 py-1 text-right tabular-nums", getChangeRateClass(item.change_rate))}
                       >
-                        {formatClose(item.close, watchlistPriceDigits(item.type))}
+                        {formatClose(item.close, watchlistPriceDigits(item.symbol, item.type))}
                       </td>
                       <td
                         className={cn("watchlist-column-cell px-2.5 py-1 text-right tabular-nums", getChangeRateClass(parseWatchlistNumber(item.change)))}
                       >
-                        {formatWatchlistValue(item.change, "price", false, watchlistPriceDigits(item.type))}
+                        {formatWatchlistValue(item.change, "price", false, watchlistPriceDigits(item.symbol, item.type))}
                       </td>
                       <td
                         data-heat-column=""

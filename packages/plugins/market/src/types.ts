@@ -57,6 +57,8 @@ export interface MarketStreamSource {
   id: string
   url: string
   caPem: string
+  /** 覆盖的交易所（大写短后缀，如 `SH`）：只有这些后缀的代码订阅到这个源。 */
+  exchanges: string[]
 }
 
 /** 一张行情卡片的快照（字段同旧版 `thread/stockCardSnapshot/put`；`turn` 是会话里的轮次序号）。 */

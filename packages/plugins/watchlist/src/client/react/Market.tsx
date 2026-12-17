@@ -68,6 +68,7 @@ import {
   getDetailValueClass,
   getWatchlistHeatTier,
   MARKET_PERIOD_HEAT_TIERS,
+  watchlistLotSize,
   watchlistPriceDigits,
 } from "../lib/watchlist-format.ts";
 import {
@@ -209,7 +210,8 @@ const MarketRow = memo(function MarketRow({
           marketColumnValue(column, info),
           column.format,
           "signed" in column,
-          watchlistPriceDigits(info?.type),
+          watchlistPriceDigits(info?.symbol, info?.type),
+          watchlistLotSize(symbol),
         )
       : "";
   }

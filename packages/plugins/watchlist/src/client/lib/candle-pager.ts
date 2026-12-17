@@ -2,8 +2,11 @@ import {
   aggregateMinute5Candles,
   CANDLE_PAGE_LIMIT,
   isMinuteInterval,
+  marketOfSymbol,
   mergeCandlesticks,
+  tradingMinutesPerDay,
   type CandlestickPage,
+  type MarketDefinition,
   type StockCandlestick,
   type StockInterval,
   type StockSeries,
@@ -15,18 +18,25 @@ type MinuteCandleInterval = Exclude<CandleInterval, "1d" | "1w" | "1mo">;
 
 /** 往前翻页失败后隔多久才在下一次到达左边界时重试，避免每次缩放都打一次上游。 */
 export const EARLIER_PAGE_RETRY_DELAY_MS = 5000;
-/**
- * 分钟周期的初始窗口根数，按交易日折算（每天 4 小时：1 分约 240 根、5 分 48、15 分 16、30 分 8、60 分 4、90 分 3、2 小时 2）。
- * 注释里是约合的交易日数。
- */
-const MINUTE_INITIAL_CANDLES: Record<MinuteCandleInterval, number> = {
-  "1m": 240, // 1 天
-  "5m": 96, // 2 天
-  "15m": 112, // 7 天
-  "30m": 104, // 13 天
-  "60m": 80, // 20 天
-  "90m": 90, // 30 天
-  "2h": 80, // 40 天
+/** 分钟周期的初始窗口覆盖几个交易日。 */
+const MINUTE_INITIAL_DAYS: Record<MinuteCandleInterval, number> = {
+  "1m": 1,
+  "5m": 2,
+  "15m": 7,
+  "30m": 13,
+  "60m": 20,
+  "90m": 30,
+  "2h": 40,
+};
+/** 每根分钟 K 覆盖的交易分钟数。 */
+const MINUTE_CANDLE_MINUTES: Record<MinuteCandleInterval, number> = {
+  "1m": 1,
+  "5m": 5,
+  "15m": 15,
+  "30m": 30,
+  "60m": 60,
+  "90m": 90,
+  "2h": 120,
 };
 /**
  * 打开时自动补页补到已加载超过初始窗口的这么多倍才停。15 分～2 小时一页 5 分钟 K 只聚合出 21～167 根，
@@ -34,12 +44,17 @@ const MINUTE_INITIAL_CANDLES: Record<MinuteCandleInterval, number> = {
  */
 const MINUTE_INITIAL_FILL_RATIO = 1.25;
 
+/**
+ * 分钟周期的初始窗口根数：交易日数 × 每天的根数（按所属市场一天的交易分钟折算、不足一根的算一根）。
+ * A 股一天 240 分钟：1 分 240 根、5 分 96、15 分 112、30 分 104、60 分 80、90 分 90、2 小时 80。
+ */
 export function minuteInitialCandles(
   interval: StockInterval,
+  market: MarketDefinition | null,
 ): number | undefined {
-  return isMinuteInterval(interval)
-    ? MINUTE_INITIAL_CANDLES[interval as MinuteCandleInterval]
-    : undefined;
+  if (!isMinuteInterval(interval) || !market) return undefined;
+  const key = interval as MinuteCandleInterval;
+  return MINUTE_INITIAL_DAYS[key] * Math.ceil(tradingMinutesPerDay(market) / MINUTE_CANDLE_MINUTES[key]);
 }
 
 /**
@@ -58,16 +73,17 @@ export function createCandlePager(host: {
   dropZoom(symbol: string, interval: CandleInterval): void;
 }) {
   let history: StockCandlestick[] = [],
+    // history 属于哪只标的的所属市场：15 分～2 小时按它的交易时段聚合；不属于已登记市场时不聚合。
+    historyMarket: MarketDefinition | null = null,
     ended = false,
     retryAt = 0,
     // 往前翻出过的历史属于哪只标的的哪个周期。
     pagedOf: { symbol: string; interval: CandleInterval } | null = null,
     // 同一条 K 线同一时间最多一个往前翻页的请求；在途时再来的到边界事件直接忽略，不排队。
     earlier: AbortController | undefined;
-  const series = (interval: CandleInterval): StockSeries => ({
-    kind: "candlesticks",
-    candles: aggregateMinute5Candles(history, interval),
-  });
+  const aggregated = (interval: CandleInterval): StockCandlestick[] =>
+    historyMarket ? aggregateMinute5Candles(historyMarket, history, interval) : [...history];
+  const series = (interval: CandleInterval): StockSeries => ({ kind: "candlesticks", candles: aggregated(interval) });
   /**
    * 缩放窗口按百分比存，翻过页后它是相对整段历史的；换周期、标的或关 tab 后历史只剩重新加载的一页，
    * 同一百分比会落到别处，所以连同历史一起清掉，下次打开按时间范围重新定窗口。没翻过页的窗口照旧保留。
@@ -86,10 +102,12 @@ export function createCandlePager(host: {
      * （休眠太久，中间缺了不止一页）时整段换成这一页，从头再翻。
      */
     applyLatest(
+      symbol: string,
       page: CandlestickPage,
       interval: CandleInterval,
       background: boolean,
     ): StockSeries {
+      historyMarket = marketOfSymbol(symbol);
       const last = history.at(-1),
         first = page.candles[0];
       if (
@@ -119,11 +137,11 @@ export function createCandlePager(host: {
       if (!oldest || earlier || ended || Date.now() < retryAt) return null;
       // 分钟周期没有范围菜单，往前看只靠拖动：没缩放过时只补到比初始窗口多出 MINUTE_INITIAL_FILL_RATIO，
       // 不按图表的「左边剩不到一屏」再多补一整屏，否则 2 小时打开图要连翻七八页。
-      const initialCount = minuteInitialCandles(interval);
+      const initialCount = minuteInitialCandles(interval, historyMarket);
       if (
         initialCount !== undefined &&
         !zoomed &&
-        aggregateMinute5Candles(history, interval).length >
+        aggregated(interval).length >
           initialCount * MINUTE_INITIAL_FILL_RATIO
       )
         return null;

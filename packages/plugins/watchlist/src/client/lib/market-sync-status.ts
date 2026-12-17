@@ -1,8 +1,5 @@
-import type { StockTradingStatus } from "@ftai/market-data";
+import { marketDateKey, type MarketDefinition, type StockTradingStatus } from "@ftai/market-data";
 import type { MessageScope } from "@ftai/plugin-sdk/features";
-import { shanghaiDay } from "../components/watchlist-financials.ts";
-
-const SHANGHAI_TIME_ZONE = "Asia/Shanghai";
 
 export type MarketSyncKind =
   | "offline"
@@ -181,27 +178,28 @@ export function resolveMarketSyncStatus(
   }
 }
 
-/** 按北京时间（UTC+8）判断两个时间戳是否落在同一自然日。 */
-export function isSameShanghaiDay(a: number, b: number): boolean {
-  return shanghaiDay(a) === shanghaiDay(b);
+/** 按市场当地时间判断两个时间戳是否落在同一自然日。 */
+export function isSameMarketDay(market: MarketDefinition, a: number, b: number): boolean {
+  return marketDateKey(market, a) === marketDateKey(market, b);
 }
 
 /**
- * 标题栏紧凑同步时间：同一北京时间自然日展示 `HH:mm:ss`，跨日未刷新时补月日 `MM/DD HH:mm`。
+ * 标题栏紧凑同步时间（按列表所属市场的当地时间，A 股即北京时间）：同一自然日展示 `HH:mm:ss`，跨日未刷新时补月日 `MM/DD HH:mm`。
  * 统一使用 24 小时制（hour12: false），避免英文环境下出现 AM/PM 挤压标题栏空间。
  */
 export function formatSyncClock(
+  market: MarketDefinition,
   timestamp: number,
   now: number,
   formatDate: MessageScope["d"],
 ): string {
-  if (isSameShanghaiDay(timestamp, now)) {
+  if (isSameMarketDay(market, timestamp, now)) {
     return formatDate(timestamp, {
       hour: "2-digit",
       minute: "2-digit",
       second: "2-digit",
       hour12: false,
-      timeZone: SHANGHAI_TIME_ZONE,
+      timeZone: market.timeZone,
     });
   }
   return formatDate(timestamp, {
@@ -210,12 +208,13 @@ export function formatSyncClock(
     hour: "2-digit",
     minute: "2-digit",
     hour12: false,
-    timeZone: SHANGHAI_TIME_ZONE,
+    timeZone: market.timeZone,
   });
 }
 
-/** 浮层内完整同步时间（北京时间 YYYY/MM/DD HH:mm:ss）。 */
+/** 浮层内完整同步时间（市场当地时间 YYYY/MM/DD HH:mm:ss）。 */
 export function formatSyncDateTime(
+  market: MarketDefinition,
   timestamp: number,
   formatDate: MessageScope["d"],
 ): string {
@@ -227,6 +226,6 @@ export function formatSyncDateTime(
     minute: "2-digit",
     second: "2-digit",
     hour12: false,
-    timeZone: SHANGHAI_TIME_ZONE,
+    timeZone: market.timeZone,
   });
 }

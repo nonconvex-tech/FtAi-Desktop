@@ -5,7 +5,10 @@ import { resolveWatchlistGroup, watchlistGroupItems, type WatchlistGroup } from 
 import { sortWatchlistItems } from '../src/client/lib/watchlist-sort.ts'
 import type { WatchlistItem } from '../src/client/services/watchlist-api.ts'
 import Decimal from 'decimal.js'
-import { INTRADAY_SLOTS, intradayPlot, klineRange, monthTicks, nearestPoint } from '../src/client/lib/mini-chart.ts'
+import { MARKETS } from '@ftai/market-data'
+import { intradayPlot, intradaySlots, klineRange, monthTicks, nearestPoint } from '../src/client/lib/mini-chart.ts'
+
+const INTRADAY_SLOTS = intradaySlots(MARKETS.cn)
 
 const item = (symbol: string, change_rate: number | null): WatchlistItem =>
   ({ symbol, change_rate, close: null, name: null, board: null, pinned: false })
@@ -75,23 +78,24 @@ describe('mini window chart', () => {
   })
 
   it('centres intraday on the previous close with a symmetric span covering price and vwap', () => {
-    const plot = intradayPlot([point(10, 1), point(11, 1), point(9.5, 2)], 10, true)!
+    const plot = intradayPlot(MARKETS.cn, [point(10, 1), point(11, 1), point(9.5, 2)], 10, true)!
     expect(plot.reference).toBe(10)
     expect(plot.span).toBeCloseTo(1.08)
     expect(plot.vwap).toEqual([10, 10.5, 10])
     expect(plot.rising).toEqual([true, true, false])
     expect(plot.slots).toBe(INTRADAY_SLOTS)
-    expect(intradayPlot([point(10, 1)], null, false)!.vwap).toEqual([null])
-    expect(intradayPlot([], 10, true)).toBeNull()
+    expect(INTRADAY_SLOTS).toBe(241)
+    expect(intradayPlot(MARKETS.cn, [point(10, 1)], null, false)!.vwap).toEqual([null])
+    expect(intradayPlot(MARKETS.cn, [], 10, true)).toBeNull()
   })
 
   it('places intraday points on their trading-minute slot, not their array index', () => {
     const at = (time: string) => ({ ...point(10, 1), timeMillis: Date.parse(`2026-11-06T${time}:00+08:00`) })
     // 09:30 之后直接是 10:30，再跨过午休到 13:01
-    expect(intradayPlot([at('09:30'), at('10:30'), at('13:01')], 10, false)!.xs).toEqual([0, 60, 121])
+    expect(intradayPlot(MARKETS.cn, [at('09:30'), at('10:30'), at('13:01')], 10, false)!.xs).toEqual([0, 60, 121])
     // 点数多于沪深一天的分钟数时按下标铺满
     const long = Array.from({ length: INTRADAY_SLOTS + 1 }, () => at('09:30'))
-    expect(intradayPlot(long, 10, false)!.xs).toEqual(long.map((_, index) => index))
+    expect(intradayPlot(MARKETS.cn, long, 10, false)!.xs).toEqual(long.map((_, index) => index))
   })
 
   it('picks the point nearest to the pointer and labels its minute', () => {

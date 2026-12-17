@@ -2,23 +2,35 @@
  * 行情 REST 的纯逻辑：服务端下发的行情源只留 wss 且带私有 CA 的（规则同旧版界面的 market-realtime 服务）；响应的读取与可缓存时长。
  */
 import { describe, expect, it } from 'vitest'
-import { freshForMs, parseRealtimeSources, readMarketJson } from '../src/rest.ts'
+import { freshForMs, marketStatusPath, parseRealtimeSources, readMarketJson } from '../src/rest.ts'
 
 describe('行情源', () => {
-  it('只留 wss 且带 CA 的，保持服务端给的顺序；形状不对时为空', () => {
+  it('只留 wss、带 CA 且声明了交易所的，交易所统一成大写，保持服务端给的顺序；形状不对时为空', () => {
     expect(parseRealtimeSources([
-      { id: 'a', url: 'wss://a.test/ws', ca_pem: 'CA-A' },
-      { id: 'b', url: 'ws://b.test/ws', ca_pem: 'CA-B' },
-      { id: 'c', url: 'wss://c.test/ws', ca_pem: '  ' },
-      { id: 'd', url: 'wss://d.test/ws' },
+      { id: 'a', url: 'wss://a.test/ws', ca_pem: 'CA-A', exchanges: ['SH', 'sz'] },
+      { id: 'b', url: 'ws://b.test/ws', ca_pem: 'CA-B', exchanges: ['SH'] },
+      { id: 'c', url: 'wss://c.test/ws', ca_pem: '  ', exchanges: ['SH'] },
+      { id: 'd', url: 'wss://d.test/ws', exchanges: ['SH'] },
+      { id: 'f', url: 'wss://f.test/ws', ca_pem: 'CA-F' },
+      { id: 'g', url: 'wss://g.test/ws', ca_pem: 'CA-G', exchanges: [] },
+      { id: 'h', url: 'wss://h.test/ws', ca_pem: 'CA-H', exchanges: ['SH', 1] },
       'junk',
-      { id: 'e', url: 'wss://e.test/ws', ca_pem: 'CA-E' },
+      { id: 'e', url: 'wss://e.test/ws', ca_pem: 'CA-E', exchanges: ['SH'] },
     ])).toEqual([
-      { id: 'a', url: 'wss://a.test/ws', caPem: 'CA-A' },
-      { id: 'e', url: 'wss://e.test/ws', caPem: 'CA-E' },
+      { id: 'a', url: 'wss://a.test/ws', caPem: 'CA-A', exchanges: ['SH', 'SZ'] },
+      { id: 'e', url: 'wss://e.test/ws', caPem: 'CA-E', exchanges: ['SH'] },
     ])
     expect(parseRealtimeSources({ sources: [] })).toEqual([])
     expect(parseRealtimeSources(null)).toEqual([])
+  })
+})
+
+describe('路径', () => {
+  it('按市场拼交易状态路径，市场标识形状不对时拒绝', () => {
+    expect(marketStatusPath('cn')).toBe('/api/v2/market/markets/cn/status')
+    for (const market of ['', 'CN', '../x', 'c n']) {
+      expect(() => marketStatusPath(market)).toThrow(expect.objectContaining({ code: 'ftai-market/invalid-argument' }))
+    }
   })
 })
 
