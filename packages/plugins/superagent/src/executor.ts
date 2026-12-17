@@ -13,7 +13,7 @@ import { existsSync } from 'node:fs'
 import type { Context } from 'cordis'
 import { createUserMessage, type OwnedAgent } from '@ftai/plugin-sdk/host'
 import type {} from '@ftai/plugin-sdk-internal/host'
-import { followupInput, ticketBrief, workerPrompt, type SourceHint } from './prompts.ts'
+import { followupInput, RESUME_INPUT, ticketBrief, workerPrompt, type SourceHint } from './prompts.ts'
 import { agentOptions as toOptions, modelOf } from './models.ts'
 import { ENDED, isLive } from './routing.ts'
 import type { HostClient } from './sources/hosting.ts'
@@ -52,6 +52,15 @@ const NEEDS_ME: readonly TicketStatus[] = ['waiting', 'ready', 'blocked']
 export const MAX_RESUME_ATTEMPTS = 5
 /** 结束时 worktree 里还有没提交的改动：先提交到工单分支上再收尾。 */
 const LEFTOVER_COMMIT = 'superagent: uncommitted work when the ticket ended'
+
+/**
+ * 启动时发现上次退出时还在跑的工单：记为中断。没自动续过、有会话、总开关开着时自动续一次（不记汇报时间，不发通知）；
+ * 否则交给用户（记汇报时间，按卡住了通知），页面给「继续」。
+ */
+export function interruptedOnStart(ticket: Ticket, active: boolean, now: number): { auto: boolean; patch: Partial<Ticket> } {
+  const auto = !ticket.autoResumed && !!ticket.sessionId && active
+  return { auto, patch: { status: 'blocked', interrupted: true, ...auto ? { autoResumed: true } : { reportedAt: now } } }
+}
 
 /** 工单的 worktree 不在了（被用户或别的工具删掉）。 */
 class MissingWorktree extends Error {
@@ -185,7 +194,7 @@ export class Executor {
     await owned.agent.whenIdle()
     // 一轮结束还在「进行中」：没有交回结果，交给用户
     if (this.tickets.get(id)?.status === 'running') {
-      await this.update(id, { status: 'blocked', reportedAt: Date.now() })
+      await this.update(id, { status: 'blocked', reportedAt: Date.now(), interrupted: true })
     }
   }
 
@@ -197,8 +206,8 @@ export class Executor {
     const entry = [...this.tickets.entries()].find(([, ticket]) => ticket.sessionId === sessionId && isLive(ticket))
     if (!entry || this.active.has(entry[0])) return
     const [id, ticket] = entry
-    if (status === 'running' && NEEDS_ME.includes(ticket.status)) await this.update(id, { status: 'running' })
-    else if (status === 'idle' && ticket.status === 'running') await this.update(id, { status: 'blocked', reportedAt: Date.now() })
+    if (status === 'running' && NEEDS_ME.includes(ticket.status)) await this.update(id, { status: 'running', interrupted: false })
+    else if (status === 'idle' && ticket.status === 'running') await this.update(id, { status: 'blocked', reportedAt: Date.now(), interrupted: true })
   }
 
   /**
@@ -276,7 +285,7 @@ export class Executor {
   private async report(id: string, input: ReportInput): Promise<void> {
     const ticket = this.tickets.get(id)
     if (!ticket || !isLive(ticket)) throw new Error('This ticket has ended; do not continue it.')
-    await this.update(id, { status: REPORT_STATUS[input.state], reportedAt: Date.now() })
+    await this.update(id, { status: REPORT_STATUS[input.state], reportedAt: Date.now(), interrupted: false, autoResumed: false })
   }
 
   /** 退回一个转来的事件：重新评估，不再转给这个工单。 */
@@ -309,8 +318,13 @@ export class Executor {
         continue
       }
       if (isLive(ticket) && ticket.sessionId) await this.reattach(ticket.id)
-      // 上次退出时正在跑的：重新交付不了中断的那一轮，交给用户看
-      if (ticket.status === 'running' && !this.active.has(ticket.id)) await this.update(ticket.id, { status: 'blocked', reportedAt: Date.now() })
+      // 上次退出时正在跑的：中断的那一轮续不上，记为中断。没自动续过、总开关开着时发一条继续消息自动续一次；
+      // 续过的再中断（如一跑就让应用退出）不再自动续，免得每次启动都重来，交给用户点「继续」
+      if (ticket.status === 'running' && !this.active.has(ticket.id)) {
+        const { auto, patch } = interruptedOnStart(ticket, state(this.store).settings.active, Date.now())
+        await this.update(ticket.id, patch)
+        if (auto) void this.resume(ticket.id).catch((error: unknown) => this.home.logger.warn(`superagent: auto resume ticket ${ticket.id} failed: ${String(error)}`))
+      }
     }
     this.pump()
   }
@@ -345,6 +359,23 @@ export class Executor {
   async accept(id: string): Promise<void> {
     if (!state(this.store).settings.active) throw new Error('paused')
     await this.transition(id, ['suggested'], { status: 'queued' })
+  }
+
+  /**
+   * 中断的工单接着做：给会话发一条继续消息。同用户自己在会话里发消息，不经排队、不占执行位置（`onStatus` 跟着改状态）；
+   * 只对中断了的工单，暂停时不发。
+   */
+  async resume(id: string): Promise<void> {
+    if (!state(this.store).settings.active) throw new Error('paused')
+    const ticket = this.tickets.get(id)
+    if (!ticket || !NEEDS_ME.includes(ticket.status) || !ticket.interrupted || !ticket.sessionId || this.active.has(id) || this.stalled.has(id)) throw new Error(`ticket ${id} cannot resume`)
+    const owned = await this.session(ticket)
+    await this.enterWorktree(ticket, owned)
+    // 用户停止时排队的输入留着：之前发的继续消息还没送出时先撤掉，免得同一句之后再发一遍
+    for (const message of await owned.agent.inbox.nextTurn) {
+      if (message.source?.kind === 'superagent-ticket' && message.content.some(part => part.type === 'text' && part.text === RESUME_INPUT)) await owned.agent.inbox.remove(message.id)
+    }
+    await owned.agent.followup(createUserMessage({ content: [{ type: 'text', text: RESUME_INPUT }], source: { kind: 'superagent-ticket' } }))
   }
 
   async dismiss(id: string): Promise<void> { await this.transition(id, ['suggested'], { status: 'dismissed' }); await this.finalize(id) }

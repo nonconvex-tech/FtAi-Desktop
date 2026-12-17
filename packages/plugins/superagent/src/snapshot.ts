@@ -11,11 +11,14 @@ const ENDED_SHOWN = 50
 /** 本机时区今天零点（毫秒）。 */
 const startOfDay = (now: number) => { const day = new Date(now); day.setHours(0, 0, 0, 0); return day.getTime() }
 
+/** 页面上起因正文最多带多少字：摘要里先折叠成几行，展开看全文；更长的去来源里看。 */
+export const ORIGIN_TEXT_MAX = 2000
+
 export function snapshot(store: Store, hosts: GitHostView[], feeds: FeedView[], now: number): Snapshot {
   const triggers = store.table('triggers')
   const all = [...store.table('tickets').entries()].map(([, ticket]) => ticket).sort((a, b) => b.updatedAt - a.updatedAt)
   const shown = [...all.filter(isLive), ...all.filter(ticket => !isLive(ticket)).slice(0, ENDED_SHOWN)]
-  // 卡片只显示起因：只带第一条事件的这几项，正文不推给页面
+  // 卡片只显示起因：只带第一条事件的这几项；正文给对话开头的摘要用，截到 ORIGIN_TEXT_MAX 字
   const tickets: TicketView[] = shown.map(ticket => {
     const head = ticket.triggerIds.map(id => triggers.get(id)).find(item => item !== undefined)
     const thread = head?.source === 'git' ? parseThread(head.thread) : null
@@ -26,7 +29,7 @@ export function snapshot(store: Store, hosts: GitHostView[], feeds: FeedView[], 
       target: thread.mr ? github ? 'pr' as const : 'mr' as const : 'issue' as const,
       kind: /:(note|comment|review-comment|review):\d+$/.test(head.id) ? 'comment' as const : github ? 'notification' as const : 'todo' as const,
     } : null
-    return { ...ticket, origin: head ? { source: head.source, author: head.author, title: head.title, at: head.at, url: head.url, kind: head.kind, git } : null }
+    return { ...ticket, origin: head ? { source: head.source, author: head.author, title: head.title, at: head.at, url: head.url, kind: head.kind, text: head.text.slice(0, ORIGIN_TEXT_MAX), git } : null }
   })
   const { settings, lookbackOffer } = state(store)
   // 首页统计：今天读到的消息（按事件时间）与新开的工单

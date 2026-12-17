@@ -122,6 +122,10 @@ export type ReportState = 'ready' | 'question' | 'blocked' | 'dropped' | 'done'
 export interface Ticket {
   /** 会话已建、工单说明还没发，区别于旧版有会话的继续操作。 */
   awaitingBrief?: boolean
+  /** 上一轮没交回状态就结束了（应用退出、被停止，或模型没报就停了）：页面给「继续」。交回状态或用户再发消息时清掉。 */
+  interrupted?: boolean
+  /** 因应用退出中断后已自动续过一次：再中断就不自动续，交给用户。交回状态时清掉。 */
+  autoResumed?: boolean
   id: string
   title: string
   status: TicketStatus
@@ -149,11 +153,11 @@ export interface TicketView extends Ticket {
    * 起因：工单第一条事件。`git` 只在 Issue、MR、PR 的事件上有：`ref` 是 `项目#编号` 或 `项目!编号`（GitLab 的 MR），卡片上作链接文字，
    * 点了在内置浏览器打开 `url`；`target` 是哪一种，`kind` 是评论、待办（GitLab）还是通知（GitHub）。
    */
-  origin: (Pick<Trigger, 'source' | 'author' | 'title' | 'at' | 'url' | 'kind'> & { git: { ref: string; target: 'issue' | 'mr' | 'pr'; kind: 'comment' | 'todo' | 'notification' } | null }) | null
+  origin: (Pick<Trigger, 'source' | 'author' | 'title' | 'at' | 'url' | 'kind' | 'text'> & { git: { ref: string; target: 'issue' | 'mr' | 'pr'; kind: 'comment' | 'todo' | 'notification' } | null }) | null
 }
 
-/** 用户在页面上对工单的操作：执行、忽略建议，右键的结束，与已结束的恢复。工单的完成由执行模型在会话里报 `done`。 */
-export type TicketAction = 'accept' | 'dismiss' | 'terminate' | 'restore'
+/** 用户在页面上对工单的操作：执行、忽略建议，右键的结束，已结束的恢复，与中断后的继续。工单的完成由执行模型在会话里报 `done`。 */
+export type TicketAction = 'accept' | 'dismiss' | 'terminate' | 'restore' | 'resume'
 
 /** 页面的状态：经 `watch` 推送。已结束的只带最近 50 个。 */
 export interface Snapshot {

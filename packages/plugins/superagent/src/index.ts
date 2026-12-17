@@ -37,7 +37,7 @@ declare module 'cordis' {
 }
 
 /** 页面能发的工单操作：remote 传来的名字只认这几个，免得调到执行器的其他方法。 */
-const TICKET_ACTIONS: readonly TicketAction[] = ['accept', 'dismiss', 'terminate', 'restore']
+const TICKET_ACTIONS: readonly TicketAction[] = ['accept', 'dismiss', 'terminate', 'restore', 'resume']
 /** 回看多久、多久没读过来源才问回看（产品约束）。 */
 const LOOKBACK_MS = 24 * 3600_000
 /** 来源选项给模型的候选上限：企微的群可能上千个，按名字过滤后再取。 */

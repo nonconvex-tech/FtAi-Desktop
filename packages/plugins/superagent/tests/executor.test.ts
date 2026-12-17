@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { type Store } from '../src/store.ts'
 import { outboundGuard } from '../src/tools.ts'
+import { interruptedOnStart } from '../src/executor.ts'
 import type { Ticket, Trigger } from '../src/types.ts'
 import { memoryStore } from './memory-store.ts'
 import { snapshot } from '../src/snapshot.ts'
@@ -45,11 +46,11 @@ describe('对外写入的关口', () => {
 })
 
 describe('页面状态里的工单起因', () => {
-  it('只带起因那一条的来源、作者、标题、时间、链接与类型，GitLab 带上 Issue / MR 的引用；不带正文', async () => {
+  it('只带起因那一条的来源、作者、标题、时间、链接、类型与正文，GitLab 带上 Issue / MR 的引用', async () => {
     const store = memoryStore()
     await seed(store, [ticket('t1', { triggerIds: ['a'], inbox: [] })], [trigger('a', { ticketId: 't1', at: 1 }), trigger('b', { ticketId: 't1', at: 2 })])
     const view = snapshot(store, [], [], Date.now()).tickets.find(item => item.id === 't1')!
-    expect(view.origin).toEqual({ source: 'git', author: '李四', title: 'p #1', at: 1, url: null, kind: 'assigned', git: { ref: 'p#1', target: 'issue', kind: 'todo' } })
+    expect(view.origin).toEqual({ source: 'git', author: '李四', title: 'p #1', at: 1, url: null, kind: 'assigned', text: '登录报错', git: { ref: 'p#1', target: 'issue', kind: 'todo' } })
   })
 
   it('GitHub 的 PR 引用写 #，评论之外的事件算通知', async () => {
@@ -61,5 +62,15 @@ describe('页面状态里的工单起因', () => {
     const { tickets } = snapshot(store, hosts, [], Date.now())
     expect(tickets.find(item => item.id === 't1')!.origin!.git).toEqual({ ref: 'o/r#7', target: 'pr', kind: 'comment' })
     expect(tickets.find(item => item.id === 't2')!.origin!.git).toEqual({ ref: 'o/r#7', target: 'pr', kind: 'notification' })
+  })
+})
+
+describe('启动时上次还在跑的工单', () => {
+  it('自动续一次；续过的、没有会话的、暂停时不自动续，交给用户并记汇报时间', () => {
+    const running = ticket('t1', { status: 'running', sessionId: 's1' })
+    expect(interruptedOnStart(running, true, 9)).toEqual({ auto: true, patch: { status: 'blocked', interrupted: true, autoResumed: true } })
+    for (const [item, active] of [[{ ...running, autoResumed: true }, true], [{ ...running, sessionId: null }, true], [running, false]] as const) {
+      expect(interruptedOnStart(item, active, 9)).toEqual({ auto: false, patch: { status: 'blocked', interrupted: true, reportedAt: 9 } })
+    }
   })
 })

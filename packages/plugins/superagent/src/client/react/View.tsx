@@ -167,16 +167,63 @@ function EndedBar({ ticket, host, messages }: { ticket: TicketView; host: HostPo
   </div>
 }
 
-/** 工单会话：顶上一条出处（来源 · 在哪 · 谁 · 时间），已结束的换成结束横条；下面是应用画的会话（`view.session` 托管的那条）。 */
+/** 起因正文超过这么多行或字时先折叠。 */
+const ORIGIN_FOLD_LINES = 4
+const ORIGIN_FOLD_CHARS = 240
+
+/**
+ * 对话开头的工单摘要：评估写的打算（会做什么、为什么），下面引出起因消息（谁 · 来源 · 在哪 · 时间，与正文）。
+ * 工单说明是发给模型的，对话里不显示；没有它，用户只能凭标题猜这是什么事。正文长的先折叠，有链接的给「查看原文」。
+ */
+function TicketSummary({ ticket, setup, messages }: { ticket: TicketView; setup: SetupView | undefined; messages: MessageScope }) {
+  const m = useMessages(messages)
+  const { t, d } = m
+  const openInApp = useOpenInApp()
+  const [open, setOpen] = useState(false)
+  const origin = ticket.origin
+  const text = origin?.text.trim() ?? ''
+  const long = text.length > ORIGIN_FOLD_CHARS || text.split('\n').length > ORIGIN_FOLD_LINES
+  const meta = origin ? [origin.author, sourceLabel(origin.source, setup, m), origin.git?.ref ?? (origin.title !== origin.author ? origin.title : ''), d(origin.at, { dateStyle: 'short', timeStyle: 'short' })].filter(Boolean).join(' · ') : ''
+  const url = origin?.url
+  return <div className="space-y-3 pb-6 pt-2">
+    {ticket.judgment && <p className="whitespace-pre-wrap text-chat">{ticket.judgment}</p>}
+    {origin && <blockquote className="border-l border-border pl-3 text-chat text-muted-foreground">
+      <div className="mb-0.5 text-xs">{meta}</div>
+      {text && <p className={'whitespace-pre-wrap break-words'+(long && !open ? ' line-clamp-4' : '')}>{text}</p>}
+      {(long || url) && <div className="flex gap-3 text-xs">
+        {long && <button type="button" className="text-primary hover:underline" onClick={() => setOpen(!open)}>{t(open ? 'ticket.collapse' : 'ticket.expand')}</button>}
+        {url && <button type="button" className="text-primary hover:underline" onClick={() => { void openInApp(url).catch(() => openExternal(url)) }}>{t('ticket.openOriginal')}</button>}
+      </div>}
+    </blockquote>}
+  </div>
+}
+
+/**
+ * 中断标记后面的「继续」：上一轮没交回状态就停了（应用退出、被停止）的工单才有，点了给会话发一条继续消息。暂停时灰掉。
+ */
+function ResumeLink({ ticket, host, setup, messages }: { ticket: TicketView; host: HostPort; setup: SetupView | undefined; messages: MessageScope }) {
+  const { t } = useMessages(messages)
+  const { busy, run } = useTicketActions(ticket, host, messages)
+  const paused = !setup?.active
+  return <button type="button" className="font-medium text-primary hover:underline disabled:pointer-events-none disabled:opacity-50" disabled={busy || paused}
+    title={paused ? t('ticket.pauseHint') : undefined} onClick={() => { void run('resume') }}>{t('ticket.resume')}</button>
+}
+
+/**
+ * 工单会话：顶上一条出处（来源 · 在哪 · 谁 · 时间），已结束的换成结束横条；下面是应用画的会话（`view.session` 托管的那条），
+ * 开头是工单摘要，中断了的在最后的中断标记后面给「继续」。
+ */
 function TicketChat({ ticket, host, setup, messages }: { ticket: TicketView; host: HostPort; setup: SetupView | undefined; messages: MessageScope }) {
   const m = useMessages(messages)
   const line = originLine(ticket, setup, m)
+  const resumable = !!ticket.interrupted && (ticket.status === 'blocked' || ticket.status === 'waiting' || ticket.status === 'ready')
   return <div className="flex h-full min-h-0 flex-col">
     {groupOf(ticket.status) === 'ended' ? <EndedBar ticket={ticket} host={host} messages={messages} />
       : line && <div className="truncate border-b border-border px-4 py-2 text-xs text-muted-foreground">
         {ticket.origin ? `${line} · ${m.d(ticket.origin.at, { dateStyle: 'short', timeStyle: 'short' })}` : line}
       </div>}
-    <div className="min-h-0 flex-1"><SessionChat /></div>
+    <div className="min-h-0 flex-1"><SessionChat header={<TicketSummary ticket={ticket} setup={setup} messages={messages} />}
+      interruptedAction={resumable ? <ResumeLink ticket={ticket} host={host} setup={setup} messages={messages} /> : undefined} /></div>
   </div>
 }
 

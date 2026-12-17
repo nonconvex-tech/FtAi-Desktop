@@ -125,6 +125,9 @@ export function ticketBrief(ticket: Ticket, triggers: Trigger[], worktree: Ticke
   ].join('\n')
 }
 
+/** 工单上一轮没交回状态就中断了（应用退出或被停止）：请模型核对已做的部分后接着做。 */
+export const RESUME_INPUT = 'The previous run of this ticket stopped before it reported a state (the app quit or the run was stopped). Check what is already done in the conversation above and in the working directory, then continue the task and report its state.'
+
 /** 转进工单的后续事件。 */
 export function followupInput(triggers: Trigger[]): string {
   return ['## Follow-up events for this ticket', ...triggers.map(triggerLines)].join('\n')
