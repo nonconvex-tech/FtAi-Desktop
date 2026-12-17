@@ -151,6 +151,7 @@ pub fn plan_provider(name: &str, provider: &Value) -> Result<ProviderPlan, &'sta
             };
             CustomRoute {
                 profile: Profile {
+                    preset: None,
                     display_name: Some(display_name),
                     api: Some(route_api.id().to_owned()),
                     base_url: Some(base_url.to_owned()),

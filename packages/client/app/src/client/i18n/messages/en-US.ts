@@ -1166,7 +1166,7 @@ const enUS = {
           },
           local: {
             title: "Local & custom",
-            description: "Connect a local inference server, or configure any custom OpenAI-, Anthropic-, or Gemini-compatible endpoint.",
+            description: "Connect a local gateway or inference server, or configure an OpenAI-, Anthropic-, or Gemini-compatible endpoint.",
           },
         },
         customTitle: "Other compatible service",
@@ -1213,6 +1213,10 @@ const enUS = {
         minimax: {
           name: "MiniMax",
           description: "Official MiniMax API, with OpenAI- and Anthropic-compatible endpoints.",
+        },
+        magpie: {
+          name: "Magpie",
+          description: "Use models and routing groups from Magpie on this device. No API key required.",
         },
         ollama: {
           name: "Ollama",
@@ -1353,6 +1357,10 @@ const enUS = {
           name: "Kimi Code",
           description: "Coding API for Kimi Code members.",
         },
+        magpie: {
+          name: "Magpie",
+          description: "Keep Magpie running. It forwards conversation content and tool results to the model providers you configure.",
+        },
         ollama: {
           name: "Ollama",
           description: "Use models from Ollama on this device. Set Ollama's context length to 64K or more.",
@@ -1362,7 +1370,18 @@ const enUS = {
           description: "Use models from LM Studio's local server. Start the server and set the model's context length to 64K or more.",
         },
       },
+      magpie: {
+        port: "Gateway port",
+        protocolHint: "Models added from the catalog use the native protocol reported by Magpie when available. Otherwise they use Chat Completions.",
+        detect: "Auto-detect",
+        detecting: "Detecting",
+        choose: "Choose “Validate and fetch models” to select models or routing groups.",
+      },
       errors: {
+        magpiePortInvalid: "Enter a valid port number from 1 to 65535.",
+        magpieOffline: "Could not find Magpie on this device. Start Magpie and try again, or enter its gateway port.",
+        notMagpie: "The service on this port did not identify itself as Magpie. Check the gateway port.",
+        magpieEmpty: "No models available. Enable a model or routing group in Magpie, then refresh the list.",
         nameDuplicate: "Provider name “{detail}” is duplicated",
         apiKeyMissing: "Provider “{detail}” needs an API key before it can be saved",
         baseUrlInvalid: "Base URL must be a valid URL",

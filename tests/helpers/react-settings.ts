@@ -58,6 +58,7 @@ export async function settingsFixture() {
     provider: {
       ...f.services.provider,
       refreshManagedModels: vi.fn(async () => {}),
+      detectMagpie: vi.fn(async () => ({ port: 3425, version: "test" })),
       saveCustomProvider: vi.fn(async () => "custom"),
       deleteCustomProvider: vi.fn(async () => {}),
       discoverModels: vi.fn(async () => [{ id: "proof-model" }]),

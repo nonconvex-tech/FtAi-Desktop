@@ -17,6 +17,9 @@ import { logger } from "@/lib/logger";
 import {
   LOCAL_CONTEXT_WINDOW,
   findProviderPreset,
+  magpieEndpoints,
+  magpiePort,
+  validMagpiePort,
   type ProviderPreset,
 } from "@/lib/provider-presets";
 
@@ -208,6 +211,8 @@ export function createModelsSettings(
       headers: ProviderHeaderRow[];
     } | null,
     saving: false,
+    detectingMagpie: false,
+    magpieVersion: "",
     connection: "unknown" as "unknown" | "checking" | "connected" | "error",
     removed: 0,
     /** 当前连接配置下最近一次从服务商 /models 拉取到的远端目录，供「添加模型」弹窗搜索与勾选。 */
@@ -222,6 +227,8 @@ export function createModelsSettings(
     discovery = 0;
   // 连接配置变了：之前的检测结果与远端目录都不再对应当前表单。
   const connectionReset = () => ({
+    detectingMagpie: false,
+    magpieVersion: "",
     connection: "unknown" as const,
     removed: 0,
     catalog: [] as CustomProviderModel[],
@@ -299,7 +306,7 @@ export function createModelsSettings(
     discovery++;
     // 云端预设的地址由预设定（表单不露出），已接入的服务打开时换上预设现在的地址；其余用服务存着的
     const endpoints = (
-      preset && !preset.local
+      preset && !preset.local && preset.id !== "magpie"
         ? preset.endpoints
         : (source?.endpoints ??
           preset?.endpoints ?? [{ api: "openai-completions", baseUrl: "" }])
@@ -310,7 +317,7 @@ export function createModelsSettings(
         ...(source ? { id: source.id } : {}),
         preset,
         hasKey: source?.apiKeyConfigured ?? false,
-        keyless: source ? source.keyless : !!preset?.local,
+        keyless: source ? source.keyless : !!preset?.local || preset?.id === "magpie",
         name: source?.displayName ?? (preset ? presetName(preset) : ""),
         endpoints,
         apiKey: "",
@@ -340,11 +347,39 @@ export function createModelsSettings(
       return;
     }
     const source = listed().find((provider) => provider.id === id);
-    open(source, source ? findProviderPreset(source.endpoints) : null);
+    open(source, source ? findProviderPreset(source.endpoints, source.preset) : null);
   }
   /** 新建一个服务：按预设，或自定义（null）。 */
   function create(preset: ProviderPreset | null) {
-    if (!disposed) open(undefined, preset);
+    if (disposed) return;
+    open(undefined, preset);
+    if (preset?.id === "magpie") void detectMagpie();
+  }
+  /** 自动检测只改表单，手动改端口或关闭页面都会使在途结果作废。 */
+  async function detectMagpie() {
+    const { editor, saving, detectingMagpie } = store.getState();
+    if (disposed || saving || detectingMagpie || editor?.preset?.id !== "magpie")
+      return;
+    const request = ++discovery;
+    store.setState({ ...connectionReset(), detectingMagpie: true });
+    try {
+      const gateway = await services.provider.detectMagpie();
+      if (request !== discovery) return;
+      update({ endpoints: magpieEndpoints(String(gateway.port)) });
+      store.setState({ magpieVersion: gateway.version });
+    } catch (cause) {
+      if (request === discovery) {
+        store.setState({
+          detectingMagpie: false,
+          catalogError: localizeProviderError(cause, t),
+        });
+      }
+    }
+  }
+  function setMagpiePort(value: string) {
+    if (store.getState().editor?.preset?.id === "magpie" && /^\d*$/.test(value)) {
+      update({ endpoints: magpieEndpoints(value) });
+    }
   }
   /**
    * 在新建页内切换同一品牌的接入方式或服务区域：保留已输入的 API Key 草稿与当前编辑器代次（不重挂载表单），
@@ -412,6 +447,13 @@ export function createModelsSettings(
     )
       return store.getState().catalog;
     if (store.getState().connection === "checking") return null;
+    if (store.getState().detectingMagpie) return null;
+    const magpie = editor.preset?.id === "magpie";
+    if (magpie && !validMagpiePort(magpiePort(editor.endpoints))) {
+      const cause = new ProviderError("magpiePortInvalid");
+      store.setState({ catalogError: localizeProviderError(cause, t) });
+      return null;
+    }
     const [listing] = editor.endpoints;
     if (!listing?.baseUrl.trim()) {
       const cause = new ProviderError("baseUrlInvalid");
@@ -430,6 +472,7 @@ export function createModelsSettings(
     store.setState({ connection: "checking", catalogError: "" });
     try {
       const found = await services.provider.discoverModels({
+        ...(magpie ? { preset: "magpie" as const } : {}),
         providerId: editor.id,
         api: listing.api,
         baseUrl: listing.baseUrl.trim(),
@@ -442,6 +485,7 @@ export function createModelsSettings(
         store.getState().editor?.serial !== editor.serial
       )
         return null;
+      if (magpie && !found.length) throw new ProviderError("magpieEmpty");
       if (!found.length)
         throw new ProviderError(
           "discoveryFailed",
@@ -460,7 +504,8 @@ export function createModelsSettings(
           connection: "error",
           catalogError: localizeProviderError(cause, t),
         });
-        if (!options?.silent) error(cause, PAGE);
+        // 网关错误跟着端口一起清除，快速重试成功后不能让旧的浮层盖住选模窗口。
+        if (!options?.silent && !magpie) error(cause, PAGE);
       }
       return null;
     }
@@ -473,14 +518,13 @@ export function createModelsSettings(
     if (!found || disposed || store.getState().editor?.serial !== editor.serial)
       return null;
     // 只合并当前编辑器的模型状态，发现期间的名称/容量修改不被旧快照覆盖。
-    const current = store.getState().editor!,
-      featured = current.preset?.featuredModels;
+    const current = store.getState().editor!;
     // 首次拉取（当前还没有任何模型）：
-    // - 聚合大目录（带 featuredModels 如 OpenRouter）或返回数量超过上限时，不擅自替用户勾选默认模型，
+    // - 聚合平台（如 OpenRouter 和 Magpie）或返回数量超过上限时，不擅自替用户勾选默认模型，
     //   返回 "pick" 让界面直接打开「添加模型」弹窗，由用户按需搜索挑选；
     // - 小目录服务商直接带出全部返回模型，保持开箱即用。
     if (!current.models.length) {
-      if (featured?.length || found.length > AUTO_POPULATE_MODEL_LIMIT) {
+      if (current.preset?.pickModels || found.length > AUTO_POPULATE_MODEL_LIMIT) {
         store.setState({ removed: 0 });
         return "pick";
       }
@@ -601,7 +645,11 @@ export function createModelsSettings(
     const name = editor.name.trim() || urlHost(endpoints[0]?.baseUrl ?? "");
     const badUrl = endpoints.find((endpoint) => !urlHost(endpoint.baseUrl));
     let invalid: ProviderError | null = null;
-    if (!endpoints.length || badUrl)
+    const preset = editor.preset?.id === "magpie" ? editor.preset.id : undefined;
+    if (preset && store.getState().detectingMagpie) return null;
+    if (preset && !validMagpiePort(magpiePort(endpoints)))
+      invalid = new ProviderError("magpiePortInvalid");
+    else if (!endpoints.length || badUrl)
       invalid = new ProviderError("baseUrlInvalid", badUrl?.baseUrl ?? "");
     else if (
       listed().some(
@@ -636,6 +684,7 @@ export function createModelsSettings(
       }));
       const id = await services.provider.saveCustomProvider({
         id: editor.id,
+        ...(preset && { preset }),
         displayName: name,
         endpoints,
         apiKey: editor.apiKey,
@@ -648,6 +697,7 @@ export function createModelsSettings(
         ...listed().filter((provider) => provider.id !== id),
         {
           id,
+          ...(preset && { preset }),
           displayName: name,
           endpoints,
           apiKeyConfigured: !keyless,
@@ -703,6 +753,8 @@ export function createModelsSettings(
     edit,
     create,
     switchPreset,
+    detectMagpie,
+    setMagpiePort,
     update,
     patchModel,
     removeModel,

@@ -1161,7 +1161,7 @@ const zhCN = {
           },
           local: {
             title: "本地部署与自定义",
-            description: "连接本机推理服务，或手动配置任意兼容 OpenAI、Anthropic、Gemini 协议的网关与中转。",
+            description: "连接本机网关或推理服务，也可以手动配置兼容 OpenAI、Anthropic 或 Gemini 的接口。",
           },
         },
         customTitle: "其他兼容服务",
@@ -1208,6 +1208,10 @@ const zhCN = {
         minimax: {
           name: "MiniMax",
           description: "MiniMax 开放平台官方 API，兼容 OpenAI 与 Anthropic 协议。",
+        },
+        magpie: {
+          name: "Magpie",
+          description: "使用本机 Magpie 的模型和路由组，无需填写 API Key。",
         },
         ollama: {
           name: "Ollama",
@@ -1348,6 +1352,10 @@ const zhCN = {
           name: "Kimi Code（国际）",
           description: "Kimi Code 国际版会员编程 API。",
         },
+        magpie: {
+          name: "Magpie",
+          description: "请保持 Magpie 运行。它会按你的配置将对话内容和工具结果转发给模型服务商。",
+        },
         ollama: {
           name: "Ollama",
           description: "使用本机 Ollama 里的模型。需把 Ollama 的上下文长度设为 64K 以上。",
@@ -1357,7 +1365,18 @@ const zhCN = {
           description: "使用 LM Studio 本地服务里的模型。需开启本地服务，并把模型的上下文长度设为 64K 以上。",
         },
       },
+      magpie: {
+        port: "网关端口",
+        protocolHint: "从目录添加时优先使用 Magpie 标明的原生协议，未标明时使用 Chat Completions。",
+        detect: "自动检测",
+        detecting: "正在检测",
+        choose: "点击「验证并获取模型」，选择要使用的模型或路由组。",
+      },
       errors: {
+        magpiePortInvalid: "请输入 1 到 65535 之间的有效端口号。",
+        magpieOffline: "未找到本机 Magpie。请启动 Magpie 后重新检测，或手动填写网关端口。",
+        notMagpie: "该端口上的服务未被识别为 Magpie，请核对网关端口。",
+        magpieEmpty: "Magpie 中没有可用模型。请先在 Magpie 中启用模型或路由组，再刷新列表。",
         nameDuplicate: "模型服务名称“{detail}”重复",
         apiKeyMissing: "模型服务“{detail}”缺少 API Key，请填写后再保存",
         baseUrlInvalid: "Base URL 必须是合法 URL",

@@ -37,6 +37,8 @@ export interface CustomProviderModel {
 
 /** 用户添加的第三方提供方：llm-pi-ai 里一条手工声明的路由，key 存在凭据服务里。 */
 export interface CustomProvider {
+  /** 使用动态端口的本机网关必须显式标记，不能仅凭回环地址识别。 */
+  preset?: "magpie"
   /** 路由 id，创建时生成，改名不变。 */
   id: string
   displayName: string
@@ -44,7 +46,7 @@ export interface CustomProvider {
   endpoints: ProviderEndpoint[]
   /** 凭据服务里是否存有 key；值本身不下发到界面。 */
   apiKeyConfigured: boolean
-  /** 路由不用 key（本机服务）：请求不带 key，界面不要求填、也不提示缺 key。 */
+  /** 路由不需要用户的 key。Magpie 使用宿主提供的公开应用标识。 */
   keyless: boolean
   models: CustomProviderModel[]
   /** 每次请求（含获取模型）都带的请求头，同名时覆盖默认的请求头。值原样存在配置文件里，不放密钥。 */

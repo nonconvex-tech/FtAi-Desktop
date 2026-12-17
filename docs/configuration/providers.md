@@ -51,6 +51,7 @@ FtAi Desktop 支持两类模型来源：**登录 FtAi 账号后直接使用的�
 
 ### 本地模型与自定义兼容服务
 
+- **[Magpie 本机网关](./providers/custom-and-local.md#连接-magpie-本机网关)** 可直接选用已在 Magpie 配置的模型和路由组，无需再次填写服务商的 API Key。
 - **Ollama / LM Studio**（本机推理）与 **其他兼容服务**（火山方舟、自建网关、API 中转站等，支持 4 种协议及多端点配置）：详见 [自定义服务与本地模型](./providers/custom-and-local.md)。
 
 ## 通用配置步骤

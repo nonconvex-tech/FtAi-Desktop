@@ -15,6 +15,10 @@ import type {
  */
 export type ProviderErrorCode =
   | "nameDuplicate"
+  | "magpiePortInvalid"
+  | "magpieOffline"
+  | "notMagpie"
+  | "magpieEmpty"
   | "baseUrlInvalid"
   | "apiKeyMissing"
   | "modelRequired"
@@ -31,6 +35,10 @@ export class ProviderError extends Error {
 
 const PROVIDER_ERROR_KEYS: Record<ProviderErrorCode, string> = {
   nameDuplicate: "settings.providers.errors.nameDuplicate",
+  magpiePortInvalid: "settings.providers.errors.magpiePortInvalid",
+  magpieOffline: "settings.providers.errors.magpieOffline",
+  notMagpie: "settings.providers.errors.notMagpie",
+  magpieEmpty: "settings.providers.errors.magpieEmpty",
   baseUrlInvalid: "settings.providers.errors.baseUrlInvalid",
   apiKeyMissing: "settings.providers.errors.apiKeyMissing",
   modelRequired: "settings.providers.errors.modelRequired",
@@ -53,6 +61,7 @@ export function localizeProviderError(
  * key 设置。
  */
 export interface CustomProviderDraft {
+  preset?: CustomProvider["preset"]
   id?: string
   displayName: string
   /** 至少一个，第一个写成配置里的主地址；模型的 `api` 要是其中之一。 */
@@ -72,6 +81,7 @@ export type { ModelSelection }
 export type ModelCatalogView = ModelCatalog
 
 export interface ModelDiscoveryRequest {
+  preset?: CustomProvider["preset"]
   /** 正在编辑的已有提供方；用表单里没填 key 时沿用它已存的 key。 */
   providerId?: string
   /** 按这个地址的协议列模型（设置页给第一个地址）。 */
@@ -101,6 +111,7 @@ export interface ProviderService {
    */
   refreshManagedModels(manual: boolean, device?: string): Promise<void>
   listCustomProviders(): Promise<CustomProvider[]>
+  detectMagpie(): Promise<{ port: number; version: string }>
   /** 保存（新建或修改）一个第三方提供方，返回它的路由 id。 */
   saveCustomProvider(draft: CustomProviderDraft): Promise<string>
   deleteCustomProvider(id: string): Promise<void>
