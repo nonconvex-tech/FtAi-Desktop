@@ -73,7 +73,9 @@ export default {
     title: 'Proactive Assistant',
     description: 'Sources to watch and how work runs.',
     off: 'Turn on the Proactive Assistant to change these settings.',
-    loadFailed: 'Could not load settings',
+    loading: 'Loading settings…',
+    loadFailed: 'Settings could not be loaded',
+    sourcesLoadFailed: 'The source list could not be loaded',
     saveFailed: 'Could not save',
     workGroup: 'How it works',
     mode: 'Mode',
@@ -155,6 +157,7 @@ export default {
     },
   },
   actions: {
+    retry: 'Retry',
     save: 'Save',
     cancel: 'Cancel',
     settings: 'Settings',

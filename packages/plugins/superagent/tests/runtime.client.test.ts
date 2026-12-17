@@ -1,11 +1,32 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createRuntime, sidebarList, visibleTickets, type HostPort } from '../src/client/react/runtime.ts'
+import { createRuntime, RETRY_DELAYS, sidebarList, visibleTickets, type HostPort } from '../src/client/react/runtime.ts'
 import type { Snapshot, TicketView } from '../src/types.ts'
 
 const view = (id: string, status: TicketView['status']) => ({ id, status }) as TicketView
 const snapshot = (tickets: TicketView[]): Snapshot => ({ tickets, setup: { repos: [], hosts: [], feeds: [], mode: 'observe', active: true, today: { read: 0, picked: 0 }, lookback: false } })
 
 describe('界面运行时', () => {
+  it('状态流失败先自动重试，都失败了才给手动重试；旧订阅不再覆盖新状态', () => {
+    vi.useFakeTimers()
+    const runtime = createRuntime()
+    let push!: (value: Snapshot) => void, fail!: () => void
+    runtime.bindHost({ watch(update, failed) { push = update; fail = failed; return () => {} } } as HostPort)
+    const old = push
+    for (const delay of RETRY_DELAYS) {
+      fail()
+      expect(runtime.getSnapshot().retryWatch).toBeNull()
+      vi.advanceTimersByTime(delay)
+    }
+    fail()
+    runtime.getSnapshot().retryWatch!()
+    vi.useRealTimers()
+    const current = snapshot([view('a', 'queued')])
+    push(current)
+    old(snapshot([]))
+    expect(runtime.getSnapshot().snapshot).toBe(current)
+    expect(runtime.getSnapshot().retryWatch).toBeNull()
+  })
+
   it('状态变了通知订阅者；旧代的解绑不撤新代', () => {
     const changed = vi.fn()
     const runtime = createRuntime(changed)

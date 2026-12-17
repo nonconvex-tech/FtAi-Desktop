@@ -34,6 +34,7 @@ export interface Bindings {
   host: HostPort | null
   /** 宿主推来的最新状态；没开或还没到时为 null。 */
   snapshot: Snapshot | null
+  retryWatch: (() => void) | null
   /** 页面左栏选中的工单；主列显示它的会话（建议显示评估写的打算）。只在内存里，重启后不选。 */
   selected: string | null
   /** 左栏底部「已结束」展开着；默认收起。 */
@@ -106,10 +107,13 @@ export const groupOf = (status: TicketStatus): TicketGroup | undefined => GROUP[
 export const selectedTicket = ({ snapshot, selected }: Bindings): TicketView | null =>
   (selected && snapshot?.tickets.find(ticket => ticket.id === selected)) || null
 
+/** 读不出状态或设置时先自动重试，间隔依次拉长；都失败了才给用户看提示和「重试」。多半是宿主重启、插件热更新，几秒内会好。 */
+export const RETRY_DELAYS: readonly number[] = [2_000, 5_000, 10_000]
+
 export function createRuntime(onChange: () => void = () => {}) {
   // 页面主列挂着的实例数：在页内再点导航栏图标时才回到默认页，从别处打开页面不动选中
   let viewing = 0
-  let bindings: Bindings = { host: null, snapshot: null, selected: null, endedOpen: false, search: '' }
+  let bindings: Bindings = { host: null, snapshot: null, retryWatch: null, selected: null, endedOpen: false, search: '' }
   const listeners = new Set<() => void>()
   const publish = (next: Partial<Bindings>) => {
     bindings = { ...bindings, ...next }
@@ -138,11 +142,33 @@ export function createRuntime(onChange: () => void = () => {}) {
     },
     /** 绑定宿主一半并订阅状态，返回解绑；解绑时只撤掉自己（旧代迟到的解绑不撤新代）。 */
     bindHost(port: HostPort): () => void {
-      publish({ host: port, snapshot: null })
-      const stop = port.watch(snapshot => { if (bindings.host === port) publish({ snapshot }) }, () => {})
+      let stop: (() => void) | undefined
+      let generation = 0
+      // 自动重试过几次；收到状态或用户手动重试时清零
+      let attempts = 0
+      let timer: ReturnType<typeof setTimeout> | undefined
+      // 订阅出错时不要把旧来源当成还在运行。重试时旧流迟到的状态与失败均丢弃。
+      const watch = () => {
+        if (bindings.host !== port) return
+        const current = ++generation
+        clearTimeout(timer)
+        stop?.()
+        publish({ snapshot: null, retryWatch: null })
+        const live = () => generation === current && bindings.host === port
+        stop = port.watch(snapshot => { if (live()) { attempts = 0; publish({ snapshot }) } }, () => {
+          if (!live()) return
+          const delay = RETRY_DELAYS[attempts++]
+          if (delay === undefined) publish({ snapshot: null, retryWatch: () => { attempts = 0; watch() } })
+          else { publish({ snapshot: null }); timer = setTimeout(watch, delay) }
+        })
+      }
+      publish({ host: port, snapshot: null, retryWatch: null })
+      watch()
       return () => {
-        stop()
-        if (bindings.host === port) publish({ host: null, snapshot: null })
+        generation++
+        clearTimeout(timer)
+        stop?.()
+        if (bindings.host === port) publish({ host: null, snapshot: null, retryWatch: null })
       }
     },
     select,

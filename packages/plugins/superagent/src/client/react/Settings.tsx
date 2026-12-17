@@ -15,7 +15,7 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNod
 import type { MessageScope } from '@ftai/plugin-sdk/features'
 import {
   Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DropdownMenu, DropdownMenuContent, DropdownMenuItem,
-  DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, Input, Notice, openExternal, SettingsGroup, SettingsPage, SettingsRow, Spinner, Switch,
+  DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, Input, Notice, openExternal, SettingsGroup, SettingsPage, SettingsRow, Skeleton, Spinner, Switch,
   useFeatureActions, useMessages, useShellNotice,
 } from '@ftai/plugin-sdk/app'
 import { InternalUserMark, useInternalFeatureMark, useStartChat } from '@ftai/plugin-sdk-internal/app'
@@ -23,7 +23,7 @@ import {
   IconChevronDown, IconChevronRight, IconExternalLink, IconLoader2, IconPlugConnectedX, IconPlus, IconSearch,
 } from '@tabler/icons-react'
 import type { DefaultModels, FeedChoice, FeedOptionView, FeedView, GitHostView, ModelChoice, ModelOption, Platform, Settings, SettingsView } from '../../types.ts'
-import { listedFeeds, localize, RemoteFailure, type HostPort, type Runtime } from './runtime.ts'
+import { listedFeeds, localize, RemoteFailure, RETRY_DELAYS, type HostPort, type Runtime } from './runtime.ts'
 
 export const FEATURE_ID = 'superagent'
 
@@ -206,16 +206,26 @@ type Opened = { feed: string; key: string | null } | null
 /** 设置的读写：设置页与主动助理首页共用。取不到时 `failed`；保存失败时提示并以宿主存着的为准还原。 */
 export function useSettingsEditor(runtime: Runtime, messages: MessageScope) {
   const { t } = useMessages(messages)
-  const { host, snapshot } = useSyncExternalStore(runtime.subscribe, runtime.getSnapshot)
+  const { host, snapshot, retryWatch } = useSyncExternalStore(runtime.subscribe, runtime.getSnapshot)
   const { showNotice } = useShellNotice()
   const [view, setView] = useState<SettingsView>()
   const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  const reload = () => { retryWatch?.(); setAttempt(value => value + 1) }
   useEffect(() => {
     let current = true
+    let timer: ReturnType<typeof setTimeout> | undefined
     setView(undefined); setFailed(false)
-    host?.settingsView().then(value => { if (current) setView(value) }, () => { if (current) setFailed(true) })
-    return () => { current = false }
-  }, [host])
+    // 失败先按 RETRY_DELAYS 自动重试，都失败了才显示提示
+    const load = (attempt: number) => host?.settingsView().then(value => { if (current) setView(value) }, () => {
+      if (!current) return
+      const delay = RETRY_DELAYS[attempt]
+      if (delay === undefined) setFailed(true)
+      else timer = setTimeout(() => load(attempt + 1), delay)
+    })
+    void load(0)
+    return () => { current = false; clearTimeout(timer) }
+  }, [host, attempt])
   // 模式与总开关在首页有快捷入口（不经这里保存）：按推来的状态跟上，免得这里之后整份保存时把它们改回去
   const pushedMode = snapshot?.setup.mode
   const pushedActive = snapshot?.setup.active
@@ -235,12 +245,31 @@ export function useSettingsEditor(runtime: Runtime, messages: MessageScope) {
     } catch {
       showNotice('error', t('settings.saveFailed'))
       // 以宿主存着的为准还原，不用调用时的旧快照：连续勾选时别抹掉其他已成功的改动
-      host.settingsView().then(setView, () => {})
+      reload()
     }
   }
-  return { host, snapshot, view, failed, save }
+  return { host, snapshot, view: snapshot ? view : undefined, failed: failed || !!retryWatch, reload, save }
 }
 export type SettingsEditor = ReturnType<typeof useSettingsEditor>
+
+/**
+ * 设置还没读到时卡片里的内容，放在 SettingsGroup 里：读取中（含自动重试）画两行骨架，读到后原地换成真实行；
+ * 自动重试都失败了，卡片里居中一句 `label` 加「重试」链接。
+ */
+export function SettingsLoadState({ editor, label, messages }: { editor: SettingsEditor; label: string; messages: MessageScope }) {
+  const { t } = useMessages(messages)
+  if (editor.failed) return <div className="settings-row" role="alert">
+    <div className="w-full py-2 text-center text-sm text-muted-foreground">
+      <p>{label}</p>
+      <Button variant="link" size="sm" onClick={editor.reload}>{t('actions.retry')}</Button>
+    </div>
+  </div>
+  const row = (wide: string) => <div className="min-w-0 flex-1 space-y-2"><Skeleton className="h-3.5 w-24" /><Skeleton className={`h-3 ${wide}`} /></div>
+  return <>
+    <div className="settings-row" role="status" aria-label={t('settings.loading')}>{row('w-56')}</div>
+    <div className="settings-row" aria-hidden="true">{row('w-40')}</div>
+  </>
+}
 
 /**
  * 来源分组：设置页与主动助理首页共用，标题由调用方给（首页按总开关写「开启后会看这些来源」或「在看这些来源」）。
@@ -276,7 +305,12 @@ export function SourcesGroup({ editor, title, description, messages }: { editor:
     return () => { current = false }
   }, [choiceFeed, choiceKey, host])
   const settings = view?.settings
-  if (!host || !settings || !view) return null
+  // 来源属于主动助理，在「对话」下开新对话，避免接入过程继承当前项目。
+  const addSource = () => { if (!startChat(t('settings.addSourcePrompt'), { projectId: null })) showNotice('error', t('settings.addSourceFailed')) }
+  const addButton = <Button variant="outline" onClick={addSource}><IconPlus />{t('settings.addSource')}</Button>
+  if (!host || !settings || !view) return <SettingsGroup title={title} {...description ? { description } : {}} action={addButton}>
+    <SettingsLoadState editor={editor} label={t('settings.sourcesLoadFailed')} messages={messages} />
+  </SettingsGroup>
 
   const candidates = new Map(view.repos.map(repo => [repo.path, repo]))
   // 连接状态随推来的状态走（宿主定时与改动后重校）；刚勾选、还没校验的地址按未连接
@@ -342,12 +376,8 @@ export function SourcesGroup({ editor, title, description, messages }: { editor:
     const labels = new Map(choices.map(choice => [choice.id, choice.label || choice.id]))
     return order.filter(id => labels.has(id)).map((id): ChoiceItem => ({ id, label: labels.get(id)! }))
   })() : choices
-  // 来源属于主动助理，在「对话」下开新对话，避免接入过程继承当前项目。
-  const addSource = () => { if (!startChat(t('settings.addSourcePrompt'), { projectId: null })) showNotice('error', t('settings.addSourceFailed')) }
-
   return <>
-    <SettingsGroup title={title} {...description ? { description } : {}}
-      action={<Button variant="outline" onClick={addSource}><IconPlus />{t('settings.addSource')}</Button>}>
+    <SettingsGroup title={title} {...description ? { description } : {}} action={addButton}>
       <SettingsRow title={t('settings.git')} action={toggle('git', t('settings.git'))}>
         <SummaryLink warn={gitUnreadable} label={t(gitUnreadable ? 'settings.gitNotConnected' : 'settings.gitSummary')} onClick={openRepos} />
       </SettingsRow>
@@ -416,7 +446,7 @@ export function createSettings(runtime: Runtime, messages: MessageScope) {
   return function SuperagentSettings() {
     const { t } = useMessages(messages)
     const editor = useSettingsEditor(runtime, messages)
-    const { host, view, failed, save } = editor
+    const { host, view, save } = editor
     const internalMark = useInternalFeatureMark(FEATURE_ID)
     const actions = useFeatureActions(FEATURE_ID)
     // 默认模型要问配置中心，不挡页面：没取到前选项上只写「默认」
@@ -431,7 +461,7 @@ export function createSettings(runtime: Runtime, messages: MessageScope) {
     const page = (children: ReactNode) => <SettingsPage title={t('settings.title')} description={t('settings.description')} titleSuffix={internalMark ? <InternalUserMark /> : undefined}
       action={<Button variant="outline" onClick={() => { actions.openView() }}>{t('page.title')}</Button>}>{children}</SettingsPage>
     if (!host) return page(<SettingsGroup variant="plain"><p className="text-sm leading-6 text-muted-foreground">{t('settings.off')}</p></SettingsGroup>)
-    if (!settings || !view) return page(<SettingsGroup variant="plain"><p className="text-sm text-muted-foreground" role="status">{failed ? t('settings.loadFailed') : ''}</p></SettingsGroup>)
+    if (!settings || !view) return page(<SettingsGroup title={t('settings.workGroup')}><SettingsLoadState editor={editor} label={t('settings.loadFailed')} messages={messages} /></SettingsGroup>)
     const label = (model: ModelOption) => `${model.name} · ${model.providerName}`
     const listed = view.models.map((model): [string, string] => [modelKey(model), label(model)])
     // 不选时用开发者给的默认，选项上写明是哪个模型

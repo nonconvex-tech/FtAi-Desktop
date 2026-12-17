@@ -73,7 +73,9 @@ export default {
     title: '主动助理',
     description: '关注的来源与执行方式。',
     off: '开启主动助理后才能修改这些设置。',
-    loadFailed: '读取设置失败',
+    loading: '正在读取设置…',
+    loadFailed: '设置没有读出来',
+    sourcesLoadFailed: '来源列表没读出来',
     saveFailed: '保存失败',
     workGroup: '工作方式',
     mode: '模式',
@@ -155,6 +157,7 @@ export default {
     },
   },
   actions: {
+    retry: '重试',
     save: '保存',
     cancel: '取消',
     settings: '设置',

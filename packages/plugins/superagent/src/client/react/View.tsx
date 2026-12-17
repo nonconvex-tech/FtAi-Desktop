@@ -6,13 +6,13 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type ReactNode } from 'react'
 import type { MessageScope } from '@ftai/plugin-sdk/features'
 import {
-  Badge, Button, ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger, FeaturePage, Notice, openExternal, SearchInput, SegmentedControl, Switch,
+  Badge, Button, ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger, FeaturePage, Notice, openExternal, SearchInput, SegmentedControl, SettingsGroup, Switch,
   Tooltip, TooltipContent, TooltipTrigger, useFeatureActions, useMessages, useOpenInApp, useShellNotice,
 } from '@ftai/plugin-sdk/app'
 import { SessionChat, SessionStatusMark } from '@ftai/plugin-sdk-internal/app'
 import { IconChevronDown, IconSearch, IconSettings } from '@tabler/icons-react'
 import type { Mode, SetupView, TicketAction, TicketView } from '../../types.ts'
-import { FEATURE_ID, SourcesGroup, useSettingsEditor } from './Settings.tsx'
+import { FEATURE_ID, SettingsLoadState, SourcesGroup, useSettingsEditor } from './Settings.tsx'
 import { awaitsUser, groupOf, selectedTicket, sidebarList, sourceLabel, visibleTickets, type HostPort, type Runtime } from './runtime.ts'
 
 const MODES: readonly Mode[] = ['observe', 'auto']
@@ -222,7 +222,11 @@ function Home({ runtime, host, messages }: { runtime: Runtime; host: HostPort; m
   const { snapshot } = editor
   const setup = snapshot?.setup
   const call = (work: Promise<unknown>) => { work.catch(() => { showNotice('error', t('settings.saveFailed')) }) }
-  if (!setup) return null
+  // 状态还没推来：页头照常，来源卡片位置画骨架（失败时卡片里给「重试」）
+  if (!setup) return <main className="h-full min-h-0 overflow-y-auto"><div className="mx-auto w-full max-w-2xl space-y-6 px-6 py-10">
+    <div className="space-y-1"><h1 className="text-xl font-semibold">{t('page.title')}</h1><p className="text-sm text-muted-foreground">{t('main.description')}</p></div>
+    <SettingsGroup><SettingsLoadState editor={editor} label={t('settings.sourcesLoadFailed')} messages={messages} /></SettingsGroup>
+  </div></main>
   const pending = snapshot.tickets.some(ticket => groupOf(ticket.status) !== 'ended')
   return <main className="h-full min-h-0 overflow-y-auto">
     <div className="mx-auto w-full max-w-2xl space-y-6 px-6 py-10">
