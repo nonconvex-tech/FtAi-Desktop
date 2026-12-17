@@ -190,6 +190,7 @@ it('永久删除可作用于未归档与已归档会话：先确认、独享工�
   expect(await f.ops.requestDelete('a')).toBe(true)
   expect(f.ops.store.getState().deletePrompt).toEqual({
     sessionId: 'a',
+    title: 'A',
     running: false,
     taskCount: 1,
     hasUnsharedWorktree: true,

@@ -16,6 +16,7 @@ type Action = 'rename' | 'pin' | 'archive' | 'restore' | 'cleanup' | 'delete'
 interface ArchiveWindow { pinned: boolean; undo: boolean; resourcesReleased?: boolean }
 export interface DeletePromptState {
   sessionId: string
+  title: string
   running: boolean
   taskCount: number
   hasUnsharedWorktree: boolean
@@ -366,6 +367,7 @@ export function createSessionOperations(workspace: ReactWorkspace,
         store.setState({
           deletePrompt: {
             sessionId: id,
+            title: session.title.trim() || host.t('session.newChat'),
             running: host.busy(id),
             taskCount,
             hasUnsharedWorktree: hasUnsharedWorktree(id),
