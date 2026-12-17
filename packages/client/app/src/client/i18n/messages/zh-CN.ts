@@ -562,6 +562,7 @@ const zhCN = {
     stopAndArchiveTimeout: "停止当前运行超时，请稍后再试",
     deleteChatTitle: "永久删除此对话？",
     deleteChatDescription: "对话记录将被永久删除且无法恢复。",
+    deleteChatTarget: "即将删除的对话：「{title}」",
     deleteScheduledChatTitle: "永久删除对话并删除任务？",
     deleteRunningChatTitle: "停止并永久删除此对话？",
     deleteRunningChatDescription: "删除会先停止当前正在进行的任务，随后永久删除对话记录且无法恢复。",

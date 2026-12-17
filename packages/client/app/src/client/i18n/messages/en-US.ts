@@ -567,6 +567,7 @@ const enUS = {
     stopAndArchiveTimeout: "Timed out waiting for the running chat to stop",
     deleteChatTitle: "Permanently delete this chat?",
     deleteChatDescription: "This chat and its history will be permanently deleted and cannot be recovered.",
+    deleteChatTarget: "Chat to be deleted: “{title}”",
     deleteScheduledChatTitle: "Permanently delete chat and remove tasks?",
     deleteRunningChatTitle: "Stop and permanently delete this chat?",
     deleteRunningChatDescription: "Deleting will stop ongoing work, then permanently remove this chat and its history. This cannot be undone.",

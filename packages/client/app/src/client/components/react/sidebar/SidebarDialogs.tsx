@@ -421,6 +421,7 @@ export function SidebarDialogs({ app, shell }: { app: ReactApplication; shell: R
             )}
             lines={[
               t(shownDeletePrompt.running ? 'sidebar.deleteRunningChatDescription' : 'sidebar.deleteChatDescription'),
+              t('sidebar.deleteChatTarget', { title: shownDeletePrompt.title }),
               shownDeletePrompt.taskCount > 0 &&
                 t(
                   'sidebar.deleteScheduledChatNotice',
