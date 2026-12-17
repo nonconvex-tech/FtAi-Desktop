@@ -119,6 +119,7 @@ async fn importer_creates_routes_with_given_ids() {
     let providers = app.context().get(PROVIDERS).unwrap();
     let id = "custom-0a1b2c3d";
     let profile = |models: Vec<ProviderModel>| Profile {
+        preset: None,
         display_name: Some("旧网关".into()),
         api: Some("openai-completions".into()),
         base_url: Some("http://127.0.0.1:9/v1".into()),

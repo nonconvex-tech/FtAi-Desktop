@@ -30,6 +30,9 @@ import {
   brandRegionOptions,
   defaultBrandPreset,
   findProviderPreset,
+  MAGPIE_DEFAULT_PORT,
+  magpiePort,
+  validMagpiePort,
   newProviderDetail,
   parseNewProviderDetail,
   previewEndpointUrl,
@@ -194,7 +197,7 @@ export function ModelsSettings() {
   // 已接入的预设不再计入待接入清单；多变体品牌只要还有未接入的方案或区域就继续保留在目录中
   const connected = new Set(
     identity.customProviders
-      .map((provider) => findProviderPreset(provider.endpoints)?.id)
+      .map((provider) => findProviderPreset(provider.endpoints, provider.preset)?.id)
       .filter((id): id is ProviderPreset["id"] => id !== undefined),
   );
   const preferredRegion: ProviderRegion =
@@ -224,7 +227,7 @@ export function ModelsSettings() {
       {identity.customProviders.length > 0 && (
         <SettingsGroup title={t("settings.providers.listTitle")}>
           {identity.customProviders.map((provider) => {
-            const preset = findProviderPreset(provider.endpoints),
+            const preset = findProviderPreset(provider.endpoints, provider.preset),
               count = t(
                 "settings.providers.modelCount",
                 { count: provider.models.length },
@@ -422,6 +425,9 @@ function ProviderEditor() {
   } catch {
     // 地址还没填完，名称占位退回示例
   }
+  const isMagpie = preset?.id === "magpie";
+  const port = isMagpie ? magpiePort(editor.endpoints) : "";
+  const invalidPort = isMagpie && !validMagpiePort(port);
   const localEndpoint = preset?.local ? editor.endpoints[0] : undefined;
   const localPreview = localEndpoint
     ? previewEndpointUrl(localEndpoint.api, localEndpoint.baseUrl)
@@ -556,7 +562,7 @@ function ProviderEditor() {
       footer={
         <Button
           size="lg"
-          disabled={state.saving}
+          disabled={state.saving || state.detectingMagpie || invalidPort}
           onClick={() => {
             const opened = shell.store.getState().settingsDetail;
             void controller.save().then((id) => {
@@ -582,8 +588,53 @@ function ProviderEditor() {
         </Button>
       }
     >
-      {/* 云端服务商预设的地址与协议是定的，只要用户填 Key；多方案/多区域品牌在顶部切换变体，下方实时预览实际请求地址 */}
-      {preset && !preset.local ? (
+      {/* Magpie 只需本机端口，云端预设只需 Key，其他本机与自定义服务可编辑地址。 */}
+      {isMagpie ? (
+        <SettingsGroup
+          variant="form"
+          title={t("settings.providers.editor.connectionTitle")}
+        >
+          <Field
+            label={t("settings.providers.magpie.port")}
+            hint={invalidPort ? t("settings.providers.errors.magpiePortInvalid") : undefined}
+          >
+            {(id) => (
+              <div className="flex items-center gap-2">
+                <Input
+                  id={id}
+                  className="flex-1"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  placeholder={MAGPIE_DEFAULT_PORT}
+                  value={port}
+                  aria-invalid={invalidPort}
+                  onChange={(event) => controller.setMagpiePort(event.target.value)}
+                />
+                <Button
+                  variant="outline"
+                  size="md"
+                  disabled={state.detectingMagpie || state.connection === "checking" || state.saving}
+                  onClick={() => void controller.detectMagpie()}
+                >
+                  {state.detectingMagpie ? <Spinner /> : <IconRefresh />}
+                  {t(state.detectingMagpie ? "settings.providers.magpie.detecting" : "settings.providers.magpie.detect")}
+                </Button>
+              </div>
+            )}
+          </Field>
+          {!pickerOpen && state.catalogError && !invalidPort && (
+            <Notice tone="warning" title={state.catalogError} />
+          )}
+          {!invalidPort && !state.detectingMagpie && (
+            <div role="status" className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              {state.magpieVersion && state.connection !== "error" && (
+                <Badge tone="success"><IconCircleCheck />Magpie {state.magpieVersion}</Badge>
+              )}
+              <code className="break-all font-mono select-all">{editor.endpoints[0]?.baseUrl}</code>
+            </div>
+          )}
+        </SettingsGroup>
+      ) : preset && !preset.local ? (
         <SettingsGroup
           variant="form"
           title={t("settings.providers.editor.connectionTitle")}
@@ -771,6 +822,7 @@ function ProviderEditor() {
             <Button
               variant={hasModels ? "outline" : "ghost"}
               size="lg"
+              disabled={state.detectingMagpie || invalidPort}
               onClick={() => setPickerOpen(true)}
             >
               <IconPlus />
@@ -779,7 +831,7 @@ function ProviderEditor() {
             <Button
               variant={hasModels ? "ghost" : "outline"}
               size="lg"
-              disabled={state.connection === "checking"}
+              disabled={state.connection === "checking" || state.detectingMagpie || invalidPort}
               onClick={() => {
                 void controller.discover().then((outcome) => {
                   if (outcome === "pick") setPickerOpen(true);
@@ -850,7 +902,7 @@ function ProviderEditor() {
                 ? t("settings.providers.discovery.emptyCatalogReady", {
                     count: state.catalog.length,
                   })
-                : t("settings.providers.discovery.emptyCustom")}
+                : t(isMagpie ? "settings.providers.magpie.choose" : "settings.providers.discovery.emptyCustom")}
             </p>
             {state.catalogLoaded && state.catalog.length > 0 && (
               <Button
@@ -1014,7 +1066,11 @@ function ProviderEditor() {
                         compact
                         className="sm:col-span-2"
                         label={t("settings.providers.editor.modelProtocolLabel")}
-                        hint={t("settings.providers.editor.modelProtocolHint")}
+                        hint={t(
+                          isMagpie
+                            ? "settings.providers.magpie.protocolHint"
+                            : "settings.providers.editor.modelProtocolHint",
+                        )}
                       >
                         {(id) => (
                           <Select
@@ -1315,10 +1371,8 @@ function AddModelPicker({
               >
                 {rendered.map((item) => {
                   const selected = selectedIds.has(item.id);
-                  const itemProtocol = defaultModelProtocol(
-                    item.id,
-                    editor.endpoints,
-                  );
+                  // 与勾选时一致，优先采用网关声明的原生协议，避免按路由组名称误标。
+                  const itemProtocol = item.api ?? defaultModelProtocol(item.id, editor.endpoints);
                   const contextLabel = formatProviderTokens(item.contextWindow);
                   return (
                     <label

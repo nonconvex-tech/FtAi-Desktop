@@ -30,15 +30,15 @@ export type ProviderBrandId =
   | "glm"
   | "kimi"
   | "minimax"
+  | "magpie"
   | "ollama"
   | "lmStudio";
 
 /**
  * 设置页「模型」里内置的第三方服务商（BYOK：用户填自己的 API Key），以及本机的推理服务（Ollama、LM Studio）。
  *
- * 预设只在界面一侧：选了预设，表单替用户填好地址与协议，保存下来仍是一条普通的第三方路由（宿主的 `providers.*`
- * 不知道预设）。之后按第一个地址（协议与地址）认回预设（{@link findProviderPreset}），所以它就是预设的身份，改它要
- * 连同已保存的路由一起考虑。名称与说明在 `settings.providers.presets.<id>`。
+ * 常规预设按首地址与协议认回。Magpie 的端口由宿主探测，保存预设身份以区分手工配置的本机服务。
+ * 名称与说明在 `settings.providers.presets.<id>`。
  */
 export interface ProviderPreset {
   id:
@@ -68,6 +68,7 @@ export interface ProviderPreset {
     | "glmCodingPlanGlobal"
     | "kimiCodeCn"
     | "kimiCodeGlobal"
+    | "magpie"
     | "ollama"
     | "lmStudio";
   /** 所属顶级目录品牌；多个套餐或区域变体共用同一个品牌入口。 */
@@ -98,6 +99,8 @@ export interface ProviderPreset {
    * 而是直接打开「添加模型」弹窗由用户自行挑选，仅在空搜索词时将这些常用别名排在顶部方便浏览。
    */
   featuredModels?: readonly string[];
+  /** 聚合网关即使只返回少数模型，也先由用户挑选。 */
+  pickModels?: boolean;
 }
 
 /** 顶级目录中的一个品牌卡片：收口同一服务商下的全部套餐与区域变体。 */
@@ -110,11 +113,32 @@ export interface ProviderBrand {
   presets: readonly ProviderPreset["id"][];
 }
 
+export const MAGPIE_DEFAULT_PORT = "3425";
+
+/** 目录固定走 /v1/models，同一网关的各协议共享用户确认的端口。 */
+export function magpieEndpoints(port: string): ProviderEndpoint[] {
+  const origin = `http://127.0.0.1:${port}`;
+  return [
+    { api: "openai-completions", baseUrl: `${origin}/v1` },
+    { api: "openai-responses", baseUrl: `${origin}/v1` },
+    { api: "anthropic-messages", baseUrl: origin },
+  ];
+}
+
+export function magpiePort(endpoints: readonly ProviderEndpoint[]): string {
+  return /^http:\/\/127\.0\.0\.1:(\d+)\/v1$/.exec(endpoints[0]?.baseUrl ?? "")?.[1] ?? "";
+}
+
+export function validMagpiePort(port: string): boolean {
+  return /^[1-9]\d{0,4}$/.test(port) && Number(port) <= 65535;
+}
+
 export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
   // ── 通用按量 API 与聚合平台 ───────────────────────────────────────────────────
   {
     id: "openrouter",
     brand: "openrouter",
+    pickModels: true,
     // 同一个 Key 三种接口：Claude 走 Anthropic Messages、GPT-5 起走 Responses，各自拿到原生的思考与缓存，其余模型走
     // Chat Completions。Responses 是 OpenRouter 的无状态版本（不收 store: true 与 previous_response_id，宿主本就不发）；
     // Anthropic 的地址照 OpenRouter 给 Anthropic SDK 的写法（宿主请求 {地址}/v1/messages）
@@ -437,7 +461,13 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     keyUrl: "https://platform.minimax.io/user-center/basic-information/interface-key",
     icon: "minimax",
   },
-  // ── 本地推理服务 ───────────────────────────────────────────────────────────────
+  // ── 本机网关与推理服务 ───────────────────────────────────────────────────────────────
+  {
+    id: "magpie",
+    brand: "magpie",
+    endpoints: magpieEndpoints(MAGPIE_DEFAULT_PORT),
+    pickModels: true,
+  },
   {
     id: "ollama",
     brand: "ollama",
@@ -501,6 +531,7 @@ export const PROVIDER_BRANDS: readonly ProviderBrand[] = [
     icon: "minimax",
     presets: ["minimaxCn", "minimaxGlobal"],
   },
+  { id: "magpie", group: "local", presets: ["magpie"] },
   { id: "ollama", group: "local", local: true, presets: ["ollama"] },
   { id: "lmStudio", group: "local", local: true, presets: ["lmStudio"] },
 ];
@@ -597,18 +628,21 @@ function normalizeBaseUrl(url: string): string {
 }
 
 /**
- * 按第一个地址认出预设：协议相同、地址相同（忽略首尾空白、末尾斜杠与大小写）；认不出时为 null，按自定义服务处理。
+ * 动态端口网关通过保存的标记识别。其余按第一个地址认出预设：协议相同、地址相同（忽略首尾空白、末尾斜杠与大小写）；认不出时为 null，按自定义服务处理。
  * 只看第一个地址：预设后来加了地址，之前接入的服务照样认得出。
  */
 export function findProviderPreset(
   endpoints: readonly ProviderEndpoint[],
+  savedPreset?: "magpie",
 ): ProviderPreset | null {
+  if (savedPreset === "magpie") return providerPresetById(savedPreset);
   const [first] = endpoints;
   if (!first) return null;
   const key = normalizeBaseUrl(first.baseUrl);
   return (
     PROVIDER_PRESETS.find(
       (preset) =>
+        preset.id !== "magpie" &&
         preset.endpoints[0].api === first.api &&
         normalizeBaseUrl(preset.endpoints[0].baseUrl) === key,
     ) ?? null

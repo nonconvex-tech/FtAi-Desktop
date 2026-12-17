@@ -39,6 +39,7 @@ fn protocol_address_and_models_are_copied() {
             api_key: Some("sk-test".into()),
             routes: vec![CustomRoute {
                 profile: Profile {
+                    preset: None,
                     display_name: Some("My GW".into()),
                     api: Some("openai-responses".into()),
                     base_url: Some("https://gw.example/v1".into()),

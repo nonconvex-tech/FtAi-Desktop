@@ -2,8 +2,8 @@
 //!
 //! - **路由**：读 profile 补丁 `llm-pi-ai` 行的 `providers`，每条注册成一条模型路由（`ftai_llm::routes`）。key 存在凭据
 //!   服务里（引用名见 [`profile::key_ref_for`]），每次请求现取；有 key 引用（`apiKeyEnv`）而 key 没存着时这一步按缺凭据
-//!   结束。没有 key 引用的路由不用 key（Ollama、LM Studio 这类本地服务），请求不带 Authorization。
-//! - **宿主协议**：`providers.list`、`providers.save`、`providers.delete`、`providers.discover`。0.12 的界面分两步写
+//!   结束。没有 key 引用的路由不取凭据。Magpie 附带公开应用标识，其他本机服务不带 Authorization。
+//! - **宿主协议**：`providers.list`、`providers.save`、`providers.delete`、`providers.discover` 与 `providers.detectMagpie`。0.12 的界面分两步写
 //!   （先经凭据服务存 key、再经设置服务写路由），这里由宿主一并做，失败时的回滚次序照旧：新建先存 key、写路由失败就删掉
 //!   key；编辑先写路由，成功后才换 key，不会出现「key 已换、路由没改」。
 //! - **出网**：发现模型经出网代理（`ftaiNetwork`）现取的客户端，代理插件不在时直连。
@@ -13,6 +13,7 @@
 //! [`watch_profile`]。只在设置页打开时重读不够：聊天里的模型列表与发送也用这些路由，要等打开设置才变。
 
 pub mod discovery;
+mod magpie;
 pub mod profile;
 
 use std::collections::BTreeMap;
@@ -34,7 +35,9 @@ use notify::{EventKind, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::profile::{Profile, ProviderModel, ROW_ID, ROW_NAME, key_ref_for, protocol_of};
+use crate::profile::{
+    GatewayPreset, Profile, ProviderModel, ROW_ID, ROW_NAME, key_ref_for, protocol_of,
+};
 
 /// 进程内的服务：导入旧版的第三方提供方用（导入器）。
 pub const PROVIDERS: ServiceKey<Providers> = ServiceKey::new("providers");
@@ -75,6 +78,8 @@ pub struct Endpoint {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preset: Option<GatewayPreset>,
     pub id: String,
     pub display_name: String,
     /// 各协议的地址，第一个是配置里的 `api` 与 `baseURL`（获取模型用它，没写协议的模型走它）。
@@ -92,6 +97,8 @@ pub struct ProviderView {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Draft {
+    #[serde(default)]
+    pub preset: Option<GatewayPreset>,
     #[serde(default)]
     pub id: Option<String>,
     pub display_name: String,
@@ -114,6 +121,8 @@ struct DeleteParams {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct DiscoverParams {
+    #[serde(default)]
+    preset: Option<GatewayPreset>,
     #[serde(default)]
     provider_id: Option<String>,
     api: String,
@@ -170,6 +179,7 @@ async fn route_key(
 
 /// 一条第三方路由的凭据：按这次请求的协议给出那个协议的地址，每次请求向凭据服务现取 key。自定义请求头每次照带。
 struct ProviderCredentials {
+    preset: Option<GatewayPreset>,
     credentials: Arc<dyn CredentialProvider>,
     endpoints: Vec<(ModelApi, String)>,
     key_ref: Option<String>,
@@ -189,6 +199,7 @@ impl CredentialSource for ProviderCredentials {
             .iter()
             .find(|(existing, _)| *existing == api)
             .map(|(_, url)| url.clone());
+        let preset = self.preset;
         let key_ref = self.key_ref.clone();
         let headers = self.headers.clone();
         let provider = provider.to_owned();
@@ -202,7 +213,10 @@ impl CredentialSource for ProviderCredentials {
                     ),
                 )
             })?;
-            let api_key = route_key(credentials, &provider, key_ref).await?;
+            let api_key = match preset {
+                Some(GatewayPreset::Magpie) => Some(magpie::CLIENT.to_owned()),
+                None => route_key(credentials, &provider, key_ref).await?,
+            };
             Ok(RouteCredentials {
                 base_url,
                 api_key,
@@ -219,7 +233,7 @@ struct Registered {
     config: Option<Value>,
 }
 
-/// 第三方路由的读写：宿主协议的四个方法与进程内的 [`PROVIDERS`] 共用，写配置与 key 依次进行。
+/// 第三方路由的读写：宿主协议与进程内的 [`PROVIDERS`] 共用，写配置与 key 依次进行。
 pub struct Providers {
     ctx: Context,
     routes: Arc<ModelRoutes>,
@@ -265,6 +279,7 @@ impl Providers {
                 }
             };
             let source = Arc::new(ProviderCredentials {
+                preset: profile.preset,
                 credentials: self.credentials.clone(),
                 endpoints: route.endpoints,
                 key_ref: route.key_ref,
@@ -316,6 +331,7 @@ impl Providers {
                 })
                 .collect();
             views.push(ProviderView {
+                preset: profile.preset,
                 display_name: profile.display_name.clone().unwrap_or_else(|| id.clone()),
                 endpoints,
                 api_key_configured: self.key_configured(profile.api_key_env.as_deref()).await,
@@ -366,6 +382,26 @@ impl Providers {
     }
 
     async fn save(&self, draft: Draft) -> Result<String, RemoteError> {
+        if draft.preset == Some(GatewayPreset::Magpie) {
+            let base = &draft
+                .endpoints
+                .first()
+                .ok_or_else(|| rejected("missing Magpie endpoint"))?
+                .base_url;
+            // 网络探测放在写锁外。原地址编辑允许离线调整模型，换地址不能把会话误送给占用端口的其他服务。
+            let unchanged = self
+                .routes()
+                .map_err(rejected)?
+                .iter()
+                .any(|(id, profile)| {
+                    Some(id) == draft.id.as_ref()
+                        && profile.preset == draft.preset
+                        && profile.base_url.as_ref() == Some(base)
+                });
+            if !unchanged {
+                magpie::confirm(base).await?;
+            }
+        }
         let _writing = self.writes.lock().await;
         let creating = draft.id.is_none();
         let id = draft.id.clone().unwrap_or_else(new_route_id);
@@ -447,13 +483,24 @@ impl Providers {
 
     async fn delete(&self, id: &str) -> Result<(), RemoteError> {
         let _writing = self.writes.lock().await;
+        let magpie = self
+            .routes()
+            .map_err(rejected)?
+            .iter()
+            .any(|(route, profile)| route == id && profile.preset == Some(GatewayPreset::Magpie));
         self.write_profile(id, None).await.map_err(rejected)?;
-        self.unset_key(&key_ref_for(id)).await.map_err(rejected)?;
+        if !magpie {
+            self.unset_key(&key_ref_for(id)).await.map_err(rejected)?;
+        }
         self.reload().map_err(rejected)?;
         Ok(())
     }
 
     async fn discover(&self, params: DiscoverParams) -> Result<Vec<ProviderModel>, RemoteError> {
+        if params.preset == Some(GatewayPreset::Magpie) {
+            // 不从请求携带的 providerId 取其他服务的密钥，也不信任表单传入的认证头。
+            return magpie::discover(&params.base_url).await;
+        }
         let failed = |message: String| RemoteError::new(DISCOVERY_FAILED, message);
         if params.base_url.trim().is_empty() {
             return Err(failed(
@@ -521,6 +568,7 @@ fn draft_profile(draft: Draft, api_key_env: Option<String>) -> Result<Profile, S
         })
         .collect();
     Ok(Profile {
+        preset: draft.preset,
         display_name: Some(draft.display_name),
         api: Some(primary.api.clone()),
         base_url: Some(primary.base_url.clone()),
@@ -669,6 +717,7 @@ pub fn plugin() -> PluginSpec {
                 Ok::<_, RemoteError>(Value::Null)
             }
         })?;
+        remote.call(&ctx, "providers.detectMagpie", |(): ()| magpie::detect())?;
         let p = providers;
         remote.call(&ctx, "providers.discover", move |params: DiscoverParams| {
             let providers = p.clone();

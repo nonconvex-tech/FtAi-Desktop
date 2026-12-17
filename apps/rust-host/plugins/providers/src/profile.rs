@@ -3,7 +3,7 @@
 //! 只认 0.12 的设置页与导入器写的字段：`displayName`、`api`、`baseURL`、`apiKeyEnv`、`models[{id, name?, contextWindow?,
 //! maxTokens?}]`，外加本版设置页的 `models[].images`（能否收图）、`models[].reasoning`（能否选思考强度）与 `headers`
 //! （自定义请求头，0.12 只能手写，字段名与写法相同）。llm-pi-ai 还认 `compat`、`reasoningEfforts` 等，只能手写进文件，这里
-//! 读到时记日志、不生效；设置页保存时整条覆盖（同 0.12），这些字段随之丢掉。
+//! 读到时记日志、不生效；设置页保存时整条覆盖（同 0.12），这些字段随之丢掉。`preset` 仅在动态端口网关上写入。
 //!
 //! 一个服务可以有几个地址，每个地址说一种协议，每个模型走其中一种（如 OpenRouter 上 Claude 走 Anthropic Messages、其余走
 //! Chat Completions）。写法照顾 0.12：`api` 与 `baseURL` 是第一个地址，0.12 只认它，所有模型都按它请求；其余地址在
@@ -52,9 +52,18 @@ pub struct ProviderModel {
 const REASONING_EFFORTS: [&str; 4] = ["low", "medium", "high", "xhigh"];
 const DEFAULT_REASONING_EFFORT: &str = "medium";
 
+/// 需要宿主特殊处理的预设。动态端口不适合按地址认回，也不能把用户手填的本地服务当成 Magpie。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GatewayPreset {
+    Magpie,
+}
+
 /// 一条路由的配置。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Profile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<GatewayPreset>,
     #[serde(
         rename = "displayName",
         default,
@@ -213,6 +222,14 @@ pub fn providers(config: Option<&Value>) -> Vec<(String, Profile)> {
 /// （`images`、`reasoning`）。
 pub fn route(id: &str, profile: &Profile) -> Result<Route, String> {
     let endpoints = endpoints(id, profile)?;
+    if profile.preset == Some(GatewayPreset::Magpie) {
+        crate::magpie::validate(&endpoints)?;
+        if profile.api_key_env.is_some() || !profile.headers.is_empty() {
+            return Err(
+                "the local Magpie preset does not accept credentials or custom headers".into(),
+            );
+        }
+    }
     if profile.models.is_empty() {
         return Err(format!("provider \"{id}\" lists no models"));
     }
@@ -284,6 +301,30 @@ pub fn route(id: &str, profile: &Profile) -> Result<Route, String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn local_gateway_round_trip_does_not_claim_other_providers_or_allow_secrets() {
+        let mut saved = json!({
+            "api":"openai-completions", "baseURL":"http://127.0.0.1:4577/v1",
+            "models":[{"id":"group/test"}]
+        });
+        let plain: Profile = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(plain.preset, None);
+        assert_eq!(serde_json::to_value(plain).unwrap(), saved);
+        saved["preset"] = json!("magpie");
+        let mut gateway: Profile = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&gateway).unwrap(), saved);
+        let model = route("local", &gateway).unwrap();
+        assert_eq!(model.key_ref, None);
+        assert_eq!(model.route.models[0].id, "group/test");
+        gateway.api_key_env = Some("KEY".into());
+        assert!(route("local", &gateway).is_err());
+        gateway.api_key_env = None;
+        gateway
+            .headers
+            .insert("authorization".into(), "invalid".into());
+        assert!(route("local", &gateway).is_err());
+    }
 
     #[test]
     fn key_refs_follow_the_settings_page() {

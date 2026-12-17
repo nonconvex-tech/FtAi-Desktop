@@ -35,6 +35,8 @@ async function providers<T>(method: string, params: unknown = null): Promise<T> 
   try {
     return await rustRequest<T>(method, params);
   } catch (error) {
+    if (error instanceof RustHostError && error.code === "providers/magpie-offline") throw new ProviderError("magpieOffline");
+    if (error instanceof RustHostError && error.code === "providers/not-magpie") throw new ProviderError("notMagpie");
     if (error instanceof RustHostError && error.code === "providers/rejected") throw new ProviderError("settingsRejected", error.message);
     if (error instanceof RustHostError && error.code === "providers/discovery-failed") throw new ProviderError("discoveryFailed", error.message);
     throw new ProviderError("unavailable", error instanceof Error ? error.message : String(error));
@@ -63,6 +65,10 @@ export const providerServiceRust: ProviderService = {
     if (device === undefined) return ftaiAccount.refreshModels(manual);
     // 被控端的刷新会重新校验它保存的令牌，不限频：只在用户点了「刷新」时发
     if (manual) await rustRequest<null>("models.refresh", null, undefined, device);
+  },
+
+  detectMagpie() {
+    return providers<{ port: number; version: string }>("providers.detectMagpie");
   },
 
   listCustomProviders() {

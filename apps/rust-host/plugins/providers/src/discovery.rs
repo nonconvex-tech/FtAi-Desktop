@@ -55,6 +55,17 @@ pub async fn discover(
     api_key: Option<&str>,
     headers: &BTreeMap<String, String>,
 ) -> Result<Vec<ProviderModel>, String> {
+    let listing = fetch_listing(http, protocol, base_url, api_key, headers).await?;
+    read_listing(&listing)
+}
+
+pub(crate) async fn fetch_listing(
+    http: &reqwest::Client,
+    protocol: &str,
+    base_url: &str,
+    api_key: Option<&str>,
+    headers: &BTreeMap<String, String>,
+) -> Result<Value, String> {
     let url = listing_url(protocol, base_url);
     let mut defaults: Vec<(&str, String)> = vec![
         ("accept", "application/json".into()),
@@ -100,6 +111,10 @@ pub async fn discover(
         .send()
         .await
         .map_err(|_| format!("could not reach {url}"))?;
+    read_response(response, &url).await
+}
+
+pub(crate) async fn read_response(response: reqwest::Response, url: &str) -> Result<Value, String> {
     let status = response.status();
     if !status.is_success() {
         let hint = if status.as_u16() == 401 || status.as_u16() == 403 {
@@ -125,9 +140,7 @@ pub async fn discover(
             return Err(oversized());
         }
     }
-    let listing: Value =
-        serde_json::from_slice(&body).map_err(|_| format!("{url} did not answer with JSON"))?;
-    read_listing(&listing)
+    serde_json::from_slice(&body).map_err(|_| format!("{url} did not answer with JSON"))
 }
 
 fn label<'a>(candidates: impl IntoIterator<Item = Option<&'a Value>>) -> Option<String> {
@@ -150,6 +163,13 @@ fn capacity<'a>(candidates: impl IntoIterator<Item = Option<&'a Value>>) -> Opti
 
 /// 清单的三种形状：`data` 数组（OpenAI/Anthropic）、`models` 数组（Google Gemini）、`models` 对象（models.dev）。
 pub fn read_listing(listing: &Value) -> Result<Vec<ProviderModel>, String> {
+    read_listing_with_api(listing, |_| None)
+}
+
+pub(crate) fn read_listing_with_api(
+    listing: &Value,
+    api: impl Fn(&Value) -> Option<String>,
+) -> Result<Vec<ProviderModel>, String> {
     let entries: Vec<(Option<&str>, &Value)> = if let Some(data) =
         listing.get("data").and_then(Value::as_array)
     {
@@ -233,8 +253,8 @@ pub fn read_listing(listing: &Value) -> Result<Vec<ProviderModel>, String> {
             max_tokens,
             images: accepts_images(entry),
             reasoning: reasons(entry),
-            // 清单不说模型该走哪种协议：新获取的模型由设置页按第一个地址的协议记
-            api: None,
+            // 未声明原生协议的普通服务沿用设置页的推断。
+            api: api(entry),
         });
     }
     Ok(models)

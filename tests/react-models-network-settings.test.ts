@@ -16,6 +16,9 @@ import {
   brandRegionOptions,
   defaultBrandPreset,
   findProviderPreset,
+  magpieEndpoints,
+  magpiePort,
+  validMagpiePort,
   previewEndpointUrl,
   resolveBrandPreset,
   type ProviderPreset,
@@ -47,6 +50,7 @@ function modelsFixture() {
       onDeviceCatalogs: vi.fn(),
       refreshManagedModels: vi.fn(),
       listCustomProviders: vi.fn(async () => list),
+      detectMagpie: vi.fn(async () => ({ port: 51001, version: "test" })),
       saveCustomProvider: vi.fn(async () => "one"),
       deleteCustomProvider: vi.fn(async () => {}),
       discoverModels: vi.fn(async () => [{ id: "m1" }, { id: "m2" }]),
@@ -316,13 +320,59 @@ it("编辑已有服务时按地址认回预设，认不出的按自定义服务"
   expect(f.model.store.getState().editor?.preset).toBeNull();
   f.dispose();
 });
-it("全部内置预设的首地址互不冲突且都能唯一认回自身", () => {
+it("Magpie 的端口只接受有效的十进制值，普通本机服务不会被当作 Magpie", () => {
+  for (const port of ["1", "3425", "65535"]) {
+    expect(validMagpiePort(port)).toBe(true);
+    const endpoints = magpieEndpoints(port);
+    expect(magpiePort(endpoints)).toBe(port);
+    expect(findProviderPreset(endpoints)).toBeNull();
+    expect(findProviderPreset(endpoints, "magpie")?.id).toBe("magpie");
+  }
+  for (const invalid of ["", "0", "-1", "01", "1.2", "65536", "80@remote"]) {
+    expect(validMagpiePort(invalid)).toBe(false);
+  }
+});
+it("Magpie 只导入用户勾选的模型，保留路由组 ID 和动态端口", async () => {
+  const f = modelsFixture();
+  f.model.create(preset("magpie"));
+  await Promise.resolve();
+  const endpoints = magpieEndpoints("51001");
+  expect(f.model.store.getState().editor?.endpoints).toEqual(endpoints);
+  const group = { id: "group/claude", api: "openai-completions" as const };
+  vi.mocked(f.services.provider.discoverModels).mockResolvedValueOnce([group, { id: "p/b" }]);
+  expect(await f.model.discover()).toBe("pick");
+  expect(f.model.store.getState().editor?.models).toEqual([]);
+  f.model.toggleCatalogModel(group);
+  await f.model.save();
+  expect(f.model.store.getState().editor).toMatchObject({
+    preset: { id: "magpie" }, keyless: true, apiKey: "", endpoints,
+    models: [{ id: group.id, api: group.api, contextWindow: "" }],
+  });
+  f.dispose();
+});
+it("手工改端口使在途的探测失效，换端口后不复用旧目录", async () => {
+  const f = modelsFixture();
+  const late = deferred<{ port: number; version: string }>();
+  vi.mocked(f.services.provider.detectMagpie).mockReturnValueOnce(late.promise);
+  f.model.create(preset("magpie"));
+  f.model.setMagpiePort("4403");
+  late.resolve({ port: 3425, version: "stale" });
+  await late.promise;
+  expect(f.model.store.getState().editor?.endpoints).toEqual(magpieEndpoints("4403"));
+  expect(await f.model.discover()).toBe("pick");
+  f.model.setMagpiePort("0");
+  expect(f.model.store.getState().catalog).toEqual([]);
+  expect(await f.model.discover()).toBeNull();
+  f.dispose();
+});
+it("内置预设均可从已保存的配置唯一认回", () => {
   const covered = new Set<ProviderPreset["id"]>();
   for (const brand of PROVIDER_BRANDS) {
     for (const id of brand.presets) covered.add(id);
   }
   for (const item of PROVIDER_PRESETS) {
-    expect(findProviderPreset(item.endpoints)?.id).toBe(item.id);
+    const saved = item.id === "magpie" ? item.id : undefined;
+    expect(findProviderPreset(item.endpoints, saved)?.id).toBe(item.id);
     expect(covered.has(item.id)).toBe(true);
   }
 });
