@@ -51,7 +51,10 @@ describe('mini window market', () => {
 
 describe('mini window open in main', () => {
   it('opens or switches to the detail tab at intraday and keeps the other chart settings', () => {
-    const ui = createWatchlistUI({ readPreset: () => null, writePreset: vi.fn() }, vi.fn())
+    const ui = createWatchlistUI({
+      readPreset: () => null, writePreset: vi.fn(),
+      readPanelSizes: () => null, writePanelSizes: vi.fn(),
+    }, vi.fn())
     ui.open('600000.SH', null)
     ui.updateDetail('600000.SH', (value) => ({ ...value, interval: 'day', days: 3 }))
     ui.activate('home')

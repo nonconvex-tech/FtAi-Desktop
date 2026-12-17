@@ -207,7 +207,10 @@ describe('watchlist grid geometry', () => {
 
 describe('watchlist six-grid preset', () => {
   it('retains the shared interval across views and presets, but resets in a new runtime', () => {
-    const create = () => createWatchlistUI({readPreset:()=>null,writePreset:vi.fn()}, vi.fn())
+    const create = () => createWatchlistUI({
+      readPreset: () => null, writePreset: vi.fn(),
+      readPanelSizes: () => null, writePanelSizes: vi.fn(),
+    }, vi.fn())
     const ui = create()
     expect(ui.getSnapshot().gridInterval).toBe('intraday')
     for (const interval of ['1d','1w','1mo','intraday'] as const) {

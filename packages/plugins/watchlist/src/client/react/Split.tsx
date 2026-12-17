@@ -28,7 +28,9 @@ import {
   toggleRightPane,
   type SplitPanes,
 } from "../lib/split-panes.ts";
+import type { SplitPanelKey } from "../lib/panel-sizes.ts";
 import { useMessages, useSize } from "./context.tsx";
+import { usePanelSize } from "./use-panel-size.ts";
 
 /**
  * 分栏的开合状态与窄窗口自动收起。contentWidth 是扣掉分栏槽后两区可分的宽度，0 表示还没量到，不做判断；
@@ -133,15 +135,15 @@ export function SplitGutter({
   );
 }
 
-/** 比例由调用方持有（按预设或跨标签保留，离开自选页后回到默认）；开合可以交给调用方，也可以留在本组件。 */
+/** 左右分栏按布局恢复右区比例，所有标的详情标签共用同一份。 */
 export function Split({
   left,
   right,
   minimum = 172,
   rightMinimum = WATCHLIST_RIGHT_MIN_WIDTH,
-  ratio,
+  sizeKey,
   defaultLeftWidth,
-  onRatio,
+  defaultRatio = 0.5,
   panes: controlledPanes,
   onPanesChange,
   compact = false,
@@ -154,10 +156,10 @@ export function Split({
   right: ReactNode;
   minimum?: number;
   rightMinimum?: number;
-  ratio?: number | undefined;
-  /** 未手动拖拽（ratio 未设置）时，按左区固定目标宽度分配，窗口拉宽后的新增宽度优先给右区。 */
+  sizeKey: SplitPanelKey;
+  /** 未手动拖拽时，主分栏按左区固定目标宽度分配，其他分栏用默认比例。 */
   defaultLeftWidth?: number | undefined;
-  onRatio(ratio: number): void;
+  defaultRatio?: number;
   panes?: SplitPanes;
   onPanesChange?: Dispatch<SetStateAction<SplitPanes>>;
   compact?: boolean;
@@ -177,12 +179,12 @@ export function Split({
     ...(controlledPanes ? { value: controlledPanes } : {}),
     ...(onPanesChange ? { onChange: onPanesChange } : {}),
   });
-  const effectiveRatio =
-    ratio !== undefined
-      ? ratio
-      : defaultLeftWidth !== undefined && available > 0
-        ? Math.max(0, (available - defaultLeftWidth) / available)
-        : 0.5;
+  const panel = usePanelSize(sizeKey);
+  const effectiveRatio = panel.size ?? (
+    defaultLeftWidth !== undefined && available > 0
+      ? Math.max(0, (available - defaultLeftWidth) / available)
+      : defaultRatio
+  );
   const layout = resolveWatchlistSplitLayout(
     available,
     effectiveRatio,
@@ -196,8 +198,9 @@ export function Split({
     min: () => layout.rightMinWidth,
     max: () => layout.rightMaxWidth,
     onResize: (value) => {
-      if (available) onRatio(value / available);
+      if (available) panel.resize(value / available);
     },
+    onFinish: panel.finish,
   });
   return (
     <div

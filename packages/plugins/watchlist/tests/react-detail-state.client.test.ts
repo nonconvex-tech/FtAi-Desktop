@@ -9,10 +9,12 @@ const deferred = <T>() => {
   });
   return { promise, resolve, reject };
 };
-function setup(preset: string | null = null) {
+function setup(preset: string | null = null, sizes: string | null = null) {
   const prefs = {
       readPreset: () => preset,
       writePreset: vi.fn(),
+      readPanelSizes: () => sizes,
+      writePanelSizes: (value: string) => { sizes = value; },
     },
     invalidate = vi.fn();
   return { ui: createWatchlistUI(prefs, invalidate), prefs, invalidate };
@@ -113,6 +115,42 @@ describe("F4.8 块级异步所有权", () => {
     expect(fn).not.toHaveBeenCalled();
   });
 });
+describe("自选面板尺寸", () => {
+  it("各布局独立保存，重建后恢复，旧实例不能覆盖新调整", () => {
+    const { ui, prefs } = setup("list");
+    expect(ui.getSnapshot().panelSizes).toEqual({});
+    ui.setPanelSize("list", 400);
+    ui.setPanelSize("multi-column", 280);
+    ui.setPanelSize("primary-split", 0.62);
+    ui.setPanelSize("market-split", 0.46);
+    ui.setPanelSize("market", 0.51);
+    ui.setPanelSize("detail", 0.35);
+    ui.dispose();
+
+    const next = createWatchlistUI(prefs, vi.fn());
+    next.setPanelSize("list", 360);
+    next.resetAccount();
+    ui.setPanelSize("list", 290);
+    const restored = createWatchlistUI(prefs, vi.fn());
+    expect(restored.getSnapshot().panelSizes).toEqual({
+      list: 360, "multi-column": 280, "primary-split": 0.62,
+      "market-split": 0.46, market: 0.51, detail: 0.35,
+    });
+  });
+
+  it("存档损坏时沿用默认布局，非法尺寸不影响其他布局", () => {
+    expect(setup(null, "{").ui.getSnapshot().panelSizes).toEqual({});
+    const { ui } = setup(null, JSON.stringify({
+      list: 450, "multi-column": -12, "primary-split": 1,
+      "market-split": "0.6", market: 0, detail: 0.3, other: 3,
+    }));
+    ui.setPanelSize("list", NaN);
+    ui.setPanelSize("detail", Infinity);
+    ui.setPanelSize("market", 2);
+    expect(ui.getSnapshot().panelSizes).toEqual({ list: 450, detail: 0.3 });
+  });
+});
+
 describe("F4.8 标签与运行期详情状态", () => {
   it("未知预设回退主分栏，只在用户切换时写原偏好端口", () => {
     const { ui, prefs } = setup("bad");

@@ -47,6 +47,8 @@ import {
   useSecurity,
   useUI,
 } from "./context.tsx";
+import type { BottomPanelKey } from "../lib/panel-sizes.ts";
+import { usePanelSize } from "./use-panel-size.ts";
 import { shallowEqual } from "./store-selector.ts";
 import { DeleteMenu } from "./DeleteMenu.tsx";
 import { ChartOverlayMenu } from "./Overlays.tsx";
@@ -530,15 +532,14 @@ export function BottomPanel({
   onSelect,
   open,
   setOpen,
-  height,
-  setHeight,
+  sizeKey,
 }: LayoutCharts & {
   open: boolean;
   setOpen(value: boolean): void;
-  height: number | null;
-  setHeight(value: number): void;
+  sizeKey: BottomPanelKey;
 }) {
   const { t } = useMessages(),
+    panel = usePanelSize(sizeKey),
     root = useRef<HTMLElement>(null),
     drag = useRef<{
       id: number;
@@ -567,6 +568,7 @@ export function BottomPanel({
     const own = drag.current;
     if (own?.el.hasPointerCapture(own.id)) own.el.releasePointerCapture(own.id);
     drag.current = null;
+    panel.finish();
     document.body.classList.remove("watchlist-list-panel-resizing");
   }
   useEffect(() => () => stop(), []);
@@ -578,10 +580,10 @@ export function BottomPanel({
       aria-label={t("bottomPanel.label")}
       className={"watchlist-list-bottom-panel " + (!open ? "is-collapsed" : "")}
       style={
-        height === null
+        panel.size === undefined
           ? undefined
           : ({
-              "--watchlist-list-panel-height": height + "px",
+              "--watchlist-list-panel-height": panel.size + "px",
             } as CSSProperties)
       }
     >
@@ -592,7 +594,7 @@ export function BottomPanel({
             role="separator"
             tabIndex={0}
             aria-orientation="horizontal"
-            aria-valuenow={height ?? undefined}
+            aria-valuenow={panel.size}
             aria-label={t("bottomPanel.resize")}
             onPointerDown={(event) => {
               if (event.button || !root.current) return;
@@ -609,7 +611,7 @@ export function BottomPanel({
             onPointerMove={(event) => {
               const own = drag.current;
               if (own && own.id === event.pointerId)
-                setHeight(clamp(own.height - (event.clientY - own.y)));
+                panel.resize(clamp(own.height - (event.clientY - own.y)));
             }}
             onPointerUp={stop}
             onPointerCancel={stop}
@@ -617,12 +619,9 @@ export function BottomPanel({
             onKeyDown={(event) => {
               if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
               event.preventDefault();
-              setHeight(
-                clamp(
-                  (height ?? root.current!.getBoundingClientRect().height) +
-                    (event.key === "ArrowUp" ? 16 : -16),
-                ),
-              );
+              // 小窗口可能已把上次保存的高度压低，按键从当前可见高度起算。
+              const current = root.current!.getBoundingClientRect().height;
+              panel.commit(clamp(current + (event.key === "ArrowUp" ? 16 : -16)));
             }}
           />
         )}

@@ -9,6 +9,7 @@ import { track } from "@ftai/plugin-sdk-internal/app";
 import type { OptionBarOrder } from "../lib/watchlist-option-bar.ts";
 import type { WatchlistDetailCandleOverlay } from "../lib/chart-selection.ts";
 import { isMarketPageId, type MarketPageId } from "../lib/market-overview.ts";
+import { parsePanelSizes, validPanelSize, type PanelKey } from "../lib/panel-sizes.ts";
 import type { WatchlistPreferences } from "../services/watchlist-preferences.ts";
 
 export const PRESETS = [
@@ -90,7 +91,7 @@ function parseHistoryLocation(location: string): {
     ? { tabId: MARKET_TAB_ID, marketPage: page }
     : { tabId: location, marketPage: null };
 }
-/** 标签、市场子页、标的图表和六宫格周期只随插件运行；页面开合、列宽与预设范围不存进这一层。 */
+/** 预设和手动调整的面板尺寸保存在本机。标签、市场子页、标的图表和六宫格周期只随插件运行。 */
 export function createWatchlistUI(
   preferences: WatchlistPreferences,
   invalidate: () => void,
@@ -102,6 +103,7 @@ export function createWatchlistUI(
     module: HOME_TAB_ID as "home" | "market",
     marketPage: "overview" as MarketPageId,
     preset: normalize(preferences.readPreset()),
+    panelSizes: parsePanelSizes(preferences.readPanelSizes()),
     gridInterval: "intraday" as StockInterval,
     details: {} as Record<string, DetailChartState>,
   };
@@ -265,6 +267,12 @@ export function createWatchlistUI(
       if (preset === previous) return;
       publish({ preset });
       track("watchlist", "layout.change", { from: previous, to: preset });
+    },
+    setPanelSize(key: PanelKey, value: number) {
+      if (disposed || !validPanelSize(key, value) || state.panelSizes[key] === value) return;
+      const panelSizes = { ...state.panelSizes, [key]: value };
+      preferences.writePanelSizes(JSON.stringify(panelSizes));
+      publish({ panelSizes });
     },
     gridInterval(gridInterval: StockInterval) {
       // 撤销后 publish 不再生效，埋点也不能照发；同值切换不计。
