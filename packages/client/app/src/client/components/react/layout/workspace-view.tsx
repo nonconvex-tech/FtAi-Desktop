@@ -31,6 +31,7 @@ import { ProjectHoverCard } from '../sidebar/Sidebar'
 import { useShell } from '@/composables/react/useShell'
 import { useMainSessionId } from '@/composables/react/useMainSessionId'
 import { isUnread } from '@/lib/sidebar-sessions'
+import { HostedChatExtrasProvider, type HostedChatExtras } from '../chat/hosted-chat-extras'
 
 export type WorkspaceToolbar = { title: string; internal?: boolean } | { tabs: ComponentType } | { component: ComponentType }
 export interface WorkspaceView {
@@ -56,7 +57,7 @@ export const ChatWorkspace = memo(function ChatWorkspace({ active = true }: { ac
  * 托管会话的视图（已安排页、声明了 `view.session` 的功能页）主列里的对话：显示视图托管的会话，没有时不画。
  * 主列会话与面板、子 agent 等用的是同一个（panels 的 mainSessionId）；这里另传给 Workspace，只为不覆盖首页的当前会话。
  */
-export function HostedChat() {
+export function HostedChat({ header, replyFooter, footer, interruptedAction }: HostedChatExtras = {}) {
   const application = useApplication(), { features, active } = useHost()
   const id = useMainSessionId()
   // 看得见的会话就算读过，看着它跑完也一样；选中不走首页的 selectSession，这里补上。
@@ -69,7 +70,9 @@ export function HostedChat() {
   useEffect(() => {
     if (id && known) void application.chat.ensureHistory(id)
   }, [application, id, known])
-  return id ? <Workspace application={application} features={features} active={active} mainSessionId={id} showSidebar={false} showToolbar={false} /> : null
+  return id ? <HostedChatExtrasProvider value={{ sessionId: id, header, replyFooter, footer, interruptedAction }}>
+    <Workspace application={application} features={features} active={active} mainSessionId={id} showSidebar={false} showToolbar={false} />
+  </HostedChatExtrasProvider> : null
 }
 function ScheduledWorkspace() {
   // 弹窗随已安排页挂载：离开页面时卸载，草稿留在 store，回到页面后照原样恢复。
