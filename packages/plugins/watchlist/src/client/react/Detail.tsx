@@ -430,14 +430,9 @@ const MINUTE_CANDLE_INTERVALS = [
 export function Detail({
   symbol,
   name,
-  splitRatio,
-  onSplitRatio,
 }: {
   symbol: string;
   name: string;
-  /** 比例由自选页持有：所有详情标签共用，切标签、回首页都保留。 */
-  splitRatio: number;
-  onSplitRatio(ratio: number): void;
 }) {
   const tabsId = useId();
   const { data, ui, logger } = useEnvironment(),
@@ -907,8 +902,8 @@ export function Detail({
           right={profile}
           minimum={WATCHLIST_DETAIL_LEFT_MIN_WIDTH}
           rightMinimum={WATCHLIST_DETAIL_RIGHT_MIN_WIDTH}
-          ratio={splitRatio}
-          onRatio={onSplitRatio}
+          sizeKey="detail"
+          defaultRatio={0.4}
           resizeTooltip={t("layout.resizeRight")}
           handleClass="watchlist-detail-resize-handle"
         />

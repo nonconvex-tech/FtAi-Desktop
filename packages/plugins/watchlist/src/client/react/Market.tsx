@@ -95,6 +95,7 @@ import { shallowEqual } from "./store-selector.ts";
 import { MarketDetail } from "./Detail.tsx";
 import { Grid } from "./Layouts.tsx";
 import { SplitGutter, useSplitPanes } from "./Split.tsx";
+import { usePanelSize } from "./use-panel-size.ts";
 import { Skeleton } from "./status.tsx";
 import { useChartSelection } from "./use-chart-selection.ts";
 import { useMarketQuotes, type MarketQuotes } from "./use-market-quotes.ts";
@@ -1072,11 +1073,10 @@ export function MarketView() {
   });
   const leftVisible = panes.left || !isSplit,
     rightVisible = panes.right && isSplit;
-  // 拖出来的比例只存在本组件里：离开后回到默认，与主分栏一致。
-  const [splitRatio, setSplitRatio] = useState(0.45);
+  const panel = usePanelSize("market");
   const splitLayout = resolveWatchlistSplitLayout(
     contentWidth,
-    splitRatio,
+    panel.size ?? 0.45,
     leftVisible,
     rightVisible,
     WATCHLIST_DETAIL_LEFT_MIN_WIDTH,
@@ -1086,8 +1086,9 @@ export function MarketView() {
     min: () => splitLayout.rightMinWidth,
     max: () => splitLayout.rightMaxWidth,
     onResize: (next) => {
-      if (contentWidth > 0) setSplitRatio(next / contentWidth);
+      if (contentWidth > 0) panel.resize(next / contentWidth);
     },
+    onFinish: panel.finish,
   });
   // 单击成分股只换走势图，不改行业的选中：成分股列表仍按所选行业列出，才能接着双击、回车进详情或换另一只。
   // 换了行业或子页时渲染期直接回落到 selection，并在 effect 中清理旧成分股状态，避免切走再回到原行业时带回旧项。

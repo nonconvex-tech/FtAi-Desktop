@@ -116,8 +116,6 @@ import {
   type WatchlistItem,
 } from "../services/watchlist-api.ts";
 
-const DEFAULT_SPLIT_RATIO = 0.5;
-const DEFAULT_DETAIL_SPLIT_RATIO = 0.4;
 const HEAT_COLUMN_IDS: ReadonlySet<string> = new Set([
   "change_rate",
   ...listColumns
@@ -464,14 +462,7 @@ export function createView(env: Environment) {
       overlayRef = useRef<HTMLDivElement>(null);
     const [collapseSearch, setCollapseSearch] = useState(false),
       [collapseIntervals, setCollapseIntervals] = useState(false);
-    // 拖拽出来的面板尺寸只存在本组件里，按预设各记一份（主分栏、行情分栏的右栏比例，列表、多栏的底部面板高度），
-    // 详情标签的左右分栏全部标签共用一份。自选页内切预设、切详情标签、切分组都保留；
-    // 离开自选页时本组件卸载，下次进来全部回到默认。不要挪进 ui-state 或偏好，否则会跨页面留存。
-    const [splitRatios, setSplitRatios] = useState<Partial<Record<string, number>>>({}),
-      [detailSplitRatio, setDetailSplitRatio] = useState(
-        DEFAULT_DETAIL_SPLIT_RATIO,
-      ),
-      [panelHeights, setPanelHeights] = useState<Partial<Record<string, number>>>({});
+    // 只在本次打开时保留开合状态。各布局单独记住手动尺寸，自动收起不改变偏好。
     const [mainPanes, setMainPanes] = useState<SplitPanes>(OPEN_SPLIT_PANES);
     const [selection, selectOption] = useChartSelection({
       preset: view.preset,
@@ -484,9 +475,6 @@ export function createView(env: Environment) {
       >
     >({});
     const [panelOpen, setPanelOpen] = useState(true);
-    const panelHeight = panelHeights[view.preset] ?? null,
-      setPanelHeight = (height: number) =>
-        setPanelHeights((previous) => ({ ...previous, [view.preset]: height }));
     // 复权与图表基座都全局一份、只管 K 线：主分栏右侧的几张 K 线与六宫格各格的选择器放在这里的周期 / 指标旁。
     // 六宫格选分时时不给；主分栏只在右侧露出（有指标入口）时给。复权另受是否开放限制。
     const showEngine =
@@ -1376,8 +1364,6 @@ export function createView(env: Environment) {
           <Detail
             symbol={activeTab.symbol}
             name={formatWatchlistName(state.detailName ?? activeTab.name)}
-            splitRatio={detailSplitRatio}
-            onSplitRatio={setDetailSplitRatio}
           />
         ) : view.preset === "six-grid" ? (
           <Grid {...chartProps} />
@@ -1400,8 +1386,7 @@ export function createView(env: Environment) {
               {...chartProps}
               open={panelOpen}
               setOpen={setPanelOpen}
-              height={panelHeight}
-              setHeight={setPanelHeight}
+              sizeKey={view.preset}
             />
           </>
         ) : view.preset === "list" ? (
@@ -1414,8 +1399,7 @@ export function createView(env: Environment) {
               {...chartProps}
               open={panelOpen}
               setOpen={setPanelOpen}
-              height={panelHeight}
-              setHeight={setPanelHeight}
+              sizeKey={view.preset}
             />
           </>
         ) : (
@@ -1431,21 +1415,11 @@ export function createView(env: Environment) {
                 ? WATCHLIST_QUAD_MIN_WIDTH
                 : WATCHLIST_RIGHT_MIN_WIDTH
             }
-            ratio={
-              view.preset === "primary-split"
-                ? splitRatios[view.preset]
-                : (splitRatios[view.preset] ?? DEFAULT_SPLIT_RATIO)
-            }
+            sizeKey={view.preset}
             defaultLeftWidth={
               view.preset === "primary-split"
                 ? WATCHLIST_PRIMARY_SPLIT_DEFAULT_LEFT_WIDTH
                 : undefined
-            }
-            onRatio={(ratio) =>
-              setSplitRatios((previous) => ({
-                ...previous,
-                [view.preset]: ratio,
-              }))
             }
             panes={mainPanes}
             onPanesChange={setMainPanes}
