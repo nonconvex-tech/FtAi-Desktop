@@ -33,7 +33,8 @@ impl ToolSpec {
 
     fn function_name(&self) -> FunctionName {
         self.responses_name.clone().unwrap_or_else(|| FunctionName {
-            namespace: "functions".to_owned(),
+            // 使用应用自己的命名空间。部分上游把 functions 当成默认组，返回裸名，无法安全配对。
+            namespace: "ftai".to_owned(),
             name: self.name.clone(),
         })
     }
@@ -267,6 +268,46 @@ pub(super) fn finish_calls(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_group_round_trips_without_accepting_a_bare_function_call() {
+        let tools = [ToolSpec::new(
+            "tool_search",
+            "Find tools",
+            &json!({"type":"object"}),
+        )];
+        let groups = declarations(&tools, ResponsesTools::Namespace);
+        let bindings = Bindings::new(&tools, ResponsesTools::Namespace).unwrap();
+        // 实际上游对名为 functions 的组省略 namespace；即使只有一个候选也不猜测来源。
+        assert_ne!(groups[0]["name"], "functions");
+        let mut item = json!({
+            "type":"function_call", "id":"fc_1", "call_id":"call_1",
+            "name":"tool_search", "arguments":r#"{"query":"select:read"}"#
+        });
+        let decode = |item: &Value| {
+            finish_calls(
+                vec![Call::new(0, item)],
+                &json!({"output":[item]}),
+                &bindings,
+            )
+        };
+        assert_eq!(decode(&item).unwrap_err().code, ErrorCode::InvalidRequest);
+        item["namespace"] = groups[0]["name"].clone();
+        let events = decode(&item).unwrap();
+        let StreamEvent::ToolCall {
+            name,
+            signature: Some(signature),
+            ..
+        } = &events[0]
+        else {
+            panic!("expected a replayable tool call");
+        };
+        assert_eq!(name, "tool_search");
+        assert_eq!(
+            serde_json::from_str::<Value>(signature).unwrap(),
+            json!({"namespace":groups[0]["name"], "name":"tool_search"})
+        );
+    }
 
     #[test]
     fn dispatch_uses_the_declared_pair_and_never_falls_back_to_a_bare_name() {

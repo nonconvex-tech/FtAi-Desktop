@@ -126,6 +126,17 @@
   - 主进程经页面同源 `ftai-app://app/client/...` 转发至 Rust 宿主：自动附加令牌（剥离页面自带的 Authorization/Cookie）、宿主未就绪时等待、响应一律 `cache-control: no-store`，确保令牌不进入渲染进程且 source map 同源可读。
   - 启动壳（`@ftai/client-shell`）订阅 `client/events` 对账加载与热替换，仅固定保留 `@ftai/client-react` 与 `@ftai/client-app` 两个共享行。一方插件激活失败算启动失败；第三方插件标记为可选，激活失败仅记日志不阻塞应用启动。
 
+### 一方插件的订阅模型接口
+
+个人订阅不是应用账号，也不是自定义 API Key。以下接口只在 `@ftai/plugin-sdk-internal/app` 提供，不属于第三方插件契约。宿主负责授权、凭据、模型目录和每次请求的权限检查；界面插件只读取展示状态，不接收凭据。
+
+1. 在 `apply` 中调用 `provideSubscriptionRemote(ctx, provider)`，再用 `ctx.inject` 等待 `remote.<provider>` 就绪。在该作用域里创建状态，通过 `ctx.effect(() => registerSubscriptionProvider(extension))` 注册。`provider` 必须和宿主标为 `subscription: true` 的路由名称一致，不能用展示名或模型 ID 代替。
+2. `SubscriptionProvider` 的 `subscribe(listener)` 返回取消订阅函数。首次同步结束（包括失败）后 `isReady()` 返回 `true`；只有已获调用许可且有可用模型时 `isAvailable()` 才返回 `true`。状态变更时通知监听器。首次同步失败也要通知，避免阻塞启动。停用或换代时停止监听并丢弃旧请求结果。
+3. `SummaryRow({ onOpen })` 在「设置 → 模型」的订阅分组内提供一行 `SettingsRow`，`DetailView({ onBack })` 提供带返回入口的 `SettingsPage`。`detailTitle()` 和 `pickerLabel()` 按当前语言返回详情标题和选择器分组名；`Usage` 显示当前用量归属和管理入口。最后一个订阅插件撤销后整组消失。
+4. `ErrorRecovery({ code, status, providerCode, onOpen, children })` 按失败事件上的路由挂载，`onOpen()` 打开该订阅的设置详情。没有对应恢复操作时显示 `children` 中的默认说明。历史会话也会渲染错误卡，不能在挂载时发起授权或重试。
+
+用户可在本机对话中手动选择订阅，旧会话按服务商和模型 ID 一起恢复；来源不可用时等待重选。新会话不默认选择订阅。订阅可用时无需登录即可进入工作区，但不会获得应用账号权限。远程会话、定时任务和插件代发不能借用订阅额度。
+
 ## 不做的事
 
 - **强进程隔离/插件沙箱**：能力声明与授权只约束宿主扩展接口，不沙箱化插件自身的 Node 代码；安全前提与信任边界见 [发布与安装](plugins/publish.md#插件的权限)。

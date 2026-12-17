@@ -1,4 +1,5 @@
 import { isInternalUser } from "@/lib/internal-user";
+import { getSubscriptionProviders, subscribeSubscriptionProviders, subscriptionAvailable } from "@/lib/subscription-providers";
 import {
   getManagedModelExtension,
   subscribeManagedModelExtension,
@@ -46,12 +47,27 @@ export function createAccountFlow(
     switching: false,
     /** 是否允许免登录跳过欢迎页（由构建默认策略与运行时 FTAI_ALLOW_SKIP_LOGIN 决定）。 */
     allowSkipLogin: false,
-    /** 本次会话已显式跳过登录，防止后台快照在尚未添加自定义模型前把用户弹回欢迎页。 */
+    /** 本次以访客身份进入（用户跳过或恢复可用订阅）；处理接入问题时不因空账号快照返回欢迎页。 */
     skipped: false,
     /** 每次以零自定义模型状态跳过登录时递增，供外壳一次性打开「设置 → 模型」。 */
     skipLandingToken: 0,
   }));
   let lastSignedIn = false;
+  // 插件可能晚于首份账号快照挂载。只在冷启动时允许它自动放行，不能打断用户发起的登录或撤销显式退出。
+  let checkingSubscription = true;
+  const hasOwnModels = () => hasCustomProviders() || getSubscriptionProviders().some(subscriptionAvailable);
+  function checkInitialAccess() {
+    if (!checkingSubscription || disposed || !initialized) return;
+    const subscriptions = getSubscriptionProviders();
+    if (account()?.user || hasOwnModels()) {
+      checkingSubscription = false;
+      // 额度受限、切号或退出订阅后仍要能在当前窗口处理错误和重新授权，不能被空账号快照踢回登录页。
+      if (!account()?.user && subscriptions.some(subscriptionAvailable)) store.setState({ skipped: true });
+      enter();
+    } else if (store.getState().view === "loading" && subscriptions.every(item => item.isReady())) {
+      view("onboarding");
+    }
+  }
   let disposed = false,
     initialized = false,
     attempt: string | null = null,
@@ -150,7 +166,9 @@ export function createAccountFlow(
       return;
     }
     // 导入器晚到的登录沿用 token 主体；只跟随未登录→已登录，普通快照不能把显式退出的引导页带回工作区。
+    if (store.getState().view === "loading") checkInitialAccess();
     if (store.getState().view === "onboarding" && !launch && becameSignedIn) {
+      checkingSubscription = false;
       store.setState({ skipped: false });
       enter();
     }
@@ -166,21 +184,20 @@ export function createAccountFlow(
       (store.getState().view === "select-subject" ||
         store.getState().view === "authorize-extension" ||
         (store.getState().view === "app" &&
-          !hasCustomProviders() &&
+          !hasOwnModels() &&
           !store.getState().skipped))
     )
       view("onboarding");
   }
-  const unsubscribeExtension = subscribeManagedModelExtension(() => {
-    changed();
-  });
+  const unsubscribeExtension = subscribeManagedModelExtension(changed);
+  const unsubscribeSubscriptions = subscribeSubscriptionProviders(checkInitialAccess);
   async function cancel(back: boolean) {
     if (disposed) return;
     const id = attempt;
     const shouldReturnToApp =
       back &&
       returnToApp &&
-      (hasCustomProviders() || store.getState().skipped);
+      (hasOwnModels() || store.getState().skipped);
     resetAttempt();
     store.setState({ opening: false, waiting: false, errorKey: "" });
     if (shouldReturnToApp) view("app");
@@ -194,6 +211,7 @@ export function createAccountFlow(
   }
   async function startLogin() {
     if (disposed || launch || attempt) return;
+    checkingSubscription = false;
     returnToApp = store.getState().view === "app";
     store.setState({ errorKey: "", opening: true, waiting: false });
     view("login");
@@ -247,15 +265,15 @@ export function createAccountFlow(
       initialized = true;
       lastSignedIn = !!account()?.user;
       store.setState({ allowSkipLogin: options?.allowSkipLogin ?? false });
-      if (account()?.user || hasCustomProviders()) enter();
-      else view("onboarding");
+      checkInitialAccess();
     },
-    /** 跳过登录进入主界面（BYOK）；仅在策略允许或本机已有自定义模型时生效。 */
+    /** 仅在策略允许或本机已有自定义服务、可用订阅时允许跳过登录。 */
     skipLogin() {
       if (disposed || store.getState().view !== "onboarding") return;
-      if (!store.getState().allowSkipLogin && !hasCustomProviders()) return;
+      const needsModelSetup = !hasOwnModels();
+      if (!store.getState().allowSkipLogin && needsModelSetup) return;
+      checkingSubscription = false;
       resetAttempt();
-      const needsModelSetup = !hasCustomProviders();
       store.setState((current) => ({
         errorKey: "",
         opening: false,
@@ -301,6 +319,7 @@ export function createAccountFlow(
     },
     logout() {
       if (disposed) return;
+      checkingSubscription = false;
       resetAttempt();
       store.setState({
         errorKey: "",
@@ -317,6 +336,7 @@ export function createAccountFlow(
       if (disposed) return;
       disposed = true;
       unsubscribeExtension();
+      unsubscribeSubscriptions();
       launch = null;
       revision++;
       const id = attempt;

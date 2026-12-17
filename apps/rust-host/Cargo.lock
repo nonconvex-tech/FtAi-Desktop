@@ -1053,6 +1053,7 @@ dependencies = [
  "ftai-llm",
  "ftai-plugin-announcement",
  "ftai-plugin-browser",
+ "ftai-plugin-chatgpt",
  "ftai-plugin-computer-use",
  "ftai-plugin-credentials-keyring",
  "ftai-plugin-data-sources",
@@ -1178,6 +1179,34 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+ "ts-rs",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "ftai-plugin-chatgpt"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "ftai-atomic-write",
+ "ftai-ext",
+ "ftai-framework",
+ "ftai-llm",
+ "ftai-plugin-credentials-keyring",
+ "ftai-plugin-network",
+ "ftai-remote",
+ "futures",
+ "httparse",
+ "reqwest 0.12.28",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tokio-util",
  "ts-rs",
  "url",
  "uuid",

@@ -23,6 +23,7 @@ import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { useShell } from "@/composables/react/useShell";
 import { cn } from "@/lib/utils";
 import { useManagedModelExtension } from "@/lib/managed-provider-registry";
+import { isSubscriptionDetail, subscriptionDetail, useSubscriptionProviders } from "@/lib/subscription-providers";
 import {
   PROVIDER_BRANDS,
   PROVIDER_CATALOG_GROUPS,
@@ -128,6 +129,9 @@ export function ModelsSettings() {
     messages = useCoreMessages(),
     { t } = messages,
     detail = useStore(shell.store, (state) => state.settingsDetail),
+    subscriptions = useSubscriptionProviders(),
+    subscription = subscriptions.find((item) => subscriptionDetail(item.provider) === detail),
+    subscriptionPage = isSubscriptionDetail(detail),
     managedExt = useManagedModelExtension(),
     managedSettings = managedExt?.settings;
   const accountCtx = {
@@ -144,10 +148,13 @@ export function ModelsSettings() {
   useEffect(() => {
     const adding = parseNewProviderDetail(detail);
     if (adding !== undefined) models.create(adding);
-    else if (detail && !managedDetail) models.edit(detail);
+    else if (detail && !managedDetail && !subscriptionPage) models.edit(detail);
     else models.edit(null);
     return () => models.edit(null);
-  }, [models, detail, managedDetail]);
+  }, [models, detail, managedDetail, subscriptionPage]);
+  useEffect(() => {
+    if (subscriptionPage && !subscription) shell.setSettingsDetail(null);
+  }, [subscriptionPage, subscription, shell]);
   useEffect(() => {
     if (
       managedDetail &&
@@ -160,11 +167,16 @@ export function ModelsSettings() {
       state.loaded &&
       detail &&
       !managedDetail &&
+      !subscriptionPage &&
       parseNewProviderDetail(detail) === undefined &&
       !identity.customProviders.some((provider) => provider.id === detail)
     )
       shell.setSettingsDetail(null);
-  }, [state.loaded, detail, managedDetail, identity.customProviders, shell]);
+  }, [state.loaded, detail, managedDetail, subscriptionPage, identity.customProviders, shell]);
+  if (subscription) {
+    const DetailView = subscription.DetailView;
+    return <DetailView key={subscription.provider} onBack={() => shell.setSettingsDetail(null)} />;
+  }
   if (managedDetail && managedExt && managedSettings) {
     const DetailView = managedSettings.DetailView;
     const providerModels =
@@ -202,7 +214,7 @@ export function ModelsSettings() {
   return (
     <SettingsPage
       title={t("settings.providers.title")}
-      description={t("settings.providers.description")}
+      description={t(subscriptions.length ? "settings.providers.subscriptionDescription" : "settings.providers.description")}
     >
       {state.error && (
         <Notice
@@ -219,6 +231,13 @@ export function ModelsSettings() {
               shell.setSettingsDetail(managedSettings.primaryDetailId)
             }
           />
+        </SettingsGroup>
+      )}
+      {subscriptions.length > 0 && (
+        <SettingsGroup title={t("settings.providers.subscriptionTitle")}>
+          {subscriptions.map(({ provider, SummaryRow }) => (
+            <SummaryRow key={provider} onOpen={() => shell.setSettingsDetail(subscriptionDetail(provider))} />
+          ))}
         </SettingsGroup>
       )}
       {identity.customProviders.length > 0 && (

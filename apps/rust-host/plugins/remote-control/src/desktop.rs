@@ -64,7 +64,8 @@ where
 pub fn usable_default(catalog: &ModelCatalog) -> Option<ModelSelection> {
     let listed = |default: &&ModelSelection| {
         catalog.providers.iter().any(|provider| {
-            provider.name == default.provider_name
+            provider.subscription != Some(true)
+                && provider.name == default.provider_name
                 && provider
                     .models
                     .iter()
@@ -77,13 +78,17 @@ pub fn usable_default(catalog: &ModelCatalog) -> Option<ModelSelection> {
         .filter(listed)
         .cloned()
         .or_else(|| {
-            catalog.providers.iter().find_map(|provider| {
-                provider.models.first().map(|model| ModelSelection {
-                    provider_name: provider.name.clone(),
-                    model: model.id.clone(),
-                    reasoning_effort: None,
+            catalog
+                .providers
+                .iter()
+                .filter(|provider| provider.subscription != Some(true))
+                .find_map(|provider| {
+                    provider.models.first().map(|model| ModelSelection {
+                        provider_name: provider.name.clone(),
+                        model: model.id.clone(),
+                        reasoning_effort: None,
+                    })
                 })
-            })
         })
 }
 
@@ -93,6 +98,7 @@ pub fn remote_models(catalog: &ModelCatalog) -> RemoteModels {
         providers: catalog
             .providers
             .iter()
+            .filter(|provider| provider.subscription != Some(true))
             .map(|provider| RemoteModelProvider {
                 name: provider.name.clone(),
                 display_name: provider.display_name.clone(),
@@ -156,6 +162,11 @@ fn routed_selection<F>(
 where
     F: Fn(&str) -> Option<&'static str>,
 {
+    if catalog.providers.iter().any(|row| {
+        row.subscription == Some(true) && choice.model_provider.as_ref() == Some(&row.name)
+    }) {
+        return None;
+    }
     let default = usable_default(catalog);
     let Some(route) = route_for(
         catalog,
@@ -167,7 +178,7 @@ where
     let models = catalog
         .providers
         .iter()
-        .find(|provider| provider.name == route)
+        .find(|provider| provider.subscription != Some(true) && provider.name == route)
         .map_or(&[][..], |provider| &provider.models[..]);
     let selection = |model: &str| ModelSelection {
         provider_name: route.to_owned(),
@@ -406,6 +417,14 @@ impl EngineDesktop {
         self.refresh_models().await;
         if choice.model_provider.is_none() && choice.model.is_none() {
             return Ok(None);
+        }
+        // 历史中的受限 provider 不在远控目录中，不能按未知 provider 逻辑回落到别的计费来源。
+        if choice
+            .model_provider
+            .as_deref()
+            .is_some_and(|id| engine.generator().routes.is_subscription(id))
+        {
+            return Err(internal("no model is available on this desktop"));
         }
         model_selection_for_with_alias(&engine.model_catalog(), choice, |name| {
             self.account

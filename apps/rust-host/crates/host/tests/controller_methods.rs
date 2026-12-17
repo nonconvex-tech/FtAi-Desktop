@@ -20,6 +20,7 @@ const CLOSED_NAMESPACES: &[&str] = &[
     "ftaiAccount",
     "providers",
     "pluginCredentials",
+    "subscription",
     "ftaiDataSources",
     "ftaiRemoteControl",
     "pluginRemote",

@@ -191,6 +191,8 @@ pub(crate) struct Activation {
     /// 这一段常驻的标识：`subagent/start` 与 `subagent/end` 成对，撤销只认这一段，不碰之后续上的。
     run_id: String,
     provider: String,
+    /// 仅保留在本次委派期间。结算消息也不能改用父会话之后选择的账号。
+    subscription: Option<Arc<ftai_llm::routes::Resolved>>,
     /// 结局通知父会话的模型（0.12 的 delivery: parent）；否则只交给调用方。
     notify_parent: bool,
     /// 正在撤销（0.12 的 closing）：不再收消息、不再委派，待处理的输入不再留住它。
@@ -250,6 +252,7 @@ impl Residents {
         scope: Context,
         provider: String,
         notify_parent: bool,
+        subscription: Option<Arc<ftai_llm::routes::Resolved>>,
     ) -> (String, watch::Receiver<Option<SubagentResult>>) {
         let run_id = uuid::Uuid::new_v4().to_string();
         let (outcome, settled) = watch::channel(None);
@@ -271,6 +274,7 @@ impl Residents {
                 run_id: run_id.clone(),
                 provider,
                 notify_parent,
+                subscription,
                 closing: false,
                 outcome,
             },
@@ -599,6 +603,7 @@ fn start(
     parent_id: &str,
     parent_cwd: &Path,
     args: StartArgs,
+    subscription: Option<Arc<ftai_llm::routes::Resolved>>,
 ) -> Result<Started, Failure> {
     let parent = engine
         .session(parent_id)
@@ -631,6 +636,14 @@ fn start(
     };
     // 父 agent 委派时的路由（0.12 的 parentAgentOptionsForDelegation），调用方给的盖在上面
     let route = child_route(&parent_events, &args.options, engine)?;
+    // 插件可指定任意 parent，不能从历史请求头推断授权。只有当前模型亲自调用的工具能传入快照。
+    if let Some((provider, model, _)) = &route
+        && (subscription.is_some() || engine.routes.is_subscription(provider))
+    {
+        engine
+            .ensure_choice(provider, model, subscription.as_deref())
+            .map_err(Failure::unavailable)?;
+    }
     let filter = child_filter(args.tool_filter);
     let mut descriptor = json!({
         "version": DESCRIPTOR_VERSION,
@@ -781,6 +794,18 @@ fn start(
     }
     let task = user_message_with(content, json!({ "kind": "user" }));
     let message_id = task["id"].as_str().unwrap_or_default().to_owned();
+    let created_at = child.state.lock().unwrap().header.created_at;
+    // 受限时与目录提示一起认领，不能让先到的提示单独唤起一次未授权的请求。
+    let target = if subscription.is_some() {
+        Target::NextStep
+    } else {
+        Target::NextTurn
+    };
+    // 先完成会校验授权的入队，再占住常驻名额。仍持有 residents 锁，子任务的结算不会跑到登记之前。
+    if let Err(error) = crate::turn::send_with(engine, &child, task, target, subscription.clone()) {
+        scope.dispose();
+        return Err(Failure::unavailable(error));
+    }
     let (run_id, settled) = residents.activate(
         &child_id,
         parent_id,
@@ -789,9 +814,8 @@ fn start(
         scope,
         provider.name().to_owned(),
         args.notify_parent,
+        subscription,
     );
-    let created_at = child.state.lock().unwrap().header.created_at;
-    crate::turn::send(engine, &child, task, Target::NextTurn).map_err(Failure::unavailable)?;
     // 父会话记下这个子 agent（界面据此在这一轮的回复下面显示子 agent，list_agents 也读它）
     parent
         .record_one(Event::new(
@@ -819,6 +843,7 @@ fn send_message(
     sender: &str,
     target: &str,
     content: Vec<Value>,
+    subscription: Option<Arc<ftai_llm::routes::Resolved>>,
 ) -> Result<String, Failure> {
     let closing = |id: &str| {
         Failure::coded(
@@ -844,12 +869,14 @@ fn send_message(
         };
         let message = agent_message(sender, content);
         let id = message["id"].as_str().unwrap_or_default().to_owned();
-        crate::turn::send(engine, &parent, message, Target::NextStep).map_err(|error| {
-            Failure::coded(
-                format!("direct parent is not live; the message was not delivered: {error:#}"),
-                "PARENT_UNAVAILABLE",
-            )
-        })?;
+        crate::turn::send_with(engine, &parent, message, Target::NextStep, subscription).map_err(
+            |error| {
+                Failure::coded(
+                    format!("direct parent is not live; the message was not delivered: {error:#}"),
+                    "PARENT_UNAVAILABLE",
+                )
+            },
+        )?;
         return Ok(id);
     }
     let sender_session = engine.session(sender).map_err(Failure::unavailable)?;
@@ -881,7 +908,7 @@ fn send_message(
             .session(target)
             .map_err(Failure::unavailable)?
             .ok_or_else(|| Failure::other(format!("session {target} disappeared")))?;
-        crate::turn::send(engine, &child, message, Target::NextStep)
+        crate::turn::send_with(engine, &child, message, Target::NextStep, subscription)
             .map_err(Failure::unavailable)?;
         return Ok(id);
     }
@@ -911,6 +938,12 @@ fn send_message(
             "subagent \"{target}\" has no supported continuation state and cannot be resumed; choose a different target"
         )));
     };
+    // 冷恢复只有描述符，缺少原任务的授权世代；不从当前账号补发。
+    if subscription.is_some() || engine.restricted(&child) {
+        return Err(not_resumable(format!(
+            "subagent \"{target}\" has no live model authorization"
+        )));
+    }
     let root = residents.root_of(sender);
     residents.reserve(&root)?;
     engine
@@ -931,7 +964,16 @@ fn send_message(
         .unwrap_or_default()
         .to_owned();
     // 冷恢复的这一段结局总是通知父会话（同 0.12：delivery 只属于建立时的那一段）
-    residents.activate(target, sender, root, output_start, scope, provider, true);
+    residents.activate(
+        target,
+        sender,
+        root,
+        output_start,
+        scope,
+        provider,
+        true,
+        None,
+    );
     crate::turn::send(engine, &child, message, Target::NextStep).map_err(Failure::unavailable)?;
     Ok(id)
 }
@@ -1310,7 +1352,13 @@ pub(crate) fn settle(engine: &Arc<Engine>, id: &str) {
                 Target::NextTurn
             };
             let notice = settlement_message(&id, reason, &output);
-            if let Err(error) = crate::turn::send(engine, &parent, notice, target) {
+            if let Err(error) = crate::turn::send_with(
+                engine,
+                &parent,
+                notice,
+                target,
+                activation.subscription.clone(),
+            ) {
                 tracing::warn!(
                     child = id,
                     "subagent settlement notice was not delivered to its parent: {error:#}"
@@ -1514,6 +1562,7 @@ async fn start_activation(
             tool_filter: request.tool_filter,
             persona: request.persona,
         },
+        None,
     )
     .map_err(Failure::api_error)
 }
@@ -1578,7 +1627,7 @@ impl SubagentsApi for Service {
     ) -> BoxFuture<'static, anyhow::Result<String>> {
         self.with(move |engine| async move {
             let content = checked_content(&engine, content).await?;
-            send_message(&engine, &sender, &target, content).map_err(Failure::api_error)
+            send_message(&engine, &sender, &target, content, None).map_err(Failure::api_error)
         })
     }
 
@@ -1718,6 +1767,12 @@ impl ToolExecutor for SubagentTool {
             }
             let text = |key: &str| value[key].as_str().map(str::to_owned);
             let caller = exec.agent.id.as_str();
+            // execute_tool 代执行时 model 为 None；仅原生回路刚产出的工具调用能沿用父任务授权。
+            let subscription = exec.model.as_ref().and_then(|model| {
+                let session = engine.live(caller)?;
+                let route = session.state.lock().unwrap().subscription.clone()?;
+                (route.provider == model.provider && route.model.id == model.model).then_some(route)
+            });
             let outcome = match name {
                 "subagent" | "subagent_fork" => {
                     let provider = if name == "subagent" {
@@ -1730,7 +1785,7 @@ impl ToolExecutor for SubagentTool {
                         text("prompt").unwrap_or_default(),
                         text("cwd"),
                     );
-                    start(&engine, provider, caller, &cwd, args).map(|started| {
+                    start(&engine, provider, caller, &cwd, args, subscription).map(|started| {
                         // 子会话 id 另写进 meta（模型看不到）：界面据此把这次委派与它建出的子 agent 对上，
                         // 不去解析给模型的文字（同 chat_create 的 meta.sessionId）
                         ToolResult::ok(format!("started subagent {}", started.child_id))
@@ -1740,7 +1795,7 @@ impl ToolExecutor for SubagentTool {
                 "send_message" => {
                     let target = text("agent_id").unwrap_or_default();
                     let content = vec![text_block(&text("message").unwrap_or_default())];
-                    send_message(&engine, caller, &target, content)
+                    send_message(&engine, caller, &target, content, subscription)
                         .map(|_| ToolResult::ok(format!("message delivered to agent {target}")))
                 }
                 "interrupt_agent" => {

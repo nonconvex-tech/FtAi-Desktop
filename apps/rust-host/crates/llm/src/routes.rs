@@ -117,6 +117,14 @@ pub trait CredentialSource: Send + Sync {
         provider: &str,
         api: ModelApi,
     ) -> BoxFuture<'static, Result<RouteCredentials, LlmError>>;
+
+    /// 固定目的地的路由提供禁用重定向的客户端；普通路由沿用宿主出网设置。
+    fn client(&self) -> Option<reqwest::Client> {
+        None
+    }
+
+    /// HTTP 和流内失败都通知发起请求的那一代，不反查当前账号。
+    fn on_failure(&self, _error: &LlmError) {}
 }
 
 /// 自带流式实现的路由（TS 插件的 `registerAdapter`）：一次请求逐条给出 v4 的 StreamChunk；丢掉流即取消。`request` 是序列化的
@@ -172,6 +180,8 @@ struct Entry {
     extras: Arc<RouteExtras>,
     /// 账号自带的通道，排在其余路由之前（[`ModelRoutes::register_leading`]）。
     leading: bool,
+    /// 仅可由本机桌面显式选用。不能放进可由外部插件声明的 ModelRoute。
+    subscription: bool,
     /// 注册方给这条路由定的默认模型（[`RouteHandle::set_default_model`]）。
     default_model: Option<String>,
     /// 模型的展示资料，按模型 id（[`RouteHandle::set_profiles`]）。
@@ -225,6 +235,71 @@ pub struct Resolved {
     pub model: ModelSpec,
     pub source: Arc<dyn CredentialSource>,
     pub extras: Arc<RouteExtras>,
+    subscription_id: Option<u64>,
+}
+
+impl Resolved {
+    pub fn is_subscription(&self) -> bool {
+        self.subscription_id.is_some()
+    }
+
+    pub fn same_subscription(&self, other: &Self) -> bool {
+        self.is_subscription()
+            && self.subscription_id == other.subscription_id
+            && self.provider == other.provider
+            && self.model.id == other.model.id
+            && self.model.api == other.model.api
+            && Arc::ptr_eq(&self.source, &other.source)
+    }
+
+    /// 受限请求必须有来源指定的出网客户端，不能在缺失时退回可跟随重定向的全局客户端。
+    pub fn client(
+        &self,
+        default: impl FnOnce() -> reqwest::Client,
+    ) -> Result<reqwest::Client, LlmError> {
+        match self.source.client() {
+            Some(client) => Ok(client),
+            None if self.is_subscription() => Err(LlmError::unrecoverable(
+                ErrorCode::MissingCredential,
+                "restricted route has no dedicated client",
+            )),
+            None => Ok(default()),
+        }
+    }
+
+    /// 两种失败入口只通知本次请求的凭据来源，不把凭据、地址或 HTTP 请求交给监听者。
+    pub async fn stream(
+        &self,
+        routes: &ModelRoutes,
+        http: &reqwest::Client,
+        credentials: &RouteCredentials,
+        request: &crate::Request,
+    ) -> Result<BoxStream<'static, Result<crate::StreamEvent, LlmError>>, LlmError> {
+        use futures::StreamExt;
+        // 取凭据可能等待刷新。返回时再检查一次，期间若切号、撤销、模型下架或请求被替换，旧请求不能发出。
+        if self.is_subscription()
+            && (request.model.api != self.model.api
+                || routes
+                    .resolve_task(&request.provider, &request.model.id, Some(self))
+                    .is_none())
+        {
+            return Err(LlmError::unrecoverable(
+                ErrorCode::ModelUnavailable,
+                "model authorization changed",
+            ));
+        }
+        let source = self.source.clone();
+        let events = crate::stream(http, credentials, request)
+            .await
+            .inspect_err(|error| source.on_failure(error))?;
+        Ok(events
+            .inspect(move |event| {
+                if let Err(error) = event {
+                    source.on_failure(error);
+                }
+            })
+            .boxed())
+    }
 }
 
 /// 一条已注册的路由；用它整体替换模型清单、设默认模型。路由本身随注册时的作用域撤销。
@@ -239,6 +314,20 @@ impl RouteHandle {
             entry.route.models = models;
             true
         });
+    }
+
+    /// 切号、撤销或刷新时一次发布清单和凭据来源。锁外释放旧来源，避免其析构重入路由表。
+    pub fn replace_subscription(&self, models: Vec<ModelSpec>, source: Arc<dyn CredentialSource>) {
+        let mut old = None;
+        self.update(|entry| {
+            if !entry.subscription {
+                return false;
+            }
+            entry.route.models = models;
+            old = Some(std::mem::replace(&mut entry.source, source));
+            true
+        });
+        drop(old);
     }
 
     /// 这条路由的默认模型；None 表示不给。没变时不通知订阅者。
@@ -332,6 +421,7 @@ impl AdapterHandle {
                 route,
                 extras: Arc::new(extras),
                 leading: false,
+                subscription: false,
                 default_model: None,
                 profiles: HashMap::new(),
                 orchestrators: Vec::new(),
@@ -507,7 +597,17 @@ impl ModelRoutes {
         route: ModelRoute,
         source: Arc<dyn CredentialSource>,
     ) -> anyhow::Result<RouteHandle> {
-        self.insert(ctx, route, source, Arc::default(), false)
+        self.insert(ctx, route, source, Arc::default(), false, false)
+    }
+
+    /// 只接受核心插件注册。空清单仍占用 provider 名，退出时不用先撤销再注册，避免同名路由接管。
+    pub fn register_subscription(
+        self: &Arc<Self>,
+        ctx: &Context,
+        route: ModelRoute,
+        source: Arc<dyn CredentialSource>,
+    ) -> anyhow::Result<RouteHandle> {
+        self.insert(ctx, route, source, Arc::default(), false, true)
     }
 
     /// 注册一条带声明的路由（TS 插件的 `registerRoute`）。声明不合要求时拒绝（`INVALID_ADAPTER`）。
@@ -518,7 +618,7 @@ impl ModelRoutes {
         source: Arc<dyn CredentialSource>,
     ) -> anyhow::Result<RouteHandle> {
         let (route, extras) = declared(declaration, None)?;
-        self.insert(ctx, route, source, Arc::new(extras), false)
+        self.insert(ctx, route, source, Arc::new(extras), false, false)
     }
 
     /// 注册一条账号自带的托管通道，排在其余路由之前（同 0.12）。这类通道要等登录、拉回模型清单才注册，
@@ -529,7 +629,7 @@ impl ModelRoutes {
         route: ModelRoute,
         source: Arc<dyn CredentialSource>,
     ) -> anyhow::Result<RouteHandle> {
-        self.insert(ctx, route, source, Arc::default(), true)
+        self.insert(ctx, route, source, Arc::default(), true, false)
     }
 
     fn insert(
@@ -539,6 +639,7 @@ impl ModelRoutes {
         source: Arc<dyn CredentialSource>,
         extras: Arc<RouteExtras>,
         leading: bool,
+        subscription: bool,
     ) -> anyhow::Result<RouteHandle> {
         let id = {
             let mut state = self.state.lock().unwrap();
@@ -570,6 +671,7 @@ impl ModelRoutes {
                     route,
                     extras,
                     leading,
+                    subscription,
                     default_model: None,
                     profiles: HashMap::new(),
                     orchestrators: Vec::new(),
@@ -730,15 +832,36 @@ impl ModelRoutes {
         source.map(|source| source())
     }
 
-    /// 全部路由的快照，账号自带的通道在前、各按注册顺序。
+    /// 默认视图同时服务于后台、第三方插件和远控，不能暴露需要桌面用户主动选择的路由。
     pub fn routes(&self) -> Vec<ModelRoute> {
         self.state
             .lock()
             .unwrap()
             .entries
             .iter()
+            .filter(|entry| !entry.subscription)
             .map(|entry| entry.route.clone())
             .collect()
+    }
+
+    /// 仅供桌面选择器读取；标记与清单在同一把锁下取得，不接受客户端自报的路由类别。
+    pub fn desktop_routes(&self) -> Vec<(ModelRoute, bool)> {
+        self.state
+            .lock()
+            .unwrap()
+            .entries
+            .iter()
+            .map(|entry| (entry.route.clone(), entry.subscription))
+            .collect()
+    }
+
+    pub fn is_subscription(&self, provider: &str) -> bool {
+        self.state
+            .lock()
+            .unwrap()
+            .entries
+            .iter()
+            .any(|e| e.subscription && e.route.provider == provider)
     }
 
     /// 全部路由的名字，顺序同 [`ModelRoutes::routes`]。
@@ -748,6 +871,7 @@ impl ModelRoutes {
             .unwrap()
             .entries
             .iter()
+            .filter(|entry| !entry.subscription)
             .map(|entry| LlmProviderInfo {
                 id: entry.route.provider.clone(),
                 name: entry.route.display_name.clone(),
@@ -761,7 +885,7 @@ impl ModelRoutes {
         let entry = state
             .entries
             .iter()
-            .find(|entry| entry.route.provider == provider)?;
+            .find(|entry| !entry.subscription && entry.route.provider == provider)?;
         Some(entry.route.models.clone())
     }
 
@@ -771,7 +895,7 @@ impl ModelRoutes {
         let entry = state
             .entries
             .iter()
-            .find(|entry| entry.route.provider == provider)?;
+            .find(|entry| !entry.subscription && entry.route.provider == provider)?;
         Some(entry.extras.clone())
     }
 
@@ -787,12 +911,18 @@ impl ModelRoutes {
     /// 用户没选过模型时新会话用的模型：按上面的顺序第一条定了默认模型的路由给的。不核对它在不在清单里，
     /// 由读的一方与目录对照。
     pub fn default_model(&self) -> Option<ModelRef> {
-        self.state.lock().unwrap().entries.iter().find_map(|entry| {
-            entry.default_model.as_ref().map(|model| ModelRef {
-                provider: entry.route.provider.clone(),
-                model: model.clone(),
+        self.state
+            .lock()
+            .unwrap()
+            .entries
+            .iter()
+            .filter(|entry| !entry.subscription)
+            .find_map(|entry| {
+                entry.default_model.as_ref().map(|model| ModelRef {
+                    provider: entry.route.provider.clone(),
+                    model: model.clone(),
+                })
             })
-        })
     }
 
     /// 这条路由给 Orchestrator 模式配的几对模型，按配置的顺序；没配或没有这条路由时为空。
@@ -802,7 +932,7 @@ impl ModelRoutes {
             .unwrap()
             .entries
             .iter()
-            .find(|entry| entry.route.provider == provider)
+            .find(|entry| !entry.subscription && entry.route.provider == provider)
             .map(|entry| entry.orchestrators.clone())
             .unwrap_or_default()
     }
@@ -814,26 +944,72 @@ impl ModelRoutes {
             .unwrap()
             .entries
             .iter()
-            .find(|entry| entry.route.provider == provider)?
+            .find(|entry| !entry.subscription && entry.route.provider == provider)?
             .profiles
             .get(model)
             .cloned()
     }
 
-    /// 按 provider 与模型 id 找到模型（目录里藏起来的也能按 id 找到）。
-    pub fn resolve(&self, provider: &str, model: &str) -> Option<Resolved> {
+    /// 工具投影和历史计量只查既定模型是否收图，不授予路由、凭据或通用生成能力。
+    pub fn accepts_images(&self, provider: &str, model: &str) -> Option<bool> {
         let state = self.state.lock().unwrap();
         let entry = state
             .entries
             .iter()
             .find(|entry| entry.route.provider == provider)?;
-        let spec = entry.route.models.iter().find(|spec| spec.id == model)?;
+        entry
+            .route
+            .models
+            .iter()
+            .find(|spec| spec.id == model && (!entry.subscription || !spec.hidden))
+            .map(|spec| spec.images)
+    }
+
+    /// 按 provider 与模型 id 找到模型（目录里藏起来的也能按 id 找到）。
+    pub fn resolve(&self, provider: &str, model: &str) -> Option<Resolved> {
+        self.resolve_for(provider, model, false)
+    }
+
+    /// 只有已核实来源的桌面用户请求可以取得订阅凭据来源，隐藏模型不在授权范围内。
+    pub fn subscription(&self, provider: &str, model: &str) -> Option<Resolved> {
+        self.resolve_for(provider, model, true)
+    }
+
+    fn resolve_for(&self, provider: &str, model: &str, subscription: bool) -> Option<Resolved> {
+        let state = self.state.lock().unwrap();
+        let entry = state
+            .entries
+            .iter()
+            .find(|entry| entry.subscription == subscription && entry.route.provider == provider)?;
+        let spec = entry
+            .route
+            .models
+            .iter()
+            .find(|spec| spec.id == model && (!subscription || !spec.hidden))?;
         Some(Resolved {
             provider: provider.to_owned(),
             model: spec.clone(),
             source: entry.source.clone(),
             extras: entry.extras.clone(),
+            subscription_id: subscription.then_some(entry.id),
         })
+    }
+
+    /// 重试、工具后续步和摘要只能复用原任务的授权。重新核对路由与可用范围，但绝不取下一代账号的凭据。
+    pub fn resolve_task(
+        &self,
+        provider: &str,
+        model: &str,
+        pinned: Option<&Resolved>,
+    ) -> Option<Resolved> {
+        let Some(pinned) = pinned else {
+            return self.resolve(provider, model);
+        };
+        if pinned.provider != provider || pinned.model.id != model {
+            return None;
+        }
+        let current = self.subscription(provider, model)?;
+        current.same_subscription(pinned).then(|| pinned.clone())
     }
 
     /// 这个 provider 有没有注册（区分「路由不可用」与「模型不在清单里」）。
@@ -843,7 +1019,7 @@ impl ModelRoutes {
             .unwrap()
             .entries
             .iter()
-            .any(|entry| entry.route.provider == provider)
+            .any(|entry| !entry.subscription && entry.route.provider == provider)
     }
 
     /// 订阅路由与清单的变化。
@@ -901,6 +1077,66 @@ mod tests {
             display_name: provider.into(),
             models,
         }
+    }
+
+    #[test]
+    fn subscriptions_are_never_defaults_or_generic_routes_and_are_pinned_to_the_owner() {
+        let app = App::new();
+        let owner = app.context().child("owner");
+        let routes = Arc::new(ModelRoutes::default());
+        let old: Arc<dyn CredentialSource> = Arc::new(Fixed);
+        let mut visible = spec("shared", false);
+        visible.images = true;
+        let handle = routes
+            .register_subscription(
+                &owner,
+                route("local", vec![visible.clone(), spec("hidden", true)]),
+                old.clone(),
+            )
+            .unwrap();
+        handle.set_default_model(Some("shared".into()));
+        assert!(routes.routes().is_empty());
+        assert!(routes.providers().is_empty());
+        assert!(routes.models("local").is_none());
+        assert!(routes.extras("local").is_none());
+        assert!(routes.default_model().is_none());
+        assert!(!routes.has_provider("local"));
+        assert!(routes.resolve("local", "shared").is_none());
+        assert!(routes.subscription("local", "hidden").is_none());
+        assert_eq!(routes.accepts_images("local", "shared"), Some(true));
+        let pinned = routes.subscription("local", "shared").unwrap();
+        assert!(pinned.client(reqwest::Client::new).is_err());
+        let resolve = || routes.resolve_task("local", "shared", Some(&pinned));
+        handle.replace_subscription(vec![visible.clone()], old.clone());
+        assert!(resolve().is_some());
+        assert!(
+            routes
+                .resolve_task("local", "hidden", Some(&pinned))
+                .is_none()
+        );
+        routes
+            .register(
+                app.context(),
+                route("ordinary", vec![visible.clone()]),
+                Arc::new(Fixed),
+            )
+            .unwrap();
+        assert!(
+            routes
+                .resolve_task("ordinary", "shared", Some(&pinned))
+                .is_none()
+        );
+        assert!(routes.resolve("ordinary", "shared").is_some());
+        handle.replace_subscription(vec![visible.clone()], Arc::new(Fixed));
+        assert!(resolve().is_none());
+        assert!(routes.subscription("local", "shared").is_some());
+        handle.replace_subscription(vec![], old.clone());
+        assert!(resolve().is_none());
+        owner.dispose();
+        routes
+            .register_subscription(app.context(), route("local", vec![visible]), old)
+            .unwrap();
+        assert!(resolve().is_none());
     }
 
     struct NoStream;

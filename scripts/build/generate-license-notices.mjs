@@ -341,6 +341,7 @@ function shippedCrateBlocks() {
     for (const platform of crate.platforms) {
       const metadata = JSON.parse(execFileSync("cargo", [
         "metadata", "--format-version", "1", "--manifest-path", join(root, crate.manifest), "--filter-platform", platform,
+        ...(crate.name === "ftai-host" ? ["--features", "ftai-host/chatgpt"] : []),
       ], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }));
       const packagesById = new Map(metadata.packages.map((pkg) => [pkg.id, pkg]));
       const nodes = new Map(metadata.resolve.nodes.map((node) => [node.id, node]));

@@ -1,4 +1,5 @@
 /** 只供一方插件的内部 React 接口；不发布，不向第三方模板开放。 */
+import type { Context } from 'cordis'
 import type { ComponentType, ReactNode } from 'react'
 
 // ── 新对话的默认权限 ────────────────────────────────────────────────────────
@@ -563,6 +564,45 @@ export interface ManagedModelExtension {
 
 /** 注册可选托管模型通道扩展，返回撤销函数（随插件代际释放）。 */
 export declare const registerManagedModelExtension: (extension: ManagedModelExtension) => () => void
+
+// ── 本机用户主动选择的订阅模型 ────────────────────────────────────────────────
+
+/** 在插件作用域内挂载本机订阅 remote；用 ctx.inject 等待该命名空间就绪再注册界面。 */
+export declare const provideSubscriptionRemote: (ctx: Context, provider: string) => void
+
+export interface SubscriptionErrorRecoveryProps {
+  /** 宿主分类、HTTP 状态和服务商错误码；不传请求、凭据或原始响应。 */
+  readonly code: string
+  readonly status?: number
+  readonly providerCode?: string
+  /** 打开本订阅的设置详情。 */
+  onOpen(): void
+  /** 默认错误说明。没有针对性处理时原样显示。 */
+  readonly children?: ReactNode
+}
+
+/** 本机订阅的展示接口。可用不表示已登录应用账号，也不授予自动调用或远程共享权限。 */
+export interface SubscriptionProvider {
+  /** 与宿主标为 subscription 的模型路由同名，不是展示名。 */
+  readonly provider: string
+  /** 首次同步结束（包括失败）；只有已获调用许可且当前可用时 isAvailable 才返回 true。 */
+  isReady(): boolean
+  isAvailable(): boolean
+  subscribe(listener: () => void): () => void
+  /** 当前语言的设置详情标题、模型选择器分组名（应说明用的是订阅）。 */
+  detailTitle(): string
+  pickerLabel(): string
+  /** 应用提供 SettingsGroup；插件提供 SettingsRow 和独立的 SettingsPage。 */
+  readonly SummaryRow: ComponentType<{ onOpen(): void }>
+  readonly DetailView: ComponentType<{ onBack(): void }>
+  /** 选中时显示的用量归属说明和管理入口。 */
+  readonly Usage: ComponentType
+  /** 只接管本机该路由的错误说明和恢复操作；挂载时不得自动发起授权或重试。 */
+  readonly ErrorRecovery: ComponentType<SubscriptionErrorRecoveryProps>
+}
+
+/** 用 ctx.effect 注册，返回随插件代际释放的撤销函数。 */
+export declare const registerSubscriptionProvider: (extension: SubscriptionProvider) => () => void
 
 // ── 可选对话来源提供方扩展 ───────────────────────────────────────────────────
 

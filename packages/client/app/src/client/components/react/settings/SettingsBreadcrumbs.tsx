@@ -4,6 +4,7 @@ import { useShell } from "@/composables/react/useShell";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { useManagedModelExtension } from "@/lib/managed-provider-registry";
 import { parseNewProviderDetail } from "@/lib/provider-presets";
+import { isSubscriptionDetail, subscriptionDetail, useSubscriptionProviders } from "@/lib/subscription-providers";
 import { resolveDataSourceDisplay } from "@/services/data-sources.service";
 import { COMPUTER_USE_SETTINGS_ID } from "@/stores/react/settings-pages";
 import { localizedText, useFeaturePlugin } from "./FeatureDetail";
@@ -37,6 +38,7 @@ export function SettingsBreadcrumbs({ label, parent }: { label: string; parent?:
     state = useStore(shell.store),
     messages = useCoreMessages(),
     managedSettings = useManagedModelExtension()?.settings,
+    subscriptions = useSubscriptionProviders(),
     { t } = messages;
   // 插件列表与数据源都是异步读到的：订阅它们，晚到时末段标签才会补上。
   const featurePlugin = useFeaturePlugin(
@@ -57,6 +59,7 @@ export function SettingsBreadcrumbs({ label, parent }: { label: string; parent?:
       case "models":
         if (parseNewProviderDetail(detail) !== undefined) return t("settings.newProvider");
         if (managedSettings?.detailIds.includes(detail)) return managedSettings.detailTitle();
+        if (isSubscriptionDetail(detail)) return subscriptions.find((item) => subscriptionDetail(item.provider) === detail)?.detailTitle() ?? null;
         return t("settings.editProvider");
       case "browserData":
         return detail === "history"

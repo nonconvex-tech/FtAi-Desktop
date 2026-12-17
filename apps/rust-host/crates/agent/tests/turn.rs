@@ -440,6 +440,10 @@ struct Connection {
 
 impl Connection {
     fn open(app: &App) -> Connection {
+        Self::from_caller(app, ftai_remote::Caller::Local)
+    }
+
+    fn from_caller(app: &App, caller: ftai_remote::Caller) -> Connection {
         let remote = app.context().get(REMOTE).unwrap();
         let (to_host, incoming) = tokio::sync::mpsc::unbounded_channel::<String>();
         let (outgoing, from_host) = tokio::sync::mpsc::unbounded_channel();
@@ -447,7 +451,7 @@ impl Connection {
             incoming,
             |mut incoming| async move { incoming.recv().await.map(|frame| (frame, incoming)) },
         ));
-        tokio::spawn(ftai_remote::serve_connection(remote, incoming, outgoing));
+        tokio::spawn(ftai_remote::serve(remote, caller, incoming, outgoing));
         Connection { to_host, from_host }
     }
 
@@ -3217,5 +3221,91 @@ async fn reasoning_only_stop_is_retried_as_empty_response() {
         events.last().unwrap()["data"]["reason"]["kind"],
         "completed"
     );
+    session_shapes::check(home.path());
+}
+
+/// HTTP 和流内失败须经同一条受限派发路径到达原注册者及历史错误卡，不允许流式拦截器代答。
+#[tokio::test]
+async fn subscription_notifies_original_source_of_http_and_stream_errors() {
+    struct Source(GatewayRoute, std::sync::Mutex<Vec<LlmError>>);
+    impl CredentialSource for Source {
+        fn credentials(
+            &self,
+            provider: &str,
+            api: ModelApi,
+        ) -> BoxFuture<'static, Result<RouteCredentials, LlmError>> {
+            self.0.credentials(provider, api)
+        }
+        fn client(&self) -> Option<reqwest::Client> {
+            Some(
+                reqwest::Client::builder()
+                    .no_proxy()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .build()
+                    .unwrap(),
+            )
+        }
+        fn on_failure(&self, error: &LlmError) {
+            self.1.lock().unwrap().push(error.clone());
+        }
+    }
+    let home = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let (url, gateway) = start_gateway().await;
+    gateway.then(Scripted::Status(403));
+    gateway.then(Scripted::Sse(sse(&[
+        json!({"choices":[{"delta":{"content":"partial"}}]}),
+        json!({"error":{"code":"insufficient_quota","message":"limit"}}),
+    ])));
+    let (app, engine) = engine(
+        home.path(),
+        workspace.path(),
+        &url,
+        ModelApi::OpenaiCompletions,
+    )
+    .await;
+    let routes = app.context().get(LLM).unwrap();
+    let source = Arc::new(Source(GatewayRoute(url), Mutex::default()));
+    let mut route = routes.routes().remove(0);
+    route.provider = "restricted".into();
+    routes
+        .register_subscription(app.context(), route, source.clone())
+        .unwrap();
+    app.context()
+        .on_waterfall::<ftai_ext::LlmStreamPoint, _, _>(|_, _| async {
+            futures::stream::empty().boxed()
+        });
+    let mut desktop = Connection::from_caller(&app, ftai_remote::Caller::Desktop);
+    for id in ["http", "stream"] {
+        desktop.send(
+            1,
+            "session.prompt",
+            json!({
+                "sessionId": id, "requestId":"req", "texts":["test"],
+                "setup":{"provider":"restricted","model":MODEL,"permissionPreset":"read-only"}
+            }),
+        );
+        assert_eq!(desktop.next().await, json!({"id":1,"result":null}));
+        let session = engine.session(id).unwrap().unwrap();
+        session.when_idle().await;
+        let history = session.events_json();
+        let failed = history
+            .iter()
+            .find(|event| event["type"] == "turn/end")
+            .unwrap();
+        let error = &failed["data"]["reason"]["error"];
+        assert_eq!(error["provider"], "restricted");
+        let notified = source.1.lock().unwrap().pop().unwrap();
+        if id == "http" {
+            assert_eq!(notified.status, Some(403));
+            assert_eq!(error["status"], 403);
+        } else {
+            assert_eq!(
+                notified.provider.unwrap().code.as_deref(),
+                Some("insufficient_quota")
+            );
+            assert_eq!(error["providerCode"], "insufficient_quota");
+        }
+    }
     session_shapes::check(home.path());
 }

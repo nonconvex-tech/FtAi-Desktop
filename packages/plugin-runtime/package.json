@@ -23,6 +23,7 @@
     "@ftai/client-react": "workspace:*",
     "@ftai/plugin-announcement": "workspace:*",
     "@ftai/plugin-artifacts": "workspace:*",
+    "@ftai/plugin-chatgpt": "workspace:*",
     "@ftai/plugin-computer-use": "workspace:*",
     "@ftai/plugin-documents": "workspace:*",
     "@ftai/plugin-feedback": "workspace:*",

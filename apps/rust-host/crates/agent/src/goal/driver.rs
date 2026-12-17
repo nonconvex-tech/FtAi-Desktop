@@ -68,7 +68,7 @@ pub(crate) fn kick(engine: &Arc<Engine>, session: &Arc<LiveSession>) {
     let Some(goals) = engine.ctx.get(GOALS) else {
         return;
     };
-    if !session.running() && goals.reserve(session) {
+    if !session.running() && !engine.restricted(session) && goals.reserve(session) {
         crate::turn::wake(engine, session, false);
     }
 }

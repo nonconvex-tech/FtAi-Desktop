@@ -5,6 +5,7 @@ import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { useInternalSsoAvailable } from "@/lib/internal-sso-registry";
 import { useManagedModelExtension } from "@/lib/managed-provider-registry";
+import { subscriptionAvailable, useSubscriptionProviders } from "@/lib/subscription-providers";
 import {
   buildLoginSubjects,
   defaultLoginSubject,
@@ -55,7 +56,12 @@ function AccountView() {
       app.identity,
       (identity) => identity.customProviders.length > 0,
     ),
+    subscriptions = useSubscriptionProviders(),
+    hasOwnModels = hasCustomProviders || subscriptions.some(subscriptionAvailable),
     { t } = useCoreMessages();
+  const skipLabel = subscriptions.length
+    ? hasOwnModels ? "onboarding.continueWithOwnModels" : "onboarding.configureOwnModels"
+    : hasCustomProviders ? "onboarding.continueWithCustomModels" : "onboarding.continueWithoutSignIn";
   if (state.view === "loading")
     // 启动判断登录态时只有圆环，不带文案。
     return (
@@ -107,7 +113,7 @@ function AccountView() {
           >
             {t("onboarding.getStarted")}
           </Button>
-          {(state.allowSkipLogin || hasCustomProviders) && (
+          {(state.allowSkipLogin || hasOwnModels) && (
             <Button
               variant="ghost"
               size="lg"
@@ -116,11 +122,7 @@ function AccountView() {
                 flow.skipLogin();
               }}
             >
-              {t(
-                hasCustomProviders
-                  ? "onboarding.continueWithCustomModels"
-                  : "onboarding.continueWithoutSignIn",
-              )}
+              {t(skipLabel)}
             </Button>
           )}
         </div>

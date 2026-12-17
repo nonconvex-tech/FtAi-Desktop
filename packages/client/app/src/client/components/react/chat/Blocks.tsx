@@ -12,6 +12,7 @@ import { parseCommand } from '@/lib/command'
 import { displayFilePath } from '@/lib/path-display'
 import { pluginDisplayName } from '@/lib/plugin-presentation'
 import { FTAI_PROVIDER } from '@/lib/managed-providers'
+import { subscriptionDetail, useSubscriptionProviders } from '@/lib/subscription-providers'
 import { chatImageDrag } from '@/lib/chat-image-drag'
 import { resolveDataSourceDisplay } from '@/services/data-sources.service'
 import { unwrapUntrustedPageContent } from '@/lib/browser/agent/browser-content-boundary'
@@ -53,25 +54,39 @@ function errorDiagnostic(error: ChatErrorInfo, t: ReturnType<typeof useCoreMessa
     providerName ? t('chat.error.card.diagnosticProvider', { value: providerName }) : '',
     status ? t('chat.error.card.diagnosticStatus', { value: `HTTP ${status}` }) : '',
     code ? t('chat.error.card.diagnosticCode', { value: code }) : '',
+    error.type === 'failure' && error.providerCode ? t('chat.error.card.providerCode', { value: error.providerCode }) : '',
     retryCount ? t('chat.error.card.retryCount', { count: retryCount }) : '',
     details ? `\n${details}` : '',
   ].filter(Boolean).join('\n')
-  return { status, diagnostic, details: error.type === 'compaction' && (code || status) ? diagnostic : details }
+  return { status, diagnostic, details: (error.type === 'compaction' && (code || status)) || (error.type === 'failure' && error.providerCode) ? diagnostic : details }
 }
 export function ErrorCard({ error, retryCount, sessionId }: { error: ChatErrorInfo; retryCount?: number; sessionId?: string }) {
   const { t } = useCoreMessages(), application = useApplication(), shell = useOptionalShell(), { copied, copy } = useClipboard()
   // 标题与说明只按错误的数据在渲染时取当前语言的文案；服务商或宿主给的原文只进技术详情。
   const text = chatErrorMessage(error)
-  // 宿主的失败不带路由，按会话所用的路由判断；只有 FtAi 托管路由消耗设置页额度分区里的 Credits，
-  // 其他托管扩展路由与第三方用的是各自的 Key，引到额度页只会指错地方。
-  const providerName = useStore(application.workspace.store, state => sessionId ? state.sessions.get(sessionId)?.selectedProviderName : undefined)
-  const quota = !!shell && chatErrorCopy(error) === 'quotaExhausted' && providerName === FTAI_PROVIDER
+  // 错误属于出错的那一轮，不能随用户切换模型而改用另一条路由的恢复操作。旧记录没有路由时只沿用原有额度提示。
+  const current = useStore(application.workspace.store, state => sessionId ? state.sessions.get(sessionId)?.selectedProviderName : undefined)
+  const local = useStore(application.workspace.store, state => !!sessionId && state.sessions.has(sessionId) && state.sessions.get(sessionId)?.device === undefined)
+  const failure = error.type === 'failure' ? error : undefined
+  const providerName = failure?.provider ?? current
+  const subscriptions = useSubscriptionProviders()
+  const subscription = local && shell ? subscriptions.find(item => item.provider === failure?.provider) : undefined
+  const copyKind = chatErrorCopy(error)
+  const quota = !!shell && copyKind === 'quotaExhausted' && providerName === FTAI_PROVIDER
+  const titleKey = subscription && (copyKind === 'quotaExhausted' || copyKind === 'authentication')
+    ? 'chat.error.title.provider' : chatErrorTitleKey(error)
+  const explanation = <p className="mt-0.5 whitespace-pre-wrap text-sm leading-5 text-muted-foreground">{t(text.key, text.params)}</p>
   const { status, diagnostic, details } = errorDiagnostic(error, t, providerName, retryCount)
   return <section role="alert" aria-live="assertive" className="flex min-w-0 gap-2 border-l border-destructive/25 py-0.5 pl-2.5">
     <IconAlertCircle className="mt-0.5 size-3.5 shrink-0 text-destructive" aria-hidden="true" />
     <div className="min-w-0 flex-1">
-      <h3 className="text-sm font-medium text-foreground">{t(chatErrorTitleKey(error))}</h3>
-      <p className="mt-0.5 whitespace-pre-wrap text-sm leading-5 text-muted-foreground">{t(text.key, text.params)}</p>
+      <h3 className="text-sm font-medium text-foreground">{t(titleKey)}</h3>
+      {subscription && failure && shell ? <subscription.ErrorRecovery
+        code={failure.code}
+        {...(failure.status === undefined ? {} : { status: failure.status })}
+        {...(failure.providerCode ? { providerCode: failure.providerCode } : {})}
+        onOpen={() => { shell.openSettings('models'); shell.setSettingsDetail(subscriptionDetail(subscription.provider)) }}
+      >{explanation}</subscription.ErrorRecovery> : explanation}
       {/* 标题已表达错误类型，首屏只留帮助判断下一步的 HTTP 状态。 */}
       {status && <div className="mt-1.5 text-xs text-muted-foreground">HTTP {status}</div>}
       {quota && <Button variant="outline" size="sm" className="mt-2" onClick={() => shell.openSettings('account')}><IconWallet aria-hidden="true" />{t('chat.error.card.openQuotaSettings')}</Button>}

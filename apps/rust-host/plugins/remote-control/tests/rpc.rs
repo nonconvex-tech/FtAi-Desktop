@@ -21,6 +21,7 @@ fn catalog() -> ModelCatalog {
         route_default_selection: None,
         providers: vec![
             CatalogProvider {
+                subscription: None,
                 name: "managed-alt".into(),
                 display_name: "Managed Alt".into(),
                 models: vec![
@@ -29,6 +30,7 @@ fn catalog() -> ModelCatalog {
                 ],
             },
             CatalogProvider {
+                subscription: None,
                 name: "ftai".into(),
                 display_name: "FtAi".into(),
                 models: vec![model("deepseek/deepseek-v4-pro")],
@@ -227,4 +229,21 @@ fn a_default_this_desktop_does_not_have_falls_back_to_the_first_listed_model() {
     assert_eq!(usable_default(&empty), None);
     assert_eq!(model_selection_for(&empty, &choice("FTAI", None)), None);
     assert_eq!(remote_models(&empty).default, None);
+}
+
+#[test]
+fn remote_defaults_and_explicit_choices_exclude_desktop_subscriptions() {
+    let mut view = catalog();
+    view.providers[0].subscription = Some(true);
+    assert_eq!(usable_default(&view).unwrap().provider_name, "ftai");
+    assert!(model_selection_for(&view, &choice("managed-alt", None)).is_none());
+    assert!(
+        remote_models(&view)
+            .providers
+            .iter()
+            .all(|item| item.name != "managed-alt")
+    );
+    view.providers.truncate(1);
+    assert!(usable_default(&view).is_none());
+    assert!(remote_models(&view).providers.is_empty());
 }

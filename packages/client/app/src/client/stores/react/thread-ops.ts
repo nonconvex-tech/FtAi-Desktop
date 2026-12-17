@@ -9,6 +9,7 @@ import { parseSkillEditorTokens } from '@/lib/markdown-links'
 import { appOnly } from '@/lib/session-app'
 import { inlineSkillGestures } from '@/lib/skill-gestures'
 import { skillDisplayName } from '@/lib/skill-presentation'
+import { modelPermission, resolveModelSelection } from '@/lib/model-selection'
 import { modelsOn, type ReactWorkspace } from './workspace'
 import type { ComposerSnapshot } from './composer'
 import type { NoticeController } from './notices'
@@ -84,13 +85,14 @@ export function createThreadOps(workspace: ReactWorkspace, services: ThreadServi
     notices.showNotice('error', error instanceof Error ? error.message : String(error))
   }
   function modelConfig(id: string): ComposerSnapshot['config'] {
-    const session = workspace.getSession(id)!, state = workspace.store.getState(), { selection } = modelsOn(state, session.device)
+    const session = workspace.getSession(id)!, state = workspace.store.getState(), { models, selection } = modelsOn(state, session.device, id)
     // 显式选择已失效时不回退；等待之前冻结，等待期间若模型目录变更只验证这同一份选择。
-    return { providerName: session.selectedProviderName ?? selection.providerName, model: session.selectedModel ?? selection.model,
-      reasoningEffort: session.reasoningEffort ?? state.defaultEffort, permissionMode: session.permissionMode ?? 'autoReview' }
+    const choice = resolveModelSelection(models.providers, { providerName: session.selectedProviderName, model: session.selectedModel }, selection)
+    return { ...choice, reasoningEffort: session.reasoningEffort ?? state.defaultEffort,
+      permissionMode: modelPermission(models.providers.find(item => item.name === choice.providerName), session.permissionMode) }
   }
   /** 这份选择在会话所在设备的模型目录里还有没有。 */
-  const validModel = (id: string, config: ComposerSnapshot['config']) => modelsOn(workspace.store.getState(), workspace.getSession(id)?.device).models.providers.some(p => p.name === config.providerName && p.models.some(m => m.id === config.model))
+  const validModel = (id: string, config: ComposerSnapshot['config']) => modelsOn(workspace.store.getState(), workspace.getSession(id)?.device, id).models.providers.some(p => p.name === config.providerName && p.models.some(m => m.id === config.model))
   /**
    * 提交前要核对的会话。接替完成前这次编辑还归旧会话：目标可能没进目录、没读历史，这些由接替自己等、自己读并核对，
    * 先查目标会让接替半途失败后的再次提交永远发不出去。接替完成后旧会话已归档，只剩目标能发送。

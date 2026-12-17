@@ -39,6 +39,10 @@ pub struct ModelCatalog {
 pub struct CatalogProvider {
     pub name: String,
     pub display_name: String,
+    // 仅本机桌面目录下发；界面不能把它作为缺少选择时的兜底。
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subscription: Option<bool>,
     pub models: Vec<CatalogModel>,
 }
 
@@ -84,11 +88,22 @@ pub struct ModelSelection {
 impl Engine {
     /// 此刻的模型目录。默认模型读不出来时记日志，按没有存过处理。
     pub fn model_catalog(&self) -> ModelCatalog {
-        let providers = self
-            .routes
-            .routes()
+        self.catalog_for(false)
+    }
+
+    pub(crate) fn catalog_for(&self, desktop: bool) -> ModelCatalog {
+        let routes = if desktop {
+            self.routes.desktop_routes()
+        } else {
+            self.routes
+                .routes()
+                .into_iter()
+                .map(|route| (route, false))
+                .collect()
+        };
+        let providers = routes
             .into_iter()
-            .filter_map(|route| {
+            .filter_map(|(route, subscription)| {
                 let models: Vec<CatalogModel> = route
                     .models
                     .iter()
@@ -105,6 +120,7 @@ impl Engine {
                 let mut models = models;
                 models.extend(self.orchestrator_models(&route));
                 (!models.is_empty()).then(|| CatalogProvider {
+                    subscription: subscription.then_some(true),
                     name: route.provider,
                     display_name: route.display_name,
                     models,
@@ -130,6 +146,14 @@ impl Engine {
             reasoning_effort: None,
         });
         let default_selection = match text("provider").zip(text("model")) {
+            // 选择器须保留原值以便提示已失效的选择；非桌面不能经默认项看到受限路由，即便插件已卸载。
+            Some((provider, _))
+                if !desktop
+                    && (self.routes.is_subscription(&provider)
+                        || saved.as_ref().is_some_and(|v| v["subscription"] == true)) =>
+            {
+                route_default_selection.clone()
+            }
             Some((provider_name, model)) => Some(ModelSelection {
                 provider_name,
                 model,

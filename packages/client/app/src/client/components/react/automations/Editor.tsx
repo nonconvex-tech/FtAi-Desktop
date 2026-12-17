@@ -64,7 +64,8 @@ function AutomationEditor() {
   const schedule = (change: Partial<AutomationDraft["schedule"]>) => patch({ schedule: { ...d.schedule, ...change } });
   const settings = (change: Partial<AutomationDraft["session"]>) => patch({ session: { ...d.session, ...change } });
   const project = workspace.projects.find(project => project.id === d.session.projectId);
-  const models = workspace.models.providers.flatMap(provider => provider.models.map(model => ({
+  const providers = workspace.models.providers.filter(provider => !provider.subscription);
+  const models = providers.flatMap(provider => provider.models.map(model => ({
     providerName: provider.name, model: model.id, value: JSON.stringify([provider.name, model.id]),
     label: `${provider.displayName || provider.name} · ${model.name || model.id}`,
   })));
@@ -74,7 +75,7 @@ function AutomationEditor() {
     workspace.ready &&
     !!d.session.providerName &&
     !!d.session.model &&
-    !isModelAvailable(workspace.models.providers, d.session.providerName, d.session.model);
+    !isModelAvailable(providers, d.session.providerName, d.session.model);
   const times = Array.from(
     { length: 96 },
     (_, n) =>
@@ -261,7 +262,7 @@ function AutomationEditor() {
           </SettingsGroup>
           {timeZoneHint && <p className="text-xs text-muted-foreground">{t("automations.hints.timeZone", { timeZone: d.timeZone })}</p>}
           {/* 已有任务的模型不可用时默认展开高级选项，方便用户直接更换模型 */}
-          <details key={editor.serial} open={modelUnavailable || undefined} className="space-y-2">
+          <details key={editor.serial} open={modelUnavailable || !d.session.model || undefined} className="space-y-2">
             <summary className="text-sm font-medium">{t("automations.editor.advanced")}</summary>
             <SettingsGroup>
               <Row title={t("automations.fields.newChatPerRun")}><Switch aria-label={t("automations.fields.newChatPerRun")} checked={d.newChatPerRun} onCheckedChange={value => patch({ newChatPerRun: value, ...(!value ? { archiveSuccessfulRuns: false } : {}) })} /></Row>

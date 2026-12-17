@@ -405,6 +405,10 @@ impl Titles {
         (provider, model): (String, String),
     ) -> anyhow::Result<()> {
         self.ensure_fallback(session)?;
+        // 标题不是用户主动发起的请求，受限模型只保留本地标题。
+        if engine.routes.is_subscription(&provider) {
+            return Ok(());
+        }
         // 标题也是发给模型的：用插件改写之后的消息，算不出来时这次不起标题
         engine.project_messages(session).await?;
         let first = session

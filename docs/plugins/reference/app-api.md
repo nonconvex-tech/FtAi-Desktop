@@ -308,6 +308,8 @@ interface StockChartCandle {
 | `openSession(sessionId)`          | 回到聊天并定位到这个会话。会话不可见、已归档或者不存在时返回 `false`                                                              |
 | `sendMessage(sessionId, content)` | 向指定会话发送一段文本，保留该会话输入框的草稿。不会自动停止、重试或重发；返回 `false` 时可能已经显示了失败提示，不要据此自动重发 |
 
+`sendMessage` 不会使用用户的个人订阅。会话已选订阅模型时，方法返回 `false`，不会改用其他模型或计费方式。订阅模型的界面注册接口仅供随应用分发的一方插件使用，见[一方插件的订阅模型接口](../../architecture.md#一方插件的订阅模型接口)。
+
 ### 功能操作 `useFeatureActions()`
 
 `useFeatureActions(featureId)` 返回绑定到本功能的操作。功能注销或组件卸载后，这些操作随之失效。

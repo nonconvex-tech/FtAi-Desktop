@@ -39,6 +39,8 @@ export { HostedChat as SessionChat } from '@/components/react/layout/workspace-v
 export { SessionStatusMark } from '@/components/react/sidebar/SidebarParts'
 export { registerInternalSso } from '@/lib/internal-sso-registry'
 export { registerManagedModelExtension } from '@/lib/managed-provider-registry'
+export { registerSubscriptionProvider } from '@/lib/subscription-providers'
+export { provideSubscriptionRemote } from '@/services'
 export { registerChatSourceProvider, useChatSourceProviders } from '@/lib/chat-sources-registry'
 export { registerChatTurnCardProvider } from '@/lib/chat-turn-cards-registry'
 export { registerApprovalCardProvider } from '@/lib/approval-cards-registry'

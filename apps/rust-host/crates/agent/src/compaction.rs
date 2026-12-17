@@ -24,6 +24,7 @@ use ftai_ext::{
     CompactionTrigger, LlmPurpose, LlmStreamRequest,
 };
 use ftai_llm::context::{Context, Message};
+use ftai_llm::routes::Resolved;
 use ftai_llm::{ErrorCode, FinishReason, LlmError, Request, ToolSpec};
 use ftai_session::{Event, SurfaceOp};
 use futures::future::BoxFuture;
@@ -627,11 +628,13 @@ async fn summarize(
     prepared: &Prepared,
     retried: u32,
     cancel: &mut watch::Receiver<bool>,
+    subscription: Option<&Resolved>,
 ) -> Result<Summarized, Failure> {
     let events = session.model_events();
     let nodes = summary_nodes(&events, &prepared.measurement, &prepared.shadowed);
-    let (provider, model) = routed_target(&events)
-        .or_else(|| {
+    // 手动或同一轮的摘要沿用用户授权。上一次请求头可能来自早先使用的其他计费来源。
+    let (provider, model) = subscription.map(|route| (route.provider.clone(), route.model.id.clone()))
+        .or_else(|| routed_target(&events)).or_else(|| {
             let selection = events
                 .iter()
                 .rev()
@@ -645,7 +648,7 @@ async fn summarize(
         })?;
     let route = engine
         .routes
-        .resolve(&provider, &model)
+        .resolve_task(&provider, &model, subscription)
         .ok_or_else(|| Failure::Request {
             error: LlmError::unrecoverable(
                 ErrorCode::ModelUnavailable,
@@ -708,10 +711,12 @@ async fn request_summary(
         temperature: None,
         stop: Vec::new(),
     };
-    let http = engine
-        .routes
-        .client()
-        .unwrap_or_else(|| engine.http.clone());
+    let http = route.client(|| {
+        engine
+            .routes
+            .client()
+            .unwrap_or_else(|| engine.http.clone())
+    })?;
     let mut reply = Reply::default();
     let credentials = route
         .source
@@ -721,9 +726,9 @@ async fn request_summary(
             recoverable: false,
             ..error
         })?;
-    let mut stream = ftai_llm::stream(&http, &credentials, &request)
-        .await?
-        .boxed();
+    let mut stream = route
+        .stream(&engine.routes, &http, &credentials, &request)
+        .await?;
     while let Some(event) = stream.next().await {
         reply.apply(event?);
     }
@@ -917,6 +922,7 @@ async fn compact_region(
     end: u64,
     owner: Owner<'_>,
     cancel: &mut watch::Receiver<bool>,
+    subscription: Option<&Resolved>,
 ) -> Result<Compacted, Failure> {
     let mut prepared = prepare(engine, session, start, end)?;
     let (open_turn, locked) = entry_state(&session.model_events());
@@ -958,7 +964,7 @@ async fn compact_region(
             if *cancel.borrow() {
                 return Err(Failure::Cancelled);
             }
-            match summarize(engine, session, &prepared, retried, cancel).await {
+            match summarize(engine, session, &prepared, retried, cancel, subscription).await {
                 Ok(summarized) => break summarized,
                 Err(Failure::Cancelled) => return Err(Failure::Cancelled),
                 Err(failure) => {
@@ -978,7 +984,7 @@ async fn compact_region(
                     drop(current);
                     if let Some(offload) = offload {
                         session.record_one(offload).map_err(Failure::Commit)?;
-                    } else if !recovered_by_listener(
+                    } else if subscription.is_some() || !recovered_by_listener(
                         engine,
                         session,
                         &prepared.shadowed,
@@ -1097,12 +1103,16 @@ pub(crate) async fn compact_if_needed(
     turn: u64,
     trigger: Trigger,
     cancel: &mut watch::Receiver<bool>,
+    subscription: Option<&Resolved>,
 ) -> Result<Option<Compacted>, Failure> {
     let attachments = engine.ctx.get(ATTACHMENTS);
     projected(engine, session, cancel).await?;
     let snapshot = || session.model_events();
     let events = snapshot();
-    let Some((provider, model)) = routed_target(&events) else {
+    let Some((provider, model)) = subscription
+        .map(|route| (route.provider.clone(), route.model.id.clone()))
+        .or_else(|| routed_target(&events))
+    else {
         return Ok(None);
     };
     let commit = |error: anyhow::Error| Failure::Commit(error);
@@ -1114,16 +1124,27 @@ pub(crate) async fn compact_if_needed(
             return Ok(None);
         };
         let (start, end) = (measurement.nodes[from].seq, measurement.nodes[to].seq);
-        return compact_region(engine, session, start, end, Owner::Turn(turn), cancel)
-            .await
-            .map(Some);
+        return compact_region(
+            engine,
+            session,
+            start,
+            end,
+            Owner::Turn(turn),
+            cancel,
+            subscription,
+        )
+        .await
+        .map(Some);
     }
     let target = format!("{provider}/{model}");
-    let route = engine.routes.resolve(&provider, &model).ok_or_else(|| {
-        Failure::Other(format!(
-            "model \"{model}\" is not available on route \"{provider}\""
-        ))
-    })?;
+    let route = engine
+        .routes
+        .resolve_task(&provider, &model, subscription)
+        .ok_or_else(|| {
+            Failure::Other(format!(
+                "model \"{model}\" is not available on route \"{provider}\""
+            ))
+        })?;
     if entry_state(&events).1 {
         return Err(busy("automatic pressure compaction"));
     }
@@ -1156,8 +1177,16 @@ pub(crate) async fn compact_if_needed(
             return Ok(result);
         };
         let (start, end) = (measurement.nodes[from].seq, measurement.nodes[to].seq);
-        let compacted =
-            compact_region(engine, session, start, end, Owner::Turn(turn), cancel).await?;
+        let compacted = compact_region(
+            engine,
+            session,
+            start,
+            end,
+            Owner::Turn(turn),
+            cancel,
+            subscription,
+        )
+        .await?;
         measurement = meter::measure_routed(&snapshot(), attachments.as_deref(), &engine.routes);
         if measurement.total_tokens < spec.threshold {
             return Ok(Some(compacted));
@@ -1196,7 +1225,17 @@ pub(crate) async fn before_step(
     if *cancel.borrow() {
         return;
     }
-    match compact_if_needed(engine, session, turn, Trigger::Pressure, cancel).await {
+    let subscription = session.state.lock().unwrap().subscription.clone();
+    match compact_if_needed(
+        engine,
+        session,
+        turn,
+        Trigger::Pressure,
+        cancel,
+        subscription.as_deref(),
+    )
+    .await
+    {
         Ok(Some(compacted)) => tracing::info!(
             session = session.id,
             "{}",
@@ -1230,7 +1269,17 @@ pub(crate) async fn recover_overflow(
 ) -> bool {
     let generation = replace_generation(&session.state.lock().unwrap().events);
     let advanced = || replace_generation(&session.state.lock().unwrap().events) > generation;
-    match compact_if_needed(engine, session, turn, Trigger::Overflow, cancel).await {
+    let subscription = session.state.lock().unwrap().subscription.clone();
+    match compact_if_needed(
+        engine,
+        session,
+        turn,
+        Trigger::Overflow,
+        cancel,
+        subscription.as_deref(),
+    )
+    .await
+    {
         Err(failure) => {
             let cancelled = *cancel.borrow();
             if !cancelled && advanced() {
@@ -1293,6 +1342,17 @@ pub async fn compact_now(engine: &Arc<Engine>, session_id: &str) -> anyhow::Resu
     let session = engine
         .session(session_id)?
         .ok_or_else(|| anyhow::anyhow!("session {session_id} not found"))?;
+    let current = engine.request_proposal(&session);
+    let subscription = if ftai_remote::Caller::current() == ftai_remote::Caller::Desktop {
+        engine
+            .routes
+            .subscription(&current.provider, &current.model)
+    } else {
+        None
+    };
+    if subscription.is_none() {
+        engine.ensure_external(&session)?;
+    }
     engine.open_for_writing(&session)?;
     let command_id = engine.mint_command_id();
     session.record_one(Event::new(
@@ -1302,7 +1362,14 @@ pub async fn compact_now(engine: &Arc<Engine>, session_id: &str) -> anyhow::Resu
     let result = match session.start_maintenance() {
         None => Err(Failure::Busy(BUSY_TEXT.into())),
         Some(mut cancel) => {
-            let result = compact_idle(engine, &session, Some(&command_id), &mut cancel).await;
+            let result = compact_idle(
+                engine,
+                &session,
+                Some(&command_id),
+                &mut cancel,
+                subscription.as_ref(),
+            )
+            .await;
             let cancelled = *cancel.borrow();
             finish_maintenance(engine, &session);
             result.map_err(|failure| {
@@ -1336,6 +1403,7 @@ async fn compact_idle(
     session: &LiveSession,
     command: Option<&str>,
     cancel: &mut watch::Receiver<bool>,
+    subscription: Option<&Resolved>,
 ) -> Result<Option<Compacted>, Failure> {
     let attachments = engine.ctx.get(ATTACHMENTS);
     projected(engine, session, cancel).await?;
@@ -1345,9 +1413,17 @@ async fn compact_idle(
         return Ok(None);
     };
     let (start, end) = (measurement.nodes[from].seq, measurement.nodes[to].seq);
-    compact_region(engine, session, start, end, Owner::Manual(command), cancel)
-        .await
-        .map(Some)
+    compact_region(
+        engine,
+        session,
+        start,
+        end,
+        Owner::Manual(command),
+        cancel,
+        subscription,
+    )
+    .await
+    .map(Some)
 }
 
 /// 命令结果不透传服务商的响应体。界面按结构化字段翻译，文本供旧客户端和命令行诊断。
@@ -1467,6 +1543,7 @@ impl CompactionApi for Service {
             let session = engine
                 .session(&session_id)?
                 .with_context(|| format!("session {session_id} does not exist"))?;
+            engine.ensure_external(&session)?;
             engine.open_for_writing(&session)?;
             let cancel = session.start_maintenance().ok_or_else(|| {
                 api_error(Failure::Busy(
@@ -1474,9 +1551,14 @@ impl CompactionApi for Service {
                 ))
             })?;
             let done = detached(Some(cancel), move |mut cancel| async move {
-                let compacted =
-                    compact_idle(&engine, &session, source_command_id.as_deref(), &mut cancel)
-                        .await;
+                let compacted = compact_idle(
+                    &engine,
+                    &session,
+                    source_command_id.as_deref(),
+                    &mut cancel,
+                    None,
+                )
+                .await;
                 finish_maintenance(&engine, &session);
                 // 同手动压缩：取消了的不论败在哪一步都按取消报
                 compacted.map_err(|failure| {
@@ -1506,6 +1588,7 @@ impl CompactionApi for Service {
             let session = engine
                 .session(&session_id)?
                 .with_context(|| format!("session {session_id} does not exist"))?;
+            engine.ensure_external(&session)?;
             engine.open_for_writing(&session)?;
             let trigger = match trigger {
                 CompactionTrigger::Pressure => Trigger::Pressure,
@@ -1515,7 +1598,7 @@ impl CompactionApi for Service {
             let upstream = session.cancel_receiver();
             let turn = entry_state(&session.model_events()).0.unwrap_or_default();
             let done = detached(upstream, move |mut cancel| async move {
-                compact_if_needed(&engine, &session, turn, trigger, &mut cancel).await
+                compact_if_needed(&engine, &session, turn, trigger, &mut cancel, None).await
             })
             .await?;
             done.map(|compacted| compacted.map(Into::into))

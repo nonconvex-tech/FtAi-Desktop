@@ -130,6 +130,7 @@ fn claim(
         } => Ok(Some((hold, Previous { replaced, killed }))),
         Claim::Running(running) => {
             send(&HostEvent::Ready {
+                desktop_tickets: true,
                 url: &running.url(),
                 pid: running.pid,
             });
@@ -221,6 +222,7 @@ fn find() -> ! {
     match daemon::find(&paths.data_home, &executable) {
         Ok(Found::NotRunning) => send(&HostEvent::NotRunning),
         Ok(Found::Running(running)) => send(&HostEvent::Ready {
+            desktop_tickets: true,
             url: &running.url(),
             pid: running.pid,
         }),
@@ -421,6 +423,7 @@ async fn run(
         hold.publish(&registry)?;
     }
     send(&HostEvent::Ready {
+        desktop_tickets: true,
         url: &registry.url(),
         pid: registry.pid,
     });

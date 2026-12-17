@@ -12,6 +12,8 @@ path = "src/main.rs"
 
 [features]
 default = []
+# 仅桌面构建显式启用；独立命令行安装不带订阅登录。
+chatgpt = ["dep:ftai-plugin-chatgpt"]
 
 [dependencies]
 anyhow.workspace = true
@@ -24,6 +26,7 @@ ftai-framework = { path = "../framework" }
 ftai-llm = { path = "../llm" }
 ftai-plugin-announcement = { path = "../../plugins/announcement" }
 ftai-plugin-browser = { path = "../../plugins/browser" }
+ftai-plugin-chatgpt = { path = "../../plugins/chatgpt", optional = true }
 ftai-plugin-computer-use = { path = "../../plugins/computer-use" }
 ftai-plugin-credentials-keyring = { path = "../../plugins/credentials-keyring" }
 ftai-plugin-data-sources = { path = "../../plugins/data-sources" }

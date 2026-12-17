@@ -9,7 +9,7 @@
  * - `unexpected`：其他失败（宿主协议的错误、命令失败等），原文只在技术详情里显示。
  */
 export type ChatErrorInfo =
-  | { type: "failure"; code: string; message: string; status?: number }
+  | { type: "failure"; code: string; message: string; status?: number; provider?: string; providerCode?: string }
   | { type: "compaction"; code?: string; message: string; status?: number }
   | { type: "known"; key: string; params?: Readonly<Record<string, string | number>>; title?: string; code?: string }
   | { type: "unexpected"; message: string; code?: string };
@@ -72,12 +72,14 @@ const FAILURE_COPY: Readonly<Record<string, ChatErrorCopy>> = {
 };
 
 /** 会话日志里的失败。 */
-export function failureError(failure: { message: string; code: string; status?: number }): ChatErrorInfo {
+export function failureError(failure: Omit<Extract<ChatErrorInfo, { type: "failure" }>, "type">): ChatErrorInfo {
   return {
     type: "failure",
     code: failure.code,
     message: failure.message,
     ...(failure.status === undefined ? {} : { status: failure.status }),
+    ...(failure.provider ? { provider: failure.provider } : {}),
+    ...(failure.providerCode ? { providerCode: failure.providerCode } : {}),
   };
 }
 

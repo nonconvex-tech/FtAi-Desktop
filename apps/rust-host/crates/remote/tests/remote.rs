@@ -44,11 +44,15 @@ impl Client {
 
     /// 经远程控制连上来的控制端。
     fn controller(remote: Arc<Remote>) -> Client {
+        Self::from_caller(remote, Caller::Controller)
+    }
+
+    fn from_caller(remote: Arc<Remote>, caller: Caller) -> Client {
         let (to_host, incoming) = mpsc::unbounded_channel();
         let (outgoing, from_host) = mpsc::unbounded_channel();
         tokio::spawn(serve(
             remote,
-            Caller::Controller,
+            caller,
             UnboundedReceiverStream(incoming),
             outgoing,
         ));
@@ -180,4 +184,42 @@ async fn controllers_reach_only_methods_opened_to_them() {
 
     plugin.dispose();
     assert!(remote.controller_methods().is_empty());
+}
+
+#[tokio::test]
+async fn desktop_only_methods_never_reach_other_local_or_controller_connections() {
+    let (app, remote) = host();
+    remote
+        .desktop()
+        .call(app.context(), "access.read", |(): ()| async {
+            Ok::<_, RemoteError>(Caller::current() == Caller::Desktop)
+        })
+        .unwrap();
+    remote
+        .desktop()
+        .stream(app.context(), "access.watch", |(): ()| {
+            futures::stream::once(async {
+                Ok::<_, RemoteError>(Caller::current() == Caller::Desktop)
+            })
+        })
+        .unwrap();
+    assert!(
+        remote
+            .open_to_controllers(&["access.read", "access.watch"])
+            .is_err()
+    );
+    for caller in [Caller::Controller, Caller::Local, Caller::Desktop] {
+        let mut client = Client::from_caller(remote.clone(), caller);
+        for method in ["access.read", "access.watch"] {
+            client.send(json!({ "id": 1, "method": method, "caller": "desktop" }));
+            let reply = client.next().await;
+            if caller != Caller::Desktop {
+                assert_eq!(reply["error"]["code"], "unknown_method");
+            } else if method == "access.read" {
+                assert_eq!(reply["result"], true);
+            } else {
+                assert_eq!(reply["item"], true);
+            }
+        }
+    }
 }

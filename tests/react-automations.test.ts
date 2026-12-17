@@ -10,6 +10,7 @@ import { createShell } from "@/stores/react/shell";
 import { createFeatureHost } from "@/stores/react/feature-host";
 import { createFeatureRegistry } from "@/stores/react/features";
 import { hasUnavailableActiveTask } from "@/stores/react/automations";
+import { subscriptionFixture } from "./helpers/subscription-provider";
 import type {
   ScheduleCatalogEntry,
 } from "@/services/schedule.service";
@@ -290,6 +291,20 @@ it("立即运行只锁被点的任务：同一任务不接第二次，其他任�
   expect(f.a.store.getState().busyTasks).toEqual([]);
   expect(f.service.schedules.trigger).toHaveBeenCalledOnce();
 });
+it("普通对话可以选择订阅，但已安排会话与任务编辑器不能使用同一条订阅路由", async () => {
+  const f = await fixture();
+  cleanup.push(subscriptionFixture().unregister);
+  const paid = { name: "personal", displayName: "Personal", subscription: true, models: [{ id: "flash", name: "Flash", reasoningEfforts: [] }] };
+  f.events.models.emit({ providers: [paid], defaultSelection: null });
+  const choice = { providerName: paid.name, model: "flash" };
+  expect(await f.app.workspace.selectModel("a", choice)).toBe(false);
+  expect(await f.app.workspace.selectModel("b", choice)).toBe(true);
+  f.a.open({ mode: "edit", automationId: "task-a" });
+  f.a.patch({ session: { ...f.a.store.getState().editor!.draft.session, ...choice } });
+  expect(await f.a.save()).toBe(false);
+  expect(f.a.store.getState().error).toBe("automations.validation.modelUnavailable");
+});
+
 it("编辑超长名称不提交，模型和两个开关保存到各自的宿主接口", async () => {
   const f = await fixture();
   f.a.open({ mode: "edit", automationId: "task-a" });

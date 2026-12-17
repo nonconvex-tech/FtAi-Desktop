@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use ftai_framework::{Context, PluginSpec, ServiceKey};
 use ftai_llm::routes::LLM;
-use ftai_remote::{REMOTE, RemoteError};
+use ftai_remote::{Caller, REMOTE, RemoteError};
 use futures::StreamExt;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -135,6 +135,15 @@ struct PermissionPresetParams {
 }
 
 #[derive(Deserialize)]
+struct PromptParams {
+    #[serde(flatten)]
+    prompt: Prompt,
+    // 桌面内的代发仍走同一个连接。此标记只能收紧权限，不能把非桌面调用变成用户输入。
+    #[serde(default)]
+    delegated: bool,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct UpdateQueueParams {
     session_id: String,
@@ -146,8 +155,11 @@ struct UpdateQueueParams {
 async fn create(engine: &Engine, params: CreateParams) -> Result<(), RemoteError> {
     if let Some(choice) = &params.model {
         engine.await_routes(Some(&choice.provider)).await;
+        let subscription = (Caller::current() == Caller::Desktop)
+            .then(|| engine.routes.subscription(&choice.provider, &choice.model))
+            .flatten();
         engine
-            .ensure_model(&choice.provider, &choice.model)
+            .ensure_choice(&choice.provider, &choice.model, subscription.as_ref())
             .map_err(prompt_rejected)?;
     }
     let preset = params.agent_preset.as_deref();
@@ -361,7 +373,11 @@ fn register(ctx: &Context, engine: Arc<Engine>) -> anyhow::Result<()> {
     let e = engine.clone();
     remote.call(ctx, "models.catalog", move |(): ()| {
         let engine = e.clone();
-        async move { Ok::<_, RemoteError>(json!(engine.model_catalog())) }
+        async move {
+            Ok::<_, RemoteError>(json!(
+                engine.catalog_for(Caller::current() == Caller::Desktop)
+            ))
+        }
     })?;
 
     // 模型目录的推送：先给一次当前快照，之后路由或清单每变一次给一次
@@ -371,7 +387,11 @@ fn register(ctx: &Context, engine: Arc<Engine>) -> anyhow::Result<()> {
         let changes = engine.routes.watch();
         futures::stream::once(async {})
             .chain(receiver_stream(changes))
-            .map(move |()| Ok::<_, RemoteError>(json!(engine.model_catalog())))
+            .map(move |()| {
+                Ok::<_, RemoteError>(json!(
+                    engine.catalog_for(Caller::current() == Caller::Desktop)
+                ))
+            })
     })?;
 
     let e = engine.clone();
@@ -420,12 +440,16 @@ fn register(ctx: &Context, engine: Arc<Engine>) -> anyhow::Result<()> {
     })?;
 
     let e = engine.clone();
-    remote.call(ctx, "session.prompt", move |prompt: Prompt| {
+    remote.call(ctx, "session.prompt", move |params: PromptParams| {
         let engine = e.clone();
         async move {
-            turn::prompt(&engine, prompt)
-                .await
-                .map_err(prompt_rejected)?;
+            turn::prompt_from(
+                &engine,
+                params.prompt,
+                !params.delegated && Caller::current() == Caller::Desktop,
+            )
+            .await
+            .map_err(prompt_rejected)?;
             Ok::<_, RemoteError>(Value::Null)
         }
     })?;
@@ -588,12 +612,16 @@ fn register(ctx: &Context, engine: Arc<Engine>) -> anyhow::Result<()> {
                 let session = engine
                     .session(&params.session_id)?
                     .ok_or_else(|| not_found(&params.session_id))?;
+                let subscription = (Caller::current() == Caller::Desktop)
+                    .then(|| engine.routes.subscription(&params.provider, &params.model))
+                    .flatten();
                 engine
-                    .select_model(
+                    .select_for(
                         &session,
                         &params.provider,
                         &params.model,
                         params.reasoning_effort.as_deref(),
+                        subscription.as_ref(),
                     )
                     .map_err(setting_rejected)?;
                 Ok::<_, RemoteError>(Value::Null)
@@ -633,7 +661,9 @@ fn register(ctx: &Context, engine: Arc<Engine>) -> anyhow::Result<()> {
     remote.call(ctx, "session.compact", move |params: SessionParams| {
         let engine = e.clone();
         async move {
-            let outcome = compaction::compact_now(&engine, &params.session_id).await?;
+            let outcome = compaction::compact_now(&engine, &params.session_id)
+                .await
+                .map_err(prompt_rejected)?;
             Ok::<_, RemoteError>(json!(outcome))
         }
     })?;

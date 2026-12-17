@@ -32,9 +32,10 @@ import {
   effectiveDataSelections,
   sourceSelection,
 } from '@/stores/react/composer-data'
-import { modelLabel as formatModelLabel, resolveModelSelection } from '@/lib/model-selection'
+import { modelLabel as formatModelLabel, modelPermission, resolveModelSelection } from '@/lib/model-selection'
 import { isManagedProvider } from '@/lib/managed-providers'
 import { useManagedModelExtension } from '@/lib/managed-provider-registry'
+import { useSubscriptionProviders } from '@/lib/subscription-providers'
 import { modelIcon } from '@/services/model-icon.service'
 import { ModelProfileCard, ModelTags } from './ModelProfile'
 import { noAgentPresets, presetDescription, presetName, presetsSelectable } from '@/stores/react/agent-presets'
@@ -114,8 +115,8 @@ export const ComposerToolbar = memo(function ComposerToolbar({
   // 远程设备的模型目录还没到（连上后第一次推送之前）：与「这台设备确实没有可用模型」分开说
   const catalogPending = useStore(workspace.store, (state) => session.device !== undefined && !state.deviceModels.has(session.device))
   // 远程会话列的是那台设备的模型目录
-  const models = useStore(workspace.store, (state) => modelsOn(state, session.device).models),
-    fallback = useStore(workspace.store, (state) => modelsOn(state, session.device).selection),
+  const models = useStore(workspace.store, (state) => modelsOn(state, session.device, session.id).models),
+    fallback = useStore(workspace.store, (state) => modelsOn(state, session.device, session.id).selection),
     defaultEffort = useStore(workspace.store, (state) => state.defaultEffort)
   const webBusy = useStore(workspace.store, (state) =>
     state.updatingSettings.has(session.id + ':webSearchEnabled'),
@@ -129,7 +130,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
     webSearchSupported = useStore(identity, (state) => Boolean(state.account?.user))
   const busy = useStore(
     chat.store,
-    (state) => !!state.sessions.get(session.id)?.running,
+    (state) => !!(state.sessions.get(session.id)?.running || state.sessions.get(session.id)?.queue.running),
   )
   // Agent 预设：只在还没建的新对话里、有两个以上预设时给出选择；建立时随会话交给宿主，之后不能换
   const presetRoster = useStore(
@@ -158,8 +159,20 @@ export const ComposerToolbar = memo(function ComposerToolbar({
     model = provider?.models.find((item) => item.id === selection.model)
   // Orchestrator 项没有可选的推理强度：触发器上不显示强度，菜单直接进模型列表。
   const orchestrator = !!model?.orchestrator
+  const subscriptions = useSubscriptionProviders()
+  const subscription = provider?.subscription ? subscriptions.find(item => item.provider === provider.name) : undefined
+  // 运行中宿主会固定订阅来源。若当前路由已撤下，也不能利用「暂无选择」绕开固定来源。
+  const activeSubscription = busy && !session.device && (provider?.subscription || subscriptions.some(item => item.provider === session.selectedProviderName))
+  const customProviders = useStore(identity, state => state.customProviders)
   const hasModels = models.providers.some((group) => group.models.length)
-  const effort = session.reasoningEffort ?? defaultEffort,
+  const needsReselection = !model && !!(session.selectedProviderName || session.selectedModel) && !catalogPending
+  // 订阅只展示服务商允许选择的档位；某些模型不支持思考强度，仍需能查看用量。
+  const selectableEfforts = subscription ? efforts.filter(value => model?.reasoningEfforts.includes(value)) : efforts
+  const adjustable = selectableEfforts.length > 1
+  const showEffort = !!model && !orchestrator && adjustable
+  const requestedEffort = session.reasoningEffort ?? defaultEffort
+  const effort = selectableEfforts.includes(requestedEffort) ? requestedEffort
+      : selectableEfforts.find(value => value === model?.defaultReasoningEffort) ?? selectableEfforts[0] ?? requestedEffort,
     [displayEffort, setDisplayEffort] =
       useState<ActiveChatReasoningEffort>(effort)
   const [view, setView] = useState<'effort' | 'models'>('effort'),
@@ -207,7 +220,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
   const notifyAs = (key: string) => (accepted: boolean) => {
     if (!accepted) failed(key)
   }
-  const permission = session.permissionMode ?? 'autoReview',
+  const permission = modelPermission(provider, session.permissionMode),
     Shield = permissionIcons[permission]
   const visibleSources = sources.filter(
     (source) =>
@@ -304,7 +317,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
             requestedFocus.current = null
             // 每次打开都从强度视图开始（Orchestrator 没有强度、目录里一个模型都没有时要说明原因，都从模型列表开始），且不带视图切换动画。
             if (name === 'model') {
-              setView(orchestrator || !hasModels ? 'models' : 'effort')
+              setView(!model || orchestrator ? 'models' : 'effort')
               setViewSwitched(false)
             }
           }
@@ -348,14 +361,22 @@ export const ComposerToolbar = memo(function ComposerToolbar({
       </DropdownMenu>
     )
   }
+  // 只有明确配置了 API Key 的本机通道才标为按 Key 使用，不能误标本地部署或其他托管服务。
+  function pickerLabel(group: (typeof models.providers)[number]) {
+    const label = group.displayName ?? group.name
+    if (session.device !== undefined || !subscriptions.length) return label
+    if (group.subscription) return subscriptions.find(item => item.provider === group.name)?.pickerLabel() ?? label
+    return customProviders.some(item => item.id === group.name && !item.keyless && item.apiKeyConfigured)
+      ? t('chat.composer.apiKeyProvider', { provider: label }) : label
+  }
   const managedExt = useManagedModelExtension(),
     managed = isManagedProvider(selection.providerName),
+    // 完整计费方式在分组和用量行说明。工具条只留服务商名称，避免挤掉模型名。
     providerLabel = provider?.displayName ?? selection.providerName,
-    // 选中的模型不在目录里时回退显示模型 id；完全没有选择时区分「请选择」与「暂无可用」。
-    modelName = model?.name ?? selection.model,
+    modelName = model && (model.name || model.id),
     modelLabel = modelName
       ? formatModelLabel(models.providers, selection)
-      : t(models.providers.length ? 'chat.composer.selectModel' : 'chat.composer.noModels'),
+      : t(needsReselection ? 'chat.composer.reselectModel' : hasModels ? 'chat.composer.selectModel' : 'chat.composer.noModels'),
     effortLabel = (value: ActiveChatReasoningEffort) =>
       t('chat.composer.' + effortKeys[Math.max(0, efforts.indexOf(value))]),
     webSearchEnabled = session.webSearchEnabled === true,
@@ -634,6 +655,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
                     key={mode}
                     value={mode}
                     variant={mode === 'full' ? 'warning' : 'default'}
+                    disabled={!!subscription && mode === 'autoReview'}
                     onSelect={() => {
                       void workspace
                         .setPermission(session.id, mode)
@@ -649,11 +671,9 @@ export const ComposerToolbar = memo(function ComposerToolbar({
                         {t('chat.composer.' + permissionKeys[mode])}
                       </div>
                       <span className="text-xs text-muted-foreground">
-                        {t(
-                          'chat.composer.' +
-                            permissionKeys[mode] +
-                            'Description',
-                        )}
+                        {t(subscription && mode === 'autoReview'
+                          ? 'chat.composer.subscriptionManualApproval'
+                          : 'chat.composer.' + permissionKeys[mode] + 'Description')}
                       </span>
                     </div>
                   </DropdownMenuRadioItem>
@@ -673,7 +693,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
                   <span>{t('chat.composer.goalDraftLabel')}</span>
                 </span>
               </TooltipTrigger>
-              <TooltipContent side="top">{t('chat.composer.goalDraftTooltip')}</TooltipContent>
+              <TooltipContent side="top">{t(subscription ? 'chat.composer.subscriptionGoalUnsupported' : 'chat.composer.goalDraftTooltip')}</TooltipContent>
             </Tooltip>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -717,14 +737,14 @@ export const ComposerToolbar = memo(function ComposerToolbar({
               <span className="text-foreground">{modelLabel}</span>
             )}
             {/* 无可用/未选中模型时不展示思考强度，避免出现「暂无可用模型 中等」。 */}
-            {modelName && !orchestrator && (
+            {showEffort && (
               <span className="composer-toolbar-detail shrink-0">
                 {effortLabel(effort)}
               </span>
             )}
             <IconChevronDown />
           </Button>,
-          view === 'effort' ? (
+          view === 'effort' && model ? (
             <div key="effort" className={viewSwitched ? viewEnter : undefined}>
               {/* 切换行只包住文字，hover 底色贴着内容居中；用原语避开基础菜单项的内边距与字号。 */}
               <DropdownMenuPrimitive.Item
@@ -736,45 +756,45 @@ export const ComposerToolbar = memo(function ComposerToolbar({
                   changeView('models')
                 }}
                 onKeyDown={(event) => {
-                  if (event.key === 'ArrowDown') {
+                  if (showEffort && event.key === 'ArrowDown') {
                     event.preventDefault()
                     slider.current?.focus()
                   }
                 }}
               >
-                <span className="text-sm font-medium text-primary">
+                {showEffort && <span className="text-sm font-medium text-primary">
                   {effortLabel(displayEffort)}
-                </span>
+                </span>}
                 <span className="flex min-w-0 max-w-full items-center gap-0.5 text-xs text-muted-foreground">
                   <span className="truncate">{modelLabel}</span>
                   <IconChevronRight className="size-3 shrink-0" />
                 </span>
               </DropdownMenuPrimitive.Item>
-              <div className="px-2 pb-1.5 pt-1">
+              {showEffort && <div className="px-2 pb-1.5 pt-1">
                 <Slider.Root
                   className="relative flex h-7 w-full touch-none select-none items-center"
-                  value={[efforts.indexOf(displayEffort)]}
+                  value={[selectableEfforts.indexOf(displayEffort)]}
                   min={0}
-                  max={efforts.length - 1}
+                  max={selectableEfforts.length - 1}
                   step={1}
-                  onValueChange={([value]) => setDisplayEffort(efforts[value])}
+                  onValueChange={([value]) => setDisplayEffort(selectableEfforts[value])}
                   onValueCommit={([value]) => {
                     void workspace
-                      .selectEffort(session.id, efforts[value])
+                      .selectEffort(session.id, selectableEfforts[value])
                       .then(notifyAs('chat.composer.effortChangeFailed'))
                       .catch(() => failed('chat.composer.effortChangeFailed'))
                   }}
                 >
                   <Slider.Track className="react-effort-track relative h-6 flex-1 overflow-hidden rounded-full bg-switch-track">
                     <Slider.Range className="absolute h-full rounded-l-full bg-primary" />
-                    {efforts.map((value, index) => {
-                      const percent = (index / (efforts.length - 1)) * 100
+                    {selectableEfforts.map((value, index) => {
+                      const percent = (index / (selectableEfforts.length - 1)) * 100
                       return (
                         <span
                           key={value}
                           className={
                             'react-effort-tick ' +
-                            (index <= efforts.indexOf(displayEffort)
+                            (index <= selectableEfforts.indexOf(displayEffort)
                               ? 'bg-primary-foreground/30'
                               : 'bg-muted-foreground/50')
                           }
@@ -805,11 +825,12 @@ export const ComposerToolbar = memo(function ComposerToolbar({
                     }}
                   />
                 </Slider.Root>
-              </div>
+              </div>}
+              {subscription && <subscription.Usage />}
               {/* 菜单展示后续消息的配置，当前生成继续使用已提交的模型和推理强度。 */}
               {busy && (
                 <p className="mt-1 border-t border-border/60 px-2 pb-1 pt-2 text-center text-xs text-muted-foreground">
-                  {t('chat.composer.modelChangesApplyToNextMessage')}
+                  {t(activeSubscription ? 'chat.composer.subscriptionModelLocked' : 'chat.composer.modelChangesApplyToNextMessage')}
                 </p>
               )}
             </div>
@@ -823,7 +844,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
                     <div className="flex items-center gap-2 pr-1">
                       {/* 上下等距，文字与 24px 的刷新按钮同在 24px 行高里居中，两者中线对齐 */}
                       <DropdownMenuLabel className="min-w-0 flex-1 truncate">
-                        {group.displayName ?? group.name}
+                        {pickerLabel(group)}
                       </DropdownMenuLabel>
                       {group.name === managedExt?.providerId && (
                         <Tooltip>
@@ -864,6 +885,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
                           <DropdownMenuRadioItem
                             value={group.name + '\0' + candidate.id}
                             textValue={candidate.name}
+                            disabled={activeSubscription || (busy && group.subscription)}
                             onSelect={(event) => {
                               event.preventDefault()
                               void workspace
@@ -871,6 +893,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
                                   providerName: group.name,
                                   model: candidate.id,
                                 })
+                                .then(notifyAs('chat.composer.modelChangeFailed'))
                                 .catch(() => failed('chat.composer.modelChangeFailed'))
                               // 选了 Orchestrator：没有强度可调，直接收起菜单
                               if (candidate.orchestrator) setMenu(null)
@@ -898,6 +921,10 @@ export const ComposerToolbar = memo(function ComposerToolbar({
                   </div>
                 ))}
               </DropdownMenuRadioGroup>
+              {subscription && <subscription.Usage />}
+              {busy && (activeSubscription || models.providers.some(group => group.subscription)) && (
+                <p className="px-2 py-1 text-xs text-muted-foreground">{t('chat.composer.subscriptionModelLocked')}</p>
+              )}
               {!hasModels && (
                 <>
                   <div className="flex items-center gap-1.5 px-2 py-1.5 text-xs text-muted-foreground" role="status" data-models-empty>
@@ -923,9 +950,9 @@ export const ComposerToolbar = memo(function ComposerToolbar({
               )}
             </div>
           ),
-          // 标识要占行内宽度，有标识时放宽模型视图；没有时和原来一样
-          view === 'models' &&
-            models.providers.some((group) => group.models.some((candidate) => candidate.profile?.tags.length))
+          // 用量入口和标识都需要行内空间。
+          subscription || (view === 'models' &&
+            models.providers.some((group) => group.models.some((candidate) => candidate.profile?.tags.length)))
             ? 'w-80'
             : 'w-60',
           'end',

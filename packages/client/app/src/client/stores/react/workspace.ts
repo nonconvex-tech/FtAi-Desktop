@@ -4,7 +4,8 @@ import type { PersistenceService } from '@/types/persistence'
 import type { HostSession, SessionCatalog, SessionService } from '@/services/session.service'
 import type { ProjectCatalog } from '@/services/project.service'
 import type { ModelCatalogView } from '@/services/provider.service'
-import { isModelAvailable, resolveModelSelection, selectedOrchestrator, supportedEffort, type ModelSelection } from '@/lib/model-selection'
+import { isModelAvailable, modelPermission, NO_MODEL, resolveModelSelection, selectedOrchestrator, supportedEffort, type ModelSelection } from '@/lib/model-selection'
+import { getSubscriptionProviders, subscriptionAvailable } from '@/lib/subscription-providers'
 import { isPermissionMode, isReasoningEffort } from '@/lib/session-validation'
 import { unlisted } from '@/lib/session-app'
 import { isUnread } from '@/lib/sidebar-sessions'
@@ -39,6 +40,8 @@ interface WorkspaceState {
   /** 本机的模型目录与新对话默认用的模型；远程设备的在 {@link WorkspaceState.deviceModels}，按会话所在的设备取用 {@link modelsOn}。 */
   models: ModelCatalogView
   selection: ModelSelection
+  /** 已安排任务和设置引导对话；与应用创建的会话一样，不能从本地订阅选模型。 */
+  scheduledSessionIds: ReadonlySet<string>
   /** 各台远程设备的模型目录与默认模型：远程会话用的是那台机器的模型路由。还没收到目录的设备不在其中。 */
   deviceModels: ReadonlyMap<string, DeviceModels>
   defaultEffort: ActiveChatReasoningEffort
@@ -62,29 +65,47 @@ export interface DeviceModels {
 }
 
 const NO_MODELS: DeviceModels = Object.freeze({
-  models: { providers: [], defaultSelection: { providerName: '', model: '' } },
-  selection: { providerName: '', model: '' },
+  models: { providers: [], defaultSelection: NO_MODEL },
+  selection: NO_MODEL,
 })
 
 /**
  * 会话所在设备的模型目录与默认模型：本机（`device` 为 undefined）的是 `models`、`selection`，远程设备的是它自己的目录，
  * 还没收到时为空（选择器里没有可选的模型，发送前的校验也不放行）。选择器、推理强度、发送前的校验都按它取，不混用本机的目录。
  */
-export function modelsOn(state: Pick<WorkspaceState, 'models' | 'selection' | 'deviceModels'>, device: string | undefined): DeviceModels {
-  if (device === undefined) return { models: state.models, selection: state.selection }
-  return state.deviceModels.get(device) ?? NO_MODELS
+export function modelsOn(state: WorkspaceState, device: string | undefined, sessionId?: string): DeviceModels {
+  if (device !== undefined) return state.deviceModels.get(device) ?? NO_MODELS
+  const restricted = sessionId && (state.scheduledSessionIds.has(sessionId) || state.sessions.get(sessionId)?.app)
+  return { models: restricted ? withoutSubscriptions(state.models) : state.models, selection: state.selection }
+}
+
+// 选择器用目录引用订阅 Zustand。同一份目录的受限视图必须稳定，不能在每次 getSnapshot 时新建。
+const restrictedCatalogs = new WeakMap<ModelCatalogView, ModelCatalogView>()
+function withoutSubscriptions(models: ModelCatalogView): ModelCatalogView {
+  let filtered = restrictedCatalogs.get(models)
+  if (!filtered) {
+    const providers = models.providers.filter(p => !p.subscription)
+    filtered = providers.length === models.providers.length ? models : { ...models, providers }
+    restrictedCatalogs.set(models, filtered)
+  }
+  return filtered
 }
 
 /**
- * 新对话默认用的模型：用户这台设备上最近选过的（`chosen`），没有或已不在目录里时用宿主给的默认模型；都不在时临时落到第一个
- * 可用模型。新对话默认用 Orchestrator 时，宿主给的默认模型是它的规划模型，另给出是目录里的哪一项：界面选那一项。
+ * 新会话不继承订阅。曾选订阅、旧路由消失、模型下线时都留空，不能改走其他计费来源。
+ * 只有确实从未选择过，才按原规则选第一条普通路由。Orchestrator 的默认项仍按同一路由上的规划模型定位。
  */
 function defaultSelection(models: ModelCatalogView, chosen: ModelSelection | undefined): ModelSelection {
   const preferred = chosen ?? models.defaultSelection
-  const provider = models.providers.find(p => p.name === preferred?.providerName) ?? models.providers[0]
-  const orchestrator = !chosen && models.defaultOrchestrator ? provider?.models.find(m => m.id === models.defaultOrchestrator && m.orchestrator) : undefined
-  const model = orchestrator ?? provider?.models.find(m => m.id === preferred?.model) ?? provider?.models[0]
-  return { providerName: provider?.name ?? '', model: model?.id ?? '' }
+  if (!preferred?.providerName && !preferred?.model) {
+    const first = models.providers.find(provider => !provider.subscription && provider.models.length)
+    return first ? { providerName: first.name, model: first.models[0].id } : NO_MODEL
+  }
+  const provider = models.providers.find(p => p.name === preferred.providerName)
+  if (!provider || provider.subscription) return NO_MODEL
+  const orchestrator = !chosen && models.defaultOrchestrator ? provider.models.find(m => m.id === models.defaultOrchestrator && m.orchestrator) : undefined
+  const model = orchestrator ?? provider.models.find(m => m.id === preferred.model)
+  return model ? { providerName: provider.name, model: model.id } : NO_MODEL
 }
 
 /** 没有草稿的会话统一返回这一份，订阅者拿到的引用稳定。 */
@@ -170,7 +191,7 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
   const store = createStore<WorkspaceState>(() => ({
     hydrated: false, ready: false, projects: [], currentProjectId: null, pinnedOrder: [],
     sessions: new Map(), sessionIds: [], sideChatIds: [], currentSessionId: null, previewArchivedId: null,
-    models: NO_MODELS.models, selection: NO_MODELS.selection, deviceModels: new Map(),
+    models: NO_MODELS.models, selection: NO_MODELS.selection, deviceModels: new Map(), scheduledSessionIds: new Set(),
     defaultEffort: 'medium', defaultPermission: 'autoReview', defaultWebSearch: true, defaultDataSelections: [], showReasoning: false, queueModeEnabled: true, updatingSettings: new Set(), operatingSessionIds: new Set(), settingUpWorktreeIds: new Set(), blockedProjects: new Set(),
   }))
   /** 会话所属项目仍存在就沿用它，否则回到无项目。 */
@@ -234,7 +255,7 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
   const unconfirmedCreations = new Set<string>()
   const operations = new Map<string, () => void>()
   const releasedSideChats = new Set<string>()
-  /** 用户在各设备上最近选过的模型（本机的键是 undefined）：在那台设备上新建对话时沿用。 */
+  /** 用户在各设备上最近选过的模型；曾选订阅时保留记录，让新会话留空而非改用另一个来源。 */
   const chosen = new Map<string | undefined, ModelSelection>()
   let writes = Promise.resolve()
   let localTimer: ReturnType<typeof setTimeout> | undefined
@@ -294,7 +315,7 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
     if (!same(selection, current.selection)) store.setState({ deviceModels: new Map(state.deviceModels).set(device, { ...current, selection }) })
   }
   function chooseSessionModel(session: Session) {
-    if (isModelAvailable(modelsOn(store.getState(), session.device).models.providers, session.selectedProviderName, session.selectedModel)) {
+    if (isModelAvailable(modelsOn(store.getState(), session.device, session.id).models.providers, session.selectedProviderName, session.selectedModel)) {
       chosen.set(session.device, { providerName: session.selectedProviderName!, model: session.selectedModel! })
       reconcileModel(session.device)
     }
@@ -565,7 +586,7 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
   }
   async function selectModel(id: string, choice: ModelSelection) {
     const state = store.getState(), session = state.sessions.get(id)
-    const { providers } = modelsOn(state, session?.device).models
+    const { providers } = modelsOn(state, session?.device, id).models
     if (lifetime.disposed || !state.ready || !session || state.operatingSessionIds.has(id) || !isModelAvailable(providers, choice.providerName, choice.model)) return false
     // Orchestrator 会话不接受 Goal：选它时撤掉还没发出的目标草稿。
     updateSession(id, { selectedProviderName: choice.providerName, selectedModel: choice.model })
@@ -576,8 +597,22 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
     const effort = supportedEffort(model, session.reasoningEffort), captured = { ...choice, ...(effort ? { reasoningEffort: effort } : {}) }
     pendingModels.set(id, token)
     const write = enqueueHostWrite(id, () => service.selectModel(id, captured))
-    try { await write; return !lifetime.disposed }
-    catch (error) { if (!lifetime.disposed) logger.warn('[react:workspace] model selection failed', { sessionId: id, choice: captured, error }); throw error }
+    try {
+      await write
+      const host = hostById.get(id)
+      if (!lifetime.disposed && host) hostById.set(id, { ...host, model: captured })
+      return !lifetime.disposed
+    } catch (error) {
+      if (!lifetime.disposed && pendingModels.get(id) === token) {
+        // 授权在写入途中失效、或任务已开始而拒绝切换时，不能继续展示或使用被拒绝的来源。
+        // 只回退到宿主真正确认过的同一会话选择，尚无确认时留空，旧失败不能覆盖后一次点击。
+        const previous = hostById.get(id)?.model ?? NO_MODEL
+        updateSession(id, { selectedProviderName: previous.providerName, selectedModel: previous.model })
+        if (store.getState().currentSessionId === id) { chosen.set(session.device, previous); reconcileModel(session.device) }
+      }
+      if (!lifetime.disposed) logger.warn('[react:workspace] model selection failed', { sessionId: id, choice: captured, error })
+      throw error
+    }
     finally {
       if (pendingModels.get(id) === token) pendingModels.delete(id)
       dequeueHostWrite(id, write)
@@ -839,12 +874,14 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
       const setup = Promise.resolve().then(async () => {
         await service.create(id, session.projectId, session.device, session.device === undefined ? session.agentPreset : undefined)
         if (lifetime.disposed) return
-        const { models, selection } = modelsOn(store.getState(), session.device)
+        const { models, selection } = modelsOn(store.getState(), session.device, session.id)
         const model = resolveModelSelection(models.providers, { providerName: session.selectedProviderName, model: session.selectedModel }, selection)
-        await service.selectModel(id, { ...model, reasoningEffort: supportedEffort(models.providers.find(p => p.name === model.providerName)?.models.find(m => m.id === model.model), session.reasoningEffort) })
+        const provider = models.providers.find(p => p.name === model.providerName)
+        // 只建会话（如执行命令）不要求有模型；目录撤下后也不能把空选择交给宿主猜测默认路由。
+        if (model.model) await service.selectModel(id, { ...model, reasoningEffort: supportedEffort(provider?.models.find(m => m.id === model.model), session.reasoningEffort) })
         // 远程设备只放开了对话要用的方法：权限预设随第一条消息的设置给出，联网搜索与数据源在远程会话里收起
         if (session.device !== undefined) return
-        const permissionMode = session.permissionMode ?? 'autoReview'
+        const permissionMode = modelPermission(provider, session.permissionMode)
         await service.setPermissionMode(id, permissionMode)
         const currentHost = hostById.get(id)
         if (currentHost) hostById.set(id, { ...currentHost, permissionMode })
@@ -922,10 +959,13 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
       hostProjects = catalog.projects
       applyProjects()
     },
-    applyModels(models: ModelCatalogView) {
+    applyModels(catalog: ModelCatalogView) {
       if (lifetime.disposed) return
-      if (!same(models, store.getState().models)) store.setState({ models: structuredClone(models) })
-      reconcileModel(undefined)
+      // 宿主先到、界面插件被撤销或上一代目录尚未更新时，不展示或发送订阅模型。
+      const subscriptions = getSubscriptionProviders()
+      const providers = catalog.providers.filter(provider => !provider.subscription || subscriptions.some(item => item.provider === provider.name && subscriptionAvailable(item)))
+      const models = { ...catalog, providers }
+      if (!same(models, store.getState().models)) store.setState({ models: structuredClone(models), selection: defaultSelection(models, chosen.get(undefined)) })
     },
     /** 一台远程设备的模型目录到了或变了；`null` 是设备撤掉了。 */
     applyDeviceModels(device: string, models: ModelCatalogView | null) {
@@ -936,8 +976,8 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
         if (current) { const deviceModels = new Map(state.deviceModels); deviceModels.delete(device); store.setState({ deviceModels }) }
         return
       }
-      if (!current || !same(models, current.models)) store.setState({ deviceModels: new Map(state.deviceModels).set(device, { models: structuredClone(models), selection: current?.selection ?? NO_MODELS.selection }) })
-      reconcileModel(device)
+      const remote = withoutSubscriptions(models)
+      if (!current || !same(remote, current.models)) store.setState({ deviceModels: new Map(state.deviceModels).set(device, { models: structuredClone(remote), selection: defaultSelection(remote, chosen.get(device)) }) })
     },
     applyCatalog(catalog: SessionCatalog) {
       const state = store.getState()
@@ -1082,7 +1122,7 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
       updateSession(id, { reasoningEffort: effort })
       store.setState({ defaultEffort: effort })
       void persist(() => persistence.set('session:reasoning-effort', effort)).catch(() => {})
-      const { models, selection } = modelsOn(state, session.device)
+      const { models, selection } = modelsOn(state, session.device, id)
       const choice = resolveModelSelection(models.providers, { providerName: session.selectedProviderName, model: session.selectedModel }, selection)
       return selectModel(id, choice)
     },
@@ -1092,7 +1132,10 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
       await persist(() => persistence.set('session:permission-mode', mode))
     },
     async setPermission(id: string, mode: PermissionMode) {
-      if (lifetime.disposed || !store.getState().ready || !store.getState().sessions.has(id) || !isPermissionMode(mode)) return false
+      const state = store.getState(), session = state.sessions.get(id)
+      if (lifetime.disposed || !state.ready || !session || !isPermissionMode(mode)) return false
+      const provider = modelsOn(state, session.device, id).models.providers.find(item => item.name === session.selectedProviderName)
+      if (modelPermission(provider, mode) !== mode) return false
       store.setState({ defaultPermission: mode })
       void persist(() => persistence.set('session:permission-mode', mode)).catch(() => {})
       return writeSetting(id, 'permissionMode', mode, () => service.setPermissionMode(id, mode))

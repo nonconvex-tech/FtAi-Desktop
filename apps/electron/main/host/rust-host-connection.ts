@@ -83,7 +83,7 @@ export interface RustHostConnectionOptions {
 }
 
 type RustHostEvent =
-  | { type: "ready"; url: string; pid: number }
+  | { type: "ready"; url: string; pid: number; desktopTickets?: boolean }
   | { type: "occupied"; pid: number; executable: string; version: string | null }
   | { type: "fatal"; message: string; diagnostic: string };
 
@@ -265,7 +265,7 @@ export class RustHostConnection {
         if (event === undefined) this.fail(attempt, { message: "rust host sent an invalid message", diagnostic: line.slice(0, 1024), kind: "protocol" });
         else if (event.type === "fatal") this.fail(attempt, { message: event.message, diagnostic: event.diagnostic, kind: "fatal" });
         else if (event.type === "occupied") this.occupied(attempt, event);
-        else this.openLifecycle(attempt, event.url, event.pid);
+        else this.openLifecycle(attempt, event.url, event.pid, event.desktopTickets === true);
       });
       // 没给 ready 就退出了：`exit` 可能先于最后一行到达，等 stdout 也读完再断定。stdout 只有拉起的进程持有（宿主进程的 stdout
       // 是它们之间的另一条管道），它退出后必然读完
@@ -369,10 +369,14 @@ export class RustHostConnection {
     launcher.unref();
   }
 
-  private openLifecycle(attempt: Attempt, url: string, pid: number): void {
+  private openLifecycle(attempt: Attempt, url: string, pid: number, desktopTickets: boolean): void {
     const createWs = this.options.createWebSocket ?? ((target: string) => new WebSocket(target));
     const checkPidAlive = this.options.isPidAlive ?? defaultIsPidAlive;
-    const socket = createWs(lifecycleUrl(url));
+    // daemon 地址也给命令行使用。桌面票据由已认证的生命周期通道单独签发，重连时重新取得。
+    const lifecycle = new URL(lifecycleUrl(url));
+    if (desktopTickets) lifecycle.searchParams.set("desktopHandshake", "1");
+    const socket = createWs(lifecycle.toString());
+    let ready = !desktopTickets;
     attempt.lifecycle = socket;
     let opened = false;
     let connectedAt = 0;
@@ -380,7 +384,7 @@ export class RustHostConnection {
     socket.addEventListener("open", () => {
       opened = true;
       connectedAt = Date.now();
-      if (!attempt.ended) this.options.onReady(url, pid);
+      if (!attempt.ended && ready) this.options.onReady(url, pid);
     }, { once: true });
     socket.addEventListener("error", (event) => {
       const detail = wsErrorDetail(event);
@@ -388,6 +392,16 @@ export class RustHostConnection {
     });
     socket.addEventListener("message", (event) => {
       if (typeof event.data !== "string") return;
+      if (!ready && !attempt.ended) {
+        const notice = parseObject(event.data);
+        if (notice?.type === "desktop-ticket" && typeof notice.ticket === "string" && notice.ticket) {
+          const endpoint = new URL(url);
+          endpoint.searchParams.set("desktopTicket", notice.ticket);
+          ready = true;
+          this.options.onReady(endpoint.toString(), pid);
+          return;
+        }
+      }
       const id = legacyUserTokenRequestId(event.data);
       if (id !== undefined) this.answerLegacyUserToken(attempt, socket, id);
     });

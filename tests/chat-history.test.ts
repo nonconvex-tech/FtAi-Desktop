@@ -169,6 +169,8 @@ describe("从宿主的会话事件还原消息", () => {
     expect(ended({ kind: "aborted", reason: { kind: "parent" } })).toMatchObject({ status: "stopped", interruption: { source: "backend" } });
     expect(ended({ kind: "interrupted" })).toMatchObject({ status: "stopped", interruption: { source: "backend" } });
     expect(ended({ kind: "error", error: { message: "boom", code: "SERVER", status: 503 } })).toMatchObject({ status: "error", error: { type: "failure", code: "SERVER", message: "boom", status: 503 } });
+    const failure = { message: "limited", code: "QUOTA", provider: "personal", providerCode: "limit", status: 429 };
+    expect(ended({ kind: "error", error: failure })).toMatchObject({ status: "error", error: { type: "failure", ...failure } });
 
     const open = messagesFromSessionEvents(SESSION, "/w", [turnStart(1), user("q"), assistant(1, [{ type: "text", text: "半" }])]);
     expect(open.at(-1)?.status).toBe("streaming");
