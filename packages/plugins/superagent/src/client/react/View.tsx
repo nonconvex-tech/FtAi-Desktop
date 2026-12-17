@@ -63,7 +63,7 @@ function useTicketActions(ticket: TicketView, host: HostPort, messages: MessageS
   return { busy, run }
 }
 
-/** 「来源 · 在哪 · 谁」：悬停提示与对话顶上的出处共用；私聊的会话名就是对方，只写人。 */
+/** 「来源 · 在哪 · 谁」：左栏行的悬停提示；私聊的会话名就是对方，只写人。 */
 function originLine(ticket: TicketView, setup: SetupView | undefined, m: ReturnType<typeof useMessages>): string {
   const origin = ticket.origin
   if (!origin) return ''
@@ -146,7 +146,7 @@ export function createContextPane(runtime: Runtime, messages: MessageScope) {
         {ended.length > 0 && <section className="pt-2">
           {/* 整行是折叠按钮，折叠时箭头转向右（同主侧栏的分组标题）。搜索时强制展开 */}
           <button type="button" className="app-shell-context-section-title focus-ring flex w-full items-center gap-1 rounded-md px-2 text-left text-base font-medium leading-5 text-tertiary" aria-expanded={showEnded} onClick={() => { if (!search.trim()) runtime.toggleEnded() }}>
-            <span className="min-w-0 truncate">{t('list.ended', { count: n(ended.length) })}</span>
+            <span className="min-w-0 truncate">{t('list.ended')}</span>
             <IconChevronDown className={`size-3.5 shrink-0 ${showEnded ? '' : '-rotate-90'}`} aria-hidden />
           </button>
           {showEnded && <div className="flex flex-col gap-px pt-1">{ended.map(renderRow)}</div>}
@@ -210,18 +210,13 @@ function ResumeLink({ ticket, host, setup, messages }: { ticket: TicketView; hos
 }
 
 /**
- * 工单会话：顶上一条出处（来源 · 在哪 · 谁 · 时间），已结束的换成结束横条；下面是应用画的会话（`view.session` 托管的那条），
- * 开头是工单摘要，中断了的在最后的中断标记后面给「继续」。
+ * 工单会话：已结束的顶上是结束横条；下面是应用画的会话（`view.session` 托管的那条）。出处不另起一行：开头的工单摘要里有
+ * （谁 · 来源 · 在哪 · 时间与正文）。中断了的在最后的中断标记后面给「继续」。
  */
 function TicketChat({ ticket, host, setup, messages }: { ticket: TicketView; host: HostPort; setup: SetupView | undefined; messages: MessageScope }) {
-  const m = useMessages(messages)
-  const line = originLine(ticket, setup, m)
   const resumable = !!ticket.interrupted && (ticket.status === 'blocked' || ticket.status === 'waiting' || ticket.status === 'ready')
   return <div className="flex h-full min-h-0 flex-col">
-    {groupOf(ticket.status) === 'ended' ? <EndedBar ticket={ticket} host={host} messages={messages} />
-      : line && <div className="truncate border-b border-border px-4 py-2 text-xs text-muted-foreground">
-        {ticket.origin ? `${line} · ${m.d(ticket.origin.at, { dateStyle: 'short', timeStyle: 'short' })}` : line}
-      </div>}
+    {groupOf(ticket.status) === 'ended' && <EndedBar ticket={ticket} host={host} messages={messages} />}
     <div className="min-h-0 flex-1"><SessionChat header={<TicketSummary ticket={ticket} setup={setup} messages={messages} />}
       interruptedAction={resumable ? <ResumeLink ticket={ticket} host={host} setup={setup} messages={messages} /> : undefined} /></div>
   </div>
@@ -294,7 +289,7 @@ function Home({ runtime, host, messages }: { runtime: Runtime; host: HostPort; m
         <Button size="sm" onClick={() => call(host.lookback(true))}>{t('home.lookbackGo')}</Button>
         <Button size="sm" variant="outline" onClick={() => call(host.lookback(false))}>{t('home.lookbackSkip')}</Button>
       </div>} />}
-      <SourcesGroup editor={editor} title={t(setup.active ? 'home.sourcesOn' : 'home.sourcesOff')} messages={messages} />
+      <SourcesGroup editor={editor} title={t('home.sources')} messages={messages} />
     </div>
   </main>
 }

@@ -15,7 +15,7 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNod
 import type { MessageScope } from '@ftai/plugin-sdk/features'
 import {
   Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DropdownMenu, DropdownMenuContent, DropdownMenuItem,
-  DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, Input, Notice, openExternal, SettingsGroup, SettingsPage, SettingsRow, Skeleton, Spinner, Switch,
+  DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, Input, Notice, openExternal, SegmentedControl, SettingsGroup, SettingsPage, SettingsRow, Skeleton, Spinner, Switch,
   useFeatureActions, useMessages, useShellNotice,
 } from '@ftai/plugin-sdk/app'
 import { InternalUserMark, useInternalFeatureMark, useStartChat } from '@ftai/plugin-sdk-internal/app'
@@ -376,26 +376,29 @@ export function SourcesGroup({ editor, title, description, messages }: { editor:
     const labels = new Map(choices.map(choice => [choice.id, choice.label || choice.id]))
     return order.filter(id => labels.has(id)).map((id): ChoiceItem => ({ id, label: labels.get(id)! }))
   })() : choices
+  const feedRow = (feed: FeedView) => {
+    const name = localize(feed.name, m.locale())
+    const links = feed.available ? feed.options : []
+    // 有选项摘要时它就是这一行的状态，不再写「由谁提供」；出错、置灰时照常写
+    const summary = links.length && !feed.error ? null : feedSummary(feed)
+    const description = feed.inbox && !feed.error ? null : summary
+    return <SettingsRow key={feed.id} title={name} {...description ? { description } : {}}
+      {...!feed.available ? { className: 'opacity-60' } : isOn(feed.id) && feed.error ? { className: 'settings-row-attention' } : {}}
+      action={toggle(feed.id, name, !feed.available)}>
+      {feed.inbox && <SummaryLink label={(!feed.error && summary) || t('settings.inboxConfig')} onClick={() => setOpened({ feed: feed.id, key: null })} />}
+      {links.length > 0 && <div className="flex flex-wrap gap-x-3">
+        {links.map(option => <SummaryLink key={option.key} label={optionSummary(feed, option)} onClick={() => setOpened({ feed: feed.id, key: option.key })} />)}
+      </div>}
+    </SettingsRow>
+  }
+  // 顺序：插件提供的来源在前，Git 其次，用户接入的收件箱子来源在后
   return <>
     <SettingsGroup title={title} {...description ? { description } : {}} action={addButton}>
+      {others.filter(feed => !feed.inbox).map(feedRow)}
       <SettingsRow title={t('settings.git')} action={toggle('git', t('settings.git'))}>
         <SummaryLink warn={gitUnreadable} label={t(gitUnreadable ? 'settings.gitNotConnected' : 'settings.gitSummary')} onClick={openRepos} />
       </SettingsRow>
-      {others.map(feed => {
-        const name = localize(feed.name, m.locale())
-        const links = feed.available ? feed.options : []
-        // 有选项摘要时它就是这一行的状态，不再写「由谁提供」；出错、置灰时照常写
-        const summary = links.length && !feed.error ? null : feedSummary(feed)
-        const description = feed.inbox && !feed.error ? null : summary
-        return <SettingsRow key={feed.id} title={name} {...description ? { description } : {}}
-          {...!feed.available ? { className: 'opacity-60' } : isOn(feed.id) && feed.error ? { className: 'settings-row-attention' } : {}}
-          action={toggle(feed.id, name, !feed.available)}>
-          {feed.inbox && <SummaryLink label={(!feed.error && summary) || t('settings.inboxConfig')} onClick={() => setOpened({ feed: feed.id, key: null })} />}
-          {links.length > 0 && <div className="flex flex-wrap gap-x-3">
-            {links.map(option => <SummaryLink key={option.key} label={optionSummary(feed, option)} onClick={() => setOpened({ feed: feed.id, key: option.key })} />)}
-          </div>}
-        </SettingsRow>
-      })}
+      {others.filter(feed => feed.inbox).map(feedRow)}
     </SettingsGroup>
 
     {openInbox && <Dialog open onOpenChange={value => { if (!value) close() }}>
@@ -472,8 +475,11 @@ export function createSettings(runtime: Runtime, messages: MessageScope) {
     }
     return page(<>
       <SettingsGroup title={t('settings.workGroup')}>
-        <SettingsRow title={t('settings.mode')} description={t('settings.modeDescription')}
-          action={<Choice value={settings.mode} options={[['observe', t('settings.modes.observe')], ['auto', t('settings.modes.auto')]] satisfies [Settings['mode'], string][]} onChange={mode => save({ ...settings, mode })} />} />
+        {/* 与首页同一个分段切换，说明随所选模式换 */}
+        <SettingsRow title={t('settings.mode')} description={t(`home.modeHints.${settings.mode}`)}
+          action={<SegmentedControl label={t('settings.mode')} value={settings.mode} equalWidth
+            options={(['observe', 'auto'] satisfies Settings['mode'][]).map(mode => ({ value: mode, label: t(`settings.modes.${mode}`) }))}
+            onValueChange={mode => save({ ...settings, mode })} />} />
         <SettingsRow title={t('settings.evalModel')} description={t('settings.evalModelDescription')}
           action={<Choice value={modelKey(settings.evalModel)} options={models(defaults?.assess ?? null)} onChange={key => save({ ...settings, evalModel: pickModel(key) })} />} />
         <SettingsRow title={t('settings.execModel')} description={t('settings.execModelDescription')}
