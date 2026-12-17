@@ -2848,6 +2848,10 @@ const enUS = {
       ignore: "Ignore",
     },
     image: {
+      copy: "Copy image",
+      copied: "Image copied",
+      copyFailed: "Could not copy image. Please try again.",
+      open: "View image",
       unavailable: "Image unavailable: {alt}",
       unavailableNoAlt: "Image unavailable",
       link: "Image: {alt}",

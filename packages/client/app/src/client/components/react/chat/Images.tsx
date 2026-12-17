@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { IconMinus, IconPlus, IconDownload, IconChevronLeft, IconChevronRight, IconPhoto, IconX } from '@tabler/icons-react'
+import { IconMinus, IconPlus, IconDownload, IconChevronLeft, IconChevronRight, IconPhoto, IconX, IconCopy, IconMaximize } from '@tabler/icons-react'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { browserScreenshotAttachment } from '@/lib/chat-browser-activity'
@@ -7,6 +7,7 @@ import { chatImageDrag } from '@/lib/chat-image-drag'
 import type { TrajectoryImage } from '@/lib/tool-image'
 import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from '../ui/Dialog'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '../ui/HoverCard'
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '../ui/ContextMenu'
 import { Button } from '../ui/Button'
 import { Spinner } from '../ui/Spinner'
 
@@ -121,6 +122,8 @@ export function MessageImage({ source, path, attachment, name, thumbnail = false
   // 说明文字：画廊里取那一张的名字，单张图沿用调用方给的标题。灯箱写翻到的那张，悬停预览写缩略图自己那张。
   const captionAt = (at: number) => gallery?.[at]?.name ?? (lightboxTitle || name)
   const imageName = selected?.name ?? name, canDownload = selected?.downloadable ?? downloadable, targetDownloadName = selected?.downloadName ?? downloadName ?? imageName
+  // 缩略图自己的下载信息：灯箱翻页后 activeIndex 可能停在别的图上，右键缩略图仍应对应它自己那张。
+  const own = gallery?.[index], ownDownloadable = own?.downloadable ?? downloadable, ownDownloadName = own?.downloadName ?? downloadName ?? own?.name ?? name
   const triggerClass = buttonClassName ?? (thumbnail ? 'hover:bg-accent/80 '+THUMBNAIL_FRAME_CLASS+' '+thumbnailSize : 'w-fit overflow-hidden rounded-surface-inner border border-border/60')
   function isBackdropTarget(target: EventTarget | null, dialog: EventTarget) {
     return target === dialog || (stage.current !== null && target === stage.current)
@@ -131,27 +134,49 @@ export function MessageImage({ source, path, attachment, name, thumbnail = false
     setPanning(false)
     setOpen(false)
   }
-  function download() {
-    if (!image || downloading) return
+  function download(src: string | undefined, fileName: string) {
+    if (!src || downloading) return
     setDownloading(true)
-    void application.content.downloadImage(image, targetDownloadName).catch(() => { if (live.current) application.foundation.notices.showNotice('error', t('chat.attachments.downloadFailed')) }).finally(() => { if (live.current) setDownloading(false) })
+    void application.content.downloadImage(src, fileName).catch(() => { if (live.current) application.foundation.notices.showNotice('error', t('chat.attachments.downloadFailed')) }).finally(() => { if (live.current) setDownloading(false) })
+  }
+  async function copyImage(src: string | undefined) {
+    if (!src) return
+    try {
+      await application.content.copyImage(src)
+      if (live.current) application.foundation.notices.showNotice('success', t('chat.image.copied'))
+    } catch {
+      if (live.current) application.foundation.notices.showNotice('error', t('chat.image.copyFailed'))
+    }
+  }
+  function openLightbox() { setPeeking(false); resetView(); setActiveIndex(index); setOpen(true) }
+  // 右键菜单与左键打开同一个灯箱；缩略图多一项「查看大图」，灯箱里只保留复制与下载。
+  function menuItems(includeOpen: boolean, src: string | undefined, fileName: string, canDownloadImage: boolean) {
+    return <>
+      {includeOpen && <ContextMenuItem onSelect={openLightbox}><IconMaximize aria-hidden="true" />{t('chat.image.open')}</ContextMenuItem>}
+      <ContextMenuItem onSelect={() => void copyImage(src)}><IconCopy aria-hidden="true" />{t('chat.image.copy')}</ContextMenuItem>
+      {canDownloadImage && <ContextMenuItem onSelect={() => download(src, fileName)}><IconDownload aria-hidden="true" />{t('common.lightbox.download')}</ContextMenuItem>}
+    </>
   }
   // 点开的是灯箱，指针用放大镜（对齐 Claude Code）。
-  const trigger = <DialogTrigger asChild><button type="button" className={'image-zoom-in focus-ring max-w-full '+triggerClass} aria-label={openLabel ?? t('chat.sendFile.openImage')}
+  const triggerButton = <DialogTrigger asChild><button type="button" className={'image-zoom-in focus-ring max-w-full '+triggerClass} aria-label={openLabel ?? t('chat.sendFile.openImage')}
     onPointerEnter={() => { hovering.current = true }} onPointerLeave={() => { hovering.current = false }}
-    onClick={() => { setPeeking(false); resetView(); setActiveIndex(index) }}>
+    onClick={openLightbox}>
     <img key={url} src={url} alt={name} onError={() => { setFailed(true); onUnavailable?.() }} className={thumbnail ? 'size-full object-contain' : imageClassName} draggable={draggable} onDragStart={draggable ? event => { setPeeking(false); dragId.current = chatImageDrag.start(event.nativeEvent, path || dragPath ? { kind: 'path', path: path ?? dragPath! } : { kind: 'dataUrl', dataUrl: url }) } : undefined} onDragEnd={draggable ? () => { chatImageDrag.end(dragId.current); dragId.current = null } : undefined} />
     {badge && <span className="transcript-thumb-more" aria-hidden="true">{badge}</span>}
   </button></DialogTrigger>
-  return <Dialog open={open} onOpenChange={value => { if (!value) closeLightbox(); else setOpen(true) }}>
+  const trigger = <ContextMenu onOpenChange={value => { if (value) setPeeking(false) }}>
     {peek ? <HoverCard open={peeking && !open} onOpenChange={value => setPeeking(value && hovering.current)} openDelay={PEEK_OPEN_DELAY} closeDelay={0}>
-      <HoverCardTrigger asChild>{trigger}</HoverCardTrigger>
+      <HoverCardTrigger asChild><ContextMenuTrigger asChild>{triggerButton}</ContextMenuTrigger></HoverCardTrigger>
       {/* 预览只给看，不接指针：划到相邻缩略图时不会被卡片挡住，也不会因移进卡片而停留。 */}
       <HoverCardContent side="top" align="end" className="image-peek pointer-events-none w-(--image-peek-width) p-0">
         <img src={url} alt="" draggable={false} className="image-peek-image" />
         <p className="image-peek-caption">{captionAt(index)}</p>
       </HoverCardContent>
-    </HoverCard> : trigger}
+    </HoverCard> : <ContextMenuTrigger asChild>{triggerButton}</ContextMenuTrigger>}
+    <ContextMenuContent>{menuItems(true, url, ownDownloadName, ownDownloadable)}</ContextMenuContent>
+  </ContextMenu>
+  return <Dialog open={open} onOpenChange={value => { if (!value) closeLightbox(); else setOpen(true) }}>
+    {trigger}
     {/* 覆盖整个内容区的全屏灯箱（对齐 Claude Code：深色遮罩、圆角图片、底栏说明与页码）：适配显示、缩放、
         放大后拖拽平移、多图翻页；点击图片与控件以外的空白遮罩关闭。 */}
     <DialogContent hideClose aria-describedby={undefined} overlayClassName="bg-(--lightbox-backdrop)" className="react-image-lightbox left-0 top-0 h-screen w-screen max-w-none max-h-none! translate-x-0 translate-y-0 gap-0 rounded-none! bg-transparent p-0 shadow-none" onKeyDown={event => {
@@ -178,12 +203,17 @@ export function MessageImage({ source, path, attachment, name, thumbnail = false
     }}>
       {/* 控件落在深色遮罩上：容器加 dark 让令牌翻成深色主题，按钮直接用 ghost。 */}
       <div className="dark absolute right-4 top-3 z-20 flex gap-1 text-foreground">
-        {canDownload && <Button size="icon-lg" variant="ghost" disabled={downloading} aria-label={t('common.lightbox.download')} onClick={download}>{downloading ? <Spinner /> : <IconDownload aria-hidden="true" />}</Button>}
+        {canDownload && <Button size="icon-lg" variant="ghost" disabled={downloading} aria-label={t('common.lightbox.download')} onClick={() => download(image, targetDownloadName)}>{downloading ? <Spinner /> : <IconDownload aria-hidden="true" />}</Button>}
         <DialogClose asChild><Button size="icon-lg" variant="ghost" aria-label={t('common.close')}><IconX aria-hidden="true" /></Button></DialogClose>
       </div>
       <div ref={setViewport} data-pan={canPan ? panning ? 'active' : 'ready' : undefined} className="lightbox-viewport absolute inset-x-0 bottom-14 top-14 overflow-auto overscroll-contain" onPointerDown={startPan} onPointerMove={movePan} onPointerUp={stopPan} onPointerCancel={stopPan} onLostPointerCapture={stopPan}>
         <div ref={stage} data-lightbox-backdrop="" className="grid min-h-full min-w-full place-items-center p-4">
-          {image ? <img key={activeIndex} src={image} alt={imageName} draggable={false} className="lightbox-image max-w-none object-contain" style={{ width: `${natural.width * scale}px`, height: `${natural.height * scale}px` }} onLoad={event => { scroll.current = 'center'; setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight }) }} onDragStart={event => event.preventDefault()} />
+          {image ? <ContextMenu>
+            <ContextMenuTrigger asChild>
+              <img key={activeIndex} src={image} alt={imageName} draggable={false} className="lightbox-image max-w-none object-contain" style={{ width: `${natural.width * scale}px`, height: `${natural.height * scale}px` }} onLoad={event => { scroll.current = 'center'; setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight }) }} onDragStart={event => event.preventDefault()} />
+            </ContextMenuTrigger>
+            <ContextMenuContent>{menuItems(false, image, targetDownloadName, canDownload)}</ContextMenuContent>
+          </ContextMenu>
             : missing && <p className="lightbox-caption">{t('chat.image.unavailableNoAlt')}</p>}
         </div>
       </div>
