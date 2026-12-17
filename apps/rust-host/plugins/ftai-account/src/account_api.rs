@@ -68,18 +68,18 @@ pub struct ExchangedToken {
 
 #[derive(Clone)]
 pub struct AccountApi {
-    /// 只取 origin。
-    pub origin: String,
+    /// 账号服务的基址，不带结尾的 `/`；可以带路径前缀。
+    pub base_url: String,
     clients: Clients,
 }
 
 impl AccountApi {
-    pub fn new(origin: String, clients: Clients) -> AccountApi {
-        AccountApi { origin, clients }
+    pub fn new(base_url: String, clients: Clients) -> AccountApi {
+        AccountApi { base_url, clients }
     }
 
     fn url(&self, path: &str) -> String {
-        format!("{}{path}", self.origin)
+        format!("{}{path}", self.base_url)
     }
 
     fn get(&self, path: &str, token: &str) -> reqwest::RequestBuilder {
@@ -123,7 +123,7 @@ impl AccountApi {
         }
         let response = send(
             self.post_anonymous("/api/v1/user/login/device/start", body),
-            &self.origin,
+            &self.base_url,
             REQUEST_TIMEOUT,
         )
         .await?;
@@ -170,7 +170,7 @@ impl AccountApi {
                 "/api/v1/user/login/device/token",
                 json!({ "device_code": device_code }),
             ),
-            &self.origin,
+            &self.base_url,
             REQUEST_TIMEOUT,
         )
         .await?;
@@ -214,7 +214,7 @@ impl AccountApi {
                     })
                     .to_string(),
                 ),
-            &self.origin,
+            &self.base_url,
             REQUEST_TIMEOUT,
         )
         .await?;
@@ -235,7 +235,7 @@ impl AccountApi {
                 .get(self.url("/api/v1/user/login/device/enroll"))
                 .query(&[("enrollment", enrollment)])
                 .bearer_auth(token),
-            &self.origin,
+            &self.base_url,
             REQUEST_TIMEOUT,
         )
         .await?;
@@ -295,7 +295,7 @@ impl AccountApi {
                 .post(self.url("/oauth2/token"))
                 .header("content-type", "application/x-www-form-urlencoded")
                 .body(body),
-            &self.origin,
+            &self.base_url,
             REQUEST_TIMEOUT,
         )
         .await?;
@@ -303,7 +303,7 @@ impl AccountApi {
         let text = response
             .text()
             .await
-            .map_err(|_| unreachable(&self.origin))?;
+            .map_err(|_| unreachable(&self.base_url))?;
         let payload: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
         if !status.is_success() {
             // 失败照 RFC 6749 §5.2：`{ error, error_description }`
@@ -334,7 +334,7 @@ impl AccountApi {
     pub async fn current_user(&self, token: &str) -> Result<Option<VerifiedUser>, RemoteError> {
         let response = send(
             self.get("/api/v1/user/current", token),
-            &self.origin,
+            &self.base_url,
             REQUEST_TIMEOUT,
         )
         .await?;
@@ -357,7 +357,7 @@ impl AccountApi {
         let body = json!({ "company_id": company });
         let response = send(
             self.post("/api/v1/user/switch", token, Some(body)),
-            &self.origin,
+            &self.base_url,
             REQUEST_TIMEOUT,
         )
         .await?;
@@ -371,7 +371,7 @@ impl AccountApi {
                 token,
                 Some(json!({ "signature": signature })),
             ),
-            &self.origin,
+            &self.base_url,
             REQUEST_TIMEOUT,
         )
         .await?;
@@ -383,7 +383,7 @@ impl AccountApi {
     pub async fn logout(&self, token: &str) -> Result<(), RemoteError> {
         send(
             self.post("/api/v1/user/logout", token, None),
-            &self.origin,
+            &self.base_url,
             REQUEST_TIMEOUT,
         )
         .await?;

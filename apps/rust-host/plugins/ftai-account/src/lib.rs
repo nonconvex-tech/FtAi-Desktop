@@ -87,7 +87,7 @@ pub struct Config {
     /// 仅桌面发行包具备。匿名统计还须用户主动开启，与原有登录埋点开关无关。
     #[serde(default)]
     pub activity_edition: Option<ActivityEdition>,
-    /// 账号服务地址；默认 `https://account.ft.tech`，只取 origin。
+    /// 账号服务地址；默认 `https://account.ft.tech`，可带路径前缀。
     #[serde(default)]
     pub account_base_url: Option<String>,
     /// FTAI 服务端地址；默认 `https://ftai.chat`，可带路径前缀。
@@ -197,11 +197,19 @@ fn signed_out() -> RemoteError {
     http::signed_out()
 }
 
-/// 只取 origin（同 0.12 的 `new URL(...).origin`）；解析不了时原样。
-fn origin_of(url: &str) -> String {
+/// 账号服务的基址：origin 加路径前缀，去掉查询串、片段与结尾的 `/`；解析不了时原样。
+///
+/// 路径前缀要留着：同一个域名下可以按路径部署多套账号服务，登录页与接口都在这个前缀之下。
+fn base_url_of(url: &str) -> String {
     url::Url::parse(url).map_or_else(
         |_| url.trim_end_matches('/').to_owned(),
-        |url| url.origin().ascii_serialization(),
+        |url| {
+            format!(
+                "{}{}",
+                url.origin().ascii_serialization(),
+                url.path().trim_end_matches('/')
+            )
+        },
     )
 }
 
@@ -309,7 +317,7 @@ impl FtaiAccount {
         clients: Clients,
     ) -> anyhow::Result<Arc<FtaiAccount>> {
         let account_api = AccountApi::new(
-            origin_of(
+            base_url_of(
                 config
                     .account_base_url
                     .as_deref()
@@ -1069,7 +1077,7 @@ impl FtaiAccount {
         )
         .await
         .map_err(RemoteError::internal)?;
-        let mut login_url = url::Url::parse(&format!("{}/login", self.account_api.origin))
+        let mut login_url = url::Url::parse(&format!("{}/login", self.account_api.base_url))
             .map_err(RemoteError::internal)?;
         login_url
             .query_pairs_mut()
@@ -1763,4 +1771,35 @@ pub fn plugin() -> PluginSpec {
         FTAI_NETWORK.name(),
         REMOTE.name(),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::base_url_of;
+
+    #[test]
+    fn base_url_keeps_the_path_prefix_and_drops_the_rest() {
+        for (given, expected) in [
+            ("https://account.example.com", "https://account.example.com"),
+            (
+                "https://account.example.com/",
+                "https://account.example.com",
+            ),
+            (
+                "https://account.example.com/accounts",
+                "https://account.example.com/accounts",
+            ),
+            (
+                "https://account.example.com/accounts/",
+                "https://account.example.com/accounts",
+            ),
+            (
+                "https://account.example.com/accounts?x=1#top",
+                "https://account.example.com/accounts",
+            ),
+            ("http://127.0.0.1:8080/a/b/", "http://127.0.0.1:8080/a/b"),
+        ] {
+            assert_eq!(base_url_of(given), expected, "{given}");
+        }
+    }
 }
