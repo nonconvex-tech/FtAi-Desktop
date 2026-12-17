@@ -62,10 +62,19 @@ export class Evaluator {
 
   /** 有新事件或去向可能变了：没在跑时开始跑，在跑时跑完再来一轮。 */
   kick(): void {
-    if (this.disposed) return
+    if (this.disposed || !state(this.store).settings.active) return
     if (this.running) { this.again = true; return }
     this.running = true
     void this.loop().catch((error: unknown) => this.home.logger.warn(`superagent: assessment failed: ${String(error)}`)).finally(() => { this.running = false })
+  }
+
+  /** 暂停时撤销本批的路由资格。迟到的结果不落单，未决事件留到重新开启，不计超时。 */
+  pause(): void {
+    clearTimeout(this.retry)
+    this.again = false
+    if (!this.batch.size) return
+    this.batch = new Set()
+    void this.owned?.then(({ agent }) => agent.cancel({ kind: 'user' })).catch(() => {})
   }
 
   /** 放手主会话；下一批按当时的设置续上（如换了评估模型）。 */
@@ -97,37 +106,45 @@ export class Evaluator {
     const triggers = this.store.table('triggers')
     const candidates = await admit(this.store, Date.now(), BATCH_LIMIT)
     this.deps.changed()
-    if (!candidates.length) return false
+    if (!candidates.length || !state(this.store).settings.active) return false
+    const batch = new Set(candidates.map(trigger => trigger.id))
+    this.batch = batch
     for (const trigger of candidates) await triggers.put(trigger.id, { ...trigger, status: 'evaluating' })
-    this.batch = new Set(candidates.map(trigger => trigger.id))
-    let failed = false
-    try {
+    const paused = () => this.batch !== batch || !state(this.store).settings.active || this.disposed
+    const assess = async () => {
+      if (paused()) return
       const { agent } = await this.session()
       const text = batchInput(candidates, liveTickets(this.store), await this.deps.repos(), await this.deps.projects())
+      if (paused()) return
       await agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'superagent-batch' } }))
       const timer = new AbortController()
       const finished = await Promise.race([agent.whenIdle().then(() => true), sleep(this.timeoutMs, false, { signal: timer.signal })])
       timer.abort()
       if (!finished) await agent.cancel({ kind: 'hook', reason: 'superagent-timeout' }).catch(() => {})
+    }
+    let failed = false
+    try {
+      await assess()
     } catch (error) {
       this.home.logger.warn(`superagent: assessment batch failed: ${String(error)}`)
       // 会话坏了（如被删掉）：下一批重新建
       await this.reset()
       failed = true
-    } finally {
-      this.batch = new Set()
     }
+    const interrupted = paused()
+    this.batch = new Set()
     // 没给去向的重新排队。超时（模型没给去向）连续 3 次记为未完成；会话起不来不怪这批事件，不计次，隔一会儿再试，不空转
     for (const trigger of candidates) {
       const current = triggers.get(trigger.id)
       if (current?.status !== 'evaluating') continue
-      const timeouts = failed ? current.timeouts : current.timeouts + 1
+      const timeouts = failed || interrupted ? current.timeouts : current.timeouts + 1
       const unfinished = timeouts >= MAX_TIMEOUTS
       // 不写正文：日志只给排查用的 id 与线程，原消息去存储里按 id 查
       if (unfinished) this.home.logger.warn(`superagent: trigger ${trigger.id} (${trigger.thread}) got no route in ${String(timeouts)} batches; giving up`)
       await triggers.put(trigger.id, { ...current, timeouts, status: unfinished ? 'unfinished' : 'pending' })
     }
     this.deps.changed()
+    if (interrupted) return false
     if (failed) {
       clearTimeout(this.retry)
       this.retry = setTimeout(() => { this.retry = undefined; this.kick() }, RETRY_MS)

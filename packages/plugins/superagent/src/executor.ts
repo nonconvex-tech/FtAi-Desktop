@@ -92,7 +92,7 @@ export class Executor {
 
   /** 按记录排下一批：先给有后续事件的工单，再开新工单。 */
   pump(): void {
-    if (this.disposed) return
+    if (this.disposed || !state(this.store).settings.active) return
     const limit = this.limit
     const tickets = [...this.tickets.entries()].map(([, ticket]) => ticket).sort((a, b) => a.createdAt - b.createdAt)
     // 有会话、有待交付事件的开着的工单（建议还没被接受的不算）
@@ -104,7 +104,7 @@ export class Executor {
     const fresh = () => [...this.active.values()].filter(followup => !followup).length
     for (const ticket of tickets) {
       if (fresh() >= limit || this.active.size >= limit + 1) return
-      if (ticket.status === 'queued' && !this.active.has(ticket.id) && !this.delayed.has(ticket.id)) this.run(ticket.id, false)
+      if (ticket.status === 'queued' && (!ticket.sessionId || ticket.awaitingBrief) && !this.active.has(ticket.id) && !this.delayed.has(ticket.id)) this.run(ticket.id, false)
     }
   }
 
@@ -130,7 +130,7 @@ export class Executor {
     if (!ticket || !isLive(ticket)) return
     const triggers = this.store.table('triggers')
     let text: string
-    if (!ticket.sessionId) {
+    if (ticket.status === 'queued') {
       // 建 worktree 失败也照样建会话（在用户的仓库目录里），请模型说明原因并报卡住了：待我处理的工单都有会话可看
       let worktreeError: string | null = null
       if (ticket.repo && !ticket.worktree) {
@@ -156,6 +156,7 @@ export class Executor {
       }
       text = followupInput(events)
     }
+    if (this.disposed || !state(this.store).settings.active || !isLive(this.tickets.get(id)!)) return
     const delivered = ticket.inbox
     let owned: OwnedAgent
     try {
@@ -163,6 +164,7 @@ export class Executor {
     } catch (error) {
       // 新会话建不起来（如没登录、模型不可用）：留在排队里，等一会儿再试；用户可以终止。续不上已有会话的照旧进卡住了
       if (ticket.sessionId) throw error
+      if (this.disposed || this.tickets.get(id)?.status !== 'queued') return
       this.home.logger.warn(`superagent: session for ticket ${id} failed, retry later: ${String(error)}`)
       this.delayed.set(id, setTimeout(() => { this.delayed.delete(id); this.pump() }, RETRY_MS))
       return
@@ -170,7 +172,15 @@ export class Executor {
     if (!isLive(this.tickets.get(id)!)) return
     // 会话开着时 worktree 被删：发消息时宿主会把目录退回项目目录（用户自己的仓库），这里抛出、不发，进卡住了
     await this.enterWorktree(ticket, owned)
-    ticket = await this.update(id, current => ({ status: 'running', inbox: current.inbox.filter(item => !delivered.includes(item)) }))
+    // 建会话或切目录期间暂停：保留队列与待交付消息，再开启时复用已经建好的会话。
+    if (this.disposed || !state(this.store).settings.active || !isLive(this.tickets.get(id)!)) return
+    const before = ticket.status
+    ticket = await this.update(id, current => isLive(current) ? { status: 'running', awaitingBrief: false, inbox: current.inbox.filter(item => !delivered.includes(item)) } : {})
+    if (!isLive(ticket)) return
+    if (this.disposed || !state(this.store).settings.active) {
+      await this.update(id, current => current.status === 'running' ? { status: before, awaitingBrief: before === 'queued', inbox: [...delivered, ...current.inbox] } : {})
+      return
+    }
     await owned.agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'superagent-ticket' } }))
     await owned.agent.whenIdle()
     // 一轮结束还在「进行中」：没有交回结果，交给用户
@@ -227,7 +237,7 @@ export class Executor {
     const workspace = ticket.repo ? await this.home.workspaceRegistry.resolveByPath(ticket.repo).catch(() => null) : null
     const where = workspace ? { workspaceId: workspace.id } : ticket.worktree?.path ?? ticket.repo ? { meta: { cwd: ticket.worktree?.path ?? ticket.repo! } } : {}
     const owned = await this.home.agents.create({ title: ticket.title, ...where, ...agentOptions ? { agentOptions } : {}, setup })
-    await this.update(id, { sessionId: owned.agent.id })
+    await this.update(id, { sessionId: owned.agent.id, awaitingBrief: true })
     await this.home.permissionPresets.set(owned.agent.id, TICKET_PRESET).catch((error: unknown) => this.home.logger.warn(`superagent: ticket preset failed: ${String(error)}`))
     return owned
   }
@@ -289,7 +299,7 @@ export class Executor {
     // 旧版本的「失败」「已停止」并进「卡住了」：停止的原先算已结束，记过结束时间，清掉。旧版本「继续」排着队的、有会话的同样交给用户
     for (const [id, ticket] of [...this.tickets.entries()]) {
       if ((ticket.status as string) === 'failed' || (ticket.status as string) === 'stopped') await this.update(id, { status: 'blocked', endedAt: null })
-      else if (ticket.status === 'queued' && ticket.sessionId) await this.update(id, { status: 'blocked' })
+      else if (ticket.status === 'queued' && ticket.sessionId && !ticket.awaitingBrief) await this.update(id, { status: 'blocked' })
     }
     for (const [, ticket] of this.tickets.entries()) {
       // 用户驱动的那一轮里结束的、上次收尾没做完的：在这里补上归档与 worktree 收尾
@@ -332,7 +342,11 @@ export class Executor {
   // ── 用户在页面上的操作 ──────────────────────────────────────────────
 
   /** 建议 → 执行；忽略建议（记为已终止）。 */
-  async accept(id: string): Promise<void> { await this.transition(id, ['suggested'], { status: 'queued' }) }
+  async accept(id: string): Promise<void> {
+    if (!state(this.store).settings.active) throw new Error('paused')
+    await this.transition(id, ['suggested'], { status: 'queued' })
+  }
+
   async dismiss(id: string): Promise<void> { await this.transition(id, ['suggested'], { status: 'dismissed' }); await this.finalize(id) }
 
   /**

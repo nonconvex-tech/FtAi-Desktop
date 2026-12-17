@@ -23,7 +23,6 @@ import {
   IconChevronDown, IconChevronRight, IconExternalLink, IconLoader2, IconPlugConnectedX, IconPlus, IconSearch,
 } from '@tabler/icons-react'
 import type { DefaultModels, FeedChoice, FeedOptionView, FeedView, GitHostView, ModelChoice, ModelOption, Platform, Settings, SettingsView } from '../../types.ts'
-import { isFeedOn } from '../../feed-on.ts'
 import { listedFeeds, localize, RemoteFailure, type HostPort, type Runtime } from './runtime.ts'
 
 export const FEATURE_ID = 'superagent'
@@ -44,7 +43,7 @@ function Choice<T extends string>({ value, options, onChange, disabled }: { valu
 /** 选择框里的勾选行：方框与文字在 label 里，整块可点；`action` 放在行尾（如读不到的仓库的「连接」），点它不勾选。 */
 function CheckRow({ checked, disabled, label, hint, warn, action, onToggle }: { checked: boolean; disabled?: boolean | undefined; label: string; hint?: string | undefined; warn?: boolean | undefined; action?: ReactNode; onToggle(): void }) {
   return <div className="flex items-center gap-2 pr-3">
-    <label className={`flex min-w-0 flex-1 items-start gap-3 px-3 py-2.5 ${disabled ? 'opacity-60' : 'cursor-pointer'}`}>
+    <label className={`flex min-w-0 flex-1 items-start gap-3 px-3 py-2.5 ${disabled ? 'opacity-60' : ''}`}>
       <input type="checkbox" className="mt-0.5 shrink-0" checked={checked} disabled={disabled} onChange={onToggle} />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm">{label}</span>
@@ -284,7 +283,8 @@ export function SourcesGroup({ editor, title, description, messages }: { editor:
   const hosts = snapshot?.setup.hosts ?? []
   const hostOf = (name: string | null | undefined) => hosts.find(entry => entry.host === name)
   const picked = (feed: string, key: string) => settings.feedOptions[feed]?.[key] ?? []
-  const isOn = (id: string) => isFeedOn(settings, id)
+  // 尚未显式设置的来源沿用宿主下发的默认值，刚点过的开关先显示本地选择。
+  const isOn = (id: string) => settings.feeds[id] ?? snapshot?.setup.feeds.find(feed => feed.id === id)?.enabled ?? false
   /** 来源的开关（规范「设置行右侧控件」：开关始终在最右）。总开关关着时照样能调，开启后照这个来。 */
   const toggle = (id: string, name: string, disabled = false) => <Switch checked={isOn(id)} disabled={disabled} aria-label={name}
     onCheckedChange={on => save({ ...settings, feeds: { ...settings.feeds, [id]: on } })} />

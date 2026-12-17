@@ -150,7 +150,10 @@ export function createRuntime(onChange: () => void = () => {}) {
       if (search !== bindings.search) publish({ search })
     },
     /** 页面托管的会话（`view.session`）：选中工单的会话；没选、是建议或会话还没建时为 null。 */
-    session: (): string | null => selectedTicket(bindings)?.sessionId ?? null,
+    session: (): string | null => {
+      const ticket = selectedTicket(bindings)
+      return ticket?.status === 'queued' && ticket.awaitingBrief ? null : ticket?.sessionId ?? null
+    },
     toggleEnded() { publish({ endedOpen: !bindings.endedOpen }) },
     /** 主列挂上时调用，返回卸下时的清理。 */
     mountView() { viewing++; return () => { viewing-- } },

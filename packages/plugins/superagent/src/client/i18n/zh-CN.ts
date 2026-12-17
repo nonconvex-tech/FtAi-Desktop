@@ -54,6 +54,8 @@ export default {
     gitKinds: { comment: '评论', todo: '待办', notification: '通知' },
     gitTargets: { mr: 'MR', pr: 'PR', issue: 'Issue' },
     accept: '执行',
+    paused: '已暂停',
+    pauseHint: '主动助理已暂停，重新开启后可继续。',
     dismiss: '不用了',
     terminate: '结束',
     restore: '恢复',

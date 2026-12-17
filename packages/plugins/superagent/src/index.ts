@@ -391,7 +391,13 @@ export class Superagent extends TypertRemoteService {
     if (state(store).settings.active === on) return
     await patchState(store, current => ({ settings: { ...current.settings, active: on } }))
     this.changed()
-    if (!on) return
+    const evaluator = await this.evaluator
+    if (!on) {
+      evaluator.pause()
+      return
+    }
+    // 即使这次没有读到新消息，也要继续评估暂停前留下的候选。
+    evaluator.kick()
     await this.offerLookback(store)
     this.feeds.tick()
   }
@@ -521,10 +527,12 @@ export class Superagent extends TypertRemoteService {
     const settings = validateSettings(input)
     const prints = await this.fingerprints()
     const store = await this.store
-    const wasActive = state(store).settings.active
-    await patchState(store, current => ({ settings, approvedCommands: this.approvals(prints, current.approvedCommands, current.settings, settings) }))
+    // 总开关只由 setActive 写入。保存来源可能晚于关闭操作完成，不能拿旧表单重新开启。
+    await patchState(store, current => {
+      settings.active = current.settings.active
+      return { settings, approvedCommands: this.approvals(prints, current.approvedCommands, current.settings, settings) }
+    })
     this.changed()
-    if (settings.active && !wasActive) await this.offerLookback(store)
     // 刚打开的来源立刻读一轮（关着的跳过）
     this.feeds.tick()
     // 刚关掉的来源：积压的待评估事件立刻记为忽略，不等下一条新事件
@@ -539,7 +547,7 @@ export class Superagent extends TypertRemoteService {
   async setMode(mode: Mode): Promise<void> {
     if (mode !== 'observe' && mode !== 'auto') return
     const store = await this.store
-    await patchState(store, { settings: { ...state(store).settings, mode } })
+    await patchState(store, current => ({ settings: { ...current.settings, mode } }))
     this.changed()
   }
 

@@ -54,6 +54,8 @@ export default {
     gitKinds: { comment: 'comment', todo: 'to-do', notification: 'notification' },
     gitTargets: { mr: 'MR', pr: 'PR', issue: 'Issue' },
     accept: 'Run',
+    paused: 'Paused',
+    pauseHint: 'Turn the assistant back on to continue.',
     dismiss: 'Not needed',
     terminate: 'End',
     restore: 'Restore',

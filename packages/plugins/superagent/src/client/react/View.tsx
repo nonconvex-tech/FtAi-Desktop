@@ -6,11 +6,11 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type ReactNode } from 'react'
 import type { MessageScope } from '@ftai/plugin-sdk/features'
 import {
-  Button, ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger, FeaturePage, Notice, openExternal, SearchInput, SegmentedControl, Switch,
+  Badge, Button, ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger, FeaturePage, Notice, openExternal, SearchInput, SegmentedControl, Switch,
   Tooltip, TooltipContent, TooltipTrigger, useFeatureActions, useMessages, useOpenInApp, useShellNotice,
 } from '@ftai/plugin-sdk/app'
 import { SessionChat, SessionStatusMark } from '@ftai/plugin-sdk-internal/app'
-import { IconChevronDown, IconLoader2, IconSearch, IconSettings } from '@tabler/icons-react'
+import { IconChevronDown, IconSearch, IconSettings } from '@tabler/icons-react'
 import type { Mode, SetupView, TicketAction, TicketView } from '../../types.ts'
 import { FEATURE_ID, SourcesGroup, useSettingsEditor } from './Settings.tsx'
 import { awaitsUser, groupOf, selectedTicket, sidebarList, sourceLabel, visibleTickets, type HostPort, type Runtime } from './runtime.ts'
@@ -21,9 +21,6 @@ const MODES: readonly Mode[] = ['observe', 'auto']
  * 行高与圆角不写在这里：行带 `data-size="sm"`，由应用样式表里主侧栏的行规则统一给（30px、10px 圆角）。
  */
 const ROW_CLASS = 'sidebar-menu-button-motion focus-ring flex w-full items-center gap-2 overflow-hidden rounded-md px-2 text-left text-base leading-5 hover:bg-sidebar-row-fill hover:text-sidebar-accent-foreground active:bg-sidebar-row-fill-strong data-[active=true]:bg-sidebar-row-fill-strong data-[active=true]:text-sidebar-accent-foreground data-[active=true]:hover:bg-sidebar-row-fill-strong'
-/** 「待输入」药丸：同应用侧栏会话行的 StatusMark（question）。 */
-const INPUT_PILL = 'inline-flex h-4.5 shrink-0 items-center rounded-full px-1.5 text-2xs font-medium leading-4.5 bg-primary/12 text-primary'
-
 /**
  * 正文里的「来自」一行。
  * Git：评论或待办，与 Issue / MR 的链接（`项目#iid` / `项目!iid`），点了在内置浏览器打开；打不开时（当前视图没有右栏可用）交给系统浏览器。
@@ -75,7 +72,7 @@ function originLine(ticket: TicketView, setup: SetupView | undefined, m: ReturnT
 }
 
 /**
- * 左栏的一行：只有标题，点了选中。行尾的状态标沿用侧栏会话行：等你回话的是「待输入」，在做的转圈，已结束的不画。
+ * 左栏的一行：只有标题，点了选中。行尾的状态标沿用侧栏会话行：等你回话的是「待输入」，排队时显示文字，执行中转圈，已结束的不画。
  * 悬停给「来源 · 在哪 · 谁」；开着的右键能「结束」。
  */
 function TicketRow({ ticket, active, select, host, setup, messages }: { ticket: TicketView; active: boolean; select: () => void; host: HostPort; setup: SetupView; messages: MessageScope }) {
@@ -83,8 +80,9 @@ function TicketRow({ ticket, active, select, host, setup, messages }: { ticket: 
   const { t } = m
   const { busy, run } = useTicketActions(ticket, host, messages)
   const group = groupOf(ticket.status)
-  const mark = awaitsUser(ticket.status) ? <span className={INPUT_PILL}>{t('list.input')}</span>
-    : group === 'running' ? (ticket.sessionId ? <SessionStatusMark sessionId={ticket.sessionId} /> : <IconLoader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" aria-label={t('status.queued')} />)
+  const mark = ticket.status === 'queued' ? <Badge>{t(setup.active ? 'status.queued' : 'ticket.paused')}</Badge>
+    : awaitsUser(ticket.status) ? <Badge tone="info">{t('list.input')}</Badge>
+    : group === 'running' && ticket.sessionId ? <SessionStatusMark sessionId={ticket.sessionId} />
     : null
   const button = <TooltipTrigger asChild>
     <button type="button" data-sidebar="menu-button" data-size="sm" data-active={active} aria-current={active || undefined} className={ROW_CLASS} onClick={select}>
@@ -190,6 +188,8 @@ function TicketPane({ ticket, host, setup, messages }: { ticket: TicketView; hos
   const { t, d } = useMessages(messages)
   const { busy, run } = useTicketActions(ticket, host, messages)
   const suggested = ticket.status === 'suggested'
+  const queued = ticket.status === 'queued'
+  const paused = !setup?.active
   return <div className="flex h-full min-h-0 flex-col">
     {groupOf(ticket.status) === 'ended' && <EndedBar ticket={ticket} host={host} messages={messages} />}
     <div className="min-h-0 flex-1">
@@ -197,8 +197,11 @@ function TicketPane({ ticket, host, setup, messages }: { ticket: TicketView; hos
         <div className="space-y-4">
           {ticket.origin && <OriginSource origin={ticket.origin} setup={setup} messages={messages} />}
           {ticket.judgment && <p className="whitespace-pre-wrap text-sm">{ticket.judgment}</p>}
+          {(queued || (suggested && paused)) && <p role="status" className="text-sm text-muted-foreground">
+            {t(paused ? 'ticket.pauseHint' : 'status.queued')}
+          </p>}
           {suggested && <div className="flex flex-wrap gap-2 pt-1">
-            <Button disabled={busy} onClick={() => { void run('accept') }}>{t('ticket.accept')}</Button>
+            <Button disabled={busy || paused} onClick={() => { void run('accept') }}>{t('ticket.accept')}</Button>
             <Button variant="outline" disabled={busy} onClick={() => { void run('dismiss') }}>{t('ticket.dismiss')}</Button>
           </div>}
         </div>
@@ -252,7 +255,7 @@ export function createView(runtime: Runtime, messages: MessageScope) {
     useEffect(() => runtime.mountView(), [])
     const { host, snapshot } = state
     const ticket = host && snapshot ? selectedTicket(state) : null
-    if (host && ticket?.sessionId) return <TicketChat key={ticket.id} ticket={ticket} host={host} setup={snapshot?.setup} messages={messages} />
+    if (host && ticket?.sessionId && ticket.status !== 'queued') return <TicketChat key={ticket.id} ticket={ticket} host={host} setup={snapshot?.setup} messages={messages} />
     if (host && ticket) return <TicketPane key={ticket.id} ticket={ticket} host={host} setup={snapshot?.setup} messages={messages} />
     return host ? <Home runtime={runtime} host={host} messages={messages} /> : null
   }

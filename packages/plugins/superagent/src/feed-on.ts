@@ -1,5 +1,5 @@
 /**
- * 来源开关的默认：宿主与界面共用，界面一半也能引用（不依赖 node）。
+ * 来源开关的默认由宿主计算，界面通过 FeedView.enabled 获取。
  */
 import type { Settings } from './types.ts'
 

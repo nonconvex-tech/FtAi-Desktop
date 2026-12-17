@@ -120,6 +120,8 @@ export type TicketStatus = 'suggested' | 'queued' | 'running' | 'waiting' | 'rea
 export type ReportState = 'ready' | 'question' | 'blocked' | 'dropped' | 'done'
 
 export interface Ticket {
+  /** 会话已建、工单说明还没发，区别于旧版有会话的继续操作。 */
+  awaitingBrief?: boolean
   id: string
   title: string
   status: TicketStatus

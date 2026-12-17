@@ -53,6 +53,7 @@ export async function attach(store: Store, trigger: Trigger, ticketId: string, n
 export async function admit(store: Store, now: number, limit = Infinity): Promise<Trigger[]> {
   const triggers = store.table('triggers')
   const { settings } = state(store)
+  if (!settings.active) return []
   const pending: Trigger[] = []
   for (const [, trigger] of triggers.entries()) {
     if (trigger.status !== 'pending') continue
@@ -64,6 +65,7 @@ export async function admit(store: Store, now: number, limit = Infinity): Promis
   // 线程 → 候选（按时间先后，pending 已排序）
   const threads = new Map<string, Trigger[]>()
   for (const trigger of pending) {
+    if (!state(store).settings.active) return []
     const owner = trigger.threadIsTask ? tickets.find(ticket => ticket.threads.includes(trigger.thread) && !trigger.rejectedBy.includes(ticket.id)) : undefined
     if (owner) {
       await attach(store, trigger, owner.id, now)
@@ -134,6 +136,11 @@ export async function applyRoute(store: Store, settings: Settings, batch: Readon
     const head = { trigger_id: decision.trigger_id, kind: decision.kind }
     const trigger = open(decision.trigger_id)
     if (!trigger) { results.push({ ...head, refused: 'not a candidate of this batch, or already decided' }); continue }
+    // 总开关暂停与单独关闭来源不同：保留未决事件，重新开启后再评估。
+    if (!settings.active || !state(store).settings.active) {
+      results.push({ ...head, refused: 'paused' })
+      continue
+    }
     // 评估这一批时用户关掉了它的来源：不再开工单、不再转进工单，直接记为忽略
     if (!isFeedOn(settings, trigger.source)) {
       await triggers.put(trigger.id, { ...trigger, status: 'ignored' })
@@ -163,12 +170,18 @@ export async function applyRoute(store: Store, settings: Settings, batch: Readon
     if (!decision.uses?.trim()) { results.push({ ...head, refused: 'accept needs uses: what on this computer the work is done with; if nothing, ignore it' }); continue }
     if (decision.repo && !repos.some(repo => repo.path === decision.repo)) { results.push({ ...head, refused: 'repo is not one of the listed repositories' }); continue }
     const members = [trigger, ...(decision.also_trigger_ids ?? []).filter(id => id !== trigger.id).map(open).filter((item): item is Trigger => item !== undefined)]
+    const repo = decision.repo ?? await repoOfThread(repos, trigger.thread)
+    // 解析仓库会让出执行权，落单前再确认总开关。
+    if (!state(store).settings.active) {
+      results.push({ ...head, refused: 'paused' })
+      continue
+    }
     const id = newTicketId(now)
     const ticket: Ticket = {
       id, title, status: settings.mode === 'auto' ? 'queued' : 'suggested', createdAt: now, updatedAt: now, endedAt: null,
       triggerIds: members.map(member => member.id), threads: [...new Set(members.map(member => member.thread))],
       // 没给仓库时按 Git 事件的远程补上（主会话常漏填）；明确给了的以它为准
-      judgment: reason, repo: decision.repo ?? await repoOfThread(repos, trigger.thread),
+      judgment: reason, repo,
       sessionId: null, worktree: null, reportedAt: null, inbox: [],
     }
     await tickets.put(id, ticket)
