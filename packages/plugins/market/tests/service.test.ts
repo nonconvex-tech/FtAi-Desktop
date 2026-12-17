@@ -136,15 +136,16 @@ describe('行情 REST', () => {
     const { service, account } = await harness(() => answer())
     await expect(service.intraday('600519.SH', signal)).rejects.toMatchObject({ code: 'ftai-market/rejected', details: { status: 404 } })
     answer = () => new Response('<!doctype html>', { status: 200, headers: { 'content-type': 'text/html' } })
-    await expect(service.marketStatus(signal)).rejects.toMatchObject({ code: 'ftai-market/invalid-response' })
+    await expect(service.marketStatus('cn', signal)).rejects.toMatchObject({ code: 'ftai-market/invalid-response' })
     answer = () => Promise.reject(new Error('fetch failed'))
-    await expect(service.marketStatus(signal)).rejects.toMatchObject({ code: 'ftai-market/unreachable' })
+    await expect(service.marketStatus('cn', signal)).rejects.toMatchObject({ code: 'ftai-market/unreachable' })
 
     const sent = account.requests.length
     for (const pending of [
       service.security('', signal),
       service.security('x'.repeat(33), signal),
-      service.stockDetail('', signal),
+      service.detail('', signal),
+      service.marketStatus('CN', signal),
       service.candlesticks('600519.SH', { interval: 'Day', limit: 0, adjust: 'Forward' }, signal),
       service.candlesticks('600519.SH', { interval: 'Day', limit: 5, adjust: 'Forward', sinceTsMillis: -1 }, signal),
       service.candlesticks('600519.SH', { interval: 'Day', limit: 5, adjust: 'Sideways' as 'Forward' }, signal),
@@ -156,13 +157,13 @@ describe('行情 REST', () => {
 
   it('账号服务不在（停用、正在重启）时按不可达处理', async () => {
     const { service } = await harness(null)
-    await expect(service.marketStatus(signal)).rejects.toMatchObject({ code: 'ftai-market/unreachable' })
+    await expect(service.marketStatus('cn', signal)).rejects.toMatchObject({ code: 'ftai-market/unreachable' })
   })
 })
 
 describe('响应缓存', () => {
   const signal = new AbortController().signal
-  const PATH = '/api/v1/market/security/600519.SH/intraday'
+  const PATH = '/api/v2/market/securities/600519.SH/intraday'
   afterEach(() => { vi.useRealTimers() })
 
   it('max-age（减去 Age）内复用，过期后重新请求', async () => {
@@ -186,13 +187,13 @@ describe('响应缓存', () => {
     const { service, account } = await harness(() => Response.json({ close: '1' }, { status, headers }))
     for (const cacheControl of ['no-store', 'no-cache, max-age=60', 'private, max-age=60', 'public', 'max-age=0']) {
       headers = { 'cache-control': cacheControl }
-      await service.marketStatus(signal)
-      await service.marketStatus(signal)
+      await service.marketStatus('cn', signal)
+      await service.marketStatus('cn', signal)
     }
     status = 404
     headers = { 'cache-control': 'max-age=60' }
     for (let attempt = 0; attempt < 2; attempt++) {
-      await expect(service.marketStatus(signal)).rejects.toMatchObject({ code: 'ftai-market/rejected' })
+      await expect(service.marketStatus('cn', signal)).rejects.toMatchObject({ code: 'ftai-market/rejected' })
     }
     expect(account.requests).toHaveLength(12)
   })

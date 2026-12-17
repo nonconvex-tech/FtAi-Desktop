@@ -3,15 +3,18 @@
  * @module @ftai/plugin-watchlist/client/lib/mini-chart
  */
 import {
-  STOCK_SHARES_PER_LOT,
+  marketDateKey,
+  tradingMinuteOf,
+  tradingMinutesPerDay,
+  type MarketDefinition,
   type StockCandlestick,
   type StockIntradayPoint,
-  tradingMinuteOf,
 } from "@ftai/market-data";
-import { shanghaiDay } from "../components/watchlist-financials.ts";
 
-/** 沪深一个交易日的分钟槽数（9:30–11:30、13:00–15:00，含开盘那一分钟）。 */
-export const INTRADAY_SLOTS = 241;
+/** 一个交易日的分钟槽数：各交易时段的分钟数之和再加开盘那一分钟（A 股 9:30–11:30、13:00–15:00 为 241）。 */
+export function intradaySlots(market: MarketDefinition): number {
+  return tradingMinutesPerDay(market) + 1;
+}
 /** 分时纵轴在最大偏离外留的余量比例；全程持平时用参考价的这个比例撑出纵轴，避免除零。 */
 const SPAN_PAD_RATIO = 1.08;
 const FLAT_SPAN_RATIO = 0.01;
@@ -40,9 +43,9 @@ export function movingAverages(candles: readonly StockCandlestick[], count: numb
   ]));
 }
 
-/** K 线所属的上海交易日 `YYYY-MM-DD`。 */
-export function candleTradeDate(candle: Pick<StockCandlestick, 'closeTimeMillis'>): string {
-  return shanghaiDay(candle.closeTimeMillis);
+/** K 线所属的当地交易日 `YYYY-MM-DD`。 */
+export function candleTradeDate(market: MarketDefinition, candle: Pick<StockCandlestick, 'closeTimeMillis'>): string {
+  return marketDateKey(market, candle.closeTimeMillis);
 }
 
 export interface IntradayPlot {
@@ -68,11 +71,13 @@ export interface IntradayPlot {
  * 均价按当日累计成交额 ÷ 累计成交股数算（与详情图同口径，量的单位是手）。
  */
 export function intradayPlot(
+  market: MarketDefinition,
   points: readonly StockIntradayPoint[],
   previousClose: number | null,
   withVwap: boolean,
 ): IntradayPlot | null {
   if (!points.length) return null;
+  const slots = intradaySlots(market);
   const prices = points.map((point) => point.price.toNumber());
   const reference =
     previousClose !== null && previousClose > 0 ? previousClose : prices[0]!;
@@ -82,7 +87,7 @@ export function intradayPlot(
     if (!withVwap) return null;
     amount += point.turnover.toNumber();
     lots += point.volume.toNumber();
-    return lots > 0 ? amount / (lots * STOCK_SHARES_PER_LOT) : null;
+    return lots > 0 ? amount / (lots * market.lotSize) : null;
   });
   let far = 0;
   for (const value of [...prices, ...vwap])
@@ -94,13 +99,12 @@ export function intradayPlot(
     vwap,
     volumes: points.map((point) => point.volume.toNumber()),
     rising: prices.map((price, index) => price >= (index ? prices[index - 1]! : reference)),
-    // 沪深按时间落到所在分钟的槽上（与详情图同口径）：冷门股缺了几分钟、或实时推送跨分钟只补一个点时，
-    // 后面的点不会往左挤。点数超过 241 的（港股等更长的交易日）没有沪深的时段可对，仍按下标铺满。
-    // ponytail: 只认沪深时段；要按市场画真实时段时改用交易时段表。
+    // 按时间落到所属市场交易时段里所在分钟的槽上（与详情图同口径）：冷门股缺了几分钟、或实时推送跨分钟只补一个点时，
+    // 后面的点不会往左挤。点数超过一天槽数的（数据不按该市场时段给出）没有时段可对，仍按下标铺满。
     xs: points.map((point, index) =>
-      points.length > INTRADAY_SLOTS ? index : tradingMinuteOf(point.timeMillis).slot,
+      points.length > slots ? index : tradingMinuteOf(market, point.timeMillis).slot,
     ),
-    slots: Math.max(points.length, INTRADAY_SLOTS),
+    slots: Math.max(points.length, slots),
     reference,
     span: far > 0 ? far * SPAN_PAD_RATIO : reference * FLAT_SPAN_RATIO || 1,
   };

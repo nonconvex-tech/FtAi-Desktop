@@ -20,10 +20,11 @@ import {
 import type { MessageScope } from "@ftai/plugin-sdk/features";
 import { useAccount } from "@ftai/plugin-sdk-internal/app";
 import {
+  marketOfSymbol,
   mergeCandlesticks,
   type createMarketData,
+  type SecurityDetail,
   type SecurityInfo,
-  type StockDetail,
   type StockCandleAdjust,
   type StockCandlestick,
   type StockInterval,
@@ -228,13 +229,13 @@ export function useSecurity(symbol: string) {
     { poll: true, enabled: !!symbol },
   );
   const detail = useBlock(
-    `stock-detail:${symbol}`,
-    (signal) => data.loadStockDetail(symbol, signal),
+    `detail:${symbol}`,
+    (signal) => data.loadSecurityDetail(symbol, signal),
     { poll: true, pollOnError: true, enabled: !!symbol },
   );
   const description = useBlock(
-    `stock-description:${symbol}`,
-    (signal) => data.loadStockDescription(symbol, signal),
+    `profile:${symbol}`,
+    (signal) => data.loadSecurityProfile(symbol, signal),
     { enabled: !!symbol },
   );
   const infoBlock = useMemo(
@@ -248,8 +249,8 @@ export function useSecurity(symbol: string) {
     [info.block, quote],
   );
   // 报价带盘口时五档与委差跟着报价走，与标的信息里的委比同源；比标的信息旧的报价（断线前缓存的最后一笔）不用。
-  // FTShare 详情未到达或失败时也允许仅用实时盘口兜底展示五档与委差，扩展估值与量比继续留空等待详情恢复。
-  const detailBlock: Block<StockDetail> = useMemo(() => {
+  // 实时详情未到达或失败时也允许仅用实时盘口兜底展示盘口与委差，扩展估值与量比继续留空等待详情恢复。
+  const detailBlock: Block<SecurityDetail> = useMemo(() => {
     const value = detail.block.data, fetchedAt = info.block.data?.updatedAtMillis;
     const freshQuote = quote && (fetchedAt === undefined || quote.timeMillis >= fetchedAt) ? quote : null;
     const book = freshQuote ? quoteOrderBook(freshQuote) : null;
@@ -346,9 +347,11 @@ export function useSeries(
           background && multiDay.current?.owner === multiDayOwner
             ? multiDay.current.series
             : null;
-        if (loaded?.kind === "intraday") {
+        const market = marketOfSymbol(symbol);
+        if (loaded?.kind === "intraday" && market) {
           const latest = await data.loadMultiDayIntradaySeries(symbol, 1, signal);
           const points = spliceLatestIntradayDay(
+            market,
             loaded.points,
             latest?.kind === "intraday" ? latest.points : [],
           );
@@ -612,7 +615,7 @@ export function usePagedCandles(
       const page = await data.loadCandlestickPage(symbol, interval, { adjust }, signal);
       // 块只丢弃被取代请求的返回值；被取代的页也不能并进历史。
       signal.throwIfAborted();
-      return pager.applyLatest(page, interval, background);
+      return pager.applyLatest(symbol, page, interval, background);
     },
     { poll: true, empty: seriesEmpty, enabled },
   );

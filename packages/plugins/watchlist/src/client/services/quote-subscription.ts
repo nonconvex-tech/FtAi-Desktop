@@ -8,6 +8,18 @@ import {
   type RealtimeQuote,
 } from "../lib/realtime-quote.ts";
 /**
+ * 实时行情覆盖的交易所（大写短后缀）：宿主按服务端下发的行情源给出，拿不到行情源时为空。
+ * 失败（宿主不在、请求出错）按没有覆盖处理，标题栏显示为定时更新，不影响拉取。
+ */
+export function createRealtimeExchanges(ready: (signal?: AbortSignal) => Promise<Context>) {
+  return async function loadRealtimeExchanges(): Promise<string[]> {
+    const ctx = await ready();
+    const result = await ctx.remote.ftaiMarket.realtimeExchanges(new AbortController().signal);
+    return result.ok ? result.value : [];
+  };
+}
+
+/**
  * 订阅实时报价：宿主取行情源、连上并订阅这些代码，合批推来的原始 quote 消息逐条解析后交给 handler，解析失败的条目丢弃。
  * 代码为空时不订阅；宿主拿不到行情源时不建连，只剩拉取。返回停止订阅的函数；换代码时先停旧的再开新的，
  * 宿主在同一条连接上重发订阅，不重连。宿主重启时流由连接层自动重开，带着同样的代码。

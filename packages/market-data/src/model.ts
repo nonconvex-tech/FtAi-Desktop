@@ -4,84 +4,30 @@
  * @module @ftai/market-data/model
  */
 import type Decimal from 'decimal.js'
+import type { CandlestickInterval } from '@ftai/plugin-market/types'
+import type { MarketId } from './markets.ts'
 
 export type StockInterval =
   | 'intraday'
   | '1m' | '5m' | '15m' | '30m' | '60m' | '90m' | '2h'
   | '1d' | '1w' | '1mo'
 export type StockInstrumentType = 'stock' | 'index'
-/** 本地按常规交易时段推算的状态，聊天行情卡片的快照里持久化了这几个值。 */
+/** 本地按常规交易时段推算的状态（见 trading-clock 的 resolveMarketStatus），聊天行情卡片的快照里持久化了这几个值。 */
 export type StockMarketStatus = 'preOpen' | 'trading' | 'lunchBreak' | 'closed'
-/** 服务端 `/market/status` 按交易日历给出的交易状态（北京时间，左闭右开），节假日为 `closed_all_day`。 */
+/**
+ * 服务端 `/api/v2/market/markets/{market}/status` 按交易日历给出的交易状态（当地时间，左闭右开），节假日为 `closed_all_day`。
+ * 目前只有 A 股一个市场，取值即 A 股的各个阶段；新增市场时按它的阶段扩充。
+ */
 export const STOCK_TRADING_STATUSES = [
   'closed_all_day', 'closed_pre_open', 'open_call_auction', 'pre_open', 'open', 'lunch_break', 'closed_post_close',
 ] as const
 export type StockTradingStatus = (typeof STOCK_TRADING_STATUSES)[number]
 
-/** 行情接口的图表成交量单位为股；进入图表领域后统一换算为手。 */
-export const STOCK_SHARES_PER_LOT = 100
-/** 上海（UTC+8）相对 UTC 的毫秒偏移，无夏令时。 */
-export const SHANGHAI_OFFSET_MILLIS = 8 * 3_600_000
-const DAY_MILLIS = 86_400_000
-const MINUTE_MILLIS = 60_000
-export const MORNING_OPEN_MINUTES = 9 * 60 + 30
-export const MORNING_CLOSE_MINUTES = 11 * 60 + 30
-export const AFTERNOON_OPEN_MINUTES = 13 * 60
-export const AFTERNOON_CLOSE_MINUTES = 15 * 60
-
-export interface TradingMinute {
-  /** 所属上海交易日 0 点，用于判断序列里哪些数据属于当天。 */
-  dayStartMillis: number
-  /** 所属分钟 K 的收盘时刻，与接口的分钟 K、分时点一致。 */
-  closeTimeMillis: number
-  /** 交易分钟序号：9:30（集合竞价）为 0，11:30 为 120，13:01 为 121，15:00 为 240。 */
-  slot: number
-}
-
-/**
- * 某一时刻所属的分钟 K。接口的分钟 K 与分时点都以收盘时刻标记，所以向上取整到整分；
- * 盘前集合竞价并入 9:30 那根，午休时段并入 11:30，收盘后并入 15:00。
- */
-export function tradingMinuteOf(timeMillis: number): TradingMinute {
-  const ceiled = Math.ceil(timeMillis / MINUTE_MILLIS) * MINUTE_MILLIS
-  const dayStartMillis = Math.floor((ceiled + SHANGHAI_OFFSET_MILLIS) / DAY_MILLIS) * DAY_MILLIS - SHANGHAI_OFFSET_MILLIS
-  const minutes = (ceiled - dayStartMillis) / MINUTE_MILLIS
-  const clamped = minutes <= MORNING_OPEN_MINUTES
-    ? MORNING_OPEN_MINUTES
-    : minutes > MORNING_CLOSE_MINUTES && minutes <= AFTERNOON_OPEN_MINUTES
-      ? MORNING_CLOSE_MINUTES
-      : Math.min(minutes, AFTERNOON_CLOSE_MINUTES)
-  return {
-    dayStartMillis,
-    closeTimeMillis: dayStartMillis + clamped * MINUTE_MILLIS,
-    slot: clamped - MORNING_OPEN_MINUTES
-      - (clamped > AFTERNOON_OPEN_MINUTES ? AFTERNOON_OPEN_MINUTES - MORNING_CLOSE_MINUTES : 0),
-  }
-}
-
-/**
- * 行情数据所对应的时刻，用于「数据时间」的显示。上游的 `ts_nanos` 是生成响应的时刻、不是最后成交时刻，
- * 午休与收盘后仍随请求往后走（收盘后打开详情会显示 16:09 之类的时刻），所以交易日的这两段收到 11:30、15:00；
- * 盘中、盘前与周末原样返回。
- * ponytail: 不认节假日，与 resolveChinaMarketStatus 相同；要认时接交易日历。
- */
-export function quoteDataTimeMillis(updatedAtMillis: number): number {
-  const dayStartMillis = Math.floor((updatedAtMillis + SHANGHAI_OFFSET_MILLIS) / DAY_MILLIS) * DAY_MILLIS - SHANGHAI_OFFSET_MILLIS
-  const weekday = new Date(dayStartMillis + SHANGHAI_OFFSET_MILLIS).getUTCDay()
-  if (weekday === 0 || weekday === 6) return updatedAtMillis
-  const minutes = (updatedAtMillis - dayStartMillis) / MINUTE_MILLIS
-  if (minutes >= AFTERNOON_CLOSE_MINUTES) return dayStartMillis + AFTERNOON_CLOSE_MINUTES * MINUTE_MILLIS
-  if (minutes >= MORNING_CLOSE_MINUTES && minutes < AFTERNOON_OPEN_MINUTES) {
-    return dayStartMillis + MORNING_CLOSE_MINUTES * MINUTE_MILLIS
-  }
-  return updatedAtMillis
-}
-
 export interface StockIntradayPoint {
   timeMillis: number
   price: Decimal
   turnover: Decimal
-  /** 成交量，单位手。 */
+  /** 成交量，单位为所属市场的手（股数除以 MarketDefinition.lotSize）。 */
   volume: Decimal
 }
 
@@ -93,7 +39,7 @@ export interface StockCandlestick {
   low: Decimal
   close: Decimal
   turnover: Decimal
-  /** 成交量，单位手。 */
+  /** 成交量，单位为所属市场的手（股数除以 MarketDefinition.lotSize）。 */
   volume: Decimal
 }
 
@@ -137,9 +83,30 @@ export interface StockQuote {
   turnover: Decimal
 }
 
+/**
+ * 标的有哪些数据，随标的由服务端下发。界面按它决定显示哪些板块与周期，不按标的类型或市场猜。
+ * 为 false 的资料不请求、不显示；为 true 的资料上游仍可能没有（404），照常按没有数据显示。
+ */
+export interface SecurityCapabilities {
+  intraday: boolean
+  candlestickIntervals: CandlestickInterval[]
+  /** 盘口档数，0 为没有盘口。 */
+  orderBookLevels: number
+  /** 量比、市盈率（静/动）、股息率（`/detail` 里除盘口外的部分）。 */
+  valuation: boolean
+  /** 行业、上市日期、停牌退市（`/profile`）。 */
+  profile: boolean
+  financialReports: boolean
+  dividends: boolean
+  /** 相关股票；指数为成分股。 */
+  related: boolean
+}
+
 export interface SecurityInfo {
   /** 服务端的标的类型，原样保留（stock、index、etf 等），不限于报价支持的 StockInstrumentType。 */
   type: string
+  market: MarketId
+  capabilities: SecurityCapabilities
   symbol: string
   symbol_id: string
   symbol_name: string
@@ -184,13 +151,13 @@ export interface OrderLevel {
   volume: Decimal | null
 }
 
-/** FTShare 股票实时详情里界面用到的部分；盘口数量单位为股，由视图换算成手。 */
-export interface StockDetail {
-  /** 买一到买 N，价格由高到低。 */
+/** 标的的实时详情（`/detail`）：盘口与估值。盘口数量单位为股，由视图换算成手。 */
+export interface SecurityDetail {
+  /** 买一到买 N，价格由高到低；N 不超过 `capabilities.orderBookLevels`。 */
   bids: OrderLevel[]
   /** 卖一到卖 N，价格由低到高。 */
   asks: OrderLevel[]
-  /** 委差：前五档委买量减委卖量，与界面显示的五档同口径；没有盘口时为 null。 */
+  /** 委差：各档委买量之和减委卖量之和，与界面显示的档位同口径；没有盘口时为 null。 */
   orderDiff: Decimal | null
   volumeRatio: Decimal | null
   /** 滚动股息率，小数。 */
@@ -202,12 +169,12 @@ export interface StockDetail {
 /** 标的自身的交易状态；正常交易时界面改显示全市场的交易状态。 */
 export type SecurityStatus = 'delisted' | 'suspended'
 
-/** FTShare 股票基础信息里界面用到的部分。 */
-export interface StockDescription {
+/** 标的的基础信息（`/profile`）。 */
+export interface SecurityProfile {
   /** 已终止上市或停牌；正常交易时为 null。 */
   status: SecurityStatus | null
   industry: string | null
-  /** 是否为融资融券标的；字段缺失或不是布尔值时为 null。 */
+  /** 是否为融资融券标的；没有这项资料时为 null。 */
   marginable: boolean | null
   /** 上市日期 `YYYY-MM-DD`。 */
   listingDate: string | null

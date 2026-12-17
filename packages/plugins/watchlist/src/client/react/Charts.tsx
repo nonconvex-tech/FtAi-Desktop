@@ -1,3 +1,4 @@
+import { marketStatusOf } from "./runtime.ts";
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   type StockChartCandleRange,
@@ -16,7 +17,7 @@ import {
   StockChart,
   stockChartOptions,
 } from '@ftai/plugin-sdk/app'
-import { isMinuteInterval, type SecurityInfo, type StockInterval } from "@ftai/market-data";
+import { isMinuteInterval, marketOfSymbol, type SecurityInfo, type StockInterval } from "@ftai/market-data";
 import { formatWatchlistSymbol } from "../lib/watchlist-symbol.ts";
 import { latestIntradayDay } from "../lib/multi-day-intraday.ts";
 import type { WatchlistIntradayDays } from "./ui-state.ts";
@@ -160,12 +161,13 @@ export interface ChartProps {
 /** 只管当前标的/周期的数据与图表，布局和范围所有权由父级持有；指标由图表按已加载的 K 线在本地计算。 */
 export function Chart(props: ChartProps) {
   const { symbol, name, interval, selection, days = 1 } = props,
+    market = marketOfSymbol(symbol),
     { runtime, drawings } = useEnvironment(),
     { showNotice } = useShellNotice(),
     { candleAdjust: adjust, marketStatus, chartEngine, chartStyle, priceScaleMode, drawingMagnet, drawingsHidden } = useRuntimeSelector(
       (state) => ({
         candleAdjust: state.candleAdjust,
-        marketStatus: state.marketStatus,
+        marketStatus: marketStatusOf(state, symbol),
         chartEngine: state.chartEngine,
         chartStyle: state.chartStyle,
         priceScaleMode: state.priceScaleMode,
@@ -306,8 +308,8 @@ export function Chart(props: ChartProps) {
   const { base, candles } = useIntradaySources(
     symbol,
     days,
-    intraday && days > 1 && block.data?.kind === "intraday"
-      ? latestIntradayDay(block.data.points)
+    intraday && days > 1 && block.data?.kind === "intraday" && market
+      ? latestIntradayDay(market, block.data.points)
       : null,
     stockChartOptions.volumeRatioBaseDays,
     !!needsBase,
@@ -385,7 +387,7 @@ export function Chart(props: ChartProps) {
             // 列表/多栏面板在选中副图后才请求这两份数据：加载中先占位，避免版面先只有主图再插入副图。详情页随图预载，保持原样。
             intradayVolumeBaseLoading={!props.detail && base.block.status === "loading"}
             intradayIndicatorCandlesLoading={!props.detail && candles.block.status === "loading"}
-            pricePrecision={watchlistPriceDigits(quote?.type)}
+            pricePrecision={watchlistPriceDigits(symbol, quote?.type)}
             previousClose={
               intraday && quote ? intradayReferenceClose(quote.close, quote.change, quote.prev_close) : null
             }

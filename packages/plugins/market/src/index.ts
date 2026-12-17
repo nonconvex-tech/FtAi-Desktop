@@ -2,9 +2,11 @@
  * 行情（服务 `ctx.ftaiMarket`，remote 命名空间 `ftaiMarket`）。后端在 Rust 宿主的 TS 插件进程里。
  *
  * - **实时行情**（stream.ts）：旧版主进程的 `market-stream.ts` 迁到宿主。界面经 `quotes` 流下发代码、收合批的原始报价；
- *   行情源由这里按身份向服务端取，连接期间沿用，断开后下次开流重取。
+ *   行情源由这里按身份向服务端取，连接期间沿用，断开后下次开流重取。每个源声明覆盖哪些交易所，覆盖范围相同的源为一组
+ *   （组内按下发顺序主备切换），每组一条连接，代码按后缀分到第一个覆盖它的组，没有源覆盖的代码不订阅（只用拉取接口）。
  *   连接跟着最新打开的那条流走，没有流时断开（旧版靠窗口销毁）。出网按设置页的代理（经宿主的本机隧道代理，tunnel.ts）。
- * - **行情 REST**（rest.ts）：标的信息、FTShare 的股票详情与基础信息、分时、K 线、财报 / 分红 / 相关股票、交易状态与证券搜索；
+ * - **行情 REST**（rest.ts，服务端 `/api/v2/market`）：标的信息、实时详情与基础信息、分时、K 线、财报 / 分红 / 相关股票、
+ *   按市场的交易状态与证券搜索；
  *   经宿主的账号服务（内部 SDK 的 `ftaiAccount`）发出、不带登录头，原样返回 JSON，解析由界面做。账号服务不在时按不可达处理。
  *   响应按 `Cache-Control` 在内存里复用（旧版在界面时靠浏览器的 HTTP 缓存），同一路径的并发请求合成一次，同时在途的请求至多 6 个。
  * - **行情卡片快照**（snapshot.ts）：卡片第一次显示时保存的行情写进会话日志（`plugin:ftai/stock-card`，模型看不到），
@@ -17,13 +19,14 @@ import type { Context } from 'cordis'
 import { appendPluginRecord, pluginRecordOf, Remote, RemoteError, TypertRemoteService } from '@ftai/plugin-sdk/host'
 import type { FtaiResponse } from '@ftai/plugin-sdk-internal/host'
 import { z as zod } from 'zod'
+import { assignToGroups, groupSources } from './source-groups.ts'
 import {
-  candlesticksPath, freshForMs, intradayPath, MARKET_STATUS_PATH, MAX_SYMBOL_LENGTH, parseRealtimeSources, readMarketJson, REALTIME_SOURCES_PATH,
-  searchPath, securityListPath, securityPath, stockDescriptionPath, stockDetailPath,
+  candlesticksPath, detailPath, freshForMs, intradayPath, marketStatusPath, MAX_SYMBOL_LENGTH, parseRealtimeSources,
+  profilePath, readMarketJson, REALTIME_SOURCES_PATH, searchPath, securityListPath, securityPath,
 } from './rest.ts'
 import { atPreviousClose, dropInvalidCandles, dropInvalidIntradayPoints, isValidSnapshot } from './last-valid.ts'
 import { snapshotProblem } from './snapshot.ts'
-import { MarketStream, type StreamDeps } from './stream.ts'
+import { MarketStream, type QuoteListener, type StreamDeps } from './stream.ts'
 import { connectTunnel } from './tunnel.ts'
 import {
   STOCK_CARD_RECORD, type CandlestickQuery, type JsonValue, type MarketStreamSource, type SecurityListKind,
@@ -95,7 +98,9 @@ function cardKey(turn: number, cardId: string): string {
 export class FtaiMarket extends TypertRemoteService {
   static inject = ['agents', 'sessionProjections']
 
-  private readonly stream: MarketStream
+  private readonly streamDeps: StreamDeps
+  /** 每组行情源一条连接，按组的 key（排好序的交易所）存；组消失时断开并删掉。 */
+  private readonly streams = new Map<string, MarketStream>()
   /** 当前拥有连接的那条流；新打开的流接管，旧流随即结束推送。 */
   private owner: symbol | undefined
   /** 叫醒当前那条流（接管时让它看到自己已不是主人、结束掉）。 */
@@ -120,7 +125,7 @@ export class FtaiMarket extends TypertRemoteService {
 
   constructor(ctx: Context, config: Config = {}) {
     super(ctx, 'ftaiMarket')
-    this.stream = new MarketStream({
+    this.streamDeps = {
       // 该走代理时宿主给一张本机隧道代理的票；出网服务不在时直连（同 0.12 里出网插件不在时）
       tunnel: async (url, signal) => {
         const ticket = await ctx.get('ftaiNetwork')?.tunnel(url.href)
@@ -128,12 +133,12 @@ export class FtaiMarket extends TypertRemoteService {
       },
       log: (level, message) => { ctx.logger[level](`market-stream: ${message}`) },
       ...config.timing === undefined ? {} : { timing: config.timing },
-    })
+    }
     ctx.effect(() => () => {
       clearTimeout(this.stopTimer)
       this.owner = undefined
       this.sources = undefined
-      this.stream.stop()
+      this.stopStreams()
     }, 'ftai-market: stream lifetime')
 
     ctx.sessionProjections.register({
@@ -185,7 +190,7 @@ export class FtaiMarket extends TypertRemoteService {
     clearTimeout(this.stopTimer)
     this.stopTimer = undefined
     signal.addEventListener('abort', alerted, { once: true })
-    this.stream.update(sources, [...symbols], (quotes) => {
+    this.updateStreams(sources, symbols, (quotes) => {
       if (this.owner !== id) return
       for (const quote of quotes) {
         const symbol = (quote as { symbol?: unknown } | null)?.symbol
@@ -211,11 +216,50 @@ export class FtaiMarket extends TypertRemoteService {
         this.stopTimer = setTimeout(() => {
           this.stopTimer = undefined
           if (this.owner !== undefined) return
-          this.stream.stop()
+          this.stopStreams()
           this.sources = undefined
         }, STOP_GRACE_MS)
       }
     }
+  }
+
+  /**
+   * 实时行情覆盖的交易所（大写短后缀，排好序）：界面据此判断哪些代码有实时推送、哪些只靠轮询。
+   * 有流开着时沿用那次取到的行情源；没有时单独取一次、不留存（免得未登录时取到的空列表被之后的流沿用）。
+   * 取不到行情源（未登录、服务端没有下发、请求失败）时为空。
+   */
+  @Remote
+  async realtimeExchanges(signal: AbortSignal): Promise<string[]> {
+    const sources = await (this.sources ?? this.fetchRealtimeSources())
+    signal.throwIfAborted()
+    return [...new Set(sources.flatMap((source) => source.exchanges))].sort()
+  }
+
+  /**
+   * 同步各组连接：每个代码按后缀分到第一个覆盖它的组（组内只换代码时不重连）；不再有的组断开。
+   * 没有源覆盖的代码不订阅：一次订阅里混入行情源不支持的代码，整个订阅都会被拒。
+   */
+  private updateStreams(sources: readonly MarketStreamSource[], symbols: readonly string[], listener: QuoteListener): void {
+    const groups = groupSources(sources)
+    const assigned = assignToGroups(groups, symbols)
+    for (const [key, stream] of this.streams) {
+      if (assigned.has(key)) continue
+      stream.stop()
+      this.streams.delete(key)
+    }
+    for (const group of groups) {
+      let stream = this.streams.get(group.key)
+      if (!stream) {
+        stream = new MarketStream(this.streamDeps)
+        this.streams.set(group.key, stream)
+      }
+      stream.update(group.sources, assigned.get(group.key)!, listener)
+    }
+  }
+
+  private stopStreams(): void {
+    for (const stream of this.streams.values()) stream.stop()
+    this.streams.clear()
   }
 
   /**
@@ -235,18 +279,18 @@ export class FtaiMarket extends TypertRemoteService {
   }
 
   /**
-   * FTShare 的股票实时详情：估值、量比、股息率与十档盘口，原样返回。
-   * 只覆盖 A 股股票，指数、ETF 等服务端回 404（`rejected`），由界面当作没有这份资料。
+   * 实时详情：估值、量比、股息率与盘口（服务端已截到该标的的档数），原样返回。
+   * 上游没有这份资料时服务端回 404（`rejected`，如 A 股的指数、ETF），由界面当作没有。
    */
   @Remote
-  async stockDetail(symbol: string, signal: AbortSignal): Promise<JsonValue> {
-    return await this.get(stockDetailPath(symbol), signal)
+  async detail(symbol: string, signal: AbortSignal): Promise<JsonValue> {
+    return await this.get(detailPath(symbol), signal)
   }
 
-  /** FTShare 的股票基础信息：交易状态、行业与概念板块、上市信息，原样返回；覆盖范围同 {@link stockDetail}。 */
+  /** 基础信息：交易状态、行业、融资融券与上市日期，原样返回；没有时同 {@link detail}。 */
   @Remote
-  async stockDescription(symbol: string, signal: AbortSignal): Promise<JsonValue> {
-    return await this.get(stockDescriptionPath(symbol), signal)
+  async profile(symbol: string, signal: AbortSignal): Promise<JsonValue> {
+    return await this.get(profilePath(symbol), signal)
   }
 
   /** 当日分时；价格为 0 的占位点丢掉。 */
@@ -267,10 +311,13 @@ export class FtaiMarket extends TypertRemoteService {
     return this.get(securityListPath(symbol, list), signal)
   }
 
-  /** 交易状态（按服务端的交易日历，节假日只有它知道）。 */
+  /**
+   * 某个市场的交易状态（按服务端的交易日历，节假日只有它知道）。
+   * @param market - 市场标识，如 `cn`。
+   */
   @Remote
-  async marketStatus(signal: AbortSignal): Promise<JsonValue> {
-    return this.get(MARKET_STATUS_PATH, signal)
+  async marketStatus(market: string, signal: AbortSignal): Promise<JsonValue> {
+    return this.get(marketStatusPath(market), signal)
   }
 
   /**

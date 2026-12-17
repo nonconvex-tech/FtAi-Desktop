@@ -17,6 +17,7 @@ import {
   type MarketSyncKind,
 } from "../lib/market-sync-status.ts";
 import { isSignedInAccount, type Environment } from "./context.tsx";
+import { listMarketStatus, marketsOf } from "./runtime.ts";
 import { shallowEqual, useStoreSelector } from "./store-selector.ts";
 
 /**
@@ -63,7 +64,8 @@ export function MarketSyncStatus({ env }: { env: Environment }) {
       connected: value.connected,
       hasError: value.error !== null,
       syncFailed: value.syncFailed,
-      marketStatus: value.marketStatus,
+      marketStatus: listMarketStatus(value),
+      market: marketsOf(value.items.map((item) => item.symbol))[0]!,
       lastSyncedAt: value.lastSyncedAt,
       refreshing: value.refreshing,
       hasRealtimeSymbols: value.hasRealtimeSymbols,
@@ -95,10 +97,10 @@ export function MarketSyncStatus({ env }: { env: Environment }) {
 
   const now = Date.now();
   const clockText =
-    state.lastSyncedAt !== null ? formatSyncClock(state.lastSyncedAt, now, d) : null;
+    state.lastSyncedAt !== null ? formatSyncClock(state.market, state.lastSyncedAt, now, d) : null;
   const fullTimeText =
     state.lastSyncedAt !== null
-      ? formatSyncDateTime(state.lastSyncedAt, d)
+      ? formatSyncDateTime(state.market, state.lastSyncedAt, d)
       : t("detail.placeholder");
 
   const statusTitle = t(spec.statusTitleKey);

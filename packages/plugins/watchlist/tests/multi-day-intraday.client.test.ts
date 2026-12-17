@@ -1,7 +1,7 @@
 /** 多日分时轮询的拼接规则：只替换最后一日，取不到点保留，换了日期整段重拉。 */
 import { describe, expect, it } from 'vitest'
 import Decimal from 'decimal.js'
-import type { StockIntradayPoint } from '@ftai/market-data'
+import { MARKETS, type StockIntradayPoint } from '@ftai/market-data'
 import { latestIntradayDay, spliceLatestIntradayDay } from '../src/client/lib/multi-day-intraday.ts'
 import { toggleChartSelection } from '../src/client/lib/chart-selection.ts'
 
@@ -14,22 +14,22 @@ describe('spliceLatestIntradayDay', () => {
   it('replaces the last day with the latest session', () => {
     const history = [point(day1), point(day2), point(day2 + 60_000)]
     const latest = [point(day2), point(day2 + 60_000), point(day2 + 120_000)]
-    const spliced = spliceLatestIntradayDay(history, latest)
+    const spliced = spliceLatestIntradayDay(MARKETS.cn, history, latest)
     expect(spliced).toEqual([point(day1), ...latest])
   })
 
   it('keeps what is shown when the latest session has no points', () => {
-    expect(spliceLatestIntradayDay([point(day1)], [])).toBe('keep')
-    expect(spliceLatestIntradayDay([], [point(day1)])).toBe('keep')
+    expect(spliceLatestIntradayDay(MARKETS.cn, [point(day1)], [])).toBe('keep')
+    expect(spliceLatestIntradayDay(MARKETS.cn, [], [point(day1)])).toBe('keep')
   })
 
   it('asks for a full reload when the session date moved on', () => {
-    expect(spliceLatestIntradayDay([point(day1), point(day2)], [point(day3)])).toBe('reload')
+    expect(spliceLatestIntradayDay(MARKETS.cn, [point(day1), point(day2)], [point(day3)])).toBe('reload')
   })
 
   it('reads the latest day from the last point', () => {
-    expect(latestIntradayDay([])).toBeNull()
-    expect(latestIntradayDay([point(day1), point(day2)])).toBe(latestIntradayDay([point(day2)]))
+    expect(latestIntradayDay(MARKETS.cn, [])).toBeNull()
+    expect(latestIntradayDay(MARKETS.cn, [point(day1), point(day2)])).toBe(latestIntradayDay(MARKETS.cn, [point(day2)]))
   })
 })
 

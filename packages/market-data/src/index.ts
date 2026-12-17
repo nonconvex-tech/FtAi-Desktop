@@ -6,5 +6,7 @@
  * 两份之间的运算照常进行（见本包测试），插件把自己的 Decimal 交给应用的图表组件没有问题。
  * @module @ftai/market-data
  */
+export * from './markets.ts'
 export * from './model.ts'
+export * from './trading-clock.ts'
 export * from './load.ts'

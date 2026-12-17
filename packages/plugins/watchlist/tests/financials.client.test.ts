@@ -11,7 +11,6 @@ import {
   range52w,
   reportPeriodLabel,
   reportType,
-  shanghaiDay,
   toLots,
   yoy,
 } from '../src/client/components/watchlist-financials.ts'
@@ -75,18 +74,13 @@ describe('watchlist financial helpers', () => {
     expect(mergeIntraday(history, null, null)).toEqual(history)
   })
 
-  it('keys trading days by Shanghai date regardless of the local time zone', () => {
-    // UTC 2026-10-19 16:30 已是上海 10 月 20 日 00:30。
-    expect(shanghaiDay(Date.UTC(2026, 9, 19, 16, 30))).toBe('2026-10-20')
-    expect(shanghaiDay(Date.UTC(2026, 9, 19, 15, 59))).toBe('2026-10-19')
-  })
-
   it('converts share counts to whole lots and keeps missing values empty', () => {
-    expect(toLots(new Decimal(90029))).toBe(900)
-    expect(toLots(new Decimal(-10345901))).toBe(-103459)
-    expect(toLots(new Decimal(0))).toBe(0)
-    expect(toLots(null)).toBeNull()
-    expect(toLots(undefined)).toBeNull()
+    expect(toLots(new Decimal(90029), 100)).toBe(900)
+    expect(toLots(new Decimal(-10345901), 100)).toBe(-103459)
+    expect(toLots(new Decimal(0), 100)).toBe(0)
+    expect(toLots(new Decimal(90029), 1)).toBe(90029)
+    expect(toLots(null, 100)).toBeNull()
+    expect(toLots(undefined, 100)).toBeNull()
   })
 
   it('builds indicator columns from two annual reports and a newer interim report', () => {

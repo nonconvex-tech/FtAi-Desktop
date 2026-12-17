@@ -11,11 +11,12 @@ import {
   mergeCandlesticks,
   isMinuteInterval,
   latestTradingDays,
+  MARKETS,
+  marketMonthRange,
   parseSecurityInfo,
   STOCK_TRADING_STATUSES,
   quoteDataTimeMillis,
-  resolveChinaMarketStatus,
-  shanghaiMonthRange,
+  resolveMarketStatus,
   StockMarketError,
   type FtaiMarketRemote,
 } from '../src/index.ts'
@@ -43,8 +44,8 @@ const {
   loadMarketStatus,
   loadMultiDayIntradaySeries,
   loadRelatedSecurities,
-  loadStockDescription,
-  loadStockDetail,
+  loadSecurityDetail,
+  loadSecurityProfile,
   loadSecurityInfo,
   loadStockQuote,
   loadStockSeries,
@@ -68,6 +69,18 @@ function respondWith(value: unknown): void {
 }
 const calls = () => market.calls
 const lastCall = () => market.calls.at(-1)!
+const CN = MARKETS.cn
+
+const CAPABILITIES = {
+  intraday: true,
+  candlestick_intervals: ['Minute', 'Minute5', 'Day', 'Week', 'Month'],
+  order_book_levels: 5,
+  valuation: true,
+  profile: true,
+  financial_reports: true,
+  dividends: true,
+  related: true,
+}
 
 function quoteFixture(overrides: Record<string, unknown> = {}) {
   return {
@@ -91,6 +104,8 @@ function quoteFixture(overrides: Record<string, unknown> = {}) {
 function securityInfoFixture(overrides: Record<string, unknown> = {}) {
   return {
     type: 'stock',
+    market: 'cn',
+    capabilities: CAPABILITIES,
     symbol: '600519.SH',
     symbol_id: '600519',
     symbol_name: '贵州茅台',
@@ -175,71 +190,97 @@ test('详情信息严格解析全部字段并转换时间与 Decimal', async () 
   expect(() => parseSecurityInfo(securityInfoFixture({ type: null }))).toThrow(StockMarketError)
 })
 
-test('FTShare 股票实时详情：解析盘口、委差、量比、估值与股息率，缺的块按没有值处理', async () => {
-  // 字段按 stock-detail 接口的响应结构构造（节选）
+test('标的信息带所属市场与数据能力；不认识的 K 线周期跳过，市场或能力不合格时报错', () => {
+  const info = parseSecurityInfo(securityInfoFixture({
+    capabilities: { ...CAPABILITIES, candlestick_intervals: ['Day', 'Year', 'Minute'], order_book_levels: 0, valuation: false },
+  }))
+  expect(info.market).toBe('cn')
+  expect(info.capabilities).toEqual({
+    intraday: true,
+    candlestickIntervals: ['Minute', 'Day'],
+    orderBookLevels: 0,
+    valuation: false,
+    profile: true,
+    financialReports: true,
+    dividends: true,
+    related: true,
+  })
+  for (const overrides of [
+    { market: 'us' },
+    { market: undefined },
+    { capabilities: undefined },
+    { capabilities: { ...CAPABILITIES, dividends: 'yes' } },
+    { capabilities: { ...CAPABILITIES, order_book_levels: -1 } },
+    { capabilities: { ...CAPABILITIES, candlestick_intervals: 'Day' } },
+  ]) expect(() => parseSecurityInfo(securityInfoFixture(overrides))).toThrow(StockMarketError)
+})
+
+test('不属于已登记市场的代码不发请求，按 400 失败', async () => {
+  for (const symbol of ['00700.HK', '12345.SH', 'AAPL']) {
+    await expect(loadStockSeries(symbol, '1d')).rejects.toSatisfy((error) => error instanceof StockMarketError && error.status === 400)
+  }
+  expect(calls()).toHaveLength(0)
+})
+
+test('实时详情：解析盘口、委差、量比、估值与股息率，缺的字段按没有值处理', async () => {
   const detail = {
-    symbol: '600519.SH', name: '贵州茅台',
-    top: { close: '1439', volume_ratio: 0.453650831521087 },
-    more: { pe_static: 21.852113186655657, pe_dynamic: 20.927632014608335, dividend_yield_ttm: 0.03612316191799861, pb: 6.63 },
-    bottom: {
-      order_book: {
-        asks: [1439.01, 1439.27, 1439.93, 1439.99, 1440, 1440.01].map((price, index) => ({ price: String(price), volume: index === 4 ? 5000 : 100 })),
-        bids: [{ price: '1439', volume: 700 }, { price: '1438.5', volume: 100 }],
-        up_limited: false, down_limited: false,
-      },
-    },
+    bids: [{ price: '1439', volume: 700 }, { price: '1438.5', volume: 100 }],
+    asks: [1439.01, 1439.27, 1439.93, 1439.99, 1440].map((price, index) => ({ price: String(price), volume: index === 4 ? 5000 : 100 })),
+    volume_ratio: 0.453650831521087,
+    dividend_yield_ttm: 0.03612316191799861,
+    pe_static: 21.852113186655657,
+    pe_dynamic: 20.927632014608335,
   }
   respondWith(detail)
 
-  const parsed = await loadStockDetail('600519.SH')
-  expect(lastCall().method).toBe('stockDetail')
+  const parsed = await loadSecurityDetail('600519.SH')
+  expect(lastCall().method).toBe('detail')
   expect(lastCall().args[0]).toBe('600519.SH')
   expect(parsed?.bids.map((level) => level.volume?.toString())).toEqual(['700', '100'])
   expect(parsed?.asks[0]?.price?.toString()).toBe('1439.01')
-  // 委差只算前五档：买 700 + 100，卖 100 × 4 + 5000，第六档不计
+  // 委差按给出的全部档位：买 700 + 100，卖 100 × 4 + 5000
   expect(parsed?.orderDiff?.toString()).toBe('-4600')
   expect(parsed?.volumeRatio?.toString()).toBe('0.453650831521087')
   expect(parsed?.peStatic?.toString()).toBe('21.852113186655657')
   expect(parsed?.peDynamic?.toString()).toBe('20.927632014608335')
   expect(parsed?.dividendYieldTtm?.toString()).toBe('0.03612316191799861')
 
-  // 各块为 null 或缺失（字段投影、没有盘口）时照常解析，数值为 null、档位为空
-  respondWith({ symbol: '600519.SH', name: '贵州茅台', top: null, more: {}, bottom: null })
-  expect(await loadStockDetail('600519.SH')).toEqual({
+  // 字段为 null 或缺失（没有盘口、没有估值）时照常解析，数值为 null、档位为空
+  respondWith({ bids: null, volume_ratio: null })
+  expect(await loadSecurityDetail('600519.SH')).toEqual({
     bids: [], asks: [], orderDiff: null, volumeRatio: null, dividendYieldTtm: null, peStatic: null, peDynamic: null,
   })
-  respondWith([])
-  await expect(loadStockDetail('600519.SH')).rejects.toBeInstanceOf(StockMarketError)
+  for (const invalid of [[], { bids: {} }, { asks: [1] }]) {
+    respondWith(invalid)
+    await expect(loadSecurityDetail('600519.SH')).rejects.toBeInstanceOf(StockMarketError)
+  }
 
-  // FTShare 只覆盖 A 股股票：指数、ETF 回 404，视为没有这份资料；其他状态码仍抛错
+  // 上游没有这份资料（如 A 股的指数、ETF）回 404，视为没有；其他状态码仍抛错
   respond(() => rejected(404))
-  expect(await loadStockDetail('000001.SH')).toBeNull()
+  expect(await loadSecurityDetail('000001.SH')).toBeNull()
   respond(() => rejected(500))
-  await expect(loadStockDetail('000001.SH')).rejects.toBeInstanceOf(StockMarketError)
+  await expect(loadSecurityDetail('000001.SH')).rejects.toBeInstanceOf(StockMarketError)
 })
 
-test('FTShare 股票基础信息：解析交易状态、行业、融资融券与上市日期', async () => {
-  const description = {
-    symbol: '600519.SH', name: '贵州茅台', status: 'normal', listing_date: 20010827, roe_ttm: 0.3029, marginable: true,
-    sectors: { concept: [], industry: { name_en: '白酒', name_zh: '白酒' }, region: { name_en: '', name_zh: '' } },
-  }
-  respondWith(description)
-  const parsed = await loadStockDescription('600519.SH')
-  expect(lastCall().method).toBe('stockDescription')
+test('基础信息：解析交易状态、行业、融资融券与上市日期', async () => {
+  const profile = { status: 'normal', industry: '白酒', marginable: true, listing_date: '2001-08-27' }
+  respondWith(profile)
+  const parsed = await loadSecurityProfile('600519.SH')
+  expect(lastCall().method).toBe('profile')
   expect(parsed).toEqual({ status: null, industry: '白酒', marginable: true, listingDate: '2001-08-27' })
 
-  respondWith({ ...description, status: 'suspended', listing_date: null, marginable: null, sectors: { concept: [], industry: null } })
-  expect(await loadStockDescription('600519.SH')).toEqual({ status: 'suspended', industry: null, marginable: null, listingDate: null })
-  respondWith({ ...description, marginable: false })
-  expect((await loadStockDescription('600519.SH'))?.marginable).toBe(false)
-  respondWith({ ...description, status: 'delisted' })
-  expect((await loadStockDescription('600519.SH'))?.status).toBe('delisted')
+  respondWith({ status: 'suspended', industry: null, marginable: null, listing_date: null })
+  expect(await loadSecurityProfile('600519.SH')).toEqual({ status: 'suspended', industry: null, marginable: null, listingDate: null })
+  respondWith({ ...profile, marginable: false, listing_date: '20010827' })
+  expect(await loadSecurityProfile('600519.SH')).toMatchObject({ marginable: false, listingDate: null })
+  respondWith({ ...profile, status: 'delisted' })
+  expect((await loadSecurityProfile('600519.SH'))?.status).toBe('delisted')
   // 不认识的状态是协议变了，不当成正常交易
-  respondWith({ ...description, status: 'halted' })
-  await expect(loadStockDescription('600519.SH')).rejects.toBeInstanceOf(StockMarketError)
+  respondWith({ ...profile, status: 'halted' })
+  await expect(loadSecurityProfile('600519.SH')).rejects.toBeInstanceOf(StockMarketError)
 
   respond(() => rejected(404))
-  expect(await loadStockDescription('000001.SH')).toBeNull()
+  expect(await loadSecurityProfile('000001.SH')).toBeNull()
 })
 
 test('详情序列 null 可跳过并保留取消信号', async () => {
@@ -249,28 +290,28 @@ test('详情序列 null 可跳过并保留取消信号', async () => {
   expect(lastCall().args.at(-1)).toBe(controller.signal)
 })
 
-test('中国市场状态使用上海时区、交易日和行情日期', () => {
+test('A 股市场状态使用上海时区、交易日和行情日期', () => {
   const quoteTime = Date.UTC(2026, 6, 27, 2, 0); // 上海周一 10:00
-  expect(resolveChinaMarketStatus(quoteTime, Date.UTC(2026, 6, 27, 0, 0))).toBe('preOpen')
-  expect(resolveChinaMarketStatus(quoteTime, Date.UTC(2026, 6, 27, 2, 30))).toBe('trading')
-  expect(resolveChinaMarketStatus(quoteTime, Date.UTC(2026, 6, 27, 4, 0))).toBe('lunchBreak')
-  expect(resolveChinaMarketStatus(quoteTime, Date.UTC(2026, 6, 27, 5, 30))).toBe('trading')
-  expect(resolveChinaMarketStatus(quoteTime, Date.UTC(2026, 6, 27, 7, 0))).toBe('closed')
-  expect(resolveChinaMarketStatus(quoteTime, Date.UTC(2026, 6, 28, 2, 30))).toBe('closed')
-  expect(resolveChinaMarketStatus(quoteTime, Date.UTC(2026, 7, 1, 2, 30))).toBe('closed')
+  expect(resolveMarketStatus(CN, quoteTime, Date.UTC(2026, 6, 27, 0, 0))).toBe('preOpen')
+  expect(resolveMarketStatus(CN, quoteTime, Date.UTC(2026, 6, 27, 2, 30))).toBe('trading')
+  expect(resolveMarketStatus(CN, quoteTime, Date.UTC(2026, 6, 27, 4, 0))).toBe('lunchBreak')
+  expect(resolveMarketStatus(CN, quoteTime, Date.UTC(2026, 6, 27, 5, 30))).toBe('trading')
+  expect(resolveMarketStatus(CN, quoteTime, Date.UTC(2026, 6, 27, 7, 0))).toBe('closed')
+  expect(resolveMarketStatus(CN, quoteTime, Date.UTC(2026, 6, 28, 2, 30))).toBe('closed')
+  expect(resolveMarketStatus(CN, quoteTime, Date.UTC(2026, 7, 1, 2, 30))).toBe('closed')
 })
 
 test('数据时间在午休与收盘后收到时段终点', () => {
   // 2026-11-03 是上海周二；UTC 小时 + 8 为上海时刻
-  expect(quoteDataTimeMillis(Date.UTC(2026, 10, 3, 8, 9, 57))).toBe(Date.UTC(2026, 10, 3, 7, 0)) // 16:09:57 → 15:00
-  expect(quoteDataTimeMillis(Date.UTC(2026, 10, 3, 4, 12, 3))).toBe(Date.UTC(2026, 10, 3, 3, 30)) // 12:12:03 → 11:30
-  expect(quoteDataTimeMillis(Date.UTC(2026, 10, 3, 15, 59))).toBe(Date.UTC(2026, 10, 3, 7, 0)) // 23:59 → 当天 15:00
+  expect(quoteDataTimeMillis(CN, Date.UTC(2026, 10, 3, 8, 9, 57))).toBe(Date.UTC(2026, 10, 3, 7, 0)) // 16:09:57 → 15:00
+  expect(quoteDataTimeMillis(CN, Date.UTC(2026, 10, 3, 4, 12, 3))).toBe(Date.UTC(2026, 10, 3, 3, 30)) // 12:12:03 → 11:30
+  expect(quoteDataTimeMillis(CN, Date.UTC(2026, 10, 3, 15, 59))).toBe(Date.UTC(2026, 10, 3, 7, 0)) // 23:59 → 当天 15:00
   for (const kept of [
     Date.UTC(2026, 10, 3, 2, 15, 30), // 10:15:30 盘中
     Date.UTC(2026, 10, 3, 6, 59, 59), // 14:59:59 收盘前
     Date.UTC(2026, 10, 3, 0, 0), // 08:00 盘前
     Date.UTC(2026, 10, 7, 8, 0), // 周六 16:00
-  ]) expect(quoteDataTimeMillis(kept)).toBe(kept)
+  ]) expect(quoteDataTimeMillis(CN, kept)).toBe(kept)
 })
 
 test('指数信息复用统一标的接口并校验服务端类型', async () => {
@@ -288,17 +329,17 @@ test('指数信息复用统一标的接口并校验服务端类型', async () =>
   expect(mismatch).toBe(null)
 })
 
-test('交易状态原样取服务端取值表，表外的值与缺字段时报错', async () => {
+test('交易状态按市场取，原样取服务端取值表；市场对不上、表外的值与缺字段时报错', async () => {
   for (const status of STOCK_TRADING_STATUSES) {
-    respondWith({ status })
-    expect(await loadMarketStatus()).toBe(status)
+    respondWith({ market: 'cn', status })
+    expect(await loadMarketStatus('cn')).toBe(status)
   }
-  expect(lastCall().method).toBe('marketStatus')
+  expect(lastCall()).toMatchObject({ method: 'marketStatus', args: ['cn', undefined] })
 
-  respondWith({ status: 'trading' })
-  await expect(loadMarketStatus()).rejects.toBeInstanceOf(StockMarketError)
-  respondWith({})
-  await expect(loadMarketStatus()).rejects.toBeInstanceOf(StockMarketError)
+  for (const invalid of [{ market: 'cn', status: 'trading' }, { market: 'us', status: 'open' }, { status: 'open' }, {}]) {
+    respondWith(invalid)
+    await expect(loadMarketStatus('cn')).rejects.toBeInstanceOf(StockMarketError)
+  }
 })
 
 test('只有 200 + null 返回无标的数据', async () => {
@@ -409,13 +450,13 @@ test('按交易日截取：跨日、页内跨日、停牌缺日与数据不足',
   const at = (day: number, hour: number) => Date.UTC(2026, 6, day, hour - 8)
   // 7/24 停牌、7/25–26 周末没有数据，按实际有数据的日子数
   const times = [at(22, 15), at(23, 10), at(23, 15), at(27, 10), at(28, 10), at(28, 14)]
-  expect(latestTradingDays(times, 2, (time) => time)).toEqual({ items: times.slice(3), complete: true })
-  expect(latestTradingDays(times, 3, (time) => time)).toEqual({ items: times.slice(1), complete: true })
+  expect(latestTradingDays(CN, times, 2, (time) => time)).toEqual({ items: times.slice(3), complete: true })
+  expect(latestTradingDays(CN, times, 3, (time) => time)).toEqual({ items: times.slice(1), complete: true })
   // 上海 0 点前后（UTC 16 点）分属两日
-  expect(latestTradingDays([Date.UTC(2026, 6, 22, 15, 59), Date.UTC(2026, 6, 22, 16, 0)], 1, (time) => time))
+  expect(latestTradingDays(CN, [Date.UTC(2026, 6, 22, 15, 59), Date.UTC(2026, 6, 22, 16, 0)], 1, (time) => time))
     .toEqual({ items: [Date.UTC(2026, 6, 22, 16, 0)], complete: true })
-  expect(latestTradingDays(times, 10, (time) => time)).toEqual({ items: times, complete: false })
-  expect(latestTradingDays([], 2, (time: number) => time)).toEqual({ items: [], complete: false })
+  expect(latestTradingDays(CN, times, 10, (time) => time)).toEqual({ items: times, complete: false })
+  expect(latestTradingDays(CN, [], 2, (time: number) => time)).toEqual({ items: [], complete: false })
 })
 
 test('多日分时按游标往前翻页取满 N 个交易日', async () => {
@@ -543,7 +584,7 @@ test('取消传入 remote 等待，等待返回后不再补发已取消的行情
   const waiting = new Promise<typeof remote>(yes => { resolve = yes })
   const ready = vi.fn(() => waiting), call = vi.fn()
   const local = createMarketData({ remote: ready, logger })
-  const request = local.loadMarketStatus(controller.signal)
+  const request = local.loadMarketStatus('cn', controller.signal)
   controller.abort()
   resolve({ marketStatus: call } as unknown as typeof remote)
   await expect(request).rejects.toBe(controller.signal.reason)
@@ -554,14 +595,14 @@ test('调用前已取消时不进入 remote 等待', async () => {
   const controller = new AbortController(); controller.abort()
   const ready = vi.fn(async () => remote)
   const local = createMarketData({ remote: ready, logger })
-  await expect(local.loadMarketStatus(controller.signal)).rejects.toBe(controller.signal.reason)
+  await expect(local.loadMarketStatus('cn', controller.signal)).rejects.toBe(controller.signal.reason)
   expect(ready).not.toHaveBeenCalled()
 })
 
 test('调用期间取消仍保留 remote 自己抛出的取消错误，不记失败日志', async () => {
  const controller = new AbortController(), reason = new Error('remote aborted')
  const local = createMarketData({ remote: async () => ({ marketStatus: async () => { controller.abort(); throw reason } }) as unknown as FtaiMarketRemote, logger })
- await expect(local.loadMarketStatus(controller.signal)).rejects.toBe(reason)
+ await expect(local.loadMarketStatus('cn', controller.signal)).rejects.toBe(reason)
  expect(logger.warn).not.toHaveBeenCalled()
 })
 
@@ -610,7 +651,7 @@ test('合并 K 线按开盘时刻去重，同一时刻取较新一段；跨页�
   const first = (await loadCandlestickPage('600519.SH', '15m')).candles
   respondWith([rawCandle(at(5)), rawCandle(at(10))])
   const second = (await loadCandlestickPage('600519.SH', '15m')).candles
-  const aggregated = aggregateMinute5Candles(mergeCandlesticks(first, second), '15m')
+  const aggregated = aggregateMinute5Candles(CN, mergeCandlesticks(first, second), '15m')
   expect(aggregated).toHaveLength(1)
   expect(aggregated[0]!.volume.toNumber()).toBe(3)
 })
@@ -663,12 +704,12 @@ test('量比基准可以截至历史某一天', async () => {
   expect(lastCall().args[1]).toEqual({ interval: 'Minute5', limit: 500, adjust: 'None', untilTsMillis: 1234 })
 })
 
-test('shanghaiMonthRange spans Shanghai midnights and rolls December into the next year', () => {
+test('marketMonthRange spans local midnights and rolls December into the next year', () => {
   // 2026-12-31 23:30 上海 = 2026-12-31 15:30 UTC
-  expect(shanghaiMonthRange(Date.UTC(2026, 11, 31, 15, 30))).toEqual({
+  expect(marketMonthRange(CN, Date.UTC(2026, 11, 31, 15, 30))).toEqual({
     start: Date.parse('2026-12-01T00:00:00+08:00'),
     end: Date.parse('2027-01-01T00:00:00+08:00'),
   })
   // 2026-03-01 00:30 上海仍是 UTC 的 2 月 28 日，应归 3 月
-  expect(shanghaiMonthRange(Date.UTC(2026, 1, 28, 16, 30)).start).toBe(Date.parse('2026-03-01T00:00:00+08:00'))
+  expect(marketMonthRange(CN, Date.UTC(2026, 1, 28, 16, 30)).start).toBe(Date.parse('2026-03-01T00:00:00+08:00'))
 })

@@ -1,11 +1,10 @@
-import { minuteCandleIndex, parseSecurityInfo, type SecurityInfo, type StockCandlestick, type StockIntradayPoint, type StockSeries, tradingMinuteOf } from '@ftai/market-data'
+import { MARKETS, minuteCandleIndex, parseSecurityInfo, type SecurityInfo, type StockCandlestick, type StockIntradayPoint, type StockSeries, tradingMinuteOf } from '@ftai/market-data'
 import { expect, test } from 'vitest'
 import Decimal from 'decimal.js'
 import {
   applyQuoteToSecurityInfo,
   applyQuoteToSeries,
   applyQuoteToWatchlistItem,
-  isRealtimeSymbol,
   quoteOrderBook,
   parseRealtimeQuote,
   type RealtimeQuote,
@@ -43,13 +42,6 @@ function quote(overrides: Record<string, unknown> = {}): RealtimeQuote {
   if (!parsed) throw new Error('fixture should parse')
   return parsed
 }
-
-test('只有沪深六位代码可以订阅，北交所等代码留给拉取', () => {
-  expect(isRealtimeSymbol('600000.SH')).toBe(true)
-  expect(isRealtimeSymbol('000001.SZ')).toBe(true)
-  expect(isRealtimeSymbol('920000.BJ')).toBe(false)
-  expect(isRealtimeSymbol('00700.HK')).toBe(false)
-})
 
 test('报价换回自选代码形态，涨跌幅换成小数，0 视为缺失', () => {
   const parsed = quote({ openPrice: 0, totalAmount: 0 })
@@ -152,6 +144,17 @@ test('叠加报价保留标的类型：六宫格靠它判断指数、不画分�
 function securityDetail(updatedAtMillis: number): SecurityInfo {
   return parseSecurityInfo({
     type: 'stock',
+    market: 'cn',
+    capabilities: {
+      intraday: true,
+      candlestick_intervals: ['Minute', 'Minute5', 'Day', 'Week', 'Month'],
+      order_book_levels: 5,
+      valuation: true,
+      profile: true,
+      financial_reports: true,
+      dividends: true,
+      related: true,
+    },
     symbol: '600000.SH',
     symbol_id: '600000',
     symbol_name: '浦发银行',
@@ -238,12 +241,12 @@ const DAY = Date.UTC(2026, 8, 29, 16)
 const at = (hour: number, minute: number, seconds = 0) => DAY + ((hour * 60 + minute) * 60 + seconds) * 1000
 
 test('报价按收盘时刻归入分钟 K：向上取整，集合竞价并入 9:30，午休并入 11:30，收盘后并入 15:00', () => {
-  expect(tradingMinuteOf(at(14, 17, 59.31))).toEqual({ dayStartMillis: DAY, closeTimeMillis: at(14, 18), slot: 198 })
-  expect(tradingMinuteOf(at(14, 18)).closeTimeMillis).toBe(at(14, 18))
-  expect(tradingMinuteOf(at(9, 25, 3))).toMatchObject({ closeTimeMillis: at(9, 30), slot: 0 })
-  expect(tradingMinuteOf(at(11, 30, 2))).toMatchObject({ closeTimeMillis: at(11, 30), slot: 120 })
-  expect(tradingMinuteOf(at(13, 0, 30))).toMatchObject({ closeTimeMillis: at(13, 1), slot: 121 })
-  expect(tradingMinuteOf(at(15, 0, 3))).toMatchObject({ closeTimeMillis: at(15, 0), slot: 240 })
+  expect(tradingMinuteOf(MARKETS.cn, at(14, 17, 59.31))).toEqual({ dayStartMillis: DAY, closeTimeMillis: at(14, 18), slot: 198 })
+  expect(tradingMinuteOf(MARKETS.cn, at(14, 18)).closeTimeMillis).toBe(at(14, 18))
+  expect(tradingMinuteOf(MARKETS.cn, at(9, 25, 3))).toMatchObject({ closeTimeMillis: at(9, 30), slot: 0 })
+  expect(tradingMinuteOf(MARKETS.cn, at(11, 30, 2))).toMatchObject({ closeTimeMillis: at(11, 30), slot: 120 })
+  expect(tradingMinuteOf(MARKETS.cn, at(13, 0, 30))).toMatchObject({ closeTimeMillis: at(13, 1), slot: 121 })
+  expect(tradingMinuteOf(MARKETS.cn, at(15, 0, 3))).toMatchObject({ closeTimeMillis: at(15, 0), slot: 240 })
 })
 
 test('分钟级 K 线分组与接口一致：9:30 集合竞价并入第一根，午后另起', () => {

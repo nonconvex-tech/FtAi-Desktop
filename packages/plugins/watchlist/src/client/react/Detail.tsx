@@ -19,7 +19,9 @@ import {
 import { IconChevronDown } from "@tabler/icons-react";
 import {
   isMinuteInterval,
-  shanghaiMonthRange,
+  marketDateKey,
+  marketMonthRange,
+  marketOfSymbol,
   type StockInterval,
 } from "@ftai/market-data";
 import {
@@ -32,7 +34,7 @@ import {
   allocateOptionBarWidths,
   toggleBounded,
 } from "../lib/watchlist-option-bar.ts";
-import { range52w, shanghaiDay } from "../components/watchlist-financials.ts";
+import { range52w } from "../components/watchlist-financials.ts";
 import {
   WATCHLIST_DETAIL_LEFT_MIN_WIDTH,
   WATCHLIST_DETAIL_RIGHT_MIN_WIDTH,
@@ -472,10 +474,13 @@ export function Detail({
   // 52 周区间是加载时的日 K 快照：跨交易日后缺前一日收盘前的高低、窗口也未滚动，必须重拉。
   // 轮询只在交易时段触发，开盘后首轮即后台刷新，同日不重复请求。
   const rangeDay = useRef<string | null>(null);
+  const securityMarket = marketOfSymbol(symbol);
+  // 标的所属市场的当地日期；代码不属于已登记市场时为 null（取不到数据，也不必按日重拉）。
+  const marketToday = () => (securityMarket ? marketDateKey(securityMarket, Date.now()) : null);
   const range = useBlock(
     "range52w:" + symbol,
     async (signal) => {
-      const day = shanghaiDay(Date.now());
+      const day = marketToday();
       const series = await data.loadStockSeries(symbol, "1d", signal, {
         limit: 250,
         adjust: "None",
@@ -486,7 +491,7 @@ export function Detail({
     {
       poll: () =>
         rangeDay.current !== null &&
-        rangeDay.current !== shanghaiDay(Date.now()),
+        rangeDay.current !== marketToday(),
     },
   );
   const { ref, width } = useSize<HTMLDivElement>(),
@@ -526,14 +531,14 @@ export function Detail({
   }, [symbol, interval, compactTab]);
   const candleMarks = useMemo(
     () =>
-      dividends.block.status === "ready"
-        ? exDividendMarks(dividends.block.data ?? [], messages, (url) => {
+      dividends.block.status === "ready" && securityMarket
+        ? exDividendMarks(securityMarket, dividends.block.data ?? [], messages, (url) => {
             void openInApp(url).catch((error) =>
               logger.warn("link not opened", { error }),
             );
           })
         : [],
-    [dividends.block, messages.locale()],
+    [securityMarket, dividends.block, messages.locale()],
   );
   const overlays = candle
       ? CANDLE_OVERLAY_OPTIONS.map((value) => ({
@@ -794,14 +799,14 @@ export function Detail({
             : (chartState.ranges[interval] ?? "recent180")
         }
         candleRangeMenu={!isMinuteInterval(interval)}
-        candleInitialCount={minuteInitialCandles(interval)}
+        candleInitialCount={minuteInitialCandles(interval, securityMarket)}
         candleMarks={candleMarks}
         // 日 K 弹当日分时、周 K 弹那一周的多日分时，月 K 切到日 K 并缩放到那个月；分钟周期本身已是日内，不弹。
         onCandleDblclick={(candle) => {
           if (interval === "1d" || interval === "1w")
             setDayIntraday({ candle, week: interval === "1w" });
           if (interval === "1mo") {
-            setMonthFocus(shanghaiMonthRange(candle.closeTimeMillis));
+            if (securityMarket) setMonthFocus(marketMonthRange(securityMarket, candle.closeTimeMillis));
             ui.updateDetail(symbol, (value) => ({ ...value, interval: "1d", zooms: withoutZoom(value, "1d") }));
           }
         }}
@@ -913,7 +918,7 @@ export function Detail({
         name={name}
         day={dayIntraday?.candle ?? null}
         week={!!dayIntraday?.week}
-        pricePrecision={watchlistPriceDigits(security.info.data?.type)}
+        pricePrecision={watchlistPriceDigits(security.info.data?.symbol, security.info.data?.type)}
         showVwap={
           security.info.status === "ready" &&
           showsIntradayVwap(security.info.data)

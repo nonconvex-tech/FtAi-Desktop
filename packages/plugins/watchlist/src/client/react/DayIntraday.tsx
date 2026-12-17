@@ -14,9 +14,14 @@ import {
   type StockChartCandle,
   type StockChartIntradayPane,
 } from "@ftai/plugin-sdk/app";
-import { WEEK_TRADING_DAYS, type DayIntraday } from "@ftai/market-data";
+import {
+  afterCloseCursorMillis,
+  marketDateKey,
+  marketOfSymbol,
+  WEEK_TRADING_DAYS,
+  type DayIntraday,
+} from "@ftai/market-data";
 import { IconX } from "@tabler/icons-react";
-import { shanghaiDay } from "../components/watchlist-financials.ts";
 import {
   clampPanelRect,
   movePanelRect,
@@ -85,16 +90,15 @@ export function DayIntradayDialog({
   const { data } = useEnvironment(),
     { t, d } = useMessages(),
     titleId = useId(),
-    open = day !== null;
+    open = day !== null,
+    market = marketOfSymbol(symbol);
   const { block, retry } = useBlock(
     `day-intraday:${symbol}:${week ? "week" : "day"}:${day?.closeTimeMillis}`,
     async (signal) => {
-      if (!day) return null;
+      if (!day || !market) return null;
       // 量比的基准与详情一致（当天加前 N 个交易日的 5 分钟 K），截至那天收盘；失败只让量比缺值，不挡主图。
-      // 日 K 的时间戳落在当天哪一刻由上游定，按上海日期取 15:01，与 loadDayIntraday 的游标一致。
-      const until = Date.parse(
-        `${shanghaiDay(day.closeTimeMillis)}T15:01:00+08:00`,
-      );
+      // 日 K 的时间戳落在当天哪一刻由上游定，按当地日期取收盘后一分钟（A 股 15:01），与 loadDayIntraday 的游标一致。
+      const until = afterCloseCursorMillis(market, marketDateKey(market, day.closeTimeMillis));
       // 周按一周至多的交易日数取量比基准，节假日少几天的周多出来的几天只是用不上。
       const [intraday, volumeBasePoints] = await Promise.all([
         week
@@ -110,7 +114,7 @@ export function DayIntradayDialog({
           .catch(() => []),
       ]);
       const days = new Set(
-        intraday.points.map((point) => shanghaiDay(point.timeMillis)),
+        intraday.points.map((point) => marketDateKey(market, point.timeMillis)),
       ).size;
       return { ...intraday, volumeBasePoints, days };
     },
@@ -118,7 +122,7 @@ export function DayIntradayDialog({
   );
   const formatDate = (millis: number) =>
     d(millis, {
-      timeZone: "Asia/Shanghai",
+      ...(market ? { timeZone: market.timeZone } : {}),
       year: "numeric",
       month: "2-digit",
       day: "2-digit",
@@ -134,7 +138,7 @@ export function DayIntradayDialog({
   // 日期与星期分开格式化：合在一个 Intl 选项里中文会变成「2026年03月16日星期一」，标题要的是数字日期加星期。
   const dateLabel = day ? formatDate(day.closeTimeMillis) : "",
     weekdayLabel = day
-      ? d(day.closeTimeMillis, { timeZone: "Asia/Shanghai", weekday: "long" })
+      ? d(day.closeTimeMillis, { ...(market ? { timeZone: market.timeZone } : {}), weekday: "long" })
       : "";
   const paneOptions = stockChartOptions.intradayPanes.map((value) => ({
     value,

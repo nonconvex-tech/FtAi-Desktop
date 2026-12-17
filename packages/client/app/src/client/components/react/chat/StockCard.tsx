@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type Decimal from 'decimal.js'
-import { quoteDataTimeMillis, type StockQuote, type StockSeries } from '@ftai/market-data'
+import { marketOfSymbol, quoteDataTimeMillis, type StockQuote, type StockSeries } from '@ftai/market-data'
 import { createStockCardSnapshot, parseStockCardSnapshot, STOCK_INTERVALS, stockQuoteFromSnapshot, stockSeriesFromSnapshot } from '@/services/stock-quote.service'
 import type { StockCardInterval, StockCardParams, StockCardSnapshot } from '@/types/stock-quote'
 import type { ReactStockCards } from '@/stores/react/stock-cards'
@@ -35,7 +35,8 @@ const INTERVALS: readonly { value: StockCardInterval; labelKey: string }[] = [
   { value: '1mo', labelKey: 'chat.stockCard.intervals.month' },
 ]
 const PRICE = { minimumFractionDigits: 2, maximumFractionDigits: 4 }, PERCENT = { minimumFractionDigits: 2, maximumFractionDigits: 2 }
-const QUOTE_TIME: Intl.DateTimeFormatOptions = { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }
+/** 数据时间按标的所属市场的当地时间显示。 */
+const QUOTE_TIME: Intl.DateTimeFormatOptions = { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }
 
 const isAbortError = (error: unknown) => error instanceof DOMException && error.name === 'AbortError'
 const seriesLength = (value: StockSeries | null) => !value ? 0 : value.kind === 'intraday' ? value.points.length : value.candles.length
@@ -184,7 +185,12 @@ export function StockCard(props: StockCardProps) {
   const signed = (value: Decimal, options = PRICE) => value.isZero() ? n(0, options) : `${value.isNegative() ? '' : '+'}${n(value.toNumber(), options)}`
   const movement = quote?.change.isPositive() ? 'text-market-up' : quote?.change.isNegative() ? 'text-market-down' : 'text-foreground'
   const instrumentType = t(`chat.stockCard.instrumentTypes.${quote?.instrumentType ?? params.instrumentType}`)
-  const dataTime = quote ? d(quoteDataTimeMillis(quote.updatedAtMillis), QUOTE_TIME) : ''
+  const market = marketOfSymbol(params.symbol)
+  const dataTime = quote
+    ? market
+      ? d(quoteDataTimeMillis(market, quote.updatedAtMillis), { ...QUOTE_TIME, timeZone: market.timeZone })
+      : d(quote.updatedAtMillis, QUOTE_TIME)
+    : ''
   const active = INTERVALS.find(entry => entry.value === view.interval), intervalLabel = active ? t(active.labelKey) : view.interval
   const pointCount = seriesLength(view.data)
   const label = view.info === 'loading' ? t('chat.stockCard.loadingAria', { symbol: params.symbol })

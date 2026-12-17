@@ -9,7 +9,13 @@ const messages = {
 
 describe('watchlist price digits', () => {
   it('shows ETF prices to three places and everything else to two', () => {
-    expect([watchlistPriceDigits('etf'), watchlistPriceDigits('stock'), watchlistPriceDigits('index'), watchlistPriceDigits(undefined)]).toEqual([3, 2, 2, 2])
+    expect([
+      watchlistPriceDigits('510300.SH', 'etf'),
+      watchlistPriceDigits('600519.SH', 'stock'),
+      watchlistPriceDigits('000001.SH', 'index'),
+      watchlistPriceDigits('600519.SH', undefined),
+      watchlistPriceDigits('00700.HK', 'etf'),
+    ]).toEqual([3, 2, 2, 2, 2])
   })
 
   it('pads trimmed upstream prices and rounds computed ones', () => {

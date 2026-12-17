@@ -1,4 +1,4 @@
-import type { FinancialReport, QuoteNumeric, StockCandlestick, StockDetail } from '@ftai/market-data'
+import type { FinancialReport, QuoteNumeric, SecurityDetail, StockCandlestick } from '@ftai/market-data'
 import type Decimal from 'decimal.js'
 import { parseWatchlistNumber, type WatchlistDetailColorRule, type WatchlistValueFormat } from '../lib/watchlist-format.ts'
 import type { WatchlistDetailKey } from './watchlist-columns.ts'
@@ -9,12 +9,10 @@ export type Range52w = { high: number; low: number }
 export type FinancialReportType = 'q1' | 'h1' | 'q3' | 'annual'
 /** 财报按 `YYYY-MM-DD` 报告期定位。 */
 export type Periodic = { reporting_period: string }
-// 两类字段：行情字段直接读标的信息；extra 读 FTShare 的股票实时详情，它没到或标的不是股票时显示占位符。
-export type AsideExtraKey = Extract<keyof StockDetail, 'orderDiff' | 'volumeRatio' | 'dividendYieldTtm' | 'peStatic' | 'peDynamic'>
+// 两类字段：行情字段直接读标的信息；extra 读标的的实时详情（/detail），它没到或上游没有这份资料时显示占位符。
+export type AsideExtraKey = Extract<keyof SecurityDetail, 'orderDiff' | 'volumeRatio' | 'dividendYieldTtm' | 'peStatic' | 'peDynamic'>
 export type AsideExtraField = { extra: AsideExtraKey; format: WatchlistValueFormat; colorRule?: WatchlistDetailColorRule }
 export type AsideField = WatchlistDetailKey | AsideExtraField
-// A 股一手 100 股；委差按手展示（盘口各档显示挂单金额，不经此换算），与行情终端习惯一致，不足一手向零取整。
-export const LOT_SIZE = 100
 // label 是两位年份，suffix 是 H1 / E 等报告属性；分两行渲染，窄栏下也不会截断。
 export type ProfitBar = FinancialReport & {
   kind: 'annual' | 'interim' | 'forecast'
@@ -80,8 +78,9 @@ export function annualizedPe(
     : cap / (profit * 12 / months)
 }
 
-export function toLots(shares: Decimal | null | undefined): number | null {
-  return shares ? Math.trunc(shares.toNumber() / LOT_SIZE) : null
+/** 股数按所属市场的每手股数换算成手：委差按手展示（与行情终端习惯一致），不足一手向零取整。 */
+export function toLots(shares: Decimal | null | undefined, lotSize: number): number | null {
+  return shares ? Math.trunc(shares.toNumber() / lotSize) : null
 }
 
 export function range52w(candles: readonly StockCandlestick[]): Range52w | null {
@@ -101,13 +100,6 @@ export function mergeIntraday(range: Range52w, high: number | null, low: number 
     high: high === null ? range.high : Math.max(range.high, high),
     low: low === null ? range.low : Math.min(range.low, low),
   }
-}
-
-const SHANGHAI_DAY_FORMATTER = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' })
-
-/** A 股交易日按上海日期划分，返回 `YYYY-MM-DD`，与本机时区无关。 */
-export function shanghaiDay(millis: number): string {
-  return SHANGHAI_DAY_FORMATTER.format(millis)
 }
 
 /** 最近一期晚于最新年报的非年报（Q1 / H1 / Q3），连同它的报告类型一起返回。 */
