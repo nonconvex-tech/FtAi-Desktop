@@ -112,8 +112,8 @@ export function createPluginManagement(service: PluginManagerService, tracking?:
       if (disposed || connected) return
       connected = true
       // 订阅开始时宿主先推一次，就是第一次读；之后命令行、插件自己的入口（如远程控制的弹层）改了开关也重读，
-      // 「功能与插件」页与功能页的开没开始终与宿主一致
-      unwatch = service.onSwitchesChanged(() => void refresh())
+      // 「功能与插件」页与功能页的开没开始终与宿主一致。插件清单换了（Agent 装卸的开发插件、隔离）同样重读
+      unwatch = service.onListChanged(() => void refresh())
     },
     install(spec: string) {
       const name = pluginPackageName(spec)

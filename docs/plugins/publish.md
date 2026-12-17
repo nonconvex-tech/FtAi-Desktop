@@ -43,7 +43,7 @@ FtAi 默认从 npmmirror 下载插件。它同步 npm 公共源，通常在几�
 
 ## 在本机试装
 
-FtAi 只从 npm 源安装插件，不支持加载本地目录或压缩包。如果想在发布前试用，可以启动一个本机 npm 源，并在启动 FtAi 时设置环境变量 `FTAI_PLUGIN_REGISTRY` 指向它。完整步骤见[快速开始](./quickstart.md#在本机安装试用)。
+从「插件」页面安装时，FtAi 只从 npm 源安装插件，不支持加载本地目录或压缩包。如果想在发布前试用，可以让 FtAi 的 Agent [直接安装](./develop.md)打包好的插件；也可以启动一个本机 npm 源，并在启动 FtAi 时设置环境变量 `FTAI_PLUGIN_REGISTRY` 指向它，完整步骤见[快速开始](./quickstart.md#在本机安装试用)。
 
 从本机源安装时有以下限制：
 

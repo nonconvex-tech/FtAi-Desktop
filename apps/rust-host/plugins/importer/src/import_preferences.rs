@@ -103,7 +103,10 @@ async fn disable_feature(
     // 已经关着时只是再记一次，重跑安全
     match plugins.set_enabled(plugin, false).await {
         Ok(()) => Ok(UnitOutcome::done()),
-        Err(SetEnabledError::UnknownPlugin(_)) => Ok(UnitOutcome::skipped("plugin-unavailable")),
+        // 开发中的插件（Agent 在对话里装的）不是旧版的功能，同没有这个插件
+        Err(SetEnabledError::UnknownPlugin(_) | SetEnabledError::Developing(_)) => {
+            Ok(UnitOutcome::skipped("plugin-unavailable"))
+        }
         // 必达通道不能关；旧版的开关里没有它们，到这里只可能是对照表写错了
         Err(SetEnabledError::AlwaysOn(_)) => Ok(UnitOutcome::skipped("plugin-always-on")),
         Err(SetEnabledError::Unmanaged) => Ok(UnitOutcome::skipped("plugin-manager-unavailable")),

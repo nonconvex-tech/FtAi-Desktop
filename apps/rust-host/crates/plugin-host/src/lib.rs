@@ -20,6 +20,7 @@ mod capability_keys;
 pub mod client;
 pub mod credentials;
 mod data_dir;
+mod dev;
 mod ftshare;
 mod listener_clock;
 mod loader;
@@ -34,7 +35,7 @@ mod switches;
 mod trust;
 mod web;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -411,6 +412,12 @@ pub struct TsPlugins {
     registry: Arc<ToolRegistry>,
     /// 「插件权限」：用户的插件进程桥合并代答审批的结论时查授权。应用进程没有：命令行装的插件声明了就算授权。
     trust: Option<Arc<trust::Trust>>,
+    /// 开发插件目录（[`dev`]）：接在清单后面。没有插件目录时与应用进程没有。
+    dev: Option<Arc<dev::DevPlugins>>,
+    /// 插件进程 stderr 最近的行（跨代保留），开发工具查看状态时带上。应用进程的 stderr 交给 `ftai app`，不记。
+    recent_log: Arc<Mutex<VecDeque<String>>>,
+    /// 插件清单换了就加一（装卸、开发插件进出、隔离）：插件页据此重读列表，Agent 在对话里装的插件也及时出现。
+    list_revision: watch::Sender<u64>,
 }
 
 impl TsPlugins {
@@ -441,7 +448,47 @@ impl TsPlugins {
             engine,
             registry,
             trust: None,
+            dev: None,
+            recent_log: Arc::default(),
+            list_revision: watch::Sender::new(0),
         }
+    }
+
+    /// 插件进程 stderr 最近的 `count` 行，从早到晚。
+    pub(crate) fn recent_log(&self, count: usize) -> Vec<String> {
+        let log = self.recent_log.lock().unwrap();
+        log.iter()
+            .skip(log.len().saturating_sub(count))
+            .cloned()
+            .collect()
+    }
+
+    /// 这一代插件进程失败了（激活失败或崩溃）：带着开发插件时隔离它们、从清单里拿掉，下一代不带（[`dev`] 的隔离）。
+    fn quarantine_dev(&self, error: &anyhow::Error) {
+        let Some(dev) = &self.dev else { return };
+        let Some((names, reason)) = dev.quarantine_loaded(&format!("{error:#}")) else {
+            return;
+        };
+        tracing::warn!(
+            plugins = ?names,
+            "ts plugin process failed while plugins under development were loaded; they are quarantined"
+        );
+        self.plugins
+            .lock()
+            .unwrap()
+            .retain(|plugin| !names.contains(&plugin.name));
+        self.skipped.lock().unwrap().extend(
+            names
+                .iter()
+                .map(|name| dev::failure(name, dev::QUARANTINED, reason.clone())),
+        );
+        self.publish_client();
+        self.list_revision.send_modify(|revision| *revision += 1);
+    }
+
+    /// 插件清单变化的修订号，订阅时先给当前的。
+    pub(crate) fn list_changes(&self) -> watch::Receiver<u64> {
+        self.list_revision.subscribe()
     }
 
     pub fn state(&self) -> watch::Receiver<ProcessState> {
@@ -685,7 +732,10 @@ impl TsPlugins {
         *self.plugins.lock().unwrap() = plugins;
         *self.skipped.lock().unwrap() = skipped;
         self.publish_client();
-        self.replace().await
+        let replaced = self.replace().await;
+        // 换完进程再通知：界面重读时加载失败已经记下了
+        self.list_revision.send_modify(|revision| *revision += 1);
+        replaced
     }
 
     async fn replace(&self) -> anyhow::Result<()> {
@@ -816,6 +866,16 @@ pub fn plugin() -> PluginSpec {
             let resetting = keys.clone();
             ctx.effect(move || resetting.reset());
         }
+        // 开发插件目录（[`dev`]）：同 profile，与一方插件同名的不装、不加载
+        let dev = match &config.packages {
+            Some(packages) => Some(Arc::new(dev::DevPlugins::new(
+                &engine.data_home(),
+                &config.node,
+                packages,
+                reserved.clone(),
+            )?)),
+            None => None,
+        };
         let (plugins, skipped) = match &packages {
             Some(packages) => {
                 let unavailable = initial
@@ -823,7 +883,7 @@ pub fn plugin() -> PluginSpec {
                     .filter(|(_, availability)| !availability.available)
                     .map(|(name, _)| name.clone())
                     .collect();
-                packages.current(&unavailable).await
+                packages::compose(packages, dev.as_deref(), &unavailable).await
             }
             None => (shipped, unresolved),
         };
@@ -850,6 +910,9 @@ pub fn plugin() -> PluginSpec {
             engine: engine.clone(),
             registry: registry.clone(),
             trust: Some(trust.clone()),
+            dev: dev.clone(),
+            recent_log: Arc::default(),
+            list_revision: watch::Sender::new(0),
         });
         // 界面一半不等插件进程：清单定了就给出启动图
         service.publish_client();
@@ -893,18 +956,20 @@ pub fn plugin() -> PluginSpec {
         let files = Arc::new(storage::PluginFiles::new(&engine.data_home()));
         files.sweep();
         if let Some(packages) = packages {
-            packages::register_host_methods(
-                &ctx,
-                &remote,
-                packages::Managed {
-                    service: service.clone(),
-                    packages: packages.clone(),
-                    credentials: credentials.clone(),
-                    trust: trust.clone(),
-                    files,
-                    profiles: profiles.clone(),
-                },
-            )?;
+            let managed = Arc::new(packages::Managed {
+                service: service.clone(),
+                packages: packages.clone(),
+                credentials: credentials.clone(),
+                trust: trust.clone(),
+                files,
+                profiles: profiles.clone(),
+                dev: dev.clone(),
+            });
+            packages::register_host_methods(&ctx, &remote, &managed)?;
+            // 开发工具（[`dev`]）
+            if let Some(dev) = &dev {
+                dev::register_tools(&ctx, &registry, dev, &managed, &engine)?;
+            }
             availability::register_host_methods(&ctx, &remote, &service)?;
             market::register_host_methods(&ctx, &remote, &packages)?;
             // 远程可用性跟着账号拉取；没有账号插件时一直照缓存
@@ -1183,6 +1248,10 @@ async fn supervise(ctx: Context, config: Config, service: Arc<TsPlugins>) {
                         "ts plugin process exited during windows session shutdown: {error:#}"
                     );
                 } else {
+                    // 装卸要求的换进程不算这一代失败
+                    if !service.replacing.load(Ordering::Acquire) {
+                        service.quarantine_dev(&error);
+                    }
                     let signature = activation
                         .map(|failure| failure.signature.clone())
                         .unwrap_or_else(|| format!("{error:#}"));
@@ -1290,6 +1359,7 @@ async fn run(
                 let collecting = Arc::new(AtomicBool::new(true));
                 let buf_task = buf.clone();
                 let collecting_task = collecting.clone();
+                let recent = service.recent_log.clone();
                 tokio::spawn(async move {
                     use tokio::io::AsyncBufReadExt;
                     let mut lines = tokio::io::BufReader::new(stderr).lines();
@@ -1297,6 +1367,7 @@ async fn run(
                         let trimmed = line.trim_end();
                         if !trimmed.is_empty() {
                             tracing::warn!(target: "stderr", "{trimmed}");
+                            dev::push_log(&recent, trimmed);
                             if collecting_task.load(Ordering::Relaxed) {
                                 if let Ok(mut guard) = buf_task.lock() {
                                     append_stderr_tail(&mut guard, trimmed);

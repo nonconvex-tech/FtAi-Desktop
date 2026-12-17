@@ -1,0 +1,3 @@
+interface:
+  display_name: "Plugin Developer"
+  short_description: "Develop and debug FtAi plugins"

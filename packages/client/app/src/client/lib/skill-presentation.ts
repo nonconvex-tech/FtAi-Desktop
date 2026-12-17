@@ -9,18 +9,26 @@ type Translate = (key: string) => string;
 
 const SKILL_CREATOR_NAME = "skill-creator";
 const SKILL_CREATOR_SYSTEM_PATH_SUFFIX = "/skills/.system/skill-creator/SKILL.md";
+/** 随应用分发的 Skill（`scope` 为 system）按名字取本地化文案：`builtInSkills.<键>.title`、`.description`。 */
+const BUILTIN_SKILL_KEYS = new Map([
+  [SKILL_CREATOR_NAME, "skillCreator"],
+  ["plugin-dev", "pluginDev"],
+]);
 const DOCUMENTS_PLUGIN_ID = "documents@builtin";
 
 function normalizedSkillPath(skill: SkillPresentationSource) {
   return skill.path?.replace(/\\/g, "/") || "";
 }
 
-function isBundledSkillCreator(skill: SkillPresentationSource) {
+function builtinSkillKey(skill: SkillPresentationSource): string | undefined {
   const configName = skill.configName || skill.name;
-  if (configName !== SKILL_CREATOR_NAME) return false;
-
-  // 历史消息没有保存 scope，允许通过内置 Skill 的稳定落盘路径恢复本地化展示。
-  return skill.scope === "system" || normalizedSkillPath(skill).endsWith(SKILL_CREATOR_SYSTEM_PATH_SUFFIX);
+  const key = BUILTIN_SKILL_KEYS.get(configName);
+  if (key === undefined) return undefined;
+  if (skill.scope === "system") return key;
+  // 历史消息没有保存 scope：Skill Creator 允许通过旧版内置 Skill 的稳定落盘路径恢复本地化展示。
+  return configName === SKILL_CREATOR_NAME && normalizedSkillPath(skill).endsWith(SKILL_CREATOR_SYSTEM_PATH_SUFFIX)
+    ? key
+    : undefined;
 }
 
 function isBuiltinDocuments(skill: SkillPresentationSource) {
@@ -29,13 +37,15 @@ function isBuiltinDocuments(skill: SkillPresentationSource) {
 }
 
 export function skillDisplayName(skill: SkillPresentationSource, t: Translate) {
-  if (isBundledSkillCreator(skill)) return t("builtInSkills.skillCreator.title");
+  const builtin = builtinSkillKey(skill);
+  if (builtin) return t(`builtInSkills.${builtin}.title`);
   if (isBuiltinDocuments(skill)) return t("builtInSkills.documents.title");
   return skill.displayName || skill.name;
 }
 
 export function skillDisplayDescription(skill: SkillPresentationSource, t: Translate) {
-  if (isBundledSkillCreator(skill)) return t("builtInSkills.skillCreator.description");
+  const builtin = builtinSkillKey(skill);
+  if (builtin) return t(`builtInSkills.${builtin}.description`);
   if (isBuiltinDocuments(skill)) return t("builtInSkills.documents.description");
   return skill.shortDescription || skill.description || "";
 }

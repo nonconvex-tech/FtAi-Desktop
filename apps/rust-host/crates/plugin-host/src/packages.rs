@@ -11,7 +11,7 @@
 //! - 插件的界面一半随插件清单进出界面插件的启动图（[`crate::client`]）：停用、卸载即去掉，启用、安装即加上，升级后换代。
 //! - 卸载（`tsPlugins.uninstall { name, removeData? }`）先在插件进程里停用它、等它收尾（[`TsPlugins::disable`]），再删包、
 //!   换插件进程，最后删掉它的缓存目录；`removeData` 为真时连数据目录一起（[`crate::storage`]）。插件同时装在某个 profile 里时
-//!   两个目录都不动：目录按包名共用。
+//!   两个目录都不动：目录按包名共用。开发中的插件（[`crate::dev`]）也列在插件页、从这里卸载，删的是开发插件目录里的包。
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -26,6 +26,7 @@ use serde_json::Value;
 use ts_rs::TS;
 
 use crate::credentials::CredentialAccess;
+use crate::dev::DevPlugins;
 use crate::profiles::Profiles;
 use crate::storage::{Owners, PluginFiles};
 use crate::switches::Switches;
@@ -38,6 +39,8 @@ pub enum SetEnabledError {
     UnknownPlugin(String),
     /// 必达通道（更新、公告）不允许关闭。
     AlwaysOn(String),
+    /// 开发中的插件没有开关（[`crate::dev`]），不要了就卸载。
+    Developing(String),
     /// 宿主没给插件目录（配置里没有 `packages`），开关记不下来。
     Unmanaged,
     /// 写 `disabled.json` 失败，开关没有生效。
@@ -49,6 +52,12 @@ impl std::fmt::Display for SetEnabledError {
         match self {
             SetEnabledError::UnknownPlugin(name) => write!(f, "plugin {name} is not loaded"),
             SetEnabledError::AlwaysOn(name) => write!(f, "plugin {name} cannot be turned off"),
+            SetEnabledError::Developing(name) => {
+                write!(
+                    f,
+                    "plugin {name} is under development; uninstall it instead"
+                )
+            }
             SetEnabledError::Unmanaged => f.write_str("the host has no plugin directory"),
             SetEnabledError::Save(error) => write!(f, "saving the plugin toggle failed: {error:#}"),
         }
@@ -64,6 +73,9 @@ impl From<SetEnabledError> for RemoteError {
                 RemoteError::new("unknown_plugin", error.to_string())
             }
             SetEnabledError::AlwaysOn(_) => RemoteError::new("always_on", error.to_string()),
+            SetEnabledError::Developing(_) => {
+                RemoteError::new("plugin_developing", error.to_string())
+            }
             _ => RemoteError::internal(error),
         }
     }
@@ -78,6 +90,9 @@ impl TsPlugins {
     ) -> Result<TsPlugin, SetEnabledError> {
         if self.packages.is_none() {
             return Err(SetEnabledError::Unmanaged);
+        }
+        if self.dev.as_ref().is_some_and(|dev| dev.owns(name)) {
+            return Err(SetEnabledError::Developing(name.to_owned()));
         }
         let plugin = self
             .plugins()
@@ -626,11 +641,30 @@ impl Packages {
         }
         (plugins, skipped)
     }
+}
 
-    /// 按插件目录重新得出插件清单，换插件进程。
-    async fn reload(&self, service: &TsPlugins) -> anyhow::Result<()> {
-        let (plugins, skipped) = self.current(&service.remotely_unavailable()).await;
-        service.set_plugins(plugins, skipped).await
+/// 交给插件进程的清单：用户插件目录的（含随应用分发的），后面接上开发插件（[`DevPlugins::extend`]）。
+pub(crate) async fn compose(
+    packages: &Packages,
+    dev: Option<&DevPlugins>,
+    remotely_unavailable: &HashSet<String>,
+) -> (Vec<TsPlugin>, Vec<LoadFailure>) {
+    let (mut plugins, mut skipped) = packages.current(remotely_unavailable).await;
+    if let Some(dev) = dev {
+        dev.extend(&mut plugins, &mut skipped).await;
+    }
+    (plugins, skipped)
+}
+
+impl TsPlugins {
+    /// 按插件目录与开发插件目录重新得出插件清单，换插件进程。调用方持有用户插件目录的 `busy`。
+    pub(crate) async fn reload(&self) -> anyhow::Result<()> {
+        let Some(packages) = &self.packages else {
+            return Ok(());
+        };
+        let (plugins, skipped) =
+            compose(packages, self.dev.as_deref(), &self.remotely_unavailable()).await;
+        self.set_plugins(plugins, skipped).await
     }
 }
 
@@ -659,10 +693,18 @@ struct PluginItem {
     /// 插件声明的能力，详情页列出；契约早于 2.3.0、不用声明的插件不给（详情页标「未声明能力」）。
     #[serde(skip_serializing_if = "Option::is_none")]
     capabilities: Option<ftai_ext::Capabilities>,
+    /// 开发中的插件（[`crate::dev`]）：插件页标出，没有开关。
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    dev: bool,
 }
 
 fn list(service: &TsPlugins, packages: &Packages) -> Vec<PluginItem> {
     let failures = service.failures();
+    let developing = service
+        .dev
+        .as_ref()
+        .map(|dev| dev.listed())
+        .unwrap_or_default();
     let failure = |name: &str| {
         failures
             .iter()
@@ -674,6 +716,7 @@ fn list(service: &TsPlugins, packages: &Packages) -> Vec<PluginItem> {
         .into_iter()
         .map(|plugin| PluginItem {
             failure: failure(&plugin.name),
+            dev: developing.contains(&plugin.name),
             enabled: !plugin.disabled,
             version: plugin.version,
             first_party: plugin.first_party,
@@ -700,6 +743,7 @@ fn list(service: &TsPlugins, packages: &Packages) -> Vec<PluginItem> {
                 data_label: None,
                 enable_notice: None,
                 capabilities: None,
+                dev: developing.contains(&skipped.name),
             });
         }
     }
@@ -880,6 +924,8 @@ pub(crate) struct Managed {
     pub files: Arc<PluginFiles>,
     /// 没有插件目录时没有 profile；有插件目录时总有。
     pub profiles: Option<Arc<Profiles>>,
+    /// 开发插件目录（[`crate::dev`]），同 profile。
+    pub dev: Option<Arc<DevPlugins>>,
 }
 
 impl Managed {
@@ -920,7 +966,85 @@ impl Managed {
                 .installed
                 .extend(installed.into_iter().map(|(name, _)| name));
         }
+        // 开发插件目录里装着的都算装着（没加载的也算）：数据不当作卸载后的残留
+        if let Some(dev) = &self.dev {
+            owners.installed.extend(dev.installed().await);
+        }
         owners
+    }
+
+    /// 这个名字装在用户的插件目录里（含再核对没通过的）：开发插件不能与它同名。
+    pub(crate) async fn installed_regularly(&self, name: &str) -> bool {
+        let developing = self
+            .dev
+            .as_ref()
+            .map(|dev| dev.listed())
+            .unwrap_or_default();
+        let listed = self
+            .service
+            .plugins()
+            .iter()
+            .any(|plugin| plugin.name == name && !developing.contains(name))
+            || self
+                .service
+                .skipped
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|failure| failure.name == name && !developing.contains(name));
+        listed
+            || self
+                .packages
+                .installer
+                .installed_versions()
+                .await
+                .is_ok_and(|installed| installed.iter().any(|(installed, _)| installed == name))
+    }
+
+    /// 从 `from`（用户的或开发插件的目录）卸载一个插件：先在插件进程里停用、等它收尾，再删包、换插件进程，最后删目录、清掉凭据
+    /// 与授权（见模块说明）。返回有没有挪不走的目录留在磁盘上。调用方持有用户插件目录的 `busy`。
+    pub(crate) async fn uninstall_from(
+        &self,
+        from: &Packages,
+        name: &str,
+        remove_data: bool,
+    ) -> Result<bool, RemoteError> {
+        let Managed {
+            service,
+            credentials,
+            files,
+            ..
+        } = self;
+        // 界面一半先离开启动图，再删包；换完插件进程（清单已更新）之后才放下
+        let _withdrawn = service.withdraw_client(name);
+        // 先在插件进程里停用：插件在收尾里停掉自己起的进程，删目录时不再有人用里面的文件。停用失败不挡卸载
+        let running = service.running(name);
+        if running && let Err(error) = service.disable(name).await {
+            tracing::warn!(
+                plugin = name,
+                "cannot disable before uninstalling: {error:#}"
+            );
+        }
+        if let Err(error) = from.installer.uninstall(name).await {
+            // 包没删：插件照原样回来
+            if running && let Err(error) = service.enable(name).await {
+                tracing::warn!(plugin = name, "cannot enable again: {error:#}");
+            }
+            return Err(RemoteError::new("uninstall_failed", format!("{error:#}")));
+        }
+        // 卸掉的插件不再留停用记录，重装时是启用的
+        from.save_disabled(name, false)?;
+        let reloaded = service.reload().await;
+        // 包已删，换插件进程失败也照样删目录、清凭据。同时装在 profile 里的插件目录共用，不动
+        let shared = self
+            .profiles
+            .as_ref()
+            .is_some_and(|profiles| profiles.installed_names().contains(name));
+        let left_behind = !shared && files.discard(name, remove_data).await;
+        // 插件的凭据空间、用户给它的允许与「插件权限」里的授权随卸载清掉
+        self.trust.forget(name);
+        credentials.forget_after(name, reloaded).await?;
+        Ok(left_behind)
     }
 }
 
@@ -933,9 +1057,8 @@ struct SetEnabled {
 pub(crate) fn register_host_methods(
     ctx: &Context,
     remote: &Remote,
-    managed: Managed,
+    managed: &Arc<Managed>,
 ) -> anyhow::Result<()> {
-    let managed = Arc::new(managed);
     let (service, packages) = (&managed.service, &managed.packages);
     if let Some(switches) = packages.switches() {
         // 别处改的开关（命令行、插件自己的入口，如远程控制的 `turnOn`）：照它对齐各行（宿主一半就是工作部分的 TS 插件随之停、起）
@@ -960,6 +1083,18 @@ pub(crate) fn register_host_methods(
             })
         })?;
     }
+    // 插件清单换了（装卸、开发插件进出、隔离）：界面据此重读列表，同 `watchSwitches` 先给一次当前的
+    let watched = service.clone();
+    remote.stream(ctx, "tsPlugins.watchList", move |_: Value| {
+        let changes = watched.list_changes();
+        futures::stream::unfold((changes, true), |(mut changes, first)| async move {
+            if !first {
+                changes.changed().await.ok()?;
+            }
+            let revision = *changes.borrow_and_update();
+            Some((Ok::<_, RemoteError>(revision), (changes, false)))
+        })
+    })?;
     let (current, owned) = (service.clone(), packages.clone());
     remote.call(ctx, "tsPlugins.list", move |_: Value| {
         let items = list(&current, &owned);
@@ -989,7 +1124,7 @@ pub(crate) fn register_host_methods(
                 None => packages.installer.install(&params.spec).await,
             };
             installed.map_err(install_error)?;
-            packages.reload(&service).await?;
+            service.reload().await?;
             Ok::<_, RemoteError>(list(&service, &packages))
         }
     })?;
@@ -1024,7 +1159,7 @@ pub(crate) fn register_host_methods(
                     .collect();
                 let outcome = packages.installer.install_verified_batch(&targets).await;
                 if !outcome.succeeded.is_empty() {
-                    packages.reload(&service).await?;
+                    service.reload().await?;
                 }
                 let succeeded: HashSet<String> = outcome.succeeded.into_iter().collect();
                 failures.extend(
@@ -1052,45 +1187,17 @@ pub(crate) fn register_host_methods(
     remote.call(ctx, "tsPlugins.uninstall", move |params: Uninstall| {
         let managed = owned.clone();
         async move {
-            let Managed {
-                service,
-                packages,
-                credentials,
-                files,
-                ..
-            } = &*managed;
-            let _busy = packages.busy.lock().await;
-            // 界面一半先离开启动图，再删包；换完插件进程（清单已更新）之后才放下
-            let _withdrawn = service.withdraw_client(&params.name);
-            // 先在插件进程里停用：插件在收尾里停掉自己起的进程，删目录时不再有人用里面的文件。停用失败不挡卸载
-            let running = service.running(&params.name);
-            if running && let Err(error) = service.disable(&params.name).await {
-                tracing::warn!(
-                    plugin = params.name,
-                    "cannot disable before uninstalling: {error:#}"
-                );
-            }
-            if let Err(error) = packages.installer.uninstall(&params.name).await {
-                // 包没删：插件照原样回来
-                if running && let Err(error) = service.enable(&params.name).await {
-                    tracing::warn!(plugin = params.name, "cannot enable again: {error:#}");
-                }
-                return Err(RemoteError::new("uninstall_failed", format!("{error:#}")));
-            }
-            // 卸掉的插件不再留停用记录，重装时是启用的
-            packages.save_disabled(&params.name, false)?;
-            let reloaded = packages.reload(service).await;
-            // 包已删，换插件进程失败也照样删目录、清凭据。同时装在 profile 里的插件目录共用，不动
-            let shared = managed
-                .profiles
-                .as_ref()
-                .is_some_and(|profiles| profiles.installed_names().contains(&params.name));
-            let left_behind = !shared && files.discard(&params.name, params.remove_data).await;
-            // 插件的凭据空间、用户给它的允许与「插件权限」里的授权随卸载清掉
-            managed.trust.forget(&params.name);
-            credentials.forget_after(&params.name, reloaded).await?;
+            let _busy = managed.packages.busy.lock().await;
+            // 插件页上的开发插件删的是开发插件目录里的包
+            let from = match &managed.dev {
+                Some(dev) if dev.owns(&params.name) => &dev.packages,
+                _ => &*managed.packages,
+            };
+            let left_behind = managed
+                .uninstall_from(from, &params.name, params.remove_data)
+                .await?;
             Ok::<_, RemoteError>(Uninstalled {
-                plugins: list(service, packages),
+                plugins: list(&managed.service, &managed.packages),
                 left_behind,
             })
         }

@@ -168,9 +168,11 @@ export function PluginManagement() {
                   action={
                     <span className="text-sm text-muted-foreground">
                       {t(
-                        plugin.enabled
-                          ? "settings.features.status.enabled"
-                          : "settings.features.status.disabled",
+                        plugin.dev
+                          ? "settings.features.status.developing"
+                          : plugin.enabled
+                            ? "settings.features.status.enabled"
+                            : "settings.features.status.disabled",
                       )}
                     </span>
                   }

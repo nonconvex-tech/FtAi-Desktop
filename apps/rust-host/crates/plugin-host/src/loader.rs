@@ -40,6 +40,7 @@ fn rejected(error: SetEnabledError) -> anyhow::Error {
     let code = match error {
         SetEnabledError::UnknownPlugin(_) => "unknown_plugin",
         SetEnabledError::AlwaysOn(_) => "always_on",
+        SetEnabledError::Developing(_) => "plugin_developing",
         SetEnabledError::Unmanaged => "unmanaged",
         SetEnabledError::Save(_) => "failed",
     };

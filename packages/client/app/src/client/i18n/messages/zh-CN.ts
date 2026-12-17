@@ -699,6 +699,10 @@ const zhCN = {
       title: "技能创建器",
       description: "创建或更新技能",
     },
+    pluginDev: {
+      title: "插件开发",
+      description: "开发与调试 FtAi 插件",
+    },
     documents: {
       title: "文档",
       description: "创建、读取和编辑 Word、Excel、PowerPoint、PDF 与文本文档，支持结构化操作、视觉预览、OCR 和格式校验",
@@ -775,6 +779,7 @@ const zhCN = {
         always: "始终允许此插件",
         once: "仅允许本次",
       },
+      developing: "开发中",
       title: "插件",
       description: "为 FtAi 扩展界面与 Agent 能力。插件与 FtAi 拥有相同的权限，切勿安装来源不明的插件。",
       search: "搜索插件",
@@ -2475,8 +2480,11 @@ const zhCN = {
         enabled: "已启用",
         disabled: "已停用",
         unavailable: "暂不可用",
+        developing: "开发中",
       },
       detail: {
+        developing: "开发中的插件",
+        developingDescription: "由 Agent 在对话中安装，不能停用。不再需要时在插件详情中卸载。",
         enable: "开启此功能",
         enableLabel: "开启{name}",
         enableDescription: "关闭后它会停止工作，入口、设置与已有数据都保留。",
@@ -3212,6 +3220,11 @@ const zhCN = {
       title: "允许 FtAi 操控这个应用？",
       allowSession: "本对话内允许",
       allowAlways: "始终允许这个应用",
+    },
+    // Agent 安装、卸载开发中的插件前的确认
+    pluginDev: {
+      title: "安装开发中的插件",
+      allowSession: "本对话内允许",
     },
     // 浏览器的站点卡与上传卡；FtAi 中英文都不翻译
     browserPermission: {
