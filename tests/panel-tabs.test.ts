@@ -1,0 +1,106 @@
+// @vitest-environment jsdom
+import { afterEach, expect, it, vi } from 'vitest'
+import { panelFeature, panelsFixture } from './helpers/react-panels'
+
+const cleanup: (() => void)[] = []
+afterEach(() => {
+  cleanup.splice(0).reverse().forEach(dispose => dispose())
+  vi.unstubAllGlobals()
+})
+
+it('面板按会话恢复原有选择和顺序，插件晚注册也不会丢失标签或重复审阅', async () => {
+  const file = { kind: 'file', path: '/repo/index.ts' }
+  const review = { kind: 'review' }
+  const terminal = { kind: 'feature:terminal', data: { sessionId: 'a', contentId: 'abc', cwd: '/repo' } }
+  const browser = { kind: 'browser', id: 'browser:test', url: 'https://example.test/' }
+  const f = await panelsFixture(cleanup, {
+    openScopes: ['chat:a'],
+    scopes: {
+      'chat:a': { tabs: [file, review], activeIndex: 1, bottom: { tabs: [terminal, { kind: 'review' }, browser], activeIndex: 0 } },
+      'chat:b': { bottom: { tabs: [review, { kind: 'file', path: '/other/b.ts' }], activeIndex: 1 } }
+    }
+  })
+  const { panels } = f
+  panels.persist()
+  const saved = f.prefs.writeScopes.mock.lastCall![0]
+  expect(saved['chat:a'].tabs).toMatchObject([file, review, terminal, browser])
+  expect(saved['chat:a']).not.toHaveProperty('bottom')
+  expect(saved['chat:b'].tabs).toMatchObject([review, { kind: 'file' }])
+  panelFeature(f, 'terminal', ['bottom'])
+  const { side, sideActive, open } = panels.current()
+  expect(side.map(tab => tab.kind)).toEqual(['file', 'review', 'feature:terminal', 'browser'])
+  expect(side[2]).toMatchObject(terminal)
+  expect({ sideActive, open }).toEqual({ sideActive: side[1].id, open: true })
+  f.app.workspace.selectSession('b')
+  expect(panels.current().sideActive).toBe(panels.current().side[1].id)
+})
+
+it('唤起终端复用当前会话的标签，收起或完整视图下仍可切回，强制新建互不影响', async () => {
+  const f = await panelsFixture(cleanup)
+  const { panels, app } = f
+  const focus = () => app.foundation.keybindings.run('focusTerminal')
+  expect(focus()).toBe(false)
+  panelFeature(f)
+  expect(focus()).toBe(true)
+  const first = panels.current().sideActive!
+  expect(panels.find(first)?.tab.kind).toBe('feature:terminal')
+  panels.openBrowser()
+  panels.toggleSide()
+  expect(focus()).toBe(true)
+  expect(panels.current()).toMatchObject({ open: true, sideActive: first })
+  panels.openFeature('terminal')
+  const second = panels.current().sideActive!
+  expect(second).not.toBe(first)
+  panels.toggleFullView()
+  panels.showMainView()
+  focus()
+  expect(panels.store.getState()).toMatchObject({ fullView: true, mainViewActive: false })
+  expect(panels.current().sideActive).toBe(second)
+  expect(panels.current().side.map(tab => tab.kind)).toEqual(['feature:terminal', 'browser', 'feature:terminal'])
+  app.workspace.selectSession('b')
+  focus()
+  expect(panels.current().sideActive).not.toBe(second)
+  expect(panels.current().side.map(tab => tab.kind)).toEqual(['feature:terminal'])
+  f.shell.openSettings()
+  expect(focus()).toBe(false)
+})
+
+it('未声明可用位置的插件不开放入口，延迟注册不会覆盖用户的新选择', async () => {
+  const f = await panelsFixture(cleanup, {
+    scopes: { 'chat:a': { tabs: [{ kind: 'feature:late', data: {} }, { kind: 'review' }], activeIndex: 0 } }
+  })
+  panelFeature(f, 'disabled', [])
+  expect(f.panels.openFeature('disabled')).toBe(false)
+  f.panels.openFile('/repo/a.ts')
+  const selected = f.panels.current().sideActive
+  panelFeature(f, 'late', ['bottom'])
+  expect(f.panels.current().side.map(t => t.kind)).toEqual(['feature:late', 'review', 'file'])
+  expect(f.panels.current().sideActive).toBe(selected)
+})
+
+it('插件在会话之后注册也能找回原来选中的标签，不抢占右栏开关', async () => {
+  const f = await panelsFixture(cleanup, {
+    scopes: { 'chat:a': { tabs: [{ kind: 'review' }, { kind: 'feature:late', data: { value: 7 } }], activeIndex: 1 } }
+  })
+  const { panels, prefs } = f
+  panels.persist()
+  expect(prefs.writeScopes.mock.lastCall![0]['chat:a'].activeIndex).toBe(1)
+  panelFeature(f, 'late')
+  const scope = panels.current()
+  expect(scope.open).toBe(false)
+  expect(scope.side.find(tab => tab.id === scope.sideActive)).toMatchObject({ kind: 'feature:late', data: { value: 7 } })
+})
+
+it('排序后关闭再恢复，仍以同一会话中在场的右邻居定位', async () => {
+  const { panels } = await panelsFixture(cleanup)
+  panels.openFile('/repo/a.ts')
+  panels.openFile('/repo/b.ts')
+  panels.openReview()
+  const [a, b, review] = panels.current().side
+  panels.move(review.id, a.id)
+  panels.close([a.id])
+  expect(panels.reopen()).toBe(true)
+  const side = panels.current().side
+  expect(side).toMatchObject([{ id: review.id }, { kind: 'file', path: '/repo/a.ts' }, { id: b.id }])
+  expect(panels.current().sideActive).toBe(side[1].id)
+})

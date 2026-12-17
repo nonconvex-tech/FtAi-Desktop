@@ -1,12 +1,3 @@
-/** 分屏时标签窗格所在的一侧。 */
-export type WorkspacePaneSide = "left" | "right";
-/** 标签可以移往的窗格：分屏的左 / 右两侧与底部 dock。 */
-export type WorkspacePane = WorkspacePaneSide | "bottom";
-
-export function oppositeSide(side: WorkspacePaneSide): WorkspacePaneSide {
-  return side === "left" ? "right" : "left";
-}
-
 /** 完整视图里的一项：最前面的主视图固定标签，或某个内容标签。 */
 export type FullViewItem = { kind: "main" } | { kind: "tab"; id: string };
 

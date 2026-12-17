@@ -322,13 +322,13 @@ interface StockChartCandle {
 
 ### 标签操作 `useSidePanel()`
 
-这个 hook 用于新建和修改通过 `sidePanelTab` 声明的标签。
+这个 hook 用于新建和修改通过 `sidePanelTab` 声明的右侧栏标签。`openFeatureTab` 保留可选的第二个参数 `surface`（类型为 `TabSurface`），可以省略或传入 `'side'`。`'bottom'` 仅用于兼容旧插件，也会映射到右侧栏。
 
 | 成员                                         | 说明                                                                                                                                                                                                                                                                        |
 | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `scopeKey`                                   | 当前会话或固定页面的标签作用域                                                                                                                                                                                                                                              |
-| `openFeatureTab(featureId, surface?, data?)` | 新建一个标签并激活。不指定面板时放入声明的第一个面板，面板折叠时会展开。无法新建时返回 `false`。不传 `data` 时，数据来自 `create.data()`；传入 `data`（2.1.0 起）时直接用它新建标签，不调用 `create.available()` 和 `create.data()`，`singleton` 的标签已经打开时只切换过去 |
-| `updateFeatureTab(featureId, tabId, update)` | 修改标签的数据，标签可以位于任意会话和面板。标签不属于本功能时不做任何操作                                                                                                                                                                                                  |
+| `openFeatureTab(featureId, surface?, data?)` | 在右侧栏新建并激活标签，右侧栏收起时会展开。无法新建时返回 `false`。不传 `data` 时，数据来自 `create.data()`；传入 `data`（2.1.0 起）时直接用它新建标签，不调用 `create.available()` 和 `create.data()`，`singleton` 的标签已经打开时只切换过去 |
+| `updateFeatureTab(featureId, tabId, update)` | 修改任意会话或固定页面的标签数据。标签不属于本功能时不做任何操作                                                                                                                                                                                                  |
 
 ### 提示、快捷键、焦点和拖放
 

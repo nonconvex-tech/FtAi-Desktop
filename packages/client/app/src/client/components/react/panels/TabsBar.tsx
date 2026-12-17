@@ -20,7 +20,8 @@ import {
   IconRobotFace,
   IconAppWindow, IconFileText, IconGitCompare
 } from '@tabler/icons-react'
-import type { FeatureIcon, TabSurface } from '@ftai/plugin-sdk/features'
+import type { FeatureIcon } from '@ftai/plugin-sdk/features'
+import { supportsSidePanel } from '@/lib/panel-tabs'
 import { cn } from '@/lib/utils'
 import { useShell } from '@/composables/react/useShell'
 import { useApplication } from '@/composables/react/useApplication'
@@ -49,7 +50,8 @@ import { Spinner } from '../ui/Spinner'
 import { StatusDot } from '../ui/StatusDot'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import { ShortcutHint } from '../common/ShortcutHint'
-export const TAB_DRAG_TYPE = 'application/x-ftai-side-panel-tab'
+
+const TAB_DRAG_TYPE = 'application/x-ftai-side-panel-tab'
 
 /** 拖着标签悬停多久激活所指标签（与 VS Code 的 DRAG_OVER_OPEN_TAB_THRESHOLD 同值）。 */
 const DRAG_OVER_ACTIVATE_MS = 1500
@@ -91,11 +93,10 @@ interface AddAction extends Omit<SidePanelCreateAction, 'shortcut'> {
 
 /**
  * 「＋」菜单与新标签页工具卡片共用的新建入口清单，顺序：功能标签、侧边对话、审阅、文件。
- * 审阅与文件只在右栏、且会话绑定本机工作区时提供；传入 `opened`（当前已开标签）时，已开着的单例不再列出，
+ * 审阅与文件只在会话绑定本机工作区时提供；传入 `opened`（当前已开标签）时，已开着的单例不再列出，
  * 不传则全部列出（点它切过去）。
  */
 export function useSidePanelCreateActions(
-  surface: TabSurface,
   scopeKey: string | null | undefined,
   opened?: readonly PanelTab[]
 ): SidePanelCreateAction[] {
@@ -103,16 +104,18 @@ export function useSidePanelCreateActions(
     { panels, features } = useShell(),
     { t } = useCoreMessages(),
     registrations = useStore(features.registry.store, (s) => s.registrations),
-    localWorkspace = useStore(panels.store, (s) => s.bottomAvailable),
+    localWorkspace = useStore(panels.store, (s) => s.localAvailable),
     // 侧边对话等工具的来源是主列会话（已安排页里是右栏的会话），不是首页的当前会话。
     currentSession = useStore(panels.store, (s) => s.mainSessionId),
     chat = !!scopeKey?.startsWith('chat:') && !panels.browserOnly(),
     sourceId = chat ? currentSession : null
+  // 插件可用性可独立于注册列表变化，标签菜单和新标签页工具卡片都要跟着更新。
+  useStore(features.registry.store, (s) => s.revision)
   return [
     ...registrations.flatMap((r) => {
       const spec = r.feature.sidePanelTab
       if (
-        panels.browserOnly() || !spec || !spec.surfaces.includes(surface) || !spec.create.available() ||
+        panels.browserOnly() || !spec || !supportsSidePanel(spec.surfaces) || !spec.create.available() ||
         (spec.singleton && opened?.some((tab) => tab.kind === 'feature:' + r.feature.id))
       ) return []
       return [{
@@ -120,13 +123,13 @@ export function useSidePanelCreateActions(
         icon: spec.icon,
         label: spec.create.label(),
         shortcut: spec.shortcutCommand ? featureCommandKey(r.feature.id, spec.shortcutCommand) : undefined,
-        run: () => panels.openFeature(r.feature.id, surface)
+        run: () => panels.openFeature(r.feature.id)
       }]
     }),
-    ...(surface === 'side' && sourceId && app.sideChats.parentAvailable(sourceId)
+    ...(sourceId && app.sideChats.parentAvailable(sourceId)
       ? [{ id: 'sideChat', icon: IconMessages, label: t('sidePanel.actions.sideChat'), shortcut: 'openSideChat' as const, run: () => app.sideChats.open(sourceId) }]
       : []),
-    ...(surface === 'side' && chat && app.workbench && localWorkspace
+    ...(chat && app.workbench && localWorkspace
       ? [
           ...(opened?.some((tab) => tab.kind === 'review')
             ? []
@@ -139,16 +142,10 @@ export function useSidePanelCreateActions(
 
 const EMPTY_TABS: readonly PanelTab[] = []
 
-export const TabsBar = memo(function TabsBar({
-  surface,
-  mainTab
-}: {
-  surface: TabSurface
-  mainTab?: WorkspaceView['sidePanel']
-}) {
+export const TabsBar = memo(function TabsBar({ mainTab }: { mainTab?: WorkspaceView['sidePanel'] }) {
   const app = useApplication(),
     shell = useShell(),
-    { panels, features } = shell,
+    { panels } = shell,
     { t } = useCoreMessages(),
     // 只订阅标签条消费的面板结构字段，避免 panels.setSize 等尺寸帧更新触发重渲染。
     state = useStore(
@@ -159,12 +156,9 @@ export const TabsBar = memo(function TabsBar({
           scopeKey: s.scopeKey,
           fullView: s.fullView,
           mainViewActive: s.mainViewActive,
-          bottomAvailable: s.bottomAvailable,
           dragging: !!s.dragging,
           side: current?.side ?? EMPTY_TABS,
-          bottom: current?.bottom ?? EMPTY_TABS,
           sideActive: current?.sideActive ?? null,
-          bottomActive: current?.bottomActive ?? null,
         }
       })
     ),
@@ -178,7 +172,6 @@ export const TabsBar = memo(function TabsBar({
     positions = useRef(new Map<string, number>()),
     closeMotion = useRef(false),
     animations = useRef(new Set<Animation>())
-  useStore(features.registry.store, (s) => s.revision)
   useStore(app.browserRuntime.store, (s) => s.tabs)
   const projects = useStore(app.workspace.store, (s) => s.projects)
   useStore(app.mcpApps.store, (s) => s.entries)
@@ -189,7 +182,7 @@ export const TabsBar = memo(function TabsBar({
     const currentId = mainId
     const parentOk = currentId ? app.sideChats.parentAvailable(currentId) : false
     const parts: string[] = [currentId ?? '', parentOk ? '1' : '0']
-    for (const tab of state[surface]) {
+    for (const tab of state.side) {
       if (tab.kind === 'file' && tab.path) {
         parts.push(`f:${tab.id}:${resolveSessionWorkspace(s.sessions.get(tab.ownerId), [...s.projects]).cwd}`)
       }
@@ -197,14 +190,14 @@ export const TabsBar = memo(function TabsBar({
     return parts.join('\0')
   })
   // 侧聊标签的标题取自它的首条用户消息：订阅消息 store，只在标题变化时重渲染。
-  useStore(app.workspace.messages.store, (s) => state[surface].map(tab => {
+  useStore(app.workspace.messages.store, (s) => state.side.map(tab => {
     const sid = tab.kind === 'sideChat' ? sideChatTabs.get(tab.id)?.sessionId : undefined
     return sid ? `${tab.id}:${sideChatTitle(s.messages.get(sid) ?? [])}` : ''
   }).join('\0'))
   const homeDir = useStore(shell.sidebar.store, (s) => s.homeDir)
-  const tabs = state[surface],
-    selected = state[(surface + 'Active') as 'sideActive' | 'bottomActive'],
-    showMain = !!mainTab && state.fullView && surface === 'side',
+  const tabs = state.side,
+    selected = state.sideActive,
+    showMain = !!mainTab && state.fullView,
     mainShown = showMain && state.mainViewActive
   const measure = () => {
     const n = track.current
@@ -266,7 +259,7 @@ export const TabsBar = memo(function TabsBar({
     node.addEventListener('wheel', wheel, { passive: false })
     return () => node.removeEventListener('wheel', wheel)
   }, [])
-  // 拖拽从哪个标签条结束都要清掉本条的插入线与悬停计时。
+  // 在标签条外松开或切换会话也要清掉插入线与悬停计时。
   useEffect(() => {
     if (!state.dragging) {
       setIndicator(null)
@@ -287,10 +280,10 @@ export const TabsBar = memo(function TabsBar({
     panels.activate(id)
     document.getElementById('panel-tab-' + id)?.focus({ preventScroll: true })
   }
-  /** 本标签条是否接受当前拖拽：同作用域内，同面板恒可排序，跨面板由 canMove 判定。 */
+  /** 切换作用域后不能把原会话的标签拖进当前标签条。 */
   function dragged() {
     const drag = panels.store.getState().dragging
-    return drag && drag.scopeKey === state.scopeKey && panels.canMove(drag.id, surface) ? drag : null
+    return drag && drag.scopeKey === state.scopeKey ? drag : null
   }
   /**
    * 悬停处的插入指示：命中标签按中线分左右；主视图标签固定在最前，落到它上面归为首个标签左缘；
@@ -335,7 +328,7 @@ export const TabsBar = memo(function TabsBar({
     event.stopPropagation()
     // 插入线换算成「插到哪个标签之前」：左缘就是该标签，右缘是它的下一个，末尾不传。
     const index = at ? tabs.findIndex((tab) => tab.id === at.id) : -1
-    panels.move(drag.id, surface, index < 0 ? undefined : at!.side === 'left' ? tabs[index].id : tabs[index + 1]?.id)
+    panels.move(drag.id, index < 0 ? undefined : at?.side === 'left' ? tabs[index].id : tabs[index + 1]?.id)
     panels.endDrag()
   }
   function key(event: KeyboardEvent, index: number) {
@@ -396,9 +389,8 @@ export const TabsBar = memo(function TabsBar({
     const source = app.sideChats.store.getState().tabs.get(id)
     return sideChatTitle(source?.sessionId ? app.workspace.messages.get(source.sessionId) : [])
   }
-  const add = () => panels.openBrowser(surface, selected ?? undefined)
-  // 「＋」菜单依次为：浏览器、功能标签、侧边对话、审阅、文件、新建任务。
-  const createActions = useSidePanelCreateActions(surface, state.scopeKey, [...state.side, ...state.bottom])
+  const add = () => panels.openBrowser(selected ?? undefined)
+  const createActions = useSidePanelCreateActions(state.scopeKey, tabs)
   const actions: AddAction[] = [
     { id: 'browser', icon: IconWorldMap, label: t('sidePanel.actions.browser'), keys: 'mod+t', run: add },
     ...createActions
@@ -407,7 +399,6 @@ export const TabsBar = memo(function TabsBar({
     <div
       ref={bar}
       className="flex min-w-0 flex-1 items-center gap-(--tab-strip-gap)"
-      onPointerDown={() => panels.focusSurface(surface)}
       onMouseLeave={() => setLockedWidth(null)}
       onDragOver={(e) => {
         if (!dragged()) return
@@ -453,7 +444,7 @@ export const TabsBar = memo(function TabsBar({
               dimmed = 'registration' in tab && !!tab.registration.feature.sidePanelTab?.dimmed?.(featureTabValue(tab)),
               titleClass = cn(TITLE_CLASS, tab.kind === 'file' && tab.preview && 'italic', dimmed && 'opacity-50')
             return (
-              <TabMenu key={tab.id} tab={tab} surface={surface} index={index}>
+              <TabMenu key={tab.id} tabs={tabs} index={index}>
                 {(openMenu, anchor) => (
                   <div
                     id={'panel-tab-' + tab.id}
@@ -480,10 +471,7 @@ export const TabsBar = memo(function TabsBar({
                       indicator?.id === tab.id && 'drop-target-' + indicator.side
                     )}
                     onClick={() => panels.activate(tab.id)}
-                    onDoubleClick={() => {
-                      // 双击把预览标签转为固定，只在标签窗格里生效
-                      if (surface === 'side') panels.pinFile(tab.id)
-                    }}
+                    onDoubleClick={() => panels.pinFile(tab.id)}
                     onAuxClick={(e) => {
                       if (e.button === 1) {
                         e.preventDefault()
@@ -614,10 +602,7 @@ export const TabsBar = memo(function TabsBar({
   )
 })
 
-/**
- * 完整视图里标签条最前面的主视图标签：固定在滚动轨道之外，不可关闭、不可拖动；
- * 右键或菜单键可把主视图摆到分屏的左 / 右侧。
- */
+/** 完整视图的主标签固定在滚动轨道之前，参与键盘导航，不可关闭或拖动。 */
 function MainTab({
   title,
   icon: Icon,
@@ -629,84 +614,36 @@ function MainTab({
   selected: boolean
   onNavigate(event: KeyboardEvent): void
 }) {
-  const { panels } = useShell(),
-    { t } = useCoreMessages(),
-    node = useRef<HTMLDivElement>(null),
-    [open, setOpen] = useState(false),
-    [offset, setOffset] = useState(0)
-  const openMenu = () => {
-    setOffset(menuAlignOffset(node.current))
-    setOpen(true)
-  }
-  /** 主视图落在哪一侧，标签窗格就在另一侧，并退回分屏。 */
-  function moveTo(side: 'left' | 'right') {
-    if (panels.store.getState().contentSide === side) panels.swap()
-    if (panels.store.getState().fullView) panels.toggleFullView()
-  }
+  const { panels } = useShell()
   return (
-    <DropdownMenu open={open} onOpenChange={setOpen}>
-      <div
-        ref={node}
-        data-main-tab
-        id="workspace-main-tab"
-        aria-controls="panel-main-view"
-        role="tab"
-        aria-haspopup="menu"
-        aria-label={t('sidePanel.tabs.ariaLabel', { title })}
-        aria-selected={selected}
-        tabIndex={selected ? 0 : -1}
-        className="tab-strip-tab window-no-drag focus-ring flex-[0_1_var(--tab-strip-max-width)]"
-        onClick={panels.showMainView}
-        onContextMenu={(e) => {
+    <div
+      data-main-tab
+      id="workspace-main-tab"
+      aria-controls="panel-main-view"
+      role="tab"
+      aria-selected={selected}
+      tabIndex={selected ? 0 : -1}
+      className="tab-strip-tab window-no-drag focus-ring flex-[0_1_var(--tab-strip-max-width)]"
+      onClick={panels.showMainView}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault()
-          openMenu()
-        }}
-        onKeyDown={(e) => {
-          if (isMenuKey(e)) {
-            e.preventDefault()
-            openMenu()
-          } else if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault()
-            panels.showMainView()
-          } else onNavigate(e)
-        }}
-      >
-        <DropdownMenuTrigger asChild>
-          <span className="pointer-events-none absolute inset-0" aria-hidden="true" tabIndex={-1} />
-        </DropdownMenuTrigger>
-        <Icon className="size-4 shrink-0" />
-        <span className={TITLE_CLASS}>{title}</span>
-      </div>
-      <DropdownMenuContent
-        side="bottom"
-        align="start"
-        alignOffset={offset}
-        className="min-w-44"
-        aria-label={t('sidePanel.tabMenu.ariaLabel')}
-        onCloseAutoFocus={(e) => {
-          e.preventDefault()
-          node.current?.focus({ preventScroll: true })
-        }}
-      >
-        <DropdownMenuItem onSelect={() => moveTo('left')}>
-          {t('sidePanel.tabMenu.common.moveToLeftPane')}
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => moveTo('right')}>
-          {t('sidePanel.tabMenu.common.moveToRightPane')}
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+          panels.showMainView()
+        } else onNavigate(e)
+      }}
+    >
+      <Icon className="size-4 shrink-0" />
+      <span className={TITLE_CLASS}>{title}</span>
+    </div>
   )
 }
 
 function TabMenu({
-  tab,
-  surface,
+  tabs,
   index,
   children
 }: {
-  tab: PanelTab
-  surface: TabSurface
+  tabs: readonly PanelTab[]
   index: number
   /** 渲染标签本身；`anchor` 是菜单的定位锚点，须放在标签（relative 容器）里。 */
   children: (open: () => void, anchor: ReactNode) => ReactNode
@@ -717,19 +654,7 @@ function TabMenu({
     [open, setOpen] = useState(false),
     [offset, setOffset] = useState(0),
     pending = useRef<number | undefined>(undefined),
-    state = useStore(
-      panels.store,
-      useShallow((s) => {
-        const current = s.scopeKey ? s.scopes.get(s.scopeKey) : undefined
-        return {
-          fullView: s.fullView,
-          contentSide: s.contentSide,
-          bottomAvailable: s.bottomAvailable,
-          tabs: current?.[surface] ?? EMPTY_TABS,
-        }
-      })
-    ),
-    tabs = state.tabs
+    tab = tabs[index]
   useEffect(() => () => window.clearTimeout(pending.current), [])
   /**
    * 先让菜单完成退场，再执行可能切换应用、卸载标签或弹出系统界面的动作，
@@ -742,17 +667,6 @@ function TabMenu({
       void action()
     }, MENU_ACTION_DELAY_MS)
   }
-  // 移动项：底部标签只能移回标签窗格（选边）；标签窗格里分屏只给另一侧，
-  // 完整视图两侧都给，再按类型与底部面板可用性加「移到底部面板」。空白文件标签没有移动项。
-  const moveTargets: ('left' | 'right' | 'bottom')[] =
-    tab.kind === 'file' && !tab.path
-      ? []
-      : surface === 'bottom'
-        ? panels.canMove(tab.id, 'side') ? ['left', 'right'] : []
-        : [
-            ...(state.fullView ? (['left', 'right'] as const) : [state.contentSide === 'left' ? ('right' as const) : ('left' as const)]),
-            ...(panels.canMove(tab.id, 'bottom') ? (['bottom'] as const) : [])
-          ]
   const openMenu = () => {
     setOffset(menuAlignOffset(document.getElementById('panel-tab-' + tab.id)))
     setOpen(true)
@@ -794,7 +708,7 @@ function TabMenu({
   }
   if (tab.kind === 'browser') {
     groups.push(
-      <DropdownMenuItem onSelect={later(() => panels.openBrowser(surface, tab.id))}>
+      <DropdownMenuItem onSelect={later(() => panels.openBrowser(tab.id))}>
         {t('sidePanel.tabMenu.browser.openRight')}
       </DropdownMenuItem>
     )
@@ -805,7 +719,7 @@ function TabMenu({
         </DropdownMenuItem>
         <DropdownMenuItem
           onSelect={later(() =>
-            panels.openBrowser(surface, tab.id, app.browserRuntime.store.getState().tabs.get(tab.id)?.url)
+            panels.openBrowser(tab.id, app.browserRuntime.store.getState().tabs.get(tab.id)?.url)
           )}
         >
           {t('sidePanel.tabMenu.browser.duplicate')}
@@ -813,23 +727,6 @@ function TabMenu({
       </>
     )
   }
-  if (moveTargets.length)
-    groups.push(
-      <>
-        {moveTargets.map((target) => (
-          <DropdownMenuItem
-            key={target}
-            // 在标签窗格内换边只改分屏位置，传下一个标签作插入点，标签保持原位不挪到末尾。
-            onSelect={later(() => panels.move(tab.id, target, surface === 'side' && target !== 'bottom' ? tabs[index + 1]?.id : undefined))}
-          >
-            {t(
-              'sidePanel.tabMenu.common.' +
-                (target === 'left' ? 'moveToLeftPane' : target === 'right' ? 'moveToRightPane' : 'moveToBottom')
-            )}
-          </DropdownMenuItem>
-        ))}
-      </>
-    )
   groups.push(
     <>
       <DropdownMenuItem onSelect={close([tab.id])}>

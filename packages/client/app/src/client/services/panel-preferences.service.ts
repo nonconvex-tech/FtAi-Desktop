@@ -6,7 +6,6 @@ export interface PanelPreferencesSnapshot {
   ratio: number
   /** 右栏宽度在最窄与最宽之间的位置（照 Codex：0 = 最窄、1 = 最宽）；没存过时为 NaN 或不给。 */
   panelRatio?: number
-  contentSide: 'left' | 'right'
   skipSideChatConfirmation: boolean
 }
 export interface PanelPreferencesService {
@@ -15,14 +14,12 @@ export interface PanelPreferencesService {
   writeOpenScopes(scopes: readonly string[]): void
   /** 写的是 `panelRatio`（新键）；旧键留着不动，装回旧版时还认得。 */
   writeRatio(ratio: number): void
-  writeContentSide(side: 'left' | 'right'): void
   writeSkipSideChatConfirmation(skip: boolean): void
 }
 const TABS = 'ftai.side-panel-by-session'
 const OPEN = 'ftai.change-sidebar-open-sessions'
 const RATIO = 'ftai.change-sidebar-width'
 const PANEL_RATIO = 'ftai.change-sidebar-width-position'
-const SIDE = 'ftai.workspace-content-side'
 const SKIP = 'ftai.side-chat.skip-close-confirmation'
 function readJson(key: string): unknown {
   try {
@@ -45,7 +42,6 @@ export const panelPreferencesService: PanelPreferencesService = {
         : [],
       ratio: Number.parseFloat(localStorage.getItem(RATIO) ?? ''),
       panelRatio: Number.parseFloat(localStorage.getItem(PANEL_RATIO) ?? ''),
-      contentSide: localStorage.getItem(SIDE) === 'left' ? 'left' : 'right',
       skipSideChatConfirmation: localStorage.getItem(SKIP) === 'true'
     }
   },
@@ -57,9 +53,6 @@ export const panelPreferencesService: PanelPreferencesService = {
   },
   writeRatio(ratio) {
     localStorage.setItem(PANEL_RATIO, String(ratio))
-  },
-  writeContentSide(side) {
-    localStorage.setItem(SIDE, side)
   },
   writeSkipSideChatConfirmation(skip) {
     localStorage.setItem(SKIP, String(skip))

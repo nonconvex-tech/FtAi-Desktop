@@ -553,7 +553,7 @@
       },
       {
         "name": "browser_tabs",
-        "description": "List this conversation's browser tabs (side and bottom panels, including user-opened tabs). Returns id, title, url, browser, handedOver, and shown. handedOver true means user-opened: operate it, not close it. shown true means the tab is on screen right now.",
+        "description": "List this conversation's browser tabs (right panel, including user-opened tabs). Returns id, title, url, browser, handedOver, and shown. handedOver true means user-opened: operate it, not close it. shown true means the tab is on screen right now.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -1206,7 +1206,7 @@
       },
       {
         "name": "browser_tabs",
-        "description": "List this conversation's browser tabs (side/bottom panels and Chrome tab group). Returns id, title, url, browser, handedOver, plus shown on built-in tabs (on screen now) and isPopupWindow on Chrome pop-ups. handedOver true means user-opened: operate, not close. Tabs outside the Chrome group are hidden: ask the user to drag one in or open its URL with browser_open. Adds chromeUnavailable if Chrome fails after prior use.",
+        "description": "List this conversation's browser tabs (right panel and Chrome tab group). Returns id, title, url, browser, handedOver, plus shown on built-in tabs (on screen now) and isPopupWindow on Chrome pop-ups. handedOver true means user-opened: operate, not close. Tabs outside the Chrome group are hidden: ask the user to drag one in or open its URL with browser_open. Adds chromeUnavailable if Chrome fails after prior use.",
         "parameters": {
           "type": "object",
           "properties": {

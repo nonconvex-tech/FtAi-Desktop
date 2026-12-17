@@ -75,6 +75,7 @@ export interface FeatureCommand {
   available?(): boolean
 }
 export interface FeatureTab<D = unknown> { id: string; kind: `feature:${string}`; data: D }
+/** 固定使用右栏。'bottom' 仅为兼容旧插件，行为与 'side' 相同。 */
 export type TabSurface = 'side' | 'bottom'
 export interface FeatureSidePanelTab<D = unknown> {
   component: ComponentType<{ tab: FeatureTab<D> }>
@@ -82,6 +83,7 @@ export interface FeatureSidePanelTab<D = unknown> {
   title(tab: FeatureTab<D>): string
   tooltip?(tab: FeatureTab<D>): string
   dimmed?(tab: FeatureTab<D>): boolean
+  /** 新插件使用 ['side']。 */
   surfaces: readonly TabSurface[]
   create: { label(): string; available(): boolean; data(): D }
   shortcutCommand?: string

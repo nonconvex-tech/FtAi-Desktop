@@ -1,6 +1,6 @@
 {
   "name": "@ftai/plugin-terminal-controller",
-  "description": "用户终端：只有界面一半，注册应用里的终端功能（右栏与底部面板的终端标签），由 Rust 宿主组合；后端是 Rust 宿主的核心插件 terminal-controller（remote 命名空间 terminal，按会话 id 归属、不打开会话），边界类型由它生成（src/client/host-types.ts）",
+  "description": "用户终端：只有界面一半，注册应用里的终端功能（右栏终端标签），由 Rust 宿主组合；后端是 Rust 宿主的核心插件 terminal-controller（remote 命名空间 terminal，按会话 id 归属、不打开会话），边界类型由它生成（src/client/host-types.ts）",
   "version": "0.0.0",
   "private": true,
   "license": "MIT",

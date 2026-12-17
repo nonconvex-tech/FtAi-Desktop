@@ -12,8 +12,9 @@ export function usePluginPanels(): AppSidePanel {
   return useMemo(
     () => ({
       scopeKey,
-      openFeatureTab: (featureId, surface, data) =>
-        alive.current && panels.openFeature(featureId, surface, data),
+      // 只在 SDK 边界接收旧位置参数，应用内不再传递面板位置。
+      openFeatureTab: (featureId, surface = 'side', data) =>
+        alive.current && (surface === 'side' || surface === 'bottom') && panels.openFeature(featureId, data),
       updateFeatureTab: (featureId, tabId, update) => {
         if (alive.current) panels.updateFeature(featureId, tabId, update)
       }

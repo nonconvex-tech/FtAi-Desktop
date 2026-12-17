@@ -208,9 +208,8 @@ export const FilePanel = memo(function FilePanel({
     panels.store,
     () => panels.find(tab.id)?.scope.treeOpen ?? false,
   );
-  const contentSide = useStore(panels.store, (s) => s.contentSide);
   const options = useStore(workbench.store, (s) => s.options);
-  const treePosition = resolveTreeSidebarSide(options.fileTreePosition, contentSide);
+  const treePosition = resolveTreeSidebarSide(options.fileTreePosition);
 
   const handleSelect = useCallback(
     (path: string, line?: number) => panels.updateFile(tab.id, path, line),

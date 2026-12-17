@@ -13,7 +13,7 @@ export type KeybindingActionId =
   | "toggleSidebar"
   | "toggleChangeSidebar"
   | "toggleFullView"
-  | "toggleBottomDock"
+  | "focusTerminal"
   | "toggleSettings"
   | "goBack"
   | "goForward"
@@ -44,7 +44,7 @@ export interface KeybindingDefinition {
   id: KeybindingId;
   /** 默认组合键，如 "mod+b" */
   defaultKeys: string;
-  /** 可选的同义/备用默认组合键（如底部面板同时支持 Cmd+J 和 Ctrl+`） */
+  /** 可选的同义/备用默认组合键（如快速唤起终端同时支持 Cmd+J 和 Ctrl+`） */
   aliasKeys?: string[];
   category: KeybindingCategory;
   /** 核心动作的稳定语义键；翻译由消费方完成。 */
@@ -66,8 +66,8 @@ export const CORE_KEYBINDINGS: readonly KeybindingDefinition[] = [
   core("toggleChangeSidebar", "mod+alt+b", "general"),
   // 对标 Codex 的 ⌘⇧F：进入 / 退出完整视图
   core("toggleFullView", "mod+shift+f", "general"),
-  // 展开/收起底部面板：对标 VS Code 常用约定。mac 上默认 ⌘J 且别名支持 ⌃`；Windows/Linux 默认 Ctrl+` 且别名支持 Ctrl+J
-  core("toggleBottomDock", isMac ? "mod+j" : "mod+`", "general", isMac ? ["ctrl+`"] : ["mod+j"]),
+  // 快速唤起终端：保留原有主键和备用键。mac 上默认 ⌘J 且别名支持 ⌃`；Windows/Linux 默认 Ctrl+` 且别名支持 Ctrl+J
+  core("focusTerminal", isMac ? "mod+j" : "mod+`", "general", isMac ? ["ctrl+`"] : ["mod+j"]),
   core("toggleSettings", "mod+,", "general"),
   core("goBack", "mod+[", "general"),
   core("goForward", "mod+]", "general"),

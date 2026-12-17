@@ -31,7 +31,7 @@ async function main() {
   const { app, shell } = context
   await app.foundation.preferences.setLocale('zh-CN')
   // 使用独立本机草稿的聊天作用域；新建菜单与快捷键均走产品面板，不读真实会话。
-  const open = (url: string) => shell.panels.openBrowser('side', undefined, url)
+  const open = (url: string) => shell.panels.openBrowser(undefined, url)
   open(new URL(location.href).searchParams.get('url') ?? 'about:blank')
   shell.panels.toggleFullView()
   function View() {
@@ -40,7 +40,7 @@ async function main() {
     const scope = shell.panels.current()
     const tabs = scope.side.filter(tab => tab.kind === 'browser')
     return <main className="flex h-screen min-h-0 flex-col bg-background text-foreground">
-      <nav className="flex h-8 shrink-0 items-center gap-1 border-b border-border px-2"><TabsBar surface="side" /><span data-e2e-tab-count>{tabs.length}</span></nav>
+      <nav className="flex h-8 shrink-0 items-center gap-1 border-b border-border px-2"><TabsBar /><span data-e2e-tab-count>{tabs.length}</span></nav>
       <PanelWorkspace view={{ key: "browser-proof", component: () => null, context: "chat", toolbar: null }} hidden={false}><div /></PanelWorkspace>
       <BrowserLayer visible />
     </main>

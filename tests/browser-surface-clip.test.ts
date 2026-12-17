@@ -24,7 +24,7 @@ describe('内置浏览器表面圆角与裁剪', () => {
     expect(mask).toEqual({ borderRadius: '0px 0px 4px 0px', clipPath: '' })
   })
 
-  it('左侧分屏常态：仅贴左下角，不生成 clip-path', () => {
+  it('宿主只贴合画布左下角时，不生成 clip-path', () => {
     const mask = resolveBrowserSurfaceMask(
       { left: 256, top: 82, width: 500, height: 714 },
       PAGE,
@@ -42,7 +42,7 @@ describe('内置浏览器表面圆角与裁剪', () => {
     expect(mask).toEqual({ borderRadius: '0px 0px 4px 12px', clipPath: '' })
   })
 
-  it('底部面板展开时上方浏览器未贴底角：不写圆角也不写 clip-path', () => {
+  it('宿主贴住右边缘但未贴合底角时，不写圆角也不写 clip-path', () => {
     const mask = resolveBrowserSurfaceMask(
       { left: 760, top: 82, width: 516, height: 480 },
       PAGE,

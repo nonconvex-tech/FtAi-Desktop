@@ -24,7 +24,7 @@ description: 插件前端的功能定义 FeatureDefinition：所有挂载点的�
 | `description`     | `() => string`                              | 一句话说明，切换语言后会重新调用                                                          |
 | `view?`           | [`FeatureView`](#view)                      | 与聊天并列的页面                                                                          |
 | `settings?`       | [`FeatureSettingsPage`](#settings)          | 插件的设置页，入口在插件详情中                                                            |
-| `sidePanelTab?`   | [`FeatureSidePanelTab`](#sidepaneltab)      | 右侧栏或底部面板中的一种标签                                                              |
+| `sidePanelTab?`   | [`FeatureSidePanelTab`](#sidepaneltab)      | 右侧栏中的一种标签                                                                        |
 | `markdownBlocks?` | [`FeatureMarkdownBlock[]`](#markdownblocks) | 把回复中的代码块显示成组件                                                                |
 | `commands?`       | [`FeatureCommand[]`](#commands)             | 菜单命令和快捷键                                                                          |
 | `slashCommands?`  | [`FeatureSlashCommand[]`](#slashcommands)   | 输入框斜杠菜单中的命令                                                                    |
@@ -92,7 +92,7 @@ description: 插件前端的功能定义 FeatureDefinition：所有挂载点的�
 | `more?`             | `FeatureMoreEntry`                         | 导航栏「更多」菜单中的入口，把页面作为功能页列出。已提供 `rail` 时不生效。2.1.0 起                                  |
 | `sidePanel?`        | `'browser' \| 'tab'`                       | 右侧栏的用法，默认没有右侧栏。只在提供了 `rail` 时生效                                                              |
 | `sidePanelVisible?` | `() => boolean`                            | 返回 `false` 时暂时隐藏右侧栏，标签保持不变，例如让正文占满宽度                                                     |
-| `session?`          | `() => string \| null`                     | 页面托管的会话：主列显示它，右侧栏与底部面板跟着它。返回 `null` 表示此刻没有会话，这时按 `sidePanel` 使用页面自己的右侧栏；结果变化后要调用 `invalidate()`。2.7.0 起 |
+| `session?`          | `() => string \| null`                     | 主列显示页面托管的会话，右侧栏显示该会话的标签。返回 `null` 表示此刻没有会话，这时按 `sidePanel` 使用页面自己的右侧栏；结果变化后要调用 `invalidate()`。2.7.0 起 |
 | `onOpen?`           | `() => void`                               | 通过导航打开页面时（导航栏、前进后退、插件自身的跳转）调用，发生在切换之前。需要每次回到首页时在这里重置状态        |
 | `history?`          | `FeatureViewHistory`                       | 让页面内部的位置进入前进、后退的历史                                                                                |
 | `renderWhenOff?`    | `boolean`                                  | 功能开关关闭时仍由视图自身渲染，不由应用替换为通用关闭页（用于开关仅控制部分能力的常驻功能）                        |
@@ -149,7 +149,7 @@ description: 插件前端的功能定义 FeatureDefinition：所有挂载点的�
 
 ## `sidePanelTab`
 
-`FeatureSidePanelTab<D>` 声明一种可以放在右侧栏或底部面板中的标签，`D` 是标签数据的类型，由插件自行定义。每个功能最多声明一种。组件收到的 `tab` 是 `FeatureTab<D>`，包含 `id`、`kind`（`feature:<功能 id>`）和 `data`。
+`FeatureSidePanelTab<D>` 声明一种右侧栏标签，`D` 是标签数据的类型，由插件自行定义。每个功能最多声明一种。组件收到的 `tab` 是 `FeatureTab<D>`，包含 `id`、`kind`（`feature:<功能 id>`）和 `data`。
 
 | 字段               | 类型                                                                                             | 说明                                                                                    |
 | ------------------ | ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
@@ -158,8 +158,8 @@ description: 插件前端的功能定义 FeatureDefinition：所有挂载点的�
 | `title`            | `(tab) => string`                                                                                | 标签栏上显示的名称                                                                      |
 | `tooltip?`         | `(tab) => string`                                                                                | 悬停提示                                                                                |
 | `dimmed?`          | `(tab) => boolean`                                                                               | 在标签栏上置灰显示，例如终端进程已退出时                                                |
-| `surfaces`         | `readonly ('side' \| 'bottom')[]`                                                                | 可以放置的面板，第一项是默认位置。同时列出两项时，标签才能在面板之间移动                |
-| `create`           | `{ label(): string, available(): boolean, data(): D }`                                           | 新建入口（右侧栏的「＋」菜单和新标签页）。`available` 返回 `false` 时不出现在新建入口中 |
+| `surfaces`         | `readonly TabSurface[]`                                                                          | 推荐 `['side']`。`TabSurface` 保留 `'side'` 和 `'bottom'`，后者仅用于兼容旧插件，映射到右侧栏 |
+| `create`           | `{ label(): string, available(): boolean, data(): D }`                                           | 新建入口（右键点击右侧标签栏的「＋」或使用新标签页工具）。`available` 返回 `false` 时不显示 |
 | `shortcutCommand?` | `string`                                                                                         | 新建入口旁显示的快捷键，值是本功能中某条带 `shortcut` 的命令 id                         |
 | `singleton?`       | `boolean`                                                                                        | 每个会话或固定页面最多打开一个。已打开时，新建入口只切换到该标签                        |
 | `minWidth?`        | `number`                                                                                         | 这个标签处于活动状态时右侧栏的最小宽度（px），不影响用户调整的宽度偏好                  |

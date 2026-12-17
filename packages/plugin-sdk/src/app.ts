@@ -120,7 +120,7 @@ export interface AppSidePanel {
   /** 当前会话或固定视图的标签作用域；不包含应用内部状态。 */
   readonly scopeKey: string | null
   /**
-   * 经注册定义创建并激活功能标签；缺省使用声明的第一个面板。
+   * 经注册定义在右栏创建并激活功能标签；旧版 'bottom' 也映射到右栏。
    * 给了 `data` 时用它建标签，不调 `create.available` 与 `create.data`，用于从别处打开指向具体内容的标签；`singleton` 的标签已有时只激活。
    */
   openFeatureTab(featureId: string, surface?: TabSurface, data?: unknown): boolean

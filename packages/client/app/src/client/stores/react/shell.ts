@@ -81,18 +81,17 @@ export function createShell(application: ReactApplication, features: FeatureHost
     if (store.getState().settingsOpen || store.getState().coreView === 'capabilities' || (features.store.getState().view && !panels.hosting())) return false
     const state = panels.store.getState(), scope = panels.current()
     if (id === panels.mainSessionId()) return !scope.open || !state.fullView || state.mainViewActive
-    const tab = [...scope.side, ...scope.bottom].find(tab => tab.kind === 'sideChat' && application.sideChats.store.getState().tabs.get(tab.id)?.sessionId === id)
-    return !!tab && ((scope.open && scope.sideActive === tab.id && !(state.fullView && state.mainViewActive)) || (scope.bottomOpen && scope.bottomActive === tab.id))
+    const tab = scope.side.find(tab => tab.kind === 'sideChat' && application.sideChats.store.getState().tabs.get(tab.id)?.sessionId === id)
+    return !!tab && scope.open && scope.sideActive === tab.id && !(state.fullView && state.mainViewActive)
   }))
   lifetime.add(store.subscribe(state => { panels.setCoreView(state.coreView); panels.setVisible(!state.settingsOpen && state.coreView !== 'capabilities') }))
   lifetime.add(application.browserRuntime.attachShortcuts((action, tabId) => {
     const found = panels.find(tabId), state = panels.store.getState(), scope = panels.current()
-    if (!found || !state.available || found.key !== state.scopeKey || (found.surface === 'side' ? !scope.open || state.fullView && state.mainViewActive : !scope.bottomOpen)) return
-    panels.focusSurface(found.surface)
-    if (action === 'new-tab') panels.openBrowser(found.surface, tabId)
+    if (!found || !state.available || found.key !== state.scopeKey || !scope.open || (state.fullView && state.mainViewActive)) return
+    if (action === 'new-tab') panels.openBrowser(tabId)
     else if (action === 'reopen-closed-tab') panels.reopen()
-    else if (action === 'previous-tab' || action === 'next-tab') panels.adjacent(action === 'previous-tab' ? -1 : 1, found.surface)
-    else if (action === 'close-other-tabs') panels.close(scope[found.surface].filter(tab => tab.id !== tabId).map(tab => tab.id))
+    else if (action === 'previous-tab' || action === 'next-tab') panels.adjacent(action === 'previous-tab' ? -1 : 1)
+    else if (action === 'close-other-tabs') panels.close(scope.side.filter(tab => tab.id !== tabId).map(tab => tab.id))
     else if (action === 'reload') application.browserRuntime.reload(tabId)
   }))
   let showingScheduledNotice = false
@@ -137,8 +136,7 @@ export function createShell(application: ReactApplication, features: FeatureHost
     if (!chatAvailable()) return
     if (!store.getState().settingsOpen && panels.store.getState().available) {
       const state = panels.store.getState(), scope = panels.current()
-      const focused = state.focusedSurface === 'bottom' && scope.bottomOpen ? 'bottom' : scope.open && !(state.fullView && state.mainViewActive) ? 'side' : scope.bottomOpen ? 'bottom' : null
-      const id = focused === 'side' ? scope.sideActive : focused === 'bottom' ? scope.bottomActive : null
+      const id = scope.open && !(state.fullView && state.mainViewActive) ? scope.sideActive : null
       if (id) { panels.close([id]); return }
     }
     void closeWindow().catch(error => logger.warn('[react:shell] window close failed', error))
@@ -236,11 +234,19 @@ export function createShell(application: ReactApplication, features: FeatureHost
       else openSettings()
     }, undefined, active))
     lifetime.add(application.foundation.keybindings.registerAction('toggleSidebar', () => layout.toggle(), undefined, () => active() && layout.store.getState().available))
-    lifetime.add(application.foundation.keybindings.registerAction('openFileTab', () => { panels.openFile() }, undefined, () => keyboardMainAvailable() && panels.store.getState().bottomAvailable))
-    lifetime.add(application.foundation.keybindings.registerAction('openReview', () => { panels.openReview() }, undefined, () => keyboardMainAvailable() && panels.store.getState().bottomAvailable))
+    lifetime.add(application.foundation.keybindings.registerAction('openFileTab', () => { panels.openFile() }, undefined, () => keyboardMainAvailable() && panels.store.getState().localAvailable))
+    lifetime.add(application.foundation.keybindings.registerAction('openReview', () => { panels.openReview() }, undefined, () => keyboardMainAvailable() && panels.store.getState().localAvailable))
     lifetime.add(application.foundation.keybindings.registerAction('toggleChangeSidebar', panels.toggleSide, undefined, () => keyboardMainAvailable() && panels.store.getState().available))
     lifetime.add(application.foundation.keybindings.registerAction('toggleFullView', panels.toggleFullView, undefined, () => keyboardMainAvailable() && panels.store.getState().available))
-    lifetime.add(application.foundation.keybindings.registerAction('toggleBottomDock', panels.toggleBottom, undefined, () => keyboardMainAvailable() && panels.store.getState().bottomAvailable))
+    const terminalFeature = 'terminal'
+    lifetime.add(application.foundation.keybindings.registerAction('focusTerminal', () => {
+      panels.focusOrOpenFeature(terminalFeature)
+    }, undefined, () => {
+      const { available, localAvailable } = panels.store.getState()
+      if (!keyboardMainAvailable() || !available || !localAvailable) return false
+      const entry = features.registry.store.getState().registrations.find(({ feature }) => feature.id === terminalFeature)
+      return !!entry?.feature.sidePanelTab?.create.available()
+    }))
     lifetime.add(application.foundation.keybindings.registerAction('goBack', history.back, undefined, () => active() && history.store.getState().canGoBack))
     lifetime.add(application.foundation.keybindings.registerAction('goForward', history.forward, undefined, () => active() && history.store.getState().canGoForward))
     lifetime.add(application.foundation.keybindings.registerAction('openSearch', sidebar.openSearch, undefined, chatAvailable))

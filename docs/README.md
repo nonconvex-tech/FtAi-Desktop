@@ -18,7 +18,7 @@
 | 核心功能 | [图表可视化与交互工具](capabilities/visualization.md) | 内联图表、示意图、交互推演与右侧文档/幻灯片批注导出 |
 | 核心功能 | [自选与市场行情](capabilities/market-and-watchlist.md) | A 股自选分组与多布局、K 线与指标详情、市场指数/行业热力与置顶小窗盯盘 |
 | 核心功能 | [代码开发与改动审阅](capabilities/coding-and-git.md) | 项目绑定、审阅面板 Diff 与 Git 操作、工作树并行开发 |
-| 核心功能 | [内置终端](capabilities/terminal.md) | 集成伪终端、多标签与面板拖拽、跨平台 Shell 及与 Agent 执行环境的分工 |
+| 核心功能 | [内置终端](capabilities/terminal.md) | 在右侧面板打开和切换终端标签、跨平台 Shell 及与 Agent 执行环境的分工 |
 | 核心功能 | [Office 文档与 PDF](capabilities/documents.md) | Word、Excel、PPT 与 PDF 的导入、预览、读写编辑及扫描件处理建议 |
 | 核心功能 | [联网搜索与网页读取](capabilities/web-search.md) | 联网搜索开关与账号前提、公开网页读取边界、来源核验及与浏览器对比 |
 | 核心功能 | [内置浏览器与浏览器扩展](capabilities/browser.md) | 内置隔离浏览器与 Chrome 扩展安装、标签页分组隔离、站点授权与停止方式 |

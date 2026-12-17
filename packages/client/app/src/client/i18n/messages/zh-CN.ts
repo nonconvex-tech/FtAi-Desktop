@@ -270,18 +270,12 @@ const zhCN = {
     back: "后退",
     forward: "前进",
   },
-  bottomDock: {
-    label: "底部面板",
-    expand: "展开底部面板",
-    collapse: "收起底部面板",
-    resize: "调整底部面板高度",
-  },
   shortcuts: {
     actions: {
       toggleSidebar: "切换侧边栏",
       toggleChangeSidebar: "显示/隐藏标签页",
       toggleFullView: "进入/退出完整视图",
-      toggleBottomDock: "展开/收起底部面板",
+      focusTerminal: "打开或聚焦终端",
       toggleSettings: "打开/关闭设置",
       goBack: "后退",
       goForward: "前进",
@@ -3516,9 +3510,6 @@ const zhCN = {
         close: "关闭",
         closeOthers: "关闭其他标签页",
         closeRight: "关闭右侧标签页",
-        moveToLeftPane: "移到左侧窗格",
-        moveToRightPane: "移到右侧窗格",
-        moveToBottom: "移到底部面板",
       },
       browser: {
         openRight: "在右侧打开新标签页",
@@ -4131,7 +4122,6 @@ const zhCN = {
     hideTabs: "隐藏标签页",
     enterFullView: "进入完整视图",
     exitFullView: "退出完整视图",
-    swapPanes: "交换左右窗格",
   },
   changes: {
     scope: {

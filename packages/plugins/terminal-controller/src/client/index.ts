@@ -85,7 +85,7 @@ export function apply(ctx: Context) {
       tooltip: ({ data }) =>
         data.exited ? `${data.cwd} · ${messages.t("exitedBadge")}` : data.cwd,
       dimmed: ({ data }) => Boolean(data.exited),
-      surfaces: ["bottom", "side"],
+      surfaces: ["side"],
       shortcutCommand: "new",
       create: {
         label: () => messages.t("label"),

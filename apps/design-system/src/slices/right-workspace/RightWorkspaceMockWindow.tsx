@@ -3,7 +3,6 @@ import {
   IconArrowLeft,
   IconArrowRight,
   IconArrowsDiagonal,
-  IconArrowsLeftRight,
   IconArrowUp,
   IconChevronDown,
   IconChevronLeft,
@@ -20,7 +19,6 @@ import {
   IconGitCompare,
   IconGlobe,
   IconHistory,
-  IconLayoutBottombar,
   IconLayoutSidebarLeftExpand,
   IconLayoutSidebarRight,
   IconMessages,
@@ -152,14 +150,8 @@ export function RightWorkspaceMockWindow({
               </div>
 
               <div className="vrw-panel-controls">
-                <button type="button" className="vrw-win-btn" aria-label="交换分栏">
-                  <IconArrowsLeftRight size={15} stroke={1.7} />
-                </button>
                 <button type="button" className="vrw-win-btn" aria-label="进入完整视图">
                   <IconArrowsDiagonal size={15} stroke={1.7} />
-                </button>
-                <button type="button" className="vrw-win-btn" aria-label="底部终端面板">
-                  <IconLayoutBottombar size={15} stroke={1.7} />
                 </button>
                 <button type="button" className="vrw-win-btn" aria-pressed="true" aria-label="收起右栏">
                   <IconLayoutSidebarRight size={15} stroke={1.7} />

@@ -31,14 +31,12 @@ export async function panelsFixture(
       scopes: {},
       openScopes: [],
       ratio: 0.35,
-      contentSide: 'right' as const,
       skipSideChatConfirmation: false,
       ...saved
     }),
     writeScopes: vi.fn(),
     writeOpenScopes: vi.fn(),
     writeRatio: vi.fn(),
-    writeContentSide: vi.fn(),
     writeSkipSideChatConfirmation: vi.fn()
   }
   const closeWindow = vi.fn(async () => {}),
@@ -58,7 +56,7 @@ export async function panelsFixture(
 export function panelFeature(
   f: Awaited<ReturnType<typeof panelsFixture>>,
   id = 'terminal',
-  surfaces: ('side' | 'bottom')[] = ['side', 'bottom']
+  surfaces: ('side' | 'bottom')[] = ['side']
 ) {
   const dispose = vi.fn(),
     focus = vi.fn()

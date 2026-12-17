@@ -46,6 +46,8 @@ async function buildHarness(): Promise<void> {
     platform: "browser",
     format: "iife",
     target: "chrome120",
+    // 夹具复用 mcp-app-host 的应用信息，和浏览器夹具一样在构建时提供版本号。
+    define: { __APP_VERSION__: JSON.stringify("e2e") },
     plugins: [virtualView],
   });
   await writeFile(

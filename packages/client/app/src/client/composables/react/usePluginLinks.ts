@@ -1,4 +1,5 @@
 import { useCallback } from "react";
+import { pluginWebLink } from "@/lib/plugin-web-link";
 import { useShell } from "./useShell";
 import { useLive } from "./usePluginWorkspace";
 
@@ -9,10 +10,7 @@ export function usePluginOpenInApp() {
   return useCallback(
     async (url: string) => {
       if (!active.current) return;
-      const parsed = new URL(url);
-      if (!["http:", "https:"].includes(parsed.protocol))
-        throw new Error("unsupported_protocol");
-      if (!panels.openBrowser("side", undefined, parsed.href))
+      if (!panels.openBrowser(undefined, pluginWebLink(url)))
         throw new Error("openUnavailable");
     },
     [panels],

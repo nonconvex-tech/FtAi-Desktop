@@ -275,18 +275,12 @@ const enUS = {
     back: "Go back",
     forward: "Go forward",
   },
-  bottomDock: {
-    label: "Bottom panel",
-    expand: "Open bottom panel",
-    collapse: "Close bottom panel",
-    resize: "Resize the bottom panel",
-  },
   shortcuts: {
     actions: {
       toggleSidebar: "Toggle sidebar",
       toggleChangeSidebar: "Show/hide tabs",
       toggleFullView: "Toggle full view",
-      toggleBottomDock: "Toggle bottom panel",
+      focusTerminal: "Open or focus terminal",
       toggleSettings: "Open/close settings",
       goBack: "Go back",
       goForward: "Go forward",
@@ -3528,9 +3522,6 @@ const enUS = {
         close: "Close",
         closeOthers: "Close Other Tabs",
         closeRight: "Close Tabs to the Right",
-        moveToLeftPane: "Move to Left Pane",
-        moveToRightPane: "Move to Right Pane",
-        moveToBottom: "Move to Bottom Panel",
       },
       browser: {
         openRight: "Open New Tab to the Right",
@@ -4144,7 +4135,6 @@ const enUS = {
     hideTabs: "Hide tabs",
     enterFullView: "Enter full view",
     exitFullView: "Exit full view",
-    swapPanes: "Swap left and right panes",
   },
   changes: {
     scope: {
