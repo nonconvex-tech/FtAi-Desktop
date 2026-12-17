@@ -15,7 +15,7 @@ import type { FileAttachmentRef, ImageAttachmentRef } from './attachments.ts'
 import type {
   FileRef, GenerateRequest, InputModality, LlmCallAdapterDefaults, LlmCallConfig, LlmConfigurableProvider, LlmDiscoveredModel,
   LlmImageRequestPricing, LlmModelContext, LlmModelDiscoveryRequest, LlmModelInfo, LlmProviderInfo, LlmStreamRequest, RequestMessage,
-  ResolvedRetryPolicy, RouteCredentials, RouteDeclaration,
+  ProviderErrorDetails, ResolvedRetryPolicy, RouteCredentials, RouteDeclaration,
 } from './generated.ts'
 
 /** 一次失败的事实：稳定的错误码（如 `AUTH`、`RATE_LIMIT`）与说明。 */
@@ -23,6 +23,7 @@ export interface LlmFailure {
   readonly message: string
   readonly code: string
   readonly status?: number
+  readonly providerError?: ProviderErrorDetails
   readonly providerRetryAfterMs?: number
   readonly requestId?: string
   readonly offloadImages?: number

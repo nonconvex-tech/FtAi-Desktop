@@ -123,12 +123,13 @@ const EFFORTS: [&str; 4] = ["low", "medium", "high", "xhigh"];
 const DEFAULT_EFFORT: &str = "medium";
 /// 网关后面挂着多家上游，Chat Completions 按网关接受的格式发：系统提示用 system 角色、不带 store、长度字段用
 /// max_tokens、推理强度放顶层（同 0.12 的 GATEWAY_COMPLETIONS_COMPAT）。
-pub const GATEWAY_COMPAT: CompletionsCompat = CompletionsCompat {
-    supports_developer_role: false,
-    supports_store: false,
-    max_tokens_field: MaxTokensField::MaxTokens,
-    supports_reasoning_effort: true,
-};
+pub const GATEWAY_COMPAT: ftai_ext::ModelCompat =
+    ftai_ext::ModelCompat::Completions(CompletionsCompat {
+        supports_developer_role: false,
+        supports_store: false,
+        max_tokens_field: MaxTokensField::MaxTokens,
+        supports_reasoning_effort: true,
+    });
 
 /// 模型选择器里的名字。
 pub fn display_name(route: &str) -> &'static str {

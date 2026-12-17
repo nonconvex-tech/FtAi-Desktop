@@ -1,15 +1,21 @@
 //! OpenAI Responses（`POST {baseUrl}/responses`）。支持 Responses API 的托管或自定义模型走它。
-//! 请求体与流式输出的解读照 pi-ai 1.1.0 的 openai-responses（`buildParams`、`convertResponsesMessages`、
-//! `processResponsesStream`），按我们的网关用到的部分实现：不存储（`store: false`），推理要回加密内容，
+//! 未声明能力的路由沿用 pi-ai 1.1.0 的请求格式。所有路由都不存储（`store: false`），推理要回加密内容，
 //! 续聊同一个模型时把推理项、正文的消息 id 与工具调用的 item id 原样写回，这样上游能接着用推理。
 //! 会话 id 作提示缓存的键（`prompt_cache_key`）与会话亲和的请求头，同一会话的请求落到同一处缓存。
 //!
 //! 重放签名的形状同 0.12 写下的会话：推理块的签名是整个 reasoning 项的 JSON（`JSON.stringify(item)`，键序保持服务端的），
 //! 正文块的签名是 `{"v":1,"id":…,"phase":…}`，工具调用的 id 是 `call_id|item_id`。
+//! 命名空间工具额外在已有的工具块签名中记录 `{namespace, name}`，普通函数仍不写签名。
 
-use std::collections::{BTreeMap, HashMap};
+mod tools;
 
+use std::collections::HashMap;
+
+use ftai_ext::{ModelCompat, ResponsesCompat, ResponsesInstructions, ResponsesTools};
 use serde_json::{Map, Value, json};
+
+use tools::Bindings;
+pub(crate) use tools::FunctionName;
 
 use crate::Request;
 use crate::context::{
@@ -93,14 +99,25 @@ fn text_signature(id: &str, phase: Option<&str>) -> String {
     Value::Object(payload).to_string()
 }
 
-/// 转换后的历史变成 Responses 的 `input`。
-fn input(request: &Request) -> Vec<Value> {
-    let target = Target {
-        api: request.model.api.as_str(),
-        provider: &request.provider,
-        model: &request.model.id,
-    };
-    // 网关不接受历史中段的 system：全部并进开头那条（pi-ai 的 collapseSystemMessages），推理模型用 developer 角色
+fn compat(request: &Request) -> ResponsesCompat {
+    if let Some(ModelCompat::Responses(compat)) = request.model.compat {
+        return compat;
+    }
+    // 仅未声明能力的旧路由沿用历史启发式。显式的指令格式与推理档位无关。
+    ResponsesCompat {
+        instructions: if request.model.reasoning_efforts.is_empty() {
+            ResponsesInstructions::System
+        } else {
+            ResponsesInstructions::Developer
+        },
+        tools: ResponsesTools::Function,
+        supports_max_output_tokens: true,
+        supports_temperature: true,
+    }
+}
+
+/// 不论指令的放置方式，应用提示和历史里的 system 都按原顺序合并一次。
+fn instructions(request: &Request) -> String {
     let mut system: Vec<&str> = Vec::new();
     if !request.context.system_prompt.is_empty() {
         system.push(&request.context.system_prompt);
@@ -112,6 +129,16 @@ fn input(request: &Request) -> Vec<Value> {
             system.push(text);
         }
     }
+    system.join("\n\n")
+}
+
+/// 在指令与工具声明之后追加完整的会话历史。
+fn append_history(request: &Request, items: &mut Vec<Value>) {
+    let target = Target {
+        api: request.model.api.as_str(),
+        provider: &request.provider,
+        model: &request.model.id,
+    };
     let history: Vec<Message> = request
         .context
         .messages
@@ -123,16 +150,6 @@ fn input(request: &Request) -> Vec<Value> {
         normalize_tool_call_id(id, &target, source)
     });
 
-    let mut items: Vec<Value> = Vec::new();
-    let system = system.join("\n\n");
-    if !system.is_empty() {
-        let role = if request.model.reasoning_efforts.is_empty() {
-            "system"
-        } else {
-            "developer"
-        };
-        items.push(json!({ "role": role, "content": system }));
-    }
     // 正文没有签名时的消息 id 按消息序号编（pi-ai 的 msgIndex）：没有产出任何项的回复不占序号
     let mut message_index = 0;
     for message in history {
@@ -213,7 +230,7 @@ fn input(request: &Request) -> Vec<Value> {
                             id,
                             name,
                             arguments,
-                            ..
+                            signature,
                         } => {
                             let mut parts = id.split('|');
                             let call_id = parts.next().unwrap_or_default();
@@ -227,7 +244,16 @@ fn input(request: &Request) -> Vec<Value> {
                                 item.insert("id".into(), item_id.into());
                             }
                             item.insert("call_id".into(), call_id.into());
-                            item.insert("name".into(), name.into());
+                            // transform 已剥离跨模型签名。旧会话没有签名，仍按原来的普通函数重放。
+                            if let Some(function) = signature
+                                .as_deref()
+                                .and_then(|s| serde_json::from_str::<FunctionName>(s).ok())
+                            {
+                                item.insert("namespace".into(), function.namespace.into());
+                                item.insert("name".into(), function.name.into());
+                            } else {
+                                item.insert("name".into(), name.into());
+                            }
                             item.insert(
                                 "arguments".into(),
                                 reserialize_arguments(&arguments).into(),
@@ -242,43 +268,47 @@ fn input(request: &Request) -> Vec<Value> {
             message_index += 1;
         }
     }
-    items
 }
 
-/// 请求体，字段顺序同 pi-ai 的 buildParams。
+/// 现有路由保留 pi-ai 的字段顺序。先确定指令和工具的位置，再装配 input，不改写已生成的请求。
 pub(crate) fn body(request: &Request, max_tokens: u32) -> Value {
-    let mut body = json!({
-        "model": request.model.id,
-        "input": input(request),
-        "stream": true,
-    });
+    let compat = compat(request);
+    let mut body = json!({ "model": request.model.id });
+    let mut items = Vec::new();
+    let system = instructions(request);
+    if !system.is_empty() {
+        match compat.instructions {
+            ResponsesInstructions::Instructions => body["instructions"] = system.into(),
+            role => items.push(json!({ "role": role, "content": system })),
+        }
+    }
+    let tools = tools::declarations(&request.context.tools, compat.tools);
+    let top_level_tools = if tools.is_empty() {
+        None
+    } else if compat.tools == ResponsesTools::AdditionalTools {
+        items.push(json!({"type":"additional_tools", "tools":tools}));
+        None
+    } else {
+        Some(tools)
+    };
+    append_history(request, &mut items);
+    body["input"] = items.into();
+    body["stream"] = true.into();
     if let Some(session_id) = &request.session_id {
         let key: String = session_id.chars().take(PROMPT_CACHE_KEY_MAX).collect();
         body["prompt_cache_key"] = key.into();
     }
     body["store"] = false.into();
-    body["max_output_tokens"] = max_tokens.max(MIN_OUTPUT_TOKENS).into();
-    if let Some(temperature) = request.temperature {
+    if compat.supports_max_output_tokens {
+        body["max_output_tokens"] = max_tokens.max(MIN_OUTPUT_TOKENS).into();
+    }
+    if compat.supports_temperature
+        && let Some(temperature) = request.temperature
+    {
         body["temperature"] = temperature.into();
     }
-    if !request.context.tools.is_empty() {
-        // Responses API 的 function tool 默认 strict=true；显式传 strict=false（同 pi-ai 与 Codex），
-        // 避免带可选参数的工具被强行要求填满全部属性。
-        body["tools"] = request
-            .context
-            .tools
-            .iter()
-            .map(|tool| {
-                json!({
-                    "type": "function",
-                    "name": tool.name,
-                    "description": tool.description,
-                    "parameters": tool.parameters(),
-                    "strict": false,
-                })
-            })
-            .collect::<Vec<_>>()
-            .into();
+    if let Some(tools) = top_level_tools {
+        body["tools"] = tools.into();
     }
     if !request.model.reasoning_efforts.is_empty()
         && let Some(effort) = &request.reasoning_effort
@@ -306,19 +336,9 @@ pub(crate) fn session_headers(request: &Request, base_url: &str) -> Vec<(&'stati
 
 /// 输出项所在的块。
 enum Slot {
-    Reasoning {
-        index: usize,
-        text: String,
-    },
-    Text {
-        index: usize,
-    },
-    ToolCall {
-        index: usize,
-        id: String,
-        name: String,
-        partial: String,
-    },
+    Reasoning { index: usize, text: String },
+    Text { index: usize },
+    ToolCall(tools::Call),
 }
 
 /// 逐个事件的解读状态。
@@ -327,20 +347,27 @@ pub(crate) struct ResponsesDecoder {
     next_index: usize,
     /// 按服务端的 `output_index`。
     slots: HashMap<u64, Slot>,
-    /// 定稿的推理项：块序号与签名（终态事件里补齐加密内容时要改写）。
-    reasoning: BTreeMap<usize, (String, Value)>,
+    /// 只保留尚待补密文的项，按服务端 item id 匹配，不按终态数组的位置猜测。
+    reasoning: HashMap<String, (usize, Value)>,
     response_id: Option<String>,
     usage: Option<Usage>,
     /// 终态事件给出的结束原因；None 表示还没收到终态事件。
-    status: Option<Result<FinishReason, String>>,
-    tool_calls: usize,
+    status: Option<Result<FinishReason, LlmError>>,
+    bindings: Bindings,
+    calls: Vec<tools::Call>,
     unfinished_calls: usize,
-    any_content: bool,
-    /// 至少收到过一段非空白可见正文或工具调用（纯思考块不算）。
+    /// 至少收到过一段非空白可见正文（纯思考块不算）。
     has_output: bool,
 }
 
 impl ResponsesDecoder {
+    pub(crate) fn for_request(request: &Request) -> Result<Self, LlmError> {
+        Ok(Self {
+            bindings: Bindings::new(&request.context.tools, compat(request).tools)?,
+            ..Self::default()
+        })
+    }
+
     fn allocate(&mut self, kind: BlockKind, out: &mut Pending) -> usize {
         let index = self.next_index;
         self.next_index += 1;
@@ -358,18 +385,11 @@ impl ResponsesDecoder {
                 index: self.allocate(BlockKind::Text, out),
             },
             Some("function_call") => {
-                self.tool_calls += 1;
                 self.unfinished_calls += 1;
-                Slot::ToolCall {
-                    index: self.allocate(BlockKind::ToolCall, out),
-                    id: format!(
-                        "{}|{}",
-                        item["call_id"].as_str().unwrap_or_default(),
-                        item["id"].as_str().unwrap_or_default()
-                    ),
-                    name: item["name"].as_str().unwrap_or_default().to_owned(),
-                    partial: item["arguments"].as_str().unwrap_or_default().to_owned(),
-                }
+                Slot::ToolCall(tools::Call::new(
+                    self.allocate(BlockKind::ToolCall, out),
+                    item,
+                ))
             }
             _ => return,
         };
@@ -379,7 +399,6 @@ impl ResponsesDecoder {
     fn reasoning_delta(&mut self, output_index: u64, delta: &str, out: &mut Pending) {
         if let Some(Slot::Reasoning { index, text }) = self.slots.get_mut(&output_index) {
             text.push_str(delta);
-            self.any_content = true;
             out.push_back(Ok(StreamEvent::ReasoningDelta {
                 index: *index,
                 text: delta.to_owned(),
@@ -411,11 +430,11 @@ impl ResponsesDecoder {
                     .into_iter()
                     .find(|text| !text.is_empty())
                     .unwrap_or_default();
-                if !text.is_empty() {
-                    self.any_content = true;
+                if let Some(id) = non_blank(&item["id"])
+                    && non_blank(&item["encrypted_content"]).is_none()
+                {
+                    self.reasoning.insert(id.to_owned(), (index, item.clone()));
                 }
-                self.reasoning
-                    .insert(index, (item.to_string(), item.clone()));
                 out.push_back(Ok(StreamEvent::BlockEnd {
                     index,
                     text: Some(text),
@@ -435,12 +454,7 @@ impl ResponsesDecoder {
                         }
                     })
                     .collect();
-                if !text.is_empty() {
-                    self.any_content = true;
-                    if !text.trim().is_empty() {
-                        self.has_output = true;
-                    }
-                }
+                self.has_output |= !text.trim().is_empty();
                 let signature = text_signature(
                     item["id"].as_str().unwrap_or_default(),
                     item["phase"].as_str(),
@@ -451,60 +465,75 @@ impl ResponsesDecoder {
                     signature: Some(signature),
                 }));
             }
-            Slot::ToolCall {
-                index,
-                id,
-                name,
-                partial,
-            } => {
+            Slot::ToolCall(mut call) => {
+                // 截断的调用也可能收到 done。先暂存，只有整轮成功才允许派发。
+                if !call.complete(item) {
+                    return;
+                }
+                if let Some(arguments) = non_blank(&item["arguments"]) {
+                    arguments.clone_into(&mut call.arguments);
+                }
                 self.unfinished_calls -= 1;
-                self.any_content = true;
-                self.has_output = true;
-                let arguments = item["arguments"]
-                    .as_str()
-                    .filter(|arguments| !arguments.is_empty())
-                    .map_or(partial, str::to_owned);
-                let arguments = if arguments.trim().is_empty() {
-                    "{}".to_owned()
-                } else {
-                    arguments
-                };
-                out.push_back(Ok(StreamEvent::ToolCall {
-                    index,
-                    id,
-                    name,
-                    arguments,
-                    signature: None,
-                }));
+                self.calls.push(call);
             }
         }
     }
 
-    /// 终态事件（completed、incomplete）：用量、结束原因，补齐只在终态里给出的加密推理内容。
-    fn finalize(&mut self, response: &Value, out: &mut Pending) {
+    fn finish_output(
+        &mut self,
+        kind: &str,
+        response: &Value,
+        out: &mut Pending,
+    ) -> Result<FinishReason, LlmError> {
+        let reason = terminal_reason(kind, response)?;
+        // 推理可能耗尽整个预算，工具也可能停在半截。让 Agent 按截断收尾，不用原预算重试。
+        if reason == FinishReason::MaxTokens {
+            return Ok(reason);
+        }
+        if self.unfinished_calls > 0 {
+            return Err(LlmError::new(
+                ErrorCode::Transport,
+                "OpenAI Responses stream completed with an unfinished tool call",
+            ));
+        }
+        let calls = tools::finish_calls(std::mem::take(&mut self.calls), response, &self.bindings)?;
+        if !calls.is_empty() {
+            out.extend(calls.into_iter().map(Ok));
+            Ok(FinishReason::ToolCalls)
+        } else if self.has_output {
+            Ok(FinishReason::Stop)
+        } else {
+            Err(LlmError::new(
+                ErrorCode::EmptyResponse,
+                "empty response (no visible output or tool calls)",
+            ))
+        }
+    }
+
+    /// 先收齐签名和用量，再报告终态。失败和截断也可能有实际用量。
+    fn finalize(&mut self, kind: &str, event: &Value, out: &mut Pending) {
+        let response = &event["response"];
         if let Some(id) = response["id"].as_str() {
             self.response_id = Some(id.to_owned());
         }
+        // 部分网关把请求 ID、等待时间放在事件信封而非内部 response 上。
+        self.status = Some(self.finish_output(kind, response, out).map_err(|error| {
+            error.with_response_meta(
+                event["request_id"].as_str(),
+                event["retry_after_ms"].as_u64(),
+            )
+        }));
         for item in response["output"].as_array().into_iter().flatten() {
-            let Some(encrypted) = item
-                .get("encrypted_content")
-                .filter(|value| value.is_string())
-            else {
-                continue;
-            };
-            if item["type"] != "reasoning" {
-                continue;
-            }
-            for (index, (signature, stored)) in &mut self.reasoning {
-                if stored["id"] != item["id"] || stored.get("encrypted_content").is_some() {
-                    continue;
-                }
-                stored["encrypted_content"] = encrypted.clone();
-                *signature = stored.to_string();
+            if item["type"] == "reasoning"
+                && let Some(id) = non_blank(&item["id"])
+                && let Some(encrypted) = non_blank(&item["encrypted_content"])
+                && let Some((index, mut stored)) = self.reasoning.remove(id)
+            {
+                stored["encrypted_content"] = encrypted.into();
                 out.push_back(Ok(StreamEvent::BlockEnd {
-                    index: *index,
+                    index,
                     text: None,
-                    signature: Some(signature.clone()),
+                    signature: Some(stored.to_string()),
                 }));
             }
         }
@@ -521,22 +550,53 @@ impl ResponsesDecoder {
                 total_tokens: number("/total_tokens"),
             });
         }
-        let status = response["status"].as_str();
-        let incomplete = response
-            .pointer("/incomplete_details/reason")
-            .and_then(Value::as_str);
-        self.status = Some(match status {
-            None | Some("completed" | "in_progress" | "queued") => Ok(FinishReason::Stop),
-            Some("incomplete") if incomplete == Some("max_output_tokens") => {
-                Ok(FinishReason::MaxTokens)
-            }
-            Some("incomplete") => Err(incomplete.map_or_else(
-                || "Response incomplete without a provider reason".to_owned(),
-                |reason| format!("Response incomplete: {reason}"),
-            )),
-            Some(other) => Err(format!("Response {other}")),
-        });
     }
+}
+
+fn non_blank(value: &Value) -> Option<&str> {
+    value.as_str().filter(|s| !s.trim().is_empty())
+}
+
+fn completed_status(value: &Value) -> bool {
+    value
+        .get("status")
+        .is_none_or(|status| status == "completed")
+}
+
+/// 部分兼容服务省略内层 status。成功必须有 completed 事件且没有相反证据，
+/// 尤其不能把带完整工具项的 incomplete 误升格为 ToolCalls。
+fn terminal_reason(kind: &str, response: &Value) -> Result<FinishReason, LlmError> {
+    if !response["error"].is_null() {
+        return Err(LlmError::from_stream(response));
+    }
+    let reason = response
+        .pointer("/incomplete_details/reason")
+        .and_then(Value::as_str);
+    if kind == "response.failed" || !response.is_object() {
+        return Err(LlmError::new(
+            ErrorCode::Other,
+            "Response failed without error details",
+        ));
+    }
+    if kind == "response.incomplete" || response["status"] == "incomplete" || reason.is_some() {
+        return match reason {
+            Some("max_output_tokens") => Ok(FinishReason::MaxTokens),
+            _ => Err(LlmError::new(
+                ErrorCode::Other,
+                crate::provider_error::redact(&format!(
+                    "Response incomplete: {}",
+                    reason.unwrap_or("unknown")
+                )),
+            )),
+        };
+    }
+    if !completed_status(response) {
+        return Err(LlmError::new(
+            ErrorCode::Other,
+            "Conflicting terminal response status",
+        ));
+    }
+    Ok(FinishReason::Stop)
 }
 
 impl Decoder for ResponsesDecoder {
@@ -564,7 +624,6 @@ impl Decoder for ResponsesDecoder {
             }
             "response.output_text.delta" | "response.refusal.delta" => {
                 if let Some(Slot::Text { index }) = self.slots.get(&output_index) {
-                    self.any_content = true;
                     if !delta.trim().is_empty() {
                         self.has_output = true;
                     }
@@ -575,69 +634,32 @@ impl Decoder for ResponsesDecoder {
                 }
             }
             "response.function_call_arguments.delta" => {
-                if let Some(Slot::ToolCall {
-                    index,
-                    id,
-                    name,
-                    partial,
-                }) = self.slots.get_mut(&output_index)
-                {
-                    partial.push_str(delta);
-                    out.push_back(Ok(StreamEvent::ToolCallDelta {
-                        index: *index,
-                        id: id.clone(),
-                        name: name.clone(),
-                        arguments_delta: delta.to_owned(),
-                    }));
+                if let Some(Slot::ToolCall(call)) = self.slots.get_mut(&output_index) {
+                    call.arguments.push_str(delta);
+                    out.push_back(Ok(call.delta(&self.bindings, delta)));
                 }
             }
             "response.function_call_arguments.done" => {
-                if let Some(Slot::ToolCall {
-                    index,
-                    id,
-                    name,
-                    partial,
-                }) = self.slots.get_mut(&output_index)
+                if let Some(Slot::ToolCall(call)) = self.slots.get_mut(&output_index)
                     && let Some(arguments) = event["arguments"].as_str()
                 {
                     // 定稿比增量多出来的部分也作为增量给出（同 pi-ai）；对不上时只换定稿，不补增量
-                    if let Some(rest) = arguments.strip_prefix(partial.as_str())
+                    if let Some(rest) = arguments.strip_prefix(call.arguments.as_str())
                         && !rest.is_empty()
                     {
-                        out.push_back(Ok(StreamEvent::ToolCallDelta {
-                            index: *index,
-                            id: id.clone(),
-                            name: name.clone(),
-                            arguments_delta: rest.to_owned(),
-                        }));
+                        out.push_back(Ok(call.delta(&self.bindings, rest)));
                     }
-                    *partial = arguments.to_owned();
+                    arguments.clone_into(&mut call.arguments);
                 }
             }
             "response.output_item.done" => self.item_done(output_index, &event["item"], out),
-            "response.completed" | "response.incomplete" => {
-                self.finalize(&event["response"], out);
+            kind @ ("response.completed" | "response.incomplete" | "response.failed") => {
+                self.finalize(kind, &event, out);
+                // Responses 不要求 [DONE]。继续读会把终态之后的断连当成可重试故障。
+                return Flow::End;
             }
             "error" => {
                 out.push_back(Err(LlmError::from_stream(&event)));
-                return Flow::Stop;
-            }
-            "response.failed" => {
-                let response = &event["response"];
-                let error = if response.get("error").is_some_and(Value::is_object) {
-                    LlmError::from_stream(response)
-                } else if let Some(reason) = response
-                    .pointer("/incomplete_details/reason")
-                    .and_then(Value::as_str)
-                {
-                    LlmError::new(ErrorCode::Other, format!("incomplete: {reason}"))
-                } else {
-                    LlmError::new(
-                        ErrorCode::Other,
-                        "Unknown error (no error details in response)",
-                    )
-                };
-                out.push_back(Err(error));
                 return Flow::Stop;
             }
             _ => {}
@@ -657,26 +679,7 @@ impl Decoder for ResponsesDecoder {
                 ErrorCode::Transport,
                 "OpenAI Responses stream ended before a terminal response event",
             )),
-            Some(Err(message)) => Err(LlmError::new(ErrorCode::Other, message)),
-            Some(Ok(_)) if self.unfinished_calls > 0 => Err(LlmError::new(
-                ErrorCode::Transport,
-                "OpenAI Responses stream completed with an unfinished tool call",
-            )),
-            Some(Ok(_)) if !self.any_content => {
-                Err(LlmError::new(ErrorCode::EmptyResponse, "empty response"))
-            }
-            // 非 max_tokens 结束却只有思考块或空白正文、没有任何可见输出或工具调用：
-            // 归为可重试的 EmptyResponse，避免整轮静默结束。
-            Some(Ok(reason)) if reason != FinishReason::MaxTokens && !self.has_output => {
-                Err(LlmError::new(
-                    ErrorCode::EmptyResponse,
-                    "empty response (no visible output or tool calls)",
-                ))
-            }
-            // 有工具调用时按工具调用结束（同 pi-ai 把 stop 改成 toolUse）
-            Some(Ok(FinishReason::Stop)) if self.tool_calls > 0 => {
-                Ok(StreamEvent::Finish(FinishReason::ToolCalls))
-            }
+            Some(Err(error)) => Err(error),
             Some(Ok(reason)) => Ok(StreamEvent::Finish(reason)),
         });
     }

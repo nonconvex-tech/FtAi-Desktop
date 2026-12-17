@@ -1,4 +1,4 @@
-//! 服务商返回的失败：解析错误体，再按 HTTP 状态与服务商写在错误体里的类别字段分类。三种协议共用。
+//! 服务商返回的失败：解析错误体，再按 HTTP 状态与服务商写在错误体里的类别字段分类。各协议共用。
 //!
 //! 分类看两样有约定的信息：HTTP 状态码，和服务商在错误体里给的类别字段（OpenAI 的 `error.code`/`type`、Anthropic 的
 //! `error.type`、Google 的 `error.status` 与 `details`）。流已经开始后才报的错没有 HTTP 状态，按类别字段对应的状态分类。
@@ -6,7 +6,7 @@
 //! （以 400 返回）。只看主错误：OpenRouter 把上游的错误体放在 `error.metadata.raw`，主错误取那一份；它的
 //! `previous_errors` 是换到这家之前别家的失败，与这次失败无关，不参与。
 //!
-//! 失败里留下服务商给的错误说明（脱敏、限长），完整的响应体只记进宿主日志。
+//! 只保留脱敏、限长的说明和诊断字段。失败的响应体可能回显请求、凭据或推理内容，不整份记入日志。
 
 use std::sync::LazyLock;
 
@@ -14,6 +14,7 @@ use regex::Regex;
 use serde_json::Value;
 
 use crate::error::{ErrorCode, LlmError, is_context_overflow};
+use ftai_ext::ProviderErrorDetails;
 
 /// 失败里错误说明的最大字符数。
 const MAX_MESSAGE_CHARS: usize = 4_000;
@@ -27,7 +28,8 @@ struct ProviderError {
     markers: Vec<String>,
     /// 错误体自己写的状态码（OpenRouter、Google 的数字 `code`，LiteLLM 一类写成字符串）。
     status: Option<u16>,
-    /// Google `RetryInfo` 的 `retryDelay`：服务端建议等待的毫秒数。
+    details: ProviderErrorDetails,
+    /// 错误体或 Google `RetryInfo` 的 `retryDelay`：服务端建议等待的毫秒数。
     retry_after_ms: Option<u64>,
     /// Google `QuotaFailure` 里有按天计的配额。按天的配额也会带一个几十秒的 `retryDelay`，但等这么久不会恢复。
     daily_quota: bool,
@@ -52,20 +54,30 @@ fn parse(body: &Value) -> ProviderError {
         }
         other => other,
     };
-    let error = match body.get("error") {
-        Some(Value::String(message)) => {
-            return ProviderError {
-                message: non_empty(message),
-                ..ProviderError::default()
-            };
-        }
-        Some(error) if error.is_object() => error,
-        _ => body,
-    };
+    let error = body
+        .get("error")
+        .filter(|error| error.is_object())
+        .unwrap_or(body);
     let text = |key: &str| error.get(key).and_then(Value::as_str).and_then(non_empty);
+    let field = |key: &str| error.get(key).or_else(|| body.get(key));
     let mut parsed = ProviderError {
-        message: text("message").or_else(|| text("detail")),
-        markers: ["type", "code", "status"]
+        message: text("message")
+            .or_else(|| text("detail"))
+            .or_else(|| text("error")),
+        details: ProviderErrorDetails {
+            code: error.get("code").and_then(|value| match value {
+                Value::Number(n) => Some(n.to_string()),
+                Value::String(code) => diagnostic(code),
+                _ => None,
+            }),
+            param: text("param").as_deref().and_then(diagnostic),
+            request_id: field("request_id")
+                .and_then(Value::as_str)
+                .and_then(diagnostic),
+        },
+        retry_after_ms: field("retry_after_ms").and_then(Value::as_u64),
+        // 流内错误常有笼统的 type 和更具体的 code，后者优先；实际 HTTP 状态仍优先于推断值。
+        markers: ["code", "type", "status"]
             .into_iter()
             .filter_map(text)
             .collect(),
@@ -109,6 +121,11 @@ fn parse(body: &Value) -> ProviderError {
             message: upstream.message.or(parsed.message),
             markers: upstream.markers.into_iter().chain(parsed.markers).collect(),
             status: parsed.status.or(upstream.status),
+            details: ProviderErrorDetails {
+                code: upstream.details.code.or(parsed.details.code),
+                param: upstream.details.param.or(parsed.details.param),
+                request_id: parsed.details.request_id.or(upstream.details.request_id),
+            },
             retry_after_ms: upstream.retry_after_ms.or(parsed.retry_after_ms),
             daily_quota: upstream.daily_quota || parsed.daily_quota,
         };
@@ -155,9 +172,25 @@ fn marker_status(marker: &str) -> Option<u16> {
         "timeout_error" => 504,
         "overloaded_error" => 529,
         // OpenAI
-        "context_length_exceeded" => 400,
+        "context_length_exceeded"
+        | "unsupported_parameter"
+        | "unsupported_value"
+        | "invalid_parameter"
+        | "invalid_value"
+        | "missing_required_parameter" => 400,
+        "model_not_found" | "model_decommissioned" | "model_retired" => 404,
         "rate_limit_exceeded" | "insufficient_quota" => 429,
         "server_error" => 500,
+        // Responses 流内只给错误码时，按公开协议映射为与 HTTP 失败相同的分类。
+        // 这里只决定是否可重试，授权、账号和额度恢复动作由注册方处理。
+        "subscription_sharing_unsupported_capability" => 400,
+        "subscription_sharing_invalid_user" => 401,
+        "subscription_sharing_user_not_eligible"
+        | "subscription_sharing_route_not_supported"
+        | "chatpass_v2_scope_not_authorized"
+        | "chatpass_v2_invalid_authorization_context" => 403,
+        "subscription_sharing_usage_limit_exceeded" => 429,
+        "subscription_sharing_usage_unavailable" | "subscription_sharing_user_unavailable" => 503,
         // Google
         "INVALID_ARGUMENT" | "FAILED_PRECONDITION" => 400,
         "UNAUTHENTICATED" => 401,
@@ -183,8 +216,14 @@ fn code(status: Option<u16>, error: &ProviderError, message: &str) -> ErrorCode 
         _ if error.has("upstream_websocket_closed") => ErrorCode::Transport,
         Some(401 | 403) => ErrorCode::Auth,
         Some(402) => ErrorCode::Quota,
-        // OpenAI 的余额不足与 Google 按天计的配额都以 429 返回，等一会儿不会恢复
-        Some(429) if error.has("insufficient_quota") || error.daily_quota => ErrorCode::Quota,
+        // 明确的用量上限优先于笼统的 rate_limit_error；流内失败也可能只有 code，没有状态码。
+        Some(429)
+            if error.has("subscription_sharing_usage_limit_exceeded")
+                || error.has("insufficient_quota")
+                || error.daily_quota =>
+        {
+            ErrorCode::Quota
+        }
         Some(429) => ErrorCode::RateLimit,
         _ if model_unavailable(status, error, message) => ErrorCode::ModelUnavailable,
         Some(400 | 413 | 422) | None if overflow() => ErrorCode::ContextWindowExceeded,
@@ -227,7 +266,7 @@ fn model_unavailable(status: Option<u16>, error: &ProviderError, message: &str) 
 }
 
 /// 错误说明里常见的凭据换成占位（与界面语言无关）。
-fn redact(message: &str) -> String {
+pub(crate) fn redact(message: &str) -> String {
     static SECRETS: LazyLock<[(Regex, &str); 3]> = LazyLock::new(|| {
         let regex = |pattern: &str| Regex::new(pattern).expect("secret pattern");
         [
@@ -255,6 +294,19 @@ fn redact(message: &str) -> String {
     message
 }
 
+fn diagnostic(value: &str) -> Option<String> {
+    // code / param / request_id 都是标识符，不接收多行内容或可能回显的凭据。
+    let value = value.trim();
+    (!value.is_empty()
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_:.[]/".contains(&b))
+        && !value.starts_with("eyJ")
+        && !value.starts_with("sk-")
+        && redact(value) == value)
+        .then(|| value.to_owned())
+}
+
 fn failure(
     http_status: Option<u16>,
     error: ProviderError,
@@ -267,11 +319,19 @@ fn failure(
             .iter()
             .find_map(|marker| marker_status(marker))
     });
-    let message = error.message.clone().unwrap_or_else(fallback);
+    let message = error
+        .message
+        .as_ref()
+        .or(error.details.code.as_ref())
+        .cloned()
+        .unwrap_or_else(fallback);
+    let code = code(status, &error, &message);
     LlmError {
         status: http_status,
         retry_after_ms: retry_after_ms.or(error.retry_after_ms),
-        ..LlmError::new(code(status, &error, &message), redact(&message))
+        provider: (error.details != ProviderErrorDetails::default())
+            .then(|| Box::new(error.details)),
+        ..LlmError::new(code, redact(&message))
     }
 }
 
@@ -286,13 +346,27 @@ impl LlmError {
                 .and_then(|status| status.canonical_reason())
                 .map_or_else(|| format!("HTTP {status}"), str::to_owned)
         };
-        let fallback = || non_empty(body).unwrap_or_else(fallback);
         failure(Some(status), parse(&value), fallback, retry_after_ms)
     }
 
-    /// 流里的错误事件或错误块（HTTP 状态是成功的，失败写在流里）。
+    /// 流里的错误可能包着此前的全部输出，不能把整个事件当作错误说明。
     pub(crate) fn from_stream(error: &Value) -> LlmError {
-        failure(None, parse(error), || error.to_string(), None)
+        failure(None, parse(error), || "Model stream failed".into(), None)
+    }
+
+    /// HTTP 头是实际接入点的诊断信息，优先于代理转发的上游值。不要用 response.id 冒充请求 ID。
+    pub(crate) fn with_response_meta(
+        mut self,
+        request_id: Option<&str>,
+        retry_after_ms: Option<u64>,
+    ) -> Self {
+        if let Some(id) = request_id.and_then(diagnostic) {
+            self.provider
+                .get_or_insert_with(Default::default)
+                .request_id = Some(id);
+        }
+        self.retry_after_ms = retry_after_ms.or(self.retry_after_ms);
+        self
     }
 }
 
@@ -511,6 +585,43 @@ mod tests {
             LlmError::from_stream(&json!({ "error": { "code": 502, "message": "x" } })).status,
             None
         );
+    }
+
+    #[test]
+    fn http_and_sse_keep_diagnostics_without_turning_them_into_retry_codes() {
+        let body = json!({"request_id":"req_body", "error":{
+            "type":"rate_limit_error", "code":"subscription_sharing_usage_limit_exceeded",
+            "param":"tools[0].type", "retry_after_ms":1500
+        }});
+        let stream = LlmError::from_stream(&body);
+        assert_eq!(stream.status, None);
+        assert_eq!(stream.retry_after_ms, Some(1500));
+        assert_eq!(
+            stream.provider.as_ref().unwrap().request_id.as_deref(),
+            Some("req_body")
+        );
+        let http = http(429, body).with_response_meta(Some("req_http"), Some(2500));
+        assert_eq!(http.status, Some(429));
+        assert_eq!(http.retry_after_ms, Some(2500));
+        assert_eq!(
+            http.provider.as_ref().unwrap().request_id.as_deref(),
+            Some("req_http")
+        );
+        for error in [http, stream] {
+            assert_eq!(error.code_str(), "QUOTA");
+            assert!(!error.code.retryable());
+            let details = error.provider.unwrap();
+            assert_eq!(
+                details.code.as_deref(),
+                Some("subscription_sharing_usage_limit_exceeded")
+            );
+            assert_eq!(details.param.as_deref(), Some("tools[0].type"));
+        }
+        let bad = LlmError::from_stream(&json!({"output":[{"text":"private"}], "error":{
+            "code":"sk-abcdefghijklmnop", "param":"Bearer sensitive", "request_id":"api_key=abc"
+        }}));
+        assert!(bad.provider.is_none());
+        assert!(!bad.message.contains("private"));
     }
 
     #[test]

@@ -84,6 +84,8 @@ pub struct LlmError {
     pub retry_after_ms: Option<u64>,
     /// 插件给的错误码，不在 [`ErrorCode`] 里时原样留着（这时 `code` 是 [`ErrorCode::Other`]）。
     pub custom_code: Option<String>,
+    /// 服务端错误码与参数名不替代插件自定义码，避免改变按宿主分类匹配的重试策略。
+    pub provider: Option<Box<ftai_ext::ProviderErrorDetails>>,
 }
 
 impl std::fmt::Display for LlmError {
@@ -94,6 +96,19 @@ impl std::fmt::Display for LlmError {
 
 impl std::error::Error for LlmError {}
 
+/// 只把脱敏的诊断信息交给即时扩展点，不改动历史会话的失败记录格式。
+impl From<&LlmError> for ftai_ext::RequestFailure {
+    fn from(error: &LlmError) -> Self {
+        Self {
+            code: error.code_str().to_owned(),
+            message: error.message.clone(),
+            status: error.status,
+            provider_error: error.provider.as_deref().cloned(),
+            provider_retry_after_ms: error.retry_after_ms,
+        }
+    }
+}
+
 impl LlmError {
     pub fn new(code: ErrorCode, message: impl Into<String>) -> LlmError {
         LlmError {
@@ -103,6 +118,7 @@ impl LlmError {
             status: None,
             retry_after_ms: None,
             custom_code: None,
+            provider: None,
         }
     }
 

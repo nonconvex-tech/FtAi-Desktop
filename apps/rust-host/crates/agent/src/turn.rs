@@ -188,7 +188,7 @@ fn failure_json(message: &str, code: &str, status: Option<u16>) -> Value {
 pub(crate) struct Reply {
     /// 按块序号：(种类, 文本或参数, 工具调用的 id 与名字)
     blocks: Vec<(usize, BlockKind, String, Option<(String, String)>)>,
-    /// 按块序号的重放签名（Chat Completions 的推理字段名、Responses 的推理项与正文消息 id、Anthropic 的推理签名、Gemini 的 `thoughtSignature`）。
+    /// 按块序号的重放签名（Chat Completions 的推理字段名、Responses 的推理项、正文消息 id 和工具身份、Anthropic 的推理签名、Gemini 的 `thoughtSignature`）。
     signatures: Vec<(usize, String)>,
     /// 加密隐去的推理块的序号（Anthropic 的 `redacted_thinking`）：签名是它的 data，重放状态里标 `redacted`（同 0.12）。
     redacted: Vec<usize>,
@@ -515,11 +515,11 @@ enum PreStepOutcome {
     AssemblyFailed(AssembleFailure),
 }
 
-/// 一次模型调用用的路由与推理强度：`agent/request` 定下的配置解析出来的（见 [`Turn::request_config`]）。`route.model` 的输出上限已
-/// 换成配置给的。
+/// 一次调用的配置与模型目录分开，避免用调用方预算覆盖模型的输出能力。
 struct Selected {
     route: Resolved,
     effort: Option<String>,
+    max_tokens: Option<u32>,
 }
 
 /// 系统提示要写的 system/message：会话里还没有时追加（文本为空也写，同 0.12）；有了而文本变了时替换开头那条
@@ -1042,7 +1042,7 @@ impl Engine {
 
     /// 解析调用配置：provider 要有注册的路由，模型在它的清单里。凭据每次请求向路由现取。
     fn resolve_config(&self, config: LlmCallConfig) -> Result<Selected, Ending> {
-        let mut route = self
+        let route = self
             .routes
             .resolve(&config.provider, &config.model)
             .ok_or_else(|| {
@@ -1051,12 +1051,9 @@ impl Engine {
                     unavailable(&self.routes, &config.provider, &config.model),
                 )
             })?;
-        // 配置给的输出上限优先于模型的（pi-ai 的 options.maxTokens），请求时同样按上下文估算往下裁
-        if let Some(max_tokens) = config.max_tokens {
-            route.model.max_output_tokens = max_tokens;
-        }
         Ok(Selected {
             route,
+            max_tokens: config.max_tokens,
             effort: config.reasoning_effort,
         })
     }
@@ -1588,11 +1585,7 @@ impl Turn<'_> {
                 turn: self.turn,
                 step,
                 provider: provider.to_owned(),
-                failure: RequestFailure {
-                    message: error.message.clone(),
-                    code: error.code_str().to_owned(),
-                    status: error.status,
-                },
+                failure: RequestFailure::from(error),
             },
             |_| async { None },
         );
@@ -1909,6 +1902,7 @@ impl Turn<'_> {
             model: selected.route.model.clone(),
             context: built,
             reasoning_effort: selected.effort.clone(),
+            max_output_tokens: selected.max_tokens,
             session_id: Some(self.session.id.clone()),
             temperature: None,
             stop: Vec::new(),

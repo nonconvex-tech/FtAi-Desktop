@@ -565,6 +565,21 @@ impl FailClosed for AgentRequestDecision {
     }
 }
 
+/// 服务端给出的诊断标识，不包含原始响应体。code 不替代宿主的重试分类。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderErrorDetails {
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub param: Option<String>,
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+}
+
 /// 模型请求的失败（0.12 的 `LlmFailure` 里 FtAi 记得的部分）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -575,6 +590,12 @@ pub struct RequestFailure {
     #[ts(optional)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<u16>,
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_error: Option<ProviderErrorDetails>,
+    #[ts(optional, type = "number")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_retry_after_ms: Option<u64>,
 }
 
 /// `agent/request-error` 的载荷：一次模型请求失败，内置的重试判断之前。
@@ -784,6 +805,41 @@ pub struct CompletionsCompat {
     pub supports_reasoning_effort: bool,
 }
 
+/// Responses 的应用级指令放在顶层，或合并为 input 开头的一条消息。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ResponsesInstructions {
+    Instructions,
+    Developer,
+    System,
+}
+
+/// 三种声明都使用本地 function，不启用服务端托管工具。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ResponsesTools {
+    Function,
+    Namespace,
+    AdditionalTools,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ResponsesCompat {
+    pub instructions: ResponsesInstructions,
+    pub tools: ResponsesTools,
+    pub supports_max_output_tokens: bool,
+    pub supports_temperature: bool,
+}
+
+/// 两种协议的必填字段不重叠。保留原先 compat 的 JSON 形状，已有插件无需添加类型标签。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(untagged)]
+pub enum ModelCompat {
+    Completions(CompletionsCompat),
+    Responses(ResponsesCompat),
+}
+
 /// 一条路由上的一个模型。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -794,7 +850,7 @@ pub struct ModelSpec {
     pub name: String,
     pub api: ModelApi,
     pub context_window: u32,
-    /// 请求的输出上限（发出前按上下文估算再往下裁）。
+    /// 模型的默认输出预算。调用方可以单独指定本次预算，服务端是否接受上限由协议能力决定。
     pub max_output_tokens: u32,
     /// 可选的推理强度（界面的档位 id，原样发给服务端）；空表示不推理，请求不带推理参数。
     pub reasoning_efforts: Vec<String>,
@@ -811,10 +867,10 @@ pub struct ModelSpec {
     /// 其余按不预留算触发压缩的阈值。
     #[serde(default)]
     pub reserve_output: bool,
-    /// 只对 Chat Completions 有效；不给时按协议的默认格式发。
+    /// 只读取当前协议对应的设置；未声明时保留该协议原有的请求格式。
     #[ts(optional)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub compat: Option<CompletionsCompat>,
+    pub compat: Option<ModelCompat>,
 }
 
 /// `llm.resolveModelInfo` 的结论（0.12 的 `LlmResolvedModelInfo` 里我们给出的几项）。

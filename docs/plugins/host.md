@@ -595,6 +595,8 @@ export async function summarize(exec: ToolExecution, text: string): Promise<stri
 
 `messages` 只支持 `user` 和 `assistant` 两种消息。模型不接受图片时，图片会被替换成占位文本，请求照常发送。调用失败不会自动重试，是否重试由你决定。调用模型会消耗用户的额度，请只在确实需要时调用。
 
+内置协议的 `finish` 块以 `reason.kind: 'error'` 结束时，可从 `reason.failure` 读取与 [`agent/request-error`](./reference/host-services.md#扩展点) 相同的错误分类和可选诊断字段。
+
 `ctx.llm.resolveModelInfo(provider, model)` 可以查询模型的信息，例如上下文窗口和是否接受图片。provider 不存在时抛出 `NO_ADAPTER`，模型不存在时抛出 `UNKNOWN_MODEL`。
 
 ## 接入模型服务
@@ -626,6 +628,23 @@ ctx.llm.registerRoute({
 `api` 支持 `openai-completions` 和 `openai-responses`，请求会发往 `{baseUrl}/chat/completions` 或 `{baseUrl}/responses`。`hidden: true` 的模型不出现在模型目录中，只能由插件按 id 请求。模型清单发生变化时，先调用注册时返回的函数注销旧路由，再重新注册。
 
 如果模型服务的协议不属于这两种，可以用 `ctx.llm.registerAdapter(routes, { stream })` 自行发送请求，逐块给出流式输出，宿主负责核对输出的格式。
+
+### Responses 兼容设置
+
+如果 `openai-responses` 服务对指令或工具格式有特殊要求，可在注册模型时声明 `compat`。未经验证的端点请省略该字段，沿用原有请求格式。下面的示例适用于接受顶层指令和命名空间工具、但不接受输出上限和采样参数的服务：
+
+```ts
+compat: {
+  instructions: 'instructions',
+  tools: 'namespace',
+  supportsMaxOutputTokens: false,
+  supportsTemperature: false,
+}
+```
+
+- `instructions` 可选 `instructions`、`developer` 或 `system`。宿主按原顺序合并系统提示，放在顶层或作为 `input` 的首条消息，不会重复发送。
+- `tools` 可选 `function`（普通函数）、`namespace`（按命名空间分组）或 `additional_tools`（在 `input` 中声明）。三者都由宿主执行本地函数，不启用服务端托管工具。
+- `supportsMaxOutputTokens: false` 时，宿主仍计算本地预算，但不发送 `max_output_tokens`，不能保证服务端按此预算停止生成。只有 `supportsTemperature: true` 且调用方明确指定时，才发送 `temperature`。
 
 ## 日志
 

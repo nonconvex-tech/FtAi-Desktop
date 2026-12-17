@@ -108,7 +108,7 @@ pub enum Block {
         name: String,
         /// 模型给的参数原文。
         arguments: String,
-        /// 续聊时要原样写回的重放签名（Gemini 的 `thoughtSignature`）。
+        /// 同模型重放签名（Gemini 的 `thoughtSignature`，或 Responses 的命名空间和函数名）。
         signature: Option<String>,
     },
 }

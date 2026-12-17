@@ -333,6 +333,8 @@ export async function fetchFtshare(
 | `agent/turn-stopping`                                                  | 等待 | 一轮正常结束之前，这里追加的插件记录落在 `turn/end` 之前 | 只记录日志，这一轮照常结束                                      |
 | `subagent/start`、`subagent/end`                                       | 观察 | 子 Agent 的一段运行开始和结束                            |                                                                 |
 
+`agent/request-error` 的 `failure.code` 是宿主用于判断重试的分类。若需区分同一分类下的具体原因，请读取 `failure.providerError` 中的 `code`、`param` 和 `requestId`，不要从错误文案中猜测。这些字段、HTTP 失败状态 `failure.status` 和建议等待时间 `failure.providerRetryAfterMs`（毫秒）都可能缺省。流开始后才收到的失败没有 HTTP 失败状态。
+
 ### 会话
 
 | 扩展点             | 类型 | 触发时机和用途                                 | 失败时                                                 |
