@@ -13,7 +13,7 @@ import { SessionChat, SessionStatusMark } from '@ftai/plugin-sdk-internal/app'
 import { IconCheck, IconChevronDown, IconSearch, IconSettings } from '@tabler/icons-react'
 import type { Mode, SetupView, TicketAction, TicketView } from '../../types.ts'
 import { FEATURE_ID, SettingsLoadState, SourcesGroup, useSettingsEditor } from './Settings.tsx'
-import { awaitsUser, groupOf, selectedTicket, sidebarList, sourceLabel, visibleTickets, type HostPort, type Runtime } from './runtime.ts'
+import { awaitsUser, groupOf, RemoteFailure, selectedTicket, sidebarList, sourceLabel, visibleTickets, type HostPort, type Runtime } from './runtime.ts'
 
 const MODES: readonly Mode[] = ['observe', 'auto']
 /**
@@ -54,8 +54,8 @@ function useTicketActions(ticket: TicketView, host: HostPort, messages: MessageS
     setBusy(true)
     try {
       await host.ticketAction(ticket.id, action)
-    } catch {
-      showNotice('error', t('ticket.actionFailed'))
+    } catch (error) {
+      showNotice('error', t(error instanceof RemoteFailure && error.details?.reason === 'paused' ? 'ticket.pauseHint' : 'ticket.actionFailed'))
     } finally {
       setBusy(false)
     }

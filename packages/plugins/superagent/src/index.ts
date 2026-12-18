@@ -11,7 +11,7 @@ import type { Context } from 'cordis'
 import { Remote, RemoteError, TypertRemoteService } from '@ftai/plugin-sdk/host'
 import type {} from '@ftai/plugin-sdk-internal/host'
 import { Evaluator } from './eval.ts'
-import { Executor } from './executor.ts'
+import { Executor, Paused } from './executor.ts'
 import { liveTickets, purgeEnded } from './routing.ts'
 import { defaultModel } from './models.ts'
 import { FEED_POLL_MS, Feeds, MessageFeeds } from './feeds.ts'
@@ -484,7 +484,7 @@ export class Superagent extends TypertRemoteService {
     try {
       await executor[action](id)
     } catch (error) {
-      throw new RemoteError('superagent/action-failed', String(error instanceof Error ? error.message : error), { action })
+      throw new RemoteError('superagent/action-failed', String(error instanceof Error ? error.message : error), error instanceof Paused ? { action, reason: 'paused' } : { action })
     }
   }
 

@@ -242,7 +242,7 @@ declare module '@ftai/plugin-sdk/host'
     'superagent/git-token': { reason: 'unauthorized' | 'unsupported' | 'unreachable' }
     /** 来源或它的选项不在，或候选取不到。 */
     'superagent/feed-choices': { feed: string; key: string }
-    /** 工单此刻不能做这个操作（状态变了）。 */
-    'superagent/action-failed': { action: string }
+    /** 工单此刻不能做这个操作（状态变了）；`reason: 'paused'` 是总开关关着。 */
+    'superagent/action-failed': { action: string; reason?: 'paused' }
   }
 }

@@ -198,19 +198,16 @@ describe('来源开关', () => {
   it('总开关关着时一个来源也不读；打开后没设过的注册来源算开着，收件箱算关着；关掉的来源不读', async () => {
     const store = memoryStore()
     const feeds = new Feeds(ctx(), Promise.resolve(store), () => {})
-    const poll = vi.fn(async () => ({ events: [], cursor: 1 }))
-    const inbox = vi.fn(async () => ({ events: [], cursor: 1 }))
+    // 读一轮游标加一：看游标就知道读没读，不数调用次数
+    const poll = async (cursor: unknown) => ({ events: [], cursor: (typeof cursor === 'number' ? cursor : 0) + 1 })
     feeds.add({ id: 'chat', name: 'Chat', threadIsTask: false, poll })
-    feeds.add({ id: 'inbox-mail', name: 'Mail', threadIsTask: false, poll: inbox }, true)
-    await Promise.all([feeds.poll('chat'), feeds.poll('inbox-mail')])
-    expect(poll).not.toHaveBeenCalled()
+    feeds.add({ id: 'inbox-mail', name: 'Mail', threadIsTask: false, poll }, true)
+    const read = async (...ids: string[]) => { await Promise.all(ids.map(id => feeds.poll(id))); return [state(store).cursors.chat, state(store).cursors['inbox-mail']] }
+    expect(await read('chat', 'inbox-mail')).toEqual([undefined, undefined])
     await patchState(store, current => ({ settings: { ...current.settings, active: true } }))
-    await Promise.all([feeds.poll('chat'), feeds.poll('inbox-mail')])
-    expect(poll).toHaveBeenCalledTimes(1)
-    expect(inbox).not.toHaveBeenCalled()
+    expect(await read('chat', 'inbox-mail')).toEqual([1, undefined])
     await patchState(store, current => ({ settings: { ...current.settings, feeds: { chat: false } } }))
-    await feeds.poll('chat')
-    expect(poll).toHaveBeenCalledTimes(1)
+    expect(await read('chat')).toEqual([1, undefined])
   })
 
   it('回看：给了 since 的开着的来源换成从那时读起的游标，再读一轮', async () => {

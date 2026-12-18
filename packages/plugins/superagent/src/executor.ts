@@ -62,6 +62,11 @@ export function interruptedOnStart(ticket: Ticket, active: boolean, now: number)
   return { auto, patch: { status: 'blocked', interrupted: true, ...auto ? { autoResumed: true } : { reportedAt: now } } }
 }
 
+/** 总开关关着时不接受执行类操作（建议转执行、继续）；`ticketAction` 据此给界面稳定的 `reason`。 */
+export class Paused extends Error {
+  constructor() { super('paused') }
+}
+
 /** 工单的 worktree 不在了（被用户或别的工具删掉）。 */
 class MissingWorktree extends Error {
   constructor(path: string) { super(`worktree ${path} is missing`) }
@@ -384,7 +389,7 @@ export class Executor {
 
   /** 建议 → 执行；忽略建议（记为已终止）。 */
   async accept(id: string): Promise<void> {
-    if (!state(this.store).settings.active) throw new Error('paused')
+    if (!state(this.store).settings.active) throw new Paused()
     await this.transition(id, ['suggested'], { status: 'queued' })
   }
 
@@ -393,7 +398,7 @@ export class Executor {
    * 只对中断了的工单，暂停时不发。
    */
   async resume(id: string): Promise<void> {
-    if (!state(this.store).settings.active) throw new Error('paused')
+    if (!state(this.store).settings.active) throw new Paused()
     const ticket = this.tickets.get(id)
     if (!ticket || !NEEDS_ME.includes(ticket.status) || !ticket.interrupted || !ticket.sessionId || this.active.has(id) || this.stalled.has(id)) throw new Error(`ticket ${id} cannot resume`)
     const owned = await this.session(ticket)
