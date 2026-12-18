@@ -121,6 +121,15 @@ describe("发送带附件", () => {
   });
 });
 
+test("撤回只把队列项已不存在视作过期，连接错误仍交给调用方", async () => {
+  const withdraw = () => chat.updateQueuedPrompt("s1", "prompt", "remove");
+  await expect(withdraw()).resolves.toBe(true);
+  host.answers.set("session.updateQueue", () => { throw new RustHostError("session/queue-item-not-found", ""); });
+  await expect(withdraw()).resolves.toBe(false);
+  host.answers.set("session.updateQueue", () => { throw new RustHostError("disconnected", ""); });
+  await expect(withdraw()).rejects.toMatchObject({ code: "disconnected" });
+});
+
 describe("排队与插话带附件", () => {
   test("暂存后连同方式一起提交；暂存失败抛出带文案键的错误", async () => {
     host.answers.set("ftaiSessions.stageAttachments", () => staged);

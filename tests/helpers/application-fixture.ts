@@ -144,7 +144,7 @@ export function createApplicationFixture(spy: typeof vi.fn) {
       watchTodos: spy<ChatService['watchTodos']>(() => () => {}),
       streamMessage: spy<ChatService['streamMessage']>(async function* () {}),
       submitFollowUp: spy<ChatService['submitFollowUp']>(async () => {}),
-      updateQueuedPrompt: spy<ChatService['updateQueuedPrompt']>(async () => {}),
+      updateQueuedPrompt: spy<ChatService['updateQueuedPrompt']>(async () => true),
       followSession: spy<ChatService['followSession']>(async function* () {}),
       watchQueue: spy<ChatService['watchQueue']>(() => () => {}),
       watchTurnOutputs: spy<ChatService['watchTurnOutputs']>(() => () => {}),

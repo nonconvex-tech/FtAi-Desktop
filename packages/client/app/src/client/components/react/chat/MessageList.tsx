@@ -16,7 +16,7 @@ import { Notice } from '../ui/Notice'
 import { AnnotationEditor } from './AnnotationEditor'
 import { MessageEditCard } from './MessageEdit'
 import { TurnRail } from './TurnRail'
-import { UnreadMessages } from './QueuedMessages'
+import { PendingSteers } from './QueuedMessages'
 
 const EMPTY: readonly ChatMessage[] = []
 /** 末尾保留的活跃消息条数：不加 content-visibility: auto，确保流式输出与贴底锚点测量稳定。 */
@@ -46,10 +46,13 @@ export const MessageList = memo(function MessageList({ sessionId, mainSessionId,
     }
   }, [messages])
   const running = useStore(application.chat.store, state => !!id && !!state.sessions.get(id)?.running)
-  const unread = useStore(application.chat.store, state => id ? state.sessions.get(id)?.unread.length ?? 0 : 0)
-  // 内容指纹只反映消息自身进展（供切回会话判断期间是否有新回复）；贴底跟随键额外包含运行态、未读插话与底部留白。
+  const pendingSteers = useStore(application.chat.store, state => {
+    const session = id ? state.sessions.get(id) : undefined
+    return session ? `${session.claimed.length}:${session.unread.length}` : ''
+  })
+  // 插话出队时只有操作行消失，正文还在，贴底跟随也要响应高度变化。
   const contentKey = conversationContentKey(messages)
-  const followKey = `${contentKey}:${running}:${unread}:${bottomInset}`
+  const followKey = `${contentKey}:${running}:${pendingSteers}:${bottomInset}`
   // 已安排页复用主对话交互，但不覆盖首页同一会话的滚动位置。
   const { jump, interrupt } = useConversationScroll(host, column, workspace, id, history === 'loaded', contentKey, followKey, lastUser?.id, !mainSessionId, paused)
   // 只订阅编辑态是否存在与跨会话编辑卡片目标 id，不订阅整份 EditState：编辑框打字不再唤醒整个 MessageList。
@@ -81,7 +84,7 @@ export const MessageList = memo(function MessageList({ sessionId, mainSessionId,
             historical={index < historicalCutoff}
           />
         ))}
-        {id && <UnreadMessages sessionId={id} cwd={cwd} />}
+        {id && <PendingSteers sessionId={id} cwd={cwd} />}
         {detachedEditMessageId && !messages.some(message => message.id === detachedEditMessageId) && <MessageEditCard sessionId={id!} />}
       </div>
     </div>
