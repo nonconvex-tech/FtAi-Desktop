@@ -2,6 +2,7 @@ import { createStore } from 'zustand/vanilla'
 import type { ChatService, AttachmentService } from '@/services'
 import type { ChatReference, ChatSkill, Message, Skill } from '@/types'
 import { createMessageEditDraft, cloneRetainedEditAttachments, getForkableAssistantMessageIds, isLastUserMessage, showsMessageEdit, canReferenceMessageBeforeEdit, nextForkSessionTitle, type MessageEditDraft } from '@/lib/chat-message-edit'
+import { isUnchangedFailedInput } from '@/lib/chat-edit-retry'
 import { withReferenceComment } from '@/lib/chat-reference'
 import { createLifetime } from '@/lib/lifetime'
 import { logger } from '@/lib/logger'
@@ -15,13 +16,14 @@ import type { ComposerSnapshot } from './composer'
 import type { NoticeController } from './notices'
 
 export interface ThreadServices {
-  chat: Pick<ChatService, 'forkSession' | 'fileAttachmentPath'>
+  chat: Pick<ChatService, 'forkSession' | 'fileAttachmentPath' | 'canRetryFailedInput' | 'hasUnseenRun'>
   attachments: Pick<AttachmentService, 'inspectPaths'>
 }
 export interface EditState { sourceId: string; message: Message; draft: MessageEditDraft; targetId?: string; busy: boolean; error: unknown }
 interface ForkState { messageId: string; targetId?: string; busy: boolean; complete?: boolean }
 export function createThreadOps(workspace: ReactWorkspace, services: ThreadServices, notices: NoticeController, host: {
   ready(): boolean; busy(id: string): boolean; canStart(id: string): boolean
+  hasPendingInput(id: string): boolean
   beforeSend?(id: string): Promise<'proceed' | 'cancel' | 'failed'>
   history(id: string): Promise<boolean>
   replace(oldId: string, newId: string, lease: () => void): Promise<boolean>
@@ -135,18 +137,34 @@ export function createThreadOps(workspace: ReactWorkspace, services: ThreadServi
       if (images.length && (await services.attachments.inspectPaths(images.map(file => file.path))).attachments.filter(file => file.kind === 'image').length !== images.length) throw new Error(host.t('chat.errors.missingImageAttachment'))
       if (!active()) return false
       if (!validModel(sourceId, config)) throw new Error(host.t('chat.errors.modelUnavailable'))
+      const input = { content, attachments, references: draft.references, reviewComments: draft.reviewComments, skills }
+      let targetId = target?.targetId
       if (!target) {
-        const source = workspace.getSession(sourceId)
-        if (!source || source.archived || host.busy(sourceId) || !isLastUserMessage(workspace.messages.get(sourceId), edit.message.id)) return false
+        const stillEditable = () => {
+          const source = workspace.getSession(sourceId)
+          return active() && workspace.ownsOperation(sourceId, release) && !host.busy(sourceId)
+            && !!source && !source.archived && isLastUserMessage(workspace.messages.get(sourceId), edit.message.id)
+        }
         await workspace.hostWritesSettled(sourceId)
-        if (!active() || host.busy(sourceId)) return false
-        const targetId = await services.chat.forkSession({ sessionId: sourceId, turnId: original.turnId!, at: 'before' })
-        if (!active() || !workspace.getSession(sourceId)) { if (side) host.discardSide?.(targetId); return false }
-        targets.set(sourceId, { messageId: edit.message.id, targetId }); patch(sourceId, { targetId })
+        if (!stillEditable()) return false
+        // 已有接替目标时不再改道。只有输入完全一致且宿主证实尚未执行工具，才能沿用原对话和子任务。
+        const retryable = () => !host.hasPendingInput(sourceId) && !services.chat.hasUnseenRun(sourceId)
+          && isUnchangedFailedInput(workspace.messages.get(sourceId), edit.message, input)
+        const candidate = retryable()
+        const retry = candidate && await services.chat.canRetryFailedInput(original)
+        if (candidate && (!stillEditable() || !retryable())) return false
+        if (!retry) {
+          targetId = await services.chat.forkSession({ sessionId: sourceId, turnId: original.turnId!, at: 'before' })
+          if (!targetId || targetId === sourceId) throw new Error(host.t('chatWorkspace.replacementUnavailable'))
+          if (!active() || !workspace.getSession(sourceId)) { if (side) host.discardSide?.(targetId); return false }
+          targets.set(sourceId, { messageId: edit.message.id, targetId }); patch(sourceId, { targetId })
+        }
       }
-      const newId = targets.get(sourceId)!.targetId
-      if (!await host.replace(sourceId, newId, release) || !active()) return false
-      const snapshot: ComposerSnapshot = { sessionId: newId, config, payload: { editorContent: draft.content, content, attachments: retained, references: draft.references, reviewComments: draft.reviewComments, skills } }
+      const newId = targetId ?? sourceId
+      const snapshot: ComposerSnapshot = { sessionId: newId, config, payload: { ...input, editorContent: draft.content, attachments: retained } }
+      // 原会话发送也要经过 submitEdited 的占用和模型授权检查。同步交还编辑占用，紧接着由发送接管。
+      if (targetId === undefined) release()
+      else if (!await host.replace(sourceId, targetId, release) || !active()) return false
       const sent = await host.send(snapshot, () => {
         // 本次输入已落为新气泡；后续失败由运行事件呈现，不在原编辑器重试已发出的输入。
         attempted = true; targets.delete(sourceId); end(sourceId)

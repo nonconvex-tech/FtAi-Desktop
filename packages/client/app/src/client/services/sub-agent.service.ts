@@ -1,10 +1,15 @@
 import type { Message } from "@/types"
+import type { WorkCommand, WorkResult, WorkSnapshot } from "@/types/session-work"
 
 /** 子 agent 的状态：运行中、已完成（最后一轮正常完成）、已结束（最后一轮被停止或出错）。 */
 export type SubAgentStatus = "running" | "completed" | "ended"
 
 /** 子 agent 是宿主上的一个会话（侧栏不显示）；对话里的子 agent 胶囊与右栏的子会话面板读这里。 */
 export interface SubAgentService {
+  /** 只有本机宿主支持。断线后重订阅，旧宿主缺少方法时继续沿用只读的子会话记录。 */
+  watchWork(sessionId: string, handler: (update: WorkSnapshot | 'offline' | 'readonly') => void): () => void
+  /** 每次用户确认只发一条命令。应答说明是否受理，最终状态由订阅核实。 */
+  manageWork(sessionId: string, command: WorkCommand): Promise<WorkResult[]>
   /**
    * 订阅子 agent 的状态，订阅时立即回调一次；返回取消订阅的函数。子 agent 会话不在会话目录里，`parentSessionId` 给出父会话，
    * 父会话在远程设备上时子会话也在那台设备上。

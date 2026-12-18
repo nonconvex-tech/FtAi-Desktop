@@ -23,6 +23,11 @@
 //!
 //! TS 插件经 `ctx.subagents` 用的是同一组函数（文件末尾的 [`Service`]）：深度、并发上限与委派来的权限都在 [`start`] 里，不因调用方而变。
 
+pub(crate) mod control;
+pub(crate) mod ownership;
+mod tools;
+pub(crate) mod view;
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Weak};
@@ -66,7 +71,13 @@ const DENIED_TOOLS: [&str; 4] = [
 ];
 /// 子 agent 额外收起的全局工具：不能向用户弹窗提问；达到最大委派深度时不能再委派。
 const SUBAGENT_HIDDEN_TOOLS: [&str; 1] = ["ask_user_question"];
-const MAX_DEPTH_HIDDEN_TOOLS: [&str; 2] = ["subagent", "subagent_fork"];
+const MAX_DEPTH_HIDDEN_TOOLS: [&str; 5] = [
+    "subagent",
+    "subagent_fork",
+    "manage_agents",
+    "wait_agents",
+    "get_agent_result",
+];
 /// 委派工具的系统提示段位置（0.12 的 `system-prompt` 的 TOOL_SUBAGENT）与子 agent 的委派说明在运行环境里的位置
 /// （CONTEXT_ORDERS 的 SUBAGENT_DELEGATION）。
 const TOOL_SUBAGENT_ORDER: i32 = 2800;
@@ -74,6 +85,25 @@ const TOOL_SUBAGENT_ORDER: i32 = 2800;
 const SUBAGENT_GROUP: &str = "subagents";
 const SUBAGENT_DELEGATION_ORDER: i32 = 120;
 const SUBAGENT_ERROR: &str = "SubagentError";
+const RUN_RECORD: &str = "plugin:ftai/subagent-run";
+const CONTROL_RECORD: &str = "plugin:ftai/subagent-control";
+
+/// 原有 v4 会话仍可由旧客户端打开。控制记录不作为模型输入，也不从分叉的种子继承。
+fn marker(kind: &str, data: Value) -> Event {
+    let mut event = Event::new(kind, data);
+    event.ignorable = true;
+    event
+}
+
+fn group(events: &[Event], id: &str) -> String {
+    own_events(events)
+        .iter()
+        .rev()
+        .find(|event| event.kind == RUN_RECORD)
+        .and_then(|event| event.data["groupId"].as_str())
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("legacy:{id}"))
+}
 
 /// 子 agent 看不到 `send_message` 时的回报提示兜底，避免在运行环境里提到已收起的工具。
 const DELEGATION_REPORT_VIA_SEND: &str =
@@ -190,6 +220,8 @@ pub(crate) struct Activation {
     scope: Context,
     /// 这一段常驻的标识：`subagent/start` 与 `subagent/end` 成对，撤销只认这一段，不碰之后续上的。
     run_id: String,
+    group_id: String,
+    wake_epoch: u64,
     provider: String,
     /// 仅保留在本次委派期间。结算消息也不能改用父会话之后选择的账号。
     subscription: Option<Arc<ftai_llm::routes::Resolved>>,
@@ -245,6 +277,9 @@ impl Residents {
     /// 一段常驻开始：放进常驻表，记到持有者名下，发 `subagent/start`。返回这一段的标识与等结局用的接收端。
     fn activate(
         &mut self,
+        run_id: String,
+        group_id: String,
+        wake_epoch: u64,
         id: &str,
         parent: &str,
         root: String,
@@ -254,7 +289,6 @@ impl Residents {
         notify_parent: bool,
         subscription: Option<Arc<ftai_llm::routes::Resolved>>,
     ) -> (String, watch::Receiver<Option<SubagentResult>>) {
-        let run_id = uuid::Uuid::new_v4().to_string();
         let (outcome, settled) = watch::channel(None);
         self.send_edge(Edge::Start(SubagentRunInfo {
             run_id: run_id.clone(),
@@ -272,6 +306,8 @@ impl Residents {
                 failed: false,
                 scope,
                 run_id: run_id.clone(),
+                group_id,
+                wake_epoch,
                 provider,
                 notify_parent,
                 subscription,
@@ -701,6 +737,23 @@ fn start(
         initial.extend(clears);
     }
     initial.push(Event::new("subagent/descriptor", descriptor));
+    // 同一步并行派出的模型任务共享组。插件独立调用没有共同步骤，按单项登记。
+    let run_id = uuid::Uuid::new_v4().to_string();
+    let group_id = if args.notify_parent && parent.running() {
+        own_events(&parent_events)
+            .iter()
+            .rev()
+            .find(|e| e.kind == "step/start")
+            .map(|e| format!("{parent_id}:{}", e.seq))
+    } else {
+        None
+    }
+    .unwrap_or_else(|| child_id.clone());
+    initial.push(marker(
+        RUN_RECORD,
+        json!({"runId":run_id,"groupId":group_id,"notifyParent":args.notify_parent}),
+    ));
+
     let latest = |kind: &str| {
         parent_events
             .iter()
@@ -764,6 +817,16 @@ fn start(
             "ACTIVATION_CLOSING",
         ));
     }
+    if parent.cancel_requested()
+        || crate::wake::blocked(&parent)
+        || crate::archive::is_archived(engine, parent_id)
+        || engine.is_deleting(parent_id)
+    {
+        return Err(Failure::coded(
+            "This session cannot start more work.",
+            "PARENT_UNAVAILABLE",
+        ));
+    }
     let root = residents.root_of(parent_id);
     residents.reserve(&root)?;
     let child = engine
@@ -807,6 +870,9 @@ fn start(
         return Err(Failure::unavailable(error));
     }
     let (run_id, settled) = residents.activate(
+        run_id,
+        group_id,
+        crate::wake::epoch(&parent),
         &child_id,
         parent_id,
         root,
@@ -816,7 +882,7 @@ fn start(
         args.notify_parent,
         subscription,
     );
-    // 父会话记下这个子 agent（界面据此在这一轮的回复下面显示子 agent，list_agents 也读它）
+    // 父会话清单供历史与控制端定位，具体执行和授权以子会话实际记录为准。
     parent
         .record_one(Event::new(
             "subagent/catalog",
@@ -844,6 +910,7 @@ fn send_message(
     target: &str,
     content: Vec<Value>,
     subscription: Option<Arc<ftai_llm::routes::Resolved>>,
+    decision: bool,
 ) -> Result<String, Failure> {
     let closing = |id: &str| {
         Failure::coded(
@@ -858,7 +925,11 @@ fn send_message(
     if let Some(activation) = residents.map.get(sender)
         && activation.parent == target
     {
-        if activation.closing {
+        if activation.closing
+            || engine
+                .live(sender)
+                .is_some_and(|s| control::controlled(&s, &activation.run_id))
+        {
             return Err(closing(sender));
         }
         let Some(parent) = engine.session(target).map_err(Failure::unavailable)? else {
@@ -867,7 +938,10 @@ fn send_message(
                 "PARENT_UNAVAILABLE",
             ));
         };
-        let message = agent_message(sender, content);
+        let mut message = agent_message(sender, content);
+        message["source"]["intent"] = if decision { "decision" } else { "progress" }.into();
+        message["source"]["runId"] = activation.run_id.clone().into();
+        message["source"]["wakeEpoch"] = activation.wake_epoch.into();
         let id = message["id"].as_str().unwrap_or_default().to_owned();
         crate::turn::send_with(engine, &parent, message, Target::NextStep, subscription).map_err(
             |error| {
@@ -882,7 +956,7 @@ fn send_message(
     let sender_session = engine.session(sender).map_err(Failure::unavailable)?;
     let sender_parent = sender_session
         .as_ref()
-        .and_then(|session| session.state.lock().unwrap().header.parent_session.clone());
+        .and_then(|session| session.header().parent_session);
     if sender_parent.as_deref() == Some(target) {
         return Err(Failure::coded(
             format!(
@@ -908,6 +982,12 @@ fn send_message(
             .session(target)
             .map_err(Failure::unavailable)?
             .ok_or_else(|| Failure::other(format!("session {target} disappeared")))?;
+        if crate::wake::blocked(&child) || child.cancel_requested() {
+            return Err(Failure::coded(
+                "This task is paused or stopping.",
+                "NOT_RESUMABLE",
+            ));
+        }
         crate::turn::send_with(engine, &child, message, Target::NextStep, subscription)
             .map_err(Failure::unavailable)?;
         return Ok(id);
@@ -918,63 +998,33 @@ fn send_message(
             "subagent \"{target}\" is unavailable"
         )));
     };
-    let (parent_session, depth, descriptor) = {
-        let state = child.state.lock().unwrap();
-        (
-            state.header.parent_session.clone(),
-            state.header.delegation_depth.max(1),
-            descriptor(&state.events).cloned(),
-        )
-    };
-    if parent_session.as_deref() != Some(sender) {
+    if !ownership::owns(engine, sender, &child) {
         return Err(Failure::coded(
             format!("subagent \"{target}\" belongs to another parent session"),
             "UNAUTHORIZED",
         ));
     }
-    let Some(descriptor) = descriptor.filter(|descriptor| descriptor["mode"] == "continuable")
-    else {
+    if subscription.is_some()
+        || engine.restricted(&child)
+        || crate::wake::blocked(&child)
+        || control::protected(&child)
+        || view::task(engine, sender, target)
+            .is_some_and(|task| task["reason"] == "TOOL_OUTCOME_UNKNOWN")
+    {
         return Err(not_resumable(format!(
-            "subagent \"{target}\" has no supported continuation state and cannot be resumed; choose a different target"
-        )));
-    };
-    // 冷恢复只有描述符，缺少原任务的授权世代；不从当前账号补发。
-    if subscription.is_some() || engine.restricted(&child) {
-        return Err(not_resumable(format!(
-            "subagent \"{target}\" has no live model authorization"
+            "subagent \"{target}\" needs explicit recovery"
         )));
     }
-    let root = residents.root_of(sender);
-    residents.reserve(&root)?;
-    engine
-        .open_for_writing(&child)
-        .map_err(|_| not_resumable(format!("subagent \"{target}\" is unavailable")))?;
-    let filter = filter_of(&descriptor).unwrap_or_else(denied_tools);
-    let scope = compose(
+    control::continue_child(
         engine,
-        target,
-        filter,
-        depth,
-        descriptor["persona"].as_str(),
-    )
-    .map_err(Failure::unavailable)?;
-    let output_start = (child.last_seq() + 1) as u64;
-    let provider = descriptor["provider"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-    // 冷恢复的这一段结局总是通知父会话（同 0.12：delivery 只属于建立时的那一段）
-    residents.activate(
-        target,
+        &mut residents,
         sender,
-        root,
-        output_start,
-        scope,
-        provider,
-        true,
+        &child,
+        message,
         None,
-    );
-    crate::turn::send(engine, &child, message, Target::NextStep).map_err(Failure::unavailable)?;
+        None,
+        None,
+    )?;
     Ok(id)
 }
 
@@ -1020,9 +1070,11 @@ fn interrupt(
                 if !seen.insert(id.clone()) {
                     break;
                 }
-                ancestor = engine.session(&id).ok().flatten().and_then(|session| {
-                    session.state.lock().unwrap().header.parent_session.clone()
-                });
+                ancestor = engine
+                    .session(&id)
+                    .ok()
+                    .flatten()
+                    .and_then(|session| session.header().parent_session);
             }
             if !authorized {
                 return Err(Failure::coded(
@@ -1062,14 +1114,13 @@ fn catalog(events: &[Event]) -> Vec<SubagentCatalogEntry> {
 /// 会话直接的子 agent（0.12 的 `listChildren`）；没有这个会话时为 None。
 fn list_children(engine: &Engine, parent: &str) -> Option<Vec<SubagentCatalogEntry>> {
     let session = engine.session(parent).ok().flatten()?;
-    let events = session.state.lock().unwrap().events.clone();
-    Some(catalog(&events))
+    ownership::children(engine, &session)
 }
 
 /// 子 agent 此刻在不在跑。
 fn activity(engine: &Engine, id: &str) -> &'static str {
-    match engine.session(id) {
-        Ok(Some(session)) if session.running() => "running",
+    match engine.live(id) {
+        Some(session) if session.running() => "running",
         _ => "inactive",
     }
 }
@@ -1092,10 +1143,7 @@ fn list_descendants(engine: &Engine, root: &str) -> Option<Vec<SubagentDescendan
             Ok(Vec::new())
         } else {
             match engine.session(&entry.id) {
-                Ok(Some(session)) => {
-                    let events = session.state.lock().unwrap().events.clone();
-                    Ok(catalog(&events))
-                }
+                Ok(Some(session)) => Ok(catalog(&session.state.lock().unwrap().events)),
                 Ok(None) => Err("unavailable"),
                 Err(_) => Err("corrupt"),
             }
@@ -1176,8 +1224,19 @@ fn list_agents(engine: &Arc<Engine>, caller: &str, descendants: bool) -> String 
             .into_iter()
             .filter(|entry| entry.mode == "continuable")
             .map(|entry| {
+                let detail = view::read_task(engine, caller, &entry)
+                    .map(|task| {
+                        let state = task["state"].as_str().unwrap_or("unknown");
+                        let reason = task["reason"]
+                            .as_str()
+                            .map(|v| format!(" {v}"))
+                            .unwrap_or_default();
+                        let run = task["runId"].as_str().unwrap_or_default();
+                        format!(" ({state}{reason}, run {run})")
+                    })
+                    .unwrap_or_default();
                 format!(
-                    "{} [{}] — {}",
+                    "{} [{}] — {}{detail}",
                     entry.id,
                     activity(engine, &entry.id),
                     entry.label.unwrap_or_default()
@@ -1190,6 +1249,79 @@ fn list_agents(engine: &Arc<Engine>, caller: &str, descendants: bool) -> String 
     } else {
         lines.join("\n")
     }
+}
+
+/// 共用同一路由和凭据来源的委派共享额度阻塞。只检查这次主会话自己派出的任务，
+/// 不扩大到其他对话、插件自己接收结果的委派或已换代的执行。已在途的请求仍然能写回真实结果。
+pub(crate) fn share_quota(
+    engine: &Engine,
+    session: &LiveSession,
+    route: &ftai_llm::routes::Resolved,
+    previous_epoch: u64,
+) {
+    let residents = engine.subagents.lock().unwrap();
+    let parent = match residents.map.get(&session.id) {
+        Some(run) if run.notify_parent => {
+            let Some(parent) = engine.live(&run.parent) else {
+                return;
+            };
+            if run.wake_epoch != crate::wake::epoch(&parent) {
+                return;
+            }
+            parent
+        }
+        Some(_) => return,
+        None => {
+            let Some(parent) = engine.live(&session.id) else {
+                return;
+            };
+            parent
+        }
+    };
+    // 若首先失败的是主会话，它已经写入新的额度阻塞点，需按写入前的版本核对旧子任务。
+    let epoch = if parent.id == session.id {
+        previous_epoch
+    } else {
+        crate::wake::epoch(&parent)
+    };
+    let hold = |peer: &LiveSession| {
+        if peer.id == session.id || crate::wake::blocked(peer) {
+            return;
+        }
+        let choice = engine.request_proposal(peer);
+        if choice.provider != route.provider || choice.model != route.model.id {
+            return;
+        }
+        let subscription = peer.state.lock().unwrap().subscription.clone();
+        let Some(current) =
+            engine
+                .routes
+                .resolve_task(&choice.provider, &choice.model, subscription.as_deref())
+        else {
+            return;
+        };
+        if !Arc::ptr_eq(&current.source, &route.source)
+            || (route.is_subscription() && !route.same_subscription(&current))
+        {
+            return;
+        }
+        if let Err(error) = crate::wake::block_quota(peer) {
+            tracing::warn!(
+                session = peer.id,
+                "Failed to persist shared quota state: {error:#}"
+            );
+        }
+    };
+    for (id, activation) in &residents.map {
+        if activation.parent == parent.id
+            && activation.wake_epoch == epoch
+            && activation.notify_parent
+            && let Some(child) = engine.live(id)
+        {
+            hold(&child);
+        }
+    }
+    hold(&parent);
 }
 
 /// 作为子 agent 的这一段运行没能记下 `turn/end` 就失败了。
@@ -1316,7 +1448,11 @@ pub(crate) fn settle(engine: &Arc<Engine>, id: &str) {
         if session.running() || !activation.owned.is_empty() {
             continue;
         }
-        if !activation.failed && !activation.closing && session.inbox().has_pending() {
+        if !activation.failed
+            && !activation.closing
+            && session.inbox().has_pending()
+            && !crate::wake::blocked(&session)
+        {
             continue;
         }
         let activation = residents.map.remove(&id).expect("checked above");
@@ -1351,7 +1487,20 @@ pub(crate) fn settle(engine: &Arc<Engine>, id: &str) {
             } else {
                 Target::NextTurn
             };
-            let notice = settlement_message(&id, reason, &output);
+            // 同批的普通结算只在最后一项结束时唤醒。显式暂停或停止的回执始终只记入历史。
+            let mut notice = settlement_message(&id, reason, &output);
+            notice["source"]["runId"] = activation.run_id.clone().into();
+            notice["source"]["wakeEpoch"] = activation.wake_epoch.into();
+            notice["source"]["groupId"] = activation.group_id.clone().into();
+            if control::controlled(&session, &activation.run_id) {
+                notice["source"]["wake"] = false.into();
+            } else if residents.map.values().any(|other| {
+                other.parent == activation.parent
+                    && other.group_id == activation.group_id
+                    && other.notify_parent
+            }) {
+                notice["source"]["defer"] = true.into();
+            }
             if let Err(error) = crate::turn::send_with(
                 engine,
                 &parent,
@@ -1627,7 +1776,8 @@ impl SubagentsApi for Service {
     ) -> BoxFuture<'static, anyhow::Result<String>> {
         self.with(move |engine| async move {
             let content = checked_content(&engine, content).await?;
-            send_message(&engine, &sender, &target, content, None).map_err(Failure::api_error)
+            send_message(&engine, &sender, &target, content, None, false)
+                .map_err(Failure::api_error)
         })
     }
 
@@ -1712,6 +1862,7 @@ fn send_message_parameters() -> Value {
         "properties": {
             "agent_id": { "type": "string", "description": "The agent id of your direct continuable child, or your direct parent when you are a resident continuable child." },
             "message": { "type": "string", "description": "The message to deliver to the agent." },
+            "intent": { "type": "string", "enum":["progress", "decision"], "description": "Reports to a parent default to progress. Use decision only for a question that needs a response before you can proceed." },
         },
         "required": ["agent_id", "message"],
     })
@@ -1733,14 +1884,14 @@ fn list_parameters() -> Value {
         "properties": {
             "scope": {
                 "type": "string",
-                "description": "children (default) lists direct subagents, which accept send_message in any status. descendants lists the tree below you with each entry's parent session id and depth (nested subagents are not supported).",
+                "description": "children (default) lists your direct subagents. descendants lists the tree below you with each entry's parent session id and depth (nested subagents are not supported).",
                 "enum": ["children", "descendants"],
             },
         },
     })
 }
 
-/// 五个工具共用一个执行者，按名字分派。工具挂在引擎的注册表里，只留弱引用。
+/// 子任务工具共用一个执行者，按名字分派。工具挂在引擎的注册表里，只留弱引用。
 struct SubagentTool {
     engine: Weak<Engine>,
     name: &'static str,
@@ -1795,8 +1946,15 @@ impl ToolExecutor for SubagentTool {
                 "send_message" => {
                     let target = text("agent_id").unwrap_or_default();
                     let content = vec![text_block(&text("message").unwrap_or_default())];
-                    send_message(&engine, caller, &target, content, subscription)
-                        .map(|_| ToolResult::ok(format!("message delivered to agent {target}")))
+                    send_message(
+                        &engine,
+                        caller,
+                        &target,
+                        content,
+                        subscription,
+                        value["intent"] == "decision",
+                    )
+                    .map(|_| ToolResult::ok(format!("message delivered to agent {target}")))
                 }
                 "interrupt_agent" => {
                     let target = text("agent_id").unwrap_or_default();
@@ -1805,6 +1963,9 @@ impl ToolExecutor for SubagentTool {
                     };
                     interrupt(&engine, &target, &authority)
                         .map(|()| ToolResult::ok(format!("interrupt requested for agent {target}")))
+                }
+                "manage_agents" | "wait_agents" | "get_agent_result" => {
+                    tools::execute(&engine, caller, name, &value, &exec).await
                 }
                 _ => Ok(ToolResult::ok(list_agents(
                     &engine,
@@ -1949,7 +2110,7 @@ pub fn plugin() -> PluginSpec {
         }
         tools.push((
             "send_message",
-            "Send a message to an agent. A working agent receives it at its next step; an idle agent starts a new turn with it. Returns delivery confirmation, not the agent's answer.".into(),
+            "Steer or continue a child, or report to your parent. Progress is delivered with the next step. User stops and pauses are protected. Returns a delivery receipt.".into(),
             send_message_parameters(),
         ));
         tools.push((
@@ -1959,9 +2120,10 @@ pub fn plugin() -> PluginSpec {
         ));
         tools.push((
             "list_agents",
-            "List subagents you started, with their ids, labels, and status. running means it is working; inactive means it is not currently working. You will be notified when a subagent finishes; there is no need to keep checking its status. Use send_message to continue the conversation.".into(),
+            "List your direct subagents or descendants, with current activity and outcome. Results are delivered automatically in batches. Avoid polling.".into(),
             list_parameters(),
         ));
+        tools.extend(tools::schemas());
         for (name, description, parameters) in tools {
             let tool = Tool {
                 schema: ToolSchema {
@@ -1987,7 +2149,7 @@ pub fn plugin() -> PluginSpec {
             &ctx,
             SUBAGENT_GROUP,
             ToolGroup {
-                purpose: "Delegate independent work to subagents, list the subagents you started, or ask one to stop".into(),
+                purpose: "Delegate work to subagents, inspect results, wait, pause, resume, retry or stop tasks together".into(),
                 instructions: String::new(),
             },
         );
