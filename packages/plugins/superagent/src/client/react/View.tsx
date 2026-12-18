@@ -156,14 +156,19 @@ export function createContextPane(runtime: Runtime, messages: MessageScope) {
   }
 }
 
-/** 已结束的工单顶上的一条：为什么结束、什么时候，与「恢复」（回到列表、标「待输入」，不自动开工）。 */
-function EndedBar({ ticket, host, messages }: { ticket: TicketView; host: HostPort; messages: MessageScope }) {
+/**
+ * 已结束的工单在最后画一条分隔线，中间写「<原因> · <时间> · 恢复」：表示对话到这里结束。恢复后回到列表，不自动开工。
+ */
+function EndedDivider({ ticket, host, messages }: { ticket: TicketView; host: HostPort; messages: MessageScope }) {
   const { t, d } = useMessages(messages)
   const { busy, run } = useTicketActions(ticket, host, messages)
   const at = ticket.endedAt ?? ticket.updatedAt
-  return <div className="flex items-center gap-3 border-b border-border px-4 py-2 text-sm text-muted-foreground">
-    <span className="min-w-0 flex-1 truncate">{t('ticket.endedLine', { reason: t(`ticket.endReasons.${ticket.status}`), time: d(at, { dateStyle: 'short', timeStyle: 'short' }) })}</span>
-    <Button variant="outline" size="sm" disabled={busy} onClick={() => { void run('restore') }}>{t('ticket.restore')}</Button>
+  return <div className="mt-7 mb-2 flex items-center gap-3 text-sm text-muted-foreground">
+    <span aria-hidden="true" className="h-px flex-1 bg-border" />
+    <span>{t('ticket.endedLine', { reason: t(`ticket.endReasons.${ticket.status}`), time: d(at, { dateStyle: 'short', timeStyle: 'short' }) })}</span>
+    <span aria-hidden="true">·</span>
+    <button type="button" className="font-medium text-primary hover:underline disabled:pointer-events-none disabled:opacity-50" disabled={busy} onClick={() => { void run('restore') }}>{t('ticket.restore')}</button>
+    <span aria-hidden="true" className="h-px flex-1 bg-border" />
   </div>
 }
 
@@ -249,22 +254,22 @@ function ResumeLink({ ticket, host, setup, messages }: { ticket: TicketView; hos
 }
 
 /**
- * 工单会话：已结束的顶上是结束横条；下面是应用画的会话（`view.session` 托管的那条）。出处不另起一行：开头的工单摘要里有
- * （谁 · 来源 · 在哪 · 时间与正文）。中断了的在最后的中断标记后面给「继续」；交回状态时给了选项的，画在最后一条回复下面。
+ * 工单会话：应用画的会话（`view.session` 托管的那条）。出处不另起一行：开头的工单摘要里有（谁 · 来源 · 在哪 · 时间与正文）。
+ * 中断了的在最后的中断标记后面给「继续」；交回状态时给了选项的，画在最后一条回复下面；已结束的在最后画结束分隔线。
  */
 function TicketChat({ ticket, host, setup, messages }: { ticket: TicketView; host: HostPort; setup: SetupView | undefined; messages: MessageScope }) {
   const resumable = !!ticket.interrupted && (ticket.status === 'blocked' || ticket.status === 'waiting' || ticket.status === 'ready')
   return <div className="flex h-full min-h-0 flex-col">
-    {groupOf(ticket.status) === 'ended' && <EndedBar ticket={ticket} host={host} messages={messages} />}
     <div className="min-h-0 flex-1"><SessionChat header={<TicketSummary ticket={ticket} setup={setup} messages={messages} />}
       interruptedAction={resumable ? <ResumeLink ticket={ticket} host={host} setup={setup} messages={messages} /> : undefined}
-      replyFooter={ticket.options?.length && groupOf(ticket.status) === 'needsMe' ? <ReplyOptions ticket={ticket} host={host} messages={messages} /> : undefined} /></div>
+      replyFooter={ticket.options?.length && groupOf(ticket.status) === 'needsMe' ? <ReplyOptions ticket={ticket} host={host} messages={messages} /> : undefined}
+      footer={groupOf(ticket.status) === 'ended' ? <EndedDivider ticket={ticket} host={host} messages={messages} /> : undefined} /></div>
   </div>
 }
 
 /**
  * 选中的工单还没有会话时的主列：建议（只观察模式下评估记下的）给评估写的打算与「执行」「不用了」，用户只凭这一句和标题决定；
- * 点了「执行」，会话建好后主列自己换成对话。结束了的建议顶上是结束横条，可以恢复。
+ * 点了「执行」，会话建好后主列自己换成对话。结束了的建议在最后画结束分隔线，可以恢复。
  */
 function TicketPane({ ticket, host, setup, messages }: { ticket: TicketView; host: HostPort; setup: SetupView | undefined; messages: MessageScope }) {
   const { t, d } = useMessages(messages)
@@ -273,7 +278,6 @@ function TicketPane({ ticket, host, setup, messages }: { ticket: TicketView; hos
   const queued = ticket.status === 'queued'
   const paused = !setup?.active
   return <div className="flex h-full min-h-0 flex-col">
-    {groupOf(ticket.status) === 'ended' && <EndedBar ticket={ticket} host={host} messages={messages} />}
     <div className="min-h-0 flex-1">
       <FeaturePage title={ticket.title} description={ticket.origin ? d(ticket.origin.at, { dateStyle: 'short', timeStyle: 'short' }) : undefined}>
         <div className="space-y-4">
@@ -286,6 +290,7 @@ function TicketPane({ ticket, host, setup, messages }: { ticket: TicketView; hos
             <Button disabled={busy || paused} onClick={() => { void run('accept') }}>{t('ticket.accept')}</Button>
             <Button variant="outline" disabled={busy} onClick={() => { void run('dismiss') }}>{t('ticket.dismiss')}</Button>
           </div>}
+          {groupOf(ticket.status) === 'ended' && <EndedDivider ticket={ticket} host={host} messages={messages} />}
         </div>
       </FeaturePage>
     </div>
