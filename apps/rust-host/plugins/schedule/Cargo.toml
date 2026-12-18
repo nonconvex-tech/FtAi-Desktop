@@ -18,8 +18,8 @@ ftai-session = { path = "../../crates/session" }
 # 任务存储：storages/schedule.json，与 0.12 同一个文件
 ftai-storage = { path = "../../crates/storage" }
 futures.workspace = true
-# 时区：只取偏移，日期换算自己做（规则要覆盖 0001 到 9999 年，超出 jiff 的时间戳范围）
-jiff = "0.2"
+# 时区：只取偏移，日期换算自己做（规则要覆盖 0001 到 9999 年，超出 jiff 的时间戳范围）；内嵌时区库，避免没有系统 tzdata 的 Linux 解析不了时区名
+jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

@@ -32,7 +32,8 @@ libwebp-sys = "0.14"
 # 内嵌色彩配置文件到 sRGB 的转换（纯 Rust，image 已经依赖它）
 moxcms = "0.8"
 indexmap = "2"
-jiff = "0.2"
+# 时区名校验与时间注入用内嵌时区库：Linux 最小环境没有系统 tzdata 时也能解析 IANA 名
+jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
 reqwest = { version = "0.12", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
