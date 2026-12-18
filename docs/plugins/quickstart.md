@@ -70,7 +70,12 @@ acme-hello
 
 ## 在本机安装试用
 
-FtAi 只从 npm 源安装插件，不支持加载本地目录。为了避免发布到公共 npm，我们在本机启动一个 npm 源，让 FtAi 从这里安装。下面使用 [Verdaccio](https://verdaccio.org/)。
+从「插件」页面安装时，FtAi 只从 npm 源安装插件，不支持加载本地目录。为了避免发布到公共 npm，我们在本机启动一个 npm 源，让 FtAi 从这里安装。下面使用 [Verdaccio](https://verdaccio.org/)。
+
+> [!TIP]
+> **让 FtAi 的 Agent 安装**
+>
+> FtAi 的 Agent 也可以直接把打包好的插件装进当前应用，不需要本机 npm 源，也不需要重启应用，见[在 FtAi 中开发插件](./develop.md)。
 
 **第一步：启动本机 npm 源。** 另开一个终端运行以下命令并保持运行，它默认监听 `http://localhost:4873/`：
 

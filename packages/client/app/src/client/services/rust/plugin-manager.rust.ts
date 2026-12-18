@@ -25,6 +25,8 @@ export interface TsPluginItem {
   enableNotice?: Record<string, string[]>;
   /** 插件声明的能力；契约早于 2.3.0、不用声明的不给。 */
   capabilities?: string[];
+  /** 开发中的插件（宿主侧 apps/rust-host/crates/plugin-host/src/dev.rs）。 */
+  dev?: boolean;
 }
 
 /** 安装被拒、常见安装故障与删不掉插件数据的错误码；涉及的包在错误的 `details.packages` 里。 */
@@ -98,6 +100,7 @@ export function toManagedPlugin(item: TsPluginItem): ManagedPlugin | null {
     contractIssue,
     ...(contractIssue === "clientUnavailable" ? { rows: strings(item.failure?.rows) } : {}),
     capabilities: item.capabilities ?? null,
+    ...(item.dev ? { dev: true } : {}),
   };
 }
 
@@ -228,8 +231,14 @@ export const pluginManagerServiceRust: PluginManagerService = {
     await request("tsPlugins.setEnabled", { name, enabled });
   },
 
-  onSwitchesChanged(handler) {
-    // 宿主每次订阅先推一次当前的修订号，之后每变一次推一次；只当作「该重读了」的信号
-    return rustWatch<number>("tsPlugins.watchSwitches", null, () => handler());
+  onListChanged(handler) {
+    // 宿主每次订阅先推一次当前的修订号，之后每变一次推一次；两路都只当作「该重读了」的信号
+    const stops = [
+      rustWatch<number>("tsPlugins.watchSwitches", null, () => handler()),
+      rustWatch<number>("tsPlugins.watchList", null, () => handler()),
+    ];
+    return () => {
+      for (const stop of stops) stop();
+    };
   },
 };

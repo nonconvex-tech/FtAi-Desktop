@@ -70,6 +70,17 @@ export function browserPermissionOptions(translate: ApprovalTranslator, kind: Br
 }
 
 /**
+ * 开发中插件的安装确认（宿主的 `plugin_dev_*` 工具发起、需要用户本人确认的审批）：允许的是这个对话之后的安装与卸载，
+ * 宿主记下后不再问，所以没有「允许一次」，只有「本对话内允许」与拒绝。
+ */
+export function pluginDevOptions(translate: ApprovalTranslator): ApprovalChoice[] {
+  return [
+    { id: "pd-session", decision: "accept", label: translate("chat.pluginDev.allowSession"), recommended: true },
+    decline(translate),
+  ];
+}
+
+/**
  * 电脑操控的审批卡：没有「允许一次」。允许一次等于每次动作都再问一遍，而电脑操控一次任务要连发几十次调用，
  * 所以只在「本会话记住」与「始终允许」之间选，推荐「本会话记住」。拒绝单独放在卡片左下角（同其他审批卡）。
  *

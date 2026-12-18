@@ -101,6 +101,7 @@
 - TS 插件装进宿主数据目录下的插件目录，由宿主调用随应用分发的 pnpm 安装；安装前由 Rust 宿主（`crates/plugin-packages`）执行三项门禁核对：来源（npm 官方源及完整性哈希）、白名单（开启时）、契约版本（`ftai.contract` 与 `ftai.client.external` 行检查）及能力声明合法性。
 - 下载源遵循设置页选择（npmmirror 或 npm 官方源，存于 `registry.json`），开发时 `FTAI_PLUGIN_REGISTRY` 优先。插件市场安装额外核对完整性哈希（见 [发布与安装](plugins/publish.md)）。
 - 外部应用 profile（`profiles/<名>/plugins/`，`ftai plugin --profile`）额外放行本地 `.tgz` 包文件。
+- 开发插件目录（`plugins-dev/`）同样放行本地 `.tgz`，由桌面端插件进程接在用户插件之后加载，对话第一次装卸前请用户本人确认；带着开发插件的一代插件进程激活失败或崩溃时隔离它们（`crates/plugin-host/src/dev.rs`，见 [在 FtAi 中开发插件](plugins/develop.md)）。
 
 ## Agent 核心
 

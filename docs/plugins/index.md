@@ -122,7 +122,7 @@ flowchart TD
 
 1. 用 `ftai-create-plugin` 生成项目，模板里已经包含工具、Remote 服务、设置页和卡片的示例。
 2. 修改代码，运行 `pnpm build` 构建。
-3. 把插件发布到本机的 npm 源，在应用中安装试用。FtAi 只从 npm 源安装插件，不支持直接加载本地目录。
+3. 在应用中安装试用：让 FtAi 的 Agent [直接安装](./develop.md)，或者发布到本机的 npm 源再从「插件」页面安装。
 4. 用 `pnpm publish --access public` 发布到 npm，用户就可以按包名安装了。
 
 你需要 Node.js 22 和 pnpm，并且熟悉 TypeScript。如果要写插件前端，还需要了解 React。本文档的命令在 Node.js 22 和 pnpm 11 上验证过。
@@ -154,6 +154,7 @@ flowchart TD
 ## 接下来读什么
 
 - 第一次开发插件：从[快速开始](./quickstart.md)开始，把示例插件装进自己的应用中试用。
+- 让 FtAi 的 Agent 编写和调试插件：阅读[在 FtAi 中开发插件](./develop.md)。
 - 已经写过 DeepSeek Harness 插件：阅读[兼容与迁移](./deepseek-harness.md)，了解两者的差异，并把已有的插件移植过来。
 - 用 AI 编程助手开发：把[文档入口和项目规范](./agents.md)交给它。
 - 升级按契约 1.x 开发的插件：阅读[移植指南](./porting.md)。

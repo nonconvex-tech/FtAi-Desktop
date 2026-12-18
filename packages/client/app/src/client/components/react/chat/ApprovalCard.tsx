@@ -9,6 +9,7 @@ import {
   approvalOptions,
   browserPermissionOptions,
   computerUseOptions,
+  pluginDevOptions,
   remoteApprovalOptions,
 } from '@/lib/chat-approval-options'
 import { useApprovalCardProviders } from '@/lib/approval-cards-registry'
@@ -88,9 +89,14 @@ export function ApprovalCard({
   const permission = request.browserPermission
   // 电脑操控的工具名都以 `computer_` 开头（核心不引用插件代码，标题与选项靠这个名字认）。
   const computerUse = !permission && request.toolName.startsWith('computer_')
+  // 开发中插件的安装确认：宿主的 `plugin_dev_*` 工具发起、需要用户本人确认（插件发起的审批带不了这个标记），允许的是整个对话
+  const pluginDev =
+    !permission &&
+    request.explicitUserConsent === true &&
+    request.toolName.startsWith('plugin_dev_')
   // 本机审批支持一方插件注册的自定义审批卡（远程设备上的审批保持精简的「允许一次 / 拒绝」）。
   const customContext =
-    status.location === null && !permission && !computerUse
+    status.location === null && !permission && !computerUse && !pluginDev
       ? {
           id: request.id,
           sessionId: request.sessionId,
@@ -116,7 +122,9 @@ export function ApprovalCard({
       ? browserPermissionOptions(t, permission.kind)
       : computerUse
         ? computerUseOptions(t)
-        : customPresentation && customProvider
+        : pluginDev
+          ? pluginDevOptions(t)
+          : customPresentation && customProvider
           ? customPresentation.choices.map((choice) => ({
               id: choice.id,
               decision: choice.decision,
@@ -169,7 +177,9 @@ export function ApprovalCard({
         )
       : computerUse
         ? t('chat.computerUse.title')
-        : request.kind === 'commandExecution'
+        : pluginDev
+          ? t('chat.pluginDev.title')
+          : request.kind === 'commandExecution'
           ? t('chat.approval.executeCommand')
           : request.kind === 'fileChange'
             ? t('chat.approval.writeFiles')

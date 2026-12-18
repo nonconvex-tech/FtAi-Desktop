@@ -141,18 +141,26 @@ export function FeatureDetail({
     <SettingsGroup>
       {row.kind === "plugin" ? (
         <>
-          <SettingsRow
-            title={t("settings.features.detail.enablePlugin")}
-            description={t("settings.features.detail.enablePluginDescription")}
-            action={
-              <Switch
-                checked={plugin.enabled}
-                disabled={busy}
-                aria-label={t("settings.pluginManager.toggleLabel", { name: title })}
-                onCheckedChange={(enabled) => void toggle(enabled)}
-              />
-            }
-          />
+          {/* 开发中的插件没有开关（宿主拒绝开关它），不要了在能力中心卸载 */}
+          {row.plugin.dev ? (
+            <SettingsRow
+              title={t("settings.features.detail.developing")}
+              description={t("settings.features.detail.developingDescription")}
+            />
+          ) : (
+            <SettingsRow
+              title={t("settings.features.detail.enablePlugin")}
+              description={t("settings.features.detail.enablePluginDescription")}
+              action={
+                <Switch
+                  checked={plugin.enabled}
+                  disabled={busy}
+                  aria-label={t("settings.pluginManager.toggleLabel", { name: title })}
+                  onCheckedChange={(enabled) => void toggle(enabled)}
+                />
+              }
+            />
+          )}
           <SettingsRow
             title={t("settings.features.detail.manage")}
             description={t("settings.features.detail.manageDescription")}
