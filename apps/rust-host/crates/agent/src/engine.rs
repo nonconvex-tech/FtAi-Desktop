@@ -1208,8 +1208,9 @@ pub struct Engine {
     pub(crate) data_home: PathBuf,
     /// 没有指定目录的会话的工作目录（宿主的当前目录，同 0.12 的 workingDirectory.defaultDirectory）。
     pub(crate) default_cwd: PathBuf,
-    /// 这些目录下的工作目录不在了时不退回项目目录、这一轮报错（0.12 的托管 worktree 目录，见 crate::working_directory）。
-    pub(crate) fail_closed_roots: Vec<PathBuf>,
+    /// 托管 worktree 所在的目录（0.12 的托管 worktree 目录）：这些目录下的工作目录不在了时不退回项目目录、这一轮报错
+    /// （见 crate::working_directory）；会话换进这里它项目仓库的 worktree 时可写根跟过去（见 crate::permissions）。
+    pub(crate) managed_worktree_roots: Vec<PathBuf>,
     pub(crate) http: reqwest::Client,
     /// 模型路由服务：发送时按会话选的 provider 与模型找路由。
     pub(crate) routes: Arc<ModelRoutes>,
@@ -1306,7 +1307,7 @@ impl Engine {
             store: SessionStore::new(data_home),
             data_home: data_home.to_path_buf(),
             default_cwd,
-            fail_closed_roots: vec![data_home.join("worktrees")],
+            managed_worktree_roots: vec![data_home.join("worktrees")],
             http,
             routes,
             profile: ProfilePatch::new(data_home),
@@ -1431,6 +1432,7 @@ impl Engine {
                 state.header.cwd.as_deref(),
                 &self.default_cwd,
                 &state.events,
+                &self.managed_worktree_roots,
             )
         }))
     }
