@@ -1,18 +1,18 @@
 import { useState } from 'react'
 import { useStore } from 'zustand'
-import { IconChevronDown, IconDots, IconX } from '@tabler/icons-react'
+import { IconDots, IconChevronDown, IconPlayerStop, IconX } from '@tabler/icons-react'
 import type { MessageScope } from '@/i18n/react'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useMainSessionId } from '@/composables/react/useMainSessionId'
 import { resolveModelSelection, supportedEffort } from '@/lib/model-selection'
-import { canActOnTask, validWorkCommand } from '@/lib/session-work'
+import { canActOnTask, canStopJob, groupTasks, summarizeTasks, validWorkCommand, type StopCommand, type WorkRequest } from '@/lib/session-work'
 import { modelsOn } from '@/stores/react/workspace'
 import type { WorkState } from '@/stores/react/session-work'
-import type { WorkCommand, WorkJob, WorkModel, WorkTask, WorkTaskAction } from '@/types/session-work'
+import type { WorkJob, WorkModel, WorkTask, WorkTaskAction } from '@/types/session-work'
 import { Button } from '../ui/Button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/Dialog'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/DropdownMenu'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '../ui/DropdownMenu'
 import { Notice } from '../ui/Notice'
 import { RadioGroup, RadioGroupItem } from '../ui/RadioGroup'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
@@ -29,7 +29,7 @@ export function taskModel({ t }: MessageScope, task: Pick<WorkTask, 'provider' |
   return task.model || task.provider || t('chat.subAgent.work.unknownModel')
 }
 
-type Action = { command: WorkCommand; title: string; tasks?: WorkTask[]; job?: WorkJob }
+type Action = { command: WorkRequest; title: string; tasks?: WorkTask[]; jobs?: WorkJob[] }
 type Scope = 'task' | 'group' | 'selected'
 
 function taskActions(tasks: WorkTask[], scope: Scope): Action[] {
@@ -49,54 +49,97 @@ function taskActions(tasks: WorkTask[], scope: Scope): Action[] {
   return actions
 }
 
-function destructive({ action }: WorkCommand) { return action === 'stop' || action === 'stopAll' || action === 'stopJob' }
+function destructive({ action }: WorkRequest) {
+  return action === 'stop' || action === 'stopAll' || action === 'stopJob' || action === 'stopJobs'
+}
 
-/** 菜单只提供当前可操作范围，确认时仍按打开时的任务和执行标识复核。 */
-export function WorkMenu({ sessionId, scope, tasks, split = false }: {
-  sessionId: string; split?: boolean
-} & ({ scope: Scope; tasks: WorkTask[] } | { scope: 'session'; tasks?: never })) {
-  const { t } = useCoreMessages(), app = useApplication()
+export function usage({ t, n }: MessageScope, tokens?: number) {
+  return tokens == null ? t('chat.subAgent.work.unknownTokens') : t('chat.subAgent.work.tokens', { count: n(tokens) }, tokens)
+}
+
+type StoppableJob = WorkJob & { startedAt: number }
+function stopJobsAction(jobs: StoppableJob[]): Action {
+  const commands: StopCommand[] = jobs.map(job => ({ action: 'stopJob', jobId: job.id, jobOwner: job.owner, jobStartedAt: job.startedAt }))
+  return commands.length === 1
+    ? { title: 'action.stopJob', command: commands[0]!, jobs }
+    : { title: 'action.stopJobs', command: { action: 'stopJobs', commands }, jobs }
+}
+
+type SummaryItem = { name: string; open(): void } & ({ task: WorkTask } | { job: WorkJob })
+type MenuScope =
+  | { scope: 'row'; row: SummaryItem; tasks?: never }
+  | { scope: 'task' | 'selected'; tasks: WorkTask[]; row?: never }
+  | { scope: 'session' | 'agents'; tasks?: never; row?: never }
+
+/** 组操作基于整组快照，不能把摘要折叠后的前三项当成全组。列表行只操作对应任务。 */
+export function WorkMenu({ sessionId, scope, tasks, split = false, row }: { sessionId: string; split?: boolean } & MenuScope) {
+  const messages = useCoreMessages(), { t, n } = messages, app = useApplication()
   const work = useStore(app.subAgents.work.store, state => state.get(sessionId))
   const [choice, setChoice] = useState<Action>()
-  const actions: Action[] = scope === 'session' ? [
-    { title: 'action.pauseAll', command: { action: 'pauseAll' } },
-    { title: 'action.stopAll', command: { action: 'stopAll' } },
-  ] : taskActions(tasks, scope)
-  const label = t('chat.subAgent.work.' + ({ session: 'controls', task: 'taskActions', group: 'groupActions', selected: 'selectionActions' }[scope]), { name: tasks?.[0]?.label })
   if (work?.connection !== 'live' || !work.snapshot) return null
-  const icon = scope === 'session' || scope === 'task'
+  const groups = scope === 'agents' || (scope === 'session' && !split) ? groupTasks(work.snapshot.tasks).map((group, index) => {
+    const { completed, tokens } = summarizeTasks(group)
+    const name = t('chat.subAgent.work.group', { index: n(index + 1) })
+    const progress = t('chat.subAgent.batch.progress', { done: n(completed), total: n(group.length) })
+    return { id: group[0]!.groupId, name, summary: `${progress} · ${usage(messages, tokens)}`, actions: taskActions(group, 'group') }
+  }).filter(group => group.actions.length) : []
+  let actions: Action[] = []
+  if (scope === 'session') {
+    actions = [
+      { title: 'action.pauseAll', command: { action: 'pauseAll' } },
+      { title: 'action.stopAll', command: { action: 'stopAll' } },
+    ]
+  } else if (scope === 'row') {
+    if ('task' in row) actions = taskActions([row.task], 'task')
+    else if (canStopJob(sessionId, work.snapshot, row.job)) actions = [stopJobsAction([row.job])]
+  } else if (tasks) actions = taskActions(tasks, scope)
+  const label = t('chat.subAgent.work.' + ({ session: 'controls', task: 'taskActions', agents: 'groupActions', selected: 'selectionActions', row: 'rowActions' }[scope]), { name: row?.name ?? tasks?.[0]?.label })
+  const items = (list: Action[]) => list.map(action => <DropdownMenuItem key={action.title} variant={destructive(action.command) ? 'destructive' : 'default'} onSelect={() => setChoice(action)}>
+    {t('chat.subAgent.work.' + action.title)}
+  </DropdownMenuItem>)
   return <>
-    {!!actions.length && <DropdownMenu>
+    {(!!row || !!actions.length || !!groups.length) && <DropdownMenu>
       <Tooltip><TooltipTrigger asChild><DropdownMenuTrigger asChild>
-        <Button size={split ? 'icon-sm' : icon ? 'icon-xs' : 'xs'} variant={split ? 'secondary' : 'ghost'} aria-label={label} disabled={!!work.busy}>
-          {split ? <IconChevronDown /> : icon ? <IconDots /> : <>{label}<IconChevronDown /></>}
+        <Button size={split ? 'icon-sm' : 'icon-xs'} variant={split ? 'secondary' : 'ghost'} aria-label={label} disabled={!!work.busy}
+          className={row ? 'chat-summary-work-menu icon-button-tertiary' : undefined}>
+          {split ? <IconChevronDown /> : <IconDots />}
         </Button>
       </DropdownMenuTrigger></TooltipTrigger><TooltipContent>{label}</TooltipContent></Tooltip>
-      <DropdownMenuContent align="end" side={split ? 'top' : 'bottom'}>
-        {actions.map(action => <DropdownMenuItem key={action.title} variant={destructive(action.command) ? 'destructive' : 'default'} onSelect={() => setChoice(action)}>
-          {t('chat.subAgent.work.' + action.title)}
-        </DropdownMenuItem>)}
+      <DropdownMenuContent align="end" side={scope === 'session' ? 'top' : 'bottom'}>
+        {groups.map(group => groups.length === 1 ? <div key={group.id}>
+          <DropdownMenuLabel>{group.name} · {group.summary}</DropdownMenuLabel>
+          {items(group.actions)}
+        </div> : <DropdownMenuSub key={group.id}>
+          <DropdownMenuSubTrigger>{group.name} · {group.summary}</DropdownMenuSubTrigger>
+          <DropdownMenuSubContent>{items(group.actions)}</DropdownMenuSubContent>
+        </DropdownMenuSub>)}
+        {row && <DropdownMenuItem onSelect={row.open}>{t('chat.subAgent.work.details')}</DropdownMenuItem>}
+        {(!!groups.length || !!row) && !!actions.length && <DropdownMenuSeparator />}
+        {items(actions)}
       </DropdownMenuContent>
     </DropdownMenu>}
     {choice && <ConfirmWork sessionId={sessionId} choice={choice} close={() => setChoice(undefined)} />}
   </>
 }
 
-export function StopJob({ sessionId, job }: { sessionId: string; job: WorkJob }) {
+export function StopJobs({ sessionId, jobs, placement = 'detail' }: { sessionId: string; jobs: StoppableJob[]; placement?: 'selection' | 'detail' }) {
   const { t } = useCoreMessages(), app = useApplication()
   const [choice, setChoice] = useState<Action>()
   const busy = useStore(app.subAgents.work.store, state => !!state.get(sessionId)?.busy)
-  const jobStartedAt = job.startedAt
-  if (jobStartedAt == null) return null
+  if (!jobs.length) return null
+  const action = stopJobsAction(jobs)
+  const choose = () => setChoice(action)
+  const label = t('chat.subAgent.work.' + action.title)
   return <>
-    <Button size="xs" variant="ghost" disabled={busy} onClick={() => setChoice({ title: 'action.stopJob', command: { action: 'stopJob', jobId: job.id, jobOwner: job.owner, jobStartedAt }, job })}>
-      {t('chat.subAgent.work.action.stopJob')}
-    </Button>
+    {placement === 'selection' && <Tooltip><TooltipTrigger asChild>
+      <Button size="icon-xs" variant="ghost" className="icon-button-tertiary" aria-label={label} disabled={busy} onClick={choose}><IconPlayerStop /></Button>
+    </TooltipTrigger><TooltipContent>{label}</TooltipContent></Tooltip>}
+    {placement === 'detail' && <Button size="xs" variant="ghost" disabled={busy} onClick={choose}>{label}</Button>}
     {choice && <ConfirmWork sessionId={sessionId} choice={choice} close={() => setChoice(undefined)} />}
   </>
 }
 
-function ConfirmWork({ sessionId, choice: { title, command, tasks, job }, close }: { sessionId: string; choice: Action; close(): void }) {
+function ConfirmWork({ sessionId, choice: { title, command, tasks, jobs }, close }: { sessionId: string; choice: Action; close(): void }) {
   const app = useApplication(), scope = useCoreMessages(), { t } = scope, main = useMainSessionId()
   const work = useStore(app.subAgents.work.store, state => state.get(sessionId))
   const resuming = command.action === 'resume' || command.action === 'retry'
@@ -112,7 +155,7 @@ function ConfirmWork({ sessionId, choice: { title, command, tasks, job }, close 
   const current = model && { provider: chosen.providerName, model: model.id, reasoningEffort: supportedEffort(model, effort) }
   const displayed = target ?? current
   const changed = target && (target.provider !== current?.provider || target.model !== current?.model || target.reasoningEffort !== current?.reasoningEffort)
-  const valid = work?.connection === 'live' && work.snapshot && validWorkCommand(work.snapshot, command)
+  const valid = work?.connection === 'live' && work.snapshot && validWorkCommand(work.snapshot, command, sessionId)
   if (main !== sessionId || !session || session.archived || session.device || session.ephemeralKind) return null
   const submit = () => {
     if (!valid || changed || work.busy) return
@@ -125,7 +168,14 @@ function ConfirmWork({ sessionId, choice: { title, command, tasks, job }, close 
         <DialogTitle>{t('chat.subAgent.work.' + title)}</DialogTitle>
         <DialogDescription>{t('chat.subAgent.work.scope.' + command.action)}</DialogDescription>
       </DialogHeader>
-      {job && <p className="wrap-anywhere font-mono text-xs">{job.label}</p>}
+      {jobs && <ul className="max-h-48 divide-y divide-border/60 overflow-y-auto text-sm">
+        {jobs.map(job => {
+          const owner = job.owner === sessionId ? t('chat.subAgent.work.main') : work?.snapshot?.tasks.find(task => task.id === job.owner)?.label || job.owner
+          return <li className="wrap-anywhere py-1.5" key={job.id}><code>{job.label || job.kind}</code>
+            <p className="text-xs text-muted-foreground">{t('chat.subAgent.work.owner', { owner })} · {job.id}</p>
+          </li>
+        })}
+      </ul>}
       {tasks && <ul className="max-h-48 divide-y divide-border/60 overflow-y-auto text-sm">
         {tasks.map(task => <li key={task.id} className="wrap-anywhere py-1.5">{task.label || task.id}
           {resuming && <p className="text-xs text-muted-foreground">{taskModel(scope, task)}</p>}
@@ -159,9 +209,11 @@ export function WorkFeedback({ sessionId, work }: { sessionId: string; work: Wor
   if (!feedback) return null
   const close = <Button variant="ghost" size="icon-xs" aria-label={t('common.close')} onClick={() => app.subAgents.work.dismiss(sessionId)}><IconX /></Button>
   if (!Array.isArray(feedback)) return <Notice tone="warning" action={close} title={t('chat.subAgent.work.' + feedback)} />
-  const totals = { accepted: 0, rejected: 0, skipped: 0 }
+  const totals = { accepted: 0, rejected: 0, skipped: 0, unconfirmed: 0 }
   for (const result of feedback) totals[result.outcome]++
-  return <Notice tone={totals.rejected ? 'warning' : 'info'} action={close} title={t('chat.subAgent.work.results', { accepted: n(totals.accepted), skipped: n(totals.skipped), rejected: n(totals.rejected) })}>
+  const summary = t('chat.subAgent.work.results', { accepted: n(totals.accepted), skipped: n(totals.skipped), rejected: n(totals.rejected) })
+  const title = totals.unconfirmed ? `${summary} · ${t('chat.subAgent.work.unconfirmed', { count: n(totals.unconfirmed) })}` : summary
+  return <Notice tone={totals.rejected || totals.unconfirmed ? 'warning' : 'info'} action={close} title={title}>
     <details>
       <summary className="focus-ring">{t('chat.subAgent.work.resultDetails')}</summary>
       <p>{t('chat.subAgent.work.acceptedHint')}</p>

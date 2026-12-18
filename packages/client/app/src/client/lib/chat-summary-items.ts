@@ -1,6 +1,6 @@
 import type { Message, PresentedFile, TurnChangeSummary } from "@/types";
 
-/** 摘要卡片里应用自己的区块（子 Agent、产出）默认显示的行数，多出的经「查看全部」在卡片里展开；同来源一块的 3 行。 */
+/** 摘要卡片里应用自己的区块（子 Agent、后台命令、产出）默认显示的行数，多出的经「查看全部」在卡片里展开；同来源一块的 3 行。 */
 export const CHAT_SUMMARY_ROWS = 3;
 
 export interface SessionSubAgent {

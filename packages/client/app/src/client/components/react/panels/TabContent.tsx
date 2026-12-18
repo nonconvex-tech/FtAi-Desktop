@@ -15,7 +15,7 @@ import { FeatureChatOverlay } from '../chat/FeatureComposer'
 import { Composer } from '../chat/Composer'
 import { FilePanel } from './Files'
 import { ReviewPanel } from './ReviewPanel'
-import { SessionWorkPanel, TaskDetail } from '../chat/SessionWork'
+import { JobDetail, TaskDetail } from '../chat/SessionWork'
 import { taskStatus } from '../chat/WorkActions'
 import { useSessionWork } from '@/composables/react/useSessionWork'
 import { Button } from '../ui/Button'
@@ -45,7 +45,7 @@ export const TabContent = memo(function TabContent({ tab, visible }: { tab: Pane
   if (tab.kind === 'browser') return <BrowserContent id={tab.id} visible={visible} />
   if (tab.kind === 'mcpApp') return <McpContent appKey={tab.key} visible={visible} />
   if (tab.kind === 'sideChat') return <SideChatContent id={tab.id} visible={visible} />
-  if (tab.kind === 'sessionWork') return visible ? <SessionWorkPanel key={tab.ownerId} sessionId={tab.ownerId} /> : null
+  if (tab.kind === 'job') return visible ? <JobDetail key={tab.ownerId} sessionId={tab.ownerId} target={tab.target} /> : null
   if (tab.kind === 'subAgent') return <SubAgentContent tab={tab} visible={visible} />
   if ('registration' in tab)
     return createElement(tab.registration.feature.sidePanelTab!.component, { tab: featureTabValue(tab) })

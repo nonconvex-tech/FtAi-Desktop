@@ -1,4 +1,6 @@
 import { onRemoteDevice } from '@/lib/session-location'
+import { sameJob, type JobTarget } from '@/lib/session-work'
+import type { WorkJob } from '@/types/session-work'
 import { createStore } from 'zustand/vanilla'
 import type { FeatureTab } from '@ftai/plugin-sdk/features'
 import type { PanelPreferencesService } from '@/services/panel-preferences.service'
@@ -25,7 +27,7 @@ import type { FeatureRegistration } from './features'
 
 export type PanelTab =
   | { id: string; kind: 'browser'; ownerId: string }
-  | { id: string; kind: 'sessionWork'; ownerId: string }
+  | { id: string; kind: 'job'; ownerId: string; target: JobTarget; label: string }
   | { id: string; kind: 'file'; ownerId: string; path: string; preview?: boolean; line?: number; revealSeq?: number }
   | { id: string; kind: 'review'; ownerId: string; turnId?: string; path?: string; revealSeq?: number }
   | { id: string; kind: 'mcpApp'; key: string; ownerId: string }
@@ -188,7 +190,9 @@ export function createPanels(
   }
   function serialize(tab: PanelTab): unknown | undefined {
     if (tab.kind === 'file') return { kind: tab.kind, path: tab.path }
-    if (tab.kind === 'review' || tab.kind === 'sessionWork') return { kind: tab.kind }
+    if (tab.kind === 'review') return { kind: tab.kind }
+    // 后台命令只属于当前宿主实例，不持久化命令文本、输出和临时编号。
+    if (tab.kind === 'job') return
     if (tab.kind === 'browser') {
       const source = app.browserRuntime.store.getState().tabs.get(tab.id)
       if (!source || source.url === BROWSER_BLANK_URL) return undefined
@@ -237,6 +241,7 @@ export function createPanels(
   function persist() {
     if (!preferences) return
     const scopes: Record<string, unknown> = Object.fromEntries(raw)
+    // 清除预览版残留的任务管理页，避免作为尚未加载的插件反复写回。
     const handled = new Set<string>(['browser', 'subAgent', 'sessionWork', ...(app.workbench ? ['file', 'review'] : [])])
     for (const r of features.registry.store.getState().registrations) handled.add(featureKey(r.feature.id))
     for (const [key, scope] of store.getState().scopes) {
@@ -411,10 +416,6 @@ export function createPanels(
   ): PanelTab | undefined {
     if (!record(item)) return
     const ownerId = ownerOfScope(key)
-    if (item.kind === 'sessionWork' && isChatScope(key)) {
-      if (store.getState().scopes.get(key)?.side.some(tab => tab.kind === 'sessionWork')) return
-      return { id: genId('work:'), kind: 'sessionWork', ownerId }
-    }
     if (app.workbench && isChatScope(key) && (item.kind === 'file' || item.kind === 'review')) {
       const tabs = store.getState().scopes.get(key)?.side
       if (item.kind === 'review') {
@@ -685,7 +686,7 @@ export function createPanels(
             target = scopes.get(newKey) ?? empty()
           const migrateTab = (tab: PanelTab): PanelTab => {
             if (tab.kind === 'subAgent' && tab.parentId === oldId) return { ...tab, parentId: newId }
-            if ((tab.kind === 'file' || tab.kind === 'review' || tab.kind === 'sessionWork') && tab.ownerId === oldId)
+            if ((tab.kind === 'file' || tab.kind === 'review' || tab.kind === 'job') && tab.ownerId === oldId)
               return { ...tab, ownerId: newId }
             if ('registration' in tab && tab.registration.feature.sidePanelTab?.transferSession) {
               try {
@@ -1220,12 +1221,13 @@ export function createPanels(
       }
     },
     openFile, updateFile, openReview,
-    openWork(ownerId: string) {
+    openJob(ownerId: string, job: WorkJob) {
       const key = chatScopeKey(ownerId), session = app.workspace.getSession(ownerId)
       if (lifetime.disposed || key !== store.getState().scopeKey || !store.getState().available || browserOnly() || !session || session.device || session.archived) return false
-      const existing = current().side.find(tab => tab.kind === 'sessionWork')
+      const existing = current().side.find(tab => tab.kind === 'job' && sameJob(job, tab.target))
       if (existing) return activate(existing.id)
-      add(key, { id: genId('work:'), kind: 'sessionWork', ownerId }, true)
+      const { id, owner, startedAt } = job
+      add(key, { id: genId('job:'), kind: 'job', ownerId, label: job.label || job.kind, target: { id, owner, startedAt } }, true)
       return true
     },
     pinFile(id: string) { const f = find(id); if (f?.tab.kind === 'file') patchScope(f.key, { side: f.scope.side.map(t => t.id === id ? { ...f.tab, preview: undefined } : t) }) },
