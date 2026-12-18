@@ -133,6 +133,8 @@ pub(crate) struct SessionState {
     /// 上一次请求时表层被替换过的次数（0.12 的 requestSurfaceGeneration）：之后有替换（压缩、换系统提示），下一次的
     /// 请求头标明开始新的请求系列。
     pub request_generation: usize,
+    /// 同一不可压缩前缀不随工具轮次反复计费。只保留摘要指纹，重启或用户主动压缩时允许重试。
+    pub(crate) unprofitable_prefix: Option<[u8; 32]>,
     /// 已经发过 `agent/created`。
     pub announced: bool,
     /// 这个会话是本进程刚建出的子 agent：第一次运行时以 startup 发 `agent/created`（日志里已有继承的前缀与建立时的记录）。
@@ -319,17 +321,6 @@ impl LiveSession {
 
     pub(crate) fn record_one(&self, event: Event) -> anyhow::Result<Event> {
         Ok(self.record(vec![event])?.remove(0))
-    }
-
-    /// 记一批事件，事件在会话锁里按下一个 seq 生成：同一批里要引用前面事件的 seq、且中间不能插进别的事件时用。
-    pub(crate) fn record_at(
-        &self,
-        build: impl FnOnce(u64) -> Vec<Event>,
-    ) -> anyhow::Result<Vec<Event>> {
-        let mut state = self.state.lock().unwrap();
-        let next = state.events.last().map_or(0, |event| event.seq + 1);
-        let events = build(next);
-        self.record_locked(&mut state, events)
     }
 
     /// 在会话锁里按此刻的日志决定要记的事件并记下：读与写之间插不进别的事件（Goal 的比较并交换，以及它照抄进快照的
@@ -1885,6 +1876,7 @@ impl Engine {
                         wake_requested: false,
                         requested: false,
                         request_generation,
+                        unprofitable_prefix: None,
                         announced: false,
                         startup: false,
                         instructions: None,
@@ -2758,7 +2750,11 @@ pub(crate) fn latest_route(events: &[Event]) -> Option<(String, String, Option<S
 /// 插件记录的类型：`plugin:<段>(/<段>)*`，段是 `[a-z0-9][a-z0-9._-]*`（同 0.12）。
 pub fn is_plugin_record_type(kind: &str) -> bool {
     // 宿主控制记录沿用可忽略事件格式保证旧会话兼容，但插件不能通过创建会话或追加记录伪造控制权与唤醒许可。
-    if kind.starts_with("plugin:ftai/subagent-") || matches!(kind, wake::STATE | wake::NOTIFICATION)
+    if kind.starts_with("plugin:ftai/subagent-")
+        || matches!(
+            kind,
+            wake::STATE | wake::NOTIFICATION | crate::compaction::delivery::RECEIPT
+        )
     {
         return false;
     }
