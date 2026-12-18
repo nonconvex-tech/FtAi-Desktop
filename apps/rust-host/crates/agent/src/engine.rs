@@ -465,8 +465,9 @@ impl LiveSession {
         let mut claimed =
             self.splice_locked(state, Target::NextStep, 0, steering, Vec::new(), false)?;
         // 排队的消息要等一轮正常跑完才发：开轮时有插话（停止后接着发的插话、空闲时新发的消息）就只带插话，
-        // 排着的留到这一轮跑完；没有插话时才取排队的一条
-        if target == Target::NextTurn && claimed.is_empty() {
+        // 排着的留到这一轮跑完；没有插话时才取排队的一条。宿主自己补的情况说明（目录、审批策略变了）不算插话：
+        // 插件切目录后投递的任务会先在插话里留下目录提示，只带提示开轮的话，这一轮模型拿不到任务
+        if target == Target::NextTurn && claimed.iter().all(is_host_notice) {
             claimed.extend(self.splice_locked(state, Target::NextTurn, 0, 1, Vec::new(), false)?);
         }
         let mut subscription = None;
@@ -2645,6 +2646,14 @@ pub fn is_plugin_record_type(kind: &str) -> bool {
                 c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-')
             })
     })
+}
+
+/// 宿主在情况变了时补给模型的说明（工作目录、审批策略），不是谁发来的输入。
+fn is_host_notice(input: &Value) -> bool {
+    matches!(
+        input["source"]["kind"].as_str(),
+        Some("working-directory" | "user-approval")
+    )
 }
 
 #[cfg(test)]
