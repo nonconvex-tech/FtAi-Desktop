@@ -1,30 +1,26 @@
 /**
- * 主动助理页，布局同已安排页：左栏是工单栏（按「在等谁」分组），主列是选中工单的会话。会话就是首页侧栏里那条普通对话，
- * 两边看的是同一份状态（输入、运行、已读），在哪边回复都一样。建议还没有会话：主列给评估写的打算与「执行」「忽略」。
- * 没选工单时主列只给一句空态；配置出问题时左栏顶部出一行提示。都按宿主推来的状态画；功能关着时由应用画关闭的样子。
+ * 主动助理页，布局同已安排页：左栏是一个工单列表（不分组），主列是选中工单的会话。会话就是首页侧栏里那条普通对话，
+ * 两边看的是同一份状态（输入、运行、已读），在哪边回复都一样。建议还没有会话：主列给评估写的打算与「执行」「不用了」。
+ * 没选工单时主列是首页：总开关、模式、今天的统计、回看卡片与来源。都按宿主推来的状态画；功能关着时由应用画关闭的样子。
  */
 import { useEffect, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type ReactNode } from 'react'
 import type { MessageScope } from '@ftai/plugin-sdk/features'
 import {
-  Button, ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger, Dialog, DialogContent, DialogDescription, DialogFooter,
-  DialogHeader, DialogTitle, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger, FeaturePage, openExternal, SearchInput, Tooltip, TooltipContent, TooltipTrigger, useFeatureActions, useMessages, useOpenInApp, useShellNotice,
+  Button, ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger, FeaturePage, Notice, openExternal, SearchInput, SegmentedControl, SettingsGroup, StatusDot, Switch,
+  Tooltip, TooltipContent, TooltipTrigger, useFeatureActions, useMessages, useOpenInApp, useShellNotice,
 } from '@ftai/plugin-sdk/app'
 import { SessionChat, SessionStatusMark } from '@ftai/plugin-sdk-internal/app'
-import { IconAlertCircle, IconChevronDown, IconFilter, IconFilterFilled, IconRadar, IconSearch, IconSettings } from '@tabler/icons-react'
-import type { Mode, SetupView, TicketAction, TicketView, UnappliedChanges } from '../../types.ts'
-import { FEATURE_ID } from './Settings.tsx'
-import { describeGit, feedOn, groupOf, localize, selectedTicket, sourceFilters, sourceLabel, sourceReady, visibleTickets, type HostPort, type Runtime, type TicketGroup } from './runtime.ts'
+import { IconCheck, IconChevronDown, IconSearch, IconSettings } from '@tabler/icons-react'
+import type { Mode, SetupView, TicketAction, TicketView } from '../../types.ts'
+import { FEATURE_ID, SettingsLoadState, SourcesGroup, useSettingsEditor } from './Settings.tsx'
+import { groupOf, RemoteFailure, selectedTicket, sidebarList, sourceLabel, visibleTickets, type HostPort, type Runtime } from './runtime.ts'
 
 const MODES: readonly Mode[] = ['observe', 'auto']
-/** 左栏分组的先后：待我处理、进行中、建议、已结束。 */
-const GROUPS: readonly TicketGroup[] = ['needsMe', 'running', 'suggested', 'ended']
 /**
  * 工单行，几何与配色同首页侧栏的会话行（侧栏行的 hover / 选中两档 scrim，见应用的 sidebar 变体）；聚焦用软环。
  * 行高与圆角不写在这里：行带 `data-size="sm"`，由应用样式表里主侧栏的行规则统一给（30px、10px 圆角）。
- * 商业插件的源码不在应用 Tailwind 的扫描范围内，只能用应用自己也用到的类，任意值类（如 `py-[5px]`）不会生成。
  */
 const ROW_CLASS = 'sidebar-menu-button-motion focus-ring flex w-full items-center gap-2 overflow-hidden rounded-md px-2 text-left text-base leading-5 hover:bg-sidebar-row-fill hover:text-sidebar-accent-foreground active:bg-sidebar-row-fill-strong data-[active=true]:bg-sidebar-row-fill-strong data-[active=true]:text-sidebar-accent-foreground data-[active=true]:hover:bg-sidebar-row-fill-strong'
-
 /**
  * 正文里的「来自」一行。
  * Git：评论或待办，与 Issue / MR 的链接（`项目#iid` / `项目!iid`），点了在内置浏览器打开；打不开时（当前视图没有右栏可用）交给系统浏览器。
@@ -49,169 +45,66 @@ function OriginSource({ origin, setup, messages }: { origin: NonNullable<TicketV
   </p>
 }
 
-/** 工单的操作（执行、忽略、终止）与终止前的确认；行与建议面板共用。 */
+/** 工单的操作；行、建议面板与已结束的横条共用。结束不再确认：结束了也能恢复，分支上没应用的提交照旧保留。 */
 function useTicketActions(ticket: TicketView, host: HostPort, messages: MessageScope) {
   const { t } = useMessages(messages)
   const { showNotice } = useShellNotice()
   const [busy, setBusy] = useState(false)
-  const [confirm, setConfirm] = useState<UnappliedChanges | null>(null)
   async function run(action: TicketAction) {
     setBusy(true)
     try {
       await host.ticketAction(ticket.id, action)
-    } catch {
-      showNotice('error', t('ticket.actionFailed'))
+    } catch (error) {
+      showNotice('error', t(error instanceof RemoteFailure && error.details?.reason === 'paused' ? 'ticket.pauseHint' : 'ticket.actionFailed'))
     } finally {
       setBusy(false)
     }
   }
-  /** 终止会结束工单、删掉 worktree：工单分支上有没应用的提交或没提交的改动时先确认（分支会保留）。 */
-  async function terminate() {
-    const changes = await host.unappliedChanges(ticket.id).catch(() => null)
-    if (changes && (changes.commits || changes.uncommitted)) setConfirm(changes)
-    else await run('terminate')
-  }
-  return { busy, confirm, setConfirm, run, terminate }
+  return { busy, run }
 }
 
-function TerminateDialog({ confirm, busy, close, terminate, messages }: { confirm: UnappliedChanges | null; busy: boolean; close: () => void; terminate: () => void; messages: MessageScope }) {
-  const { t, n } = useMessages(messages)
-  const count = confirm ? confirm.commits + (confirm.uncommitted ? 1 : 0) : 0
-  return <Dialog open={confirm !== null} onOpenChange={value => { if (!value) close() }}>
-    <DialogContent>
-      <DialogHeader>
-        <DialogTitle>{t('ticket.terminateTitle')}</DialogTitle>
-        {confirm && <DialogDescription>{t('ticket.terminateUnapplied', { branch: confirm.branch, count: n(count) }, count)}</DialogDescription>}
-      </DialogHeader>
-      <DialogFooter>
-        <Button variant="ghost" onClick={close}>{t('actions.cancel')}</Button>
-        <Button variant="destructive" disabled={busy} onClick={() => { close(); terminate() }}>{t('ticket.terminate')}</Button>
-      </DialogFooter>
-    </DialogContent>
-  </Dialog>
+/** 「来源 · 在哪 · 谁」：左栏行的悬停提示；私聊的会话名就是对方，只写人。 */
+function originLine(ticket: TicketView, setup: SetupView | undefined, m: ReturnType<typeof useMessages>): string {
+  const origin = ticket.origin
+  if (!origin) return ''
+  const where = origin.git?.ref ?? (origin.title !== origin.author ? origin.title : '')
+  return [sourceLabel(origin.source, setup, m), where, origin.author].filter(Boolean).join(' · ')
 }
 
 /**
- * 左栏的一行：点了选中，主列换成它的会话。行尾的状态标与首页侧栏这条会话的一致（运行中、待输入、未读等）。
- * 结束工单只有右键「终止」；已结束的没有菜单。
+ * 左栏的一行：只有标题，点了选中。行尾是带颜色的圆点（悬停读出状态名）：建议绿、等你处理（要你回答、已就绪、卡住了）蓝、
+ * 排队与暂停灰；执行中沿用侧栏会话行的标记（转圈、待审批等），已结束的不画。
+ * 悬停给「来源 · 在哪 · 谁」；开着的右键能「结束」。
  */
 function TicketRow({ ticket, active, select, host, setup, messages }: { ticket: TicketView; active: boolean; select: () => void; host: HostPort; setup: SetupView; messages: MessageScope }) {
   const m = useMessages(messages)
   const { t } = m
-  const { busy, confirm, setConfirm, run, terminate } = useTicketActions(ticket, host, messages)
-  const origin = ticket.origin
-  const line = origin ? t('context.rowLine', { status: t(`status.${ticket.status}`), source: sourceLabel(origin.source, setup, m), author: origin.author }) : t(`status.${ticket.status}`)
-  // 单行同首页侧栏：行上只有标题（与会话的运行、未读标记）；被截断的标题与「状态 · 来源 · 发起人」放进悬停提示
+  const { busy, run } = useTicketActions(ticket, host, messages)
+  const group = groupOf(ticket.status)
+  const dot = (tone: 'info' | 'success' | 'neutral', label: string) =>
+    <span className="flex size-4 shrink-0 items-center justify-center"><StatusDot tone={tone} label={label} /></span>
+  const mark = ticket.status === 'queued' ? dot('neutral', t(setup.active ? 'status.queued' : 'ticket.paused'))
+    : group === 'suggested' ? dot('success', t('status.suggested'))
+    : group === 'needsMe' ? dot('info', t(`status.${ticket.status}`))
+    : group === 'running' && ticket.sessionId ? <SessionStatusMark sessionId={ticket.sessionId} />
+    : null
   const button = <TooltipTrigger asChild>
     <button type="button" data-sidebar="menu-button" data-size="sm" data-active={active} aria-current={active || undefined} className={ROW_CLASS} onClick={select}>
       <span className="min-w-0 flex-1 truncate">{ticket.title}</span>
-      {ticket.sessionId && <SessionStatusMark sessionId={ticket.sessionId} />}
+      {mark}
     </button>
   </TooltipTrigger>
-  const tip = <TooltipContent side="right" className="max-w-72">
-    <span className="block break-words">{ticket.title}</span>
-    <span className="mt-0.5 block opacity-70">{line}</span>
-  </TooltipContent>
-  if (groupOf(ticket.status) === 'ended') return <Tooltip>{button}{tip}</Tooltip>
-  return <>
-    <Tooltip>
-      <ContextMenu>
-        <ContextMenuTrigger asChild>{button}</ContextMenuTrigger>
-        <ContextMenuContent className="min-w-32">
-          {/* 破坏性操作：红字，悬停浅红底（同自选的「删除」） */}
-          <ContextMenuItem variant="destructive" disabled={busy} onSelect={() => { void terminate() }}>{t('ticket.terminate')}</ContextMenuItem>
-        </ContextMenuContent>
-      </ContextMenu>
-      {tip}
-    </Tooltip>
-    <TerminateDialog confirm={confirm} busy={busy} close={() => setConfirm(null)} terminate={() => { void run('terminate') }} messages={messages} />
-  </>
-}
-
-/** 模式的快捷切换：左栏状态行与默认页共用，存的是设置页那一项（宿主推回新状态后两边一起变）。 */
-function ModeMenu({ mode, host, messages }: { mode: Mode; host: HostPort; messages: MessageScope }) {
-  const { t } = useMessages(messages)
-  const { showNotice } = useShellNotice()
-  return <DropdownMenu>
-    <DropdownMenuTrigger asChild>
-      <Button variant="ghost" size="xs" className="window-no-drag" aria-label={t('settings.mode')}>
-        {t(`settings.modes.${mode}`)}<IconChevronDown aria-hidden />
-      </Button>
-    </DropdownMenuTrigger>
-    <DropdownMenuContent align="end">
-      <DropdownMenuRadioGroup value={mode} onValueChange={value => { const next = MODES.find(key => key === value); if (next) host.setMode(next).catch(() => { showNotice('error', t('settings.saveFailed')) }) }}>
-        {MODES.map(key => <DropdownMenuRadioItem key={key} value={key}>{t(`settings.modes.${key}`)}</DropdownMenuRadioItem>)}
-      </DropdownMenuRadioGroup>
-    </DropdownMenuContent>
-  </DropdownMenu>
-}
-
-/**
- * 左栏顶部的配置状态：左边是在关注的来源（出问题时换成橙色的问题：还没有能用的来源，或某个 Git 托管地址连不上、令牌失效），点它进设置；
- * 右边是模式的快捷切换。详细的配置在默认页的卡片与设置页。
- */
-function SetupStatus({ setup, host, messages, configure }: { setup: SetupView; host: HostPort; messages: MessageScope; configure: () => void }) {
-  const m = useMessages(messages)
-  const { t, n } = m
-  const git = describeGit(setup, t, n)
-  const problem = !sourceReady(setup) ? t('context.noSource') : git.tone === 'warn' ? git.text : null
-  const others = setup.feeds.filter(feed => feed.id !== 'git' && feedOn(setup, feed.id)).map(feed => sourceLabel(feed.id, setup, m))
-  const sources = [git.tone === 'ok' ? t('filters.git') : null, ...others].filter(Boolean).join(' · ')
-  return <div className="window-no-drag mb-0.5 flex min-w-0 items-center gap-1">
-    <button type="button" className={`focus-ring flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs hover:bg-sidebar-row-fill ${problem ? 'text-warning' : 'text-muted-foreground'}`} onClick={configure}>
-      {problem && <IconAlertCircle className="size-3.5 shrink-0" aria-hidden />}
-      <span className="truncate">{problem ?? sources}</span>
-    </button>
-    <ModeMenu mode={setup.mode} host={host} messages={messages} />
-  </div>
-}
-
-/** 配置卡片里的名字列表：一行一个，超过 {@link PREVIEW} 个时先列前几个，点「展开」看全部。 */
-const PREVIEW = 3
-function NameList({ names, messages }: { names: string[]; messages: MessageScope }) {
-  const { t, n } = useMessages(messages)
-  const [open, setOpen] = useState(false)
-  const shown = open ? names : names.slice(0, PREVIEW)
-  return <>
-    {shown.map((name, index) => <p key={index} className="truncate" title={name}>{name}</p>)}
-    {names.length > PREVIEW && <Button variant="ghost" size="xs" className="-ml-2" aria-expanded={open} onClick={() => setOpen(!open)}>
-      {open ? t('setup.less') : t('setup.more', { count: n(names.length) })}
-    </Button>}
-  </>
-}
-
-/**
- * 默认页的配置卡片：先是模式（可直接切换），再按设置页的顺序列来源：Git 选了哪些仓库、收件箱开没开、插件来源（合成一行，
- * 开着的各写一行与选项勾了几项）。没有插件注册过来源时不占「插件」一行。
- */
-function SetupCard({ setup, host, messages, configure }: { setup: SetupView; host: HostPort; messages: MessageScope; configure: () => void }) {
-  const m = useMessages(messages)
-  const { t, n } = m
-  const git = describeGit(setup, t, n)
-  // 插件来源：注册过的（含插件关着、现在不在的）决定这一行出不出现，行里只写开着的
-  const plugins = setup.feeds.filter(feed => !feed.builtin)
-  const pluginsOn = plugins.filter(feed => feedOn(setup, feed.id))
-  const row = (label: string, body: ReactNode) => <div className="flex items-start gap-3 border-t border-border px-4 py-2.5">
-    <dt className="w-16 shrink-0 text-sm text-muted-foreground">{label}</dt>
-    <dd className="min-w-0 flex-1 space-y-0.5 text-sm">{body}</dd>
-  </div>
-  return <section className="mt-5 overflow-hidden rounded-md border border-border text-left">
-    <header className="flex items-center gap-2 bg-muted/50 px-4 py-2">
-      <h3 className="min-w-0 flex-1 text-sm font-medium">{t('setup.title')}</h3>
-      <Button variant="outline" onClick={configure}>{t('setup.settings')}</Button>
-    </header>
-    <dl>
-      {row(t('settings.mode'), <div className="-ml-2"><ModeMenu mode={setup.mode} host={host} messages={messages} /></div>)}
-      {row(t('filters.git'), !feedOn(setup, 'git') ? <p className="text-muted-foreground">{t('setup.feedOff')}</p> : setup.repos.length ? <>
-        <NameList names={setup.repos} messages={messages} />
-        {git.tone === 'warn' && <p className="break-words text-xs text-warning">{git.text}</p>}
-      </> : <p className="text-muted-foreground">{t('setup.noRepos')}</p>)}
-      {row(t('filters.inbox'), <p className={feedOn(setup, 'inbox') ? undefined : 'text-muted-foreground'}>{t(feedOn(setup, 'inbox') ? 'setup.feedOn' : 'setup.feedOff')}</p>)}
-      {plugins.length > 0 && row(t('setup.plugins'), pluginsOn.length ? pluginsOn.map(feed => <p key={feed.id} className="truncate">
-        {[sourceLabel(feed.id, setup, m), ...feed.options.map(option => t('setup.optionLine', { title: localize(option.title, m.locale()), count: n(option.chosen) }, option.chosen))].join(' · ')}
-      </p>) : <p className="text-muted-foreground">{t('setup.feedOff')}</p>)}
-    </dl>
-  </section>
+  const tip = <TooltipContent side="right" className="max-w-72">{originLine(ticket, setup, m) || ticket.title}</TooltipContent>
+  if (group === 'ended') return <Tooltip>{button}{tip}</Tooltip>
+  return <Tooltip>
+    <ContextMenu>
+      <ContextMenuTrigger asChild>{button}</ContextMenuTrigger>
+      <ContextMenuContent className="min-w-32">
+        <ContextMenuItem variant="destructive" disabled={busy} onSelect={() => { void run('terminate') }}>{t('ticket.terminate')}</ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
+    {tip}
+  </Tooltip>
 }
 
 /** 左栏头部的一个图标按钮：带 tooltip 与可访问名称。 */
@@ -222,118 +115,244 @@ function HeaderButton({ label, children, ...props }: { label: string; children: 
 }
 
 /**
- * 页面的左栏（`view.context`），头部与分组的做法同已安排页：右上角是筛选（分组与来源）、搜索与设置；空分组自动隐藏，
- * 避免无工单时撑占过多垂直空间把下方项目与对话推走；整行点击展开或收起，搜索时分组强制展开，免得匹配项藏在收起的分组里。
+ * 页面的左栏（`view.context`）：头部是搜索与设置；下面一个列表（排序见 {@link sidebarList}），「已结束 N」折叠在最底下。
+ * 空的时候只一行：总开关关着写「还没开启」，开着写「还没有要你处理的事」。
  */
 export function createContextPane(runtime: Runtime, messages: MessageScope) {
   return function SuperagentContext() {
-    const m = useMessages(messages)
-    const { t } = m
+    const { t, n } = useMessages(messages)
     const state = useSyncExternalStore(runtime.subscribe, runtime.getSnapshot)
-    const { host, snapshot, collapsed, filter, search } = state
+    const { host, snapshot, endedOpen, search } = state
     const selected = selectedTicket(state)
     const actions = useFeatureActions(FEATURE_ID)
     const [searchOpen, setSearchOpen] = useState(!!search)
-    const configure = () => { actions.openSettings() }
     const all = host && snapshot ? snapshot.tickets : []
-    const shown = visibleTickets(all, filter, search)
-    const filtered = filter.group !== 'all' || filter.source !== 'all'
-    const narrowed = filtered || !!search.trim()
+    const { open, ended } = sidebarList(visibleTickets(all, search))
+    const showEnded = endedOpen || !!search.trim()
     const renderRow = (ticket: TicketView) => host && snapshot && <TicketRow key={ticket.id} ticket={ticket} active={selected?.id === ticket.id} select={() => runtime.select(ticket.id)} host={host} setup={snapshot.setup} messages={messages} />
     return <aside className="window-drag-region flex h-full min-h-0 flex-col px-1 pb-1 text-sidebar-foreground" aria-label={t('page.title')}>
       <div className="px-1 pb-1">
         <div className="app-shell-context-header">
           <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{t('page.title')}</h2>
-          <DropdownMenu>
-            <Tooltip><TooltipTrigger asChild><DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon-sm" className="window-no-drag" aria-label={t('filters.label')}>{filtered ? <IconFilterFilled /> : <IconFilter />}</Button>
-            </DropdownMenuTrigger></TooltipTrigger><TooltipContent>{t('filters.label')}</TooltipContent></Tooltip>
-            <DropdownMenuContent align="end">
-              {/* 两组单选：分组与来源，可以叠加 */}
-              <DropdownMenuRadioGroup value={filter.group} onValueChange={value => { const group = (['all', ...GROUPS] as const).find(key => key === value); if (group) runtime.setFilter({ group }) }}>
-                {(['all', ...GROUPS] as const).map(key => <DropdownMenuRadioItem key={key} value={key}>{t(key === 'all' ? 'filters.allGroups' : `list.${key}`)}</DropdownMenuRadioItem>)}
-              </DropdownMenuRadioGroup>
-              <DropdownMenuSeparator />
-              <DropdownMenuRadioGroup value={filter.source} onValueChange={value => { const source = sourceFilters(snapshot?.setup).find(key => key === value); if (source) runtime.setFilter({ source }) }}>
-                {sourceFilters(snapshot?.setup).map(key => <DropdownMenuRadioItem key={key} value={key}>{key === 'all' ? t('filters.allSources') : sourceLabel(key, snapshot?.setup, m)}</DropdownMenuRadioItem>)}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
           <HeaderButton label={t('search.label')} aria-expanded={searchOpen} onClick={() => {
             // 收起搜索框时清掉搜索词，列表回到全部
             if (searchOpen) runtime.setSearch('')
             setSearchOpen(!searchOpen)
           }}><IconSearch /></HeaderButton>
-          <HeaderButton label={t('setup.settings')} onClick={configure}><IconSettings /></HeaderButton>
+          <HeaderButton label={t('actions.settings')} onClick={() => { actions.openSettings() }}><IconSettings /></HeaderButton>
         </div>
         {searchOpen && <SearchInput autoFocus variant="surface" size="sm" containerClassName="window-no-drag mb-1" aria-label={t('search.label')} placeholder={t('search.placeholder')} value={search} onValueChange={runtime.setSearch} />}
-        {host && snapshot && <SetupStatus setup={snapshot.setup} host={host} messages={messages} configure={configure} />}
       </div>
       <div className="window-no-drag min-h-0 flex-1 overflow-y-auto px-1">
-        {narrowed && all.length > 0 && !shown.length && <p className="px-2 py-2 text-xs text-muted-foreground">{t(search.trim() ? 'search.empty' : 'filters.empty')}</p>}
-        {/* 已接上来源但尚无工单时仅出一行轻提示，不铺四个空分组标题占用高度。 */}
-        {host && snapshot && !all.length && sourceReady(snapshot.setup) && <p className="px-2 py-1.5 text-xs text-muted-foreground">{t('list.empty')}</p>}
-        {/* 筛了某个分组时只列这一组的工单，不画分组标题（同已安排页按状态筛选） */}
-        {host && snapshot && filter.group !== 'all' && <div className="flex flex-col gap-px">{shown.map(renderRow)}</div>}
-        {host && snapshot && filter.group === 'all' && <div className="flex flex-col gap-3">{GROUPS.map(group => {
-          const tickets = shown.filter(ticket => groupOf(ticket.status) === group)
-          if (!tickets.length) return null
-          const open = !!search.trim() || !collapsed.has(group)
-          return <section key={group}>
-            {/* 整行是折叠按钮；展开时箭头悬浮才出现，折叠时常显并转向右（同已安排页与主侧栏的分组标题）。搜索时强制展开，点了不切换 */}
-            <button type="button" className="app-shell-context-section-title group/row focus-ring flex w-full items-center gap-1 rounded-md px-2 text-left text-base font-medium leading-5 text-tertiary" aria-expanded={open} onClick={() => { if (!search.trim()) runtime.toggleGroup(group) }}>
-              <span className="min-w-0 truncate">{t(`list.${group}`)}</span>
-              <IconChevronDown className={`size-3.5 shrink-0 ${open ? 'opacity-0 group-hover/row:opacity-100 group-focus-visible/row:opacity-100' : '-rotate-90'}`} aria-hidden />
-            </button>
-            {open && <div className="flex flex-col gap-px pt-1">{tickets.map(renderRow)}</div>}
-          </section>
-        })}</div>}
+        {host && snapshot && !all.length && <p className="px-2 py-1.5 text-xs text-muted-foreground">{t(snapshot.setup.active ? 'list.empty' : 'list.off')}</p>}
+        {all.length > 0 && search.trim() && !open.length && !ended.length && <p className="px-2 py-2 text-xs text-muted-foreground">{t('search.empty')}</p>}
+        <div className="flex flex-col gap-px">{open.map(renderRow)}</div>
+        {ended.length > 0 && <section className="pt-2">
+          {/* 整行是折叠按钮，折叠时箭头转向右（同主侧栏的分组标题）。搜索时强制展开 */}
+          <button type="button" className="app-shell-context-section-title focus-ring flex w-full items-center gap-1 rounded-md px-2 text-left text-base font-medium leading-5 text-tertiary" aria-expanded={showEnded} onClick={() => { if (!search.trim()) runtime.toggleEnded() }}>
+            <span className="min-w-0 truncate">{t('list.ended')}</span>
+            <IconChevronDown className={`size-3.5 shrink-0 ${showEnded ? '' : '-rotate-90'}`} aria-hidden />
+          </button>
+          {showEnded && <div className="flex flex-col gap-px pt-1">{ended.map(renderRow)}</div>}
+        </section>}
       </div>
     </aside>
   }
 }
 
 /**
- * 选中的工单还没有会话时的主列：建议（只观察模式下评估记下的）给评估写的打算（不加前缀，直接一段正文）与「执行」「忽略」，用户只凭这一句和标题决定；
- * 点了「执行」，会话建好后主列自己换成对话。被忽略的建议（已终止、没有会话）只读地留着这一句。
+ * 已结束的工单在最后画一条分隔线，中间写「<原因> · <时间> · 恢复」：表示对话到这里结束。恢复后回到列表，不自动开工。
+ */
+function EndedDivider({ ticket, host, messages }: { ticket: TicketView; host: HostPort; messages: MessageScope }) {
+  const { t, d } = useMessages(messages)
+  const { busy, run } = useTicketActions(ticket, host, messages)
+  const at = ticket.endedAt ?? ticket.updatedAt
+  return <div className="mt-7 mb-2 flex items-center gap-3 text-sm text-muted-foreground">
+    <span aria-hidden="true" className="h-px flex-1 bg-border" />
+    <span>{t('ticket.endedLine', { reason: t(`ticket.endReasons.${ticket.status}`), time: d(at, { dateStyle: 'short', timeStyle: 'short' }) })}</span>
+    <span aria-hidden="true">·</span>
+    <button type="button" className="font-medium text-primary hover:underline disabled:pointer-events-none disabled:opacity-50" disabled={busy} onClick={() => { void run('restore') }}>{t('ticket.restore')}</button>
+    <span aria-hidden="true" className="h-px flex-1 bg-border" />
+  </div>
+}
+
+/** 起因正文超过这么多行或字时先折叠。 */
+const ORIGIN_FOLD_LINES = 4
+const ORIGIN_FOLD_CHARS = 240
+
+/**
+ * 对话开头的工单摘要：评估写的打算（会做什么、为什么），下面引出起因消息（谁 · 来源 · 在哪 · 时间，与正文）。
+ * 工单说明是发给模型的，对话里不显示；没有它，用户只能凭标题猜这是什么事。正文长的先折叠，有链接的给「查看原文」。
+ */
+function TicketSummary({ ticket, setup, messages }: { ticket: TicketView; setup: SetupView | undefined; messages: MessageScope }) {
+  const m = useMessages(messages)
+  const { t, d } = m
+  const openInApp = useOpenInApp()
+  const [open, setOpen] = useState(false)
+  const origin = ticket.origin
+  const text = origin?.text.trim() ?? ''
+  const long = text.length > ORIGIN_FOLD_CHARS || text.split('\n').length > ORIGIN_FOLD_LINES
+  const meta = origin ? [origin.author, sourceLabel(origin.source, setup, m), origin.git?.ref ?? (origin.title !== origin.author ? origin.title : ''), d(origin.at, { dateStyle: 'short', timeStyle: 'short' })].filter(Boolean).join(' · ') : ''
+  const url = origin?.url
+  return <div className="space-y-3 pb-6 pt-2">
+    {ticket.judgment && <p className="whitespace-pre-wrap text-chat">{ticket.judgment}</p>}
+    {origin && <blockquote className="border-l border-border pl-3 text-chat text-muted-foreground">
+      <div className="mb-0.5 text-xs">{meta}</div>
+      {text && <p className={'whitespace-pre-wrap break-words'+(long && !open ? ' line-clamp-4' : '')}>{text}</p>}
+      {(long || url) && <div className="flex gap-3 text-xs">
+        {long && <button type="button" className="text-primary hover:underline" onClick={() => setOpen(!open)}>{t(open ? 'ticket.collapse' : 'ticket.expand')}</button>}
+        {url && <button type="button" className="text-primary hover:underline" onClick={() => { void openInApp(url).catch(() => openExternal(url)) }}>{t('ticket.openOriginal')}</button>}
+      </div>}
+    </blockquote>}
+  </div>
+}
+
+/**
+ * 回复下面的选项（模型交回状态时给的，推荐的在前）：点一行选中，同一行右边出现「确认」，确认后当作用户发了这一条，
+ * 卡片随选项清掉而消失。也可以不点，直接在输入框里回复。换了一组选项时选中清空。
+ */
+function ReplyOptions({ ticket, host, messages }: { ticket: TicketView; host: HostPort; messages: MessageScope }) {
+  const { t } = useMessages(messages)
+  const { showNotice } = useShellNotice()
+  const options = ticket.options ?? []
+  const [picked, setPicked] = useState<number | null>(null)
+  const [busy, setBusy] = useState(false)
+  const key = options.join('\n')
+  useEffect(() => { setPicked(null) }, [key])
+  async function confirm(index: number) {
+    setBusy(true)
+    try {
+      await host.ticketAnswer(ticket.id, index)
+    } catch {
+      showNotice('error', t('ticket.actionFailed'))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return <div role="radiogroup" aria-label={t('ticket.optionsLabel')} className="mt-3 max-w-lg overflow-hidden rounded-xl border border-border bg-card text-sm">
+    {options.map((option, index) => {
+      const on = picked === index
+      return <div key={option} className={'flex min-h-10 items-center gap-2.5 px-3.5 py-1.5'+(index ? ' border-t border-border' : '')+(on ? ' bg-primary/5' : '')}>
+        <button type="button" role="radio" aria-checked={on} className="flex min-w-0 flex-1 items-center gap-2.5 py-0.5 text-left" onClick={() => setPicked(index)}>
+          <span aria-hidden="true" className={'flex size-4.5 flex-none items-center justify-center rounded-full text-xs tabular-nums '+(on ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground')}>
+            {on ? <IconCheck className="size-3" /> : index + 1}
+          </span>
+          <span className={'min-w-0 flex-1 break-words'+(on ? ' font-medium' : '')}>{option}</span>
+        </button>
+        {on ? <Button size="xs" disabled={busy} onClick={() => { void confirm(index) }}>{t('ticket.confirm')}</Button>
+          : index === 0 && <span className="text-xs text-muted-foreground">{t('ticket.recommended')}</span>}
+      </div>
+    })}
+  </div>
+}
+
+/**
+ * 中断标记后面的「继续」：上一轮没交回状态就停了（应用退出、被停止）的工单才有，点了给会话发一条继续消息。暂停时灰掉。
+ */
+function ResumeLink({ ticket, host, setup, messages }: { ticket: TicketView; host: HostPort; setup: SetupView | undefined; messages: MessageScope }) {
+  const { t } = useMessages(messages)
+  const { busy, run } = useTicketActions(ticket, host, messages)
+  const paused = !setup?.active
+  return <button type="button" className="font-medium text-primary hover:underline disabled:pointer-events-none disabled:opacity-50" disabled={busy || paused}
+    title={paused ? t('ticket.pauseHint') : undefined} onClick={() => { void run('resume') }}>{t('ticket.resume')}</button>
+}
+
+/**
+ * 工单会话：应用画的会话（`view.session` 托管的那条）。出处不另起一行：开头的工单摘要里有（谁 · 来源 · 在哪 · 时间与正文）。
+ * 中断了的在最后的中断标记后面给「继续」；交回状态时给了选项的，画在最后一条回复下面；已结束的在最后画结束分隔线。
+ */
+function TicketChat({ ticket, host, setup, messages }: { ticket: TicketView; host: HostPort; setup: SetupView | undefined; messages: MessageScope }) {
+  const resumable = !!ticket.interrupted && (ticket.status === 'blocked' || ticket.status === 'waiting' || ticket.status === 'ready')
+  return <div className="flex h-full min-h-0 flex-col">
+    <div className="min-h-0 flex-1"><SessionChat header={<TicketSummary ticket={ticket} setup={setup} messages={messages} />}
+      interruptedAction={resumable ? <ResumeLink ticket={ticket} host={host} setup={setup} messages={messages} /> : undefined}
+      replyFooter={ticket.options?.length && groupOf(ticket.status) === 'needsMe' ? <ReplyOptions ticket={ticket} host={host} messages={messages} /> : undefined}
+      footer={groupOf(ticket.status) === 'ended' ? <EndedDivider ticket={ticket} host={host} messages={messages} /> : undefined} /></div>
+  </div>
+}
+
+/**
+ * 选中的工单还没有会话时的主列：建议（只观察模式下评估记下的）给评估写的打算与「执行」「不用了」，用户只凭这一句和标题决定；
+ * 点了「执行」，会话建好后主列自己换成对话。结束了的建议在最后画结束分隔线，可以恢复。
  */
 function TicketPane({ ticket, host, setup, messages }: { ticket: TicketView; host: HostPort; setup: SetupView | undefined; messages: MessageScope }) {
   const { t, d } = useMessages(messages)
   const { busy, run } = useTicketActions(ticket, host, messages)
   const suggested = ticket.status === 'suggested'
-  return <FeaturePage title={ticket.title} description={ticket.origin ? d(ticket.origin.at, { dateStyle: 'short', timeStyle: 'short' }) : undefined}>
-    <div className="space-y-4">
-      {ticket.origin && <OriginSource origin={ticket.origin} setup={setup} messages={messages} />}
-      {ticket.judgment && <p className="whitespace-pre-wrap text-sm">{ticket.judgment}</p>}
-      {suggested && <div className="flex flex-wrap gap-2 pt-1">
-        <Button disabled={busy} onClick={() => { void run('accept') }}>{t('ticket.accept')}</Button>
-        <Button variant="outline" disabled={busy} onClick={() => { void run('dismiss') }}>{t('ticket.dismiss')}</Button>
-      </div>}
+  const queued = ticket.status === 'queued'
+  const paused = !setup?.active
+  return <div className="flex h-full min-h-0 flex-col">
+    <div className="min-h-0 flex-1">
+      <FeaturePage title={ticket.title} description={ticket.origin ? d(ticket.origin.at, { dateStyle: 'short', timeStyle: 'short' }) : undefined}>
+        <div className="space-y-4">
+          {ticket.origin && <OriginSource origin={ticket.origin} setup={setup} messages={messages} />}
+          {ticket.judgment && <p className="whitespace-pre-wrap text-sm">{ticket.judgment}</p>}
+          {(queued || (suggested && paused)) && <p role="status" className="text-sm text-muted-foreground">
+            {t(paused ? 'ticket.pauseHint' : 'status.queued')}
+          </p>}
+          {suggested && <div className="flex flex-wrap gap-2 pt-1">
+            <Button disabled={busy || paused} onClick={() => { void run('accept') }}>{t('ticket.accept')}</Button>
+            <Button variant="outline" disabled={busy} onClick={() => { void run('dismiss') }}>{t('ticket.dismiss')}</Button>
+          </div>}
+          {groupOf(ticket.status) === 'ended' && <EndedDivider ticket={ticket} host={host} messages={messages} />}
+        </div>
+      </FeaturePage>
     </div>
-  </FeaturePage>
+  </div>
 }
 
-/** 页面的主列：选中工单的会话；还没有会话的工单给它的说明；没选时给一句空态。 */
+/**
+ * 首页（没选工单时的主列）：标题右边是总开关（默认关，关着什么都不读）；开着且今天读到过消息时多一行统计；模式两段切换，
+ * 旁边一句话跟着选中的变；回看卡片；来源列表。模式与来源在总开关关着时照样能调。
+ * 回看卡片只在总开关开着、列表里没有没结束的事、并且宿主说该问（打开时已有 24 小时以上没读过来源）时出现，点哪个按钮都消失。
+ */
+function Home({ runtime, host, messages }: { runtime: Runtime; host: HostPort; messages: MessageScope }) {
+  const { t, n } = useMessages(messages)
+  const { showNotice } = useShellNotice()
+  const editor = useSettingsEditor(runtime, messages)
+  const { snapshot } = editor
+  const setup = snapshot?.setup
+  const call = (work: Promise<unknown>) => { work.catch(() => { showNotice('error', t('settings.saveFailed')) }) }
+  // 状态还没推来：页头照常，来源卡片位置画骨架（失败时卡片里给「重试」）
+  if (!setup) return <main className="h-full min-h-0 overflow-y-auto"><div className="mx-auto w-full max-w-2xl space-y-6 px-6 py-10">
+    <div className="space-y-1"><h1 className="text-xl font-semibold">{t('page.title')}</h1><p className="text-sm text-muted-foreground">{t('main.description')}</p></div>
+    <SettingsGroup><SettingsLoadState editor={editor} label={t('settings.sourcesLoadFailed')} messages={messages} /></SettingsGroup>
+  </div></main>
+  const pending = snapshot.tickets.some(ticket => groupOf(ticket.status) !== 'ended')
+  return <main className="h-full min-h-0 overflow-y-auto">
+    <div className="mx-auto w-full max-w-2xl space-y-6 px-6 py-10">
+      <div className="space-y-1">
+        <div className="flex items-center gap-3">
+          <h1 className="min-w-0 flex-1 text-xl font-semibold">{t('page.title')}</h1>
+          <Switch checked={setup.active} aria-label={t('home.switch')} onCheckedChange={on => call(host.setActive(on))} />
+        </div>
+        <p className="text-sm text-muted-foreground">{t('main.description')}</p>
+        {setup.active && setup.today.read > 0 && <p className="text-sm text-muted-foreground">{t('home.stats', { read: n(setup.today.read), picked: n(setup.today.picked) }, setup.today.picked)}</p>}
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <SegmentedControl label={t('settings.mode')} value={setup.mode} equalWidth options={MODES.map(mode => ({ value: mode, label: t(`settings.modes.${mode}`) }))}
+          onValueChange={mode => call(host.setMode(mode))} />
+        <p className="min-w-0 flex-1 text-sm text-muted-foreground">{t(`home.modeHints.${setup.mode}`)}</p>
+      </div>
+      {setup.active && setup.lookback && !pending && <Notice tone="info" title={t('home.lookbackTitle')} action={<div className="flex gap-2">
+        <Button size="sm" onClick={() => call(host.lookback(true))}>{t('home.lookbackGo')}</Button>
+        <Button size="sm" variant="outline" onClick={() => call(host.lookback(false))}>{t('home.lookbackSkip')}</Button>
+      </div>} />}
+      <SourcesGroup editor={editor} title={t('home.sources')} messages={messages} />
+    </div>
+  </main>
+}
+
+/** 页面的主列：选中工单的会话；还没有会话的工单给它的说明；没选时是首页。 */
 export function createView(runtime: Runtime, messages: MessageScope) {
   return function SuperagentView() {
-    const { t } = useMessages(messages)
     const state = useSyncExternalStore(runtime.subscribe, runtime.getSnapshot)
     useEffect(() => runtime.mountView(), [])
-    const actions = useFeatureActions(FEATURE_ID)
     const { host, snapshot } = state
     const ticket = host && snapshot ? selectedTicket(state) : null
-    // 会话由应用画（`view.session` 托管的那条），与首页打开同一会话完全同步
-    if (ticket?.sessionId) return <SessionChat />
+    if (host && ticket?.sessionId && ticket.status !== 'queued') return <TicketChat key={ticket.id} ticket={ticket} host={host} setup={snapshot?.setup} messages={messages} />
     if (host && ticket) return <TicketPane key={ticket.id} ticket={ticket} host={host} setup={snapshot?.setup} messages={messages} />
-    // 没选工单（含加载中、没有来源、没有工单）都给同一个默认页，排版同已安排页的空态：功能名、说明与当前配置
-    return <main className="flex h-full min-h-0 flex-col items-center justify-center overflow-y-auto p-5">
-      <div className="w-full max-w-lg">
-        <IconRadar className="mx-auto size-9 text-muted-foreground" aria-hidden />
-        <h2 className="mt-3 text-center text-base font-semibold">{t('page.title')}</h2>
-        <p className="mt-1 text-center text-sm text-muted-foreground">{t('main.description')}</p>
-        {host && snapshot && <SetupCard setup={snapshot.setup} host={host} messages={messages} configure={() => { actions.openSettings() }} />}
-      </div>
-    </main>
+    return host ? <Home runtime={runtime} host={host} messages={messages} /> : null
   }
 }
 

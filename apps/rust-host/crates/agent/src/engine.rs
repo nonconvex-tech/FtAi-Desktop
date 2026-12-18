@@ -539,8 +539,9 @@ impl LiveSession {
         let mut claimed =
             self.splice_locked(state, Target::NextStep, 0, steering, Vec::new(), false)?;
         // 排队的消息要等一轮正常跑完才发：开轮时有插话（停止后接着发的插话、空闲时新发的消息）就只带插话，
-        // 排着的留到这一轮跑完；没有插话时才取排队的一条
-        if target == Target::NextTurn && claimed.is_empty() {
+        // 排着的留到这一轮跑完；没有插话时才取排队的一条。宿主自己补的情况说明（目录、审批策略变了）不算插话：
+        // 插件切目录后投递的任务会先在插话里留下目录提示，只带提示开轮的话，这一轮模型拿不到任务
+        if target == Target::NextTurn && claimed.iter().all(is_host_notice) {
             claimed.extend(self.splice_locked(state, Target::NextTurn, 0, 1, Vec::new(), false)?);
         }
         let mut subscription = None;
@@ -1314,8 +1315,9 @@ pub struct Engine {
     pub(crate) data_home: PathBuf,
     /// 没有指定目录的会话的工作目录（宿主的当前目录，同 0.12 的 workingDirectory.defaultDirectory）。
     pub(crate) default_cwd: PathBuf,
-    /// 这些目录下的工作目录不在了时不退回项目目录、这一轮报错（0.12 的托管 worktree 目录，见 crate::working_directory）。
-    pub(crate) fail_closed_roots: Vec<PathBuf>,
+    /// 托管 worktree 所在的目录（0.12 的托管 worktree 目录）：这些目录下的工作目录不在了时不退回项目目录、这一轮报错
+    /// （见 crate::working_directory）；会话换进这里它项目仓库的 worktree 时可写根跟过去（见 crate::permissions）。
+    pub(crate) managed_worktree_roots: Vec<PathBuf>,
     pub(crate) http: reqwest::Client,
     /// 模型路由服务：发送时按会话选的 provider 与模型找路由。
     pub(crate) routes: Arc<ModelRoutes>,
@@ -1414,7 +1416,7 @@ impl Engine {
             store: SessionStore::new(data_home),
             data_home: data_home.to_path_buf(),
             default_cwd,
-            fail_closed_roots: vec![data_home.join("worktrees")],
+            managed_worktree_roots: vec![data_home.join("worktrees")],
             http,
             routes,
             profile: ProfilePatch::new(data_home),
@@ -1540,6 +1542,7 @@ impl Engine {
                 state.header.cwd.as_deref(),
                 &self.default_cwd,
                 &state.events,
+                &self.managed_worktree_roots,
             )
         }))
     }
@@ -2771,6 +2774,14 @@ pub fn is_plugin_record_type(kind: &str) -> bool {
                 c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-')
             })
     })
+}
+
+/// 宿主在情况变了时补给模型的说明（工作目录、审批策略），不是谁发来的输入。
+fn is_host_notice(input: &Value) -> bool {
+    matches!(
+        input["source"]["kind"].as_str(),
+        Some("working-directory" | "user-approval")
+    )
 }
 
 #[cfg(test)]

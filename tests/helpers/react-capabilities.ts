@@ -98,7 +98,7 @@ export function capabilitiesFixture() {
     })),
     registry: vi.fn(async () => "npmmirror" as const),
     setRegistry: vi.fn(async (registry) => registry),
-    onSwitchesChanged: vi.fn((handler: () => void) => {
+    onListChanged: vi.fn((handler: () => void) => {
       switchListeners.add(handler);
       handler();
       return () => { switchListeners.delete(handler); };

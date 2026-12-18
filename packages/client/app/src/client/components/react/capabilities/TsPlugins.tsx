@@ -1150,7 +1150,8 @@ export function TsPluginCenter({
                         {listing?.installedWithdrawn && (
                           <Badge tone="warning">{t("capabilityCenter.tsPlugins.withdrawn")}</Badge>
                         )}
-                        {!listing && market && (
+                        {plugin.dev && <Badge tone="info">{t("capabilityCenter.tsPlugins.developing")}</Badge>}
+                        {!listing && market && !plugin.dev && (
                           <span className="shrink-0 text-xs text-muted-foreground">
                             {t("capabilityCenter.tsPlugins.notListed")}
                           </span>
@@ -1178,14 +1179,17 @@ export function TsPluginCenter({
                             onInstall={() => actions.installFromMarket(listing, title)}
                           />
                         )}
-                        <Switch
-                          checked={plugin.enabled}
-                          disabled={busy}
-                          aria-label={t("settings.pluginManager.toggleLabel", { name: title })}
-                          onCheckedChange={(enabled) =>
-                            actions.setEnabled(plugin.name, title, enabled)
-                          }
-                        />
+                        {/* 开发中的插件没有开关，不要了就卸载 */}
+                        {!plugin.dev && (
+                          <Switch
+                            checked={plugin.enabled}
+                            disabled={busy}
+                            aria-label={t("settings.pluginManager.toggleLabel", { name: title })}
+                            onCheckedChange={(enabled) =>
+                              actions.setEnabled(plugin.name, title, enabled)
+                            }
+                          />
+                        )}
                       </div>
                     </Stop>
                   </div>
@@ -1435,7 +1439,7 @@ export function TsPluginDetail({ name }: { name: string }) {
     removing = state.operation === `remove:${name}`,
     storage = usePluginStorage(name, !!plugin, plugin?.version),
     // 未上架的已安装插件：静默向当前源查一次最新版本，供详情页展示与一键更新；取不到时为 null
-    checkLatest = Boolean(plugin && !listing && state.market),
+    checkLatest = Boolean(plugin && !plugin.dev && !listing && state.market),
     latest = useFetched(checkLatest ? () => manager.inspect(name) : null, [
       manager,
       name,
@@ -1567,7 +1571,7 @@ export function TsPluginDetail({ name }: { name: string }) {
             )}
             {plugin && (
               <>
-                <EnabledSwitch
+                {!plugin.dev && <EnabledSwitch
                   label={t(
                     plugin.enabled
                       ? "capabilityCenter.enabled"
@@ -1577,7 +1581,7 @@ export function TsPluginDetail({ name }: { name: string }) {
                   disabled={busy}
                   aria-label={t("settings.pluginManager.toggleLabel", { name: title })}
                   onCheckedChange={(enabled) => actions.setEnabled(name, title, enabled)}
-                />
+                />}
                 <RemoveButton
                   label={t("settings.pluginManager.remove")}
                   busy={removing}

@@ -6,6 +6,8 @@ description: 让 Claude Code、Codex、Cursor 等 AI 编程助手读取插件文
 
 Claude Code、Codex、Cursor 等 AI 编程助手可以直接读取这份文档，按它生成、修改和构建插件。要得到可靠的结果，需要做好三件事：让它读到文档，让它知道项目规范，并给出明确的完成标准。
 
+FtAi 自己的 Agent 自带这些文档和规范，还能把插件装进当前应用调试，见[在 FtAi 中开发插件](./develop.md)。
+
 ## 让它读到文档
 
 本站提供所有文档的 Markdown 原文：

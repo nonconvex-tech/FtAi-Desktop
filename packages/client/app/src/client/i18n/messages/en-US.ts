@@ -704,6 +704,10 @@ const enUS = {
       title: "Skill Creator",
       description: "Create or update a skill",
     },
+    pluginDev: {
+      title: "Plugin Developer",
+      description: "Develop and debug FtAi plugins",
+    },
     documents: {
       title: "Documents",
       description: "Create, read, and edit Word, Excel, PowerPoint, PDF, and text documents with structured operations, visual previews, OCR, and validation",
@@ -780,6 +784,7 @@ const enUS = {
         always: "Always allow this plugin",
         once: "Allow this time only",
       },
+      developing: "In development",
       title: "Plugins",
       description: "Extend FtAi's interface and Agent capabilities. Plugins have the same permissions as FtAi. Never install plugins from unknown sources.",
       search: "Search plugins",
@@ -2486,8 +2491,11 @@ const enUS = {
         enabled: "Enabled",
         disabled: "Disabled",
         unavailable: "Unavailable",
+        developing: "In development",
       },
       detail: {
+        developing: "Plugin under development",
+        developingDescription: "Installed by the agent in a conversation and can't be disabled. Uninstall it in the plugin's details when you no longer need it.",
         enable: "Turn on this feature",
         enableLabel: "Turn on {name}",
         enableDescription: "When it's off, it stops working. Its entry points, settings, and data are kept.",
@@ -3266,6 +3274,11 @@ const enUS = {
       allowSession: "Allow for this conversation",
       allowAlways: "Always allow this app",
     },
+    // Agent 安装、卸载开发中的插件前的确认
+    pluginDev: {
+      title: "Install plugins under development",
+      allowSession: "Allow for this conversation",
+    },
     // 浏览器的站点卡与上传卡；FtAi 中英文都不翻译
     browserPermission: {
       siteTitle: "Allow FtAi to access {origin}?",
@@ -3829,6 +3842,9 @@ const enUS = {
       copyContents: "Copy file contents",
       contentsCopied: "File contents copied",
       copyContentsFailed: "Could not copy the file contents",
+      copyImage: "Copy image",
+      imageCopied: "Image copied",
+      copyImageFailed: "Could not copy image",
       showInFileTree: "Show in file tree",
       infoTitle: "File info",
       autoSaveEnabled: "Auto-save on",

@@ -13,7 +13,7 @@
 //!   例外是委派给子 agent 的「替我审批」：审批策略由委派固定为 never（子 agent 不弹用户卡），提权仍由审查者审查，沙箱与
 //!   预设一致时仍是 guardian（见 [`Knobs::derive`]）。
 //! - 生效的权限（[`Permissions`]，0.12 的 sandboxPolicy.resolve 与审批的生效策略）：没有记录的开关取部署默认；认不出的模式
-//!   按只读、认不出的策略按 ask（失败关闭）。可写根是会话建立时的目录，不随换目录变（同 0.12）。
+//!   按只读、认不出的策略按 ask（失败关闭）。可写根是会话建立时的目录，换目录不跟（同 0.12）；只有换进这个项目的托管 worktree 时跟过去。
 //! - 运行环境里的文件策略段（110）与审批策略段（115），改写自 0.12 的 `sandbox-policy` 与 `user-approval`：产品里不出现
 //!   旧宿主的名字，审批段按会话实际由谁批准给一段说明（见 [`approval_context`]）。紧跟文件策略段的是 0.12 sandbox 插件的
 //!   `ftai:sandbox`（111，见 crate::sandbox::context）。
@@ -218,7 +218,7 @@ pub struct Permissions {
     pub preset: String,
     pub mode: SandboxMode,
     pub policy: ApprovalPolicy,
-    /// 工作区可写模式下的可写根：会话建立时的目录，没有时是宿主的默认目录。
+    /// 工作区可写模式下的可写根：会话建立时的目录，没有时是宿主的默认目录；当前目录在这个项目仓库的托管 worktree 里时是那个 worktree。
     pub workspace_root: PathBuf,
 }
 
@@ -236,8 +236,28 @@ impl Permissions {
         }
     }
 
-    pub fn of(header_cwd: Option<&str>, default_cwd: &Path, events: &[Event]) -> Permissions {
+    /// `managed_roots` 是托管 worktree 所在的目录（宿主数据目录的 `worktrees`）。
+    pub fn of(
+        header_cwd: Option<&str>,
+        default_cwd: &Path,
+        events: &[Event],
+        managed_roots: &[PathBuf],
+    ) -> Permissions {
         let knobs = Knobs::fold(events);
+        let initial = header_cwd.map_or_else(|| default_cwd.to_path_buf(), PathBuf::from);
+        // 会话归在项目下（会话头的目录就是项目目录，侧栏靠它归组），干活却在它的托管 worktree 里：可写根跟进 worktree，
+        // 否则 worktree 里每次写都要提权、项目目录反倒可写。只认这个项目仓库的托管 worktree，换到别处可写根不动
+        let current = crate::working_directory::current(events, header_cwd, default_cwd);
+        let workspace_root = if current == initial {
+            initial
+        } else {
+            current
+                .ancestors()
+                .find(|dir| {
+                    crate::working_directory::managed_worktree_of(managed_roots, dir, &initial)
+                })
+                .map_or(initial, Path::to_path_buf)
+        };
         let (mode, policy) = knobs.effective();
         Permissions {
             preset: knobs.derive().to_owned(),
@@ -247,7 +267,7 @@ impl Permissions {
             } else {
                 ApprovalPolicy::Ask
             },
-            workspace_root: header_cwd.map_or_else(|| default_cwd.to_path_buf(), PathBuf::from),
+            workspace_root,
         }
     }
 }
@@ -257,7 +277,7 @@ const SANDBOX_POLICY_ORDER: i32 = 110;
 const APPROVAL_POLICY_ORDER: i32 = 115;
 
 /// 文件策略段（改写自 0.12 的 `sandbox-policy` 的 renderPolicyContext，去掉旧宿主的名字）。
-/// `read-only` 下按会话是否支持审批提权决定是否引导重试；`workspace-write` 明确可写根固定在会话初始目录，不随工作目录切换移动。
+/// `read-only` 下按会话是否支持审批提权决定是否引导重试；`workspace-write` 写明可写根：会话初始目录，换进这个项目的托管 worktree 时跟过去，换到别处不动。
 fn policy_context(permissions: &Permissions) -> String {
     match permissions.mode {
         SandboxMode::ReadOnly if permissions.escalation_available() => {
@@ -267,7 +287,7 @@ fn policy_context(permissions: &Permissions) -> String {
             "Current file policy: read-only. File tools and sandboxed commands cannot modify files, and sandbox escalation is unavailable in this session.".into()
         }
         SandboxMode::WorkspaceWrite => format!(
-            "Current file policy: workspace-write. File tools and sandboxed commands may modify files under the initial session workspace: {}, and in some platform temporary areas. This writable workspace root stays fixed at that initial directory even if the current working directory changes.",
+            "Current file policy: workspace-write. File tools and sandboxed commands may modify files under the session workspace: {}, and in some platform temporary areas. Changing the working directory does not move this writable root, except into a worktree FtAi manages for this project.",
             serde_json::to_string(&permissions.workspace_root.to_string_lossy()).unwrap_or_default()
         ),
         SandboxMode::DangerFullAccess => "Current file policy: danger-full-access. The file sandbox does not restrict file tools or commands.".into(),
@@ -305,6 +325,7 @@ pub(crate) fn register(
             header.cwd.as_deref(),
             engine.default_cwd(),
             input.events,
+            &engine.managed_worktree_roots,
         ))
     };
     let permissions = Arc::new(permissions);
@@ -676,6 +697,43 @@ impl From<ftai_ext::SandboxMode> for SandboxMode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_writable_root_follows_into_the_projects_managed_worktree_only() {
+        let home = tempfile::tempdir().unwrap();
+        let home = dunce::canonicalize(home.path()).unwrap();
+        let root = home.join("worktrees");
+        let repo = home.join("repo");
+        std::fs::create_dir_all(repo.join(".git/worktrees/repo-1a2b3c4d")).unwrap();
+        let worktree = root.join("repo-1a2b3c4d");
+        std::fs::create_dir_all(worktree.join("src")).unwrap();
+        std::fs::write(
+            worktree.join(".git"),
+            format!(
+                "gitdir: {}\n",
+                repo.join(".git/worktrees/repo-1a2b3c4d").display()
+            ),
+        )
+        .unwrap();
+        let elsewhere = home.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let roots = [root];
+        let moved = |cwd: &Path| {
+            let events = [event(
+                "working-directory/change",
+                json!({ "cwd": cwd.to_string_lossy() }),
+            )];
+            Permissions::of(repo.to_str(), &home, &events, &roots).workspace_root
+        };
+        assert_eq!(
+            Permissions::of(repo.to_str(), &home, &[], &roots).workspace_root,
+            repo
+        );
+        assert_eq!(moved(&worktree), worktree);
+        // 在 worktree 的子目录里，可写根仍是整个 worktree
+        assert_eq!(moved(&worktree.join("src")), worktree);
+        assert_eq!(moved(&elsewhere), repo);
+    }
 
     fn event(kind: &str, data: Value) -> Event {
         Event::new(kind, data)

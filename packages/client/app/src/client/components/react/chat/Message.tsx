@@ -26,6 +26,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import { HandoffMilestone } from '../panels/Worktrees'
 import { MessageAction, MessageEditCard } from './MessageEdit'
 import { TurnUsageButton } from './TurnUsage'
+import { useHostedChatExtras } from './hosted-chat-extras'
 import { ensureInlineSkillGestures, resolveMessageSkills } from '@/lib/skill-gestures'
 import type { Skill } from '@/types'
 
@@ -135,6 +136,9 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
   // 历史消息虚拟化（content-visibility: auto）会阻断内联 MCP App 的几何观测与离屏保活，含 MCP App 的消息跳过虚拟化。
   const hasMcp = layout.blocks.some(block => block.type === 'tool' && block.item.type === 'mcpToolCall')
   const failed = message.status === 'error', stopped = message.status === 'stopped'
+  // 托管视图给的中断后操作（如「继续」）与回复末尾的内容（如回复选项）：只给最后一条消息
+  const hosted = useHostedChatExtras(last && !embedded ? message.sessionId : null)
+  const interruptedAction = hosted?.interruptedAction
   // 上下文压缩紧跟轨迹常显；发送的文件与 MCP App 铺在正文前。
   const compaction = layout.specials.filter(block => block.type === 'tool' && block.item.type === 'contextCompaction')
   const cards = layout.specials.filter(block => !compaction.includes(block))
@@ -232,7 +236,7 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
     {streaming && !collapsed && !embedded && !entry.turnContinues && layout.startedWork && !failed && <div className="flex min-h-6 items-center"><span className="chat-turn-status"><TurnDurationText start={turnStart} end={turnEnd} working /></span></div>}
     {(!collapsed || open || failed || embedded) && <div className={'space-y-3'+(collapsed && !failed ? ' pt-1' : '')}><Blocks blocks={failed ? layout.visible : intermediate} streaming={streaming} live={streaming && !collapsed} cwd={cwd} messageId={message.id} sessionId={message.sessionId} stockCard={stockCard} stockCardScope={stockCardScope} /></div>}
     {!failed && collapsed && compaction.length > 0 && <Blocks blocks={compaction} streaming={streaming} cwd={cwd} messageId={message.id} sessionId={message.sessionId} stockCard={stockCard} stockCardScope={stockCardScope} />}
-    {stopped && !embedded && !entry.turnContinues && <div className="flex min-h-6 items-center gap-1.5 text-chat tabular-nums font-medium text-muted-foreground"><span className="inline-flex items-center gap-1" role="status" aria-live={last ? 'polite' : 'off'} title={t('chat.message.interruptionHint')}><IconPlayerStop className="size-3.5" aria-hidden="true" />{t(INTERRUPTION_LABEL[message.interruption?.source ?? 'backend'])}</span></div>}
+    {stopped && !embedded && !entry.turnContinues && <div className="flex min-h-6 items-center gap-1.5 text-chat tabular-nums font-medium text-muted-foreground"><span className="inline-flex items-center gap-1" role="status" aria-live={last ? 'polite' : 'off'} title={t('chat.message.interruptionHint')}><IconPlayerStop className="size-3.5" aria-hidden="true" />{t(INTERRUPTION_LABEL[message.interruption?.source ?? 'backend'])}</span>{interruptedAction && <><span aria-hidden="true">·</span>{interruptedAction}</>}</div>}
     {message.retryState?.status === 'retrying' && !stopped && <ChatRetryStatus state={message.retryState} />}
     {!failed && collapsed && cards.length > 0 && <Blocks blocks={cards} streaming={streaming} cwd={cwd} messageId={message.id} sessionId={message.sessionId} stockCard={stockCard} stockCardScope={stockCardScope} />}
     {!failed && answer.map(block => { const segment = 'text:'+(block.itemId ?? message.blocks?.indexOf(block)); return <Markdown key={segment} source={block.text} cwd={cwd} messageId={message.id} role="assistant" segment={segment} stockCard={stockCard} stockCardScope={stockCardScope(block)} streaming={streaming} /> })}
@@ -243,6 +247,7 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
     )}
     {!embedded && <AnswerCards messages={turnMessages} />}
     {!streaming && !embedded && <Outputs message={message} cwd={cwd} />}
+    {!streaming && !failed && hosted?.replyFooter}
     {/* 复制与分叉只在最后一条、目标完成或分叉中常显，其余悬停才出现；模型与用量、完成时间始终悬停显现。 */}
     {!streaming && !entry.turnContinues && !embedded && <div className="flex items-center gap-1.5 pt-1">
       <div className={'flex items-center gap-1 text-muted-foreground'+(last || message.completedGoalRounds !== undefined || forking ? '' : ' invisible group-hover:visible')}><AssistantCopyButton answer={answer} content={message.content} />{canFork !== false && <MessageAction sessionId={message.sessionId} messageId={message.id} kind="fork" shown={canFork} hasTurnId={!!message.turnId} />}{message.turnUsage && <TurnUsageButton sessionId={message.sessionId} usage={message.turnUsage} />}</div>

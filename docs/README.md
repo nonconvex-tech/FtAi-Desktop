@@ -54,7 +54,7 @@
 
 | 分类 | 文档 |
 |---|---|
-| 入门 | [插件开发概览](plugins/index.md)、[快速开始](plugins/quickstart.md)、[使用 AI 编程助手开发](plugins/agents.md)、[DeepSeek Harness 插件的兼容与迁移](plugins/deepseek-harness.md) |
+| 入门 | [插件开发概览](plugins/index.md)、[快速开始](plugins/quickstart.md)、[在 FtAi 中开发插件](plugins/develop.md)、[使用 AI 编程助手开发](plugins/agents.md)、[DeepSeek Harness 插件的兼容与迁移](plugins/deepseek-harness.md) |
 | 开发指南 | [插件后端](plugins/host.md)、[插件前端](plugins/ui.md)、[前后端通信](plugins/remote.md)、[能力声明与授权](plugins/capabilities.md)、[发布与安装](plugins/publish.md)、[故障排查](plugins/troubleshooting.md)、[移植指南](plugins/porting.md) |
 | API 参考 | [package.json](plugins/reference/manifest.md)、[宿主服务与扩展点](plugins/reference/host-services.md)、[挂载点](plugins/reference/slots.md)、[应用组件与 API](plugins/reference/app-api.md)、[SDK 与命令行工具](plugins/reference/sdk.md)、[版本兼容性](plugins/reference/compatibility.md) |
 

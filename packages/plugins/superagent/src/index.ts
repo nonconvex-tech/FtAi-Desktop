@@ -1,6 +1,6 @@
 /**
  * 主动助理（服务 `ctx.ftaiSuperagent`，remote 命名空间 `ftaiSuperagent`；另提供 `ctx.messageFeeds`）：盯着 Git、收件箱与别的插件注册的消息来源，发现需要用户处理的事，
- * 先在本地做完能做的，再在桌面端汇报。产品约束
+ * 先在本地做完能做的，再在桌面端汇报。另注册配置来源的工具与 Skill（`source-tools.ts`），用户在对话里接入、开关来源。产品约束
  *
  * - 常驻的一方功能（宿主清单里 `resident`）：功能开关就是这个宿主一半加不加载，关着时不读来源、不调模型、不跑会话，
  *   界面一半的页面与设置照常（设置要开着才能改，关着时设置页只给开关与说明）。
@@ -11,19 +11,22 @@ import type { Context } from 'cordis'
 import { Remote, RemoteError, TypertRemoteService } from '@ftai/plugin-sdk/host'
 import type {} from '@ftai/plugin-sdk-internal/host'
 import { Evaluator } from './eval.ts'
-import { Executor } from './executor.ts'
+import { Executor, Paused } from './executor.ts'
+import { liveTickets, purgeEnded } from './routing.ts'
 import { defaultModel } from './models.ts'
 import { FEED_POLL_MS, Feeds, MessageFeeds } from './feeds.ts'
 import { HostError } from './sources/hosting.ts'
-import { GitFeed } from './sources/git-feed.ts'
-import { inboxFeed, watchInbox } from './sources/inbox.ts'
+import { ANY_HOST, GitFeed } from './sources/git-feed.ts'
+import { INBOX_FILE, INBOX_MAX_BYTES, inboxFeed, INBOX_PREFIX, readSourceConfig, SOURCE_FILE, SUB_FOLDER, subFolders, sourceFingerprint, subSourceFeed, watchInbox, type SubSourceConfig } from './sources/inbox.ts'
+import { SOURCES_SKILL, sourceTools, type InboxSourceInput, type InboxSourceResult, type SourceInfo, type SourceOptionInfo } from './source-tools.ts'
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { repoRemote } from './repos.ts'
 import { validateSettings } from './settings.ts'
 import { DOMAIN, patchState, state, type Store } from './store.ts'
 import { snapshot } from './snapshot.ts'
-import { UI_LOCALES, type DefaultModels, type FeedChoice, type Mode, type GitHostView, type ModelChoice, type ModelOption, type RepoCandidate, type Settings, type SettingsView, type Snapshot, type TicketAction, type Trigger, type UiLocale, type UnappliedChanges } from './types.ts'
+import { UI_LOCALES, type DefaultModels, type FeedChoice, type FeedView, type Mode, type GitHostView, type ModelChoice, type ModelOption, type RepoCandidate, type Settings, type SettingsView, type Snapshot, type TicketAction, type Trigger, type UiLocale } from './types.ts'
 
 export type * from './types.ts'
 
@@ -32,6 +35,13 @@ declare module 'cordis' {
     ftaiSuperagent: Superagent
   }
 }
+
+/** 页面能发的工单操作：remote 传来的名字只认这几个，免得调到执行器的其他方法。 */
+const TICKET_ACTIONS: readonly TicketAction[] = ['accept', 'dismiss', 'terminate', 'restore', 'resume']
+/** 回看多久、多久没读过来源才问回看（产品约束）。 */
+const LOOKBACK_MS = 24 * 3600_000
+/** 来源选项给模型的候选上限：聊天类来源的群可能上千个，按名字过滤后再取。 */
+const OPTION_CHOICES_MAX = 200
 
 export class Superagent extends TypertRemoteService {
   static inject = ['storageDomain', 'workspaceRegistry', 'llm', 'credentials', 'agents', 'workingDirectory', 'permissionPresets', 'ftaiWorktrees', 'ftaiConfiguredModels', 'localInstall']
@@ -52,6 +62,10 @@ export class Superagent extends TypertRemoteService {
   private readonly listeners = new Set<() => void>()
   /** GitLab 地址的连接状态：设置、令牌变了与每轮检查后重算，变了才推给页面。 */
   private hosts: GitHostView[] = []
+  /** 收件箱的子来源（id → 文件夹、读到的配置与撤销函数），随子文件夹增删，见 {@link syncInbox}。 */
+  private readonly subSources = new Map<string, { folder: string; config: SubSourceConfig; dispose: () => void }>()
+  /** 同步子来源串行执行：监听事件来得密，并发的两轮会把同一个来源加两次。 */
+  private inboxSync: Promise<void> = Promise.resolve()
 
   constructor(ctx: Context) {
     super(ctx, 'ftaiSuperagent')
@@ -75,6 +89,7 @@ export class Superagent extends TypertRemoteService {
       blockedTools: () => this.feeds.blockedTools(store),
       hints: () => this.feeds.hints(state(store).settings),
       repos: () => this.localRepos(store),
+      projects: () => this.localProjects(),
       changed: () => this.changed(),
     }))
     this.executor = this.store.then(store => new Executor(ctx, store, {
@@ -85,7 +100,7 @@ export class Superagent extends TypertRemoteService {
       changed: () => this.changed(),
     }))
     // 启动时续上开着的工单、接着评估上次留下的候选
-    void this.executor.then(executor => executor.restore(), (error: unknown) => ctx.logger.warn(`superagent: restore failed: ${String(error)}`))
+    void this.executor.then(executor => executor.resumeAll(), (error: unknown) => ctx.logger.warn(`superagent: resume failed: ${String(error)}`))
     void this.evaluator.then(evaluator => evaluator.kick(), () => {})
     ctx.effect(() => () => {
       void this.evaluator.then(evaluator => evaluator.dispose(), () => {})
@@ -95,14 +110,19 @@ export class Superagent extends TypertRemoteService {
     // 别的插件经 `ctx.messageFeeds` 注册来源
     ctx.plugin(MessageFeeds, this.feeds)
     ctx.effect(() => {
-      const timer = setInterval(() => this.feeds.tick(), FEED_POLL_MS)
+      const timer = setInterval(() => { this.feeds.tick(); void this.heartbeat() }, FEED_POLL_MS)
       return () => clearInterval(timer)
     }, 'superagent: feed poll')
+    // 启动时总开关开着：上次读来源已是 24 小时以前（应用很久没开）时问一句回看
+    void this.store.then(store => this.offerLookback(store)).catch(() => {})
     // Git：检查中发现令牌失效会丢掉缓存的连接，每轮之后重算连接状态（第一轮也给页面一份初始状态）
     const git = this.git
     ctx.effect(() => this.feeds.add({
       id: git.id, name: git.name, threadIsTask: git.threadIsTask, hint: git.hint,
+      since: at => ({ [ANY_HOST]: { since: at } }),
       poll: async (cursor, signal) => {
+        // 项目里新加的仓库先勾上，这一轮就读
+        await this.syncRepos().catch(() => {})
         try {
           return await git.poll(cursor as Parameters<GitFeed['poll']>[0], signal)
         } finally {
@@ -113,10 +133,297 @@ export class Superagent extends TypertRemoteService {
     // 收件箱：目录有变化时读一轮，另随每分钟一轮兜底
     const inbox = this.inboxDir
     ctx.effect(() => this.feeds.add(inboxFeed(inbox, line => ctx.logger.warn(line)), true), 'superagent: inbox feed')
+    // 子文件夹各是一个来源：启动时与目录（含子文件夹）有变化时同步，然后读一轮收件箱的全部来源
+    void this.syncInbox()
     ctx.effect(() => {
-      const stop = watchInbox(inbox, () => { void this.feeds.poll('inbox') })
+      const stop = watchInbox(inbox, () => {
+        void this.syncInbox().then(() => {
+          for (const id of ['inbox', ...this.subSources.keys()]) void this.feeds.poll(id)
+        })
+      })
       return () => { void stop.then(close => close()) }
     }, 'superagent: inbox watch')
+    // 配置来源的工具与 Skill：用户在对话里接入、开关来源。按需加载（全局工具的默认），索引表里合成一行
+    ctx.inject(['tools'], scope => {
+      const disposers = [...sourceTools({
+        list: () => this.sourceInfos(),
+        set: (id, on) => this.setFeed(id, on),
+        saveInbox: input => this.saveInbox(input),
+        options: (id, query) => this.sourceOptions(id, query),
+        setOption: (id, key, values) => this.setSourceOption(id, key, values),
+      }).map(tool => scope.tools.register(tool)),
+      scope.tools.describe({ purpose: 'The user wants to see, connect, turn on or off, or configure the message sources of the proactive assistant' })]
+      scope.effect(() => () => { for (const dispose of disposers) dispose() }, 'superagent: source tools')
+    })
+    ctx.inject(['skills'], scope => { scope.skills.register(SOURCES_SKILL) })
+  }
+
+  /**
+   * 按收件箱下的子文件夹增删子来源；名字改了时撤掉重加（来源的名字在加入时定下），命令与间隔改了只更新显示用的配置。
+   * 读不出目录时什么也不改。
+   */
+  private syncInbox(): Promise<void> {
+    const warn = (line: string) => this.home.logger.warn(line)
+    this.inboxSync = this.inboxSync.then(async () => {
+      const seen = new Set<string>()
+      let changed = false
+      for (const name of await subFolders(this.inboxDir)) {
+        const id = `${INBOX_PREFIX}${name}`
+        const folder = join(this.inboxDir, name)
+        const config = await readSourceConfig(folder, name)
+        seen.add(id)
+        const current = this.subSources.get(id)
+        if (current && current.config.name === config.name) {
+          if (JSON.stringify(current.config) !== JSON.stringify(config)) { current.config = config; changed = true }
+          continue
+        }
+        current?.dispose()
+        const dispose = this.feeds.add(subSourceFeed(folder, id, config.name, { warn, approved: async source => state(await this.store).approvedCommands[source] ?? null }), true)
+        this.subSources.set(id, { folder, config, dispose })
+      }
+      for (const [id, sub] of this.subSources) {
+        if (seen.has(id)) continue
+        sub.dispose()
+        this.subSources.delete(id)
+        changed = true
+      }
+      // 文件夹删掉就是删掉这个来源：开关、确认过的命令与游标一起清掉，不像插件来源那样留着等它回来
+      // （留着会占设置里来源开关的上限；同名文件夹再建时从关着开始，命令要重新确认）。按存储里的找，应用关着时删掉的也清。
+      // 读目录出错时 subFolders 抛错、走不到这里，不会把开关全清掉
+      const store = await this.store
+      const stale = (record: Record<string, unknown>) => Object.keys(record).some(id => id.startsWith(INBOX_PREFIX) && !seen.has(id))
+      const current = state(store)
+      if (stale(current.settings.feeds) || stale(current.approvedCommands) || stale(current.cursors)) {
+        await patchState(store, latest => {
+          const keep = <T>(record: Record<string, T>) => Object.fromEntries(Object.entries(record).filter(([id]) => !id.startsWith(INBOX_PREFIX) || seen.has(id)))
+          return { settings: { ...latest.settings, feeds: keep(latest.settings.feeds) }, approvedCommands: keep(latest.approvedCommands), cursors: keep(latest.cursors) }
+        })
+        changed = true
+      }
+      if (changed) this.changed()
+    }).catch((error: unknown) => warn(`superagent: inbox sync failed: ${String(error)}`))
+    return this.inboxSync
+  }
+
+  /** 各子来源此刻的指纹（命令加脚本，见 `sourceFingerprint`），在改开关之前算好交给 {@link approvals}。 */
+  private async fingerprints(): Promise<Map<string, string>> {
+    return new Map(await Promise.all([...this.subSources].map(async ([id, sub]) => [id, await sourceFingerprint(sub.folder)] as const)))
+  }
+
+  /**
+   * 开关变了时更新确认过的指纹：子来源从关到开时记下此刻的指纹，关掉时删掉。
+   * 之后命令或脚本改了就与这里不一致，不再运行，直到用户关掉再打开（见 `subSourceFeed`）。
+   */
+  private approvals(prints: Map<string, string>, current: Record<string, string>, before: Settings, after: Settings): Record<string, string> {
+    const next = { ...current }
+    for (const id of this.subSources.keys()) {
+      if (after.feeds[id] !== true) delete next[id]
+      else if (before.feeds[id] !== true) next[id] = prints.get(id) ?? ''
+    }
+    return next
+  }
+
+  /** 来源列表：收件箱的子来源带上文件夹与命令。 */
+  private feedList(store: Store): FeedView[] {
+    return this.feeds.list(store).map(feed => {
+      const sub = this.subSources.get(feed.id)
+      return sub ? { ...feed, inbox: { folder: sub.folder, command: sub.config.command, intervalMinutes: sub.config.intervalMinutes } } : feed
+    })
+  }
+
+  /** 给模型看的来源列表，名字按应用界面的语言（与设置页一致）。收件箱根目录（旧版的放法）只在开着时列出，同设置页。 */
+  private async sourceInfos(): Promise<SourceInfo[]> {
+    const store = await this.store
+    const { locale } = state(store)
+    return this.feedList(store).filter(feed => feed.id !== 'inbox' || feed.enabled).map(feed => ({
+      id: feed.id,
+      name: typeof feed.name === 'string' ? feed.name : locale ? feed.name[locale] : `${feed.name['en-US']} (${feed.name['zh-CN']})`,
+      kind: feed.id === 'git' ? 'git' : feed.id === 'inbox' || feed.inbox ? 'inbox' : 'plugin',
+      enabled: feed.enabled,
+      available: feed.available,
+      error: feed.error,
+      ...feed.inbox ? { folder: feed.inbox.folder, command: feed.inbox.command, interval_minutes: feed.inbox.intervalMinutes } : {},
+      ...feed.id === 'inbox' ? { folder: this.inboxDir } : {},
+    }))
+  }
+
+  /** 工具开关一个来源，与设置页走同一份校验；来源不在或提供它的插件关着时报错（文字给模型看）。 */
+  private async setFeed(id: string, on: boolean): Promise<void> {
+    const store = await this.store
+    const feed = this.feeds.list(store).find(item => item.id === id)
+    if (!feed) throw new Error(`no source with id ${id}; list them with superagent_sources`)
+    if (on && !feed.available) throw new Error(`source ${id} comes from a plugin that is turned off; ask the user to turn that plugin on first`)
+    const prints = await this.fingerprints()
+    await patchState(store, current => {
+      const settings = validateSettings({ ...current.settings, feeds: { ...current.settings.feeds, [id]: on } })
+      return { settings, approvedCommands: this.approvals(prints, current.approvedCommands, current.settings, settings) }
+    })
+    this.changed()
+    this.feeds.tick()
+  }
+
+  /**
+   * 新建或修改收件箱子来源：写 `source.json` 与模型给的脚本文件，立刻同步进来源列表（新建的开关关着）。
+   * 由工具来写，模型就不用申请写工作区外的插件数据目录。改了开着的来源的命令或脚本时，返回里提示要用户重新确认。
+   */
+  private async saveInbox(input: InboxSourceInput): Promise<InboxSourceResult> {
+    const { folder } = input
+    if (!SUB_FOLDER.test(folder) || folder === 'done') throw new Error('folder must be 1 to 58 lowercase letters, digits, - or _, start with a letter or digit, and not be "done"')
+    const files: [string, string][] = []
+    for (const [name, content] of Object.entries(input.files ?? {})) {
+      if (typeof content !== 'string') throw new Error(`content of ${name} must be a string`)
+      files.push([name, content])
+      if (!INBOX_FILE.test(name) || name === SOURCE_FILE || name.includes('.jsonl') || name.split('/')[0] === 'done') {
+        throw new Error(`bad file name ${name}: use a path inside the folder made of letters, digits, ., - and _, not ${SOURCE_FILE}, done/ or *.jsonl`)
+      }
+    }
+    if (files.reduce((sum, [, content]) => sum + Buffer.byteLength(content), 0) > INBOX_MAX_BYTES) throw new Error('files must total at most 1 MB')
+    const path = join(this.inboxDir, folder)
+    const created = !existsSync(path)
+    if (created && !input.name?.trim()) throw new Error('name is required for a new source')
+    await mkdir(path, { recursive: true })
+    const config = await readSourceConfig(path, folder)
+    const command = input.command === undefined ? config.command : input.command.trim() || null
+    const interval = input.interval_minutes ?? config.intervalMinutes
+    const name = input.name?.trim().slice(0, 64) || config.name
+    for (const [file, content] of files) {
+      await mkdir(dirname(join(path, file)), { recursive: true })
+      await writeFile(join(path, file), content)
+    }
+    await writeFile(join(path, SOURCE_FILE), `${JSON.stringify({ name, ...command ? { command, intervalMinutes: interval } : {} }, null, 2)}\n`)
+    await this.syncInbox()
+    const id = `${INBOX_PREFIX}${folder}`
+    const current = state(await this.store)
+    const enabled = current.settings.feeds[id] === true
+    const stale = enabled && current.approvedCommands[id] !== await sourceFingerprint(path)
+    return { id, folder: path, created, enabled, ...stale ? { needs_reapproval: true } : {} }
+  }
+
+  /** 能勾的仓库：有认得的远程、在 GitLab 或 GitHub 上（同设置页，没认出平台的地址也能勾，连上时再认）。 */
+  private async usableRepos(): Promise<RepoCandidate[]> {
+    return (await this.repoCandidates()).filter(repo => repo.host && repo.platform !== 'unsupported')
+  }
+
+  /** 给模型看的来源选项：Git 是要盯的仓库（键 `repos`），插件来源是它声明的多选项；候选按 `query` 过滤，最多 {@link OPTION_CHOICES_MAX} 项。 */
+  private async sourceOptions(id: string, query: string | undefined): Promise<SourceOptionInfo[]> {
+    const store = await this.store
+    const { settings, locale } = state(store)
+    const filter = query?.trim().toLowerCase() ?? ''
+    const option = (key: string, title: string, all: { id: string; label: string }[], chosenIds: string[]): SourceOptionInfo => {
+      const labels = new Map(all.map(choice => [choice.id, choice.label]))
+      const matched = all.filter(choice => !filter || choice.label.toLowerCase().includes(filter))
+      return {
+        key, title,
+        chosen: chosenIds.map(choice => ({ id: choice, label: labels.get(choice) ?? choice })),
+        choices: matched.slice(0, OPTION_CHOICES_MAX),
+        ...matched.length > OPTION_CHOICES_MAX ? { truncated: true as const } : {},
+      }
+    }
+    if (id === 'git') {
+      const repos = (await this.usableRepos()).map(repo => ({ id: repo.path, label: `${repo.title} (${repo.project} · ${repo.host})` }))
+      return [option('repos', 'Repositories', repos, settings.repos.map(repo => repo.path))]
+    }
+    const feed = this.feeds.list(store).find(item => item.id === id)
+    if (!feed) throw new Error(`no source with id ${id}; list them with superagent_sources`)
+    if (!feed.available) throw new Error(`source ${id} comes from a plugin that is turned off; ask the user to turn that plugin on first`)
+    if (!feed.options.length) throw new Error(`source ${id} has no options`)
+    return Promise.all(feed.options.map(async item => {
+      const choices = await this.feeds.choices(id, item.key, AbortSignal.timeout(30_000))
+      if (!choices) throw new Error(`could not read the choices of ${id}.${item.key}; try again later`)
+      return option(item.key, locale ? item.title[locale] : item.title['en-US'], choices.map(choice => ({ id: choice.id, label: choice.label || choice.id })), settings.feedOptions[id]?.[item.key] ?? [])
+    }))
+  }
+
+  /** 工具整份换掉一个选项的已选值，与设置页走同一份保存；新加的值要在候选里（已选的照样能留着）。 */
+  private async setSourceOption(id: string, key: string, values: string[]): Promise<void> {
+    const { settings } = state(await this.store)
+    const unique = [...new Set(values)]
+    if (id === 'git') {
+      if (key !== 'repos') throw new Error('git has one option: repos')
+      const usable = new Set((await this.usableRepos()).map(repo => repo.path))
+      const kept = new Set(settings.repos.map(repo => repo.path))
+      const bad = unique.filter(path => !usable.has(path) && !kept.has(path))
+      if (bad.length) throw new Error(`not a repository that can be watched: ${bad.join(', ')}; pick ids from superagent_source_options`)
+      await this.saveSettings({ ...settings, repos: unique.map(path => ({ path })) })
+      return
+    }
+    const feed = this.feeds.list(await this.store).find(item => item.id === id)
+    if (!feed?.available) throw new Error(`no available source with id ${id}; list them with superagent_sources`)
+    if (!feed.options.some(item => item.key === key)) throw new Error(`source ${id} has no option ${key}`)
+    const choices = await this.feeds.choices(id, key, AbortSignal.timeout(30_000))
+    if (!choices) throw new Error(`could not read the choices of ${id}.${key}; try again later`)
+    const allowed = new Set([...choices.map(choice => choice.id), ...settings.feedOptions[id]?.[key] ?? []])
+    const bad = unique.filter(value => !allowed.has(value))
+    if (bad.length) throw new Error(`not a choice of ${id}.${key}: ${bad.join(', ')}; pick ids from superagent_source_options`)
+    await this.saveSettings({ ...settings, feedOptions: { ...settings.feedOptions, [id]: { ...settings.feedOptions[id], [key]: unique } } })
+  }
+
+  /** 总开关开着时每轮记下读来源的时间，给「要不要问回看」用。 */
+  private async heartbeat(): Promise<void> {
+    const store = await this.store
+    if (state(store).settings.active) await patchState(store, { lastPollAt: Date.now() })
+    if (await purgeEnded(store, Date.now())) this.changed()
+  }
+
+  /**
+   * 总开关开着、上次读来源已是 {@link LOOKBACK_MS} 以前（或从没读过）、列表里没有没结束的事时，首页问一句要不要回看。
+   * 三条都按这一刻算：有没结束的事时不问，之后那些事结束了也不再冒出来。
+   */
+  private async offerLookback(store: Store): Promise<void> {
+    const { settings, lastPollAt } = state(store)
+    if (!settings.active || (lastPollAt !== null && Date.now() - lastPollAt < LOOKBACK_MS)) return
+    if (liveTickets(store).length) return
+    await patchState(store, { lookbackOffer: true, lastPollAt: Date.now() })
+    this.changed()
+  }
+
+  /**
+   * 首页回看卡片的两个按钮：都让卡片消失；`go` 时开着的来源从 24 小时前读起（来源要给了 `since`），读过的按 id 去重。
+   */
+  @Remote
+  async lookback(go: boolean): Promise<void> {
+    const store = await this.store
+    await patchState(store, { lookbackOffer: false })
+    this.changed()
+    if (go && state(store).settings.active) await this.feeds.rewind(Date.now() - LOOKBACK_MS)
+  }
+
+  /** 只改总开关：首页右上角的开关用。从关到开时立刻读一轮，并按 {@link offerLookback} 决定要不要问回看。 */
+  @Remote
+  async setActive(on: boolean): Promise<void> {
+    if (typeof on !== 'boolean') return
+    const store = await this.store
+    if (state(store).settings.active === on) return
+    await patchState(store, current => ({ settings: { ...current.settings, active: on } }))
+    this.changed()
+    const evaluator = await this.evaluator
+    if (!on) {
+      evaluator.pause()
+      return
+    }
+    // 即使这次没有读到新消息，也要继续评估暂停前留下的候选。
+    evaluator.kick()
+    await this.offerLookback(store)
+    this.feeds.tick()
+  }
+
+  /**
+   * 项目里有认得的远程的仓库自动勾上：没给用户看过的（不在 `knownRepos`）加进勾选，用户取消勾选的不再勾回。
+   * 第一次记（`knownRepos` 为 null）时，已经勾过仓库的旧数据只记下现有的、不改选择。
+   */
+  private async syncRepos(): Promise<void> {
+    const store = await this.store
+    const usable = (await this.usableRepos()).map(repo => repo.path)
+    let changed = false
+    await patchState(store, current => {
+      const known = new Set(current.knownRepos ?? (current.settings.repos.length ? usable : []))
+      const fresh = usable.filter(path => !known.has(path))
+      const knownRepos = [...new Set([...known, ...usable])]
+      if (!fresh.length && current.knownRepos && knownRepos.length === current.knownRepos.length) return {}
+      changed = fresh.length > 0
+      return { knownRepos, settings: { ...current.settings, repos: [...current.settings.repos, ...fresh.map(path => ({ path }))] } }
+    })
+    if (changed) { this.changed(); void this.refreshHosts().catch(() => {}) }
   }
 
   /** 新事件写进存储之后：交给评估。 */
@@ -158,7 +465,7 @@ export class Superagent extends TypertRemoteService {
       while (!signal.aborted) {
         if (dirty) {
           dirty = false
-          yield snapshot(store, this.hosts, this.feeds.list(store), this.inboxDir)
+          yield snapshot(store, this.hosts, this.feedList(store), Date.now())
           continue
         }
         await new Promise<void>((resolve) => { wake = resolve })
@@ -172,18 +479,24 @@ export class Superagent extends TypertRemoteService {
   /** 页面上对工单的操作；状态不对时报 `superagent/action-failed`。 */
   @Remote
   async ticketAction(id: string, action: TicketAction): Promise<void> {
+    if (!TICKET_ACTIONS.includes(action)) throw new RemoteError('superagent/action-failed', `unknown action ${String(action)}`, { action })
     const executor = await this.executor
     try {
       await executor[action](id)
     } catch (error) {
-      throw new RemoteError('superagent/action-failed', String(error instanceof Error ? error.message : error), { action })
+      throw new RemoteError('superagent/action-failed', String(error instanceof Error ? error.message : error), error instanceof Paused ? { action, reason: 'paused' } : { action })
     }
   }
 
-  /** 终止前确认用：工单分支上还没应用到其他本地分支的提交与未提交的改动；没有 worktree 或读不出时为 null。 */
+  /** 页面上点选并确认的回复选项（`index` 是工单 `options` 里的下标）；选项已变或状态不对时报 `superagent/action-failed`。 */
   @Remote
-  async unappliedChanges(id: string): Promise<UnappliedChanges | null> {
-    return (await this.executor).unappliedChanges(id)
+  async ticketAnswer(id: string, index: number): Promise<void> {
+    const executor = await this.executor
+    try {
+      await executor.answer(id, index)
+    } catch (error) {
+      throw new RemoteError('superagent/action-failed', String(error instanceof Error ? error.message : error), { action: 'answer' })
+    }
   }
 
   /**
@@ -193,6 +506,7 @@ export class Superagent extends TypertRemoteService {
   @Remote
   async settingsView(): Promise<SettingsView> {
     const store = await this.store
+    await this.syncRepos().catch(() => {})
     void this.refreshHosts().catch(() => {})
     const [models, repos] = await Promise.all([this.models(), this.repoCandidates()])
     return { settings: state(store).settings, repos, models }
@@ -227,7 +541,13 @@ export class Superagent extends TypertRemoteService {
   @Remote
   async saveSettings(input: Settings): Promise<Settings> {
     const settings = validateSettings(input)
-    await patchState(await this.store, { settings })
+    const prints = await this.fingerprints()
+    const store = await this.store
+    // 总开关只由 setActive 写入。保存来源可能晚于关闭操作完成，不能拿旧表单重新开启。
+    await patchState(store, current => {
+      settings.active = current.settings.active
+      return { settings, approvedCommands: this.approvals(prints, current.approvedCommands, current.settings, settings) }
+    })
     this.changed()
     // 刚打开的来源立刻读一轮（关着的跳过）
     this.feeds.tick()
@@ -243,7 +563,7 @@ export class Superagent extends TypertRemoteService {
   async setMode(mode: Mode): Promise<void> {
     if (mode !== 'observe' && mode !== 'auto') return
     const store = await this.store
-    await patchState(store, { settings: { ...state(store).settings, mode } })
+    await patchState(store, current => ({ settings: { ...current.settings, mode } }))
     this.changed()
   }
 
@@ -297,6 +617,12 @@ export class Superagent extends TypertRemoteService {
     const workspaces = await this.home.workspaceRegistry.list().catch(() => [])
     const paths = new Set([...state(store).settings.repos.map(repo => repo.path), ...workspaces.map(workspace => workspace.path).filter(path => existsSync(join(path, '.git')))])
     return new Map(await Promise.all([...paths].map(async path => [path, (await repoRemote(path))?.project ?? ''] as const)))
+  }
+
+  /** 用户应用里不是 Git 仓库的项目（路径 → 名字），给评估判断本机有没有相关内容。 */
+  private async localProjects(): Promise<Map<string, string>> {
+    const workspaces = await this.home.workspaceRegistry.list().catch(() => [])
+    return new Map(workspaces.filter(workspace => !existsSync(join(workspace.path, '.git'))).map(workspace => [workspace.path, workspace.title] as const))
   }
 
   private async repoCandidates(): Promise<RepoCandidate[]> {

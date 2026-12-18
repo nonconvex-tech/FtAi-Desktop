@@ -38,6 +38,8 @@ export interface ManagedPlugin {
    * 「未声明能力」）。再核对没通过的插件没有这一项，也为 null。
    */
   capabilities: readonly string[] | null
+  /** 开发中的插件（Agent 在对话里安装，docs/plugins/develop.md）：没有开关，不要了就卸载。 */
+  dev?: boolean
 }
 
 /**
@@ -185,6 +187,9 @@ export interface PluginManagerService {
    * 设置照常。
    */
   setFeaturePluginEnabled(name: string, enabled: boolean): Promise<void>
-  /** 开关有变化（含命令行、插件自己的入口改的）时调用 `handler`；订阅开始时先调一次。返回取消订阅。 */
-  onSwitchesChanged(handler: () => void): () => void
+  /**
+   * 插件列表该重读时调用 `handler`：开关有变化（含命令行、插件自己的入口改的），或插件清单换了（装卸，含 Agent 在对话里装卸的
+   * 开发插件、隔离）。订阅开始时先调一次。返回取消订阅。
+   */
+  onListChanged(handler: () => void): () => void
 }
