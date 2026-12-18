@@ -304,6 +304,15 @@ export const FilePanel = memo(function FilePanel({
     },
     [app, t],
   );
+  const copyPreviewImage = useCallback(
+    (src: string) => {
+      void app.content.copyImage(src).then(
+        () => app.foundation.notices.showNotice("success", t("sidePanel.file.imageCopied")),
+        () => app.foundation.notices.showNotice("error", t("sidePanel.file.copyImageFailed")),
+      );
+    },
+    [app, t],
+  );
   const revealFilePath = useCallback(
     (targetPath: string) => {
       void app.content
@@ -832,15 +841,33 @@ export const FilePanel = memo(function FilePanel({
             ) : isImage && (snapshot.base64 || mediaSrc) ? (
               <div className="min-h-0 min-w-0 flex-1 overflow-auto">
                 <div className="flex min-h-full items-center justify-center p-4">
-                  <img
-                    src={
-                      snapshot.base64
-                        ? `data:${snapshot.mimeType};base64,${snapshot.base64}`
-                        : mediaSrc
-                    }
-                    alt={crumbs.fileName}
-                    className="max-w-full rounded-md border border-border/60"
-                  />
+                  <ContextMenu>
+                    <ContextMenuTrigger asChild>
+                      <img
+                        src={
+                          snapshot.base64
+                            ? `data:${snapshot.mimeType};base64,${snapshot.base64}`
+                            : mediaSrc
+                        }
+                        alt={crumbs.fileName}
+                        className="max-w-full rounded-md border border-border/60"
+                      />
+                    </ContextMenuTrigger>
+                    <ContextMenuContent>
+                      <ContextMenuItem
+                        onSelect={() =>
+                          copyPreviewImage(
+                            snapshot.base64
+                              ? `data:${snapshot.mimeType};base64,${snapshot.base64}`
+                              : mediaSrc,
+                          )
+                        }
+                      >
+                        <IconCopy aria-hidden="true" />
+                        {t("sidePanel.file.copyImage")}
+                      </ContextMenuItem>
+                    </ContextMenuContent>
+                  </ContextMenu>
                 </div>
               </div>
             ) : snapshot.text !== null ? (
