@@ -344,6 +344,51 @@ async fn when_idle_waits_through_a_driver_restart() {
 }
 
 #[tokio::test]
+async fn a_queued_message_opens_the_turn_along_with_a_host_notice() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, engine) = engine(home.path()).await;
+    create(&app, "session-notice", None).await.unwrap();
+    let turn = app.context().get(TURN_API).unwrap();
+    let id = || "session-notice".to_owned();
+    // 插件先切目录（宿主在插话里留下目录提示）再投递任务：开轮时两者一起交给模型，任务不留到下一轮
+    let mut held = turn.maintain(&caller(), id());
+    held.next().await.unwrap().unwrap();
+    let notice = UserMessage {
+        source: json!({ "kind": "working-directory" }),
+        ..message("notice")
+    };
+    turn.send(&caller(), id(), notice, InboxTarget::NextStep, false)
+        .await
+        .unwrap();
+    turn.send(
+        &caller(),
+        id(),
+        message("task"),
+        InboxTarget::NextTurn,
+        true,
+    )
+    .await
+    .unwrap();
+    drop(held);
+    tokio::time::timeout(Duration::from_secs(10), turn.when_idle(&caller(), id()))
+        .await
+        .unwrap()
+        .unwrap();
+    // 测试里没有模型，第一轮发出请求就失败结束；任务要已经写进这一轮的对话，而不是留在队列里
+    let events = engine.live("session-notice").unwrap().events_json();
+    let written = |text: &str| {
+        events.iter().any(|event| {
+            event["type"] == "user/message" && event["data"]["content"][0]["text"] == text
+        })
+    };
+    assert!(written("notice"));
+    assert!(
+        written("task"),
+        "the task ran in the turn the notice opened"
+    );
+}
+
+#[tokio::test]
 async fn ownership_cannot_form_a_cycle() {
     let home = tempfile::tempdir().unwrap();
     let (app, engine) = engine(home.path()).await;

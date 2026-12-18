@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from 'react'
 import { useStore } from 'zustand'
 import type { AppChat } from '@ftai/plugin-sdk/app'
+import type { StartChatOptions } from '@ftai/plugin-sdk-internal/app'
 import { useApplication } from './useApplication'
 import { useShell } from './useShell'
 import { useMainSessionId } from './useMainSessionId'
@@ -31,10 +32,10 @@ export function usePluginChat(): AppChat {
 /** 从功能页新建一个还没发消息的对话并切过去。 */
 export function usePluginNewChat() {
   const app = useApplication(), shell = useShell(), mounted = useLive()
-  return useCallback(() => {
+  return useCallback((projectId?: string | null) => {
     if (!mounted.current || app.store.getState().phase !== 'ready') return null
     shell.openHome()
-    if (!app.chatNavigation.newChat()) return null
+    if (!app.chatNavigation.newChat(projectId)) return null
     return app.workspace.store.getState().currentSessionId
   }, [app, shell])
 }
@@ -47,9 +48,9 @@ export function usePluginNewChat() {
  */
 export function usePluginStartChat() {
   const app = useApplication(), newChat = usePluginNewChat()
-  return useCallback((content: string, options?: { readonly autoSend?: boolean }) => {
+  return useCallback((content: string, options?: StartChatOptions) => {
     if (!content.trim()) return false
-    const id = newChat()
+    const id = newChat(options?.projectId)
     if (!id) return false
     if (options?.autoSend !== true) {
       app.composer.setText(id, content, [])

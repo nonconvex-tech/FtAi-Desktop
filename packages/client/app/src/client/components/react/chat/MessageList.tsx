@@ -17,6 +17,7 @@ import { AnnotationEditor } from './AnnotationEditor'
 import { MessageEditCard } from './MessageEdit'
 import { TurnRail } from './TurnRail'
 import { UnreadMessages } from './QueuedMessages'
+import { useHostedChatExtras } from './hosted-chat-extras'
 
 const EMPTY: readonly ChatMessage[] = []
 /** 末尾保留的活跃消息条数：不加 content-visibility: auto，确保流式输出与贴底锚点测量稳定。 */
@@ -65,11 +66,14 @@ export const MessageList = memo(function MessageList({ sessionId, mainSessionId,
   // 「在侧聊中提问」只在主对话里、来源会话能开侧聊时提供；编辑消息时同样可用。
   const sideChat = useStore(workspace.store, () => !sessionId && !!id && application.sideChats.parentAvailable(id))
   const historicalCutoff = entries.length - RECENT_VISIBLE_COUNT
+  // 托管视图给的对话开头与末尾（如主动助理的工单摘要、结束标记），历史读完后画在消息前后
+  const extras = useHostedChatExtras(sessionId ? null : id)
   return <div ref={frame} className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-clip react-chat-selection">
     <div ref={host} data-chat-message-list className="react-chat-scroll-host min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto outline-none" aria-label={t('chatContent.messages')} tabIndex={-1}>
       <div ref={column} className="react-chat-content flex min-w-0 flex-col" style={bottomInset > 0 ? { paddingBottom: bottomInset } : undefined}>
         {history === 'loading' && <p role="status" className="py-4 text-xs text-muted-foreground">{t('chatContent.historyLoading')}</p>}
         {history === 'error' && <Notice tone="danger" className="my-4" title={t('chatContent.historyFailed')} action={<Button size="sm" variant="ghost" onClick={() => { if (id) void application.chat.ensureHistory(id) }}>{t('common.retry')}</Button>} />}
+        {history !== 'loading' && extras?.header}
         {entries.map((entry, index) => (
           <Message
             key={entry.message.id}
@@ -81,6 +85,7 @@ export const MessageList = memo(function MessageList({ sessionId, mainSessionId,
             historical={index < historicalCutoff}
           />
         ))}
+        {history !== 'loading' && extras?.footer}
         {id && <UnreadMessages sessionId={id} cwd={cwd} />}
         {detachedEditMessageId && !messages.some(message => message.id === detachedEditMessageId) && <MessageEditCard sessionId={id!} />}
       </div>

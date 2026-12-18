@@ -2,7 +2,7 @@
 import type { Platform } from './sources/hosting.ts'
 export type { Platform }
 
-/** 只观察：判断结果记成建议，用户点「执行」才开工；自动：命中就开工。 */
+/** 只观察：判断结果记成建议，用户同意了才开工；自动：命中就开工。 */
 export type Mode = 'observe' | 'auto'
 /** 应用界面的语言（界面一半告诉宿主一半）；给用户看的模型输出按它写。 */
 export type UiLocale = 'zh-CN' | 'en-US'
@@ -20,9 +20,11 @@ export interface RepoChoice {
 }
 
 export interface Settings {
+  /** 总开关：关着时不读任何来源（不花额度），模式与来源照样能先调好。新用户关着；旧数据没有这一项时按有没有打开过的来源推（见 `store.ts`）。 */
+  active: boolean
   mode: Mode
   repos: RepoChoice[]
-  /** 来源的开关：来源 id → 开着。没有这一项的来源关着（新用户全部关着）；注册的来源撤销后这一项留着。 */
+  /** 来源的开关：来源 id → 开着。没有这一项时 Git 与插件注册的来源算开着、收件箱的算关着（见 `isFeedOn`）；注册的来源撤销后这一项留着。 */
   feeds: Record<string, boolean>
   /** 来源声明的选项选了什么：来源 id → 选项 key → 勾中的 id。注册的来源撤销后照样留着。 */
   feedOptions: Record<string, Record<string, string[]>>
@@ -108,9 +110,9 @@ export interface Trigger {
 /**
  * 工单状态。分组：建议 = `suggested`；进行中 = `queued`、`running`；待我处理 = `waiting`（要我回答）、`ready`、`blocked`（卡住了：
  * 受阻、出错）；已结束 = `done`（执行模型核实目标已达成，不论谁做的）、`dropped`（无需处理：核实目标已不需要、用户在会话里说不做了，或建议的 Issue / MR 已关闭或合并）、`dismissed`（已终止：
- * 忽略建议或页面上终止）。已结束的都归档、不能恢复。
+ * 忽略建议或页面上终止）。已结束的都归档，用户可以在页面上恢复（`Executor.restore`）。
  * 分组表宿主一半在 `routing.ts`（`ENDED`），界面一半在 `client/react/runtime.ts`（`GROUP`）。
- * 旧版本的 `failed`、`stopped` 在启动时改成 `blocked`（`Executor.restore`）。
+ * 旧版本的 `failed`、`stopped` 在启动时改成 `blocked`（`Executor.resumeAll`）。
  */
 export type TicketStatus = 'suggested' | 'queued' | 'running' | 'waiting' | 'ready' | 'blocked' | 'done' | 'dropped' | 'dismissed'
 
@@ -118,6 +120,14 @@ export type TicketStatus = 'suggested' | 'queued' | 'running' | 'waiting' | 'rea
 export type ReportState = 'ready' | 'question' | 'blocked' | 'dropped' | 'done'
 
 export interface Ticket {
+  /** 会话已建、工单说明还没发，区别于旧版有会话的继续操作。 */
+  awaitingBrief?: boolean
+  /** 上一轮没交回状态就结束了（应用退出、被停止，或模型没报就停了）：页面给「继续」。交回状态或用户再发消息时清掉。 */
+  interrupted?: boolean
+  /** 因应用退出中断后已自动续过一次：再中断就不自动续，交给用户。交回状态时清掉。 */
+  autoResumed?: boolean
+  /** 模型交回状态时给的回复选项（推荐的在前）：页面画在回复下面，点了确认就当用户发了这一条。会话再跑起来时清掉。 */
+  options?: string[] | null
   id: string
   title: string
   status: TicketStatus
@@ -145,18 +155,11 @@ export interface TicketView extends Ticket {
    * 起因：工单第一条事件。`git` 只在 Issue、MR、PR 的事件上有：`ref` 是 `项目#编号` 或 `项目!编号`（GitLab 的 MR），卡片上作链接文字，
    * 点了在内置浏览器打开 `url`；`target` 是哪一种，`kind` 是评论、待办（GitLab）还是通知（GitHub）。
    */
-  origin: (Pick<Trigger, 'source' | 'author' | 'title' | 'at' | 'url' | 'kind'> & { git: { ref: string; target: 'issue' | 'mr' | 'pr'; kind: 'comment' | 'todo' | 'notification' } | null }) | null
+  origin: (Pick<Trigger, 'source' | 'author' | 'title' | 'at' | 'url' | 'kind' | 'text'> & { git: { ref: string; target: 'issue' | 'mr' | 'pr'; kind: 'comment' | 'todo' | 'notification' } | null }) | null
 }
 
-/** 用户在页面上对工单的操作：执行、忽略建议，与右键的终止。工单的完成由执行模型在会话里报 `done`。 */
-export type TicketAction = 'accept' | 'dismiss' | 'terminate'
-
-/** 终止前确认用：工单分支上还没应用到其他本地分支的提交数，与 worktree 里有没有未提交的改动。 */
-export interface UnappliedChanges {
-  branch: string
-  commits: number
-  uncommitted: boolean
-}
+/** 用户在页面上对工单的操作：执行、忽略建议，右键的结束，已结束的恢复，与中断后的继续。工单的完成由执行模型在会话里报 `done`。 */
+export type TicketAction = 'accept' | 'dismiss' | 'terminate' | 'restore' | 'resume'
 
 /** 页面的状态：经 `watch` 推送。已结束的只带最近 50 个。 */
 export interface Snapshot {
@@ -172,11 +175,15 @@ export interface SetupView {
   repos: string[]
   /** 勾选仓库用到的 GitLab 地址与连接状态。 */
   hosts: GitHostView[]
-  /** 来源与开关：内置的、此刻注册着的，与注册过、现在不在的（`available` 为否，提示先打开提供它的插件）。 */
+  /** 来源与开关：内置的、收件箱的子来源、此刻注册着的，与注册过、现在不在的（`available` 为否，提示先打开提供它的插件）。 */
   feeds: FeedView[]
-  /** 收件箱目录的绝对路径（设置页显示，用户往这里放文件）。 */
-  inbox: string
   mode: Mode
+  /** 总开关（{@link Settings.active}）。 */
+  active: boolean
+  /** 今天（本机时区）读到的消息条数与新开的工单数，给首页的统计。 */
+  today: { read: number; picked: number }
+  /** 要不要问用户回看最近 24 小时：打开总开关时已有 24 小时以上没读过来源；用户点了任一按钮后不再问。 */
+  lookback: boolean
 }
 
 /** 设置页的文案：中英两份（同 SDK 的 `LocalizedText`）。 */
@@ -200,7 +207,17 @@ export interface FeedChoice {
   label: string
 }
 
-/** 一个来源：`builtin` 的名字由界面按 id 翻译，注册的显示 `name`。 */
+/** 来源的问题：连续几轮读取失败，或取消息的命令改过、要用户关掉再打开确认。 */
+export type FeedError = 'failing' | 'command-changed'
+
+/** 收件箱子来源的文件夹与取消息的命令（没有命令时为 null）。 */
+export interface InboxSourceView {
+  folder: string
+  command: string | null
+  intervalMinutes: number
+}
+
+/** 一个来源：Git 与收件箱根目录（`builtin` 且 id 为 `git`、`inbox`）的名字由界面按 id 翻译，其余显示 `name`。 */
 export interface FeedView {
   id: string
   name: string | Localized
@@ -211,6 +228,10 @@ export interface FeedView {
   /** 提供它的插件的名字；没给时为 null。 */
   provider: Localized | null
   options: FeedOptionView[]
+  /** 开着时的问题；关着的不提示。 */
+  error: FeedError | null
+  /** 收件箱的子来源才有。 */
+  inbox: InboxSourceView | null
 }
 
 declare module '@ftai/plugin-sdk/host'
@@ -221,7 +242,7 @@ declare module '@ftai/plugin-sdk/host'
     'superagent/git-token': { reason: 'unauthorized' | 'unsupported' | 'unreachable' }
     /** 来源或它的选项不在，或候选取不到。 */
     'superagent/feed-choices': { feed: string; key: string }
-    /** 工单此刻不能做这个操作（状态变了）。 */
-    'superagent/action-failed': { action: string }
+    /** 工单此刻不能做这个操作（状态变了）；`reason: 'paused'` 是总开关关着。 */
+    'superagent/action-failed': { action: string; reason?: 'paused' }
   }
 }

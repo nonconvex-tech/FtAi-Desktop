@@ -1,7 +1,7 @@
 /**
  * 消息来源的调度：内置的（Git、收件箱）与其他插件经 `ctx.messageFeeds` 注册的都是 `MessageFeed`，走同一条路。
  *
- * - 每 60 秒（`FEED_POLL_MS`）给每个开着的来源（设置里的 `feeds[id]`）跑一轮 `poll`；同一个来源同时只跑一轮，上一轮没完时跳过。
+ * - 总开关（`settings.active`）关着时一个来源也不读。开着时每 60 秒（`FEED_POLL_MS`）给每个开着的来源（`isFeedOn`）跑一轮 `poll`；同一个来源同时只跑一轮，上一轮没完时跳过。
  *   加入时与用户打开开关时立刻跑一轮；关着的来源不调用，游标留着，打开后接着读（内置来源最多补 24 小时）。
  * - 游标按来源 id 存在全局槽的 `cursors` 里，原样交回下一轮；先写事件、再推游标，抛错时游标不动。来源撤销后游标留着，再注册时接着读。
  * - 别的插件经 `ctx.messageFeeds.register` 注册（{@link MessageFeeds}），与内置的同等对待，只是不能用内置来源的 id。
@@ -14,8 +14,9 @@
 import { Service, type Context } from 'cordis'
 import type { FeedEvent, FeedOption, LocalizedText, MessageFeed, MessageFeedsService } from '@ftai/plugin-sdk/host'
 import { isFeedOn, MAX_FEED_OPTIONS } from './settings.ts'
+import { CommandNotApproved, INBOX_PREFIX } from './sources/inbox.ts'
 import { patchState, state, type Store } from './store.ts'
-import type { FeedChoice, FeedView, Localized, Settings, Trigger } from './types.ts'
+import type { FeedChoice, FeedError, FeedView, Localized, Settings, Trigger } from './types.ts'
 
 export const FEED_POLL_MS = 60_000
 /** 睡眠后补跑最多往回读多久：内置来源的游标早于这之前时只从这里读起。 */
@@ -32,6 +33,8 @@ const TOOLS_MAX = 16
 export const CHOICES_MAX = 500
 /** 注册过的来源最多记多少个（同设置里来源开关的上限）。 */
 const KNOWN_MAX = 64
+/** 连续失败几轮后设置页提示出错（产品约束）。 */
+export const FAILING_ROUNDS = 3
 
 /** 加入时整理过的来源：字段都合规，`poll` 仍是原来的。 */
 interface Normalized {
@@ -49,6 +52,10 @@ interface Entry {
   /** 在跑的这一轮；没在跑时为 null。 */
   running: Promise<void> | null
   abort: AbortController
+  /** 连续失败的轮数，成功一轮清零。 */
+  failures: number
+  /** 设置页显示的问题：连续失败 {@link FAILING_ROUNDS} 轮，或取消息的命令改过、等用户重新确认。 */
+  error: FeedError | null
 }
 
 const clip = (text: string, max: number) => text.trim().slice(0, max)
@@ -123,7 +130,7 @@ export class Feeds {
     if (typeof feed?.id !== 'string' || !FEED_ID.test(feed.id)) throw new Error(`invalid feed id: ${String(feed?.id)}`)
     if (typeof feed.poll !== 'function') throw new Error(`feed ${feed.id} has no poll`)
     if (this.entries.has(feed.id)) throw new Error(`feed id already registered: ${feed.id}`)
-    const entry: Entry = { feed, info: normalize(feed), builtin, running: null, abort: new AbortController() }
+    const entry: Entry = { feed, info: normalize(feed), builtin, running: null, abort: new AbortController(), failures: 0, error: null }
     this.entries.set(feed.id, entry)
     if (!builtin) void this.remember(feed.id, entry.info)
     this.onChange()
@@ -155,15 +162,22 @@ export class Feeds {
   /** 设置页的来源列表：此刻在的，加上注册过、现在不在的。 */
   list(store: Store): FeedView[] {
     const { settings, knownFeeds } = state(store)
-    const present: FeedView[] = [...this.entries.entries()].map(([id, { info, builtin }]) => ({
-      id, name: info.name, builtin, enabled: isFeedOn(settings, id), available: true, provider: info.provider,
-      options: info.options.map(option => ({
-        key: option.key, title: localized(option.title, NAME_MAX)!, description: localized(option.description, DESCRIPTION_MAX),
-        chosen: settings.feedOptions[id]?.[option.key]?.length ?? 0,
-      })),
-    }))
+    const present: FeedView[] = [...this.entries.entries()].map(([id, { info, builtin, error }]) => {
+      const enabled = isFeedOn(settings, id)
+      return {
+        id, name: info.name, builtin, enabled, available: true, provider: info.provider,
+        error: enabled ? error : null, inbox: null,
+        options: info.options.map(option => ({
+          key: option.key, title: localized(option.title, NAME_MAX)!, description: localized(option.description, DESCRIPTION_MAX),
+          chosen: settings.feedOptions[id]?.[option.key]?.length ?? 0,
+        })),
+      }
+    })
     const absent: FeedView[] = Object.entries(knownFeeds).filter(([id]) => !this.entries.has(id) && !BUILTIN_FEEDS.includes(id))
-      .map(([id, known]) => ({ id, name: known.name, builtin: false, enabled: isFeedOn(settings, id), available: false, provider: known.provider, options: [] }))
+      .map(([id, known]) => ({
+        id, name: known.name, builtin: false, enabled: isFeedOn(settings, id),
+        available: false, provider: known.provider, options: [], error: null, inbox: null,
+      }))
     return [...present, ...absent]
   }
 
@@ -173,7 +187,7 @@ export class Feeds {
   }
 
   /**
-   * 关着的来源声明的工具：两个会话都按调用时的开关拒绝它们。这些工具多由别的插件全局注册（如企微的 wecom_*），
+   * 关着的来源声明的工具：两个会话都按调用时的开关拒绝它们。这些工具多由别的插件全局注册（如聊天类插件的工具），
    * 不拦的话没勾选的来源照样被读。注册过、此刻不在的来源（提供它的插件关了，工具可能还在）按 `knownFeeds` 记下的工具算；
    * 开着的来源也声明了的不算。
    */
@@ -204,6 +218,22 @@ export class Feeds {
       .slice(0, CHOICES_MAX).map(item => ({ id: item.id, label: clip(item.label, NAME_MAX) }))
   }
 
+  /**
+   * 回看：开着、给了 `since` 的来源把游标换成从 `at` 读起，再各跑一轮。没给 `since` 的（收件箱）不动。
+   * 先等在跑的一轮跑完，换完游标后的这一轮才会马上起；等的时候定时器又起的一轮发现游标被换过就不写回自己的（见 `round`）。
+   */
+  async rewind(at: number): Promise<void> {
+    const store = await this.store
+    const cursors: Record<string, unknown> = {}
+    for (const [id, entry] of this.entries) {
+      if (!entry.feed.since || !isFeedOn(state(store).settings, id)) continue
+      await entry.running
+      try { cursors[id] = entry.feed.since(at) } catch (error) { this.home.logger.warn(`superagent: feed ${id} since failed: ${String(error)}`) }
+    }
+    if (Object.keys(cursors).length) await patchState(store, current => ({ cursors: { ...current.cursors, ...cursors } }))
+    this.tick()
+  }
+
   /** 每个来源跑一轮（定时器调用）。 */
   tick(): void {
     for (const id of this.entries.keys()) void this.poll(id)
@@ -222,7 +252,7 @@ export class Feeds {
     try {
       const store = await this.store
       const { settings, cursors } = state(store)
-      if (!isFeedOn(settings, id)) return
+      if (!settings.active || !isFeedOn(settings, id)) return
       const previous = cursors[id] ?? null
       // 只交回这个来源声明了的选项：撤掉的选项留在设置里的旧值不给
       const chosen = settings.feedOptions[id] ?? {}
@@ -234,12 +264,25 @@ export class Feeds {
       const events = Array.isArray(result?.events) ? result.events : []
       await this.ingest(store, events.map(event => toTrigger(entry.feed, event, now)).filter((trigger): trigger is Trigger => trigger !== null))
       const cursor = result?.cursor ?? null
+      // 只在游标还是这一轮读时的那个才写：这一轮跑着时回看换了游标的，留着回看的，下一轮从那里读
       if (JSON.stringify(cursor) !== JSON.stringify(previous)) {
-        await patchState(store, current => ({ cursors: { ...current.cursors, [id]: cursor } }))
+        await patchState(store, current => JSON.stringify(current.cursors[id] ?? null) === JSON.stringify(previous) ? { cursors: { ...current.cursors, [id]: cursor } } : {})
       }
+      this.settle(entry, null)
     } catch (error) {
-      if (!entry.abort.signal.aborted) this.home.logger.warn(`superagent: feed ${id} poll failed: ${String(error)}`)
+      if (entry.abort.signal.aborted) return
+      this.home.logger.warn(`superagent: feed ${id} poll failed: ${String(error)}`)
+      this.settle(entry, error)
     }
+  }
+
+  /** 记下这一轮的结果：命令没确认当场提示，其余失败连续 {@link FAILING_ROUNDS} 轮才提示；问题变了时通知设置页。 */
+  private settle(entry: Entry, error: unknown): void {
+    entry.failures = error === null ? 0 : entry.failures + 1
+    const next: FeedError | null = error instanceof CommandNotApproved ? 'command-changed' : entry.failures >= FAILING_ROUNDS ? 'failing' : null
+    if (next === entry.error) return
+    entry.error = next
+    this.onChange()
   }
 
   /** 写进存储里还没有的事件，交给 `onNew`。同一批里的重复（GitLab 两路读到同一条评论）也只算一次。 */
@@ -269,7 +312,7 @@ export class MessageFeeds extends Service implements MessageFeedsService {
   }
 
   register(feed: MessageFeed): () => void {
-    if (BUILTIN_FEEDS.includes(feed?.id)) throw new Error(`feed id is reserved: ${feed.id}`)
+    if (BUILTIN_FEEDS.includes(feed?.id) || feed?.id?.startsWith(INBOX_PREFIX)) throw new Error(`feed id is reserved: ${feed.id}`)
     return this.registry.add(feed)
   }
 }

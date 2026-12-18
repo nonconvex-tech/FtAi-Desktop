@@ -150,7 +150,7 @@ impl Engine {
             return Ok(Judgment::Present);
         }
         if self
-            .fail_closed_roots
+            .managed_worktree_roots
             .iter()
             .any(|root| is_within(root, &recorded.current))
         {
@@ -511,9 +511,131 @@ pub fn plugin() -> PluginSpec {
     .inject(&[TOOLS.name(), ENGINE.name()])
 }
 
+/// `worktree` 是 `repo` 所在项目的托管 worktree：直接在某个托管目录（宿主数据目录的 `worktrees`）下，且它属于项目的仓库
+/// 或项目里的子模块。只读文件、不起 git：worktree 的 `.git` 文件写着 `gitdir: <仓库的 git 目录>/worktrees/<名字>`，
+/// 与项目最近的 `.git` 对应的 git 目录比对；等于它，或在它的 `modules/` 下（项目里的子模块，如商业仓里的开源仓）都算。
+/// 建在项目里、换进它的 worktree 干活的会话（界面的 worktree 对话、主动助理的工单）据此把沙箱可写根跟过去，见 crate::permissions。
+/// 子模块本来就在项目目录里、可写，跟进它的 worktree 不扩大可写范围；外层仓库的不算（项目是子模块时，外层仓库的 git 目录不在它名下）。
+pub(crate) fn managed_worktree_of(roots: &[PathBuf], worktree: &Path, repo: &Path) -> bool {
+    let Ok(worktree) = std::fs::canonicalize(worktree) else {
+        return false;
+    };
+    let in_managed_root = roots.iter().any(|root| {
+        std::fs::canonicalize(root).is_ok_and(|root| worktree.parent() == Some(root.as_path()))
+    });
+    if !in_managed_root {
+        return false;
+    }
+    // `<git 目录>/worktrees/<名字>` 往上两级是这个仓库的 git 目录
+    let Some(own) = git_dir(&worktree.join(".git")).and_then(|gitdir| {
+        gitdir
+            .parent()
+            .filter(|dir| dir.ends_with("worktrees"))
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
+    }) else {
+        return false;
+    };
+    // 项目目录可以是仓库里的子目录：往上找最近的 `.git`（目录或子模块的 `.git` 文件），不越过它去找外层仓库
+    let Some(project) = std::fs::canonicalize(repo).ok().and_then(|repo| {
+        repo.ancestors()
+            .map(|dir| dir.join(".git"))
+            .find(|git| git.exists())
+            .and_then(|git| git_dir(&git))
+    }) else {
+        return false;
+    };
+    // 项目本身是 linked worktree 时按它所属仓库的 git 目录算
+    let project = match project.parent() {
+        Some(parent) if parent.ends_with("worktrees") => {
+            parent.parent().map_or(project.clone(), Path::to_path_buf)
+        }
+        _ => project,
+    };
+    own == project || own.starts_with(project.join("modules"))
+}
+
+/// `.git` 对应的 git 目录（规范化）：是目录就是它；是文件（子模块、linked worktree）时读 `gitdir:`，相对路径按 `.git` 所在目录解析。
+fn git_dir(dot_git: &Path) -> Option<PathBuf> {
+    if dot_git.is_dir() {
+        return std::fs::canonicalize(dot_git).ok();
+    }
+    let text = std::fs::read_to_string(dot_git).ok()?;
+    let dir = PathBuf::from(text.trim().strip_prefix("gitdir:")?.trim());
+    std::fs::canonicalize(dot_git.parent()?.join(dir)).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_managed_worktree_belongs_to_its_own_repository_only() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join("worktrees");
+        let repo = home.path().join("repo");
+        let other = home.path().join("other");
+        for dir in [&repo, &other] {
+            std::fs::create_dir_all(dir.join(".git/worktrees/repo-1a2b3c4d")).unwrap();
+            std::fs::create_dir_all(dir.join("src")).unwrap();
+        }
+        let worktree = root.join("repo-1a2b3c4d");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let gitdir = repo.join(".git/worktrees/repo-1a2b3c4d");
+        std::fs::write(
+            worktree.join(".git"),
+            format!("gitdir: {}\n", gitdir.display()),
+        )
+        .unwrap();
+        let roots = [root.clone()];
+        assert!(managed_worktree_of(&roots, &worktree, &repo));
+        // 项目是仓库里的子目录
+        assert!(managed_worktree_of(&roots, &worktree, &repo.join("src")));
+        assert!(!managed_worktree_of(&roots, &worktree, &other));
+        // 不在托管目录下的检出不算
+        let elsewhere = home.path().join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(
+            elsewhere.join(".git"),
+            format!("gitdir: {}\n", gitdir.display()),
+        )
+        .unwrap();
+        assert!(!managed_worktree_of(&roots, &elsewhere, &repo));
+        assert!(!managed_worktree_of(&roots, &repo, &repo));
+    }
+
+    /// 商业仓里套着子模块 upstream（同 `git submodule add` 与 `git worktree add` 的实际布局）。
+    #[test]
+    fn a_submodule_worktree_belongs_to_the_enclosing_project_not_the_other_way_round() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join("worktrees");
+        let outer = home.path().join("commercial");
+        let module = outer.join(".git/modules/upstream");
+        std::fs::create_dir_all(outer.join(".git/worktrees/commercial-1")).unwrap();
+        std::fs::create_dir_all(module.join("worktrees/upstream-1")).unwrap();
+        let submodule = outer.join("upstream");
+        std::fs::create_dir_all(&submodule).unwrap();
+        std::fs::write(submodule.join(".git"), "gitdir: ../.git/modules/upstream\n").unwrap();
+        let checkout = |name: &str, gitdir: PathBuf| {
+            let worktree = root.join(name);
+            std::fs::create_dir_all(&worktree).unwrap();
+            std::fs::write(
+                worktree.join(".git"),
+                format!("gitdir: {}\n", gitdir.display()),
+            )
+            .unwrap();
+            worktree
+        };
+        let outer_worktree = checkout("commercial-1", outer.join(".git/worktrees/commercial-1"));
+        let module_worktree = checkout("upstream-1", module.join("worktrees/upstream-1"));
+        let roots = [root];
+        // 会话建在商业仓：子模块的 worktree 与商业仓自己的都算
+        assert!(managed_worktree_of(&roots, &module_worktree, &outer));
+        assert!(managed_worktree_of(&roots, &outer_worktree, &outer));
+        // 直接打开子模块：只认它自己的，外层仓库的不算
+        assert!(managed_worktree_of(&roots, &module_worktree, &submodule));
+        assert!(!managed_worktree_of(&roots, &outer_worktree, &submodule));
+    }
 
     #[test]
     fn within_compares_whole_segments() {

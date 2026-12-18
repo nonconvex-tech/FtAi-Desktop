@@ -57,7 +57,7 @@ export interface FeedOption {
 
 /** 一个消息来源。 */
 export interface MessageFeed<Cursor = unknown> {
-  /** 小写字母、数字、`-`、`_`，最长 64；同一个 id 同时只能注册一个。 */
+  /** 小写字母、数字、`-`、`_`，最长 64；同一个 id 同时只能注册一个。`git`、`inbox` 与 `inbox-` 开头的留给主动助理的内置来源。 */
   id: string
   /** 设置页显示的名字。 */
   name: string | LocalizedText
@@ -79,6 +79,11 @@ export interface MessageFeed<Cursor = unknown> {
    * 定时调用（约 1 分钟），上一轮没完时跳过；抛错时游标不动，下一轮再试。`options` 是用户在设置页选的值，按选项的 `key`。
    */
   poll(cursor: Cursor | null, signal: AbortSignal, options: Record<string, string[]>): Promise<FeedPoll<Cursor>>
+  /**
+   * 可选：从时间 `at`（毫秒）读起的游标。用户让主动助理回看一段时间（如最近 24 小时）时，用它换掉现有游标再读一轮；
+   * 没给的来源不回看，照常只读新消息。读过的事件按 id 去重，回看不会重复处理。
+   */
+  since?(at: number): Cursor
 }
 
 export interface MessageFeedsService {

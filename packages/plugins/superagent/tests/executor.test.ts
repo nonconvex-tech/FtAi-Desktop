@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { type Store } from '../src/store.ts'
-import { outboundGuard } from '../src/tools.ts'
+import { outboundGuard, replyOptions } from '../src/tools.ts'
+import { interruptedOnStart } from '../src/executor.ts'
 import type { Ticket, Trigger } from '../src/types.ts'
 import { memoryStore } from './memory-store.ts'
 import { snapshot } from '../src/snapshot.ts'
@@ -38,15 +39,18 @@ describe('对外写入的关口', () => {
     expect(outboundGuard({ path: 'README.md', content: 'Never run git push or gh pr create' }, 'write')).toBeUndefined()
     expect(outboundGuard({ path: 'tools.ts', old_string: 'git push', new_string: 'git fetch' }, 'edit')).toBeUndefined()
     expect(outboundGuard({ pattern: 'glab mr create' }, 'grep')).toBeUndefined()
+    // 工单会话不能开关、新建来源；工单自己的工具照常
+    for (const tool of ['superagent_sources', 'superagent_source_enable', 'superagent_source_disable', 'superagent_inbox_source', 'superagent_source_options', 'superagent_source_set_option']) expect(outboundGuard({ id: 'git' }, tool), tool).toBeTruthy()
+    expect(outboundGuard({ state: 'done' }, 'superagent_report')).toBeUndefined()
   })
 })
 
 describe('页面状态里的工单起因', () => {
-  it('只带起因那一条的来源、作者、标题、时间、链接与类型，GitLab 带上 Issue / MR 的引用；不带正文', async () => {
+  it('只带起因那一条的来源、作者、标题、时间、链接、类型与正文，GitLab 带上 Issue / MR 的引用', async () => {
     const store = memoryStore()
     await seed(store, [ticket('t1', { triggerIds: ['a'], inbox: [] })], [trigger('a', { ticketId: 't1', at: 1 }), trigger('b', { ticketId: 't1', at: 2 })])
-    const view = snapshot(store, [], [], '/inbox').tickets.find(item => item.id === 't1')!
-    expect(view.origin).toEqual({ source: 'git', author: '李四', title: 'p #1', at: 1, url: null, kind: 'assigned', git: { ref: 'p#1', target: 'issue', kind: 'todo' } })
+    const view = snapshot(store, [], [], Date.now()).tickets.find(item => item.id === 't1')!
+    expect(view.origin).toEqual({ source: 'git', author: '李四', title: 'p #1', at: 1, url: null, kind: 'assigned', text: '登录报错', git: { ref: 'p#1', target: 'issue', kind: 'todo' } })
   })
 
   it('GitHub 的 PR 引用写 #，评论之外的事件算通知', async () => {
@@ -55,8 +59,28 @@ describe('页面状态里的工单起因', () => {
       trigger('git:gh:review:3', { ticketId: 't1', thread: 'git:gh:o/r!7' }), trigger('git:gh:notification:n1:5', { ticketId: 't2', thread: 'git:gh:o/r!7' }),
     ])
     const hosts = [{ host: 'gh', platform: 'github' as const, account: 'me', source: 'token' as const, error: null }]
-    const { tickets } = snapshot(store, hosts, [], '/inbox')
+    const { tickets } = snapshot(store, hosts, [], Date.now())
     expect(tickets.find(item => item.id === 't1')!.origin!.git).toEqual({ ref: 'o/r#7', target: 'pr', kind: 'comment' })
     expect(tickets.find(item => item.id === 't2')!.origin!.git).toEqual({ ref: 'o/r#7', target: 'pr', kind: 'notification' })
+  })
+})
+
+describe('启动时上次还在跑的工单', () => {
+  it('自动续一次；续过的、没有会话的、暂停时不自动续，交给用户并记汇报时间', () => {
+    const running = ticket('t1', { status: 'running', sessionId: 's1' })
+    expect(interruptedOnStart(running, true, 9)).toEqual({ auto: true, patch: { status: 'blocked', interrupted: true, autoResumed: true } })
+    for (const [item, active] of [[{ ...running, autoResumed: true }, true], [{ ...running, sessionId: null }, true], [running, false]] as const) {
+      expect(interruptedOnStart(item, active, 9)).toEqual({ auto: false, patch: { status: 'blocked', interrupted: true, reportedAt: 9 } })
+    }
+  })
+})
+
+describe('回复选项', () => {
+  it('去掉空白与重复，最多 3 条，过长的截断；没有时为 null', () => {
+    expect(replyOptions([' 按建议修改 ', '', '按建议修改', '只缩短一条', '保持现状', '第四条'])).toEqual(['按建议修改', '只缩短一条', '保持现状'])
+    expect(replyOptions(['x'.repeat(80)])![0]).toHaveLength(60)
+    expect(replyOptions([])).toBeNull()
+    expect(replyOptions(undefined)).toBeNull()
+    expect(replyOptions(['  ', 3])).toBeNull()
   })
 })
