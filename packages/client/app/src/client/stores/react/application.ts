@@ -115,7 +115,7 @@ export interface ApplicationServices {
   provider: Pick<ProviderService, 'onCatalogChanged' | 'onDeviceCatalogs' | 'listCustomProviders'>
   project: Pick<ProjectService, 'onCatalogChanged'>
   session: Pick<SessionService, 'create' | 'onCatalogChanged' | 'selectModel' | 'setPermissionMode' | 'setWebSearchEnabled' | 'setDataSourceSelections' | 'rename' | 'pin' | 'unpin' | 'archive' | 'unarchive' | 'delete' | 'markRead' | 'markUnread'>
-  chat: Pick<ChatService, 'onInteractionRequest' | 'onInteractionResolved' | 'respondApproval' | 'answerQuestion' | 'streamMessage' | 'streamCompact' | 'submitFollowUp' | 'updateQueuedPrompt' | 'forkSession' | 'forkSideChat' | 'fileAttachmentPath'> & ChatReadService
+  chat: Pick<ChatService, 'onInteractionRequest' | 'onInteractionResolved' | 'respondApproval' | 'answerQuestion' | 'streamMessage' | 'streamCompact' | 'submitFollowUp' | 'updateQueuedPrompt' | 'forkSession' | 'canRetryFailedInput' | 'transferWork' | 'forkSideChat' | 'fileAttachmentPath'> & ChatReadService
   browser: Parameters<typeof createBrowserTools>[0]
   stockCards: StockCardServices
 }
@@ -416,7 +416,7 @@ export function createApplication(services: ApplicationServices) {
   lifetime.add(() => worktreeSettings?.dispose())
   const importSettings = services.importSettings ? createImportSettings(services.importSettings, workspace) : undefined
   lifetime.add(() => importSettings?.dispose())
-  const replacements = createSessionReplacements(workspace, { session: services.session, schedules: services.sessionOperations.schedules }, foundation.notices, {
+  const replacements = createSessionReplacements(workspace, { session: services.session, schedules: services.sessionOperations.schedules, chat: services.chat }, foundation.notices, {
     ready: appReady,
     occupancy: sessionOccupancy,
     history: id => chat.ensureHistory(id),
@@ -444,6 +444,10 @@ export function createApplication(services: ApplicationServices) {
   const threads = createThreadOps(workspace, { chat: services.chat, attachments: services.composer.attachments }, foundation.notices, {
     ready: appReady,
     busy: sessionBusy,
+    hasPendingInput(id) {
+      const state = chat.store.getState().sessions.get(id)
+      return !!state?.queue.items.length || !!state?.unread.length
+    },
     canStart: sending.canStart, history: id => chat.ensureHistory(id), replace: replacements.replace, beforeSend: id => sending.gate.pass(id, 'send'), send: (snapshot, onAttempt) => sending.submitEdited(snapshot, onAttempt, undefined, true, activity.beginUserTurn()),
     begin: () => composer.closeAnnotation(), discardSide: id => { void sideChats.discard(id) }, skills: id => composer.store.getState().skills.get(id)?.items ?? [], t: foundation.messages.t,
   })

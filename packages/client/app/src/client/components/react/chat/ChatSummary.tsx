@@ -4,6 +4,8 @@ import { IconChevronUp, IconDots, IconFolder, IconGitCompare, IconListDetails, I
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useShell } from '@/composables/react/useShell'
+import { useSessionWork } from '@/composables/react/useSessionWork'
+import { taskStatus } from './WorkActions'
 import { chatSummaryVisible, chatSummaryWorkspaceTitle } from '@/stores/react/chat-summary'
 import { CHAT_SUMMARY_ROWS, mergeSessionArtifacts, orderSubAgents, sessionTurnOutputs, turnOutputsKey } from '@/lib/chat-summary-items'
 import { isSidebarPreviewArtifactKind, type GeneratedArtifactCandidate } from '@/lib/generated-artifacts'
@@ -70,14 +72,25 @@ function ExpandRow({ expanded, onToggle }: { expanded: boolean; onToggle(): void
  * 子 agent 取自消息里宿主记下的 subagent 记录，侧边对话派出的不在这里（它们在侧边对话自己的轨迹里）。
  */
 function SubAgentsSection({ session }: { session: Session }) {
-  const { t, n } = useCoreMessages(), open = useOpenSubAgent(), { agents, status } = useSessionSubAgents(session.id)
+  const { t, n } = useCoreMessages(), open = useOpenSubAgent(), shell = useShell()
+  const work = useSessionWork(session.id), snapshot = work?.snapshot
+  const { agents: history, status: legacy } = useSessionSubAgents(session.id, !work || work.connection === 'readonly')
   const [expanded, setExpanded] = useState(false)
-  if (!agents.length) return null
+  const tasks = new Map(snapshot?.tasks.map(task => [task.id, task]))
+  const recorded = new Set(history.map(agent => agent.sessionId))
+  const agents = [...history, ...(snapshot?.tasks ?? []).filter(task => !recorded.has(task.id)).map(task => ({ sessionId: task.id, label: task.label }))]
+  if (!agents.length && !snapshot?.jobs.length) return null
+  function status(id: string) {
+    if (work?.connection === 'offline' || work?.connection === 'loading') return 'unknown'
+    const task = tasks.get(id)
+    return task ? taskStatus(task) : snapshot ? 'unknown' : legacy(id)
+  }
   const ordered = orderSubAgents(agents, id => status(id) === 'running')
-  return <ChatSummarySection title={t('chat.summary.subAgents')} count={n(agents.length)}>
+  const view = snapshot && (tasks.size || snapshot.jobs.length) ? <Button variant="ghost" size="xs" onClick={() => shell.panels.openWork(session.id)}>{t('chat.subAgent.work.title')}</Button> : undefined
+  return <ChatSummarySection title={t('chat.summary.subAgents')} count={n(agents.length)} action={view}>
     {(expanded ? ordered : ordered.slice(0, CHAT_SUMMARY_ROWS)).map(agent => {
       const name = agent.label || t('sidePanel.tabs.subAgent')
-      return <ChatSummaryRow key={agent.sessionId} icon={IconRobotFace} label={name} meta={t('chat.subAgent.status.'+status(agent.sessionId))} title={t('chat.subAgent.openSession', { name })} onClick={() => open({ sessionId: agent.sessionId, label: name, cwd: session.cwd ?? '' })} />
+      return <ChatSummaryRow key={agent.sessionId} icon={IconRobotFace} label={name} meta={t('chat.subAgent.status.'+status(agent.sessionId))} title={t('chat.subAgent.openSession', { name })} onClick={() => open({ sessionId: agent.sessionId, label: name, cwd: tasks.get(agent.sessionId)?.cwd ?? session.cwd ?? '' })} />
     })}
     {ordered.length > CHAT_SUMMARY_ROWS && <ExpandRow expanded={expanded} onToggle={() => setExpanded(!expanded)} />}
   </ChatSummarySection>

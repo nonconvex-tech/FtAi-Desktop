@@ -206,7 +206,14 @@ export function pause(ms: number, signal: AbortSignal): Promise<void> {
  * `params` 可以是每次重订前求值的函数，便于像 `session.follow` 这类带游标的流在断线重连时从最新序号接着补放，
  * 而不是反复从初始参数重放全量历史。
  */
-export function rustWatch<T>(method: string, params: unknown | (() => unknown), onItem: (item: T) => void, device?: string): () => void {
+export function rustWatch<T>(
+  method: string,
+  params: unknown | (() => unknown),
+  onItem: (item: T) => void,
+  device?: string,
+  /** 在重订前撤下依赖实时状态的操作。返回 false 表示宿主不支持，结束本次订阅。 */
+  onInterrupted?: (error?: unknown) => boolean,
+): () => void {
   const controller = new AbortController();
   // 自己撤销与这一代结束都让它停下，退避中的等待也立即醒来
   const signal = AbortSignal.any([controller.signal, generation.signal]);
@@ -219,8 +226,9 @@ export function rustWatch<T>(method: string, params: unknown | (() => unknown), 
           delay = 500;
           onItem(item);
         }, signal, device);
+        if (signal.aborted || onInterrupted?.() === false) return;
       } catch (error) {
-        if (signal.aborted) return;
+        if (signal.aborted || onInterrupted?.(error) === false) return;
         console.warn(`[RustHost] ${method} interrupted, resubscribing:`, error);
       }
       await pause(delay, signal);

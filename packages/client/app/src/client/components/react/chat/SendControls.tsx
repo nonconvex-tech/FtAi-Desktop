@@ -1,6 +1,6 @@
 import { memo, useMemo, useState } from 'react'
 import { useStore } from 'zustand'
-import { IconAlertTriangle, IconArrowUp, IconCpu, IconPlayerStopFilled, IconX } from '@tabler/icons-react'
+import { IconAlertTriangle, IconArrowUp, IconCpu, IconPlayerPauseFilled, IconPlayerStopFilled, IconX } from '@tabler/icons-react'
 import type { Session } from '@/types'
 import { composerPrimaryAction } from '@/lib/before-send'
 import { composerVisibleGoal } from '@/lib/chat-goal'
@@ -19,6 +19,10 @@ import { Spinner } from '../ui/Spinner'
 import { Tooltip, TooltipTrigger, TooltipContent } from '../ui/Tooltip'
 import { OrchestratorStatus, GoalStatus, TodoStatus } from './RunStatus'
 import { SubAgentStatusRow, useSessionSubAgents } from './SubAgent'
+import { useSessionWork } from '@/composables/react/useSessionWork'
+import { WorkStatusRow, showWorkStatus } from './SessionWork'
+import { WorkMenu } from './WorkActions'
+import { SplitButton } from '../ui/SplitButton'
 import { activeSubAgentBatch } from '@/lib/chat-summary-items'
 import { ErrorCard } from './Blocks'
 import { QueuedMessageList } from './QueuedMessages'
@@ -81,6 +85,13 @@ export const SendControls = memo(function SendControls({ sessionId }: { sessionI
   // 工作树创建/重试由专属禁用态说明；一旦进入流式运行则交给运行态（空草稿停止、有草稿排队）。
   const preparing = gatePreparing || (!!sending?.preparing && !running && !settingUpWorktree)
   const action = composerPrimaryAction({ preparing, streaming: running, hasPayload: hasDraftPayload && app.composer.hasPayload(sessionId) })
+  const controls = useStore(app.subAgents.work.store, work => work.get(sessionId)?.connection === 'live')
+  if (action === 'stop' && controls && !session?.ephemeralKind && !session?.archived) return <SplitButton label={t('chat.subAgent.work.controls')}>
+    <Tooltip><TooltipTrigger asChild><Button size="icon-sm" variant="secondary" disabled={state?.stopping} aria-label={t('chat.subAgent.work.pauseMain')} onClick={() => app.sending.stop(sessionId)}>
+      <IconPlayerPauseFilled />
+    </Button></TooltipTrigger><TooltipContent side="top">{t('chat.subAgent.work.pauseMainHint')}</TooltipContent></Tooltip>
+    <WorkMenu key={sessionId} sessionId={sessionId} scope="session" split />
+  </SplitButton>
   if (action !== 'send') {
     const label = t(action === 'cancelPreparing' ? 'chat.composer.cancelPreparingSend' : 'chat.composer.stop')
     return <div className="flex items-center gap-1">
@@ -184,8 +195,16 @@ function SendStatusBody({ sessionId, hidden = false, onViewMcp }: { sessionId: s
     return orchestratorModelName(models.providers, resolveModelSelection(models.providers, { providerName: session.selectedProviderName, model: session.selectedModel }, selection), phase)
   })
   // 这次对话里还在跑的一批子 Agent：只认订阅回来的状态，打开旧对话时不会把已结束的先当成进行中闪一下
-  const subAgents = useSessionSubAgents(sessionId)
-  const batch = activeSubAgentBatch(subAgents.agents, id => subAgents.known(id) === 'running')
+  const work = useSessionWork(sessionId)
+  const legacy = !work || work.connection === 'readonly'
+  const subAgents = useSessionSubAgents(sessionId, legacy)
+  // 侧聊保留原有只读入口，使用它自己的工作清单，不能借主会话操作。
+  const sideStatus = (id: string) => {
+    const state = work?.snapshot?.tasks.find(task => task.id === id)?.state
+    return state === 'running' || state === 'queued' || state === 'waiting' ? 'running' : state === 'completed' ? 'completed' : 'ended'
+  }
+  const batch = legacy || sideChat ? activeSubAgentBatch(subAgents.agents, id => (legacy ? subAgents.known(id) : sideStatus(id)) === 'running') : []
+  const workVisible = !sideChat && work && showWorkStatus(work, !!subAgents.agents.length)
   const failures = app.composer.startupFailures()
   // 侧聊继承了主对话分叉那一刻的待办，宿主到侧聊自己的第一轮开始时才清空：还没有自己的轮次时先不显示，等宿主清空之后再跟随。
   const [inherited, setInherited] = useState(() => sideChat && !app.workspace.messages.get(sessionId).length)
@@ -198,7 +217,7 @@ function SendStatusBody({ sessionId, hidden = false, onViewMcp }: { sessionId: s
   const queued = (queue?.items ?? []).filter(item => !item.steering)
   return <div className="shrink-0 space-y-2" data-send-status>
     {error && <ErrorCard error={error} sessionId={sessionId} />}
-    {(remoteVisible || noModelsVisible || mcpVisible || !!rows.length || !!orchestratorModel || !!queued.length || !!batch.length || !!todos.length || !!goal) && <div className="relative z-0 -mb-4 mx-4 flex max-h-60 flex-col overflow-hidden rounded-2xl border border-border bg-card/95 pb-4">
+    {(remoteVisible || noModelsVisible || mcpVisible || !!rows.length || !!orchestratorModel || !!queued.length || workVisible || !!batch.length || !!todos.length || !!goal) && <div className="relative z-0 -mb-4 mx-4 flex max-h-60 flex-col overflow-hidden rounded-2xl border border-border bg-card/95 pb-4">
       {remoteVisible && session && <RemoteDeviceRow session={session} />}
       {noModelsVisible && <NoModelsRow subscription={canConnectSubscription} />}
       {mcpVisible && <McpStartupFailureRow names={failures.map(server => server.name)} onView={onViewMcp} />}
@@ -207,7 +226,8 @@ function SendStatusBody({ sessionId, hidden = false, onViewMcp }: { sessionId: s
         {rows.map(({ serial, component: Row, session: target }) => <div key={serial}><Row session={target} /></div>)}
         {orchestratorModel && state?.orchestratorPhase && <div><OrchestratorStatus phase={state.orchestratorPhase} model={orchestratorModel} /></div>}
         {!!queued.length && <QueuedMessageList sessionId={sessionId} items={queued} running={!!queue?.running || !!state?.running} />}
-        {!!batch.length && <div className="flex min-h-0 flex-col"><SubAgentStatusRow key={sessionId} batch={batch} status={subAgents.status} idle={!state?.running && !queue?.running} cwd={session?.cwd ?? ''} /></div>}
+        {workVisible && <WorkStatusRow sessionId={sessionId} work={work} />}
+        {!!batch.length && <div className="flex min-h-0 flex-col"><SubAgentStatusRow key={sessionId} batch={batch} sourceId={sessionId} status={legacy ? subAgents.status : sideStatus} cwd={session?.cwd ?? ''} /></div>}
         {!!todos.length && <div className="flex min-h-0 flex-col"><TodoStatus key={sessionId} todos={todos} /></div>}
         {goal && <div className="shrink-0"><GoalStatus key={sessionId} sessionId={sessionId} /></div>}
       </div>

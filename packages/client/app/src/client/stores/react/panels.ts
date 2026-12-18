@@ -25,6 +25,7 @@ import type { FeatureRegistration } from './features'
 
 export type PanelTab =
   | { id: string; kind: 'browser'; ownerId: string }
+  | { id: string; kind: 'sessionWork'; ownerId: string }
   | { id: string; kind: 'file'; ownerId: string; path: string; preview?: boolean; line?: number; revealSeq?: number }
   | { id: string; kind: 'review'; ownerId: string; turnId?: string; path?: string; revealSeq?: number }
   | { id: string; kind: 'mcpApp'; key: string; ownerId: string }
@@ -32,6 +33,7 @@ export type PanelTab =
   | {
       id: string
       kind: 'subAgent'
+      sideChatId?: string
       sessionId: string
       parentId: string
       label: string
@@ -186,7 +188,7 @@ export function createPanels(
   }
   function serialize(tab: PanelTab): unknown | undefined {
     if (tab.kind === 'file') return { kind: tab.kind, path: tab.path }
-    if (tab.kind === 'review') return { kind: tab.kind }
+    if (tab.kind === 'review' || tab.kind === 'sessionWork') return { kind: tab.kind }
     if (tab.kind === 'browser') {
       const source = app.browserRuntime.store.getState().tabs.get(tab.id)
       if (!source || source.url === BROWSER_BLANK_URL) return undefined
@@ -206,7 +208,7 @@ export function createPanels(
         }
       )
     }
-    if (tab.kind === 'subAgent')
+    if (tab.kind === 'subAgent' && !tab.sideChatId)
       return { kind: tab.kind, sessionId: tab.sessionId, label: tab.label }
     if ('registration' in tab) {
       try {
@@ -235,7 +237,7 @@ export function createPanels(
   function persist() {
     if (!preferences) return
     const scopes: Record<string, unknown> = Object.fromEntries(raw)
-    const handled = new Set<string>(['browser', 'subAgent', ...(app.workbench ? ['file', 'review'] : [])])
+    const handled = new Set<string>(['browser', 'subAgent', 'sessionWork', ...(app.workbench ? ['file', 'review'] : [])])
     for (const r of features.registry.store.getState().registrations) handled.add(featureKey(r.feature.id))
     for (const [key, scope] of store.getState().scopes) {
       // 后台资源可能早于会话就绪，不能用未恢复的空工作区覆盖已保存的标签。
@@ -314,7 +316,7 @@ export function createPanels(
             : old.kind === 'sideChat' && tab.kind === 'sideChat'
               ? old.sourceId !== tab.sourceId
               : old.kind === 'subAgent' && tab.kind === 'subAgent'
-                ? old.parentId !== tab.parentId || old.cwd !== tab.cwd || old.label !== tab.label
+                ? old.parentId !== tab.parentId || old.sideChatId !== tab.sideChatId || old.cwd !== tab.cwd || old.label !== tab.label
                 : false
       if (changed)
         patchScope(key, { side: scope.side.map((t) => t.id === tab.id ? tab : t) })
@@ -409,6 +411,10 @@ export function createPanels(
   ): PanelTab | undefined {
     if (!record(item)) return
     const ownerId = ownerOfScope(key)
+    if (item.kind === 'sessionWork' && isChatScope(key)) {
+      if (store.getState().scopes.get(key)?.side.some(tab => tab.kind === 'sessionWork')) return
+      return { id: genId('work:'), kind: 'sessionWork', ownerId }
+    }
     if (app.workbench && isChatScope(key) && (item.kind === 'file' || item.kind === 'review')) {
       const tabs = store.getState().scopes.get(key)?.side
       if (item.kind === 'review') {
@@ -622,6 +628,7 @@ export function createPanels(
             id: 'sub-agent:' + sub.sessionId,
             kind: 'subAgent',
             parentId: sub.parentId,
+            sideChatId: sub.sideChatId,
             sessionId: sub.sessionId,
             label: sub.label,
             cwd: sub.cwd
@@ -645,6 +652,7 @@ export function createPanels(
             if (
               (tab.kind === 'browser' && !app.browserRuntime.store.getState().tabs.has(tab.id)) ||
               (tab.kind === 'sideChat' && !app.sideChats.store.getState().tabs.has(tab.id)) ||
+              (tab.kind === 'subAgent' && tab.sideChatId && !app.sideChats.owns(tab.sideChatId)) ||
               (tab.kind === 'mcpApp' &&
                 app.mcpApps.store.getState().entries.get(tab.key)?.mode !== 'fullscreen')
             )
@@ -676,7 +684,8 @@ export function createPanels(
           const scopes = new Map(store.getState().scopes),
             target = scopes.get(newKey) ?? empty()
           const migrateTab = (tab: PanelTab): PanelTab => {
-            if ((tab.kind === 'file' || tab.kind === 'review') && tab.ownerId === oldId)
+            if (tab.kind === 'subAgent' && tab.parentId === oldId) return { ...tab, parentId: newId }
+            if ((tab.kind === 'file' || tab.kind === 'review' || tab.kind === 'sessionWork') && tab.ownerId === oldId)
               return { ...tab, ownerId: newId }
             if ('registration' in tab && tab.registration.feature.sidePanelTab?.transferSession) {
               try {
@@ -1211,6 +1220,14 @@ export function createPanels(
       }
     },
     openFile, updateFile, openReview,
+    openWork(ownerId: string) {
+      const key = chatScopeKey(ownerId), session = app.workspace.getSession(ownerId)
+      if (lifetime.disposed || key !== store.getState().scopeKey || !store.getState().available || browserOnly() || !session || session.device || session.archived) return false
+      const existing = current().side.find(tab => tab.kind === 'sessionWork')
+      if (existing) return activate(existing.id)
+      add(key, { id: genId('work:'), kind: 'sessionWork', ownerId }, true)
+      return true
+    },
     pinFile(id: string) { const f = find(id); if (f?.tab.kind === 'file') patchScope(f.key, { side: f.scope.side.map(t => t.id === id ? { ...f.tab, preview: undefined } : t) }) },
     toggleTree: (key = store.getState().scopeKey) => toggleFlag(key, 'treeOpen'),
     toggleReviewTree: (key = store.getState().scopeKey) => toggleFlag(key, 'reviewTreeOpen'),

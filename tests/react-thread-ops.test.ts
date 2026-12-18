@@ -73,6 +73,59 @@ it('编辑重发只在目标轮次前分叉一次，接替后经统一发送，�
   expect(f.app.workspace.drafts.get('new-1').promptHistory?.[0]).toBe('edited text')
 })
 
+it('最后一次请求失败后仅换模型，原会话保留失败历史、子任务和主草稿，按用户选择发送新一轮', async () => {
+  const f = await fixture()
+  f.app.workspace.updateLocal('a', { draft: 'keep draft' })
+  f.app.workspace.updateMessages('a', () => [
+    msg('u1', 'user', 1), { ...msg('a1', 'assistant', 1), blocks: [{ type: 'subagent', sessionId: 'child' }] },
+    msg('u2', 'user', 2), { ...msg('a2', 'assistant', 2), operation: 'turn', responseToClientUserMessageId: 'u2', content: '',
+      status: 'error', error: { type: 'failure', code: 'QUOTA', message: '' } },
+  ])
+  f.services.chat.canRetryFailedInput.mockResolvedValue(true)
+  const sent: { sessionId: string; model: string; content: string }[] = []
+  f.services.chat.streamMessage.mockImplementation(async function* (request) {
+    const { sessionId, model, content, clientUserMessageId } = request, turnId = chatTurnId(sessionId, 3)
+    sent.push({ sessionId, model, content })
+    yield { type: 'turn-started', turnId, operation: 'turn' }
+    yield { type: 'user-message', itemId: 'user:3', turnId, clientUserMessageId, input: { content, attachments: [], references: [], reviewComments: [], skills: [] } }
+    yield { type: 'done', messageId: turnId }
+  })
+  expect(f.threads.beginEdit('a', 'u2')).toBe(true)
+  await f.app.workspace.selectModel('a', { providerName: 'p', model: 'next' })
+  const retry = f.threads.submitEditing('a')
+  expect(await f.threads.submitEditing('a')).toBe(false)
+  expect(await retry).toBe(true)
+  expect(sent).toEqual([{ sessionId: 'a', model: 'next', content: 'u2' }])
+  expect(f.app.workspace.store.getState().currentSessionId).toBe('a')
+  expect(f.app.workspace.getSession('a')?.archived).not.toBe(true)
+  expect(f.app.workspace.drafts.get('a').draft).toBe('keep draft')
+  expect(f.app.workspace.messages.get('a')).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: 'a1', blocks: [{ type: 'subagent', sessionId: 'child' }] }),
+    expect.objectContaining({ id: 'a2', status: 'error' }),
+    expect.objectContaining({ role: 'user', turnId: 'a:3', content: 'u2' }),
+  ]))
+  expect(f.threads.editFor('a')).toBeUndefined()
+})
+
+it('等待失败轮核对期间新消息到达，不再提交过期编辑或接替源会话', async () => {
+  const f = await fixture(), verifying = deferred<void>(), confirmation = deferred<boolean>()
+  f.app.workspace.updateMessages('a', () => [msg('u2', 'user', 2), {
+    ...msg('a2', 'assistant', 2), operation: 'turn', responseToClientUserMessageId: 'u2', content: '',
+    status: 'error', error: { type: 'failure', code: 'QUOTA', message: '' },
+  }])
+  f.services.chat.canRetryFailedInput.mockImplementation(async () => { verifying.resolve(); return confirmation.promise })
+  expect(f.threads.beginEdit('a', 'u2')).toBe(true)
+  const retry = f.threads.submitEditing('a')
+  await verifying.promise
+  const newer = msg('u3', 'user', 3)
+  f.app.workspace.updateMessages('a', messages => [...messages, newer])
+  confirmation.resolve(true)
+  expect(await retry).toBe(false)
+  expect(f.app.workspace.messages.get('a').at(-1)).toEqual(newer)
+  expect(f.app.workspace.getSession('a')?.archived).not.toBe(true)
+  expect(f.app.workspace.store.getState().currentSessionId).toBe('a')
+})
+
 it('分叉前的占用直接交给接替事务，释放前始终阻断其他发送；伪造句柄无效', async () => {
   const f = await fixture(), wait = deferred<void>()
   f.services.session.setWebSearchEnabled.mockReturnValueOnce(wait.promise)

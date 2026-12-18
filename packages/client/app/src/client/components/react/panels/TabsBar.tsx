@@ -370,6 +370,7 @@ export const TabsBar = memo(function TabsBar({ mainTab }: { mainTab?: WorkspaceV
       return (
         app.mcpApps.store.getState().entries.get(tab.key)?.item.tool ?? t('sidePanel.tabs.mcpApp')
       )
+    if (tab.kind === 'sessionWork') return t('chat.subAgent.work.title')
     if (tab.kind === 'subAgent') return tab.label || t('sidePanel.tabs.subAgent')
     if (tab.kind === 'sideChat') return sideChatTabTitle(tab.id) || t('sidePanel.tabs.sideChat')
     // 空文件标签（尚未选择文件）
@@ -832,7 +833,7 @@ function TabIcon({ tab, dimmed }: { tab: PanelTab; dimmed: boolean }) {
     return <Icon className={cn('size-4 shrink-0', dimmed && 'opacity-50')} />
   }
   if (tab.kind === 'review') return <IconGitCompare className="size-4 shrink-0" />
-  if (tab.kind === 'subAgent') return <IconRobotFace className="size-4 shrink-0" />
+  if (tab.kind === 'subAgent' || tab.kind === 'sessionWork') return <IconRobotFace className="size-4 shrink-0" />
   if (tab.kind === 'browser') return <BrowserTabIcon id={tab.id} />
   if (tab.kind === 'mcpApp') return <IconAppWindow className="size-4 shrink-0" />
   if (tab.kind === 'sideChat') return <SideChatTabIcon id={tab.id} />

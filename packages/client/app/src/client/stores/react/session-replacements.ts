@@ -1,4 +1,5 @@
 import { createStore } from 'zustand/vanilla'
+import type { ChatService } from '@/services/chat.service'
 import type { SessionService } from '@/services/session.service'
 import type { scheduleService } from '@/services/schedule.service'
 import type { ReactWorkspace } from './workspace'
@@ -6,13 +7,13 @@ import type { NoticeController } from './notices'
 import { createLifetime } from '@/lib/lifetime'
 import { logger } from '@/lib/logger'
 
-type Stage = 'waiting' | 'history' | 'pin' | 'tasks' | 'local' | 'panels' | 'archive' | 'done'
+type Stage = 'waiting' | 'history' | 'work' | 'pin' | 'tasks' | 'local' | 'panels' | 'archive' | 'done'
 interface Replacement { newId: string; stage: Stage; error: unknown; running: boolean }
-interface Progress { newId: string; pinned: boolean; local: boolean; panels: boolean }
+interface Progress { newId: string; workTransferred: boolean; pinned: boolean; local: boolean; panels: boolean }
 
 /** 接替事务只接收宿主已分配的目标，不分叉、不发送；同一对失败重试从已确认的步骤续做。 */
 export function createSessionReplacements(workspace: ReactWorkspace,
-  services: { session: Pick<SessionService, 'pin' | 'archive'>; schedules: Pick<typeof scheduleService, 'transfer'> },
+  services: { session: Pick<SessionService, 'pin' | 'archive'>; schedules: Pick<typeof scheduleService, 'transfer'>; chat: Pick<ChatService, 'transferWork'> },
   notices: NoticeController, host: {
     ready(): boolean
     occupancy(id: string): Record<string, boolean>
@@ -34,7 +35,7 @@ export function createSessionReplacements(workspace: ReactWorkspace,
     const from = workspace.getSession(oldId), to = workspace.getSession(newId)
     return {
       inactive: !active(), sourceMissing: !from, sourcePending: !!from?.pending, targetMissing: !to, targetArchived: !!to?.archived,
-      projectMismatch: to?.projectId !== from?.projectId, kindMismatch: to?.ephemeralKind !== from?.ephemeralKind,
+      projectMismatch: to?.projectId !== from?.projectId, kindMismatch: to?.ephemeralKind !== from?.ephemeralKind, deviceMismatch: to?.device !== from?.device,
       sourceHandoff: !!from?.worktree?.handoff, targetHandoff: !!to?.worktree?.handoff, sourceArchived: !!from?.archived && !localMoved,
       sourceBusy: host.occupancy(oldId), targetBusy: host.occupancy(newId),
     }
@@ -65,7 +66,7 @@ export function createSessionReplacements(workspace: ReactWorkspace,
     else releaseSource = workspace.ownsOperation(oldId, sourceLease) ? sourceLease : null
     if (!releaseSource) return refuse(oldId, newId, blocked)
     releases.add(releaseSource)
-    const step = previous ?? { newId, pinned: false, local: false, panels: false }
+    const step = previous ?? { newId, workTransferred: false, pinned: false, local: false, panels: false }
     progress.set(oldId, step)
     patch(oldId, { newId, stage: 'waiting', error: null, running: true })
     let releaseTarget: (() => void) | undefined
@@ -88,6 +89,15 @@ export function createSessionReplacements(workspace: ReactWorkspace,
         check()
         if (!step.local && !workspace.canTransferLocalState(oldId, newId)) throw unavailable()
         if (!step.panels && !host.canMovePanels(oldId, newId)) throw unavailable()
+        // 只有本机主会话的接替分叉携带了明确意图。新历史里的子 Agent 只作候选提示，归属和边界由宿主核实。
+        // 在置顶、任务、面板及归档之前转交；确认成功后即使后续步骤失败，也只补做剩下的步骤。
+        if (!step.workTransferred && !source.ephemeralKind && source.device === undefined && target.device === undefined
+          && workspace.messages.get(newId).some(message => message.blocks?.some(block => block.type === 'subagent'))) {
+          patch(oldId, { stage: 'work' })
+          await services.chat.transferWork(oldId, newId)
+          step.workTransferred = true
+          check()
+        }
         if (!step.pinned && source.pinned && !source.ephemeralKind) {
           patch(oldId, { stage: 'pin' }); await services.session.pin(newId); check()
           workspace.applyMetadata(newId, { pinned: true }); step.pinned = true
