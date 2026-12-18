@@ -66,16 +66,23 @@ export const attachmentServiceDesktop: AttachmentService = {
     return path
   },
 
-  async copyImage(dataUrl) {
-    const blob = await (await fetch(dataUrl)).blob()
-    const write = (png: Blob) => navigator.clipboard.write([new ClipboardItem({ "image/png": png })])
-    // 渲染进程剪贴板只保证支持 image/png；WebP/GIF/SVG 等先经画布转成 PNG 再写入。
-    // 原图就是 PNG 时直接写入，个别 PNG 过不了剪贴板校验再退回画布重编码。
-    if (blob.type === "image/png") {
-      try { await write(blob); return } catch { /* 走下方画布重编码 */ }
-    }
+  async copyImage(url) {
+    const blob = await (await fetch(url)).blob()
+    await writeImageBlob(blob)
+  },
+}
+
+async function writeImageBlob(blob: Blob) {
+  const write = (png: Blob) => navigator.clipboard.write([new ClipboardItem({ "image/png": png })])
+  // 渲染进程剪贴板只保证支持 image/png；WebP/GIF/SVG 等先经画布转成 PNG 再写入。
+  // 原图就是 PNG 时直接写入，个别 PNG 过不了剪贴板校验再退回画布重编码。
+  if (blob.type === "image/png") {
+    try { await write(blob); return } catch { /* 走下方画布重编码 */ }
+  }
+  const url = URL.createObjectURL(blob)
+  try {
     const image = new Image()
-    image.src = dataUrl
+    image.src = url
     await image.decode()
     if (!image.naturalWidth || !image.naturalHeight) throw new Error("image_decode_failed")
     const canvas = document.createElement("canvas")
@@ -88,5 +95,7 @@ export const attachmentServiceDesktop: AttachmentService = {
       canvas.toBlob((result) => result ? resolve(result) : reject(new Error("image_encode_failed")), "image/png")
     })
     await write(png)
-  },
+  } finally {
+    URL.revokeObjectURL(url)
+  }
 }
