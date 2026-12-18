@@ -40,7 +40,7 @@ const READY_TIMEOUT: Duration = if cfg!(test) {
 const RESERVED_PREFIX: &str = "plugin:ftai/";
 
 /// 第三方的记录：可能有投影要解释。
-fn candidate(event: &Event) -> bool {
+pub(crate) fn candidate(event: &Event) -> bool {
     event.ignorable && event.kind.starts_with("plugin:") && !event.kind.starts_with(RESERVED_PREFIX)
 }
 
@@ -143,7 +143,7 @@ impl MessageProjections {
         self.process.send_replace(process);
     }
 
-    fn generation(&self) -> u64 {
+    pub(crate) fn generation(&self) -> u64 {
         self.generation.load(Ordering::Acquire)
     }
 
@@ -367,10 +367,28 @@ impl LiveSession {
         (state.events.clone(), start, messages)
     }
 
+    /// 压缩候选必须同时取得投影结果和对应的登记代际。刚发生投影变化时放弃，避免读取未脱敏的消息。
+    pub(crate) fn compact_snapshot(
+        &self,
+        projections: &MessageProjections,
+    ) -> Option<(Vec<Event>, u64)> {
+        let state = self.state.lock().unwrap();
+        let generation = projections.generation();
+        if state.projected.generation != generation
+            || state.events[state.projected.next..].iter().any(candidate)
+        {
+            return None;
+        }
+        Some((Self::projected_events(&state), generation))
+    }
+
     /// 派生模型消息用的事件：日志加上此刻的改写。日志本身不变，没有改写时就是日志。读之前要先
     /// [`Engine::project_messages`]；它之后才写下的记录还没算进来。
     pub(crate) fn model_events(&self) -> Vec<Event> {
-        let state = self.state.lock().unwrap();
+        Self::projected_events(&self.state.lock().unwrap())
+    }
+
+    fn projected_events(state: &crate::engine::SessionState) -> Vec<Event> {
         let mut events = state.events.clone();
         for (seq, message) in &state.projected.messages {
             if let Some(event) = events.get_mut(*seq as usize) {
