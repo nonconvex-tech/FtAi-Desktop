@@ -6,14 +6,14 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type ReactNode } from 'react'
 import type { MessageScope } from '@ftai/plugin-sdk/features'
 import {
-  Badge, Button, ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger, FeaturePage, Notice, openExternal, SearchInput, SegmentedControl, SettingsGroup, Switch,
+  Button, ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger, FeaturePage, Notice, openExternal, SearchInput, SegmentedControl, SettingsGroup, StatusDot, Switch,
   Tooltip, TooltipContent, TooltipTrigger, useFeatureActions, useMessages, useOpenInApp, useShellNotice,
 } from '@ftai/plugin-sdk/app'
 import { SessionChat, SessionStatusMark } from '@ftai/plugin-sdk-internal/app'
 import { IconCheck, IconChevronDown, IconSearch, IconSettings } from '@tabler/icons-react'
 import type { Mode, SetupView, TicketAction, TicketView } from '../../types.ts'
 import { FEATURE_ID, SettingsLoadState, SourcesGroup, useSettingsEditor } from './Settings.tsx'
-import { awaitsUser, groupOf, RemoteFailure, selectedTicket, sidebarList, sourceLabel, visibleTickets, type HostPort, type Runtime } from './runtime.ts'
+import { groupOf, RemoteFailure, selectedTicket, sidebarList, sourceLabel, visibleTickets, type HostPort, type Runtime } from './runtime.ts'
 
 const MODES: readonly Mode[] = ['observe', 'auto']
 /**
@@ -72,7 +72,8 @@ function originLine(ticket: TicketView, setup: SetupView | undefined, m: ReturnT
 }
 
 /**
- * 左栏的一行：只有标题，点了选中。行尾的状态标沿用侧栏会话行：等你回话的是「待输入」，排队时显示文字，执行中转圈，已结束的不画。
+ * 左栏的一行：只有标题，点了选中。行尾是带颜色的圆点（悬停读出状态名）：建议绿、等你处理（要你回答、已就绪、卡住了）蓝、
+ * 排队与暂停灰；执行中沿用侧栏会话行的标记（转圈、待审批等），已结束的不画。
  * 悬停给「来源 · 在哪 · 谁」；开着的右键能「结束」。
  */
 function TicketRow({ ticket, active, select, host, setup, messages }: { ticket: TicketView; active: boolean; select: () => void; host: HostPort; setup: SetupView; messages: MessageScope }) {
@@ -80,8 +81,11 @@ function TicketRow({ ticket, active, select, host, setup, messages }: { ticket: 
   const { t } = m
   const { busy, run } = useTicketActions(ticket, host, messages)
   const group = groupOf(ticket.status)
-  const mark = ticket.status === 'queued' ? <Badge>{t(setup.active ? 'status.queued' : 'ticket.paused')}</Badge>
-    : awaitsUser(ticket.status) ? <Badge tone="info">{t('list.input')}</Badge>
+  const dot = (tone: 'info' | 'success' | 'neutral', label: string) =>
+    <span className="flex size-4 shrink-0 items-center justify-center"><StatusDot tone={tone} label={label} /></span>
+  const mark = ticket.status === 'queued' ? dot('neutral', t(setup.active ? 'status.queued' : 'ticket.paused'))
+    : group === 'suggested' ? dot('success', t('status.suggested'))
+    : group === 'needsMe' ? dot('info', t(`status.${ticket.status}`))
     : group === 'running' && ticket.sessionId ? <SessionStatusMark sessionId={ticket.sessionId} />
     : null
   const button = <TooltipTrigger asChild>

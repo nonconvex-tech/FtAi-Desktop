@@ -3,7 +3,6 @@ export default {
     title: '主动助理',
   },
   list: {
-    input: '待输入',
     ended: '已结束',
     empty: '还没有要你处理的事',
     off: '还没开启',

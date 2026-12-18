@@ -89,9 +89,6 @@ export function sidebarList(tickets: readonly TicketView[]): { open: TicketView[
   return { open, ended }
 }
 
-/** 等你回话：左栏标「待输入」，排在前面。 */
-export const awaitsUser = (status: TicketStatus) => groupOf(status) === 'needsMe' || groupOf(status) === 'suggested'
-
 export type Runtime = ReturnType<typeof createRuntime>
 
 /** 页面按「在等谁」分的组。每种状态归哪一组只在这里写一次，列表、侧栏排序与通知都按它。 */

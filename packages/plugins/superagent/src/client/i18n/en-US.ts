@@ -3,7 +3,6 @@ export default {
     title: 'Proactive Assistant',
   },
   list: {
-    input: 'Input needed',
     ended: 'Ended',
     empty: 'Nothing needs you yet',
     off: 'Not turned on',
