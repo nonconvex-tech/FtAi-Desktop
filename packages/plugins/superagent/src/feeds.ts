@@ -187,7 +187,7 @@ export class Feeds {
   }
 
   /**
-   * 关着的来源声明的工具：两个会话都按调用时的开关拒绝它们。这些工具多由别的插件全局注册（如企微的 wecom_*），
+   * 关着的来源声明的工具：两个会话都按调用时的开关拒绝它们。这些工具多由别的插件全局注册（如聊天类插件的工具），
    * 不拦的话没勾选的来源照样被读。注册过、此刻不在的来源（提供它的插件关了，工具可能还在）按 `knownFeeds` 记下的工具算；
    * 开着的来源也声明了的不算。
    */
@@ -220,7 +220,7 @@ export class Feeds {
 
   /**
    * 回看：开着、给了 `since` 的来源把游标换成从 `at` 读起，再各跑一轮。没给 `since` 的（收件箱）不动。
-   * 在跑的一轮会在之后写回自己的游标，盖掉这里换的：先等它跑完再换。
+   * 先等在跑的一轮跑完，换完游标后的这一轮才会马上起；等的时候定时器又起的一轮发现游标被换过就不写回自己的（见 `round`）。
    */
   async rewind(at: number): Promise<void> {
     const store = await this.store
@@ -264,8 +264,9 @@ export class Feeds {
       const events = Array.isArray(result?.events) ? result.events : []
       await this.ingest(store, events.map(event => toTrigger(entry.feed, event, now)).filter((trigger): trigger is Trigger => trigger !== null))
       const cursor = result?.cursor ?? null
+      // 只在游标还是这一轮读时的那个才写：这一轮跑着时回看换了游标的，留着回看的，下一轮从那里读
       if (JSON.stringify(cursor) !== JSON.stringify(previous)) {
-        await patchState(store, current => ({ cursors: { ...current.cursors, [id]: cursor } }))
+        await patchState(store, current => JSON.stringify(current.cursors[id] ?? null) === JSON.stringify(previous) ? { cursors: { ...current.cursors, [id]: cursor } } : {})
       }
       this.settle(entry, null)
     } catch (error) {

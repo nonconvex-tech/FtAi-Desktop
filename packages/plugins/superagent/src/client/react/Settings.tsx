@@ -70,7 +70,7 @@ const listClass = 'divide-y divide-border/60 overflow-hidden rounded-surface-inn
 /** 已选的排前面；顺序在打开时定下，之后勾选不挪位置，免得行从指针下跑开。 */
 const chosenFirst = (ids: string[], chosen: string[]) => [...ids.filter(id => chosen.includes(id)), ...ids.filter(id => !chosen.includes(id))]
 
-/** 条目多于这个数时选择框只列已选的，其余靠搜索找（企微的群动辄上百个，整列摊开太密）。 */
+/** 条目多于这个数时选择框只列已选的，其余靠搜索找（聊天类来源的群动辄上百个，整列摊开太密）。 */
 const COMPACT_FROM = 8
 /** 搜索结果最多列几条，再多提示继续输入缩小范围。 */
 const RESULTS_MAX = 30

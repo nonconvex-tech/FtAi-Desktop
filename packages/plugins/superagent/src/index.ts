@@ -12,7 +12,7 @@ import { Remote, RemoteError, TypertRemoteService } from '@ftai/plugin-sdk/host'
 import type {} from '@ftai/plugin-sdk-internal/host'
 import { Evaluator } from './eval.ts'
 import { Executor } from './executor.ts'
-import { purgeEnded } from './routing.ts'
+import { liveTickets, purgeEnded } from './routing.ts'
 import { defaultModel } from './models.ts'
 import { FEED_POLL_MS, Feeds, MessageFeeds } from './feeds.ts'
 import { HostError } from './sources/hosting.ts'
@@ -40,7 +40,7 @@ declare module 'cordis' {
 const TICKET_ACTIONS: readonly TicketAction[] = ['accept', 'dismiss', 'terminate', 'restore', 'resume']
 /** 回看多久、多久没读过来源才问回看（产品约束）。 */
 const LOOKBACK_MS = 24 * 3600_000
-/** 来源选项给模型的候选上限：企微的群可能上千个，按名字过滤后再取。 */
+/** 来源选项给模型的候选上限：聊天类来源的群可能上千个，按名字过滤后再取。 */
 const OPTION_CHOICES_MAX = 200
 
 export class Superagent extends TypertRemoteService {
@@ -143,15 +143,16 @@ export class Superagent extends TypertRemoteService {
       })
       return () => { void stop.then(close => close()) }
     }, 'superagent: inbox watch')
-    // 配置来源的工具与 Skill：用户在对话里接入、开关来源
+    // 配置来源的工具与 Skill：用户在对话里接入、开关来源。按需加载（全局工具的默认），索引表里合成一行
     ctx.inject(['tools'], scope => {
-      const disposers = sourceTools({
+      const disposers = [...sourceTools({
         list: () => this.sourceInfos(),
         set: (id, on) => this.setFeed(id, on),
         saveInbox: input => this.saveInbox(input),
         options: (id, query) => this.sourceOptions(id, query),
         setOption: (id, key, values) => this.setSourceOption(id, key, values),
-      }).map(tool => scope.tools.register(tool))
+      }).map(tool => scope.tools.register(tool)),
+      scope.tools.describe({ purpose: 'The user wants to see, connect, turn on or off, or configure the message sources of the proactive assistant' })]
       scope.effect(() => () => { for (const dispose of disposers) dispose() }, 'superagent: source tools')
     })
     ctx.inject(['skills'], scope => { scope.skills.register(SOURCES_SKILL) })
@@ -364,10 +365,14 @@ export class Superagent extends TypertRemoteService {
     if (await purgeEnded(store, Date.now())) this.changed()
   }
 
-  /** 总开关开着、上次读来源已是 {@link LOOKBACK_MS} 以前（或从没读过）时，首页问一句要不要回看。 */
+  /**
+   * 总开关开着、上次读来源已是 {@link LOOKBACK_MS} 以前（或从没读过）、列表里没有没结束的事时，首页问一句要不要回看。
+   * 三条都按这一刻算：有没结束的事时不问，之后那些事结束了也不再冒出来。
+   */
   private async offerLookback(store: Store): Promise<void> {
     const { settings, lastPollAt } = state(store)
     if (!settings.active || (lastPollAt !== null && Date.now() - lastPollAt < LOOKBACK_MS)) return
+    if (liveTickets(store).length) return
     await patchState(store, { lookbackOffer: true, lastPollAt: Date.now() })
     this.changed()
   }

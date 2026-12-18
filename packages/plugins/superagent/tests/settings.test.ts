@@ -30,11 +30,11 @@ describe('总开关与来源默认', () => {
     const store = memoryStore()
     const value = store.global.get()
     const legacy = (feeds: Record<string, boolean>) => { const { active: _, ...settings } = { ...DEFAULT_SETTINGS, feeds }; void store.global.set({ ...value, settings: settings as never }) }
-    legacy({ wecom: true })
+    legacy({ chat: true })
     expect(state(store).settings.active).toBe(true)
-    legacy({ wecom: false })
+    legacy({ chat: false })
     expect(state(store).settings.active).toBe(false)
-    expect(['git', 'wecom', 'inbox', 'inbox-mail'].map(id => isFeedOn(DEFAULT_SETTINGS, id))).toEqual([true, true, false, false])
+    expect(['git', 'chat', 'inbox', 'inbox-mail'].map(id => isFeedOn(DEFAULT_SETTINGS, id))).toEqual([true, true, false, false])
   })
 })
 

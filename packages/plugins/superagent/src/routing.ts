@@ -21,10 +21,11 @@ export const ENDED_KEEP_MS = 7 * 24 * 60 * 60 * 1000
 export async function purgeEnded(store: Store, now: number): Promise<number> {
   const tickets = store.table('tickets'), triggers = store.table('triggers')
   const expired = [...tickets.entries()].filter(([, ticket]) => !isLive(ticket) && now - (ticket.endedAt ?? ticket.updatedAt) > ENDED_KEEP_MS)
-  for (const [id, ticket] of expired) {
-    for (const trigger of ticket.triggerIds) await triggers.delete(trigger)
-    await tickets.delete(id)
-  }
+  // 归它的事件除了开单时的 triggerIds，还有后来经 attach 转进来的（只记在事件的 ticketId 上，交付后不留在工单里）
+  const ids = new Set(expired.map(([id]) => id))
+  const owned = new Set([...expired.flatMap(([, ticket]) => ticket.triggerIds), ...[...triggers.entries()].filter(([, trigger]) => trigger.ticketId !== null && ids.has(trigger.ticketId)).map(([id]) => id)])
+  for (const trigger of owned) await triggers.delete(trigger)
+  for (const id of ids) await tickets.delete(id)
   return expired.length
 }
 

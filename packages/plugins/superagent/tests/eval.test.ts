@@ -103,7 +103,7 @@ describe('记录去向', () => {
   })
   it('列给模型的本地仓库不必勾选也能落工单', async () => {
     const store = memoryStore()
-    await seed(store, [trigger('a', { status: 'evaluating', thread: 'wecom:c1' })])
+    await seed(store, [trigger('a', { status: 'evaluating', thread: 'chat:c1' })])
     const results = await applyRoute(store, { ...ON, repos: [{ path: '/r' }] }, batch('a'), [{ trigger_id: 'a', kind: 'accept', reason: '', title: 'A', uses: 'repo', repo: '/unchecked' }], 5, [{ path: '/r' }, { path: '/unchecked' }])
     expect(store.table('tickets').get(results[0]!.ticket_id!)).toMatchObject({ repo: '/unchecked' })
   })
@@ -130,10 +130,10 @@ describe('记录去向', () => {
     expect(store.table('tickets').get(results[0]!.ticket_id!)).toMatchObject({ status: 'queued' })
   })
 
-  it('结束超过 7 天的工单连同事件删掉，没到期的和进行中的留着', async () => {
+  it('结束超过 7 天的工单连同事件（含后来转进来的）删掉，没到期的和进行中的留着', async () => {
     const store = memoryStore()
     const now = ENDED_KEEP_MS * 2
-    await seed(store, [trigger('a', { status: 'routed', ticketId: 'old' }), trigger('b', { status: 'routed', ticketId: 'recent' })], [
+    await seed(store, [trigger('a', { status: 'routed', ticketId: 'old' }), trigger('c', { status: 'routed', ticketId: 'old' }), trigger('b', { status: 'routed', ticketId: 'recent' })], [
       ticket('old', { status: 'done', endedAt: now - ENDED_KEEP_MS - 1, triggerIds: ['a'] }),
       ticket('recent', { status: 'dismissed', endedAt: now - ENDED_KEEP_MS + 1, triggerIds: ['b'] }),
       ticket('live', { status: 'waiting', updatedAt: 0 }),
@@ -141,6 +141,7 @@ describe('记录去向', () => {
     expect(await purgeEnded(store, now)).toBe(1)
     expect([...store.table('tickets').entries()].map(([id]) => id).sort()).toEqual(['live', 'recent'])
     expect(store.table('triggers').get('a')).toBeUndefined()
+    expect(store.table('triggers').get('c')).toBeUndefined()
     expect(store.table('triggers').get('b')).toBeDefined()
   })
 

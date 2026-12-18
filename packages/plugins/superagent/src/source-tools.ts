@@ -95,7 +95,7 @@ export function sourceTools(deps: SourceToolDeps): ToolDefinition[] {
     toggle(false),
     defineTool({
       name: 'superagent_source_options',
-      description: 'Show the options of a source (id from superagent_sources) with what is chosen and what can be chosen: for git, the repositories it watches; for a plugin source, the choices it declares, such as WeCom groups. query filters choices by name; at most 200 are returned.',
+      description: 'Show the options of a source (id from superagent_sources) with what is chosen and what can be chosen: for git, the repositories it watches; for a plugin source, the choices it declares, such as chat groups. query filters choices by name; at most 200 are returned.',
       parameters: { id: { type: 'string', required: true }, query: { type: 'string' } },
       output: { schema: { type: 'json' }, render: (_args, value) => json(value) },
       execute: async args => ({ options: await deps.options(args.id, args.query) }),
@@ -138,7 +138,7 @@ export const SOURCES_SKILL: SkillRegistration = {
   source: 'superagent',
   content: `# Message sources of the proactive assistant
 
-The proactive assistant reads new messages from its sources about once a minute and decides what needs doing. Start with superagent_sources to see what exists. A source that is already listed only needs superagent_source_enable or superagent_source_disable. Its options, such as which repositories Git watches or which WeCom groups to follow, are read with superagent_source_options and changed with superagent_source_set_option. Logins and tokens are never entered in chat: send the user to the source's Connect button in settings.
+The proactive assistant reads new messages from its sources about once a minute and decides what needs doing. Start with superagent_sources to see what exists. A source that is already listed only needs superagent_source_enable or superagent_source_disable. Its options, such as which repositories Git watches or which chat groups to follow, are read with superagent_source_options and changed with superagent_source_set_option. Logins and tokens are never entered in chat: send the user to the source's Connect button in settings.
 
 Ask the user which case applies, then follow that section.
 

@@ -326,7 +326,7 @@ export class Executor {
       if (ticket.status === 'running' && !this.active.has(ticket.id)) {
         const { auto, patch } = interruptedOnStart(ticket, state(this.store).settings.active, Date.now())
         await this.update(ticket.id, patch)
-        if (auto) void this.resume(ticket.id).catch((error: unknown) => this.home.logger.warn(`superagent: auto resume ticket ${ticket.id} failed: ${String(error)}`))
+        if (auto) void this.autoResume(ticket.id)
       }
     }
     this.pump()
@@ -353,6 +353,30 @@ export class Executor {
       if (this.disposed || giveUp) return
       clearTimeout(this.delayed.get(id))
       this.delayed.set(id, setTimeout(() => { this.delayed.delete(id); void this.reattach(id, attempt + 1) }, RETRY_MS))
+    }
+  }
+
+  /**
+   * 启动时的自动续：同 `reattach`，续不上（模型清单还在加载）隔 `RETRY_MS` 再试，最多 `MAX_RESUME_ATTEMPTS` 次，
+   * 免得唯一的一次自动续白白用掉。工单已不在等续（用户先点了继续、终止了、总开关关了）时不再试；
+   * 试完还续不上的，补上 `reportedAt` 提醒用户，同没自动续的中断。计时器用单独的键，不和 `reattach` 的互相清掉。
+   */
+  private async autoResume(id: string, attempt = 1): Promise<void> {
+    const key = `resume:${id}`
+    try {
+      await this.resume(id)
+    } catch (error) {
+      const ticket = this.tickets.get(id)
+      const waiting = !this.disposed && state(this.store).settings.active && !!ticket && NEEDS_ME.includes(ticket.status) && !!ticket.interrupted && !this.active.has(id) && !this.stalled.has(id)
+      if (!waiting) return
+      const giveUp = attempt >= MAX_RESUME_ATTEMPTS
+      this.home.logger.warn(`superagent: auto resume ticket ${id} failed (attempt ${String(attempt)}), ${giveUp ? 'leaving it to the user' : 'retry later'}: ${String(error)}`)
+      if (giveUp) {
+        await this.update(id, { reportedAt: Date.now() })
+        return
+      }
+      clearTimeout(this.delayed.get(key))
+      this.delayed.set(key, setTimeout(() => { this.delayed.delete(key); void this.autoResume(id, attempt + 1) }, RETRY_MS))
     }
   }
 
