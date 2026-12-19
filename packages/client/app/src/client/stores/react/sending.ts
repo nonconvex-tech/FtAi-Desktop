@@ -236,6 +236,14 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
     if (!message) {
       const text = workspace.drafts.get(id).draft?.trim() ?? ''
       if (text.startsWith('/')) {
+        // 支持直接回车提交 `/compact` 或 `/compact <自定义重点>`，不可压缩时不泄露给模型。
+        const compactMatch = /^\/compact(?:\s+([\s\S]*))?$/i.exec(text)
+        if (compactMatch) {
+          if (!canCompact(id)) return false
+          const focus = compactMatch[1]?.trim() || undefined
+          composer.setText(id, '')
+          return await compact(id, focus)
+        }
         const handled = await executeCommand(id, text)
         if (handled !== null) return handled
         const hosted = await executeHostCommand(id, text)
@@ -337,8 +345,9 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
     const session = workspace.getSession(id)
     return allowed(id) && !!session && !session.pending && mode(id) === 'send' && hasSelectedModel(id)
   }
-  async function compact(id: string) {
+  async function compact(id: string, instructions?: string) {
     if (!canCompact(id)) return false
+    const focus = instructions?.trim() || undefined
     const token = { cancelled: false }; locks.set(id, token); patch(id, { preparing: true, error: null })
     try {
       if (!await worktree.ready(id)) { promptRestore(id); return false }
@@ -349,7 +358,7 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
       let done = false
       const session = structuredClone(workspace.getSession(id)!)
       const consumed = await chat.consume(id, async function* (options) {
-        for await (const event of services.chat.streamCompact(session, options)) {
+        for await (const event of services.chat.streamCompact(session, focus ? { ...options, instructions: focus } : options)) {
           if (event.type === 'done') done = true
           if (event.type === 'error' || event.type === 'interrupted') done = false
           yield event

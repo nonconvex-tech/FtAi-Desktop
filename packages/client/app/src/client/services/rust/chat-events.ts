@@ -1110,7 +1110,7 @@ export class RunTranslator {
         break;
       }
       case "tool/result": {
-        if (event.data.turn !== this.turn) break;
+        if (event.surfaceOp != null || event.data.turn !== this.turn) break;
         const callId = event.data.message.toolCallId;
         if (this.calls.get(callId)?.name !== ASK_USER_TOOL) {
           events.push({

@@ -55,6 +55,23 @@ describe('会话预览', () => {
     expect(second).toMatchObject({ input: '{}', output: 'y'.repeat(PREVIEW_TOOL_TEXT_MAX), truncated: true })
   })
 
+  it('表层替换（surfaceOp）的 tool/result 不覆盖原始工具输出', () => {
+    const log = [
+      line('tool/call', { callId: 'c1', name: 'read', arguments: '{"path":"a"}' }),
+      line('tool/result', { message: { toolCallId: 'c1', content: [text('full original output')] } }),
+      JSON.stringify({
+        type: 'tool/result',
+        seq: 3,
+        time: 0,
+        surfaceOp: { op: 'replace', startSeq: 2, endSeq: 2 },
+        data: { message: { toolCallId: 'c1', content: [text('[... tool result middle pruned ...]')] } },
+      }),
+    ].join('\n')
+    expect(sessionPreview(log).items).toEqual([
+      { kind: 'tool', name: 'read', input: '{"path":"a"}', output: 'full original output', truncated: false },
+    ])
+  })
+
   it('没有标题与内容时为空', () => {
     expect(sessionPreview('')).toEqual({ title: null, bytes: 0, items: [] })
   })

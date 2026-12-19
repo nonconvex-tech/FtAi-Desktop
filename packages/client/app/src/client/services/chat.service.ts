@@ -283,7 +283,7 @@ export interface ChatService {
    */
   forkSideChat(sessionId: string): Promise<string>
   /** 手动压缩会话上下文，复用工具生命周期事件渲染 contextCompaction。 */
-  streamCompact(session: Session, options?: ChatStreamOptions): AsyncGenerator<ChatStreamEvent, void, void>
+  streamCompact(session: Session, options?: ChatStreamOptions & { instructions?: string }): AsyncGenerator<ChatStreamEvent, void, void>
   /**
    * 流式发送：提交这条消息，并跟随宿主的这一段运行直到回到空闲。宿主停着的队列会先于这条消息运行，
    * 运行中追加的排队消息排在它之后，这些轮次都在同一段流里。

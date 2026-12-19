@@ -291,7 +291,7 @@ export function messagesFromSessionEvents(sessionId: string, cwd: string, events
         break;
       }
       case "tool/result": {
-        if (turn === undefined) break;
+        if (event.surfaceOp != null || turn === undefined) break;
         const callId = event.data.message.toolCallId;
         const call = turn.calls.get(callId) ?? { name: "", args: "", startedAt: event.time };
         const message = assistantOf(turn, event);

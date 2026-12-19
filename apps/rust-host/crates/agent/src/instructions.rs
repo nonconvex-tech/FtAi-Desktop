@@ -508,7 +508,11 @@ fn reconcile(
         scopes.extend(baseline_scopes.iter().cloned());
     }
     for scope in effective.keys() {
-        if !include_baseline && baseline_scopes.contains(scope) {
+        // 仅当新基线已刚覆盖过对应范围时跳过重复探查；若基线被压缩后尾部增量对应的文件被删除，仍需探查以发出 remove。
+        if !include_baseline
+            && baseline_scopes.contains(scope)
+            && effective.get(scope).is_some_and(|c| !c.visible())
+        {
             continue;
         }
         let (directory, _) = decode(scope);

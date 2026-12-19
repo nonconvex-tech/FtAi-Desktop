@@ -339,7 +339,7 @@ async function* followRun(
  * 手动压缩：等跟随就绪后请宿主执行 `/compact`，按这次命令的事件产出压缩卡片的生命周期。
  * 宿主只在空闲时压缩，压缩期间提交的消息等压缩结束后再运行（由 stores 跟随）。停止时取消压缩；压缩不推进交付位置，也不补放。
  */
-async function* compactRun(sessionId: string, stream: RunStream): AsyncGenerator<ChatStreamEvent, void, void> {
+async function* compactRun(sessionId: string, stream: RunStream, instructions?: string): AsyncGenerator<ChatStreamEvent, void, void> {
   const { consumer, queue } = stream;
   const follow = new AbortController();
   let resolveReady = (): void => {};
@@ -383,7 +383,10 @@ async function* compactRun(sessionId: string, stream: RunStream): AsyncGenerator
     if ((await consumer.wait(ready)) === null) return;
     // 等就绪期间停止或解绑：不再压缩
     if (consumer.detached || stream.stop?.aborted === true) return;
-    const compacting = rustRequest("session.compact", { sessionId }).catch((error: unknown) => {
+    const compacting = rustRequest("session.compact", {
+      sessionId,
+      ...(instructions ? { instructions } : {}),
+    }).catch((error: unknown) => {
       queue.push({ event: { type: "error", error: chatErrorOf(error) } });
       queue.close();
     });
@@ -580,7 +583,7 @@ export const chatServiceRust: ChatService = {
     if (options?.stop?.aborted === true || options?.detach?.aborted === true) return;
     const stream = openRunStream(session.id, options);
     try {
-      yield* compactRun(session.id, stream);
+      yield* compactRun(session.id, stream, options?.instructions);
     } finally {
       stream.consumer.release();
     }
