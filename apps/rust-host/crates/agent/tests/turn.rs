@@ -4,6 +4,8 @@
 
 #[path = "turn/compaction.rs"]
 mod compaction_replay;
+#[path = "turn/history.rs"]
+mod history;
 #[path = "support/session_shapes.rs"]
 mod session_shapes;
 

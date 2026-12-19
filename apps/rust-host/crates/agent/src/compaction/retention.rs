@@ -19,7 +19,7 @@ fn quote(seq: u64, kind: &str, content: Value) -> String {
     format!("{PREFIX}{text}\n")
 }
 
-fn human(event: &Event) -> bool {
+pub(super) fn human(event: &Event) -> bool {
     event.kind == "user/message"
         && event.surface_op == Some(SurfaceOp::Append)
         && event.data["role"] == "user"
@@ -127,7 +127,11 @@ struct Node {
 
 /// 逐代验证替换链。模型可在摘要里原样打印任何引文，因此只有在首块和完整模型摘要之后，
 /// 并且来源、顺序、范围都与这次实际被替换的表层一致时，才认作宿主写入的引文区。
-fn prior_quotes<'a>(events: &[Event], event: &'a Event, removed: &[Node]) -> Option<&'a [Value]> {
+pub(super) fn prior_quotes<'a>(
+    events: &[Event],
+    event: &'a Event,
+    removed: impl Iterator<Item = u64>,
+) -> Option<&'a [Value]> {
     let [start_seq, summary_seq, sources @ ..] = event.source_event_seqs.as_slice() else {
         return None;
     };
@@ -142,10 +146,7 @@ fn prior_quotes<'a>(events: &[Event], event: &'a Event, removed: &[Node]) -> Opt
         || summary.seq.checked_add(1)? != event.seq
         || start.data["compactionId"] != id
         || summary.data["compactionId"] != id
-        || !sources
-            .iter()
-            .copied()
-            .eq(removed.iter().map(|node| node.seq))
+        || !sources.iter().copied().eq(removed)
         || !summary.data["shadowedSeqs"]
             .as_array()?
             .iter()
@@ -231,18 +232,19 @@ pub(super) fn retained(events: &[Event], shadowed: &[u64]) -> Vec<Value> {
                     continue;
                 };
                 let span = from..=from + len;
-                let allowed: HashSet<_> = prior_quotes(events, event, &surface[span.clone()])
-                    .unwrap_or_default()
-                    .iter()
-                    .map_while(|block| {
-                        if block["type"] != "text" {
-                            return None;
-                        }
-                        block["text"]
-                            .as_str()
-                            .filter(|text| text.starts_with(PREFIX))
-                    })
-                    .collect();
+                let allowed: HashSet<_> =
+                    prior_quotes(events, event, surface[span.clone()].iter().map(|n| n.seq))
+                        .unwrap_or_default()
+                        .iter()
+                        .map_while(|block| {
+                            if block["type"] != "text" {
+                                return None;
+                            }
+                            block["text"]
+                                .as_str()
+                                .filter(|text| text.starts_with(PREFIX))
+                        })
+                        .collect();
                 let quotes = surface
                     .drain(span)
                     .flat_map(|node| node.quotes)

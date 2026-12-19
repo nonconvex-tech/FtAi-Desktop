@@ -28,6 +28,18 @@ use crate::assembly::{self, AssembleFailure, StepAssembly};
 
 pub const TOOLS: ServiceKey<ToolRegistry> = ServiceKey::new("tools");
 
+/// 回查历史输出前的本地权限校验。工具可按当前会话加载一次权限，再按原调用参数筛选，不能重放调用。
+pub type HistoryFilter = Box<dyn Fn(&str) -> bool + Send + Sync>;
+
+/// 历史权限只取决于会话和工具本身的本地工具。显式提权的结果不沿用一次性授权。
+pub(crate) fn local_history() -> BoxFuture<'static, HistoryFilter> {
+    let filter: HistoryFilter = Box::new(|args| {
+        let args = crate::args::parse(args);
+        args.is_object() && args.get("sandbox_permissions").is_none()
+    });
+    Box::pin(std::future::ready(filter))
+}
+
 /// 执行一个工具调用。`cwd` 是会话当前的工作目录。
 pub trait ToolExecutor: Send + Sync {
     fn execute(
@@ -35,6 +47,11 @@ pub trait ToolExecutor: Send + Sync {
         exec: ToolExecution,
         cwd: std::path::PathBuf,
     ) -> BoxFuture<'static, ToolResult>;
+
+    /// 仅限明确支持验证来源的工具。默认不允许回查，尤其不能仅凭插件同名就恢复旧输出。
+    fn history_filter(&self, _session: &str) -> Option<BoxFuture<'static, HistoryFilter>> {
+        None
+    }
 
     /// 执行中这一轮被取消时记下的结果。0.12 等工具本体结束：本体因取消而抛出的错误原样记下（如提问的
     /// `ASK_ABORTED`），正常返回的记作通用的 `tool call aborted`。这里取消时直接丢掉执行，所以由执行者事先给出它会以
@@ -470,6 +487,10 @@ impl ToolExecutor for Scoped {
                 .into()
             })
         })
+    }
+
+    fn history_filter(&self, session: &str) -> Option<BoxFuture<'static, HistoryFilter>> {
+        self.inner.history_filter(session)
     }
 
     fn aborted(&self) -> Option<ToolResult> {

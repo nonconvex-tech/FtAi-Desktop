@@ -112,7 +112,7 @@ pub fn derive_event_message(events: &[Event], event: &Event) -> Option<Value> {
 }
 
 /// 文本块直接相连（0.12 的 `llm-pi-ai` 的 flattenText）。
-fn flatten_text(message: &Value) -> String {
+pub(crate) fn flatten_text(message: &Value) -> String {
     blocks(message)
         .filter(|block| block["type"] == "text")
         .filter_map(|block| block["text"].as_str())

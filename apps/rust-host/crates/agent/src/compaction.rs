@@ -13,6 +13,7 @@
 //! 服务端的前缀缓存因此可以复用。自动摘要使用本次请求路由，手动摘要使用当前选择，受限订阅沿用固定授权。
 
 pub(crate) mod delivery;
+mod history;
 mod retention;
 mod state;
 
@@ -1758,6 +1759,7 @@ fn command_outcome(
 struct Service(Weak<Engine>);
 
 pub(crate) fn provide(ctx: &ftai_framework::Context, engine: &Arc<Engine>) -> anyhow::Result<()> {
+    history::register(ctx, engine)?;
     ctx.provide(
         COMPACTION_API,
         Arc::new(Service(Arc::downgrade(engine))) as Arc<dyn CompactionApi>,

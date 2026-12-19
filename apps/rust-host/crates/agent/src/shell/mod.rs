@@ -627,6 +627,13 @@ struct ShellTool {
 }
 
 impl ToolExecutor for ShellTool {
+    fn history_filter(
+        &self,
+        _: &str,
+    ) -> Option<BoxFuture<'static, crate::registry::HistoryFilter>> {
+        Some(crate::registry::local_history())
+    }
+
     fn execute(&self, exec: ToolExecution, cwd: PathBuf) -> BoxFuture<'static, ToolResult> {
         let (engine, jobs, live) = (self.engine.upgrade(), self.jobs.clone(), self.live.clone());
         let (shell, executable) = (self.shell, self.executable.clone());
