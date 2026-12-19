@@ -14,7 +14,7 @@ import { STATUS_ICON, STATUS_ROW } from './composer-status'
 
 /** 行尾操作平时不显示、仍占着位置，悬停这一行或行内有键盘焦点时出现；操作进行中一直显示。 */
 const REVEAL = 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
-const NO_UNREAD: readonly QueuedMessage[] = []
+const EMPTY: readonly QueuedMessage[] = []
 
 /**
  * 撤回：从宿主队列撤下，把整份输入接回输入框并聚焦。输入框已有草稿时接在后面，不覆盖用户正在写的内容。
@@ -133,25 +133,23 @@ function QueuedPreview({ item }: { item: QueuedMessage }) {
   )
 }
 
-/**
- * 对话末尾模型还没读到的插话：插话一点下去就算发出，用户气泡立即出现在这里，下方标「未读」；模型读到时（宿主把它写进对话）
- * 换成对话里的正式气泡，位置不变。工具在跑时会多等一会儿，悬停可以撤回。
- */
-export function UnreadMessages({ sessionId, cwd }: { sessionId: string; cwd?: string }) {
+/** 已取走的插话排在仍未读的前面。正文原地保留，只有还在队列里的才显示未读和撤回。 */
+export function PendingSteers({ sessionId, cwd }: { sessionId: string; cwd?: string }) {
   const app = useApplication(), { t } = useCoreMessages()
-  const unread = useStore(app.chat.store, (state) => state.sessions.get(sessionId)?.unread ?? NO_UNREAD)
+  const claimed = useStore(app.chat.store, state => state.sessions.get(sessionId)?.claimed ?? EMPTY)
+  const unread = useStore(app.chat.store, state => state.sessions.get(sessionId)?.unread ?? EMPTY)
   const { busy, run } = useItemActions()
-  return unread.map((item) => {
+  return [...claimed, ...unread].map((item, index) => {
     const message: ChatMessage = {
       id: `unread:${item.id}`, sessionId, role: 'user', status: 'done', createdAt: 0,
       content: item.payload.content.trim(), attachments: item.payload.attachments, references: item.payload.references,
       reviewComments: item.payload.reviewComments, skills: item.payload.skills,
     }
-    const disabled = busy.has(item.id)
+    const queued = index >= claimed.length, disabled = busy.has(item.id)
     return (
-      <div key={item.id} className="group pt-2.5 pb-0.5" data-unread-id={item.id}>
+      <div key={item.id} className="group pt-2.5 pb-0.5" data-unread-id={queued ? item.id : undefined}>
         <Message entry={{ message, turnContinues: false }} cwd={cwd} embedded />
-        <div className="flex items-center justify-end gap-1 text-xs text-muted-foreground">
+        {queued && <div className="flex items-center justify-end gap-1 text-xs text-muted-foreground">
           <Button
             variant="ghost"
             size="xs"
@@ -162,7 +160,7 @@ export function UnreadMessages({ sessionId, cwd }: { sessionId: string; cwd?: st
             {t('chat.composer.queue.withdraw')}
           </Button>
           <span role="status">{t('chat.composer.queue.unread')}</span>
-        </div>
+        </div>}
       </div>
     )
   })

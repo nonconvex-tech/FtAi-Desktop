@@ -199,16 +199,80 @@ it('接受后即可排队；停止真正发 stop，流跟到空闲；队列停�
 })
 
 it('队列按宿主顺序显示，删除/转插话同条同步防重，停着时也能转插话（宿主直接发出）', async () => {
-  const f = await fixture(), update = deferred<void>(), input = { content: 'queued', attachments: [], references: [], reviewComments: [], skills: [] }
+  const f = await fixture(), update = deferred<boolean>(), input = { content: 'queued', attachments: [], references: [], reviewComments: [], skills: [] }
   f.queues.get('a')!.emit({ running: true, items: [{ id: '2', steering: false, input }, { id: '1', steering: false, input }] })
   expect(f.chat.store.getState().sessions.get('a')?.queue.items.map(item => item.id)).toEqual(['2', '1'])
   f.services.chat.updateQueuedPrompt.mockReturnValueOnce(update.promise)
   const removing = f.sending.updateQueue('a', '2', 'remove')
   expect(await f.sending.updateQueue('a', '2', 'steer')).toBe(false)
-  update.resolve(); expect(await removing).toBe(true)
+  update.resolve(true); expect(await removing).toBe(true)
   f.queues.get('a')!.emit({ running: false, items: [{ id: '1', steering: false, input }] })
   expect(await f.sending.updateQueue('a', '1', 'steer')).toBe(true)
   expect(await f.sending.updateQueue('a', '1', 'remove')).toBe(true)
+})
+
+it('排队转插话后，宿主一取走就结束未读，正式气泡到达前保留正文', async () => {
+  const f = await fixture(), queue = f.queues.get('a')!
+  const input = { content: 'follow up', attachments: [], references: [], reviewComments: [], skills: [] }
+  const item = { id: 'host', clientUserMessageId: 'client', steering: true, input }
+  const state = () => f.chat.store.getState().sessions.get('a')!
+  f.chat.rememberPayload('a', 'client', { ...input, editorContent: input.content })
+  queue.emit({ running: true, items: [{ ...item, steering: false }] })
+  expect(await f.sending.updateQueue('a', item.id, 'steer')).toBe(true)
+  queue.emit({ running: true, items: [item] })
+  expect(state().unread.map(entry => entry.id)).toEqual([item.id])
+
+  // 取走后可能先收到其他队列更新，用户消息还在等待后续事件合并。
+  const other = { ...item, id: 'other', clientUserMessageId: 'other-client' }
+  queue.emit({ running: true, items: [] })
+  queue.emit({ running: true, items: [other] })
+  expect(state().unread.map(entry => entry.id)).toEqual([other.id])
+  expect(state().claimed.map(entry => entry.payload.content)).toEqual([input.content])
+  expect(await f.sending.updateQueue('a', item.id, 'remove')).toBe(false)
+  const turnId = chatTurnId('a', 1)
+  await f.chat.consume('a', async function* () {
+    yield { type: 'turn-started', turnId, operation: 'turn' }
+    yield { type: 'user-message', turnId, itemId: 'user:1', clientUserMessageId: 'client', input }
+  })
+  expect(state().claimed).toEqual([])
+  expect(state().unread.map(entry => entry.id)).toEqual([other.id])
+  expect(f.workspace.messages.get('a').filter(message => message.role === 'user').map(message => message.content)).toEqual([input.content])
+})
+
+it('转插话的回包晚于队列推送时，新气泡可以立即撤回，重复点击仍被拦截', async () => {
+  const f = await fixture(), queue = f.queues.get('a')!, steering = deferred<boolean>(), removing = deferred<boolean>()
+  const input = { content: 'pending', attachments: [], references: [], reviewComments: [], skills: [] }
+  const item = { id: 'host', clientUserMessageId: 'client', steering: true, input }
+  f.chat.rememberPayload('a', 'client', { ...input, editorContent: input.content })
+  queue.emit({ running: true, items: [{ ...item, steering: false }] })
+  f.services.chat.updateQueuedPrompt.mockImplementation(async (_id, _item, action) => action === 'steer' ? steering.promise : removing.promise)
+  const steer = f.sending.updateQueue('a', item.id, 'steer')
+  queue.emit({ running: true, items: [item] })
+  const withdraw = f.sending.updateQueue('a', item.id, 'remove')
+  expect(await f.sending.updateQueue('a', item.id, 'remove')).toBe(false)
+  queue.emit({ running: true, items: [] })
+  removing.resolve(true)
+  expect(await withdraw).toBe(true)
+  steering.resolve(true)
+  expect(await steer).toBe(true)
+  expect(f.chat.store.getState().sessions.get('a')).toMatchObject({ unread: [], claimed: [] })
+})
+
+it('撤回时宿主先取走的消息不报对话失败，退回队列后仍可撤回', async () => {
+  const f = await fixture(), queue = f.queues.get('a')!
+  const input = { content: 'pending', attachments: [], references: [], reviewComments: [], skills: [] }
+  const item = { id: 'host', clientUserMessageId: 'client', steering: true, input }
+  f.chat.rememberPayload('a', 'client', { ...input, editorContent: 'original' })
+  queue.emit({ running: true, items: [item] })
+  f.services.chat.updateQueuedPrompt.mockResolvedValueOnce(false)
+  expect(await f.sending.updateQueue('a', item.id, 'remove')).toBe(false)
+  expect(f.sending.errorInfo('a')).toBeNull()
+  queue.emit({ running: true, items: [] })
+  expect(f.chat.store.getState().sessions.get('a')?.claimed[0]?.payload.editorContent).toBe('original')
+  queue.emit({ running: true, items: [item] })
+  expect(f.chat.store.getState().sessions.get('a')).toMatchObject({ unread: [{ id: item.id }], claimed: [] })
+  expect(await f.sending.updateQueue('a', item.id, 'remove')).toBe(true)
+  expect(f.chat.store.getState().sessions.get('a')).toMatchObject({ unread: [], claimed: [] })
 })
 
 it('MCP App 代发共用门禁但不带用户附件、不清草稿、不解除人工取消', async () => {

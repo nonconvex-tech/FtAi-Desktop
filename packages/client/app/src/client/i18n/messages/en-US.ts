@@ -3568,6 +3568,7 @@ const enUS = {
         steer: "Steer",
         send: "Send",
         withdraw: "Take back",
+        noLongerQueued: "This message is no longer in the queue.",
         unread: "Unread",
         attachmentsNotRestored: "This message’s attachments were saved by the app and can’t be attached again. Add them again.",
         attachmentCount: "{count} attachment | {count} attachments",

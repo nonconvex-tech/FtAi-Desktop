@@ -27,11 +27,10 @@ interface ChatSessionState {
   streamingMessageId?: string
   runError: unknown
   queue: { running: boolean; items: readonly QueuedMessage[] }
-  /**
-   * 模型还没读到的插话，按发出顺序：宿主队列里的插话，加上宿主刚取走、用户气泡还没出现的（本机还留着输入）。
-   * 它们已经算发出，画在对话末尾标「未读」，不在排队列表里。
-   */
+  /** 仍在宿主队列里的插话，显示「未读」并允许撤回。 */
   unread: readonly QueuedMessage[]
+  /** 宿主已取走、正式消息还没显示的本机插话，只保留气泡。 */
+  claimed: readonly QueuedMessage[]
 }
 interface Run {
   controller: AbortController
@@ -44,7 +43,7 @@ interface Run {
   cancelled: boolean
   iterator?: AsyncGenerator<ChatStreamEvent, void, void>
 }
-const emptyState = (): ChatSessionState => ({ history: 'idle', todos: [], historyError: null, running: false, stopping: false, runError: null, queue: { running: false, items: [] }, unread: [] })
+const emptyState = (): ChatSessionState => ({ history: 'idle', todos: [], historyError: null, running: false, stopping: false, runError: null, queue: { running: false, items: [] }, unread: [], claimed: [] })
 /** 除当前会话与运行中/活跃侧聊会话外，最多保留的冷会话 watch 数量（按最近访问 LRU 淘汰）。 */
 const MAX_COLD_WATCHED = 3
 
@@ -81,23 +80,31 @@ export function createChat(workspace: ReactWorkspace, service: ChatReadService, 
     if (messageId === undefined) return undefined
     const input = payloads.get(id)?.get(messageId)?.input
     payloads.get(id)?.delete(messageId)
-    // 用户气泡出现了：这条插话不再是未读
-    const unread = store.getState().sessions.get(id)?.unread ?? []
-    if (unread.some(item => item.clientUserMessageId === messageId)) patch(id, { unread: unread.filter(item => item.clientUserMessageId !== messageId) })
+    // 正式消息和撤回确认都可能先于队列推送到达，按同一个输入 id 清理临时气泡。
+    const state = store.getState().sessions.get(id)
+    if (state) {
+      const matches = (item: QueuedMessage) => item.clientUserMessageId === messageId
+      if (state.unread.some(matches)) patch(id, { unread: state.unread.filter(item => !matches(item)) })
+      else if (state.claimed.some(matches)) patch(id, { claimed: state.claimed.filter(item => !matches(item)) })
+    }
     return input
   }
   /**
-   * 未读插话 = 宿主队列里的插话 + 宿主已取走、气泡还没到的（宿主取走输入到写进对话之间还有插件钩子，可能要一会儿，
-   * 这期间不能让它从界面上消失）。宿主不在运行时没有「取走未写」的，一并清掉。
-   * 空闲时新发的消息也进宿主的插话列表（开轮只取插话，停着的排队消息不抢在它前面），但它发出时已作为对话气泡显示，不算未读插话。
+   * 只有还在队列里的插话能撤回。出队到正式气泡出现之间可能还在等插件或流式事件，保留本机输入，
+   * 但不能继续标未读。若宿主将它放回队列，重新以队列为准。空闲首发已有气泡，不再重复显示。
    */
-  function unreadView(id: string, view: ChatSessionState['queue']): QueuedMessage[] {
+  function steeringView(id: string, view: ChatSessionState['queue']) {
     const shown = new Set(workspace.messages.get(id).flatMap(message => message.role === 'user' && message.clientUserMessageId !== undefined ? [message.clientUserMessageId] : []))
-    const steering = view.items.filter(item => item.steering && (item.clientUserMessageId === undefined || !shown.has(item.clientUserMessageId)))
-    const present = new Set(steering.map(item => item.id))
-    const claimed = view.running ? (store.getState().sessions.get(id)?.unread ?? []).filter(item => !present.has(item.id)
-      && item.clientUserMessageId !== undefined && !!payloads.get(id)?.has(item.clientUserMessageId)) : []
-    return [...claimed, ...steering]
+    const unread = view.items.filter(item => item.steering && (item.clientUserMessageId === undefined || !shown.has(item.clientUserMessageId)))
+    const previous = store.getState().sessions.get(id)
+    const present = new Set(view.items.map(item => item.id))
+    const claimed = view.running && previous ? [...previous.claimed, ...previous.unread].filter(item => !present.has(item.id)
+      && item.clientUserMessageId !== undefined && !shown.has(item.clientUserMessageId) && payloads.get(id)?.has(item.clientUserMessageId)) : []
+    return { unread, claimed }
+  }
+  function hasPendingSteers(id: string) {
+    const state = store.getState().sessions.get(id)
+    return !!(state?.unread.length || state?.claimed.length)
   }
   function queueView(id: string, queue: SessionQueue): ChatSessionState['queue'] {
     return { running: queue.running, items: queue.items.map(prompt => ({
@@ -206,7 +213,12 @@ export function createChat(workspace: ReactWorkspace, service: ChatReadService, 
     const owner = createLifetime(error => logger.error('[react:chat] session cleanup failed', { sessionId: id, error }))
     watched.set(id, owner)
     try {
-      owner.add(service.watchQueue(id, queue => { if (!lifetime.disposed && !owner.disposed) { const view = queueView(id, queue); patch(id, { queue: view, unread: unreadView(id, view) }); settleParked(id) } }))
+      owner.add(service.watchQueue(id, queue => {
+        if (lifetime.disposed || owner.disposed) return
+        const view = queueView(id, queue)
+        patch(id, { queue: view, ...steeringView(id, view) })
+        settleParked(id)
+      }))
       owner.add(service.watchTodos(id, todos => { if (!lifetime.disposed && !owner.disposed) patch(id, { todos: structuredClone(todos) }) }))
       owner.add(service.watchTurnOutputs(id, (turnId, output) => { if (!lifetime.disposed && !owner.disposed) receiveOutput(id, turnId, output) }))
     } catch (error) {
@@ -368,9 +380,8 @@ export function createChat(workspace: ReactWorkspace, service: ChatReadService, 
       // done 只结束一轮；迭代器结束以后再补跟紧接着开始的运行。失败（含流内以 error 事件收尾）或无进展不自旋重试：
       // 远端设备断线时 followRun 会把 disconnected 转为 error 事件正常结束，此时宿主目录仍可能残留 running=true，
       // 立即补跟会在断线态同步微任务 reject 形成永不退出微任务队列的死循环。
-      // 这一轮失败时，宿主会把模型没读到的插话随即作为新一轮发出：有未读插话就照样补跟（断线时没有进展，不会自旋）。
-      const unread = !!store.getState().sessions.get(id)?.unread.length
-      if (!failed && (!lastError || unread) && !run.cancelled && !run.controller.signal.aborted && progressed) followUnseen(id)
+      // 失败后宿主会接着发没读到的插话。新一轮可能已经取走输入，正式消息还没到，也要补跟。
+      if (!failed && (!lastError || hasPendingSteers(id)) && !run.cancelled && !run.controller.signal.aborted && progressed) followUnseen(id)
       // 同栈关闭再启用时，sync 仍会看到旧流占用；等它退出后补接，普通 cancelLocal 不自行恢复。
       if (run.resumeFollowing) followUnseen(id)
       pruneWatched()
@@ -493,7 +504,7 @@ export function createChat(workspace: ReactWorkspace, service: ChatReadService, 
       const run = runs.get(id)
       if (lifetime.disposed || !run || run.cancelled || run.controller.signal.aborted) return false
       // 有没读到的插话时，宿主停下这一轮后随即把它们作为新一轮发出：本地这条流收尾后接着跟上
-      if (store.getState().sessions.get(id)?.unread.length) run.resumeFollowing = true
+      if (hasPendingSteers(id)) run.resumeFollowing = true
       patch(id, { stopping: true }); onInterrupted(id); run.controller.abort(); return true
     },
     cancelLocal(id: string) { detach(id) },
@@ -503,11 +514,7 @@ export function createChat(workspace: ReactWorkspace, service: ChatReadService, 
       if (!entries) payloads.set(id, entries = new Map())
       entries.set(clientUserMessageId, { input: cloneQueuedMessagePayload(input), onSuccess })
     },
-    forgetPayload(id: string, clientUserMessageId: string) {
-      payloads.get(id)?.delete(clientUserMessageId)
-      const unread = store.getState().sessions.get(id)?.unread ?? []
-      if (unread.some(item => item.clientUserMessageId === clientUserMessageId)) patch(id, { unread: unread.filter(item => item.clientUserMessageId !== clientUserMessageId) })
-    },
+    forgetPayload(id: string, clientUserMessageId: string) { takeInput(id, clientUserMessageId) },
     dispose() {
       if (lifetime.disposed) return
       lifetime.dispose()

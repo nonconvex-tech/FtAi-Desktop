@@ -750,7 +750,14 @@ export const chatServiceRust: ChatService = {
   },
 
   async updateQueuedPrompt(sessionId, itemId, action) {
-    await rustRequest("session.updateQueue", { sessionId, itemId, action: { kind: action } });
+    try {
+      await rustRequest("session.updateQueue", { sessionId, itemId, action: { kind: action } });
+      return true;
+    } catch (error) {
+      // 用户点击与宿主取走消息可能同时发生，队列过期不代表本轮对话失败。
+      if (error instanceof RustHostError && error.code === "session/queue-item-not-found") return false;
+      throw error;
+    }
   },
 
   switchWorkingDirectory: applyWorkingDirectory,

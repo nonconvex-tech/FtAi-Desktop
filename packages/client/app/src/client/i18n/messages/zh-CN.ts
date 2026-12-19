@@ -3556,6 +3556,7 @@ const zhCN = {
         steer: "插话",
         send: "发送",
         withdraw: "撤回",
+        noLongerQueued: "这条消息已不在队列中。",
         unread: "未读",
         attachmentsNotRestored: "这条消息的附件已由应用保存，不能再次附加，请重新添加",
         attachmentCount: "{count} 个附件",

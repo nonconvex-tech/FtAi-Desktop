@@ -413,13 +413,19 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
     stop(id: string) { if (gate.cancel(id)) return true; const token = locks.get(id); if (token) token.cancelled = true; return chat.stop(id) || !!token },
     /** 撤下宿主队列里的一条，或把排队的一条改成插话（空闲时宿主直接把它作为新的一轮发出）。 */
     async updateQueue(id: string, itemId: string, action: 'remove' | 'steer') {
-      const key = JSON.stringify([id, itemId]), state = chat.store.getState().sessions.get(id)
-      const session = workspace.getSession(id), item = state?.queue.items.find(item => item.id === itemId)
-      if (disposed || !host.ready() || !session || session.archived || session.worktree?.handoff || workspace.store.getState().operatingSessionIds.has(id) || queueUpdates.has(key) || !item || (action === 'steer' && state!.stopping)) return false
+      const state = chat.store.getState().sessions.get(id), session = workspace.getSession(id)
+      if (disposed || !host.ready() || !session || session.archived || session.worktree?.handoff || workspace.store.getState().operatingSessionIds.has(id) || (action === 'steer' && state?.stopping)) return false
+      const item = state?.queue.items.find(item => item.id === itemId)
+      // 转插话的队列推送可能早于操作回包。新气泡已可撤回，不应被排队行的旧操作挡住。
+      const key = JSON.stringify([id, itemId, item?.steering])
+      if (queueUpdates.has(key)) return false
       queueUpdates.add(key)
       try {
-        await services.chat.updateQueuedPrompt(id, itemId, action)
-        // 撤下的不会再有用户气泡，本机留着的输入随之丢掉（也让它离开未读）
+        // 点击前后都可能出队。只有宿主确认撤回成功，才能清掉原输入并让界面回填草稿。
+        if (!item || !await services.chat.updateQueuedPrompt(id, itemId, action)) {
+          if (!disposed && host.visible?.(id) !== false) host.notice?.('error', host.t('chat.composer.queue.noLongerQueued'), { page: true })
+          return false
+        }
         if (action === 'remove' && item.clientUserMessageId !== undefined) chat.forgetPayload(id, item.clientUserMessageId)
         return !disposed
       }
