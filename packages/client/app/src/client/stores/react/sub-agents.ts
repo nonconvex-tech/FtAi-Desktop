@@ -1,5 +1,5 @@
 import { createStore } from 'zustand/vanilla'
-import type { SubAgentService, SubAgentStatus } from '@/services/sub-agent.service'
+import type { BackgroundState, SubAgentResumeOutcome, SubAgentService, SubAgentStatus } from '@/services/sub-agent.service'
 import type { Message } from '@/types'
 import { createLifetime } from '@/lib/lifetime'
 import { logger } from '@/lib/logger'
@@ -7,6 +7,8 @@ import type { ReactWorkspace } from './workspace'
 
 interface Target { parentId: string; sessionId: string; cwd: string; label: string }
 interface Panel extends Target { messages: Message[]; loading: boolean; loaded: boolean; failed: boolean }
+
+export const EMPTY_BACKGROUND: BackgroundState = { autoWakePaused: null, runningJobs: [] }
 
 /** 序列化结果按消息对象缓存：上一份消息在下一次刷新时还要比较。 */
 const serialized = new WeakMap<Message, string>()
@@ -20,6 +22,14 @@ function reuseUnchanged(previous: readonly Message[], next: readonly Message[]):
   return next.map(message => { const old = byId.get(message.id); return old && json(old) === json(message) ? old : message })
 }
 
+function withBusyKey(set: ReadonlySet<string>, key: string, active: boolean): ReadonlySet<string> {
+  if (set.has(key) === active) return set
+  const next = new Set(set)
+  if (active) next.add(key)
+  else next.delete(key)
+  return next
+}
+
 /**
  * 胶囊共享状态订阅；内容仅在当前面板可见时按步骤读取，绝不接入主会话目录。
  * `mainSessionId` 是主列正在显示的会话：首页即当前会话，已安排页是右栏的会话。子 agent 面板只属于它，
@@ -27,9 +37,17 @@ function reuseUnchanged(previous: readonly Message[], next: readonly Message[]):
  */
 export function createSubAgents(workspace: ReactWorkspace, service: SubAgentService, mainSessionId: () => string | null = () => workspace.store.getState().currentSessionId) {
   const lifetime = createLifetime(error => logger.warn('[react:sub-agents] cleanup failed', error))
-  const store = createStore<{ statuses: ReadonlyMap<string, SubAgentStatus>; panel: Panel | null; panels: ReadonlyMap<string, Panel> }>(() => ({ statuses: new Map(), panel: null, panels: new Map() }))
+  const store = createStore<{
+    statuses: ReadonlyMap<string, SubAgentStatus>
+    backgrounds: ReadonlyMap<string, BackgroundState>
+    busyKeys: ReadonlySet<string>
+    panel: Panel | null
+    panels: ReadonlyMap<string, Panel>
+  }>(() => ({ statuses: new Map(), backgrounds: new Map(), busyKeys: new Set(), panel: null, panels: new Map() }))
   const statuses = new Map<string, { count: number; owner: ReturnType<typeof createLifetime> }>()
+  const backgrounds = new Map<string, { count: number; owner: ReturnType<typeof createLifetime> }>()
   let content: ReturnType<typeof createLifetime> | undefined
+
   /** `parentId` 是胶囊所在的父会话：子会话跟着它所在的设备。 */
   function retain(id: string, parentId?: string) {
     if (lifetime.disposed) return () => {}
@@ -49,6 +67,47 @@ export function createSubAgents(workspace: ReactWorkspace, service: SubAgentServ
       if (--entry!.count === 0) { entry!.owner.dispose(); statuses.delete(id); store.setState(state => { const next = new Map(state.statuses); next.delete(id); return { statuses: next } }) }
     }
   }
+
+  /** 按会话引用计数订阅轻量后台状态（自动唤醒暂停态 + 运行中后台命令）；无人订阅时自动断开。 */
+  function retainBackground(sessionId: string) {
+    if (lifetime.disposed || !service.watchBackground) return () => {}
+    let entry = backgrounds.get(sessionId)
+    if (!entry) {
+      const owner = createLifetime(error => logger.warn('[react:sub-agents] background cleanup failed', error))
+      entry = { count: 0, owner }; backgrounds.set(sessionId, entry)
+      try {
+        owner.add(service.watchBackground(sessionId, next => {
+          if (!lifetime.disposed && !owner.disposed) {
+            store.setState(state => ({ backgrounds: new Map(state.backgrounds).set(sessionId, next) }))
+          }
+        }))
+      } catch (error) {
+        backgrounds.delete(sessionId); owner.dispose(); throw error
+      }
+    }
+    entry.count++
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      if (lifetime.disposed || backgrounds.get(sessionId) !== entry) return
+      if (--entry!.count === 0) {
+        entry!.owner.dispose(); backgrounds.delete(sessionId)
+        store.setState(state => { const next = new Map(state.backgrounds); next.delete(sessionId); return { backgrounds: next } })
+      }
+    }
+  }
+
+  async function runBusy<T>(key: string, task: () => Promise<T>): Promise<T | undefined> {
+    if (lifetime.disposed || store.getState().busyKeys.has(key)) return undefined
+    store.setState(state => ({ busyKeys: withBusyKey(state.busyKeys, key, true) }))
+    try {
+      return await task()
+    } finally {
+      if (!lifetime.disposed) store.setState(state => ({ busyKeys: withBusyKey(state.busyKeys, key, false) }))
+    }
+  }
+
   function close() { content?.dispose(); content = undefined; if (store.getState().panel) store.setState({ panel: null }) }
   function open(target: Target) {
     if (lifetime.disposed || mainSessionId() !== target.parentId) return false
@@ -72,14 +131,68 @@ export function createSubAgents(workspace: ReactWorkspace, service: SubAgentServ
   /** 主列换了会话时收起属于旧会话的面板。 */
   function followMain() { const panel = store.getState().panel; if (panel && panel.parentId !== mainSessionId()) close() }
   lifetime.add(workspace.store.subscribe(followMain))
-  return { store, retain, open, close, followMain,
+  return {
+    store,
+    retain,
+    retainBackground,
+    open,
+    close,
+    followMain,
+    async stop(parentId: string, childId: string): Promise<boolean> {
+      if (!service.stop) return false
+      return (await runBusy(`agent:${childId}`, () => service.stop!(parentId, childId))) ?? false
+    },
+    async stopAll(parentId: string): Promise<string[]> {
+      if (!service.stopAll) return []
+      return (await runBusy(`stopAll:${parentId}`, () => service.stopAll!(parentId))) ?? []
+    },
+    async resume(parentId: string, childIds: readonly string[], prompt?: string): Promise<SubAgentResumeOutcome[]> {
+      if (!service.resume || !childIds.length) return []
+      const key = childIds.length === 1 ? `agent:${childIds[0]}` : `resumeAll:${parentId}`
+      return (await runBusy(key, () => service.resume!(parentId, childIds, prompt))) ?? []
+    },
+    async killJob(sessionId: string, jobId: string): Promise<void> {
+      if (!service.killJob) return
+      await runBusy(`job:${jobId}`, () => service.killJob!(sessionId, jobId))
+    },
+    async killAllJobs(sessionId: string): Promise<number> {
+      if (!service.killAllJobs) return 0
+      return (await runBusy(`killAllJobs:${sessionId}`, () => service.killAllJobs!(sessionId))) ?? 0
+    },
     forget(id: string) { if (store.getState().panel?.sessionId === id) close(); store.setState(state => { const panels = new Map(state.panels); panels.delete(id); return { panels } }) },
     moveParent(oldId: string, newId: string, messages: readonly Message[]) {
-      const panel = store.getState().panel
-      if (lifetime.disposed || panel?.parentId !== oldId) return
-      if (messages.some(message => message.blocks?.some(block => block.type === 'subagent' && block.sessionId === panel.sessionId))) { const next = { ...panel, parentId: newId }; store.setState(state => ({ panel: next, panels: new Map(state.panels).set(next.sessionId, next) })) }
+      if (lifetime.disposed) return
+      const keep = new Set<string>()
+      for (const message of messages) {
+        for (const block of message.blocks ?? []) {
+          if (block.type === 'subagent') keep.add(block.sessionId)
+        }
+      }
+      store.setState(state => {
+        let changed = false
+        const panels = new Map(state.panels)
+        for (const [id, entry] of panels) {
+          if (entry.parentId === oldId && keep.has(id)) {
+            panels.set(id, { ...entry, parentId: newId })
+            changed = true
+          }
+        }
+        const panel = state.panel && state.panel.parentId === oldId && keep.has(state.panel.sessionId)
+          ? { ...state.panel, parentId: newId }
+          : state.panel
+        if (!changed && panel === state.panel) return state
+        return { panel, panels }
+      })
     },
     retry() { const panel = store.getState().panel; close(); return panel ? open(panel) : false },
-    dispose() { if (lifetime.disposed) return; lifetime.dispose(); close(); for (const entry of statuses.values()) entry.owner.dispose(); statuses.clear(); store.setState({ statuses: new Map(), panel: null, panels: new Map() }) },
+    dispose() {
+      if (lifetime.disposed) return
+      lifetime.dispose(); close()
+      for (const entry of statuses.values()) entry.owner.dispose()
+      statuses.clear()
+      for (const entry of backgrounds.values()) entry.owner.dispose()
+      backgrounds.clear()
+      store.setState({ statuses: new Map(), backgrounds: new Map(), busyKeys: new Set(), panel: null, panels: new Map() })
+    },
   }
 }

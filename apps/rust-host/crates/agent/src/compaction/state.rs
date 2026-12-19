@@ -97,7 +97,8 @@ fn running_children(engine: &Engine, parent: &str) -> Vec<Value> {
             || state.discarded
             || state.cancel.as_ref().is_some_and(|c| *c.borrow())
             || state.header.origin.as_deref() != Some("subagent")
-            || state.header.parent_session.as_deref() != Some(parent)
+            || crate::subagent::effective_parent_session(&state.header, &state.events)
+                != Some(parent)
         {
             continue;
         }

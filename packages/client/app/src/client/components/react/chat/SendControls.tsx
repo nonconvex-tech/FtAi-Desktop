@@ -207,7 +207,7 @@ function SendStatusBody({ sessionId, hidden = false, onViewMcp }: { sessionId: s
         {rows.map(({ serial, component: Row, session: target }) => <div key={serial}><Row session={target} /></div>)}
         {orchestratorModel && state?.orchestratorPhase && <div><OrchestratorStatus phase={state.orchestratorPhase} model={orchestratorModel} /></div>}
         {!!queued.length && <QueuedMessageList sessionId={sessionId} items={queued} running={!!queue?.running || !!state?.running} />}
-        {!!batch.length && <div className="flex min-h-0 flex-col"><SubAgentStatusRow key={sessionId} batch={batch} status={subAgents.status} idle={!state?.running && !queue?.running} cwd={session?.cwd ?? ''} /></div>}
+        {!!batch.length && <div className="flex min-h-0 flex-col"><SubAgentStatusRow key={sessionId} sessionId={sessionId} batch={batch} status={subAgents.status} idle={!state?.running && !queue?.running} cwd={session?.cwd ?? ''} archived={session?.archived} /></div>}
         {!!todos.length && <div className="flex min-h-0 flex-col"><TodoStatus key={sessionId} todos={todos} /></div>}
         {goal && <div className="shrink-0"><GoalStatus key={sessionId} sessionId={sessionId} /></div>}
       </div>

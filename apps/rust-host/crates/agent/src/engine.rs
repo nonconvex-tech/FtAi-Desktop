@@ -98,6 +98,26 @@ pub fn event_json(event: &Event) -> Value {
     Value::Object(row)
 }
 
+/// 会话自动唤醒闸门：防止子 Agent 回报或后台命令结束通知在用户主动停止或额度耗尽后自动开启新一轮。
+/// 仅影响后台通知的自动唤醒，不影响用户主动发送、队列转插话、`schedule`、`goal` 与 `network_retry`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AutoWakeGate {
+    #[default]
+    Open,
+    PausedByUser,
+    PausedByQuota,
+}
+
+impl AutoWakeGate {
+    pub fn as_str(self) -> Option<&'static str> {
+        match self {
+            AutoWakeGate::Open => None,
+            AutoWakeGate::PausedByUser => Some("user"),
+            AutoWakeGate::PausedByQuota => Some("quota"),
+        }
+    }
+}
+
 pub(crate) struct SessionState {
     pub header: Header,
     pub events: Vec<Event>,
@@ -166,6 +186,8 @@ pub(crate) struct SessionState {
     streaming_through: Option<(String, u64)>,
     /// 由操作系统网络变化触发的自动重试：在 `open_turn` 时与 `turn/start` 原子落盘标记并允许无新增输入续跑。
     pending_network_retry: Option<crate::network_retry::RetryableNetworkFailure>,
+    /// 自动唤醒闸门（纯内存态，不写无关日志事件，避免破坏 `network_retry` 等基于事件尾部的判定）。
+    pub(crate) auto_wake_gate: AutoWakeGate,
 }
 
 impl SessionState {
@@ -456,9 +478,13 @@ impl LiveSession {
         let mut claimed =
             self.splice_locked(state, Target::NextStep, 0, steering, Vec::new(), false)?;
         // 排队的消息要等一轮正常跑完才发：开轮时有插话（停止后接着发的插话、空闲时新发的消息）就只带插话，
-        // 排着的留到这一轮跑完；没有插话时才取排队的一条。宿主自己补的情况说明（目录、审批策略变了）不算插话：
-        // 插件切目录后投递的任务会先在插话里留下目录提示，只带提示开轮的话，这一轮模型拿不到任务
-        if target == Target::NextTurn && claimed.iter().all(is_host_notice) {
+        // 排着的留到这一轮跑完；没有插话时才取排队的一条。宿主说明与闸门留存的后台通知不算用户插话：
+        // 插件切目录后投递的任务、或闸门留存后由定时任务开启的新一轮，都需要一并带走排队输入。
+        if target == Target::NextTurn
+            && claimed
+                .iter()
+                .all(|item| is_host_notice(item) || is_background_notice(item))
+        {
             claimed.extend(self.splice_locked(state, Target::NextTurn, 0, 1, Vec::new(), false)?);
         }
         let mut subscription = None;
@@ -579,6 +605,63 @@ impl LiveSession {
     pub fn cancel_requested(&self) -> bool {
         let state = self.state.lock().unwrap();
         state.running && state.cancel.as_ref().is_some_and(|cancel| *cancel.borrow())
+    }
+
+    pub(crate) fn auto_wake_gate(&self) -> AutoWakeGate {
+        self.state.lock().unwrap().auto_wake_gate
+    }
+
+    /// 更新自动唤醒闸门，返回状态是否发生变化。
+    pub(crate) fn set_auto_wake_gate(&self, gate: AutoWakeGate) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if state.auto_wake_gate == gate {
+            return false;
+        }
+        state.auto_wake_gate = gate;
+        true
+    }
+
+    /// 仅当闸门因额度耗尽暂停时解除（例如用户切换了模型），不覆写用户主动停止。
+    pub(crate) fn clear_quota_gate(&self) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if state.auto_wake_gate != AutoWakeGate::PausedByQuota {
+            return false;
+        }
+        state.auto_wake_gate = AutoWakeGate::Open;
+        true
+    }
+
+    /// 原子投递一条后台通知（子 Agent 结束/回报或后台命令结束通知），返回是否需要唤醒驱动开新轮。
+    ///
+    /// - 会话正在正常运行（未被取消）：入 `NextStep` 让当前轮下一步读到，无需再开轮；
+    /// - 会话被用户停止/额度熔断、正在取消、或本条通知要求空闲静默（用户亲手停止该子任务/命令）：
+    ///   入 `NextStep` 留存结果（前端排队 UI 仅渲染 `source.kind == "user"`，不会误展），且**不唤醒**；
+    ///   待用户下次发新消息开轮时随 `NextStep` 一并交付给模型，不丢结论；
+    /// - 会话自然空闲且闸门开放：入 `NextTurn` 并返回 `true` 由调用方唤醒驱动。
+    pub(crate) fn enqueue_background(
+        &self,
+        message: Value,
+        subscription: Option<Arc<ftai_llm::routes::Resolved>>,
+        quiet_if_idle: bool,
+    ) -> anyhow::Result<bool> {
+        let mut state = self.state.lock().unwrap();
+        let cancelling =
+            state.running && state.cancel.as_ref().is_some_and(|cancel| *cancel.borrow());
+        let (target, should_wake) = if state.running && !cancelling {
+            (Target::NextStep, false)
+        } else if state.auto_wake_gate != AutoWakeGate::Open || quiet_if_idle || cancelling {
+            (Target::NextStep, false)
+        } else {
+            (Target::NextTurn, true)
+        };
+        if let Some(route) = subscription
+            && let Some(id) = message["id"].as_str()
+        {
+            state.queued_subscriptions.insert(id.to_owned(), route);
+        }
+        let end = state.inbox.list(target).len();
+        self.splice_locked(&mut state, target, end, 0, vec![message], false)?;
+        Ok(should_wake)
     }
 
     /// 有驱动在跑，或刚退出、接着要跑（同 [`LiveSession::when_idle`] 的判断）：宿主的分级据此等进行中的对话跑完。
@@ -775,9 +858,18 @@ impl LiveSession {
     pub(crate) fn stop_running(&self) -> bool {
         self.touch();
         let mut state = self.state.lock().unwrap();
-        // 插话不留到下一次发送：这一轮不管是停止、失败还是被插件停下，模型没读到的插话都随即作为新一轮发出（开轮只取插话，
-        // 排队的照旧等一轮正常跑完）。正常跑完时插话都已读到；丢掉待处理输入的取消已经清空了收件箱
-        let flush_steering = !state.inbox.next_step.is_empty();
+        // 插话不留到下一次发送：这一轮不管是停止、失败还是被插件停下，模型没读到的用户插话都随即作为新一轮发出（开轮只取插话，
+        // 排队的照旧等一轮正常跑完）。当自动唤醒闸门已闭合（用户主动停止或额度耗尽）时，滞留在 `next_step` 的后台通知
+        // 不触发 `again`，而是留存等待用户下次主动继续，彻底消除停止/402 后的幽灵续跑。
+        let flush_steering = if state.auto_wake_gate == AutoWakeGate::Open {
+            !state.inbox.next_step.is_empty()
+        } else {
+            state
+                .inbox
+                .next_step
+                .iter()
+                .any(|item| !is_host_notice(item) && !is_background_notice(item))
+        };
         state.running = false;
         state.subscription = None;
         state.maintenance = false;
@@ -1244,6 +1336,8 @@ pub struct Engine {
     deleting: Arc<Mutex<HashSet<String>>>,
     /// 只读模式下主目录里仍可读的目录（crate::sandbox::scope），宿主启动时按环境变量取定。
     pub(crate) sandbox_homes: crate::sandbox::scope::Homes,
+    /// 任一会话的自动唤醒闸门变更时递增，供轻量后台状态订阅按需推送，不加载冷会话。
+    auto_wake_notify: watch::Sender<u64>,
 }
 
 /// 删除锁守卫：无论正常结束还是提前返回，离开作用域时都释放 `deleting` 中的会话 id。
@@ -1322,7 +1416,34 @@ impl Engine {
             executions: Arc::default(),
             deleting: Arc::default(),
             sandbox_homes: crate::sandbox::scope::Homes::from_env(data_home),
+            auto_wake_notify: watch::channel(0).0,
         }
+    }
+
+    /// 更新指定会话的自动唤醒闸门并在发生变化时广播轻量变更通知。
+    pub(crate) fn set_auto_wake_gate(&self, session: &LiveSession, gate: AutoWakeGate) {
+        if session.set_auto_wake_gate(gate) {
+            self.auto_wake_notify
+                .send_modify(|rev| *rev = rev.wrapping_add(1));
+        }
+    }
+
+    /// 仅当该会话因额度耗尽暂停自动唤醒时解除，不覆写用户主动停止。
+    pub(crate) fn clear_quota_gate(&self, session: &LiveSession) {
+        if session.clear_quota_gate() {
+            self.auto_wake_notify
+                .send_modify(|rev| *rev = rev.wrapping_add(1));
+        }
+    }
+
+    /// 读取内存中会话的自动唤醒闸门；不在内存里的冷会话返回 `Open`，绝不触盘。
+    pub(crate) fn auto_wake_gate_of(&self, session_id: &str) -> AutoWakeGate {
+        self.live(session_id)
+            .map_or(AutoWakeGate::Open, |session| session.auto_wake_gate())
+    }
+
+    pub(crate) fn watch_auto_wake(&self) -> watch::Receiver<u64> {
+        self.auto_wake_notify.subscribe()
     }
 
     /// 该会话是否正处于永久删除流程中。
@@ -1781,6 +1902,7 @@ impl Engine {
                         streaming: Vec::new(),
                         streaming_through: None,
                         pending_network_retry: None,
+                        auto_wake_gate: AutoWakeGate::Open,
                         subscription: None,
                         queued_subscriptions: HashMap::new(),
                     }),
@@ -2652,6 +2774,15 @@ fn is_host_notice(input: &Value) -> bool {
         input["source"]["kind"].as_str(),
         Some("working-directory" | "user-approval")
     )
+}
+
+/// 后台异步回传给父会话的通知（子 Agent 结束回报、子→父消息、后台命令结束通知）。
+pub(crate) fn is_background_notice(input: &Value) -> bool {
+    match input["source"]["kind"].as_str() {
+        Some("subagent-settled" | "tool-jobs") => true,
+        Some("agent-message") => input["source"]["fromChild"].as_bool() == Some(true),
+        _ => false,
+    }
 }
 
 #[cfg(test)]

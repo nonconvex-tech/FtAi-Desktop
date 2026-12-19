@@ -416,7 +416,11 @@ export function createApplication(services: ApplicationServices) {
   lifetime.add(() => worktreeSettings?.dispose())
   const importSettings = services.importSettings ? createImportSettings(services.importSettings, workspace) : undefined
   lifetime.add(() => importSettings?.dispose())
-  const replacements = createSessionReplacements(workspace, { session: services.session, schedules: services.sessionOperations.schedules }, foundation.notices, {
+  const replacements = createSessionReplacements(workspace, {
+    session: services.session,
+    schedules: services.sessionOperations.schedules,
+    ...(services.subAgent.transferInherited ? { transferSubAgents: (oldId, newId) => services.subAgent.transferInherited!(oldId, newId) } : {}),
+  }, foundation.notices, {
     ready: appReady,
     occupancy: sessionOccupancy,
     history: id => chat.ensureHistory(id),

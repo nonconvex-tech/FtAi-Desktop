@@ -12,7 +12,11 @@ interface Progress { newId: string; pinned: boolean; local: boolean; panels: boo
 
 /** 接替事务只接收宿主已分配的目标，不分叉、不发送；同一对失败重试从已确认的步骤续做。 */
 export function createSessionReplacements(workspace: ReactWorkspace,
-  services: { session: Pick<SessionService, 'pin' | 'archive'>; schedules: Pick<typeof scheduleService, 'transfer'> },
+  services: {
+    session: Pick<SessionService, 'pin' | 'archive'>
+    schedules: Pick<typeof scheduleService, 'transfer'>
+    transferSubAgents?: (oldId: string, newId: string) => Promise<number>
+  },
   notices: NoticeController, host: {
     ready(): boolean
     occupancy(id: string): Record<string, boolean>
@@ -96,6 +100,10 @@ export function createSessionReplacements(workspace: ReactWorkspace,
         // 迁移只处理仍挂在旧会话上的行；重试必须再核对失败期间新增的任务。
         // 不反向补偿：那可能把接手方自己新建的任务也搬走。宿主确认后才允许归档。
         await services.schedules.transfer(oldId, newId); check()
+        // 仅当分叉出的新会话确实继承了子 Agent 时才交接归属；普通无子 Agent 对话零额外 RPC。
+        if (services.transferSubAgents && workspace.messages.get(newId).some(message => message.blocks?.some(block => block.type === 'subagent'))) {
+          await services.transferSubAgents(oldId, newId); check()
+        }
         patch(oldId, { stage: 'local' })
         if (!step.local) {
           if (!workspace.transferLocalState(oldId, newId)) throw unavailable()

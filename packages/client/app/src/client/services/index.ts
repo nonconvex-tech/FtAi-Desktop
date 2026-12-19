@@ -70,7 +70,7 @@ export {
 export type { ChatService, ChatStreamEvent } from "./chat.service";
 export type { GoalCreateRequest, GoalService } from "./goal.service";
 export type { ManagedPlugin, PluginManagerErrorCode, PluginManagerService, FeaturePlugin, MarketCategory, MarketLocalized, MarketPlugin, MarketStatus, MarketVersion, PluginMarket, PluginRegistry } from "./plugin-manager.service";
-export type { SubAgentService, SubAgentStatus } from "./sub-agent.service";
+export type { AutoWakePaused, BackgroundJobSummary, BackgroundState, SubAgentResumeOutcome, SubAgentService, SubAgentStatus } from "./sub-agent.service";
 export type { AttachmentService, AttachmentSelectionResult } from "./attachment.service";
 export type { ProviderService } from "./provider.service";
 export type { AuthService } from "./auth.service";

@@ -1,6 +1,6 @@
 import { isUnread } from '@/lib/sidebar-sessions'
 import { createElement, memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { IconAlertTriangle, IconMessageCirclePlus, IconRefresh } from '@tabler/icons-react'
+import { IconAlertTriangle, IconMessageCirclePlus, IconPlayerPlay, IconPlayerStopFilled, IconRefresh } from '@tabler/icons-react'
 import { useStore } from 'zustand'
 import { useApplication } from '@/composables/react/useApplication'
 import { useShell } from '@/composables/react/useShell'
@@ -189,13 +189,13 @@ function SubAgentContent({
     host = useRef<HTMLDivElement>(null),
     stick = useRef(true)
   const panel = useStore(app.subAgents.store, (s) => s.panels.get(tab.sessionId)),
-    status = useStore(app.subAgents.store, (s) => s.statuses.get(tab.sessionId) ?? 'running')
-  const statusLabel = (value: string) =>
-    value === 'running'
-      ? t('sidePanel.subAgent.status.running')
-      : value === 'completed'
-        ? t('sidePanel.subAgent.status.completed')
-        : t('sidePanel.subAgent.status.ended')
+    status = useStore(app.subAgents.store, (s) => s.statuses.get(tab.sessionId) ?? 'running'),
+    busy = useStore(app.subAgents.store, (s) => s.busyKeys.has(`agent:${tab.sessionId}`)),
+    parentArchived = useStore(app.workspace.store, (s) => !!s.sessions.get(tab.parentId)?.archived)
+  const statusLabel = (value: string) => t('sidePanel.subAgent.status.' + value)
+  const dotTone = status === 'running' ? 'success' : status === 'failed' ? 'danger' : 'neutral'
+  const canStop = !parentArchived && status === 'running'
+  const canResume = !parentArchived && (status === 'failed' || status === 'stopped')
   const entries = useMemo(() => presentMessages(panel?.messages ?? []), [panel?.messages])
   // 首次打开时内容还没开始读取，与读取中同样显示加载态
   const loading = !panel || panel.loading,
@@ -207,18 +207,57 @@ function SubAgentContent({
   useLayoutEffect(() => {
     if (visible && host.current && stick.current) host.current.scrollTop = host.current.scrollHeight
   }, [visible, panel?.messages])
+  const handleStop = () => {
+    void app.subAgents.stop(tab.parentId, tab.sessionId).catch(() => {
+      app.foundation.notices.showNotice('error', t('chat.subAgent.actions.stopFailed'))
+    })
+  }
+  const handleResume = () => {
+    void app.subAgents.resume(tab.parentId, [tab.sessionId]).then(outcomes => {
+      const failed = outcomes.find(item => item.status === 'failed')
+      if (failed) app.foundation.notices.showNotice('error', failed.error || t('chat.subAgent.actions.resumeError'))
+    }).catch(() => {
+      app.foundation.notices.showNotice('error', t('chat.subAgent.actions.resumeError'))
+    })
+  }
   return (
     <section data-sub-agent-panel={tab.sessionId} className="flex min-h-0 flex-1 flex-col">
       <header className="flex h-9 shrink-0 items-center gap-2 border-b border-border/70 px-3">
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          <StatusDot tone={status === 'running' ? 'success' : 'neutral'} />
+          <StatusDot tone={dotTone} />
           <span className="truncate text-xs text-muted-foreground" title={label}>
             {label}
           </span>
-          <span role="status" className="shrink-0 text-xs text-muted-foreground">
+          <span role="status" className={status === 'failed' ? 'shrink-0 text-xs text-destructive' : 'shrink-0 text-xs text-muted-foreground'}>
             · {statusLabel(status)}
           </span>
         </div>
+        {canStop && (
+          <Button
+            variant="ghost"
+            size="xs"
+            className="shrink-0 gap-1"
+            data-subagent-panel-stop
+            disabled={busy}
+            onClick={handleStop}
+          >
+            {busy ? <Spinner /> : <IconPlayerStopFilled className="size-3" />}
+            <span>{t('chat.subAgent.actions.stop')}</span>
+          </Button>
+        )}
+        {canResume && (
+          <Button
+            variant="ghost"
+            size="xs"
+            className="shrink-0 gap-1"
+            data-subagent-panel-resume
+            disabled={busy}
+            onClick={handleResume}
+          >
+            {busy ? <Spinner /> : <IconPlayerPlay className="size-3" />}
+            <span>{t('chat.subAgent.actions.resume')}</span>
+          </Button>
+        )}
         <Tooltip>
           <TooltipTrigger asChild>
             <Button

@@ -93,11 +93,12 @@ fn under_archived(engine: &Engine, workspaces: &dyn SessionWorkspaces, session_i
         if workspaces.is_archived(&current) {
             return true;
         }
-        let Some(header) = engine.live(&current).map(|session| session.header()) else {
+        let Some(session) = engine.live(&current) else {
             return false;
         };
-        match (header.origin.as_deref(), header.parent_session) {
-            (Some("subagent"), Some(parent)) => current = parent,
+        let is_subagent = session.header().origin.as_deref() == Some("subagent");
+        match (is_subagent, crate::subagent::effective_parent_of(&session)) {
+            (true, Some(parent)) => current = parent,
             _ => return false,
         }
     }

@@ -1017,6 +1017,7 @@ impl Engine {
             target = Target::NextStep;
         };
         let carry_on = matches!(ending, Ending::Completed | Ending::MaxTokens);
+        let quota_failed = matches!(&ending, Ending::Failed { code, .. } if code == "QUOTA");
         let reason = match ending {
             Ending::Completed => json!({ "kind": "completed" }),
             Ending::MaxTokens => json!({ "kind": "max-tokens" }),
@@ -1048,6 +1049,12 @@ impl Engine {
             "turn/end",
             json!({ "turn": turn, "reason": reason }),
         ))?;
+        if quota_failed {
+            // 仅在 agent/request-error 钩子全部跑完且最终确认额度耗尽失败后再熔断：
+            // 阻止后台通知持续唤醒刷 402，并温和停止名下正在运行的子 Agent（用户换模型后可原上下文一键恢复）。
+            self.set_auto_wake_gate(session, crate::engine::AutoWakeGate::PausedByQuota);
+            crate::subagent::stop_children_for_quota(self, &session.id);
+        }
         crate::goal::turn_ended(self, session, &reason);
         Ok(carry_on && session.inbox().has_pending())
     }
@@ -1280,6 +1287,8 @@ impl Engine {
                 tracing::warn!("the default model was not saved: {error:#}");
             }
         });
+        // 用户主动更换模型：解除因额度耗尽暂停的自动唤醒闸门，但不覆写用户主动停止。
+        self.clear_quota_gate(session);
         Ok(())
     }
 
@@ -1328,6 +1337,33 @@ impl Engine {
         }
         session.record_one(Event::new("model/selection", selection.clone()))?;
         Ok(Some(selection))
+    }
+
+    /// 子 Agent 恢复时同步父会话当前选中的模型：仅追加 `model/selection`，不改原 `subagent/descriptor`。
+    pub(crate) fn record_subagent_model(
+        &self,
+        child: &LiveSession,
+        provider: &str,
+        model: &str,
+        reasoning_effort: Option<&str>,
+        subscription: Option<&Resolved>,
+    ) -> anyhow::Result<()> {
+        self.ensure_choice(provider, model, subscription)?;
+        anyhow::ensure!(
+            crate::orchestrator::entry_of(model).is_none(),
+            "model {model} is not a concrete model"
+        );
+        self.open_for_writing(child)?;
+        let mut selection = json!({ "provider": provider, "model": model });
+        if let Some(effort) = reasoning_effort {
+            selection["reasoningEffort"] = effort.into();
+        }
+        let current = proposed_selection(&child.state.lock().unwrap().events);
+        if current == selection {
+            return Ok(());
+        }
+        child.record_one(Event::new("model/selection", selection))?;
+        Ok(())
     }
 
     /// 检查会话当前选中的模型（以及 Orchestrator 模式的规划/执行双模型）在当前账号路由下是否可用。
@@ -3076,6 +3112,7 @@ pub(crate) async fn prompt_from(
     } else {
         Target::NextStep
     };
+    engine.set_auto_wake_gate(&session, crate::engine::AutoWakeGate::Open);
     send_with(engine, &session, message, target, subscription)?;
     if running && prompt.mode == Mode::Steer {
         session.steered.notify_waiters();
@@ -3211,6 +3248,29 @@ pub(crate) fn send_with(
     Ok(())
 }
 
+/// 后台异步通知投递（子 Agent 结束/回报、后台命令结束）：受会话自动唤醒闸门管控。
+///
+/// 会话处于用户停止/额度耗尽态，或 `quiet_if_idle`（如用户亲手停止该子任务/命令）时，
+/// 仅将通知静默入队留存，绝不自动唤醒空闲会话；待用户下次主动继续时一并交付模型。
+pub(crate) fn send_background(
+    engine: &Arc<Engine>,
+    session: &Arc<LiveSession>,
+    message: Value,
+    subscription: Option<Arc<Resolved>>,
+    quiet_if_idle: bool,
+) -> anyhow::Result<()> {
+    if let Some(route) = &subscription {
+        engine.ensure_choice(&route.provider, &route.model.id, Some(route))?;
+    } else {
+        engine.ensure_external(session)?;
+    }
+    engine.presets.ensure_available(session)?;
+    if session.enqueue_background(message, subscription, quiet_if_idle)? {
+        wake(engine, session, false);
+    }
+    Ok(())
+}
+
 /// 唤醒驱动（0.12 的 wakeDriver）：空闲时开始跑；正在跑时只在这一轮已经取消时记下，驱动退出后接着跑。
 pub(crate) fn wake(engine: &Arc<Engine>, session: &Arc<LiveSession>, after_abort: bool) {
     if !session.start_running(after_abort) {
@@ -3289,6 +3349,7 @@ pub fn update_queue(
         return Ok(Err(QueueRejection::NotFound));
     }
     if action == QueueAction::Steer {
+        engine.set_auto_wake_gate(&session, crate::engine::AutoWakeGate::Open);
         send_with(engine, &session, message, Target::NextStep, subscription)?;
         session.steered.notify_waiters();
     }
@@ -3310,9 +3371,11 @@ pub(crate) fn proposed_selection(events: &[Event]) -> Value {
         .unwrap_or_default()
 }
 
-/// 取消会话正在运行的这一轮（界面的停止）：没读到的插话在驱动退出后随即作为新一轮发出，排队的留着；没有在运行时什么也不做。
+/// 取消会话正在运行的这一轮（界面的停止）：闭合自动唤醒闸门，阻止子 Agent 与后台命令结束通知在停后自动拉起新一轮。
+/// 没读到的用户插话在驱动退出后随即作为新一轮发出，排队的留着；主会话停止与子 Agent 运行保持独立。
 pub fn cancel(engine: &Engine, session_id: &str) -> anyhow::Result<()> {
     if let Some(session) = engine.session(session_id)? {
+        engine.set_auto_wake_gate(&session, crate::engine::AutoWakeGate::PausedByUser);
         cancel_turn(&session, json!({ "kind": "user" }));
     }
     Ok(())

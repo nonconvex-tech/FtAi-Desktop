@@ -13,6 +13,8 @@ goals.pause
 goals.resume
 goals.watch (stream)
 interactions.watch (stream)
+jobs.kill
+jobs.killAll
 models.catalog
 models.refresh
 models.watch (stream)
@@ -31,6 +33,11 @@ session.rename
 session.selectModel
 session.todos (stream)
 session.updateQueue
+session.watchBackground (stream)
+subagent.resume
+subagent.stop
+subagent.stopAll
+subagent.transferInherited
 workspace.archiveSession
 workspace.create
 workspace.delete

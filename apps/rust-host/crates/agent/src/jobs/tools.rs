@@ -16,7 +16,6 @@ use serde_json::{Value, json};
 
 use super::{Channel, JOBS, JobChunk, JobEvent, JobRegistry, JobView, KillOutcome, SettleCause};
 use crate::engine::Engine;
-use crate::inbox::Target;
 use crate::prompt;
 use crate::registry::{Assemble, TOOLS, Tool, ToolExecutor, ToolGroup, ToolResult};
 use crate::remote::ENGINE;
@@ -352,7 +351,12 @@ fn kill(
 }
 
 /// 任务自己结束而没人等它时通知它的会话。
-fn notify(engine: &Weak<Engine>, killed: &Mutex<HashSet<String>>, event: &JobEvent) {
+fn notify(
+    engine: &Weak<Engine>,
+    jobs: &Weak<JobRegistry>,
+    killed: &Mutex<HashSet<String>>,
+    event: &JobEvent,
+) {
     let (job, cause, awaited) = match event {
         JobEvent::Removed { job } => {
             killed.lock().unwrap().remove(&job.id);
@@ -374,12 +378,16 @@ fn notify(engine: &Weak<Engine>, killed: &Mutex<HashSet<String>>, event: &JobEve
     let Ok(Some(session)) = engine.session(owner) else {
         return;
     };
-    let target = if session.running() {
-        Target::NextStep
-    } else {
-        Target::NextTurn
-    };
-    if let Err(error) = crate::turn::send(&engine, &session, completion_notice(job), target) {
+    let quiet_if_idle = jobs
+        .upgrade()
+        .is_some_and(|registry| registry.is_user_killed(&job.id));
+    if let Err(error) = crate::turn::send_background(
+        &engine,
+        &session,
+        completion_notice(job),
+        None,
+        quiet_if_idle,
+    ) {
         tracing::warn!(
             job = job.id,
             "job completion notice was not delivered: {error:#}"
@@ -461,7 +469,9 @@ pub fn plugin() -> PluginSpec {
             Arc::new(jobs_section),
         );
         let engine = Arc::downgrade(&engine);
-        let subscription = jobs.subscribe(move |event| notify(&engine, &killed_by_model, event));
+        let jobs_weak = Arc::downgrade(&jobs);
+        let subscription =
+            jobs.subscribe(move |event| notify(&engine, &jobs_weak, &killed_by_model, event));
         ctx.effect(move || jobs.unsubscribe(subscription));
         Ok(())
     })

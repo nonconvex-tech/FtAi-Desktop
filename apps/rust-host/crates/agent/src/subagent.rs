@@ -57,6 +57,10 @@ pub const MAX_DEPTH: u64 = 1;
 pub const MAX_ACTIVE: usize = 8;
 /// 描述符的格式版本（0.12 的 `subagent` 的 SUBAGENT_DESCRIPTOR_VERSION）。
 const DESCRIPTOR_VERSION: u64 = 3;
+/// 编辑重发接替会话时记录子会话新父归属的可忽略事件，避免修改不可变 Header。
+pub(crate) const PARENT_TRANSFER_EVENT: &str = "plugin:ftai/subagent-parent-transfer";
+/// 用户在界面点击恢复失败/已停止子 Agent 且未提供自定义续跑词时的默认指令。
+const DEFAULT_RESUME_PROMPT: &str = "Continue your previous task from where it stopped.";
 /// 组合包给两个委派工具配的收起清单：子 agent 不能管理已安排的任务（保留在描述符里以兼容 0.12 测试与日志形状）。
 const DENIED_TOOLS: [&str; 4] = [
     "schedule_create",
@@ -166,6 +170,15 @@ impl Failure {
         };
         ApiError::new(code, self.message).into()
     }
+
+    pub(crate) fn remote_error(self) -> ftai_remote::RemoteError {
+        let code = match self.kind {
+            FailureKind::Subagent(code) => format!("subagent/{}", code.to_lowercase()),
+            FailureKind::Depth => "subagent/depth".into(),
+            FailureKind::Other => "subagent/failed".into(),
+        };
+        ftai_remote::RemoteError::new(code, self.message)
+    }
 }
 
 /// 一段常驻的两条边，按发生的先后交给 `subagent/start`、`subagent/end` 的监听者（[`plugin`] 里的任务）。
@@ -197,6 +210,8 @@ pub(crate) struct Activation {
     notify_parent: bool,
     /// 正在撤销（0.12 的 closing）：不再收消息、不再委派，待处理的输入不再留住它。
     closing: bool,
+    /// 由用户主动停止或父会话额度熔断停止：结算时若父会话空闲，静默留存通知，不反向唤醒父会话。
+    quiet_on_settle: bool,
     /// 结算时给出结局。
     outcome: watch::Sender<Option<SubagentResult>>,
 }
@@ -286,6 +301,7 @@ impl Residents {
                 notify_parent,
                 subscription,
                 closing: false,
+                quiet_on_settle: false,
                 outcome,
             },
         );
@@ -375,6 +391,28 @@ fn own_events(events: &[Event]) -> &[Event] {
     &events[start..]
 }
 
+/// 子会话当前生效的直接父会话 id：存在编辑重发交接记录时以最新一次交接为准，否则回退会话头。
+pub(crate) fn effective_parent_session<'a>(
+    header: &'a Header,
+    events: &'a [Event],
+) -> Option<&'a str> {
+    if header.origin.as_deref() != Some("subagent") {
+        return header.parent_session.as_deref();
+    }
+    own_events(events)
+        .iter()
+        .rev()
+        .find(|event| event.kind == PARENT_TRANSFER_EVENT)
+        .and_then(|event| event.data["newParentSessionId"].as_str())
+        .or(header.parent_session.as_deref())
+}
+
+/// 读取内存中会话当前生效的直接父会话 id。
+pub(crate) fn effective_parent_of(session: &LiveSession) -> Option<String> {
+    let state = session.state.lock().unwrap();
+    effective_parent_session(&state.header, &state.events).map(str::to_owned)
+}
+
 /// 会话自己的第一个描述符（0.12 的 foldSubagentDescriptor：第一个为准，只认当前版本）。
 fn descriptor(events: &[Event]) -> Option<&Value> {
     own_events(events)
@@ -414,13 +452,18 @@ fn resolve(base: &Path, path: &str) -> PathBuf {
 
 /// 一段相邻 agent 之间的消息（0.12 的 createAgentMessage）：开头标明发送者，来源记下发送者的会话。
 fn agent_message(sender: &str, content: Vec<Value>) -> Value {
+    agent_message_with_origin(sender, content, false)
+}
+
+fn agent_message_with_origin(sender: &str, content: Vec<Value>, from_child: bool) -> Value {
     let mut blocks =
         vec![json!({ "type": "text", "text": format!("Agent {sender} sent a message: ") })];
     blocks.extend(content);
-    user_message_with(
-        blocks,
-        json!({ "kind": "agent-message", "form": "relay", "senderSessionId": sender }),
-    )
+    let mut source = json!({ "kind": "agent-message", "form": "relay", "senderSessionId": sender });
+    if from_child {
+        source["fromChild"] = true.into();
+    }
+    user_message_with(blocks, source)
 }
 
 fn text_block(text: &str) -> Value {
@@ -863,12 +906,16 @@ fn send_message(
             "ACTIVATION_CLOSING",
         )
     };
-    let mut residents = engine.subagents.lock().unwrap();
-    // 常驻的子 agent 发给自己的父 agent：插话给父
-    if let Some(activation) = residents.map.get(sender)
-        && activation.parent == target
-    {
-        if activation.closing {
+    // 常驻的子 agent 发给自己的父 agent：受父会话自动唤醒闸门管控，锁外投递。
+    let child_to_parent = {
+        let residents = engine.subagents.lock().unwrap();
+        residents
+            .map
+            .get(sender)
+            .and_then(|activation| (activation.parent == target).then_some(activation.closing))
+    };
+    if let Some(is_closing) = child_to_parent {
+        if is_closing {
             return Err(closing(sender));
         }
         let Some(parent) = engine.session(target).map_err(Failure::unavailable)? else {
@@ -877,9 +924,9 @@ fn send_message(
                 "PARENT_UNAVAILABLE",
             ));
         };
-        let message = agent_message(sender, content);
+        let message = agent_message_with_origin(sender, content, true);
         let id = message["id"].as_str().unwrap_or_default().to_owned();
-        crate::turn::send_with(engine, &parent, message, Target::NextStep, subscription).map_err(
+        crate::turn::send_background(engine, &parent, message, subscription, false).map_err(
             |error| {
                 Failure::coded(
                     format!("direct parent is not live; the message was not delivered: {error:#}"),
@@ -892,7 +939,7 @@ fn send_message(
     let sender_session = engine.session(sender).map_err(Failure::unavailable)?;
     let sender_parent = sender_session
         .as_ref()
-        .and_then(|session| session.state.lock().unwrap().header.parent_session.clone());
+        .and_then(|session| effective_parent_of(session));
     if sender_parent.as_deref() == Some(target) {
         return Err(Failure::coded(
             format!(
@@ -904,6 +951,7 @@ fn send_message(
     // 发给直接的子 agent：常驻时插话，不常驻时按描述符冷恢复
     let message = agent_message(sender, content);
     let id = message["id"].as_str().unwrap_or_default().to_owned();
+    let residents = engine.subagents.lock().unwrap();
     if let Some(activation) = residents.map.get(target) {
         if activation.parent != sender {
             return Err(Failure::coded(
@@ -914,6 +962,7 @@ fn send_message(
         if activation.closing {
             return Err(closing(target));
         }
+        drop(residents);
         let child = engine
             .session(target)
             .map_err(Failure::unavailable)?
@@ -922,6 +971,7 @@ fn send_message(
             .map_err(Failure::unavailable)?;
         return Ok(id);
     }
+    drop(residents);
     let not_resumable = |message: String| Failure::coded(message, "NOT_RESUMABLE");
     let Some(child) = engine.session(target).ok().flatten() else {
         return Err(not_resumable(format!(
@@ -931,7 +981,7 @@ fn send_message(
     let (parent_session, depth, descriptor) = {
         let state = child.state.lock().unwrap();
         (
-            state.header.parent_session.clone(),
+            effective_parent_session(&state.header, &state.events).map(str::to_owned),
             state.header.delegation_depth.max(1),
             descriptor(&state.events).cloned(),
         )
@@ -948,18 +998,90 @@ fn send_message(
             "subagent \"{target}\" has no supported continuation state and cannot be resumed; choose a different target"
         )));
     };
-    // 冷恢复只有描述符，缺少原任务的授权世代；不从当前账号补发。
-    if subscription.is_some() || engine.restricted(&child) {
+    // 尝试同步父会话当前模型（解决换模型后冷恢复仍沿用失效旧通道的问题）；若父会话携带合法订阅授权，允许一并续跑。
+    let synced_subscription = sync_child_model_to_parent(
+        engine,
+        sender_session.as_deref(),
+        &child,
+        subscription.clone(),
+        false,
+    )?;
+    if synced_subscription.is_none() && engine.restricted(&child) {
         return Err(not_resumable(format!(
             "subagent \"{target}\" has no live model authorization"
         )));
     }
-    let root = residents.root_of(sender);
-    residents.reserve(&root)?;
+    activate_cold_child(
+        engine,
+        sender,
+        &child,
+        depth,
+        &descriptor,
+        message,
+        synced_subscription,
+    )?;
+    Ok(id)
+}
+
+/// 将冷子会话的模型选择对齐到父会话当前模型（当父会话有明确且可用的模型选择时），
+/// 返回本次冷恢复应携带的订阅授权。
+fn sync_child_model_to_parent(
+    engine: &Engine,
+    parent: Option<&LiveSession>,
+    child: &LiveSession,
+    caller_subscription: Option<Arc<ftai_llm::routes::Resolved>>,
+    allow_desktop_subscription: bool,
+) -> Result<Option<Arc<ftai_llm::routes::Resolved>>, Failure> {
+    let parent_selection = parent.map(|session| {
+        let state = session.state.lock().unwrap();
+        crate::turn::proposed_selection(&state.events)
+    });
+    let Some(selection) = parent_selection else {
+        return Ok(caller_subscription);
+    };
+    let Some(provider) = selection["provider"].as_str().filter(|s| !s.is_empty()) else {
+        return Ok(caller_subscription);
+    };
+    let Some(model) = selection["model"].as_str().filter(|s| !s.is_empty()) else {
+        return Ok(caller_subscription);
+    };
+    let effort = selection["reasoningEffort"].as_str();
+    let effective_sub = caller_subscription
+        .filter(|route| route.provider == provider && route.model.id == model)
+        .or_else(|| {
+            allow_desktop_subscription
+                .then(|| engine.routes.subscription(provider, model))
+                .flatten()
+                .map(Arc::new)
+        });
+    if effective_sub.is_none() && engine.routes.is_subscription(provider) {
+        return Err(Failure::coded(
+            format!("subagent \"{}\" has no live model authorization", child.id),
+            "NOT_RESUMABLE",
+        ));
+    }
     engine
-        .open_for_writing(&child)
+        .record_subagent_model(child, provider, model, effort, effective_sub.as_deref())
+        .map_err(Failure::unavailable)?;
+    Ok(effective_sub)
+}
+
+/// 锁外准备作用域与写锁，仅在最终登记常驻表时短锁 `engine.subagents`；投递失败时完整回滚名额与写锁。
+fn activate_cold_child(
+    engine: &Arc<Engine>,
+    parent_id: &str,
+    child: &Arc<LiveSession>,
+    depth: u64,
+    descriptor: &Value,
+    message: Value,
+    subscription: Option<Arc<ftai_llm::routes::Resolved>>,
+) -> Result<(), Failure> {
+    let target = child.id.as_str();
+    let not_resumable = |message: String| Failure::coded(message, "NOT_RESUMABLE");
+    engine
+        .open_for_writing(child)
         .map_err(|_| not_resumable(format!("subagent \"{target}\" is unavailable")))?;
-    let filter = filter_of(&descriptor).unwrap_or_else(denied_tools);
+    let filter = filter_of(descriptor).unwrap_or_else(denied_tools);
     let scope = compose(
         engine,
         target,
@@ -967,25 +1089,64 @@ fn send_message(
         depth,
         descriptor["persona"].as_str(),
     )
-    .map_err(Failure::unavailable)?;
+    .map_err(|error| {
+        engine.release_writer(child);
+        Failure::unavailable(error)
+    })?;
     let output_start = (child.last_seq() + 1) as u64;
     let provider = descriptor["provider"]
         .as_str()
         .unwrap_or_default()
         .to_owned();
-    // 冷恢复的这一段结局总是通知父会话（同 0.12：delivery 只属于建立时的那一段）
-    residents.activate(
-        target,
-        sender,
-        root,
-        output_start,
-        scope,
-        provider,
-        true,
-        None,
-    );
-    crate::turn::send(engine, &child, message, Target::NextStep).map_err(Failure::unavailable)?;
-    Ok(id)
+    let reserved = {
+        let mut residents = engine.subagents.lock().unwrap();
+        if residents.map.contains_key(target) {
+            Err(Failure::coded(
+                format!("subagent \"{target}\" is already active"),
+                "ALREADY_RUNNING",
+            ))
+        } else {
+            let root = residents.root_of(parent_id);
+            residents.reserve(&root).map(|()| {
+                residents.activate(
+                    target,
+                    parent_id,
+                    root,
+                    output_start,
+                    scope,
+                    provider,
+                    true,
+                    subscription.clone(),
+                );
+            })
+        }
+    };
+    if let Err(error) = reserved {
+        engine.registry.forget_agent(target);
+        engine.release_writer(child);
+        return Err(error);
+    }
+    engine.set_auto_wake_gate(child, crate::engine::AutoWakeGate::Open);
+    if let Err(error) =
+        crate::turn::send_with(engine, child, message, Target::NextStep, subscription)
+    {
+        // 发送失败时立即回滚常驻记录与写锁，避免永久占死 MAX_ACTIVE 名额。
+        let removed = {
+            let mut residents = engine.subagents.lock().unwrap();
+            let activation = residents.map.remove(target);
+            if let Some(owner) = residents.map.get_mut(parent_id) {
+                owner.owned.remove(target);
+            }
+            activation
+        };
+        if let Some(activation) = removed {
+            activation.scope.dispose();
+        }
+        engine.registry.forget_agent(target);
+        engine.release_writer(child);
+        return Err(Failure::unavailable(error));
+    }
+    Ok(())
 }
 
 /// 打断一个常驻的子 agent 当前的这一轮（0.12 的 SubagentManager.interrupt）：队列留着，它的子 agent 继续跑。不常驻（已经结算或
@@ -1018,7 +1179,7 @@ fn interrupt(
             "user"
         }
         SubagentInterruptAuthority::Ancestor { agent } => {
-            // 祖先：沿着会话头的 parentSession 往上找，只认还在本进程里的会话
+            // 祖先：沿着生效的父会话血缘往上找，只认还在本进程里的会话
             let mut ancestor = Some(activation.parent.clone());
             let mut seen = HashSet::new();
             let mut authorized = false;
@@ -1030,9 +1191,9 @@ fn interrupt(
                 if !seen.insert(id.clone()) {
                     break;
                 }
-                ancestor = engine.session(&id).ok().flatten().and_then(|session| {
-                    session.state.lock().unwrap().header.parent_session.clone()
-                });
+                ancestor = engine
+                    .live(&id)
+                    .and_then(|session| effective_parent_of(&session));
             }
             if !authorized {
                 return Err(Failure::coded(
@@ -1047,10 +1208,400 @@ fn interrupt(
     if activation.closing {
         return Ok(());
     }
+    drop(residents);
     if let Ok(Some(child)) = engine.session(target) {
         crate::turn::cancel_turn(&child, json!({ "kind": kind }));
     }
     Ok(())
+}
+
+/// 收集某个常驻节点（含其名下常驻子孙）的 id 列表，并统一标记 `quiet_on_settle`。
+fn mark_subtree_quiet(residents: &mut Residents, roots: &[String]) -> Vec<String> {
+    let mut targets = Vec::new();
+    let mut stack: Vec<String> = roots.to_vec();
+    let mut seen = HashSet::new();
+    while let Some(id) = stack.pop() {
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        let Some(activation) = residents.map.get_mut(&id) else {
+            continue;
+        };
+        activation.quiet_on_settle = true;
+        let owned: Vec<String> = activation.owned.iter().cloned().collect();
+        targets.push(id);
+        stack.extend(owned);
+    }
+    targets
+}
+
+/// 锁外停止一组子会话：取消并清空它们的待处理队列，同时终止归属于这些子会话的运行中后台命令。
+fn cancel_subagent_targets(engine: &Engine, targets: &[String], reason: Value, job_reason: &str) {
+    let jobs = engine.ctx.get(crate::jobs::JOBS);
+    for id in targets {
+        if let Some(child) = engine.live(id) {
+            crate::turn::cancel_dropping_queue(&child, reason.clone());
+        }
+        if let Some(jobs) = &jobs {
+            jobs.kill_all_for_owner(id, job_reason, true);
+        }
+    }
+}
+
+/// 用户在界面主动停止单个直属子 Agent（及其常驻子孙与名下后台命令）；不动主会话。
+pub(crate) fn stop_by_user(
+    engine: &Arc<Engine>,
+    parent_id: &str,
+    child_id: &str,
+) -> Result<bool, Failure> {
+    let targets = {
+        let mut residents = engine.subagents.lock().unwrap();
+        let Some(activation) = residents.map.get(child_id) else {
+            return Ok(false);
+        };
+        if activation.parent != parent_id {
+            return Err(Failure::coded(
+                format!("subagent \"{child_id}\" belongs to another parent session"),
+                "UNAUTHORIZED",
+            ));
+        }
+        if activation.closing {
+            return Ok(false);
+        }
+        mark_subtree_quiet(&mut residents, &[child_id.to_owned()])
+    };
+    cancel_subagent_targets(
+        engine,
+        &targets,
+        json!({ "kind": "user" }),
+        "subagent stopped by user",
+    );
+    Ok(!targets.is_empty())
+}
+
+/// 用户在界面点击「停止所有子 Agent」：停止该父会话名下全部正在运行的常驻子 Agent（及其子孙），不动主会话。
+pub(crate) fn stop_all_by_user(
+    engine: &Arc<Engine>,
+    parent_id: &str,
+) -> Result<Vec<String>, Failure> {
+    let (direct, targets) = {
+        let mut residents = engine.subagents.lock().unwrap();
+        let direct: Vec<String> = residents
+            .map
+            .iter()
+            .filter(|(_, activation)| activation.parent == parent_id && !activation.closing)
+            .map(|(id, _)| id.clone())
+            .collect();
+        let targets = mark_subtree_quiet(&mut residents, &direct);
+        (direct, targets)
+    };
+    cancel_subagent_targets(
+        engine,
+        &targets,
+        json!({ "kind": "user" }),
+        "subagent stopped by user",
+    );
+    Ok(direct)
+}
+
+/// 主会话发生额度耗尽（QUOTA / 402）时联动停止名下正在运行的常驻子 Agent，避免继续撞 402；
+/// 停止后保留完整上下文，用户切换模型后可原地恢复继续。
+pub(crate) fn stop_children_for_quota(engine: &Engine, parent_id: &str) {
+    let targets = {
+        let mut residents = engine.subagents.lock().unwrap();
+        let direct: Vec<String> = residents
+            .map
+            .iter()
+            .filter(|(_, activation)| activation.parent == parent_id && !activation.closing)
+            .map(|(id, _)| id.clone())
+            .collect();
+        if direct.is_empty() {
+            return;
+        }
+        mark_subtree_quiet(&mut residents, &direct)
+    };
+    cancel_subagent_targets(
+        engine,
+        &targets,
+        json!({ "kind": "user", "reason": "quota" }),
+        "stopped after quota error",
+    );
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResumeOutcome {
+    pub session_id: String,
+    pub status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// 用户在界面恢复一个或多个失败/已停止的直属子 Agent：保留原上下文，自动同步父会话当前模型与授权。
+pub(crate) fn resume_by_user(
+    engine: &Arc<Engine>,
+    parent_id: &str,
+    child_ids: &[String],
+    prompt: Option<&str>,
+    allow_subscription: bool,
+) -> Result<Vec<ResumeOutcome>, Failure> {
+    let parent = engine
+        .session(parent_id)
+        .map_err(Failure::unavailable)?
+        .ok_or_else(|| Failure::other(format!("parent session \"{parent_id}\" not found")))?;
+    if crate::archive::is_archived(engine, parent_id) {
+        return Err(Failure::coded(
+            format!("session \"{parent_id}\" is archived"),
+            "ARCHIVED",
+        ));
+    }
+    let text = prompt
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_RESUME_PROMPT);
+    let mut outcomes = Vec::with_capacity(child_ids.len());
+    let mut resumed_any = false;
+    let mut seen = HashSet::new();
+    for raw_id in child_ids {
+        if !seen.insert(raw_id.clone()) {
+            continue;
+        }
+        let child_id = raw_id.as_str();
+        let already_active = engine.subagents.lock().unwrap().map.contains_key(child_id);
+        if already_active {
+            outcomes.push(ResumeOutcome {
+                session_id: child_id.to_owned(),
+                status: "skipped",
+                error: Some("already running".into()),
+            });
+            continue;
+        }
+        let child = match engine.session(child_id) {
+            Ok(Some(child)) => child,
+            Ok(None) => {
+                outcomes.push(ResumeOutcome {
+                    session_id: child_id.to_owned(),
+                    status: "failed",
+                    error: Some(format!("subagent \"{child_id}\" is unavailable")),
+                });
+                continue;
+            }
+            Err(error) => {
+                outcomes.push(ResumeOutcome {
+                    session_id: child_id.to_owned(),
+                    status: "failed",
+                    error: Some(format!("{error:#}")),
+                });
+                continue;
+            }
+        };
+        let (effective_parent, depth, descriptor) = {
+            let state = child.state.lock().unwrap();
+            (
+                effective_parent_session(&state.header, &state.events).map(str::to_owned),
+                state.header.delegation_depth.max(1),
+                descriptor(&state.events).cloned(),
+            )
+        };
+        if effective_parent.as_deref() != Some(parent_id) {
+            outcomes.push(ResumeOutcome {
+                session_id: child_id.to_owned(),
+                status: "failed",
+                error: Some(format!(
+                    "subagent \"{child_id}\" belongs to another parent session"
+                )),
+            });
+            continue;
+        }
+        let Some(descriptor) = descriptor.filter(|item| item["mode"] == "continuable") else {
+            outcomes.push(ResumeOutcome {
+                session_id: child_id.to_owned(),
+                status: "failed",
+                error: Some(format!("subagent \"{child_id}\" cannot be resumed")),
+            });
+            continue;
+        };
+        let subscription = match sync_child_model_to_parent(
+            engine,
+            Some(&parent),
+            &child,
+            None,
+            allow_subscription,
+        ) {
+            Ok(subscription) => subscription,
+            Err(error) => {
+                outcomes.push(ResumeOutcome {
+                    session_id: child_id.to_owned(),
+                    status: "failed",
+                    error: Some(error.message),
+                });
+                continue;
+            }
+        };
+        if subscription.is_none() && engine.restricted(&child) {
+            outcomes.push(ResumeOutcome {
+                session_id: child_id.to_owned(),
+                status: "failed",
+                error: Some(format!(
+                    "subagent \"{child_id}\" has no live model authorization"
+                )),
+            });
+            continue;
+        }
+        let message = agent_message(parent_id, vec![text_block(text)]);
+        match activate_cold_child(
+            engine,
+            parent_id,
+            &child,
+            depth,
+            &descriptor,
+            message,
+            subscription,
+        ) {
+            Ok(()) => {
+                resumed_any = true;
+                outcomes.push(ResumeOutcome {
+                    session_id: child_id.to_owned(),
+                    status: "resumed",
+                    error: None,
+                });
+            }
+            Err(error) => {
+                outcomes.push(ResumeOutcome {
+                    session_id: child_id.to_owned(),
+                    status: "failed",
+                    error: Some(error.message),
+                });
+            }
+        }
+    }
+    if resumed_any {
+        // 用户在换模型后显式恢复了子 Agent：若父会话此前因额度耗尽熔断，一并解除额度闸门；
+        // 若是用户手动停止主会话（PausedByUser），保持原状尊重用户意图。
+        engine.clear_quota_gate(&parent);
+    }
+    Ok(outcomes)
+}
+
+/// 编辑重发接替会话时，将新会话继承前缀（分叉点之前）里的直属子 Agent 归属平稳交接给新主会话。
+///
+/// 精确依据新会话种子中 `session/end-seed { inherited: true }` 之前的 `subagent/catalog` 条目，
+/// 不依赖墙钟时间戳；幂等，且无子 Agent 的普通会话零写盘秒返 0。
+pub(crate) fn transfer_inherited(
+    engine: &Arc<Engine>,
+    old_parent_id: &str,
+    new_parent_id: &str,
+) -> Result<usize, Failure> {
+    if old_parent_id == new_parent_id {
+        return Ok(0);
+    }
+    let Some(new_parent) = engine
+        .session(new_parent_id)
+        .map_err(Failure::unavailable)?
+    else {
+        return Ok(0);
+    };
+    let (inherited_entries, existing_own_ids) =
+        {
+            let state = new_parent.state.lock().unwrap();
+            let Some(seed_end) = state.events.iter().rposition(|event| {
+                event.kind == "session/end-seed" && event.data["inherited"] == true
+            }) else {
+                return Ok(0);
+            };
+            let mut seen = HashSet::new();
+            let mut inherited = Vec::new();
+            for event in &state.events[..seed_end] {
+                if event.kind != "subagent/catalog" {
+                    continue;
+                }
+                let Some(id) = event.data["childId"].as_str() else {
+                    continue;
+                };
+                if !seen.insert(id.to_owned()) {
+                    continue;
+                }
+                inherited.push(event.data.clone());
+            }
+            let own: HashSet<String> = state.events[seed_end + 1..]
+                .iter()
+                .filter(|event| event.kind == "subagent/catalog")
+                .filter_map(|event| event.data["childId"].as_str().map(str::to_owned))
+                .collect();
+            (inherited, own)
+        };
+    if inherited_entries.is_empty() {
+        return Ok(0);
+    }
+    let mut transferred_catalog = Vec::new();
+    let mut transferred_ids = Vec::new();
+    for entry in inherited_entries {
+        let Some(child_id) = entry["childId"].as_str() else {
+            continue;
+        };
+        let Ok(Some(child)) = engine.session(child_id) else {
+            continue;
+        };
+        let current_parent = effective_parent_of(&child);
+        if current_parent.as_deref() == Some(new_parent_id) {
+            if !existing_own_ids.contains(child_id) {
+                transferred_catalog.push(entry);
+            }
+            continue;
+        }
+        if current_parent.as_deref() != Some(old_parent_id) {
+            continue;
+        }
+        engine
+            .open_for_writing(&child)
+            .map_err(Failure::unavailable)?;
+        let mut marker = Event::new(
+            PARENT_TRANSFER_EVENT,
+            json!({
+                "oldParentSessionId": old_parent_id,
+                "newParentSessionId": new_parent_id,
+            }),
+        );
+        marker.ignorable = true;
+        child.record_one(marker).map_err(Failure::unavailable)?;
+        if !child.running() {
+            engine.release_writer(&child);
+        }
+        transferred_ids.push(child_id.to_owned());
+        if !existing_own_ids.contains(child_id) {
+            transferred_catalog.push(entry);
+        }
+    }
+    if !transferred_ids.is_empty() {
+        let mut residents = engine.subagents.lock().unwrap();
+        let new_root = residents.root_of(new_parent_id);
+        for child_id in &transferred_ids {
+            let old_owner = residents.map.get_mut(child_id).map(|activation| {
+                let prev = std::mem::replace(&mut activation.parent, new_parent_id.to_owned());
+                activation.root = new_root.clone();
+                prev
+            });
+            if let Some(prev) = old_owner {
+                if let Some(owner) = residents.map.get_mut(&prev) {
+                    owner.owned.remove(child_id);
+                }
+                if let Some(owner) = residents.map.get_mut(new_parent_id) {
+                    owner.owned.insert(child_id.clone());
+                }
+            }
+        }
+    }
+    if !transferred_catalog.is_empty() {
+        engine
+            .open_for_writing(&new_parent)
+            .map_err(Failure::unavailable)?;
+        let events: Vec<Event> = transferred_catalog
+            .into_iter()
+            .map(|data| Event::new("subagent/catalog", data))
+            .collect();
+        new_parent.record(events).map_err(Failure::unavailable)?;
+    }
+    Ok(transferred_ids.len())
 }
 
 /// 一个会话自己记下的子 agent（父会话的 `subagent/catalog`，不含 fork 继承来的），按记下的先后。
@@ -1315,82 +1866,90 @@ fn settlement_message(child: &str, stop_reason: &str, output: &[Value]) -> Value
 /// 再看它的父 agent（同样是常驻的子 agent 时）能否结算。不是常驻的子 agent 时什么也不做。
 pub(crate) fn settle(engine: &Arc<Engine>, id: &str) {
     let mut pending = vec![id.to_owned()];
-    let mut residents = engine.subagents.lock().unwrap();
-    while let Some(id) = pending.pop() {
-        let Some(activation) = residents.map.get(&id) else {
-            continue;
-        };
-        let Ok(Some(session)) = engine.session(&id) else {
-            continue;
-        };
-        if session.running() || !activation.owned.is_empty() {
-            continue;
-        }
-        if !activation.failed && !activation.closing && session.inbox().has_pending() {
-            continue;
-        }
-        let activation = residents.map.remove(&id).expect("checked above");
-        let (reason, output) = {
-            let events = session.model_events();
-            let epoch: Vec<Event> = events
-                .iter()
-                .filter(|event| event.seq >= activation.output_start)
-                .cloned()
-                .collect();
-            let reason = if activation.failed {
-                "error"
-            } else {
-                stop_reason(&epoch)
+    let mut notifications: Vec<(
+        String,
+        String,
+        Value,
+        Option<Arc<ftai_llm::routes::Resolved>>,
+        bool,
+    )> = Vec::new();
+    {
+        let mut residents = engine.subagents.lock().unwrap();
+        while let Some(id) = pending.pop() {
+            let Some(activation) = residents.map.get(&id) else {
+                continue;
             };
-            (reason, final_output(&epoch))
-        };
-        activation.scope.dispose();
-        engine.registry.forget_agent(&id);
-        engine.release_writer(&session);
-        // 父 agent 自己正在撤销时不再通知：通知会让它又跑一轮
-        let parent_closing = residents
-            .map
-            .get(&activation.parent)
-            .is_some_and(|parent| parent.closing);
-        if activation.notify_parent
-            && !parent_closing
-            && let Ok(Some(parent)) = engine.session(&activation.parent)
-        {
-            let target = if parent.running() {
-                Target::NextStep
-            } else {
-                Target::NextTurn
+            let Ok(Some(session)) = engine.session(&id) else {
+                continue;
             };
-            let notice = settlement_message(&id, reason, &output);
-            if let Err(error) = crate::turn::send_with(
-                engine,
-                &parent,
-                notice,
-                target,
-                activation.subscription.clone(),
-            ) {
-                tracing::warn!(
-                    child = id,
-                    "subagent settlement notice was not delivered to its parent: {error:#}"
-                );
+            if session.running() || !activation.owned.is_empty() {
+                continue;
             }
+            if !activation.failed && !activation.closing && session.inbox().has_pending() {
+                continue;
+            }
+            let activation = residents.map.remove(&id).expect("checked above");
+            let (reason, output) = {
+                let events = session.model_events();
+                let epoch: Vec<Event> = events
+                    .iter()
+                    .filter(|event| event.seq >= activation.output_start)
+                    .cloned()
+                    .collect();
+                let reason = if activation.failed {
+                    "error"
+                } else {
+                    stop_reason(&epoch)
+                };
+                (reason, final_output(&epoch))
+            };
+            activation.scope.dispose();
+            engine.registry.forget_agent(&id);
+            engine.release_writer(&session);
+            // 父 agent 自己正在撤销时不再通知：通知会让它又跑一轮
+            let parent_closing = residents
+                .map
+                .get(&activation.parent)
+                .is_some_and(|parent| parent.closing);
+            if activation.notify_parent && !parent_closing {
+                let notice = settlement_message(&id, reason, &output);
+                notifications.push((
+                    id.clone(),
+                    activation.parent.clone(),
+                    notice,
+                    activation.subscription.clone(),
+                    activation.quiet_on_settle,
+                ));
+            }
+            if let Some(owner) = residents.map.get_mut(&activation.parent) {
+                owner.owned.remove(&id);
+                pending.push(activation.parent.clone());
+            }
+            residents.send_edge(Edge::End(SubagentRunEndInfo {
+                run_id: activation.run_id,
+                provider: activation.provider,
+                id,
+                local: true,
+                stop_reason: reason.to_owned(),
+                last_assistant_message: (!output.is_empty()).then(|| output.clone()),
+            }));
+            activation.outcome.send_replace(Some(SubagentResult {
+                output,
+                stop_reason: reason.to_owned(),
+            }));
         }
-        if let Some(owner) = residents.map.get_mut(&activation.parent) {
-            owner.owned.remove(&id);
-            pending.push(activation.parent.clone());
+    }
+    // 在释放全局 subagents 锁之后再投递给父会话，避免跨会话锁嵌套，并统一经自动唤醒闸门管控。
+    for (child_id, parent_id, notice, subscription, quiet_if_idle) in notifications {
+        if let Ok(Some(parent)) = engine.session(&parent_id)
+            && let Err(error) =
+                crate::turn::send_background(engine, &parent, notice, subscription, quiet_if_idle)
+        {
+            tracing::warn!(
+                child = child_id,
+                "subagent settlement notice was not delivered to its parent: {error:#}"
+            );
         }
-        residents.send_edge(Edge::End(SubagentRunEndInfo {
-            run_id: activation.run_id,
-            provider: activation.provider,
-            id,
-            local: true,
-            stop_reason: reason.to_owned(),
-            last_assistant_message: (!output.is_empty()).then(|| output.clone()),
-        }));
-        activation.outcome.send_replace(Some(SubagentResult {
-            output,
-            stop_reason: reason.to_owned(),
-        }));
     }
 }
 
@@ -1731,9 +2290,13 @@ fn interrupt_parameters() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "agent_id": { "type": "string", "description": "The id of a direct subagent you started." },
+            "agent_id": { "type": "string", "description": "The id of a direct subagent to stop." },
+            "agent_ids": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Optional list of direct subagent ids to stop in one call."
+            },
         },
-        "required": ["agent_id"],
     })
 }
 
@@ -1809,12 +2372,52 @@ impl ToolExecutor for SubagentTool {
                         .map(|_| ToolResult::ok(format!("message delivered to agent {target}")))
                 }
                 "interrupt_agent" => {
-                    let target = text("agent_id").unwrap_or_default();
-                    let authority = SubagentInterruptAuthority::Ancestor {
-                        agent: caller.to_owned(),
-                    };
-                    interrupt(&engine, &target, &authority)
-                        .map(|()| ToolResult::ok(format!("interrupt requested for agent {target}")))
+                    let mut targets: Vec<String> = Vec::new();
+                    if let Some(single) = text("agent_id").filter(|s| !s.is_empty()) {
+                        targets.push(single);
+                    }
+                    if let Some(list) = value["agent_ids"].as_array() {
+                        for item in list {
+                            if let Some(id) = item.as_str().filter(|s| !s.is_empty())
+                                && !targets.iter().any(|existing| existing == id)
+                            {
+                                targets.push(id.to_owned());
+                            }
+                        }
+                    }
+                    if targets.is_empty() {
+                        Err(Failure::coded(
+                            "interrupt_agent requires agent_id or a non-empty agent_ids list",
+                            "INVALID_ARGS",
+                        ))
+                    } else {
+                        let authority = SubagentInterruptAuthority::Ancestor {
+                            agent: caller.to_owned(),
+                        };
+                        let mut stopped = Vec::with_capacity(targets.len());
+                        let mut err = None;
+                        for target in &targets {
+                            if let Err(failure) = interrupt(&engine, target, &authority) {
+                                err = Some(failure);
+                                break;
+                            }
+                            stopped.push(target.as_str());
+                        }
+                        if let Some(failure) = err {
+                            Err(failure)
+                        } else if stopped.len() == 1 {
+                            Ok(ToolResult::ok(format!(
+                                "interrupt requested for agent {}",
+                                stopped[0]
+                            )))
+                        } else {
+                            Ok(ToolResult::ok(format!(
+                                "interrupt requested for {} agents: {}",
+                                stopped.len(),
+                                stopped.join(", ")
+                            )))
+                        }
+                    }
                 }
                 _ => Ok(ToolResult::ok(list_agents(
                     &engine,
@@ -1858,9 +2461,8 @@ fn guidance(input: &Assemble<'_>, tool: &str) -> String {
 fn running_descendants(engine: &Engine, root: &str) -> Vec<Arc<LiveSession>> {
     let mut children: HashMap<String, Vec<Arc<LiveSession>>> = HashMap::new();
     for session in engine.live_sessions() {
-        let header = session.header();
-        if let (Some("subagent"), Some(parent)) = (header.origin.as_deref(), header.parent_session)
-        {
+        let is_subagent = session.header().origin.as_deref() == Some("subagent");
+        if is_subagent && let Some(parent) = effective_parent_of(&session) {
             children.entry(parent).or_default().push(session);
         }
     }
