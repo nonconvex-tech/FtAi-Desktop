@@ -35,9 +35,14 @@ export function isComputerUseTool(item: ChatItem): boolean {
   return item.type === "toolCall" && item.tool.startsWith("computer_");
 }
 
-/** 内部元工具检索（`tool_search`）：普通模式下隐去，仅在调试模式或失败时展示。 */
+/**
+ * 内部元工具与编排壳（`tool_search`、`exec` 及历史 `run_code`）：普通模式下隐去，仅在调试模式或失败时展示。
+ * `exec` 无论内部是否触发子工具，在普通模式下均不呈现外层壳；
+ * 内部真实调用的子工具（`read`/`bash`/`grep` 等）会通过 `plugin:code-mode/sub-call` 直接以原生工具卡片呈现。
+ */
 export function isInternalDebugTool(item: ChatItem): boolean {
-  return item.type === "toolCall" && item.tool === "tool_search" && taskItemStatus(item) !== "failed";
+  if (item.type !== "toolCall" || taskItemStatus(item) === "failed") return false;
+  return item.tool === "tool_search" || item.tool === "exec" || item.tool === "run_code";
 }
 
 /** 电脑操控产生的临时截图目录（`ftai-cu-screenshots` / `ftai-cu-dev-screenshots`）读取：普通模式下并入电脑操控缩略图，不单独计为读文件。 */
@@ -241,18 +246,39 @@ function mergeableToolKey(item: ChatItem): string | null {
   return item.tool;
 }
 
-/** 把连续两次及以上已完成的同类 `toolCall`（如连续多次 `computer_hover`）折成一条可展开的合并行；其余行原样保留。 */
+/** 连续已完成的读文件调用按路径保序去重（与组头摘要的文件去重口径一致，无路径的按调用保留）。 */
+function dedupeReadRun<Row>(run: readonly Row[], itemOf: (row: Row) => ChatItem | undefined): Row[] {
+  const seen = new Set<string>();
+  const out: Row[] = [];
+  for (const row of run) {
+    const item = itemOf(row);
+    const key = item ? (toolFilePath(item) ?? `call:${item.id}`) : "";
+    if (key && seen.has(key)) continue;
+    if (key) seen.add(key);
+    out.push(row);
+  }
+  return out;
+}
+
+/**
+ * 把连续两次及以上已完成的同类 `toolCall`（如连续多次 `computer_hover`）折成一条可展开的合并行；
+ * 连续读文件按路径去重（与 `activitySummary` 口径一致），其余行原样保留。
+ */
 function mergeConsecutiveRuns<Row>(rows: readonly Row[], itemOf: (row: Row) => ChatItem | undefined): Array<Row | MergedToolRun> {
   const out: Array<Row | MergedToolRun> = [];
   let runKey: string | null = null;
   let run: Row[] = [];
 
   const flush = () => {
-    if (run.length >= 2 && runKey) {
-      const items = run.map((row) => itemOf(row)!);
-      out.push({ type: "mergedTools", key: `merged:${items[0]!.id}`, tool: runKey, kind: toolActivityKind(items[0]!), items });
-    } else {
-      out.push(...run);
+    if (run.length > 0 && runKey) {
+      const kind = toolActivityKind(itemOf(run[0]!)!);
+      const deduped = kind === "read" ? dedupeReadRun(run, itemOf) : run;
+      if (deduped.length >= 2) {
+        const items = deduped.map((row) => itemOf(row)!);
+        out.push({ type: "mergedTools", key: `merged:${items[0]!.id}`, tool: runKey, kind, items });
+      } else {
+        out.push(...deduped);
+      }
     }
     runKey = null;
     run = [];
@@ -277,14 +303,22 @@ function mergeConsecutiveRuns<Row>(rows: readonly Row[], itemOf: (row: Row) => C
   return out;
 }
 
-/** 合并一串对话项里连续的同类已完成工具调用。 */
+/** 合并一串对话项里连续的同类已完成工具调用；整组只剩唯一一条合并行时直接平铺，避免多一层重复折叠。 */
 export function mergeConsecutiveToolItems(items: readonly ChatItem[]): Array<ChatItem | MergedToolRun> {
-  return mergeConsecutiveRuns(items, (item) => item);
+  const out = mergeConsecutiveRuns(items, (item) => item);
+  if (out.length === 1 && out[0]!.type === "mergedTools") {
+    return out[0]!.items;
+  }
+  return out;
 }
 
-/** 合并活动组展开列表里连续的同类已完成工具调用。 */
+/** 合并活动组展开列表里连续的同类已完成工具调用；整组只剩唯一一条合并行时直接平铺子项，避免重复嵌套折叠。 */
 export function mergeConsecutiveActivityEntries(entries: readonly ActivityEntry[]): DisplayActivityRow[] {
-  return mergeConsecutiveRuns(entries, (entry) => (entry.type === "tool" ? entry.item : undefined));
+  const out = mergeConsecutiveRuns(entries, (entry) => (entry.type === "tool" ? entry.item : undefined));
+  if (out.length === 1 && out[0]!.type === "mergedTools") {
+    return out[0]!.items.map((item) => ({ type: "tool", item }));
+  }
+  return out;
 }
 
 /** 摘要里的类别，按出现的先后固定排序；MCP 并进「其他工具」。 */

@@ -24,7 +24,7 @@ import { failureError } from "@/lib/chat-error";
 import { markMessageInterrupted } from "@/lib/chat-interruption";
 import { appendHandback, appendSubAgent, appendSubAgentNote, appendTerminalError, appendText, applyToolLifecycle, finalizeAssistantMessage, setReasoning } from "@/lib/chat-stream-blocks";
 import { assistantForTurn, applyTurnOutput } from "@/lib/turn-outputs";
-import { addTurnUsage, ASK_USER_TOOL, compactionError, compactionItem, goalChangeOf, interruptionCause, invokedSkillName, isOrchestratorReviewRequest, orchestratorNoteId, orchestratorNoteOf, scheduleNoteId, scheduleNoteOf, subAgentNoteId, subAgentNoteOf, subAgentStartOf, textOf, toolCardItem, toolResultOf, toolViewOf, userItemId, type ScheduleReminder, type ToolCallRecord } from "./chat-events";
+import { addTurnUsage, ASK_USER_TOOL, codeModeSubCallOf, codeModeSubResultOf, compactionError, compactionItem, goalChangeOf, interruptionCause, invokedSkillName, isOrchestratorReviewRequest, orchestratorNoteId, orchestratorNoteOf, scheduleNoteId, scheduleNoteOf, subAgentNoteId, subAgentNoteOf, subAgentStartOf, textOf, toolCardItem, toolResultOf, toolViewOf, userItemId, type ScheduleReminder, type ToolCallRecord } from "./chat-events";
 import { userInputFromPrompt } from "./prompt-content";
 import { turnOutputOf } from "./turn-outputs";
 import { cardAnswers, cardQuestionFromArgument, type AskUserQuestionArgument } from "./user-questions";
@@ -194,6 +194,32 @@ export function messagesFromSessionEvents(sessionId: string, cwd: string, events
         call.view = { ...call.view, ...presented.view };
         const message = assistantOf(turn, event);
         applyToolLifecycle(message.blocks, { stage: "updated", item: toolCardItem(sessionId, presented.callId, call, cwd, undefined) });
+      }
+      continue;
+    }
+    const subCall = codeModeSubCallOf(event);
+    if (subCall !== undefined) {
+      if (turn !== undefined) {
+        const call: ToolCallRecord = { name: subCall.name, args: subCall.args, startedAt: event.time };
+        turn.calls.set(subCall.callId, call);
+        if (call.name !== ASK_USER_TOOL) {
+          const message = assistantOf(turn, event);
+          applyToolLifecycle(message.blocks ??= [], { stage: "started", item: toolCardItem(sessionId, subCall.callId, call, cwd, undefined) });
+        }
+      }
+      continue;
+    }
+    const subResult = codeModeSubResultOf(event);
+    if (subResult !== undefined) {
+      if (turn !== undefined) {
+        const call = turn.calls.get(subResult.callId) ?? { name: subResult.name, args: "{}", startedAt: event.time };
+        if (call.name !== ASK_USER_TOOL) {
+          const message = assistantOf(turn, event);
+          applyToolLifecycle(message.blocks ??= [], {
+            stage: "completed",
+            item: toolCardItem(sessionId, subResult.callId, call, cwd, { ...subResult.result, endedAt: event.time }),
+          });
+        }
       }
       continue;
     }

@@ -19,6 +19,9 @@ pub const FILE_TOOLS: [&str; 2] = ["write", "edit"];
 pub const ASK_USER_TOOL: &str = "ask_user_question";
 const WEB_SEARCH_TOOL: &str = "web_search";
 const MCP_PREFIX: &str = "mcp__";
+const CODE_MODE_TOOLS: [&str; 2] = ["exec", "run_code"];
+const CODE_MODE_SUB_CALL: &str = "plugin:code-mode/sub-call";
+const CODE_MODE_SUB_RESULT: &str = "plugin:code-mode/sub-result";
 
 /// 一次工具调用：工具名与模型给出的参数原文。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -459,6 +462,10 @@ pub(crate) fn tool_item_with_meta(
     if call.name == ASK_USER_TOOL {
         return None;
     }
+    // Code Mode 编排壳（exec / 历史 run_code）未失败时对手机端隐去，仅内部子调用按原生工具呈现；失败时才透出报错卡片。
+    if CODE_MODE_TOOLS.contains(&call.name.as_str()) && !outcome.is_some_and(|o| o.failed) {
+        return None;
+    }
     let status = match outcome {
         None => "inProgress",
         Some(outcome) if outcome.failed => "failed",
@@ -537,6 +544,12 @@ pub(crate) fn tool_item_with_meta(
     } else if call.name.starts_with("computer_") {
         item["kind"] = json!("computer");
         item["title"] = json!(computer_action_title(&call.name, &args));
+    } else if CODE_MODE_TOOLS.contains(&call.name.as_str())
+        && let Some(desc) = string_field(&args, "description")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        item["title"] = json!(desc);
     }
     Some(item)
 }
@@ -554,6 +567,25 @@ fn outcome_of(data: &Value) -> ToolOutcome {
     ToolOutcome {
         output: parts.join("\n"),
         failed: data["message"]["isError"] == true || data.get("error").is_some(),
+    }
+}
+
+fn sub_outcome_of(data: &Value) -> ToolOutcome {
+    let parts: Vec<String> = data["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|block| block["type"] == "text")
+        .filter_map(|block| block["text"].as_str())
+        .map(clean_tool_text)
+        .filter(|text| !text.is_empty())
+        .collect();
+    ToolOutcome {
+        output: parts.join("\n"),
+        failed: data["isError"] == true
+            || data["errorCode"]
+                .as_str()
+                .is_some_and(|code| !code.is_empty()),
     }
 }
 
@@ -708,7 +740,7 @@ pub fn turns_from_events_with_streaming(
                     turns[index].items.push(item);
                 }
             }
-            "tool/call" => {
+            "tool/call" | CODE_MODE_SUB_CALL => {
                 if let Some(call_id) = data["callId"].as_str() {
                     let call = call_of(data);
                     if let (Some(item), Some((index, _))) =
@@ -728,6 +760,27 @@ pub fn turns_from_events_with_streaming(
                         call_id,
                         &call,
                         Some(&outcome_of(data)),
+                        cwd,
+                        has_ui_meta(data),
+                    )
+                });
+                match (item, call_positions.remove(call_id), open) {
+                    (Some(item), Some((t_idx, i_idx)), _) => {
+                        turns[t_idx].items[i_idx] = item;
+                    }
+                    (Some(item), None, Some((index, _))) => {
+                        turns[index].items.push(item);
+                    }
+                    _ => {}
+                }
+            }
+            CODE_MODE_SUB_RESULT => {
+                let call_id = data["callId"].as_str().unwrap_or_default();
+                let item = calls.remove(call_id).and_then(|call| {
+                    tool_item_with_meta(
+                        call_id,
+                        &call,
+                        Some(&sub_outcome_of(data)),
                         cwd,
                         has_ui_meta(data),
                     )
@@ -852,6 +905,7 @@ impl SessionNotifier {
         let data = &event["data"];
         match event["type"].as_str()? {
             "tool/result" => data["message"]["toolCallId"].as_str().map(str::to_owned),
+            CODE_MODE_SUB_RESULT => data["callId"].as_str().map(str::to_owned),
             "approval/decided" => self.asked.get(data["id"].as_str()?).cloned(),
             _ => None,
         }
@@ -965,6 +1019,50 @@ impl SessionNotifier {
                         call_id,
                         &call,
                         Some(&outcome_of(data)),
+                        &self.cwd,
+                        has_ui_meta(data),
+                    )
+                }) {
+                    notifications.push((
+                        "item/completed",
+                        with_seq(
+                            json!({ "threadId": thread_id, "turnId": turn_id, "item": item }),
+                            event,
+                        ),
+                    ));
+                }
+            }
+            CODE_MODE_SUB_CALL => {
+                // 插件记录不带 turn 字段，归入当前进行中的 turn；若显式带了则必须匹配
+                if self.turn.is_none() || turn.is_some_and(|t| Some(t) != self.turn) {
+                    return notifications;
+                }
+                self.track(event);
+                let call_id = data["callId"].as_str().unwrap_or_default();
+                let turn_id = self.turn_id().expect("in a turn");
+                if let Some(item) = tool_item(call_id, &call_of(data), None, &self.cwd) {
+                    notifications.push((
+                        "item/started",
+                        with_seq(
+                            json!({ "threadId": thread_id, "turnId": turn_id, "item": item }),
+                            event,
+                        ),
+                    ));
+                }
+            }
+            CODE_MODE_SUB_RESULT => {
+                if self.turn.is_none() || turn.is_some_and(|t| Some(t) != self.turn) {
+                    return notifications;
+                }
+                let call_id = data["callId"].as_str().unwrap_or_default();
+                let call = self.calls.get(call_id).cloned();
+                self.track(event);
+                let turn_id = self.turn_id().expect("in a turn");
+                if let Some(item) = call.and_then(|call| {
+                    tool_item_with_meta(
+                        call_id,
+                        &call,
+                        Some(&sub_outcome_of(data)),
                         &self.cwd,
                         has_ui_meta(data),
                     )
@@ -1103,13 +1201,18 @@ impl SessionNotifier {
                     self.turn = None;
                 }
             }
-            "tool/call" => {
+            "tool/call" | CODE_MODE_SUB_CALL => {
                 if let Some(call_id) = data["callId"].as_str() {
                     self.calls.insert(call_id.to_owned(), call_of(data));
                 }
             }
             "tool/result" => {
                 if let Some(call_id) = data["message"]["toolCallId"].as_str() {
+                    self.calls.remove(call_id);
+                }
+            }
+            CODE_MODE_SUB_RESULT => {
+                if let Some(call_id) = data["callId"].as_str() {
                     self.calls.remove(call_id);
                 }
             }
