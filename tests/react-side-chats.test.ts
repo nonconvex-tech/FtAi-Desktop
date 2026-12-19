@@ -161,16 +161,25 @@ it('侧聊已有资源保持归属，MCP/浏览器打开时用显式会话替换
   expect(f.app.mcpApps.store.getState().entries.size).toBe(0)
 })
 
-it('主工作区接替保留来自侧聊的子 Agent内容面板，不重新订阅 child', async () => {
-  const f = await fixture(); await f.chats.open('a'); const id = f.chats.selected('a')!.sessionId!, released = vi.fn()
-  f.app.workspace.updateMessages(id, () => [{ id: 'side-child', sessionId: id, role: 'assistant', content: '', status: 'done', createdAt: 1, blocks: [{ type: 'subagent', sessionId: 'child', label: 'side child' }] }])
-  f.services.subAgent.watchSession.mockReturnValueOnce(released)
-  expect(f.app.subAgents.open({ parentId: 'a', sessionId: 'child', cwd: '/tmp', label: 'side child' })).toBe(true)
+it('主工作区接替后仍从侧聊读取它自己委派的任务，不能改用主会话的归属', async () => {
+  const f = await fixture()
+  await f.chats.open('a')
+  const sideChatId = f.chats.selected('a')!.sessionId!
+  const task = { id: 'child', label: 'side child', groupId: 'g', runId: 'r', state: 'completed' as const, startedAt: 1, controllable: false }
+  f.app.workspace.updateMessages(sideChatId, () => [{ id: 'side-child', sessionId: sideChatId, role: 'assistant', content: '', status: 'done', createdAt: 1, blocks: [{ type: 'subagent', sessionId: task.id, label: task.label }] }])
+  f.services.subAgent.watchWork.mockImplementation((id, publish) => {
+    publish({ tasks: id === sideChatId ? [task] : [], jobs: [], paused: false, blocked: false })
+    return () => {}
+  })
+  f.services.subAgent.watchSession.mockImplementation((id, _cwd, handlers, owner) => {
+    handlers.messages([{ id: 'result', sessionId: id, role: 'assistant', content: owner ?? '', status: 'done', createdAt: 2 }])
+    return () => {}
+  })
+  f.app.subAgents.open({ parentId: 'a', sideChatId, sessionId: task.id, cwd: '/tmp', label: task.label })
+  expect(f.app.subAgents.store.getState().panel?.messages[0]?.content).toBe(sideChatId)
   f.main.set('new-main', hostSession('new-main')); f.emit()
   expect(await f.app.replacements.replace('a', 'new-main')).toBe(true)
-  expect(f.app.subAgents.store.getState().panel?.parentId).toBe('new-main')
-  expect(released).not.toHaveBeenCalled()
-  expect(f.services.subAgent.watchSession).toHaveBeenCalledTimes(1)
+  expect(f.app.subAgents.store.getState().panel).toMatchObject({ parentId: 'new-main', sideChatId, messages: [{ content: sideChatId }] })
 })
 
 it('启动只清理首份目录里的遗留侧聊，失败不阻塞主界面，后来的未知侧聊不消费', async () => {

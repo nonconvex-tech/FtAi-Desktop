@@ -170,6 +170,7 @@ impl Engine {
                     state.header.cwd.as_deref(),
                     self.default_cwd(),
                     &state.events,
+                    &self.managed_worktree_roots,
                 ),
                 crate::engine::open_turn(&state.events).is_some(),
             )

@@ -676,6 +676,8 @@ import { Button, Dialog, DialogContent, useShellNotice, useWorkspace } from '@ft
 
 这个入口只包含类型声明，运行时使用应用自身的实现，所以要在 `ftai.client.external` 中声明 `@ftai/client-app`。所有以 `use` 开头的 API 都是 hook，只能在组件中调用。完整列表见[应用组件与 API](./reference/app-api.md)。
 
+简短说明用 `Tooltip`，提示内容默认不接收指针事件。需要把鼠标移入浮层查看详情时用 `HoverCard`，需要操作按钮或链接时用 `Popover`。见[弹出层和提示](./reference/app-api.md#弹出层和提示)。
+
 应用的 store、服务层和领域模型不对插件开放，用户身份、账号信息和会改变应用状态的操作也不开放。
 
 ## 插件停用时界面如何变化

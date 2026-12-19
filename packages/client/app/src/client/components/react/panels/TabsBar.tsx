@@ -17,7 +17,7 @@ import {
   IconX,
   IconWorldMap,
   IconMessageCirclePlus, IconMessages,
-  IconRobotFace,
+  IconRobotFace, IconTerminal2,
   IconAppWindow, IconFileText, IconGitCompare
 } from '@tabler/icons-react'
 import type { FeatureIcon } from '@ftai/plugin-sdk/features'
@@ -370,6 +370,7 @@ export const TabsBar = memo(function TabsBar({ mainTab }: { mainTab?: WorkspaceV
       return (
         app.mcpApps.store.getState().entries.get(tab.key)?.item.tool ?? t('sidePanel.tabs.mcpApp')
       )
+    if (tab.kind === 'job') return tab.label
     if (tab.kind === 'subAgent') return tab.label || t('sidePanel.tabs.subAgent')
     if (tab.kind === 'sideChat') return sideChatTabTitle(tab.id) || t('sidePanel.tabs.sideChat')
     // 空文件标签（尚未选择文件）
@@ -378,7 +379,7 @@ export const TabsBar = memo(function TabsBar({ mainTab }: { mainTab?: WorkspaceV
   /** 悬停提示只给标签名之外的信息：文件给工作区内完整路径；浏览器的地址栏常驻显示地址，不重复弹。 */
   function tooltip(tab: PanelTab): string | undefined {
     if ('registration' in tab) return tab.registration.feature.sidePanelTab?.tooltip?.(featureTabValue(tab))
-    if (tab.kind === 'subAgent') return tab.label
+    if (tab.kind === 'subAgent' || tab.kind === 'job') return tab.label
     if (tab.kind === 'sideChat') return sideChatTabTitle(tab.id) || undefined
     if (tab.kind === 'mcpApp') return app.mcpApps.store.getState().entries.get(tab.key)?.item.resourceUri
     if (tab.kind !== 'file' || !tab.path) return undefined
@@ -832,6 +833,7 @@ function TabIcon({ tab, dimmed }: { tab: PanelTab; dimmed: boolean }) {
     return <Icon className={cn('size-4 shrink-0', dimmed && 'opacity-50')} />
   }
   if (tab.kind === 'review') return <IconGitCompare className="size-4 shrink-0" />
+  if (tab.kind === 'job') return <IconTerminal2 className="size-4 shrink-0" />
   if (tab.kind === 'subAgent') return <IconRobotFace className="size-4 shrink-0" />
   if (tab.kind === 'browser') return <BrowserTabIcon id={tab.id} />
   if (tab.kind === 'mcpApp') return <IconAppWindow className="size-4 shrink-0" />

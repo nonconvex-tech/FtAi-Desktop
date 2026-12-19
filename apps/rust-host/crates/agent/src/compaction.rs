@@ -1,9 +1,7 @@
-//! 上下文压缩（0.12 的 `compaction-basic`，组合包没有改它的配置）：会话逼近模型的上下文上限时，把最早的一段
-//! 历史换成模型写的摘要，近期的逐字保留。三个入口：
+//! 上下文压缩：主请求、溢出恢复及手动命令共用交付保护和历史引文。
 //!
-//! - 每步开始前（0.12 里是 `agent/pre-step` 的监听者，在其他监听者之前动日志）：计量（[`crate::meter`]）超过阈值时，
-//!   先修剪超大的工具结果，仍超过再摘要，摘要后仍超过再试一次；失败只记日志，这一步照常继续。
-//! - 请求被确认超出上下文窗口（`CONTEXT_WINDOW_EXCEEDED`）：不看阈值与保留，做一次最大的压缩，表层变了就重发这次请求。
+//! - 普通请求在输入准入、路由与工具确定后计量。只裁剪可取回的已交付结果，仍不足时再摘要。
+//! - 主请求被确认超窗时放宽近期保留，保留未交付组与用户输入，重建后有净收益才重发一次。
 //! - 手动 `/compact`（[`compact_now`]）：空闲时压缩一次，阈值以下也压。
 //! - TS 插件（服务 `compaction`）：同上两条路，不写命令事件。
 //!
@@ -12,7 +10,11 @@
 //! 配置照组合包）是 `compaction/prune` 加替换原结果的 `tool/result`，不请求模型。
 //!
 //! 摘要请求复用会话自己的前缀：开头的系统提示、请求头里的工具、被压缩的那段消息，最后一条用户消息是压缩指令，
-//! 服务端的前缀缓存因此可以复用。目标模型是日志里最后一次请求的模型，输出上限 65536，推理强度用模型的默认档位。
+//! 服务端的前缀缓存因此可以复用。自动摘要使用本次请求路由，手动摘要使用当前选择，受限订阅沿用固定授权。
+
+pub(crate) mod delivery;
+mod retention;
+mod state;
 
 use std::sync::{Arc, Weak};
 use std::time::Duration;
@@ -49,8 +51,6 @@ const RETAIN_RATIO: f64 = 0.16;
 const HEADROOM_TOKENS: i64 = 65_536;
 /// 摘要请求的输出上限（没有配置时跟随余量）。
 const SUMMARY_MAX_TOKENS: u32 = 65_536;
-/// 摘要后压力仍高于阈值时再压的次数。
-const COMPACTION_RETRIES: u32 = 1;
 /// 一次压缩里 `compaction/summary-error` 的监听者最多让摘要重试几次：它总是回 true 时不能空转下去。
 const MAX_SUMMARY_RECOVERIES: u32 = 3;
 /// 确认溢出后压缩重试的次数（每次成功的回复后清零）。
@@ -286,33 +286,7 @@ fn routed_target(events: &[Event]) -> Option<(String, String)> {
     Some((provider.to_owned(), model.to_owned()))
 }
 
-/// 一个事件让未答的工具调用数变化多少：回复里每个工具调用加一，每个结果减一。
-fn tool_delta(event: &Event) -> i64 {
-    match event.kind.as_str() {
-        "assistant/message" => event.data["message"]["content"]
-            .as_array()
-            .map_or(0, |blocks| {
-                blocks
-                    .iter()
-                    .filter(|block| block["type"] == "tool-call")
-                    .count() as i64
-            }),
-        "tool/result" => -1,
-        _ => 0,
-    }
-}
-
-/// 表层上每个切口有没有未答的工具调用跨过（0.12 的 `compaction` 的 tool-pairing）：`cuts[i]` 是第 i 个节点之前的切口，
-/// 最后一个是末尾之后。压缩的范围两端都要落在平衡的切口上，工具调用与结果不能分开。
-fn balanced_cuts(events: &[Event], nodes: &[meter::PricedNode]) -> Vec<bool> {
-    let mut open = 0;
-    let mut cuts = vec![true];
-    for node in nodes {
-        open += tool_delta(&events[node.seq as usize]);
-        cuts.push(open == 0);
-    }
-    cuts
-}
+use delivery::cuts as balanced_cuts;
 
 /// 下一段要压缩的范围（节点位置，含两端；0.12 的 selectCompactableRange）：从开头的系统提示之后起，从末尾往前保留
 /// 估算至少 `retain` 的节点，再往前退到平衡的切口。没有可压的返回 None。
@@ -333,6 +307,23 @@ fn select_range(
         keep_from = index;
         if accumulated >= retain {
             break;
+        }
+    }
+    // 新输入之后可能紧跟工作区说明、时间或环境。首次请求和同一步溢出重发都要保留原始消息和附件，
+    // 不能仅把末条辅助消息留在尾部，把真正的提问转成交接引文。
+    for (index, node) in nodes.iter().enumerate().rev() {
+        let e = &events[node.seq as usize];
+        if e.kind == "assistant/message" && e.data["interrupted"] != true {
+            break;
+        }
+        if e.kind == "user/message"
+            && e.surface_op == Some(SurfaceOp::Append)
+            && matches!(
+                e.data["source"]["kind"].as_str(),
+                Some("user" | "agent-message" | "goal")
+            )
+        {
+            keep_from = keep_from.min(index);
         }
     }
     let cuts = balanced_cuts(events, nodes);
@@ -489,23 +480,150 @@ fn prune_content(blocks: &[Value]) -> Option<Vec<Value>> {
     Some(pruned)
 }
 
-/// 修剪表层上全部超大的工具结果（0.12 的 pruneSession）：每个先记 `compaction/prune`（被替换节点的估算，供用量投影
-/// 扣减），紧接着记替换它的 `tool/result`（事件的其余字段不变）。返回修剪了几个。
-fn prune(session: &LiveSession) -> anyhow::Result<usize> {
-    let events = session.model_events();
-    let mut records = Vec::new();
-    for index in context::surface(&events) {
-        let event = &events[index];
-        if event.kind != "tool/result" {
-            continue;
+/// 记录基于哪一版日志与插件表生成候选。日志只追加，投影改写、权限、模型或 Goal 更新都使候选作废。
+/// 允许队列在手动维护期间变化，它不会改变已准入的模型历史。
+#[derive(Clone, Copy)]
+struct Revision {
+    next: usize,
+    generation: u64,
+}
+
+impl Revision {
+    fn snapshot(engine: &Engine, session: &LiveSession) -> Result<(Vec<Event>, Self), Failure> {
+        let (events, generation) = session
+            .compact_snapshot(engine.message_projections())
+            .ok_or_else(|| {
+                Failure::Changed("Compaction requires a current message projection.".into())
+            })?;
+        let next = events.len();
+        Ok((events, Self { next, generation }))
+    }
+
+    fn check(&self, engine: &Engine, events: &[Event], id: Option<&str>) -> Result<(), Failure> {
+        let valid = events.get(self.next..).is_some_and(|tail| {
+            tail.iter().all(|event| {
+                event.kind == "agent/inbox/spliced"
+                    || (event.kind == "compaction/start"
+                        && id.is_some()
+                        && event.data["compactionId"].as_str() == id)
+            })
+        });
+        if !valid || self.generation != engine.message_projections().generation() {
+            return Err(Failure::Changed(
+                "Conversation changed during compaction.".into(),
+            ));
         }
-        let original = &event.data["message"];
-        let blocks = original["content"]
+        Ok(())
+    }
+}
+
+/// read 的 offset 按行计数。单行 JSON 超长时改存可逆的分片，避免副本中段仍被行宽上限挡住。
+/// 每个字符的 JSON 转义至多 6 个 UTF-16 单元，另给两侧引号留位。
+fn paged_text(text: String) -> (String, &'static str) {
+    use crate::fs::tools::READ_MAX_LINE_LENGTH;
+    if text
+        .lines()
+        .all(|line| line.encode_utf16().count() <= READ_MAX_LINE_LENGTH)
+    {
+        return (text, "");
+    }
+    let mut output = String::new();
+    let mut part = String::new();
+    for (i, ch) in text.chars().enumerate() {
+        if i > 0 && i % ((READ_MAX_LINE_LENGTH - 2) / 6) == 0 {
+            output.push_str(&json!(part).to_string());
+            output.push('\n');
+            part.clear();
+        }
+        part.push(ch);
+    }
+    output.push_str(&json!(part).to_string());
+    (
+        output,
+        " Each line is a JSON string. Decode and join in order without separators.",
+    )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pruning {
+    Pressure,
+    Overflow,
+    /// 服务端已拒绝，且正常裁剪和摘要都无空间可释放。
+    LastResort,
+}
+
+/// 先预演，只有能单靠裁剪解除压力，或超窗时需要救回空间，才写替换记录。摘要优先读未裁剪的证据。
+async fn prune(
+    engine: &Engine,
+    session: &LiveSession,
+    needed: u64,
+    mode: Pruning,
+    cancel: &watch::Receiver<bool>,
+) -> Result<u64, Failure> {
+    let Some(store) = engine.ctx.get(crate::spill::SPILL) else {
+        return Ok(0);
+    };
+    let (events, revision) = Revision::snapshot(engine, session)?;
+    let attachments = engine.ctx.get(ATTACHMENTS);
+    let measurement = meter::measure_routed(&events, attachments.as_deref(), &engine.routes);
+    if !engine
+        .registry
+        .view(&session.id)
+        .iter()
+        .any(|tool| tool.schema.name == "read")
+    {
+        return Ok(0);
+    }
+    let mut candidates = Vec::new();
+    let mut potential = 0;
+    let overflow = mode != Pruning::Pressure;
+    for seq in delivery::candidates(&events, &measurement.nodes, mode == Pruning::LastResort) {
+        let event = &events[seq as usize];
+        let blocks = event.data["message"]["content"]
             .as_array()
             .map_or(&[][..], Vec::as_slice);
+        // 带图结果不能改变块下标，否则会丢失原先的图片卸载标记。
+        if blocks.iter().any(|block| block["type"] != "text") {
+            continue;
+        }
         let Some(content) = prune_content(blocks) else {
             continue;
         };
+        potential +=
+            meter::estimate_content(blocks).saturating_sub(meter::estimate_content(&content));
+        candidates.push((event, blocks, content));
+    }
+    // 单靠裁剪不可能解除压力时，直接对原始投影做摘要，不写无人可取的临时文件。
+    if !overflow && potential < needed {
+        return Ok(0);
+    }
+    let mut records = Vec::new();
+    let mut saved = 0;
+    for (event, blocks, mut content) in candidates {
+        if *cancel.borrow() {
+            return Err(Failure::Cancelled);
+        }
+        let original = &event.data["message"];
+        let full = blocks
+            .iter()
+            .filter_map(|block| block["text"].as_str())
+            .collect::<String>();
+        let (full, encoding) = paged_text(full);
+        let Ok(spill) = store.save_text(&session.id, "tool-result.txt", full).await else {
+            continue;
+        };
+        let omitted = code_points(blocks) - PRUNE_HEAD_CHARS - PRUNE_TAIL_CHARS;
+        let notice = format!(
+            "\n{omitted} characters omitted after the first {PRUNE_HEAD_CHARS}. Read the original tool output at {} with offset and limit before relying on the missing content.{encoding}",
+            spill.locator
+        );
+        content.push(json!({"type":"text", "text":notice}));
+        let gain =
+            meter::estimate_content(blocks).saturating_sub(meter::estimate_content(&content));
+        if gain == 0 {
+            continue;
+        }
+        saved += gain;
         records.push(Event::new(
             "compaction/prune",
             json!({
@@ -526,10 +644,22 @@ fn prune(session: &LiveSession) -> anyhow::Result<usize> {
             }
             .citing(vec![event.seq]),
         );
+        if saved >= needed {
+            break;
+        }
     }
-    let pruned = records.len() / 2;
-    session.record(records)?;
-    Ok(pruned)
+    if records.is_empty() || (!overflow && saved < needed) {
+        return Ok(0);
+    }
+    let mut locked = session.state.lock().unwrap();
+    revision.check(engine, &locked.events, None)?;
+    if *cancel.borrow() {
+        return Err(Failure::Cancelled);
+    }
+    session
+        .record_locked(&mut locked, records)
+        .map_err(Failure::Commit)?;
+    Ok(saved)
 }
 
 /// 摘要请求的结果（`compaction/summary` 的字段）。
@@ -630,22 +760,22 @@ async fn summarize(
     cancel: &mut watch::Receiver<bool>,
     subscription: Option<&Resolved>,
 ) -> Result<Summarized, Failure> {
-    let events = session.model_events();
+    let (events, _) = Revision::snapshot(engine, session)?;
     let nodes = summary_nodes(&events, &prepared.measurement, &prepared.shadowed);
     // 手动或同一轮的摘要沿用用户授权。上一次请求头可能来自早先使用的其他计费来源。
-    let (provider, model) = subscription.map(|route| (route.provider.clone(), route.model.id.clone()))
-        .or_else(|| routed_target(&events)).or_else(|| {
-            let selection = events
-                .iter()
-                .rev()
-                .find(|event| event.kind == "model/selection")?;
-            let provider = selection.data["provider"].as_str()?;
-            let model = selection.data["model"].as_str()?;
-            Some((provider.to_owned(), model.to_owned()))
-        })
-        .ok_or_else(|| {
-            Failure::Other("no provider/model available for summarization: set both BasicCompactionConfig summarization fields, route one request, or set both AgentOptions fields".into())
-        })?;
+    let target = if let Some(route) = subscription {
+        Some((route.provider.clone(), route.model.id.clone()))
+    } else if entry_state(&events).0.is_none() {
+        // 手动压缩时可能刚在界面切换过模型，不能回落到上一次请求的计费来源。
+        let current = engine.request_proposal(session);
+        (!current.provider.is_empty() && !current.model.is_empty())
+            .then_some((current.provider, current.model))
+    } else {
+        routed_target(&events)
+    };
+    let (provider, model) = target.ok_or_else(|| {
+        Failure::Other("No authorized provider and model are available for summarization.".into())
+    })?;
     let route = engine
         .routes
         .resolve_task(&provider, &model, subscription)
@@ -737,12 +867,25 @@ async fn request_summary(
 
 /// 模型的回复变成摘要：截断的、没有正文的不算。
 fn summarized(reply: Reply, provider: String, model: String) -> Result<Summarized, Failure> {
+    if reply.finish.is_none() {
+        return Err(Failure::Summary(
+            "Summarization stream ended without a finish event.".into(),
+        ));
+    }
     if reply.finish == Some(FinishReason::MaxTokens) {
         return Err(Failure::Summary(
             "summarization truncated at the token cap (incomplete checkpoint)".into(),
         ));
     }
     let raw_output = reply.content();
+    // 工具前言也有正文，但它不是一份完整摘要，不能拿它替换用户历史。
+    if reply.finish != Some(FinishReason::Stop)
+        || raw_output.iter().any(|block| block["type"] == "tool-call")
+    {
+        return Err(Failure::Summary(
+            "Summarization requested a tool instead of completing the checkpoint.".into(),
+        ));
+    }
     let summary: Vec<Value> = raw_output
         .iter()
         .filter(|block| block["type"] == "text")
@@ -766,11 +909,18 @@ fn summarized(reply: Reply, provider: String, model: String) -> Result<Summarize
 }
 
 /// 检查点：开头的说明与标签框住摘要（0.12 的 frameSummary），来源标明是哪一次压缩。
-fn checkpoint(summary: &[Value], compaction_id: &str, command: Option<&str>) -> Value {
+fn checkpoint(
+    summary: &[Value],
+    quotes: &[Value],
+    compaction_id: &str,
+    command: Option<&str>,
+) -> Value {
     let mut content = vec![
         json!({ "type": "text", "text": format!("{CHECKPOINT_PREAMBLE}\n\n{SUMMARY_OPEN_TAG}") }),
     ];
     content.extend(summary.iter().cloned());
+    // 顺序固定，后续压缩通过摘要事件的正文长度识别宿主引文，不从模型文本解析授权。
+    content.extend(quotes.iter().cloned());
     content.push(json!({ "type": "text", "text": SUMMARY_CLOSE_TAG }));
     let mut source = json!({ "kind": "compact-checkpoint", "compactionId": compaction_id });
     if let Some(command) = command {
@@ -789,6 +939,8 @@ enum Owner<'a> {
 
 /// 定下要压缩的节点与它们的计价（0.12 的 prepareCompaction）。补救之后要重算：卸载图片与插件的改动都会改变计价。
 struct Prepared {
+    revision: Revision,
+    quotes: Vec<Value>,
     measurement: Measurement,
     selected: Vec<meter::PricedNode>,
     shadowed: Vec<u64>,
@@ -804,13 +956,18 @@ fn prepare(
     end: u64,
 ) -> Result<Prepared, Failure> {
     let attachments = engine.ctx.get(ATTACHMENTS);
-    let events = session.model_events();
+    let (events, revision) = Revision::snapshot(engine, session)?;
     let measurement = meter::measure_routed(&events, attachments.as_deref(), &engine.routes);
     let (start_index, end_index) =
         validate(&events, &measurement, start, end).map_err(Failure::Other)?;
     let selected = measurement.nodes[start_index..=end_index].to_vec();
+    let shadowed: Vec<_> = selected.iter().map(|node| node.seq).collect();
+    let mut quotes = retention::retained(&events, &shadowed);
+    quotes.extend(retention::handles(&events, &shadowed, &quotes));
     Ok(Prepared {
-        shadowed: selected.iter().map(|node| node.seq).collect(),
+        revision,
+        quotes,
+        shadowed,
         shadowed_tokens: selected.iter().map(|node| node.heuristic_tokens).sum(),
         shadowed_route_tokens: selected.iter().map(|node| node.tokens).sum(),
         selected,
@@ -912,6 +1069,49 @@ async fn wait_for_retry(
     or_cancelled(cancel, wait).await.ok_or(Failure::Cancelled)
 }
 
+/// 摘要自身超窗时，仅重试一次更短的连续前缀。按估算量找最接近一半的完整切口，
+/// 无论摘要是否成功，原范围的其余部分都不能被替换。
+fn shorter_end(events: &[Event], prepared: &Prepared) -> Option<u64> {
+    let nodes = &prepared.selected;
+    let cuts = balanced_cuts(events, nodes);
+    let mut sum = 0;
+    nodes
+        .iter()
+        .take(nodes.len().saturating_sub(1))
+        .enumerate()
+        .filter_map(|(i, node)| {
+            sum += node.tokens;
+            cuts[i + 1].then_some((sum.abs_diff(prepared.shadowed_route_tokens / 2), node.seq))
+        })
+        .min_by_key(|&(distance, _)| distance)
+        .map(|(_, seq)| seq)
+}
+
+/// 估算恢复后必然要重发的运行环境与工作区基线，不能靠删掉随后就要补回的消息制造虚假收益。
+fn restore_cost(events: &[Event], prepared: &Prepared) -> u64 {
+    let mut runtime = None;
+    let mut baseline = None;
+    for node in &prepared.measurement.nodes {
+        let event = &events[node.seq as usize];
+        if event.kind != "user/message" {
+            continue;
+        }
+        let source = &event.data["source"];
+        if source["kind"] == crate::prompt::RUNTIME_CONTEXT {
+            runtime = Some(node);
+        }
+        if source["kind"] == crate::instructions::KIND && source["baseline"] == true {
+            baseline = Some(node);
+        }
+    }
+    [runtime, baseline]
+        .into_iter()
+        .flatten()
+        .filter(|n| prepared.shadowed.contains(&n.seq))
+        .map(|n| n.tokens)
+        .sum()
+}
+
 /// 压缩一段表层（按事件 seq 给出两端，含两端；0.12 的 compactSurfaceRegion）。先记 `compaction/start` 持锁，再请求
 /// 摘要；摘要回来后核对没有变（自动的要求整个表层不变，手动的只要求被压缩的那段不变），再记摘要、检查点与
 /// `compaction/end`。之后的任何失败都记一次带错误的 `compaction/end`。
@@ -923,9 +1123,11 @@ async fn compact_region(
     owner: Owner<'_>,
     cancel: &mut watch::Receiver<bool>,
     subscription: Option<&Resolved>,
-) -> Result<Compacted, Failure> {
+) -> Result<Option<Compacted>, Failure> {
+    let mut end = end;
     let mut prepared = prepare(engine, session, start, end)?;
-    let (open_turn, locked) = entry_state(&session.model_events());
+    let (events, _) = Revision::snapshot(engine, session)?;
+    let (open_turn, locked) = entry_state(&events);
     if locked {
         return Err(busy("compaction"));
     }
@@ -945,25 +1147,64 @@ async fn compact_region(
             (Value::Null, command)
         }
     };
+    // 先按空摘要算最乐观的收益。仅剩上一份检查点或用户原话已占满范围时，没必要再付一次摘要费。
+    let cost = meter::estimate_message(&checkpoint(&[], &prepared.quotes, "", command))
+        + restore_cost(&events, &prepared);
+    if cost >= prepared.shadowed_route_tokens
+        || (prepared.shadowed.len() == 1
+            && events[start as usize].data["source"]["kind"] == "compact-checkpoint")
+    {
+        return Ok(None);
+    }
+    // 只跟踪候选前缀；尾部时间更新和重试编号不会让同一份无效摘要反复触发。
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(
+        meter::latest_header(&events)
+            .unwrap_or_default()
+            .to_string(),
+    );
+    hash.update(serde_json::to_vec(&prepared.quotes).expect("JSON blocks"));
+    for seq in &prepared.shadowed {
+        hash.update(events[*seq as usize].to_line());
+    }
+    let fingerprint: [u8; 32] = hash.finalize().into();
+    drop(events);
     let compaction_id = uuid();
     let mut lifecycle = json!({ "compactionId": compaction_id });
     if let Some(command) = command {
         lifecycle["sourceCommandId"] = command.into();
     }
     lifecycle["turn"] = turn;
-    let started = session
-        .record_one(Event::new("compaction/start", lifecycle.clone()))
-        .map_err(Failure::Commit)?;
+    let started = {
+        let mut locked = session.state.lock().unwrap();
+        prepared.revision.check(engine, &locked.events, None)?;
+        if matches!(owner, Owner::Turn(_)) && locked.unprofitable_prefix == Some(fingerprint) {
+            return Ok(None);
+        }
+        if *cancel.borrow() {
+            return Err(Failure::Cancelled);
+        }
+        session
+            .record_locked(
+                &mut locked,
+                vec![Event::new("compaction/start", lifecycle.clone())],
+            )
+            .map_err(Failure::Commit)?
+            .remove(0)
+    };
 
     let outcome = async {
         let mut recoveries = 0;
         // 普通轮次重试会撤销对应步骤的流式输出，摘要不属于该步骤。只复用退避策略，
         // 在同一对 start/end 内重试；插件修复不消耗也不重置这一段的网络重试次数。
         let mut retried = 0;
+        let mut reduced = false;
         let summarized = loop {
             if *cancel.borrow() {
                 return Err(Failure::Cancelled);
             }
+            prepared.revision.check(engine, &session.state.lock().unwrap().events, Some(&compaction_id))?;
             match summarize(engine, session, &prepared, retried, cancel, subscription).await {
                 Ok(summarized) => break summarized,
                 Err(Failure::Cancelled) => return Err(Failure::Cancelled),
@@ -972,6 +1213,15 @@ async fn compact_region(
                     // 的几张，之后才问插件。补救写下的改动会改变计价，重新定下这段再请求一次（同 0.12）
                     let current = session.model_events();
                     stable(engine, owner, &prepared, start, end, &current)?;
+                    prepared.revision.check(engine, &current, Some(&compaction_id))?;
+                    if matches!(&failure, Failure::Request { error, .. } if error.code == ErrorCode::ContextWindowExceeded) {
+                        if reduced { return Err(failure); }
+                        let Some(shorter) = shorter_end(&current, &prepared) else {return Err(failure)};
+                        end = shorter;
+                        reduced = true;
+                        prepared = prepare(engine, session, start, end)?;
+                        continue;
+                    }
                     let offload = match &failure {
                         Failure::ImagesOverBudget { count, .. } => context::offload_oldest_images(
                             &current,
@@ -1000,16 +1250,31 @@ async fn compact_region(
                         stable(engine, owner, &prepared, start, end, &session.model_events())?;
                         continue;
                     }
+                    projected(engine, session, cancel).await?;
                     prepared = prepare(engine, session, start, end)?;
                 }
             }
         };
-        let message = checkpoint(&summarized.summary, &compaction_id, command);
-        let framed = meter::estimate_message(&message);
-        if framed >= prepared.shadowed_route_tokens {
+        let message = checkpoint(&summarized.summary, &prepared.quotes, &compaction_id, command);
+        let (mut preview, _) = Revision::snapshot(engine, session)?;
+        prepared.revision.check(engine, &preview, Some(&compaction_id))?;
+        let restore = restore_cost(&preview, &prepared);
+        // 先在副本上应用替换。状态提供方可能获取其它锁，不能在会话提交锁里调用。
+        let mut replacement = Event {
+            seq: preview.len() as u64,
+            surface_op: Some(SurfaceOp::Replace { start_seq: start, end_seq: end }),
+            ..Event::new("user/message", message)
+        };
+        preview.push(replacement.clone());
+        let resume = state::resume_state(engine, session, &preview);
+        // 同一路由按最终可见历史复算，包含文件句柄、图片占位和恢复内容，不能只比较摘要文本。
+        let after = meter::measure_routed(&preview, engine.ctx.get(ATTACHMENTS).as_deref(), &engine.routes)
+            .total_tokens + restore + resume.as_ref().map_or(0, meter::estimate_message);
+        drop(preview);
+        let before = prepared.measurement.total_tokens;
+        if after >= before {
             return Err(Failure::Summary(format!(
-                "summary is not smaller than the shadowed content ({framed} estimated framed tokens >= {})",
-                prepared.shadowed_route_tokens
+                "Compaction cannot free context after restoring required messages ({after} estimated tokens >= {before})."
             )));
         }
         if *cancel.borrow() {
@@ -1033,43 +1298,38 @@ async fn compact_region(
             record["usage"] = usage;
         }
         // 摘要与检查点紧挨着记（检查点引用摘要的 seq，用量投影按紧邻的前一条给替换定价）
-        let written = session
-            .record_at(|summary_seq| {
-                let mut sources = vec![started.seq, summary_seq];
-                sources.extend(prepared.shadowed.iter().copied());
-                let replacement = Event {
-                    surface_op: Some(SurfaceOp::Replace {
-                        start_seq: start,
-                        end_seq: end,
-                    }),
-                    ..Event::new("user/message", message)
-                }
-                .citing(sources);
-                vec![Event::new("compaction/summary", record), replacement]
-            })
-            .map_err(Failure::Commit)?;
-        Ok((written[0].seq, summarized.summary))
+        let mut locked = session.state.lock().unwrap();
+        prepared.revision.check(engine, &locked.events, Some(&compaction_id))?;
+        if *cancel.borrow() {return Err(Failure::Cancelled);}
+        let summary_seq = locked.events.len() as u64;
+        replacement.source_event_seqs = vec![started.seq, summary_seq];
+        replacement.source_event_seqs.extend_from_slice(&prepared.shadowed);
+        // 同一写批次收尾，计划回填必须在 end 之后，否则 Orchestrator 会误判为计划又被压掉。
+        let mut records = vec![Event::new("compaction/summary", record), replacement, Event::new("compaction/end", lifecycle.clone())];
+        if let Some(status) = resume {records.push(Event::surface("user/message",status));}
+        let written = session.record_locked(&mut locked, records).map_err(Failure::Commit)?;
+        Ok((written[0].seq, written[2].seq, summarized.summary))
     }
     .await;
 
     match outcome {
-        Ok((summary_seq, summary)) => {
-            let ended = session
-                .record_one(Event::new("compaction/end", lifecycle))
-                .map_err(Failure::Commit)?;
-            Ok(Compacted {
-                compaction_id,
-                command: command.map(str::to_owned),
-                start_seq: started.seq,
-                summary_seq,
-                end_seq: ended.seq,
-                summary,
-                range: (start, end),
-                shadowed: prepared.shadowed,
-                shadowed_tokens: prepared.shadowed_tokens,
-            })
-        }
+        Ok((summary_seq, end_seq, summary)) => Ok(Some(Compacted {
+            compaction_id,
+            command: command.map(str::to_owned),
+            start_seq: started.seq,
+            summary_seq,
+            end_seq,
+            summary,
+            range: (start, end),
+            shadowed: prepared.shadowed,
+            shadowed_tokens: prepared.shadowed_tokens,
+        })),
         Err(failure) => {
+            if matches!(failure, Failure::Summary(_))
+                || failure.code() == Some("CONTEXT_WINDOW_EXCEEDED")
+            {
+                session.state.lock().unwrap().unprofitable_prefix = Some(fingerprint);
+            }
             let mut closing = lifecycle;
             closing["error"] = failure.message().into();
             if let Some(code) = failure.event_code() {
@@ -1089,14 +1349,14 @@ async fn compact_region(
 /// 压缩为什么被触发。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Trigger {
-    /// 每步开始前的压力。
-    Pressure,
-    /// 请求被确认超出上下文窗口。
-    Overflow,
+    /// 本次选定的输出预算可能由插件单独指定，不在上次日志的请求头里。
+    Pressure(Option<u32>),
+    /// 本次请求已被服务端确认超窗，重建时仍使用同一输出预留。
+    Overflow(Option<u32>),
 }
 
-/// 按需压缩（0.12 的 compactIfNeeded）。压力：超过阈值先修剪，仍超过再摘要，摘要后仍超过再压一次，还超过算失败；
-/// 溢出：先修剪，再不看保留压一次最大的范围。没有压缩时返回 None。
+/// 自动压力和已确认溢出共用交付保护。软阈值只触发一次摘要，溢出时放宽普通尾部。
+/// 若仅靠可恢复的裁剪就能解除压力，不再向模型请求摘要。
 pub(crate) async fn compact_if_needed(
     engine: &Engine,
     session: &LiveSession,
@@ -1107,35 +1367,14 @@ pub(crate) async fn compact_if_needed(
 ) -> Result<Option<Compacted>, Failure> {
     let attachments = engine.ctx.get(ATTACHMENTS);
     projected(engine, session, cancel).await?;
-    let snapshot = || session.model_events();
-    let events = snapshot();
+    let (events, revision) = Revision::snapshot(engine, session)?;
     let Some((provider, model)) = subscription
         .map(|route| (route.provider.clone(), route.model.id.clone()))
         .or_else(|| routed_target(&events))
     else {
         return Ok(None);
     };
-    let commit = |error: anyhow::Error| Failure::Commit(error);
-    if trigger == Trigger::Overflow {
-        prune(session).map_err(commit)?;
-        let events = snapshot();
-        let measurement = meter::measure_routed(&events, attachments.as_deref(), &engine.routes);
-        let Some((from, to)) = select_range(&events, &measurement, 0) else {
-            return Ok(None);
-        };
-        let (start, end) = (measurement.nodes[from].seq, measurement.nodes[to].seq);
-        return compact_region(
-            engine,
-            session,
-            start,
-            end,
-            Owner::Turn(turn),
-            cancel,
-            subscription,
-        )
-        .await
-        .map(Some);
-    }
+    let overflow = matches!(trigger, Trigger::Overflow(_));
     let target = format!("{provider}/{model}");
     let route = engine
         .routes
@@ -1150,34 +1389,54 @@ pub(crate) async fn compact_if_needed(
     }
     // 输出预留：请求头显式给的上限，否则模型显式配置的，都没有时不预留
     let header = meter::latest_header(&events).unwrap_or_default();
-    let reserved = header["config"]["maxTokens"]
-        .as_u64()
-        .map(|tokens| tokens as u32)
+    let live_limit = match trigger {
+        Trigger::Pressure(limit) | Trigger::Overflow(limit) => limit,
+    };
+    let reserved = live_limit
+        .or_else(|| {
+            header["config"]["maxTokens"]
+                .as_u64()
+                .map(|tokens| tokens as u32)
+        })
         .or(route
             .model
             .reserve_output
             .then_some(route.model.max_output_tokens))
         .unwrap_or(0);
-    let spec = spec(&target, route.model.context_window, reserved)?;
-    if meter::measure_routed(&events, attachments.as_deref(), &engine.routes).total_tokens
-        < spec.threshold
-    {
+    let window = route.model.context_window;
+    let measurement = meter::measure_routed(&events, attachments.as_deref(), &engine.routes);
+    let budget = u64::from(window.saturating_sub(reserved));
+    let spec = if overflow {
+        Spec {
+            threshold: budget,
+            retain: 0,
+        }
+    } else {
+        match spec(&target, window, reserved) {
+            Ok(spec) => spec,
+            // 小窗口没有固定余量时，仍在接近硬容量时保护必需内容。
+            Err(_) if budget > 0 && measurement.total_tokens >= budget => Spec {
+                threshold: budget,
+                retain: 0,
+            },
+            Err(failure) => return Err(failure),
+        }
+    };
+    if !overflow && measurement.total_tokens < spec.threshold {
         return Ok(None);
     }
-    prune(session).map_err(commit)?;
-    let mut measurement =
-        meter::measure_routed(&snapshot(), attachments.as_deref(), &engine.routes);
-    if measurement.total_tokens < spec.threshold {
+    let needed = measurement.total_tokens.saturating_sub(spec.threshold) + 1;
+    // 已确认溢出时估算可能偏低，先对完整前缀做摘要。若先修剪，刚写入的替换尚未交付，
+    // 会把安全切点挡在很早的位置，白白耗掉唯一一次重发机会。
+    if !overflow && prune(engine, session, needed, Pruning::Pressure, cancel).await? > 0 {
         return Ok(None);
     }
-    let mut result = None;
-    for _ in 0..=COMPACTION_RETRIES {
-        let events = snapshot();
-        let Some((from, to)) = select_range(&events, &measurement, spec.retain) else {
-            return Ok(result);
-        };
+    let range = select_range(&events, &measurement, spec.retain);
+    drop(events);
+    revision.check(engine, &session.state.lock().unwrap().events, None)?;
+    if let Some((from, to)) = range {
         let (start, end) = (measurement.nodes[from].seq, measurement.nodes[to].seq);
-        let compacted = compact_region(
+        let result = compact_region(
             engine,
             session,
             start,
@@ -1187,18 +1446,44 @@ pub(crate) async fn compact_if_needed(
             subscription,
         )
         .await?;
-        measurement = meter::measure_routed(&snapshot(), attachments.as_deref(), &engine.routes);
-        if measurement.total_tokens < spec.threshold {
-            return Ok(Some(compacted));
+        if result.is_some() {
+            return Ok(result);
         }
-        result = Some(compacted);
     }
-    Err(Failure::Other(format!(
-        "compaction still above threshold after {} compaction attempts ({} estimated tokens >= threshold {})",
-        COMPACTION_RETRIES + 1,
-        measurement.total_tokens,
-        spec.threshold
-    )))
+    if overflow {
+        relieve_overflow(engine, session, needed, cancel).await?;
+    }
+    Ok(None)
+}
+
+async fn relieve_overflow(
+    engine: &Engine,
+    session: &LiveSession,
+    needed: u64,
+    cancel: &watch::Receiver<bool>,
+) -> Result<(), Failure> {
+    let saved = prune(engine, session, needed, Pruning::Overflow, cancel).await?;
+    // 只有真实超窗且旧历史无法释放足够空间时，才把未交付的大结果换成带明确缺口和完整副本的页。
+    if saved < needed {
+        prune(engine, session, needed - saved, Pruning::LastResort, cancel).await?;
+    }
+    Ok(())
+}
+
+/// 重建规则后仍有可估算的缺口。不会再次请求摘要，也不消耗额外主请求。
+pub(crate) async fn release_remaining_space(
+    engine: &Engine,
+    session: &LiveSession,
+    needed: u64,
+    cancel: &mut watch::Receiver<bool>,
+) {
+    if let Err(error) = relieve_overflow(engine, session, needed, cancel).await {
+        tracing::warn!(
+            session = session.id,
+            "overflow recovery could not release remaining space: {}",
+            error.message()
+        );
+    }
 }
 
 /// 插件的消息投影先追上日志：压缩读的是模型看到的那一份，算不出来时不压缩，不把原文写进摘要。
@@ -1214,12 +1499,12 @@ async fn projected(
     }
 }
 
-/// 每步开始前的压缩（0.12 里 `agent/pre-step` 的监听者）：失败只记日志，这一步照常继续；同一个模型的容量配置问题
-/// 只警告一次。
-pub(crate) async fn before_step(
+/// 本次输入与请求头已就绪，失败时保留对话。配置警告按模型去重。
+pub(crate) async fn before_send(
     engine: &Engine,
     session: &LiveSession,
     turn: u64,
+    max_tokens: Option<u32>,
     cancel: &mut watch::Receiver<bool>,
 ) {
     if *cancel.borrow() {
@@ -1230,7 +1515,7 @@ pub(crate) async fn before_step(
         engine,
         session,
         turn,
-        Trigger::Pressure,
+        Trigger::Pressure(max_tokens),
         cancel,
         subscription.as_deref(),
     )
@@ -1265,6 +1550,7 @@ pub(crate) async fn recover_overflow(
     engine: &Engine,
     session: &LiveSession,
     turn: u64,
+    max_tokens: Option<u32>,
     cancel: &mut watch::Receiver<bool>,
 ) -> bool {
     let generation = replace_generation(&session.state.lock().unwrap().events);
@@ -1274,7 +1560,7 @@ pub(crate) async fn recover_overflow(
         engine,
         session,
         turn,
-        Trigger::Overflow,
+        Trigger::Overflow(max_tokens),
         cancel,
         subscription.as_deref(),
     )
@@ -1337,7 +1623,7 @@ pub struct CommandOutcome {
 const BUSY_TEXT: &str = "Compaction is unavailable because this process has an active compaction, or the agent is not idle.";
 
 /// 手动 `/compact`（0.12 的 `command-compact` 加 `compaction-basic` 的 compactNow）：前后记 `command/run` 与
-/// `command/done`；会话空闲时占住它（期间的发送排进队列，结束后接着跑），压缩最早的一段，只留最后一个单元。
+/// `command/done`；会话空闲时占住它，保护末尾完整单元及尚未交付的输入，期间的发送排进队列。
 pub async fn compact_now(engine: &Arc<Engine>, session_id: &str) -> anyhow::Result<CommandOutcome> {
     let session = engine
         .session(session_id)?
@@ -1397,7 +1683,7 @@ pub(crate) fn finish_maintenance(engine: &Arc<Engine>, session: &Arc<LiveSession
     }
 }
 
-/// 压缩最早的一段，只留最后一个单元（0.12 的 compactNow 里占住会话之后的部分）。没有可压的历史时为 None。
+/// 手动触发不看软阈值。没有安全切口或没有可释放空间时返回 None。
 async fn compact_idle(
     engine: &Engine,
     session: &LiveSession,
@@ -1423,7 +1709,6 @@ async fn compact_idle(
         subscription,
     )
     .await
-    .map(Some)
 }
 
 /// 命令结果不透传服务商的响应体。界面按结构化字段翻译，文本供旧客户端和命令行诊断。
@@ -1591,8 +1876,8 @@ impl CompactionApi for Service {
             engine.ensure_external(&session)?;
             engine.open_for_writing(&session)?;
             let trigger = match trigger {
-                CompactionTrigger::Pressure => Trigger::Pressure,
-                CompactionTrigger::ContextOverflow => Trigger::Overflow,
+                CompactionTrigger::Pressure => Trigger::Pressure(None),
+                CompactionTrigger::ContextOverflow => Trigger::Overflow(None),
             };
             // 自动压缩属于开着的那一轮，这一轮取消时跟着停。没有开着的一轮时，真的要摘要就报 no open turn（同 0.12）
             let upstream = session.cancel_receiver();
@@ -1656,6 +1941,24 @@ mod tests {
             spec("p/m", 65_536, 0),
             Err(Failure::Config { .. })
         ));
+    }
+
+    #[test]
+    fn paged_spill_round_trips_long_json_through_the_read_line_limit() {
+        let original = format!(
+            "{}middle-4888{}",
+            "😀\"中".repeat(2000),
+            "\u{1}".repeat(2500)
+        );
+        let (stored, _) = paged_text(original.clone());
+        let restored = stored
+            .lines()
+            .map(|line| {
+                assert!(line.encode_utf16().count() <= crate::fs::tools::READ_MAX_LINE_LENGTH);
+                serde_json::from_str::<String>(line).unwrap()
+            })
+            .collect::<String>();
+        assert_eq!(restored, original);
     }
 
     #[test]

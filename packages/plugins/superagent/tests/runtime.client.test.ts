@@ -1,11 +1,32 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createRuntime, describeGit, sourceReady, visibleTickets, type HostPort } from '../src/client/react/runtime.ts'
-import type { SetupView, Snapshot, TicketView } from '../src/types.ts'
+import { createRuntime, RETRY_DELAYS, sidebarList, visibleTickets, type HostPort } from '../src/client/react/runtime.ts'
+import type { Snapshot, TicketView } from '../src/types.ts'
 
 const view = (id: string, status: TicketView['status']) => ({ id, status }) as TicketView
-const snapshot = (tickets: TicketView[]): Snapshot => ({ tickets, setup: { repos: [], hosts: [], feeds: [], inbox: '/inbox', mode: 'observe' } })
+const snapshot = (tickets: TicketView[]): Snapshot => ({ tickets, setup: { repos: [], hosts: [], feeds: [], mode: 'observe', active: true, today: { read: 0, picked: 0 }, lookback: false } })
 
 describe('界面运行时', () => {
+  it('状态流失败先自动重试，都失败了才给手动重试；旧订阅不再覆盖新状态', () => {
+    vi.useFakeTimers()
+    const runtime = createRuntime()
+    let push!: (value: Snapshot) => void, fail!: () => void
+    runtime.bindHost({ watch(update, failed) { push = update; fail = failed; return () => {} } } as HostPort)
+    const old = push
+    for (const delay of RETRY_DELAYS) {
+      fail()
+      expect(runtime.getSnapshot().retryWatch).toBeNull()
+      vi.advanceTimersByTime(delay)
+    }
+    fail()
+    runtime.getSnapshot().retryWatch!()
+    vi.useRealTimers()
+    const current = snapshot([view('a', 'queued')])
+    push(current)
+    old(snapshot([]))
+    expect(runtime.getSnapshot().snapshot).toBe(current)
+    expect(runtime.getSnapshot().retryWatch).toBeNull()
+  })
+
   it('状态变了通知订阅者；旧代的解绑不撤新代', () => {
     const changed = vi.fn()
     const runtime = createRuntime(changed)
@@ -46,12 +67,11 @@ describe('选中的工单', () => {
     expect(runtime.session()).toBeNull()
   })
 
-  it('已结束默认收起，分组可以来回折叠', () => {
+  it('已结束默认收起，可以来回折叠', () => {
     const runtime = createRuntime()
-    expect([...runtime.getSnapshot().collapsed]).toEqual(['ended'])
-    runtime.toggleGroup('ended')
-    runtime.toggleGroup('running')
-    expect([...runtime.getSnapshot().collapsed]).toEqual(['running'])
+    expect(runtime.getSnapshot().endedOpen).toBe(false)
+    runtime.toggleEnded()
+    expect(runtime.getSnapshot().endedOpen).toBe(true)
   })
 
   it('页内再点导航栏图标回到默认页；从别处打开页面不动选中', () => {
@@ -66,64 +86,34 @@ describe('选中的工单', () => {
   })
 })
 
-describe('筛选与搜索', () => {
+describe('列表与搜索', () => {
   const ticket = (id: string, source: 'chat' | 'git', title: string, author: string, judgment = '') =>
-    ({ id, status: 'waiting', title, judgment, origin: { source, author, title: 'thread', at: 0 } }) as TicketView
+    ({ id, status: 'waiting', title, judgment, updatedAt: 0, reportedAt: null, endedAt: null, origin: { source, author, title: 'thread', at: 0 } }) as TicketView
   const list = [ticket('a', 'chat', 'Draft a reply', 'Alice'), ticket('b', 'git', 'Fix pipeline', 'Bob', 'Rerun the flaky job')]
 
-  it('按分组与来源筛选，搜索标题、起因的人与「我会做」，不分大小写', () => {
-    const all = { group: 'all', source: 'all' } as const
-    expect(visibleTickets(list, { ...all, source: 'git' }, '').map(item => item.id)).toEqual(['b'])
-    expect(visibleTickets(list, all, 'alice').map(item => item.id)).toEqual(['a'])
-    expect(visibleTickets(list, all, ' FLAKY ').map(item => item.id)).toEqual(['b'])
-    expect(visibleTickets(list, { ...all, source: 'chat' }, 'flaky')).toEqual([])
-    // 分组与来源叠加
-    const more = [...list, { ...ticket('d', 'git', 'Suggest', 'Dan'), status: 'suggested' } as TicketView]
-    expect(visibleTickets(more, { group: 'needsMe', source: 'git' }, '').map(item => item.id)).toEqual(['b'])
-    expect(visibleTickets(more, { group: 'suggested', source: 'all' }, '').map(item => item.id)).toEqual(['d'])
+  it('搜索标题、起因的人与评估的打算，不分大小写', () => {
+    expect(visibleTickets(list, 'alice').map(item => item.id)).toEqual(['a'])
+    expect(visibleTickets(list, ' FLAKY ').map(item => item.id)).toEqual(['b'])
+    expect(visibleTickets(list, '').map(item => item.id)).toEqual(['a', 'b'])
   })
 
-  it('从通知或标题栏选中时，藏起来的工单清掉条件、展开它的分组；在左栏点行不动条件', () => {
+  it('等你回话的（含建议）在前、在做的在后，同类从新到旧；已结束另成一段按结束时间', () => {
+    const at = (id: string, status: TicketView['status'], updatedAt: number, extra: Partial<TicketView> = {}) => ({ ...ticket(id, 'chat', id, 'x'), status, updatedAt, ...extra }) as TicketView
+    const { open, ended } = sidebarList([at('run', 'running', 9), at('old', 'waiting', 1), at('sug', 'suggested', 5), at('new', 'ready', 2, { reportedAt: 8 }),
+      at('e1', 'done', 0, { endedAt: 3 }), at('e2', 'dismissed', 0, { endedAt: 7 })])
+    expect(open.map(item => item.id)).toEqual(['new', 'sug', 'old', 'run'])
+    expect(ended.map(item => item.id)).toEqual(['e2', 'e1'])
+  })
+
+  it('从通知或标题栏选中时，被搜索藏起来的清掉搜索词、已结束的展开；在左栏点行不动', () => {
     const runtime = createRuntime()
     let push!: (value: Snapshot) => void
     runtime.bindHost({ watch: (update: (value: Snapshot) => void) => { push = update; return () => {} } } as unknown as HostPort)
     push(snapshot([...list, { ...ticket('c', 'chat', 'Old', 'Carol'), status: 'done' }]))
-    runtime.setFilter({ source: 'git' })
-    runtime.setFilter({ group: 'needsMe' })
     runtime.setSearch('pipeline')
     runtime.select('a')
-    expect(runtime.getSnapshot()).toMatchObject({ selected: 'a', filter: { group: 'needsMe', source: 'git' }, search: 'pipeline' })
+    expect(runtime.getSnapshot()).toMatchObject({ selected: 'a', search: 'pipeline', endedOpen: false })
     runtime.select('c', true)
-    expect(runtime.getSnapshot()).toMatchObject({ selected: 'c', filter: { group: 'all', source: 'all' }, search: '' })
-    expect(runtime.getSnapshot().collapsed.has('ended')).toBe(false)
-  })
-})
-
-describe('配置状态', () => {
-  const feed = (id: string, enabled = true, available = true) => ({ id, name: id, builtin: id === 'inbox' || id === 'git', enabled, available, provider: null, options: [] })
-  const base: SetupView = { repos: [], hosts: [], feeds: [feed('git'), feed('inbox', false)], inbox: '/inbox', mode: 'observe' }
-  const ok = { host: 'gitlab.com', account: 'me', platform: 'gitlab' as const, source: 'token' as const, error: null }
-  const expired = { ...ok, account: null, source: null, error: 'unauthorized' as const }
-  const t = (key: string, values?: Record<string, unknown>) => values ? `${key} ${JSON.stringify(values)}` : key
-  const n = String
-
-  it('有一个连接正常的 Git 地址，或别的来源在并开着，就算能用', () => {
-    expect(sourceReady(base)).toBe(false)
-    expect(sourceReady({ ...base, repos: ['a'], hosts: [expired] })).toBe(false)
-    expect(sourceReady({ ...base, repos: ['a'], hosts: [expired, ok] })).toBe(true)
-    expect(sourceReady({ ...base, repos: ['a'], hosts: [ok], feeds: [feed('git', false)] })).toBe(false)
-    expect(sourceReady({ ...base, feeds: [feed('inbox')] })).toBe(true)
-    expect(sourceReady({ ...base, feeds: [feed('mail')] })).toBe(true)
-    // 提供它的插件关着（记得但不在）时不算，即使开关记着开
-    expect(sourceReady({ ...base, feeds: [feed('mail', true, false)] })).toBe(false)
-  })
-
-  it('连不上的地址提示出来，没选仓库时是未配置', () => {
-    expect(describeGit(base, t, n).tone).toBe('off')
-    expect(describeGit({ ...base, repos: ['a'], hosts: [ok] }, t, n).tone).toBe('ok')
-    expect(describeGit({ ...base, repos: ['a'], hosts: [ok], feeds: [] }, t, n).tone).toBe('off')
-    const broken = describeGit({ ...base, repos: ['a'], hosts: [ok, { ...expired, host: 'git.example.com' }] }, t, n)
-    expect(broken.tone).toBe('warn')
-    expect(broken.text).toContain('git.example.com')
+    expect(runtime.getSnapshot()).toMatchObject({ selected: 'c', search: '', endedOpen: true })
   })
 })

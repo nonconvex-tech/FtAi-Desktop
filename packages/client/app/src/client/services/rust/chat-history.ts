@@ -291,7 +291,8 @@ export function messagesFromSessionEvents(sessionId: string, cwd: string, events
         break;
       }
       case "tool/result": {
-        if (turn === undefined) break;
+        // 模型历史的裁剪副本不能覆盖原始卡片，尤其是跨轮、复用调用 ID 的情况。
+        if (turn === undefined || typeof event.surfaceOp === "object") break;
         const callId = event.data.message.toolCallId;
         const call = turn.calls.get(callId) ?? { name: "", args: "", startedAt: event.time };
         const message = assistantOf(turn, event);

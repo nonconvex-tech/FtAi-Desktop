@@ -61,13 +61,17 @@ export const TooltipTrigger = forwardRef<HTMLButtonElement, TriggerProps>(functi
 })
 
 export const TooltipContent = forwardRef<HTMLDivElement, ComponentPropsWithoutRef<typeof Primitive.Content>>(function TooltipContent(
-  { sideOffset = 4, collisionPadding = 8, className, ...props }, ref,
+  { sideOffset = 4, collisionPadding = 8, className, style, ...props }, ref,
 ) {
   const container = usePortalContainer()
+  // 入场动画会短暂盖住触发器，透明时也会抢走指针。用行内默认值避免被 Radix 在模态层写入的 auto 覆盖。
+  // 需要移入提示时，给 Tooltip 传 disableHoverableContent={false}，并将内容的 style.pointerEvents 设为 'auto'。
   return <Primitive.Portal container={container}>
-    <Primitive.Content {...props} ref={ref} sideOffset={sideOffset} collisionPadding={collisionPadding} className={cn(
-      // 不保留退出动画：Radix 1.4.1 的旧 Content 会监听全局开启事件，退出期重开会把自己立即关掉。
-      'surface-card glass-panel z-50 max-w-[min(15rem,calc(100vw-1rem))] overflow-hidden rounded-md px-2.5 py-1.5 text-xs text-popover-foreground [overflow-wrap:anywhere] animate-in fade-in-0 zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 motion-reduce:animate-none', className,
-    )} />
+    <Primitive.Content {...props} ref={ref} sideOffset={sideOffset} collisionPadding={collisionPadding}
+      style={{ pointerEvents: 'none', ...style }}
+      className={cn(
+        // 不保留退出动画：Radix 1.4.1 的旧 Content 会监听全局开启事件，退出期重开会把自己立即关掉。
+        'surface-card glass-panel z-50 max-w-[min(15rem,calc(100vw-1rem))] overflow-hidden rounded-md px-2.5 py-1.5 text-xs text-popover-foreground [overflow-wrap:anywhere] animate-in fade-in-0 zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 motion-reduce:animate-none', className,
+      )} />
   </Primitive.Portal>
 })

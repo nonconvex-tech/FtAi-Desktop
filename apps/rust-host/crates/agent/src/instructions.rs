@@ -23,7 +23,7 @@ use sha1::{Digest, Sha1};
 use crate::context;
 use crate::prompt::user_message_with;
 
-const KIND: &str = "agent-instructions";
+pub(crate) const KIND: &str = "agent-instructions";
 /// 一条消息的字节预算（组合包给 0.12 的 `agent-instructions` 的 maxBytes）。
 const MAX_BYTES: usize = 65_536;
 /// 单个说明文件的上限，超过的不读（0.12 的默认值）。
@@ -167,7 +167,27 @@ pub fn compose(
     let mut preparation = None;
     if !keep || excluded.is_none() {
         let replace = shown.is_some() && !keep;
-        let baseline = load_baseline(homes, &cwd, &root, replace);
+        // 压缩可能恰好吞掉基线、留下这一轮的增量说明。只补同一工作区缺失的文件，
+        // 不能用整份新基线再次发送已在尾部的更新；切换工作目录仍执行原有完整替换。
+        let surviving = if shown.is_none()
+            && visible
+                .iter()
+                .any(|message| message["source"]["kind"] == "compact-checkpoint")
+            && events
+                .iter()
+                .rev()
+                .find(|event| {
+                    event.kind == "user/message"
+                        && event.data["source"]["kind"] == KIND
+                        && event.data["source"]["baseline"] == true
+                })
+                .is_some_and(|event| event.data["source"]["baselineIdentity"] == identity.as_str())
+        {
+            effective_changes(&visible, &[])
+        } else {
+            IndexMap::new()
+        };
+        let baseline = load_baseline(homes, &cwd, &root, replace, &surviving);
         let (included, observed, deduped) = baseline
             .as_ref()
             .map_or((&[][..], &[][..], &[][..]), |set| {
@@ -387,7 +407,13 @@ struct Baseline {
 
 /// 找出并读出基线的各个文件（按路径去重，由宽到窄），去掉同组内容重复的，按预算渲染。没有文件时为 None，换基线时
 /// 例外：给一份「现在没有说明」的空基线，取代模型看到的旧基线。
-fn load_baseline(homes: &Homes, cwd: &Path, root: &Path, replace: bool) -> Option<Baseline> {
+fn load_baseline(
+    homes: &Homes,
+    cwd: &Path,
+    root: &Path,
+    replace: bool,
+    surviving: &IndexMap<String, Change>,
+) -> Option<Baseline> {
     let mut found: Vec<(PathBuf, String, u64)> = Vec::new();
     let mut add = |absolute: PathBuf, display: String| {
         if let Probe::Present(size) = probe(&absolute)
@@ -412,8 +438,19 @@ fn load_baseline(homes: &Homes, cwd: &Path, root: &Path, replace: bool) -> Optio
     let observed: Vec<File> = found
         .into_iter()
         .filter_map(|(absolute, display, size)| {
+            let content = read_bounded(&absolute, size)?;
+            if surviving
+                .get(&display_scope(&display))
+                .is_some_and(|previous| {
+                    previous.visible()
+                        && previous.path == display
+                        && previous.digest.as_deref() == Some(sha1_hex(&content).as_str())
+                })
+            {
+                return None;
+            }
             Some(File {
-                content: read_bounded(&absolute, size)?,
+                content,
                 absolute,
                 display,
             })

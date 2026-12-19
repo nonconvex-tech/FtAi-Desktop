@@ -122,6 +122,7 @@ pub fn is_user_operation_after_failure(event: &Event) -> bool {
     match event.kind.as_str() {
         "turn/start"
         | "agent/inbox/spliced"
+        | crate::wake::STATE
         | "model/selection"
         | "permission/preset"
         | "approval/policy"

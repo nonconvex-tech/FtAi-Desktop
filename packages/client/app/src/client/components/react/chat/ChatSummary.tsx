@@ -1,18 +1,18 @@
 import { createElement, useEffect, useRef, useState } from 'react'
 import { useStore } from 'zustand'
-import { IconChevronUp, IconDots, IconFolder, IconGitCompare, IconListDetails, IconRobotFace } from '@tabler/icons-react'
+import { IconFolder, IconGitCompare, IconListDetails } from '@tabler/icons-react'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useShell } from '@/composables/react/useShell'
+import { WorkSummary } from './WorkSummary'
 import { chatSummaryVisible, chatSummaryWorkspaceTitle } from '@/stores/react/chat-summary'
-import { CHAT_SUMMARY_ROWS, mergeSessionArtifacts, orderSubAgents, sessionTurnOutputs, turnOutputsKey } from '@/lib/chat-summary-items'
+import { CHAT_SUMMARY_ROWS, mergeSessionArtifacts, sessionTurnOutputs, turnOutputsKey } from '@/lib/chat-summary-items'
 import { isSidebarPreviewArtifactKind, type GeneratedArtifactCandidate } from '@/lib/generated-artifacts'
 import type { Session } from '@/types'
 import { Button } from '../ui/Button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import { ARTIFACT_ICONS, ArtifactOpenMenu } from './ArtifactOpen'
-import { ChatSummaryRow, ChatSummaryRowButton, ChatSummarySection } from './ChatSummaryParts'
-import { useOpenSubAgent, useSessionSubAgents } from './SubAgent'
+import { ChatSummaryRow, ChatSummaryRowButton, ChatSummarySection, ExpandRow } from './ChatSummaryParts'
 import { useChatFeatures } from './context'
 
 /** 顶栏的开关，按下态表示卡片正在显示。 */
@@ -59,30 +59,6 @@ function WorkspaceSection({ session }: { session: Session }) {
   </ChatSummarySection>
 }
 
-/** 区块末尾的「查看全部」与「收起」：子 Agent与产出的每一行就是全部内容，没有更多详情，所以在卡片里展开，不另开右栏。 */
-function ExpandRow({ expanded, onToggle }: { expanded: boolean; onToggle(): void }) {
-  const { t } = useCoreMessages()
-  return <ChatSummaryRowButton icon={expanded ? IconChevronUp : IconDots} label={t(expanded ? 'chat.summary.showLess' : 'chat.summary.showAll')} aria-expanded={expanded} onClick={onToggle} />
-}
-
-/**
- * 这次对话派出的子 Agent：进行中的在前，各自新派出的在前；点一行打开它的会话。状态与轨迹里的委派行共用订阅。
- * 子 agent 取自消息里宿主记下的 subagent 记录，侧边对话派出的不在这里（它们在侧边对话自己的轨迹里）。
- */
-function SubAgentsSection({ session }: { session: Session }) {
-  const { t, n } = useCoreMessages(), open = useOpenSubAgent(), { agents, status } = useSessionSubAgents(session.id)
-  const [expanded, setExpanded] = useState(false)
-  if (!agents.length) return null
-  const ordered = orderSubAgents(agents, id => status(id) === 'running')
-  return <ChatSummarySection title={t('chat.summary.subAgents')} count={n(agents.length)}>
-    {(expanded ? ordered : ordered.slice(0, CHAT_SUMMARY_ROWS)).map(agent => {
-      const name = agent.label || t('sidePanel.tabs.subAgent')
-      return <ChatSummaryRow key={agent.sessionId} icon={IconRobotFace} label={name} meta={t('chat.subAgent.status.'+status(agent.sessionId))} title={t('chat.subAgent.openSession', { name })} onClick={() => open({ sessionId: agent.sessionId, label: name, cwd: session.cwd ?? '' })} />
-    })}
-    {ordered.length > CHAT_SUMMARY_ROWS && <ExpandRow expanded={expanded} onToggle={() => setExpanded(!expanded)} />}
-  </ChatSummarySection>
-}
-
 /**
  * 这次对话的产出：回复下方各轮产物卡的合集，收录与打开方式都同产物卡（lib/generated-artifacts）。新的一轮在前，同一个文件只列一次；
  * 已删除的文件同产物卡一样不列。网站与文档点开「打开方式」菜单，其余文件在右栏的文件页打开；打不开时提示，不留在卡片上。
@@ -114,7 +90,7 @@ function OutputsSection({ session }: { session: Session }) {
   </ChatSummarySection>
 }
 
-/** 应用自己的区块依次是工作区、子 Agent与产出，插件的区块按注册顺序排在它们之后；区块没有内容时自己返回 null。换会话时整张重建（调用方按会话 id 给 key），不留上一个会话的状态。 */
+/** 应用自己的区块依次是工作区、子 Agent、后台命令与产出，插件的区块按注册顺序排在它们之后；区块没有内容时自己返回 null。换会话时整张重建（调用方按会话 id 给 key），不留上一个会话的状态。 */
 export function ChatSummaryCard({ session }: { session: Session }) {
   const { chatSummary } = useShell(), { t } = useCoreMessages(), host = useChatFeatures()
   const registrations = useStore(host.registry.store, state => state.registrations)
@@ -125,16 +101,23 @@ export function ChatSummaryCard({ session }: { session: Session }) {
     const pointer = (event: PointerEvent) => {
       const target = event.target as Element | null
       // 点开关由开关自己收起，这里再收一次会变成收起又打开
+      // 菜单、二级菜单和确认框通过 Portal 挂到卡片外。先处理上层交互，避免点菜单时卸载整张摘要。
+      if (target?.closest?.('[data-react-escape-layer]')) return
       if (!card.current?.contains(target) && !target?.closest?.('[data-chat-summary-toggle]')) chatSummary.closePeek()
     }
-    const key = (event: KeyboardEvent) => { if (event.key === 'Escape') chatSummary.closePeek() }
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || document.querySelector('[data-react-escape-layer][data-state="open"]')) return
+      // 收起窄屏摘要的这次 Esc 不应同时触发输入框的停止快捷键。
+      event.preventDefault()
+      chatSummary.closePeek()
+    }
     document.addEventListener('pointerdown', pointer, true)
     document.addEventListener('keydown', key)
     return () => { document.removeEventListener('pointerdown', pointer, true); document.removeEventListener('keydown', key) }
   }, [chatSummary, peek])
   return <aside ref={card} className="chat-summary-card" aria-label={t('chat.summary.label')}>
     <WorkspaceSection session={session} />
-    <SubAgentsSection session={session} />
+    <WorkSummary session={session} />
     <OutputsSection session={session} />
     {registrations.flatMap(({ feature, serial }) => feature.chatSummary ? [createElement(feature.chatSummary, { key: serial, sessionId: session.id })] : [])}
   </aside>

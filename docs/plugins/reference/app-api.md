@@ -81,7 +81,7 @@ import { Button, SettingsPage, useWorkspace } from '@ftai/plugin-sdk/app'
 | `HoverCardContent` | `side?`、`align?`、`sideOffset?`（默认 6）、`alignOffset?`、`collisionPadding?`（默认 8）                                                | 悬停详情浮卡内容区                            |
 | `Tooltip`        | 无                                                                                                                                       | 悬停提示的外层容器，应用已提供所需的 Provider |
 | `TooltipTrigger` | `asChild?`                                                                                                                               | 触发区域                                      |
-| `TooltipContent` | `side?`                                                                                                                                  | 提示内容                                      |
+| `TooltipContent` | `side?`                                                                                                                                  | 提示内容默认不接收指针事件；交互放在触发器上 |
 
 ```tsx
 <Tooltip>

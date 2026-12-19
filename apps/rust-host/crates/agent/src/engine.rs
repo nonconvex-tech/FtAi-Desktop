@@ -41,6 +41,7 @@ use crate::interactions::Interactions;
 use crate::permissions::{Permissions, SandboxMode};
 use crate::projection::{MessageProjections, Projected};
 use crate::registry::ToolRegistry;
+use crate::wake::{self, Admission};
 
 /// `session.follow` 的推送。
 #[derive(Debug, Clone, Serialize)]
@@ -119,6 +120,8 @@ pub(crate) struct SessionState {
     pub cancel_reason: Value,
     /// 待处理的输入，从日志折叠出来，随 `agent/inbox/spliced` 更新。
     pub inbox: Inbox,
+    /// 自动唤醒许可与去重记录，同收件箱一起在会话锁内折叠。
+    pub(crate) wake: wake::State,
     /// 只有宿主认可的输入才携带本次任务的订阅授权；历史、插件传来的 source 和 requestId 都不能恢复它。
     /// 轮次内固定来源，排队的下一轮按自己的输入认领。令牌不进事件或投影。
     pub(crate) subscription: Option<Arc<ftai_llm::routes::Resolved>>,
@@ -130,6 +133,8 @@ pub(crate) struct SessionState {
     /// 上一次请求时表层被替换过的次数（0.12 的 requestSurfaceGeneration）：之后有替换（压缩、换系统提示），下一次的
     /// 请求头标明开始新的请求系列。
     pub request_generation: usize,
+    /// 同一不可压缩前缀不随工具轮次反复计费。只保留摘要指纹，重启或用户主动压缩时允许重试。
+    pub(crate) unprofitable_prefix: Option<[u8; 32]>,
     /// 已经发过 `agent/created`。
     pub announced: bool,
     /// 这个会话是本进程刚建出的子 agent：第一次运行时以 startup 发 `agent/created`（日志里已有继承的前缀与建立时的记录）。
@@ -253,6 +258,8 @@ pub struct LiveSession {
     /// 最近一次被取用（[`Engine::session`]）、运行结束，或卸下前核对时还占着的时刻：空闲时长从这里算。单独一把锁，
     /// 拿着会话锁时也能记。
     used: Mutex<Instant>,
+    /// 同一主会话的批量管理命令按序核对上次回执，避免并行重试重复执行。
+    pub(crate) work_control: Mutex<()>,
 }
 
 impl LiveSession {
@@ -271,7 +278,7 @@ impl LiveSession {
         self.record_locked(&mut self.state.lock().unwrap(), events)
     }
 
-    fn record_locked(
+    pub(crate) fn record_locked(
         &self,
         state: &mut SessionState,
         events: Vec<Event>,
@@ -282,6 +289,7 @@ impl LiveSession {
             .ok_or_else(|| anyhow::anyhow!("session {} is not open for writing", self.id))?;
         let written = writer.append(events)?;
         for event in &written {
+            state.wake.apply(event);
             match event.kind.as_str() {
                 "agent/inbox/spliced" => state.inbox.apply(&event.data),
                 // 这次模型调用落盘（成功、中断或失败）：之后的跟随从落盘的事件得到它，不再补放它的增量
@@ -313,17 +321,6 @@ impl LiveSession {
 
     pub(crate) fn record_one(&self, event: Event) -> anyhow::Result<Event> {
         Ok(self.record(vec![event])?.remove(0))
-    }
-
-    /// 记一批事件，事件在会话锁里按下一个 seq 生成：同一批里要引用前面事件的 seq、且中间不能插进别的事件时用。
-    pub(crate) fn record_at(
-        &self,
-        build: impl FnOnce(u64) -> Vec<Event>,
-    ) -> anyhow::Result<Vec<Event>> {
-        let mut state = self.state.lock().unwrap();
-        let next = state.events.last().map_or(0, |event| event.seq + 1);
-        let events = build(next);
-        self.record_locked(&mut state, events)
     }
 
     /// 在会话锁里按此刻的日志决定要记的事件并记下：读与写之间插不进别的事件（Goal 的比较并交换，以及它照抄进快照的
@@ -367,41 +364,109 @@ impl LiveSession {
         self.splice_locked(&mut state, target, start, delete_count, inserted, discard)
     }
 
-    /// 授权随宿主新生成的消息 id 一起入队，在和认领相同的锁内登记，不能晚于下一步开始。
+    /// 发送与调度决定在同一把锁里完成。返回 true 表示调用方取得了启动驱动的责任。
     pub(crate) fn enqueue(
         &self,
+        engine: &Engine,
         target: Target,
         message: Value,
         subscription: Option<Arc<ftai_llm::routes::Resolved>>,
-    ) -> anyhow::Result<()> {
+        admission: Admission,
+    ) -> anyhow::Result<bool> {
         let id = message["id"].as_str().unwrap_or_default().to_owned();
         let mut state = self.state.lock().unwrap();
-        if let Some(route) = &subscription {
-            let selected = crate::turn::proposed_selection(&state.events);
-            anyhow::ensure!(
-                selected["provider"] == route.provider && selected["model"] == route.model.id,
-                "model selection changed before admission"
-            );
-            // 发送、停止重启与认领可以交错；不能仅核对跑着的那一轮，混入了不同世代的插话会一起发给同一个账号。
-            anyhow::ensure!(
-                state
-                    .subscription
-                    .iter()
-                    .chain(state.queued_subscriptions.values())
-                    .all(|pending| route.same_subscription(pending)),
-                "subscription source changed during the task"
-            );
+        let report = wake::report(&state.header, &message);
+        if report && state.wake.duplicate(&message) {
+            return Ok(false);
+        }
+        // 子会话的执行许可随常驻实例撤销。即使有写锁，也不能以此判断还能调模型或使用原执行的工具。
+        if report && state.header.origin.is_some() && (!state.running || state.maintenance) {
+            let temporary = state.writer.is_none();
+            let result = (|| -> anyhow::Result<()> {
+                if temporary {
+                    engine.reopen_locked(self, &mut state)?;
+                }
+                if !state.wake.duplicate(&message) {
+                    self.record_locked(&mut state, vec![wake::notification(&message, "inactive")])?;
+                }
+                Ok(())
+            })();
+            if temporary {
+                state.writer = None;
+            }
+            return result.map(|_| false);
+        }
+        let validate = || -> anyhow::Result<()> {
+            if let Some(route) = &subscription {
+                let selected = crate::turn::proposed_selection(&state.events);
+                anyhow::ensure!(
+                    selected["provider"] == route.provider && selected["model"] == route.model.id,
+                    "model selection changed before admission"
+                );
+                // 发送、停止重启与认领可以交错；不能仅核对跑着的那一轮，混入了不同世代的插话会一起发给同一个账号。
+                anyhow::ensure!(
+                    state
+                        .subscription
+                        .iter()
+                        .chain(state.queued_subscriptions.values())
+                        .all(|pending| route.same_subscription(pending)),
+                    "subscription source changed during the task"
+                );
+            } else {
+                anyhow::ensure!(
+                    state.subscription.is_none() && state.queued_subscriptions.is_empty(),
+                    "restricted model route"
+                );
+            }
+            Ok(())
+        };
+        let validated = validate();
+        if report {
+            let reason = if admission == Admission::Unavailable || validated.is_err() {
+                Some("unavailable")
+            } else {
+                state.wake.hold(&message)
+            };
+            if let Some(reason) = reason {
+                let mut event = wake::notification(&message, reason);
+                if subscription.is_some() {
+                    event.data["restricted"] = true.into();
+                }
+                self.record_locked(&mut state, vec![event])?;
+                if reason == "deferred"
+                    && let Some(route) = &subscription
+                {
+                    state.wake.defer_restricted(message, route);
+                }
+                return Ok(false);
+            }
+        }
+        validated?;
+        // 正常等待中的同批结算和 Job 一起认领。调度时不采用发送方在加锁前观察到的空闲状态。
+        let target = if report
+            || (admission == Admission::User && (!state.running || state.wake.blocked()))
+            || (admission == Admission::Schedule && state.wake.blocked())
+        {
+            Target::NextStep
         } else {
-            anyhow::ensure!(
-                state.subscription.is_none() && state.queued_subscriptions.is_empty(),
-                "restricted model route"
-            );
+            target
+        };
+        let mut message = message;
+        if report && subscription.is_some() {
+            message["source"]["restricted"] = true.into();
         }
         self.splice_locked(&mut state, target, usize::MAX, 0, vec![message], true)?;
+        if admission != Admission::Other
+            && target == Target::NextStep
+            && (state.running || state.wake.blocked())
+        {
+            state.wake.admitted.insert(id.clone());
+        }
         if let Some(route) = subscription {
             state.queued_subscriptions.insert(id, route);
         }
-        Ok(())
+        let after_abort = state.cancel.as_ref().is_some_and(|cancel| *cancel.borrow());
+        Ok(self.start_locked(&mut state, after_abort))
     }
 
     fn splice_locked(
@@ -465,8 +530,9 @@ impl LiveSession {
         let mut claimed =
             self.splice_locked(state, Target::NextStep, 0, steering, Vec::new(), false)?;
         // 排队的消息要等一轮正常跑完才发：开轮时有插话（停止后接着发的插话、空闲时新发的消息）就只带插话，
-        // 排着的留到这一轮跑完；没有插话时才取排队的一条
-        if target == Target::NextTurn && claimed.is_empty() {
+        // 排着的留到这一轮跑完；没有插话时才取排队的一条。宿主自己补的情况说明（目录、审批策略变了）不算插话：
+        // 插件切目录后投递的任务会先在插话里留下目录提示，只带提示开轮的话，这一轮模型拿不到任务
+        if target == Target::NextTurn && claimed.iter().all(is_host_notice) {
             claimed.extend(self.splice_locked(state, Target::NextTurn, 0, 1, Vec::new(), false)?);
         }
         let mut subscription = None;
@@ -480,12 +546,19 @@ impl LiveSession {
         if target == Target::NextTurn {
             state.subscription = subscription;
         }
+        // 进度不授予任何模型权限，只有本来就要开始的步骤可以带上它。
+        state
+            .wake
+            .include_deferred(&mut claimed, state.subscription.as_deref());
         Ok(claimed)
     }
 
     /// 认领这一步的输入（0.12 的 ReactLoopInbox.claim）：插话全部；轮次开始时没有插话才取排队的一条。
     pub(crate) fn claim(&self, target: Target) -> anyhow::Result<Vec<Value>> {
         let mut state = self.state.lock().unwrap();
+        if state.cancel.as_ref().is_some_and(|cancel| *cancel.borrow()) {
+            return Ok(Vec::new());
+        }
         self.claim_locked(&mut state, target)
     }
 
@@ -497,7 +570,7 @@ impl LiveSession {
         cancel: &watch::Receiver<bool>,
     ) -> anyhow::Result<Option<(u64, Vec<Value>, bool)>> {
         let mut state = self.state.lock().unwrap();
-        if *cancel.borrow() {
+        if *cancel.borrow() || (state.wake.blocked() && !state.wake.can_start(&state.inbox)) {
             state.pending_network_retry = None;
             return Ok(None);
         }
@@ -511,6 +584,7 @@ impl LiveSession {
             + 1;
         let retry = state.pending_network_retry.take();
         let mut opening = Vec::with_capacity(2);
+        opening.extend(state.wake.user_resume(&state.inbox));
         if let Some(failure) = &retry {
             // 与 `turn/start` 在同一批次落盘可忽略标记，确保崩溃或重启后仍严格保持「同一次失败最多自动重试 1 次」。
             let mut marker = Event::new(
@@ -542,7 +616,12 @@ impl LiveSession {
         if state.drop_claimed {
             return Ok(());
         }
-        let target = if opening {
+        // 取消可能发生在认领之后、输入落盘之前。此时回报已不在收件箱，按相同策略留档，不能放回插话触发第二轮。
+        let (claimed, held) = wake::returning(&state, claimed);
+        if !held.is_empty() {
+            self.record_locked(&mut state, held)?;
+        }
+        let target = if opening || state.wake.paused() {
             Target::NextTurn
         } else {
             Target::NextStep
@@ -690,10 +769,23 @@ impl LiveSession {
     /// 标为运行中并备好这一轮的取消；已经在运行时不动，只在 `after_abort`（这一轮已经取消）时记下退出后接着跑。
     /// 返回是否由调用方起驱动。
     pub(crate) fn start_running(&self, after_abort: bool) -> bool {
-        let mut state = self.state.lock().unwrap();
+        self.start_locked(&mut self.state.lock().unwrap(), after_abort)
+    }
+
+    fn start_locked(&self, state: &mut SessionState, after_abort: bool) -> bool {
         if state.running {
             if after_abort || state.maintenance {
                 state.wake_requested = true;
+            }
+            return false;
+        }
+        if !state.wake.can_start(&state.inbox) {
+            // stop_running 决定接着跑之后也可能发生停止或撤回。补发空闲，不能让 when_idle 永远等着。
+            if std::mem::take(&mut state.restarting) {
+                LiveSession::broadcast(state, FollowItem::Status { running: false });
+                if std::mem::take(&mut state.reported_running) {
+                    let _ = self.notify.send(Notice::Status(AgentStatus::Idle));
+                }
             }
             return false;
         }
@@ -703,7 +795,7 @@ impl LiveSession {
         state.wake_requested = false;
         state.cancel = Some(watch::channel(false).0);
         state.cancel_reason = json!({ "kind": "user" });
-        LiveSession::broadcast(&mut state, FollowItem::Status { running: true });
+        LiveSession::broadcast(state, FollowItem::Status { running: true });
         if !std::mem::replace(&mut state.reported_running, true) {
             let _ = self.notify.send(Notice::Status(AgentStatus::Running));
         }
@@ -720,6 +812,7 @@ impl LiveSession {
         let mut state = self.state.lock().unwrap();
         if state.running
             || state.restarting
+            || state.wake.blocked()
             || state.inbox.has_pending()
             || !state.staged_files.is_empty()
         {
@@ -795,7 +888,7 @@ impl LiveSession {
         state.streaming.clear();
         state.streaming_through = None;
         let again = (std::mem::take(&mut state.wake_requested) || flush_steering)
-            && state.inbox.has_pending();
+            && state.wake.can_start(&state.inbox);
         state.restarting = again;
         LiveSession::broadcast(&mut state, FollowItem::Status { running: false });
         if !again && std::mem::take(&mut state.reported_running) {
@@ -814,14 +907,19 @@ impl LiveSession {
             .map(watch::Sender::subscribe)
     }
 
-    /// 下一轮换一个新的取消信号（上一轮的取消不带到下一轮）。
-    pub(crate) fn renew_cancel(&self) {
+    /// 上一轮正常结束到换信号之间也能收到停止，不能覆盖刚到的取消。本人未读插话由 stop_running 单独判定。
+    pub(crate) fn renew_cancel(&self) -> bool {
         let mut state = self.state.lock().unwrap();
-        if state.running {
-            state.cancel = Some(watch::channel(false).0);
-            state.cancel_reason = json!({ "kind": "user" });
-            state.drop_claimed = false;
+        if !state.running
+            || state.cancel.as_ref().is_some_and(|cancel| *cancel.borrow())
+            || !state.wake.can_start(&state.inbox)
+        {
+            return false;
         }
+        state.cancel = Some(watch::channel(false).0);
+        state.cancel_reason = json!({ "kind": "user" });
+        state.drop_claimed = false;
+        true
     }
 
     /// 跟随会话：先补放 `after_seq` 之后的事件、当前这次模型调用已经推出的增量与一次运行状态，之后推记下的事件、
@@ -985,7 +1083,8 @@ impl LiveSession {
 
     /// 会话头（克隆一份）。插件沿 `parentSession` 找父会话等用。
     pub fn header(&self) -> Header {
-        self.state.lock().unwrap().header.clone()
+        let state = self.state.lock().unwrap();
+        crate::subagent::ownership::effective_header(&state.header, &state.events)
     }
 
     /// 这个会话的 agent 句柄（agent 与会话一一对应）。
@@ -1207,8 +1306,9 @@ pub struct Engine {
     pub(crate) data_home: PathBuf,
     /// 没有指定目录的会话的工作目录（宿主的当前目录，同 0.12 的 workingDirectory.defaultDirectory）。
     pub(crate) default_cwd: PathBuf,
-    /// 这些目录下的工作目录不在了时不退回项目目录、这一轮报错（0.12 的托管 worktree 目录，见 crate::working_directory）。
-    pub(crate) fail_closed_roots: Vec<PathBuf>,
+    /// 托管 worktree 所在的目录（0.12 的托管 worktree 目录）：这些目录下的工作目录不在了时不退回项目目录、这一轮报错
+    /// （见 crate::working_directory）；会话换进这里它项目仓库的 worktree 时可写根跟过去（见 crate::permissions）。
+    pub(crate) managed_worktree_roots: Vec<PathBuf>,
     pub(crate) http: reqwest::Client,
     /// 模型路由服务：发送时按会话选的 provider 与模型找路由。
     pub(crate) routes: Arc<ModelRoutes>,
@@ -1231,6 +1331,8 @@ pub struct Engine {
     command_seq: AtomicU64,
     /// 本进程里常驻的子 agent（0.12 的 `subagent` 的 SubagentManager.resident），见 crate::subagent。
     pub(crate) subagents: Mutex<crate::subagent::Residents>,
+    /// 枚举删除范围和转交子任务互斥。登记 deleting 之后由已有的删除门禁保护。
+    pub(crate) work_transfer: tokio::sync::Mutex<()>,
     /// 插件经 `agents.create`、`resume` 拿着的 agent → 持有它的 agent（顶层为 None），见 crate::driving。拿着的不按空闲卸下。
     pub(crate) plugin_agents: Mutex<HashMap<String, Option<String>>>,
     /// 插件给拿着的 agent 的命令加的环境变量（`agents.create`、`resume` 的 `env`），随持有一起撤掉，见 [`Engine::command_env_of`]。
@@ -1305,7 +1407,7 @@ impl Engine {
             store: SessionStore::new(data_home),
             data_home: data_home.to_path_buf(),
             default_cwd,
-            fail_closed_roots: vec![data_home.join("worktrees")],
+            managed_worktree_roots: vec![data_home.join("worktrees")],
             http,
             routes,
             profile: ProfilePatch::new(data_home),
@@ -1318,6 +1420,7 @@ impl Engine {
             command_token: uuid::Uuid::new_v4().to_string()[..8].to_owned(),
             command_seq: AtomicU64::new(0),
             subagents: Mutex::new(crate::subagent::Residents::default()),
+            work_transfer: tokio::sync::Mutex::new(()),
             plugin_agents: Mutex::new(HashMap::new()),
             command_env: Mutex::new(HashMap::new()),
             plugin_sessions: Mutex::new(HashSet::new()),
@@ -1430,6 +1533,7 @@ impl Engine {
                 state.header.cwd.as_deref(),
                 &self.default_cwd,
                 &state.events,
+                &self.managed_worktree_roots,
             )
         }))
     }
@@ -1746,6 +1850,7 @@ impl Engine {
                     }
                 });
                 let inbox = Inbox::fold(&events);
+                let wake = wake::State::fold(&events);
                 let request_generation = crate::compaction::content_generation(&events);
                 let first_live_seq = events.len() as u64;
                 // 新分叉的从它自己的继承标记算；读进来的会话从整份日志之后算（同 0.12 的 firstLifecycleSeq）
@@ -1767,9 +1872,11 @@ impl Engine {
                         cancel: None,
                         cancel_reason: json!({ "kind": "user" }),
                         inbox,
+                        wake,
                         wake_requested: false,
                         requested: false,
                         request_generation,
+                        unprofitable_prefix: None,
                         announced: false,
                         startup: false,
                         instructions: None,
@@ -1797,6 +1904,7 @@ impl Engine {
                     projecting: tokio::sync::Mutex::new(()),
                     steered: tokio::sync::Notify::new(),
                     used: Mutex::new(Instant::now()),
+                    work_control: Mutex::new(()),
                 })
             })
             .clone();
@@ -2083,6 +2191,7 @@ impl Engine {
         }
 
         // 从目录增量索引与内存态取会话头（不反复全盘解压），确认目标存在且不是子 agent，并找出所有派生的子 agent 后代。
+        let transfer = self.work_transfer.lock().await;
         let headers = self.session_headers().await?;
 
         let Some(root_header) = headers.get(session_id) else {
@@ -2161,6 +2270,7 @@ impl Engine {
             }
         };
 
+        drop(transfer);
         if !stop_activity {
             // 挂锁后再同步复查一次内存运行态，兜底查活跃与挂锁之间的瞬时启动竞态。
             if target_ids
@@ -2407,6 +2517,11 @@ impl Engine {
             }
             return Ok(());
         }
+        self.reopen_locked(session, &mut state)
+    }
+
+    /// 重取已有日志的写锁。临时写入已结算子会话时也要在同一把会话锁内归还，避免与显式恢复交错。
+    fn reopen_locked(&self, session: &LiveSession, state: &mut SessionState) -> anyhow::Result<()> {
         let (writer, loaded) = self
             .store
             .open_writer(&session.id)?
@@ -2419,14 +2534,15 @@ impl Engine {
                 "session changed on disk since it was loaded; viewers catch up on the next load"
             );
         }
-        let closers = resume_closers(&loaded.events);
+        let mut closers = resume_closers(&loaded.events);
         state.inbox = Inbox::fold(&loaded.events);
+        closers.extend(wake::retire_unbound_reports(state));
+        state.wake = wake::State::fold(&loaded.events);
         state.first_live_seq = loaded.events.len() as u64;
         state.first_lifecycle_seq = state.first_live_seq;
         state.events = loaded.events;
         state.writer = Some(writer);
-        drop(state);
-        session.record(closers)?;
+        session.record_locked(state, closers)?;
         Ok(())
     }
 
@@ -2633,6 +2749,15 @@ pub(crate) fn latest_route(events: &[Event]) -> Option<(String, String, Option<S
 
 /// 插件记录的类型：`plugin:<段>(/<段>)*`，段是 `[a-z0-9][a-z0-9._-]*`（同 0.12）。
 pub fn is_plugin_record_type(kind: &str) -> bool {
+    // 宿主控制记录沿用可忽略事件格式保证旧会话兼容，但插件不能通过创建会话或追加记录伪造控制权与唤醒许可。
+    if kind.starts_with("plugin:ftai/subagent-")
+        || matches!(
+            kind,
+            wake::STATE | wake::NOTIFICATION | crate::compaction::delivery::RECEIPT
+        )
+    {
+        return false;
+    }
     let Some(rest) = kind.strip_prefix("plugin:") else {
         return false;
     };
@@ -2645,6 +2770,14 @@ pub fn is_plugin_record_type(kind: &str) -> bool {
                 c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-')
             })
     })
+}
+
+/// 宿主在情况变了时补给模型的说明（工作目录、审批策略），不是谁发来的输入。
+fn is_host_notice(input: &Value) -> bool {
+    matches!(
+        input["source"]["kind"].as_str(),
+        Some("working-directory" | "user-approval")
+    )
 }
 
 #[cfg(test)]

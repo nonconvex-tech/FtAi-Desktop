@@ -53,7 +53,7 @@ export interface SubagentSendMessageOptions {
  * 宿主的提供者固定为 `spawn`、`fork`，没有 `registerProvider`、`getProvider`。
  */
 export interface SubagentRuntime {
-  /** 在任意父会话下起一个子 agent。父会话空闲且 `delivery: 'parent'` 时，结算通知会开始它的新一轮。 */
+  /** 在父会话下启动子 Agent。`delivery: 'parent'` 允许结算后通知父会话，用户停止或额度受阻时只保存通知。 */
   startActivation(spec: SubagentActivationSpec): Promise<SubagentActivation>
   /** 发消息给直接的子 agent（不常驻时按描述符冷恢复），或常驻的子 agent 发给直接的父 agent。返回消息 id。 */
   sendMessage(sender: string, target: string, content: UserContent[], options: SubagentSendMessageOptions): Promise<string>

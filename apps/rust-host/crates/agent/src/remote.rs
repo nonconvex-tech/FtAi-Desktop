@@ -7,7 +7,7 @@ use std::sync::Arc;
 use ftai_framework::{Context, PluginSpec, ServiceKey};
 use ftai_llm::routes::LLM;
 use ftai_remote::{Caller, REMOTE, RemoteError};
-use futures::StreamExt;
+use futures::{StreamExt, TryStreamExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -98,6 +98,8 @@ struct ForkParams {
     session_id: String,
     #[serde(default)]
     at_seq: Option<Value>,
+    #[serde(default)]
+    for_replacement: bool,
 }
 
 #[derive(Deserialize)]
@@ -337,6 +339,16 @@ pub fn plugin(config: EngineConfig) -> PluginSpec {
         }
     })
     .inject(&[REMOTE.name(), LLM.name()])
+}
+
+fn desktop_only(allowed: bool) -> Result<(), RemoteError> {
+    if !allowed {
+        return Err(RemoteError::new(
+            "session/forbidden",
+            "Desktop access required",
+        ));
+    }
+    Ok(())
 }
 
 fn register(ctx: &Context, engine: Arc<Engine>) -> anyhow::Result<()> {
@@ -584,9 +596,51 @@ fn register(ctx: &Context, engine: Arc<Engine>) -> anyhow::Result<()> {
                         RemoteError::internal(format!("{error:#}"))
                     }
                 })?;
+            if params.for_replacement && Caller::current() == Caller::Desktop && at_seq.is_some() {
+                crate::subagent::ownership::prepare(&session, &params.session_id)?;
+            }
             Ok::<_, RemoteError>(json!({ "sessionId": session.id }))
         }
     })?;
+
+    // 涉及本机任务、命令输出和模型授权，保持桌面专用。远程只沿用原有只读跟随路径。
+    let e = engine.clone();
+    remote.stream(ctx, "session.watchWork", move |params: SessionParams| {
+        let allowed = Caller::current() == Caller::Desktop;
+        let engine = e.clone();
+        futures::stream::once(async move {
+            desktop_only(allowed)?;
+            Ok::<_, RemoteError>(crate::subagent::view::watch(engine, params.session_id))
+        })
+        .try_flatten()
+    })?;
+    let e = engine.clone();
+    remote.call(
+        ctx,
+        "session.manageWork",
+        move |params: crate::subagent::control::Request| {
+            let engine = e.clone();
+            async move {
+                desktop_only(Caller::current() == Caller::Desktop)?;
+                crate::subagent::control::manage(&engine, params, true)
+                    .map_err(Into::<RemoteError>::into)
+            }
+        },
+    )?;
+    let e = engine.clone();
+    remote.call(
+        ctx,
+        "session.transferWork",
+        move |params: crate::subagent::ownership::Replacement| {
+            let engine = e.clone();
+            async move {
+                desktop_only(Caller::current() == Caller::Desktop)?;
+                crate::subagent::ownership::transfer(&engine, params)
+                    .await
+                    .map_err(Into::<RemoteError>::into)
+            }
+        },
+    )?;
 
     let e = engine.clone();
     remote.call(ctx, "session.rename", move |params: RenameParams| {

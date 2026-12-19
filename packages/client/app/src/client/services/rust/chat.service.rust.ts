@@ -16,6 +16,7 @@ import { browserToolBridge } from "../browser-tool-bridge.service";
 import { APPROVAL_OUTCOMES, approvalDetail, approvalKind } from "./approvals";
 import { chatTodos, compactionError, compactionItem, RunTranslator, forkSeq, type RunEntry } from "./chat-events";
 import { messagesFromSessionEvents } from "./chat-history";
+import { confirmsFailedInput } from "./chat-edit-retry";
 import { composerSkill } from "./composer-skills";
 import { mcpApprovalTool, rememberMcpApproval } from "./mcp-approvals";
 import { createEventQueue } from "./event-queue";
@@ -568,9 +569,32 @@ export const chatServiceRust: ChatService = {
     if (sideChatStart(sessionId) !== undefined) return forkSideChat(sessionId, atSeq);
     // 宿主只在分叉点之前有标题时才带过去（被编辑的是第一条消息时就没有），所以总是显式命名
     const childTitle = title ?? sessionTitle(sessionId);
-    const { sessionId: childId } = await rustRequest<{ sessionId: string }>("session.fork", { sessionId, atSeq });
+    // 只给本机编辑重发的分叉标记接替意图。独立分支不能凭继承来的目录取得控制权。
+    const replacement = at === "before" && sessionDevice(sessionId) === undefined;
+    const { sessionId: childId } = await rustRequest<{ sessionId: string }>("session.fork", {
+      sessionId, atSeq, ...(replacement ? { forReplacement: true } : {}),
+    });
     if (childTitle) await rustRequest("session.rename", { sessionId: childId, title: childTitle });
     return childId;
+  },
+
+  async canRetryFailedInput(message) {
+    // 单独核对原始日志，不调用 loadHistory，避免推进正在重连的流的交付位置。
+    const events = await rustRequest<Parameters<typeof confirmsFailedInput>[0]>("session.events", { sessionId: message.sessionId });
+    return confirmsFailedInput(events, message);
+  },
+
+  async transferWork(sessionId, targetId) {
+    // 仅编辑接替开放给本机。旧版宿主未注册方法时沿用原有流程，其他错误必须留住源会话等待重试。
+    if (sessionDevice(sessionId) !== undefined || sessionDevice(targetId) !== undefined) return undefined;
+    try {
+      const result = await rustRequest<{ transferred: number }>("session.transferWork", { sessionId, targetId });
+      if (!Number.isSafeInteger(result?.transferred) || result.transferred < 0) throw new Error(translate("chatWorkspace.replacementUnavailable"));
+      return result.transferred;
+    } catch (error) {
+      if (error instanceof RustHostError && error.code === "unknown_method") return undefined;
+      throw error;
+    }
   },
 
   forkSideChat: (sessionId) => forkSideChat(sessionId),

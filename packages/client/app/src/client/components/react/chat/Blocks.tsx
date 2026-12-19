@@ -370,7 +370,7 @@ export const Tool = memo(function Tool(props: ToolProps) {
     const payload = sendFileDisplayPayload(props.item, props.cwd)
     if (payload) return <SendFiles payload={payload} sessionId={props.sessionId} />
   }
-  if (props.item.type === 'toolCall' && isSubAgentToolCall(props.item) && props.item.status !== 'failed') return <SubAgentCall item={props.item} cwd={props.cwd} />
+  if (props.item.type === 'toolCall' && isSubAgentToolCall(props.item) && props.item.status !== 'failed') return <SubAgentCall item={props.item} cwd={props.cwd} sourceId={props.sessionId} />
   const plan = handedOffPlan(props.item)
   if (plan !== undefined) return <HandoverRow id={props.item.id} kind="toExecution" body={plan} cwd={props.cwd} />
   // 交回的那次调用不显示：随后的 handback 块就是那一行

@@ -35,7 +35,7 @@ mod read_image;
 /// 一次 read 默认与最多返回的行数（0.12 的 `tool-fs` 的 readLimit）。
 const READ_LIMIT: u64 = 2000;
 /// 每行最多返回的字符数（readMaxLineLength；按 UTF-16 单元，同 JS 的字符串长度）。
-const READ_MAX_LINE_LENGTH: usize = 2000;
+pub(crate) const READ_MAX_LINE_LENGTH: usize = 2000;
 /// 选中的行合计最多返回的字节数（readMaxBytes）。
 const READ_MAX_BYTES: usize = 50 * 1024;
 /// 改动各段的上下文行数（同 0.12 的 `tool-fs` 给 structuredPatch 的 context）。

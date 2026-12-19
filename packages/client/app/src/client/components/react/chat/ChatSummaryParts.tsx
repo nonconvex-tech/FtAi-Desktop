@@ -4,6 +4,14 @@ import { Button } from '@/components/react/ui/Button'
 import { Spinner } from '@/components/react/ui/Spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/react/ui/Tooltip'
 import { cn } from '@/lib/utils'
+import { IconChevronUp, IconDots } from '@tabler/icons-react'
+import { useCoreMessages } from '@/composables/react/useCoreMessages'
+
+/** 沿用卡片内展开，查看其余条目不会切换右侧工作区。 */
+export function ExpandRow({ expanded, onToggle }: { expanded: boolean; onToggle(): void }) {
+  const { t } = useCoreMessages()
+  return <ChatSummaryRowButton icon={expanded ? IconChevronUp : IconDots} label={t(expanded ? 'chat.summary.showLess' : 'chat.summary.showAll')} aria-expanded={expanded} onClick={onToggle} />
+}
 
 /** 摘要卡片的一个区块：卡片按区块画分隔线，区块自己不带外边框。 */
 export function ChatSummarySection({ title, count, action, children }: ChatSummarySectionProps) {
@@ -43,7 +51,7 @@ function ChatSummaryRowBody({ icon: Icon, label, meta }: Pick<ChatSummaryRowProp
   return <>
     <Icon className="size-4 shrink-0 text-muted-foreground" />
     <span className="chat-summary-row-label">{label}</span>
-    {meta !== undefined && <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{meta}</span>}
+    {meta !== undefined && <span className="chat-summary-row-meta shrink-0 text-xs tabular-nums text-muted-foreground">{meta}</span>}
   </>
 }
 
