@@ -81,6 +81,144 @@ struct SessionParams {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct SubagentStopParams {
+    session_id: String,
+    child_session_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SubagentResumeParams {
+    session_id: String,
+    child_session_ids: Vec<String>,
+    #[serde(default)]
+    prompt: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SubagentTransferParams {
+    old_session_id: String,
+    new_session_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct JobKillParams {
+    session_id: String,
+    job_id: String,
+}
+
+/// 轻量后台运行状态快照（仅读内存态，绝不触盘加载冷会话、绝不携带输出正文）。
+fn background_snapshot(engine: &Engine, session_id: &str) -> Value {
+    let auto_wake_paused = engine.auto_wake_gate_of(session_id).as_str();
+    let running_jobs: Vec<Value> = engine
+        .context()
+        .get(crate::jobs::JOBS)
+        .map(|jobs| {
+            jobs.running_of(session_id)
+                .into_iter()
+                .map(|job| {
+                    json!({
+                        "id": job.id,
+                        "kind": job.kind,
+                        "label": job.label,
+                        "startedAt": job.started_at,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    json!({
+        "autoWakePaused": auto_wake_paused,
+        "runningJobs": running_jobs,
+    })
+}
+
+/// 订阅单个会话的轻量后台状态（自动唤醒暂停态 + 运行中后台命令）；流断开时自动退订 `JobRegistry`。
+fn watch_background_stream(
+    engine: Arc<Engine>,
+    session_id: String,
+) -> futures::stream::BoxStream<'static, Result<Value, RemoteError>> {
+    struct JobsUnsubscribe {
+        jobs: Option<Arc<crate::jobs::JobRegistry>>,
+        subscription_id: u64,
+    }
+    impl Drop for JobsUnsubscribe {
+        fn drop(&mut self) {
+            if let Some(jobs) = &self.jobs {
+                jobs.unsubscribe(self.subscription_id);
+            }
+        }
+    }
+
+    let (tx, rx) = mpsc::unbounded_channel();
+    let initial = background_snapshot(&engine, &session_id);
+    let _ = tx.send(initial.clone());
+
+    let (job_tx, mut job_rx) = mpsc::unbounded_channel::<()>();
+    let jobs_guard = engine.context().get(crate::jobs::JOBS).map(|jobs| {
+        let owner_filter = session_id.clone();
+        let notify = job_tx;
+        let sub_id = jobs.subscribe(move |event| {
+            let matches_owner = match event {
+                crate::jobs::JobEvent::Registered { job }
+                | crate::jobs::JobEvent::Stopping { job }
+                | crate::jobs::JobEvent::Settled { job, .. }
+                | crate::jobs::JobEvent::Removed { job } => {
+                    job.owner.as_deref() == Some(owner_filter.as_str())
+                }
+                _ => false,
+            };
+            if matches_owner {
+                let _ = notify.send(());
+            }
+        });
+        JobsUnsubscribe {
+            jobs: Some(jobs),
+            subscription_id: sub_id,
+        }
+    });
+
+    let mut gate_rx = engine.watch_auto_wake();
+    tokio::spawn(async move {
+        let _guard = jobs_guard;
+        let mut last = initial;
+        loop {
+            tokio::select! {
+                biased;
+                _ = tx.closed() => break,
+                changed = gate_rx.changed() => {
+                    if changed.is_err() {
+                        break;
+                    }
+                }
+                received = job_rx.recv() => {
+                    if received.is_none() {
+                        // 无 JobRegistry 时继续监听 auto_wake_gate
+                        if gate_rx.changed().await.is_err() {
+                            break;
+                        }
+                    } else {
+                        while job_rx.try_recv().is_ok() {}
+                    }
+                }
+            }
+            let next = background_snapshot(&engine, &session_id);
+            if next != last {
+                last = next.clone();
+                if tx.send(next).is_err() {
+                    break;
+                }
+            }
+        }
+    });
+
+    receiver_stream(rx).map(Ok::<_, RemoteError>).boxed()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct FollowParams {
     session_id: String,
     #[serde(default = "minus_one")]
@@ -656,6 +794,118 @@ fn register(ctx: &Context, engine: Arc<Engine>) -> anyhow::Result<()> {
         }
     })?;
 
+    let e = engine.clone();
+    remote.stream(
+        ctx,
+        "session.watchBackground",
+        move |params: SessionParams| watch_background_stream(e.clone(), params.session_id),
+    )?;
+
+    let e = engine.clone();
+    remote.call(ctx, "subagent.stop", move |params: SubagentStopParams| {
+        let engine = e.clone();
+        async move {
+            let stopped = crate::subagent::stop_by_user(
+                &engine,
+                &params.session_id,
+                &params.child_session_id,
+            )
+            .map_err(crate::subagent::Failure::remote_error)?;
+            Ok::<_, RemoteError>(json!({ "stopped": stopped }))
+        }
+    })?;
+
+    let e = engine.clone();
+    remote.call(ctx, "subagent.stopAll", move |params: SessionParams| {
+        let engine = e.clone();
+        async move {
+            let stopped = crate::subagent::stop_all_by_user(&engine, &params.session_id)
+                .map_err(crate::subagent::Failure::remote_error)?;
+            Ok::<_, RemoteError>(json!({ "stopped": stopped }))
+        }
+    })?;
+
+    let e = engine.clone();
+    remote.call(
+        ctx,
+        "subagent.resume",
+        move |params: SubagentResumeParams| {
+            let engine = e.clone();
+            async move {
+                let allow_subscription = Caller::current() == Caller::Desktop;
+                // 涉及冷子会话读盘与写 model/selection，放到阻塞线程池，避免卡顿 Tokio 异步 worker。
+                let outcomes = tokio::task::spawn_blocking(move || {
+                    crate::subagent::resume_by_user(
+                        &engine,
+                        &params.session_id,
+                        &params.child_session_ids,
+                        params.prompt.as_deref(),
+                        allow_subscription,
+                    )
+                })
+                .await
+                .map_err(|error| RemoteError::new("subagent/failed", error.to_string()))?
+                .map_err(crate::subagent::Failure::remote_error)?;
+                Ok::<_, RemoteError>(json!({ "outcomes": outcomes }))
+            }
+        },
+    )?;
+
+    let e = engine.clone();
+    remote.call(
+        ctx,
+        "subagent.transferInherited",
+        move |params: SubagentTransferParams| {
+            let engine = e.clone();
+            async move {
+                let count = tokio::task::spawn_blocking(move || {
+                    crate::subagent::transfer_inherited(
+                        &engine,
+                        &params.old_session_id,
+                        &params.new_session_id,
+                    )
+                })
+                .await
+                .map_err(|error| RemoteError::new("subagent/failed", error.to_string()))?
+                .map_err(crate::subagent::Failure::remote_error)?;
+                Ok::<_, RemoteError>(json!({ "transferred": count }))
+            }
+        },
+    )?;
+
+    let e = engine.clone();
+    remote.call(ctx, "jobs.kill", move |params: JobKillParams| {
+        let engine = e.clone();
+        async move {
+            let Some(jobs) = engine.context().get(crate::jobs::JOBS) else {
+                return Err(RemoteError::new(
+                    "job/unavailable",
+                    "jobs registry unavailable",
+                ));
+            };
+            let outcome = jobs
+                .kill_by_user(&params.job_id, &params.session_id)
+                .map_err(|error| RemoteError::new(error.code, error.message))?;
+            Ok::<_, RemoteError>(json!({
+                "outcome": match outcome {
+                    crate::jobs::KillOutcome::Requested => "requested",
+                    crate::jobs::KillOutcome::AlreadyFinished => "alreadyFinished",
+                }
+            }))
+        }
+    })?;
+
+    let e = engine.clone();
+    remote.call(ctx, "jobs.killAll", move |params: SessionParams| {
+        let engine = e.clone();
+        async move {
+            let count = engine.context().get(crate::jobs::JOBS).map_or(0, |jobs| {
+                jobs.kill_all_for_owner(&params.session_id, "stopped by user", true)
+            });
+            Ok::<_, RemoteError>(json!({ "stopped": count }))
+        }
+    })?;
+
     // 手动压缩（界面的 /compact）：命令的结局落盘后返回；压缩卡片由跟随会话的事件显示
     let e = engine.clone();
     remote.call(ctx, "session.compact", move |params: SessionParams| {
@@ -751,6 +1001,13 @@ fn register(ctx: &Context, engine: Arc<Engine>) -> anyhow::Result<()> {
         "session.updateQueue",
         "session.todos",
         "session.cancel",
+        "session.watchBackground",
+        "subagent.stop",
+        "subagent.stopAll",
+        "subagent.resume",
+        "subagent.transferInherited",
+        "jobs.kill",
+        "jobs.killAll",
         "session.compact",
         "session.fork",
         "session.rename",

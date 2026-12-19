@@ -8,6 +8,8 @@ mod compaction_replay;
 mod history;
 #[path = "support/session_shapes.rs"]
 mod session_shapes;
+#[path = "turn/subagent_control.rs"]
+mod subagent_control;
 
 use std::collections::VecDeque;
 use std::path::Path;

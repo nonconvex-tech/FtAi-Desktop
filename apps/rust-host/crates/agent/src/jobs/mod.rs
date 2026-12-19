@@ -151,6 +151,8 @@ struct Job {
     finished_at: Option<u64>,
     kill_reason: Option<String>,
     settle_cause: Option<SettleCause>,
+    /// 由用户在桌面界面直接点击停止（而非模型或插件调用）：结算时若父会话空闲，静默留存不自动唤醒。
+    user_killed: bool,
     settled: watch::Sender<bool>,
     /// 正在等它结束的调用数（结束时据此判断是否已交付）。
     waiters: usize,
@@ -475,11 +477,79 @@ impl JobRegistry {
             .any(|job| job.owner.as_deref() == Some(owner) && !job.status.terminal())
     }
 
-    fn running_of(&self, owner: &str) -> Vec<JobView> {
+    pub(crate) fn running_of(&self, owner: &str) -> Vec<JobView> {
         self.list(Some(owner))
             .into_iter()
             .filter(|job| job.owner.as_deref() == Some(owner) && !job.status.terminal())
             .collect()
+    }
+
+    /// 该任务是否由用户在界面主动停止。
+    pub(crate) fn is_user_killed(&self, id: &str) -> bool {
+        self.state
+            .lock()
+            .unwrap()
+            .jobs
+            .get(id)
+            .is_some_and(|job| job.user_killed)
+    }
+
+    /// 用户从界面主动停止归属 `owner` 的单条运行中后台任务：严格校验归属，不越权操作无主或他会话任务。
+    pub(crate) fn kill_by_user(&self, id: &str, owner: &str) -> Result<KillOutcome, JobError> {
+        let (cancel, stopping) = {
+            let mut state = self.state.lock().unwrap();
+            let job = expect(&mut state, id, Some(owner))?;
+            if job.owner.as_deref() != Some(owner) {
+                return Err(JobError::new(
+                    "job/not-found",
+                    format!("job {id} not found"),
+                ));
+            }
+            if job.status.terminal() {
+                return Ok(KillOutcome::AlreadyFinished);
+            }
+            job.status = JobStatus::Stopping;
+            job.kill_reason = Some("stopped by user".into());
+            job.settle_cause = Some(SettleCause::Kill);
+            job.user_killed = true;
+            (
+                job.cancel.clone(),
+                JobEvent::Stopping { job: view(id, job) },
+            )
+        };
+        self.emit(&stopping);
+        cancel(Some("stopped by user"));
+        Ok(KillOutcome::Requested)
+    }
+
+    /// 停止归属 `owner` 的全部非终态后台任务，锁外逐个通知与取消，返回触发停止的条数。
+    pub(crate) fn kill_all_for_owner(&self, owner: &str, reason: &str, by_user: bool) -> usize {
+        let targets: Vec<(Arc<dyn Fn(Option<&str>) + Send + Sync>, JobEvent)> = {
+            let mut state = self.state.lock().unwrap();
+            let mut list = Vec::new();
+            for (id, job) in state.jobs.iter_mut() {
+                if job.owner.as_deref() != Some(owner) || job.status.terminal() {
+                    continue;
+                }
+                job.status = JobStatus::Stopping;
+                job.kill_reason = Some(reason.to_owned());
+                job.settle_cause = Some(SettleCause::Kill);
+                if by_user {
+                    job.user_killed = true;
+                }
+                list.push((
+                    job.cancel.clone(),
+                    JobEvent::Stopping { job: view(id, job) },
+                ));
+            }
+            list
+        };
+        let count = targets.len();
+        for (cancel, stopping) in targets {
+            self.emit(&stopping);
+            cancel(Some(reason));
+        }
+        count
     }
 
     /// 这个会话看得到的任务（自己的，与不归属任何会话的）。
@@ -710,6 +780,7 @@ impl Job {
             finished_at: None,
             kill_reason: None,
             settle_cause: None,
+            user_killed: false,
             settled: watch::channel(false).0,
             waiters: 0,
             spill_paths: vec![None; sources],
