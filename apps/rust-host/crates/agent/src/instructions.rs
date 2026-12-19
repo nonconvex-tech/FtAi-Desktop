@@ -1063,7 +1063,7 @@ fn probe(path: &Path) -> Probe {
 }
 
 /// 往上找第一个带根标记的目录，没有就是 `cwd` 本身。
-fn find_project_root(cwd: &Path) -> io::Result<PathBuf> {
+pub(crate) fn find_project_root(cwd: &Path) -> io::Result<PathBuf> {
     for dir in cwd.ancestors() {
         for marker in ROOT_MARKERS {
             match std::fs::metadata(dir.join(marker)) {

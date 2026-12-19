@@ -25,6 +25,7 @@
 
 pub(crate) mod control;
 pub(crate) mod ownership;
+mod roles;
 mod tools;
 pub(crate) mod view;
 
@@ -564,7 +565,7 @@ fn filter_of(descriptor: &Value) -> Option<ToolFilter> {
     (allow.is_some() || deny.is_some()).then_some(ToolFilter { allow, deny })
 }
 
-/// 起子 agent 要的：委派工具只给标签、任务与目录，其余是插件经 `ctx.subagents` 给的（[`StartArgs::of_tool`] 里的默认值即工具的行为）。
+/// 委派工具的可选角色在启动前已解析为 persona，其余高级选项只由 `ctx.subagents` 提供。
 struct StartArgs {
     label: String,
     prompt: Vec<Value>,
@@ -1845,7 +1846,7 @@ fn wording(provider: Provider) -> (String, &'static str) {
 }
 
 fn delegation_parameters(provider: Provider) -> Value {
-    json!({
+    let mut schema = json!({
         "type": "object",
         "properties": {
             "cwd": { "type": "string", "description": CWD_DESCRIPTION },
@@ -1853,7 +1854,14 @@ fn delegation_parameters(provider: Provider) -> Value {
             "prompt": { "type": "string", "description": wording(provider).1 },
         },
         "required": ["description", "prompt"],
-    })
+    });
+    if provider == Provider::Spawn {
+        schema["properties"]["role"] = json!({
+            "type": "string",
+            "description": "Optional prompt preset: explorer to trace causes and evidence, reviewer to check for defects and regressions, or a custom role name. Give only task-specific details. To define a role on request, edit <name>.md in the project's .ftai/agents/ or $FTAI_HOST_HOME/subagent-roles/agents/ with YAML front matter (name, description) and instructions as the body."
+        });
+    }
+    schema
 }
 
 fn send_message_parameters() -> Value {
@@ -1931,11 +1939,31 @@ impl ToolExecutor for SubagentTool {
                     } else {
                         Provider::Fork
                     };
-                    let args = StartArgs::of_tool(
+                    let mut args = StartArgs::of_tool(
                         text("description").unwrap_or_default(),
                         text("prompt").unwrap_or_default(),
                         text("cwd"),
                     );
+                    // 按父会话所在项目解析，与展示的目录一致。角色不改变工具、模型和恢复策略。
+                    if let Some(role) = value.get("role") {
+                        if provider != Provider::Spawn {
+                            return ToolResult::failed(
+                                "Only subagent accepts a role.",
+                                "ToolArgsError",
+                                "INVALID_ARGS",
+                            );
+                        }
+                        args.persona = role
+                            .as_str()
+                            .and_then(|name| roles::persona(&engine.data_home, &cwd, name));
+                        if args.persona.is_none() {
+                            return ToolResult::failed(
+                                "Unknown or invalid role. Check its name and Markdown definition.",
+                                "ToolArgsError",
+                                "INVALID_ARGS",
+                            );
+                        }
+                    }
                     start(&engine, provider, caller, &cwd, args, subscription).map(|started| {
                         // 子会话 id 另写进 meta（模型看不到）：界面据此把这次委派与它建出的子 agent 对上，
                         // 不去解析给模型的文字（同 chat_create 的 meta.sessionId）
@@ -2088,6 +2116,19 @@ pub fn plugin() -> PluginSpec {
             .get(ENGINE)
             .ok_or_else(|| anyhow::anyhow!("agent engine is gone"))?;
         archive_admission(&ctx, &engine);
+        let home = engine.data_home.clone();
+        registry.optional_context(&ctx, None, PromptContext {
+            name: "subagent:roles".into(),
+            order: SUBAGENT_DELEGATION_ORDER,
+            text: Arc::new(move |input| {
+                // 只在独立委派工具已加载时读取自定义角色，不给普通对话增加目录。
+                if input.tools.iter().any(|t| t.schema.name == "subagent") {
+                    roles::catalog(&home, input.cwd)
+                } else {
+                    String::new()
+                }
+            }),
+        })?;
         // 一段常驻的两条边按发生的先后发：结算在常驻表的锁里，不能在那里等监听者
         let (edges, mut pending) = mpsc::unbounded_channel();
         engine.subagents.lock().unwrap().edges = Some(edges);
@@ -2149,7 +2190,7 @@ pub fn plugin() -> PluginSpec {
             &ctx,
             SUBAGENT_GROUP,
             ToolGroup {
-                purpose: "Delegate work to subagents, inspect results, wait, pause, resume, retry or stop tasks together".into(),
+                purpose: "Delegate work, define subagent roles, check results, wait, pause, resume, retry or stop tasks".into(),
                 instructions: String::new(),
             },
         );
