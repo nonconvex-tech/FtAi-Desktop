@@ -1881,7 +1881,7 @@ impl Turn<'_> {
                     continue;
                 }
             }
-            // 超出上下文窗口：压缩后表层前进了就重发（不记重试事件，同 0.12 的 agent/request-error 给出 retry）
+            // 超出上下文窗口：压缩后表层前进了就补齐可能被压掉的工作区说明与执行计划再重发（不记重试事件，同 0.12 的 agent/request-error 给出 retry）
             if error.code == ErrorCode::ContextWindowExceeded
                 && self.overflow_retries < compaction::MAX_OVERFLOW_RETRIES
                 && !*self.cancel.borrow()
@@ -1894,6 +1894,25 @@ impl Turn<'_> {
                 )
                 .await
                 {
+                    let events = Arc::new(self.session.state.lock().unwrap().events.clone());
+                    let mut restored = Vec::new();
+                    match self.instructions(events.clone(), Vec::new()).await {
+                        None => return Ok(StepOutcome::Done(Ending::Aborted)),
+                        Some(Err(error)) => {
+                            return Ok(StepOutcome::Done(Ending::failed_with(
+                                "UNKNOWN",
+                                format!("{error:#}"),
+                            )));
+                        }
+                        Some(Ok(Some(message))) => restored.push(message),
+                        Some(Ok(None)) => {}
+                    }
+                    if let Some(plan) = crate::orchestrator::repeat_plan_message(&events) {
+                        restored.push(plan);
+                    }
+                    if !restored.is_empty() {
+                        input = Some(restored);
+                    }
                     self.overflow_retries += 1;
                     continue;
                 }

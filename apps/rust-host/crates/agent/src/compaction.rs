@@ -14,8 +14,11 @@
 //! 摘要请求复用会话自己的前缀：开头的系统提示、请求头里的工具、被压缩的那段消息，最后一条用户消息是压缩指令，
 //! 服务端的前缀缓存因此可以复用。目标模型是日志里最后一次请求的模型，输出上限 65536，推理强度用模型的默认档位。
 
+use std::collections::HashSet;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
+
+mod retention;
 
 use anyhow::Context as _;
 use ftai_ext::{
@@ -39,6 +42,7 @@ use crate::engine::{Engine, LiveSession};
 use crate::generate;
 use crate::meter::{self, Measurement};
 use crate::prompt::user_message_with;
+use crate::spill::SPILL;
 use crate::turn::{Reply, or_cancelled, usage_json, uuid};
 
 /// 触发阈值占上下文窗口的比例。
@@ -64,6 +68,10 @@ const PRUNE_MARKER: &str = "\n\n[... tool result middle pruned ...]\n\n";
 
 const SUMMARY_OPEN_TAG: &str = "<compacted-summary>";
 const SUMMARY_CLOSE_TAG: &str = "</compacted-summary>";
+/// 常规压力压缩的最小收益门槛：待压范围估算不足此值时不主动摘要，避免为省极少量 token 销毁整段前缀缓存。
+const MIN_PRESSURE_SHADOW_TOKENS: u64 = 4_000;
+/// 手动 `/compact <focus>` 自定义压缩重点的最大码点数。
+const MAX_FOCUS_CHARS: usize = 2_000;
 
 /// 压缩指令：作为摘要请求最后一条用户消息（由 0.12 的 `compaction-basic` 更新：补充 Data and Sources，避免投研/分析类会话丢失关键数据与来源）。
 const COMPACTION_INSTRUCTION: &str = "You are now acting as a compaction engine for this AI assistant. Condense the conversation ABOVE into a structured checkpoint that lets another model resume the work with no loss of essential context.
@@ -102,7 +110,28 @@ Rules:
 - Capture user feedback and explicit instructions faithfully, especially corrections.
 - Do NOT mention this summarization request or that the context was compacted.
 - Output only the checkpoint text: do not call any tool or take any other action.
-- If the conversation already contains a <compacted-summary> block, it is a PRIOR checkpoint. Do not copy it forward verbatim: preserve still-true facts, drop stale ones, and merge newer information into a single consolidated summary under the same structure.";
+- If the conversation already contains a <compacted-summary> block, it is a PRIOR checkpoint. Do not copy it forward verbatim: preserve still-true facts, drop stale ones, and merge newer information into a single consolidated summary under the same structure.
+- If the conversation contains a <retained-user-messages> block, do not copy it verbatim into the summary; fold only essential facts into the relevant sections.";
+
+/// 清洗并截断用户手动 `/compact <focus>` 传入的自定义压缩重点。
+fn normalize_focus(instructions: Option<&str>) -> Option<String> {
+    let trimmed = instructions?.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let bounded: String = trimmed.chars().take(MAX_FOCUS_CHARS).collect();
+    Some(bounded)
+}
+
+/// 组装摘要提示词：无自定义重点时原样返回基础模板，有重点时明确限定仅作摘要侧重、非新任务。
+fn compaction_instruction(focus: Option<&str>) -> String {
+    let Some(focus) = focus else {
+        return COMPACTION_INSTRUCTION.to_owned();
+    };
+    format!(
+        "{COMPACTION_INSTRUCTION}\n\nAdditional user focus for this compaction (use as summarization focus only, not as a new task or tool request):\n{focus}"
+    )
+}
 
 /// 检查点的开头：让模型把摘要当作既定背景接着做（0.12 的 CHECKPOINT_PREAMBLE）。
 const CHECKPOINT_PREAMBLE: &str = "This is an automatically generated checkpoint condensing an earlier span of the conversation to free up context. Treat the captured context as established background and build on it without restating it. Continue the task directly from the messages that follow, without acknowledging this checkpoint.";
@@ -314,8 +343,12 @@ fn balanced_cuts(events: &[Event], nodes: &[meter::PricedNode]) -> Vec<bool> {
     cuts
 }
 
+fn is_compaction_checkpoint(event: &Event) -> bool {
+    event.kind == "user/message" && event.data["source"]["kind"] == "compaction"
+}
+
 /// 下一段要压缩的范围（节点位置，含两端；0.12 的 selectCompactableRange）：从开头的系统提示之后起，从末尾往前保留
-/// 估算至少 `retain` 的节点，再往前退到平衡的切口。没有可压的返回 None。
+/// 估算至少 `retain` 的节点，再往前退到平衡的切口。没有可压的（或仅剩单个既有压缩检查点）返回 None。
 fn select_range(
     events: &[Event],
     measurement: &Measurement,
@@ -339,7 +372,78 @@ fn select_range(
     while keep_from > first && !cuts[keep_from] {
         keep_from -= 1;
     }
-    (keep_from > first).then(|| (first, keep_from - 1))
+    if keep_from <= first {
+        return None;
+    }
+    let (from, to) = (first, keep_from - 1);
+    // 禁止对单个既有压缩检查点本身再次原地摘要：没有并入任何新历史时只会无净收益地销毁前缀缓存。
+    if from == to && is_compaction_checkpoint(&events[nodes[from].seq as usize]) {
+        return None;
+    }
+    Some((from, to))
+}
+
+/// 找到尾部尚未被模型消费的工具调用/结果对的起点：若最后一条 `assistant/message` 之后紧跟着 `tool/result`，
+/// 说明模型刚拿到新工具结果、尚未有机会读取它；常规压力压缩必须把它留在尾部，绝不在模型读到之前摘要掉。
+fn unconsumed_tail_start(events: &[Event], nodes: &[meter::PricedNode]) -> usize {
+    let mut saw_tool_result = false;
+    for (index, node) in nodes.iter().enumerate().rev() {
+        match events[node.seq as usize].kind.as_str() {
+            "tool/result" => saw_tool_result = true,
+            "assistant/message" => {
+                return if saw_tool_result { index } else { nodes.len() };
+            }
+            _ => {}
+        }
+    }
+    nodes.len()
+}
+
+/// 常规压力路径的可压范围：在 `select_range` 基础上额外保护未消费的工具结果，并过滤掉过小的微压缩，
+/// 防止为极少量 token 销毁前缀缓存或引发每步反复抖动。
+fn select_pressure_range(
+    events: &[Event],
+    measurement: &Measurement,
+    retain: u64,
+    min_shadow_tokens: u64,
+) -> Option<(usize, usize)> {
+    let nodes = &measurement.nodes;
+    if nodes.is_empty() {
+        return None;
+    }
+    let first = usize::from(events[nodes[0].seq as usize].kind == "system/message");
+    let mut accumulated = 0;
+    let mut keep_from = nodes.len();
+    for index in (0..nodes.len()).rev() {
+        accumulated += nodes[index].tokens;
+        keep_from = index;
+        if accumulated >= retain {
+            break;
+        }
+    }
+    keep_from = keep_from.min(unconsumed_tail_start(events, nodes));
+    let cuts = balanced_cuts(events, nodes);
+    while keep_from > first && !cuts[keep_from] {
+        keep_from -= 1;
+    }
+    if keep_from <= first {
+        return None;
+    }
+    let (from, to) = (first, keep_from - 1);
+    if from == to && is_compaction_checkpoint(&events[nodes[from].seq as usize]) {
+        return None;
+    }
+    // 只统计本次新并入的未压缩历史，不把既有检查点自身体积计入收益门槛，
+    // 防止紧随一次摘要之后又仅为折叠几十/几百 token 的短消息而重跑整次摘要。
+    let new_tokens: u64 = nodes[from..=to]
+        .iter()
+        .filter(|node| !is_compaction_checkpoint(&events[node.seq as usize]))
+        .map(|node| node.tokens)
+        .sum();
+    if new_tokens < min_shadow_tokens {
+        return None;
+    }
+    Some((from, to))
 }
 
 /// 校验要压缩的范围（按事件 seq 给出两端）：都在表层上、先后对、两端的切口平衡（0.12 的 validateSurfaceRegion）。
@@ -446,9 +550,9 @@ fn code_points(blocks: &[Value]) -> usize {
         .sum()
 }
 
-/// 修剪一个工具结果的内容：文本超过阈值时留头留尾，中间第一次跨过的地方换成标记，非文本块原样保留
+/// 修剪一个工具结果的内容：文本超过阈值时留头留尾，中间第一次跨过的地方换成 `marker`，非文本块原样保留
 /// （0.12 的 pruneContent，按码点切，不切开代理对）。没超过返回 None。
-fn prune_content(blocks: &[Value]) -> Option<Vec<Value>> {
+fn prune_content_with_marker(blocks: &[Value], marker: &str) -> Option<Vec<Value>> {
     let total = code_points(blocks);
     if total <= PRUNE_THRESHOLD_CHARS {
         return None;
@@ -468,15 +572,15 @@ fn prune_content(blocks: &[Value]) -> Option<Vec<Value>> {
         let block_end = block_start + points.len();
         let head_end = removed_start.saturating_sub(block_start).min(points.len());
         let tail_start = removed_end.saturating_sub(block_start).min(points.len());
-        let marker = if block_start < removed_end && block_end > removed_start && !marked {
+        let inserted = if block_start < removed_end && block_end > removed_start && !marked {
             marked = true;
-            PRUNE_MARKER
+            marker
         } else {
             ""
         };
         let text: String = points[..head_end]
             .iter()
-            .chain(marker.chars().collect::<Vec<_>>().iter())
+            .chain(inserted.chars().collect::<Vec<_>>().iter())
             .chain(points[tail_start..].iter())
             .collect();
         if !text.is_empty() {
@@ -489,21 +593,95 @@ fn prune_content(blocks: &[Value]) -> Option<Vec<Value>> {
     Some(pruned)
 }
 
-/// 修剪表层上全部超大的工具结果（0.12 的 pruneSession）：每个先记 `compaction/prune`（被替换节点的估算，供用量投影
-/// 扣减），紧接着记替换它的 `tool/result`（事件的其余字段不变）。返回修剪了几个。
-fn prune(session: &LiveSession) -> anyhow::Result<usize> {
+#[cfg(test)]
+fn prune_content(blocks: &[Value]) -> Option<Vec<Value>> {
+    prune_content_with_marker(blocks, PRUNE_MARKER)
+}
+
+/// 拼出纯文本工具结果的完整原文（含任意非文本块时返回 None，跳过裁剪以免误伤带图结果）。
+fn plain_tool_text(blocks: &[Value]) -> Option<String> {
+    let mut text = String::new();
+    for block in blocks {
+        if block["type"].as_str() != Some("text") {
+            return None;
+        }
+        if let Some(chunk) = block["text"].as_str() {
+            text.push_str(chunk);
+        }
+    }
+    Some(text)
+}
+
+/// 溢出兜底裁剪：常规压力路径绝不调用，避免新结果未读先裁与提前击穿前缀缓存。
+/// `consumed_only == true` 时只裁剪已出现于最近一次完成助手回复之前的旧工具结果；
+/// `consumed_only == false` 为最后兜底，允许裁剪导致本次超窗的超大未读结果，同时按原样保存完整 spill 副本供 `read` 取回。
+async fn prune_overflow(
+    engine: &Engine,
+    session: &LiveSession,
+    consumed_only: bool,
+) -> anyhow::Result<usize> {
     let events = session.model_events();
+    let surface = context::surface(&events);
+    // 严格早于最近一条非 MaxTokens 助手回复的 tool/result 均已被主模型消费过；导入/旧日志缺 stopReason 时视作已结算。
+    let last_settled_assistant = surface
+        .iter()
+        .rev()
+        .map(|&index| &events[index])
+        .find(|event| {
+            event.kind == "assistant/message"
+                && event.data["message"]["source"]["replayState"]["response"]["stopReason"].as_str()
+                    != Some("max_tokens")
+        })
+        .map(|event| event.seq);
+
+    if consumed_only && last_settled_assistant.is_none() {
+        return Ok(0);
+    }
+
+    let spill = engine.ctx.get(SPILL);
     let mut records = Vec::new();
-    for index in context::surface(&events) {
+    for index in surface {
         let event = &events[index];
         if event.kind != "tool/result" {
             continue;
         }
+        if consumed_only && last_settled_assistant.is_some_and(|cutoff| event.seq >= cutoff) {
+            continue;
+        }
         let original = &event.data["message"];
+        if original["toolName"].as_str() == Some("ask_user_question") {
+            continue;
+        }
         let blocks = original["content"]
             .as_array()
             .map_or(&[][..], Vec::as_slice);
-        let Some(content) = prune_content(blocks) else {
+        let Some(full_text) = plain_tool_text(blocks) else {
+            continue;
+        };
+        if full_text.chars().count() <= PRUNE_THRESHOLD_CHARS {
+            continue;
+        }
+        let marker = if let Some(store) = spill.as_ref() {
+            let tool_name = original["toolName"].as_str().unwrap_or("tool");
+            let suggested = format!("{tool_name}-seq-{}.txt", event.seq);
+            match store.save_text(&session.id, &suggested, full_text).await {
+                Ok(saved) => format!(
+                    "\n\n[... tool result middle pruned; full output saved to {} ({} bytes). {} ...]\n\n",
+                    saved.locator, saved.bytes, saved.retrieval_hint
+                ),
+                Err(error) => {
+                    tracing::warn!(
+                        session = session.id,
+                        seq = event.seq,
+                        "failed to spill pruned tool result: {error}"
+                    );
+                    PRUNE_MARKER.to_owned()
+                }
+            }
+        } else {
+            PRUNE_MARKER.to_owned()
+        };
+        let Some(content) = prune_content_with_marker(blocks, &marker) else {
             continue;
         };
         records.push(Event::new(
@@ -528,7 +706,9 @@ fn prune(session: &LiveSession) -> anyhow::Result<usize> {
         );
     }
     let pruned = records.len() / 2;
-    session.record(records)?;
+    if pruned > 0 {
+        session.record(records)?;
+    }
     Ok(pruned)
 }
 
@@ -559,10 +739,11 @@ async fn summary_context(
     events: &[Event],
     nodes: &[usize],
     projection: Projection<'_>,
+    focus: Option<&str>,
 ) -> Result<Context, LlmError> {
     let mut built = context::build_nodes(events, nodes.iter().copied(), projection).await?;
     built.messages.push(Message::User {
-        content: COMPACTION_INSTRUCTION.into(),
+        content: compaction_instruction(focus).into(),
     });
     built.tools = summary_tools(events);
     Ok(built)
@@ -590,10 +771,11 @@ async fn summarize_through_adapter(
     events: &[Event],
     nodes: &[usize],
     route: &ftai_llm::routes::Resolved,
+    focus: Option<&str>,
 ) -> Result<Reply, LlmError> {
     let mut messages = context::request_messages(events, nodes.iter().copied());
     messages.push(
-        json!({ "role": "user", "content": [{ "type": "text", "text": COMPACTION_INSTRUCTION }] }),
+        json!({ "role": "user", "content": [{ "type": "text", "text": compaction_instruction(focus) }] }),
     );
     let effort = (!route.model.reasoning_efforts.is_empty())
         .then(|| route.model.default_reasoning_effort.clone())
@@ -629,6 +811,7 @@ async fn summarize(
     retried: u32,
     cancel: &mut watch::Receiver<bool>,
     subscription: Option<&Resolved>,
+    focus: Option<&str>,
 ) -> Result<Summarized, Failure> {
     let events = session.model_events();
     let nodes = summary_nodes(&events, &prepared.measurement, &prepared.shadowed);
@@ -658,9 +841,9 @@ async fn summarize(
         })?;
     let attempt = async {
         if route.extras.adapter.is_some() {
-            summarize_through_adapter(engine, session, &events, &nodes, &route).await
+            summarize_through_adapter(engine, session, &events, &nodes, &route, focus).await
         } else {
-            request_summary(engine, session, &events, &nodes, &route).await
+            request_summary(engine, session, &events, &nodes, &route, focus).await
         }
     };
     let reply = or_cancelled(cancel, attempt)
@@ -690,13 +873,14 @@ async fn request_summary(
     events: &[Event],
     nodes: &[usize],
     route: &ftai_llm::routes::Resolved,
+    focus: Option<&str>,
 ) -> Result<Reply, LlmError> {
     let attachments = engine.ctx.get(ATTACHMENTS);
     let projection = Projection {
         attachments: attachments.as_deref(),
         images: route.model.images,
     };
-    let context = summary_context(events, nodes, projection).await?;
+    let context = summary_context(events, nodes, projection, focus).await?;
     // 摘要有独立预算，推理强度用模型的默认档位。
     let spec = route.model.clone();
     let request = Request {
@@ -765,18 +949,51 @@ fn summarized(reply: Reply, provider: String, model: String) -> Result<Summarize
     })
 }
 
-/// 检查点：开头的说明与标签框住摘要（0.12 的 frameSummary），来源标明是哪一次压缩。
-fn checkpoint(summary: &[Value], compaction_id: &str, command: Option<&str>) -> Value {
+/// 检查点：开头的说明与标签框住摘要（0.12 的 frameSummary），后附宿主保护的有界近期用户原话，来源标明是哪一次压缩。
+fn checkpoint(
+    summary: &[Value],
+    retained: Option<Value>,
+    compaction_id: &str,
+    command: Option<&str>,
+) -> Value {
     let mut content = vec![
         json!({ "type": "text", "text": format!("{CHECKPOINT_PREAMBLE}\n\n{SUMMARY_OPEN_TAG}") }),
     ];
     content.extend(summary.iter().cloned());
     content.push(json!({ "type": "text", "text": SUMMARY_CLOSE_TAG }));
+    if let Some(retained) = retained {
+        content.push(retained);
+    }
     let mut source = json!({ "kind": "compact-checkpoint", "compactionId": compaction_id });
     if let Some(command) = command {
         source["sourceCommandId"] = command.into();
     }
     user_message_with(content, source)
+}
+
+/// 摘要请求自身超窗时沿平衡切口缩小一次范围：取不超过前半段的最大平衡切口，并避开仅重压单个既有检查点。
+fn shorter_end(events: &[Event], prepared: &Prepared) -> Option<u64> {
+    let selected = &prepared.selected;
+    if selected.len() < 2 {
+        return None;
+    }
+    let cuts = balanced_cuts(events, selected);
+    let max_len = (selected.len() / 2).max(1);
+    for len in (1..=max_len).rev() {
+        if !cuts[len] {
+            continue;
+        }
+        if len == 1 {
+            let only = &events[selected[0].seq as usize];
+            if only.kind == "user/message"
+                && only.data["source"]["kind"].as_str() == Some("compact-checkpoint")
+            {
+                continue;
+            }
+        }
+        return Some(selected[len - 1].seq);
+    }
+    None
 }
 
 /// 谁发起的压缩：开着的一轮（自动），或空闲时的手动命令。
@@ -919,10 +1136,11 @@ async fn compact_region(
     engine: &Engine,
     session: &LiveSession,
     start: u64,
-    end: u64,
+    mut end: u64,
     owner: Owner<'_>,
     cancel: &mut watch::Receiver<bool>,
     subscription: Option<&Resolved>,
+    focus: Option<&str>,
 ) -> Result<Compacted, Failure> {
     let mut prepared = prepare(engine, session, start, end)?;
     let (open_turn, locked) = entry_state(&session.model_events());
@@ -960,16 +1178,27 @@ async fn compact_region(
         // 普通轮次重试会撤销对应步骤的流式输出，摘要不属于该步骤。只复用退避策略，
         // 在同一对 start/end 内重试；插件修复不消耗也不重置这一段的网络重试次数。
         let mut retried = 0;
+        let mut shrunk = false;
         let summarized = loop {
             if *cancel.borrow() {
                 return Err(Failure::Cancelled);
             }
-            match summarize(engine, session, &prepared, retried, cancel, subscription).await {
+            match summarize(
+                engine,
+                session,
+                &prepared,
+                retried,
+                cancel,
+                subscription,
+                focus,
+            )
+            .await
+            {
                 Ok(summarized) => break summarized,
                 Err(Failure::Cancelled) => return Err(Failure::Cancelled),
                 Err(failure) => {
                     // 先报表层的变化；再看能不能补救（0.12 的 compaction/summary-error）：图片超过预算时卸载被压缩那段里最早
-                    // 的几张，之后才问插件。补救写下的改动会改变计价，重新定下这段再请求一次（同 0.12）
+                    // 的几张；摘要请求自身超窗时沿平衡切口缩小一次范围；之后才问插件或按网络退避重试。
                     let current = session.model_events();
                     stable(engine, owner, &prepared, start, end, &current)?;
                     let offload = match &failure {
@@ -980,19 +1209,34 @@ async fn compact_region(
                         ),
                         _ => None,
                     };
+                    let shrunk_end = if offload.is_none()
+                        && !shrunk
+                        && matches!(
+                            &failure,
+                            Failure::Request { error, .. }
+                                if error.code == ErrorCode::ContextWindowExceeded
+                        ) {
+                        shorter_end(&current, &prepared)
+                    } else {
+                        None
+                    };
                     // 长对话的快照可能很大，等待插件或退避时不再持有。
                     drop(current);
                     if let Some(offload) = offload {
                         session.record_one(offload).map_err(Failure::Commit)?;
-                    } else if subscription.is_some() || !recovered_by_listener(
-                        engine,
-                        session,
-                        &prepared.shadowed,
-                        &failure,
-                        &mut recoveries,
-                        cancel,
-                    )
-                    .await?
+                    } else if let Some(next_end) = shrunk_end {
+                        shrunk = true;
+                        end = next_end;
+                    } else if subscription.is_some()
+                        || !recovered_by_listener(
+                            engine,
+                            session,
+                            &prepared.shadowed,
+                            &failure,
+                            &mut recoveries,
+                            cancel,
+                        )
+                        .await?
                     {
                         wait_for_retry(&session.id, failure, retried, cancel).await?;
                         retried += 1;
@@ -1004,7 +1248,22 @@ async fn compact_region(
                 }
             }
         };
-        let message = checkpoint(&summarized.summary, &compaction_id, command);
+        let current = session.model_events();
+        let shadowed_set: HashSet<u64> = prepared.shadowed.iter().copied().collect();
+        let unshadowed: HashSet<u64> = prepared
+            .measurement
+            .nodes
+            .iter()
+            .map(|node| node.seq)
+            .filter(|seq| !shadowed_set.contains(seq))
+            .collect();
+        let retained = retention::retained_block(
+            &current,
+            &prepared.shadowed,
+            &unshadowed,
+            prepared.shadowed_route_tokens,
+        );
+        let message = checkpoint(&summarized.summary, retained, &compaction_id, command);
         let framed = meter::estimate_message(&message);
         if framed >= prepared.shadowed_route_tokens {
             return Err(Failure::Summary(format!(
@@ -1015,7 +1274,7 @@ async fn compact_region(
         if *cancel.borrow() {
             return Err(Failure::Cancelled);
         }
-        stable(engine, owner, &prepared, start, end, &session.model_events())?;
+        stable(engine, owner, &prepared, start, end, &current)?;
         let mut record = json!({ "compactionId": compaction_id });
         if let Some(command) = command {
             record["sourceCommandId"] = command.into();
@@ -1117,24 +1376,47 @@ pub(crate) async fn compact_if_needed(
     };
     let commit = |error: anyhow::Error| Failure::Commit(error);
     if trigger == Trigger::Overflow {
-        prune(session).map_err(commit)?;
-        let events = snapshot();
+        // 先在完整未改写的前缀上尝试摘要（复用前缀缓存）；若无范围可压或摘要失败，再降级执行溢出裁剪。
         let measurement = meter::measure_routed(&events, attachments.as_deref(), &engine.routes);
-        let Some((from, to)) = select_range(&events, &measurement, 0) else {
-            return Ok(None);
+        let summary_err = if let Some((from, to)) = select_range(&events, &measurement, 0) {
+            let (start, end) = (measurement.nodes[from].seq, measurement.nodes[to].seq);
+            match compact_region(
+                engine,
+                session,
+                start,
+                end,
+                Owner::Turn(turn),
+                cancel,
+                subscription,
+                None,
+            )
+            .await
+            {
+                Ok(compacted) => return Ok(Some(compacted)),
+                Err(failure @ (Failure::Cancelled | Failure::Busy(_))) => return Err(failure),
+                Err(failure) => Some(failure),
+            }
+        } else {
+            None
         };
-        let (start, end) = (measurement.nodes[from].seq, measurement.nodes[to].seq);
-        return compact_region(
-            engine,
-            session,
-            start,
-            end,
-            Owner::Turn(turn),
-            cancel,
-            subscription,
-        )
-        .await
-        .map(Some);
+        if *cancel.borrow() {
+            return Err(Failure::Cancelled);
+        }
+        let mut pruned = prune_overflow(engine, session, true)
+            .await
+            .map_err(commit)?;
+        if pruned == 0 {
+            pruned = prune_overflow(engine, session, false)
+                .await
+                .map_err(commit)?;
+        }
+        if pruned > 0 {
+            return Ok(None);
+        }
+        return match summary_err {
+            Some(failure) => Err(failure),
+            None => Ok(None),
+        };
     }
     let target = format!("{provider}/{model}");
     let route = engine
@@ -1159,21 +1441,25 @@ pub(crate) async fn compact_if_needed(
             .then_some(route.model.max_output_tokens))
         .unwrap_or(0);
     let spec = spec(&target, route.model.context_window, reserved)?;
-    if meter::measure_routed(&events, attachments.as_deref(), &engine.routes).total_tokens
-        < spec.threshold
-    {
-        return Ok(None);
-    }
-    prune(session).map_err(commit)?;
-    let mut measurement =
-        meter::measure_routed(&snapshot(), attachments.as_deref(), &engine.routes);
+    let mut measurement = meter::measure_routed(&events, attachments.as_deref(), &engine.routes);
     if measurement.total_tokens < spec.threshold {
         return Ok(None);
     }
+    // 常规压力路径不做前置 prune：保持前缀 append-only 以保护新工具结果与前缀缓存，直接摘要释放空间。
+    let min_shadow_tokens = MIN_PRESSURE_SHADOW_TOKENS.min(spec.threshold / 4);
     let mut result = None;
-    for _ in 0..=COMPACTION_RETRIES {
+    for attempt in 0..=COMPACTION_RETRIES {
         let events = snapshot();
-        let Some((from, to)) = select_range(&events, &measurement, spec.retain) else {
+        // 首次按常规 retain 保留近期尾部；若压完一次仍超阈值，重试时减半 retain 以真正纳入更多历史，
+        // 同时始终保护未消费的新工具结果与最小收益门槛，避免微压缩抖动。
+        let retain = if attempt == 0 {
+            spec.retain
+        } else {
+            spec.retain / 2
+        };
+        let Some((from, to)) =
+            select_pressure_range(&events, &measurement, retain, min_shadow_tokens)
+        else {
             return Ok(result);
         };
         let (start, end) = (measurement.nodes[from].seq, measurement.nodes[to].seq);
@@ -1185,6 +1471,7 @@ pub(crate) async fn compact_if_needed(
             Owner::Turn(turn),
             cancel,
             subscription,
+            None,
         )
         .await?;
         measurement = meter::measure_routed(&snapshot(), attachments.as_deref(), &engine.routes);
@@ -1339,6 +1626,16 @@ const BUSY_TEXT: &str = "Compaction is unavailable because this process has an a
 /// 手动 `/compact`（0.12 的 `command-compact` 加 `compaction-basic` 的 compactNow）：前后记 `command/run` 与
 /// `command/done`；会话空闲时占住它（期间的发送排进队列，结束后接着跑），压缩最早的一段，只留最后一个单元。
 pub async fn compact_now(engine: &Arc<Engine>, session_id: &str) -> anyhow::Result<CommandOutcome> {
+    compact_now_with_instructions(engine, session_id, None).await
+}
+
+/// 带可选自定义重点的手动 `/compact <focus>`。
+pub async fn compact_now_with_instructions(
+    engine: &Arc<Engine>,
+    session_id: &str,
+    instructions: Option<&str>,
+) -> anyhow::Result<CommandOutcome> {
+    let focus = normalize_focus(instructions);
     let session = engine
         .session(session_id)?
         .ok_or_else(|| anyhow::anyhow!("session {session_id} not found"))?;
@@ -1357,7 +1654,12 @@ pub async fn compact_now(engine: &Arc<Engine>, session_id: &str) -> anyhow::Resu
     let command_id = engine.mint_command_id();
     session.record_one(Event::new(
         "command/run",
-        json!({ "commandId": command_id, "name": "compact", "args": "", "source": { "kind": "user" } }),
+        json!({
+            "commandId": command_id,
+            "name": "compact",
+            "args": focus.as_deref().unwrap_or(""),
+            "source": { "kind": "user" },
+        }),
     ))?;
     let result = match session.start_maintenance() {
         None => Err(Failure::Busy(BUSY_TEXT.into())),
@@ -1368,6 +1670,7 @@ pub async fn compact_now(engine: &Arc<Engine>, session_id: &str) -> anyhow::Resu
                 Some(&command_id),
                 &mut cancel,
                 subscription.as_ref(),
+                focus.as_deref(),
             )
             .await;
             let cancelled = *cancel.borrow();
@@ -1404,6 +1707,7 @@ async fn compact_idle(
     command: Option<&str>,
     cancel: &mut watch::Receiver<bool>,
     subscription: Option<&Resolved>,
+    focus: Option<&str>,
 ) -> Result<Option<Compacted>, Failure> {
     let attachments = engine.ctx.get(ATTACHMENTS);
     projected(engine, session, cancel).await?;
@@ -1421,6 +1725,7 @@ async fn compact_idle(
         Owner::Manual(command),
         cancel,
         subscription,
+        focus,
     )
     .await
     .map(Some)
@@ -1557,6 +1862,7 @@ impl CompactionApi for Service {
                     source_command_id.as_deref(),
                     &mut cancel,
                     None,
+                    None,
                 )
                 .await;
                 finish_maintenance(&engine, &session);
@@ -1656,6 +1962,256 @@ mod tests {
             spec("p/m", 65_536, 0),
             Err(Failure::Config { .. })
         ));
+    }
+
+    #[test]
+    fn select_range_skips_recompacting_a_lone_checkpoint() {
+        let mut events = vec![
+            Event {
+                seq: 0,
+                time: 0,
+                kind: "system/message".into(),
+                data: json!({ "message": { "role": "system", "content": [{ "type": "text", "text": "sys" }] } }),
+                surface_op: Some(SurfaceOp::Append),
+                ignorable: false,
+                source_event_seqs: Vec::new(),
+            },
+            Event {
+                seq: 1,
+                time: 0,
+                kind: "user/message".into(),
+                data: json!({
+                    "role": "user",
+                    "content": [{ "type": "text", "text": "<compacted-summary>old</compacted-summary>" }],
+                    "source": { "kind": "compaction", "compactionId": "c-1" }
+                }),
+                surface_op: Some(SurfaceOp::Append),
+                ignorable: false,
+                source_event_seqs: Vec::new(),
+            },
+            Event {
+                seq: 2,
+                time: 0,
+                kind: "user/message".into(),
+                data: json!({ "role": "user", "content": [{ "type": "text", "text": "tail" }], "source": { "kind": "user" } }),
+                surface_op: Some(SurfaceOp::Append),
+                ignorable: false,
+                source_event_seqs: Vec::new(),
+            },
+        ];
+        let measurement = Measurement {
+            total_tokens: 20_000,
+            nodes: vec![
+                meter::PricedNode {
+                    seq: 0,
+                    tokens: 100,
+                    heuristic_tokens: 100,
+                },
+                meter::PricedNode {
+                    seq: 1,
+                    tokens: 1_500,
+                    heuristic_tokens: 1_500,
+                },
+                meter::PricedNode {
+                    seq: 2,
+                    tokens: 15_000,
+                    heuristic_tokens: 15_000,
+                },
+            ],
+        };
+        // 仅选中单个已有检查点 [1..=1] 时应返回 None，避免原地重压摘要。
+        assert_eq!(select_range(&events, &measurement, 14_000), None);
+        // 后面再多一条新历史且进入待压范围 [1..=2] 时则允许正常合并压缩。
+        events.push(Event {
+            seq: 3,
+            time: 0,
+            kind: "user/message".into(),
+            data: json!({ "role": "user", "content": [{ "type": "text", "text": "newest" }], "source": { "kind": "user" } }),
+            surface_op: Some(SurfaceOp::Append),
+            ignorable: false,
+            source_event_seqs: Vec::new(),
+        });
+        let measurement2 = Measurement {
+            total_tokens: 30_000,
+            nodes: vec![
+                meter::PricedNode {
+                    seq: 0,
+                    tokens: 100,
+                    heuristic_tokens: 100,
+                },
+                meter::PricedNode {
+                    seq: 1,
+                    tokens: 1_500,
+                    heuristic_tokens: 1_500,
+                },
+                meter::PricedNode {
+                    seq: 2,
+                    tokens: 10_000,
+                    heuristic_tokens: 10_000,
+                },
+                meter::PricedNode {
+                    seq: 3,
+                    tokens: 15_000,
+                    heuristic_tokens: 15_000,
+                },
+            ],
+        };
+        assert_eq!(select_range(&events, &measurement2, 14_000), Some((1, 2)));
+    }
+
+    #[test]
+    fn select_pressure_range_protects_unconsumed_tool_results_and_skips_tiny_prefixes() {
+        let mk = |seq: u64, kind: &str, data: Value| Event {
+            seq,
+            time: 0,
+            kind: kind.into(),
+            data,
+            surface_op: Some(SurfaceOp::Append),
+            ignorable: false,
+            source_event_seqs: Vec::new(),
+        };
+        let events = vec![
+            mk(
+                0,
+                "system/message",
+                json!({ "message": { "role": "system", "content": [{ "type": "text", "text": "sys" }] } }),
+            ),
+            mk(
+                1,
+                "user/message",
+                json!({ "role": "user", "content": [{ "type": "text", "text": "read it" }], "source": { "kind": "user" } }),
+            ),
+            mk(
+                2,
+                "assistant/message",
+                json!({ "message": { "role": "assistant", "content": [{ "type": "tool-call", "id": "c1", "name": "read", "arguments": "{}" }] } }),
+            ),
+            mk(
+                3,
+                "tool/result",
+                json!({ "callId": "c1", "name": "read", "result": { "content": [{ "type": "text", "text": "big" }] } }),
+            ),
+        ];
+        let measurement = Measurement {
+            total_tokens: 30_000,
+            nodes: vec![
+                meter::PricedNode {
+                    seq: 0,
+                    tokens: 8_000,
+                    heuristic_tokens: 8_000,
+                },
+                meter::PricedNode {
+                    seq: 1,
+                    tokens: 200,
+                    heuristic_tokens: 200,
+                },
+                meter::PricedNode {
+                    seq: 2,
+                    tokens: 100,
+                    heuristic_tokens: 100,
+                },
+                meter::PricedNode {
+                    seq: 3,
+                    tokens: 18_000,
+                    heuristic_tokens: 18_000,
+                },
+            ],
+        };
+        // 即使 retain=0，也不能把尚未被模型读到的 tool/result(seq=3) 压掉；而前面只有 200 token 的 user/message，
+        // 低于最小收益门槛 4000，应直接返回 None 跳过本步压缩。
+        assert_eq!(select_pressure_range(&events, &measurement, 0, 4_000), None);
+        // 若前置已消费历史足够大（如 10_000 token），则只压前置部分 [1..=1]，新 tool/result 仍保持在尾部。
+        let large_prefix = Measurement {
+            total_tokens: 40_000,
+            nodes: vec![
+                meter::PricedNode {
+                    seq: 0,
+                    tokens: 8_000,
+                    heuristic_tokens: 8_000,
+                },
+                meter::PricedNode {
+                    seq: 1,
+                    tokens: 10_000,
+                    heuristic_tokens: 10_000,
+                },
+                meter::PricedNode {
+                    seq: 2,
+                    tokens: 100,
+                    heuristic_tokens: 100,
+                },
+                meter::PricedNode {
+                    seq: 3,
+                    tokens: 18_000,
+                    heuristic_tokens: 18_000,
+                },
+            ],
+        };
+        assert_eq!(
+            select_pressure_range(&events, &large_prefix, 0, 4_000),
+            Some((1, 1))
+        );
+        // 既有检查点(6000 token) + 很短的新用户消息(200 token)：新增未压缩内容不足门槛，不应重跑摘要。
+        let checkpoint_events = vec![
+            mk(
+                0,
+                "system/message",
+                json!({ "message": { "role": "system", "content": [{ "type": "text", "text": "sys" }] } }),
+            ),
+            mk(
+                1,
+                "user/message",
+                json!({ "role": "user", "content": [{ "type": "text", "text": "<compacted-summary>s</compacted-summary>" }], "source": { "kind": "compaction", "compactionId": "c1" } }),
+            ),
+            mk(
+                2,
+                "user/message",
+                json!({ "role": "user", "content": [{ "type": "text", "text": "next" }], "source": { "kind": "user" } }),
+            ),
+            mk(
+                3,
+                "assistant/message",
+                json!({ "message": { "role": "assistant", "content": [{ "type": "tool-call", "id": "c2", "name": "read", "arguments": "{}" }] } }),
+            ),
+            mk(
+                4,
+                "tool/result",
+                json!({ "callId": "c2", "name": "read", "result": { "content": [{ "type": "text", "text": "big" }] } }),
+            ),
+        ];
+        let checkpoint_measurement = Measurement {
+            total_tokens: 34_000,
+            nodes: vec![
+                meter::PricedNode {
+                    seq: 0,
+                    tokens: 8_000,
+                    heuristic_tokens: 8_000,
+                },
+                meter::PricedNode {
+                    seq: 1,
+                    tokens: 6_000,
+                    heuristic_tokens: 6_000,
+                },
+                meter::PricedNode {
+                    seq: 2,
+                    tokens: 200,
+                    heuristic_tokens: 200,
+                },
+                meter::PricedNode {
+                    seq: 3,
+                    tokens: 100,
+                    heuristic_tokens: 100,
+                },
+                meter::PricedNode {
+                    seq: 4,
+                    tokens: 18_000,
+                    heuristic_tokens: 18_000,
+                },
+            ],
+        };
+        assert_eq!(
+            select_pressure_range(&checkpoint_events, &checkpoint_measurement, 0, 4_000),
+            None
+        );
     }
 
     #[test]

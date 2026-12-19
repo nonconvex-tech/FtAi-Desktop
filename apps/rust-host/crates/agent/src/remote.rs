@@ -81,6 +81,14 @@ struct SessionParams {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct CompactParams {
+    session_id: String,
+    #[serde(default)]
+    instructions: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct SubagentStopParams {
     session_id: String,
     child_session_id: String,
@@ -906,14 +914,18 @@ fn register(ctx: &Context, engine: Arc<Engine>) -> anyhow::Result<()> {
         }
     })?;
 
-    // 手动压缩（界面的 /compact）：命令的结局落盘后返回；压缩卡片由跟随会话的事件显示
+    // 手动压缩（界面的 /compact [focus]）：命令的结局落盘后返回；压缩卡片由跟随会话的事件显示
     let e = engine.clone();
-    remote.call(ctx, "session.compact", move |params: SessionParams| {
+    remote.call(ctx, "session.compact", move |params: CompactParams| {
         let engine = e.clone();
         async move {
-            let outcome = compaction::compact_now(&engine, &params.session_id)
-                .await
-                .map_err(prompt_rejected)?;
+            let outcome = compaction::compact_now_with_instructions(
+                &engine,
+                &params.session_id,
+                params.instructions.as_deref(),
+            )
+            .await
+            .map_err(prompt_rejected)?;
             Ok::<_, RemoteError>(json!(outcome))
         }
     })?;

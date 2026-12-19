@@ -650,3 +650,24 @@ it('空闲时新发的消息进了宿主的插话列表也不算未读，气泡�
   expect(f.chat.store.getState().sessions.get('a')!.unread.map(item => item.id)).toEqual(['host-other'])
   written.resolve(); expect(await sending).toBe(true)
 })
+
+it('输入框直接回车提交 /compact 与 /compact <自定义重点> 走手动压缩并透传 instructions', async () => {
+  const f = await fixture()
+  f.services.chat.streamCompact.mockImplementation(async function* () {
+    yield { type: 'turn-started', turnId: 'a:compact:1', operation: 'compaction' }
+    yield { type: 'done', messageId: 'a:compact:1' }
+  })
+  f.composer.setText('a', '/compact 保留数据库设计与报错')
+  expect(await f.composer.requestSubmit('a')).toBe(true)
+  expect(f.workspace.drafts.get('a').draft).toBe('')
+  expect(f.services.chat.streamMessage).not.toHaveBeenCalled()
+  expect(f.services.chat.streamCompact).toHaveBeenCalledWith(
+    expect.objectContaining({ id: 'a' }),
+    expect.objectContaining({ instructions: '保留数据库设计与报错' }),
+  )
+  // 忙碌中提交 /compact 不应把斜杠命令当普通消息发给模型
+  f.queues.get('a')!.emit({ running: true, items: [] })
+  f.composer.setText('a', '/compact 保留错误')
+  expect(await f.composer.requestSubmit('a')).toBe(false)
+  expect(f.services.chat.streamMessage).not.toHaveBeenCalled()
+})

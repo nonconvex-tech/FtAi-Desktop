@@ -78,6 +78,7 @@ export function sessionPreview(log: string): FeedbackSessionPreview {
         break
       }
       case 'tool/result': {
+        if (event?.['surfaceOp'] != null) break
         const message = object(data['message'])
         const callId = message?.['toolCallId']
         const call = typeof callId === 'string' ? calls.get(callId) : undefined

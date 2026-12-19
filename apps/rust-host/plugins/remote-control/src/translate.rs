@@ -769,6 +769,9 @@ pub fn turns_from_events_with_streaming(
                 }
             }
             "tool/result" => {
+                if event.get("surfaceOp").is_some_and(|op| !op.is_null()) {
+                    continue;
+                }
                 let call_id = data["message"]["toolCallId"].as_str().unwrap_or_default();
                 let item = calls.remove(call_id).and_then(|call| {
                     tool_item_with_meta(
@@ -898,7 +901,12 @@ impl SessionNotifier {
     pub fn settled_call(&self, event: &Value) -> Option<String> {
         let data = &event["data"];
         match event["type"].as_str()? {
-            "tool/result" => data["message"]["toolCallId"].as_str().map(str::to_owned),
+            "tool/result" => {
+                if event.get("surfaceOp").is_some_and(|op| !op.is_null()) {
+                    return None;
+                }
+                data["message"]["toolCallId"].as_str().map(str::to_owned)
+            }
             "approval/decided" => self.asked.get(data["id"].as_str()?).cloned(),
             _ => None,
         }
@@ -1000,7 +1008,7 @@ impl SessionNotifier {
                 }
             }
             "tool/result" => {
-                if !current {
+                if !current || event.get("surfaceOp").is_some_and(|op| !op.is_null()) {
                     return notifications;
                 }
                 let call_id = data["message"]["toolCallId"].as_str().unwrap_or_default();
@@ -1156,6 +1164,9 @@ impl SessionNotifier {
                 }
             }
             "tool/result" => {
+                if event.get("surfaceOp").is_some_and(|op| !op.is_null()) {
+                    return;
+                }
                 if let Some(call_id) = data["message"]["toolCallId"].as_str() {
                     self.calls.remove(call_id);
                 }

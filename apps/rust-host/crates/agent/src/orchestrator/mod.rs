@@ -280,6 +280,18 @@ fn step_messages(events: &[Event], input: &PreStep) -> Vec<(&'static str, String
     repeat.into_iter().chain(review).collect()
 }
 
+/// 溢出恢复等同一步重试场景：若执行阶段计划刚被压缩且当前不处于待复查状态，返回要补发的 `plan-repeat` 消息。
+pub(crate) fn repeat_plan_message(events: &[Event]) -> Option<Value> {
+    if review_pending(events) {
+        return None;
+    }
+    let plan = compacted_plan(events)?;
+    Some(crate::prompt::user_message_with(
+        vec![json!({ "type": "text", "text": protocol::plan_repeat(&plan) })],
+        json!({ "kind": "orchestrator", "form": "plan-repeat" }),
+    ))
+}
+
 /// 门禁：规划阶段拒绝改文件的工具；复查到期后、交回之前拒绝其他全部工具。
 fn refusal(events: &[Event], tool: &str) -> Option<String> {
     match phase(events) {

@@ -2,6 +2,8 @@
 //! 模型收尾」，核对推给界面的事件、落盘的 v4 会话、第二次请求里重建的上下文；在等审批与流式输出时取消；失败重试、
 //! 输出上限与换模型；插件在回路上的扩展点（`agent/assistant-stream`、`agent/request`、`agent/request-error`、`agent/error`）。
 
+#[path = "turn/compaction.rs"]
+mod compaction_next;
 #[path = "support/session_shapes.rs"]
 mod session_shapes;
 #[path = "turn/subagent_control.rs"]
@@ -1669,7 +1671,7 @@ async fn compaction_history(
     route.provider = "limited".into();
     let mut input = prompt(id);
     input.setup.as_mut().unwrap().provider = route.provider.clone();
-    input.texts = vec!["history-item ".repeat(300)];
+    input.texts = vec!["keep-user-rule".into()];
     routes
         .register_declared(
             &app.context().child("limited-route"),
@@ -1686,7 +1688,10 @@ async fn compaction_history(
             Arc::new(GatewayRoute(url)),
         )
         .unwrap();
-    gateway.then(Scripted::Sse(text_reply("seed", "stop")));
+    gateway.then(Scripted::Sse(text_reply(
+        &"history-item ".repeat(300),
+        "stop",
+    )));
     let session = engine.create(id, None).await.unwrap();
     let mut follow = session.follow(-1);
     turn::prompt(&engine, input).await.unwrap();
@@ -1803,6 +1808,7 @@ async fn overflow_compaction_retries_a_gateway_timeout_and_resumes_the_turn() {
     );
     let resumed = gateway.requests.lock().unwrap().last().unwrap()["messages"].to_string();
     assert!(resumed.contains("summary-marker"));
+    assert!(resumed.contains("keep-user-rule"));
     assert!(!resumed.contains("history-item"));
     session_shapes::check(home.path());
 }

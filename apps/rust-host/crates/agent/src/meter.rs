@@ -21,7 +21,7 @@ use crate::attachments::request::{
 use crate::attachments::{AttachmentStore, FileRef, ImageRef};
 use crate::context::{derived_message, harness_message, offload_marks};
 
-/// 文本密度：4 个字符一个 token。
+/// 文本密度：ASCII 4 字符 1 token（权重 1），非 ASCII（CJK/多字节字符）1 字符 1 token（权重 4）。
 const CHARS_PER_TOKEN: u64 = 4;
 /// 每块的结构开销（JSON 外壳与类型标记）。
 const BLOCK_OVERHEAD: u64 = 4;
@@ -31,13 +31,21 @@ pub fn js_len(text: &str) -> u64 {
     text.encode_utf16().count() as u64
 }
 
-fn per_token(chars: u64) -> u64 {
-    chars.div_ceil(CHARS_PER_TOKEN)
+/// 加权文本估算单元：纯 ASCII 与 `js_len` 完全一致；非 ASCII（如中文）按每字符约 1 token 计权，
+/// 避免中文长工具结果在 `select_range` 与压后增量估算中被低估 3–4 倍。
+pub(crate) fn text_units(text: &str) -> u64 {
+    text.chars()
+        .map(|ch| if ch.is_ascii() { 1 } else { CHARS_PER_TOKEN })
+        .sum()
 }
 
-/// `JSON.stringify(value).length`：键序与数字写法不影响长度以外的部分，转义规则与 serde_json 相同。
-fn json_len(value: &Value) -> u64 {
-    js_len(&value.to_string())
+fn per_token(units: u64) -> u64 {
+    units.div_ceil(CHARS_PER_TOKEN)
+}
+
+/// `JSON.stringify(value)` 的加权估算单元：键序与数字写法不影响长度以外的部分，转义规则与 serde_json 相同。
+fn json_units(value: &Value) -> u64 {
+    text_units(&value.to_string())
 }
 
 /// 文本、推理与工具调用以外的块按 JSON 估算；图片去掉卸载标记再算（0.12 的 estimateStructuralBlock）。
@@ -48,7 +56,7 @@ fn estimate_structural(block: &Value) -> u64 {
     {
         object.remove("offloaded");
     }
-    BLOCK_OVERHEAD + per_token(json_len(&reference))
+    BLOCK_OVERHEAD + per_token(json_units(&reference))
 }
 
 /// 内容块的估算（0.12 的 estimateContent）。
@@ -56,7 +64,7 @@ pub fn estimate_content(blocks: &[Value]) -> u64 {
     blocks
         .iter()
         .map(|block| {
-            let text = |key: &str| js_len(block[key].as_str().unwrap_or_default());
+            let text = |key: &str| text_units(block[key].as_str().unwrap_or_default());
             match block["type"].as_str() {
                 Some("text" | "reasoning") => per_token(text("text")) + BLOCK_OVERHEAD,
                 Some("tool-call") => {
@@ -79,14 +87,14 @@ pub fn estimate_message(message: &Value) -> u64 {
         if blocks.is_empty() {
             return 0;
         }
-        let chars: u64 = blocks
+        let units: u64 = blocks
             .iter()
             .map(|block| match block["text"].as_str() {
-                Some(text) if block["type"] == "text" => js_len(text),
-                _ => json_len(block),
+                Some(text) if block["type"] == "text" => text_units(text),
+                _ => json_units(block),
             })
             .sum();
-        return per_token(chars) + 4;
+        return per_token(units) + 4;
     }
     estimate_content(blocks) + 4
 }
@@ -95,7 +103,7 @@ pub fn estimate_message(message: &Value) -> u64 {
 fn estimate_tools(header: Option<&Value>) -> u64 {
     match header.and_then(|header| header["tools"].as_array()) {
         Some(tools) if !tools.is_empty() => {
-            per_token(js_len(&Value::Array(tools.clone()).to_string())) + BLOCK_OVERHEAD
+            per_token(text_units(&Value::Array(tools.clone()).to_string())) + BLOCK_OVERHEAD
         }
         _ => 0,
     }
@@ -283,12 +291,15 @@ pub struct Measurement {
     pub nodes: Vec<PricedNode>,
 }
 
-/// 最近一次回复时的状态：那时的请求头、回复之前的节点、回复本身的估算与服务端报的用量。
+/// 最近一次回复时的状态：回复序号、那时的请求头、回复之前的节点、回复本身的估算、服务端报的用量，
+/// 以及此后锚点所测量的前缀是否被压缩/裁剪替换过。
 struct Anchor {
+    seq: u64,
     header: Option<Value>,
     nodes_tokens: u64,
     assistant_tokens: u64,
     usage: Option<u64>,
+    surface_replaced: bool,
 }
 
 /// 用量的四项之和：未命中缓存的输入、缓存读写与输出（推理已计在输出里）。
@@ -447,10 +458,12 @@ fn measure_priced(
                 tokens
             };
             anchor = Some(Anchor {
+                seq: event.seq,
                 header: header.clone(),
                 nodes_tokens: nodes.iter().map(|node| node.tokens).sum(),
                 assistant_tokens,
                 usage,
+                surface_replaced: false,
             });
         }
         let node = PricedNode {
@@ -465,6 +478,11 @@ fn measure_priced(
                 if let (Some(start), Some(end)) = (position(start_seq), position(end_seq))
                     && start <= end
                 {
+                    if let Some(anchor) = anchor.as_mut()
+                        && *start_seq <= anchor.seq
+                    {
+                        anchor.surface_replaced = true;
+                    }
                     nodes.splice(start..=end, [node]);
                 }
             }
@@ -485,7 +503,19 @@ fn measure_priced(
                 .usage
                 .filter(|usage| *usage >= estimated)
                 .unwrap_or(estimated);
-            (baseline + surface_tokens).saturating_sub(anchor_surface)
+            if anchor.surface_replaced {
+                let current_estimated = tools + surface_tokens;
+                if estimated > 0 {
+                    // 压缩/裁剪已改写锚点测量的旧前缀：按锚点处的「实测/估算」密度比折算新表层，
+                    // 避免已删除的旧历史偏差继续锁在 baseline 里导致压后计量虚高、反复触发重试。
+                    ((u128::from(baseline) * u128::from(current_estimated))
+                        .div_ceil(u128::from(estimated))) as u64
+                } else {
+                    current_estimated
+                }
+            } else {
+                (baseline + surface_tokens).saturating_sub(anchor_surface)
+            }
         }
         _ if header.is_none() && surface_tokens == 0 => 0,
         _ => tools + surface_tokens,
@@ -620,6 +650,65 @@ mod tests {
             text_only.tokens,
             unpriced.nodes[0].tokens + 2 * text(text_only_image_text(&image))
                 - 2 * estimate_structural(&json!({ "type": "image", "attachment": image }))
+        );
+    }
+
+    #[test]
+    fn non_ascii_text_is_weighted_higher_and_replace_rescales_anchor() {
+        // ASCII 保持 4 字符 1 token，中文按每字符 1 token 计权
+        assert_eq!(
+            estimate_content(&[json!({ "type": "text", "text": "abcd" })]),
+            1 + BLOCK_OVERHEAD
+        );
+        assert_eq!(
+            estimate_content(&[json!({ "type": "text", "text": "中文测试" })]),
+            4 + BLOCK_OVERHEAD
+        );
+
+        let mut events = Vec::new();
+        push(
+            &mut events,
+            "request/header",
+            json!({ "header": { "config": { "provider": "p", "model": "m" } }, "reason": "initial" }),
+            None,
+        );
+        push(
+            &mut events,
+            "user/message",
+            json!({ "role": "user", "content": [{ "type": "text", "text": "财".repeat(4000) }], "source": { "kind": "user" } }),
+            Some(SurfaceOp::Append),
+        );
+        push(
+            &mut events,
+            "assistant/message",
+            json!({
+                "turn": 1,
+                "step": 1,
+                "message": { "role": "assistant", "content": [{ "type": "text", "text": "答".repeat(1000) }] },
+                "stream": [{ "type": "text-chunks", "index": 0, "texts": ["答".repeat(1000)] }],
+                "usage": { "inputTokens": 10_000, "outputTokens": 2_000 }
+            }),
+            Some(SurfaceOp::Append),
+        );
+        let before = measure(&events, None);
+        assert_eq!(before.total_tokens, 12_000);
+
+        // 压缩替换 seq 1..=2（共 ~5000 估算 token -> ~500 估算 token）：
+        // 实测锚点按比例折算，总用量应大幅下降而非继续虚高留在 ~7500。
+        push(
+            &mut events,
+            "user/message",
+            json!({ "role": "user", "content": [{ "type": "text", "text": "摘".repeat(500) }], "source": { "kind": "compaction" } }),
+            Some(SurfaceOp::Replace {
+                start_seq: 1,
+                end_seq: 2,
+            }),
+        );
+        let after = measure(&events, None);
+        assert!(
+            after.total_tokens < 2_000,
+            "expected rescaled total_tokens < 2000, got {}",
+            after.total_tokens
         );
     }
 
