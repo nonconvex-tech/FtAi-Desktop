@@ -548,3 +548,41 @@ fn user_message_events_broadcast_live_and_seeded_stream_skips_covered_indices() 
     assert_eq!(sent[0].1["item"]["clientRequestId"], "cli-req-9");
     assert_eq!(sent[0].1["item"]["content"][0]["text"], "顺便看下日志");
 }
+
+#[test]
+fn fs_read_strips_xml_wrapper_and_sets_readable_title() {
+    let read_call = call(
+        1,
+        "r1",
+        "read",
+        json!({ "file_path": "/w/src/scheduler.rs" }),
+    );
+    let read_result = result(
+        1,
+        "r1",
+        "<path>/w/src/scheduler.rs</path>\n<type>file</type>\n<content>\n1: //! 调度器\n2: pub fn run() {}\n</content>",
+        false,
+    );
+    let glob_call = call(1, "g1", "glob", json!({ "pattern": "src/*.rs" }));
+    let glob_result = result(1, "g1", "src/lib.rs", false);
+
+    let turns = turns_from_events(
+        "s1",
+        "/w",
+        &[
+            turn_start(1),
+            read_call,
+            read_result,
+            glob_call,
+            glob_result,
+            turn_end(1, json!({ "kind": "completed" })),
+        ],
+    );
+    assert_eq!(turns[0].items.len(), 2);
+    assert_eq!(turns[0].items[0]["title"], "读取 scheduler.rs");
+    assert_eq!(
+        turns[0].items[0]["output"],
+        "1: //! 调度器\n2: pub fn run() {}"
+    );
+    assert_eq!(turns[0].items[1]["title"], "搜索 src/*.rs");
+}

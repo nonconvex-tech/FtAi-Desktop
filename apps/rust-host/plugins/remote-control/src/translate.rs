@@ -194,7 +194,39 @@ fn clean_tool_text(text: &str) -> String {
     if cleaned.contains("<browser__redacted_form_control />") {
         cleaned = cleaned.replace("<browser__redacted_form_control />", "[已脱敏表单控件]");
     }
+    cleaned = unwrap_fs_xml(&cleaned);
     cleaned.trim().to_owned()
+}
+
+/// 剥掉内置文件读取工具（`read` / `read_image`）给模型看的外层 `<path>...<type>...<content>...</content>` XML 包装，
+/// 只保留可读正文（即使结果被截断丢失闭合 `</content>` 也能干净剥离）。
+fn unwrap_fs_xml(text: &str) -> String {
+    let trimmed = text.trim();
+    if !trimmed.starts_with("<path>") {
+        return text.to_owned();
+    }
+    let Some(after_path) = trimmed.find("</path>").map(|idx| &trimmed[idx + 7..]) else {
+        return text.to_owned();
+    };
+    let after_path = after_path.trim_start();
+    let after_type = if after_path.starts_with("<type>") {
+        match after_path.find("</type>") {
+            Some(idx) => after_path[idx + 7..].trim_start(),
+            None => return text.to_owned(),
+        }
+    } else {
+        after_path
+    };
+    let Some(body) = after_type.strip_prefix("<content>") else {
+        return text.to_owned();
+    };
+    let body = body
+        .strip_prefix("\r\n")
+        .or_else(|| body.strip_prefix('\n'))
+        .unwrap_or(body);
+    let body = body.trim_end();
+    let body = body.strip_suffix("</content>").unwrap_or(body);
+    body.trim().to_owned()
 }
 
 fn format_bytes(bytes: u64) -> String {
@@ -537,6 +569,21 @@ pub(crate) fn tool_item_with_meta(
     } else if call.name.starts_with("computer_") {
         item["kind"] = json!("computer");
         item["title"] = json!(computer_action_title(&call.name, &args));
+    } else if call.name == "read" || call.name == "read_image" {
+        if let Some(path) = string_field(&args, "file_path")
+            .or_else(|| string_field(&args, "path"))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            item["title"] = json!(format!("读取 {}", file_basename(path)));
+        }
+    } else if call.name == "glob" || call.name == "grep" {
+        if let Some(pattern) = string_field(&args, "pattern")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            item["title"] = json!(format!("搜索 {pattern}"));
+        }
     }
     Some(item)
 }

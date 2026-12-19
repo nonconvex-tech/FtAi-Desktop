@@ -371,23 +371,32 @@ impl RemoteClients {
             return events;
         }
         tracing::info!("remote-control: remote client {} paired", key.0);
-        let stream = self.streams.get_mut(&key).expect("found above");
-        if let Some(Phase::AwaitingApproval {
-            public_key,
-            device_id,
-            device_name,
-            opener,
-            sealer,
-            ..
-        }) = stream.phase.take()
-        {
-            stream.phase = Some(Phase::Ready {
+        let ready_key = {
+            let stream = self.streams.get_mut(&key).expect("found above");
+            if let Some(Phase::AwaitingApproval {
                 public_key,
                 device_id,
                 device_name,
                 opener,
                 sealer,
-            });
+                ..
+            }) = stream.phase.take()
+            {
+                let key_copy = public_key.clone();
+                stream.phase = Some(Phase::Ready {
+                    public_key,
+                    device_id,
+                    device_name,
+                    opener,
+                    sealer,
+                });
+                Some(key_copy)
+            } else {
+                None
+            }
+        };
+        if let Some(public_key) = ready_key {
+            self.replace_other_streams_of_device(&public_key, &key, &mut events);
         }
         let joined = match outcome {
             PairingOutcome::Joined(proof) => Some(proof),
@@ -507,6 +516,32 @@ impl RemoteClients {
             })
             .map(|(key, _)| key.clone())
             .collect()
+    }
+
+    /// 同一台设备（同一长期公钥）建立了新的就绪流：先关掉该公钥下其它残留的旧流。
+    ///
+    /// 控制端断线重连（电脑休眠唤醒、切网、小程序重载）时中转会分配新的 `(client_id, stream_id)`；
+    /// 若旧流的 `client_closed` 在桌面离线期间丢失，旧流会滞留导致「当前正在访问本机」出现重复条目。
+    /// 对旧流发 `handshakeFailed`（不发 `deviceRevoked`，避免对端误以为被撤销配对）并关流。
+    fn replace_other_streams_of_device(
+        &mut self,
+        public_key: &str,
+        keep: &StreamKey,
+        events: &mut Vec<ClientEvent>,
+    ) {
+        let stale: Vec<StreamKey> = self
+            .streams_of_device(public_key)
+            .into_iter()
+            .filter(|existing| existing != keep)
+            .collect();
+        for old in stale {
+            tracing::info!(
+                "remote-control: replacing stale stream {} for reconnected device on {}",
+                old.0,
+                keep.0
+            );
+            self.fail(&old, E2eErrorCode::HandshakeFailed, events);
+        }
     }
 
     /// 关掉全部客户端（关闭远程控制、换账号）。
@@ -675,6 +710,7 @@ impl RemoteClients {
                 if paired {
                     security.seen(&public_key);
                 }
+                self.replace_other_streams_of_device(&public_key, key, events);
                 self.set_phase(
                     key,
                     Phase::Ready {

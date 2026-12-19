@@ -169,6 +169,7 @@ pub struct Hub<D: Desktop> {
     desktop: Arc<D>,
     security: Option<Arc<dyn StreamSecurity>>,
     started: tokio::time::Instant,
+    started_wall_ms: u64,
     state: Mutex<State>,
     /// 中转 `ack` 释放未确认窗口或连接关闭/换代时通知背压中的虚拟宿主转发任务。
     unacked_notify: Arc<Notify>,
@@ -430,6 +431,7 @@ impl<D: Desktop> Hub<D> {
             desktop,
             security: security.clone(),
             started: tokio::time::Instant::now(),
+            started_wall_ms: now_millis(),
             state: Mutex::new(State {
                 clients: RemoteClients::new(security, sink),
                 connections: HashMap::new(),
@@ -446,7 +448,12 @@ impl<D: Desktop> Hub<D> {
     }
 
     fn now(&self) -> u64 {
-        self.started.elapsed().as_millis() as u64
+        // macOS 上 Instant 走 CLOCK_UPTIME_RAW，合盖休眠期间会暂停；
+        // 与墙钟经过时间取较大值，既兼容测试里的 tokio::time::advance，
+        // 也能在电脑休眠唤醒后立刻清理已过期的僵尸连接。
+        let monotonic = self.started.elapsed().as_millis() as u64;
+        let wall = now_millis().saturating_sub(self.started_wall_ms);
+        monotonic.max(wall)
     }
 
     fn with_state(self: &Arc<Self>, work: impl FnOnce(&mut State, &mut After)) {
