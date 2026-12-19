@@ -2,10 +2,6 @@
 //! 模型收尾」，核对推给界面的事件、落盘的 v4 会话、第二次请求里重建的上下文；在等审批与流式输出时取消；失败重试、
 //! 输出上限与换模型；插件在回路上的扩展点（`agent/assistant-stream`、`agent/request`、`agent/request-error`、`agent/error`）。
 
-#[path = "turn/compaction.rs"]
-mod compaction_replay;
-#[path = "turn/history.rs"]
-mod history;
 #[path = "support/session_shapes.rs"]
 mod session_shapes;
 #[path = "turn/subagent_control.rs"]
@@ -1591,18 +1587,19 @@ async fn say(engine: &Arc<Engine>, session_id: &str, model: &str, text: &str) ->
     events_of(&follow_until_idle(&mut follow).await)
 }
 
-/// 成功摘要的 `rawOutput` 是完整的回复，推理只留在这里，不进摘要和
+/// 摘要回复的全部写法（`session_shapes::check` 据此核对）：`rawOutput` 是完整的回复，推理与工具调用只留在这里，不进摘要和
 /// 检查点；用量原样记下，摘要请求复用前缀缓存时带 `cacheReadTokens`。
 #[tokio::test]
 async fn compaction_records_the_raw_summary_reply_and_its_usage() {
     let home = tempfile::tempdir().unwrap();
     let workspace = tempfile::tempdir().unwrap();
     let (url, gateway) = start_gateway().await;
-    compaction_replay::queue_history(&gateway, workspace.path());
+    gateway.then(Scripted::Sse(text_reply("First.", "stop")));
     gateway.then(Scripted::Sse(sse(&[
         json!({ "choices": [{ "delta": { "reasoning_content": "Weigh what to keep." } }] }),
         json!({ "choices": [{ "delta": { "content": "Summary." } }] }),
-        json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }] }),
+        json!({ "choices": [{ "delta": { "tool_calls": [{ "index": 0, "id": "call_1", "function": { "name": "bash", "arguments": "{\"description\":\"Say hi\",\"command\":\"echo hi\"}" } }] } }] }),
+        json!({ "choices": [{ "delta": {}, "finish_reason": "tool_calls" }] }),
         json!({ "choices": [], "usage": { "prompt_tokens": 400, "completion_tokens": 30, "prompt_tokens_details": { "cached_tokens": 300 } } }),
     ])));
     let (_app, engine) = engine(
@@ -1631,6 +1628,12 @@ async fn compaction_records_the_raw_summary_reply_and_its_usage() {
         json!([
             { "type": "reasoning", "text": "Weigh what to keep." },
             { "type": "text", "text": "Summary." },
+            {
+                "type": "tool-call",
+                "id": "call_1",
+                "name": "bash",
+                "arguments": "{\"description\":\"Say hi\",\"command\":\"echo hi\"}",
+            },
         ])
     );
     assert_eq!(
@@ -1648,34 +1651,7 @@ async fn compaction_records_the_raw_summary_reply_and_its_usage() {
     let checkpoint = checkpoint.to_string();
     assert!(checkpoint.contains("Summary."));
     assert!(!checkpoint.contains("Weigh what to keep."));
-    let visible = json!(session.derived_messages()).to_string();
-    assert!(visible.contains("long question"));
-    session_shapes::check(home.path());
-}
-
-#[tokio::test]
-async fn compaction_rejects_a_tool_preamble_without_replacing_history() {
-    let home = tempfile::tempdir().unwrap();
-    let workspace = tempfile::tempdir().unwrap();
-    let id = "session-summary-tool";
-    let (_app, engine, gateway) = compaction_history(home.path(), workspace.path(), id, 1).await;
-    let session = engine.session(id).unwrap().unwrap();
-    let before = session.derived_messages();
-    gateway.then(Scripted::Sse(sse(&[
-        json!({"choices":[{"delta":{"content":"I'll check."}}]}),
-        json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"summary_call","function":{"name":"read","arguments":"{}"}}]}}]}),
-        json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}]}),
-    ])));
-    let outcome = compaction::compact_now(&engine, id).await.unwrap();
-    assert_eq!(outcome.kind, "error");
-    let events = session.events_json();
-    assert_compaction_failure(&events, "COMPACTION_SUMMARY", None);
-    assert_eq!(session.derived_messages(), before);
-    assert!(
-        !events
-            .iter()
-            .any(|e| e["type"] == "tool/call" && e["data"]["callId"] == "summary_call")
-    );
+    assert!(!checkpoint.contains("call_1"));
     session_shapes::check(home.path());
 }
 
@@ -1693,7 +1669,7 @@ async fn compaction_history(
     route.provider = "limited".into();
     let mut input = prompt(id);
     input.setup.as_mut().unwrap().provider = route.provider.clone();
-    input.texts = vec![compaction_replay::first_input()];
+    input.texts = vec!["history-item ".repeat(300)];
     routes
         .register_declared(
             &app.context().child("limited-route"),
@@ -1710,7 +1686,7 @@ async fn compaction_history(
             Arc::new(GatewayRoute(url)),
         )
         .unwrap();
-    compaction_replay::queue_history(&gateway, workspace);
+    gateway.then(Scripted::Sse(text_reply("seed", "stop")));
     let session = engine.create(id, None).await.unwrap();
     let mut follow = session.follow(-1);
     turn::prompt(&engine, input).await.unwrap();
@@ -1759,11 +1735,6 @@ fn assert_retried_checkpoint(events: &[Value]) {
         })
         .unwrap();
     assert_eq!(checkpoint["surfaceOp"]["op"], "replace");
-    // 保留引文后仍须真正缩小上下文，不能只比较模型给出的裸摘要。
-    assert!(
-        ftai_agent::meter::estimate_message(&checkpoint["data"])
-            < summary["shadowedTokenCount"].as_u64().unwrap()
-    );
     assert_eq!(
         checkpoint["data"]["source"]["compactionId"],
         end["compactionId"]
@@ -1830,8 +1801,9 @@ async fn overflow_compaction_retries_a_gateway_timeout_and_resumes_the_turn() {
         find(&events, "turn/end")["data"]["reason"]["kind"],
         "completed"
     );
-    let requests = gateway.requests.lock().unwrap();
-    compaction_replay::assert_resumed(requests.last().unwrap(), "continue-marker");
+    let resumed = gateway.requests.lock().unwrap().last().unwrap()["messages"].to_string();
+    assert!(resumed.contains("summary-marker"));
+    assert!(!resumed.contains("history-item"));
     session_shapes::check(home.path());
 }
 

@@ -9,25 +9,6 @@ import uiCases from "../apps/rust-host/plugins/schedule/tests/fixtures/ui-cases.
 
 const SESSION = "s-1";
 
-it("压缩只替换模型可见的结果，实时与历史卡片保留完整输出", () => {
-  const result = (seq: number, text: string) => ({ type: "tool/result", seq, time: seq * 10,
-    data: { turn: 1, step: 1, message: { toolCallId: "c", content: [{ type: "text", text }] } } });
-  const events = [
-    turnStart(1, 1),
-    { type: "tool/call", seq: 2, time: 20, data: { turn: 1, step: 1, callId: "c", name: "read", arguments: "{}" } },
-    { ...result(3, "original"), surfaceOp: "append" },
-    { ...result(4, "shortened"), surfaceOp: { op: "replace", startSeq: 3, endSeq: 3 } },
-    userMessage(5, "work state", { kind: "compact-state" }),
-    turnEnd(6, 1, { kind: "completed" }),
-  ];
-  const live = new RunTranslator(SESSION, 0, "/w").translate(append(...events));
-  const done = live.filter(e => e.type === "tool-lifecycle" && e.event.stage === "completed");
-  expect(done).toMatchObject([{ event: { item: { output: "original" } } }]);
-  const history = messagesFromSessionEvents(SESSION, "/w", events as unknown as SessionEvent[]);
-  expect(history.map(m => m.role)).toEqual(["assistant"]);
-  expect(history.flatMap(m => m.blocks ?? []).filter(block => block.type === "tool")).toMatchObject([{ item: { output: "original" } }]);
-});
-
 it("通用工具图片在实时结果与历史还原中保留相同附件", () => {
   const events = [
     turnStart(1, 1),

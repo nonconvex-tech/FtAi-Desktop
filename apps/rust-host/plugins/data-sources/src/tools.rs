@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use ftai_agent::registry::{HistoryFilter, Tool, ToolContent, ToolExecutor, ToolResult};
+use ftai_agent::registry::{Tool, ToolContent, ToolExecutor, ToolResult};
 use ftai_ext::{ToolExecution, ToolSchema};
 use futures::FutureExt;
 use futures::future::BoxFuture;
@@ -642,39 +642,7 @@ struct ReadTool {
     load: LoadSources,
 }
 
-/// 历史结果只按当前勾选、分类权限与查询能力核对原条目。只读本地目录，不再查询或获取凭据。
-fn history_filter(
-    load: &LoadSources,
-    session: &str,
-    query: bool,
-) -> BoxFuture<'static, HistoryFilter> {
-    let selected = load(session.to_owned());
-    Box::pin(async move {
-        let (sources, _) = selected.await;
-        let filter: HistoryFilter = Box::new(move |arguments| {
-            let args = ftai_agent::args::parse(arguments);
-            let (Some(id), Some(node)) = (args["source_id"].as_str(), args["node_id"].as_str())
-            else {
-                return false;
-            };
-            sources.iter().any(|source| {
-                source.manifest.id == id
-                    && source.find_item(node).is_some_and(|item| {
-                        !query
-                            || (http_provider_of(&source.manifest).is_some()
-                                && is_queryable_item(item))
-                    })
-            })
-        });
-        filter
-    })
-}
-
 impl ToolExecutor for ReadTool {
-    fn history_filter(&self, session: &str) -> Option<BoxFuture<'static, HistoryFilter>> {
-        Some(history_filter(&self.load, session, false))
-    }
-
     fn execute(&self, exec: ToolExecution, _cwd: PathBuf) -> BoxFuture<'static, ToolResult> {
         let load = self.load.clone();
         async move {
@@ -795,10 +763,6 @@ fn emit_query_event(
 }
 
 impl ToolExecutor for QueryTool {
-    fn history_filter(&self, session: &str) -> Option<BoxFuture<'static, HistoryFilter>> {
-        Some(history_filter(&self.load, session, true))
-    }
-
     fn execute(&self, exec: ToolExecution, _cwd: PathBuf) -> BoxFuture<'static, ToolResult> {
         let load = self.load.clone();
         let deps = (self.deps)(&exec.agent.id);

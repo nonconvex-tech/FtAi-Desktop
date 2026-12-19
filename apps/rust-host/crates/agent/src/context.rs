@@ -112,7 +112,7 @@ pub fn derive_event_message(events: &[Event], event: &Event) -> Option<Value> {
 }
 
 /// 文本块直接相连（0.12 的 `llm-pi-ai` 的 flattenText）。
-pub(crate) fn flatten_text(message: &Value) -> String {
+fn flatten_text(message: &Value) -> String {
     blocks(message)
         .filter(|block| block["type"] == "text")
         .filter_map(|block| block["text"].as_str())
@@ -536,16 +536,6 @@ pub(crate) fn derived_message(
     marks: &HashMap<u64, BTreeSet<usize>>,
 ) -> Option<Value> {
     let mut message = harness_message(event)?.clone();
-    // 检查点仅保留图片句柄。沿用模型自己的路径投影，不能因替换更换了 seq 而重新上传历史图片。
-    if event.kind == "user/message"
-        && matches!(event.surface_op, Some(SurfaceOp::Replace { .. }))
-        && message["source"]["kind"] == "compact-checkpoint"
-        && let Some(blocks) = message["content"].as_array_mut()
-    {
-        for block in blocks.iter_mut().filter(|block| block["type"] == "image") {
-            block["offloaded"] = true.into();
-        }
-    }
     if let Some(indexes) = marks.get(&event.seq)
         && let Some(blocks) = message["content"].as_array_mut()
     {

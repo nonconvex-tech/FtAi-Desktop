@@ -4,13 +4,12 @@
 //! [permission/preset] [model/selection]
 //! turn/start
 //!   agent/inbox/spliced（认领）
+//!   [超过压力时：compaction/prune  tool/result（替换）…  compaction/start  compaction/summary  user/message（替换）  compaction/end]
 //!   step/start
 //!     [system/message]（会话里还没有、或文本变了）  认领的 user/message  [工作区说明]  [运行环境快照]
 //!     [agent/pre-step 追加的]
 //!     [时间]  [换模型的提示]（这些都是 user/message，见 crate::prompt）
 //!     每次请求：[request/header]  [request/context]
-//!       [超过压力时：compaction/prune  tool/result（替换）… 或 compaction/start  compaction/summary  user/message（替换）  compaction/end]
-//!       [补齐必要上下文并重开请求系列]
 //!       失败：assistant/attempt  可重试时 llm/retry … llm/retry-started，再请求一次；
 //!             超出上下文窗口时压缩（同上，不看压力），表层变了就再请求一次
 //!     assistant/message
@@ -738,16 +737,7 @@ impl<'a> LiveAttempt<'a> {
 
     /// 记下这次调用的结局，再发 end 帧：观察者收到时事件已经落盘，拿 seq 读得到。写不下时发 abandoned，错误交回去，这一轮
     /// 按写失败结束。
-    async fn settle(&self, kind: &str, data: Value) -> anyhow::Result<()> {
-        self.settle_with_receipt(kind, data, None).await
-    }
-
-    async fn settle_with_receipt(
-        &self,
-        kind: &str,
-        mut data: Value,
-        receipt: Option<Event>,
-    ) -> anyhow::Result<()> {
+    async fn settle(&self, kind: &str, mut data: Value) -> anyhow::Result<()> {
         // 流式记录可以为空（0.12 总是接受）；界面靠 session.follow 的增量显示过程
         data["stream"] = json!([]);
         let event = if kind == "assistant/message" {
@@ -755,11 +745,7 @@ impl<'a> LiveAttempt<'a> {
         } else {
             Event::new(kind, data)
         };
-        // 交付凭据和成功回复共用一个写批次；对流观察者仍引用回复本身的序号。
-        let recorded = self
-            .session
-            .record(std::iter::once(event).chain(receipt).collect())
-            .map(|mut written| written.remove(0));
+        let recorded = self.session.record_one(event);
         let outcome = match &recorded {
             Ok(event) => StreamOutcome::Committed {
                 event_type: kind.to_owned(),
@@ -1634,7 +1620,9 @@ impl Turn<'_> {
             let input = self.assemble(&events);
             self.engine.registry.step_contexts(&input, &self.assembly)
         };
-        // 此时还没有准入本步输入，也没确定最后使用的路由。等它们齐备后再决定压缩范围。
+        // 按压力压缩（0.12 的 `compaction-basic` 在 agent/pre-step 里先于默认结论与其他监听者动日志）：之后的运行环境、
+        // 工作区说明与时间都按压缩后的日志算
+        compaction::before_step(self.engine, self.session, self.turn, &mut self.cancel).await;
         let events = Arc::new(self.session.state.lock().unwrap().events.clone());
         let mut inner = claimed.clone();
         inner.extend(prompt::runtime_context(&events, &sections));
@@ -1828,27 +1816,6 @@ impl Turn<'_> {
         })
     }
 
-    /// 压缩可能移除工作区说明基线或运行环境。只补模型所需的上下文，不再执行 pre-step、认领输入或开始 Goal 轮次。
-    async fn restore_context(
-        &mut self,
-        step: u64,
-        system: &str,
-    ) -> anyhow::Result<Result<(), Ending>> {
-        let events = Arc::new(self.session.state.lock().unwrap().events.clone());
-        let instructions = match self.instructions(events, Vec::new()).await {
-            None => return Ok(Err(Ending::Aborted)),
-            Some(Err(error)) => {
-                return Ok(Err(Ending::failed_with("UNKNOWN", format!("{error:#}"))));
-            }
-            Some(Ok(value)) => value,
-        };
-        if self.record_input(step, system, instructions.map(|message| vec![message]))? {
-            Ok(Ok(()))
-        } else {
-            Ok(Err(Ending::Aborted))
-        }
-    }
-
     /// 一步：定下这次调用的配置，记下输入后请求模型，失败按重试策略再请求（见 [`retry_delay`]）；回复落盘后执行其中的工具调用。
     async fn step(&mut self, step: u64, prepared: Prepared) -> anyhow::Result<StepOutcome> {
         let Prepared {
@@ -1865,7 +1832,6 @@ impl Turn<'_> {
         let mut retried: u32 = 0;
         let retry_id = uuid();
         let mut first = true;
-        let mut checked_route = None;
         let (reply, selected) = loop {
             // agent/request 在每次请求之前跑（0.12 的 prepareRequest 在重试的循环里），监听者可以在重试时换路由
             let Some(selected) = self.request_config(step, &proposal).await else {
@@ -1897,35 +1863,6 @@ impl Turn<'_> {
             };
             // 只有这一步的第一次请求按结论开新的系列，重试沿用（同 0.12 的 firstAttempt）
             self.request_header(&selected, first && starts_series)?;
-            // 重试时插件可以改路由。新窗口重新计量，同路由退避或溢出重发不重复触发压力摘要。
-            let key = (
-                selected.route.provider.clone(),
-                selected.route.model.id.clone(),
-                selected.route.model.context_window,
-                selected.max_tokens,
-            );
-            if checked_route.as_ref() != Some(&key) {
-                checked_route = Some(key);
-                let generation =
-                    compaction::content_generation(&self.session.state.lock().unwrap().events);
-                compaction::before_send(
-                    self.engine,
-                    self.session,
-                    self.turn,
-                    selected.max_tokens,
-                    &mut self.cancel,
-                )
-                .await;
-                // 摘要或修剪已改变请求系列。复查工作区基线、运行环境和缓存系列，不能拿旧上下文继续。
-                if generation
-                    != compaction::content_generation(&self.session.state.lock().unwrap().events)
-                {
-                    if let Err(ending) = self.restore_context(step, &system).await? {
-                        return Ok(StepOutcome::Done(ending));
-                    }
-                    self.request_header(&selected, false)?;
-                }
-            }
             first = false;
             let error = match self.attempt(step, &selected).await? {
                 Attempt::Replied(reply) => break (reply, selected),
@@ -1949,50 +1886,16 @@ impl Turn<'_> {
                 && self.overflow_retries < compaction::MAX_OVERFLOW_RETRIES
                 && !*self.cancel.borrow()
             {
-                let engine = self.engine;
-                let session = self.session;
-                let estimate = || {
-                    crate::meter::measure_routed(
-                        &session.model_events(),
-                        engine.ctx.get(ATTACHMENTS).as_deref(),
-                        &engine.routes,
-                    )
-                    .total_tokens
-                };
-                let previous = estimate();
                 if compaction::recover_overflow(
                     self.engine,
                     self.session,
                     self.turn,
-                    selected.max_tokens,
                     &mut self.cancel,
                 )
                 .await
                 {
-                    if let Err(ending) = self.restore_context(step, &system).await? {
-                        return Ok(StepOutcome::Done(ending));
-                    }
-                    let model = &selected.route.model;
-                    let reserve = selected
-                        .max_tokens
-                        .or(model.reserve_output.then_some(model.max_output_tokens))
-                        .unwrap_or(0);
-                    let budget = u64::from(model.context_window.saturating_sub(reserve));
-                    let after = estimate();
-                    if after >= budget && budget > 0 {
-                        compaction::release_remaining_space(
-                            engine,
-                            session,
-                            after - budget + 1,
-                            &mut self.cancel,
-                        )
-                        .await;
-                    }
-                    // 服务端实测与本地估算可能不同；有净收益才尝试一次，仍放不下时保留服务端错误。
-                    if estimate() < previous {
-                        self.overflow_retries += 1;
-                        continue;
-                    }
+                    self.overflow_retries += 1;
+                    continue;
                 }
                 if *self.cancel.borrow() {
                     return Ok(StepOutcome::Done(Ending::Aborted));
@@ -2098,26 +2001,6 @@ impl Turn<'_> {
         let steered = session.steered.notified();
         tokio::pin!(steered);
         steered.as_mut().enable();
-        // 压缩和 start 回调期间来的插话不会留下通知。先注册再查队列，避免先把过时指令发给模型。
-        let has_steer = session
-            .state
-            .lock()
-            .unwrap()
-            .inbox
-            .list(Target::NextStep)
-            .iter()
-            .any(|message| {
-                message["source"]["kind"] == "user" && message["source"]["rpcId"].is_string()
-            });
-        if has_steer {
-            live.settle("assistant/attempt", json!({"turn":self.turn,"step":step}))
-                .await?;
-            return Ok(if *self.cancel.borrow() {
-                Attempt::Cancelled
-            } else {
-                Attempt::Steered
-            });
-        }
         let attachments = engine.ctx.get(ATTACHMENTS);
         let images = selected.route.model.images;
         let adapter = selected.route.extras.adapter.is_some();
@@ -2304,19 +2187,7 @@ impl Turn<'_> {
                 if let Some(usage) = &reply.usage {
                     data["usage"] = usage_json(usage);
                 }
-                // 使用组装这次请求时的投影快照，不能把等待过程中才出现的结果也标为已交付。
-                let receipt = if matches!(
-                    reply.finish,
-                    Some(FinishReason::Stop | FinishReason::ToolCalls)
-                ) && reply.has_visible_output()
-                    && !self.session.cancel_requested()
-                {
-                    compaction::delivery::receipt(&events)
-                } else {
-                    None
-                };
-                live.settle_with_receipt("assistant/message", data, receipt)
-                    .await?;
+                live.settle("assistant/message", data).await?;
                 Ok(Attempt::Replied(reply))
             }
             Some(Err(error)) => {

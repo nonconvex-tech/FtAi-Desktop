@@ -197,8 +197,6 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
     /** Unix 毫秒。 */
     time: number;
     data: SessionEventMap[K];
-    /** 压缩写下的替换只改变模型历史，不是新的工具完成事件。 */
-    surfaceOp?: "append" | { op: "replace"; startSeq: number; endSeq: number };
     /** 读不懂时可以跳过的事件（插件自定义的记录）。 */
     ignorable?: true;
   };
