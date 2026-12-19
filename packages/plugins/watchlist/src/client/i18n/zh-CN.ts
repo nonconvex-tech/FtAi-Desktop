@@ -212,6 +212,9 @@ const zhCN = {
     },
   },
   presets: {
+    resetPanels: '重置所有预设布局的面板尺寸',
+    panelsRestored: '已恢复默认面板尺寸',
+    undo: '撤销',
     menu: '预设',
     primary: '主分栏',
     list: '列表',

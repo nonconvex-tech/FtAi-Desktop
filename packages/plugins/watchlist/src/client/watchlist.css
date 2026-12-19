@@ -59,9 +59,9 @@
   /* 涨跌幅热力整列同时铺色/褪色，短过渡让整列像一层叠上去而不是逐格闪现；只用于热力，不放宽给普通 hover。 */
   --watchlist-heat-transition: 150ms ease-out;
   --watchlist-split-track-width: 1px;
-  --watchlist-list-panel-default-height: 20rem;
-  --watchlist-list-panel-min-height: 16rem;
-  --watchlist-list-panel-max-height: 60vh;
+  --watchlist-list-panel-default-height: 60%;
+  --watchlist-list-panel-min-height: 240px;
+  --watchlist-list-panel-max-height: 75%;
   --watchlist-list-panel-gutter-height: 0.5rem;
   --watchlist-detail-left-min-width: 28.125rem;
   /* 右区键值网格单元最小宽度：放得下「流通市值 881.38亿」这类最长标签加长数值。 */

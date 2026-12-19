@@ -86,10 +86,10 @@ import {
   IconAlertCircle,
   IconListCheck,
   IconPictureInPicture,
+  IconRotate,
 } from "@tabler/icons-react";
 import {
-  WATCHLIST_PRIMARY_SPLIT_DEFAULT_LEFT_WIDTH,
-  WATCHLIST_PRIMARY_SPLIT_LEFT_MIN_WIDTH,
+  WATCHLIST_SPLIT_LIST_WIDTH,
   WATCHLIST_QUAD_MIN_WIDTH,
   WATCHLIST_RIGHT_MIN_WIDTH,
 } from "../components/watchlist-layout.ts";
@@ -561,9 +561,10 @@ export function createView(env: Environment) {
       () => state.columnConfig ?? defaultListColumnConfig(),
       [state.columnConfig],
     );
+    const splitPreset = view.preset === "primary-split" || view.preset === "market-split";
     const columnDefinitions = useMemo(
-      () => visibleListColumns(columnConfig),
-      [columnConfig],
+      () => visibleListColumns(columnConfig, splitPreset),
+      [columnConfig, splitPreset],
     );
     const manualColumnIds = useMemo(
       () => Object.keys(columnConfig.widths),
@@ -755,6 +756,10 @@ export function createView(env: Environment) {
         gesture: active !== null,
       };
     }, [layout, layoutVersion, leadingWidth, ordinalLeft]);
+    // 现价在默认位置时按实际列宽分配，兼容长报价自动撑宽；换序后不追到远处的现价列。
+    const splitListWidth = geometry.columns[3]?.id === "close"
+      ? geometry.columns.slice(0, 4).reduce((sum, column) => sum + layout.width(column.id), 0)
+      : WATCHLIST_SPLIT_LIST_WIDTH;
     // 行的回调引用保持稳定（只用 setState 与 ref），否则每次整页渲染都会让全部行重渲染。
     const toggleSelected = useCallback(
       (symbol: string) =>
@@ -1158,6 +1163,28 @@ export function createView(env: Environment) {
                 </Tooltip>
               ))}
               </div>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label={t("presets.resetPanels")}
+                    aria-disabled={!ui.canResetPresetPanels()}
+                    className="aria-disabled:opacity-50"
+                    onClick={() => {
+                      const undo = ui.resetPresetPanels();
+                      if (!undo) return;
+                      showNotice("success", t("presets.panelsRestored"), {
+                        page: true,
+                        actions: [{ label: t("presets.undo"), onClick: undo }],
+                      });
+                    }}
+                  >
+                    <IconRotate className="rotate-180" aria-hidden="true" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">{t("presets.resetPanels")}</TooltipContent>
+              </Tooltip>
               <span aria-hidden="true" className="watchlist-toolbar-divider" />
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -1376,60 +1403,45 @@ export function createView(env: Environment) {
           />
         ) : view.preset === "six-grid" ? (
           <Grid {...chartProps} />
-        ) : view.preset === "multi-column" ? (
-          <>
-            <MultiColumn
-              onDelete={(item, focus) => {
-                deleteTrigger.current = focus;
-                setTarget({
-                  symbol: item.symbol,
-                  name: formatWatchlistName(item.name),
-                });
-              }}
-              onMenuCloseAutoFocus={(event) => {
-                if (target) event.preventDefault();
-              }}
-            />
+        ) : view.preset === "multi-column" || view.preset === "list" ? (
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            {view.preset === "multi-column" ? (
+              <MultiColumn
+                onDelete={(item, focus) => {
+                  deleteTrigger.current = focus;
+                  setTarget({
+                    symbol: item.symbol,
+                    name: formatWatchlistName(item.name),
+                  });
+                }}
+                onMenuCloseAutoFocus={(event) => {
+                  if (target) event.preventDefault();
+                }}
+              />
+            ) : (
+              <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+                {listTable}
+              </div>
+            )}
             <BottomPanel
-              key="multi-column"
+              key={view.preset}
               {...chartProps}
               open={panelOpen}
               setOpen={setPanelOpen}
               sizeKey={view.preset}
             />
-          </>
-        ) : view.preset === "list" ? (
-          <>
-            <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-              {listTable}
-            </div>
-            <BottomPanel
-              key="list"
-              {...chartProps}
-              open={panelOpen}
-              setOpen={setPanelOpen}
-              sizeKey={view.preset}
-            />
-          </>
+          </div>
         ) : (
           <Split
             left={listTable}
-            minimum={
-              view.preset === "primary-split"
-                ? Math.max(layout.fixedWidth(), WATCHLIST_PRIMARY_SPLIT_LEFT_MIN_WIDTH)
-                : layout.fixedWidth()
-            }
+            minimum={layout.fixedWidth()}
             rightMinimum={
               view.preset === "primary-split"
                 ? WATCHLIST_QUAD_MIN_WIDTH
                 : WATCHLIST_RIGHT_MIN_WIDTH
             }
             sizeKey={view.preset}
-            defaultLeftWidth={
-              view.preset === "primary-split"
-                ? WATCHLIST_PRIMARY_SPLIT_DEFAULT_LEFT_WIDTH
-                : undefined
-            }
+            defaultLeftWidth={splitListWidth + leadingWidth}
             panes={mainPanes}
             onPanesChange={setMainPanes}
             rightClassName="watchlist-detail-region relative isolate bg-background text-sm"

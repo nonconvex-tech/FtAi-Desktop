@@ -214,6 +214,9 @@ const enUS = {
     },
   },
   presets: {
+    resetPanels: 'Reset panel sizes for all preset layouts',
+    panelsRestored: 'Default panel sizes restored',
+    undo: 'Undo',
     menu: 'Preset',
     primary: 'Primary split',
     list: 'List',

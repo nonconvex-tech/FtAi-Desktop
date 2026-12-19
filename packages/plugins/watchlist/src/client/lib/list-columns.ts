@@ -190,12 +190,13 @@ export function normalizeListColumnConfig(value: unknown): ListColumnConfig | nu
   };
 }
 
-export function visibleListColumns(config: ListColumnConfig): ListColumn[] {
+export function visibleListColumns(config: ListColumnConfig, split = false): ListColumn[] {
   const hidden = new Set(config.hidden);
   return config.order.flatMap((id) => {
     const column = listColumnById.get(id);
     if (!column || hidden.has(id)) return [];
-    const width = config.widths[id];
+    // 分栏把左区多出的 8px 给两日图，避免露出下一列。全宽列表和已保存列宽各自沿用原值。
+    const width = config.widths[id] ?? (split && id === "twoDay" ? 88 : undefined);
     return width === undefined
       ? [column]
       : [{ ...column, width: clampStoredWidth(column, width) }];
