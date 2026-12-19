@@ -137,13 +137,6 @@ struct SearchTool {
 }
 
 impl ToolExecutor for SearchTool {
-    fn history_filter(
-        &self,
-        _: &str,
-    ) -> Option<BoxFuture<'static, crate::registry::HistoryFilter>> {
-        Some(crate::registry::local_history())
-    }
-
     fn execute(&self, exec: ToolExecution, cwd: PathBuf) -> BoxFuture<'static, ToolResult> {
         let (kind, ctx) = (self.kind, self.ctx.clone());
         async move {

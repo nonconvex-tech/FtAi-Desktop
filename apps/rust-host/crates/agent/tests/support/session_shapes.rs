@@ -91,23 +91,6 @@ impl Shapes {
             );
             for event in &loaded.events {
                 let line: Value = serde_json::from_str(&event.to_line()).unwrap();
-                // 基线带身份，后续只更新单个文件的增量没有基线字段。两种写法都不能只写一半。
-                if event.kind == "user/message"
-                    && event.data["source"]["kind"] == "agent-instructions"
-                {
-                    let source = &event.data["source"];
-                    if source.get("baseline").is_some() || source.get("baselineIdentity").is_some()
-                    {
-                        assert_eq!(source["baseline"], true);
-                        assert!(source["baselineIdentity"].is_string());
-                    } else {
-                        assert!(
-                            source["changes"]
-                                .as_array()
-                                .is_some_and(|items| !items.is_empty())
-                        );
-                    }
-                }
                 if event.kind.starts_with("plugin:") {
                     let keys = line.as_object().unwrap().keys().cloned().collect();
                     shapes

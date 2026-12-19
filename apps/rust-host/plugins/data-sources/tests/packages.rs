@@ -360,43 +360,6 @@ fn whole_sources_keep_all_roots_and_partial_ones_only_the_chosen_categories() {
     );
 }
 
-#[tokio::test]
-async fn history_only_returns_items_still_selected_for_the_session() {
-    use ftai_plugin_data_sources::tools::{TOOL_QUERY, TOOL_READ, data_tools};
-    use std::sync::Arc;
-
-    let root = tempfile::tempdir().unwrap();
-    write_package(
-        root.path(),
-        "demo",
-        json!({"query":{"provider":{"type":"http","baseUrl":"https://example.com"}}}),
-        None,
-    );
-    let store = PackageStore::new(root.path().into());
-    let tools = data_tools(
-        Arc::new(move |session| {
-            let categories: &[&str] = if session == "stocks" {
-                &["stock"]
-            } else {
-                &["macro"]
-            };
-            let selected = store.load_selected(&[select("demo", Some(categories))], &allow());
-            Box::pin(std::future::ready(selected))
-        }),
-        Arc::new(|_| panic!("历史回查不需要实时查询的依赖")),
-    );
-    for name in [TOOL_QUERY, TOOL_READ] {
-        let tool = tools.iter().find(|tool| tool.schema.name == name).unwrap();
-        let args = json!({"source_id":"demo","node_id":"stock/kline"}).to_string();
-        let stocks = tool.executor.history_filter("stocks").unwrap().await;
-        let macro_only = tool.executor.history_filter("macro").unwrap().await;
-        assert!(stocks(&args));
-        assert!(!macro_only(&args));
-        assert!(!stocks(r#"{"source_id":"other","node_id":"stock/kline"}"#));
-        assert!(!stocks("{}"));
-    }
-}
-
 #[test]
 fn missing_and_malicious_ids_warn_and_newer_protocols_are_skipped_silently() {
     let root = tempfile::tempdir().unwrap();

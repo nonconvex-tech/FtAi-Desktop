@@ -232,16 +232,6 @@ impl Residents {
                 .any(|activation| activation.parent == session_id)
     }
 
-    /// 返回向 `parent` 汇报且仍在运行的常驻子会话 `run_id`（用于压缩后恢复活动任务上下文）。
-    pub(crate) fn reported_run_for(&self, id: &str, parent: &str) -> Option<&str> {
-        let activation = self.map.get(id)?;
-        (activation.parent == parent
-            && activation.notify_parent
-            && !activation.closing
-            && !activation.run_id.is_empty())
-        .then_some(activation.run_id.as_str())
-    }
-
     /// 子 agent 所在委派树的根：父会话常驻时沿用父的根，否则父就是根。
     fn root_of(&self, parent: &str) -> String {
         self.map

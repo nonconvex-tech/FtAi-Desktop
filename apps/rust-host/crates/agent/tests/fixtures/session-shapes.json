@@ -546,42 +546,6 @@
     "turn"
    ]
   },
-  "compaction/prune": {
-   "keys": [
-    "data",
-    "seq",
-    "time",
-    "type"
-   ],
-   "required": [
-    "data",
-    "seq",
-    "time",
-    "type"
-   ]
-  },
-  "compaction/prune.data": {
-   "keys": [
-    "shadowedRange",
-    "shadowedSeqs",
-    "shadowedTokenCount"
-   ],
-   "required": [
-    "shadowedRange",
-    "shadowedSeqs",
-    "shadowedTokenCount"
-   ]
-  },
-  "compaction/prune.data.shadowedRange": {
-   "keys": [
-    "end",
-    "start"
-   ],
-   "required": [
-    "end",
-    "start"
-   ]
-  },
   "compaction/start": {
    "keys": [
     "data",
@@ -1618,18 +1582,6 @@
     "kind"
    ]
   },
-  "tool/result.surfaceOp<op=replace>": {
-   "keys": [
-    "endSeq",
-    "op",
-    "startSeq"
-   ],
-   "required": [
-    "endSeq",
-    "op",
-    "startSeq"
-   ]
-  },
   "turn/end": {
    "keys": [
     "data",
@@ -1867,6 +1819,8 @@
     "kind"
    ],
    "required": [
+    "baseline",
+    "baselineIdentity",
     "changes",
     "form",
     "kind"
@@ -1906,14 +1860,6 @@
    ],
    "required": [
     "compactionId",
-    "kind"
-   ]
-  },
-  "user/message.data<role=user>.source<kind=compact-state>": {
-   "keys": [
-    "kind"
-   ],
-   "required": [
     "kind"
    ]
   },
@@ -2210,12 +2156,6 @@
   "compaction/end.data.turn: number",
   "compaction/end.seq: number",
   "compaction/end.time: number",
-  "compaction/prune.data.shadowedRange.end: number",
-  "compaction/prune.data.shadowedRange.start: number",
-  "compaction/prune.data.shadowedSeqs[]: number",
-  "compaction/prune.data.shadowedTokenCount: number",
-  "compaction/prune.seq: number",
-  "compaction/prune.time: number",
   "compaction/start.data.compactionId: string",
   "compaction/start.data.sourceCommandId: string",
   "compaction/start.data.turn: null",
@@ -2411,8 +2351,6 @@
   "tool/result.seq: number",
   "tool/result.sourceEventSeqs[]: number",
   "tool/result.surfaceOp: string",
-  "tool/result.surfaceOp<op=replace>.endSeq: number",
-  "tool/result.surfaceOp<op=replace>.startSeq: number",
   "tool/result.time: number",
   "turn/end.data.reason<kind=aborted>.reason<kind=hook>.reason: string",
   "turn/end.data.reason<kind=error>.error.code: string",

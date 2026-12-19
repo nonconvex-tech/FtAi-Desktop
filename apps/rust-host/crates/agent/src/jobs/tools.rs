@@ -224,13 +224,6 @@ struct JobTool {
 }
 
 impl ToolExecutor for JobTool {
-    fn history_filter(
-        &self,
-        _: &str,
-    ) -> Option<BoxFuture<'static, crate::registry::HistoryFilter>> {
-        Some(crate::registry::local_history())
-    }
-
     fn execute(&self, exec: ToolExecution, _cwd: PathBuf) -> BoxFuture<'static, ToolResult> {
         let (kind, jobs, killed) = (self.kind, self.jobs.clone(), self.killed_by_model.clone());
         async move {
