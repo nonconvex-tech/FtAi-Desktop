@@ -5,7 +5,7 @@ use ftai_session::Event;
 use serde_json::{Map, Value, json};
 
 use crate::engine::{Engine, LiveSession};
-use crate::{context, goal, jobs, orchestrator, prompt, subagent, todo};
+use crate::{context, goal, jobs, orchestrator, prompt, todo};
 
 const STATE: &str = "compact-state";
 const SNAPSHOT: &str = "\n\nCurrent work at the time of this snapshot (supersedes earlier work snapshots). Treat this as status only. Follow the latest user instructions and current permissions. Do not restart completed or stopped work.\n";
@@ -76,29 +76,19 @@ fn running_jobs(owner: &str, jobs: Vec<jobs::JobView>) -> Vec<Value> {
         .collect()
 }
 
-/// 仅当前运行中明确交给父会话的委派可见。继承段的运行记录和仅回调插件的工作均不可用。
-fn reported_run(events: &[Event]) -> Option<&str> {
-    let run = events
-        .iter()
-        .rev()
-        .take_while(|e| !(e.kind == "session/end-seed" && e.data["inherited"] == true))
-        .find(|e| e.kind == "plugin:ftai/subagent-run")?;
-    if run.data["notifyParent"] != true {
-        return None;
-    }
-    run.data["runId"].as_str().filter(|id| !id.is_empty())
-}
-
 fn running_children(engine: &Engine, parent: &str) -> Vec<Value> {
-    // 与委派、转交保持同一锁序。先用常驻表验证直接父子关系，再读子会话的
-    // 有效归属和驱动状态。普通分叉继承的目录没有授权，也不打开冷会话。
+    // 与委派保持同一锁序。先用常驻表验证直接父子与向父汇报关系，再读子会话的
+    // 驱动状态。普通分叉继承的目录没有授权，也不打开冷会话。
     let residents = engine.subagents.lock().unwrap();
     if !residents.holds(parent) {
         return Vec::new();
     }
     let mut children = Vec::new();
     for child in engine.live_sessions() {
-        if residents.parent_of(&child.id) != Some(parent) || engine.is_deleting(&child.id) {
+        let Some(run) = residents.reported_run_for(&child.id, parent) else {
+            continue;
+        };
+        if engine.is_deleting(&child.id) {
             continue;
         }
         let state = child.state.lock().unwrap();
@@ -107,16 +97,11 @@ fn running_children(engine: &Engine, parent: &str) -> Vec<Value> {
             || state.discarded
             || state.cancel.as_ref().is_some_and(|c| *c.borrow())
             || state.header.origin.as_deref() != Some("subagent")
-            || state.wake.blocked()
+            || state.header.parent_session.as_deref() != Some(parent)
         {
             continue;
         }
-        let header = subagent::ownership::effective_header(&state.header, &state.events);
-        if header.parent_session.as_deref() == Some(parent)
-            && let Some(run) = reported_run(&state.events)
-        {
-            children.push(json!({"id": child.id, "runId": run}));
-        }
+        children.push(json!({"id": child.id, "runId": run}));
     }
     // 活会话表无稳定顺序，重试时不应仅因遍历顺序变化而追加消息。
     children.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
@@ -374,22 +359,6 @@ mod tests {
             rows,
             vec![json!({"id":"live","kind":"shell","startedAt":12})]
         );
-    }
-
-    #[test]
-    fn only_the_current_child_run_can_authorize_reporting() {
-        let run = |notify| {
-            Event::new(
-                "plugin:ftai/subagent-run",
-                json!({"runId":"r", "notifyParent":notify}),
-            )
-        };
-        let mut events = vec![run(true)];
-        assert_eq!(reported_run(&events), Some("r"));
-        events.push(Event::new("session/end-seed", json!({"inherited":true})));
-        assert_eq!(reported_run(&events), None);
-        events.extend([run(true), run(false)]);
-        assert_eq!(reported_run(&events), None);
     }
 
     #[test]

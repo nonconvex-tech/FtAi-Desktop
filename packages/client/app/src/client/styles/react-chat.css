@@ -8,14 +8,6 @@
 .chat-summary-section-head { display: flex; height: 1.5rem; align-items: center; gap: 0.375rem; padding-inline: 0.5rem; font-size: var(--text-xs); font-weight: 500; color: var(--muted-foreground); }
 .chat-summary-row { display: flex; height: 1.875rem; align-items: center; gap: 0.5rem; border-radius: 0.5rem; padding-inline: 0.5rem; font-size: var(--text-sm); }
 .chat-summary-row-label { min-width: 0; flex: 1 1 0%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* 子 Agent 和命令的菜单与状态共用行尾。透明的状态仍参与排版和读屏，悬停时长标题的截断位置不变。
-   菜单浮层在行外，展开期间靠触发器的 aria-expanded 保持显示。无菜单或菜单禁用时保留状态。 */
-.chat-summary-work-row { position: relative; }
-.chat-summary-work-menu { position: absolute; inset-inline-end: 0.25rem; opacity: 0; pointer-events: none; }
-.chat-summary-work-row:has(.chat-summary-work-menu:enabled):is(:hover, :has(:focus-visible), :has([aria-expanded="true"])) {
-  & .chat-summary-row-meta { opacity: 0; }
-  & .chat-summary-work-menu { opacity: 1; pointer-events: auto; }
-}
 /* 聊天区回复底部功能卡（产物卡、本轮改动卡、报告卡、限额/定时任务/会话卡）：
    浅色纯白配 9.5% 发丝框，深色抬升至 #1f1f1f 配 10% 描边，避免深色下沉入 #121212 主画布。 */
 .chat-output-card { overflow: hidden; border-radius: var(--chat-output-radius); border: 1px solid var(--chat-output-border); background: var(--chat-output-bg); color: var(--foreground); }

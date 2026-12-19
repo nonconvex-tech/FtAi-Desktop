@@ -15,9 +15,6 @@ import { FeatureChatOverlay } from '../chat/FeatureComposer'
 import { Composer } from '../chat/Composer'
 import { FilePanel } from './Files'
 import { ReviewPanel } from './ReviewPanel'
-import { JobDetail, TaskDetail } from '../chat/SessionWork'
-import { taskStatus } from '../chat/WorkActions'
-import { useSessionWork } from '@/composables/react/useSessionWork'
 import { Button } from '../ui/Button'
 import { Notice } from '../ui/Notice'
 import { Spinner } from '../ui/Spinner'
@@ -45,7 +42,6 @@ export const TabContent = memo(function TabContent({ tab, visible }: { tab: Pane
   if (tab.kind === 'browser') return <BrowserContent id={tab.id} visible={visible} />
   if (tab.kind === 'mcpApp') return <McpContent appKey={tab.key} visible={visible} />
   if (tab.kind === 'sideChat') return <SideChatContent id={tab.id} visible={visible} />
-  if (tab.kind === 'job') return visible ? <JobDetail key={tab.ownerId} sessionId={tab.ownerId} target={tab.target} /> : null
   if (tab.kind === 'subAgent') return <SubAgentContent tab={tab} visible={visible} />
   if ('registration' in tab)
     return createElement(tab.registration.feature.sidePanelTab!.component, { tab: featureTabValue(tab) })
@@ -192,15 +188,14 @@ function SubAgentContent({
     { t } = useCoreMessages(),
     host = useRef<HTMLDivElement>(null),
     stick = useRef(true)
-  const panel = useStore(app.subAgents.store, (s) => {
-    const value = s.panels.get(tab.sessionId)
-    return value?.parentId === tab.parentId && value.sideChatId === tab.sideChatId ? value : undefined
-  }),
+  const panel = useStore(app.subAgents.store, (s) => s.panels.get(tab.sessionId)),
     status = useStore(app.subAgents.store, (s) => s.statuses.get(tab.sessionId) ?? 'running')
-  const work = useSessionWork(tab.sideChatId ?? tab.parentId, visible)
-  const task = work?.snapshot?.tasks.find(item => item.id === tab.sessionId)
-  const shown = work?.connection === 'offline' || work?.connection === 'loading' ? 'unknown' : task ? taskStatus(task) : status
-  const historical = panel?.historical || (work?.connection === 'live' && !task)
+  const statusLabel = (value: string) =>
+    value === 'running'
+      ? t('sidePanel.subAgent.status.running')
+      : value === 'completed'
+        ? t('sidePanel.subAgent.status.completed')
+        : t('sidePanel.subAgent.status.ended')
   const entries = useMemo(() => presentMessages(panel?.messages ?? []), [panel?.messages])
   // 首次打开时内容还没开始读取，与读取中同样显示加载态
   const loading = !panel || panel.loading,
@@ -208,21 +203,20 @@ function SubAgentContent({
     label = tab.label || t('sidePanel.tabs.subAgent')
   useLayoutEffect(() => {
     if (visible) app.subAgents.open(tab)
-  }, [app, tab.sessionId, tab.parentId, tab.sideChatId, tab.cwd, visible])
+  }, [app, tab.sessionId, tab.parentId, tab.cwd, visible])
   useLayoutEffect(() => {
     if (visible && host.current && stick.current) host.current.scrollTop = host.current.scrollHeight
   }, [visible, panel?.messages])
-  if (historical) return <div className="p-3"><Notice title={t('chat.subAgent.work.historical')} /></div>
   return (
     <section data-sub-agent-panel={tab.sessionId} className="flex min-h-0 flex-1 flex-col">
       <header className="flex h-9 shrink-0 items-center gap-2 border-b border-border/70 px-3">
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          <StatusDot tone={shown === 'running' ? 'success' : 'neutral'} />
+          <StatusDot tone={status === 'running' ? 'success' : 'neutral'} />
           <span className="truncate text-xs text-muted-foreground" title={label}>
             {label}
           </span>
           <span role="status" className="shrink-0 text-xs text-muted-foreground">
-            · {t('chat.subAgent.status.' + shown)}
+            · {statusLabel(status)}
           </span>
         </div>
         <Tooltip>
@@ -240,7 +234,6 @@ function SubAgentContent({
           <TooltipContent side="bottom">{t('sidePanel.subAgent.refresh')}</TooltipContent>
         </Tooltip>
       </header>
-      {work && !tab.sideChatId && <TaskDetail work={work} sessionId={tab.parentId} task={task} />}
       {loading && !loaded ? (
         <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-xs text-muted-foreground">
           <Spinner />

@@ -76,7 +76,7 @@ export function createApplicationFixture(spy: typeof vi.fn) {
       releaseChromeGroup: spy(),
     },
     goal: { get: spy<GoalService['get']>(async () => null), watch: spy<GoalService['watch']>(() => () => {}), onChanged: spy<GoalService['onChanged']>(() => () => {}), create: spy<GoalService['create']>(async () => {}), edit: spy<GoalService['edit']>(async () => {}), pause: spy<GoalService['pause']>(async () => {}), resume: spy<GoalService['resume']>(async () => {}), clear: spy<GoalService['clear']>(async () => {}) },
-    subAgent: { watchWork: spy<SubAgentService['watchWork']>(() => () => {}), manageWork: spy<SubAgentService['manageWork']>(), watchStatus: spy<SubAgentService['watchStatus']>(() => () => {}), watchSession: spy<SubAgentService['watchSession']>(() => () => {}) },
+    subAgent: { watchStatus: spy<SubAgentService['watchStatus']>(() => () => {}), watchSession: spy<SubAgentService['watchSession']>(() => () => {}) },
     sending: { worktree: {
       create: spy(), retryCopy: spy(), conversationCwdState: spy(), snapshotState: spy(), ensureConversationCwd: spy(), restore: spy(),
     } },
@@ -133,7 +133,6 @@ export function createApplicationFixture(spy: typeof vi.fn) {
     },
     chat: {
       forkSession: spy<ChatService['forkSession']>(), forkSideChat: spy<ChatService['forkSideChat']>(), fileAttachmentPath: spy<ChatService['fileAttachmentPath']>(async () => '/tmp/retained-file.txt'),
-      canRetryFailedInput: spy<ChatService['canRetryFailedInput']>(async () => false), transferWork: spy<ChatService['transferWork']>(async () => 0),
       onInteractionRequest: events.interaction.subscribe,
       onInteractionResolved: events.resolved.subscribe,
       respondApproval: spy(async () => {}),

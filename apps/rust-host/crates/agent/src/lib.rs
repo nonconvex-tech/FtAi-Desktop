@@ -47,5 +47,4 @@ pub mod tool_hooks;
 pub mod turn;
 pub mod uploads;
 pub(crate) mod user_questions;
-pub(crate) mod wake;
 pub mod working_directory;

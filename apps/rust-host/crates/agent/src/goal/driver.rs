@@ -133,12 +133,7 @@ impl Goals {
             json!({ "kind": "goal", "goalId": current.goal.id, "revision": current.goal.revision, "round": round }),
         );
         let message_id = message["id"].as_str().unwrap_or_default().to_owned();
-        // 与取消、停机及恢复共用会话锁。拦截后不保留旧预订，也不把主动停止误报成排队失败。
-        let queued = crate::wake::reserve_goal(session, message);
-        if matches!(queued, Ok(false)) {
-            return false;
-        }
-        if let Err(error) = queued {
+        if let Err(error) = session.splice(Target::NextTurn, usize::MAX, 0, vec![message], true) {
             tracing::warn!(
                 session = session.id,
                 "goal round {round} not queued: {error:#}"

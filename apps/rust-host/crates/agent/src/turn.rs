@@ -76,7 +76,6 @@ use crate::registry::{Assemble, Tool, ToolExecutor, ToolResult};
 use crate::sandbox::{self, fence};
 use crate::spill::{self, SPILL};
 use crate::tool_hooks;
-use crate::wake::Admission;
 
 /// 界面发送时一起给出的会话设置。
 #[derive(Debug, Clone, Deserialize)]
@@ -492,10 +491,8 @@ pub(crate) async fn or_cancelled<F: Future>(
     future: F,
 ) -> Option<F::Output> {
     tokio::select! {
-        // 两边同时就绪时先认取消，避免已经停止仍先轮询一次请求、重试或工具派发。
-        biased;
-        _ = cancel.wait_for(|cancelled| *cancelled) => None,
         output = future => Some(output),
+        _ = cancel.wait_for(|cancelled| *cancelled) => None,
     }
 }
 
@@ -818,8 +815,8 @@ impl Engine {
                 break;
             };
             match self.turn(&session, cancel).await {
-                Ok(true) if session.renew_cancel() => continue,
-                Ok(_) => break,
+                Ok(true) => session.renew_cancel(),
+                Ok(false) => break,
                 Err(error) => {
                     let code = classify_turn_error(&error);
                     let message = format!("{error:#}");
@@ -930,17 +927,6 @@ impl Engine {
                     session.claim(target)?
                 }
             };
-            // 与后续出站和工具调用通过会话、轮次与步骤关联，不记录消息内容或凭据。
-            for message in &claimed {
-                tracing::debug!(
-                    session = session.id,
-                    turn,
-                    step = step + 1,
-                    message_id = message["id"].as_str(),
-                    source = message["source"]["kind"].as_str(),
-                    "claimed turn input"
-                );
-            }
             // 否决时认领的输入已出队却不交给模型（同 0.12 的 preStep）；准备期间取消时放回队列，写进对话之后才算这一轮的
             match runner.pre_assemble(step + 1).await {
                 Some(Ok(())) => {}
@@ -1799,11 +1785,9 @@ impl Turn<'_> {
         }
         input.extend(context.map(|context| Event::surface("user/message", context)));
         self.session.record_with(|current| {
-            // 输入提交和取消共用会话锁，未写入的用户插话由调用方放回去。
-            let admitted = !*self.cancel.borrow()
-                && round
-                    .as_ref()
-                    .is_none_or(|round| crate::goal::admitted(current, round));
+            let admitted = round
+                .as_ref()
+                .is_none_or(|round| crate::goal::admitted(current, round));
             Ok::<_, anyhow::Error>((if admitted { input } else { Vec::new() }, admitted))
         })
     }
@@ -1868,12 +1852,6 @@ impl Turn<'_> {
             }
             // 输入总是记下（界面等认领的消息出现才认为这一轮开始了），路由不可用时这一步随即结束
             if !self.record_input(step, &system, pending)? {
-                if *self.cancel.borrow() {
-                    if first {
-                        self.session.return_claimed(claimed, step == 1)?;
-                    }
-                    return Ok(StepOutcome::Done(Ending::Aborted));
-                }
                 crate::goal::round_refused(self.engine, self.session, &claimed);
                 return Ok(StepOutcome::Done(Ending::Blocked));
             }
@@ -1881,13 +1859,6 @@ impl Turn<'_> {
                 Ok(selected) => selected,
                 Err(ending) => return Ok(StepOutcome::Done(ending)),
             };
-            // 同一额度范围的其他执行可能在配置解析、重试退避期间失败。保留已认领的输入，不再发新的请求。
-            if *self.cancel.borrow() {
-                return Ok(StepOutcome::Done(Ending::Aborted));
-            }
-            if crate::wake::quota_blocked(self.session) {
-                return Ok(StepOutcome::Done(Ending::failed_with("QUOTA", "QUOTA")));
-            }
             // 只有这一步的第一次请求按结论开新的系列，重试沿用（同 0.12 的 firstAttempt）
             self.request_header(&selected, first && starts_series)?;
             // 重试时插件可以改路由。新窗口重新计量，同路由退避或溢出重发不重复触发压力摘要。
@@ -1926,29 +1897,6 @@ impl Turn<'_> {
                 Attempt::Steered => return Ok(StepOutcome::Continue),
                 Attempt::Failed(error) => error,
             };
-            // 同组回报先到时保留本次在途请求的实际错误，不再压缩、退避或把同一次共享阻塞广播回去。
-            if crate::wake::quota_blocked(self.session) {
-                return Ok(StepOutcome::Done(Ending::failed(
-                    &error,
-                    &selected.route.provider,
-                )));
-            }
-            // 明确的额度错误不进入插件重试或退避。先持久化阻塞，避免等待错误监听者期间的回报又触发一轮。
-            if crate::wake::quota(
-                error.code_str(),
-                error
-                    .provider
-                    .as_deref()
-                    .and_then(|details| details.code.as_deref()),
-            ) {
-                if let Some(epoch) = crate::wake::block_quota(self.session)? {
-                    crate::subagent::share_quota(self.engine, self.session, &selected.route, epoch);
-                }
-                return Ok(StepOutcome::Done(Ending::failed(
-                    &error,
-                    &selected.route.provider,
-                )));
-            }
             // 图片超过路由的预算：卸载最早的几张后重建再发（0.12 的 `compaction-image-offload` 在 agent/request-error 给出 retry，
             // 不记重试事件）；没有能卸载的就照原样失败
             if let ErrorCode::ImageOffloadRequired(count) = error.code {
@@ -2204,7 +2152,15 @@ impl Turn<'_> {
         };
         // 有 `llm/stream` 的监听者或路由自带流式实现时走 StreamChunk 的路径，写进会话的是它们给出的结果；否则照旧，不多出任何跨进程往返
         let errors = ErrorSlot::default();
-        let intercepted = !selected.route.is_subscription() && (adapter || generator.listened());
+        let intercepted = (!selected.route.is_subscription() && (adapter || generator.listened()))
+            .then(|| {
+                generator.agent_chunks(AgentCall {
+                    route: selected.route.clone(),
+                    request: request.clone(),
+                    messages: context::request_messages(&events, context::surface(&events)),
+                    errors: errors.clone(),
+                })
+            });
         // 流里的失败已经作为 chunk 发给观察者了，不再补一遍
         let mut failure_published = false;
         let failure_published_ref = &mut failure_published;
@@ -2215,36 +2171,17 @@ impl Turn<'_> {
         let live_ref = &mut live;
         let chunks_ref = &mut chunks;
         let streaming = async {
-            if intercepted {
-                let call = AgentCall {
-                    route: selected.route.clone(),
-                    request: request.clone(),
-                    messages: context::request_messages(&events, context::surface(&events)),
-                    errors: errors.clone(),
-                };
-                if session.cancel_requested() {
-                    return Ok(false);
-                }
-                if crate::wake::quota_blocked(session) {
-                    return Err(LlmError::unrecoverable(ErrorCode::Quota, "QUOTA"));
-                }
-                tracing::debug!(
-                    session = session.id,
-                    turn = self.turn,
-                    step,
-                    "dispatching model stream"
-                );
-                let mut stream = generator.agent_chunks(call);
+            if let Some(mut stream) = intercepted {
                 let mut assembling = ChunkReply::new(errors);
                 while let Some(chunk) = stream.next().await {
                     let ended = assembling.push(reply_ref, &chunk);
                     live_ref.chunk(chunk).await;
                     if let Some(ended) = ended {
                         *failure_published_ref = ended.is_err();
-                        return ended.map(|()| true);
+                        return ended;
                     }
                 }
-                return Ok::<bool, LlmError>(true);
+                return Ok::<(), LlmError>(());
             }
             // 取不到凭据时 0.12 的适配器直接抛出，不经重试
             let credentials = route
@@ -2262,19 +2199,6 @@ impl Turn<'_> {
                     .client()
                     .unwrap_or_else(|| engine.http.clone())
             })?;
-            // 获取凭据期间可以收到停止；这里重新取得会话锁，等并发的停止写入和取消信号都完成再决定是否出站。
-            if session.cancel_requested() {
-                return Ok(false);
-            }
-            if crate::wake::quota_blocked(session) {
-                return Err(LlmError::unrecoverable(ErrorCode::Quota, "QUOTA"));
-            }
-            tracing::debug!(
-                session = session.id,
-                turn = self.turn,
-                step,
-                "dispatching model request"
-            );
             let mut stream = route
                 .stream(&engine.routes, &http, &credentials, &request)
                 .await?;
@@ -2287,7 +2211,7 @@ impl Turn<'_> {
                     live_ref.chunk(chunk).await;
                 }
             }
-            Ok::<bool, LlmError>(true)
+            Ok::<(), LlmError>(())
         };
         let streamed = or_cancelled(&mut self.cancel, async {
             tokio::select! {
@@ -2300,9 +2224,9 @@ impl Turn<'_> {
         .await;
         // 取消与插话都让流在半路打住，收尾相同：流出来的正文与推理记成中断的回复
         let (streamed, steered) = match streamed {
-            Some(Some(Ok(false))) | None => (None, false),
-            Some(Some(result)) => (Some(result.map(|_| ())), false),
+            Some(Some(result)) => (Some(result), false),
             Some(None) => (None, true),
+            None => (None, false),
         };
         match streamed {
             Some(Ok(())) => {
@@ -2466,15 +2390,7 @@ impl Turn<'_> {
             let exec = self.execution(Some(model), None, call);
             self.present_call(&exec).await?;
             let executor = self.executor_of(&exec.name);
-            let dispatch = self.prepare(&exec).await?;
-            // 经过审批、拦截器之后重新核对，已取消的调用仍按原协议补齐配对的取消结果。
-            let dispatch =
-                if matches!(&dispatch, Dispatch::Run { .. }) && self.session.cancel_requested() {
-                    Dispatch::Cancelled(ToolResult::aborted(false))
-                } else {
-                    dispatch
-                };
-            match dispatch {
+            match self.prepare(&exec).await? {
                 Dispatch::Run {
                     tool,
                     cwd,
@@ -3160,14 +3076,7 @@ pub(crate) async fn prompt_from(
     } else {
         Target::NextStep
     };
-    send_input(
-        engine,
-        &session,
-        message,
-        target,
-        subscription,
-        Admission::User,
-    )?;
+    send_with(engine, &session, message, target, subscription)?;
     if running && prompt.mode == Mode::Steer {
         session.steered.notify_waiters();
     }
@@ -3193,12 +3102,7 @@ pub fn deliver(
     engine.open_for_writing(&session)?;
     let id = uuid();
     let message = json!({ "content": content, "source": source, "role": "user", "id": id });
-    let admission = if source["kind"] == "schedule" {
-        Admission::Schedule
-    } else {
-        Admission::Other
-    };
-    send_input(engine, &session, message, Target::NextTurn, None, admission)?;
+    send(engine, &session, message, Target::NextTurn)?;
     Ok(id)
 }
 
@@ -3295,63 +3199,23 @@ pub(crate) fn send_with(
     target: Target,
     subscription: Option<Arc<Resolved>>,
 ) -> anyhow::Result<()> {
-    send_input(
-        engine,
-        session,
-        message,
-        target,
-        subscription,
-        Admission::Other,
-    )
-}
-
-fn send_input(
-    engine: &Arc<Engine>,
-    session: &Arc<LiveSession>,
-    message: Value,
-    target: Target,
-    subscription: Option<Arc<Resolved>>,
-    admission: Admission,
-) -> anyhow::Result<()> {
-    let (report, child) = {
-        let state = session.state.lock().unwrap();
-        (
-            crate::wake::report(&state.header, &message),
-            state.header.origin.is_some(),
-        )
-    };
-    if report && !child {
-        engine.open_for_writing(session)?;
+    if let Some(route) = &subscription {
+        engine.ensure_choice(&route.provider, &route.model.id, Some(route))?;
+    } else {
+        engine.ensure_external(session)?;
     }
-    let available = match &subscription {
-        Some(route) => engine.ensure_choice(&route.provider, &route.model.id, Some(route)),
-        None => engine.ensure_external(session),
-    }
-    .and_then(|_| {
-        engine
-            .presets
-            .ensure_available(session)
-            .map_err(anyhow::Error::from)
-    });
-    let admission = match available {
-        Ok(()) => admission,
-        Err(_) if report => Admission::Unavailable,
-        Err(error) => return Err(error),
-    };
-    if session.enqueue(engine, target, message, subscription, admission)? {
-        spawn_driver(engine, session);
-    }
+    engine.presets.ensure_available(session)?;
+    let after_abort = session.cancel_requested();
+    session.enqueue(target, message, subscription)?;
+    wake(engine, session, after_abort);
     Ok(())
 }
 
-/// 维护结束、驱动退出或 Goal 预订后需重新核对唤醒许可。普通发送已在入队时原子取得运行权。
+/// 唤醒驱动（0.12 的 wakeDriver）：空闲时开始跑；正在跑时只在这一轮已经取消时记下，驱动退出后接着跑。
 pub(crate) fn wake(engine: &Arc<Engine>, session: &Arc<LiveSession>, after_abort: bool) {
-    if session.start_running(after_abort) {
-        spawn_driver(engine, session);
+    if !session.start_running(after_abort) {
+        return;
     }
-}
-
-fn spawn_driver(engine: &Arc<Engine>, session: &Arc<LiveSession>) {
     engine.catalog_changed();
     tokio::spawn(engine.clone().drive(session.clone()));
 }
@@ -3425,14 +3289,7 @@ pub fn update_queue(
         return Ok(Err(QueueRejection::NotFound));
     }
     if action == QueueAction::Steer {
-        send_input(
-            engine,
-            &session,
-            message,
-            Target::NextStep,
-            subscription,
-            Admission::User,
-        )?;
+        send_with(engine, &session, message, Target::NextStep, subscription)?;
         session.steered.notify_waiters();
     }
     Ok(Ok(()))
@@ -3453,10 +3310,10 @@ pub(crate) fn proposed_selection(events: &[Event]) -> Value {
         .unwrap_or_default()
 }
 
-/// 界面停止也适用于已经空闲、仍在等子任务的会话。本人未读插话仍可立即继续，排队消息保持待处理。
+/// 取消会话正在运行的这一轮（界面的停止）：没读到的插话在驱动退出后随即作为新一轮发出，排队的留着；没有在运行时什么也不做。
 pub fn cancel(engine: &Engine, session_id: &str) -> anyhow::Result<()> {
     if let Some(session) = engine.session(session_id)? {
-        crate::wake::stop(engine, &session)?;
+        cancel_turn(&session, json!({ "kind": "user" }));
     }
     Ok(())
 }

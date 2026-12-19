@@ -139,55 +139,17 @@ it('归档失败后旧会话又有新任务，同一对重试补迁新任务，�
   expect(f.tasks.mock.calls).toEqual([['a', 'b'], ['a', 'b']])
 })
 
-it('子任务转交失败时保留原会话，已转交后归档失败只续做剩余步骤', async () => {
-  const f = await fixture()
-  const child: Message = { ...message('child', 'b'), role: 'assistant', blocks: [{ type: 'subagent', sessionId: 'child-session' }] }
-  f.services.chat.loadHistory.mockResolvedValue([child])
-  f.services.chat.transferWork.mockRejectedValueOnce(new Error('not ready')).mockResolvedValueOnce(1).mockRejectedValue(new Error('already transferred'))
-  expect(await f.replace('a', 'b')).toBe(false)
-  expect(f.app.workspace.getSession('a')).toMatchObject({ worktree: tree, pinned: true })
-  expect(f.app.workspace.getSession('a')?.archived).not.toBe(true)
-  expect(f.app.workspace.getSession('b')?.pinned).not.toBe(true)
-  expect(f.app.workspace.store.getState().currentSessionId).toBe('a')
-  f.services.session.archive.mockRejectedValueOnce(new Error('offline'))
-  expect(await f.replace('a', 'b')).toBe(false)
-  expect(f.app.workspace.getSession('b')).toMatchObject({ worktree: tree, pinned: true })
-  expect(await f.replace('a', 'b')).toBe(true)
-  expect(f.app.workspace.getSession('a')?.archived).toBe(true)
-  expect(f.app.workspace.store.getState().currentSessionId).toBe('b')
-})
-
-it('远程接替或撤回轮之前没有子任务，均不需要本机工作转交能力', async () => {
-  const f = await fixture()
-  f.services.chat.transferWork.mockRejectedValue(new Error('local only'))
-  expect(await f.replace('a', 'b')).toBe(true)
-  const remote = await fixture()
-  remote.events.sessions.emit({ ready: true, sessions: [hostSession('a', { device: 'remote' }), hostSession('b', { device: 'remote' })], sideChats: [] })
-  remote.services.chat.loadHistory.mockResolvedValue([{ ...message('child', 'b'), role: 'assistant', blocks: [{ type: 'subagent', sessionId: 'child-session' }] }])
-  remote.services.chat.transferWork.mockRejectedValue(new Error('local only'))
-  expect(await remote.replace('a', 'b')).toBe(true)
-  expect(remote.app.workspace.getSession('b')?.device).toBe('remote')
-})
-
-it.each([true, false])('接替后已打开的子面板按新归属读取内容，旧缓存不越过接替边界（已转交 %s）', async transferred => {
-  const f = await fixture()
-  const task = { id: 'child-session', runId: 'run', groupId: 'group', label: 'child', state: 'paused' as const, startedAt: 1, controllable: true }
-  const child: Message = { ...message('child', 'b'), role: 'assistant', blocks: [{ type: 'subagent', sessionId: task.id, label: task.label }] }
+it('父面板改绑只保留新历史仍有的子 Agent，内容订阅不重建', async () => {
+  const f = await fixture(), release = vi.fn()
+  const child: Message = { ...message('child', 'b'), role: 'assistant', blocks: [{ type: 'subagent', sessionId: 'child-session', label: 'child' }] }
   f.services.chat.loadHistory.mockResolvedValueOnce([child])
-  f.services.chat.transferWork.mockResolvedValue(transferred ? 1 : 0)
-  f.services.subAgent.watchWork.mockImplementation((id, receive) => {
-    receive({ tasks: id === 'a' || transferred ? [task] : [], jobs: [], paused: false, blocked: false })
-    return () => {}
-  })
-  f.services.subAgent.watchSession.mockImplementation((id, _cwd, handlers, parentId) => {
-    handlers.messages([message(`visible-to-${parentId}`, id)])
-    return () => {}
-  })
-  expect(f.app.subAgents.open({ parentId: 'a', sessionId: task.id, cwd: '/repo', label: task.label })).toBe(true)
-  expect(f.app.subAgents.store.getState().panel?.messages).toEqual([message('visible-to-a', task.id)])
+  f.services.subAgent.watchSession.mockReturnValueOnce(release)
+  expect(f.app.subAgents.open({ parentId: 'a', sessionId: 'child-session', cwd: '/repo', label: 'child' })).toBe(true)
   expect(await f.replace('a', 'b')).toBe(true)
-  expect(f.app.subAgents.store.getState().panel).toMatchObject({ parentId: 'b', historical: !transferred,
-    messages: transferred ? [message('visible-to-b', task.id)] : [] })
+  expect(f.app.subAgents.store.getState().panel?.parentId).toBe('b')
+  expect(f.services.subAgent.watchSession).toHaveBeenCalledTimes(1)
+  expect(release).not.toHaveBeenCalled()
+  f.app.subAgents.close(); expect(release).toHaveBeenCalledTimes(1)
 })
 
 it('目标已有独立 MCP App 时不开始迁移或覆盖资源，运行中的其他会话不受影响', async () => {

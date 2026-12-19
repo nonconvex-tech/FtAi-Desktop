@@ -1,6 +1,4 @@
 import { onRemoteDevice } from '@/lib/session-location'
-import { sameJob, type JobTarget } from '@/lib/session-work'
-import type { WorkJob } from '@/types/session-work'
 import { createStore } from 'zustand/vanilla'
 import type { FeatureTab } from '@ftai/plugin-sdk/features'
 import type { PanelPreferencesService } from '@/services/panel-preferences.service'
@@ -27,7 +25,6 @@ import type { FeatureRegistration } from './features'
 
 export type PanelTab =
   | { id: string; kind: 'browser'; ownerId: string }
-  | { id: string; kind: 'job'; ownerId: string; target: JobTarget; label: string }
   | { id: string; kind: 'file'; ownerId: string; path: string; preview?: boolean; line?: number; revealSeq?: number }
   | { id: string; kind: 'review'; ownerId: string; turnId?: string; path?: string; revealSeq?: number }
   | { id: string; kind: 'mcpApp'; key: string; ownerId: string }
@@ -35,7 +32,6 @@ export type PanelTab =
   | {
       id: string
       kind: 'subAgent'
-      sideChatId?: string
       sessionId: string
       parentId: string
       label: string
@@ -191,8 +187,6 @@ export function createPanels(
   function serialize(tab: PanelTab): unknown | undefined {
     if (tab.kind === 'file') return { kind: tab.kind, path: tab.path }
     if (tab.kind === 'review') return { kind: tab.kind }
-    // 后台命令只属于当前宿主实例，不持久化命令文本、输出和临时编号。
-    if (tab.kind === 'job') return
     if (tab.kind === 'browser') {
       const source = app.browserRuntime.store.getState().tabs.get(tab.id)
       if (!source || source.url === BROWSER_BLANK_URL) return undefined
@@ -212,7 +206,7 @@ export function createPanels(
         }
       )
     }
-    if (tab.kind === 'subAgent' && !tab.sideChatId)
+    if (tab.kind === 'subAgent')
       return { kind: tab.kind, sessionId: tab.sessionId, label: tab.label }
     if ('registration' in tab) {
       try {
@@ -241,8 +235,7 @@ export function createPanels(
   function persist() {
     if (!preferences) return
     const scopes: Record<string, unknown> = Object.fromEntries(raw)
-    // 清除预览版残留的任务管理页，避免作为尚未加载的插件反复写回。
-    const handled = new Set<string>(['browser', 'subAgent', 'sessionWork', ...(app.workbench ? ['file', 'review'] : [])])
+    const handled = new Set<string>(['browser', 'subAgent', ...(app.workbench ? ['file', 'review'] : [])])
     for (const r of features.registry.store.getState().registrations) handled.add(featureKey(r.feature.id))
     for (const [key, scope] of store.getState().scopes) {
       // 后台资源可能早于会话就绪，不能用未恢复的空工作区覆盖已保存的标签。
@@ -321,7 +314,7 @@ export function createPanels(
             : old.kind === 'sideChat' && tab.kind === 'sideChat'
               ? old.sourceId !== tab.sourceId
               : old.kind === 'subAgent' && tab.kind === 'subAgent'
-                ? old.parentId !== tab.parentId || old.sideChatId !== tab.sideChatId || old.cwd !== tab.cwd || old.label !== tab.label
+                ? old.parentId !== tab.parentId || old.cwd !== tab.cwd || old.label !== tab.label
                 : false
       if (changed)
         patchScope(key, { side: scope.side.map((t) => t.id === tab.id ? tab : t) })
@@ -629,7 +622,6 @@ export function createPanels(
             id: 'sub-agent:' + sub.sessionId,
             kind: 'subAgent',
             parentId: sub.parentId,
-            sideChatId: sub.sideChatId,
             sessionId: sub.sessionId,
             label: sub.label,
             cwd: sub.cwd
@@ -653,7 +645,6 @@ export function createPanels(
             if (
               (tab.kind === 'browser' && !app.browserRuntime.store.getState().tabs.has(tab.id)) ||
               (tab.kind === 'sideChat' && !app.sideChats.store.getState().tabs.has(tab.id)) ||
-              (tab.kind === 'subAgent' && tab.sideChatId && !app.sideChats.owns(tab.sideChatId)) ||
               (tab.kind === 'mcpApp' &&
                 app.mcpApps.store.getState().entries.get(tab.key)?.mode !== 'fullscreen')
             )
@@ -685,8 +676,7 @@ export function createPanels(
           const scopes = new Map(store.getState().scopes),
             target = scopes.get(newKey) ?? empty()
           const migrateTab = (tab: PanelTab): PanelTab => {
-            if (tab.kind === 'subAgent' && tab.parentId === oldId) return { ...tab, parentId: newId }
-            if ((tab.kind === 'file' || tab.kind === 'review' || tab.kind === 'job') && tab.ownerId === oldId)
+            if ((tab.kind === 'file' || tab.kind === 'review') && tab.ownerId === oldId)
               return { ...tab, ownerId: newId }
             if ('registration' in tab && tab.registration.feature.sidePanelTab?.transferSession) {
               try {
@@ -1221,15 +1211,6 @@ export function createPanels(
       }
     },
     openFile, updateFile, openReview,
-    openJob(ownerId: string, job: WorkJob) {
-      const key = chatScopeKey(ownerId), session = app.workspace.getSession(ownerId)
-      if (lifetime.disposed || key !== store.getState().scopeKey || !store.getState().available || browserOnly() || !session || session.device || session.archived) return false
-      const existing = current().side.find(tab => tab.kind === 'job' && sameJob(job, tab.target))
-      if (existing) return activate(existing.id)
-      const { id, owner, startedAt } = job
-      add(key, { id: genId('job:'), kind: 'job', ownerId, label: job.label || job.kind, target: { id, owner, startedAt } }, true)
-      return true
-    },
     pinFile(id: string) { const f = find(id); if (f?.tab.kind === 'file') patchScope(f.key, { side: f.scope.side.map(t => t.id === id ? { ...f.tab, preview: undefined } : t) }) },
     toggleTree: (key = store.getState().scopeKey) => toggleFlag(key, 'treeOpen'),
     toggleReviewTree: (key = store.getState().scopeKey) => toggleFlag(key, 'reviewTreeOpen'),

@@ -124,14 +124,6 @@ description: 插件后端可以使用的宿主服务和扩展点、各自需要�
 
 `agent.ctx` 上的注册和调用不归属某个插件，经它代答审批或切到完全访问一律不算数，见[外部应用与 `agent.ctx`](../capabilities.md#外部应用与-agent-ctx)。
 
-### 子 Agent 与运行结果
-
-`ctx.subagents.startActivation()` 返回一次执行的句柄。子会话 ID 标识上下文，`runId` 区分同一子会话的多次执行。配对处理 `subagent/start` 和 `subagent/end` 时使用 `runId`，避免把上一次的迟到结果算到新执行。`delivery: 'caller'` 只将本次执行结果交给调用方。`delivery: 'parent'` 允许父会话接收结果，实际开轮仍取决于父会话的运行状态和用户控制。
-
-- `listChildren()` 查询当前归属。独立分叉可以看到继承的历史，但不能管理原来的子任务。编辑重发导致会话接替后，重新查询当前清单，不从历史工具调用推断控制权。
-- `sendMessage()` 的返回值表示消息已交付。进度、暂停期间的回报和后台命令结束通知不保证触发新的模型请求。用户已暂停、已取消或需要重新授权的工作不能通过普通消息强行恢复。
-- `interrupt()` 请求打断当前执行。需要最终结果时，等待原执行句柄的结算或调用 `waitForChildren()`。停止会话和终止它启动的后台命令是两个操作。
-
 ### Agent 预设 {#agent-预设}
 
 Agent 预设是一份有名字的组合，决定会话的身份段和模型能看到的工具。内置的预设只有 `ftai`，插件可以通过 `ctx.agentPresets.register()` 注册自己的预设，这需要声明 `presets.register`。
