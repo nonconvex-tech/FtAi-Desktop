@@ -844,3 +844,62 @@ async fn idle_sweep_and_unacked_overflow_notify_encrypted_peer_with_handshake_fa
     assert!(h2.closed(conn2));
     assert_eq!(h2.last(), e2e_error("handshakeFailed"));
 }
+
+#[tokio::test]
+async fn reconnecting_same_device_on_a_new_stream_replaces_its_stale_connection() {
+    let mut phone1 = Phone::on("phone-1", "c1", "s1");
+    let mut other = Phone::on("phone-2", "c-other", "s-other");
+    let mut h = harness(vec![phone1.stored(), other.stored()]);
+
+    assert!(phone1.handshake(&mut h));
+    h.deliver_on(phone1.encrypt(initialize()), "c1", "s1");
+    assert!(other.handshake(&mut h));
+    h.deliver_on(other.encrypt(initialize()), "c-other", "s-other");
+    let opened = h.opened();
+    assert_eq!(opened.len(), 2);
+    let (conn_old, conn_other) = (opened[0], opened[1]);
+
+    // 同一部手机（同一把长期私钥）经中转分配的新流重连：
+    // 1) hello 阶段尚未证明私钥，不能提前踢掉旧连接；
+    let mut phone1_reconnected = Phone {
+        device_id: phone1.device_id.clone(),
+        client_id: "c2".into(),
+        stream_id: "s2".into(),
+        identity: phone1.identity.clone(),
+        sealer: None,
+        opener: None,
+        verification_code: None,
+        revealing: None,
+        features: None,
+    };
+    assert!(phone1_reconnected.hello(&mut h));
+    assert!(!h.closed(conn_old));
+
+    // 2) reveal 验证通过进入 Ready 后，立即清理该设备残留的旧流并通知 handshakeFailed（而非 deviceRevoked），
+    //    同时另一台独立设备不受影响。
+    phone1_reconnected.reveal(&mut h);
+    assert!(h.closed(conn_old));
+    assert!(!h.closed(conn_other));
+    let old_client_errors: Vec<Value> = h
+        .sent
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|env| env.client_id == "c1")
+        .filter_map(|env| match &env.body {
+            ServerBody::ServerMessage { message } => Some(Value::Object(message.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        old_client_errors.last(),
+        Some(&e2e_error("handshakeFailed"))
+    );
+
+    // 3) 新流正常 initialize，只保留 1 条该设备连接 + 1 条其它设备连接。
+    h.deliver_on(phone1_reconnected.encrypt(initialize()), "c2", "s2");
+    let conn_new = *h.opened().last().unwrap();
+    assert_ne!(conn_new, conn_old);
+    assert!(!h.closed(conn_new));
+    assert_eq!(h.desk.clients.lock().unwrap().size(), 2);
+}
