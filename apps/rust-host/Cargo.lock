@@ -1054,6 +1054,7 @@ dependencies = [
  "ftai-plugin-announcement",
  "ftai-plugin-browser",
  "ftai-plugin-chatgpt",
+ "ftai-plugin-code-mode",
  "ftai-plugin-computer-use",
  "ftai-plugin-credentials-keyring",
  "ftai-plugin-data-sources",
@@ -1210,6 +1211,25 @@ dependencies = [
  "ts-rs",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "ftai-plugin-code-mode"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "ftai-agent",
+ "ftai-ext",
+ "ftai-framework",
+ "ftai-llm",
+ "ftai-remote",
+ "ftai-session",
+ "futures",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

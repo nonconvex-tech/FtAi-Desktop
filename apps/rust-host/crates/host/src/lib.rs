@@ -542,6 +542,7 @@ pub fn register_plugins_with_extensions(
     app.register(ftai_plugin_credentials_keyring::file_plugin())?;
     app.register(ftai_plugin_network::plugin())?;
     app.register(ftai_plugin_web::plugin())?;
+    app.register(ftai_plugin_code_mode::plugin())?;
     app.register(ftai_plugin_files::plugin())?;
     app.register(ftai_plugin_git::plugin())?;
     app.register(ftai_plugin_workspace::plugin())?;
@@ -695,6 +696,8 @@ pub fn composition_with_extensions(
         ("network", json!({ "configPath": desktop.join(proxy_file) })),
         // 模型的 web_fetch：经不经代理按上面出网插件的设置，限制用默认值（同组合包）
         ("web", json!({})),
+        // 模型的 exec（Code Mode）：底层 Rust 并发/独占调度 + 上层受限 TypeScript/JS VM 编排（复用应用自带的 Electron Node 运行时）
+        ("code-mode", json!({ "nodePath": install.plugin_node })),
         ("files", Value::Null),
         // 托管的 worktree 与交接的事务记录在数据目录下（同 0.12 的 dshHomePath）
         ("git", json!({ "home": data_home })),

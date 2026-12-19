@@ -548,3 +548,105 @@ fn user_message_events_broadcast_live_and_seeded_stream_skips_covered_indices() 
     assert_eq!(sent[0].1["item"]["clientRequestId"], "cli-req-9");
     assert_eq!(sent[0].1["item"]["content"][0]["text"], "顺便看下日志");
 }
+
+#[test]
+fn code_mode_exec_is_hidden_and_sub_calls_render_natively_in_history_and_live() {
+    let exec_call = call(
+        1,
+        "exec-1",
+        "exec",
+        json!({ "description": "批量检查目录", "code": "await tools.bash({ command: 'ls' })" }),
+    );
+    let sub_call = event(
+        "plugin:code-mode/sub-call",
+        json!({
+            "rootCallId": "exec-1",
+            "callId": "exec-1:sub:1",
+            "name": "bash",
+            "arguments": json!({ "command": "ls -la" }).to_string(),
+        }),
+    );
+    let sub_result = event(
+        "plugin:code-mode/sub-result",
+        json!({
+            "rootCallId": "exec-1",
+            "callId": "exec-1:sub:1",
+            "name": "bash",
+            "content": [{ "type": "text", "text": "Cargo.toml" }],
+            "isError": false,
+            "errorCode": null,
+            "meta": null,
+        }),
+    );
+    let exec_ok = result(1, "exec-1", "done", false);
+
+    // 失败的 exec 仍保留给手机端报错
+    let failed_exec_call = call(
+        1,
+        "exec-2",
+        "exec",
+        json!({ "description": "查询数据", "code": "throw new Error('boom')" }),
+    );
+    let failed_exec_result = result(1, "exec-2", "Error: boom", true);
+
+    // 1. 历史回放：隐藏成功的 exec，原生展示内部 bash，保留失败的 exec
+    let turns = turns_from_events(
+        "s1",
+        "/w",
+        &[
+            turn_start(1),
+            user("查一下", "user"),
+            exec_call.clone(),
+            sub_call.clone(),
+            sub_result.clone(),
+            exec_ok.clone(),
+            failed_exec_call.clone(),
+            failed_exec_result.clone(),
+            turn_end(1, json!({ "kind": "completed" })),
+        ],
+    );
+    assert_eq!(turns.len(), 1);
+    let items = &turns[0].items;
+    assert_eq!(items.len(), 3);
+    assert_eq!(items[0]["type"], "userMessage");
+    assert_eq!(items[1]["type"], "commandExecution");
+    assert_eq!(items[1]["id"], "exec-1:sub:1");
+    assert_eq!(items[1]["command"], "ls -la");
+    assert_eq!(items[1]["status"], "completed");
+    assert_eq!(items[1]["aggregatedOutput"], "Cargo.toml");
+    assert_eq!(items[2]["type"], "dynamicToolCall");
+    assert_eq!(items[2]["id"], "exec-2");
+    assert_eq!(items[2]["status"], "failed");
+    assert_eq!(items[2]["title"], "查询数据");
+
+    // 2. 实时推送：exec 开始/成功不发通知，sub-call/sub-result 发原生 item/started & item/completed
+    let mut notifier = SessionNotifier::new("s1", "/w");
+    notifier.seed(&[turn_start(1)]);
+    assert!(notifier.event(&exec_call).is_empty());
+    let started = owned(notifier.event(&sub_call));
+    assert_eq!(started.len(), 1);
+    assert_eq!(started[0].0, "item/started");
+    assert_eq!(started[0].1["item"]["type"], "commandExecution");
+    assert_eq!(started[0].1["item"]["id"], "exec-1:sub:1");
+
+    assert_eq!(
+        notifier.settled_call(&sub_result).as_deref(),
+        Some("exec-1:sub:1")
+    );
+    let completed = owned(notifier.event(&sub_result));
+    assert_eq!(completed.len(), 1);
+    assert_eq!(completed[0].0, "item/completed");
+    assert_eq!(completed[0].1["item"]["status"], "completed");
+    assert_eq!(completed[0].1["item"]["aggregatedOutput"], "Cargo.toml");
+
+    assert!(notifier.event(&exec_ok).is_empty());
+
+    // 失败的 exec 在结束时发出 item/completed(failed)
+    assert!(notifier.event(&failed_exec_call).is_empty());
+    let failed = owned(notifier.event(&failed_exec_result));
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0].0, "item/completed");
+    assert_eq!(failed[0].1["item"]["id"], "exec-2");
+    assert_eq!(failed[0].1["item"]["status"], "failed");
+    assert_eq!(failed[0].1["item"]["title"], "查询数据");
+}

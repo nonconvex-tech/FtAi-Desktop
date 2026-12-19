@@ -37,9 +37,13 @@ function isTitledRepl(item: ChatItem): item is Extract<ChatItem, { type: "mcpToo
     && (item.server === "node_repl" || item.server === "cua_repl");
 }
 
+function isCodeModeTool(item: ChatItem): item is Extract<ChatItem, { type: "toolCall" }> {
+  return item.type === "toolCall" && (item.tool === "exec" || item.tool === "run_code");
+}
+
 /** 脚本保持原文，不能像单行标题一样压缩空白或截断。 */
 export function toolDisplayScript(item: ChatItem): string | null {
-  if (!isTitledRepl(item)) return null;
+  if (!isTitledRepl(item) && !isCodeModeTool(item)) return null;
   const code = asRecord(item.arguments)?.code;
   return typeof code === "string" && code.length > 0 ? code : null;
 }
