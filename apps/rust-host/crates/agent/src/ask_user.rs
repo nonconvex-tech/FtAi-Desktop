@@ -95,6 +95,13 @@ struct AskUser {
 }
 
 impl ToolExecutor for AskUser {
+    fn history_filter(
+        &self,
+        _: &str,
+    ) -> Option<BoxFuture<'static, crate::registry::HistoryFilter>> {
+        Some(crate::registry::local_history())
+    }
+
     fn execute(&self, exec: ToolExecution, _cwd: PathBuf) -> BoxFuture<'static, ToolResult> {
         let engine = self.engine.clone();
         async move { ask(engine, exec).await }.boxed()

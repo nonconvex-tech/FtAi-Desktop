@@ -10,6 +10,10 @@ use crate::meter::PricedNode;
 
 pub(crate) const RECEIPT: &str = "plugin:ftai/compact-delivery";
 
+pub(super) fn digest(message: &Value) -> String {
+    format!("{:x}", Sha256::digest(message.to_string().as_bytes()))
+}
+
 /// 同一 seq 也可能因插件改写、图片卸载而变更。仅保存内容指纹，不再复制工具内容。
 fn versions(events: &[Event], start: usize) -> impl Iterator<Item = (u64, String)> + '_ {
     let marks = context::offload_marks(events);
@@ -22,19 +26,36 @@ fn versions(events: &[Event], start: usize) -> impl Iterator<Item = (u64, String
                 return None;
             }
             let message = context::derived_message(event, &marks)?;
-            let digest = Sha256::digest(message.to_string().as_bytes());
-            Some((event.seq, format!("{digest:x}")))
+            Some((event.seq, digest(&message)))
         })
 }
 
 fn delivered(events: &[Event]) -> HashMap<u64, &str> {
+    fingerprints(events, "results").collect()
+}
+
+/// 压缩判断使用最后一次交付的版本。回查不能用新版本覆盖旧权限，同一来源见过不同版本就不再开放。
+pub(super) fn historical_versions(events: &[Event]) -> HashMap<u64, Option<&str>> {
+    let mut versions = HashMap::new();
+    for (seq, digest) in fingerprints(events, "results").chain(fingerprints(events, "views")) {
+        let value = versions.entry(seq).or_insert(Some(digest));
+        if *value != Some(digest) {
+            *value = None;
+        }
+    }
+    versions
+}
+
+fn fingerprints<'a>(
+    events: &'a [Event],
+    field: &'static str,
+) -> impl Iterator<Item = (u64, &'a str)> {
     events
         .iter()
         .filter(|e| e.kind == RECEIPT && e.ignorable)
-        .filter_map(|e| e.data["results"].as_array())
+        .filter_map(move |e| e.data[field].as_array())
         .flatten()
         .filter_map(|result| Some((result["seq"].as_u64()?, result["digest"].as_str()?)))
-        .collect()
 }
 
 /// 仅新增或变化的结果写回。与 assistant/message 成批写，缺失凭据时宁可再交付一次。
@@ -52,7 +73,31 @@ pub(crate) fn receipt(events: &[Event]) -> Option<Event> {
     let recheck = events.iter().any(crate::projection::candidate)
         || events[through..].iter().any(|e| e.kind == "image/offload");
     let start = if recheck { 0 } else { through };
-    if !events[start..].iter().any(|e| e.kind == "tool/result") {
+    // 插件可能改写先前的正文。仅在有新投影记录时补记实际交付的版本变化，
+    // 保留旧凭据以便识别多版本冲突。普通会话不增加记录或正文副本。
+    let mut views = Vec::new();
+    if let Some(last) = events[through..]
+        .iter()
+        .rfind(|e| crate::projection::candidate(e))
+    {
+        let seen: HashMap<_, _> = fingerprints(events, "views").collect();
+        let marks = context::offload_marks(events);
+        for i in context::surface(events) {
+            let event = &events[i];
+            if event.seq < last.seq
+                && (super::retention::human(event)
+                    || event.kind == "assistant/message"
+                    || event.data["source"]["kind"] == "compact-checkpoint")
+                && let Some(message) = context::derived_message(event, &marks)
+            {
+                let version = digest(&message);
+                if seen.get(&event.seq) != Some(&version.as_str()) {
+                    views.push(json!({"seq":event.seq,"digest":version}));
+                }
+            }
+        }
+    }
+    if views.is_empty() && !events[start..].iter().any(|e| e.kind == "tool/result") {
         return None;
     }
     let known = if start == 0 {
@@ -64,10 +109,13 @@ pub(crate) fn receipt(events: &[Event]) -> Option<Event> {
         .filter(|(seq, digest)| known.get(seq).copied() != Some(digest.as_str()))
         .map(|(seq, digest)| json!({"seq":seq,"digest":digest}))
         .collect();
-    if results.is_empty() {
+    if results.is_empty() && views.is_empty() {
         return None;
     }
     let mut record = Event::new(RECEIPT, json!({"through":events.len(),"results":results}));
+    if !views.is_empty() {
+        record.data["views"] = Value::Array(views);
+    }
     record.ignorable = true;
     Some(record)
 }

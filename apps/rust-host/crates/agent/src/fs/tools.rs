@@ -236,6 +236,13 @@ struct FsTool {
 }
 
 impl ToolExecutor for FsTool {
+    fn history_filter(
+        &self,
+        _: &str,
+    ) -> Option<BoxFuture<'static, crate::registry::HistoryFilter>> {
+        Some(crate::registry::local_history())
+    }
+
     fn execute(&self, exec: ToolExecution, cwd: PathBuf) -> BoxFuture<'static, ToolResult> {
         let (kind, fs, ctx) = (self.kind, self.fs.clone(), self.ctx.clone());
         async move {
