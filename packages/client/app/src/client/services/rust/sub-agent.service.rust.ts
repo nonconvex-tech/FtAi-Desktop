@@ -1,7 +1,7 @@
 /**
  * Rust 宿主版子 agent 服务（契约见 sub-agent.service.ts）。
  *
- * - 工作清单跟随主会话的 `session.watchWork`；子 agent 的历史与旧宿主状态仍走子会话的 `session.follow`。
+ * - 子 agent 是宿主上一个 `origin: subagent` 的会话（侧栏不显示）；两个方法都跟随它的 `session.follow`。
  * - 状态：在运行就是运行中；不在运行时看它自己的部分最后一轮是否正常完成（从描述符之后算）。
  * - 面板只读：按子会话的持久事件还原消息，事件变化时合并刷新，所以按步骤更新、不逐字流式。
  *   `subagent_fork` 建的子 agent 带着父会话的历史前缀，只还原它自己的部分。
@@ -10,8 +10,7 @@ import type { SubAgentService, SubAgentStatus } from "@/services/sub-agent.servi
 import { logger } from "@/lib/logger";
 import { messagesFromSessionEvents } from "./chat-history";
 import type { FollowItem } from "./protocol";
-import type { WorkResult, WorkSnapshot } from "@/types/session-work";
-import { RustHostError, rustRequest, rustStream, rustWatch } from "./rust-client";
+import { rustStream } from "./rust-client";
 import { placeSession, sessionDevice } from "./placement";
 
 /** 子会话跟着父会话所在的设备（子 agent 会话不在会话目录里，没人替它登记）。 */
@@ -85,27 +84,6 @@ function follow(
 }
 
 export const subAgentServiceRust: SubAgentService = {
-  watchWork(sessionId, handler) {
-    if (sessionDevice(sessionId) !== undefined) {
-      handler("readonly");
-      return () => {};
-    }
-    return rustWatch<WorkSnapshot>("session.watchWork", { sessionId }, handler, undefined, (error) => {
-      // 只有确实缺少能力才走旧版子会话跟随。其他错误不能绕过任务归属检查，重连后重新核实。
-      const retry = !(error instanceof RustHostError) || (error.code !== "unknown_method" && error.code !== "unavailable");
-      handler(retry ? "offline" : "readonly");
-      return retry;
-    });
-  },
-
-  async manageWork(sessionId, command) {
-    if (sessionDevice(sessionId) !== undefined) throw new RustHostError("unknown_method", "session.manageWork");
-    const { results } = await rustRequest<{ results: WorkResult[] }>("session.manageWork", {
-      sessionId, ...command, operationId: crypto.randomUUID(),
-    });
-    return results;
-  },
-
   watchStatus(sessionId, handler, parentSessionId) {
     placeChild(sessionId, parentSessionId);
     let events: readonly SessionEvent[] = [];

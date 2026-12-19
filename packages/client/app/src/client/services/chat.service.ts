@@ -277,10 +277,6 @@ export interface ChatService {
    * 从侧聊分叉（侧聊里编辑重发）时新会话也是侧聊。
    */
   forkSession(request: ChatForkRequest): Promise<string>
-  /** 查宿主记录，确认这条输入仍是最后一轮失败的唯一用户请求，且没有工具执行或产出。 */
-  canRetryFailedInput(message: Message): Promise<boolean>
-  /** 本机编辑接替时由宿主核对分叉边界并转交工作。旧宿主不支持时返回 undefined。 */
-  transferWork(sessionId: string, targetId: string): Promise<number | undefined>
   /**
    * 从会话最近一轮完成之后分叉出侧聊，返回它的会话 id（宿主分配）。侧聊不进会话目录的会话列表，历史只还原
    * 它自己的轮次；分叉时继承的排队消息与 Goal 清掉。

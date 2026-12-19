@@ -163,7 +163,7 @@ fn completion_notice(job: &JobView) -> Value {
     let summary = crate::turn::bound_summary(&format!("{} {} {status}", job.kind, job.label));
     prompt::user_message(
         &text,
-        json!({ "kind": "tool-jobs", "form": "notice", "summary": summary, "jobId":job.id,"startedAt":job.started_at }),
+        json!({ "kind": "tool-jobs", "form": "notice", "summary": summary }),
     )
 }
 
@@ -365,10 +365,7 @@ fn notify(engine: &Weak<Engine>, killed: &Mutex<HashSet<String>>, event: &JobEve
         } => (job, *cause, *awaited),
         _ => return,
     };
-    if killed.lock().unwrap().remove(&job.id)
-        || awaited
-        || matches!(cause, SettleCause::Teardown | SettleCause::Kill)
-    {
+    if killed.lock().unwrap().remove(&job.id) || awaited || cause == SettleCause::Teardown {
         return;
     }
     let (Some(owner), Some(engine)) = (&job.owner, engine.upgrade()) else {

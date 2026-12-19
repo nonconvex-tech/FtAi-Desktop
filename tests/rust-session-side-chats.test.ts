@@ -85,39 +85,6 @@ describe("the Rust session catalog with side chats", () => {
     expect(ids(latest!).sessions).toEqual(["main", "copy"]);
   });
 
-  test("仅编辑重发的本机分叉声明接替意图，普通回答分叉没有该权限", async () => {
-    host.answers.set("session.events", () => [
-      { type: "turn/start", seq: 3, data: { turn: 1 } },
-      { type: "turn/end", seq: 8, data: { turn: 1, reason: { kind: "completed" } } },
-    ]);
-    const forks = new Map<number, unknown>();
-    host.answers.set("session.fork", (params) => {
-      const { atSeq } = params as { atSeq: number };
-      forks.set(atSeq, params);
-      return { sessionId: `fork-${atSeq}` };
-    });
-    const source = { sessionId: "source", turnId: "source:1" };
-    await chat.forkSession({ ...source, at: "before" });
-    await chat.forkSession({ ...source, at: "after" });
-    expect(forks.get(2)).toEqual({ sessionId: "source", atSeq: 2, forReplacement: true });
-    expect(forks.get(8)).toEqual({ sessionId: "source", atSeq: 8 });
-  });
-
-  test("工作转交只降级未注册的方法，断线和不完整的结果不能视为已确认", async () => {
-    host.answers.set("session.transferWork", (params) => {
-      expect(params).toEqual({ sessionId: "source", targetId: "fork-2" });
-      return { transferred: 3 };
-    });
-    const transfer = () => chat.transferWork("source", "fork-2");
-    await expect(transfer()).resolves.toBe(3);
-    host.answers.set("session.transferWork", () => { throw new RustHostError("unknown_method", ""); });
-    await expect(transfer()).resolves.toBeUndefined();
-    host.answers.set("session.transferWork", () => { throw new RustHostError("disconnected", ""); });
-    await expect(transfer()).rejects.toMatchObject({ code: "disconnected" });
-    host.answers.set("session.transferWork", () => ({}));
-    await expect(transfer()).rejects.toBeInstanceOf(Error);
-  });
-
   test("the web search switch and data source selections go to their plugins", async () => {
     await sessions.setWebSearchEnabled("main", false);
     await sessions.setDataSourceSelections("main", [{ sourceId: "ftshare", categoryId: null }] as never);

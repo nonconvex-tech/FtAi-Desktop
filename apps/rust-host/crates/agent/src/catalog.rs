@@ -125,13 +125,6 @@ impl Catalog {
             for event in &events[from..] {
                 entry.fold.apply(event);
             }
-            // 磁盘头保留创建来源，删除和归档按接替后的控制方遍历。
-            if events[from..]
-                .iter()
-                .any(|e| e.kind == crate::subagent::ownership::OWNER)
-            {
-                entry.header = crate::subagent::ownership::effective_header(header, events);
-            }
             if let Some(log) = log {
                 entry.file = Some((log.to_path_buf(), Stamp::of(log)));
                 files.insert(log.to_path_buf(), header.id.clone());
@@ -212,10 +205,7 @@ impl Catalog {
                     entries.insert(
                         id.clone(),
                         Entry {
-                            header: crate::subagent::ownership::effective_header(
-                                &loaded.header,
-                                &loaded.events,
-                            ),
+                            header: loaded.header,
                             fold,
                             file: Some((log.clone(), Some(stamp))),
                         },
