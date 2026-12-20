@@ -27,6 +27,7 @@ ftai-llm = { path = "../llm" }
 ftai-plugin-announcement = { path = "../../plugins/announcement" }
 ftai-plugin-browser = { path = "../../plugins/browser" }
 ftai-plugin-chatgpt = { path = "../../plugins/chatgpt", optional = true }
+ftai-plugin-code-mode = { path = "../../plugins/code-mode" }
 ftai-plugin-computer-use = { path = "../../plugins/computer-use" }
 ftai-plugin-credentials-keyring = { path = "../../plugins/credentials-keyring" }
 ftai-plugin-data-sources = { path = "../../plugins/data-sources" }

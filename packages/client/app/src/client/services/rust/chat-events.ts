@@ -141,6 +141,42 @@ export function toolViewOf(event: SessionEvent): { callId: string; view: ToolCar
   };
 }
 
+/** `exec`（Code Mode）内部真实发起的子工具调用记录（`plugin:code-mode/sub-call`，模型不可见，界面按普通工具卡片直接渲染）。 */
+export function codeModeSubCallOf(event: SessionEvent): { callId: string; name: string; args: string } | undefined {
+  const { type, data } = event as unknown as { type: string; data: { callId?: unknown; name?: unknown; arguments?: unknown } };
+  if (type !== "plugin:code-mode/sub-call" || typeof data.callId !== "string" || typeof data.name !== "string") return undefined;
+  return {
+    callId: data.callId,
+    name: data.name,
+    args: typeof data.arguments === "string" ? data.arguments : "{}",
+  };
+}
+
+/** `exec`（Code Mode）内部子工具调用的结算记录（`plugin:code-mode/sub-result`）。 */
+export function codeModeSubResultOf(event: SessionEvent): { callId: string; name: string; result: Omit<ToolCallResult, "endedAt"> } | undefined {
+  const { type, data } = event as unknown as {
+    type: string;
+    data: { callId?: unknown; name?: unknown; content?: unknown; isError?: unknown; errorCode?: unknown; meta?: unknown };
+  };
+  if (type !== "plugin:code-mode/sub-result" || typeof data.callId !== "string") return undefined;
+  const rawBlocks = Array.isArray(data.content) ? (data.content as ContentBlock[]) : [];
+  const blocks = rawBlocks.flatMap((block): ToolResultBlock[] => {
+    if (block.type === "text") return [{ type: "text", text: block.text }];
+    return block.type === "image" ? [{ type: "image", attachmentId: block.attachment.attachmentId }] : [];
+  });
+  return {
+    callId: data.callId,
+    name: typeof data.name === "string" ? data.name : "",
+    result: {
+      output: textOf(rawBlocks, "text"),
+      blocks,
+      failed: data.isError === true,
+      ...(typeof data.errorCode === "string" && data.errorCode !== "" ? { errorCode: data.errorCode } : {}),
+      ...(data.meta === undefined || data.meta === null ? {} : { meta: data.meta }),
+    },
+  };
+}
+
 /** 工具结果内容的一段：文字，或图片附件（浏览器截图要在对话里原样显示）。 */
 export type ToolResultBlock = { type: "text"; text: string } | { type: "image"; attachmentId: string };
 
@@ -1039,6 +1075,40 @@ export class RunTranslator {
         call.view = { ...call.view, ...presented.view };
         events.push({ type: "tool-lifecycle", event: { stage: "updated", item: this.toolItem(presented.callId, undefined) } });
       }
+      return;
+    }
+    const subCall = codeModeSubCallOf(event);
+    if (subCall !== undefined) {
+      if (this.turn === undefined) return;
+      this.calls.set(subCall.callId, {
+        name: subCall.name,
+        args: subCall.args,
+        startedAt: event.time,
+      });
+      if (subCall.name !== ASK_USER_TOOL) {
+        events.push({
+          type: "tool-lifecycle",
+          event: { stage: "started", item: this.toolItem(subCall.callId, undefined) },
+        });
+      }
+      return;
+    }
+    const subResult = codeModeSubResultOf(event);
+    if (subResult !== undefined) {
+      if (this.turn === undefined) return;
+      if (!this.calls.has(subResult.callId) && subResult.name) {
+        this.calls.set(subResult.callId, { name: subResult.name, args: "{}", startedAt: event.time });
+      }
+      if (this.calls.get(subResult.callId)?.name !== ASK_USER_TOOL) {
+        events.push({
+          type: "tool-lifecycle",
+          event: {
+            stage: "completed",
+            item: this.toolItem(subResult.callId, { ...subResult.result, endedAt: event.time }),
+          },
+        });
+      }
+      this.calls.delete(subResult.callId);
       return;
     }
     switch (event.type) {

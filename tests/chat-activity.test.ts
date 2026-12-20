@@ -203,4 +203,74 @@ describe("普通模式折叠与调试模式还原", () => {
       "merged(read:2)",
     ]);
   });
+
+  it("重复读同一批文件时按路径去重以对齐组头数量；整组只有一类合并行时直接平铺不再套壳", () => {
+    const reads = [
+      call("r1", "read", { file_path: "/w/src/lib.rs" }),
+      call("r2", "read", { file_path: "/w/src/scheduler.rs" }),
+      call("r3", "read", { file_path: "/w/src/state.rs" }),
+      call("r4", "read", { file_path: "/w/Cargo.toml" }),
+      call("r5", "read", { file_path: "/w/Cargo.toml" }),
+      call("r6", "read", { file_path: "/w/src/lib.rs" }),
+      call("r7", "read", { file_path: "/w/src/scheduler.rs" }),
+      call("r8", "read", { file_path: "/w/src/state.rs" }),
+    ];
+    // 整组全是读文件：组头「读取了 4 个文件」，展开直接平铺 4 条唯一文件，不套「等 8 项 / 等 4 项」
+    const [readOnlyGroup] = groupActivityBlocks(reads.map(tool)) as ActivityGroup[];
+    expect(activitySummary(readOnlyGroup.entries)).toEqual([{ kind: "read", count: 4 }]);
+    const flatRows = mergeConsecutiveActivityEntries(readOnlyGroup.entries);
+    expect(flatRows.map((row) => row.type === "tool" ? row.item.id : row.type)).toEqual(["r1", "r2", "r3", "r4"]);
+
+    // 混合其他步骤时保留折叠行，但去重后数量与组头一致（4 项而非 8 项）
+    const [mixedGroup] = groupActivityBlocks([...reads.map(tool), tool(command("c1"))]) as ActivityGroup[];
+    expect(activitySummary(mixedGroup.entries)).toEqual([{ kind: "read", count: 4 }, { kind: "command", count: 1 }]);
+    const mixedRows = mergeConsecutiveActivityEntries(mixedGroup.entries);
+    expect(mixedRows.map((row) => row.type === "mergedTools" ? `merged(${row.tool}:${row.items.length})` : row.type)).toEqual([
+      "merged(read:4)",
+      "tool",
+    ]);
+
+    // 连续多次读同一个文件去重后只剩 1 条，不生成长度为 1 的 mergedTools
+    const [sameFileGroup] = groupActivityBlocks([
+      tool(call("s1", "read", { file_path: "/w/only.rs" })),
+      tool(call("s2", "read", { file_path: "/w/only.rs" })),
+      tool(command("c2")),
+    ]) as ActivityGroup[];
+    expect(mergeConsecutiveActivityEntries(sameFileGroup.entries).map((row) => row.type === "tool" ? row.item.id : row.type)).toEqual([
+      "s1",
+      "c2",
+    ]);
+  });
+
+  it("exec（及历史 run_code）编排壳在普通模式下无论有无子调用一律隐去，失败或调试模式保留", () => {
+    const withSubCalls: ChatItem = { ...call("ec1", "exec", { code: "..." }), meta: { subCalls: [{ id: "sub1" }] } };
+    const legacyWithSubCalls: ChatItem = { ...call("rc1", "run_code", { code: "..." }), meta: { subCalls: [{ id: "sub2" }] } };
+    const runningShell = call("ec2", "exec", { code: "..." }, "inProgress");
+    const pureCompute: ChatItem = { ...call("ec3", "exec", { code: "return 1+1" }), meta: { subCalls: [] } };
+    const failedShell = call("ec4", "exec", { code: "throw 1" }, "failed");
+    const subRead1 = call("sub1", "read", { file_path: "/w/a.rs" });
+    const subRead2 = call("sub2", "read", { file_path: "/w/b.rs" });
+
+    // 普通模式：隐藏所有未失败的 exec/run_code（含纯计算/读状态），只呈现原生子工具卡片
+    const normal = groupActivityBlocks([
+      tool(withSubCalls),
+      tool(subRead1),
+      tool(legacyWithSubCalls),
+      tool(subRead2),
+      tool(runningShell),
+      tool(pureCompute),
+    ]);
+    expect(normal).toHaveLength(1);
+    const group = normal[0] as ActivityGroup;
+    expect(group.entries.map((e) => e.type === "tool" ? e.item.id : e.type)).toEqual(["sub1", "sub2"]);
+
+    // 失败的 exec 在普通模式保留，纯计算（成功）隐藏
+    const kept = groupActivityBlocks([tool(pureCompute), tool(failedShell)]);
+    expect(kept).toHaveLength(1);
+    expect(kept[0]!.type === "tool" ? kept[0]!.item.id : kept[0]!.type).toEqual("ec4");
+
+    // 调试模式保留所有 exec 壳
+    const debug = groupActivityBlocks([tool(withSubCalls), tool(pureCompute), tool(subRead1), tool(subRead2)], { debugMode: true });
+    expect((debug[0] as ActivityGroup).entries.map((e) => e.type === "tool" ? e.item.id : e.type)).toEqual(["ec1", "ec3", "sub1", "sub2"]);
+  });
 });
