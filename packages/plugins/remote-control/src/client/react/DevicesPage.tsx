@@ -375,20 +375,32 @@ function AccountDiscoverSection({
 }) {
   const messages = useMessages(scope)
   const { t, n } = messages
+  const notice = useShellNotice()
   const addable = useAddableDevices()
   const [offlineOpen, setOfflineOpen] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState<{ id: string; name: string } | null>(null)
 
   const online = useMemo(() => addable.devices?.filter((item) => item.online) ?? [], [addable.devices])
   const offline = useMemo(() => addable.devices?.filter((item) => !item.online) ?? [], [addable.devices])
   const showOffline = offlineOpen || online.length === 0
   const loading = addable.devices === null && !addable.failed
+  const busy = addable.adding !== null || addable.deleting !== null
 
   if (!showEmptyText && !addable.failed && addable.devices !== null && addable.devices.length === 0) {
     return null
   }
 
+  const handleConfirmDelete = async (target: { id: string; name: string }) => {
+    const ok = await addable.deleteDevice(target.id)
+    notice.showNotice(
+      ok ? 'success' : 'error',
+      t(ok ? 'connected.deletedOfflineNotice' : 'connected.deleteOfflineFailed', { device: target.name }),
+    )
+  }
+
   const renderDeviceRow = (device: AddableDevice) => {
     const pending = addable.adding === device.id
+    const deleting = addable.deleting === device.id
     const name = friendlyName(device.name, t('pairing.unnamedDevice'))
     const lastSeen = device.lastOnlineAt ? sinceLabel(messages, device.lastOnlineAt) : null
     const system = systemLabel(t, device.os, device.arch)
@@ -413,65 +425,97 @@ function AccountDiscoverSection({
         </div>
         <div className="flex shrink-0 items-center gap-3">
           <StatusLabel tone={device.online ? 'success' : 'neutral'}>{presence}</StatusLabel>
-          <Button
-            variant="outline"
-            disabled={addable.adding !== null}
-            aria-busy={pending || undefined}
-            aria-label={t('connected.addOneLabel', { device: name })}
-            onClick={() => {
-              addable.add(device.id)
-              onAdded?.()
-            }}
-          >
-            {pending && <Spinner />}
-            {t(pending ? 'connected.adding' : 'connected.addOne')}
-          </Button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {!device.online && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className="text-muted-foreground hover:text-destructive"
+                    disabled={busy}
+                    aria-busy={deleting || undefined}
+                    aria-label={t('connected.deleteOfflineLabel', { device: name })}
+                    data-delete-offline-device={device.id}
+                    onClick={() => setConfirmDelete({ id: device.id, name })}
+                  >
+                    {deleting ? <Spinner /> : <IconTrash aria-hidden="true" />}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="top">{t('connected.deleteOfflineHint')}</TooltipContent>
+              </Tooltip>
+            )}
+            <Button
+              variant="outline"
+              disabled={busy}
+              aria-busy={pending || undefined}
+              aria-label={t('connected.addOneLabel', { device: name })}
+              onClick={() => {
+                addable.add(device.id)
+                onAdded?.()
+              }}
+            >
+              {pending && <Spinner />}
+              {t(pending ? 'connected.adding' : 'connected.addOne')}
+            </Button>
+          </div>
         </div>
       </div>
     )
   }
 
   return (
-    <SettingsGroup
-      title={title}
-      action={
-        <Button variant="ghost" disabled={loading} onClick={() => addable.reload()}>
-          {loading ? <Spinner /> : <IconRefresh aria-hidden="true" />}
-          {t('refresh')}
-        </Button>
-      }
-    >
-      {addable.failed ? (
-        <RetryNotice message={t('connected.addableFailed')} retryLabel={t('retry')} onRetry={() => addable.reload()} />
-      ) : addable.devices === null ? (
-        <div role="status" className="flex items-center gap-2 px-4 py-3 text-sm text-muted-foreground">
-          <Spinner size="md" />
-          <span>{t('connected.addableLoading')}</span>
-        </div>
-      ) : addable.devices.length === 0 ? (
-        <p className="px-4 py-3 text-sm text-muted-foreground">{t('connected.addableEmpty')}</p>
-      ) : (
-        <>
-          {online.map(renderDeviceRow)}
-          {offline.length > 0 && (
-            <div>
-              {online.length > 0 && (
-                <button
-                  type="button"
-                  aria-expanded={showOffline}
-                  className="settings-row settings-row-link is-single text-xs font-medium text-muted-foreground"
-                  onClick={() => setOfflineOpen((prev) => !prev)}
-                >
-                  <span>{t('connected.offlineGroup', { count: n(offline.length) })}</span>
-                  {showOffline ? <IconChevronUp className="size-3.5" aria-hidden="true" /> : <IconChevronDown className="size-3.5" aria-hidden="true" />}
-                </button>
-              )}
-              {showOffline && offline.map(renderDeviceRow)}
-            </div>
-          )}
-        </>
-      )}
-    </SettingsGroup>
+    <>
+      <SettingsGroup
+        title={title}
+        action={
+          <Button variant="ghost" disabled={loading || busy} onClick={() => addable.reload()}>
+            {loading ? <Spinner /> : <IconRefresh aria-hidden="true" />}
+            {t('refresh')}
+          </Button>
+        }
+      >
+        {addable.failed ? (
+          <RetryNotice message={t('connected.addableFailed')} retryLabel={t('retry')} onRetry={() => addable.reload()} />
+        ) : addable.devices === null ? (
+          <div role="status" className="flex items-center gap-2 px-4 py-3 text-sm text-muted-foreground">
+            <Spinner size="md" />
+            <span>{t('connected.addableLoading')}</span>
+          </div>
+        ) : addable.devices.length === 0 ? (
+          <p className="px-4 py-3 text-sm text-muted-foreground">{t('connected.addableEmpty')}</p>
+        ) : (
+          <>
+            {online.map(renderDeviceRow)}
+            {offline.length > 0 && (
+              <div>
+                {online.length > 0 && (
+                  <button
+                    type="button"
+                    aria-expanded={showOffline}
+                    className="settings-row settings-row-link is-single text-xs font-medium text-muted-foreground"
+                    onClick={() => setOfflineOpen((prev) => !prev)}
+                  >
+                    <span>{t('connected.offlineGroup', { count: n(offline.length) })}</span>
+                    {showOffline ? <IconChevronUp className="size-3.5" aria-hidden="true" /> : <IconChevronDown className="size-3.5" aria-hidden="true" />}
+                  </button>
+                )}
+                {showOffline && offline.map(renderDeviceRow)}
+              </div>
+            )}
+          </>
+        )}
+      </SettingsGroup>
+      <ConfirmDialog
+        open={confirmDelete !== null}
+        onOpenChange={(open) => { if (!open) setConfirmDelete(null) }}
+        title={t('connected.deleteOfflineConfirmTitle', { device: confirmDelete?.name ?? '' })}
+        description={t('connected.deleteOfflineConfirmDescription')}
+        cancelLabel={t('cancel')}
+        confirmLabel={t('connected.deleteOfflineConfirm')}
+        onConfirm={() => { if (confirmDelete) void handleConfirmDelete(confirmDelete) }}
+      />
+    </>
   )
 }
 

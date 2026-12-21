@@ -20,6 +20,7 @@ async function fixture() {
   const remoteDevices: RemoteDevicesServices = {
     supported: vi.fn(async () => true),
     available: vi.fn(async (): Promise<RemoteDevice[]> => []),
+    deleteServer: vi.fn(async () => {}),
     onChanged: vi.fn((handler) => { publish = handler; handler([]); return () => {} }),
     add: vi.fn(async () => {}),
     startJoin: vi.fn(async () => ({ joinId: 'j', code: 'C', expiresIn: 600 })),

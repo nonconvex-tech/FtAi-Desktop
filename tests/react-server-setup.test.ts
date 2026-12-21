@@ -18,6 +18,7 @@ function fixture(options: { canShareKey?: boolean } = {}) {
   const service = {
     supported: vi.fn(async () => true),
     available: vi.fn(async (): Promise<RemoteDevice[]> => []),
+    deleteServer: vi.fn(async () => {}),
     onChanged: vi.fn((handler: (devices: readonly RemoteDeviceState[]) => void) => { publish = handler; handler([]); return () => {} }),
     add: vi.fn(async () => {}),
     startJoin: vi.fn(async () => { started += 1; return { joinId: `j${started}`, code: `CODE${started}`, expiresIn: 600 } }),
