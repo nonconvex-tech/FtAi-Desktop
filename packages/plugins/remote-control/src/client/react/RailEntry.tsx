@@ -8,7 +8,7 @@ import {
   useMessages,
 } from '@ftai/plugin-sdk/app'
 import {
-  SidebarFooterButton,
+  IconButton,
   useAccount,
   useConnectedDevices,
   useFeatureViewActive,
@@ -64,7 +64,8 @@ export function createRailEntry(runtime: RemoteControlRuntime, scope: MessageSco
       <Tooltip>
         <TooltipTrigger asChild>
           <span className="relative inline-flex shrink-0">
-            <SidebarFooterButton
+            <IconButton
+              size="lg"
               data-active={active || undefined}
               active={active}
               aria-label={entryLabel}
@@ -72,7 +73,7 @@ export function createRailEntry(runtime: RemoteControlRuntime, scope: MessageSco
               onClick={handleClick}
             >
               <IconDevices />
-            </SidebarFooterButton>
+            </IconButton>
             {/* 状态点垫一圈侧栏底色，避免底层图标线条穿透。外层用 flex 只包住圆点，行内元素会被行高撑成竖条盖住图标。 */}
             <span className="pointer-events-none absolute right-1 bottom-1 flex rounded-full bg-sidebar p-0.5">
               <StatusDot tone={indicatorTone} />

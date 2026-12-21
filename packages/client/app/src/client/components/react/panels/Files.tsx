@@ -71,6 +71,7 @@ import {
 } from "@/lib/change-view-options";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
+import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";
 import { Spinner } from "../ui/Spinner";
 import { StatusDot } from "../ui/StatusDot";
@@ -624,15 +625,12 @@ export const FilePanel = memo(function FilePanel({
           {showCodeEditor && (
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  className="page-toolbar-button"
+                <IconButton
                   aria-label={t("sidePanel.file.findInFile")}
                   onClick={() => editorRef.current?.openFind()}
                 >
                   <IconSearch />
-                </Button>
+                </IconButton>
               </TooltipTrigger>
               <TooltipContent side="bottom">
                 {t("sidePanel.file.findInFile")} (⌘F)
@@ -645,14 +643,11 @@ export const FilePanel = memo(function FilePanel({
               <Tooltip>
                 <TooltipTrigger asChild>
                   <DropdownMenuTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      className="page-toolbar-button"
+                    <IconButton
                       aria-label={t("sidePanel.file.options")}
                     >
                       <IconDots aria-hidden="true" />
-                    </Button>
+                    </IconButton>
                   </DropdownMenuTrigger>
                 </TooltipTrigger>
                 <TooltipContent side="bottom">
@@ -747,16 +742,13 @@ export const FilePanel = memo(function FilePanel({
           {cwd && (
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  className="page-toolbar-button"
+                <IconButton
                   aria-pressed={treeOpen}
                   aria-label={treeLabel}
                   onClick={() => panels.toggleTree(panels.find(tab.id)?.key)}
                 >
                   <TreeToggleIcon />
-                </Button>
+                </IconButton>
               </TooltipTrigger>
               <TooltipContent side="bottom">{treeLabel}</TooltipContent>
             </Tooltip>

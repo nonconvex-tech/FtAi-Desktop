@@ -1,6 +1,6 @@
 import type { ChatSummaryRowProps, ChatSummarySectionProps } from '@ftai/plugin-sdk/app'
 import { forwardRef, type ButtonHTMLAttributes } from 'react'
-import { Button } from '@/components/react/ui/Button'
+import { IconButton } from '@/components/react/ui/IconButton'
 import { Spinner } from '@/components/react/ui/Spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/react/ui/Tooltip'
 import { cn } from '@/lib/utils'
@@ -68,11 +68,10 @@ export const ChatSummaryRowButton = forwardRef<HTMLButtonElement, Omit<ButtonHTM
 function ChatSummaryRowAction({ icon: Icon, label, onClick, busy = false }: NonNullable<ChatSummaryRowProps['action']>) {
   return <Tooltip>
     <TooltipTrigger asChild>
-      <Button
-        variant="ghost"
-        size="icon-xs"
+      <IconButton
+        size="sm"
         className={cn(
-          'icon-button-tertiary me-1 shrink-0',
+          'me-1',
           !busy && 'opacity-0 group-hover/summary-row:opacity-100 group-has-[:focus-visible]/summary-row:opacity-100',
         )}
         aria-label={label}
@@ -80,7 +79,7 @@ function ChatSummaryRowAction({ icon: Icon, label, onClick, busy = false }: NonN
         onClick={onClick}
       >
         {busy ? <Spinner /> : <Icon />}
-      </Button>
+      </IconButton>
     </TooltipTrigger>
     <TooltipContent>{label}</TooltipContent>
   </Tooltip>

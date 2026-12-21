@@ -20,8 +20,10 @@ export function SidebarResizer({ layout }: { layout: ShellLayout }) {
   if (!expanded) return null
   const widthLimit = navigationSidebarWidthLimitFor(state.rootWidth),
     width = Math.min(state.preferredWidth, widthLimit)
+  // 热区 8px：侧栏内侧只占 2px，其余 6px 在分界线外侧。侧栏列表的滚动条贴着右缘，内侧占多了会盖住它、拖不到。
+  // 指示线仍落在分界线上（距热区左缘 2px）。
   return <Tooltip><TooltipTrigger asChild><div ref={element} role="separator" tabIndex={0} aria-label={t('sidebar.resize')} aria-orientation="vertical" aria-valuemin={NAVIGATION_SIDEBAR_MIN_WIDTH} aria-valuemax={widthLimit} aria-valuenow={width}
-    className="react-shell-sidebar-resizer window-no-drag group absolute inset-y-0 z-40 flex w-3 -translate-x-1/2 touch-none cursor-col-resize items-center justify-center focus-ring" style={{ left: width }}
+    className="react-shell-sidebar-resizer window-no-drag group absolute inset-y-0 z-40 flex w-2 -translate-x-0.5 touch-none cursor-col-resize items-center focus-ring" style={{ left: width }}
     onPointerDown={event => { if (event.button === 0 && layout.beginResize(event.clientX)) { event.preventDefault(); pointer.current = event.pointerId; event.currentTarget.setPointerCapture?.(event.pointerId); document.body.classList.add('sidebar-resizing') } }}
     onPointerMove={event => { if (owns(event) && !layout.resize(event.clientX)) finish() }}
     onPointerUp={event => { if (owns(event)) finish() }} onPointerCancel={event => { if (owns(event)) finish() }} onLostPointerCapture={event => { if (owns(event)) finish() }}
@@ -30,6 +32,6 @@ export function SidebarResizer({ layout }: { layout: ShellLayout }) {
       event.preventDefault()
       layout.nudge((event.key === 'ArrowLeft' ? -1 : 1) * (event.shiftKey ? 20 : 5))
     }}>
-    <div className="sidebar-resize-indicator pointer-events-none h-full w-px bg-gradient-to-b from-transparent via-foreground/25 to-transparent opacity-0 group-hover:opacity-100 group-active:opacity-100 group-focus-visible:opacity-100" />
+    <div className="sidebar-resize-indicator pointer-events-none ms-[1.5px] h-full w-px bg-gradient-to-b from-transparent via-foreground/25 to-transparent opacity-0 group-hover:opacity-100 group-active:opacity-100 group-focus-visible:opacity-100" />
   </div></TooltipTrigger><TooltipContent side="right">{t('sidebar.resize')}</TooltipContent></Tooltip>
 }
