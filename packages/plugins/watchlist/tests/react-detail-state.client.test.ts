@@ -156,6 +156,22 @@ describe("自选面板尺寸", () => {
     expect(createWatchlistUI(prefs, vi.fn()).getSnapshot().panelSizes).toEqual(saved);
   });
 
+  it("详情页单独重置和撤销，不影响自选预设和市场页", () => {
+    const saved = { list: 0.55, "market-split": 0.63, market: 0.51, detail: 0.32 };
+    const { ui, prefs } = setup("list", JSON.stringify(saved));
+    const undo = ui.resetDetailSplit();
+    expect(createWatchlistUI(prefs, vi.fn()).getSnapshot().panelSizes).toEqual({
+      list: 0.55, "market-split": 0.63, market: 0.51,
+    });
+    expect(ui.resetDetailSplit()).toBeUndefined();
+    undo!();
+    expect(ui.getSnapshot().panelSizes).toEqual(saved);
+    const secondUndo = ui.resetDetailSplit();
+    ui.setPanelSize("detail", 0.48);
+    secondUndo!();
+    expect(ui.getSnapshot().panelSizes).toEqual({ ...saved, detail: 0.48 });
+  });
+
   it("撤销保留重置后的新调整，已卸载的页面不能回写", () => {
     const { ui, prefs } = setup("list", JSON.stringify({ list: 0.52, "market-split": 0.6 }));
     const undo = ui.resetPresetPanels();

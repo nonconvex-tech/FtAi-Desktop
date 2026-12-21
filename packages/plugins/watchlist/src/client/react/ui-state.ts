@@ -133,6 +133,23 @@ export function createWatchlistUI(
     preferences.writePanelSizes(JSON.stringify(panelSizes));
     publish({ panelSizes });
   }
+  // 各布局共用存档，重置和撤销只改对应范围，详情页的比例由所有标的共享。
+  function resetSizes(keys: readonly PanelKey[]) {
+    if (disposed) return;
+    const remaining = { ...state.panelSizes };
+    const previous: typeof state.panelSizes = {};
+    for (const key of keys) {
+      const value = remaining[key];
+      if (value !== undefined) previous[key] = value;
+      delete remaining[key];
+    }
+    if (!Object.keys(previous).length) return;
+    savePanelSizes(remaining);
+    return () => {
+      // 提示显示期间若又手动调整过，以新尺寸为准。
+      if (!disposed) savePanelSizes({ ...previous, ...state.panelSizes });
+    };
+  }
   function closeExcept(anchor: string, keep: string[]) {
     const ids = new Set([...PINNED_TAB_IDS, ...keep]);
     const tabs = state.tabs.filter((tab) => ids.has(tab.id));
@@ -282,20 +299,10 @@ export function createWatchlistUI(
       return presetPanels.some((key) => state.panelSizes[key] !== undefined);
     },
     resetPresetPanels() {
-      if (disposed || !ui.canResetPresetPanels()) return;
-      // 只清除自选预设的尺寸，市场页和个股详情共用这份存档，但不参与重置。
-      const remaining = { ...state.panelSizes };
-      const previous: typeof state.panelSizes = {};
-      for (const key of presetPanels) {
-        const value = remaining[key];
-        if (value !== undefined) previous[key] = value;
-        delete remaining[key];
-      }
-      savePanelSizes(remaining);
-      return () => {
-        // 提示显示期间若又手动调整过，以新尺寸为准。
-        if (!disposed) savePanelSizes({ ...previous, ...state.panelSizes });
-      };
+      return resetSizes(presetPanels);
+    },
+    resetDetailSplit() {
+      return resetSizes(["detail"]);
     },
     gridInterval(gridInterval: StockInterval) {
       // 撤销后 publish 不再生效，埋点也不能照发；同值切换不计。

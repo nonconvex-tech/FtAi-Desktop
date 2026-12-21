@@ -407,6 +407,7 @@ const enUS = {
       kline: '{name} {interval} chart',
     },
     aside: {
+      resetSplit: "Reset chart and information panel widths for all details",
       label: 'Profile for {name} ({symbol})',
       introduction: 'Company profile',
       dividends: 'Dividends',

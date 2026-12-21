@@ -13,9 +13,10 @@ import {
   TooltipContent,
   ColResizeHandle,
   useColResize,
+  useShellNotice,
   type ColResize,
 } from '@ftai/plugin-sdk/app'
-import { IconChevronLeft, IconChevronRight } from "@tabler/icons-react";
+import { IconChevronLeft, IconChevronRight, IconRotate } from "@tabler/icons-react";
 import {
   resolveWatchlistSplitLayout,
   WATCHLIST_RIGHT_MIN_WIDTH,
@@ -62,6 +63,40 @@ export function useSplitPanes({
       update((previous) => toggleRightPane(previous, canShowBoth)),
     openLeft: () => update((previous) => openLeftPane(previous, canShowBoth)),
   };
+}
+
+export function PanelResetButton({ label, enabled, reset }: {
+  label: string;
+  enabled: boolean;
+  reset(): (() => void) | undefined;
+}) {
+  const { t } = useMessages();
+  const { showNotice } = useShellNotice();
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label={label}
+          aria-disabled={!enabled}
+          className="aria-disabled:opacity-50"
+          onClick={() => {
+            if (!enabled) return;
+            const undo = reset();
+            if (!undo) return;
+            showNotice("success", t("presets.panelsRestored"), {
+              page: true,
+              actions: [{ label: t("presets.undo"), onClick: undo }],
+            });
+          }}
+        >
+          <IconRotate className="rotate-180" aria-hidden="true" />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">{label}</TooltipContent>
+    </Tooltip>
+  );
 }
 
 /**

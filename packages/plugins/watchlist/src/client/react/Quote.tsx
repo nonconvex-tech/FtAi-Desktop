@@ -641,6 +641,12 @@ const INDEX_RANGE_FIELDS = [
   "change_rate_day5", "change_rate_day20", "change_rate_day60", "change_rate_ytd",
 ] as const satisfies readonly AsideField[];
 
+/** 按盘口能力决定预设信息区的宽度与内容，能力尚未返回时为盘口占位。 */
+export function presetQuoteLayout(info: Block<SecurityInfo>) {
+  const capabilities = info.status === "ready" ? info.data?.capabilities : undefined;
+  return !capabilities || capabilities.orderBookLevels > 0 ? "depth" : "trade";
+}
+
 type QuotePanelProps = {
   info: Block<SecurityInfo>;
   detail: Block<SecurityDetail>;
@@ -683,7 +689,7 @@ export function QuotePanel(props: QuotePanelProps) {
   // 盘口与估值两段按数据能力画：没有盘口（如 A 股指数）不画盘口，没有估值不画估值；能力还没到时两段都画出占位。
   // 两段都没有时只剩成交一段。成交字段按标的类型取：指数没有换手与个股字段，换成 INDEX_FIELDS（三处共用本组件，一并生效）。
   const capabilities = infoData?.capabilities;
-  const showDepth = capabilities ? capabilities.orderBookLevels > 0 : true;
+  const showDepth = presetQuoteLayout(info) === "depth";
   const showValuation = capabilities ? capabilities.valuation : true;
   const onlyTrade = !showDepth && !showValuation;
   const depthLevels = capabilities?.orderBookLevels ?? PLACEHOLDER_DEPTH_LEVELS;
@@ -692,7 +698,7 @@ export function QuotePanel(props: QuotePanelProps) {
   const range = useRange52w(infoData?.symbol ?? "", infoData, withRange);
 
   // 个股详情、列表底部面板与行情分栏共用这一份实现，字段顺序一致。
-  // 底部面板与行情分栏高度有限，盘口与成交/估值按 4:3 并排；个股详情的资料栏高度充裕，并排会让盘口一侧下方留空，
+  // 底部面板与行情分栏按 4:3 并排，成交/估值列达到上限后剩余宽度给盘口。个股详情的资料栏高度充裕，
   // 传 stacked 改为盘口、成交、估值自上而下排：成交固定两列，估值含市值类长数值，按最小单元宽度自动收成单列。
   const fieldRows = (fields: readonly AsideField[]) =>
     asideFieldRows(fields, { t, formatWatchlistValue, infoData, extrasData, previousClose, changeRate });
@@ -782,7 +788,7 @@ export function QuotePanel(props: QuotePanelProps) {
           <div
             className={cn(
               "min-w-0",
-              stacked || !showDepth ? undefined : "@min-[18rem]:grid @min-[18rem]:grid-cols-[4fr_3fr]",
+              stacked || !showDepth ? undefined : "watchlist-quote-depth-grid",
             )}
           >
             {showDepth && (

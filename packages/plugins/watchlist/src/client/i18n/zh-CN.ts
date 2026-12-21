@@ -405,6 +405,7 @@ const zhCN = {
       kline: '{name} {interval} 图',
     },
     aside: {
+      resetSplit: "重置详情页图表和资料区宽度",
       label: '{name}（{symbol}）资料',
       introduction: '公司简介',
       dividends: '分红送转',

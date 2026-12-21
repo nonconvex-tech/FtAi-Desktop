@@ -54,7 +54,7 @@ import { DeleteMenu } from "./DeleteMenu.tsx";
 import { ChartOverlayMenu } from "./Overlays.tsx";
 import { SortHeader, sortCellClick } from "./SortHeader.tsx";
 import { Chart } from "./Charts.tsx";
-import { QuoteHeader, QuotePanel } from "./Quote.tsx";
+import { QuoteHeader, QuotePanel, presetQuoteLayout } from "./Quote.tsx";
 import { Spinner } from "./status.tsx";
 import {
   CandleAdjustMenu,
@@ -697,7 +697,10 @@ export function BottomPanel({
               )}
             </div>
           </section>
-          <section className="watchlist-list-bottom-market">
+          <section
+            className="watchlist-list-bottom-market"
+            data-quote-layout={presetQuoteLayout(security.info)}
+          >
             <div className="watchlist-list-bottom-market-scroll">
               {!item && (
                 <div className="flex min-h-full items-center justify-center text-xs text-muted-foreground">

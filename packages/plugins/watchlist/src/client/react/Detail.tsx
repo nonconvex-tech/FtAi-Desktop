@@ -58,7 +58,7 @@ import {
   useUI,
 } from "./context.tsx";
 import { Chart } from "./Charts.tsx";
-import { QuoteHeader, QuotePanel, DetailAside, MarketQuoteList } from "./Quote.tsx";
+import { QuoteHeader, QuotePanel, DetailAside, MarketQuoteList, presetQuoteLayout } from "./Quote.tsx";
 import {
   CandleAdjustMenu,
   ChartEngineMenu,
@@ -66,7 +66,7 @@ import {
   MaSettingsItems,
   OptionBar,
 } from "./Controls.tsx";
-import { Split } from "./Split.tsx";
+import { PanelResetButton, Split } from "./Split.tsx";
 import { ChartOverlayMenu, OverlayMenu } from "./Overlays.tsx";
 import { DayIntradayDialog } from "./DayIntraday.tsx";
 import { INTRADAY_DAYS } from "./ui-state.ts";
@@ -299,6 +299,7 @@ export function MarketDetail({
         </section>
         <section
           className="watchlist-market-split-quote"
+          data-quote-layout={compactQuote ? undefined : presetQuoteLayout(security.info)}
           aria-label={t("detail.aside.label", {
             name: displayName,
             symbol: displaySymbol,
@@ -728,8 +729,15 @@ export function Detail({
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+      {!compact && (
+        <PanelResetButton
+          label={t("detail.aside.resetSplit")}
+          enabled={state.panelSizes.detail !== undefined}
+          reset={ui.resetDetailSplit}
+        />
+      )}
       {/* 复权全局一份，与自选页其他 K 线的选择器读写同一份；分时不复权，不显示。 */}
-      {/* 工具栏顺序：周期 → 叠加 → 复权 → 底座。K 线只有 ECharts 基座画叠加，其他基座下藏起按钮、已加的品种保留。
+      {/* 工具栏顺序：周期 → 重置分栏 → 叠加 → 复权 → 底座。K 线只有 ECharts 基座画叠加，其他基座下藏起按钮、已加的品种保留。
           宽度不够时从右往左依次收进「更多」，收进去的还是原来的按钮、各自的菜单照常用。 */}
       <div className="ml-auto flex shrink-0 items-center gap-1">
         {toolbarItems.slice(0, toolbarItems.length - collapsedTools)}

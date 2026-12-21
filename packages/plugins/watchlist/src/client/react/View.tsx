@@ -18,7 +18,7 @@ import {
   type LayoutCharts,
 } from "./Layouts.tsx";
 import { QuadDetail, MarketDetail, Detail, INTERVALS } from "./Detail.tsx";
-import { Split } from "./Split.tsx";
+import { Split, PanelResetButton } from "./Split.tsx";
 import { MarketView } from "./Market.tsx";
 import { DeleteMenu } from "./DeleteMenu.tsx";
 import { ColumnPicker } from "./ColumnPicker.tsx";
@@ -86,7 +86,6 @@ import {
   IconAlertCircle,
   IconListCheck,
   IconPictureInPicture,
-  IconRotate,
 } from "@tabler/icons-react";
 import {
   WATCHLIST_SPLIT_LIST_WIDTH,
@@ -1163,28 +1162,11 @@ export function createView(env: Environment) {
                 </Tooltip>
               ))}
               </div>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    aria-label={t("presets.resetPanels")}
-                    aria-disabled={!ui.canResetPresetPanels()}
-                    className="aria-disabled:opacity-50"
-                    onClick={() => {
-                      const undo = ui.resetPresetPanels();
-                      if (!undo) return;
-                      showNotice("success", t("presets.panelsRestored"), {
-                        page: true,
-                        actions: [{ label: t("presets.undo"), onClick: undo }],
-                      });
-                    }}
-                  >
-                    <IconRotate className="rotate-180" aria-hidden="true" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent side="bottom">{t("presets.resetPanels")}</TooltipContent>
-              </Tooltip>
+              <PanelResetButton
+                label={t("presets.resetPanels")}
+                enabled={ui.canResetPresetPanels()}
+                reset={ui.resetPresetPanels}
+              />
               <span aria-hidden="true" className="watchlist-toolbar-divider" />
               <Tooltip>
                 <TooltipTrigger asChild>
