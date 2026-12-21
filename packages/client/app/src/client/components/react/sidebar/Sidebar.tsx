@@ -167,7 +167,11 @@ const RowButton = forwardRef<HTMLButtonElement, ComponentPropsWithoutRef<'button
 
 /**
  * 展开、收起各做一段 200ms ease-out 高度过渡（与 list-resize-motion 同参数），
- * 容器常驻 overflow-hidden；收起时内容保留到动画结束再卸载。中途反向从当前高度起跑，减少动态效果时直接切换。
+ * 收起时内容保留到动画结束再卸载。中途反向从当前高度起跑，减少动态效果时直接切换。
+ *
+ * 裁切只在过渡期间打开：行的聚焦环画在行外 2px，而行的左右缘贴着本容器，常驻裁切会把环的左右两边（末行还有下边）切掉。
+ * 收起时先把容器自身的高度落到 0：动画不保持末态，结束到 React 卸载内容之间至少隔一帧，
+ * 不这样内容会按自然高度闪现一下。
  */
 function Collapse({
   open,
@@ -195,11 +199,15 @@ function Collapse({
     ) {
       motion.current?.cancel()
       motion.current = null
+      // 上一次带过渡的收起可能留下了行内的高度与裁切，直接切换时一并清掉。
+      if (el) el.style.overflow = el.style.height = ''
       if (!open) setPresent(false)
       return
     }
     const from = motion.current ? el.getBoundingClientRect().height : open ? 0 : el.scrollHeight
     motion.current?.cancel()
+    el.style.overflow = 'clip'
+    el.style.height = open ? '' : '0px'
     const animation = el.animate(
       [{ height: `${from}px` }, { height: `${open ? el.scrollHeight : 0}px` }],
       { duration: 200, easing: 'ease-out' }
@@ -209,14 +217,15 @@ function Collapse({
       () => {
         if (motion.current !== animation) return
         motion.current = null
-        if (!open) setPresent(false)
+        if (open) el.style.overflow = ''
+        else setPresent(false)
       },
       () => {}
     )
   }, [open])
   useEffect(() => () => motion.current?.cancel(), [])
   return present ? (
-    <div ref={element} className={`overflow-clip ${className}`}>
+    <div ref={element} className={className}>
       {children}
     </div>
   ) : null
