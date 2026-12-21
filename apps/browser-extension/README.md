@@ -1,6 +1,6 @@
 # FtAi Chrome 扩展
 
-**FtAi-开源金融终端**（FtAi Desktop）的 Chrome 扩展，让模型操作 Chrome 里本对话自己的标签页。扩展经 Chrome 原生消息连到本机宿主 `ftai-browser-host`（`apps/browser-host`），宿主再连到 FtAi。目前只支持 macOS + Google Chrome。
+**FtAi-开源金融终端**（FtAi Desktop）的 Chrome 扩展，让模型操作 Chrome 里本对话自己的标签页。扩展经 Chrome 原生消息连到本机宿主 `ftai-browser-host`（`apps/browser-host`），宿主再连到 FtAi。目前支持 macOS、Windows + Google Chrome。
 
 Chrome 扩展开不开放跟随管理端的远程开关（能力键 `@ftai/browser-extension`，见下文「开放开关」），开发版与正式版同一规则，运行中当场生效；关着时设置里没有 Chrome 分组、模型工具里没有 Chrome、主进程不建 socket 也不装本机组件。
 
@@ -140,9 +140,9 @@ pnpm package:browser-extension --keep-key # 离线直装包（写入 channels.js
 
 握手先判断协议版本，再检查 `extensionId` 是否是非空字符串，最后从静态打包的 `channels.json` 查档位。协议不匹配优先给出升级方向，协议相同但 ID 缺失或类型不对返回 `invalid_params`；异档或未知 ID 返回 `extension_channel_mismatch`。后者只记日志，不改变设置页状态，也不影响已有正常连接。握手里的扩展 ID 是自报字段，身份核对由宿主完成（见下）。
 
-Rust 宿主转换 Native Messaging 帧与 NDJSON，不解释 JSON、不持会话状态，任何方向 EOF 都结束进程。宿主核对两头身份：拉起它的必须是正版 Google Chrome，socket 另一端必须是正版 FtAi（开发者团队 ID 由构建时的 `FTAI_APPLE_TEAM_ID` 注入，应用标识 `tech.ft.ftai-desktop`）；开发档不做这两条核对（实现见 `apps/browser-host/src/identity.rs`）。最大单帧 8 MiB，读取正文按 UTF-8 截断到 2 MiB；查询与初始握手的超时是 10 秒。
+Rust 宿主转换 Native Messaging 帧与 NDJSON，不解释 JSON、不持会话状态，任何方向 EOF 都结束进程。宿主核对两头身份：拉起它的必须是正版 Google Chrome，socket 另一端必须是正版 FtAi（macOS 的开发者团队 ID 由 `FTAI_APPLE_TEAM_ID` 注入；Windows 的 Authenticode 主体由 `FTAI_WINDOWS_SIGNING_SUBJECT` 注入；应用标识为 macOS 的 `tech.ft.ftai-desktop`、Windows 的 `FtAi Desktop.exe`）。Windows 本地未签名构建在未设置主体时由构建脚本注入固定主体，并且只允许同一安装目录布局的宿主与 FtAi 互连；正式签名包应显式设置主体，配合 `FTAI_WINDOWS_REQUIRE_PEER_SIGNATURE=1` 可彻底关闭未签名兜底。开发档不做这两条核对（实现见 `apps/browser-host/src/identity.rs`）。最大单帧 8 MiB，读取正文按 UTF-8 截断到 2 MiB；查询与初始握手的超时是 10 秒。
 
-默认 UDS 是 `~/.ftai/browser-host.sock`；App 和宿主也都遵守 `FTAI_HOME`。Chrome 从图形界面启动时不会继承终端里临时设置的环境变量：使用自定义 home 时，应确保 App 与启动 Chrome 的环境一致。主进程将 home 设为 0700，socket 设为 0600。只清理已拒绝连接的旧 socket，不删除同名普通文件，也不替换仍存活的服务。
+默认锚点是 `~/.ftai/browser-host.sock`；macOS 使用 Unix domain socket，Windows 由这个路径派生 Named Pipe，App 和宿主也都遵守 `FTAI_HOME`。Chrome 从图形界面启动时不会继承终端里临时设置的环境变量：使用自定义 home 时，应确保 App 与启动 Chrome 的环境一致。macOS 主进程将 home 设为 0700、socket 设为 0600；Windows 通过当前用户的 Named Pipe 权限隔离。只清理已拒绝连接的旧 socket，不删除同名普通文件，也不替换仍存活的服务。
 
 两个档位可同时启用，但只有当前 App 档位的扩展能连接。另一档被拒绝后每 5 秒重试，worker 回收后由 30 秒闹钟唤醒；用户切换 App 档位后，它无需重新启用即可恢复连接。异档不会接管；同档的最新成功握手会替换旧连接，主进程先发 `connection.superseded` 再结束旧连接，被接管实例停止重试。
 
@@ -163,7 +163,7 @@ FTAI_BROWSER_EXTENSION=1 pnpm dev:electron
 FTAI_BROWSER_EXTENSION=0 pnpm dev:electron
 ```
 
-临时侧边对话（Side Chat）与子 agent 没有任何浏览器工具。Windows 上开关开着也显示「当前系统暂不支持」。
+临时侧边对话（Side Chat）与子 agent 没有任何浏览器工具。
 
 
 ## 工具与读取
