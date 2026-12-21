@@ -9,16 +9,16 @@ import { knownError } from "@/lib/chat-error";
  */
 
 const host = vi.hoisted(() => ({
-  calls: [] as { method: string; params: Record<string, unknown> }[],
-  answers: new Map<string, (params: Record<string, unknown>) => unknown>(),
+  calls: [] as { method: string; params: Record<string, unknown>; device?: string }[],
+  answers: new Map<string, (params: Record<string, unknown>, device?: string) => unknown>(),
 }));
 
 vi.mock("@/services/rust/rust-client", async (original) => ({
   ...(await original<object>()),
-  rustRequest: async (method: string, params: Record<string, unknown>) => {
-    host.calls.push({ method, params });
+  rustRequest: async (method: string, params: Record<string, unknown>, _signal?: AbortSignal, device?: string) => {
+    host.calls.push({ method, params, ...(device === undefined ? {} : { device }) });
     const answer = host.answers.get(method);
-    return answer === undefined ? null : answer(params);
+    return answer === undefined ? null : answer(params, device);
   },
   // 提交之后宿主没有推送：跟随在 session.prompt 失败时就结束了，成功时由测试取消
   rustStream: async (_method: string, _params: unknown, onItem: (item: unknown) => void, signal?: AbortSignal) => {
@@ -29,6 +29,7 @@ vi.mock("@/services/rust/rust-client", async (original) => ({
 }));
 
 const { RustHostError } = await import("@/services/rust/rust-client");
+const { placeSession, forgetDevice } = await import("@/services/rust/placement");
 const { sendErrorInfo } = await import("@/services/rust/send-errors");
 const { chatServiceRust: chat } = await import("@/services/rust/chat.service.rust");
 
@@ -142,5 +143,64 @@ describe("排队与插话带附件", () => {
     });
     await expect(chat.submitFollowUp({ sessionId: "s1", clientUserMessageId: "m-3", content: "", attachments, references: [], reviewComments: [], skills: [] } as never, "queue"))
       .rejects.toMatchObject({ info: knownError("chat.attachments.unreadable", { name: "notes.txt" }) });
+  });
+});
+
+describe("远程会话带附件（OSS 预签名压缩加密直传）", () => {
+  test("本机预处理上传后通知被控端导入并提交 receiptId；导入失败时清理剩余临时对象", async () => {
+    placeSession("remote-s1", "drs-1");
+    try {
+      host.answers.set("ftaiRemoteControl.prepareRemoteAttachments", () => [
+        {
+          type: "remoteFile",
+          name: "notes.txt",
+          transferId: "drt-1",
+          key: "a2V5",
+          encoding: "zstd",
+          originalBytes: 1200,
+          encryptedBytes: 300,
+          sha256: "abc",
+        },
+        { type: "image", mediaType: "image/png", data: "iVBORw==", name: "shot.png" },
+      ]);
+      host.answers.set("session.importRemoteAttachment", () => ({ receiptId: "remote-receipt-1" }));
+
+      await send({ sessionId: "remote-s1", attachments });
+      expect(host.calls.map((c) => [c.method, c.device]).filter(([m]) => m !== "session.follow")).toEqual([
+        ["session.create", undefined],
+        ["ftaiRemoteControl.prepareRemoteAttachments", undefined],
+        ["session.importRemoteAttachment", "drs-1"],
+        ["session.prompt", undefined],
+      ]);
+      expect(host.calls.find((c) => c.method === "session.prompt")?.params).toMatchObject({
+        sessionId: "remote-s1",
+        attachments: [
+          { type: "file", receiptId: "remote-receipt-1" },
+          { type: "image", mediaType: "image/png", data: "iVBORw==", name: "shot.png" },
+        ],
+      });
+
+      // 导入失败时清理未消费的 transferId，且错误翻译成远程传输失败文案
+      host.calls.length = 0;
+      host.answers.set("session.importRemoteAttachment", () => {
+        throw new RustHostError("ftai-remote-control/attachment-transfer-failed", "download failed");
+      });
+      const events = await send({ sessionId: "remote-s1", attachments });
+      expect(events).toStrictEqual([{ type: "error", error: knownError("chat.attachments.remoteTransferFailed") }]);
+      await vi.waitFor(() => {
+        expect(host.calls.some((c) => c.method === "ftaiRemoteControl.cleanupRemoteAttachments")).toBe(true);
+      });
+      expect(host.calls.find((c) => c.method === "ftaiRemoteControl.cleanupRemoteAttachments")?.params).toEqual({
+        serverId: "drs-1",
+        transferIds: ["drt-1"],
+      });
+
+      // 远控单文件超限给出明确文案
+      expect(
+        sendErrorInfo(new RustHostError("ftai-remote-control/file-too-large", "", { name: "big.bin", limitBytes: 128 * 1024 * 1024 }), "drs-1"),
+      ).toStrictEqual(knownError("chat.attachments.remoteFileTooLarge", { name: "big.bin", limit: 128 }));
+    } finally {
+      forgetDevice("drs-1");
+    }
   });
 });

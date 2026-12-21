@@ -330,6 +330,15 @@ impl Controller {
             .ok_or_else(|| error("signed-out", "not signed in"))
     }
 
+    /// 控制端预签/上传/清理远程附件时所需的 HTTP 客户端与登录连接。
+    pub(crate) fn attachment_context(
+        &self,
+    ) -> Result<(reqwest::Client, FtaiConnection), RemoteError> {
+        let connection = self.connection()?;
+        let http = network_client(&self.ctx, &self.direct);
+        Ok((http, connection))
+    }
+
     /// 服务端登记的同账号被控端，原样。
     async fn servers(&self) -> Result<Vec<Value>, RemoteError> {
         let connection = self.connection()?;

@@ -1,4 +1,3 @@
-import { onRemoteDevice } from '@/lib/session-location'
 import { createStore } from 'zustand/vanilla'
 import type { ChatService } from '@/services/chat.service'
 import type { AttachmentService } from '@/services/attachment.service'
@@ -151,6 +150,7 @@ export function createComposer(
   persistence: PersistenceService,
   t: (key: string, params?: Record<string, unknown>) => string,
   submit?: (id: string, message?: { content: string }) => Promise<boolean>,
+  attachmentsSupported: (session: { device?: string } | null | undefined) => boolean = () => true,
 ) {
   const store = createStore<{
     packs: PackEntry[]
@@ -388,9 +388,10 @@ export function createComposer(
       ? t('chat.attachments.duplicatesSkipped', { count: duplicateCount })
       : null
   }
-  // 远程设备上的会话不收附件：本机路径到不了那台设备，上传还没做（lib/session-location.ts）
+  // 旧版远程被控端未放开 `session.importRemoteAttachment` 时拒绝收集附件；本机与新版远控会话均放行。
   async function addPaths(id: string, paths: readonly string[]) {
-    if (disposed || !workspace.getSession(id) || onRemoteDevice(workspace.getSession(id)) || !paths.length) return null
+    const target = workspace.getSession(id)
+    if (disposed || !target || !attachmentsSupported(target) || !paths.length) return null
     const result = await services.attachments.inspectPaths(paths)
     const session = workspace.getSession(id)
     if (disposed || !session) return null
@@ -621,7 +622,7 @@ export function createComposer(
       id: string,
       files: FileList | readonly File[] | null,
     ) {
-      if (onRemoteDevice(workspace.getSession(id))) return { handled: false, notice: null }
+      if (!attachmentsSupported(workspace.getSession(id))) return { handled: false, notice: null }
       const paths = this.pathsForFiles(files)
       if (!paths.length)
         paths.push(...(await services.attachments.readClipboardFiles()))

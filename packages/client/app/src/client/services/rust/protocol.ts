@@ -109,10 +109,12 @@ export interface ImageAttachment {
 }
 
 /**
- * 跟在文本之后的一个附件（sessions 插件的 `ftaiSessions.stageAttachments` 给出）：文件是宿主上传后给的这个会话的收据，
- * 只能用一次；图片是 base64 的原始字节。
+ * 跟在文本之后的一个附件（本地普通文件直引原路径；远程上传文件是宿主签发的收据；图片是 base64 的原始字节）。
  */
-export type PromptAttachment = { type: "file"; receiptId: string } | { type: "image"; mediaType: string; data: string; name?: string };
+export type PromptAttachment =
+  | { type: "file"; receiptId: string }
+  | { type: "localFile"; path: string; name?: string }
+  | { type: "image"; mediaType: string; data: string; name?: string };
 
 /** `session.prompt` 的参数：一次发送，发送前要对齐的会话设置随之给出。运行中追加的输入（排队、插话）不带设置，用会话当前的模型与权限。 */
 export interface PromptRequest {

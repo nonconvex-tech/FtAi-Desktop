@@ -421,16 +421,80 @@ function clientTimeZone(): Pick<PromptRequest, "clientTimeZone"> {
   return timeZone ? { clientTimeZone: timeZone } : {};
 }
 
+type PreparedRemoteAttachment =
+  | { type: "image"; mediaType: string; data: string; name?: string }
+  | {
+    type: "remoteFile";
+    name: string;
+    transferId: string;
+    key: string;
+    encoding: "zstd" | "raw";
+    originalBytes: number;
+    encryptedBytes: number;
+    sha256: string;
+  };
+
 /**
- * 这次发送的附件交给宿主暂存（sessions 插件的 stageAttachments）：图片读成内容块，文件换成这个会话的收据，
- * 顺序同输入框。会话要已经建好；收据只对这次发送有效，暂存后紧接着就要 `session.prompt`。
+ * 这次发送的附件交给宿主准备：
+ * - 本地会话：调 `ftaiSessions.stageAttachments`，普通文件直引本机原路径（不拷贝、不限大小），图片读成内容块；
+ * - 远程会话：本机宿主先把普通文件压缩并端到端加密后直传 OSS（零 base64），再经 E2E 通道通知被控端拉取解密解压
+ *   落盘换回 `receiptId`；中途失败时尽力清理尚未消费的 OSS 临时对象。
  */
 async function stageAttachments(sessionId: string, attachments: readonly ChatAttachment[]): Promise<PromptAttachment[]> {
   if (attachments.length === 0) return [];
-  return await rustRequest<PromptAttachment[]>("ftaiSessions.stageAttachments", {
-    sessionId,
-    attachments: attachments.map((attachment) => ({ kind: attachment.kind, path: attachment.path, name: attachment.name })),
+  const payload = attachments.map((attachment) => ({ kind: attachment.kind, path: attachment.path, name: attachment.name }));
+  const device = sessionDevice(sessionId);
+  if (device === undefined) {
+    return await rustRequest<PromptAttachment[]>("ftaiSessions.stageAttachments", {
+      sessionId,
+      attachments: payload,
+    });
+  }
+
+  const prepared = await rustRequest<PreparedRemoteAttachment[]>("ftaiRemoteControl.prepareRemoteAttachments", {
+    serverId: device,
+    attachments: payload,
   });
+  const remainingTransfers = new Set(
+    prepared
+      .filter((item): item is Extract<PreparedRemoteAttachment, { type: "remoteFile" }> => item.type === "remoteFile")
+      .map((item) => item.transferId),
+  );
+  const staged: PromptAttachment[] = [];
+  try {
+    for (const item of prepared) {
+      if (item.type === "image") {
+        staged.push(item);
+        continue;
+      }
+      const imported = await rustRequest<{ receiptId: string }>(
+        "session.importRemoteAttachment",
+        {
+          sessionId,
+          name: item.name,
+          transferId: item.transferId,
+          key: item.key,
+          encoding: item.encoding,
+          originalBytes: item.originalBytes,
+          encryptedBytes: item.encryptedBytes,
+          sha256: item.sha256,
+        },
+        undefined,
+        device,
+      );
+      remainingTransfers.delete(item.transferId);
+      staged.push({ type: "file", receiptId: imported.receiptId });
+    }
+    return staged;
+  } catch (error) {
+    if (remainingTransfers.size > 0) {
+      void rustRequest("ftaiRemoteControl.cleanupRemoteAttachments", {
+        serverId: device,
+        transferIds: [...remainingTransfers],
+      }).catch(() => undefined);
+    }
+    throw error;
+  }
 }
 
 export const chatServiceRust: ChatService = {

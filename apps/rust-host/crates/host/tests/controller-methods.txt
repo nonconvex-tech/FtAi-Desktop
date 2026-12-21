@@ -27,6 +27,7 @@ session.delete
 session.events
 session.follow (stream)
 session.fork
+session.importRemoteAttachment
 session.prompt
 session.queue (stream)
 session.rename

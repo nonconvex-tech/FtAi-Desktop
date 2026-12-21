@@ -3030,6 +3030,8 @@ const enUS = {
       unreadable: "Could not read attachment \"{name}\". It may have been moved or deleted",
       imageTooLarge: "Image \"{name}\" is larger than {limit} MB and can't be sent",
       filesTooLarge: "Attached files exceed {limit} MB in total and can't be sent",
+      remoteFileTooLarge: "Remote attachment \"{name}\" exceeds the {limit} MB transfer limit. Place the file on the remote device and share its path instead",
+      remoteTransferFailed: "Failed to transfer the remote attachment. Check your network connection and try again",
       tooManyImages: "Too many images in one message. Remove some and try again",
       imagesTooLarge: "The images are too large to send",
       imageSendFailed: "Couldn’t send image",

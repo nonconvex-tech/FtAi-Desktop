@@ -64,6 +64,10 @@ function attachmentError(error: RustHostError): ChatErrorInfo | undefined {
       return knownError("chat.attachments.imageTooLarge", { name: details.name ?? "", limit: megabytes(details.limitBytes ?? 0) });
     case "ftai-sessions/files-too-large":
       return knownError("chat.attachments.filesTooLarge", { limit: megabytes(details.limitBytes ?? 0) });
+    case "ftai-remote-control/file-too-large":
+      return knownError("chat.attachments.remoteFileTooLarge", { name: details.name ?? "", limit: megabytes(details.limitBytes ?? 0) });
+    case "ftai-remote-control/attachment-transfer-failed":
+      return knownError("chat.attachments.remoteTransferFailed");
     case "session/attachment-invalid":
       switch (details.reason) {
         case "TOO_MANY_IMAGES":

@@ -21,3 +21,16 @@ export const REMOTE_UNSUPPORTED = {
 } as const
 
 export type RemoteUnsupported = keyof typeof REMOTE_UNSUPPORTED
+
+/**
+ * 远程被控端是否支持接收附件：新版宿主开放 `session.importRemoteAttachment` 后照常可用，
+ * 仅在已就绪但未声明该方法的旧版宿主上视为不支持。
+ */
+export function remoteSupportsAttachments(
+  device: { status: { kind: string; methods?: readonly string[] } } | undefined,
+): boolean {
+  return !(
+    device?.status.kind === 'ready' &&
+    !device.status.methods?.includes('session.importRemoteAttachment')
+  )
+}

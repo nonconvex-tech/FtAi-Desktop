@@ -3019,6 +3019,8 @@ const zhCN = {
       unreadable: "无法读取附件「{name}」，它可能已被移动或删除",
       imageTooLarge: "图片「{name}」超过 {limit} MB，无法发送",
       filesTooLarge: "文件合计超过 {limit} MB，无法发送",
+      remoteFileTooLarge: "远程附件「{name}」超过 {limit} MB 上限，无法传输，请直接将文件放到远程设备后提供路径",
+      remoteTransferFailed: "远程附件传输失败，请检查网络连接后重试",
       tooManyImages: "一次发送的图片太多，请减少后再发送",
       imagesTooLarge: "图片太大，无法发送",
       imageSendFailed: "图片发送失败",

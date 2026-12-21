@@ -19,10 +19,11 @@ use ftai_session::{Event, SurfaceOp};
 use serde_json::{Value, json};
 
 use crate::attachments::request::{
-    MAX_REQUEST_IMAGE_BYTES, base64_len, file_handle_text, offload_count, offloaded_image_text,
-    request_image_handle_text, text_only_image_text,
+    MAX_REQUEST_IMAGE_BYTES, base64_len, file_handle_text, local_file_handle_text, offload_count,
+    offloaded_image_text, request_image_handle_text, text_only_image_text,
 };
 use crate::attachments::{AttachmentError, AttachmentStore, FileRef, ImageRef, RequestImage};
+use crate::uploads::LocalFileRef;
 
 /// 附件怎么交给这次请求的模型。
 #[derive(Clone, Copy)]
@@ -266,17 +267,29 @@ pub(crate) fn project_for_adapter(
         .collect()
 }
 
+/// 文件块交给模型的文本：附件库副本（含 `attachmentId`）解析副本路径，本机原路径（含 `path`）直接给出原路径说明。
+fn file_block_text(block: &Value, projection: Projection<'_>) -> Option<String> {
+    let attachment = &block["attachment"];
+    if let Ok(file) = serde_json::from_value::<FileRef>(attachment.clone()) {
+        // 路径取不到（引用无效、没有附件存储）时同 0.12 的 fileReadPath 按读不到写
+        let path = projection
+            .attachments
+            .and_then(|store| store.file_host_path(&file).ok());
+        let path = path.as_deref().map(|path| path.to_string_lossy());
+        return Some(file_handle_text(&file, path.as_deref()));
+    }
+    let local: LocalFileRef = serde_json::from_value(attachment.clone()).ok()?;
+    Some(local_file_handle_text(
+        &local.name,
+        local.bytes,
+        &local.path,
+    ))
+}
+
 /// 一块在请求里变成的文本；留着原样的是 None。
 fn projected_text(block: &Value, projection: Projection<'_>) -> Option<String> {
     match block["type"].as_str()? {
-        "file" => {
-            let file: FileRef = serde_json::from_value(block["attachment"].clone()).ok()?;
-            let path = projection
-                .attachments
-                .and_then(|store| store.file_host_path(&file).ok());
-            let path = path.as_deref().map(|path| path.to_string_lossy());
-            Some(file_handle_text(&file, path.as_deref()))
-        }
+        "file" => file_block_text(block, projection),
         "image" => {
             let image: ImageRef = serde_json::from_value(block["attachment"].clone()).ok()?;
             if !projection.images {
@@ -387,15 +400,7 @@ fn draft(message: &Value, projection: Projection<'_>) -> Vec<Draft> {
             "text" => Some(block["text"].as_str().unwrap_or_default())
                 .filter(|text| !text.is_empty())
                 .map(|text| Draft::Text(text.to_owned())),
-            "file" => {
-                let file: FileRef = serde_json::from_value(block["attachment"].clone()).ok()?;
-                // 路径取不到（引用无效、没有附件存储）时同 0.12 的 fileReadPath 按读不到写
-                let path = projection
-                    .attachments
-                    .and_then(|store| store.file_host_path(&file).ok());
-                let path = path.as_deref().map(|path| path.to_string_lossy());
-                Some(Draft::Text(file_handle_text(&file, path.as_deref())))
-            }
+            "file" => file_block_text(block, projection).map(Draft::Text),
             "image" => {
                 let image: ImageRef = serde_json::from_value(block["attachment"].clone()).ok()?;
                 if !projection.images {
@@ -746,5 +751,22 @@ mod tests {
             .await
             .is_ok()
         );
+    }
+
+    #[test]
+    fn local_file_block_projects_to_original_path_notice() {
+        let block = json!({
+            "type": "file",
+            "attachment": {
+                "path": "/tmp/broker_logs.tar.gz",
+                "name": "broker_logs.tar.gz",
+                "bytes": 90_000_000
+            }
+        });
+        let projected = projected_text(&block, Projection::TEXT).unwrap();
+        assert!(projected.contains("broker_logs.tar.gz"));
+        assert!(projected.contains("90000000 bytes"));
+        assert!(projected.contains("/tmp/broker_logs.tar.gz"));
+        assert!(projected.contains("user's original file"));
     }
 }

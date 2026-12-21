@@ -12,10 +12,11 @@
 //! 模型不收图时不拒收（0.12 会拒收）：图片照存，发请求时换成文字占位（见 crate::context），换到收图的模型后照常发出。
 
 use std::fmt;
+use std::path::Path;
 
 use ftai_remote::RemoteError;
 use futures::Stream;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::attachments::{
@@ -30,6 +31,15 @@ use crate::turn::PromptAttachment;
 pub struct StagedFile {
     pub receipt_id: String,
     pub file: FileRef,
+}
+
+/// 本机文件的原路径引用：直接指向用户本机磁盘文件，不拷贝进附件库。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalFileRef {
+    pub path: String,
+    pub name: String,
+    pub bytes: u64,
 }
 
 /// 附件不对（0.12 的 `session/attachment-invalid`）：`reason` 是稳定的原因码（`FILE_NOT_STAGED` 与附件存储的错误码），
@@ -69,6 +79,21 @@ impl From<AttachmentInvalid> for RemoteError {
 }
 
 impl Engine {
+    /// 校验会话存在且允许接收文件附件（子 agent 会话不收文件附件）。
+    pub fn ensure_accepts_files(&self, session_id: &str) -> Result<(), RemoteError> {
+        let session = self
+            .session(session_id)?
+            .ok_or_else(|| crate::remote::not_found(session_id))?;
+        if session.state.lock().unwrap().header.origin.is_some() {
+            return Err(RemoteError::new(
+                "subagent/attachment-invalid",
+                "subagent conversations do not accept file uploads",
+            )
+            .with_details(json!({ "reason": "SUBAGENT_FILE_UNSUPPORTED" })));
+        }
+        Ok(())
+    }
+
     /// 分块存下一个文件并发这个会话的收据（0.12 的 uploadStream）：整个文件不进内存，同样的内容只存一份。
     ///
     /// 会话要已经有了（新对话先 `session.create`）；子 agent 的会话不收上传，同 0.12。失败时给界面的错误：
@@ -83,16 +108,10 @@ impl Engine {
         S: Stream<Item = Result<Vec<u8>, E>>,
         E: Into<anyhow::Error>,
     {
+        self.ensure_accepts_files(session_id)?;
         let session = self
             .session(session_id)?
             .ok_or_else(|| crate::remote::not_found(session_id))?;
-        if session.state.lock().unwrap().header.origin.is_some() {
-            return Err(RemoteError::new(
-                "subagent/attachment-invalid",
-                "subagent conversations do not accept file uploads",
-            )
-            .with_details(json!({ "reason": "SUBAGENT_FILE_UNSUPPORTED" })));
-        }
         let store = self
             .ctx
             .get(ATTACHMENTS)
@@ -142,6 +161,66 @@ impl LiveSession {
             state.staged_files.remove(*receipt);
         }
     }
+}
+
+/// 发送里的本地文件原路径引用：仅本机调用允许；逐一校验绝对路径与普通文件属性，不读内容也不拷贝。
+pub(crate) async fn admit_local_files(
+    attachments: &[PromptAttachment],
+    allow_local_files: bool,
+) -> Result<Vec<LocalFileRef>, AttachmentInvalid> {
+    let mut resolved = Vec::new();
+    for attachment in attachments {
+        let PromptAttachment::LocalFile { path, name } = attachment else {
+            continue;
+        };
+        if !allow_local_files {
+            return Err(AttachmentInvalid {
+                reason: "LOCAL_FILE_UNSUPPORTED",
+                message:
+                    "Local file path references are only accepted from the local desktop client."
+                        .into(),
+                image: None,
+            });
+        }
+        let path_ref = Path::new(path);
+        if path.is_empty() || !path_ref.is_absolute() {
+            return Err(AttachmentInvalid {
+                reason: "INVALID_ATTACHMENT_REF",
+                message: format!("Local file path must be absolute: {path}"),
+                image: None,
+            });
+        }
+        let metadata = tokio::fs::metadata(path_ref)
+            .await
+            .map_err(|error| AttachmentInvalid {
+                reason: "ATTACHMENT_NOT_FOUND",
+                message: format!("Cannot read local file \"{path}\": {error}"),
+                image: None,
+            })?;
+        if !metadata.is_file() {
+            return Err(AttachmentInvalid {
+                reason: "INVALID_ATTACHMENT_REF",
+                message: format!("Local file path is not a regular file: {path}"),
+                image: None,
+            });
+        }
+        let display_name = name
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+            .map(str::to_owned)
+            .or_else(|| {
+                path_ref
+                    .file_name()
+                    .map(|segment| segment.to_string_lossy().into_owned())
+            })
+            .unwrap_or_default();
+        resolved.push(LocalFileRef {
+            path: path.clone(),
+            name: display_name,
+            bytes: metadata.len(),
+        });
+    }
+    Ok(resolved)
 }
 
 /// 发送里的图片（0.12 的 admitPromptContent）：先全部解出 base64，再整批准入、规范化、存下，按发送里的顺序返回引用。
@@ -238,5 +317,67 @@ mod tests {
         }
         assert!(referenced_image(&events, "sha256:e").is_none());
         assert!(referenced_image(&events, "sha256:z").is_none());
+    }
+
+    #[tokio::test]
+    async fn admit_local_files_validates_desktop_origin_and_regular_absolute_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = dir.path().join("huge.tar.gz");
+        std::fs::write(&file_path, b"payload").unwrap();
+        let abs = file_path.to_string_lossy().into_owned();
+
+        // 本机桌面端合法绝对文件：通过，不拷贝且记录字节数
+        let admitted = admit_local_files(
+            &[PromptAttachment::LocalFile {
+                path: abs.clone(),
+                name: Some("huge.tar.gz".into()),
+            }],
+            true,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            admitted,
+            vec![LocalFileRef {
+                path: abs.clone(),
+                name: "huge.tar.gz".into(),
+                bytes: 7,
+            }]
+        );
+
+        // 远程控制端（allow_local_files = false）严禁使用 LocalFile
+        let err = admit_local_files(
+            &[PromptAttachment::LocalFile {
+                path: abs,
+                name: None,
+            }],
+            false,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.reason, "LOCAL_FILE_UNSUPPORTED");
+
+        // 相对路径和目录均被拒绝
+        let err = admit_local_files(
+            &[PromptAttachment::LocalFile {
+                path: "relative.txt".into(),
+                name: None,
+            }],
+            true,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.reason, "INVALID_ATTACHMENT_REF");
+
+        let err = admit_local_files(
+            &[PromptAttachment::LocalFile {
+                path: dir.path().to_string_lossy().into_owned(),
+                name: None,
+            }],
+            true,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.reason, "INVALID_ATTACHMENT_REF");
     }
 }
