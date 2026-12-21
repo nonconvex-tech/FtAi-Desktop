@@ -250,4 +250,10 @@ describe("remote devices", () => {
     expect(host.watches.has("models.watch@d7")).toBe(false);
     stop();
   });
+
+  test("deleting an offline device calls ftaiRemoteControl.deleteDevice on the local host", async () => {
+    host.requests.length = 0;
+    await remoteDeviceService.deleteServer("drs-offline-1");
+    expect(host.requests).toEqual([{ method: "ftaiRemoteControl.deleteDevice", params: { serverId: "drs-offline-1" } }]);
+  });
 });

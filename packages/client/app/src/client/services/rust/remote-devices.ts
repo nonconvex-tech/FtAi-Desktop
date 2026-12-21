@@ -427,6 +427,11 @@ export const remoteDeviceService = {
     return await rustRequest<RemoteDevice[]>("ftaiRemoteControl.devices");
   },
 
+  /** 从服务端注销同账号下的一条离线设备登记记录（幂等）。 */
+  async deleteServer(serverId: string): Promise<void> {
+    await rustRequest("ftaiRemoteControl.deleteDevice", { serverId });
+  },
+
   /** 订阅加过的设备与它们的连接状态；订阅时立即回调一次（读出偏好之前是空列表）。 */
   onChanged(handler: DevicesHandler): () => void {
     handlers.add(handler);

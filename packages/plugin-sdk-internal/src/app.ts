@@ -239,8 +239,12 @@ export interface AddableDevices {
   readonly failed: boolean
   /** 正在加的那一台；加完（成功或失败，失败由应用提示）后为 null。 */
   readonly adding: string | null
-  /** 加进侧栏并开始连接；正在加一台时不接新的。 */
+  /** 正在从账号列表注销的那一台离线设备；完成后为 null。 */
+  readonly deleting: string | null
+  /** 加进侧栏并开始连接；正在加或删一台时不接新的。 */
   add(id: string): void
+  /** 从当前账号的设备列表注销一台离线设备；成功返回 true，失败返回 false。 */
+  deleteDevice(id: string): Promise<boolean>
   /** 重新读一次。 */
   reload(): void
 }

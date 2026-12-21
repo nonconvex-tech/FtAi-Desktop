@@ -202,6 +202,32 @@ pub async fn servers(
     }
 }
 
+/// 注销当前账号下的一条被控端登记记录（404 视为已注销，保持幂等）。
+pub async fn delete_server(
+    client: &reqwest::Client,
+    connection: &FtaiConnection,
+    server_id: &str,
+) -> Result<(), ApiError> {
+    let path = format!(
+        "/api/v1/desktop/remote/servers/{}",
+        utf8_percent_encode(server_id, URI_COMPONENT)
+    );
+    match request_json(
+        client,
+        connection,
+        reqwest::Method::DELETE,
+        &path,
+        &[],
+        None,
+    )
+    .await
+    {
+        Ok(_) => Ok(()),
+        Err(error) if error.status == Some(404) => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
 /// 这条登记现在有没有长连接；账号名下已没有这条登记（被注销）时为 None。
 pub async fn server_online(
     client: &reqwest::Client,
@@ -341,5 +367,84 @@ pub async fn delete_attachment(
         Ok(_) => Ok(()),
         Err(error) if error.status == Some(404) => Ok(()),
         Err(error) => Err(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use axum::Router;
+    use axum::extract::{Path, State};
+    use axum::http::{HeaderMap, StatusCode};
+    use axum::routing::delete;
+
+    use super::*;
+
+    #[derive(Default)]
+    struct MockState {
+        deleted: Mutex<Vec<String>>,
+        auth_header: Mutex<Option<String>>,
+    }
+
+    #[tokio::test]
+    async fn delete_server_handles_success_idempotent_404_and_errors() {
+        let state = Arc::new(MockState::default());
+        let app = Router::new()
+            .route(
+                "/api/v1/desktop/remote/servers/{server_id}",
+                delete(
+                    |State(state): State<Arc<MockState>>,
+                     Path(server_id): Path<String>,
+                     headers: HeaderMap| async move {
+                        *state.auth_header.lock().unwrap() = headers
+                            .get("x-token-user-auth")
+                            .and_then(|v| v.to_str().ok())
+                            .map(str::to_owned);
+                        match server_id.as_str() {
+                            "drs-missing" => StatusCode::NOT_FOUND,
+                            "drs-fail" => StatusCode::INTERNAL_SERVER_ERROR,
+                            _ => {
+                                state.deleted.lock().unwrap().push(server_id);
+                                StatusCode::OK
+                            }
+                        }
+                    },
+                ),
+            )
+            .with_state(state.clone());
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let client = reqwest::Client::new();
+        let connection = FtaiConnection {
+            base_url: format!("http://{addr}"),
+            user_id: "u1".into(),
+            headers: vec![("x-token-user-auth".into(), "tok-123".into())],
+        };
+
+        delete_server(&client, &connection, "drs-offline-1")
+            .await
+            .unwrap();
+        assert_eq!(*state.deleted.lock().unwrap(), vec!["drs-offline-1"]);
+        assert_eq!(
+            state.auth_header.lock().unwrap().as_deref(),
+            Some("tok-123")
+        );
+
+        // 404 视为已注销，幂等返回 Ok
+        delete_server(&client, &connection, "drs-missing")
+            .await
+            .unwrap();
+
+        // 服务端 500 正常向上抛错
+        let err = delete_server(&client, &connection, "drs-fail")
+            .await
+            .unwrap_err();
+        assert_eq!(err.status, Some(500));
     }
 }

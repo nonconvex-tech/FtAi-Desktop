@@ -13,8 +13,8 @@
 //!   `setPermissionMode {mode}`、`respondPairing {requestId, code}`（`code` 为 null 表示拒绝，返回 [`pairing::PairingAnswer`]）、
 //!   `revokeDevice {deviceId}`、`entryCode`。错误码 `ftai-remote-control/{signed-out, not-enrolled, request-failed}` 同 0.12。
 //!   这个命名空间只在本机的宿主协议上，手机经中转调不到。
-//! - 当控制端（[`controller`]）：`devices`（同账号登记的被控端）、`connect {serverId}`（流：配对验证码、就绪、
-//!   被控端的帧，断开或失败时以错误结束）、`send {connection, frame}`（发一帧给就绪的连接）。
+//! - 当控制端（[`controller`]）：`devices`（同账号登记的被控端）、`deleteDevice {serverId}`（注销同账号下的离线/测试设备登记）、
+//!   `connect {serverId}`（流：配对验证码、就绪、被控端的帧，断开或失败时以错误结束）、`send {connection, frame}`（发一帧给就绪的连接）。
 //! - 用添加码接入新机器（[`join`]）：桌面端一侧是 `startJoin`（生成添加码并登记）、`watchJoin {joinId}`（流：跟到新机器
 //!   上线），之后 `connect` 带上 `joinId` 与 `shareCredential`（是否把本机附加凭据共享给它）；新机器一侧是 `join {joinCode}`（命令行的 `ftai setup --join`：
 //!   发起挂在那次添加上的设备登录并备好自动配对），进展在 `watch` 状态的 `join` 里。错误码多一个 `join-code-invalid`。
@@ -116,6 +116,12 @@ struct ConnectParams {
     /// 带着 `joinId` 时：双方的证明都对上之后，是否把本机附加凭据共享给它。
     #[serde(default)]
     share_credential: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DeleteDeviceParams {
+    server_id: String,
 }
 
 #[derive(Deserialize)]
@@ -354,6 +360,20 @@ fn register_controller(
         let controller = weak.upgrade();
         async move { controller.ok_or_else(gone)?.devices().await }
     })?;
+    let weak = Arc::downgrade(controller);
+    remote.call(
+        ctx,
+        "ftaiRemoteControl.deleteDevice",
+        move |params: DeleteDeviceParams| {
+            let controller = weak.upgrade();
+            async move {
+                controller
+                    .ok_or_else(gone)?
+                    .delete_device(&params.server_id)
+                    .await
+            }
+        },
+    )?;
     let weak = Arc::downgrade(controller);
     remote.stream(
         ctx,

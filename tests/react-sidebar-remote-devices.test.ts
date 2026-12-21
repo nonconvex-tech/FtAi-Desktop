@@ -39,6 +39,7 @@ async function fixture(options: { availability?: boolean } = {}) {
   const remoteDevices = {
     supported: vi.fn(async () => true),
     available: vi.fn(async (): Promise<RemoteDevice[]> => []),
+    deleteServer: vi.fn(async () => {}),
     onChanged: vi.fn((handler: (devices: readonly RemoteDeviceState[], loadFailed?: boolean) => void) => { publish = handler; handler([]); return () => {} }),
     reload: vi.fn(),
     add: vi.fn(async (_device: SavedDevice, _join?: DeviceJoin) => {}),
@@ -254,4 +255,29 @@ it('devices you can add say when they cannot be read, can be read again, and mar
   expect(f.addable.current!.adding).toBe('d1')
   await act(async () => finish(false))
   expect(f.addable.current!.adding).toBeNull()
+})
+
+it('deleting an offline addable device unregisters it and removes it from the list; online devices are rejected', async () => {
+  const f = await fixture()
+  f.remoteDevices.available.mockResolvedValue([
+    { serverId: 'd-on', name: 'prod-box', os: 'linux', arch: 'x86_64', appVersion: '0.16.2', online: true, lastOnlineAt: null, current: false },
+    { serverId: 'd-off', name: 'old-container', os: 'linux', arch: 'x86_64', appVersion: '0.16.1', online: false, lastOnlineAt: 1_700_000_000_000, current: false },
+  ])
+  await act(async () => f.addable.current!.reload())
+  expect(f.addable.current!.devices?.map(d => d.id)).toEqual(['d-on', 'd-off'])
+
+  // 在线设备不允许删除
+  expect(await act(async () => f.addable.current!.deleteDevice('d-on'))).toBe(false)
+  expect(f.remoteDevices.deleteServer).not.toHaveBeenCalled()
+
+  // 删除失败保留原条目
+  f.remoteDevices.deleteServer.mockRejectedValueOnce(new Error('network'))
+  expect(await act(async () => f.addable.current!.deleteDevice('d-off'))).toBe(false)
+  expect(f.addable.current!.devices?.map(d => d.id)).toEqual(['d-on', 'd-off'])
+
+  // 删除成功后立即从列表移除
+  expect(await act(async () => f.addable.current!.deleteDevice('d-off'))).toBe(true)
+  expect(f.remoteDevices.deleteServer).toHaveBeenLastCalledWith('d-off')
+  expect(f.addable.current!.devices?.map(d => d.id)).toEqual(['d-on'])
+  expect(f.addable.current!.deleting).toBeNull()
 })
