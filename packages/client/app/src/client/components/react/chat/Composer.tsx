@@ -58,6 +58,7 @@ import { highlightMatches } from '@/lib/text-highlight'
 import { skillScopeKey } from '@/lib/skill-presentation'
 import type { ChatSkill, Session } from '@/types'
 import type { SuggestionItem } from '@/composables/react/useComposerSuggestions'
+import { ComposerCard } from './ComposerCard'
 import { ProjectPicker } from '../sidebar/ProjectPicker'
 import { FileTypeIcon } from '../panels/FileTypeIcon'
 import { Badge } from '../ui/Badge'
@@ -619,9 +620,8 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
           {interacting ? (
             <InteractionOverlay sessionId={session.id} globalKeyboardNavigation={globalKeyboardNavigation} />
           ) : (
-            <div
+            <ComposerCard
               ref={card}
-              className="react-composer-card"
               data-image-drop-active={drop || undefined}
               onDragEnter={dragOver}
               onDragOver={dragOver}
@@ -691,7 +691,7 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
               />
               <EditorLinkTooltip link={linkTooltip.link} onClose={linkTooltip.clear} />
               <ComposerToolbar session={toolbarSession} menu={menu} setMenu={changeMenu} attach={chooseAttachments} />
-            </div>
+            </ComposerCard>
           )}
         </div>
         {!interacting && suggestions.open && (

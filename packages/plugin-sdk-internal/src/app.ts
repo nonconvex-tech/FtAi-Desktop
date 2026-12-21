@@ -1,6 +1,6 @@
 /** 只供一方插件的内部 React 接口；不发布，不向第三方模板开放。 */
 import type { Context } from 'cordis'
-import type { ComponentType, ReactNode } from 'react'
+import type { ComponentPropsWithoutRef, ComponentType, ForwardRefExoticComponent, ReactNode, RefAttributes } from 'react'
 
 // ── 新对话的默认权限 ────────────────────────────────────────────────────────
 
@@ -131,6 +131,23 @@ export declare const SessionChat: ComponentType<{ header?: ReactNode; replyFoote
 
 /** 一条会话此刻的状态标（运行中、待输入、待审批、出错、未读），与首页侧栏这条会话的标记一致；空闲时不画。 */
 export declare const SessionStatusMark: ComponentType<{ sessionId: string }>
+
+export interface SidebarRowProps extends ComponentPropsWithoutRef<'button'> {
+  /** 当前选中的条目：强档底色，并标 `aria-current="page"`。 */
+  active?: boolean
+  /** 标题下还有第二行：高度随内容，至少一行高，内容顶对齐。 */
+  multiline?: boolean
+  /** 行内最后一个 `span` 的溢出方式：默认省略号；`clip` 只裁切不出省略号；`none` 不管，由子元素自己处理。 */
+  overflow?: 'ellipsis' | 'clip' | 'none'
+}
+/** 侧栏顶部的一行：左边标题、右边图标操作。插件在侧栏中部的列表用 `compact`（32px 高）。 */
+export declare const SidebarHeader: ComponentType<ComponentPropsWithoutRef<'div'> & { compact?: boolean }>
+/** 主窗口侧栏里的一行，与首页侧栏的导航、项目、会话行同一个组件；`className` 只放布局，不改高度、圆角、颜色与字号。 */
+export declare const SidebarRow: ForwardRefExoticComponent<SidebarRowProps & RefAttributes<HTMLButtonElement>>
+/** 侧栏底栏的纯图标按钮（32px 方形、18px 图标），放进 `railFooter` 槽位的入口用它；`active` 表示它对应的页面正开着。 */
+export declare const SidebarFooterButton: ForwardRefExoticComponent<ComponentPropsWithoutRef<'button'> & { active?: boolean } & RefAttributes<HTMLButtonElement>>
+/** 侧栏里整行就是折叠开关的分区标题，与首页侧栏的分区头同一个组件。 */
+export declare const SidebarSectionButton: ForwardRefExoticComponent<ComponentPropsWithoutRef<'button'> & RefAttributes<HTMLButtonElement>>
 
 // ── 远程设备（设备中心）────────────────────────────────────────────────────
 

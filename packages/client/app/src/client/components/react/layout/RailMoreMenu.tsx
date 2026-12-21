@@ -4,8 +4,7 @@ import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useFeatureAvailability } from '@/composables/react/useFeatureAvailability'
 import { useShell } from '@/composables/react/useShell'
-import { sidebarMenuButtonVariants } from '@/components/ui/sidebar/variants'
-import { SIDEBAR_ROW_PADDING_X } from '@/components/app/sidebar/indent'
+import { SidebarRow } from '../sidebar/SidebarRow'
 import type { FeatureRegistration } from '@/stores/react/features'
 import type { FeatureHost } from '@/stores/react/feature-host'
 import { InternalUserMark } from '../settings/AccountSettings'
@@ -48,17 +47,10 @@ export function RailMoreMenu({ items, active }: { items: ReturnType<typeof moreV
   const [menuOpen, setMenuOpen] = useState(false)
   return <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
     <DropdownMenuTrigger asChild>
-      <button
-        type="button"
-        data-sidebar="menu-button"
-        data-size="sm"
-        data-active={active}
-        aria-current={active ? 'page' : undefined}
-        className={`window-no-drag ${sidebarMenuButtonVariants({ size: 'sm' })} ${SIDEBAR_ROW_PADDING_X}`}
-      >
+      <SidebarRow active={active} className="window-no-drag">
         <IconDots aria-hidden="true" />
         <span className="min-w-0 flex-1 truncate">{t('sidebar.moreFeatures')}</span>
-      </button>
+      </SidebarRow>
     </DropdownMenuTrigger>
     <DropdownMenuContent side="right" align="start" sideOffset={8} className="w-60">
       {items.map(({ serial, feature, owner }) => {
