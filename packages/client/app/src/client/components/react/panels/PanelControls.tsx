@@ -5,7 +5,7 @@ import { IconLayoutSidebarRight, IconArrowsDiagonal, IconArrowsDiagonalMinimize2
 import type { KeybindingId } from '@/lib/keybinding-utils'
 import { useShell } from '@/composables/react/useShell'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
-import { Button } from '../ui/Button'
+import { IconButton } from '../ui/IconButton'
 import { Tooltip, TooltipTrigger, TooltipContent } from '../ui/Tooltip'
 import { ShortcutHint } from '../common/ShortcutHint'
 
@@ -25,16 +25,9 @@ function PanelAction({
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          className="page-toolbar-button"
-          aria-label={label}
-          aria-pressed={pressed}
-          onClick={onClick}
-        >
+        <IconButton aria-label={label} aria-pressed={pressed} onClick={onClick}>
           {children}
-        </Button>
+        </IconButton>
       </TooltipTrigger>
       <TooltipContent side="bottom" className="flex items-center gap-1.5">
         {label}

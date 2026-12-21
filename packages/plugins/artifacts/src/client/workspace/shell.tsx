@@ -1,7 +1,7 @@
 /**
  * 产物面板的公共外壳：两种产物用同一套顶栏、侧栏、缩放、状态页、批注计数与导出菜单，
  * 只在各自的内容区与专属控件上不同。规格对齐应用的面板工具栏：
- * 顶栏 40px，图标按钮 28px（`icon-xs` + `page-toolbar-button`），
+ * 顶栏 40px，图标按钮用应用的三级图标按钮（28px），
  * 提示一律用 Tooltip，分隔线用 `border-subtle`。
  */
 import { useEffect, useRef, useState, type ComponentType, type ReactNode, type Ref } from 'react'
@@ -22,6 +22,7 @@ import {
   useShellNotice,
   type AppLogger,
 } from '@ftai/plugin-sdk/app'
+import { IconButton } from '@ftai/plugin-sdk-internal/app'
 import type { MessageScope } from '@ftai/plugin-sdk/features'
 import {
   IconAlertTriangle,
@@ -76,11 +77,9 @@ export function ToolbarButton(props: {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button
+        <IconButton
           ref={buttonRef}
-          variant="ghost"
-          size={wide ? 'sm' : 'icon-sm'}
-          className="page-toolbar-button"
+          wide={wide}
           disabled={disabled}
           onClick={onClick}
           aria-label={label}
@@ -89,7 +88,7 @@ export function ToolbarButton(props: {
           <IconComponent aria-hidden="true" />
           {text && <span>{text}</span>}
           {hasCount && <span className="text-xs font-medium tabular-nums">{String(count)}</span>}
-        </Button>
+        </IconButton>
       </TooltipTrigger>
       <TooltipLabel label={label} shortcut={shortcut} side="bottom" />
     </Tooltip>

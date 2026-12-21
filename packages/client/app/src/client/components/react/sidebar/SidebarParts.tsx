@@ -24,6 +24,7 @@ import type { ReactShell } from '@/stores/react/shell'
 import type { Aggregate, SessionStatus, SidebarOrganization } from '@/lib/sidebar-sessions'
 import { Badge, type BadgeTone } from '../ui/Badge'
 import { Button } from '../ui/Button'
+import { IconButton } from '../ui/IconButton'
 import { Spinner } from '../ui/Spinner'
 import { StatusDot } from '../ui/StatusDot'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
@@ -151,8 +152,6 @@ export function DrivenMark({ feature }: { feature: string }) {
   )
 }
 
-const headerButton = 'window-no-drag icon-button-tertiary'
-
 /** 头部的「需要处理」开关：数字是待处理与未读的会话数（运行中不计）。 */
 export function AttentionToggle({
   shell,
@@ -169,10 +168,9 @@ export function AttentionToggle({
   const label = count ? t('sidebar.attention.toggleCount', { count: n(count) }) : t('sidebar.attention.toggle')
   return (
     <Tip label={label}>
-      <Button
-        variant="ghost"
-        size={count ? 'sm' : 'icon-sm'}
-        className={headerButton}
+      <IconButton
+        wide={count > 0}
+        className="window-no-drag"
         aria-label={label}
         aria-pressed={on}
         onClick={() => {
@@ -183,7 +181,7 @@ export function AttentionToggle({
       >
         <IconBell />
         {count > 0 && <span className="text-xs font-medium tabular-nums">{n(count)}</span>}
-      </Button>
+      </IconButton>
     </Tip>
   )
 }

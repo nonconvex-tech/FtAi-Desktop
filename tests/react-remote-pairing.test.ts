@@ -45,7 +45,7 @@ const addableDevices = vi.hoisted(() => ({
 const notice = vi.hoisted(() => ({ showNotice: vi.fn() }))
 
 vi.mock('../packages/plugin-sdk-internal/lib/app.js', async () => ({
-  ...await import('@/components/react/sidebar/SidebarFooterButton'),
+  ...await import('@/components/react/ui/IconButton'),
   useAccount: () => account,
   usePermissionPreference: () => ({ mode: 'autoReview', ready: true, remember: async () => {} }),
   useOpenFeatureDetail: () => vi.fn(),

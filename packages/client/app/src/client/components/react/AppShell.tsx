@@ -39,7 +39,7 @@ import { ChatWorkspace, useWorkspaceView, WorkspaceViewHost, type WorkspaceView 
 import { WindowPage, MainWindowTitlebar, WindowNavigation, WindowMenuBar, WindowControls, NewChatButton, windowTitlebarGeometry, NON_MACOS_MENU_HEIGHT } from './layout/WindowTitlebar'
 import { SidebarResizer } from './layout/SidebarResizer'
 import { RailMoreMenu, hasMoreViews, moreViews, pinnedViews } from './layout/RailMoreMenu'
-import { SidebarFooterButton } from './sidebar/SidebarFooterButton'
+import { IconButton } from './ui/IconButton'
 import { SidebarHeader } from './sidebar/SidebarHeader'
 import { SidebarRow } from './sidebar/SidebarRow'
 import { SidebarSectionTitle } from './sidebar/SidebarSectionTitle'
@@ -93,13 +93,13 @@ function SidebarNavRow({ label, active, internal, badge, tipAnchor, onClick, onU
   </ContextMenu>
 }
 
-/** 侧栏底部右侧带提示的纯图标动作（如设置齿轮）；按钮外观与插件 `railFooter` 入口共用 SidebarFooterButton。 */
+/** 侧栏底部右侧带提示的纯图标动作（如设置齿轮）；与插件 `railFooter` 入口同用图标按钮的 32px 档。 */
 function SidebarFooterAction({ label, active, onClick, children }: { label: string; active: boolean; onClick(): void; children: ReactNode }) {
   return <Tooltip>
     <TooltipTrigger asChild>
-      <SidebarFooterButton aria-label={label} active={active} onClick={onClick}>
+      <IconButton size="lg" aria-label={label} active={active} onClick={onClick}>
         {children}
-      </SidebarFooterButton>
+      </IconButton>
     </TooltipTrigger>
     <TooltipContent side="top">{label}</TooltipContent>
   </Tooltip>

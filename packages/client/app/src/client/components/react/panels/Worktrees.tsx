@@ -45,6 +45,7 @@ import type {
 import type { WorktreeHandoffWorkspace } from "@/types/host/git";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
+import { IconButton } from "../ui/IconButton";
 import { Notice } from "../ui/Notice";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/Popover";
 import { RadioGroup, RadioGroupItem } from "../ui/RadioGroup";
@@ -462,15 +463,12 @@ export function WorktreeHandoff({ sessionId }: { sessionId: string }) {
           <TooltipTrigger asChild>
             <span className="window-no-drag inline-flex">
               <DropdownMenuTrigger asChild>
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  className="icon-button-tertiary"
+                <IconButton
                   disabled={disabled}
                   aria-label={t("worktree.handoff.menu.trigger")}
                 >
                   {running ? <Spinner /> : <IconArrowFork />}
-                </Button>
+                </IconButton>
               </DropdownMenuTrigger>
             </span>
           </TooltipTrigger>

@@ -22,7 +22,7 @@ import { isSidebarPreviewArtifactKind, type GeneratedArtifactCandidate } from '@
 import type { BackgroundJobSummary, SubAgentStatus } from '@/services/sub-agent.service'
 import type { Session } from '@/types'
 import { cn } from '@/lib/utils'
-import { Button } from '../ui/Button'
+import { IconButton } from '../ui/IconButton'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/DropdownMenu'
 import { Spinner } from '../ui/Spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
@@ -38,9 +38,9 @@ export function ChatSummaryToggle() {
   const label = t(visible ? 'chat.summary.hide' : 'chat.summary.show')
   return <Tooltip>
     <TooltipTrigger asChild>
-      <Button variant="ghost" size="icon-sm" className="page-toolbar-button" data-chat-summary-toggle aria-label={label} aria-pressed={visible} onClick={chatSummary.toggle}>
+      <IconButton data-chat-summary-toggle aria-label={label} aria-pressed={visible} onClick={chatSummary.toggle}>
         <IconListDetails />
-      </Button>
+      </IconButton>
     </TooltipTrigger>
     <TooltipContent side="bottom">{label}</TooltipContent>
   </Tooltip>
@@ -158,16 +158,14 @@ function SubAgentSummaryRow({
     <div className="chat-summary-row-swap-action">
       <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger asChild>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            className="icon-button-tertiary"
+          <IconButton
+            size="sm"
             data-subagent-row-menu={agent.sessionId}
             aria-label={t('chat.subAgent.actions.more')}
             disabled={busy}
           >
             {busy ? <Spinner /> : <IconDots />}
-          </Button>
+          </IconButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-36">
           {canStop && <DropdownMenuItem onSelect={handleStop}>
@@ -225,33 +223,29 @@ function SubAgentsSection({ session }: { session: Session }) {
   const headerAction = (hasRunning || failedIds.length > 0) ? <span className="flex items-center gap-0.5">
     {failedIds.length > 0 && <Tooltip>
       <TooltipTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          className="icon-button-tertiary"
+        <IconButton
+          size="sm"
           data-summary-resume-failed-subagents
           aria-label={t('chat.subAgent.actions.resumeFailed')}
           disabled={resumingAll}
           onClick={handleResumeFailed}
         >
           {resumingAll ? <Spinner /> : <IconRotateClockwise className="size-3.5" />}
-        </Button>
+        </IconButton>
       </TooltipTrigger>
       <TooltipContent side="bottom">{t('chat.subAgent.actions.resumeFailed')}</TooltipContent>
     </Tooltip>}
     {hasRunning && <Tooltip>
       <TooltipTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          className="icon-button-tertiary"
+        <IconButton
+          size="sm"
           data-summary-stop-all-subagents
           aria-label={t('chat.subAgent.actions.stopAll')}
           disabled={stoppingAll}
           onClick={handleStopAll}
         >
           {stoppingAll ? <Spinner /> : <IconPlayerStopFilled className="size-3" />}
-        </Button>
+        </IconButton>
       </TooltipTrigger>
       <TooltipContent side="bottom">{t('chat.subAgent.actions.stopAll')}</TooltipContent>
     </Tooltip>}
@@ -293,17 +287,15 @@ function BackgroundJobRow({ sessionId, job }: { sessionId: string; job: Backgrou
     <div className="chat-summary-row-swap-action">
       <Tooltip>
         <TooltipTrigger asChild>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            className="icon-button-tertiary"
+          <IconButton
+            size="sm"
             data-background-job-stop={job.id}
             aria-label={t('chat.summary.stopCommand')}
             disabled={busy}
             onClick={handleKill}
           >
             {busy ? <Spinner /> : <IconPlayerStopFilled className="size-3" />}
-          </Button>
+          </IconButton>
         </TooltipTrigger>
         <TooltipContent side="left">{t('chat.summary.stopCommand')}</TooltipContent>
       </Tooltip>
@@ -329,17 +321,15 @@ function BackgroundJobsSection({ session }: { session: Session }) {
 
   const headerAction = jobs.length > 1 ? <Tooltip>
     <TooltipTrigger asChild>
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        className="icon-button-tertiary"
+      <IconButton
+        size="sm"
         data-summary-stop-all-jobs
         aria-label={t('chat.summary.stopAllCommands')}
         disabled={killingAll}
         onClick={handleKillAll}
       >
         {killingAll ? <Spinner /> : <IconPlayerStopFilled className="size-3" />}
-      </Button>
+      </IconButton>
     </TooltipTrigger>
     <TooltipContent side="bottom">{t('chat.summary.stopAllCommands')}</TooltipContent>
   </Tooltip> : undefined

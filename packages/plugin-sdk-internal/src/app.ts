@@ -144,8 +144,19 @@ export interface SidebarRowProps extends ComponentPropsWithoutRef<'button'> {
 export declare const SidebarHeader: ComponentType<ComponentPropsWithoutRef<'div'> & { compact?: boolean }>
 /** 主窗口侧栏里的一行，与首页侧栏的导航、项目、会话行同一个组件；`className` 只放布局，不改高度、圆角、颜色与字号。 */
 export declare const SidebarRow: ForwardRefExoticComponent<SidebarRowProps & RefAttributes<HTMLButtonElement>>
-/** 侧栏底栏的纯图标按钮（32px 方形、18px 图标），放进 `railFooter` 槽位的入口用它；`active` 表示它对应的页面正开着。 */
-export declare const SidebarFooterButton: ForwardRefExoticComponent<ComponentPropsWithoutRef<'button'> & { active?: boolean } & RefAttributes<HTMLButtonElement>>
+export interface IconButtonProps extends ComponentPropsWithoutRef<'button'> {
+  /** 按钮尺寸：`sm` 24px、`md` 28px（默认）、`lg` 32px。图标大小跟着档位走，不另写。 */
+  size?: 'sm' | 'md' | 'lg'
+  /** 图标后带数字或短文字时放开宽度，高度不变。 */
+  wide?: boolean
+  /** 它对应的页面正开着。 */
+  active?: boolean
+}
+/**
+ * 三级图标按钮，与主窗口的窗口栏、侧栏头部与底栏、面板工具栏里的同一个组件；`className` 只放布局，不改尺寸、圆角与颜色。
+ * 放进 `railFooter` 槽位的入口用 `lg`。
+ */
+export declare const IconButton: ForwardRefExoticComponent<IconButtonProps & RefAttributes<HTMLButtonElement>>
 /** 侧栏里整行就是折叠开关的分区标题，与首页侧栏的分区头同一个组件。 */
 export declare const SidebarSectionButton: ForwardRefExoticComponent<ComponentPropsWithoutRef<'button'> & RefAttributes<HTMLButtonElement>>
 

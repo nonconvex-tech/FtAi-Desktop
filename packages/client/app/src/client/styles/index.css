@@ -1384,40 +1384,6 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 .page-toolbar[data-size="window"] .thread-header-identity[data-project="false"] {
   padding-left: var(--page-toolbar-window-padding-inline);
 }
-.page-toolbar-button {
-  flex-shrink: 0;
-  border-radius: var(--radius-md);
-}
-.page-toolbar-button:hover {
-  background: var(--sidebar-row-fill);
-}
-.page-toolbar-button[aria-pressed="true"],
-.page-toolbar-button:active {
-  background: var(--sidebar-row-fill-strong);
-}
-
-/* 三级图标按钮（一级图标栏、窗口栏与页面工具栏的纯图标入口）：Tabler 把轮廓拆成多段 path，
-   半透明颜色会在 path 交叠处叠色发深。按钮自身仍用 --icon-tertiary（进度数字等文字不变），
-   直属图标改用不透明前景色、由整枚 svg 的 opacity 表达三级层级（先合成再混合）；
-   hover、展开、按下与当前态恢复前景色。 */
-.page-toolbar-button,
-.icon-button-tertiary {
-  color: var(--icon-tertiary);
-}
-.page-toolbar-button:is(:hover, :active, [aria-pressed="true"]),
-.icon-button-tertiary:is(:hover, :active, [data-state="open"], [aria-pressed="true"], [aria-current="page"]) {
-  color: var(--foreground);
-}
-.page-toolbar-button > svg,
-.icon-button-tertiary > svg {
-  color: var(--foreground);
-  opacity: var(--icon-tertiary-opacity);
-}
-.page-toolbar-button:is(:hover, :active, [aria-pressed="true"]) > svg,
-.icon-button-tertiary:is(:hover, :active, [data-state="open"], [aria-pressed="true"], [aria-current="page"]) > svg {
-  opacity: 1;
-}
-
 .page-heading {
   display: flex;
   align-items: flex-start;
@@ -1564,7 +1530,7 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 
 /* 引导指着的入口：图标转主色，垫一层淡主色底，内圈一道主色描边呼吸；减少动态效果时描边不动。
    光圈画在按钮里面：导航栏的入口列横向裁切（overflow-x: hidden），向外扩的光圈左右会被切掉。
-   双属性选择器压过导航按钮自己的底色、图标颜色与半透明（.icon-button-tertiary 及其 > svg）。 */
+   双属性选择器压过导航按钮自己的底色、图标颜色与半透明（图标按钮组件及其直属 svg）。 */
 [data-feature-tip][data-feature-tip-active] {
   background: color-mix(in oklch, var(--primary) 12%, transparent);
   animation: feature-tip-pulse 1.8s ease-in-out infinite;

@@ -57,6 +57,7 @@ import { displayWorkspaceFilePath } from '@/lib/path-display'
 import { SHOW_BETA_TAG } from '@shared/app-name'
 import ftaiLogo from '@/assets/ftai-logo.svg'
 import { Button } from '../ui/Button'
+import { IconButton } from '../ui/IconButton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import {
   ContextMenu,
@@ -1251,15 +1252,9 @@ export const Sidebar = memo(function Sidebar({
           <div className="flex shrink-0 items-center gap-0.5">
             <AttentionToggle shell={shell} count={attentionCount} />
             <Tip label={t('sidebar.search')} side="bottom">
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="window-no-drag icon-button-tertiary"
-                aria-label={t('sidebar.search')}
-                onClick={sidebar.openSearch}
-              >
-                <IconSearch className="size-4" />
-              </Button>
+              <IconButton className="window-no-drag" aria-label={t('sidebar.search')} onClick={sidebar.openSearch}>
+                <IconSearch />
+              </IconButton>
             </Tip>
           </div>
         </SidebarHeader>
