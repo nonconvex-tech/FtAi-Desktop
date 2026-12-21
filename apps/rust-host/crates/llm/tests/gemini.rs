@@ -27,6 +27,7 @@ fn gemini_request(model: &str, effort: Option<&str>, images: bool) -> Request {
         },
         context: Context::default(),
         reasoning_effort: effort.map(str::to_owned),
+        service_tier: None,
         session_id: None,
         max_output_tokens: None,
         temperature: None,

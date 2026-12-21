@@ -791,6 +791,7 @@ mod tests {
             },
             context: crate::context::Context::default(),
             reasoning_effort: effort.map(str::to_owned),
+            service_tier: None,
             session_id: Some("s1".into()),
             max_output_tokens: None,
             temperature: None,

@@ -375,6 +375,7 @@ impl Generator {
                 ..built
             },
             reasoning_effort: effort,
+            service_tier: None,
             session_id: request.session_id,
             temperature: request.temperature,
             stop: request.stop.unwrap_or_default(),

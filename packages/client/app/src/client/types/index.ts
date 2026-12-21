@@ -437,6 +437,8 @@ export interface Session {
   selectedModel?: string
   /** 该会话记忆的推理强度；undefined 表示未记过，回退默认 ("medium") */
   reasoningEffort?: ActiveChatReasoningEffort
+  /** 当前会话的 FT 服务档位；未设置时走普通请求。 */
+  serviceTier?: string
   /**
    * 已读状态（宿主记录，项目规格文档「状态优先级与宿主已读算法」）：未读与出错由它算（lib/sidebar-sessions.ts）。
    * 宿主不记已读（旧版远程设备）或还没建出来的新对话没有，界面不显示它的未读与出错。

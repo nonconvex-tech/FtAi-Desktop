@@ -11,6 +11,7 @@ import {
   IconCheck,
   IconChevronDown,
   IconChevronRight,
+  IconClock,
   IconDatabase,
   IconMinus,
   IconPaperclip,
@@ -90,7 +91,7 @@ const permissionIcons = {
   full: IconShieldExclamation,
 }
 export type ComposerMenu = 'add' | 'model' | 'preset' | 'permission' | null
-export type ComposerToolbarSession = Pick<Session, 'id' | 'pending' | 'ephemeralKind' | 'selectedProviderName' | 'selectedModel' | 'reasoningEffort' | 'permissionMode' | 'dataSourceSelections' | 'webSearchEnabled' | 'device' | 'agentPreset'> & Pick<SessionDraft, 'draftGoal'>
+export type ComposerToolbarSession = Pick<Session, 'id' | 'pending' | 'ephemeralKind' | 'selectedProviderName' | 'selectedModel' | 'reasoningEffort' | 'serviceTier' | 'permissionMode' | 'dataSourceSelections' | 'webSearchEnabled' | 'device' | 'agentPreset'> & Pick<SessionDraft, 'draftGoal'>
 
 /** 菜单只消费工具栏字段，正文增量不能反复触发菜单项的文本同步 effect。 */
 export const ComposerToolbar = memo(function ComposerToolbar({
@@ -159,6 +160,8 @@ export const ComposerToolbar = memo(function ComposerToolbar({
     model = provider?.models.find((item) => item.id === selection.model)
   // Orchestrator 项没有可选的推理强度：触发器上不显示强度，菜单直接进模型列表。
   const orchestrator = !!model?.orchestrator
+  const batchAvailable = /^ft(?:ai)?$/i.test(selection.providerName)
+  const batchEnabled = session.serviceTier === 'ft_batch'
   const subscriptions = useSubscriptionProviders()
   const subscription = provider?.subscription ? subscriptions.find(item => item.provider === provider.name) : undefined
   // 运行中宿主会固定订阅来源。若当前路由已撤下，也不能利用「暂无选择」绕开固定来源。
@@ -711,6 +714,24 @@ export const ComposerToolbar = memo(function ComposerToolbar({
           </div>
         )}
         <FeatureComposerToolbar session={session} unsupported={unsupported('pluginTools')} />
+        {batchAvailable && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant={batchEnabled ? 'secondary' : 'ghost'}
+                size="sm"
+                aria-pressed={batchEnabled}
+                aria-label={t(batchEnabled ? 'chat.composer.batchEnabled' : 'chat.composer.batchDisabled')}
+                disabled={busy}
+                onClick={() => workspace.updateLocal(session.id, { serviceTier: batchEnabled ? undefined : 'ft_batch' })}
+              >
+                <IconClock aria-hidden="true" />
+                <span className="hidden sm:inline">{t('chat.composer.batch')}</span>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="top">{t(batchEnabled ? 'chat.composer.batchEnabled' : 'chat.composer.batchDisabled')}</TooltipContent>
+          </Tooltip>
+        )}
       </div>
       <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
         {showContextUsage && session.ephemeralKind !== 'sideChat' && (

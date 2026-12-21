@@ -86,6 +86,8 @@ pub struct Setup {
     pub provider: String,
     pub model: String,
     #[serde(default)]
+    pub service_tier: Option<String>,
+    #[serde(default)]
     pub reasoning_effort: Option<String>,
 }
 
@@ -542,6 +544,7 @@ struct Selected {
     route: Resolved,
     effort: Option<String>,
     max_tokens: Option<u32>,
+    service_tier: Option<String>,
 }
 
 /// 系统提示要写的 system/message：会话里还没有时追加（文本为空也写，同 0.12）；有了而文本变了时替换开头那条
@@ -1066,6 +1069,7 @@ impl Engine {
                 .to_owned(),
             model: selection["model"].as_str().unwrap_or_default().to_owned(),
             reasoning_effort: selection["reasoningEffort"].as_str().map(str::to_owned),
+            service_tier: selection["serviceTier"].as_str().map(str::to_owned),
             max_tokens: state.max_tokens,
             ..LlmCallConfig::default()
         }
@@ -1090,6 +1094,7 @@ impl Engine {
             route,
             max_tokens: config.max_tokens,
             effort: config.reasoning_effort,
+            service_tier: config.service_tier,
         })
     }
 
@@ -1113,7 +1118,8 @@ impl Engine {
             &setup.model,
             setup.reasoning_effort.as_deref(),
             subscription,
-        )
+        )?;
+        self.record_service_tier(session, setup.service_tier.as_deref())
     }
 
     pub(crate) fn ensure_choice(
@@ -1288,6 +1294,37 @@ impl Engine {
         reasoning_effort: Option<&str>,
     ) -> anyhow::Result<Option<Value>> {
         self.record_choice(session, provider, model, reasoning_effort, None)
+    }
+
+    fn record_service_tier(
+        &self,
+        session: &LiveSession,
+        service_tier: Option<&str>,
+    ) -> anyhow::Result<()> {
+        ensure_ordinary(session)?;
+        self.open_for_writing(session)?;
+        let mut selection = proposed_selection(&session.state.lock().unwrap().events);
+        if !selection.is_object() {
+            return Ok(());
+        }
+        if let Some(service_tier) = service_tier.filter(|value| !value.is_empty()) {
+            selection["serviceTier"] = service_tier.into();
+        } else if let Some(object) = selection.as_object_mut() {
+            object.remove("serviceTier");
+        }
+        let last_selection = session
+            .state
+            .lock()
+            .unwrap()
+            .events
+            .iter()
+            .rev()
+            .find(|event| event.kind == "model/selection")
+            .map(|event| event.data.clone());
+        if last_selection.as_ref() != Some(&selection) {
+            session.record_one(Event::new("model/selection", selection))?;
+        }
+        Ok(())
     }
 
     fn record_choice(
@@ -2084,6 +2121,7 @@ impl Turn<'_> {
             context: built,
             reasoning_effort: selected.effort.clone(),
             max_output_tokens: selected.max_tokens,
+            service_tier: selected.service_tier.clone(),
             session_id: Some(self.session.id.clone()),
             temperature: None,
             stop: Vec::new(),

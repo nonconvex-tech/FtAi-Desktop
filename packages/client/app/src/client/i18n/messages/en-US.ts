@@ -3482,6 +3482,9 @@ const enUS = {
       reselectModel: "Model unavailable. Choose another model.",
       apiKeyProvider: "{provider} · API Key",
       chooseModel: "Choose model",
+      batch: "Batch",
+      batchEnabled: "Batch queue enabled",
+      batchDisabled: "Enable Batch queue",
       refreshModels: "Refresh model list",
       modelsRefreshed: "Model list refreshed",
       modelProfile: {

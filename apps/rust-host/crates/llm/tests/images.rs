@@ -66,6 +66,7 @@ fn request(api: ModelApi, images: bool) -> Request {
             ],
         },
         reasoning_effort: None,
+        service_tier: None,
         session_id: None,
         max_output_tokens: None,
         temperature: None,

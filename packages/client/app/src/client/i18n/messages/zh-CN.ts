@@ -3470,6 +3470,9 @@ const zhCN = {
       reselectModel: "原模型已不可用，请重新选择",
       apiKeyProvider: "{provider} · API Key",
       chooseModel: "选择模型",
+      batch: "排队",
+      batchEnabled: "已开启 Batch 排队",
+      batchDisabled: "开启 Batch 排队",
       refreshModels: "刷新模型列表",
       modelsRefreshed: "模型列表已刷新",
       modelProfile: {

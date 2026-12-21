@@ -81,6 +81,7 @@ export interface ComposerSnapshot {
     providerName: string
     model: string
     reasoningEffort: ChatReasoningEffort
+    serviceTier?: string
     permissionMode: PermissionMode
   }
 }
@@ -452,6 +453,7 @@ export function createComposer(
       },
       scope.selection,
     )
+    const serviceTier = /^ft(?:ai)?$/i.test(selection.providerName) ? session.serviceTier : undefined
     return {
       sessionId: id,
       payload,
@@ -460,6 +462,7 @@ export function createComposer(
         // 由调用方提供独立正文的是代发，只有直接提交当前输入框才是用户手动发送。
         ...(message ? { delegated: true } : {}),
         reasoningEffort: session.reasoningEffort ?? state.defaultEffort,
+        ...(serviceTier === undefined ? {} : { serviceTier }),
         permissionMode: modelPermission(scope.models.providers.find(item => item.name === selection.providerName), session.permissionMode),
       },
     }

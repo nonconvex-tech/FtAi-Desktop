@@ -145,7 +145,7 @@ export type AgentRequest = { agent: AgentRef, turn: number, step: number, };
 
 export type AgentRequestDecision = LlmCallConfig;
 
-export type LlmCallConfig = { provider: string, model: string, reasoningEffort?: string, maxTokens?: number, temperature?: number, stop?: Array<string>, };
+export type LlmCallConfig = { provider: string, model: string, serviceTier?: string, reasoningEffort?: string, maxTokens?: number, temperature?: number, stop?: Array<string>, };
 
 export type AgentRequestError = { agent: AgentRef, turn: number, step: number, provider: string, failure: RequestFailure, };
 

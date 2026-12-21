@@ -889,6 +889,7 @@ async fn request_summary(
         reasoning_effort: (!spec.reasoning_efforts.is_empty())
             .then(|| spec.default_reasoning_effort.clone())
             .flatten(),
+        service_tier: None,
         model: spec,
         context,
         session_id: Some(session.id.clone()),

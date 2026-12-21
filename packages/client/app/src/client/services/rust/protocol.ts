@@ -128,6 +128,7 @@ export interface PromptRequest {
     provider: string;
     model: string;
     reasoningEffort?: string;
+    serviceTier?: string;
   };
   /** 排队（默认，当前这一轮之后单独成一轮）或插话（当前这一轮的下一步交给模型）。 */
   mode?: "queue" | "steer";

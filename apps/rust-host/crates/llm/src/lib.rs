@@ -49,6 +49,8 @@ pub struct Request {
     pub model: ModelSpec,
     pub context: Context,
     pub reasoning_effort: Option<String>,
+    /// 交给 FT 感知层的服务档位；普通服务不设置。
+    pub service_tier: Option<String>,
     /// 会话 id：Responses 拿它作提示缓存的键（`prompt_cache_key`）与会话亲和的请求头（同 0.12 经 pi-ai 发出的）。
     pub session_id: Option<String>,
     /// 本次调用单独要求的预算（如标题、压缩或子 Agent）。不改动模型目录的默认值和压缩预留。
@@ -356,6 +358,7 @@ mod tests {
             },
             context: Context::default(),
             reasoning_effort: Some("high".into()),
+            service_tier: None,
             session_id: None,
             max_output_tokens: None,
             temperature: None,
