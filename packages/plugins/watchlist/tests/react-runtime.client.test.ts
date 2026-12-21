@@ -473,6 +473,55 @@ describe("表头排序与本机分组", () => {
   };
   const symbols = (runtime: { getSnapshot(): { sortedItems: readonly WatchlistItem[] } }) =>
     runtime.getSnapshot().sortedItems.map((value) => value.symbol);
+  it("列表重置与撤销同步保存列序、显隐、手动宽度和排序，保留置顶、选中项及小窗排序", async () => {
+    const preferences = memory();
+    const { runtime } = setup({ preferences, list: vi.fn(async () => [item("A"), item("B")]) });
+    await flush();
+    expect(runtime.resetListSettings()).toBeUndefined();
+    const config = setListColumnHidden(defaultListColumnConfig(), "change", true);
+    config.order.splice(2, 2, "close", "twoDay");
+    config.widths.close = 120;
+    runtime.setColumnConfig(config);
+    runtime.toggleSort("close");
+    runtime.toggleMiniSort("change_rate");
+    runtime.setPinned("B", true);
+    runtime.select("A");
+    const before = runtime.getSnapshot();
+    const undo = runtime.resetListSettings();
+    expect(runtime.getSnapshot()).toMatchObject({
+      columnConfig: defaultListColumnConfig(), sort: null, activeSymbol: "A",
+      pins: { B: true }, miniSort: before.miniSort,
+    });
+    expect(symbols(runtime)).toEqual(["B", "A"]);
+    expect(preferences.values.get("columns")).toEqual(defaultListColumnConfig());
+    expect(preferences.values.get("sort")).toBeNull();
+    expect(runtime.resetListSettings()).toBeUndefined();
+    undo!();
+    expect(runtime.getSnapshot()).toMatchObject({ columnConfig: config, sort: before.sort });
+    const reopened = setup({ preferences });
+    await flush();
+    expect(reopened.runtime.getSnapshot()).toMatchObject({ columnConfig: config, sort: before.sort });
+    reopened.runtime.dispose();
+    runtime.dispose();
+  });
+
+  it("手动锁定默认宽度仍可重置，过期撤销不能覆盖新设置或跨账号生效", async () => {
+    const { runtime } = setup();
+    await flush();
+    const defaults = defaultListColumnConfig();
+    runtime.setColumnConfig({ ...defaults, widths: { close: 80 } });
+    const undo = runtime.resetListSettings();
+    runtime.toggleSort("change_rate");
+    undo!();
+    expect(runtime.getSnapshot().columnConfig).toEqual(defaults);
+    expect(runtime.getSnapshot().sort?.key).toBe("change_rate");
+    const previousAccountUndo = runtime.resetListSettings();
+    runtime.setAccount("B");
+    previousAccountUndo!();
+    expect(runtime.getSnapshot().sort).toBeNull();
+    runtime.dispose();
+  });
+
   it("只改显示顺序，行情刷新按新值重排，上下键按显示顺序走，偏好重开后沿用", async () => {
     const preferences = memory();
     const { runtime, subscriptions } = setup({

@@ -214,6 +214,8 @@ const enUS = {
     },
   },
   presets: {
+    resetList: 'Reset watchlist settings',
+    listRestored: 'Watchlist settings reset',
     resetPanels: 'Reset panel sizes for all preset layouts',
     panelsRestored: 'Default panel sizes restored',
     undo: 'Undo',

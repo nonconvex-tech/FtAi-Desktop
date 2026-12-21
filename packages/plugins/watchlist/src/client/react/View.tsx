@@ -18,7 +18,7 @@ import {
   type LayoutCharts,
 } from "./Layouts.tsx";
 import { QuadDetail, MarketDetail, Detail, INTERVALS } from "./Detail.tsx";
-import { Split, PanelResetButton } from "./Split.tsx";
+import { Split, ResetButton } from "./Split.tsx";
 import { MarketView } from "./Market.tsx";
 import { DeleteMenu } from "./DeleteMenu.tsx";
 import { ColumnPicker } from "./ColumnPicker.tsx";
@@ -95,6 +95,7 @@ import {
 import { createWatchlistColumns } from "../lib/watchlist-columns.ts";
 import {
   defaultListColumnConfig,
+  hasCustomListColumns,
   listColumns,
   setListColumnHidden,
   updateListColumnLayout,
@@ -544,10 +545,12 @@ export function createView(env: Environment) {
     // 视口卸下时 connect(null) 断开观察器，各行卸下时自己撤销登记，不另设释放。
     const [visibility] = useState(createRowVisibility);
     // 列表可视区宽度只给空态提示定宽；可视区随预设与账号切换挂卸，用回调 ref 跟着元素观察。
+    const [scrolledRight, setScrolledRight] = useState(false);
     const [viewportWidth, setViewportWidth] = useState(0),
       viewportObserver = useRef<ResizeObserver>();
     const viewportRef = useCallback((el: HTMLDivElement | null) => {
       viewport.current = el;
+      setScrolledRight(!!el?.scrollLeft);
       visibility.connect(el);
       viewportObserver.current?.disconnect();
       viewportObserver.current = undefined;
@@ -560,6 +563,20 @@ export function createView(env: Environment) {
       () => state.columnConfig ?? defaultListColumnConfig(),
       [state.columnConfig],
     );
+    const resetList = () => {
+      const el = viewport.current;
+      const left = el?.scrollLeft ?? 0;
+      const undo = runtime.resetListSettings();
+      if (!undo && !left) return;
+      if (el) el.scrollLeft = 0;
+      return () => {
+        undo?.();
+        // 列恢复后再回到原来的横向位置；切换布局或再次滚动时保留新的视口。
+        if (el && left) requestAnimationFrame(() => {
+          if (viewport.current === el && !el.scrollLeft) el.scrollLeft = left;
+        });
+      };
+    };
     const splitPreset = view.preset === "primary-split" || view.preset === "market-split";
     const columnDefinitions = useMemo(
       () => visibleListColumns(columnConfig, splitPreset),
@@ -905,6 +922,7 @@ export function createView(env: Environment) {
       <ScrollArea
         scrollbars="both"
         viewportRef={viewportRef}
+        onScroll={(event) => setScrolledRight(event.currentTarget.scrollLeft !== 0)}
         className="min-h-0 flex-1"
         viewportClassName="focus-ring"
         onKeyDown={listKey}
@@ -1162,8 +1180,9 @@ export function createView(env: Environment) {
                 </Tooltip>
               ))}
               </div>
-              <PanelResetButton
+              <ResetButton
                 label={t("presets.resetPanels")}
+                restored={t("presets.panelsRestored")}
                 enabled={ui.canResetPresetPanels()}
                 reset={ui.resetPresetPanels}
               />
@@ -1196,6 +1215,12 @@ export function createView(env: Environment) {
                   }
                 />
               )}
+              <ResetButton
+                label={t("presets.resetList")}
+                restored={t("presets.listRestored")}
+                enabled={state.sort !== null || hasCustomListColumns(state.columnConfig) || scrolledRight}
+                reset={resetList}
+              />
             </div>
             <div className="ml-auto flex shrink-0 items-center gap-1">
               {view.preset === "six-grid" && (

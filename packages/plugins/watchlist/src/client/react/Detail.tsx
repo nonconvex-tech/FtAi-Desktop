@@ -66,7 +66,7 @@ import {
   MaSettingsItems,
   OptionBar,
 } from "./Controls.tsx";
-import { PanelResetButton, Split } from "./Split.tsx";
+import { ResetButton, Split } from "./Split.tsx";
 import { ChartOverlayMenu, OverlayMenu } from "./Overlays.tsx";
 import { DayIntradayDialog } from "./DayIntraday.tsx";
 import { INTRADAY_DAYS } from "./ui-state.ts";
@@ -730,8 +730,9 @@ export function Detail({
         </DropdownMenu>
       </div>
       {!compact && (
-        <PanelResetButton
+        <ResetButton
           label={t("detail.aside.resetSplit")}
+          restored={t("presets.panelsRestored")}
           enabled={state.panelSizes.detail !== undefined}
           reset={ui.resetDetailSplit}
         />

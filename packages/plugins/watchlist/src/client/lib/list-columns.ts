@@ -151,6 +151,12 @@ export function defaultListColumnConfig(): ListColumnConfig {
   return { order: [...listColumnIds], hidden: [], widths: {} };
 }
 
+/** 用户手动设成默认宽度也会锁住自动测量，仍需允许重置。 */
+export function hasCustomListColumns(config: ListColumnConfig | null): boolean {
+  return !!config && (config.hidden.length > 0 || Object.keys(config.widths).length > 0 ||
+    config.order.some((id, index) => id !== listColumnIds[index]));
+}
+
 function clampStoredWidth(column: ListColumn, value: number): number {
   return Math.min(column.max, Math.max(column.min, value));
 }

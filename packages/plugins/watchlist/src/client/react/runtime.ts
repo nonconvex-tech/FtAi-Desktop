@@ -42,6 +42,8 @@ import {
   type WatchlistSortKey,
 } from "../lib/watchlist-sort.ts";
 import {
+  defaultListColumnConfig,
+  hasCustomListColumns,
   normalizeListColumnConfig,
   type ListColumnConfig,
 } from "../lib/list-columns.ts";
@@ -403,6 +405,13 @@ export function createWatchlist(ports: WatchlistPorts) {
         : next;
     for (const listener of listeners) listener();
   };
+  // 列与排序共用一次发布，避免恢复隐藏列时短暂按不可见的列排序。
+  function saveListSettings(columnConfig: ListColumnConfig, sort: WatchlistSort | null) {
+    columnConfigTouched = sortTouched = true;
+    publish({ columnConfig, sort });
+    ports.preferences.set(COLUMN_CONFIG_PREFERENCE, columnConfig);
+    ports.preferences.set(SORT_PREFERENCE, sort);
+  }
   const canRun = () =>
     !disposed && users > 0 && connected && state.account !== null;
   const valid = (generation: number, signal: AbortSignal) =>
@@ -1316,6 +1325,18 @@ export function createWatchlist(ports: WatchlistPorts) {
             : Math.min(Math.max(index + step, 0), state.sortedItems.length - 1)
         ];
       if (next) select(next.symbol);
+    },
+    resetListSettings() {
+      const { columnConfig, sort } = state;
+      if (disposed || (!sort && !hasCustomListColumns(columnConfig))) return;
+      const defaults = defaultListColumnConfig();
+      const owner = accountGeneration;
+      saveListSettings(defaults, null);
+      return () => {
+        // 撤销只对本次重置生效，不覆盖切换账号或重新编辑后的列表。
+        if (disposed || owner !== accountGeneration || state.columnConfig !== defaults || state.sort) return;
+        saveListSettings(columnConfig ?? defaultListColumnConfig(), sort);
+      };
     },
     toggleSort(key: WatchlistSortKey) {
       sortTouched = true;

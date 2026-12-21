@@ -65,7 +65,8 @@ export function useSplitPanes({
   };
 }
 
-export function PanelResetButton({ label, enabled, reset }: {
+export function ResetButton({ label, enabled, reset, restored }: {
+  restored: string;
   label: string;
   enabled: boolean;
   reset(): (() => void) | undefined;
@@ -85,7 +86,7 @@ export function PanelResetButton({ label, enabled, reset }: {
             if (!enabled) return;
             const undo = reset();
             if (!undo) return;
-            showNotice("success", t("presets.panelsRestored"), {
+            showNotice("success", restored, {
               page: true,
               actions: [{ label: t("presets.undo"), onClick: undo }],
             });
