@@ -317,7 +317,8 @@ export function messagesFromSessionEvents(sessionId: string, cwd: string, events
         break;
       }
       case "tool/result": {
-        if (event.surfaceOp != null || turn === undefined) break;
+        // 替换（对象形式）只裁剪模型上下文，不是新的执行结果；普通结果带的是 "append"
+        if (typeof event.surfaceOp === "object" || turn === undefined) break;
         const callId = event.data.message.toolCallId;
         const call = turn.calls.get(callId) ?? { name: "", args: "", startedAt: event.time };
         const message = assistantOf(turn, event);

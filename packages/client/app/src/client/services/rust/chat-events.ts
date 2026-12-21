@@ -1180,7 +1180,8 @@ export class RunTranslator {
         break;
       }
       case "tool/result": {
-        if (event.surfaceOp != null || event.data.turn !== this.turn) break;
+        // 替换（对象形式）只裁剪模型上下文，不是新的执行结果；普通结果带的是 "append"
+        if (typeof event.surfaceOp === "object" || event.data.turn !== this.turn) break;
         const callId = event.data.message.toolCallId;
         if (this.calls.get(callId)?.name !== ASK_USER_TOOL) {
           events.push({
