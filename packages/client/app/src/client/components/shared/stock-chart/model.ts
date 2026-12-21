@@ -1665,7 +1665,7 @@ export function createStockChartModel(
   });
   /**
    * 叠加序列：细折线与均线同宽（撞色时靠图例的品种名称区分）；K 线可改画单色 K 线（涨空心、跌实心，同花顺画法），分时只有折线。
-   * 价格轴上不挂品种标签（同花顺也没有），名称与涨跌幅看图例。
+   * 线尾简称由外壳悬停时覆盖在轴上，不改变网格和价格轴范围。
    */
   function comparisonSeries(
     xValues: readonly number[] | null,
@@ -3342,6 +3342,7 @@ export function createStockChartModel(
             ? intradayOption()
             : candlestickOption(),
       ),
+    overlayLines,
     axisPointerDataIndex,
     candleZoomEnabled,
     rangeStatsEnabled,
