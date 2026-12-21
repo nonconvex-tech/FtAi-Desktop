@@ -56,11 +56,22 @@ fn call(turn: u64, call_id: &str, name: &str, args: Value) -> Value {
     )
 }
 
+/// 宿主写下的工具结果都带 `surfaceOp: "append"`。
 fn result(turn: u64, call_id: &str, output: &str, is_error: bool) -> Value {
-    event(
+    let mut result = event(
         "tool/result",
         json!({ "turn": turn, "message": { "toolCallId": call_id, "content": text(output), "isError": is_error } }),
-    )
+    );
+    result["surfaceOp"] = json!("append");
+    result
+}
+
+/// 上下文压缩把已有的工具结果换成裁剪过的一份，不是新的执行结果。
+fn pruned_result(turn: u64, call_id: &str, replaced: &Value) -> Value {
+    let mut pruned = result(turn, call_id, "[pruned]", false);
+    pruned["surfaceOp"] =
+        json!({ "op": "replace", "startSeq": replaced["seq"], "endSeq": replaced["seq"] });
+    pruned
 }
 
 fn delta(
@@ -356,6 +367,31 @@ fn thread_read_turns_hold_only_the_users_own_messages_replies_and_steps_and_end_
         turns[0].items[0],
         json!({ "type": "userMessage", "id": "u-第一问", "content": [{ "type": "text", "text": "第一问" }] })
     );
+}
+
+#[test]
+fn a_pruned_tool_result_neither_replaces_the_original_output_nor_completes_the_call_again() {
+    let original = result(1, "c1", "ORIGINAL", false);
+    let pruned = pruned_result(1, "c1", &original);
+    let events = [
+        turn_start(1),
+        call(1, "c1", "bash", json!({ "command": "ls" })),
+        original,
+        pruned.clone(),
+    ];
+
+    let turns = turns_from_events("s1", "/w", &events);
+    assert_eq!(turns[0].items.len(), 1);
+    assert_eq!(turns[0].items[0]["aggregatedOutput"], "ORIGINAL");
+
+    let mut notifier = SessionNotifier::new("s1", "/w");
+    let completed: Vec<_> = events
+        .iter()
+        .flat_map(|event| owned(notifier.event(event)))
+        .filter(|(method, _)| method == "item/completed")
+        .collect();
+    assert_eq!(completed.len(), 1);
+    assert_eq!(notifier.settled_call(&pruned), None);
 }
 
 #[test]

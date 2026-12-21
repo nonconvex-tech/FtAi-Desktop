@@ -78,7 +78,8 @@ export function sessionPreview(log: string): FeedbackSessionPreview {
         break
       }
       case 'tool/result': {
-        if (event?.['surfaceOp'] != null) break
+        // 替换（对象形式）只裁剪模型上下文，不是新的执行结果；普通结果带的是 'append'
+        if (object(event?.['surfaceOp']) !== undefined) break
         const message = object(data['message'])
         const callId = message?.['toolCallId']
         const call = typeof callId === 'string' ? calls.get(callId) : undefined

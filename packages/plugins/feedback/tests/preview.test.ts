@@ -5,7 +5,9 @@
 import { describe, expect, it } from 'vitest'
 import { PREVIEW_TEXT_MAX, PREVIEW_TOOL_TEXT_MAX, sessionPreview } from '../src/preview.ts'
 
-const line = (type: string, data: unknown) => JSON.stringify({ type, seq: 0, time: 0, data })
+// 宿主写下的工具结果都带 surfaceOp: 'append'
+const line = (type: string, data: unknown) =>
+  JSON.stringify({ type, seq: 0, time: 0, data, ...(type === 'tool/result' ? { surfaceOp: 'append' } : {}) })
 const text = (value: string) => ({ type: 'text', text: value })
 
 describe('会话预览', () => {

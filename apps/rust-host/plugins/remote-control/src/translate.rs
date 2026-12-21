@@ -722,6 +722,11 @@ fn turn_of(data: &Value) -> Option<u64> {
     data["turn"].as_u64()
 }
 
+/// 这条事件是否替换模型上下文里已有的一段（如压缩时裁剪旧的工具结果），不代表新的执行结果；普通结果是 `"append"`。
+fn replaces_surface(event: &Value) -> bool {
+    event["surfaceOp"]["op"] == "replace"
+}
+
 /// 从会话事件（日志的行）还原手机端 `thread/read` 的各轮。还没结束的那一轮状态为进行中。
 pub fn turns_from_events(session_id: &str, cwd: &str, events: &[Value]) -> Vec<Turn> {
     turns_from_events_with_streaming(session_id, cwd, events, &[])
@@ -801,7 +806,7 @@ pub fn turns_from_events_with_streaming(
                 }
             }
             "tool/result" => {
-                if event.get("surfaceOp").is_some_and(|op| !op.is_null()) {
+                if replaces_surface(event) {
                     continue;
                 }
                 let call_id = data["message"]["toolCallId"].as_str().unwrap_or_default();
@@ -955,7 +960,7 @@ impl SessionNotifier {
         let data = &event["data"];
         match event["type"].as_str()? {
             "tool/result" => {
-                if event.get("surfaceOp").is_some_and(|op| !op.is_null()) {
+                if replaces_surface(event) {
                     return None;
                 }
                 data["message"]["toolCallId"].as_str().map(str::to_owned)
@@ -1062,7 +1067,7 @@ impl SessionNotifier {
                 }
             }
             "tool/result" => {
-                if !current || event.get("surfaceOp").is_some_and(|op| !op.is_null()) {
+                if !current || replaces_surface(event) {
                     return notifications;
                 }
                 let call_id = data["message"]["toolCallId"].as_str().unwrap_or_default();
@@ -1262,7 +1267,7 @@ impl SessionNotifier {
                 }
             }
             "tool/result" => {
-                if event.get("surfaceOp").is_some_and(|op| !op.is_null()) {
+                if replaces_surface(event) {
                     return;
                 }
                 if let Some(call_id) = data["message"]["toolCallId"].as_str() {
