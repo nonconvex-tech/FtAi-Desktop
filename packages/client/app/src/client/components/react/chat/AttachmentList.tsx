@@ -66,14 +66,17 @@ function FadeName({ text }: { text: string }) {
 /**
  * 附件列表：图片为缩略图并共用一个灯箱，文件为 256px 宽的卡片，点击在文件夹中显示。
  * 传 onRemove 即输入框草稿：卡内右上角常显移除按钮，缩略图不可拖动（本来就在输入框里）。
+ * 传 readOnlyFiles（远程会话消息气泡）时，普通文件卡片只读不可点击。
  */
 export function AttachmentList({
   attachments,
   onRemove,
+  readOnlyFiles = false,
   className,
 }: {
   attachments: readonly ChatAttachment[]
   onRemove?(id: string): void
+  readOnlyFiles?: boolean
   className?: string
 }) {
   const app = useApplication(),
@@ -146,6 +149,22 @@ export function AttachmentList({
                   />
                   {removeButton(attachment)}
                 </span>
+              ) : readOnlyFiles ? (
+                <div
+                  data-attachment-readonly
+                  className="relative flex h-14 w-64 max-w-full cursor-default items-center gap-2 rounded-xl border border-border bg-background px-2 pr-3 text-foreground shadow-xs"
+                >
+                  <span className="flex size-10 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                    <Icon className="size-6" aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <FadeName text={extension ? attachment.name.slice(0, -(extension.length + 1)) : attachment.name} />
+                    <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                      {format ? format.toUpperCase() : t('chat.attachments.genericFormat')}
+                    </span>
+                  </span>
+                  {removeButton(attachment)}
+                </div>
               ) : (
                 <div
                   role="button"

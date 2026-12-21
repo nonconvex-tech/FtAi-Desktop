@@ -1669,6 +1669,7 @@ name = "ftai-plugin-remote-control"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "axum",
  "base64 0.22.1",
  "chacha20poly1305",
  "ftai-agent",
@@ -1691,6 +1692,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite",
@@ -1701,6 +1703,7 @@ dependencies = [
  "uuid",
  "webpki-roots",
  "x25519-dalek",
+ "zstd",
 ]
 
 [[package]]

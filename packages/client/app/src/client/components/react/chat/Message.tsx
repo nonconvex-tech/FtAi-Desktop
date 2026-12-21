@@ -90,6 +90,7 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
 }) {
   const { message } = entry, application = useApplication(), messages = useCoreMessages(), { t, n } = messages
   // 相对资源仍按所属对话解析；只订阅实际 cwd，避免滚动/其他消息增量替换会话对象时重绘整列气泡。
+  const remoteSession = useStore(application.workspace.store, state => state.sessions.get(message.sessionId)?.device !== undefined)
   const cwd = useStore(application.workspace.store, state => {
     if (providedCwd != null) return providedCwd
     const session = state.sessions.get(message.sessionId)
@@ -194,8 +195,8 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
   // 用户输入（含 Goal prompt）：右对齐气泡，时间与操作在悬停时浮在气泡下方，不占版面。
   if (isPromptMessage(message)) return <article ref={setElement} data-message-id={message.id} className={'react-chat-user group relative flex justify-end '+(embedded ? 'py-1.5' : 'pt-4 pb-2')+(virtualized ? ' react-chat-message-historical' : '')}>
     <div className={'relative flex flex-col items-end '+(editing ? 'w-full max-w-full' : 'max-w-(--user-chat-width)')}>
-      {/* 附件在编辑时仍留在卡片上方，编辑卡里不再重复列出。 */}
-      {!!message.attachments?.length && <AttachmentList className="mb-1.5 justify-end" attachments={message.attachments} />}
+      {/* 附件在编辑时仍留在卡片上方，编辑卡里不再重复列出。远程会话的普通文件只读不可点击。 */}
+      {!!message.attachments?.length && <AttachmentList className="mb-1.5 justify-end" attachments={message.attachments} readOnlyFiles={remoteSession} />}
       {!editing && (!!message.reviewComments?.length || !!message.references?.length) && <div className="mb-1.5 flex max-w-full flex-col items-end gap-1">
         {!!(message.reviewComments?.length || sent.others.length) && <div className="flex flex-wrap items-center justify-end gap-1">
           {!!message.reviewComments?.length && <ReviewCommentChip comments={message.reviewComments} cwd={cwd} sessionId={message.sessionId} />}

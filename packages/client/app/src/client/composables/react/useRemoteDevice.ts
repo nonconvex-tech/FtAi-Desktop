@@ -1,5 +1,5 @@
 import type { RemoteDeviceState } from '@/services/remote-devices.service'
-import { REMOTE_UNSUPPORTED, type RemoteUnsupported } from '@/lib/session-location'
+import { REMOTE_UNSUPPORTED, remoteSupportsAttachments, type RemoteUnsupported } from '@/lib/session-location'
 import { useApplication } from './useApplication'
 import { useCoreMessages } from './useCoreMessages'
 import { useRemoteDevicesState } from './useSessionStates'
@@ -43,9 +43,20 @@ function formatDeviceName(device: NamedDevice, twin: boolean, t: Translate): str
 /**
  * 远程会话里不支持的功能怎么说（lib/session-location.ts 的 {@link REMOTE_UNSUPPORTED}）：返回一个函数，
  * 本机会话里返回 null（功能照常可用），远程会话里返回「{设备} 上的对话暂不支持{功能}」。
+ *
+ * 附件能力按被控端实际声明的方法门控：新版被控端放开了 `session.importRemoteAttachment` 后照常可用，
+ * 仅在已就绪但缺少该方法的旧版被控端上提示不支持。
  */
 export function useRemoteUnsupported(session: { device?: string } | null | undefined): (feature: RemoteUnsupported) => string | null {
   const { t } = useCoreMessages(), device = useRemoteDevice(session), name = useDeviceName(device)
   const remote = session?.device !== undefined
-  return (feature) => remote ? t('chat.remote.unsupported', { device: name, feature: t(REMOTE_UNSUPPORTED[feature]) }) : null
+  return (feature) => {
+    if (!remote) return null
+    if (feature === 'attachments') {
+      return remoteSupportsAttachments(device)
+        ? null
+        : t('chat.remote.unsupported', { device: name, feature: t(REMOTE_UNSUPPORTED.attachments) })
+    }
+    return t('chat.remote.unsupported', { device: name, feature: t(REMOTE_UNSUPPORTED[feature]) })
+  }
 }

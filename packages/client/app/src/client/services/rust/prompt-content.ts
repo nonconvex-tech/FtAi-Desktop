@@ -77,16 +77,30 @@ export function userInputFromPrompt(
       const type = supplementalTurnTextType(block.text);
       if (type === undefined) body += block.text;
       else supplemental.set(type, block.text);
-    } else if (block.type === "image" || block.type === "file") {
+    } else if (block.type === "image") {
       const { attachment } = block;
       attachments.push({
         id: `${context.idPrefix}${String(attachments.length)}`,
-        kind: block.type,
+        kind: "image",
         name: attachment.name ?? "",
         path: "",
         size: attachment.bytes,
-        ...(block.type === "image" ? { mimeType: block.attachment.mediaType } : {}),
+        mimeType: attachment.mediaType,
         hostAttachment: { sessionId: context.sessionId, attachmentId: attachment.attachmentId },
+        createdAt: context.createdAt,
+      });
+    } else if (block.type === "file") {
+      const { attachment } = block;
+      const localPath = "path" in attachment && typeof attachment.path === "string" ? attachment.path : "";
+      attachments.push({
+        id: `${context.idPrefix}${String(attachments.length)}`,
+        kind: "file",
+        name: attachment.name ?? "",
+        path: localPath,
+        size: attachment.bytes,
+        ...(localPath || !attachment.attachmentId
+          ? {}
+          : { hostAttachment: { sessionId: context.sessionId, attachmentId: attachment.attachmentId } }),
         createdAt: context.createdAt,
       });
     }

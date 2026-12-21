@@ -396,7 +396,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
   return (
     <div className="composer-toolbar flex min-h-8 items-center justify-between gap-2 px-2 pb-2 pt-0.5">
       <div className="flex items-center gap-0.5 text-muted-foreground">
-        {remote ? <RemoteUnsupported reason={unsupported('attachments')!}>{addButton}</RemoteUnsupported> : dropdown(
+        {unsupported('attachments') !== null ? <RemoteUnsupported reason={unsupported('attachments')!}>{addButton}</RemoteUnsupported> : dropdown(
           'add',
           addButton,
           <>
@@ -409,8 +409,8 @@ export const ComposerToolbar = memo(function ComposerToolbar({
               <IconPaperclip />
               <span>{t('chat.composer.attachFile')}</span>
             </DropdownMenuItem>
-            {/* 数据源勾选收在「+」的二级菜单里，勾选的作用不变（模型按需查询）；有勾选时行尾显示数量。远程设备上整个「+」不可用。 */}
-            {!!visibleSources.length && (
+            {/* 数据源勾选收在「+」的二级菜单里，勾选的作用不变（模型按需查询）；有勾选时行尾显示数量。远程设备仅保留添加附件。 */}
+            {!remote && !!visibleSources.length && (
               <DropdownMenuSub>
                 <DropdownMenuSubTrigger
                   aria-label={t(

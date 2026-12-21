@@ -1,10 +1,9 @@
-//! 暂存附件与定位历史里的文件附件（宿主协议 `ftaiSessions.stageAttachments`、`ftaiSessions.fileAttachmentPath`），照 0.12 的
-//! 同名方法。输入框里的附件是本地路径，界面读不到文件内容，宿主与界面在同一台机器上，由宿主直接读。
+//! 暂存附件与定位历史里的文件附件（宿主协议 `ftaiSessions.stageAttachments`、`ftaiSessions.fileAttachmentPath`）。
+//! 输入框里的附件是本地路径，宿主与界面在同一台机器上，由宿主直接核对并按类型分流：
 //!
-//! - 普通文件交给 Agent 核心的文件上传（[`Engine::upload_file`]）分块存进附件库，换回这个会话的收据；收据只能用一次，界面在
-//!   同一次发送里紧接着带上它（`session.prompt` 的 `attachments`）。
+//! - 普通文件不拷贝进附件库、不设大小上限，核对路径与会话可用后直接返回 `localFile` 原路径引用，由模型用文件工具按需读取。
 //! - 按扩展名决定是否走图片通道，按文件签名声明实际格式，读成 base64 的图片内容块，由界面原样拼进提示词。宿主在接收提示词时
-//!   做图片准入检查。其余扩展名（如 BMP）按普通文件发，由模型用文件工具读取。
+//!   做图片准入检查。其余扩展名（如 BMP）按普通文件发。
 
 use std::path::{Path, PathBuf};
 
@@ -14,13 +13,6 @@ use ftai_agent::engine::Engine;
 use ftai_remote::RemoteError;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::io::AsyncReadExt;
-
-/// 一次发送的普通文件合计上限，同 0.12（沿用旧版主进程暂存的上限）；文件上传本身不限大小。
-pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
-
-/// 读文件时每块的大小：整个文件不进内存。
-const CHUNK_BYTES: usize = 64 * 1024;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -83,23 +75,19 @@ fn image_media_type(attachment: &LocalAttachment) -> Option<ImageMediaType> {
     }
 }
 
-/// 一个文件按块读出的流；读到一半失败时上传随之失败。
-fn file_chunks(
-    file: tokio::fs::File,
-) -> impl futures::Stream<Item = Result<Vec<u8>, std::io::Error>> {
-    futures::stream::try_unfold(file, |mut file| async move {
-        let mut chunk = vec![0; CHUNK_BYTES];
-        let read = file.read(&mut chunk).await?;
-        if read == 0 {
-            return Ok(None);
-        }
-        chunk.truncate(read);
-        Ok(Some((chunk, file)))
-    })
+/// 把相对路径补成绝对路径；原本就是绝对路径时原样保留（避免 Windows `canonicalize` 加 `\\?\` 前缀）。
+fn absolute_path(path: &Path) -> Result<PathBuf, std::io::Error> {
+    if path.is_absolute() {
+        Ok(path.to_path_buf())
+    } else {
+        Ok(std::env::current_dir()?.join(path))
+    }
 }
 
-/// 把一次发送的本地附件暂存为提示词的内容块，顺序与入参一致。先核对全部附件（在不在、是不是文件、单张图片与文件合计的
-/// 大小），有一个不行就一个都不暂存；会话不在、子 agent 的会话等由文件上传给出的错误原样交给界面。
+/// 把一次发送的本地附件准备为提示词的内容块，顺序与入参一致。
+///
+/// 先核对全部附件（在不在、是不是文件、单张图片是否超限），有一个不行就一个都不处理；
+/// 若包含普通文件，同时核对目标会话存在且不是子 agent 会话。普通文件直接返回 `localFile` 原路径引用，不拷贝、不限大小。
 pub async fn stage_attachments(
     engine: &Engine,
     store: &AttachmentStore,
@@ -126,17 +114,12 @@ pub async fn stage_attachments(
         )
         .with_details(json!({ "name": image.name, "limitBytes": max_image_bytes })));
     }
-    let file_bytes: u64 = entries
+
+    let has_files = entries
         .iter()
-        .filter(|(_, media_type, _)| media_type.is_none())
-        .map(|(_, _, size)| size)
-        .sum();
-    if file_bytes > MAX_FILE_BYTES {
-        return Err(RemoteError::new(
-            "ftai-sessions/files-too-large",
-            format!("files exceed {MAX_FILE_BYTES} bytes"),
-        )
-        .with_details(json!({ "limitBytes": MAX_FILE_BYTES })));
+        .any(|(_, media_type, _)| media_type.is_none());
+    if has_files {
+        engine.ensure_accepts_files(&params.session_id)?;
     }
 
     let mut staged = Vec::with_capacity(entries.len());
@@ -158,13 +141,10 @@ pub async fn stage_attachments(
             );
             continue;
         }
-        let file = tokio::fs::File::open(&attachment.path)
-            .await
-            .map_err(|error| unreadable(&attachment.name, error))?;
-        let upload = engine
-            .upload_file(&params.session_id, file_chunks(file), Some(&name))
-            .await?;
-        staged.push(json!({ "type": "file", "receiptId": upload.receipt_id }));
+        let abs =
+            absolute_path(&attachment.path).map_err(|error| unreadable(&attachment.name, error))?;
+        let path_str = abs.to_string_lossy().into_owned();
+        staged.push(json!({ "type": "localFile", "path": path_str, "name": name }));
     }
     Ok(Value::Array(staged))
 }
@@ -175,7 +155,7 @@ fn file_name(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// 文件附件在附件库里的只读副本的本机路径。副本按内容寻址，是发送时的内容；位置只由摘要与文件名决定，大小不参与。
+/// 历史消息里存盘文件附件的只读副本路径（兼容旧会话副本）。
 pub fn file_attachment_path(
     store: &AttachmentStore,
     params: FilePathParams,

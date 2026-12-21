@@ -53,6 +53,7 @@ describe("还原：用户消息里的输入", () => {
     ...texts.map((text) => ({ type: "text", text })),
     { type: "image", attachment: { attachmentId: "sha256:img", mediaType: "image/png", bytes: 10, width: 1, height: 1, name: "shot.png" } },
     { type: "file", attachment: { attachmentId: "sha256:file", name: "notes.txt", bytes: 5 } },
+    { type: "file", attachment: { path: "/tmp/broker.tar.gz", name: "broker.tar.gz", bytes: 90_000_000 } },
   ] as ContentBlock[];
 
   it("正文保留行内 Skill 手势，引用、行评论与附件按发送时的约定还原", () => {
@@ -67,6 +68,7 @@ describe("还原：用户消息里的输入", () => {
     expect(input.attachments).toEqual([
       { id: "user:3:0", kind: "image", name: "shot.png", path: "", size: 10, mimeType: "image/png", hostAttachment: { sessionId: "s1", attachmentId: "sha256:img" }, createdAt: 5 },
       { id: "user:3:1", kind: "file", name: "notes.txt", path: "", size: 5, hostAttachment: { sessionId: "s1", attachmentId: "sha256:file" }, createdAt: 5 },
+      { id: "user:3:2", kind: "file", name: "broker.tar.gz", path: "/tmp/broker.tar.gz", size: 90_000_000, createdAt: 5 },
     ]);
   });
 

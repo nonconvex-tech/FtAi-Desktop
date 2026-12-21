@@ -1,4 +1,4 @@
-import { onRemoteDevice } from '@/lib/session-location'
+import { onRemoteDevice, remoteSupportsAttachments } from '@/lib/session-location'
 import { sessionRunning, sideChatsBySource } from '@/lib/sidebar-sessions'
 import { getManagedModelExtension } from '@/lib/managed-provider-registry'
 import { subscribeSubscriptionProviders } from '@/lib/subscription-providers'
@@ -260,7 +260,18 @@ export function createApplication(services: ApplicationServices) {
     catalog: async () => [...automations.store.getState().tasks],
     onChanged: handler => automations.store.subscribe((next, previous) => { if (next.tasks !== previous.tasks) handler() }),
   } } : services.content, { notice: foundation.notices.showNotice, t: foundation.messages.t, remote: id => onRemoteDevice(workspace.getSession(id)) })
-  const composer = createComposer(workspace, services.composer, services.foundation.persistence, foundation.messages.t, (id, message) => sending.submit(id, message))
+  const composer = createComposer(
+    workspace,
+    services.composer,
+    services.foundation.persistence,
+    foundation.messages.t,
+    (id, message) => sending.submit(id, message),
+    session => {
+      if (session?.device === undefined) return true
+      const device = remoteDevices?.store.getState().devices.find(item => item.serverId === session.device)
+      return remoteSupportsAttachments(device)
+    },
+  )
   const dataSourcesSettings = services.dataSourcesSettings ? createDataSourcesSettings(services.dataSourcesSettings, composer, personalSettings, () => identity.getState().account, services.tracking) : undefined
   lifetime.add(() => dataSourcesSettings?.dispose())
   const ftshareMigration = services.capabilities ? createFtshareMigration({

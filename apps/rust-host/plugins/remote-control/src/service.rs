@@ -898,6 +898,24 @@ impl RemoteControl {
     fn http(&self) -> reqwest::Client {
         network_client(&self.ctx, &self.direct)
     }
+
+    /// 被控端导入远程附件时所需的 HTTP 客户端、登录连接与本机 `server_id`。
+    pub(crate) fn attachment_context(
+        &self,
+    ) -> Result<(reqwest::Client, FtaiConnection, String), RemoteError> {
+        let connection = self.connection().ok_or_else(|| {
+            RemoteError::new("ftai-remote-control/signed-out", "not signed in")
+                .with_details(json!({}))
+        })?;
+        let server_id = self.relay.server_id().ok_or_else(|| {
+            RemoteError::new(
+                "ftai-remote-control/not-enrolled",
+                "this desktop is not enrolled yet",
+            )
+            .with_details(json!({}))
+        })?;
+        Ok((self.http(), connection, server_id))
+    }
 }
 
 impl RelayHost for RemoteControl {

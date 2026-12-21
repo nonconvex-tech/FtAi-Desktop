@@ -19,12 +19,10 @@ export interface ImageAttachmentRef {
   name?: string;
 }
 
-/** 会话里的文件附件。 */
-export interface FileAttachmentRef {
-  attachmentId: string;
-  name: string;
-  bytes: number;
-}
+/** 会话里的文件附件（存盘副本带 `attachmentId`；本地原路径直引带 `path`）。 */
+export type FileAttachmentRef =
+  | { attachmentId: string; name: string; bytes: number; path?: undefined }
+  | { path: string; name: string; bytes: number; attachmentId?: undefined };
 
 /** 消息内容的一段。`tool-addition`、`tool-removal` 是宿主记下的工具增减，界面不显示。 */
 export type ContentBlock =
