@@ -5,6 +5,7 @@ import { useOptionalShell } from '@/composables/react/useShell'
 import type { Session, SessionApp } from '@/types'
 import { Button } from '../ui/Button'
 import { useChatFeatures } from './context'
+import { ComposerCard } from './ComposerCard'
 import { InteractionOverlay } from './InteractionOverlay'
 
 /**
@@ -25,10 +26,10 @@ export function AppSessionNotice({ session, app, globalKeyboardNavigation }: { s
     <div className="react-composer-occlusion">
       {interacting
         ? <InteractionOverlay sessionId={session.id} globalKeyboardNavigation={globalKeyboardNavigation} />
-        : <div role="status" className="react-composer-card flex items-center gap-3 px-4 py-3">
+        : <ComposerCard role="status" className="flex items-center gap-3 px-4 py-3">
           <p className="min-w-0 flex-1 text-sm text-muted-foreground">{t('chat.appSession.notice', { name })}</p>
           {view && shell && <Button variant="outline" size="md" className="shrink-0" onClick={() => shell.openView(view)}>{t('chat.appSession.open', { name })}</Button>}
-        </div>}
+        </ComposerCard>}
     </div>
   </div>
 }

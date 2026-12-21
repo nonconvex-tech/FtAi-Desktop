@@ -14,8 +14,6 @@ import { useStore } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { IconArrowLeft, IconPinnedOff, IconSettings, IconSettingsFilled } from '@tabler/icons-react'
 import type { FeatureIcon } from '@ftai/plugin-sdk/features'
-import { sidebarMenuButtonVariants } from '@/components/ui/sidebar/variants'
-import { SIDEBAR_ROW_PADDING_X } from '@/components/app/sidebar/indent'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { featureKey } from '@/lib/feature-ids'
 import type { ReactApplication } from '@/stores/react/application'
@@ -27,7 +25,6 @@ import { FeatureSlot } from './FeatureSlot'
 import { NoticeToast } from './NoticeToast'
 import { FeatureTipLayer } from './feature-tips/FeatureTipLayer'
 import { settingsDetailPages, settingsPages } from './settings/settings-pages'
-import { Button } from './ui/Button'
 import { StatusDot } from './ui/StatusDot'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/Tooltip'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from './ui/ContextMenu'
@@ -42,12 +39,15 @@ import { ChatWorkspace, useWorkspaceView, WorkspaceViewHost, type WorkspaceView 
 import { WindowPage, MainWindowTitlebar, WindowNavigation, WindowMenuBar, WindowControls, NewChatButton, windowTitlebarGeometry, NON_MACOS_MENU_HEIGHT } from './layout/WindowTitlebar'
 import { SidebarResizer } from './layout/SidebarResizer'
 import { RailMoreMenu, hasMoreViews, moreViews, pinnedViews } from './layout/RailMoreMenu'
+import { SidebarFooterButton } from './sidebar/SidebarFooterButton'
+import { SidebarHeader } from './sidebar/SidebarHeader'
+import { SidebarRow } from './sidebar/SidebarRow'
+import { SidebarSectionTitle } from './sidebar/SidebarSectionTitle'
 import { McpAppLayer } from './chat/McpApps'
 import { BrowserLayer } from './chat/Browser'
 import { OrphanWorktrees } from './panels/Worktrees'
 import { PanelWorkspace, SplitToolbar } from './panels/PanelWorkspace'
 
-const SIDEBAR_ROW_CLASS = `${sidebarMenuButtonVariants({ size: 'sm' })} ${SIDEBAR_ROW_PADDING_X}`
 /** 常驻挂载但不可见、不可交互的保活容器：布局与滚动位置保留，返回时不重排。 */
 const KEEPALIVE_HIDDEN = 'pointer-events-none invisible absolute inset-0'
 const NO_SUBSCRIBE = () => () => {}
@@ -66,22 +66,18 @@ function SidebarNavRow({ label, active, internal, badge, tipAnchor, onClick, onU
   const { t } = useCoreMessages()
   const ariaLabel = badge ? `${label} (${badge})` : undefined
   const button = (
-    <button
-      type="button"
-      data-sidebar="menu-button"
-      data-size="sm"
-      data-active={active}
+    <SidebarRow
+      active={active}
       aria-label={ariaLabel}
-      aria-current={active ? 'page' : undefined}
       data-feature-tip={tipAnchor}
-      className={`window-no-drag ${SIDEBAR_ROW_CLASS}`}
+      className="window-no-drag"
       onClick={onClick}
     >
       {children}
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {internal && <InternalUserMark />}
       {badge && <StatusDot tone="danger" />}
-    </button>
+    </SidebarRow>
   )
   const trigger = onUnpin ? <ContextMenuTrigger asChild>{button}</ContextMenuTrigger> : button
   const wrapped = badge ? (
@@ -97,20 +93,13 @@ function SidebarNavRow({ label, active, internal, badge, tipAnchor, onClick, onU
   </ContextMenu>
 }
 
-/** 侧栏底部右侧的纯图标动作按钮（如设置齿轮），与插件 `railFooter` 按钮共享同一套尺寸与轻遮罩态。 */
-function SidebarFooterButton({ label, active, onClick, children }: { label: string; active: boolean; onClick(): void; children: ReactNode }) {
+/** 侧栏底部右侧带提示的纯图标动作（如设置齿轮）；按钮外观与插件 `railFooter` 入口共用 SidebarFooterButton。 */
+function SidebarFooterAction({ label, active, onClick, children }: { label: string; active: boolean; onClick(): void; children: ReactNode }) {
   return <Tooltip>
     <TooltipTrigger asChild>
-      <Button
-        variant="ghost"
-        size="icon-lg"
-        className="app-shell-rail-button icon-button-tertiary relative"
-        aria-label={label}
-        aria-current={active ? 'page' : undefined}
-        onClick={onClick}
-      >
+      <SidebarFooterButton aria-label={label} active={active} onClick={onClick}>
         {children}
-      </Button>
+      </SidebarFooterButton>
     </TooltipTrigger>
     <TooltipContent side="top">{label}</TooltipContent>
   </Tooltip>
@@ -233,9 +222,9 @@ export function AppShell({ application, features, shell }: { application: ReactA
         {application.personalSettings ? <AccountMenu /> : <div className="flex-1" />}
         <div className="app-shell-sidebar-footer-actions flex shrink-0 items-center gap-0.5">
           <FeatureSlot host={features} kind="railFooter" />
-          <SidebarFooterButton label={t('sidebar.account.settings')} active={settingsOpen} onClick={() => settingsOpen ? shell.layout.setOpen(true) : shell.openSettings()}>
+          <SidebarFooterAction label={t('sidebar.account.settings')} active={settingsOpen} onClick={() => settingsOpen ? shell.layout.setOpen(true) : shell.openSettings()}>
             {settingsOpen ? <IconSettingsFilled aria-hidden="true" /> : <IconSettings aria-hidden="true" />}
-          </SidebarFooterButton>
+          </SidebarFooterAction>
         </div>
       </div>
     </>
@@ -262,17 +251,17 @@ export function AppShell({ application, features, shell }: { application: ReactA
           {/* 设置侧栏覆盖统一侧栏：标题与「返回应用」固定，只有分组区滚动。 */}
           {settingsOpen && <aside data-sidebar="sidebar" className="react-shell-settings flex h-full min-h-0 w-full flex-col px-1 pb-1 text-sidebar-foreground" aria-label={t('settings.title')}>
             <div className="text-selectable flex flex-col gap-0 px-1 pt-0 pb-1">
-              <div className="app-shell-context-header"><span className="text-lg font-semibold leading-6">{t('settings.title')}</span></div>
-              <div className="flex flex-col gap-1 pb-1"><button type="button" data-sidebar="menu-button" data-size="sm" className={SIDEBAR_ROW_CLASS} onClick={() => shell.closeSettings()}><IconArrowLeft aria-hidden="true" /><span>{t('settings.back')}</span></button></div>
+              <SidebarHeader><span className="text-lg font-semibold leading-6">{t('settings.title')}</span></SidebarHeader>
+              <div className="flex flex-col gap-1 pb-1"><SidebarRow onClick={() => shell.closeSettings()}><IconArrowLeft aria-hidden="true" /><span>{t('settings.back')}</span></SidebarRow></div>
             </div>
             <div className="text-selectable flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pt-1">
               {groups.map(group => <div key={group.id} className="relative flex w-full min-w-0 flex-col gap-1 px-1 py-0">
-                <div className="app-shell-context-section-title flex shrink-0 items-center rounded-md px-2 text-base font-medium leading-5 text-tertiary">{group.label}</div>
+                <SidebarSectionTitle className="shrink-0">{group.label}</SidebarSectionTitle>
                 <div className="flex w-full flex-col gap-1 text-base leading-5">{group.items.map(page => {
                   const active = activePageId === page.id
                   // 核心一级页（含常驻侧栏的电脑操控 `feature:computer-use`）用完整 id；插件设置页去掉前缀交给注册表打开。
                   const target = coreSettingsAvailable(application, page.id) ? page.id : page.id.startsWith('feature:') ? page.id.slice('feature:'.length) : page.id
-                  return <button key={page.id} type="button" data-sidebar="menu-button" data-size="sm" data-active={active} aria-current={active ? 'page' : undefined} className={SIDEBAR_ROW_CLASS} onClick={() => shell.openSettings(target)}><page.icon aria-hidden="true" /><span>{page.label}</span>{page.internal && <InternalUserMark />}</button>
+                  return <SidebarRow key={page.id} active={active} onClick={() => shell.openSettings(target)}><page.icon aria-hidden="true" /><span>{page.label}</span>{page.internal && <InternalUserMark />}</SidebarRow>
                 })}</div>
               </div>)}
             </div>

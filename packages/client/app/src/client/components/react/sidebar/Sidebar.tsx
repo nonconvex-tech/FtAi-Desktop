@@ -47,7 +47,6 @@ import type { Project, Session } from '@/types'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useDeviceName } from '@/composables/react/useRemoteDevice'
 import { useRemoteDevicesState, useSessionStates } from '@/composables/react/useSessionStates'
-import { sidebarMenuButtonVariants } from '@/components/ui/sidebar/variants'
 import {
   SIDEBAR_ROW_PADDING_X,
   SIDEBAR_AUX_INDENT,
@@ -115,13 +114,13 @@ import {
   useSidebarDragging,
   type SidebarDragHandleProps
 } from './SidebarSortable'
+import { SidebarHeader } from './SidebarHeader'
+import { SidebarRow, sidebarRowVariants } from './SidebarRow'
+import { SidebarSectionButton, SidebarSectionTitle } from './SidebarSectionTitle'
 
 type HoverCardSide = ComponentPropsWithoutRef<typeof HoverCardContent>['side']
 type HoverCardAlign = ComponentPropsWithoutRef<typeof HoverCardContent>['align']
 
-export const sidebarRowClass = `${sidebarMenuButtonVariants({ size: 'sm' })} ${SIDEBAR_ROW_PADDING_X} [&>span:last-child]:text-clip`
-// 分组头对齐 Codex 侧栏分区标题：25px 高、三级文字色。
-const sectionTriggerClass = `app-shell-context-section-title group/row flex w-full items-center gap-1 ${SIDEBAR_ROW_PADDING_X} text-base font-medium leading-5 text-tertiary`
 /** 每个项目默认展示的会话条数，也是「项目」分区默认展示的项目个数。 */
 const DEFAULT_VISIBLE_COUNT = 5
 // 会话行尾的置顶、归档：hover 行或行内按钮获得键盘焦点（:focus-visible）时淡入（对齐 Codex，更多操作走右键菜单）。
@@ -168,7 +167,11 @@ const RowButton = forwardRef<HTMLButtonElement, ComponentPropsWithoutRef<'button
 
 /**
  * 展开、收起各做一段 200ms ease-out 高度过渡（与 list-resize-motion 同参数），
- * 容器常驻 overflow-hidden；收起时内容保留到动画结束再卸载。中途反向从当前高度起跑，减少动态效果时直接切换。
+ * 收起时内容保留到动画结束再卸载。中途反向从当前高度起跑，减少动态效果时直接切换。
+ *
+ * 裁切只在过渡期间打开：行的聚焦环画在行外 2px，而行的左右缘贴着本容器，常驻裁切会把环的左右两边（末行还有下边）切掉。
+ * 收起时先把容器自身的高度落到 0：动画不保持末态，结束到 React 卸载内容之间至少隔一帧，
+ * 不这样内容会按自然高度闪现一下。
  */
 function Collapse({
   open,
@@ -196,11 +199,15 @@ function Collapse({
     ) {
       motion.current?.cancel()
       motion.current = null
+      // 上一次带过渡的收起可能留下了行内的高度与裁切，直接切换时一并清掉。
+      if (el) el.style.overflow = el.style.height = ''
       if (!open) setPresent(false)
       return
     }
     const from = motion.current ? el.getBoundingClientRect().height : open ? 0 : el.scrollHeight
     motion.current?.cancel()
+    el.style.overflow = 'clip'
+    el.style.height = open ? '' : '0px'
     const animation = el.animate(
       [{ height: `${from}px` }, { height: `${open ? el.scrollHeight : 0}px` }],
       { duration: 200, easing: 'ease-out' }
@@ -210,14 +217,15 @@ function Collapse({
       () => {
         if (motion.current !== animation) return
         motion.current = null
-        if (!open) setPresent(false)
+        if (open) el.style.overflow = ''
+        else setPresent(false)
       },
       () => {}
     )
   }, [open])
   useEffect(() => () => motion.current?.cancel(), [])
   return present ? (
-    <div ref={element} className={`overflow-clip ${className}`}>
+    <div ref={element} className={className}>
       {children}
     </div>
   ) : null
@@ -257,12 +265,12 @@ function Section({
   )
   const mark = !open && summary ? <AggregateMark value={summary} /> : null
   const heading = !collapsible ? (
-    <div className={`${sectionTriggerClass} ${sticky ? 'sidebar-sticky-heading' : ''}`}>
+    <SidebarSectionTitle className={sticky ? 'sidebar-sticky-heading' : undefined}>
       <div className="flex min-w-0 flex-1 items-center gap-1">{title}</div>
       {action}
-    </div>
+    </SidebarSectionTitle>
   ) : action || mark ? (
-    <div className={`${sectionTriggerClass} ${sticky ? 'sidebar-sticky-heading' : ''}`}>
+    <SidebarSectionTitle className={sticky ? 'sidebar-sticky-heading' : undefined}>
       <button
         type="button"
         className="focus-ring flex min-w-0 flex-1 items-center gap-1 rounded-md text-left"
@@ -289,17 +297,12 @@ function Section({
           {action}
         </span>
       )}
-    </div>
+    </SidebarSectionTitle>
   ) : (
     // 没有右侧操作的分组（置顶）整行就是折叠按钮，左右留白也可点。
-    <button
-      type="button"
-      className={`${sectionTriggerClass} focus-ring rounded-md text-left ${sticky ? 'sidebar-sticky-heading' : ''}`}
-      aria-expanded={open}
-      onClick={toggle}
-    >
+    <SidebarSectionButton className={sticky ? 'sidebar-sticky-heading' : undefined} aria-expanded={open} onClick={toggle}>
       {title}
-    </button>
+    </SidebarSectionButton>
   )
   const stickyBody = (
     <div className="sidebar-sticky-content">
@@ -1232,12 +1235,12 @@ export const Sidebar = memo(function Sidebar({
       aria-label={t('chatWorkspace.sessions')}
     >
       <div className="px-1 pb-1">
-        <div className="app-shell-context-header">
+        <SidebarHeader>
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <img
               src={ftaiLogo}
               alt={t('common.appName')}
-              className="app-shell-brand shrink-0 dark:brightness-0 dark:invert"
+              className="h-4.5 w-auto shrink-0 dark:brightness-0 dark:invert"
             />
             {SHOW_BETA_TAG && (
               <span className="rounded-full bg-muted px-1.5 py-px text-xs font-medium">
@@ -1259,21 +1262,17 @@ export const Sidebar = memo(function Sidebar({
               </Button>
             </Tip>
           </div>
-        </div>
+        </SidebarHeader>
         <nav aria-label={t('sidebar.appNavigation')} className="window-no-drag flex flex-col gap-0.5">
-          <button
-            type="button"
-            data-sidebar="menu-button"
-            data-size="sm"
-            data-active={newChatActive}
+          <SidebarRow
+            active={newChatActive}
             data-feature-tip="rail:home"
-            aria-current={newChatActive ? 'page' : undefined}
-            className={`window-no-drag ${sidebarMenuButtonVariants({ size: 'sm' })} ${SIDEBAR_ROW_PADDING_X}`}
+            className="window-no-drag"
             onClick={() => sidebar.newChat()}
           >
             <IconEdit aria-hidden="true" />
             <span>{t('sidebar.newChat')}</span>
-          </button>
+          </SidebarRow>
           {primaryNav}
         </nav>
       </div>
@@ -1346,19 +1345,13 @@ export const Sidebar = memo(function Sidebar({
       )}
       {devicesSupported && waiting.length > 0 && (
         <div data-sidebar-footer className="flex flex-col gap-px px-1 pt-1">
-          <button
-            type="button"
-            data-sidebar="menu-button"
-            data-size="sm"
-            className={`window-no-drag ${sidebarMenuButtonVariants({ size: 'sm' })} ${SIDEBAR_ROW_PADDING_X} text-sidebar-foreground`}
-            onClick={() => showPairing(waiting[0]!.serverId)}
-          >
+          <SidebarRow className="window-no-drag text-sidebar-foreground" onClick={() => showPairing(waiting[0]!.serverId)}>
             <IconDevices2 />
             <span className="min-w-0 flex-1 truncate">
               {t('sidebar.remoteDevices.waiting', { count: n(waiting.length) }, waiting.length)}
             </span>
             <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-status-pending" />
-          </button>
+          </SidebarRow>
         </div>
       )}
       {footer}
@@ -1981,11 +1974,9 @@ const ProjectRow = memo(function ProjectRow({
       }}
     >
       <ProjectHoverCard app={app} shell={shell} project={project} blocked={menu || dragging}>
-        <button
-          type="button"
-          data-sidebar="menu-button"
-          data-size="sm"
-          className={`${sidebarRowClass} ${dragging ? '' : 'group-hover/menu-item:pr-14 group-has-[[data-row-actions]:has(:focus-visible)]/menu-item:pr-14'} ${menu ? 'pr-14' : ''}`}
+        <SidebarRow
+          overflow="clip"
+          className={`${dragging ? '' : 'group-hover/menu-item:pr-14 group-has-[[data-row-actions]:has(:focus-visible)]/menu-item:pr-14'} ${menu ? 'pr-14' : ''}`}
           aria-expanded={open}
           onClick={() => shell.sidebar.toggle(`project:${project.id}`)}
           {...dragHandleProps}
@@ -2004,7 +1995,7 @@ const ProjectRow = memo(function ProjectRow({
               <AggregateMark value={summary} />
             </span>
           )}
-        </button>
+        </SidebarRow>
       </ProjectHoverCard>
       {/* 右侧锚点始终保留几何位置：菜单关闭动画结束前若卸载，弹层会失去参照跳到视口左上角。 */}
       <div
@@ -2185,20 +2176,15 @@ const SessionRow = memo(function SessionRow({
         >
           {/* 多选的标记：垫在行按钮下面的一层淡主题色（isolate 内 -z-10，不盖住文字），与当前会话的强档 scrim 区分 */}
           {selected && <span aria-hidden className="pointer-events-none absolute inset-0 -z-10 rounded-md bg-primary/10 group-hover/menu-item:bg-primary/15" />}
-          <button
-            type="button"
-            data-sidebar="menu-button"
-            data-size="sm"
-            data-active={isActive}
-            data-multiline={secondary ? 'true' : undefined}
-            aria-current={isActive ? 'page' : undefined}
+          <SidebarRow
+            active={isActive}
+            multiline={!!secondary}
+            overflow="none"
             className={cn(
-              sidebarRowClass,
               // 右键菜单打开时 Radix 会把 data-state 放在触发器的外层，且菜单模态期间指针事件被禁用，
               // hover 会失效；这里按外层打开态保留与 hover 相同的灰底，当前会话仍由 data-active 的强档覆盖。
               !isActive &&
-                'group-data-[state=open]/menu-item:bg-sidebar-row-fill group-data-[state=open]/menu-item:text-sidebar-accent-foreground',
-              secondary && 'h-auto min-h-[var(--app-shell-context-row-height)] items-start py-1.5'
+                'group-data-[state=open]/menu-item:bg-sidebar-row-fill group-data-[state=open]/menu-item:text-sidebar-accent-foreground'
             )}
             onClick={(event) => {
               if (event.shiftKey) {
@@ -2271,7 +2257,7 @@ const SessionRow = memo(function SessionRow({
                 )}
               </span>
             )}
-          </button>
+          </SidebarRow>
           {/* 行内按钮（对齐 Codex）：仅保留置顶与归档，更多操作走右键菜单。 */}
           <div
             data-row-actions=""
@@ -2405,12 +2391,18 @@ function BatchMenuItems({ app, shell, ids }: { app: ReactApplication; shell: Rea
   )
 }
 
+/**
+ * 拖拽浮层在行的外观上叠的部分。高度与图标描边沿用抽出 SidebarRow 之前的取值（28px、图标默认描边），
+ * 比列表里的行矮 2px；浮层没有走查截图覆盖，是否与行统一另定。
+ */
+const DRAG_OVERLAY_CLASS = 'h-7 [&>svg]:[stroke-width:2] pointer-events-none select-none cursor-grabbing border border-border/80 bg-popover text-sidebar-accent-foreground shadow-md'
+
 /** 拖拽中的单行浮层预览：项目即使处于展开态也仅呈现紧凑单行头，避免拖着大块列表遮挡落位。 */
 function ProjectDragOverlay({ name, open, device }: { name: string; open: boolean; device?: string }) {
   return (
     <div
       data-drag-overlay="project"
-      className={`${sidebarRowClass} pointer-events-none select-none cursor-grabbing border border-border/80 bg-popover text-sidebar-accent-foreground shadow-md`}
+      className={cn(sidebarRowVariants({ overflow: 'clip' }), DRAG_OVERLAY_CLASS)}
     >
       {open ? <IconFolderOpen /> : <IconFolder />}
       <span className="min-w-0 truncate text-left">{name}</span>
@@ -2423,7 +2415,7 @@ function SessionDragOverlay({ title, device }: { title: string; device?: string 
   return (
     <div
       data-drag-overlay="session"
-      className={`${sidebarRowClass} pointer-events-none select-none cursor-grabbing border border-border/80 bg-popover text-sidebar-accent-foreground shadow-md`}
+      className={cn(sidebarRowVariants({ overflow: 'clip' }), DRAG_OVERLAY_CLASS)}
     >
       <span className="min-w-0 flex-1 truncate text-left">{title}</span>
       {device && <DeviceTag device={device} />}

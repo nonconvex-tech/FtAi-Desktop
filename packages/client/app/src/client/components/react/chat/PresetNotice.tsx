@@ -2,6 +2,7 @@ import { useStore } from 'zustand'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import type { Session } from '@/types'
+import { ComposerCard } from './ComposerCard'
 import { InteractionOverlay } from './InteractionOverlay'
 
 /**
@@ -15,9 +16,9 @@ export function PresetNotice({ session, preset, globalKeyboardNavigation }: { se
     <div className="react-composer-occlusion">
       {interacting
         ? <InteractionOverlay sessionId={session.id} globalKeyboardNavigation={globalKeyboardNavigation} />
-        : <div role="status" className="react-composer-card flex items-center gap-3 px-4 py-3">
+        : <ComposerCard role="status" className="flex items-center gap-3 px-4 py-3">
           <p className="min-w-0 flex-1 text-sm text-muted-foreground">{t('chat.agentPreset.missing', { preset })}</p>
-        </div>}
+        </ComposerCard>}
     </div>
   </div>
 }
