@@ -13,13 +13,6 @@ export type Periodic = { reporting_period: string }
 export type AsideExtraKey = Extract<keyof SecurityDetail, 'orderDiff' | 'volumeRatio' | 'dividendYieldTtm' | 'peStatic' | 'peDynamic'>
 export type AsideExtraField = { extra: AsideExtraKey; format: WatchlistValueFormat; colorRule?: WatchlistDetailColorRule }
 export type AsideField = WatchlistDetailKey | AsideExtraField
-// label 是两位年份，suffix 是 H1 / E 等报告属性；分两行渲染，窄栏下也不会截断。
-export type ProfitBar = FinancialReport & {
-  kind: 'annual' | 'interim' | 'forecast'
-  label: string
-  suffix: string
-}
-
 const PERIOD_SUFFIXES: Record<string, FinancialReportType> = {
   '03-31': 'q1',
   '06-30': 'h1',
@@ -29,6 +22,12 @@ const PERIOD_SUFFIXES: Record<string, FinancialReportType> = {
 
 export function reportType(period: string): FinancialReportType | null {
   return PERIOD_SUFFIXES[period.slice(5)] ?? null
+}
+
+/** 矩阵按年份计算行数，异常报告期不能参与年份范围和最新披露期计算。 */
+export function matrixReports(reports: readonly FinancialReport[]): FinancialReport[] {
+  return reports.filter(({ reporting_period }) =>
+    /^\d{4}-\d{2}-\d{2}$/.test(reporting_period) && reportType(reporting_period) !== null)
 }
 
 export function reportPeriodLabel(period: string): string {
@@ -63,6 +62,21 @@ export function yoy(current: QuoteNumeric | undefined, prior: QuoteNumeric | und
   return currentValue === null || priorValue === null || priorValue === 0
     ? null
     : (currentValue - priorValue) / Math.abs(priorValue)
+}
+
+/** 短条比较同列金额绝对值，展开的柱图按正负极值分配零线上下的空间。 */
+export function reportScale(values: readonly (number | null)[]) {
+  const amounts = values.map(value => value ?? 0)
+  const high = Math.max(0, ...amounts)
+  const low = Math.min(0, ...amounts)
+  const span = high - low || 1
+  const maximum = Math.max(high, -low)
+  return {
+    maximum,
+    baseline: -low / span,
+    length: (value: number) => Math.abs(value) / (maximum || 1),
+    height: (value: number) => Math.abs(value) / span,
+  }
 }
 
 export function annualizedPe(
@@ -125,40 +139,6 @@ export function indicatorPeriods<T extends Periodic>(reports: readonly T[]): T[]
   const result = annual.slice(0, INDICATOR_ANNUAL_PERIODS).reverse()
   const interim = latestInterimAfter(reports, annual[0])
   return interim ? [...result, interim.report] : result
-}
-
-export function profitBars(reports: readonly FinancialReport[]): ProfitBar[] {
-  const annual = annualReports(reports)
-  const latestAnnual = annual[0]
-  if (!latestAnnual) return []
-  const actual: ProfitBar[] = annual.slice(0, 5).reverse().map((report) => ({
-    ...report,
-    kind: 'annual',
-    label: report.reporting_period.slice(2, 4),
-    suffix: '',
-  }))
-  const interim = latestInterimAfter(reports, latestAnnual)
-  if (interim) {
-    actual.push({
-      ...interim.report,
-      kind: 'interim',
-      label: interim.report.reporting_period.slice(2, 4),
-      suffix: interim.type.toUpperCase(),
-    })
-  }
-  const year = Number(latestAnnual.reporting_period.slice(0, 4))
-  return [
-    ...actual,
-    ...[1, 2].map((offset): ProfitBar => ({
-      reporting_period: `${year + offset}-12-31`,
-      revenue: null,
-      net_profit: null,
-      eps: null,
-      kind: 'forecast',
-      label: String(year + offset).slice(-2),
-      suffix: 'E',
-    })),
-  ]
 }
 
 // 盘口摘要按行成对展示：委比 / 委差、涨停 / 跌停；买卖五档由视图直接读实时详情的档位数组渲染。

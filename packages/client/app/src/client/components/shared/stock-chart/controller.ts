@@ -1,5 +1,6 @@
 import { init, type EChartsType } from "echarts/core";
 import type { StockCandlestick, StockSeries } from "@ftai/market-data";
+import { overlayLabelAt, type OverlayLabel } from "./overlay-hover";
 import { createMarkPopover } from "./mark-popover";
 import {
   CANDLE_MARK_SERIES_ID,
@@ -61,6 +62,7 @@ export interface StockChartPorts {
   onReachStart?(): void;
   onCandleDblclick?(candle: StockCandlestick): void;
   onMarkPopover?(popover: StockChartMarkPopover | null): void;
+  onOverlayLabel?(label: OverlayLabel | null): void;
   onRangeStats?(state: StockChartRangeStats | null): void;
   /** 只有 Lightweight Charts 基座发：TradingView 风格的图例与价格轴状态。 */
   onTvState?(state: import("./lightweight-charts/controller").TvChartState): void;
@@ -166,10 +168,55 @@ export function createStockChartController(
   };
   let model = createStockChartModel(props, text, geometry);
 
+  // 一个图表快照只投影一次。缩放、换品种或重绘后，按新坐标重新命中。
+  function projectOverlays(instance: EChartsType) {
+    const lines = model.overlayLines();
+    if (!lines.length) return [];
+    const { start, end } = props.series.kind === "candlesticks"
+      ? model.currentCandleWindow()
+      : { start: 0, end: lines[0]!.values.length - 1 };
+    const xs = Array.from({ length: end - start + 1 }, (_, i) => axisPixel(start + i));
+    const pricePixel = (price: number) => instance.convertToPixel({ yAxisIndex: 0 }, price);
+    return lines.map(({ overlay, color, values, candles }) => ({
+      name: overlay.name,
+      color,
+      points: xs.map((x, i) => {
+        const value = values[start + i];
+        if (x === null || value == null) return null;
+        const y = pricePixel(value);
+        const bar = props.overlayStyle === "candle" && candles?.[start + i];
+        return bar && typeof bar[2] === "number" && typeof bar[3] === "number"
+          ? { x, y, low: pricePixel(bar[2]), high: pricePixel(bar[3]) }
+          : { x, y };
+      }),
+    }));
+  }
+  let projected: ReturnType<typeof projectOverlays> | undefined;
+  let lastLabel: OverlayLabel | null = null;
+  let hoverPoint: { offsetX: number; offsetY: number } | undefined;
+  function updateOverlayLabel(point?: typeof hoverPoint) {
+    hoverPoint = point;
+    let next: OverlayLabel | null = null;
+    if (point && chart && props.overlays.length && !pointerHeld) {
+      const { offsetX: x, offsetY: y } = point;
+      const grid = mainGridRect();
+      if (grid && x >= grid.x && x <= grid.x + grid.width && y >= grid.y && y <= grid.y + grid.height) {
+        projected ??= projectOverlays(chart);
+        next = overlayLabelAt(projected, x, y);
+        if (next && (next.y < grid.y || next.y > grid.y + grid.height)) next = null;
+      }
+    }
+    if (disposed || (lastLabel?.name === next?.name && lastLabel?.color === next?.color &&
+        lastLabel?.x === next?.x && lastLabel?.y === next?.y)) return;
+    lastLabel = next;
+    ports.onOverlayLabel?.(next);
+  }
+
   function publish() {
     if (!disposed) ports.onView(model.view(activeIndex));
   }
-  function hideTooltip() {
+  function hideTooltip(keepOverlayPointer = false) {
+    if (!keepOverlayPointer) updateOverlayLabel();
     clearTimeout(tooltipTimer);
     tooltipTimer = undefined;
     tooltipVisible = false;
@@ -319,6 +366,8 @@ export function createStockChartController(
   function mousemove(event: { offsetX: number; offsetY: number }) {
     if (disposed || !chart || !props.interactive) return;
     rangeDragMove(event);
+    if (props.overlays.length && !pointerHeld)
+      updateOverlayLabel({ offsetX: event.offsetX, offsetY: event.offsetY });
     // 鼠标一动，十字光标交还给 ECharts 跟随指针。
     keyboardCursorTime = null;
     if (activeTooltipHide && activeTooltipHide !== hideTooltip)
@@ -451,6 +500,7 @@ export function createStockChartController(
   }
   function pointerHold() {
     pointerHeld = true;
+    updateOverlayLabel();
   }
   // 松手可能落在图外，所以监听 window；按着期间合并过才补一次整体重绘。
   function pointerRelease() {
@@ -490,6 +540,8 @@ export function createStockChartController(
     props = { ...props, candleZoomRange: candleWindow };
     // 先保存用户窗口，再更新刻度；后续指标、主题和尺寸重绘使用同一窗口。
     model = createStockChartModel(props, text, geometry);
+    projected = undefined;
+    updateOverlayLabel();
     chart?.setOption(model.zoomAxisPatch({ start, end }), { lazyUpdate: true });
     ports.onZoom?.(candleWindow);
     checkReachStart(model.candleWindowOf(candleWindow));
@@ -514,6 +566,8 @@ export function createStockChartController(
       if (merge) mergedWhileHeld = true;
       renderedShape = shape;
       chart.setOption(option, { notMerge: !merge, lazyUpdate: false });
+      projected = undefined;
+      if (hoverPoint) updateOverlayLabel(hoverPoint);
       // 紧凑图使用手动 showTip；实时重绘会收起浮层，按最后指针位置恢复，离开后不再补弹。
       if (props.compact && tooltipVisible && tooltipPoint)
         chart.dispatchAction({ type: "showTip", ...tooltipPoint });
@@ -647,22 +701,21 @@ export function createStockChartController(
       text = nextText;
       if (sameInput && sameText) return;
       // 换股票、换周期（含分时天数）时清掉区间统计；实时行情与补页只改数据，选区按时间跟着走。
-      if (
-        rangeSelection &&
-        (resolved.detailName !== props.detailName ||
-          resolved.description !== props.description ||
-          resolved.candleInterval !== props.candleInterval ||
-          resolved.intradayDays !== props.intradayDays ||
-          resolved.series.kind !== props.series.kind)
-      ) {
+      const sameChart = resolved.detailName === props.detailName &&
+        resolved.description === props.description &&
+        resolved.candleInterval === props.candleInterval &&
+        resolved.intradayDays === props.intradayDays &&
+        resolved.series.kind === props.series.kind;
+      if (rangeSelection && !sameChart) {
         rangeSelection = null;
         rangeCardOpen = false;
       }
-      props = resolved;
       if (reset) {
         activeIndex = null;
-        hideTooltip();
+        // 轮询也会替换叠加数据，清十字线时保留鼠标位置，重绘后按新走势重新命中。
+        hideTooltip(sameChart && resolved.interactive && resolved.overlays.length > 0);
       }
+      props = resolved;
       render();
       if (disposed) return;
       if (rangeChanged && !zoomChanged) ports.onZoom?.(null);

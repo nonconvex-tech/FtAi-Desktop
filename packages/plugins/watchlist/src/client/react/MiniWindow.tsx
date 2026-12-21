@@ -221,6 +221,7 @@ function MiniQuotes({
       items: value.items,
       groups: value.groups,
       miniSort: value.miniSort,
+      pins: value.pins,
       loading: value.loading,
       loaded: value.loaded,
       error: value.error,
@@ -248,9 +249,9 @@ function MiniQuotes({
     () =>
       sortWatchlistItems(
         group ? watchlistGroupItems(state.items, group) : state.items,
-        state.miniSort,
+        state.miniSort, locale, state.pins,
       ),
-    [state.items, group, state.miniSort],
+    [state.items, group, state.miniSort, locale, state.pins],
   );
   const ready = !!accountKey && state.account === accountKey;
   const openInMain = useOpenInMain();
@@ -546,6 +547,7 @@ function IndexBar() {
   const messages = useMessages(),
     { t } = messages;
   const { runtime } = useEnvironment();
+  const openInMain = useOpenInMain();
   const symbols = useRuntimeSelector((state) => state.miniIndices);
   const { formatClose, formatChangeRate } = createWatchlistFormat(messages);
   const { infos } = useMarketQuotes(symbols);
@@ -597,6 +599,10 @@ function IndexBar() {
               aria-expanded={picking === slot}
               data-mini-index-slot={slot}
               onClick={() => setPicking((value) => (value === slot ? null : slot))}
+              onDoubleClick={() => {
+                finish(false);
+                openInMain(symbol, name);
+              }}
               className={`${OPENABLE} min-w-0 text-center ${picking === slot ? "bg-accent" : ""}`}
             >
               <div className="truncate text-muted-foreground">{name}</div>

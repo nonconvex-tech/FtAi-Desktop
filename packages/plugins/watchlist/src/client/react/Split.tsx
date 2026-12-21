@@ -13,9 +13,10 @@ import {
   TooltipContent,
   ColResizeHandle,
   useColResize,
+  useShellNotice,
   type ColResize,
 } from '@ftai/plugin-sdk/app'
-import { IconChevronLeft, IconChevronRight } from "@tabler/icons-react";
+import { IconChevronLeft, IconChevronRight, IconRotate } from "@tabler/icons-react";
 import {
   resolveWatchlistSplitLayout,
   WATCHLIST_RIGHT_MIN_WIDTH,
@@ -62,6 +63,41 @@ export function useSplitPanes({
       update((previous) => toggleRightPane(previous, canShowBoth)),
     openLeft: () => update((previous) => openLeftPane(previous, canShowBoth)),
   };
+}
+
+export function ResetButton({ label, enabled, reset, restored }: {
+  restored: string;
+  label: string;
+  enabled: boolean;
+  reset(): (() => void) | undefined;
+}) {
+  const { t } = useMessages();
+  const { showNotice } = useShellNotice();
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label={label}
+          aria-disabled={!enabled}
+          className="aria-disabled:opacity-50"
+          onClick={() => {
+            if (!enabled) return;
+            const undo = reset();
+            if (!undo) return;
+            showNotice("success", restored, {
+              page: true,
+              actions: [{ label: t("presets.undo"), onClick: undo }],
+            });
+          }}
+        >
+          <IconRotate className="rotate-180" aria-hidden="true" />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">{label}</TooltipContent>
+    </Tooltip>
+  );
 }
 
 /**
@@ -157,7 +193,7 @@ export function Split({
   minimum?: number;
   rightMinimum?: number;
   sizeKey: SplitPanelKey;
-  /** 未手动拖拽时，主分栏按左区固定目标宽度分配，其他分栏用默认比例。 */
+  /** 未手动拖拽时，自选主分栏与行情分栏按左区目标宽度分配，其他分栏用默认比例。 */
   defaultLeftWidth?: number | undefined;
   defaultRatio?: number;
   panes?: SplitPanes;
@@ -170,8 +206,13 @@ export function Split({
   rightClassName?: string;
 }) {
   const { ref, width } = useSize<HTMLDivElement>();
-  const available = Math.max(0, width - WATCHLIST_SPLIT_GUTTER_WIDTH),
-    enough = available > 0 && available >= minimum + rightMinimum;
+  const panel = usePanelSize(sizeKey);
+  const available = Math.max(0, width - WATCHLIST_SPLIT_GUTTER_WIDTH);
+  // 两区放不下时先收起右区，避免默认列表截断现价。手动拖过后继续按原有最小宽度适配。
+  const requiredLeft = panel.size === undefined && defaultLeftWidth !== undefined
+    ? Math.max(minimum, defaultLeftWidth)
+    : minimum;
+  const enough = available > 0 && available >= requiredLeft + rightMinimum;
   const { panes, toggleRight, openLeft } = useSplitPanes({
     contentWidth: available,
     canShowBoth: enough,
@@ -179,7 +220,6 @@ export function Split({
     ...(controlledPanes ? { value: controlledPanes } : {}),
     ...(onPanesChange ? { onChange: onPanesChange } : {}),
   });
-  const panel = usePanelSize(sizeKey);
   const effectiveRatio = panel.size ?? (
     defaultLeftWidth !== undefined && available > 0
       ? Math.max(0, (available - defaultLeftWidth) / available)

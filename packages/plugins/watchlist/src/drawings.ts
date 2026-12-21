@@ -11,6 +11,10 @@ export type { StockChartDrawing } from './types.ts'
 export const DRAWING_LIMITS = { perSymbol: 200, textLength: 200 } as const
 export const DRAWING_POINT_COUNTS = {
   horizontalLine: 1,
+  verticalLine: 1,
+  arrowSegment: 2,
+  triangle: 3,
+  ellipse: 2,
   ray: 2,
   segment: 2,
   straightLine: 2,

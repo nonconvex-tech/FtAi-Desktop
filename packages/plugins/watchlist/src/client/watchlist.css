@@ -18,7 +18,7 @@
   --watchlist-toolbar-control-size: 28px;
   --watchlist-toolbar-search-icon-width: var(--watchlist-toolbar-control-size);
   --watchlist-group-bar-height: 32px;
-  /* 自选列表左内距：并入代码列宽（见 WATCHLIST_BASE_COLUMN_WIDTHS），随 sticky 列固定。 */
+  /* 自选列表左内距由首列承担（勾选、序号或代码列），随 sticky 列固定。 */
   --watchlist-list-inset: 12px;
   --watchlist-column-resize-hit: 8px;
   /* 表格层级：拖动列 < 固定列 < 冻结表头 < 拖动表头 < 固定列表头，固定列盖住横向滚动内容，表头盖住滚上来的行。 */
@@ -59,9 +59,9 @@
   /* 涨跌幅热力整列同时铺色/褪色，短过渡让整列像一层叠上去而不是逐格闪现；只用于热力，不放宽给普通 hover。 */
   --watchlist-heat-transition: 150ms ease-out;
   --watchlist-split-track-width: 1px;
-  --watchlist-list-panel-default-height: 20rem;
-  --watchlist-list-panel-min-height: 16rem;
-  --watchlist-list-panel-max-height: 60vh;
+  --watchlist-list-panel-default-height: 60%;
+  --watchlist-list-panel-min-height: 240px;
+  --watchlist-list-panel-max-height: 75%;
   --watchlist-list-panel-gutter-height: 0.5rem;
   --watchlist-detail-left-min-width: 28.125rem;
   /* 右区键值网格单元最小宽度：放得下「流通市值 881.38亿」这类最长标签加长数值。 */
@@ -251,11 +251,6 @@
 
 .watchlist-depth-bar.is-bid {
   background: var(--watchlist-depth-bid-bar);
-}
-
-/* 净利润/营收柱图微圆角顶帽 */
-.watchlist-profit-bar {
-  border-radius: 4px 4px 0 0;
 }
 
 /* 个股详情底部指标 Dock */

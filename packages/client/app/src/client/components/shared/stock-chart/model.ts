@@ -306,16 +306,16 @@ export function createStockChartModel(
     () =>
       props.detail && !props.compact && props.series.kind === "candlesticks",
   );
-  // tooltip、价格轴与指标读数：至少按品种位数（ETF 三位），复权价等算出来的值最多到四位。
-  const priceFormatter = memo(
+  // 指标可能小于最小报价单位，保留原有的额外精度，不能随价格一起舍入。
+  const indicatorFormatter = memo(
     () =>
       new Intl.NumberFormat(locale, {
         minimumFractionDigits: props.pricePrecision,
         maximumFractionDigits: Math.max(4, props.pricePrecision),
       }),
   );
-  // Header 的价格与分时参考系的价格刻度固定按品种位数，独立于 tooltip 的价格精度。
-  const headerPriceFormatter = memo(
+  // 价格在摘要、刻度、十字光标和浮层都按品种位数显示，不改变计算使用的原值。
+  const priceFormatter = memo(
     () =>
       new Intl.NumberFormat(locale, {
         minimumFractionDigits: props.pricePrecision,
@@ -666,7 +666,7 @@ export function createStockChartModel(
   ): string {
     if (!value || !value.isFinite()) return t("stockChart.header.placeholder");
     return (
-      compact ? headerCompactFormatter() : headerPriceFormatter()
+      compact ? headerCompactFormatter() : priceFormatter()
     ).format(value.toNumber());
   }
 
@@ -841,8 +841,23 @@ export function createStockChartModel(
         color: lineColorVar(line.indicator, line.line),
       },
     }));
-    const summaryItems = dedicatedCandlestickDetail()
-      ? [
+      // 详情与紧凑多图共用周期和复权标签。
+      const periodItems: DetailHeaderItem[] = [
+        ...(props.detailPeriod
+          ? [headerItem(undefined, props.detailPeriod, "font-medium text-foreground")]
+          : []),
+        ...(props.detailAdjust
+          ? [
+              headerItem(
+                undefined,
+                t(`stockChart.header.adjust.${props.detailAdjust}`),
+                "text-muted-foreground",
+              ),
+            ]
+          : []),
+      ];
+      if (dedicatedCandlestickDetail()) {
+        const summaryItems = [
           headerItem(
             t("stockChart.header.candleLabels.close"),
             formatHeaderDecimal(candle.close),
@@ -885,44 +900,7 @@ export function createStockChartModel(
             t("stockChart.header.candleLabels.turnover"),
             formatHeaderDecimal(candle.turnover, true),
           ),
-        ]
-      : [
-          headerItem(
-            t("stockChart.header.labels.close"),
-            formatHeaderDecimal(candle.close),
-            movement,
-          ),
-          headerItem(t("stockChart.header.labels.amplitude"), change, movement),
-          headerItem(
-            t("stockChart.header.labels.volume"),
-            formatHeaderDecimal(candle.volume, true),
-          ),
-          headerItem(
-            t("stockChart.header.labels.turnoverRate"),
-            formatTurnoverRate(candle.volume),
-          ),
-          headerItem(
-            t("stockChart.header.labels.turnover"),
-            formatHeaderDecimal(candle.turnover, true),
-          ),
         ];
-      // 详情 K 线头部按收/幅/开/高/低/均/量/换/振/额可换行排布，避免窄屏在数字中间硬切；
-      // 紧凑多图（四周期格/六宫格/行情分栏）采用单行「周期 + 复权 + 收 + 幅 + 日期」，保持克制清晰、不加底色胶囊。
-      const periodItems: DetailHeaderItem[] = [
-        ...(props.detailPeriod
-          ? [headerItem(undefined, props.detailPeriod, "font-medium text-foreground")]
-          : []),
-        ...(props.detailAdjust
-          ? [
-              headerItem(
-                undefined,
-                t(`stockChart.header.adjust.${props.detailAdjust}`),
-                "text-muted-foreground",
-              ),
-            ]
-          : []),
-      ];
-      if (dedicatedCandlestickDetail()) {
         return {
           mainIndicatorInfoKey:
             indicators.length > 0
@@ -948,50 +926,45 @@ export function createStockChartModel(
           ],
         };
       }
-      const compactSecondRow: DetailHeaderItem[] = [
-        ...(props.gridNavigation
-          ? [
-              headerItem(
-                undefined,
-                props.detailName || props.description,
-                "font-semibold text-foreground",
-              ),
-            ]
-          : []),
-        ...overlayHeaderItems(index),
-        ...indicators,
-      ];
+      // 六宫格给名称独留一行。窄格把日期移到名称下方，极窄时周期和复权也随日期下移，
+      // 优先保留同一根 K 线的收盘价、涨跌幅和换手率。各项仍允许整体折行，兼容长数值和英文。
+      const grid = props.gridNavigation;
+      const width = geometry.container?.clientWidth ?? 0;
+      const moveDate = grid && width < 360;
+      const movePeriod = grid && width < 280;
+      const date = headerItem(
+        undefined,
+        candleTimeFormatter().format(candle.closeTimeMillis),
+        "text-muted-foreground",
+      );
+      const rows: DetailHeaderRow[] = [{
+        wrap: grid,
+        items: [
+          ...(movePeriod ? [] : periodItems),
+          headerItem(undefined, formatHeaderDecimal(candle.close), `font-semibold ${movement}`),
+          headerItem(undefined, formatHeaderPercent(changePercent), movement),
+        ],
+      }];
+      if (grid) {
+        rows[0]!.items.push(headerItem(
+          t("stockChart.header.labels.turnoverRate"),
+          formatTurnoverRate(candle.volume),
+        ));
+        rows.push({
+          wrap: true,
+          items: [headerItem(undefined, props.detailName || props.description, "font-semibold text-foreground")],
+        });
+      }
+      if (moveDate) rows.push({ wrap: true, items: [...(movePeriod ? periodItems : []), date] });
+      else rows[0]!.items.push(date);
+      const extraItems = [...overlayHeaderItems(index), ...indicators];
+      if (extraItems.length) rows.push({ wrap: true, items: extraItems });
       return {
         mainIndicatorInfoKey:
           indicators.length > 0
             ? mainIndicatorInfoKey(indicatorData().overlays[0]!) ?? undefined
             : undefined,
-        rows: [
-          {
-            wrap: false,
-            items: [
-              ...periodItems,
-              headerItem(
-                undefined,
-                formatHeaderDecimal(candle.close),
-                `font-semibold ${movement}`,
-              ),
-              headerItem(
-                undefined,
-                formatHeaderPercent(changePercent),
-                movement,
-              ),
-              headerItem(
-                undefined,
-                candleTimeFormatter().format(candle.closeTimeMillis),
-                "text-muted-foreground",
-              ),
-            ],
-          },
-          ...(compactSecondRow.length > 0
-            ? [{ wrap: true, items: compactSecondRow }]
-            : []),
-        ],
+        rows,
       };
   };
 
@@ -1559,9 +1532,9 @@ export function createStockChartModel(
                         )
                       : candleTimeFormatter().format(numericValue);
                   }
-                  return axisIndex === 1
-                    ? compactFormatter().format(numericValue)
-                    : priceFormatter().format(numericValue);
+                  if (axisIndex === 1) return compactFormatter().format(numericValue);
+                  const formatter = (axisIndex ?? 0) === 0 ? priceFormatter() : indicatorFormatter();
+                  return formatter.format(numericValue);
                 },
               },
               link: [{ xAxisIndex: "all" }],
@@ -1692,7 +1665,7 @@ export function createStockChartModel(
   });
   /**
    * 叠加序列：细折线与均线同宽（撞色时靠图例的品种名称区分）；K 线可改画单色 K 线（涨空心、跌实心，同花顺画法），分时只有折线。
-   * 价格轴上不挂品种标签（同花顺也没有），名称与涨跌幅看图例。
+   * 线尾简称由外壳悬停时覆盖在轴上，不改变网格和价格轴范围。
    */
   function comparisonSeries(
     xValues: readonly number[] | null,
@@ -2042,7 +2015,7 @@ export function createStockChartModel(
             // 刻度由偏离量四等分得到，会出现 293.585 这类多余小数，固定按品种位数（A 股两位、ETF 三位）。
             formatter: (value: number) =>
               frameLabel(
-                headerPriceFormatter().format(value),
+                priceFormatter().format(value),
                 value - frame.previousClose,
               ),
           },
@@ -2199,7 +2172,7 @@ export function createStockChartModel(
           // 首尾标签收进网格内：左侧上方紧挨 MACD 头部，居中对齐会与头部文字重叠。
           verticalAlignMaxLabel: "top" as const,
           verticalAlignMinLabel: "bottom" as const,
-          formatter: (value: number) => priceFormatter().format(value),
+          formatter: (value: number) => indicatorFormatter().format(value),
         },
         splitLine: {
           show: !props.compact && !data.loading,
@@ -2253,7 +2226,7 @@ export function createStockChartModel(
                     indicatorLabel(line),
                     (isVolumePane(line.indicator)
                       ? compactFormatter()
-                      : priceFormatter()
+                      : indicatorFormatter()
                     ).format(value),
                   ] as const,
                 ];
@@ -2832,7 +2805,7 @@ export function createStockChartModel(
               }
             : {}),
           formatter: (value: number) =>
-            (isAmount ? compactFormatter() : priceFormatter()).format(value),
+            (isAmount ? compactFormatter() : indicatorFormatter()).format(value),
         },
         splitNumber: paneSplitNumber,
         splitLine: {
@@ -2867,7 +2840,7 @@ export function createStockChartModel(
           const value = line.values[candleIndex];
           return value === null || value === undefined
             ? []
-            : [[indicatorLabel(line), priceFormatter().format(value)] as const];
+            : [[indicatorLabel(line), indicatorFormatter().format(value)] as const];
         });
         return tooltipHtml(
           candleTooltipFormatter().format(timestamp),
@@ -3369,6 +3342,7 @@ export function createStockChartModel(
             ? intradayOption()
             : candlestickOption(),
       ),
+    overlayLines,
     axisPointerDataIndex,
     candleZoomEnabled,
     rangeStatsEnabled,

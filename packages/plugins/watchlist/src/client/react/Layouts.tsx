@@ -54,7 +54,7 @@ import { DeleteMenu } from "./DeleteMenu.tsx";
 import { ChartOverlayMenu } from "./Overlays.tsx";
 import { SortHeader, sortCellClick } from "./SortHeader.tsx";
 import { Chart } from "./Charts.tsx";
-import { QuoteHeader, QuotePanel } from "./Quote.tsx";
+import { QuoteHeader, QuotePanel, presetQuoteLayout } from "./Quote.tsx";
 import { Spinner } from "./status.tsx";
 import {
   CandleAdjustMenu,
@@ -138,7 +138,7 @@ export function Grid({
   // 六宫格各格显示价格，条目变了要跟着画；只取这几项，其余字段（报价表、小图等）变化不重渲染。
   const state = useRuntimeSelector(
       (value) => ({
-        visibleItems: value.visibleItems,
+        visibleItems: value.sortedItems,
         loading: value.loading,
         error: value.error,
       }),
@@ -151,7 +151,7 @@ export function Grid({
     [index, setIndex] = useState(0),
     [focused, setFocused] = useState(false),
     wheel = useRef(0);
-  // 六宫格的股票集合、页码与焦点翻页范围都只取当前分组，组内按加入顺序、不随表头排序。
+  // 自选六宫格跟随当前分组和列表排序。行情刷新重排时焦点保留在原位置，Enter 打开该格当前标的。
   const visible: readonly WatchlistGridItem[] =
     externalItems ?? state.visibleItems;
   const interval = externalInterval ?? view.gridInterval;
@@ -554,16 +554,18 @@ export function BottomPanel({
     );
   // 左图与盘口共享同一份基础/补充行情，换手率等头部字段使用相同股本，不额外请求。
   const security = useSecurity(item?.symbol ?? "");
-  const clamp = (value: number) => {
-    if (!root.current) return value;
+  // 父容器只包含表格与底栏，和 CSS 百分比高度共用同一个基准。
+  function resize(height: number, save: (ratio: number) => void) {
+    const available = root.current?.parentElement?.clientHeight;
+    if (!root.current || !available) return;
     const style = getComputedStyle(root.current);
-    return Math.round(
-      Math.min(
-        parseFloat(style.maxHeight),
-        Math.max(parseFloat(style.minHeight), value),
-      ),
-    );
-  };
+    // 百分比上限的计算样式仍可能是 "75%"，先换成像素再限制拖动和键盘步进。
+    const maximum = style.maxHeight.endsWith("%")
+      ? available * (parseFloat(style.maxHeight) / 100)
+      : parseFloat(style.maxHeight);
+    const visible = Math.max(parseFloat(style.minHeight), Math.min(maximum, height));
+    if (visible < available) save(visible / available);
+  }
   function stop() {
     const own = drag.current;
     if (own?.el.hasPointerCapture(own.id)) own.el.releasePointerCapture(own.id);
@@ -583,7 +585,8 @@ export function BottomPanel({
         panel.size === undefined
           ? undefined
           : ({
-              "--watchlist-list-panel-height": panel.size + "px",
+              "--watchlist-list-panel-height":
+                panel.size < 1 ? panel.size * 100 + "%" : panel.size + "px",
             } as CSSProperties)
       }
     >
@@ -594,7 +597,9 @@ export function BottomPanel({
             role="separator"
             tabIndex={0}
             aria-orientation="horizontal"
-            aria-valuenow={panel.size}
+            aria-valuenow={
+              panel.size !== undefined && panel.size < 1 ? Math.round(panel.size * 100) : undefined
+            }
             aria-label={t("bottomPanel.resize")}
             onPointerDown={(event) => {
               if (event.button || !root.current) return;
@@ -611,7 +616,7 @@ export function BottomPanel({
             onPointerMove={(event) => {
               const own = drag.current;
               if (own && own.id === event.pointerId)
-                panel.resize(clamp(own.height - (event.clientY - own.y)));
+                resize(own.height - (event.clientY - own.y), panel.resize);
             }}
             onPointerUp={stop}
             onPointerCancel={stop}
@@ -621,7 +626,7 @@ export function BottomPanel({
               event.preventDefault();
               // 小窗口可能已把上次保存的高度压低，按键从当前可见高度起算。
               const current = root.current!.getBoundingClientRect().height;
-              panel.commit(clamp(current + (event.key === "ArrowUp" ? 16 : -16)));
+              resize(current + (event.key === "ArrowUp" ? 16 : -16), panel.commit);
             }}
           />
         )}
@@ -692,7 +697,10 @@ export function BottomPanel({
               )}
             </div>
           </section>
-          <section className="watchlist-list-bottom-market">
+          <section
+            className="watchlist-list-bottom-market"
+            data-quote-layout={presetQuoteLayout(security.info)}
+          >
             <div className="watchlist-list-bottom-market-scroll">
               {!item && (
                 <div className="flex min-h-full items-center justify-center text-xs text-muted-foreground">

@@ -11,8 +11,9 @@ import {
   ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from '@ftai/plugin-sdk/app'
+import { isWatchlistPinned } from '../lib/watchlist-sort.ts'
 import type { WatchlistItem } from '../services/watchlist-api.ts'
-import { formatWatchlistName } from '../lib/watchlist-symbol.ts'
+import { formatWatchlistName, formatWatchlistSymbol } from '../lib/watchlist-symbol.ts'
 import { GroupNameDialog } from './GroupBar.tsx'
 import { findWatchlistItem, useEnvironment, useMessages, useRuntimeSelector } from './context.tsx'
 import { shallowEqual } from './store-selector.ts'
@@ -27,13 +28,15 @@ export function DeleteMenu({ children, onDelete, onBatchSelect, onCloseAutoFocus
   onBatchSelect?: ((item: WatchlistItem) => void) | undefined
   onCloseAutoFocus(event: Event): void
 }) {
-  const { runtime } = useEnvironment(), { t } = useMessages()
+  const { runtime, ui, logger } = useEnvironment(), { t } = useMessages()
   const [symbol, setSymbol] = useState<string | null>(null)
   // 菜单包着整张表体：只取命中行的代码与名称，报价批次不让它重渲染（重渲染会连带克隆表体）。
   const state = useRuntimeSelector(value => {
     const item = findWatchlistItem(value.items, symbol)
     return {
       symbol: item?.symbol,
+      pinned: item && isWatchlistPinned(item, value.pins),
+      pinsReady: value.pinsReady,
       name: item?.name,
       groups: value.groups,
       activeGroup: value.activeGroup,
@@ -60,6 +63,11 @@ export function DeleteMenu({ children, onDelete, onBatchSelect, onCloseAutoFocus
       if (createOpen) event.preventDefault()
       else onCloseAutoFocus(event)
     }}>
+      <ContextMenuItem disabled={!target} onSelect={() => target && void navigator.clipboard.writeText(formatWatchlistSymbol(target.symbol)).catch(error => logger.warn("copy code failed", { error }))}>{t("rowActions.copyCode")}</ContextMenuItem>
+      <ContextMenuItem disabled={!target?.name} onSelect={() => target?.name && void navigator.clipboard.writeText(target.name).catch(error => logger.warn("copy name failed", { error }))}>{t("rowActions.copyName")}</ContextMenuItem>
+      <ContextMenuItem disabled={!target} onSelect={() => { if (target) ui.open(target.symbol, target.name) }}>{t("rowActions.open")}</ContextMenuItem>
+      <ContextMenuItem disabled={!target || !state.pinsReady} onSelect={() => { if (target) runtime.setPinned(target.symbol, !state.pinned) }}>{t(state.pinned ? "rowActions.unpin" : "rowActions.pin")}</ContextMenuItem>
+      <ContextMenuSeparator />
       <ContextMenuSub>
         <ContextMenuSubTrigger disabled={!target}><IconFolderPlus />{t('groups.addTo')}</ContextMenuSubTrigger>
         <ContextMenuSubContent>

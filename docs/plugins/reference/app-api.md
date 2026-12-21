@@ -102,6 +102,7 @@ import { Button, SettingsPage, useWorkspace } from '@ftai/plugin-sdk/app'
 | `DropdownMenuTrigger`     | `asChild?`                                                               | 打开菜单的元素                                                             |
 | `DropdownMenuContent`     | `side?`、`align?`、`onCloseAutoFocus?`                                   | 菜单内容                                                                   |
 | `DropdownMenuItem`        | `disabled?`、`variant?`：`default`、`warning`、`destructive`、`onSelect?(event)` | 菜单项，`onSelect` 可以阻止默认的关闭。删除、移除用 `destructive`，需要留意的项用 `warning`，不要自己写颜色 |
+| `DropdownMenuLabel`       | `children`、`className?`                                                  | 菜单分组标题，键盘导航会跳过标题                                           |
 | `DropdownMenuRadioGroup`  | `value?`、`onValueChange?(value)`                                        | 一组单选项                                                                 |
 | `DropdownMenuRadioItem`   | `value`、`disabled?`、`onSelect?(event)`                                 | 单选项，选中时右侧显示对勾                                                  |
 | `DropdownMenuCheckboxItem` | `checked?`、`onCheckedChange?(checked)`、`disabled?`、`onSelect?(event)` | 勾选项，选中时右侧显示对勾                                                  |
@@ -278,6 +279,15 @@ interface StockChartCandle {
 | `drawingsEditable` | 默认为只读。启用后可以选中、绘制和编辑 |
 | `drawingsHidden` | 隐藏覆盖物，保留传入的列表 |
 | `drawingMagnet` | 吸附模式为 `off`、`weak`（默认）或 `strong` |
+
+KLineChart 的 `drawingTool` 支持以下线段和形状。锚点按绘制顺序传入。
+
+| 工具 | 锚点数 | 绘制方式 |
+| --- | --- | --- |
+| `verticalLine` | 1 | 经过锚点所在 K 线的竖线 |
+| `arrowSegment` | 2 | 从第一点指向第二点的箭头 |
+| `triangle` | 3 | 依次连接三个顶点并闭合 |
+| `ellipse` | 2 | 两点确定外接矩形的对角。绘制第二点时按住 Shift 可按当前屏幕比例画圆，缩放后图形仍按时间和价格锚点显示 |
 
 前端保存或校验图形时用得到的常量从 `@ftai/plugin-sdk/stock-chart` 取：`stockChartDrawingPointCounts` 是每种工具的锚点数，`stockChartDrawingLimits` 是每只标的的图形数上限与文字图形的字数上限（图表输入框按后者截断，图形数由调用方自己限制）。这个入口只有类型与常量，前端经 Vite 构建时会直接打进插件产物；**插件宿主侧产物不经 Vite 打包，运行时也不携带 `@ftai/plugin-sdk`，宿主侧代码只能从中做 `import type`，不要在运行时导入常量值**。画线的类型同时也从 `@ftai/plugin-sdk/app` 导出。
 

@@ -3,7 +3,14 @@ import type { WatchlistMessages } from './zh-CN.ts'
 const enUS = {
   drawings: {
     toolbar: "Drawing tools",
+    more: 'More drawing tools',
+    lines: 'Lines',
+    shapes: 'Shapes',
     tools: {
+      verticalLine: 'Vertical line',
+      arrowSegment: 'Arrow segment',
+      triangle: 'Triangle',
+      ellipse: 'Ellipse',
       horizontalLine: "Horizontal line",
       ray: "Ray",
       segment: "Segment",
@@ -37,6 +44,13 @@ const enUS = {
   navLabel: 'Watchlist',
   columnInteraction: { resize: 'Resize {name} column' },
   sort: { toggle: 'Sort by {name}' },
+  rowActions: {
+    copyCode: 'Copy code',
+    copyName: 'Copy name',
+    open: 'Open details',
+    pin: 'Pin to top',
+    unpin: 'Unpin',
+  },
   deletion: {
     action: 'Remove from watchlist',
     title: 'Remove from watchlist',
@@ -200,6 +214,11 @@ const enUS = {
     },
   },
   presets: {
+    resetList: 'Reset watchlist settings',
+    listRestored: 'Watchlist settings reset',
+    resetPanels: 'Reset panel sizes for all preset layouts',
+    panelsRestored: 'Default panel sizes restored',
+    undo: 'Undo',
     menu: 'Preset',
     primary: 'Primary split',
     list: 'List',
@@ -390,6 +409,7 @@ const enUS = {
       kline: '{name} {interval} chart',
     },
     aside: {
+      resetSplit: "Reset chart and information panel widths for all details",
       label: 'Profile for {name} ({symbol})',
       introduction: 'Company profile',
       dividends: 'Dividends',
@@ -469,12 +489,22 @@ const enUS = {
         marginableNo: 'No',
       },
       reportType: {
+        halfYear: 'H1',
         q1: 'Q1 report',
         h1: 'Interim report',
         q3: 'Q3 report',
         annual: 'Annual report',
       },
       report: {
+        yoy: 'YoY {percent}',
+        unit: 'Unit: {unit}',
+        year: 'Year',
+        collapse: 'Collapse',
+        until: 'Through',
+        undisclosed: 'Pending',
+        trillions: 'CNY tn',
+        hundredMillions: 'CNY 100M',
+        tenThousands: 'CNY 10K',
         period: 'Period',
         revenue: 'Revenue',
         netProfit: 'Net profit',

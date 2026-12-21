@@ -18,7 +18,7 @@ import {
   type LayoutCharts,
 } from "./Layouts.tsx";
 import { QuadDetail, MarketDetail, Detail, INTERVALS } from "./Detail.tsx";
-import { Split } from "./Split.tsx";
+import { Split, ResetButton } from "./Split.tsx";
 import { MarketView } from "./Market.tsx";
 import { DeleteMenu } from "./DeleteMenu.tsx";
 import { ColumnPicker } from "./ColumnPicker.tsx";
@@ -88,14 +88,14 @@ import {
   IconPictureInPicture,
 } from "@tabler/icons-react";
 import {
-  WATCHLIST_PRIMARY_SPLIT_DEFAULT_LEFT_WIDTH,
-  WATCHLIST_PRIMARY_SPLIT_LEFT_MIN_WIDTH,
+  WATCHLIST_SPLIT_LIST_WIDTH,
   WATCHLIST_QUAD_MIN_WIDTH,
   WATCHLIST_RIGHT_MIN_WIDTH,
 } from "../components/watchlist-layout.ts";
 import { createWatchlistColumns } from "../lib/watchlist-columns.ts";
 import {
   defaultListColumnConfig,
+  hasCustomListColumns,
   listColumns,
   setListColumnHidden,
   updateListColumnLayout,
@@ -145,6 +145,8 @@ function columnSortKey(column: ListColumn): WatchlistSortKey | null {
  * 批量管理的勾选列宽：首列另有 `--watchlist-list-inset` 与 5px 的左内距（12 + 5），再放 16px 的框和 5px 右内距，取整为 40。
  */
 const SELECT_COLUMN_WIDTH = 40;
+// 普通列表的序号列还要容纳首列左内距，给中文标题和多位序号留足空间。
+const ORDINAL_COLUMN_WIDTH = 56;
 const isInterval = (value: string): value is (typeof INTERVALS)[number] =>
   (INTERVALS as readonly string[]).includes(value);
 /** 列表行只需要代码与名称：顺序或名称变了才重渲染整张表，报价变化由各行自己订阅。 */
@@ -543,10 +545,12 @@ export function createView(env: Environment) {
     // 视口卸下时 connect(null) 断开观察器，各行卸下时自己撤销登记，不另设释放。
     const [visibility] = useState(createRowVisibility);
     // 列表可视区宽度只给空态提示定宽；可视区随预设与账号切换挂卸，用回调 ref 跟着元素观察。
+    const [scrolledRight, setScrolledRight] = useState(false);
     const [viewportWidth, setViewportWidth] = useState(0),
       viewportObserver = useRef<ResizeObserver>();
     const viewportRef = useCallback((el: HTMLDivElement | null) => {
       viewport.current = el;
+      setScrolledRight(!!el?.scrollLeft);
       visibility.connect(el);
       viewportObserver.current?.disconnect();
       viewportObserver.current = undefined;
@@ -559,9 +563,24 @@ export function createView(env: Environment) {
       () => state.columnConfig ?? defaultListColumnConfig(),
       [state.columnConfig],
     );
+    const resetList = () => {
+      const el = viewport.current;
+      const left = el?.scrollLeft ?? 0;
+      const undo = runtime.resetListSettings();
+      if (!undo && !left) return;
+      if (el) el.scrollLeft = 0;
+      return () => {
+        undo?.();
+        // 列恢复后再回到原来的横向位置；切换布局或再次滚动时保留新的视口。
+        if (el && left) requestAnimationFrame(() => {
+          if (viewport.current === el && !el.scrollLeft) el.scrollLeft = left;
+        });
+      };
+    };
+    const splitPreset = view.preset === "primary-split" || view.preset === "market-split";
     const columnDefinitions = useMemo(
-      () => visibleListColumns(columnConfig),
-      [columnConfig],
+      () => visibleListColumns(columnConfig, splitPreset),
+      [columnConfig, splitPreset],
     );
     const manualColumnIds = useMemo(
       () => Object.keys(columnConfig.widths),
@@ -713,16 +732,18 @@ export function createView(env: Environment) {
       showOverlay,
       messages.locale(),
     ]);
-    const selectExtra = selecting ? SELECT_COLUMN_WIDTH : 0;
-    // 列几何只随列布局版本与勾选列变：表头与各行共用一份，行的 memo 才不被每次渲染的新对象打破。
+    const numbered = view.preset === "list";
+    const ordinalLeft = selecting ? SELECT_COLUMN_WIDTH : 0;
+    const leadingWidth = ordinalLeft + (numbered ? ORDINAL_COLUMN_WIDTH : 0);
+    // 列几何只随列布局版本与前置列变：表头与各行共用一份，行的 memo 才不被每次渲染的新对象打破。
     const geometry = useMemo<ListGeometry>(() => {
       const columns = layout.columns(),
         active = layout.active();
       const style = (column: ListColumn) => {
         const value = layout.style(column);
-        // 勾选列钉在最左，原有固定列的 sticky 偏移整体右移一个勾选列宽。
-        return selectExtra && column.fixed && value["left"]
-          ? { ...value, left: `${parseFloat(value["left"]) + selectExtra}px` }
+        // 勾选列和序号列依次钉在左侧，其余固定列整体右移。
+        return leadingWidth && column.fixed && value["left"]
+          ? { ...value, left: `${parseFloat(value["left"]) + leadingWidth}px` }
           : value;
       };
       const className = (column: ListColumn) =>
@@ -743,13 +764,18 @@ export function createView(env: Environment) {
         ].join(" ");
       return {
         columns,
+        ordinalLeft,
         style: Object.fromEntries(columns.map((column) => [column.id, style(column)])),
         className: Object.fromEntries(
           columns.map((column) => [column.id, className(column)]),
         ),
         gesture: active !== null,
       };
-    }, [layout, layoutVersion, selectExtra]);
+    }, [layout, layoutVersion, leadingWidth, ordinalLeft]);
+    // 现价在默认位置时按实际列宽分配，兼容长报价自动撑宽；换序后不追到远处的现价列。
+    const splitListWidth = geometry.columns[3]?.id === "close"
+      ? geometry.columns.slice(0, 4).reduce((sum, column) => sum + layout.width(column.id), 0)
+      : WATCHLIST_SPLIT_LIST_WIDTH;
     // 行的回调引用保持稳定（只用 setState 与 ref），否则每次整页渲染都会让全部行重渲染。
     const toggleSelected = useCallback(
       (symbol: string) =>
@@ -896,6 +922,7 @@ export function createView(env: Environment) {
       <ScrollArea
         scrollbars="both"
         viewportRef={viewportRef}
+        onScroll={(event) => setScrolledRight(event.currentTarget.scrollLeft !== 0)}
         className="min-h-0 flex-1"
         viewportClassName="focus-ring"
         onKeyDown={listKey}
@@ -914,12 +941,13 @@ export function createView(env: Environment) {
             onPointerLeave={() => setHeatColumn(null)}
             className="watchlist-list-table table-fixed border-collapse text-sm"
             style={{
-              width: layout.totalWidth() + selectExtra,
-              minWidth: layout.totalWidth() + selectExtra,
+              width: layout.totalWidth() + leadingWidth,
+              minWidth: layout.totalWidth() + leadingWidth,
             }}
           >
             <colgroup>
               {selecting && <col style={{ width: SELECT_COLUMN_WIDTH }} />}
+              {numbered && <col style={{ width: ORDINAL_COLUMN_WIDTH }} />}
               {columns.map((column) => (
                 <col
                   key={column.id}
@@ -943,6 +971,7 @@ export function createView(env: Environment) {
                     />
                   </th>
                 )}
+                {numbered && <th scope="col" className="watchlist-column-cell is-fixed px-1 text-left font-medium" style={{ left: geometry.ordinalLeft }}>{t("columns.index")}</th>}
                 {columns.map((column) => (
                   <th
                     key={column.id}
@@ -1022,6 +1051,7 @@ export function createView(env: Environment) {
                         style={{ left: 0 }}
                       />
                     )}
+                    {numbered && <td />}
                     {columns.map((col) => (
                       <td
                         key={col.id}
@@ -1041,7 +1071,7 @@ export function createView(env: Environment) {
               ) : state.error ? (
                 <tr>
                   <td
-                    colSpan={columns.length + (selecting ? 1 : 0)}
+                    colSpan={columns.length + Number(selecting) + Number(numbered)}
                     className="overflow-hidden px-[5px] py-12 text-center"
                   >
                     <IconAlertCircle className="mx-auto size-8 text-destructive" />
@@ -1064,7 +1094,7 @@ export function createView(env: Environment) {
               ) : state.empty ? (
                 <tr>
                   <td
-                    colSpan={columns.length + (selecting ? 1 : 0)}
+                    colSpan={columns.length + Number(selecting) + Number(numbered)}
                     className="py-12 text-sm text-muted-foreground"
                   >
                     {/* 表格比可视区宽：提示钉在可视区左缘、按可视区宽度居中，否则会居中到滚动区外。 */}
@@ -1082,8 +1112,9 @@ export function createView(env: Environment) {
                   </td>
                 </tr>
               ) : (
-                sortedItems.map((item) => (
+                sortedItems.map((item, index) => (
                   <ListRow
+                    ordinal={numbered ? index + 1 : undefined}
                     key={item.symbol}
                     symbol={item.symbol}
                     layout={layout}
@@ -1149,6 +1180,12 @@ export function createView(env: Environment) {
                 </Tooltip>
               ))}
               </div>
+              <ResetButton
+                label={t("presets.resetPanels")}
+                restored={t("presets.panelsRestored")}
+                enabled={ui.canResetPresetPanels()}
+                reset={ui.resetPresetPanels}
+              />
               <span aria-hidden="true" className="watchlist-toolbar-divider" />
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -1178,6 +1215,12 @@ export function createView(env: Environment) {
                   }
                 />
               )}
+              <ResetButton
+                label={t("presets.resetList")}
+                restored={t("presets.listRestored")}
+                enabled={state.sort !== null || hasCustomListColumns(state.columnConfig) || scrolledRight}
+                reset={resetList}
+              />
             </div>
             <div className="ml-auto flex shrink-0 items-center gap-1">
               {view.preset === "six-grid" && (
@@ -1367,60 +1410,45 @@ export function createView(env: Environment) {
           />
         ) : view.preset === "six-grid" ? (
           <Grid {...chartProps} />
-        ) : view.preset === "multi-column" ? (
-          <>
-            <MultiColumn
-              onDelete={(item, focus) => {
-                deleteTrigger.current = focus;
-                setTarget({
-                  symbol: item.symbol,
-                  name: formatWatchlistName(item.name),
-                });
-              }}
-              onMenuCloseAutoFocus={(event) => {
-                if (target) event.preventDefault();
-              }}
-            />
+        ) : view.preset === "multi-column" || view.preset === "list" ? (
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            {view.preset === "multi-column" ? (
+              <MultiColumn
+                onDelete={(item, focus) => {
+                  deleteTrigger.current = focus;
+                  setTarget({
+                    symbol: item.symbol,
+                    name: formatWatchlistName(item.name),
+                  });
+                }}
+                onMenuCloseAutoFocus={(event) => {
+                  if (target) event.preventDefault();
+                }}
+              />
+            ) : (
+              <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+                {listTable}
+              </div>
+            )}
             <BottomPanel
-              key="multi-column"
+              key={view.preset}
               {...chartProps}
               open={panelOpen}
               setOpen={setPanelOpen}
               sizeKey={view.preset}
             />
-          </>
-        ) : view.preset === "list" ? (
-          <>
-            <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-              {listTable}
-            </div>
-            <BottomPanel
-              key="list"
-              {...chartProps}
-              open={panelOpen}
-              setOpen={setPanelOpen}
-              sizeKey={view.preset}
-            />
-          </>
+          </div>
         ) : (
           <Split
             left={listTable}
-            minimum={
-              view.preset === "primary-split"
-                ? Math.max(layout.fixedWidth(), WATCHLIST_PRIMARY_SPLIT_LEFT_MIN_WIDTH)
-                : layout.fixedWidth()
-            }
+            minimum={layout.fixedWidth()}
             rightMinimum={
               view.preset === "primary-split"
                 ? WATCHLIST_QUAD_MIN_WIDTH
                 : WATCHLIST_RIGHT_MIN_WIDTH
             }
             sizeKey={view.preset}
-            defaultLeftWidth={
-              view.preset === "primary-split"
-                ? WATCHLIST_PRIMARY_SPLIT_DEFAULT_LEFT_WIDTH
-                : undefined
-            }
+            defaultLeftWidth={splitListWidth + leadingWidth}
             panes={mainPanes}
             onPanesChange={setMainPanes}
             rightClassName="watchlist-detail-region relative isolate bg-background text-sm"

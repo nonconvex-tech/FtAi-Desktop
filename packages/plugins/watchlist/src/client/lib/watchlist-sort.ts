@@ -7,6 +7,11 @@ export type WatchlistSortKey = 'symbol' | 'name' | NumericWatchlistSortKey
 export type WatchlistSort = { key: WatchlistSortKey; direction: 'desc' | 'asc' }
 export type WatchlistLocale = 'zh-CN' | 'en-US'
 
+/** 账号偏好可显式取消置顶，只有未设置时才沿用列表返回的状态。 */
+export function isWatchlistPinned(item: Pick<WatchlistItem, 'symbol' | 'pinned'>, pins: Readonly<Record<string, boolean>>): boolean {
+  return pins[item.symbol] ?? item.pinned
+}
+
 function compareCode(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0
 }
@@ -28,8 +33,9 @@ export function nextWatchlistSort<K extends string = WatchlistSortKey>(
  * 只排给定的这批条目，返回新数组，不动原数组（自选分组等子集同样适用）。
  * 缺值（停牌、未返回）无论升降都排在末尾；数值或文本相同保持原顺序（Array.prototype.sort 稳定）。
  */
-export function sortWatchlistItems<T extends WatchlistItem>(items: readonly T[], sort: WatchlistSort | null, locale: WatchlistLocale = 'zh-CN'): T[] {
-  if (!sort) return [...items]
+export function sortWatchlistItems<T extends WatchlistItem>(items: readonly T[], sort: WatchlistSort | null, locale: WatchlistLocale = 'zh-CN', pins: Readonly<Record<string, boolean>> = {}): T[] {
+  // 默认顺序稳定地把置顶标的移到前面；主动排序必须覆盖整个列表。
+  if (!sort) return [...items].sort((a, b) => Number(isWatchlistPinned(b, pins)) - Number(isWatchlistPinned(a, pins)))
   const sign = sort.direction === 'desc' ? -1 : 1
   if (sort.key === 'symbol' || sort.key === 'name') {
     return sortWatchlistText(items, sort.key, (item) => sort.key === 'symbol' ? item.symbol : item.name, sign, locale)
@@ -67,12 +73,16 @@ function sortByNumber<T>(items: readonly T[], value: (item: T) => unknown, sign:
 }
 
 /** 相关股票、成分股表可排序的列：只排已取到的这一批（上游最多 20 只），不改变取哪些。 */
-export type RelatedSortKey = 'close' | 'change_rate'
+export type RelatedSortKey = 'name' | 'close' | 'change_rate'
 export type RelatedSort = { key: RelatedSortKey; direction: 'desc' | 'asc' }
 
-export function sortRelatedSecurities<T extends Record<RelatedSortKey, unknown>>(items: readonly T[], sort: RelatedSort | null): T[] {
+export function sortRelatedSecurities<T extends { name: string | null; close: unknown; change_rate: unknown }>(
+  items: readonly T[], sort: RelatedSort | null, locale: WatchlistLocale,
+): T[] {
   if (!sort) return [...items]
-  return sortByNumber(items, (item) => item[sort.key], sort.direction === 'desc' ? -1 : 1)
+  const sign = sort.direction === 'desc' ? -1 : 1
+  if (sort.key === 'name') return sortWatchlistText(items, 'name', (item) => item.name, sign, locale)
+  return sortByNumber(items, (item) => item[sort.key], sign)
 }
 
 /** 偏好里的值可能来自旧版本或被手改；形状不对就当没有排序。未知列名排出来与原顺序相同，不额外校验。 */

@@ -5,11 +5,12 @@ import {
   annualizedPe,
   annualReports,
   indicatorPeriods,
+  matrixReports,
   mergeIntraday,
   priorYearReport,
-  profitBars,
   range52w,
   reportPeriodLabel,
+  reportScale,
   reportType,
   toLots,
   yoy,
@@ -23,6 +24,19 @@ const report = (reporting_period: string, net_profit: string, revenue = '100'): 
 })
 
 describe('watchlist financial helpers', () => {
+  it('compares magnitudes within a period and plots losses below the same zero line', () => {
+    const scale = reportScale([-30, null, 10, 0])
+    expect(scale.length(-30)).toBe(1)
+    expect(scale.length(10)).toBeCloseTo(1 / 3)
+    expect(scale.baseline).toBe(0.75)
+    expect(scale.height(10)).toBe(0.25)
+    expect(scale.height(-30)).toBe(0.75)
+    expect(reportScale([-5, -10]).baseline).toBe(1)
+    const empty = reportScale([null, 0])
+    expect(empty.height(0)).toBe(0)
+    expect(empty.length(0)).toBe(0)
+  })
+
   it('recognises report periods and builds language-independent labels', () => {
     expect(['2025-03-31', '2025-06-30', '2025-09-30', '2025-12-31'].map(reportType))
       .toEqual(['q1', 'h1', 'q3', 'annual'])
@@ -31,6 +45,13 @@ describe('watchlist financial helpers', () => {
     expect(reportPeriodLabel('2025-03-31')).toBe('2025Q1')
     expect(reportPeriodLabel('2025-06-30')).toBe('2025H1')
     expect(reportPeriodLabel('2025-09-30')).toBe('2025Q3')
+  })
+
+  it('keeps valid matrix periods even when other reports have invalid dates', () => {
+    const annual = report('2025-12-31', '40')
+    const invalid = ['N/A', 'xxxx-12-31', '2025-05-31'].map(date => report(date, '10'))
+    expect(matrixReports([annual, ...invalid])).toEqual([annual])
+    expect(matrixReports(invalid)).toEqual([])
   })
 
   it('selects annual and prior-year reports', () => {
@@ -92,15 +113,8 @@ describe('watchlist financial helpers', () => {
       .toEqual(['2023-12-31', '2024-12-31', '2025-06-30'])
   })
 
-  it('builds five annual bars, a newer interim bar, and two forecast slots', () => {
-    const reports = [
-      report('2025-06-30', '25'),
-      ...[2024, 2023, 2022, 2021, 2020, 2019].map((year) => report(`${year}-12-31`, String(year))),
-    ]
-    const bars = profitBars(reports)
-    expect(bars.map((bar) => bar.label + bar.suffix)).toEqual(['20', '21', '22', '23', '24', '25H1', '25E', '26E'])
-    expect(bars.slice(-2).every((bar) => bar.kind === 'forecast' && bar.net_profit === null)).toBe(true)
-    expect(profitBars([report('2024-12-31', '1'), report('2024-09-30', '1')]).some((bar) => bar.kind === 'interim')).toBe(false)
-    expect(profitBars([])).toEqual([])
+  it('does not use a different reporting period or skip a missing year for growth', () => {
+    const reports = [report('2025-06-30', '25'), report('2024-03-31', '20'), report('2023-06-30', '15')]
+    expect(yoy(reports[0]!.net_profit, priorYearReport(reports, '2025-06-30')?.net_profit)).toBeNull()
   })
 })
