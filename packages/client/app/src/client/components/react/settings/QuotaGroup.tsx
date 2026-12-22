@@ -3,9 +3,12 @@ import { useStore } from "zustand";
 import { IconAlertCircle, IconRefresh } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
+import { cn } from "@/lib/utils";
 import { SettingsGroup } from "./SettingsGroup";
-import { Progress } from "@/components/react/ui/Progress";
 import { Button } from "../ui/Button";
+import { EmptyState } from "../ui/EmptyState";
+import { Fact, Facts } from "../ui/Facts";
+import { Progress } from "../ui/Progress";
 import { Spinner } from "../ui/Spinner";
 
 /** 账户页的本周期额度分组；只在登录后渲染，未登录的引导由账户行负责。 */
@@ -124,28 +127,29 @@ export function QuotaGroup() {
           {t("settings.quota.loading")}
         </div>
       ) : state.quotaError ? (
-        <div className="flex min-h-24 flex-col items-center justify-center gap-3 px-4 py-6 text-center">
-          <IconAlertCircle className="size-5 text-muted-foreground" />
-          <p role="alert" className="text-sm text-muted-foreground">
-            {t(`settings.quota.errors.${state.quotaError}`)}
-          </p>
-          {refreshButton(t("settings.quota.retry"))}
-        </div>
+        <EmptyState
+          icon={<IconAlertCircle />}
+          title={<span role="alert">{t(`settings.quota.errors.${state.quotaError}`)}</span>}
+          action={refreshButton(t("settings.quota.retry"))}
+        />
       ) : !usage ? null : (
         <>
           <div
-            className={`settings-quota-hero${usage.exhausted ? " settings-row-attention" : ""}`}
+            className={cn(
+              "flex flex-col gap-3 p-4",
+              usage.exhausted && "settings-row-attention",
+            )}
           >
-            <div className="settings-quota-top">
+            <div className="flex items-start justify-between gap-4">
               <div className="min-w-0">
-                <div className="settings-quota-label">
+                <div className="text-xs text-muted-foreground">
                   {t("settings.quota.balance.title")}
                 </div>
-                <div className="settings-quota-figures">
-                  <span className="settings-quota-number">
+                <div className="mt-1 flex flex-wrap items-baseline gap-1.5 tabular-nums">
+                  <span className="text-[1.625rem] leading-8 font-semibold tracking-tight text-foreground">
                     {credits.format(usage.availableCredits.toNumber())}
                   </span>
-                  <span className="settings-quota-total">
+                  <span className="text-xs text-muted-foreground">
                     {t("settings.quota.balance.ofGranted", {
                       credits: credits.format(usage.grantedCredits.toNumber()),
                     })}
@@ -160,40 +164,25 @@ export function QuotaGroup() {
               tone={usage.exhausted ? "danger" : ratio <= 0.15 ? "warning" : "primary"}
               label={t("settings.quota.balance.title")}
             />
-            {balance && <p className="settings-quota-caption">{balance}</p>}
+            {balance && <p className="text-xs text-muted-foreground">{balance}</p>}
           </div>
-          <div className="settings-quota-stats">
-            <div className="settings-quota-stat">
-              <span className="settings-quota-stat-label">
-                {t("settings.quota.requests.title")}
-              </span>
-              <span className="settings-quota-stat-value">
-                {t(
-                  "settings.quota.requests.value",
-                  {
-                    count: new Intl.NumberFormat(messages.locale()).format(
-                      usage.requestCount,
-                    ),
-                  },
-                  usage.requestCount,
-                )}
-              </span>
-            </div>
-            <div className="settings-quota-stat">
-              <span className="settings-quota-stat-label">
-                {t("settings.quota.period.title")}
-              </span>
-              <span className="settings-quota-stat-value">{period}</span>
-            </div>
-            <div className="settings-quota-stat">
-              <span className="settings-quota-stat-label">
-                {t("settings.quota.source.title")}
-              </span>
-              <span className="settings-quota-stat-value">
-                {t(`settings.quota.source.${source}.label`)}
-              </span>
-            </div>
-          </div>
+          <Facts>
+            <Fact label={t("settings.quota.requests.title")}>
+              {t(
+                "settings.quota.requests.value",
+                {
+                  count: new Intl.NumberFormat(messages.locale()).format(
+                    usage.requestCount,
+                  ),
+                },
+                usage.requestCount,
+              )}
+            </Fact>
+            <Fact label={t("settings.quota.period.title")}>{period}</Fact>
+            <Fact label={t("settings.quota.source.title")}>
+              {t(`settings.quota.source.${source}.label`)}
+            </Fact>
+          </Facts>
         </>
       )}
     </SettingsGroup>

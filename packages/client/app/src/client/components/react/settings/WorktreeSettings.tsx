@@ -11,6 +11,7 @@ import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { Notice } from "../ui/Notice";
+import { Placeholder } from "../ui/Placeholder";
 import { Spinner } from "../ui/Spinner";
 import { Switch } from "../ui/Switch";
 import { Confirmation } from "../capabilities/common";
@@ -141,11 +142,7 @@ export function WorktreeSettings() {
         </SettingsGroup>
       )}
       {!state.loading && !state.managed.length && (
-        <SettingsGroup variant="plain">
-          <p className="py-6 text-sm text-muted-foreground">
-            {t("settings.worktrees.empty")}
-          </p>
-        </SettingsGroup>
+        <Placeholder>{t("settings.worktrees.empty")}</Placeholder>
       )}
       {groups.map(([path, items]) => (
         <SettingsGroup

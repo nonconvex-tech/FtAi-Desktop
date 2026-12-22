@@ -1,4 +1,4 @@
-import { useEffect, type ComponentProps } from "react";
+import { useEffect } from "react";
 import { useStore } from "zustand";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
@@ -14,32 +14,13 @@ import { SettingsRow } from "./SettingsRow";
 import { InternalUserMark } from "./AccountSettings";
 import { useInternalNetworkTestUrl } from "@/lib/internal-sso-registry";
 import { Button } from "../ui/Button";
+import { Field } from "../ui/Field";
 import { Input } from "../ui/Input";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Spinner } from "../ui/Spinner";
-import { cn } from "@/lib/utils";
 
 const PROXY_MODES = ["off", "system", "manual"] as const satisfies readonly ProxyMode[];
 const PLUGIN_REGISTRIES = ["npmmirror", "npmjs"] as const satisfies readonly PluginRegistry[];
-
-/** 手动代理表单的一个字段：标签用 htmlFor 关联输入框，不再另写 aria-label。 */
-function ProxyField({
-  id,
-  label,
-  hint,
-  full,
-  ...input
-}: { label: string; hint?: string; full?: boolean; id: string } & ComponentProps<typeof Input>) {
-  return (
-    <div className={cn("settings-network-field", full && "is-full")}>
-      <label htmlFor={id} className="settings-network-field-label">
-        {label}
-      </label>
-      <Input id={id} {...input} />
-      {hint && <span className="settings-network-field-hint">{hint}</span>}
-    </div>
-  );
-}
 
 export function NetworkSettings() {
   const app = useApplication(),
@@ -113,7 +94,7 @@ export function NetworkSettings() {
           <SettingsRow
             title={t("settings.network.resolved.label")}
             action={
-              <span className="settings-network-resolved">
+              <span className="text-right text-sm tabular-nums text-muted-foreground">
                 {formatResolvedProxies(applied.resolved, t)}
               </span>
             }
@@ -132,82 +113,81 @@ export function NetworkSettings() {
           />
         )}
         {form.mode === "manual" && (
-          <div className="settings-network-form">
-            <div className="settings-network-grid">
-              <ProxyField
-                full
-                id="network-proxy-url"
-                label={t("settings.network.url.label")}
-                type="text"
-                autoComplete="off"
-                value={form.url}
-                onChange={(event) =>
-                  controller.update({ url: event.target.value })
-                }
-                placeholder={t("settings.network.url.placeholder")}
-              />
-              <ProxyField
-                id="network-proxy-username"
-                label={t("settings.network.username.label")}
-                type="text"
-                autoComplete="off"
-                value={form.username}
-                onChange={(event) =>
-                  controller.update({ username: event.target.value })
-                }
-                placeholder={t("settings.network.username.placeholder")}
-              />
-              <ProxyField
-                id="network-proxy-password"
-                label={t("settings.network.password.label")}
-                type="password"
-                autoComplete="new-password"
-                value={form.password}
-                onChange={(event) =>
-                  controller.update({ password: event.target.value })
-                }
-                placeholder={t("settings.network.password.placeholder")}
-              />
+          <div className="flex flex-col gap-4 p-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field className="sm:col-span-2" label={t("settings.network.url.label")}>
+                {(id) => (
+                  <Input
+                    id={id}
+                    autoComplete="off"
+                    value={form.url}
+                    onChange={(event) => controller.update({ url: event.target.value })}
+                    placeholder={t("settings.network.url.placeholder")}
+                  />
+                )}
+              </Field>
+              <Field label={t("settings.network.username.label")}>
+                {(id) => (
+                  <Input
+                    id={id}
+                    autoComplete="off"
+                    value={form.username}
+                    onChange={(event) => controller.update({ username: event.target.value })}
+                    placeholder={t("settings.network.username.placeholder")}
+                  />
+                )}
+              </Field>
+              <Field label={t("settings.network.password.label")}>
+                {(id) => (
+                  <Input
+                    id={id}
+                    type="password"
+                    autoComplete="new-password"
+                    value={form.password}
+                    onChange={(event) => controller.update({ password: event.target.value })}
+                    placeholder={t("settings.network.password.placeholder")}
+                  />
+                )}
+              </Field>
               {applied?.hasPassword && (
-                <div className="settings-network-field is-full">
-                  <div className="settings-network-stored-pass">
-                    <div className="min-w-0">
-                      <div className="settings-network-field-label">
-                        {t("settings.network.password.stored")}
-                      </div>
-                      <div className="settings-network-field-hint">
-                        {t("settings.network.password.clearHint")}
-                      </div>
-                    </div>
-                    <Button
-                      variant="outline"
-                      size="md"
-                      disabled={state.saving}
-                      onClick={() => {
-                        void controller.clearPassword();
-                      }}
-                    >
-                      {t("settings.network.password.clear")}
-                    </Button>
+                <div className="flex items-center justify-between gap-3 sm:col-span-2">
+                  <div className="min-w-0 text-sm font-medium">
+                    {t("settings.network.password.stored")}
+                    <p className="text-xs font-normal text-muted-foreground">
+                      {t("settings.network.password.clearHint")}
+                    </p>
                   </div>
+                  <Button
+                    variant="outline"
+                    size="md"
+                    disabled={state.saving}
+                    onClick={() => {
+                      void controller.clearPassword();
+                    }}
+                  >
+                    {t("settings.network.password.clear")}
+                  </Button>
                 </div>
               )}
-              <ProxyField
-                full
-                id="network-proxy-no-proxy"
+              <Field
+                className="sm:col-span-2"
                 label={t("settings.network.noProxy.label")}
                 hint={t("settings.network.noProxy.hint")}
-                value={form.noProxy}
-                onChange={(event) =>
-                  controller.update({ noProxy: event.target.value })
-                }
-                placeholder={t("settings.network.noProxy.placeholder")}
-              />
+              >
+                {(id) => (
+                  <Input
+                    id={id}
+                    value={form.noProxy}
+                    onChange={(event) => controller.update({ noProxy: event.target.value })}
+                    placeholder={t("settings.network.noProxy.placeholder")}
+                  />
+                )}
+              </Field>
             </div>
-            <div className="settings-network-form-footer">
-              <span className="settings-network-field-hint">
+            <div className="flex items-center justify-between gap-3 border-t border-(--settings-card-divider) pt-3">
+              <p className="text-xs text-muted-foreground">
                 {t("settings.network.saveManual.hint")}
-              </span>
+              </p>
               <Button
                 size="md"
                 disabled={saveDisabled}
@@ -226,10 +206,10 @@ export function NetworkSettings() {
         title={t("settings.network.test.group")}
         description={t("settings.network.test.urlHint")}
       >
-        <div className="settings-network-test">
-          <div className="settings-network-test-bar">
+        <div className="flex flex-col gap-3 p-4">
+          <div className="flex items-center gap-2">
             <Input
-              className="font-mono"
+              className="min-w-0 flex-1 font-mono"
               value={state.testUrl}
               onChange={(event) => controller.setTestUrl(event.target.value)}
               onKeyDown={(event) => {
@@ -253,7 +233,7 @@ export function NetworkSettings() {
               {t("settings.network.test.label")}
             </Button>
           </div>
-          <div className="settings-network-quick">
+          <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-xs text-muted-foreground">
               {t("settings.network.test.quickFill")}
             </span>
@@ -263,24 +243,25 @@ export function NetworkSettings() {
               "https://huggingface.co",
               "https://query1.finance.yahoo.com",
             ].map((url) => (
-              <button
+              <Button
                 key={url}
-                type="button"
-                className={cn(
-                  "settings-quick-fill-pill focus-ring",
-                  state.testUrl === url && "is-active",
-                )}
+                variant="outline"
+                size="xs"
+                className="font-mono"
                 onClick={() => controller.setTestUrl(url)}
               >
-                <span>{url}</span>
+                {url}
                 {internalTestUrl !== null && url === internalTestUrl && (
                   <InternalUserMark />
                 )}
-              </button>
+              </Button>
             ))}
           </div>
           {(state.testing || summary) && (
-            <div className="settings-network-result" role="status">
+            <div
+              role="status"
+              className="flex items-center gap-1.5 border-t border-(--settings-card-divider) pt-3 text-xs text-muted-foreground"
+            >
               {state.testing && <Spinner />}
               <span>
                 {state.testing ? t("settings.network.test.running") : summary}

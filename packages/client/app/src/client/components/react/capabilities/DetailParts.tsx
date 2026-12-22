@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 import { PageBack } from "../ui/PageBack";
 import { PageHeading } from "../ui/PageHeading";
 import { SurfaceCard } from "../ui/SurfaceCard";
-import { CapabilityGrid } from "./CapabilityItem";
+import { CardGrid } from "../ui/CardItem";
 
 /**
  * 详情页顶部：返回按钮在标题上方（同设置二级页），整块吸顶，读长文档时也能随时返回。
@@ -58,9 +58,9 @@ export function InfoGrid({
   children: ReactNode;
 }) {
   return (
-    <CapabilityGrid as="dl" className={className}>
+    <CardGrid as="dl" className={className}>
       {children}
-    </CapabilityGrid>
+    </CardGrid>
   );
 }
 

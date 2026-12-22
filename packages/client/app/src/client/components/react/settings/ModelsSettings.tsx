@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useStore } from "zustand";
 import {
   IconAdjustmentsHorizontal,
@@ -54,9 +54,10 @@ import {
 import type { ProviderEndpoint, ProviderProtocol } from "@/types/provider";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
-import { SettingsRow } from "./SettingsRow";
+import { RowIcon, SettingsRow } from "./SettingsRow";
 import { Badge, type BadgeTone } from "../ui/Badge";
 import { Button } from "../ui/Button";
+import { CardGrid, CardItem } from "../ui/CardItem";
 import { Checkbox } from "../ui/Checkbox";
 import {
   Dialog,
@@ -65,8 +66,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../ui/Dialog";
+import { Field } from "../ui/Field";
 import { Input } from "../ui/Input";
 import { Notice } from "../ui/Notice";
+import { Placeholder } from "../ui/Placeholder";
 import { SearchInput } from "../ui/SearchInput";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Select } from "../ui/Select";
@@ -319,31 +322,33 @@ export function ModelsSettings() {
             description={t(
               `settings.providers.catalog.groups.${group}.description`,
             )}
-            cardClassName="settings-model-grid"
+            variant="plain"
           >
-            {items.map((brand) => (
-              <ProviderTile
-                key={brand.id}
-                icon={<ProviderIcon preset={brand} />}
-                title={t(`settings.providers.brands.${brand.id}.name`)}
-                description={t(`settings.providers.brands.${brand.id}.description`)}
-                onClick={() =>
-                  shell.setSettingsDetail(
-                    newProviderDetail(
-                      defaultBrandPreset(brand, preferredRegion, connected),
-                    ),
-                  )
-                }
-              />
-            ))}
-            {includeCustom && (
-              <ProviderTile
-                icon={<ProviderIcon preset={null} />}
-                title={t("settings.providers.catalog.customTitle")}
-                description={t("settings.providers.catalog.customDescription")}
-                onClick={() => shell.setSettingsDetail(newProviderDetail(null))}
-              />
-            )}
+            <CardGrid>
+              {items.map((brand) => (
+                <ProviderTile
+                  key={brand.id}
+                  icon={<ProviderIcon preset={brand} />}
+                  title={t(`settings.providers.brands.${brand.id}.name`)}
+                  description={t(`settings.providers.brands.${brand.id}.description`)}
+                  onOpen={() =>
+                    shell.setSettingsDetail(
+                      newProviderDetail(
+                        defaultBrandPreset(brand, preferredRegion, connected),
+                      ),
+                    )
+                  }
+                />
+              ))}
+              {includeCustom && (
+                <ProviderTile
+                  icon={<ProviderIcon preset={null} />}
+                  title={t("settings.providers.catalog.customTitle")}
+                  description={t("settings.providers.catalog.customDescription")}
+                  onOpen={() => shell.setSettingsDetail(newProviderDetail(null))}
+                />
+              )}
+            </CardGrid>
           </SettingsGroup>
         );
       })}
@@ -351,29 +356,27 @@ export function ModelsSettings() {
   );
 }
 
-/** 目录里的服务商卡片：品牌与「自定义服务」共用。 */
+/** 目录里的服务商：品牌与「自定义服务」共用。 */
 function ProviderTile({
   icon,
   title,
-  description,
-  onClick,
+  ...item
 }: {
   icon: ReactNode;
   title: string;
   description: string;
-  onClick(): void;
+  onOpen(): void;
 }) {
   return (
-    <button type="button" className="settings-model-tile" onClick={onClick}>
-      <span className="settings-row-icon settings-model-tile-icon" aria-hidden="true">
-        {icon}
-      </span>
-      <span className="settings-model-tile-copy">
-        <span className="settings-row-title block">{title}</span>
-        <span className="settings-model-tile-desc block">{description}</span>
-      </span>
-      <IconChevronRight aria-hidden="true" className="settings-model-tile-chevron size-4" />
-    </button>
+    <CardItem
+      {...item}
+      label={title}
+      title={title}
+      leading={<RowIcon>{icon}</RowIcon>}
+      descriptionLines="all"
+      stacked
+      arrow
+    />
   );
 }
 
@@ -915,7 +918,7 @@ function ProviderEditor() {
           </div>
         )}
         {!editor.models.length ? (
-          <div className="rounded-surface-inner border border-dashed border-border px-4 py-5 text-center text-xs text-muted-foreground">
+          <Placeholder className="flex-col text-center">
             <p>
               {state.catalogLoaded && state.catalog.length > 0
                 ? t("settings.providers.discovery.emptyCatalogReady", {
@@ -927,14 +930,13 @@ function ProviderEditor() {
               <Button
                 variant="outline"
                 size="lg"
-                className="mt-3"
                 onClick={() => setPickerOpen(true)}
               >
                 <IconPlus />
                 {t("settings.providers.editor.addModel")}
               </Button>
             )}
-          </div>
+          </Placeholder>
         ) : !visible.length ? (
           <p className="py-4 text-center text-xs text-muted-foreground">
             {t("settings.providers.discovery.noMatches")}
@@ -1487,49 +1489,6 @@ function AddModelPicker({
           </Button>
         </div>
     </>
-  );
-}
-
-/**
- * 表单字段：标签 + 控件 + 说明。children 为函数时收到控件要用的 id，标签用 htmlFor 指向它；
- * 控件不止一个（地址、请求头列表）或不是输入框（分段切换）时直接传节点，标签只作文字。
- * compact 用于展开区里的次级字段。
- */
-function Field({
-  label,
-  hint,
-  aside,
-  compact,
-  className,
-  children,
-}: {
-  label: string;
-  hint?: string;
-  /** 标签行右侧的附带操作（如去服务商那里创建 Key）。 */
-  aside?: ReactNode;
-  compact?: boolean;
-  className?: string;
-  children: ReactNode | ((id: string) => ReactNode);
-}) {
-  const id = useId();
-  const labelClass = compact
-    ? "text-xs font-medium text-muted-foreground"
-    : "text-sm font-medium leading-none";
-  return (
-    <div className={cn("grid gap-1.5", className)}>
-      <div className="flex items-center justify-between gap-3">
-        {typeof children === "function" ? (
-          <label htmlFor={id} className={labelClass}>
-            {label}
-          </label>
-        ) : (
-          <span className={labelClass}>{label}</span>
-        )}
-        {aside}
-      </div>
-      {typeof children === "function" ? children(id) : children}
-      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
-    </div>
   );
 }
 

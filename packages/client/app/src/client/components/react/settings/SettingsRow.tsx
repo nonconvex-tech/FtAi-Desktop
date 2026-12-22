@@ -17,6 +17,11 @@ export interface SettingsRowProps {
   onOpen?: () => void
 }
 
+/** 行首图标的底座，设置行与模型页的服务商共用。 */
+export function RowIcon({ children }: { children: ReactNode }) {
+  return <span aria-hidden="true" className="flex size-7.5 shrink-0 items-center justify-center rounded-md bg-(--settings-row-icon-bg) text-foreground">{children}</span>
+}
+
 /** 整行宽内容单独放 content，避免编辑器被挤进左侧窄列；分隔线只由 settings-card 生成。 */
 export function SettingsRow({ title, description, truncateTitle, titleSuffix, icon, action, content, children, className, onOpen }: SettingsRowProps) {
   const stacked = content !== undefined && content !== null
@@ -29,7 +34,7 @@ export function SettingsRow({ title, description, truncateTitle, titleSuffix, ic
     {description && <div className="mt-0.5 text-xs break-words text-muted-foreground">{description}</div>}
     {children}
   </div>
-  const heading = icon ? <div className="flex min-w-0 items-center gap-3"><span className="settings-row-icon" aria-hidden="true">{icon}</span>{text}</div> : text
+  const heading = icon ? <div className="flex min-w-0 items-center gap-3"><RowIcon>{icon}</RowIcon>{text}</div> : text
   if (onOpen) return <button type="button" className={cn('settings-row settings-row-link', singleLine && 'is-single', className)} onClick={onOpen}>
     {heading}
     <div className="flex min-w-40 shrink-0 items-center justify-end gap-2">{action}<IconChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" /></div>

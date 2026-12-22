@@ -1,18 +1,16 @@
 import { useId, type ReactNode } from 'react'
-import { cn } from '@/lib/utils'
 
 export interface SettingsGroupProps {
   title?: string
   description?: ReactNode
   variant?: 'rows' | 'form' | 'plain'
-  cardClassName?: string
   titlePrefix?: ReactNode
   titleSuffix?: ReactNode
   action?: ReactNode
   children?: ReactNode
 }
 
-export function SettingsGroup({ title, description, variant = 'rows', cardClassName, titlePrefix, titleSuffix, action, children }: SettingsGroupProps) {
+export function SettingsGroup({ title, description, variant = 'rows', titlePrefix, titleSuffix, action, children }: SettingsGroupProps) {
   const titleId = useId()
   return <section aria-labelledby={title ? titleId : undefined}>
     {(title || description || action) && <div className="flex items-center justify-between gap-4 pb-2.5">
@@ -22,6 +20,6 @@ export function SettingsGroup({ title, description, variant = 'rows', cardClassN
       </div>
       {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
     </div>}
-    {variant === 'plain' ? children : <div className={cn(variant === 'form' ? 'settings-card is-form' : 'settings-card', cardClassName)}>{children}</div>}
+    {variant === 'plain' ? children : <div className={variant === 'form' ? 'settings-card is-form' : 'settings-card'}>{children}</div>}
   </section>
 }

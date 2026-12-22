@@ -1,18 +1,25 @@
 import type { KeyboardEvent, ReactNode } from "react";
+import { IconChevronRight } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
-import { HoverCard, HoverCardContent, HoverCardTrigger } from "../ui/HoverCard";
-import { Skeleton } from "../ui/Skeleton";
-import { SurfaceCard } from "../ui/SurfaceCard";
-import { DESCRIPTION_TONE, type DescriptionTone } from "./common";
+import { HoverCard, HoverCardContent, HoverCardTrigger } from "./HoverCard";
+import { Skeleton } from "./Skeleton";
+import { SurfaceCard } from "./SurfaceCard";
 
 const PADDING = "px-4 py-3";
+export const DESCRIPTION_TONE = {
+  muted: "text-muted-foreground",
+  warning: "text-warning",
+  destructive: "text-destructive",
+} satisfies Record<"muted" | "warning" | "destructive", string>;
+export type DescriptionTone = keyof typeof DESCRIPTION_TONE;
+
 const LINES = { 1: "truncate", 2: "line-clamp-2", all: "wrap-anywhere" };
 
 /**
- * 能力中心里的一条：左侧图标或状态点，中间标题与说明，右侧开关或按钮。插件、能力包、技能、MCP 给 `onOpen`，
- * 整条点开详情；详情页里的工具、资源、版本不给，只作展示。单列放进 {@link SurfaceCard}，双列放进 {@link CapabilityGrid}，外观相同。
+ * 卡片里的一条：左侧图标或状态点，中间标题与说明，右侧开关或按钮。能力中心的列表与模型页的服务商给 `onOpen`，
+ * 整条点开详情；不给的只作展示。单列放进 {@link SurfaceCard}，双列放进 {@link CardGrid}，外观相同。设置项用 SettingsRow。
  */
-export function CapabilityItem({
+export function CardItem({
   label,
   onOpen,
   leading,
@@ -26,6 +33,7 @@ export function CapabilityItem({
   stacked = false,
   footer,
   dimmed = false,
+  arrow = false,
   preview,
 }: (
   | {
@@ -50,6 +58,8 @@ export function CapabilityItem({
   footer?: ReactNode;
   /** 所属能力包已停用，整条变淡。 */
   dimmed?: boolean;
+  /** 右侧画进入箭头，用在设置页里点开二级页的条目。 */
+  arrow?: boolean;
   /** 悬停时用浮卡给出被截断的全文；`description` 不是纯文字时要在这里另给。 */
   preview?: {
     badge?: ReactNode;
@@ -114,6 +124,9 @@ export function CapabilityItem({
           >
             {action}
           </div>
+        )}
+        {arrow && (
+          <IconChevronRight aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
         )}
       </div>
       {footer}
@@ -203,7 +216,7 @@ export function ItemLabel({ children }: { children: ReactNode }) {
 }
 
 /** 双列卡片：格子各画下边线，左列画右边线；最后一排的下边线移出卡片被裁掉，奇数个时不会留下悬空的线。 */
-export function CapabilityGrid({
+export function CardGrid({
   as: List = "div",
   className,
   children,
@@ -221,8 +234,8 @@ export function CapabilityGrid({
   );
 }
 
-/** 与 {@link CapabilityItem} 等高的加载占位。 */
-export function CapabilityItemSkeleton() {
+/** 与 {@link CardItem} 等高的加载占位。 */
+export function CardItemSkeleton() {
   return (
     <div className={cn("flex items-center gap-3", PADDING)}>
       <Skeleton className="size-10 shrink-0 rounded-xl" />

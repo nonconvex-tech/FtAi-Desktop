@@ -56,13 +56,13 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "../ui/DropdownMenu";
-import { CapabilityGrid, CapabilityItem, ItemLabel } from "./CapabilityItem";
+import { CardGrid, CardItem, ItemLabel } from "../ui/CardItem";
 import { DetailHeader, DocumentCard, Info, InfoGrid, InfoLink } from "./DetailParts";
+import { Placeholder } from "../ui/Placeholder";
 import {
   CapabilitySearch,
   Glyph,
   PendingButton,
-  Placeholder,
   SectionTitle,
   TooltipButton,
   UpdateButton,
@@ -1094,7 +1094,7 @@ export function TsPluginCenter({
                 description = managedDescription(plugin, t, locale()),
                 attention = !!(plugin.problem || plugin.contractIssue);
               return (
-                <CapabilityItem
+                <CardItem
                   key={plugin.name}
                   label={t("capabilityCenter.tsPlugins.viewDetails", { name: title })}
                   onOpen={() => open(plugin.name)}
@@ -1194,11 +1194,11 @@ export function TsPluginCenter({
           groups.map((group) => (
             <div key={group.id}>
               <SectionTitle className="mb-2.5" title={group.name} count={group.items.length} />
-              <CapabilityGrid>
+              <CardGrid>
                 {group.items.map((plugin) => {
                   const name = localized(plugin.name);
                   return (
-                    <CapabilityItem
+                    <CardItem
                       key={`${group.id}:${plugin.package}`}
                       label={t("capabilityCenter.tsPlugins.viewDetails", { name })}
                       onOpen={() => open(plugin.package)}
@@ -1238,7 +1238,7 @@ export function TsPluginCenter({
                     />
                   );
                 })}
-              </CapabilityGrid>
+              </CardGrid>
             </div>
           ))
         )}
@@ -1622,7 +1622,7 @@ export function TsPluginDetail({ name }: { name: string }) {
           />
           <SurfaceCard as="div" className="mt-3">
             {versions.map((version) => (
-              <CapabilityItem
+              <CardItem
                 key={version.version}
                 title={version.version}
                 labels={

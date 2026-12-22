@@ -175,10 +175,11 @@ export function KeybindingsSettings() {
                       type="button"
                       data-keybinding-recorder={binding.id}
                       className={cn(
-                        "settings-kbd-recorder focus-ring",
-                        recording === binding.id
-                          ? "soft-ring-active is-recording"
-                          : custom && "is-custom",
+                        "focus-ring inline-flex h-6.5 min-w-15 items-center justify-center rounded-full border px-2.5 font-mono text-xs font-medium",
+                        recording === binding.id || custom
+                          ? "border-primary/50 bg-(--settings-active-accent-bg) text-(--settings-active-accent-fg)"
+                          : "border-(--settings-control-border) bg-(--settings-row-icon-bg) text-foreground hover:border-(--settings-control-border-hover)",
+                        recording === binding.id && "soft-ring-active",
                       )}
                       aria-label={binding.label()}
                       onClick={() => {

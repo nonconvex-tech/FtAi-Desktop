@@ -50,11 +50,12 @@ import { SurfaceCard } from "../ui/SurfaceCard";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 import { Install } from "./Install";
 import {
-  CapabilityGrid,
-  CapabilityItem,
-  CapabilityItemSkeleton,
+  CardGrid,
+  CardItem,
+  CardItemSkeleton,
   ItemLabel,
-} from "./CapabilityItem";
+} from "../ui/CardItem";
+import { Placeholder } from "../ui/Placeholder";
 import {
   CapabilitySearch,
   ErrorText,
@@ -62,7 +63,6 @@ import {
   Glyph,
   PendingButton,
   Pill,
-  Placeholder,
   SectionTitle,
   SkillCommand,
   StatusBadge,
@@ -686,7 +686,7 @@ function PluginCenter({
         <ErrorText error={data.catalogErrors.packs} className="mt-3" />
         {packs.length > 0 ? (
           visiblePacks.length > 0 ? (
-            <CapabilityGrid className="mt-2.5">
+            <CardGrid className="mt-2.5">
               {visiblePacks.map((pack) => {
                 const name = pluginDisplayName(pack, t),
                   description =
@@ -720,7 +720,7 @@ function PluginCenter({
                   duplicate,
                 ].filter(Boolean);
                 return (
-                  <CapabilityItem
+                  <CardItem
                     key={pack.id}
                     label={t("capabilityCenter.packs.viewDetails", { name })}
                     onOpen={() => cap.navigate({ tab: "packs", id: pack.id })}
@@ -823,7 +823,7 @@ function PluginCenter({
                   />
                 );
               })}
-            </CapabilityGrid>
+            </CardGrid>
           ) : (
             <Placeholder className="mt-2.5">
               {t("capabilityCenter.packs.searchNoMatches")}
@@ -876,11 +876,11 @@ function PluginCenter({
               )}
             </Notice>
           ) : market.loading ? (
-            <CapabilityGrid>
+            <CardGrid>
               {[0, 1, 2, 3].map((row) => (
-                <CapabilityItemSkeleton key={row} />
+                <CardItemSkeleton key={row} />
               ))}
-            </CapabilityGrid>
+            </CardGrid>
           ) : !catalog?.packs.length ? (
             <CenterEmpty
               title={t("settings.pluginSettings.marketplace.emptyTitle")}
@@ -906,7 +906,7 @@ function PluginCenter({
               }
             />
           ) : (
-            <CapabilityGrid>
+            <CardGrid>
               {filteredMarket.map((item) => (
                 <MarketRow
                   key={item.entry.name}
@@ -917,7 +917,7 @@ function PluginCenter({
                   onUpdate={(entry) => void install(entry, true)}
                 />
               ))}
-            </CapabilityGrid>
+            </CardGrid>
           )}
         </div>
       </section>
@@ -960,7 +960,7 @@ function MarketRow({
   const displayVersion = marketDisplayVersion(entry)?.version;
 
   return (
-    <CapabilityItem
+    <CardItem
       label={t("capabilityCenter.packs.viewDetails", { name })}
       onOpen={onOpen}
       leading={<Glyph plugin={entry} className="size-10 rounded-xl" />}
@@ -1268,7 +1268,7 @@ function SkillCenterRow({
   }
 
   return (
-    <CapabilityItem
+    <CardItem
       label={t("capabilityCenter.skills.viewDetails", { name })}
       onOpen={() =>
         cap.navigate({
@@ -1565,7 +1565,7 @@ function McpCenterRow({
     error = server.state === "failed" ? server.error : undefined;
 
   return (
-    <CapabilityItem
+    <CardItem
       label={t("settings.mcp.viewDetails", { name: title })}
       onOpen={() =>
         cap.navigate({

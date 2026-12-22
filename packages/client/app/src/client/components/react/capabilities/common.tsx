@@ -1,5 +1,5 @@
 import { useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
-import { IconCircleArrowUp, type TablerIcon } from "@tabler/icons-react";
+import { IconCircleArrowUp } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { capabilityError } from "@/stores/react/capabilities";
@@ -35,6 +35,7 @@ export function useCapabilities() {
   if (!app.capabilities) throw new Error("Capability services required");
   return app.capabilities;
 }
+
 export function useCapabilityAction() {
   const app = useApplication(),
     { t } = useCoreMessages();
@@ -160,6 +161,7 @@ export function packErrorText(pack: PackEntry, t: Translate) {
       })
     : t("chat.pluginErrors.manifestMissing");
 }
+
 /** 安装来源的类型：内置、官方市场、本地、Git、URL，旧记录里的其他值按未知处理。 */
 export function packSourceLabel(pack: PackEntry, t: Translate) {
   if (pack.builtin) return t("settings.pluginSettings.sourceBuiltin");
@@ -171,6 +173,7 @@ export function packSourceLabel(pack: PackEntry, t: Translate) {
   if (type === "url") return "URL";
   return t("settings.pluginSettings.sourceUnknown");
 }
+
 /** 列表与详情共用的错误条：外边距由调用处给出。 */
 export function ErrorText({
   error,
@@ -369,31 +372,7 @@ function GlyphBox({
     </div>
   );
 }
-/** 列表里一行字的空态与失败态，可带图标和一个操作；整页没有内容时用 EmptyState。 */
-export function Placeholder({
-  icon: Icon,
-  tone = "muted",
-  className,
-  children,
-}: {
-  icon?: TablerIcon;
-  tone?: "muted" | "destructive";
-  className?: string;
-  children: ReactNode;
-}) {
-  return (
-    <div
-      className={cn(
-        "flex min-h-24 items-center justify-center gap-2 rounded-xl border border-dashed border-(--settings-card-border) p-4 text-xs",
-        DESCRIPTION_TONE[tone],
-        className,
-      )}
-    >
-      {Icon && <Icon className="size-4 shrink-0" />}
-      {children}
-    </div>
-  );
-}
+
 /** 版本号：列表、悬停浮卡与详情页标题共用。 */
 export function VersionLabel({ version }: { version: string }) {
   const { t } = useCoreMessages();
@@ -403,6 +382,7 @@ export function VersionLabel({ version }: { version: string }) {
     </span>
   );
 }
+
 const COMMAND =
   "inline-flex h-5 shrink-0 items-center rounded-full border border-(--settings-card-border) px-2 font-mono text-xs text-muted-foreground";
 
@@ -430,6 +410,7 @@ export function SkillCommand({ name, onCopy }: { name: string; onCopy?(): void }
     </Tooltip>
   );
 }
+
 /** 「更新」按钮：列表、详情与全部更新共用；compact 放在条目底部的元信息行里。 */
 export function UpdateButton({
   compact = false,
@@ -454,6 +435,7 @@ export function UpdateButton({
     </Button>
   );
 }
+
 /** 安装、更新进行中：不可点，转圈；与 {@link UpdateButton} 同尺寸，状态切换时不跳。 */
 export function PendingButton({ children }: { children: ReactNode }) {
   return (
@@ -463,6 +445,7 @@ export function PendingButton({ children }: { children: ReactNode }) {
     </Button>
   );
 }
+
 /** 分区标题，与设置页分组标题同一档。 */
 export function SectionTitle({
   title,
@@ -489,12 +472,6 @@ export function SectionTitle({
     </div>
   );
 }
-export const DESCRIPTION_TONE = {
-  muted: "text-muted-foreground",
-  warning: "text-warning",
-  destructive: "text-destructive",
-} satisfies Record<"muted" | "warning" | "destructive", string>;
-export type DescriptionTone = keyof typeof DESCRIPTION_TONE;
 
 /** 只有图标的幽灵按钮，悬停在上方给出与无障碍名称相同的提示。 */
 export function TooltipButton({
@@ -513,6 +490,7 @@ export function TooltipButton({
     </Tooltip>
   );
 }
+
 const CONFIRM_VARIANT = {
   primary: "default",
   solid: "destructive",
