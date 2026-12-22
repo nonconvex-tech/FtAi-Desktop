@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { forwardRef, useEffect, useRef, useState } from 'react'
 import { IconChevronDown, IconShieldQuestion } from '@tabler/icons-react'
 import type { ApprovalChoice } from '@/types'
 import type {
@@ -17,17 +17,24 @@ import { useApplication } from '@/composables/react/useApplication'
 import { useInteractionStatus } from '@/composables/react/useInteractionStatus'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { cn } from '@/lib/utils'
-import { Button } from '../ui/Button'
+import { Button, type ButtonProps } from '../ui/Button'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '../ui/DropdownMenu'
-import { AgentInteractionCard } from './AgentInteractionCard'
+import { SplitButton } from '../ui/SplitButton'
+import { AgentInteractionCard, InteractionPanel, InteractionText } from './AgentInteractionCard'
+import { InverseButton } from './InverseButton'
+import { TranscriptCode } from './TranscriptCard'
 
 /** 「批准，以后让插件代答」的选项 id：不是宿主的审批选项，卡片自己处理。 */
 const PLUGIN_ANSWER = 'plugin-answer'
+
+const DecisionButton = forwardRef<HTMLButtonElement, Omit<ButtonProps, 'variant'> & { primary: boolean }>(function DecisionButton({ primary, ...props }, ref) {
+  return primary ? <InverseButton ref={ref} {...props} /> : <Button ref={ref} {...props} variant="outline" />
+})
 
 /**
  * 审批卡底栏的操作按钮：没有备选项时是单个按钮，有备选项时是主按钮加下拉触发器的分裂按钮；
@@ -43,24 +50,22 @@ function ApprovalButton({ primary, choice, others, open, onOpenChange, moreLabel
   menuWidth: string
   onDecide(choice: ApprovalChoice): void
 }) {
-  const variant = primary ? 'default' : 'outline'
-  const tone = primary ? 'agent-interaction-primary-button' : ''
   const main = (
-    <Button size="sm" variant={variant} className={cn(tone, others.length > 0 && 'agent-interaction-split-button-main')} onClick={() => onDecide(choice)}>
+    <DecisionButton primary={primary} size="sm" onClick={() => onDecide(choice)}>
       {choice.label}
-    </Button>
+    </DecisionButton>
   )
   if (!others.length) return main
   return (
     <DropdownMenu open={open} onOpenChange={onOpenChange}>
-      <div className="agent-interaction-split-button">
+      <SplitButton filled={primary}>
         {main}
         <DropdownMenuTrigger asChild>
-          <Button size="icon-sm" variant={variant} className={cn('agent-interaction-split-button-trigger', primary ? tone : 'agent-interaction-split-button-trigger-outline')} aria-label={moreLabel}>
+          <DecisionButton primary={primary} size="icon-sm" aria-label={moreLabel}>
             <IconChevronDown aria-hidden />
-          </Button>
+          </DecisionButton>
         </DropdownMenuTrigger>
-      </div>
+      </SplitButton>
       <DropdownMenuContent align="end" side="top" className={cn(menuWidth, 'max-w-[calc(100vw-1.5rem)]')}>
         {[choice, ...others].map((item) => (
           <DropdownMenuItem key={item.id} onSelect={() => onDecide(item)}>
@@ -84,7 +89,7 @@ export function ApprovalCard({
     customProviders = useApprovalCardProviders()
   const [openMenu, setOpenMenu] = useState<'accept' | 'decline' | null>(null),
     [expanded, setExpanded] = useState(false)
-  const card = useRef<HTMLElement>(null)
+  const card = useRef<HTMLDivElement>(null)
   const status = useInteractionStatus(request)
   const permission = request.browserPermission
   // 电脑操控的工具名都以 `computer_` 开头（核心不引用插件代码，标题与选项靠这个名字认）。
@@ -254,12 +259,7 @@ export function ApprovalCard({
       cardRef={card}
       status={status}
       title={title}
-      icon={
-        <IconShieldQuestion
-          className="agent-interaction-header-icon"
-          aria-hidden
-        />
-      }
+      icon={IconShieldQuestion}
       footer={
         <>
           {decline && (
@@ -291,18 +291,16 @@ export function ApprovalCard({
     >
       {permission && (
         <>
-          <p className="agent-interaction-meta">
+          <InteractionText>
             {t('chat.browserPermission.source', {
               browser: t(
                 `chat.browserPermission.browsers.${permission.browser}`,
               ),
             })}
-          </p>
-          <p
-            className={cn('agent-interaction-meta text-selectable', !expanded && 'agent-interaction-meta-clamp')}
-          >
+          </InteractionText>
+          <InteractionText className="text-selectable" clamp={!expanded}>
             {t('chat.browserPermission.page', { url: permission.url })}
-          </p>
+          </InteractionText>
           {permission.url.length > 60 && (
             <Button
               variant="link"
@@ -324,20 +322,16 @@ export function ApprovalCard({
             </Button>
           )}
           {permission.kind === 'access' ? (
-            <p className="agent-interaction-meta">
+            <InteractionText>
               {t('chat.browserPermission.siteDescription')}
-            </p>
+            </InteractionText>
           ) : (
             !!permission.paths?.length && (
               <>
-                <p className="agent-interaction-meta">
+                <InteractionText>
                   {t('chat.browserPermission.files')}
-                </p>
-                <div className="agent-interaction-panel">
-                  <pre className="agent-interaction-code text-selectable">
-                    {permission.paths.join('\n')}
-                  </pre>
-                </div>
+                </InteractionText>
+                <InteractionPanel><TranscriptCode>{permission.paths.join('\n')}</TranscriptCode></InteractionPanel>
               </>
             )
           )}
@@ -346,43 +340,32 @@ export function ApprovalCard({
       {customPresentation && (
         <>
           {customPresentation.meta?.map((item, index) => (
-            <p
-              key={index}
-              className={cn('agent-interaction-meta', item.selectable && 'text-selectable', item.clamp && 'agent-interaction-meta-clamp')}
-            >
+            <InteractionText key={index} className={item.selectable ? 'text-selectable' : undefined} clamp={item.clamp}>
               {item.text}
-            </p>
+            </InteractionText>
           ))}
           {customPresentation.detail && (
-            <div className="agent-interaction-panel">
-              <pre className="agent-interaction-code text-selectable">
-                {customPresentation.detail}
-              </pre>
-            </div>
+            <InteractionPanel><TranscriptCode>{customPresentation.detail}</TranscriptCode></InteractionPanel>
           )}
         </>
       )}
       {suggested && (
-        <p className="agent-interaction-meta">
+        <InteractionText>
           {t('chat.approval.pluginSuggests', { plugin: suggested })}
-        </p>
+        </InteractionText>
       )}
       {!customPresentation && request.reason && (
-        <p className="agent-interaction-meta whitespace-pre-line text-selectable">
+        <InteractionText className="whitespace-pre-line text-selectable">
           {/* 电脑操控的 reason 本身就是完整句子（允许 FtAi 操控某应用？），
               不再套「原因：」前缀——那是给其他审批卡的。 */}
           {computerUse
             ? request.reason
             : t('chat.approval.reason', { reason: request.reason })}
-        </p>
+        </InteractionText>
       )}
       {/* 电脑操控的 command 是工具参数原文（bundle_id 等），标题里已写了应用名，对用户没有信息量，不渲染。 */}
       {!customPresentation && !computerUse && request.command && (
-        <div className="agent-interaction-panel">
-          <pre className="agent-interaction-code text-selectable">
-            {request.command}
-          </pre>
-        </div>
+        <InteractionPanel><TranscriptCode>{request.command}</TranscriptCode></InteractionPanel>
       )}
     </AgentInteractionCard>
   )

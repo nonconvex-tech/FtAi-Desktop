@@ -15,6 +15,7 @@ import { annotationDockSide } from '@/lib/chat-quote-menu'
 import { normalizeReferenceComment } from '@/lib/chat-reference'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
+import { InverseButton } from './InverseButton'
 import { Button } from '../ui/Button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 
@@ -359,9 +360,8 @@ export function AnnotationEditor({
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <span className="inline-flex shrink-0">
-                      <Button
+                      <InverseButton
                         size="icon-sm"
-                        className="agent-interaction-primary-button"
                         disabled={!draft.trim()}
                         aria-label={t(
                           command
@@ -375,7 +375,7 @@ export function AnnotationEditor({
                         ) : (
                           <IconCheck />
                         )}
-                      </Button>
+                      </InverseButton>
                     </span>
                   </TooltipTrigger>
                   <TooltipContent side="top" align="end" className="flex items-center gap-3 text-xs">
@@ -433,14 +433,13 @@ export function AnnotationEditor({
                     >
                       {t('common.cancel')}
                     </Button>
-                    <Button
+                    <InverseButton
                       size="sm"
-                      className="agent-interaction-primary-button"
                       disabled={!changed}
                       onClick={() => save()}
                     >
                       {t('common.save')}
-                    </Button>
+                    </InverseButton>
                   </div>
                 </div>
               </div>

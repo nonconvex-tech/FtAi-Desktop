@@ -4,6 +4,8 @@ import { cn } from '@/lib/utils'
 export interface SplitButtonProps extends ComponentPropsWithoutRef<'div'> {
   /** 读屏分组标签（映射到 `aria-label`）。 */
   label?: string
+  /** 里面是实底按钮：没有描边可以共用，两半之间改为一条淡缝。 */
+  filled?: boolean
 }
 
 /**
@@ -11,7 +13,7 @@ export interface SplitButtonProps extends ComponentPropsWithoutRef<'div'> {
  * 去内侧圆角、以 `-1px` 折叠共享描边缝，并在悬停/聚焦时抬升当前半段层级，避免手写 `rounded-r-none` / `-ml-px`。
  */
 export const SplitButton = forwardRef<HTMLDivElement, SplitButtonProps>(function SplitButton(
-  { label, className, ...props },
+  { label, filled = false, className, ...props },
   ref,
 ) {
   return (
@@ -20,6 +22,7 @@ export const SplitButton = forwardRef<HTMLDivElement, SplitButtonProps>(function
       ref={ref}
       role={props.role ?? 'group'}
       aria-label={label ?? props['aria-label']}
+      data-filled={filled || undefined}
       className={cn('ui-split-button', className)}
     />
   )

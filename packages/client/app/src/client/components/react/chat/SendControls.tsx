@@ -17,6 +17,7 @@ import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { Button } from '../ui/Button'
 import { Spinner } from '../ui/Spinner'
 import { Tooltip, TooltipTrigger, TooltipContent } from '../ui/Tooltip'
+import { InverseButton } from './InverseButton'
 import { OrchestratorStatus, GoalStatus, TodoStatus } from './RunStatus'
 import { SubAgentStatusRow, useSessionSubAgents } from './SubAgent'
 import { activeSubAgentBatch } from '@/lib/chat-summary-items'
@@ -28,9 +29,6 @@ import { useDeviceName, useRemoteDevice } from '@/composables/react/useRemoteDev
 import { DeviceProblem } from '../remote/DeviceStatus'
 import { STATUS_ICON, STATUS_ROW } from './composer-status'
 import { NO_DRAFT } from '@/stores/react/workspace'
-
-// 反色实底：发送按钮与还原卡按钮共用，搭配 variant="ghost"（无投影）。
-const INVERSE = 'bg-foreground text-background hover:bg-foreground/90 hover:text-background active:bg-foreground/80'
 
 /** 发送按钮的提示与无障碍名称：工作树挡着发送时说明先做什么。 */
 function sendLabelKey(session: Session | undefined, goal: boolean, restorePrompted: boolean, settingUpWorktree: boolean) {
@@ -84,9 +82,9 @@ export const SendControls = memo(function SendControls({ sessionId }: { sessionI
   if (action !== 'send') {
     const label = t(action === 'cancelPreparing' ? 'chat.composer.cancelPreparingSend' : 'chat.composer.stop')
     return <div className="flex items-center gap-1">
-      <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon-sm" className={INVERSE} disabled={state?.stopping} aria-label={label} onClick={() => app.sending.stop(sessionId)}>
+      <Tooltip><TooltipTrigger asChild><InverseButton size="icon-sm" disabled={state?.stopping} aria-label={label} onClick={() => app.sending.stop(sessionId)}>
         <IconPlayerStopFilled />
-      </Button></TooltipTrigger><TooltipContent side="top">{label}</TooltipContent></Tooltip>
+      </InverseButton></TooltipTrigger><TooltipContent side="top">{label}</TooltipContent></Tooltip>
     </div>
   }
   const noLocalModels = !device && localModelsLoaded && !localModels.providers.some(group => group.models.length > 0)
@@ -98,7 +96,7 @@ export const SendControls = memo(function SendControls({ sessionId }: { sessionI
   const tooltip = subscriptionGoal ? t('chat.composer.subscriptionGoalUnsupported')
     : disabled && hasDraftPayload && noLocalModels ? t('chat.composer.configureModelToSend') : label
   return <div className="flex items-center gap-1">
-    <Tooltip><TooltipTrigger asChild><span tabIndex={disabled ? 0 : undefined} className="inline-flex"><Button variant="ghost" size="icon-sm" className={INVERSE} disabled={disabled} aria-label={label} onClick={() => { void app.composer.requestSubmit(sessionId) }}><IconArrowUp stroke={2.5} /></Button></span></TooltipTrigger><TooltipContent side="top">{tooltip}</TooltipContent></Tooltip>
+    <Tooltip><TooltipTrigger asChild><span tabIndex={disabled ? 0 : undefined} className="inline-flex"><InverseButton size="icon-sm" disabled={disabled} aria-label={label} onClick={() => { void app.composer.requestSubmit(sessionId) }}><IconArrowUp stroke={2.5} /></InverseButton></span></TooltipTrigger><TooltipContent side="top">{tooltip}</TooltipContent></Tooltip>
   </div>
 })
 
@@ -272,16 +270,16 @@ export function WorktreeRestoreCard({ sessionId }: { sessionId: string }) {
         <span className="ml-2 text-muted-foreground">{t(unavailable ? 'worktree.restoreUnavailableDescription' : 'worktree.restoreCardDescription')}</span>
       </div>
       {status === 'restorable'
-        ? <Button variant="ghost" size="xs" className={cn(INVERSE, 'shrink-0')} disabled={sending.preparing || restoring || sending.transferring} onClick={() => { void app.sending.restore(sessionId) }}>
+        ? <InverseButton size="xs" className="shrink-0" disabled={sending.preparing || restoring || sending.transferring} onClick={() => { void app.sending.restore(sessionId) }}>
           {restoring && <Spinner />}
           {t(restoring ? 'worktree.restoring' : 'worktree.restoreWorktree')}
-        </Button>
+        </InverseButton>
         : status === 'checking'
-          ? <Button variant="ghost" size="xs" className={cn(INVERSE, 'shrink-0')} disabled>
+          ? <InverseButton size="xs" className="shrink-0" disabled>
             <Spinner />
             {t('worktree.restoreCardChecking')}
-          </Button>
-          : <Button variant="ghost" size="xs" className={cn(INVERSE, 'shrink-0')} onClick={() => { void app.sending.inspectRestore(sessionId) }}>{t('worktree.retryRestoreInspection')}</Button>}
+          </InverseButton>
+          : <InverseButton size="xs" className="shrink-0" onClick={() => { void app.sending.inspectRestore(sessionId) }}>{t('worktree.retryRestoreInspection')}</InverseButton>}
     </div>
   </div>
 }

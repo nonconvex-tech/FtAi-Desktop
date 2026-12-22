@@ -35,11 +35,7 @@
 .chat-summary-card:empty { display: none; }
 .chat-summary-docked:not(:has(> .chat-summary-card:empty)) { --chat-summary-inset: calc(var(--chat-summary-width) + 1.5rem); }
 .react-chat-content { width: var(--chat-column-width); max-width: 100%; margin-inline: auto; }
-/* 内边距在正文层而不是气泡，收起遮罩只作用在正文上，气泡底色保持实色。 */
-.react-chat-user .user-message-bubble { border-radius: var(--user-message-radius); }
-.react-chat-user .user-message-content { padding: var(--user-message-padding-y) var(--user-message-padding-x); }
-.react-chat-user .user-message-expand { padding: 0 var(--user-message-padding-x) var(--user-message-padding-y); }
-.react-chat-user .user-message-collapsed { max-height: 10.5rem; overflow: hidden; mask-image: linear-gradient(to bottom, black 70%, transparent 100%); }
+/* 用户消息里的 Markdown 收紧段距与列表缩进；气泡本身在 components/react/chat/UserMessageBubble.tsx。 */
 .react-chat-user .markdown-view p { margin: 0; }
 .react-chat-user .markdown-view p + p,
 .react-chat-user .markdown-view .markdown-html[data-block-kind="p"] + .markdown-html[data-block-kind="p"] > p:first-child { margin-top: 1.25rem; }

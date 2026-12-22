@@ -1,5 +1,5 @@
 import { forwardRef, type ComponentPropsWithoutRef, type ReactNode } from 'react'
-import { IconCheck, IconChevronDown, IconCopy } from '@tabler/icons-react'
+import { IconCheck, IconCopy } from '@tabler/icons-react'
 import { cn } from '@/lib/utils'
 import { Button } from '../ui/Button'
 
@@ -32,13 +32,6 @@ export function TranscriptCardLabel({ children }: { children: ReactNode }) {
 export function TranscriptCopyButton({ copied, title, children, onCopy }: { copied: boolean; title: string; children: ReactNode; onCopy(): void }) {
   return <Button variant="ghost" size="xs" title={title} onClick={event => { event.stopPropagation(); onCopy() }}>
     {copied ? <IconCheck className="text-success" aria-hidden="true" /> : <IconCopy aria-hidden="true" />}{children}
-  </Button>
-}
-
-/** 长内容末尾的「展开全部 / 收起」。左侧抵掉按钮自己的内边距，文字与上方内容对齐。 */
-export function TranscriptMoreButton({ expanded, children, onToggle }: { expanded: boolean; children: ReactNode; onToggle(): void }) {
-  return <Button variant="ghost" size="xs" className="-ml-2 mt-1" aria-expanded={expanded} onClick={event => { event.stopPropagation(); onToggle() }}>
-    {children}<IconChevronDown className={cn('transition-transform', expanded && 'rotate-180')} aria-hidden="true" />
   </Button>
 }
 

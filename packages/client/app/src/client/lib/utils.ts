@@ -5,11 +5,13 @@ import { extendTailwindMerge } from "tailwind-merge";
  * tailwind-merge 读不到 `@theme inline` 里注册的自定义字号 token，单词形的名字（如 `text-chat`）
  * 会被归进文字颜色组，`cn("text-chat", "text-muted-foreground")` 就会把字号当冲突项删掉。
  * 所以单词形字号要在这里登记；四档界面字号沿用 Tailwind 的 xs/sm/base/lg，不需要登记。
+ * `text-selectable`（允许选中文字）同理，它与 `select-*` 才是一类。
  */
 const twMerge = extendTailwindMerge({
   extend: {
     classGroups: {
       "font-size": [{ text: ["chat", "chat-code"] }],
+      select: ["text-selectable"],
     },
   },
 });

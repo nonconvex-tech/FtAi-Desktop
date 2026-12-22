@@ -23,9 +23,14 @@ import {
   type QuestionForm,
 } from '@/stores/react/question-form'
 import { Button } from '../ui/Button'
-import { AgentInteractionCard } from './AgentInteractionCard'
+import { cn } from '@/lib/utils'
+import { InverseButton } from './InverseButton'
+import { AgentInteractionCard, INTERACTION_SCROLL, InteractionPanel, InteractionText } from './AgentInteractionCard'
+import { QuestionOption, QuestionOptionButton, QuestionOptionLabel, QuestionOptionMarker } from './QuestionOption'
 import { useInteractionStatus } from '@/composables/react/useInteractionStatus'
 import { Markdown } from './Markdown'
+
+const OPTION_LIST = cn(INTERACTION_SCROLL, 'flex flex-col gap-0.5')
 
 /** 未提交答案归请求所有；切会话只卸载视图，答案与翻页位置不丢失。 */
 export function QuestionCard({
@@ -99,6 +104,7 @@ export function QuestionCard({
   }
   // 手写答案是否正在生效：多选只要有草稿，单选还要已切到手写。
   const manualActive = !!question && !!answer && !!answer.draft.trim() && (question.isMultiSelect || answer.manual)
+  const manualOpen = manualActive || (!!question && focused === question.id)
   const title = reviewing
     ? t('chat.questions.reviewTitle')
     : (question?.header ?? t('chat.questions.title'))
@@ -106,12 +112,7 @@ export function QuestionCard({
     <AgentInteractionCard
       status={status}
       title={title}
-      icon={
-        <IconMessageQuestion
-          className="agent-interaction-header-icon"
-          aria-hidden
-        />
-      }
+      icon={IconMessageQuestion}
       actions={
         multiple && (
           <>
@@ -131,7 +132,7 @@ export function QuestionCard({
             >
               <IconChevronLeft aria-hidden />
             </Button>
-            <span className="agent-interaction-progress">
+            <span className="min-w-9 text-center text-xs leading-5 tabular-nums text-muted-foreground">
               {reviewing
                 ? t('chat.questions.reviewProgress')
                 : t('chat.questions.progress', {
@@ -170,9 +171,8 @@ export function QuestionCard({
           >
             {t('chat.questions.continueDiscussion')}
           </Button>
-          <Button
+          <InverseButton
             size="sm"
-            className="agent-interaction-primary-button"
             disabled={
               reviewing ? !allQuestionsConfirmed(form, questions) : !ready
             }
@@ -181,25 +181,21 @@ export function QuestionCard({
             {advancing
               ? t('chat.questions.nextQuestion')
               : t('chat.questions.confirmAnswer')}
-          </Button>
+          </InverseButton>
         </>
       }
     >
       <div
         key={form.step}
-        className="agent-interaction-page agent-interaction-content"
+        className="flex min-w-0 flex-col gap-2 animate-in fade-in-0 slide-in-from-right-1.5 animation-duration-160 ease-(--app-motion-ease) motion-reduce:animate-none"
       >
         {reviewing ? (
           <>
-            <p className="agent-interaction-description">
-              {t('chat.questions.reviewDescription')}
-            </p>
-            <div className="agent-interaction-scroll-area agent-interaction-option-list">
+            <InteractionText>{t('chat.questions.reviewDescription')}</InteractionText>
+            <div className={OPTION_LIST}>
               {questions.map((item, index) => (
-                <button
+                <QuestionOptionButton
                   key={item.id}
-                  type="button"
-                  className="agent-interaction-option"
                   onClick={() =>
                     update((state) => ({
                       ...state,
@@ -208,25 +204,21 @@ export function QuestionCard({
                     }))
                   }
                 >
-                  <span className="agent-interaction-option-marker">
-                    {index + 1}
-                  </span>
-                  <span className="agent-interaction-option-content">
-                    <span className="agent-interaction-option-title">
-                      {item.header}
-                    </span>
-                    <span className="agent-interaction-option-description">
-                      {item.isSecret
+                  <QuestionOptionMarker>{index + 1}</QuestionOptionMarker>
+                  <QuestionOptionLabel
+                    title={item.header}
+                    description={
+                      item.isSecret
                         ? t('chatContent.answerHidden')
                         : questionAnswers(item, form.answers[item.id]).join(
                             t('chat.questions.answerSeparator'),
-                          ) || t('chat.questions.unanswered')}
-                    </span>
-                  </span>
-                  <span className="agent-interaction-option-action">
+                          ) || t('chat.questions.unanswered')
+                    }
+                  />
+                  <span className="shrink-0 self-start text-xs leading-5 text-primary">
                     {t('chat.questions.edit')}
                   </span>
-                </button>
+                </QuestionOptionButton>
               ))}
             </div>
           </>
@@ -234,37 +226,22 @@ export function QuestionCard({
           question &&
           answer && (
             <>
-              <div className="agent-interaction-question-body">
-                <p>{question.question}</p>
-                {question.isMultiSelect && (
-                  <span className="agent-interaction-meta">
-                    {t('chat.questions.multipleHint')}
-                  </span>
-                )}
+              <div className="flex min-w-0 items-baseline gap-2 text-sm leading-5">
+                <p className="min-w-0 flex-1 [overflow-wrap:anywhere]">{question.question}</p>
+                {question.isMultiSelect && <InteractionText>{t('chat.questions.multipleHint')}</InteractionText>}
               </div>
               {question.detail && (
-                <div className="agent-interaction-panel">
-                  <div className="agent-interaction-scroll-area agent-interaction-markdown">
-                    <Markdown source={question.detail} />
-                  </div>
-                </div>
+                <InteractionPanel><Markdown source={question.detail} /></InteractionPanel>
               )}
-              <div
-                ref={options}
-                className="agent-interaction-scroll-area agent-interaction-option-list"
-              >
+              <div ref={options} className={OPTION_LIST}>
                 {(question.options ?? []).map((option, index) => {
                   const selected =
                     (!answer.manual || question.isMultiSelect) &&
                     answer.selected.includes(option.label)
                   return (
-                    <button
+                    <QuestionOptionButton
                       key={option.label}
-                      type="button"
-                      className={
-                        'agent-interaction-option ' +
-                        (selected ? 'is-selected' : '')
-                      }
+                      active={selected}
                       aria-pressed={selected}
                       onClick={() =>
                         update((state) =>
@@ -272,44 +249,17 @@ export function QuestionCard({
                         )
                       }
                     >
-                      <span
-                        className={
-                          'agent-interaction-option-marker ' +
-                          (selected ? 'is-selected' : '')
-                        }
-                      >
-                        {question.isMultiSelect && selected ? (
-                          <IconCheck className="size-3" aria-hidden />
-                        ) : (
-                          index + 1
-                        )}
-                      </span>
-                      <span className="agent-interaction-option-content">
-                        <span className="agent-interaction-option-title">
-                          {option.label}
-                        </span>
-                        {option.description && (
-                          <span className="agent-interaction-option-description">
-                            {option.description}
-                          </span>
-                        )}
-                      </span>
-                    </button>
+                      <QuestionOptionMarker active={selected}>
+                        {question.isMultiSelect && selected ? <IconCheck aria-hidden /> : index + 1}
+                      </QuestionOptionMarker>
+                      <QuestionOptionLabel title={option.label} description={option.description} />
+                    </QuestionOptionButton>
                   )
                 })}
                 {answer.custom.map((value) => (
-                  <div
-                    key={value}
-                    className="agent-interaction-option is-selected"
-                  >
-                    <span className="agent-interaction-option-marker is-selected">
-                      <IconCheck className="size-3" aria-hidden />
-                    </span>
-                    <span className="agent-interaction-option-title flex-1">
-                      {question.isSecret
-                        ? t('chatContent.answerHidden')
-                        : value}
-                    </span>
+                  <QuestionOption key={value} active>
+                    <QuestionOptionMarker active><IconCheck aria-hidden /></QuestionOptionMarker>
+                    <QuestionOptionLabel title={question.isSecret ? t('chatContent.answerHidden') : value} />
                     <Button
                       size="icon-xs"
                       variant="ghost"
@@ -330,35 +280,15 @@ export function QuestionCard({
                     >
                       <IconX aria-hidden />
                     </Button>
-                  </div>
+                  </QuestionOption>
                 ))}
-                <div
-                  className={
-                    'agent-interaction-option ' +
-                    (focused === question.id || manualActive
-                      ? 'is-highlighted'
-                      : '')
-                  }
-                  onPointerDownCapture={activateManual}
-                >
-                  <span
-                    className={
-                      'agent-interaction-option-marker ' +
-                      (manualActive
-                        ? 'is-selected'
-                        : '')
-                    }
-                  >
-                    <IconPencil
-                      className="agent-interaction-manual-icon"
-                      aria-hidden
-                    />
-                  </span>
+                <QuestionOption active={manualOpen} outlined={manualOpen} onPointerDownCapture={activateManual}>
+                  <QuestionOptionMarker active={manualActive}><IconPencil aria-hidden /></QuestionOptionMarker>
                   {/* 嵌在选项行里的行内输入，不是表单字段：无边框无底色，聚焦由整行表达。 */}
                   <input
                     value={answer.draft}
                     type={question.isSecret ? 'password' : 'text'}
-                    className="agent-interaction-manual-input min-w-0 flex-1 bg-transparent text-sm placeholder:text-muted-foreground"
+                    className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
                     placeholder={t('chat.questions.manualInputPlaceholder')}
                     aria-label={t('chat.questions.manualInputPlaceholder')}
                     onFocus={() => {
@@ -402,7 +332,7 @@ export function QuestionCard({
                       <IconPlus aria-hidden />
                     </Button>
                   )}
-                </div>
+                </QuestionOption>
               </div>
             </>
           )
