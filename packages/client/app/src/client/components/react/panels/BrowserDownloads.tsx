@@ -24,6 +24,7 @@ import type {
 } from "@shared/browser/browser-download";
 import { BrowserControl } from "./BrowserControl";
 import { EmptyState } from "../ui/EmptyState";
+import { Progress } from "../ui/Progress";
 import { Notice } from "../ui/Notice";
 import { Spinner } from "../ui/Spinner";
 import { StatusDot } from "../ui/StatusDot";
@@ -122,10 +123,13 @@ export function BrowserDownloads({
   };
   const status = (d: BrowserDownloadSnapshot) =>
     t("sidePanel.browser.downloads.status." + displayStatus(d));
+  // 总大小未知时，正在下载的滚动表示进行中，暂停或中断的停在 0。
   const progress = (d: BrowserDownloadSnapshot) =>
     d.totalBytes
-      ? Math.min(100, Math.max(0, (d.receivedBytes / d.totalBytes) * 100))
-      : 0;
+      ? d.receivedBytes / d.totalBytes
+      : d.status === "downloading"
+        ? undefined
+        : 0;
   async function action(
     d: BrowserDownloadSnapshot,
     action: BrowserDownloadAction,
@@ -207,23 +211,11 @@ export function BrowserDownloads({
                         </p>
                         {isActive(d) && (
                           <div className="mt-2 flex items-center gap-2">
-                            <div
-                              role="progressbar"
-                              aria-label={status(d)}
-                              aria-valuemin={0}
-                              aria-valuemax={100}
-                              aria-valuenow={
-                                d.totalBytes
-                                  ? Math.round(progress(d))
-                                  : undefined
-                              }
-                              className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-muted"
-                            >
-                              <div
-                                className="h-full rounded-full bg-primary transition-[width] duration-150"
-                                style={{ width: progress(d) + "%" }}
-                              />
-                            </div>
+                            <Progress
+                              className="min-w-0 flex-1"
+                              label={status(d)}
+                              value={progress(d)}
+                            />
                             <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                               {d.totalBytes
                                 ? t("sidePanel.browser.downloads.progressKnown", {

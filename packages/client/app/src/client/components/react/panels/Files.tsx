@@ -16,7 +16,6 @@ import {
   IconAppWindow,
   IconCheck,
   IconChevronDown,
-  IconChevronRight,
   IconCode,
   IconCopy,
   IconDots,
@@ -109,6 +108,7 @@ import {
 } from "../ui/Dialog";
 import { Markdown } from "../chat/Markdown";
 import { FileTypeIcon } from "./FileTypeIcon";
+import { FileMark, FileName, FolderMark, TreeRow, treeIndent } from "./TreeRow";
 import { SourceText } from "./SourceText";
 import {
   CodeEditor,
@@ -175,13 +175,6 @@ function formatLabelForPath(path: string): string {
   };
   return map[ext] ?? ext.toUpperCase();
 }
-
-// 文件树行缩进：depth 从 0 起，目录箭头与文件图标共用同一起点。
-const treeIndent = (depth: number) => 6 + depth * 12;
-
-// 文件树行与搜索命中行共用的外壳；宽度写成 100% 减两侧外边距，是因为 button 不会自动撑满。
-const TREE_ROW =
-  "mx-1.5 flex h-7 w-[calc(100%-0.75rem)] min-w-0 items-center gap-1.5 rounded-lg text-xs focus-ring hover:bg-sidebar-row-fill/70";
 
 const INITIAL_MANUAL_SAVE: EditorManualSaveState = {
   savesOnlyOnPress: false,
@@ -1202,14 +1195,6 @@ const TREE_MIN_WIDTH = 150,
   TREE_COLLAPSE_THRESHOLD = 120,
   TREE_DEFAULT_WIDTH = 240;
 
-/** 文件名拆成主体与扩展名：主体尾部省略，扩展名（文件类型）始终可见。 */
-function splitFileName(name: string) {
-  const dot = name.lastIndexOf(".");
-  return dot <= 0
-    ? { stem: name, suffix: "" }
-    : { stem: name.slice(0, dot), suffix: name.slice(dot) };
-}
-
 /** 把相对路径按命中下标拆成连续的命中/未命中片段，逐段着色。 */
 function hitSegments(hit: WorkspaceSearchHit) {
   const matched = new Set(hit.indices),
@@ -1601,7 +1586,7 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
   const revealLabel = t(revealInFileManagerKey());
   const isBusySearching = isContentMode ? state.contentSearching : state.searching;
   const inlineInputRow = (depth: number, placeholderKey: string) => (
-    <div className="mx-1.5 my-0.5 pr-1.5" style={{ paddingLeft: treeIndent(depth) }}>
+    <div className="my-0.5 pr-1.5" style={{ paddingLeft: treeIndent(depth) }}>
       <Input
         ref={inlineInputRef}
         size="sm"
@@ -1730,7 +1715,7 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
             <div
               ref={rowTooltip.container}
               role="tree"
-              className="relative min-h-0 flex-1 overflow-auto py-0.5"
+              className="relative min-h-0 flex-1 overflow-auto px-1.5 py-1"
               {...rowTooltip.handlers}
             >
               {effectiveQuery ? (
@@ -1746,22 +1731,22 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
                       {t("sidePanel.fileTree.noContentResults")}
                     </Placeholder>
                   ) : (
-                    <div className="space-y-1 py-0.5">
+                    <div className="space-y-1">
                       {state.contentResult.files.map((file) => (
-                        <div key={file.fullPath} className="px-1.5">
-                          <button
-                            type="button"
+                        <div key={file.fullPath}>
+                          <TreeRow
                             data-tree-tooltip={file.path}
-                            className="flex h-6.5 w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left text-xs font-medium text-foreground hover:bg-sidebar-row-fill"
                             onClick={() => onSelect(file.fullPath, file.matches[0]?.line)}
                           >
                             <FileTypeIcon name={file.fileName} />
-                            <span className="min-w-0 flex-1 truncate">{file.fileName}</span>
+                            <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+                              {file.fileName}
+                            </span>
                             <span className="shrink-0 tabular-nums text-muted-foreground">
                               {file.matches.length}
                             </span>
-                          </button>
-                          <div className="space-y-0.5 pl-4">
+                          </TreeRow>
+                          <div>
                             {file.matches.map((hit, idx) => {
                               const before = hit.preview.slice(0, hit.matchStart);
                               const matched = hit.preview.slice(
@@ -1772,12 +1757,11 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
                                 hit.matchStart + hit.matchLength,
                               );
                               return (
-                                <button
+                                <TreeRow
                                   key={`${hit.line}:${hit.column}:${idx}`}
-                                  type="button"
+                                  dense
                                   role="treeitem"
                                   onClick={() => onSelect(file.fullPath, hit.line)}
-                                  className="flex w-full min-w-0 items-baseline gap-1.5 rounded-md px-1.5 py-0.5 text-left font-mono text-xs text-muted-foreground hover:bg-sidebar-row-fill hover:text-foreground"
                                 >
                                   <span className="shrink-0 tabular-nums text-tertiary">
                                     :{hit.line}
@@ -1789,7 +1773,7 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
                                     </mark>
                                     {after}
                                   </span>
-                                </button>
+                                </TreeRow>
                               );
                             })}
                           </div>
@@ -1804,23 +1788,21 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
                     {t("sidePanel.fileTree.searchFailed")}
                   </Placeholder>
                 ) : (
-                  <div className="py-0.5">
+                  <div>
                     {!state.hits.length && (
                       <Placeholder plain>
                         {t("sidePanel.fileTree.noResults")}
                       </Placeholder>
                     )}
                     {state.hits.map((hit) => (
-                      <button
+                      <TreeRow
                         key={hit.fullPath}
-                        type="button"
                         role="treeitem"
                         data-tree-tooltip={hit.path}
                         onClick={() => onSelect(hit.fullPath)}
-                        className={TREE_ROW + " px-2"}
                       >
                         <FileTypeIcon name={hit.fileName} />
-                        <span className="min-w-0 truncate text-left">
+                        <span className="min-w-0 truncate">
                           {hitSegments(hit).map((segment, index) => (
                             <span
                               key={index}
@@ -1834,7 +1816,7 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
                             </span>
                           ))}
                         </span>
-                      </button>
+                      </TreeRow>
                     ))}
                   </div>
                 )
@@ -1857,7 +1839,6 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
                     )}
                   {rows.map(({ entry, depth }) => {
                     const expanded = entry.isDir && state.expanded.has(entry.path),
-                      name = splitFileName(entry.name),
                       isRenaming =
                         inlineEdit?.kind === "rename" && inlineEdit.entry.path === entry.path;
 
@@ -1868,22 +1849,15 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
                         ) : (
                           <ContextMenu>
                             <ContextMenuTrigger asChild>
-                              <button
-                                type="button"
+                              <TreeRow
+                                depth={depth}
+                                selected={entry.path === highlight}
                                 role="treeitem"
                                 data-path={entry.path}
                                 data-tree-tooltip={entry.name}
                                 aria-level={depth + 1}
                                 aria-selected={entry.path === highlight}
                                 aria-expanded={entry.isDir ? expanded : undefined}
-                                className={
-                                  TREE_ROW +
-                                  " pr-2 " +
-                                  (entry.path === highlight
-                                    ? "bg-sidebar-row-fill font-medium text-foreground"
-                                    : "text-muted-foreground hover:text-foreground")
-                                }
-                                style={{ paddingLeft: treeIndent(depth) }}
                                 onClick={() => {
                                   onHighlight?.(entry.path);
                                   if (entry.isDir) void tree?.toggle(entry.path);
@@ -1910,33 +1884,15 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
                                 }}
                               >
                                 {entry.isDir ? (
-                                  <>
-                                    <IconChevronRight
-                                      className={
-                                        "size-3 shrink-0 text-tertiary transition-transform " +
-                                        (expanded ? "rotate-90" : "")
-                                      }
-                                    />
-                                    {expanded ? (
-                                      <IconFolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
-                                    ) : (
-                                      <IconFolder className="size-3.5 shrink-0 text-muted-foreground" />
-                                    )}
-                                  </>
+                                  <FolderMark expanded={expanded} />
                                 ) : (
-                                  <>
-                                    <span className="size-3 shrink-0" />
-                                    <FileTypeIcon name={entry.name} />
-                                  </>
+                                  <FileMark name={entry.name} />
                                 )}
-                                <span className="flex min-w-0">
-                                  <span className="truncate">{name.stem}</span>
-                                  {name.suffix && <span className="shrink-0">{name.suffix}</span>}
-                                </span>
+                                <FileName name={entry.name} />
                                 {expanded && state.loading.has(entry.path) && (
                                   <Spinner />
                                 )}
-                              </button>
+                              </TreeRow>
                             </ContextMenuTrigger>
                             <ContextMenuContent className="w-44">
                               {entry.isDir && (

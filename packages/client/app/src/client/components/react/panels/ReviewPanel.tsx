@@ -95,11 +95,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 import { DiffContent } from "./SourceText";
 import { FileTypeIcon } from "./FileTypeIcon";
 import { LoadMoreSentinel } from "./LoadMoreSentinel";
-import {
-  ExpandChevron,
-  ReviewTree,
-  StatusCode,
-} from "./ReviewTree";
+import { ReviewTree, StatusCode } from "./ReviewTree";
+import { ExpandChevron, TreeRow } from "./TreeRow";
 
 const EMPTY_STATS = new Map<string, { added: number; removed: number }>();
 
@@ -1433,15 +1430,13 @@ export const ReviewPanel = memo(function ReviewPanel({
                     <div className="text-xs text-muted-foreground">
                       {t("changes.compare.quickJump")}
                     </div>
-                    <div className="max-h-44 space-y-0.5 overflow-y-auto">
+                    <div className="max-h-44 overflow-y-auto">
                       {quickJumpList.map((entry) => {
                         const rel = displayPath(entry.path);
                         const itemStat = statsFor(entry);
                         return (
-                          <button
+                          <TreeRow
                             key={entry.path}
-                            type="button"
-                            className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs hover:bg-sidebar-row-fill"
                             onClick={() =>
                               onTreeSelect(absolutePath(entry.path))
                             }
@@ -1459,7 +1454,7 @@ export const ReviewPanel = memo(function ReviewPanel({
                             ) : (
                               <StatusCode code={reviewStatusCode(entry.code)} />
                             )}
-                          </button>
+                          </TreeRow>
                         );
                       })}
                     </div>
