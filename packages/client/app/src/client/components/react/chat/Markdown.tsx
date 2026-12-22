@@ -12,8 +12,10 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../ui/DropdownMenu'
 import { readTable, tableHeading, type TableFileFormat } from '@/lib/table-export'
 import { logger } from '@/lib/logger'
+import type { ChatReference } from '@/lib/chat-reference'
 import type { StockCardSnapshot } from '@/types/stock-quote'
 import { StockCard } from './StockCard'
+import { QuoteDetails, referenceText } from './ReferenceChips'
 
 /**
  * 正文行情卡片的快照参数，一条消息共用一份，调用方保持引用稳定；
@@ -42,15 +44,20 @@ export const Markdown = memo(function Markdown({ source, cwd, messageId, role, s
 }) {
   const messages = useCoreMessages(), { t } = messages, locale = messages.locale(), application = useApplication(), features = useChatFeatures()
   const renderer = useMemo(() => createMarkdown(t), [t])
-  const prepared = useMemo(() => renderer.prepare(source, { cwd, allowRemoteImages: trusted, stockCards, locale, cache: !streaming, streaming, skills, readImage: path => application.content.readImage(path) }), [source, cwd, trusted, stockCards, renderer, application, locale, streaming, skills])
+  const prepared = useMemo(() => renderer.prepare(source, { cwd, allowRemoteImages: trusted, stockCards, locale, cache: !streaming, streaming, quoteLinks: role === 'assistant', skills, readImage: path => application.content.readImage(path) }), [source, cwd, trusted, stockCards, renderer, application, locale, streaming, role, skills])
   const nodes = useMarkdownNodes(prepared)
-  const sourceGeneration = useRef(0), linkTooltip = useMarkdownTooltip(source, skills), tables = useTableActions(linkTooltip.root, streaming)
+  const sourceGeneration = useRef(0), linkTooltip = useMarkdownTooltip(source, skills, quoteOf), tables = useTableActions(linkTooltip.root, streaming)
   const [linkMenu, setLinkMenu] = useState<{ link: HTMLElement; href: string; ownerId: string; left: number; top: number; keyboard: boolean } | null>(null)
   useEffect(() => { sourceGeneration.current++; return () => { sourceGeneration.current++ } }, [source, cwd, messageId])
   useEffect(() => { setLinkMenu(null) }, [cwd, messageId])
   /** 点击目标所属的会话：优先取资源标注，其次对话容器，最后是当前会话。 */
   function ownerIdOf(target: Element | null) {
     return target?.closest<HTMLElement>('[data-resource-session], [data-chat-session]')?.dataset.resourceSession ?? target?.closest<HTMLElement>('[data-chat-session]')?.dataset.chatSession ?? application.workspace.store.getState().currentSessionId ?? undefined
+  }
+  /** 指回引用原文的链接对应的引用；对不上时没有详情可看，点击会提示找不到。 */
+  function quoteOf(link: HTMLElement) {
+    const ownerId = ownerIdOf(link)
+    return ownerId ? application.quoteSources.find(ownerId, link.dataset.quoteLink!) : undefined
   }
   // Markdown 也用于文件预览和能力详情。只有对话正文（含消息内的报告）使用对话偏好。
   function isMessageLink(link: HTMLElement) { return !!role || !!link.closest('[data-message-id]') }
@@ -82,6 +89,13 @@ export const Markdown = memo(function Markdown({ source, cwd, messageId, role, s
       const path = skill.dataset.skillPath
       const ownerId = ownerIdOf(target)
       if (path && (event.button === 0 || event.button === 1)) void application.content.previewFile(path, ownerId)
+      return
+    }
+    const quote = target?.closest<HTMLElement>('[data-quote-link]')
+    if (quote) {
+      event.preventDefault(); event.stopPropagation(); linkTooltip.clear()
+      const ownerId = ownerIdOf(quote)
+      if (event.button === 0 && ownerId) application.quoteSources.reveal(ownerId, quote.dataset.quoteLink!)
       return
     }
     // 图片提示 span 只提供悬停地址，点击仍属于外层链接，沿用原 resourceAnchorFromTarget 的语义。
@@ -203,18 +217,20 @@ function anchorOf(element: HTMLElement, host: HTMLElement): Anchor {
 /**
  * 正文链接与表格按钮悬停或键盘聚焦时在上方浮出提示：链接显示真实地址，按钮显示 data-markdown-tooltip。
  * 它们都在 innerHTML 里，Tooltip 挂不上去：根节点（relative）里放一个与元素同位同尺寸、不接收指针的隐形锚点作为 Trigger；没有锚点时不挂 Tooltip。
+ * 指回引用原文的链接显示所选文本与评论，由 quoteOf 按链接查出。
  * 取最近的 data-resource-href：图片文字嵌在外层链接里时显示图片自己的网址；批注编号等 ignore 区域主动撤下提示。
  */
-function useMarkdownTooltip(source: string, skills?: readonly ResolvedInlineSkill[]) {
-  const root = useRef<HTMLDivElement>(null), hovered = useRef<HTMLElement | null>(null), focused = useRef<HTMLElement | null>(null), [anchor, setAnchor] = useState<Anchor & { text: string; title?: string; desc?: string } | null>(null)
+function useMarkdownTooltip(source: string, skills?: readonly ResolvedInlineSkill[], quoteOf?: (link: HTMLElement) => ChatReference | undefined) {
+  const root = useRef<HTMLDivElement>(null), hovered = useRef<HTMLElement | null>(null), focused = useRef<HTMLElement | null>(null), [anchor, setAnchor] = useState<Anchor & { text?: string; title?: string; desc?: string; quote?: ChatReference } | null>(null)
   function sync() {
     const element = hovered.current ?? focused.current, text = element?.dataset.resourceHref ?? element?.dataset.markdownTooltip, host = root.current
-    if (!element || !text || !host) { setAnchor(null); return }
-    setAnchor({ text, title: element.dataset.markdownTooltipTitle, desc: element.dataset.markdownTooltipDesc, ...anchorOf(element, host) })
+    const quote = element?.dataset.quoteLink ? quoteOf?.(element) : undefined
+    if (!element || !(text || quote) || !host) { setAnchor(null); return }
+    setAnchor({ text, quote, title: element.dataset.markdownTooltipTitle, desc: element.dataset.markdownTooltipDesc, ...anchorOf(element, host) })
   }
   function resolve(target: EventTarget | null) {
     const element = target instanceof Element ? target : target instanceof Node ? target.parentElement : null
-    return element?.closest('[data-resource-link-ignore]') ? 'ignore' : element?.closest<HTMLElement>('[data-resource-href], [data-markdown-tooltip]') ?? null
+    return element?.closest('[data-resource-link-ignore]') ? 'ignore' : element?.closest<HTMLElement>('[data-resource-href], [data-markdown-tooltip], [data-quote-link]') ?? null
   }
   function enter(slot: typeof hovered, target: EventTarget | null) {
     const element = resolve(target)
@@ -238,7 +254,7 @@ function useMarkdownTooltip(source: string, skills?: readonly ResolvedInlineSkil
     },
     tooltip: anchor && <Tooltip open onOpenChange={open => { if (!open) clear() }}>
       <TooltipTrigger asChild><span aria-hidden="true" className="pointer-events-none absolute" style={{ left: anchor.left, top: anchor.top, width: anchor.width, height: anchor.height }} /></TooltipTrigger>
-      {anchor.title
+      {anchor.quote ? <TooltipContent side="top" className="max-w-md whitespace-pre-wrap text-left"><QuoteDetails content={referenceText(anchor.quote)} comment={anchor.quote.comment} /></TooltipContent> : anchor.title
         ? <TooltipContent side="top" className="max-w-md text-left">
           <div className="font-medium">{anchor.title}</div>
           {anchor.desc && <div className="mt-0.5 text-muted-foreground">{anchor.desc}</div>}

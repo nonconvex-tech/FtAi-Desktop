@@ -4,6 +4,7 @@ import { annotationTextFragments } from '@/lib/chat-annotation'
 import { resolveQuoteSelection, type QuoteSelection } from '@/lib/chat-quote-selection'
 import { quoteMenuPosition, quoteRangeAnchorRect, rectIntersectsViewport } from '@/lib/chat-quote-menu'
 import { createMessageReference } from '@/lib/chat-reference'
+import { messagePosition } from '@/services/chat.service'
 import type { ReactThreadOps } from '@/stores/react/thread-ops'
 
 interface Capture extends QuoteSelection { range: Range }
@@ -72,7 +73,7 @@ export function useConversationQuote(host: RefObject<HTMLDivElement>, column: Re
     if (!value || !sessionId || !(visible ? visible(sessionId) : workspace.store.getState().currentSessionId === sessionId)) return null
     const session = workspace.getSession(sessionId)
     if (!session) return null
-    const reference = createMessageReference({ messageId: value.source.messageId, role: value.source.role, content: value.text, selection: value.selection })
+    const reference = createMessageReference({ messageId: value.source.messageId, role: value.source.role, content: value.text, selection: value.selection, position: messagePosition(workspace.messages.get(sessionId) ?? [], value.source.messageId) })
     window.getSelection()?.removeAllRanges(); clearRef.current()
     return reference
   }

@@ -2,7 +2,8 @@ import DOMPurify from 'dompurify'
 import MarkdownIt, { type Token } from 'markdown-it'
 import markdownItCjkFriendly from 'markdown-it-cjk-friendly'
 import { katex } from '@mdit/plugin-katex'
-import { markdownLinkIconHtml, serializeSkillEditorToken, skillChipIconHtml } from '@/lib/markdown-links'
+import { markdownLinkIconHtml, QUOTE_LINK_ICON_HTML, serializeSkillEditorToken, skillChipIconHtml } from '@/lib/markdown-links'
+import { parseQuoteLink, withoutPartialQuoteLink } from '@/lib/quote-link'
 import { QUOTE_SOURCE_ATTR } from '@/lib/quote-markdown'
 import { findSkillGestures, type ResolvedInlineSkill } from '@/lib/skill-gestures'
 import { skillScopeKey } from '@/lib/skill-presentation'
@@ -41,9 +42,10 @@ function setCachedNodes(key: string, nodes: MarkdownNode[]): void {
   }
 }
 
-/** tableActions：表格包进带复制、下载按钮的卡片，默认开；插件与更新说明用的 MarkdownView 关掉，渲染结果不变。 */
-type MarkdownOptions = { cwd?: string; allowRemoteImages?: boolean; stockCards?: boolean; tableActions?: boolean; locale?: string; cache?: boolean; streaming?: boolean; skills?: readonly ResolvedInlineSkill[]; readImage: (path: string) => Promise<string | undefined> }
-type MarkdownRenderEnv = { tableActions: boolean; t: MessageScope['t']; skipHighlight?: boolean; skills?: ReadonlyMap<string, ResolvedInlineSkill> }
+/** quoteLinks：把指回引用原文的链接画成可点的标记，只有对话里的回复打开；关掉时只显示链接文字。
+ * tableActions：表格包进带复制、下载按钮的卡片，默认开；插件与更新说明用的 MarkdownView 关掉，渲染结果不变。 */
+type MarkdownOptions = { cwd?: string; allowRemoteImages?: boolean; stockCards?: boolean; tableActions?: boolean; locale?: string; cache?: boolean; streaming?: boolean; quoteLinks?: boolean; skills?: readonly ResolvedInlineSkill[]; readImage: (path: string) => Promise<string | undefined> }
+type MarkdownRenderEnv = { tableActions: boolean; quoteLinks?: boolean; t: MessageScope['t']; skipHighlight?: boolean; skills?: ReadonlyMap<string, ResolvedInlineSkill> }
 
 function skillCacheFingerprint(skills: readonly ResolvedInlineSkill[] | undefined): string {
   if (!skills?.length) return ''
@@ -171,6 +173,26 @@ function getSharedMarkdownEngine(): MarkdownEngine {
     dataAttr: "data-session-mention",
     ariaKey: "chat.sessionMentionLabel",
   });
+
+  // 模型回复里指回引用原文的链接（见 lib/quote-link）：先于普通链接识别，点击由正文组件接管。
+  md.inline.ruler.before("link", "quote_link", (state, silent) => {
+    if (state.src.charCodeAt(state.pos) !== 0x5b) return false;
+    const link = parseQuoteLink(state.src.slice(state.pos));
+    if (!link) return false;
+    if (!silent) {
+      const token = state.push("quote_link", "a", 0);
+      token.content = link.label;
+      token.meta = { referenceId: link.referenceId };
+    }
+    state.pos += link.length;
+    return true;
+  });
+  md.renderer.rules.quote_link = (tokens, index, _options, env) => {
+    const token = tokens[index]!, label = md.utils.escapeHtml(token.content);
+    if (!(env as MarkdownRenderEnv | undefined)?.quoteLinks) return label;
+    const { referenceId } = token.meta as { referenceId: string };
+    return `<a href="#" class="markdown-resource-link ${FOCUS_RING_CLASS}" data-quote-link="${md.utils.escapeHtml(referenceId)}">${QUOTE_LINK_ICON_HTML}${label}</a>`;
+  };
 
   // 用户消息里实际触发的 Skill 手势（`/<name>`）：`/` 不是 markdown-it 的默认文本终止符，
   // 因此在 inline 解析完成后按文本节点拆分，天然跳过行内代码、围栏代码块、公式与已有链接。
@@ -335,7 +357,7 @@ function getSharedMarkdownEngine(): MarkdownEngine {
 /**
  * 引用内容按 Markdown 保存和发送，界面上的摘录只显示文字：去掉标记，保留换行、列表符号与代码缩进。
  */
-export function markdownPlainText(source: string): string {
+export function markdownDisplayText(source: string): string {
   const lines: string[] = []
   // 每层列表的下一个序号，无序列表为 null。
   const lists: (number | null)[] = []
@@ -477,9 +499,10 @@ export function createMarkdown(t: MessageScope['t']) {
   /** 纯解析在渲染阶段完成；只把真正的图片读取和首次高亮加载留给 effect。 */
   function prepare(source: string, options: MarkdownOptions): MarkdownDocument {
     enableHighlight(md)
+    if (options.streaming && options.quoteLinks) source = withoutPartialQuoteLink(source)
     const skillsKey = skillCacheFingerprint(options.skills)
     // 文档缓存与块缓存共用的渲染范围：影响输出的选项都进键，高亮器加载状态按调用时取。
-    const renderScope = () => `${options.locale ?? ''}\0${highlighter ? '1' : '0'}\0${options.tableActions !== false ? '1' : '0'}\0${skillsKey}\0`
+    const renderScope = () => `${options.locale ?? ''}\0${highlighter ? '1' : '0'}\0${options.tableActions !== false ? '1' : '0'}\0${options.quoteLinks ? '1' : '0'}\0${skillsKey}\0`
     const canCache =
       options.cache !== false &&
       !!options.locale &&
@@ -493,7 +516,7 @@ export function createMarkdown(t: MessageScope['t']) {
       if (hit) return { nodes: hit }
     }
     const skillMap = options.skills?.length ? new Map(options.skills.map((skill) => [skill.name, skill])) : undefined
-    const env: MarkdownRenderEnv = { tableActions: options.tableActions !== false, t, ...(skillMap ? { skills: skillMap } : {}) }
+    const env: MarkdownRenderEnv = { tableActions: options.tableActions !== false, quoteLinks: options.quoteLinks === true, t, ...(skillMap ? { skills: skillMap } : {}) }
     // 共享引擎下若正文定义过全局 TeX 宏，先借 md.render('') 触发 katex 插件复位 macros，避免串味到其他消息。
     if (source.includes('\\gdef') || source.includes('\\global')) md.render('', env)
     const tokens = md.parse(source, env), pending: (() => Promise<void>)[] = []

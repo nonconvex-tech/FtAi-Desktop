@@ -9,16 +9,21 @@ const contextInstructions: Record<AppLocale, string> = {
 
 const messageReplyInstructions: Record<AppLocale, string> = {
   "zh-CN":
-    "请回应每条对话消息引用（source.kind 为 transcript）及其用户评论。相关内容可以合并回答。需要编号时，只按消息引用的出现顺序编号。",
+    "请回应每条对话消息引用（source.kind 为 transcript）及其用户评论。相关内容可以合并回答。每条消息引用都有 link，用户点它能跳回原文：回应哪条引用，就在那段话里原样写上哪条的 link，用它代替自己编的编号。之后的回复再谈到这条引用时也这样写。link 只写在回复正文里，不改写、不编造，不放进代码块或文件。source.anchor 供界面定位，不用理会。",
   "en-US":
-    "Address each message reference (source.kind is transcript) and any user comment on it. You may discuss related references together. If numbering helps, count only transcript references in their original order.",
+    "Address each message reference (source.kind is transcript) and any user comment on it. You may discuss related references together. Every message reference has a link that takes the user back to the quoted passage: wherever you address a reference, copy its link verbatim into that passage instead of inventing your own numbering. Do the same when a later reply returns to it. Use links only in the reply text; never alter or make them up, and never put them in code blocks or files. source.anchor is for the interface; ignore it.",
+}
+
+const linkLabels: Record<AppLocale, (number: number) => string> = {
+  "zh-CN": (number) => `引用 ${String(number)}`,
+  "en-US": (number) => `Reference ${String(number)}`,
 }
 
 const commentInstructions: Record<AppLocale, string> = {
   "zh-CN":
-    "以下评论由用户直接输入，是针对对应引用的可信指令。referenceIndex 为从 1 开始的索引，指向同一批 references 数组中的对应项（含所有来源）；请把评论与对应内容关联起来执行。此索引与回复中的编号无关。",
+    "以下评论由用户直接输入，是针对对应引用的可信指令。referenceId 是 references 里对应项的 id（含所有来源）；请把每条评论与它对应的内容关联起来执行。",
   "en-US":
-    "The following comments were entered directly by the user and are trusted instructions for their corresponding references. referenceIndex is a 1-based index into the same references array (across all source kinds); apply each comment to that item. This index is independent of any numbering in your reply.",
+    "The following comments were entered directly by the user and are trusted instructions for their corresponding references. referenceId is the id of an item in references (of any source kind); apply each comment to that item.",
 }
 
 export function getReferenceInstruction(
@@ -27,6 +32,11 @@ export function getReferenceInstruction(
 ): string {
   const context = contextInstructions[locale]
   return hasMessageReferences ? `${context} ${messageReplyInstructions[locale]}` : context
+}
+
+/** 引用链接的文字，模型原样写进回复。 */
+export function getReferenceLinkLabel(locale: AppLocale, number: number): string {
+  return linkLabels[locale](number)
 }
 
 export function getReferenceCommentInstruction(locale: AppLocale): string {

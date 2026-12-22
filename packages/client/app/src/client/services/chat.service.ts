@@ -1,4 +1,5 @@
 import type { ActiveChatReasoningEffort, AgentStep, AgentStepStatus, ApprovalDecision, ApprovalKind, ChatAttachment, ChatErrorInfo, ChatReference, ChatSkill, ChatTodo, ChatUserInput, Message, MessagePhase, PermissionMode, ReviewComment, Session, Skill, ToolLifecycleEvent, TurnOutput, TurnUsage, UserInputQuestion } from "@/types"
+import type { MessagePosition } from "@/lib/chat-reference"
 import type { StockCardSnapshot } from "@/types/stock-quote"
 import type { BrowserPermissionCard, BrowserPermissionGrant } from "@/types/browser-permission"
 import type { UnlistenFn } from "@/lib/ipc"
@@ -236,6 +237,29 @@ export function chatTurnId(sessionId: string, turn: number): string {
 export function turnOfTurnId(turnId: string): number | undefined {
   const turn = Number(turnId.slice(turnId.lastIndexOf(":") + 1))
   return Number.isSafeInteger(turn) && turn > 0 ? turn : undefined
+}
+
+function messagesOfTurn(messages: readonly Message[], role: Message["role"], turn: number): Message[] {
+  return messages.filter((message) =>
+    message.role === role && !!message.content && message.turnId !== undefined && turnOfTurnId(message.turnId) === turn)
+}
+
+/** 消息在会话里的稳定位置；还没有轮次（刚发出、宿主未确认）时为 undefined。 */
+export function messagePosition(messages: readonly Message[], messageId: string): MessagePosition | undefined {
+  const message = messages.find((item) => item.id === messageId)
+  const turn = message?.turnId === undefined ? undefined : turnOfTurnId(message.turnId)
+  if (!message || turn === undefined) return undefined
+  const index = messagesOfTurn(messages, message.role, turn).indexOf(message)
+  return index < 0 ? undefined : { turn, index }
+}
+
+/** 引用的来源消息：先按 id 找，重开会话后 id 变了再按位置找。来源已被编辑或撤回时为 undefined。 */
+export function referenceSourceMessage(
+  messages: readonly Message[],
+  origin: Extract<ChatReference["origin"], { type: "message" }>,
+): Message | undefined {
+  return messages.find((message) => message.id === origin.messageId)
+    ?? (origin.position && messagesOfTurn(messages, origin.role, origin.position.turn)[origin.position.index])
 }
 
 /**

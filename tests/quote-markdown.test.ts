@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeAll, expect, test } from "vitest";
-import { createMarkdown, markdownPlainText } from "@/composables/react/markdown.ts";
+import { createMarkdown, markdownDisplayText } from "@/composables/react/markdown.ts";
 import { resolveQuoteSelection } from "@/lib/chat-quote-selection.ts";
 
 const SOURCE = `先看 **日志归档** 和 \`app_h5\`，详见 [配置](/etc/app.toml:12)。
@@ -95,7 +95,7 @@ test("表格没选到表头时只列出选中的行，未选的单元格留空",
 });
 
 test("摘录去掉标记，保留换行、列表符号与代码缩进", () => {
-  expect(markdownPlainText(SOURCE)).toBe([
+  expect(markdownDisplayText(SOURCE)).toBe([
     "先看 日志归档 和 app_h5，详见 配置。", "第二行 E=mc^2 结束", "步骤", "1. 检查配置", "2. 重启服务", "  • 子项甲", "  • 子项乙",
     "const a = 1", "  restart(a)", "机器  状态", "xz20  正常", "xz21  待查", "引用一", "引用二", "\\frac{a}{b}", "收尾段落",
   ].join("\n"));

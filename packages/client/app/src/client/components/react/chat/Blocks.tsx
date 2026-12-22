@@ -109,17 +109,17 @@ export function ErrorCard({ error, retryCount, sessionId }: { error: ChatErrorIn
 /** 首个正文以 --- 开头时，Markdown 渲染出的 hr 会与上方分割线叠成双线，隐藏之。 */
 const HIDE_LEADING_HR = '[&>.markdown-html:first-child>hr:first-child]:hidden'
 /**
- * stockCardScope 给出正文块在整条消息里的段落标识，没有时退回 itemId 或下标。
+ * textScope 给出正文块在整条消息里的段落标识，行情卡片快照与引用锚点都用它；没有时退回 itemId 或下标。
  * live 表示这串块的末尾就是正在生成的地方：末尾的步骤组改显示正在执行的那一步（见 ActivityGroupRow）。
  */
-export function Blocks({ blocks, streaming = false, live = false, cwd, messageId, sessionId, stockCard, stockCardScope }: { blocks: readonly ChatBlock[]; streaming?: boolean; live?: boolean; cwd?: string; messageId?: string; sessionId?: string; stockCard?: MarkdownStockCards; stockCardScope?(block: Extract<ChatBlock, { type: 'text' }>): string }) {
+export function Blocks({ blocks, streaming = false, live = false, cwd, messageId, sessionId, stockCard, textScope }: { blocks: readonly ChatBlock[]; streaming?: boolean; live?: boolean; cwd?: string; messageId?: string; sessionId?: string; stockCard?: MarkdownStockCards; textScope?(block: Extract<ChatBlock, { type: 'text' }>): string }) {
   const application = useApplication()
   const debugMode = useStore(application.foundation.preferences.store, state => state.debugMode)
   // 子 agent 记录只供摘要卡片取名，委派由轨迹里的委派调用表示；未决策的提问由交互浮层承担。
   const visible = groupActivityBlocks(blocks.filter(block => block.type !== 'subagent' && !(block.type === 'userInput' && !block.decided)), { debugMode })
   return <TranscriptFlow>{visible.map((block, index) => {
     if (block.type === 'activityGroup') return <ActivityGroupRow key={block.key} group={block} streaming={streaming} live={live && index === visible.length - 1} debugMode={debugMode} cwd={cwd} sessionId={sessionId} />
-    if (block.type === 'text') return <Markdown key={'text:'+(block.itemId ?? index)} source={block.text} cwd={cwd} messageId={messageId} role="assistant" segment={'text:'+(block.itemId ?? index)} className={index === 0 ? HIDE_LEADING_HR : undefined} stockCard={stockCard} stockCardScope={stockCardScope?.(block) ?? block.itemId ?? `text-${index}`} streaming={streaming} />
+    if (block.type === 'text') return <Markdown key={'text:'+(block.itemId ?? index)} source={block.text} cwd={cwd} messageId={messageId} role="assistant" segment={textScope?.(block) ?? block.itemId ?? `text-${index}`} className={index === 0 ? HIDE_LEADING_HR : undefined} stockCard={stockCard} stockCardScope={textScope?.(block) ?? block.itemId ?? `text-${index}`} streaming={streaming} />
     if (block.type === 'reasoning') return <Reasoning key={'reasoning:'+(block.itemId ?? index)} block={block} streaming={streaming} cwd={cwd} />
     if (block.type === 'tool') return <Tool key={block.item.id} item={block.item} streaming={streaming} cwd={cwd} sessionId={sessionId} />
     if (block.type === 'error') return <ErrorCard key={'error:'+index} error={block.error} retryCount={block.retryCount} sessionId={sessionId} />

@@ -202,7 +202,7 @@ test("Side Chat 消息选区使用已选文本外观但仍按 transcript 来源�
 
   const payload = buildReferenceTurnPayload([selectedText], "zh-CN")
   const context = JSON.parse(payload.referenceText!)
-  expect(context.references[0]).toStrictEqual({
+  expect(context.references[0]).toMatchObject({
     source: { kind: "transcript", role: "assistant" },
     content: "<meta charset=\"UTF-8\">",
   })
@@ -229,10 +229,12 @@ test("文件选区对模型保留完整快照、路径、行范围和添加顺�
 
   expect(parsed.references).toStrictEqual([
     {
+      id: references[0]!.id,
       source: { kind: "file_lines", path: "/repo/a.ts", startLine: 4, endLine: 8 },
       content: "  第一处\n完整 snapshot  ",
     },
     {
+      id: references[1]!.id,
       source: { kind: "file_lines", path: "/repo/b.ts", startLine: 12, endLine: 12 },
       content: "第二处",
     },
@@ -287,7 +289,7 @@ test("reference text declares quoted content as data", () => {
   const parsed = JSON.parse(payload.referenceText!)
   expect(parsed.type).toBe("user_quoted_references")
   expect(parsed.instruction.length > 0).toBeTruthy()
-  expect(parsed.references).toStrictEqual([
+  expect(parsed.references).toMatchObject([
     { source: { kind: "transcript", role: "assistant" }, content: "fn main() {}" },
   ])
 })
@@ -317,8 +319,8 @@ test("用户评论不进入 snapshot 文本，作为独立的可信文本", () =
   expect(untrusted.references[0].content).toBe("第一处 snapshot")
   expect(trusted.type).toBe("user_reference_comments")
   expect(trusted.comments).toStrictEqual([
-    { referenceIndex: 1, comment: "按这里的思路修改" },
-    { referenceIndex: 3, comment: "只解释，不要改代码" },
+    { referenceId: first.id, comment: "按这里的思路修改" },
+    { referenceId: third.id, comment: "只解释，不要改代码" },
   ])
 })
 
@@ -349,14 +351,15 @@ test("引用文本保留完整的 snapshot，不改动引用本身", () => {
 })
 
 test("pointer reference serializes without content", () => {
-  const payload = buildReferenceTurnPayload([createFilePointerReference("/repo/README.md")], "en-US")
+  const pointer = createFilePointerReference("/repo/README.md")
+  const payload = buildReferenceTurnPayload([pointer], "en-US")
   const parsed = JSON.parse(payload.referenceText!)
   expect(parsed.references).toStrictEqual([
-    { source: { kind: "file", path: "/repo/README.md" } },
+    { id: pointer.id, source: { kind: "file", path: "/repo/README.md" } },
   ])
 })
 
-test("已发送的引用文本还原成引用：评论按序号对回，消息引用以已选文本形态展示", () => {
+test("已发送的引用文本还原成引用：评论按 id 对回，消息引用以已选文本形态展示", () => {
   const references = [
     withReferenceComment(createMessageReference({ messageId: "m-1", role: "assistant", content: "第一处" }), "解释一下"),
     createFileLinesReference({ path: "/repo/a.ts", startLine: 3, endLine: 5, content: "code" }),
@@ -365,7 +368,7 @@ test("已发送的引用文本还原成引用：评论按序号对回，消息�
   const payload = buildReferenceTurnPayload(references, "zh-CN")
   expect(referencesFromTurnPayload(payload.referenceText!, payload.commentText, { idPrefix: "u:", createdAt: 7 })).toStrictEqual([
     {
-      id: "u:0",
+      id: references[0]!.id,
       kind: "snapshot",
       origin: { type: "message", messageId: "", role: "assistant" },
       content: "第一处",
@@ -373,8 +376,20 @@ test("已发送的引用文本还原成引用：评论按序号对回，消息�
       presentation: "selectedText",
       createdAt: 7,
     },
-    { id: "u:1", kind: "snapshot", origin: { type: "file", path: "/repo/a.ts", startLine: 3, endLine: 5 }, content: "code", createdAt: 7 },
-    { id: "u:2", kind: "pointer", origin: { type: "filePointer", path: "/repo/README.md" }, createdAt: 7 },
+    { id: references[1]!.id, kind: "snapshot", origin: { type: "file", path: "/repo/a.ts", startLine: 3, endLine: 5 }, content: "code", createdAt: 7 },
+    { id: references[2]!.id, kind: "pointer", origin: { type: "filePointer", path: "/repo/README.md" }, createdAt: 7 },
   ])
   expect(referencesFromTurnPayload("普通正文", undefined, { idPrefix: "u:", createdAt: 7 })).toBe(null)
+})
+
+test("旧版本发送的引用没有 id，评论按从 1 起的次序对回", () => {
+  const referenceText = JSON.stringify({ type: "user_quoted_references", instruction: "", references: [
+    { source: { kind: "file", path: "/repo/README.md" } },
+    { source: { kind: "transcript", role: "assistant" }, content: "第二处" },
+  ] })
+  const commentText = JSON.stringify({ type: "user_reference_comments", instruction: "", comments: [{ referenceIndex: 2, comment: "解释一下" }] })
+  expect(referencesFromTurnPayload(referenceText, commentText, { idPrefix: "u:", createdAt: 7 })?.map((item) => [item.id, item.content, item.comment])).toEqual([
+    ["u:0", undefined, undefined],
+    ["u:1", "第二处", "解释一下"],
+  ])
 })

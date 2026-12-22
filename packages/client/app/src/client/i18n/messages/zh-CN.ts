@@ -2985,6 +2985,7 @@ const zhCN = {
       selectedTextLabel: "所选文本：",
       userCommentLabel: "用户评论：",
       deleteAnnotation: "删除引用",
+      sourceMissing: "找不到这条引用的原文",
       fileSelectionCount: "{count} 个已选文本",
       fileSelectionListLabel: "已选文本",
       fileSelectionPreview: "“{text}”",

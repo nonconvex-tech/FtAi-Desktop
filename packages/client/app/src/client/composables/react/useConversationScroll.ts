@@ -58,7 +58,7 @@ function findMessageNode(body: HTMLElement, messageId: string): HTMLElement | nu
  * - 贴底态不保存像素位置（清为 undefined），切回永远直达最新消息；
  * - 主动上滚阅读态仅在内存记录临时位置（优先消息锚点 + 像素兜底），离开超过 10 分钟或期间有新回复/新内容时自动失效并归底。
  * - 贴底时只在 followKey 变化（消息进展或底部留白变了）或图片加载完成时滚到底；用户展开、收起卡片引起的尺寸变化不拉动视图。
- * - 返回 `jump` 供消息导航条把指定元素滚到视口顶部（停稳后回调 onArrive，途中被用户滚动打断则不回调），
+ * - 返回 `jump` 把指定元素滚到视口顶部或居中（停稳后回调 onArrive，途中被用户滚动打断则不回调），供消息导航条与引用跳转用，
  *   返回 `interrupt` 供自绘滚动条拖拽等非滚轮手势立即退出还原/跳转状态。
  */
 export function useConversationScroll(
@@ -75,7 +75,7 @@ export function useConversationScroll(
 ) {
   const values = useRef({ sessionId, historyLoaded, contentKey, followKey, lastUserId, paused })
   values.current = { sessionId, historyLoaded, contentKey, followKey, lastUserId, paused }
-  const reveal = useRef<(target: HTMLElement, onArrive?: () => void) => void>(() => {})
+  const reveal = useRef<(target: HTMLElement, onArrive?: () => void, align?: 'start' | 'center') => void>(() => {})
   const interruptRef = useRef<() => void>(() => {})
   const triggerRef = useRef<() => void>(() => {})
 
@@ -316,10 +316,12 @@ export function useConversationScroll(
     // 跳转算用户主动阅读：结束还原等待并停止贴底。平滑滚动的头几帧仍离底部很近，按距底重算会恢复贴底，
     // 流式输出随即把视图拉回底部，所以滚动途中不重算，停稳（scrollend）后再按落点判断；用户自己滚动也会结束跳转。
     // 只滚消息区自己：scrollIntoView 会连带滚动 overflow: hidden 的外层，整页错位。
-    reveal.current = (node, onArrive) => {
+    reveal.current = (node, onArrive, align = 'start') => {
       cancelPending()
       stick = false
-      const top = element!.scrollTop + node.getBoundingClientRect().top - element!.getBoundingClientRect().top
+      const box = node.getBoundingClientRect()
+      const above = align === 'center' ? Math.max(0, (element!.clientHeight - box.height) / 2) : 0
+      const top = element!.scrollTop + box.top - element!.getBoundingClientRect().top - above
       const destination = Math.max(0, Math.min(top, element!.scrollHeight - element!.clientHeight))
       // 已经在落点就不会有 scrollend，不能进入跳转状态。
       if (Math.abs(destination - element!.scrollTop) < 1) {
@@ -415,7 +417,7 @@ export function useConversationScroll(
     triggerRef.current()
   }, [historyLoaded, contentKey, followKey, lastUserId, paused])
 
-  const jump = useCallback((target: HTMLElement, onArrive?: () => void) => reveal.current(target, onArrive), [])
+  const jump = useCallback((target: HTMLElement, onArrive?: () => void, align?: 'start' | 'center') => reveal.current(target, onArrive, align), [])
   const interrupt = useCallback(() => interruptRef.current(), [])
   return { jump, interrupt }
 }
