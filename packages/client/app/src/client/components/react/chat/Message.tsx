@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import { IconPlayerStop, IconPrompt } from '@tabler/icons-react'
 import type { ChatInterruptionSource, ChatRetryState } from '@/types'
@@ -176,6 +176,15 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
     if (element && [...element.querySelectorAll<HTMLElement>('[data-quote-segment-id]')].some(node => node.dataset.quoteSegmentId === segmentId)) return
     setOpenChoice(true); setExpanded(true)
   }, [requestedSource, activeAnnotation, references, message.id, element])
+  const reveal = useStore(application.quoteSources.store, state => state.request?.messageId === message.id && state.request.sessionId === message.sessionId ? state.request : null)
+  useLayoutEffect(() => {
+    if (!reveal?.selection || !element) return
+    // 只在所引段落没画出来时展开过程，不改动读者已经收起的其他部分；用户长消息可能正好截掉所引文字，直接展开。
+    const shown = [...element.querySelectorAll<HTMLElement>('[data-quote-segment-id]')].some(node => node.dataset.quoteSegmentId === reveal.selection!.segmentId)
+    if (!shown) setOpenChoice(true)
+    if (message.role === 'user') setExpanded(true)
+  }, [reveal, element, message.role])
+  const revealReference = useCallback((id: string) => application.quoteSources.reveal(message.sessionId, id), [application, message.sessionId])
   // 编辑卡和正文只消费同一 references；无批注且从未画过高亮时跳过 MutationObserver 与整树扫描。
   useEffect(() => {
     if (!element) return
@@ -206,8 +215,8 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
           {sent.others.map(reference => <ReferencePill key={reference.id} reference={reference} />)}
         </div>}
         {!!(sent.annotations.length || sent.files.length) && <div className="flex max-w-full flex-col gap-1.5">
-          {!!sent.annotations.length && <SentMessageAnnotations annotations={sent.annotations} />}
-          {!!sent.files.length && <SentFileSelections references={sent.files} />}
+          {!!sent.annotations.length && <SentMessageAnnotations annotations={sent.annotations} onReveal={revealReference} />}
+          {!!sent.files.length && <SentFileSelections references={sent.files} onReveal={revealReference} />}
         </div>}
       </div>}
       {editing ? <MessageEditCard sessionId={message.sessionId} cwd={cwd} /> : displayContent && <UserMessageBubble collapsed={long && !expanded} footer={
@@ -225,18 +234,18 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
   </article>
   if (message.role === 'system' && message.systemNote?.kind === 'worktreeHandoff') return <HandoffMilestone value={message.systemNote.handoff}/>
   if (message.role === 'system') return <SystemNote message={message} />
-  // 段落标识按「这条消息里的第几段正文」，不用 itemId：实时流与历史还原给同一段正文的 itemId 不同，快照要两边都对得上。
+  // 段落标识按「这条消息里的第几段正文」，不用 itemId：实时流与历史还原给同一段正文的 itemId 不同，行情快照与引用锚点要两边都对得上。
   const textBlocks = message.blocks?.filter(block => block.type === 'text') ?? []
-  const stockCardScope = (block: (typeof textBlocks)[number]) => 'text-'+textBlocks.indexOf(block)
+  const textScope = (block: (typeof textBlocks)[number]) => 'text-'+textBlocks.indexOf(block)
   return <article ref={setElement} data-message-id={message.id} className={'group min-w-0 space-y-3 '+(embedded ? 'py-1.5' : 'pt-3 pb-2')+(virtualized ? ' react-chat-message-historical' : '')}>
     {collapsed && !failed && hasTrajectory && <TurnToggle open={open} onToggle={() => setOpenChoice(!open)}><TurnDurationText start={turnStart} end={turnEnd} working={working} /></TurnToggle>}
     {streaming && !collapsed && !embedded && !entry.turnContinues && layout.startedWork && !failed && <TurnStatus><TurnDurationText start={turnStart} end={turnEnd} working /></TurnStatus>}
-    {(!collapsed || open || failed || embedded) && <div className={'space-y-3'+(collapsed && !failed ? ' pt-1' : '')}><Blocks blocks={failed ? layout.visible : intermediate} streaming={streaming} live={streaming && !collapsed} cwd={cwd} messageId={message.id} sessionId={message.sessionId} stockCard={stockCard} stockCardScope={stockCardScope} /></div>}
-    {!failed && collapsed && compaction.length > 0 && <Blocks blocks={compaction} streaming={streaming} cwd={cwd} messageId={message.id} sessionId={message.sessionId} stockCard={stockCard} stockCardScope={stockCardScope} />}
+    {(!collapsed || open || failed || embedded) && <div className={'space-y-3'+(collapsed && !failed ? ' pt-1' : '')}><Blocks blocks={failed ? layout.visible : intermediate} streaming={streaming} live={streaming && !collapsed} cwd={cwd} messageId={message.id} sessionId={message.sessionId} stockCard={stockCard} textScope={textScope} /></div>}
+    {!failed && collapsed && compaction.length > 0 && <Blocks blocks={compaction} streaming={streaming} cwd={cwd} messageId={message.id} sessionId={message.sessionId} stockCard={stockCard} textScope={textScope} />}
     {stopped && !embedded && !entry.turnContinues && <TurnStatus><span className="inline-flex items-center gap-1" role="status" aria-live={last ? 'polite' : 'off'} title={t('chat.message.interruptionHint')}><IconPlayerStop className="size-3.5" aria-hidden="true" />{t(INTERRUPTION_LABEL[message.interruption?.source ?? 'backend'])}</span>{interruptedAction && <><span aria-hidden="true">·</span>{interruptedAction}</>}</TurnStatus>}
     {message.retryState?.status === 'retrying' && !stopped && <ChatRetryStatus state={message.retryState} />}
-    {!failed && collapsed && cards.length > 0 && <Blocks blocks={cards} streaming={streaming} cwd={cwd} messageId={message.id} sessionId={message.sessionId} stockCard={stockCard} stockCardScope={stockCardScope} />}
-    {!failed && answer.map(block => { const segment = 'text:'+(block.itemId ?? message.blocks?.indexOf(block)); return <Markdown key={segment} source={block.text} cwd={cwd} messageId={message.id} role="assistant" segment={segment} stockCard={stockCard} stockCardScope={stockCardScope(block)} streaming={streaming} /> })}
+    {!failed && collapsed && cards.length > 0 && <Blocks blocks={cards} streaming={streaming} cwd={cwd} messageId={message.id} sessionId={message.sessionId} stockCard={stockCard} textScope={textScope} />}
+    {!failed && answer.map(block => <Markdown key={'text:'+(block.itemId ?? message.blocks?.indexOf(block))} source={block.text} cwd={cwd} messageId={message.id} role="assistant" segment={textScope(block)} stockCard={stockCard} stockCardScope={textScope(block)} streaming={streaming} />)}
     {!layout.blocks.length && message.content && !failed && <Markdown source={message.content} cwd={cwd} messageId={message.id} role="assistant" stockCard={stockCard} stockCardScope="content" streaming={streaming} />}
     {failed && !layout.blocks.some(block => block.type === 'error') && <ErrorCard error={message.error ?? chatErrorOf(message.content ?? '')} retryCount={message.retryState?.attempt} sessionId={message.sessionId} />}
     {streaming && message.retryState?.status !== 'retrying' && (!activeTranscript || !executingLocalTool) && (

@@ -2996,6 +2996,7 @@ const enUS = {
       selectedTextLabel: "Selected text:",
       userCommentLabel: "User comment:",
       deleteAnnotation: "Delete reference",
+      sourceMissing: "The quoted passage can no longer be found",
       fileSelectionCount: "{count} selected text | {count} selected texts",
       fileSelectionListLabel: "Selected texts",
       fileSelectionPreview: "“{text}”",

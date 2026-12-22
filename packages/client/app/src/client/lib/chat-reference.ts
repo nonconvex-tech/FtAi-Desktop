@@ -2,7 +2,9 @@ import type { AppLocale } from "../i18n"
 import {
   getReferenceCommentInstruction,
   getReferenceInstruction,
+  getReferenceLinkLabel,
 } from "../prompts/chat-reference.ts"
+import { quoteLink } from "./quote-link.ts"
 import { parseTypedTurnText, REFERENCE_COMMENT_TEXT_TYPE, REFERENCE_TEXT_TYPE, stringifyTurnText } from "./chat-turn-text.ts"
 
 /**
@@ -32,6 +34,14 @@ export interface MessageReferenceSelection {
   end: number
 }
 
+/** 一条消息在会话里的稳定位置：同一条消息实时显示与从历史还原时 id 不同，轮次和次序不变。 */
+export interface MessagePosition {
+  /** 会话内的轮次序号。 */
+  turn: number
+  /** 在这一轮有正文的同角色消息里排第几，从 0 起；插话会把一轮的回复切成几条。 */
+  index: number
+}
+
 /** 引用来源，决定 pill 上显示什么、以及给模型的来源标注怎么写。 */
 export type ChatReferenceOrigin =
   | {
@@ -40,6 +50,10 @@ export type ChatReferenceOrigin =
       role: "user" | "assistant"
       /** 1.4 起的新引用携带精确渲染锚点；旧历史缺失时不猜测、不迁移。 */
       selection?: MessageReferenceSelection
+      /** 随引用保存，重开会话后靠它找回来源消息。 */
+      position?: MessagePosition
+      /** 来源在另一个会话（从主对话带进侧聊）时为那个会话的 id；不随消息保存。 */
+      sessionId?: string
     }
   | { type: "file"; path: string; startLine: number; endLine: number }
   | { type: "filePointer"; path: string }
@@ -91,11 +105,9 @@ export function withReferenceComment(
   return next
 }
 
-let referenceSeq = 0
-
+/** 模型要照抄这个 id 来指认引用，所以短且互不相似：带时间戳或递增序号的 id 只差一两个字符，容易抄串。 */
 function nextReferenceId(): string {
-  referenceSeq += 1
-  return `ref-${Date.now().toString(36)}-${referenceSeq.toString(36)}`
+  return Math.random().toString(36).slice(2, 10).padEnd(8, "0")
 }
 
 /** 选中对话消息的一段文本。消息不可变，所以内容直接冻结。 */
@@ -104,6 +116,7 @@ export function createMessageReference(args: {
   role: "user" | "assistant"
   content: string
   selection?: MessageReferenceSelection
+  position?: MessagePosition
 }): ChatReference {
   return {
     id: nextReferenceId(),
@@ -113,6 +126,7 @@ export function createMessageReference(args: {
       messageId: args.messageId,
       role: args.role,
       ...(args.selection && { selection: { ...args.selection } }),
+      ...(args.position && { position: args.position }),
     },
     content: args.content,
     createdAt: Date.now(),
@@ -125,6 +139,15 @@ export function presentReferenceAsSelectedText(reference: ChatReference): ChatRe
     ...cloneChatReference(reference),
     presentation: "selectedText",
   }
+}
+
+/** 把一个会话里的引用带进另一个会话：来源位置只在原会话里成立，改记原会话的 id。 */
+export function carryReferences(references: readonly ChatReference[], sourceSessionId: string): ChatReference[] {
+  return cloneChatReferences(references).map((reference) => {
+    if (reference.origin.type !== "message") return reference
+    const { position: _position, ...origin } = reference.origin
+    return { ...reference, origin: { sessionId: sourceSessionId, ...origin } }
+  })
 }
 
 /**
@@ -237,7 +260,7 @@ export interface ReferenceTurnPayload {
 
 /**
  * 把一次发送的引用序列化成两段文本：被引内容与针对它们的评论。
- * 正文保持用户原文。评论索引按全部引用的位置计算，与回复是否编号无关。
+ * 正文保持用户原文。评论按引用 id 对应：界面编号只数对话消息引用，再给一套序号会让模型把两者当成同一个数。
  */
 export function buildReferenceTurnPayload(
   references: readonly ChatReference[],
@@ -245,12 +268,13 @@ export function buildReferenceTurnPayload(
 ): ReferenceTurnPayload {
   if (!references.length) return {}
 
-  const comments = references.flatMap((reference, index) => {
+  const comments = references.flatMap((reference) => {
     const comment = reference.comment === undefined
       ? undefined
       : normalizeReferenceComment(reference.comment)
-    return comment === undefined ? [] : [{ referenceIndex: index + 1, comment }]
+    return comment === undefined ? [] : [{ referenceId: reference.id, comment }]
   })
+  let number = 0
 
   return {
     referenceText: stringifyTurnText(REFERENCE_TEXT_TYPE, {
@@ -259,11 +283,15 @@ export function buildReferenceTurnPayload(
         locale,
         references.some((reference) => reference.origin.type === "message"),
       ),
-      references: references.map(serializeReference),
+      references: references.map((reference) => ({
+        id: reference.id,
+        ...(reference.origin.type === "message" ? { link: quoteLink(getReferenceLinkLabel(locale, ++number), reference.id) } : {}),
+        ...serializeReference(reference),
+      })),
     }),
     ...(comments.length
       ? {
-          // comment 与 snapshot 分属指令/数据两条文本；索引只关联本次有序 references，不写回持久身份。
+          // comment 与 snapshot 分属指令/数据两条文本，靠引用 id 关联。
           commentText: stringifyTurnText(REFERENCE_COMMENT_TEXT_TYPE, {
             instruction: getReferenceCommentInstruction(locale),
             comments,
@@ -273,13 +301,13 @@ export function buildReferenceTurnPayload(
   }
 }
 
-type SerializedReference = ReturnType<typeof serializeReference>
+type SerializedReference = ReturnType<typeof serializeReference> & { id?: string }
 
 /**
  * 从已发送的引用文本还原引用，供历史里的用户气泡显示。不是 buildReferenceTurnPayload 产生的文本时返回 null。
  *
- * 载荷里没有消息 id 与选区锚点，还原的消息引用无法在原消息上高亮，按「已选文本」形态展示；
- * id 与时间由调用方给出（取自所在的用户消息）。
+ * 载荷里没有来源消息的 id，还原的消息引用先按「已选文本」形态展示；带有位置的由历史还原接上来源消息。
+ * 时间由调用方给出（取自所在的用户消息）。旧消息的引用没有 id，用调用方的前缀加次序；评论按从 1 起的次序对应。
  */
 export function referencesFromTurnPayload(
   referenceText: string,
@@ -288,21 +316,21 @@ export function referencesFromTurnPayload(
 ): ChatReference[] | null {
   const payload = parseTypedTurnText(referenceText, REFERENCE_TEXT_TYPE) as { references?: SerializedReference[] } | null
   if (!payload || !Array.isArray(payload.references)) return null
-  const comments = new Map<number, string>()
+  const comments = new Map<string | number, string>()
   const commentPayload = commentText === undefined ? null : parseTypedTurnText(commentText, REFERENCE_COMMENT_TEXT_TYPE)
-  for (const item of (commentPayload as { comments?: { referenceIndex: number; comment: string }[] } | null)?.comments ?? []) {
-    comments.set(item.referenceIndex, item.comment)
+  for (const item of (commentPayload as { comments?: { referenceId?: string; referenceIndex?: number; comment: string }[] } | null)?.comments ?? []) {
+    comments.set(item.referenceId ?? item.referenceIndex ?? 0, item.comment)
   }
   return payload.references.map((reference, index): ChatReference => {
     const { source } = reference
     const origin: ChatReferenceOrigin = source.kind === "transcript"
-      ? { type: "message", messageId: "", role: source.role }
+      ? { type: "message", messageId: "", role: source.role, ...anchorOf(source.anchor) }
       : source.kind === "file_lines"
         ? { type: "file", path: source.path, startLine: source.startLine, endLine: source.endLine }
         : { type: "filePointer", path: source.path }
-    const comment = comments.get(index + 1)
+    const comment = comments.get(reference.id ?? index + 1)
     return {
-      id: `${identity.idPrefix}${String(index)}`,
+      id: reference.id ?? `${identity.idPrefix}${String(index)}`,
       kind: "content" in reference ? "snapshot" : "pointer",
       origin,
       ...("content" in reference ? { content: reference.content } : {}),
@@ -313,12 +341,27 @@ export function referencesFromTurnPayload(
   })
 }
 
+type SerializedAnchor = MessagePosition & MessageReferenceSelection
+
+function anchorOf(anchor: SerializedAnchor | undefined): { position?: MessagePosition; selection?: MessageReferenceSelection } {
+  if (!anchor) return {}
+  const { turn, index, ...selection } = anchor
+  return { position: { turn, index }, selection }
+}
+
 /** 给模型的单条引用：来源标注 + 内容。pointer 形态不带内容，让模型自己去读。 */
 function serializeReference(reference: ChatReference) {
   const { origin } = reference
   const source =
     origin.type === "message"
-      ? { kind: "transcript" as const, role: origin.role }
+      ? {
+          kind: "transcript" as const,
+          role: origin.role,
+          // 供界面跳回原文；会话只存这段文本，没有别的地方可放。
+          ...(origin.position && origin.selection
+            ? { anchor: { ...origin.position, ...origin.selection } satisfies SerializedAnchor }
+            : {}),
+        }
       : origin.type === "file"
         ? {
             kind: "file_lines" as const,

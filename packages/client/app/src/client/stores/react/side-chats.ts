@@ -1,7 +1,7 @@
 import { createStore } from 'zustand/vanilla'
 import type { ChatService, SessionService } from '@/services'
 import type { ChatReference } from '@/types'
-import { cloneChatReferences } from '@/lib/chat-reference'
+import { carryReferences, cloneChatReferences } from '@/lib/chat-reference'
 import { resolveSideChatTargetId } from '../side-chat-routing'
 import { createLifetime } from '@/lib/lifetime'
 import { genId } from '@/lib/utils'
@@ -125,6 +125,7 @@ export function createSideChats(workspace: ReactWorkspace, services: {
   }
   function addReferences(sourceId: string, references: ChatReference[]) {
     if (!parentAvailable(sourceId)) return Promise.resolve(false)
+    references = carryReferences(references, sourceId)
     const current = store.getState().scopes.get(sourceId) ?? empty(), tabs = tabsFor(sourceId)
     const id = resolveSideChatTargetId({ tabs, activeTabId: current.activeId, lastVisibleTabId: current.lastVisibleId, panelOpen: current.open })
     if (!id) return open(sourceId, references)

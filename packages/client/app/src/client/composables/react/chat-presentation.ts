@@ -3,6 +3,7 @@ import { presentMessagesByBackendTurn, canCollapseStreamingTrajectory, type Pres
 import { isSendFileItem } from '@/lib/send-file-display'
 import { markdownPlainText } from '@/lib/markdown-plain-text'
 import { ensureInlineSkillGestures } from '@/lib/skill-gestures'
+import { quoteLinksAsText } from '@/lib/quote-link'
 
 /** 展示投影也保持引用，B 的 delta 不能让 A 的 Markdown 重新解析。 */
 export function presentMessages(messages: readonly Message[], previous: readonly PresentedChatMessage[] = []) {
@@ -102,9 +103,9 @@ export function formatDuration(ms: number, locale: string) {
   return shown.map(([value, unit]) => new Intl.NumberFormat(locale, { style: 'unit', unit, unitDisplay: 'narrow' }).format(value)).join(' ')
 }
 
-/** 复制与自定义围栏展示同口径；未闭合、解析失败或没有 plainText 时保留原文。 */
+/** 复制与自定义围栏展示同口径；未闭合、解析失败或没有 plainText 时保留原文。指回引用的链接只留文字。 */
 export function markdownAsText(source: string, blocks: ReadonlyMap<string, { parse(content: string): unknown; plainText?(data: unknown): string }>): string {
-  const lines = source.split('\n'), result: string[] = []
+  const lines = quoteLinksAsText(source).split('\n'), result: string[] = []
   for (let index = 0; index < lines.length; index++) {
     const open = lines[index].match(/^(`{3,})\s*(\S+)\s*$/), block = open ? blocks.get(open[2]) : undefined
     if (!open || !block?.plainText) { result.push(lines[index]); continue }

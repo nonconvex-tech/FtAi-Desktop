@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { beforeAll, expect, test } from "vitest";
-import { createMarkdown, markdownPlainText } from "@/composables/react/markdown.ts";
+import { createMarkdown, markdownDisplayText } from "@/composables/react/markdown.ts";
 import { resolveQuoteSelection } from "@/lib/chat-quote-selection.ts";
 
-const SOURCE = `先看 **日志归档** 和 \`app_h5\`，详见 [配置](/etc/app.toml:12)。
+const SOURCE = `先看 **运行日志** 和 \`snake_case\`，详见 [配置](/etc/app.toml:12)。
 第二行 $E=mc^2$ 结束
 
 ## 步骤
@@ -20,8 +20,8 @@ const a = 1
 
 | 机器 | 状态 |
 | --- | --- |
-| xz20 | 正常 |
-| xz21 | 待查 |
+| node-1 | 正常 |
+| node-2 | 待查 |
 
 > 引用一
 > 引用二
@@ -75,7 +75,7 @@ test("只选一段、一个列表项或一个单元格的内容时不带外层�
   expect(quote("步骤")).toBe("步骤");
   expect(quote("检查配置")).toBe("检查配置");
   expect(quote("待查")).toBe("待查");
-  expect(quote("归档", "，详见")).toBe("**归档** 和 `app_h5`，详见");
+  expect(quote("日志", "，详见")).toBe("**日志** 和 `snake_case`，详见");
 });
 
 test("选中部分列表项时保留原来的序号与层级", () => {
@@ -90,13 +90,13 @@ test("代码块多行时带围栏，单行只取代码", () => {
 });
 
 test("表格没选到表头时只列出选中的行，未选的单元格留空", () => {
-  expect(quote("正常", "xz21")).toBe("|  | 正常 |\n| xz21 |  |");
-  expect(quote("状态", "xz20")).toBe("|  | 状态 |\n| --- | --- |\n| xz20 |  |");
+  expect(quote("正常", "node-2")).toBe("|  | 正常 |\n| node-2 |  |");
+  expect(quote("状态", "node-1")).toBe("|  | 状态 |\n| --- | --- |\n| node-1 |  |");
 });
 
 test("摘录去掉标记，保留换行、列表符号与代码缩进", () => {
-  expect(markdownPlainText(SOURCE)).toBe([
-    "先看 日志归档 和 app_h5，详见 配置。", "第二行 E=mc^2 结束", "步骤", "1. 检查配置", "2. 重启服务", "  • 子项甲", "  • 子项乙",
-    "const a = 1", "  restart(a)", "机器  状态", "xz20  正常", "xz21  待查", "引用一", "引用二", "\\frac{a}{b}", "收尾段落",
+  expect(markdownDisplayText(SOURCE)).toBe([
+    "先看 运行日志 和 snake_case，详见 配置。", "第二行 E=mc^2 结束", "步骤", "1. 检查配置", "2. 重启服务", "  • 子项甲", "  • 子项乙",
+    "const a = 1", "  restart(a)", "机器  状态", "node-1  正常", "node-2  待查", "引用一", "引用二", "\\frac{a}{b}", "收尾段落",
   ].join("\n"));
 });

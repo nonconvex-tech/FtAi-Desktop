@@ -57,6 +57,7 @@ import { createSending, type SendingServices } from './sending'
 import { createSessionOperations, type SessionOperationServices } from './session-operations'
 import { createSessionReplacements } from './session-replacements'
 import { createThreadOps } from './thread-ops'
+import { createQuoteSources } from './quote-sources'
 import { createSideChats, type ReactSideChats } from './side-chats'
 import { createWorktrees, type WorktreeServices } from './worktrees'
 import { createWorkbench, type WorkbenchServices } from './workbench'
@@ -462,6 +463,7 @@ export function createApplication(services: ApplicationServices) {
     canStart: sending.canStart, history: id => chat.ensureHistory(id), replace: replacements.replace, beforeSend: id => sending.gate.pass(id, 'send'), send: (snapshot, onAttempt) => sending.submitEdited(snapshot, onAttempt, undefined, true, activity.beginUserTurn()),
     begin: () => composer.closeAnnotation(), discardSide: id => { void sideChats.discard(id) }, skills: id => composer.store.getState().skills.get(id)?.items ?? [], t: foundation.messages.t,
   })
+  const quoteSources = createQuoteSources(workspace, () => foundation.notices.showNotice('error', foundation.messages.t('chat.quote.sourceMissing')))
   const sideChats: ReactSideChats = createSideChats(workspace, { chat: services.chat, session: services.session }, foundation.notices, {
     ready: appReady, history: id => chat.ensureHistory(id),
     release(id) {
@@ -837,7 +839,7 @@ export function createApplication(services: ApplicationServices) {
     return () => { if (get() === value) { set(undefined); after?.() } }
   }
   return {
-    activity, remoteDevices, startServerSetup, serverSetup, autoArchive, accountFlow, worktreeSettings, importSettings, storageSettings, dataSourcesSettings, ftshareMigration, modelsSettings, networkSettings, personalSettings, personalization, automations, capabilityLinks, capabilities, pluginManagement, credentialAccess, pluginTrust, agentPresets, featureAvailability, hostCommands, browserSettings, workbench, worktrees, store, identity, catalogs, interactions, browserTools, foundation, workspace, chat, content, composer, mcpApps, browserRuntime, agentView, sending, goals, stockCards, subAgents, sessionOperations, replacements, threads, sideChats, chatNavigation, relatedSessionIds, browserPanelSession, mcpPanelSession, isSessionVisible, ready, fail,
+    activity, remoteDevices, startServerSetup, serverSetup, autoArchive, accountFlow, worktreeSettings, importSettings, storageSettings, dataSourcesSettings, ftshareMigration, modelsSettings, networkSettings, personalSettings, personalization, automations, capabilityLinks, capabilities, pluginManagement, credentialAccess, pluginTrust, agentPresets, featureAvailability, hostCommands, browserSettings, workbench, worktrees, store, identity, catalogs, interactions, browserTools, foundation, workspace, chat, content, composer, mcpApps, browserRuntime, agentView, sending, goals, stockCards, subAgents, sessionOperations, replacements, threads, quoteSources, sideChats, chatNavigation, relatedSessionIds, browserPanelSession, mcpPanelSession, isSessionVisible, ready, fail,
     attachPanelTransfer(handler: NonNullable<typeof panelTransfer>) { return attachHook(() => panelTransfer, value => { panelTransfer = value }, handler) },
     attachPanelVisibility(provider: (id: string) => boolean) { return attachHook(() => panelVisibility, value => { panelVisibility = value }, provider) },
     attachMainSession(provider: () => string | null) { return attachHook(() => mainSessionProvider, value => { mainSessionProvider = value }, provider, mainSessionChanged) },

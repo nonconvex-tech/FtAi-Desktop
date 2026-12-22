@@ -60,6 +60,9 @@ const MARKDOWN_LINK_ICONS: Record<Exclude<MarkdownLinkKind, "file">, string> = {
   link: linkIcon('<path d="M9 15l6 -6"/><path d="M11 6l.463 -.536a5 5 0 0 1 7.071 7.072l-.534 .464"/><path d="M13 18l-.397 .534a5.068 5.068 0 0 1 -7.127 0a4.972 4.972 0 0 1 0 -7.071l.524 -.463"/>'),
 };
 
+/** 指回引用原文的链接用的图标（Tabler quote），与引用芯片同一字形。 */
+export const QUOTE_LINK_ICON_HTML = linkIcon('<path d="M10 11h-4a1 1 0 0 1 -1 -1v-3a1 1 0 0 1 1 -1h3a1 1 0 0 1 1 1v6c0 2.667 -1.333 4.333 -4 5"/><path d="M19 11h-4a1 1 0 0 1 -1 -1v-3a1 1 0 0 1 1 -1h3a1 1 0 0 1 1 1v6c0 2.667 -1.333 4.333 -4 5"/>');
+
 export function markdownLinkIconHtml(href: string): string {
   const kind = markdownLinkKind(href);
   // 本地路径的绝对/相对写法与行号不决定图标，统一按真实文件名选择类型。

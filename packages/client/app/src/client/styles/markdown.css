@@ -400,6 +400,10 @@
   box-decoration-break: clone;
   transition: background-color 150ms ease-out;
 }
+/* 跳回引用原文后短暂标出所引文字：Highlight API 直接画在文字上，不改 DOM。 */
+::highlight(chat-quote-source) {
+  background: color-mix(in oklch, var(--primary) 40%, transparent);
+}
 .chat-message-annotation-highlight-active {
   background: color-mix(in oklch, var(--primary) 40%, transparent);
 }

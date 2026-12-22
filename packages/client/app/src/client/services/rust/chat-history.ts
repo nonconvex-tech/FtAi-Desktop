@@ -19,7 +19,7 @@
  */
 import type { AskUserQuestionAnswer, ContentBlock, SessionEvent } from "./session-events";
 import type { ChatBlock, Message, TurnUsage } from "@/types";
-import { chatTurnId } from "@/services/chat.service";
+import { chatTurnId, referenceSourceMessage } from "@/services/chat.service";
 import { failureError } from "@/lib/chat-error";
 import { markMessageInterrupted } from "@/lib/chat-interruption";
 import { appendHandback, appendSubAgent, appendSubAgentNote, appendTerminalError, appendText, applyToolLifecycle, finalizeAssistantMessage, setReasoning } from "@/lib/chat-stream-blocks";
@@ -84,6 +84,17 @@ function assistantMessage(sessionId: string, id: string, turnId: string, created
     turnId,
     ...(respondsTo ? { responseToClientUserMessageId: respondsTo.id } : {}),
   };
+}
+
+/** 历史里的引用只带来源位置：找到来源消息后与刚发出时一样编号，也能在编辑时高亮；来源不在了的保持「已选文本」。 */
+function attachReferenceSources(messages: readonly Message[]): void {
+  for (const message of messages) {
+    if (message.references) message.references = message.references.map((reference) => {
+      const { origin, presentation: _presentation, ...rest } = reference;
+      const source = origin.type === "message" ? referenceSourceMessage(messages, origin) : undefined;
+      return origin.type === "message" && source ? { ...rest, origin: { ...origin, messageId: source.id } } : reference;
+    });
+  }
 }
 
 /** 一段助手输出到此为止：按这一段最后一个事件的时间落定（落定函数默认取当前时间，还原历史时不对）。 */
@@ -411,5 +422,6 @@ export function messagesFromSessionEvents(sessionId: string, cwd: string, events
       }
     }
   }
+  attachReferenceSources(messages);
   return messages;
 }
