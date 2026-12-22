@@ -28,10 +28,10 @@ export function TranscriptRow({ kind = 'item', running = false, error = false, o
     'data-transcript-row': '',
     'data-error': error ? '' : undefined,
     className: cn(
-      'group/transcript-row flex min-h-5.5 w-fit min-w-0 max-w-full items-baseline gap-1 rounded-(--transcript-row-radius) pr-1 text-chat leading-[1.4] text-(--transcript-row-foreground)',
+      'group/transcript-row flex min-h-5.5 w-fit min-w-0 max-w-full items-baseline gap-1 rounded-sm pr-1 text-chat leading-[1.4] text-muted-foreground',
       running && 'animate-[transcript-row-pulse_1.8s_ease-in-out_infinite] motion-reduce:animate-none',
-      running && kind === 'item' && 'text-(--transcript-running-foreground)',
-      onClick && 'focus-ring text-left hover:text-muted-foreground',
+      running && kind === 'item' && 'text-tertiary',
+      onClick && 'focus-ring text-left hover:text-foreground',
     ),
   }
   if (!onClick) return <span {...state}>{children}</span>
@@ -75,13 +75,18 @@ export function TranscriptRowMeta({ visible = false, children }: { visible?: boo
 }
 
 /** 一行连同它的缩略图与展开区：首列放行，末列贴右放缩略图条，其余子元素跨满整行。 */
-export function TranscriptRowHost({ className, ...props }: ComponentPropsWithoutRef<'div'>) {
-  return <div {...props} className={cn('grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center [&>:not([data-transcript-row],.transcript-thumbs)]:col-span-full', className)} />
+export function TranscriptRowHost(props: Omit<ComponentPropsWithoutRef<'div'>, 'className'>) {
+  return <div {...props} data-transcript-host="" className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center [&>:not([data-transcript-row],.transcript-thumbs)]:col-span-full" />
+}
+
+/** 一条回复里依次排开的正文与过程行：块与块之间 12px，相邻的过程行收到 4px，连续的步骤看起来是一串。 */
+export function TranscriptFlow({ children }: { children: ReactNode }) {
+  return <div className="space-y-3 [&>[data-transcript-host]+[data-transcript-host]]:-mt-2">{children}</div>
 }
 
 /** 单条行的展开区：左侧一条细轨，内容退后半层。 */
 export function TranscriptRowDetails({ children }: { children: ReactNode }) {
-  return <div data-transcript-details="" className="ml-1 flex min-w-0 flex-col gap-1.5 border-l border-(--transcript-detail-border) py-1.5 pl-2.5 text-xs leading-5 text-(--transcript-detail-foreground)">{children}</div>
+  return <div data-transcript-details="" className="ml-1 flex min-w-0 flex-col gap-1.5 border-l border-code-block-border py-1.5 pl-2.5 text-xs leading-5 text-muted-foreground">{children}</div>
 }
 
 /** 一组步骤的展开区：各步骤行依次排列，不缩进。 */

@@ -10,6 +10,7 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from '../ui/HoverCard'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '../ui/ContextMenu'
 import { Button } from '../ui/Button'
 import { Spinner } from '../ui/Spinner'
+import { TRANSCRIPT_IMAGE_CLASS, TranscriptText } from './TranscriptCard'
 
 export interface MessageImageInput {
   id?: string
@@ -20,7 +21,7 @@ export interface MessageImageInput {
   downloadable?: boolean
   downloadName?: string
 }
-const INLINE_IMAGE_CLASS = 'block h-auto max-h-(--transcript-tool-result-max-height) max-w-full'
+const INLINE_IMAGE_CLASS = 'block h-auto max-h-80 max-w-full'
 /** 缩略图的图片卡外框，草稿与已发送消息的图片附件同一套。 */
 const THUMBNAIL_FRAME_CLASS = 'aspect-square shrink-0 overflow-hidden rounded-xl border border-border/70 bg-muted/40 shadow-xs'
 const THUMBNAIL_SIZE_CLASS = { compact: 'size-14', regular: 'size-20' } as const
@@ -321,9 +322,9 @@ export function ToolResultImages({ images }: { images: readonly { sessionId: str
   }, [application, images])
   const name = t('chat.tool.resultImageAlt')
   const gallery = useMemo(() => urls ? images.flatMap((image, index) => urls[index] ? [{ id: `${image.sessionId}:${image.attachmentId}:${index}`, attachment: image, name }] : []) : [], [images, urls, name])
-  return <div className="transcript-tool-results">
-    {!urls && <p className="transcript-detail-empty">{t('chat.tool.loadingImagePreview')}</p>}
-    {gallery.map((image, index) => <MessageImage key={image.id} attachment={image.attachment} name={name} title={name} openLabel={t('chat.tool.openResultImage')} gallery={gallery} index={index} downloadable={false} imageClassName="transcript-tool-result-image" />)}
-    {urls?.some(url => !url) && <p className="transcript-detail-error">{t('chat.tool.imagePreviewUnavailable')}</p>}
-  </div>
+  return <>
+    {!urls && <TranscriptText tone="hint">{t('chat.tool.loadingImagePreview')}</TranscriptText>}
+    {gallery.map((image, index) => <MessageImage key={image.id} attachment={image.attachment} name={name} title={name} openLabel={t('chat.tool.openResultImage')} gallery={gallery} index={index} downloadable={false} imageClassName={TRANSCRIPT_IMAGE_CLASS} />)}
+    {urls?.some(url => !url) && <TranscriptText tone="error">{t('chat.tool.imagePreviewUnavailable')}</TranscriptText>}
+  </>
 }

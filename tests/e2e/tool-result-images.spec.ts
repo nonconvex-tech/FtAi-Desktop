@@ -135,6 +135,6 @@ test("read 已有宿主图片时不再等待本地路径预览，也不重复显
   await page.evaluate(value => (window as any).toolImageTest.show(value), events(["slide"], "read", JSON.stringify({ type: "image", path: "/removed/original.png" })));
   await page.locator("button[aria-expanded]").first().click();
   await expect(page.locator("[data-transcript-details] img")).toHaveCount(1);
-  await expect(page.locator(".transcript-detail-empty")).toHaveCount(0);
+  await expect(page.locator("[data-transcript-details] p")).toHaveCount(0);
   expect(await page.evaluate(() => (window as any).toolImageTest.reads)).toEqual(["images/slide"]);
 });

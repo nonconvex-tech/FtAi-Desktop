@@ -15,6 +15,7 @@ import { cn } from '@/lib/utils'
 import { Badge, type BadgeTone } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { StatusDot } from '../ui/StatusDot'
+import { TranscriptCard, TranscriptCardHeader, TranscriptCardSection, TranscriptCode, TranscriptMoreButton } from './TranscriptCard'
 
 const SKILL_PREVIEW_LINES = 8
 const SKILL_PREVIEW_CHARS = 500
@@ -35,7 +36,7 @@ interface ToolResultViewProps {
 export function ToolOutputView({ output, failed = false }: { output: string; failed?: boolean }) {
   const parsed = useMemo(() => (failed ? null : parseStructuredToolResult(output)), [output, failed])
   if (!parsed) {
-    return <pre className="transcript-detail-text text-selectable">{output}</pre>
+    return <TranscriptCode>{output}</TranscriptCode>
   }
   return <ToolResultView parsed={parsed} rawText={output} />
 }
@@ -51,19 +52,18 @@ interface ResultCardProps {
 }
 
 /**
- * 结构化工具输出卡片：复用 `.transcript-detail-card` 语义令牌与密度，
+ * 结构化工具输出卡片：外壳与密度用 {@link TranscriptCard}，
  * 顶部提供轻量的「原文 / 结构化」切换按钮以便排查原始协议内容。
  */
 function ResultCard({ kind, rawText, dataToolResult, headerLeft, headerRight, body, footer }: ResultCardProps) {
   const { t } = useCoreMessages()
   const [showRaw, setShowRaw] = useState(false)
   return (
-    <div
-      className="transcript-detail-card text-selectable"
+    <TranscriptCard
       data-tool-result={dataToolResult ? '' : undefined}
       data-tool-structured={kind}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-2.5 py-1.5 text-xs">
+      <TranscriptCardHeader>
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">{headerLeft}</div>
         <div className="flex shrink-0 items-center gap-2">
           {headerRight}
@@ -82,18 +82,18 @@ function ResultCard({ kind, rawText, dataToolResult, headerLeft, headerRight, bo
             <span>{t(showRaw ? 'chat.tool.structured.viewFormatted' : 'chat.tool.structured.viewRaw')}</span>
           </Button>
         </div>
-      </div>
+      </TranscriptCardHeader>
       {showRaw ? (
-        <div className="transcript-detail-section max-h-80 overflow-y-auto">
-          <pre className="transcript-detail-pre">{rawText}</pre>
-        </div>
+        <TranscriptCardSection className="max-h-80 overflow-y-auto">
+          <TranscriptCode>{rawText}</TranscriptCode>
+        </TranscriptCardSection>
       ) : (
         <>
           {body}
           {footer}
         </>
       )}
-    </div>
+    </TranscriptCard>
   )
 }
 
@@ -109,7 +109,7 @@ export function ToolResultView({ parsed, rawText, dataToolResult = false, onOpen
       return renderCard(
         <span className="font-medium text-foreground">{t('chat.tool.structured.appsTitle')}</span>,
         <span className="font-mono text-xs text-muted-foreground">{countText}</span>,
-        <div className="max-h-72 overflow-y-auto divide-y divide-border/50">
+        <div className="max-h-72 overflow-y-auto divide-y divide-code-block-header-border">
           {parsed.emptyMessage && (
             <div className="px-2.5 py-2 text-xs text-muted-foreground">{parsed.emptyMessage}</div>
           )}
@@ -129,7 +129,7 @@ export function ToolResultView({ parsed, rawText, dataToolResult = false, onOpen
             </div>
           ))}
           {parsed.extraLines.length > 0 && (
-            <pre className="transcript-detail-pre px-2.5 py-1.5">{parsed.extraLines.join('\n')}</pre>
+            <TranscriptCode className="px-2.5 py-1.5">{parsed.extraLines.join('\n')}</TranscriptCode>
           )}
         </div>,
         parsed.trailingNote && <TrailingNote note={parsed.trailingNote} />,
@@ -141,7 +141,7 @@ export function ToolResultView({ parsed, rawText, dataToolResult = false, onOpen
       return renderCard(
         <span className="font-medium text-foreground">{t('chat.tool.structured.windowsTitle')}</span>,
         <span className="font-mono text-xs text-muted-foreground">{countText}</span>,
-        <div className="max-h-72 overflow-y-auto divide-y divide-border/50">
+        <div className="max-h-72 overflow-y-auto divide-y divide-code-block-header-border">
           {parsed.windows.map(win => (
             <div key={win.windowId} className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1 text-xs">
               <div className="flex min-w-0 items-center gap-1.5">
@@ -160,7 +160,7 @@ export function ToolResultView({ parsed, rawText, dataToolResult = false, onOpen
             </div>
           ))}
           {parsed.extraLines.length > 0 && (
-            <pre className="transcript-detail-pre px-2.5 py-1.5">{parsed.extraLines.join('\n')}</pre>
+            <TranscriptCode className="px-2.5 py-1.5">{parsed.extraLines.join('\n')}</TranscriptCode>
           )}
         </div>,
         parsed.trailingNote && <TrailingNote note={parsed.trailingNote} />,
@@ -232,13 +232,13 @@ export function ToolResultView({ parsed, rawText, dataToolResult = false, onOpen
           {statusPills.length > 0 && <div className="space-y-0.5">{statusPills}</div>}
           {parsed.changes && <ChangesSection changes={parsed.changes} />}
           {parsed.focusedElement && !focusedAlreadyListed && (
-            <div className="border-t border-border/50 pt-1.5 space-y-1">
+            <div className="border-t border-code-block-header-border pt-1.5 space-y-1">
               <div className="text-xs font-medium text-muted-foreground">{t('chat.tool.structured.focusedLabel')}</div>
               <ElementRow element={parsed.focusedElement} />
             </div>
           )}
           {parsed.selectedText !== undefined && (
-            <div className="flex items-baseline gap-1.5 border-t border-border/50 pt-1.5 text-xs">
+            <div className="flex items-baseline gap-1.5 border-t border-code-block-header-border pt-1.5 text-xs">
               <span className="shrink-0 text-muted-foreground">{t('chat.tool.structured.selectedTextLabel')}</span>
               <span className="min-w-0 truncate text-foreground" title={parsed.selectedText}>
                 {parsed.selectedText}
@@ -246,15 +246,13 @@ export function ToolResultView({ parsed, rawText, dataToolResult = false, onOpen
             </div>
           )}
           {parsed.notices.length > 0 && (
-            <pre className="transcript-detail-pre border-t border-border/50 pt-1.5 text-muted-foreground">
-              {parsed.notices.join('\n')}
-            </pre>
+            <TranscriptCode className="border-t border-code-block-header-border pt-1.5">{parsed.notices.join('\n')}</TranscriptCode>
           )}
         </div>,
         (showFooterBar || parsed.trailingNote) && (
           <>
             {showFooterBar && (
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 px-2.5 py-1.5 text-xs text-muted-foreground">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-code-block-header-border px-2.5 py-1.5 text-xs text-muted-foreground">
                 <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5">
                   {parsed.focusStolen && <FocusStolenText info={parsed.focusStolen} />}
                   {parsed.stillChangingMs !== undefined && (
@@ -292,7 +290,7 @@ export function ToolResultView({ parsed, rawText, dataToolResult = false, onOpen
         <div className="max-h-80 overflow-y-auto px-2.5 py-2 space-y-1">
           <ElementList elements={parsed.elements} />
           {parsed.extraLines.length > 0 && (
-            <pre className="transcript-detail-pre pt-1 text-muted-foreground">{parsed.extraLines.join('\n')}</pre>
+            <TranscriptCode className="pt-1">{parsed.extraLines.join('\n')}</TranscriptCode>
           )}
         </div>,
         parsed.trailingNote && <TrailingNote note={parsed.trailingNote} />,
@@ -313,12 +311,12 @@ export function ToolResultView({ parsed, rawText, dataToolResult = false, onOpen
       return renderCard(
         <span className="font-medium text-foreground">{t(titleKey)}</span>,
         <ScreenshotMetaBadge screenshot={parsed.screenshot} />,
-        <div className="transcript-detail-section max-h-80 overflow-y-auto space-y-1.5">
-          {parsed.body && <pre className="transcript-detail-pre">{parsed.body}</pre>}
+        <TranscriptCardSection className="max-h-80 overflow-y-auto space-y-1.5">
+          {parsed.body && <TranscriptCode>{parsed.body}</TranscriptCode>}
           {parsed.screenshot?.file && (
             <div className="truncate font-mono text-xs text-muted-foreground">{parsed.screenshot.file}</div>
           )}
-        </div>,
+        </TranscriptCardSection>,
         parsed.trailingNote && <TrailingNote note={parsed.trailingNote} />,
       )
     }
@@ -357,7 +355,7 @@ export function ToolResultView({ parsed, rawText, dataToolResult = false, onOpen
           )}
         </div>,
         parsed.truncated && (
-          <div className="border-t border-border/60 px-2.5 py-1 text-xs text-warning">
+          <div className="border-t border-code-block-header-border px-2.5 py-1 text-xs text-warning">
             {t('chat.tool.structured.browserTruncated')}
           </div>
         ),
@@ -375,9 +373,9 @@ export function ToolResultView({ parsed, rawText, dataToolResult = false, onOpen
         <span className="truncate font-mono text-foreground">{parsed.path}</span>,
         <Badge className="font-mono">{parsed.fileType}</Badge>,
         parsed.content ? (
-          <div className="transcript-detail-section max-h-80 overflow-y-auto">
-            <pre className="transcript-detail-pre">{parsed.content}</pre>
-          </div>
+          <TranscriptCardSection className="max-h-80 overflow-y-auto">
+            <TranscriptCode>{parsed.content}</TranscriptCode>
+          </TranscriptCardSection>
         ) : null,
       )
     }
@@ -424,27 +422,17 @@ function SkillContentCard({
         )
       }
       body={
-        <div className="transcript-detail-section max-h-80 overflow-y-auto space-y-1.5">
+        <TranscriptCardSection className="max-h-80 overflow-y-auto space-y-1.5">
           {parsed.resourceNotes.length > 0 && (
             <div className="text-xs text-muted-foreground">{parsed.resourceNotes.join('\n')}</div>
           )}
-          {shown && <pre className="transcript-detail-pre">{shown}</pre>}
+          {shown && <TranscriptCode>{shown}</TranscriptCode>}
           {collapsible && (
-            <Button
-              variant="ghost"
-              size="xs"
-              className="mt-1 self-start"
-              aria-expanded={expanded}
-              onClick={event => {
-                event.stopPropagation()
-                setExpanded(value => !value)
-              }}
-            >
+            <TranscriptMoreButton expanded={expanded} onToggle={() => setExpanded(value => !value)}>
               {t(expanded ? 'chat.tool.data.showLess' : 'chat.tool.data.showAllLines', { count: lines.length })}
-              <IconChevronDown className={cn('transition-transform', expanded && 'rotate-180')} aria-hidden="true" />
-            </Button>
+            </TranscriptMoreButton>
           )}
-        </div>
+        </TranscriptCardSection>
       }
     />
   )
@@ -592,14 +580,14 @@ function ChangesSection({ changes }: { changes: ComputerStateChanges }) {
 
   if (total === 0) {
     return (
-      <div className="border-t border-border/50 pt-1.5 text-xs text-muted-foreground">
+      <div className="border-t border-code-block-header-border pt-1.5 text-xs text-muted-foreground">
         {t('chat.tool.structured.noChanges')}
       </div>
     )
   }
 
   return (
-    <div className="border-t border-border/50 pt-1.5 space-y-1">
+    <div className="border-t border-code-block-header-border pt-1.5 space-y-1">
       <Button
         variant="ghost"
         size="xs"
@@ -695,7 +683,7 @@ function ScreenshotMetaBadge({ screenshot }: { screenshot?: ComputerScreenshotIn
 
 function TrailingNote({ note }: { note: string }) {
   return (
-    <div className="border-t border-border/60 px-2.5 py-1.5 whitespace-pre-wrap break-words text-xs text-warning">
+    <div className="border-t border-code-block-header-border px-2.5 py-1.5 whitespace-pre-wrap break-words text-xs text-warning">
       {note}
     </div>
   )

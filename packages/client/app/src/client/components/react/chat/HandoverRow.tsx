@@ -11,7 +11,7 @@ import { TranscriptRow, TranscriptRowDetails, TranscriptRowHost, TranscriptRowIc
  */
 export function HandoverRow({ kind, body, cwd, id }: { kind: 'toExecution' | 'toPlanning' | 'toPlanningRequested'; body: string; cwd?: string; id: string }) {
   const { t } = useCoreMessages(), [open, setOpen] = useState(false), title = t('chat.orchestrator.handover.'+kind)
-  return <TranscriptRowHost className="my-1" data-handover={id}>
+  return <TranscriptRowHost data-handover={id}>
     <TranscriptRow open={body ? open : undefined} onClick={body ? () => setOpen(!open) : undefined}>
       <TranscriptRowIcon icon={IconArrowsExchange} /><TranscriptRowTitle>{title}</TranscriptRowTitle>
     </TranscriptRow>
