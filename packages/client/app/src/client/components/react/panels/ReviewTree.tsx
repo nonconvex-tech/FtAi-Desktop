@@ -6,7 +6,6 @@ import {
   useRef,
   useState,
   type ComponentPropsWithoutRef,
-  type ReactNode,
 } from "react";
 import {
   IconChevronRight,
@@ -20,7 +19,8 @@ import { createColumnResize } from "@/lib/column-resize";
 import { displayFilePath } from "@/lib/path-display";
 import { reviewStatusTone, reviewTreeRows } from "@/lib/review-tree";
 import { ColResizeHandle } from "../ui/ColResizeHandle";
-import { Spinner } from "../ui/Spinner";
+import { Placeholder } from "../ui/Placeholder";
+import { LoadingRow } from "../ui/LoadingRow";
 import { StatusDot } from "../ui/StatusDot";
 import { FileTypeIcon } from "./FileTypeIcon";
 import { LoadMoreSentinel } from "./LoadMoreSentinel";
@@ -81,28 +81,6 @@ export function ExpandChevron({ expanded }: { expanded: boolean }) {
         expanded && "rotate-90",
       )}
     />
-  );
-}
-
-/** 面板内的加载提示行；上下留白由调用处声明。 */
-export function LoadingRow({
-  label,
-  className,
-}: {
-  label: ReactNode;
-  className?: string;
-}) {
-  return (
-    <div
-      role="status"
-      className={cn(
-        "flex items-center justify-center gap-2 text-xs text-muted-foreground",
-        className,
-      )}
-    >
-      <Spinner />
-      {label}
-    </div>
   );
 }
 
@@ -376,9 +354,9 @@ export const ReviewTree = memo(function ReviewTree({
                 </div>
               )}
               {!hasAny && (
-                <p className="px-3 py-6 text-center text-xs text-muted-foreground">
+                <Placeholder plain>
                   {t("sidePanel.fileTree.noChanges")}
-                </p>
+                </Placeholder>
               )}
               {hasMore && (
                 <LoadMoreSentinel

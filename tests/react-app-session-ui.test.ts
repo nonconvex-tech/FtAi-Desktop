@@ -34,7 +34,7 @@ async function fixture(declared: boolean) {
   if (declared) registry.register({ id: 'designer', name: () => 'Designer', description: () => '', externalApp: { profile: 'demo' },
     view: { component: () => createElement('div', { 'data-designer-view': true }), toolbar: { title: () => 'Designer' } } })
   const element = document.createElement('div'); document.body.append(element); const root = createRoot(element)
-  const render = async () => act(async () => root.render(createElement(StrictMode, null, createElement(ApplicationProvider, { application: app }, createElement(CoreMessagesProvider, { messages: app.foundation.messages }, createElement(ShellProvider, { shell }, createElement(TooltipProvider, null, createElement(Workspace, { application: app, features, showSidebar: false }))))))))
+  const render = async () => act(async () => root.render(createElement(StrictMode, null, createElement(ApplicationProvider, { application: app }, createElement(CoreMessagesProvider, { messages: app.foundation.messages }, createElement(ShellProvider, { shell }, createElement(TooltipProvider, null, createElement(Workspace, { application: app, features }))))))))
   features.start()
   expect(app.chatNavigation.openSession('od')).toBe(true)
   await app.chat.ensureHistory('od')

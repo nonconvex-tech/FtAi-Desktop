@@ -34,6 +34,9 @@ import { BrowserAddress, type BrowserAddressHandle } from "./BrowserAddress";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { Spinner } from "../ui/Spinner";
+import { Toolbar, ToolbarActions, ToolbarContent } from "../ui/Toolbar";
+import { Placeholder } from "../ui/Placeholder";
+import { EmptyState } from "../ui/EmptyState";
 import { ShortcutHint } from "../common/ShortcutHint";
 import { useSidePanelCreateActions } from "./TabsBar";
 
@@ -232,17 +235,16 @@ export function BrowserContent({
   // 整页截图撑大 webview 期间收起工具栏（保留地址栏状态）与进度条，撑大时内容区里看不到工具栏。
   const capturing = !!tab.captureSurface;
   const toolbar = settings && (
-    <form
-      className="page-toolbar browser-panel-toolbar"
-      data-size="panel"
-      data-tabs
+    <Toolbar
+      as="form"
+      size="address"
       style={capturing ? { display: "none" } : undefined}
       onSubmit={(event) => {
         event.preventDefault();
         address.current?.submit();
       }}
     >
-      <div className="page-toolbar-content">
+      <ToolbarContent>
         <BrowserControl
           label={t("sidePanel.browser.back")}
           disabled={!tab.canGoBack}
@@ -284,8 +286,8 @@ export function BrowserContent({
           }}
           focusPage={focusPage}
         />
-      </div>
-      <div className="page-toolbar-actions window-no-drag">
+      </ToolbarContent>
+      <ToolbarActions>
         <BrowserDownloads id={id} visible={visible} />
         <BrowserControl
           label={t("sidePanel.browser.openExternal")}
@@ -303,8 +305,8 @@ export function BrowserContent({
         >
           <IconExternalLink />
         </BrowserControl>
-      </div>
-    </form>
+      </ToolbarActions>
+    </Toolbar>
   );
   return (
     <section
@@ -330,17 +332,13 @@ export function BrowserContent({
         className="relative min-h-0 flex-1 overflow-hidden"
       >
         {tab.recovering ? (
-          <div
-            data-browser-recovering
-            className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-background px-8 text-center"
-          >
-            <Spinner size="md" className="text-muted-foreground" />
-            <p className="text-sm font-medium">
-              {t("sidePanel.browser.recoveringTitle")}
-            </p>
-            <p className="max-w-72 text-xs leading-5 text-muted-foreground">
-              {t("sidePanel.browser.recoveringDescription")}
-            </p>
+          <div data-browser-recovering className="absolute inset-0 z-20 bg-background">
+            <EmptyState
+              fill
+              icon={<Spinner />}
+              title={t("sidePanel.browser.recoveringTitle")}
+              description={t("sidePanel.browser.recoveringDescription")}
+            />
           </div>
         ) : failed ? (
           <BrowserFailure
@@ -541,9 +539,9 @@ function BrowserNewTab({
                 )}
               </h2>
               {snapshot.status === "unavailable" && (
-                <p className="py-2 text-center text-xs text-muted-foreground">
+                <Placeholder plain>
                   {t("sidePanel.browser.localServices.unavailable")}
-                </p>
+                </Placeholder>
               )}
               {!!snapshot.services.length && (
                 <>

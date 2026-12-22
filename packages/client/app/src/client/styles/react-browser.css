@@ -71,7 +71,7 @@ body[data-scroll-locked] .react-browser-surface webview { pointer-events: none !
   background: var(--browser-tile-bg);
 }
 .browser-services-card > li + li {
-  border-top: 1px solid var(--page-toolbar-panel-divider);
+  border-top: 1px solid var(--border-subtle);
 }
 @keyframes react-browser-glow { 0%,100% { opacity: var(--agent-glow-min-opacity); } 50% { opacity: 1; } }
 @keyframes react-browser-progress { from { transform: translateX(-100%); } to { transform: translateX(400%); } }

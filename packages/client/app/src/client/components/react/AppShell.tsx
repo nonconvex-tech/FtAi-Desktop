@@ -26,6 +26,7 @@ import { NoticeToast } from './NoticeToast'
 import { FeatureTipLayer } from './feature-tips/FeatureTipLayer'
 import { settingsDetailPages, settingsPages } from './settings/settings-pages'
 import { StatusDot } from './ui/StatusDot'
+import { Toolbar, ToolbarContent, ToolbarPath } from './ui/Toolbar'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/Tooltip'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from './ui/ContextMenu'
 import { isMac } from '@/lib/platform-info'
@@ -317,10 +318,8 @@ export function AppShell({ application, features, shell }: { application: ReactA
 function WorkspaceToolbar({ view, settings, newChat }: { view: WorkspaceView; settings: { label: string; parent: { id: string; label: string } | undefined } | null; newChat: ReactNode }) {
   const toolbar = view.toolbar
   // 设置打开时顶栏只显示设置路径；新对话入口此时不显示。
-  if (settings) return <div className="page-toolbar" data-size={isMac ? 'window' : 'page'} data-tabs={false} data-divided={isMac}>
-    <div className="page-toolbar-content"><SettingsBreadcrumbs label={settings.label} parent={settings.parent}/></div>
-  </div>
+  if (settings) return <Toolbar size={isMac ? 'window' : 'page'} divided={isMac}><ToolbarContent><SettingsBreadcrumbs label={settings.label} parent={settings.parent}/></ToolbarContent></Toolbar>
   // 纯展示标题保持拖窗（UI 规范「标题与标签的统一位置」），内部标记有悬浮说明，单独退出拖窗。
-  return <SplitToolbar view={view}>{newChat}{toolbar && ('title' in toolbar ? <div className="page-toolbar-path"><span className="page-toolbar-title truncate">{toolbar.title}</span>{toolbar.internal && <span className="window-no-drag inline-flex shrink-0"><InternalUserMark /></span>}</div>
-    : 'tabs' in toolbar ? <div className="page-toolbar-path">{createElement(toolbar.tabs)}</div> : createElement(toolbar.component))}</SplitToolbar>
+  return <SplitToolbar view={view}>{newChat}{toolbar && ('title' in toolbar ? <ToolbarPath><span className="min-w-0 truncate font-medium text-foreground">{toolbar.title}</span>{toolbar.internal && <span className="window-no-drag inline-flex shrink-0"><InternalUserMark /></span>}</ToolbarPath>
+    : 'tabs' in toolbar ? <ToolbarPath>{createElement(toolbar.tabs)}</ToolbarPath> : createElement(toolbar.component))}</SplitToolbar>
 }

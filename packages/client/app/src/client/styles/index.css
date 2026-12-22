@@ -140,24 +140,12 @@
   --agent-view-card-shadow: var(--popover-shadow);
   /* 主窗口壳层：主区铺满侧栏以右的整片窗口，不留边距、不做卡片；这里只剩侧栏浮出层右侧的圆角。 */
   --app-shell-page-radius: 0.75rem;
-  --app-shell-page-toolbar-height: 46px;
   --app-shell-window-control-size: 32px;
   --app-shell-window-control-gap: 6px;
-  --page-toolbar-height: var(--app-shell-page-toolbar-height);
-  --page-toolbar-panel-height: 38px;
-  --page-toolbar-panel-divider: rgb(0 0 0 / 5.5%);
-  --page-toolbar-window-padding-inline: 8px;
-  --thread-header-identity-gap: 2px;
-  --page-toolbar-padding-inline: 16px;
-  --page-toolbar-tabs-padding-inline: 8px;
-  --page-toolbar-action-gap: 6px;
-  --page-toolbar-control-size: 28px;
-  --page-toolbar-divider-width: 0.5px;
   /* 右栏与主栏的分界线：1px、卡片描边色，比页内工具栏的发丝线重一档（对齐 Codex 右栏的左边框）。 */
   --panel-divider-width: 1px;
   --panel-divider: var(--border);
-  --page-toolbar-divider: var(--border-subtle);
-  --tab-strip-height: var(--page-toolbar-control-size);
+  --tab-strip-height: 28px;
   /* 标签条对齐 Codex 右栏标签：宽 90–240px、相邻 2px；选中与悬停同一层轻遮罩，不做浮卡、描边与投影。
      顶栏与画布同为主画布底色，窗口栏和页面内工具栏用同一套选中态。 */
   --tab-strip-min-width: 90px;
@@ -498,7 +486,6 @@
   --chat-summary-bg: oklch(0.228 0 0);
   --chat-summary-shadow: 0 0 0 1px rgb(255 255 255 / 9%), 0 8px 24px rgb(0 0 0 / 36%);
   --chat-summary-divider: rgb(255 255 255 / 6.5%);
-  --page-toolbar-panel-divider: rgb(255 255 255 / 6%);
   --document-stage-bg: oklch(0.155 0 0);
   --document-paper-border: rgb(255 255 255 / 8%);
   --document-paper-shadow: 0 2px 10px rgb(0 0 0 / 45%);
@@ -908,12 +895,6 @@ body.app-window-resizing.sidebar-layout-motion [data-sidebar="shell"] {
   transition-timing-function: var(--sidebar-layout-motion-ease) !important;
 }
 
-body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
-  transition-property: grid-template-columns !important;
-  transition-duration: var(--sidebar-layout-motion-duration) !important;
-  transition-timing-function: var(--sidebar-layout-motion-ease) !important;
-}
-
 .window-drag-region {
   -webkit-app-region: drag;
   app-region: drag;
@@ -1126,103 +1107,6 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   padding-top: 0;
 }
 
-/* 主页面的标题和标签共用同一套槽位，窗口/页面位置只由 AppShell 按平台决定。 */
-.page-toolbar {
-  display: flex;
-  align-items: center;
-  flex: 0 0 auto;
-  min-width: 0;
-  height: var(--page-toolbar-height);
-  padding-inline: var(--page-toolbar-padding-inline);
-  gap: var(--page-toolbar-action-gap);
-  border-bottom: var(--page-toolbar-divider-width) solid
-    var(--page-toolbar-divider);
-  background: var(--background);
-  font-size: var(--text-sm);
-}
-
-.page-toolbar[data-size="panel"] {
-  height: var(--page-toolbar-panel-height);
-  border-bottom-color: var(--page-toolbar-panel-divider);
-}
-.page-toolbar[data-tabs="true"] {
-  padding-inline: var(--page-toolbar-tabs-padding-inline);
-}
-.page-toolbar[data-divided="true"] {
-  border-left: var(--page-toolbar-divider-width) solid
-    var(--page-toolbar-divider);
-}
-.page-toolbar[data-size="window"] {
-  position: relative;
-  height: var(--app-shell-window-control-size);
-  padding-inline: var(--page-toolbar-window-padding-inline);
-  border: 0;
-  background: transparent;
-}
-.page-toolbar[data-size="window"][data-divided="true"]::before {
-  content: "";
-  position: absolute;
-  inset-block: var(--page-toolbar-window-padding-inline);
-  left: 0;
-  width: var(--page-toolbar-divider-width);
-  background: var(--page-toolbar-divider);
-  pointer-events: none;
-}
-.page-toolbar-content {
-  display: flex;
-  align-items: center;
-  flex: 1;
-  min-width: 0;
-  /* 内容可能与容器等高、贴着左缘：裁剪放宽 2px，控件外侧的聚焦环才完整。 */
-  overflow: clip;
-  overflow-clip-margin: 2px;
-}
-/* 浏览器工具条 32px 高、与网页之间不画横线（对齐 Codex）；其他面板工具条仍是 38px。 */
-.page-toolbar.browser-panel-toolbar {
-  height: 2rem;
-  border-bottom-width: 0;
-}
-.browser-panel-toolbar .page-toolbar-content {
-  gap: var(--page-toolbar-action-gap);
-}
-.page-toolbar-actions {
-  display: flex;
-  align-items: center;
-  flex-shrink: 0;
-  gap: var(--page-toolbar-action-gap);
-}
-.workspace-header-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--page-toolbar-action-gap);
-}
-.page-toolbar-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 500;
-  color: var(--foreground);
-}
-.page-toolbar-path {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  flex: 1;
-  gap: var(--page-toolbar-action-gap);
-  color: var(--muted-foreground);
-}
-.page-toolbar[data-size="window"][data-tabs="false"] .page-toolbar-path {
-  flex: 0 1 auto;
-}
-.thread-header-identity {
-  flex: 0 1 auto;
-  gap: var(--thread-header-identity-gap);
-}
-/* 无项目图标时，标题与前方分割线再拉开一档留白（对齐 Codex 无项目会话的标题起点）。 */
-.page-toolbar[data-size="window"] .thread-header-identity[data-project="false"] {
-  padding-left: var(--page-toolbar-window-padding-inline);
-}
 .app-shell-main-surface {
   isolation: isolate;
   background-color: var(--color-surface, var(--background));
@@ -1232,26 +1116,6 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   display: flex;
   flex: 1;
   flex-direction: column;
-}
-
-.app-shell-main-viewport {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  flex: 1;
-  container: app-shell-main-content / inline-size;
-}
-
-.app-shell-top-fade {
-  pointer-events: none;
-  position: absolute;
-  top: 0;
-  inset-inline: 0;
-  height: var(--app-content-top-fade-height, 1.5rem);
-  background-image: linear-gradient(to bottom, var(--color-surface, var(--background)), transparent);
-  z-index: 20;
 }
 
 .rounded-surface {

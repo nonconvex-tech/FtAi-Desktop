@@ -35,8 +35,10 @@
 | `Switch` | `md` 20×36（默认，设置行）、`sm` 16×28（菜单与工具条里的行内开关） |
 | `RadioGroup` | 单选组（Radix）：整行可点，左侧圆点，方向键切换 |
 | `Tabs` | 标签切换面板（Radix），自动关联 id 与 aria-controls。只切换筛选、没有面板的用 `SegmentedControl` |
-| `EmptyState` | 列表、页面、搜索没有内容时：图标、一句话标题、可选说明与操作 |
-| `Placeholder` | 一行灰字的列表空态与失败态，虚线框 |
+| `EmptyState` | 列表、页面、搜索没有内容，或整块内容打不开时：图标、一句话标题、可选说明与操作。整块面板用 `fill` 撑满并居中；出错用 `tone="destructive"` |
+| `Placeholder` | 一行灰字的列表空态与失败态，默认带虚线框；侧边树、菜单、浮层里用 `plain`，不带框 |
+| `LoadingRow` | 读取中：转圈加一行灰字；整块面板用 `fill` 撑满并居中 |
+| `Toolbar` + `ToolbarContent` + `ToolbarActions` | 顶栏与面板工具条，`size` 为 `window` / `page`（主页面顶栏，由外壳按平台决定）、`panel`（右侧面板，38px）、`address`（内置浏览器，32px）；主页面顶栏左侧的标题、路径或标签放进 `ToolbarPath` |
 | `Field` | 表单字段：标签、控件、说明，标签自动关联控件 |
 | `Facts` + `Fact` | 卡片里并排的几格基本信息，标签在上、值在下 |
 | `Progress` | 进度条，`value` 取 0–1，不给表示进行中但总量未知；用量类指标传 `role="meter"` |

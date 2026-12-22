@@ -26,6 +26,7 @@ import { isMac } from '@/lib/platform-info'
 import type { WorkspaceView } from '../layout/workspace-view'
 import { TabContent } from './TabContent'
 import { TabsBar } from './TabsBar'
+import { Toolbar, ToolbarActions, ToolbarContent } from '../ui/Toolbar'
 import { PanelControls } from './PanelControls'
 import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogFooter } from '../ui/Dialog'
 import { Button } from '../ui/Button'
@@ -108,34 +109,34 @@ export const SplitToolbar = memo(function SplitToolbar({ view, children }: { vie
       data-panel-open={open}
       style={style}
     >
-      <div
-        className="react-panel-main-toolbar page-toolbar overflow-x-clip"
-        data-size={isMac ? 'window' : 'page'}
-        data-tabs={toolbarTabs}
-        data-divided={isMac && !!view.toolbar}
+      <Toolbar
+        className="overflow-x-clip"
+        size={isMac ? 'window' : 'page'}
+        tabs={toolbarTabs}
+        divided={isMac && !!view.toolbar}
         {...(full ? { hidden: true, inert: '' } : {})}
       >
-        <div className="page-toolbar-content">{children}</div>
+        <ToolbarContent>{children}</ToolbarContent>
         {!open && (
-          <div className="page-toolbar-actions window-no-drag">
+          <ToolbarActions>
             <PanelControls />
-          </div>
+          </ToolbarActions>
         )}
-      </div>
+      </Toolbar>
       {open && (
-        <div
-          className="react-panel-tabs-toolbar page-toolbar"
-          data-size={isMac ? 'window' : 'page'}
-          data-tabs
-          data-divided={!full}
+        <Toolbar
+          className="react-panel-tabs-toolbar"
+          size={isMac ? 'window' : 'page'}
+          tabs
+          divided={!full}
         >
-          <div className="page-toolbar-content">
+          <ToolbarContent>
             <TabsBar mainTab={view.sidePanel} />
-          </div>
-          <div className="page-toolbar-actions window-no-drag">
+          </ToolbarContent>
+          <ToolbarActions>
             <PanelControls />
-          </div>
-        </div>
+          </ToolbarActions>
+        </Toolbar>
       )}
     </div>
   )

@@ -26,6 +26,8 @@ import { useRemoteDevicesState } from '@/composables/react/useSessionStates'
 import { IconFolder, IconPictureInPicture } from '@tabler/icons-react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import { IconButton } from '../ui/IconButton'
+import { cn } from '@/lib/utils'
+import { ToolbarActions, ToolbarPath } from '../ui/Toolbar'
 import { WorktreeHandoff } from '../panels/Worktrees'
 import { ProjectHoverCard } from '../sidebar/Sidebar'
 import { useShell } from '@/composables/react/useShell'
@@ -51,7 +53,7 @@ export function WorkspaceViewHost({ features, active, children }: PropsWithChild
 }
 export const ChatWorkspace = memo(function ChatWorkspace({ active = true }: { active?: boolean }) {
   const application = useApplication(), { features, active: hostActive } = useHost()
-  return <Workspace application={application} features={features} active={active && hostActive} showSidebar={false} showToolbar={false} />
+  return <Workspace application={application} features={features} active={active && hostActive} />
 })
 /**
  * 托管会话的视图（已安排页、声明了 `view.session` 的功能页）主列里的对话：显示视图托管的会话，没有时不画。
@@ -71,7 +73,7 @@ export function HostedChat({ header, replyFooter, footer, interruptedAction }: H
     if (id && known) void application.chat.ensureHistory(id)
   }, [application, id, known])
   return id ? <HostedChatExtrasProvider value={{ sessionId: id, header, replyFooter, footer, interruptedAction }}>
-    <Workspace application={application} features={features} active={active} mainSessionId={id} showSidebar={false} showToolbar={false} />
+    <Workspace application={application} features={features} active={active} mainSessionId={id} />
   </HostedChatExtrasProvider> : null
 }
 function ScheduledWorkspace() {
@@ -95,7 +97,10 @@ function ChatToolbar() {
   const remote = device !== undefined
   const text = pending ? t('session.newChat') : title ?? t('changes.header.noChat')
   // 标题及其后空白保持拖窗（UI 规范「标题与标签的统一位置」）；插件插槽与项目图标是控件，只让它们实际占据的区域退出拖窗。
-  return <><div className="page-toolbar-path thread-header-identity" data-project={!!project}>
+  return <><ToolbarPath
+    // 没有项目图标时，标题与前方分割线再拉开一档留白（对齐 Codex 无项目会话的标题起点）。
+    className={cn("flex-initial gap-0.5", !project && "group-data-[size=window]/toolbar:pl-2")}
+  >
     {!remote && <span className="window-no-drag inline-flex min-w-0 items-center empty:hidden"><FeatureSlot host={features} kind="chatHeader" /></span>}
     {/* 设备名带连接状态点；点它在侧栏定位到这台设备（设备撤掉后只剩名字） */}
     {remote && (remoteDevice
@@ -106,9 +111,9 @@ function ChatToolbar() {
       : <span className="max-w-40 shrink-0 truncate text-tertiary" title={deviceName}>{deviceName}</span>)}
     {/* 项目图标复用侧栏的项目悬浮卡片。 */}
     {project && <ProjectHoverCard app={application} shell={shell} project={project} side="bottom" align="start" sideOffset={6}><IconButton className="window-no-drag" aria-label={project.name}><IconFolder /></IconButton></ProjectHoverCard>}
-    <span className="thread-header-title min-w-0 max-w-80 truncate font-medium text-foreground" title={text}>{text}</span>
-  </div>{/* 顶栏动作只有运行位置菜单；侧边对话从右栏「＋」菜单与快捷键打开。 */}
-  {id && !remote && <div className="page-toolbar-actions window-no-drag ms-auto"><AgentViewIndicator sessionId={id} /><WorktreeHandoff key={id} sessionId={id}/>{!pending && <ChatSummaryToggle />}</div>}</>
+    <span className="min-w-0 max-w-80 truncate font-medium text-foreground" title={text}>{text}</span>
+  </ToolbarPath>{/* 顶栏动作只有运行位置菜单；侧边对话从右栏「＋」菜单与快捷键打开。 */}
+  {id && !remote && <ToolbarActions className="ms-auto"><AgentViewIndicator sessionId={id} /><WorktreeHandoff key={id} sessionId={id}/>{!pending && <ChatSummaryToggle />}</ToolbarActions>}</>
 }
 
 /**

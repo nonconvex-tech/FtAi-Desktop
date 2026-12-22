@@ -8,6 +8,7 @@ import { isSubscriptionDetail, subscriptionDetail, useSubscriptionProviders } fr
 import { resolveDataSourceDisplay } from "@/services/data-sources.service";
 import { COMPUTER_USE_SETTINGS_ID } from "@/stores/react/settings-pages";
 import { Crumb } from "../ui/Crumb";
+import { ToolbarPath } from "../ui/Toolbar";
 import { localizedText, useFeaturePlugin } from "./FeatureDetail";
 import { PERSONALIZATION_DETAILS } from "./PersonalizationSettings";
 
@@ -80,7 +81,7 @@ export function SettingsBreadcrumbs({ label, parent }: { label: string; parent?:
     : null;
   return (
     // 整条路径在标题栏拖拽区内：可选中文字、不拖动窗口。
-    <div className="page-toolbar-path text-selectable window-no-drag">
+    <ToolbarPath className="text-selectable window-no-drag">
       <span className="shrink-0">{t("settings.title")}</span>
       <Separator />
       {parent && (
@@ -102,6 +103,6 @@ export function SettingsBreadcrumbs({ label, parent }: { label: string; parent?:
           </span>
         </>
       )}
-    </div>
+    </ToolbarPath>
   );
 }

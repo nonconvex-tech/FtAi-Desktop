@@ -13,14 +13,8 @@ import { MessageList } from './MessageList'
 import { ContentDialog } from './ContentDialog'
 import type { ReactApplication } from '@/stores/react/application'
 import { Composer } from './Composer'
-import { Sidebar } from '../sidebar/Sidebar'
 import { useOptionalShell } from '@/composables/react/useShell'
-import { McpAppPanel } from './McpApps'
-import { BrowserPanel } from './Browser'
-import { SubAgentPanel } from './SubAgentPanel'
-import { SideChatButton, SideChatPanel } from './SideChats'
 import { FeatureChatOverlay } from './FeatureComposer'
-import { FeatureSlot } from '../FeatureSlot'
 import { ChatSummaryCard } from './ChatSummary'
 import { AppSessionNotice } from './AppSessionNotice'
 import { PresetNotice } from './PresetNotice'
@@ -29,21 +23,16 @@ import { appOnly } from '@/lib/session-app'
 import { CHAT_SUMMARY_MIN_PANE_WIDTH, chatSummaryVisible } from '@/stores/react/chat-summary'
 import { AgentViewOverlay } from './AgentView'
 
-/** 消息与运行按会话分片订阅；完整外壳统一承载侧栏与标题，独立挂载保留原组合入口。 */
-export const Workspace = memo(function Workspace({ application, features, active = true, showSidebar = true, showToolbar = true, mainSessionId }: { application: ReactApplication; features: FeatureHost; active?: boolean; showSidebar?: boolean; showToolbar?: boolean; mainSessionId?: string }) {
-  const shell = useOptionalShell()
-  useEffect(() => () => { if (!shell) application.subAgents.close() }, [application, shell])
+/** 消息与运行按会话分片订阅；侧栏、标题与右侧面板由外壳承载，这里只有主列的对话。 */
+export const Workspace = memo(function Workspace({ application, features, active = true, mainSessionId }: { application: ReactApplication; features: FeatureHost; active?: boolean; mainSessionId?: string }) {
   const sessionId = useStore(application.workspace.store, state => mainSessionId ?? state.currentSessionId)
   const focused = useStore(application.chatNavigation.store, state => state.focusedSessionId)
-  const subAgent = useStore(application.subAgents.store, state => !!state.panel)
-  const side = useStore(application.sideChats.store, state => !!sessionId && !!state.scopes.get(sessionId)?.open)
-  const browserPanel = useStore(application.browserRuntime.store, () => !!application.browserPanelSession())
   const keyboardSessionId = focused && application.isSessionVisible(focused) ? focused : sessionId
   const focusPane = (target: EventTarget) => { const id = (target as HTMLElement).closest?.<HTMLElement>('[data-chat-session]')?.dataset.chatSession; if (active && id) application.chatNavigation.focus(id) }
-  return <ChatFeatures host={features}><div className="react-chat-workspace flex h-full min-h-0" data-chat-workspace="true" onFocusCapture={event => focusPane(event.target)} onPointerDownCapture={event => focusPane(event.target)}>{showSidebar && shell && <Sidebar application={application} shell={shell} />}<div className="react-chat-panes flex min-h-0 min-w-0 flex-1"><WorkspaceContent application={application} features={features} sessionId={sessionId} mainSessionId={mainSessionId} active={active} keyboard={active && application.isSessionVisible(sessionId ?? '') && keyboardSessionId === sessionId} showToolbar={showToolbar} />{!shell && <><McpAppPanel hidden={browserPanel || subAgent || side} /><BrowserPanel /><SubAgentPanel /><SideChatPanel active={active} keyboardSessionId={keyboardSessionId} /></>}</div><ContentDialog /></div></ChatFeatures>
+  return <ChatFeatures host={features}><div className="react-chat-workspace flex h-full min-h-0" data-chat-workspace="true" onFocusCapture={event => focusPane(event.target)} onPointerDownCapture={event => focusPane(event.target)}><div className="react-chat-panes flex min-h-0 min-w-0 flex-1"><WorkspaceContent application={application} sessionId={sessionId} mainSessionId={mainSessionId} active={active} keyboard={active && application.isSessionVisible(sessionId ?? '') && keyboardSessionId === sessionId} /></div><ContentDialog /></div></ChatFeatures>
 })
 
-const WorkspaceContent = memo(function WorkspaceContent({ application, features, sessionId, mainSessionId, active, keyboard, showToolbar }: { application: ReactApplication; features: FeatureHost; sessionId: string | null; mainSessionId?: string; active: boolean; keyboard: boolean; showToolbar: boolean }) {
+const WorkspaceContent = memo(function WorkspaceContent({ application, sessionId, mainSessionId, active, keyboard }: { application: ReactApplication; sessionId: string | null; mainSessionId?: string; active: boolean; keyboard: boolean }) {
   const { workspace } = application, { t } = useCoreMessages()
   const ready = useStore(workspace.store, s => s.ready)
   const session = useStore(workspace.store, s => sessionId ? s.sessions.get(sessionId) : undefined)
@@ -126,7 +115,6 @@ const WorkspaceContent = memo(function WorkspaceContent({ application, features,
       event.preventDefault()
       void application.composer.addPaths(session.id, application.composer.pathsForFiles(event.dataTransfer.files)).then(notice => { if (notice) application.foundation.notices.showNotice('error', notice) }).catch(() => application.foundation.notices.showNotice('error', t('chat.attachments.addFailed')))
     }}>
-      {showToolbar && <div className="react-chat-content flex shrink-0 items-center justify-between gap-2 py-3"><div className="page-toolbar-path min-w-0 flex-1"><div className="flex max-w-full min-w-0 shrink-0 items-center gap-1 overflow-hidden">{!remote && <FeatureSlot host={features} kind="chatHeader" />}</div><h1 className="min-w-0 truncate text-sm font-medium">{session?.pending ? t('session.newChat') : session?.title}</h1></div>{session && !remote && !appSession && <SideChatButton sourceId={session.id} />}</div>}
       {session && !remote && <FeatureChatOverlay sessionId={session.id} blocked={notice || settingsOpen || !active || !visible || dragging} />}
       {session?.archived && <p role="status" className="react-chat-content py-2 text-xs text-muted-foreground">{t('chat.archivedPreview')}</p>}
       {/* composer 在新对话空态与品牌标题居中成组，首条消息发出后平滑回落到底部（不卸载重挂，保留焦点与输入法上下文）。 */}

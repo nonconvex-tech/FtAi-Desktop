@@ -12,6 +12,7 @@ import {
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import {
+  IconAlertTriangle,
   IconAppWindow,
   IconCheck,
   IconChevronDown,
@@ -118,7 +119,11 @@ import {
 import { CsvPreview } from "./CsvPreview";
 import { DocumentPreview } from "./DocumentPreview";
 import { AudioPreview, VideoPreview, formatFileSize } from "./MediaPreview";
-import { FileEmptyState, FileFallbackActions } from "./FileEmptyState";
+import { FileFallbackActions } from "./FileFallbackActions";
+import { Toolbar, ToolbarActions, ToolbarContent } from "../ui/Toolbar";
+import { Placeholder } from "../ui/Placeholder";
+import { LoadingRow } from "../ui/LoadingRow";
+import { EmptyState } from "../ui/EmptyState";
 
 const POSITION_CHOICES: { value: TreeSidebarPosition; labelKey: string }[] = [
   { value: "auto", labelKey: "sidePanel.fileTree.positionAuto" },
@@ -435,12 +440,8 @@ export const FilePanel = memo(function FilePanel({
       className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
       {/* 精简工具栏：左侧仅面包屑文件名（HoverCard 承载元信息与路径操作），右侧仅查找 / ··· / 文件树开关；受保护文件改脏时才出现「取消 / 保存」。 */}
-      <header
-        className="page-toolbar window-no-drag shrink-0"
-        data-size="panel"
-        data-tabs="true"
-      >
-        <div className="page-toolbar-content">
+      <Toolbar as="header" size="panel">
+        <ToolbarContent>
           <div
             data-file-breadcrumbs
             className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-xs"
@@ -578,8 +579,8 @@ export const FilePanel = memo(function FilePanel({
                 <StatusDot tone={manualSave.hasConflict ? "danger" : "info"} />
               )}
           </div>
-        </div>
-        <div className="page-toolbar-actions window-no-drag">
+        </ToolbarContent>
+        <ToolbarActions>
           {/* 对齐 Claude Desktop：普通文件走 1000ms 静默自动保存、不放保存按钮；仅受保护文件改脏时才出现「取消 / 保存」。 */}
           {showCodeEditor && manualSave.savesOnlyOnPress && manualSave.dirty && (
             <div className="mr-1 flex items-center gap-1">
@@ -753,21 +754,20 @@ export const FilePanel = memo(function FilePanel({
               <TooltipContent side="bottom">{treeLabel}</TooltipContent>
             </Tooltip>
           )}
-        </div>
-      </header>
+        </ToolbarActions>
+      </Toolbar>
 
       <div className="flex min-h-0 min-w-0 flex-1">
         {treePosition === "left" && treeSidebar}
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           {/* 文档预览排在过大/二进制之前：几十 MB 的 PDF 不走通用读取，否则永远到不了预览。 */}
           {!tab.path ? (
-            <FileEmptyState>
-              <IconFolderOpen className="size-6 text-tertiary" />
-              <p className="font-medium text-foreground">
-                {t("sidePanel.file.emptyTitle")}
-              </p>
-              <p>{t("sidePanel.file.emptyHint")}</p>
-            </FileEmptyState>
+            <EmptyState
+              fill
+              icon={<IconFolderOpen />}
+              title={t("sidePanel.file.emptyTitle")}
+              description={t("sidePanel.file.emptyHint")}
+            />
           ) : document ? (
             <DocumentPreview
               key={tab.ownerId + ":" + cwd + ":" + tab.path + ":" + refresh}
@@ -775,45 +775,44 @@ export const FilePanel = memo(function FilePanel({
               visible={visible}
             />
           ) : row.loading && !snapshot ? (
-            <div
-              role="status"
-              className="flex min-h-0 flex-1 items-center justify-center gap-2 text-xs text-muted-foreground"
-            >
-              <Spinner />
-              {t("sidePanel.file.loading")}
-            </div>
+            <LoadingRow fill label={t("sidePanel.file.loading")} />
           ) : row.error ? (
-            <FileEmptyState>
-              <IconFileUnknown className="size-6 text-tertiary" />
-              <p>{t("sidePanel.file.loadFailed")}</p>
-            </FileEmptyState>
+            <EmptyState
+              fill
+              tone="destructive"
+              icon={<IconAlertTriangle />}
+              title={t("sidePanel.file.loadFailed")}
+            />
           ) : (
             snapshot &&
             (!snapshot.exists ? (
-              <FileEmptyState>
-                <IconFileUnknown className="size-6 text-tertiary" />
-                <p>{t("sidePanel.file.notFound")}</p>
-              </FileEmptyState>
+              <EmptyState fill icon={<IconFileUnknown />} title={t("sidePanel.file.notFound")} />
             ) : snapshot.isDirectory ? (
-              <FileEmptyState>
-                <p>{t("sidePanel.file.directory")}</p>
-                <FileFallbackActions
-                  path={tab.path}
-                  openLabel={t("sidePanel.file.openExternal")}
-                />
-              </FileEmptyState>
+              <EmptyState
+                fill
+                icon={<IconFolderOpen />}
+                title={t("sidePanel.file.directory")}
+                action={
+                  <FileFallbackActions
+                    path={tab.path}
+                    openLabel={t("sidePanel.file.openExternal")}
+                  />
+                }
+              />
             ) : snapshot.tooLarge ? (
-              <FileEmptyState>
-                <p>
-                  {t("sidePanel.file.tooLarge", {
-                    size: formatFileSize(snapshot.sizeBytes, n),
-                  })}
-                </p>
-                <FileFallbackActions
-                  path={tab.path}
-                  openLabel={t("sidePanel.file.openExternal")}
-                />
-              </FileEmptyState>
+              <EmptyState
+                fill
+                icon={<IconFileUnknown />}
+                title={t("sidePanel.file.tooLarge", {
+                  size: formatFileSize(snapshot.sizeBytes, n),
+                })}
+                action={
+                  <FileFallbackActions
+                    path={tab.path}
+                    openLabel={t("sidePanel.file.openExternal")}
+                  />
+                }
+              />
             ) : isVideo ? (
               <VideoPreview
                 key={mediaSrc}
@@ -930,15 +929,18 @@ export const FilePanel = memo(function FilePanel({
                 </>
               )
             ) : (
-              <FileEmptyState>
-                <IconFileUnknown className="size-6 text-tertiary" />
-                <p className="font-medium text-foreground">{t(unsupportedMessageKey)}</p>
-                <p>{t("sidePanel.file.openExternalHint")}</p>
-                <FileFallbackActions
-                  path={tab.path}
-                  openLabel={t("sidePanel.file.openExternal")}
-                />
-              </FileEmptyState>
+              <EmptyState
+                fill
+                icon={<IconFileUnknown />}
+                title={t(unsupportedMessageKey)}
+                description={t("sidePanel.file.openExternalHint")}
+                action={
+                  <FileFallbackActions
+                    path={tab.path}
+                    openLabel={t("sidePanel.file.openExternal")}
+                  />
+                }
+              />
             ))
           )}
         </div>
@@ -1596,17 +1598,6 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
     }
   }, [trashTarget, tree, busyAction, app, t]);
 
-  const loadingRow = (key: string) => (
-    <div
-      key={key}
-      role="status"
-      className="flex items-center justify-center gap-2 py-6 text-xs text-muted-foreground"
-    >
-      <Spinner />
-      {t(key)}
-    </div>
-  );
-
   const revealLabel = t(revealInFileManagerKey());
   const isBusySearching = isContentMode ? state.contentSearching : state.searching;
   const inlineInputRow = (depth: number, placeholderKey: string) => (
@@ -1745,15 +1736,15 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
               {effectiveQuery ? (
                 isContentMode ? (
                   state.contentSearching && !state.contentResult?.files.length ? (
-                    loadingRow("sidePanel.fileTree.searching")
+                    <LoadingRow label={t("sidePanel.fileTree.searching")} />
                   ) : state.contentSearchFailed ? (
-                    <p className="px-3 py-6 text-center text-xs text-destructive">
+                    <Placeholder plain tone="destructive">
                       {t("sidePanel.fileTree.searchFailed")}
-                    </p>
+                    </Placeholder>
                   ) : !state.contentResult?.files.length ? (
-                    <p className="px-3 py-6 text-center text-xs text-muted-foreground">
+                    <Placeholder plain>
                       {t("sidePanel.fileTree.noContentResults")}
-                    </p>
+                    </Placeholder>
                   ) : (
                     <div className="space-y-1 py-0.5">
                       {state.contentResult.files.map((file) => (
@@ -1807,17 +1798,17 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
                     </div>
                   )
                 ) : state.searching && !state.hits.length ? (
-                  loadingRow("sidePanel.fileTree.searching")
+                  <LoadingRow label={t("sidePanel.fileTree.searching")} />
                 ) : state.searchFailed ? (
-                  <p className="px-3 py-6 text-center text-xs text-destructive">
+                  <Placeholder plain tone="destructive">
                     {t("sidePanel.fileTree.searchFailed")}
-                  </p>
+                  </Placeholder>
                 ) : (
                   <div className="py-0.5">
                     {!state.hits.length && (
-                      <p className="px-3 py-6 text-center text-xs text-muted-foreground">
+                      <Placeholder plain>
                         {t("sidePanel.fileTree.noResults")}
-                      </p>
+                      </Placeholder>
                     )}
                     {state.hits.map((hit) => (
                       <button
@@ -1848,11 +1839,11 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
                   </div>
                 )
               ) : state.loading.has(cwd) && !rows.length ? (
-                loadingRow("sidePanel.fileTree.loading")
+                <LoadingRow label={t("sidePanel.fileTree.loading")} />
               ) : state.failed.has(cwd) ? (
-                <p className="px-3 py-6 text-center text-xs text-destructive">
+                <Placeholder plain tone="destructive">
                   {t("sidePanel.fileTree.loadFailed")}
-                </p>
+                </Placeholder>
               ) : (
                 <>
                   {inlineEdit &&
@@ -2029,9 +2020,9 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
                     );
                   })}
                   {!rows.length && !inlineEdit && (
-                    <p className="px-3 py-6 text-center text-xs text-muted-foreground">
+                    <Placeholder plain>
                       {t("sidePanel.fileTree.empty")}
-                    </p>
+                    </Placeholder>
                   )}
                 </>
               )}

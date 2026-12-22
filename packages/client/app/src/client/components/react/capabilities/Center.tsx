@@ -47,6 +47,7 @@ import { Switch } from "../ui/Switch";
 import { PageHeading } from "../ui/PageHeading";
 import { EmptyState } from "../ui/EmptyState";
 import { SurfaceCard } from "../ui/SurfaceCard";
+import { ToolbarPath } from "../ui/Toolbar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 import { Install } from "./Install";
 import {
@@ -162,7 +163,7 @@ export function CapabilityToolbar() {
     }
   }
   return (
-    <div className="page-toolbar-path window-no-drag">
+    <ToolbarPath className="window-no-drag">
       <nav
         className="flex shrink-0 items-center gap-1"
         aria-label={t("capabilityCenter.navigationLabel")}
@@ -200,7 +201,7 @@ export function CapabilityToolbar() {
           <TsPluginTitle name={location.id} />
         </>
       )}
-    </div>
+    </ToolbarPath>
   );
 }
 

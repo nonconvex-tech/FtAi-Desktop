@@ -7,7 +7,9 @@ import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { logger } from "@/lib/logger";
 import { cn } from "@/lib/utils";
 import { Spinner } from "../ui/Spinner";
-import { FileEmptyState, FileFallbackActions } from "./FileEmptyState";
+import { FileFallbackActions } from "./FileFallbackActions";
+import { LoadingRow } from "../ui/LoadingRow";
+import { EmptyState } from "../ui/EmptyState";
 
 /** 滚动文档时短暂浮现纯页码指示器的停留时长（毫秒），避免常驻遮挡纸页右上角文字。 */
 const PAGE_HUD_HIDE_MS = 1000;
@@ -273,34 +275,32 @@ export function DocumentPreview({
         onScroll={showPageHud}
       >
         {error ? (
-          <FileEmptyState>
-            <IconFileUnknown className="size-6" />
-            <p>{t("sidePanel.preview.errors." + error)}</p>
-            <FileFallbackActions
-              path={path}
-              openLabel={t("sidePanel.preview.openExternal")}
-            />
-          </FileEmptyState>
+          <EmptyState
+            fill
+            icon={<IconFileUnknown />}
+            title={t("sidePanel.preview.errors." + error)}
+            action={
+              <FileFallbackActions
+                path={path}
+                openLabel={t("sidePanel.preview.openExternal")}
+              />
+            }
+          />
         ) : !preview ? (
-          <div
-            role="status"
-            className="flex h-full items-center justify-center gap-2 text-xs text-muted-foreground"
-          >
-            <Spinner />
-            {t("sidePanel.preview.loading")}
-          </div>
+          <LoadingRow fill label={t("sidePanel.preview.loading")} />
         ) : !preview.renderable ? (
-          <FileEmptyState>
-            <IconFileUnknown className="size-6" />
-            <p className="text-sm font-medium text-foreground">
-              {t("sidePanel.preview.unsupportedTitle")}
-            </p>
-            <p>{t("sidePanel.preview.unsupportedHint")}</p>
-            <FileFallbackActions
-              path={path}
-              openLabel={t("sidePanel.preview.openExternal")}
-            />
-          </FileEmptyState>
+          <EmptyState
+            fill
+            icon={<IconFileUnknown />}
+            title={t("sidePanel.preview.unsupportedTitle")}
+            description={t("sidePanel.preview.unsupportedHint")}
+            action={
+              <FileFallbackActions
+                path={path}
+                openLabel={t("sidePanel.preview.openExternal")}
+              />
+            }
+          />
         ) : (
           <div
             className="flex flex-col items-center gap-3"

@@ -38,7 +38,8 @@ import {
   DropdownMenuTrigger,
 } from "../ui/DropdownMenu";
 import { PortalContainerContext, usePortalContainer } from "../ui/PortalContainer";
-import { FileEmptyState, FileFallbackActions } from "./FileEmptyState";
+import { FileFallbackActions } from "./FileFallbackActions";
+import { EmptyState } from "../ui/EmptyState";
 
 const PLAYBACK_RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] as const;
 
@@ -431,14 +432,15 @@ export const VideoPreview = memo(function VideoPreview({
 
   if (playback.loadFailed) {
     return (
-      <FileEmptyState>
-        <IconVideoOff className="size-6 text-tertiary" aria-hidden="true" />
-        <p className="font-medium text-foreground">
-          {t("sidePanel.media.videoPlaybackFailed")}
-        </p>
-        <p>{t("sidePanel.media.openExternalHint")}</p>
-        <FileFallbackActions path={path} openLabel={t("sidePanel.file.openExternal")} />
-      </FileEmptyState>
+      <EmptyState
+        fill
+        icon={<IconVideoOff />}
+        title={t("sidePanel.media.videoPlaybackFailed")}
+        description={t("sidePanel.media.openExternalHint")}
+        action={
+          <FileFallbackActions path={path} openLabel={t("sidePanel.file.openExternal")} />
+        }
+      />
     );
   }
 
@@ -579,14 +581,15 @@ export const AudioPreview = memo(function AudioPreview({
 
   if (playback.loadFailed) {
     return (
-      <FileEmptyState>
-        <IconMusic className="size-6 text-tertiary" aria-hidden="true" />
-        <p className="font-medium text-foreground">
-          {t("sidePanel.media.audioPlaybackFailed")}
-        </p>
-        <p>{t("sidePanel.media.openExternalHint")}</p>
-        <FileFallbackActions path={path} openLabel={t("sidePanel.file.openExternal")} />
-      </FileEmptyState>
+      <EmptyState
+        fill
+        icon={<IconMusic />}
+        title={t("sidePanel.media.audioPlaybackFailed")}
+        description={t("sidePanel.media.openExternalHint")}
+        action={
+          <FileFallbackActions path={path} openLabel={t("sidePanel.file.openExternal")} />
+        }
+      />
     );
   }
 
