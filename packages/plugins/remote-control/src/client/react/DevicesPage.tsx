@@ -12,11 +12,11 @@ import {
   HoverCardContent,
   HoverCardTrigger,
   Notice,
-  PageHeading,
   SettingsGroup,
   SettingsRow,
   Spinner,
   StatusDot,
+  SurfaceCard,
   Switch,
   Tooltip,
   TooltipContent,
@@ -26,6 +26,7 @@ import {
   type StatusTone,
 } from '@ftai/plugin-sdk/app'
 import {
+  RowFrame,
   ServerSetupPanel,
   useAccount,
   useAddableDevices,
@@ -172,7 +173,8 @@ function InfoHoverHint({
         side="bottom"
         align={align}
         sideOffset={6}
-        className="feature-hover-card text-selectable text-xs leading-5 text-muted-foreground"
+        solid
+        className="w-74 px-4 text-xs leading-5 text-muted-foreground text-selectable"
       >
         {children}
       </HoverCardContent>
@@ -204,14 +206,14 @@ function DeviceDetailHoverCard({
         <div
           tabIndex={0}
           aria-label={name}
-          className="group/device feature-hover-trigger focus-ring -mx-2 -my-1 inline-flex max-w-full cursor-default items-center gap-3 px-2 py-1"
+          className="group/device focus-ring -mx-2 -my-1 flex w-fit max-w-[calc(100%+1rem)] items-center gap-3 rounded-md px-2 py-1 hover:bg-(--settings-row-hover-surface)"
         >
-          <span className="feature-device-glyph" aria-hidden="true">
+          <span className="shrink-0 text-muted-foreground" aria-hidden="true">
             <Icon className="size-5" />
           </span>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
-              <span className="settings-row-title truncate font-medium text-foreground">{name}</span>
+              <span className="truncate text-sm font-medium text-foreground">{name}</span>
               <IconInfoCircle className="size-3.5 shrink-0 text-muted-foreground opacity-0 group-hover/device:opacity-100 group-focus-visible/device:opacity-100" aria-hidden="true" />
             </div>
             {sub}
@@ -222,7 +224,8 @@ function DeviceDetailHoverCard({
         side="bottom"
         align="start"
         sideOffset={8}
-        className="feature-hover-card text-selectable"
+        solid
+        className="w-74 px-4 text-selectable"
       >
         <div className="flex items-start justify-between gap-2">
           <span className="min-w-0 break-all text-xs font-semibold leading-5 text-foreground">{name}</span>
@@ -325,7 +328,7 @@ function InlinePairingCard({
   const form = usePairingForm(runtime, scope, request)
 
   return (
-    <div className="settings-row-attention px-4 py-3" data-inline-pairing={request.requestId}>
+    <div className="bg-warning/10 px-4 py-3" data-inline-pairing={request.requestId}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1 space-y-1">
           <p className="text-sm font-medium text-foreground">{t('pairing.inlineTitle', { device: form.device })}</p>
@@ -414,7 +417,7 @@ function AccountDiscoverSection({
     }
 
     return (
-      <div key={device.id} className="settings-row is-single" data-addable-device={device.id}>
+      <RowFrame key={device.id} single data-addable-device={device.id}>
         <div className="min-w-0 flex-1">
           <DeviceDetailHoverCard
             name={name}
@@ -460,7 +463,7 @@ function AccountDiscoverSection({
             </Button>
           </div>
         </div>
-      </div>
+      </RowFrame>
     )
   }
 
@@ -490,15 +493,16 @@ function AccountDiscoverSection({
             {offline.length > 0 && (
               <div>
                 {online.length > 0 && (
-                  <button
-                    type="button"
+                  <RowFrame
+                    as="button"
+                    single
                     aria-expanded={showOffline}
-                    className="settings-row settings-row-link is-single text-xs font-medium text-muted-foreground"
+                    className="text-xs font-medium text-muted-foreground"
                     onClick={() => setOfflineOpen((prev) => !prev)}
                   >
                     <span>{t('connected.offlineGroup', { count: n(offline.length) })}</span>
                     {showOffline ? <IconChevronUp className="size-3.5" aria-hidden="true" /> : <IconChevronDown className="size-3.5" aria-hidden="true" />}
-                  </button>
+                  </RowFrame>
                 )}
                 {showOffline && offline.map(renderDeviceRow)}
               </div>
@@ -519,28 +523,9 @@ function AccountDiscoverSection({
   )
 }
 
-/** 设备二级子页外壳：返回键由 PageHeading 放在标题左侧，Plugin SDK 的 FeaturePageProps 契约不变。 */
-function DeviceSubView({
-  onBack,
-  title,
-  description,
-  actions,
-  children,
-}: {
-  onBack: () => void
-  title: string
-  description?: ReactNode
-  actions?: ReactNode
-  children?: ReactNode
-}) {
-  return (
-    <div className="feature-page text-selectable">
-      <div className="settings-column feature-page-content">
-        <PageHeading title={title} description={description} actions={actions} onBack={onBack} />
-        {children}
-      </div>
-    </div>
-  )
+/** 卡片里分段的小标题。 */
+function Subhead({ children }: { children: ReactNode }) {
+  return <p className="px-4 pt-2.5 pb-1 text-xs font-medium text-muted-foreground">{children}</p>
 }
 
 /**
@@ -611,7 +596,7 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
     // ── 页内子视图 1：接入 Linux 服务器（保活向导） ─────────────────────────────
     if (state.pageView === 'addServer') {
       return (
-        <DeviceSubView
+        <FeaturePage
           onBack={() => runtime.setPageView('main')}
           title={t('addServer.title')}
           description={t('addServer.description')}
@@ -629,8 +614,8 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
             ) : undefined
           }
         >
-          <section className="settings-card">
-            <div className="server-setup-keepalive">
+          <SurfaceCard>
+            <div className="flex items-center gap-2 px-5 py-2.75 text-xs text-muted-foreground">
               <StatusDot tone="success" />
               <span>{t('addServer.keepAliveHint')}</span>
             </div>
@@ -641,15 +626,15 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
                 connected.reveal(serverId)
               }}
             />
-          </section>
-        </DeviceSubView>
+          </SurfaceCard>
+        </FeaturePage>
       )
     }
 
     // ── 页内子视图 2：添加设备（同账号电脑 + 接入 Linux 服务器入口） ──────────────
     if (state.pageView === 'add') {
       return (
-        <DeviceSubView
+        <FeaturePage
           onBack={() => runtime.setPageView('main')}
           title={t('addPage.title')}
           description={t('addPage.description')}
@@ -675,7 +660,7 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
               />
             </SettingsGroup>
           )}
-        </DeviceSubView>
+        </FeaturePage>
       )
     }
 
@@ -781,7 +766,7 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
             }
           >
             {/* 卡头：主行仅展示本机名称、精简状态与总开关，OS/版本/IP/在线时长退入 HoverCard */}
-            <div className="settings-row" data-local-device>
+            <RowFrame data-local-device>
               <div className="min-w-0 flex-1">
                 <DeviceDetailHoverCard
                   name={localName}
@@ -812,13 +797,13 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
               ) : (
                 <Button onClick={() => account.signIn()}>{t('signIn')}</Button>
               )}
-            </div>
+            </RowFrame>
 
             {/* 未开启时：左文右操作并排，与上方开关右对齐，避免按钮孤立换行 */}
             {!live && (
               <div className="flex flex-col gap-4 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0 flex-1 space-y-2">
-                  <p className="settings-row-title font-medium text-foreground">{t('promo.title')}</p>
+                  <p className="text-sm font-medium text-foreground">{t('promo.title')}</p>
                   <ul className="space-y-1.5 text-xs text-muted-foreground">
                     {(['promo.pointAway', 'promo.pointLocal'] as const).map((key) => (
                       <li key={key} className="flex items-start gap-2">
@@ -849,7 +834,7 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
                     scope={scope}
                   />
                 ) : state.deferredPairings > 0 ? (
-                  <div className="settings-row settings-row-attention">
+                  <RowFrame attention>
                     <div className="flex items-center gap-2 text-sm font-medium text-foreground">
                       <StatusDot tone="warning" />
                       <span>{t('pairing.deferred', { count: n(state.deferredPairings) }, state.deferredPairings)}</span>
@@ -857,7 +842,7 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
                     <Button onClick={() => runtime.resumePairing()}>
                       {t('pairing.resumeAction')}
                     </Button>
-                  </div>
+                  </RowFrame>
                 ) : null}
 
                 {/* 手机扫码连接区：默认收起为单行，配对步骤退入 HoverCard */}
@@ -917,9 +902,9 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
                 {/* 当前活跃连接列表：单行展示设备名与核心标识，客户端/连接时间/最近活跃退入 HoverCard */}
                 {live.activeConnections.length > 0 && (
                   <div className="pb-1" data-active-connections>
-                    <p className="feature-subhead">
+                    <Subhead>
                       {t('activeConnections.title', { count: n(live.activeConnections.length) })}
-                    </p>
+                    </Subhead>
                     <ul>
                       {live.activeConnections.map((conn) => {
                         const name = friendlyName(conn.deviceName, t('pairing.unnamedDevice'))
@@ -941,7 +926,7 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
                         ]
                         if (sessions) connRows.push({ label: t('detail.sessions'), value: sessions })
                         return (
-                          <li key={conn.connectionId} className="settings-row is-single" data-active-connection={conn.connectionId}>
+                          <RowFrame as="li" key={conn.connectionId} single data-active-connection={conn.connectionId}>
                             <div className="min-w-0 flex-1">
                               <DeviceDetailHoverCard
                                 name={name}
@@ -967,7 +952,7 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
                                 <TooltipContent side="left">{t('activeConnections.disconnectHint')}</TooltipContent>
                               </Tooltip>
                             </div>
-                          </li>
+                          </RowFrame>
                         )
                       })}
                     </ul>
@@ -988,9 +973,9 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
                     />
                   ) : (
                     <>
-                      <p className="feature-subhead">
+                      <Subhead>
                         {t('devices.titleWithCount', { count: n(live.trustedDevices.length) })}
-                      </p>
+                      </Subhead>
                       <ul aria-label={t('devices.title')}>
                         {live.trustedDevices.map((device) => {
                           const name = friendlyName(device.deviceName, t('pairing.unnamedDevice'))
@@ -1002,7 +987,7 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
                             { label: t('detail.pairedAt'), value: <TimeDetail time={paired} /> },
                           ]
                           return (
-                            <li key={device.deviceId} className="settings-row is-single" data-trusted-device={device.deviceId}>
+                            <RowFrame as="li" key={device.deviceId} single data-trusted-device={device.deviceId}>
                               <div className="min-w-0 flex-1">
                                 <DeviceDetailHoverCard
                                   name={name}
@@ -1027,7 +1012,7 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
                                   <TooltipContent side="left">{t('devices.removeHint')}</TooltipContent>
                                 </Tooltip>
                               </div>
-                            </li>
+                            </RowFrame>
                           )
                         })}
                       </ul>
@@ -1182,7 +1167,7 @@ function RemoteDeviceRow({
 
   return (
     <div data-connected-device={device.id}>
-      <div className="settings-row">
+      <RowFrame>
         <div className="min-w-0 flex-1">
           <DeviceDetailHoverCard
             name={name}
@@ -1231,7 +1216,7 @@ function RemoteDeviceRow({
             </DropdownMenu>
           </div>
         </div>
-      </div>
+      </RowFrame>
 
       {/* 等待被控端输入验证码时直接内联展示大号 6 位码，不再弹出全局遮罩 */}
       {status.kind === 'pairing' && (

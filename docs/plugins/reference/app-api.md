@@ -78,7 +78,7 @@ import { Button, SettingsPage, useWorkspace } from '@ftai/plugin-sdk/app'
 | `PopoverContent`   | `side?`、`align?`、`sideOffset?`（默认 8）、`collisionPadding?`（默认 8）、`onOpenAutoFocus?`、`onCloseAutoFocus?`、`onInteractOutside?` | 内容区                                        |
 | `HoverCard`        | `open?`、`defaultOpen?`、`onOpenChange?(open)`、`openDelay?`、`closeDelay?`                                                              | 悬停详情浮卡的外层容器                        |
 | `HoverCardTrigger` | `asChild?`                                                                                                                               | 悬停或聚焦触发区域                            |
-| `HoverCardContent` | `side?`、`align?`、`sideOffset?`（默认 6）、`alignOffset?`、`collisionPadding?`（默认 8）                                                | 悬停详情浮卡内容区                            |
+| `HoverCardContent` | `side?`、`align?`、`sideOffset?`（默认 6）、`alignOffset?`、`collisionPadding?`（默认 8）、`solid?`（实心底，盖在列表和卡片上时用） | 悬停详情浮卡内容区                            |
 | `Tooltip`        | 无                                                                                                                                       | 悬停提示的外层容器，应用已提供所需的 Provider |
 | `TooltipTrigger` | `asChild?`                                                                                                                               | 触发区域                                      |
 | `TooltipContent` | `side?`                                                                                                                                  | 提示内容默认不接收指针事件；交互放在触发器上 |
@@ -123,7 +123,7 @@ import { Button, SettingsPage, useWorkspace } from '@ftai/plugin-sdk/app'
 | ----------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | `SettingsPage`    | `title`、`description?`、`back?`、`onBack?`、`titleSuffix?`、`action?`、`toolbar?`、`footer?`  | 设置页的外层容器，包含页头和纵向排列的分组                                                                                      |
 | `SettingsGroup`   | `title?`、`description?`、`variant?`、`titlePrefix?`、`titleSuffix?`、`action?`                | 设置页中的一个分组。`variant` 取 `rows`（默认）、`form` 或 `plain`                                                              |
-| `SettingsRow`     | `title`、`description?`、`truncateTitle?`、`titleSuffix?`、`action?`、`content?`、`className?` | 分组中的一行。`action` 是行右侧的控件，补充内容通过 `content` 或 `children` 传入                                                |
+| `SettingsRow`     | `title`、`description?`、`truncateTitle?`、`titleSuffix?`、`action?`、`content?`、`attention?`、`className?` | 分组中的一行。`action` 是行右侧的控件，`attention` 给要用户处理的行铺警示底色，补充内容通过 `content` 或 `children` 传入                                                |
 | `PageHeading`     | `title`、`description?`、`titleSuffix?`、`actions?`                                            | 页面标题区                                                                                                                      |
 | `ScrollArea`      | `viewportClassName?`、`viewportRef?`、`onScroll?`、`scrollbars?`                               | 覆盖式滚动区域。`scrollbars` 取 `vertical`（默认）、`horizontal` 或 `both`，没有滚动条的方向不滚动                              |
 | `MarkdownView`    | `source`、`allowRemoteImages?`、`className?`                                                   | 显示一段 Markdown，与聊天正文使用同一套渲染和净化逻辑，但不执行插件的自定义代码块。`allowRemoteImages` 只应在内容来源可信时开启 |
@@ -151,13 +151,13 @@ const { startResize, resize, finishResize } = useColResize({
 
 | 组件              | props                                                            | 说明                                                                                                   |
 | ----------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `FeaturePage`     | `title`、`description?`、`titleSuffix?`、`actions?`、`onScroll?` | 功能页的外层容器，整页滚动，列宽与设置页相同。`actions` 放在页头右侧，例如设置入口。`ref` 指向滚动容器 |
+| `FeaturePage`     | `title`、`description?`、`titleSuffix?`、`actions?`、`onBack?`、`onScroll?` | 功能页的外层容器，整页滚动，列宽与设置页相同。`actions` 放在页头右侧，例如设置入口。页内的二级页传 `onBack`，标题左侧显示返回键。`ref` 指向滚动容器 |
 | `FeatureIntro`    | `icon`、`title`、`description`、`points`、`action`               | 用户还没有开始使用功能时的首屏：图标、标题、说明、三个要点和一个主操作                                 |
 | `FeatureStatus`   | `tone`、`title`、`detail?`、`action?`                            | 功能使用中的第一张卡片，显示状态、说明和操作，`children` 是同一张卡片中下方的内容                      |
 | `FeatureStats`    | `items`                                                          | 卡片中并排的几个关键数字                                                                               |
 | `FeatureSteps`    | `steps`                                                          | 用户需要按顺序完成的几个步骤，每一步的行尾可以放按钮                                                   |
 | `FeatureTiles`    | `items`                                                          | 并排的几个块，可以是可点击的入口，也可以是用法说明                                                     |
-| `FeatureBadge`    | `icon`                                                           | 功能页中的图标底座                                                                                     |
+| `FeatureBadge`    | `icon`                                                           | 功能页卡头的图标，直接显示图标，不垫底色块                                                                                     |
 | `FeatureMonogram` | `name`                                                           | 用名字的首字作头像，用于人、会话、团队和账户。名字开头括号中的前缀不计入                               |
 
 各组件的数据结构如下，`icon` 的类型都是 `FeatureIcon`，可以直接使用 `@tabler/icons-react` 的图标：

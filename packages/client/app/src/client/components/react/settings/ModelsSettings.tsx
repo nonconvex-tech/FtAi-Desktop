@@ -74,6 +74,7 @@ import { SearchInput } from "../ui/SearchInput";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Select } from "../ui/Select";
 import { Spinner } from "../ui/Spinner";
+import { SurfaceCard } from "../ui/SurfaceCard";
 import { Switch } from "../ui/Switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 
@@ -1345,14 +1346,12 @@ function AddModelPicker({
         )}
 
         {isLoading && !state.catalog.length ? (
-          <div className="feature-modal-list flex flex-col items-center justify-center gap-2 px-5 py-10 text-center">
-            <Spinner size="md" className="text-muted-foreground" />
-            <p className="text-xs text-muted-foreground">
-              {t("settings.providers.picker.loading")}
-            </p>
-          </div>
+          <Placeholder className="min-h-32">
+            <Spinner />
+            <span role="status">{t("settings.providers.picker.loading")}</span>
+          </Placeholder>
         ) : state.catalogError && !state.catalog.length ? (
-          <div className="feature-modal-list flex flex-col items-center justify-center gap-3 px-5 py-8 text-center">
+          <Placeholder className="flex-col gap-3 py-8 text-center">
             <IconAlertCircle className="size-5 text-muted-foreground" />
             <div className="grid gap-1">
               <p role="alert" className="text-xs text-foreground">
@@ -1382,97 +1381,96 @@ function AddModelPicker({
                   : t("settings.providers.picker.addManual")}
               </Button>
             </div>
-          </div>
+          </Placeholder>
+        ) : rendered.length === 0 && !canQuickAddManual ? (
+          <Placeholder>
+          {trimmedQuery
+            ? t("settings.providers.discovery.noMatches")
+            : filter === "added"
+              ? t("settings.providers.picker.emptyFilterAdded")
+              : filter === "unadded"
+                ? t("settings.providers.picker.emptyFilterUnadded")
+                : t("settings.providers.discovery.noMatches")}
+          </Placeholder>
         ) : (
-          <div className="feature-modal-list max-h-[min(52dvh,380px)]">
-            {rendered.length > 0 || canQuickAddManual ? (
-              <div
-                role="group"
-                aria-label={t("settings.providers.picker.listLabel")}
-              >
-                {rendered.map((item) => {
-                  const selected = selectedIds.has(item.id);
-                  // 与勾选时一致，优先采用网关声明的原生协议，避免按路由组名称误标。
-                  const itemProtocol = item.api ?? defaultModelProtocol(item.id, editor.endpoints);
-                  const contextLabel = formatProviderTokens(item.contextWindow);
-                  return (
-                    <label
-                      key={item.id}
-                      className={cn(PICKER_ROW, "gap-3 text-left")}
-                    >
-                      <Checkbox
-                        checked={selected}
-                        onCheckedChange={() => controller.toggleCatalogModel(item)}
-                      />
-                      <span className="min-w-0 flex-1">
-                        <span className="flex flex-wrap items-center gap-1.5">
-                          <span className="truncate text-sm font-medium text-foreground">
-                            {item.name || item.id}
-                          </span>
-                          {multiProtocol && itemProtocol !== primaryProtocol && (
-                            <Badge>{PROTOCOL_LABELS[itemProtocol]}</Badge>
-                          )}
-                        </span>
-                        {item.name && item.name !== item.id && (
-                          <span className="block truncate font-mono text-xs text-muted-foreground">
-                            {item.id}
-                          </span>
-                        )}
+          <SurfaceCard
+            as="div"
+            variant="inset"
+            role="group"
+            aria-label={t("settings.providers.picker.listLabel")}
+            className="max-h-[min(52dvh,380px)]"
+          >
+            {rendered.map((item) => {
+              const selected = selectedIds.has(item.id);
+              // 与勾选时一致，优先采用网关声明的原生协议，避免按路由组名称误标。
+              const itemProtocol = item.api ?? defaultModelProtocol(item.id, editor.endpoints);
+              const contextLabel = formatProviderTokens(item.contextWindow);
+              return (
+                <label
+                  key={item.id}
+                  className={cn(PICKER_ROW, "gap-3 text-left")}
+                >
+                  <Checkbox
+                    checked={selected}
+                    onCheckedChange={() => controller.toggleCatalogModel(item)}
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-center gap-1.5">
+                      <span className="truncate text-sm font-medium text-foreground">
+                        {item.name || item.id}
                       </span>
-                      {contextLabel && (
-                        <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
-                          {contextLabel}
-                        </span>
+                      {multiProtocol && itemProtocol !== primaryProtocol && (
+                        <Badge>{PROTOCOL_LABELS[itemProtocol]}</Badge>
                       )}
-                    </label>
-                  );
-                })}
-                {remaining > 0 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setDisplayLimit((limit) => limit + CATALOG_PAGE_SIZE)
-                    }
-                    className={cn(
-                      PICKER_ROW,
-                      "justify-center text-xs font-medium text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {t("settings.providers.picker.showMore", {
-                      count: remaining,
-                    })}
-                  </button>
-                )}
-                {canQuickAddManual && (
-                  <button
-                    type="button"
-                    onClick={() => onAddManual(trimmedQuery)}
-                    className={cn(
-                      PICKER_ROW,
-                      "gap-2.5 text-left text-sm font-medium text-primary",
-                    )}
-                  >
-                    <IconPlus className="size-4 shrink-0" />
-                    <span className="min-w-0 truncate">
-                      {t("settings.providers.picker.addCustomId", {
-                        id: trimmedQuery,
-                      })}
                     </span>
-                  </button>
+                    {item.name && item.name !== item.id && (
+                      <span className="block truncate font-mono text-xs text-muted-foreground">
+                        {item.id}
+                      </span>
+                    )}
+                  </span>
+                  {contextLabel && (
+                    <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
+                      {contextLabel}
+                    </span>
+                  )}
+                </label>
+              );
+            })}
+            {remaining > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  setDisplayLimit((limit) => limit + CATALOG_PAGE_SIZE)
+                }
+                className={cn(
+                  PICKER_ROW,
+                  "justify-center text-xs font-medium text-muted-foreground hover:text-foreground",
                 )}
-              </div>
-            ) : (
-              <p className="px-4 py-8 text-center text-xs text-muted-foreground">
-                {trimmedQuery
-                  ? t("settings.providers.discovery.noMatches")
-                  : filter === "added"
-                    ? t("settings.providers.picker.emptyFilterAdded")
-                    : filter === "unadded"
-                      ? t("settings.providers.picker.emptyFilterUnadded")
-                      : t("settings.providers.discovery.noMatches")}
-              </p>
+              >
+                {t("settings.providers.picker.showMore", {
+                  count: remaining,
+                })}
+              </button>
             )}
-          </div>
+            {canQuickAddManual && (
+              <button
+                type="button"
+                onClick={() => onAddManual(trimmedQuery)}
+                className={cn(
+                  PICKER_ROW,
+                  "gap-2.5 text-left text-sm font-medium text-primary",
+                )}
+              >
+                <IconPlus className="size-4 shrink-0" />
+                <span className="min-w-0 truncate">
+                  {t("settings.providers.picker.addCustomId", {
+                    id: trimmedQuery,
+                  })}
+                </span>
+              </button>
+            )}
+          </SurfaceCard>
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">

@@ -29,7 +29,9 @@ declare module "vitest" {
  * 11. 核心视觉域 `:root` 字面量颜色 token 必须成对提供 `.dark` 覆盖，防止暗黑融底；
  * 12. 禁止 `cursor-pointer` / `cursor-not-allowed`：原生应用一律箭头光标，写了也会被全局规则压住而不生效；
  * 13. 聚焦环（`focus-ring` / `soft-ring`）不得与 `outline-none` 写在同一个 class 串里：后者排在后面，会把聚焦环关掉；
- * 14. 禁止 `text-2xs` / `text-3xs`：字号最小一档是 `text-xs`，未定义的档位不生成样式，会悄悄继承父级字号。
+ * 14. 禁止 `text-2xs` / `text-3xs`：字号最小一档是 `text-xs`，未定义的档位不生成样式，会悄悄继承父级字号；
+ * 15. 禁止再写已撤掉的 `settings-card`、`settings-row`、`feature-*` 等类名：样式表里已没有它们，写了不生成样式，改用 SurfaceCard、
+ *     SettingsRow、RowFrame 与 Feature* 组件。
  *
  * 历史存量登记在 `LEGACY_*` 白名单，只许缩减、不许新增；清零后应从清单中移除。
  */
@@ -179,6 +181,14 @@ describe("UI 风格规范静态守卫", () => {
     const settingsFiles = walkTsFiles(SETTINGS_DIR).filter((f) => !SETTINGS_PRIMITIVES.has(basename(f)));
     const pattern = /<h2[^>]*text-2xl|\bmax-w-4xl\b|border-t border-border\/60|rounded-surface border border-border\/70 bg-card/g;
     const hits = scanPattern(settingsFiles, pattern);
+    expect([...hits.values()].flat()).toEqual([]);
+  });
+
+  it("禁止再写已撤掉的设置页与功能页类名，改用对应组件", () => {
+    const hits = scanPattern(
+      uiFiles,
+      /(?<![\w-])(?:settings-(?:card|column|row(?:-[a-z]+)*)|feature-(?:page(?:-content)?|badge|monogram|device-glyph|stats?|stat-btn|step-num|tiles?|subhead|hover-card|hover-trigger|conv-trigger|modal-(?:list|search))|server-setup-(?:keepalive|cmd|pair|step-dot))(?![\w-])/g,
+    );
     expect([...hits.values()].flat()).toEqual([]);
   });
 

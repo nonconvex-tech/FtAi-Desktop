@@ -409,7 +409,7 @@ export function ChromeExtensionGroupView({ model }: { model: ChromeSettings }) {
           title={t(key("chrome"))}
           titleSuffix={internalMark ? <InternalUserMark /> : undefined}
           description={row.description}
-          className={row.attention ? "settings-row-attention" : undefined}
+          attention={!!row.attention}
           action={
             row.status || row.actions ? (
               <div className="flex items-center gap-3">
@@ -534,7 +534,7 @@ function InstallPathSteps({
                   : chromeMissing ? "externalInstall.chromeMissing" : "externalInstall.hint",
               ),
             )}
-            className={quitTimeout || chromeMissing ? "settings-row-attention" : undefined}
+            attention={quitTimeout || chromeMissing}
             action={pending ? flow.restartButton : flow.installButton}
           />
           {!pending && confirmRow}
@@ -579,7 +579,7 @@ function InstallPathSteps({
           <SettingsRow
             title={t(key("path.unavailableTitle"))}
             description={t(key("path.unavailable"))}
-            className="settings-row-attention"
+            attention
             action={<RecheckButton model={model} />}
           />
         </SettingsGroup>

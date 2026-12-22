@@ -31,6 +31,8 @@ export {
   usePluginSourceLabels as useSourceLabels,
 } from '@/composables/react/usePluginSessionActivity'
 export { InternalUserMark } from '@/components/react/settings/AccountSettings'
+export { FeatureOffCard } from '@/components/react/ui/FeaturePage'
+export { RowFrame } from '@/components/react/ui/RowFrame'
 export { ServerSetupPanel } from '@/components/react/sidebar/AddServerDialog'
 export { ChromeExtensionSection as ChromeExtensionGroup } from '@/components/react/settings/BrowserExtensionSettings'
 export { openFullDiskAccessSettings } from '@/services/external-link.service'

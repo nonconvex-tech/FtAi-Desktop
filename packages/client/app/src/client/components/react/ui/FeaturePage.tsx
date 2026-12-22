@@ -1,7 +1,10 @@
 import { cn } from '@/lib/utils'
 import { forwardRef, type ComponentType, type ReactNode, type UIEventHandler } from 'react'
+import { PageColumn } from './PageColumn'
 import { PageHeading } from './PageHeading'
 import { StatusDot } from './StatusDot'
+import { StepDot } from './StepDot'
+import { SurfaceCard } from './SurfaceCard'
 
 type Icon = ComponentType<{ className?: string | undefined }>
 
@@ -10,28 +13,31 @@ export interface FeaturePageProps {
   description?: ReactNode
   titleSuffix?: ReactNode
   actions?: ReactNode
+  /** 页内的二级页传入，在标题左侧显示返回键。 */
+  onBack?(): void
   onScroll?: UIEventHandler<HTMLDivElement>
   children?: ReactNode
 }
 
 /** 功能页外壳：与设置页共用内容列。内容按用户所处的阶段各走一种布局，用下面这组部件拼。ref 给要记住滚动位置的页面。 */
-export const FeaturePage = forwardRef<HTMLDivElement, FeaturePageProps>(function FeaturePage({ title, description, titleSuffix, actions, onScroll, children }, ref) {
-  return <div ref={ref} onScroll={onScroll} className="feature-page text-selectable">
-    <div className="settings-column feature-page-content">
-      <PageHeading title={title} description={description} titleSuffix={titleSuffix} actions={actions} />
+export const FeaturePage = forwardRef<HTMLDivElement, FeaturePageProps>(function FeaturePage({ title, description, titleSuffix, actions, onBack, onScroll, children }, ref) {
+  return <div ref={ref} onScroll={onScroll} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-(--settings-content-padding-inline) pt-7 pb-8 text-selectable">
+    <PageColumn className="flex flex-col gap-7">
+      <PageHeading title={title} description={description} titleSuffix={titleSuffix} actions={actions} {...(onBack && { onBack })} />
       {children}
-    </div>
+    </PageColumn>
   </div>
 })
 
+/** 卡头的图标：直接放图标，不垫底色块。与 13px 标题的首行居中对齐。 */
 export function FeatureBadge({ icon: Icon }: { icon: Icon }) {
-  return <span className="feature-badge"><Icon className="size-5" /></span>
+  return <span aria-hidden="true" className="-my-px shrink-0 text-primary"><Icon className="size-5" /></span>
 }
 
 /** 名字首字的头像，给人、会话、团队和账户。「[运维]张三」这类前缀不算名字。 */
 export function FeatureMonogram({ name }: { name: string }) {
   const initial = Array.from(name.replace(/^[[【(（][^\]】)）]*[\]】)）]/, '').trim() || name)[0] ?? '#'
-  return <span aria-hidden="true" className="feature-monogram">{initial}</span>
+  return <span aria-hidden="true" className="flex size-8.5 shrink-0 items-center justify-center rounded-full border border-(--settings-card-divider) bg-(--settings-row-icon-bg) text-sm font-medium text-muted-foreground">{initial}</span>
 }
 
 export interface FeatureIntroProps {
@@ -42,14 +48,14 @@ export interface FeatureIntroProps {
   action: ReactNode
 }
 
-/** 还没开始用时的首屏：卡头左文右操作，下方由 .settings-card 自动补 6% 发丝线承接三列亮点，消除按钮孤立换行。 */
+/** 还没开始用时的首屏：上面左文右操作，下面三列亮点。 */
 export function FeatureIntro({ icon, title, description, points, action }: FeatureIntroProps) {
-  return <section className="settings-card">
+  return <SurfaceCard>
     <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
-      <div className="flex min-w-0 flex-1 basis-60 items-start gap-3.5">
+      <div className="flex min-w-0 flex-1 basis-60 items-start gap-3">
         <FeatureBadge icon={icon} />
         <div className="min-w-0 flex-1">
-          <h2 className="settings-row-title font-semibold text-foreground">{title}</h2>
+          <h2 className="text-sm font-semibold text-foreground">{title}</h2>
           <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{description}</p>
         </div>
       </div>
@@ -58,11 +64,35 @@ export function FeatureIntro({ icon, title, description, points, action }: Featu
     {points.length > 0 && <ul className="grid gap-5 px-5 py-4 sm:grid-cols-3">
       {points.map(({ key, icon: PointIcon, title: pointTitle, description: pointDescription }) => <li key={key}>
         <PointIcon className="size-4 text-muted-foreground" />
-        <p className="mt-2 settings-row-title font-medium">{pointTitle}</p>
+        <p className="mt-2 text-sm font-medium">{pointTitle}</p>
         <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{pointDescription}</p>
       </li>)}
     </ul>}
-  </section>
+  </SurfaceCard>
+}
+
+export interface FeatureOffCardProps {
+  icon?: Icon | undefined
+  description: string
+  /** 开启后会怎样，逐条写。 */
+  notice?: readonly string[]
+  action: ReactNode
+}
+
+/** 功能关着时的说明卡：这是什么、开启后会怎样、一个开启按钮。应用画的关闭页与自己接管关闭页的插件共用。 */
+export function FeatureOffCard({ icon, description, notice = [], action }: FeatureOffCardProps) {
+  return <SurfaceCard>
+    <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+      <div className="flex min-w-0 flex-1 basis-60 items-start gap-3">
+        {icon && <FeatureBadge icon={icon} />}
+        <p className="min-w-0 flex-1 text-sm font-medium text-foreground">{description}</p>
+      </div>
+      {action}
+    </div>
+    {notice.length > 0 && <ul className="list-disc space-y-2 py-4 pr-5 pl-10 text-xs leading-5 text-muted-foreground">
+      {notice.map(point => <li key={point}>{point}</li>)}
+    </ul>}
+  </SurfaceCard>
 }
 
 export interface FeatureStatusProps {
@@ -71,23 +101,23 @@ export interface FeatureStatusProps {
   title: string
   detail?: string | undefined
   action?: ReactNode
-  /** 同一张卡片的下面几行，如 FeatureStats；分隔线由 .settings-card 补。 */
+  /** 同一张卡片的下面几行，如 FeatureStats；分隔线由卡片画。 */
   children?: ReactNode
 }
 
 /** 正在用时的第一张卡片，回答「现在怎样」。 */
 export function FeatureStatus({ tone, title, detail, action, children }: FeatureStatusProps) {
-  return <section className="settings-card">
-    <div className={cn('flex items-center gap-3 px-5 py-4', tone === 'attention' && 'settings-row-attention')}>
+  return <SurfaceCard>
+    <div className={cn('flex items-center gap-3 px-5 py-4', tone === 'attention' && 'bg-warning/10')}>
       {tone !== 'attention' && <StatusDot tone={tone === 'active' ? 'success' : 'neutral'} />}
       <div className="min-w-0 flex-1">
-        <p className="settings-row-title font-medium">{title}</p>
+        <p className="text-sm font-medium">{title}</p>
         {detail && <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{detail}</p>}
       </div>
       {action}
     </div>
     {children}
-  </section>
+  </SurfaceCard>
 }
 
 export interface FeatureStatsProps {
@@ -97,15 +127,16 @@ export interface FeatureStatsProps {
 
 /** 卡片里并排的关键数字，说明放数字下面。 */
 export function FeatureStats({ items }: FeatureStatsProps) {
-  return <div className="feature-stats">
+  const cell = 'min-w-0 px-4.5 py-3.5 text-left'
+  return <div className="grid auto-cols-fr grid-flow-col *:border-(--settings-card-divider) *:not-first:border-l">
     {items.map(({ key, value, label, onClick }) => {
       const body = <>
         <span className="block truncate text-xl font-semibold tracking-tight tabular-nums">{value}</span>
         <span className="mt-0.5 block truncate text-xs text-muted-foreground">{label}</span>
       </>
       return onClick
-        ? <button key={key} type="button" className="feature-stat feature-stat-btn focus-ring" onClick={onClick}>{body}</button>
-        : <div key={key} className="feature-stat">{body}</div>
+        ? <button key={key} type="button" className={cn(cell, 'focus-ring -outline-offset-2 hover:bg-(--settings-row-hover-surface) focus-visible:rounded-xl')} onClick={onClick}>{body}</button>
+        : <div key={key} className={cell}>{body}</div>
     })}
   </div>
 }
@@ -118,9 +149,9 @@ export interface FeatureStepsProps {
 export function FeatureSteps({ steps }: FeatureStepsProps) {
   return <ol className="space-y-3.5">
     {steps.map(({ key, title, hint, action }, index) => <li key={key} className="flex items-center gap-3">
-      <span className="feature-step-num">{index + 1}</span>
+      <StepDot index={index + 1} />
       <div className="min-w-0 flex-1">
-        <p className="settings-row-title">{title}</p>
+        <p className="text-sm">{title}</p>
         {hint && <p role="alert" className="mt-0.5 text-xs leading-5 text-muted-foreground">{hint}</p>}
       </div>
       {action}
@@ -135,18 +166,19 @@ export interface FeatureTilesProps {
 
 /** 并排的三块：能直接做的事，或这个功能的几种用法。 */
 export function FeatureTiles({ items }: FeatureTilesProps) {
-  return <div className="feature-tiles">
+  const tile = 'flex flex-col items-start gap-2.5 rounded-xl border border-(--settings-card-border) bg-(--settings-card-bg) px-4 py-3.75 text-left'
+  return <div className="grid gap-2.5 sm:grid-cols-3">
     {items.map(({ key, icon: TileIcon, title, description, onClick }) => {
       const body = <>
         <TileIcon className="size-4.5 text-primary" />
         <span>
-          <span className="settings-row-title block font-medium">{title}</span>
+          <span className="text-sm block font-medium">{title}</span>
           {description && <span className="mt-1 block text-xs leading-5 text-muted-foreground">{description}</span>}
         </span>
       </>
       return onClick
-        ? <button key={key} type="button" className="feature-tile focus-ring" onClick={onClick}>{body}</button>
-        : <div key={key} className="feature-tile">{body}</div>
+        ? <button key={key} type="button" className={cn(tile, 'focus-ring hover:border-(--settings-control-border-hover) hover:bg-(--settings-row-hover-surface)')} onClick={onClick}>{body}</button>
+        : <div key={key} className={tile}>{body}</div>
     })}
   </div>
 }

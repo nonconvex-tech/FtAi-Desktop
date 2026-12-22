@@ -1,4 +1,5 @@
 import { useId, type ReactNode } from 'react'
+import { SurfaceCard } from '../ui/SurfaceCard'
 
 export interface SettingsGroupProps {
   title?: string
@@ -20,6 +21,6 @@ export function SettingsGroup({ title, description, variant = 'rows', titlePrefi
       </div>
       {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
     </div>}
-    {variant === 'plain' ? children : <div className={variant === 'form' ? 'settings-card is-form' : 'settings-card'}>{children}</div>}
+    {variant === 'plain' ? children : <SurfaceCard as="div" variant={variant === 'form' ? 'form' : 'section'}>{children}</SurfaceCard>}
   </section>
 }

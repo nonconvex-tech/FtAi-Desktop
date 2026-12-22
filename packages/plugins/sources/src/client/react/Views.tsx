@@ -2,6 +2,7 @@ import { useMemo, type ReactNode } from 'react'
 import {
   ChatSummaryRow,
   ChatSummarySection,
+  SurfaceCard,
   useFeatureActions,
   useMessages,
   useShellNotice,
@@ -166,7 +167,7 @@ export function createViews(scope: MessageScope) {
     const labels = useSourceLabels(dataIds)
     if (!sources.length) return <p role="status" className="p-4 text-sm text-muted-foreground">{empty}</p>
     return <div className="h-full overflow-y-auto p-3">
-      <ul className="settings-card">{sources.map(source => {
+      <SurfaceCard as="ul">{sources.map(source => {
         const Icon = iconOf(source)
         const openable = source.kind === 'file' || source.kind === 'link' || (source.kind === 'provider' && Boolean(source.entry.titleOpenable && source.entry.onOpen))
         const label = labelOf(source, labels)
@@ -179,7 +180,7 @@ export function createViews(scope: MessageScope) {
           </div>
           <div className="ms-6"><Details source={source} labels={labels} actions={actions} /></div>
         </li>
-      })}</ul>
+      })}</SurfaceCard>
     </div>
   }
   return { Section, Panel }

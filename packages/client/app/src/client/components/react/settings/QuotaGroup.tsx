@@ -137,7 +137,7 @@ export function QuotaGroup() {
           <div
             className={cn(
               "flex flex-col gap-3 p-4",
-              usage.exhausted && "settings-row-attention",
+              usage.exhausted && "bg-warning/10",
             )}
           >
             <div className="flex items-start justify-between gap-4">

@@ -161,9 +161,7 @@ export function WorktreeSettings() {
                 key={item.path}
                 title={item.branch}
                 description={item.path}
-                className={
-                  needsAttention(item) ? "settings-row-attention" : undefined
-                }
+                attention={needsAttention(item)}
                 action={
                   <Button
                     variant="outline"

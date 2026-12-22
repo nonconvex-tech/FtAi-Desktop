@@ -2,6 +2,7 @@ import { createContext, useContext, type ReactNode } from 'react'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { cn } from '@/lib/utils'
 import { PageBack } from '../ui/PageBack'
+import { PageColumn } from '../ui/PageColumn'
 import { PageHeading } from '../ui/PageHeading'
 
 export interface SettingsPageProps {
@@ -28,23 +29,23 @@ export const SettingsPageLead = createContext<ReactNode>(null)
  */
 const GUTTER = '-mx-3 px-3 [scrollbar-gutter:stable_both-edges]'
 
-/** 页头与底栏固定，中间内容滚动，三者共用 settings-column；页面不得另起列宽或卡片外壳。 */
+/** 页头与底栏固定，中间内容滚动，三者共用 PageColumn；页面不得另起列宽或卡片外壳。 */
 export function SettingsPage({ title, description, back, onBack, titleSuffix, action, toolbar, footer, children }: SettingsPageProps) {
   const { t } = useCoreMessages(), parentBack = useContext(SettingsParentBack), lead = useContext(SettingsPageLead)
   return <section className="flex min-h-0 flex-1 flex-col text-selectable">
     <div className={cn(GUTTER, '-mt-1 shrink-0 overflow-hidden pt-1')}>
-      <div className="settings-column pb-5.5">
+      <PageColumn className="pb-5.5">
         {/* 页面自己声明返回时以它为准：插件页内部的详情要先回到插件页。 */}
         {(back || parentBack) && <PageBack onClick={back ? onBack : parentBack ?? undefined}>{t('common.back')}</PageBack>}
         <PageHeading level="h2" title={title} description={description} titleSuffix={titleSuffix} actions={action} />
         {toolbar && <div className="mt-5.5 flex gap-2">{toolbar}</div>}
-      </div>
+      </PageColumn>
     </div>
     <div className={cn(GUTTER, 'min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain')}>
-      <div className="settings-column flex flex-col gap-7">{!back && lead}{children}</div>
+      <PageColumn className="flex flex-col gap-7">{!back && lead}{children}</PageColumn>
     </div>
     {footer && <div className={cn(GUTTER, '-mb-1 shrink-0 overflow-hidden pb-1')}>
-      <div className="settings-column flex justify-end gap-2 pt-5.5">{footer}</div>
+      <PageColumn className="flex justify-end gap-2 pt-5.5">{footer}</PageColumn>
     </div>}
   </section>
 }

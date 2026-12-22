@@ -557,7 +557,7 @@ function MemoryManager({ model, onBack }: { model: ReactPersonalization; onBack(
                   <p className="text-xs font-medium text-muted-foreground">
                     {t("settings.personalization.memory.consolidate.upsertsHeading", { n: preview.upserts.length })}
                   </p>
-                  <div className="divide-y divide-border/60 rounded-surface-inner border border-border/70 bg-card">
+                  <SurfaceCard as="div" variant="inset">
                     {preview.upserts.map((item) => (
                       <div key={item.name} className="space-y-1 px-3 py-2.5">
                         <div className="flex items-baseline gap-2">
@@ -593,7 +593,7 @@ function MemoryManager({ model, onBack }: { model: ReactPersonalization; onBack(
                         )}
                       </div>
                     ))}
-                  </div>
+                  </SurfaceCard>
                 </div>
               )}
               {preview.deletes.length > 0 && (
@@ -601,7 +601,7 @@ function MemoryManager({ model, onBack }: { model: ReactPersonalization; onBack(
                   <p className="text-xs font-medium text-muted-foreground">
                     {t("settings.personalization.memory.consolidate.deletesHeading", { n: preview.deletes.length })}
                   </p>
-                  <div className="divide-y divide-border/60 rounded-surface-inner border border-border/70 bg-card">
+                  <SurfaceCard as="div" variant="inset">
                     {preview.deletes.map((item) => (
                       <div key={item.name} className="space-y-1 px-3 py-2.5">
                         <div className="flex items-baseline gap-2">
@@ -611,7 +611,7 @@ function MemoryManager({ model, onBack }: { model: ReactPersonalization; onBack(
                         {item.reason && <p className="text-xs leading-5 text-muted-foreground">{item.reason}</p>}
                       </div>
                     ))}
-                  </div>
+                  </SurfaceCard>
                 </div>
               )}
               {preview.unchangedCount > 0 && (

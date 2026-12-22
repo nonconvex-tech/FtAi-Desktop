@@ -103,13 +103,13 @@ export function NetworkSettings() {
         {modeApplied && applied?.systemUsesPac && (
           <SettingsRow
             title={t("settings.network.pacWarning")}
-            className="settings-row-attention"
+            attention
           />
         )}
         {modeApplied && applied?.socksUnsupported && (
           <SettingsRow
             title={t("settings.network.socksWarning")}
-            className="settings-row-attention"
+            attention
           />
         )}
         {form.mode === "manual" && (

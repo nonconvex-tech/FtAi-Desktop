@@ -82,7 +82,7 @@
 |---|---|---|---|
 | **典型页面** | 单侧栏、全宽顶栏、标签栏、侧栏内嵌子列表、文件树、审阅变更树 | 设置页、能力中心（插件/能力包/技能/MCP）、功能页（`FeaturePage`）、对话底部产出卡、弹窗 | 自选主分栏、个股详情与五档盘口、市场行业热力、盯盘小窗、文档预览台、代码 Review、内置浏览器 |
 | **背景底色** | 浅 `#f9f9f9` / 深 `#0a0a0a`（毛玻璃底） | 浅 `#ffffff` / 深 `#181818`（设置与功能页）或 `#121212`（对话内） | 浅 `#ffffff` / 深 `#121212`（文档阅读台托底浅 `oklch(0.967 0 0)` / 深 `oklch(0.155 0 0)`） |
-| **容器形态** | **无框透明布局**；行态用纯黑/纯白 alpha scrim（`--sidebar-row-fill` / `-strong`） | **纯白/深石墨卡片**（`16px` `.settings-card` 或 `14px` `.chat-output-card`），外框 `9.5%`/`10%`，内发丝线 `6%` | **无外框发丝分栏**：`1px` 轻发丝线（`5.5%`–`7%`）、不透明纯中性选中/悬停行（兼容 `sticky` 列） |
+| **容器形态** | **无框透明布局**；行态用纯黑/纯白 alpha scrim（`--sidebar-row-fill` / `-strong`） | **纯白/深石墨卡片**（`SurfaceCard`：分组卡 `16px`、弹窗列表 `12px`、对话产出卡 `14px`），外框 `9.5%`/`10%`，内发丝线 `6%` | **无外框发丝分栏**：`1px` 轻发丝线（`5.5%`–`7%`）、不透明纯中性选中/悬停行（兼容 `sticky` 列） |
 | **字号基准** | 侧栏行 `text-base`（14px）；顶栏标签 `text-sm`（13px） | 页标题 `22px`（`-0.02em`）、分组标题 `text-sm`、行标题 `text-sm` 中等字重、说明 `text-xs`、控件 `text-sm` | 列表/行情主数据 `text-sm` + `tabular-nums`；盘口/元信息 `text-xs` |
 | **典型禁区** | 严禁给侧栏行套白底卡片框；严禁在毛玻璃上用带色半透明底 | 严禁白卡内嵌灰盒子；严禁在设置页手写页头/卡片/逐行横线 | 严禁拉大行距套大卡片破坏看盘密度；严禁使用 `2px` 粗列竖线或冷蓝选中行 |
 
@@ -90,18 +90,18 @@
 
 ## 三、高频组合原语与控件选型
 
-**原则：优先使用已有组合原语与公共 CSS 类，能复用绝不手写等价 Tailwind 拼接。**
+**原则：优先使用已有组合原语，能复用绝不手写等价 Tailwind 拼接。**
 
 | 需求场景 | 必须使用 | 禁止写法 |
 |---|---|---|
 | 通用全胶囊分段切换（筛选/周期/Tab） | `SegmentedControl`（应用 `components/react/ui/SegmentedControl` 与 `@ftai/plugin-sdk/app` 均有导出；`size="xs" \| "sm" \| "md"`、`role="group" \| "radiogroup" \| "tablist"`、`equalWidth`） | 手写 `rounded-md bg-muted/60 p-0.5` 方角分段或重复拼接轨道/滑块样式 |
-| 设置页整页 / 分组 / 设置行 | `SettingsPage` + `SettingsGroup` + `SettingsRow`；行内单选用 `SegmentedControl` 的 `role="radiogroup"` | 手写 `h2.text-2xl`、`max-w-4xl`、`rounded-surface border bg-card`、`border-t border-border/60` |
-| 插件功能页（说明、统计、步骤、亮点） | `@ftai/plugin-sdk/app` 的 `FeaturePage`、`FeatureIntro`、`FeatureStats`、`FeatureTiles`、`FeatureSteps`、`FeatureStatus` | 自造页面头部、白卡内套灰框、把主按钮孤立换行落左下角 |
-| 域 B 表面卡片与对话底部产出卡 | `SurfaceCard`（`variant="section"` 16px 分组卡 + 6% 自动发丝线 / `variant="output"` 14px 对话产出卡；应用与 `@ftai/plugin-sdk/app` 均有导出） | 旧版 `surface-card rounded-surface bg-card` 或 `bg-background`（深色融底）、手写零散卡片边框 |
+| 设置页整页 / 分组 / 设置行 | `SettingsPage` + `SettingsGroup` + `SettingsRow`；行内单选用 `SegmentedControl` 的 `role="radiogroup"`，要用户处理的行传 `attention`，行首另有布局的行（如设备行）用 `RowFrame` | 手写 `h2.text-2xl`、`max-w-4xl`、`rounded-surface border bg-card`、`border-t border-border/60` |
+| 插件功能页（说明、统计、步骤、亮点） | `@ftai/plugin-sdk/app` 的 `FeaturePage`、`FeatureIntro`、`FeatureStats`、`FeatureTiles`、`FeatureSteps`、`FeatureStatus`；一方插件自己接管关闭页时用 `@ftai/plugin-sdk-internal/app` 的 `FeatureOffCard` | 自造页面头部、白卡内套灰框、把主按钮孤立换行落左下角 |
+| 域 B 表面卡片与对话底部产出卡 | `SurfaceCard`（`variant="section"` 16px 分组卡、`"inset"` 12px 弹窗列表，两者自动在直接子项之间画 6% 发丝线，不成行的内容先包一层；`"form"` 表单卡；`"output"` 14px 对话产出卡；应用与 `@ftai/plugin-sdk/app` 均有导出） | 旧版 `surface-card rounded-surface bg-card` 或 `bg-background`（深色融底）、手写零散卡片边框 |
 | 能力中心主列表与二级详情页 | `CardItem`（单列放进 `SurfaceCard`，双列放进 `CardGrid`）、`Placeholder`；详情页用 `DetailHeader`、`InfoGrid` + `Info`、`DocumentCard`；筛选与搜索用 `FilterPills`、`SearchInput` | 裸露键值对、半透明灰底 README 卡、方角状态标签堆叠 |
 | 搜索框 / 工具栏检索框 | `SearchInput`（应用与 `@ftai/plugin-sdk/app` 均有导出：`variant="pill"` 域 C 全胶囊软凹槽 / `variant="surface"` 域 B 柔和圆角实体面，内置图标与清空按钮、转发 ref） | 手写 `relative` + 绝对定位 `IconSearch` + 方角线框 `rounded-md` 输入框 |
 | 一体化拆分按钮（文件打开 / 加自选 / 审批） | `SplitButton`（应用与 `@ftai/plugin-sdk/app` 均有导出）包裹两个 `Button`（支持 Tooltip/Dropdown 包装触发器，自动去内圆角与 `-1px` 折叠共享缝） | 手写 `rounded-r-none` / `-ml-px rounded-l-none` 或方角拼接、两半高度不一致 |
-| 通用按钮与图标 | `Button` 四档尺寸 + `@tabler/icons-react`（实心用 `*Filled`，不伪造 `fill`） | 手写 `<button>` 替代普通按钮、引入 `lucide-react` / `reka-ui` |
+| 通用按钮与图标 | `Button` 四档尺寸 + `@tabler/icons-react`（实心用 `*Filled`，不伪造 `fill`）；说明用的图标直接放：引导与介绍用主色（卡头 20px、居中的首屏 28px），空状态用 `EmptyState` 自带的灰色 | 给图标垫灰底或彩色底块（服务商等品牌标识的统一底座除外）、手写 `<button>` 替代普通按钮、引入 `lucide-react` / `reka-ui` |
 | 聚焦环、字号与语义色 | `soft-ring focus-visible:soft-ring-active`、标准 Tailwind 档位与语义 token | `text-[Npx]`、`red-500`/`emerald-700` 等调色板色阶、`focus-visible:ring-2`、`ring-offset-*` |
 
 ---
@@ -114,7 +114,7 @@
 |---|---|---|
 | 设置页与设置二级页 | `packages/client/app/src/client/components/react/settings/SettingsPage.tsx`、`GeneralSettings.tsx` | `01 · 设置页` |
 | 能力中心列表与详情页 | `packages/client/app/src/client/components/react/capabilities/DetailParts.tsx`、`common.tsx` | `02 / 02b` |
-| 一方插件功能页 | `packages/plugins/remote-control/src/client/react/`、`packages/client/app/src/client/components/react/features/FeaturePrimitives.tsx` | `02 / 02b` |
+| 一方插件功能页 | `packages/plugins/remote-control/src/client/react/`、`packages/client/app/src/client/components/react/ui/FeaturePage.tsx` | `02 / 02b` |
 | 单侧栏与全宽顶栏壳层 | `packages/client/app/src/client/components/react/AppShell.tsx`、`sidebar/Sidebar.tsx` | `03 · 侧栏与主对话` |
 | 对话流卡片、表格、审批/提问与摘要浮卡 | `packages/client/app/src/client/components/react/chat/Outputs.tsx`、`StockCard.tsx`、`AgentInteractionCard.tsx`、`styles/react-chat.css`、`styles/markdown.css` | `03b · 对话流内容区` |
 | 右侧标签栏、PDF 阅读台、浏览器与 Review | `packages/client/app/src/client/components/react/panels/TabsBar.tsx`、`DocumentPreview.tsx`、`BrowserAddress.tsx`、`ReviewPanel.tsx`、`ReviewTree.tsx` | `03c · 右侧工作区` |

@@ -466,14 +466,14 @@ export const TEAM_IM_CONVERSATIONS: MockConversation[] = [
     id: "im-3",
     title: "客户端架构与插件 SDK",
     sender: "赵越",
-    preview: "FeaturePage 的列宽与 SettingsPage 共用 .settings-column，切页不会跳动。",
+    preview: "FeaturePage 的列宽与 SettingsPage 共用同一个内容列，切页不会跳动。",
     time: "昨天",
     messages: [
       {
         id: "m4",
         sender: "赵越",
         time: "昨天 18:14",
-        text: "确认过 FeaturePage 已经复用 .settings-column，只要把现代字阶与控件规则同步覆盖到 .feature-page，所有一方插件都能平滑受益。",
+        text: "确认过 FeaturePage 与 SettingsPage 共用同一个内容列，只要把现代字阶与控件规则同步过去，所有一方插件都能平滑受益。",
       },
     ],
   },

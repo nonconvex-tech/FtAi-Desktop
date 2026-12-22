@@ -48,6 +48,7 @@ const notice = vi.hoisted(() => ({ showNotice: vi.fn() }))
 
 vi.mock('../packages/plugin-sdk-internal/lib/app.js', async () => ({
   ...await import('@/components/react/ui/IconButton'),
+  ...await import('@/components/react/ui/RowFrame'),
   useAccount: () => account,
   usePermissionPreference: () => ({ mode: 'autoReview', ready: true, remember: async () => {} }),
   useOpenFeatureDetail: () => vi.fn(),
@@ -70,7 +71,7 @@ vi.mock('../packages/plugin-sdk/lib/app.js', async () => ({
   ...await import('@/components/react/ui/StatusDot'),
   ...await import('@/components/react/ui/Spinner'),
   ...await import('@/components/react/ui/Notice'),
-  ...await import('@/components/react/ui/PageHeading'),
+  ...await import('@/components/react/ui/SurfaceCard'),
   ...await import('@/components/react/ui/Switch'),
   ...await import('@/components/react/ui/FeaturePage'),
   ...await import('@/components/react/settings/SettingsPage'),

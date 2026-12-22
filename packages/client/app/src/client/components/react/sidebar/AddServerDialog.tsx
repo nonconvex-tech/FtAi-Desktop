@@ -16,6 +16,7 @@ import { DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../
 import { Button } from '../ui/Button'
 import { Notice } from '../ui/Notice'
 import { Spinner } from '../ui/Spinner'
+import { StepDot } from '../ui/StepDot'
 import { Switch } from '../ui/Switch'
 
 /**
@@ -93,6 +94,9 @@ function ActiveServerSetup({
   )
 }
 
+/** 步骤里的命令、确认与配对信息框。 */
+const STEP_BOX = 'rounded-lg border border-(--settings-card-border) bg-(--code-block-bg) px-4 py-3'
+
 function ServerSteps({
   app,
   shell,
@@ -147,7 +151,7 @@ function ServerSteps({
           )}
           {phase === 'command' && !failed && (
             <>
-              <div className="server-setup-cmd">
+              <div className={cn(STEP_BOX, 'flex items-center gap-2.5 py-2 pr-2')}>
                 <code className="min-w-0 flex-1 font-mono text-xs break-all text-foreground">{state.command}</code>
                 <Button variant="outline" size="sm" className="shrink-0" onClick={() => void copy()}>
                   {copied === 'copied' ? <IconCheck /> : <IconCopy />}
@@ -168,7 +172,7 @@ function ServerSteps({
         <Step index={2} state={verified ? 'done' : ran ? 'active' : 'pending'} title={t('sidebar.remoteDevices.server.verifyTitle')}>
           {!ran && <p className="text-xs text-muted-foreground">{t('sidebar.remoteDevices.server.verifyPending')}</p>}
           {phase === 'verify' && !failed && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/25 px-3.5 py-3">
+            <div className={cn(STEP_BOX, 'flex flex-wrap items-center justify-between gap-3')}>
               <div className="flex min-w-0 items-center gap-3">
                 <IconServer className="size-5 shrink-0 text-muted-foreground" aria-hidden />
                 <div className="min-w-0">
@@ -194,7 +198,7 @@ function ServerSteps({
             </p>
           )}
           {phase === 'connecting' && !failed && (
-            <div role="status" className="server-setup-pair">
+            <div role="status" className={cn(STEP_BOX, 'flex min-h-14 items-center gap-4')}>
               {device?.status.kind === 'pairing' ? (
                 <>
                   <span className="shrink-0 font-mono text-2xl font-semibold whitespace-nowrap tabular-nums tracking-widest text-foreground">
@@ -245,7 +249,7 @@ function ServerSteps({
         </Step>
       </ol>
   )
-  // 页内保活向导：步骤主体独立占一节，托管密钥开关顺滑沉底为同卡平层行（由 .settings-card 自动补 6% 发丝线），消除白卡内嵌方框。
+  // 页内保活向导：步骤主体独立占一节，托管密钥开关是同一张卡片的下一行，不再套一层框。
   if (inline) {
     return (
       <>
@@ -371,17 +375,11 @@ function Step({
   return (
     <li className="flex gap-3">
       <div className="flex flex-col items-center" aria-hidden>
-        <span
-          className={`server-setup-step-dot ${
-            state === 'done' ? 'is-done' : state === 'active' ? 'is-active' : 'is-pending'
-          }`}
-        >
-          {state === 'done' ? <IconCheck className="size-3" stroke={2.4} /> : index}
-        </span>
+        <StepDot index={index} state={state} />
         {!last && <span className="my-1.5 w-px flex-1 bg-border/70" />}
       </div>
       <div className={`flex min-w-0 flex-1 flex-col gap-2 ${last ? '' : 'pb-5'}`}>
-        <div className={`settings-row-title font-medium ${state === 'pending' ? 'text-muted-foreground' : 'text-foreground'}`}>{title}</div>
+        <div className={`text-sm font-medium ${state === 'pending' ? 'text-muted-foreground' : 'text-foreground'}`}>{title}</div>
         {children}
       </div>
     </li>

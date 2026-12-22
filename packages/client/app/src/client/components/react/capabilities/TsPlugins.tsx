@@ -368,14 +368,14 @@ function PluginErrorDialog({
               <p className="text-muted-foreground">{report.items[0]!.reason}</p>
             </div>
           ) : (
-            <ul className="max-h-60 divide-y divide-border/60 overflow-auto rounded-surface-inner border border-border/70 bg-card">
+            <SurfaceCard as="ul" variant="inset" className="max-h-60">
               {report.items.map((item, index) => (
                 <li key={`${item.name ?? "item"}:${index}`} className="grid gap-0.5 px-3 py-2.5">
                   {item.name && <p className="text-sm font-medium">{item.name}</p>}
                   <p className="text-xs leading-5 text-muted-foreground">{item.reason}</p>
                 </li>
               ))}
-            </ul>
+            </SurfaceCard>
           )}
           {combinedDetail && <TechnicalDetails detail={combinedDetail} />}
         </div>

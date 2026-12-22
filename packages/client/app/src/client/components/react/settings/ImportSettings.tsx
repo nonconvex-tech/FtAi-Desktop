@@ -129,7 +129,7 @@ export function ImportSettings() {
           {overview.attention.map((entry, index) => (
             <SettingsRow
               key={index}
-              className="settings-row-attention"
+              attention
               title={entry.item ? itemName(entry.item) : kindLabel(entry.kind)}
               description={
                 entry.text.scope === "literal"

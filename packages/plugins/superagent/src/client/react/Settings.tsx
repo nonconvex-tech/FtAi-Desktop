@@ -15,10 +15,10 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNod
 import type { MessageScope } from '@ftai/plugin-sdk/features'
 import {
   Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DropdownMenu, DropdownMenuContent, DropdownMenuItem,
-  DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, Input, Notice, openExternal, SegmentedControl, SettingsGroup, SettingsPage, SettingsRow, Skeleton, Spinner, Switch,
+  DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, Input, Notice, openExternal, SegmentedControl, SettingsGroup, SettingsPage, SettingsRow, Skeleton, Spinner, SurfaceCard, Switch,
   useFeatureActions, useMessages, useShellNotice,
 } from '@ftai/plugin-sdk/app'
-import { InternalUserMark, useInternalFeatureMark, useStartChat } from '@ftai/plugin-sdk-internal/app'
+import { InternalUserMark, RowFrame, useInternalFeatureMark, useStartChat } from '@ftai/plugin-sdk-internal/app'
 import {
   IconChevronDown, IconChevronRight, IconExternalLink, IconLoader2, IconPlugConnectedX, IconPlus, IconSearch,
 } from '@tabler/icons-react'
@@ -64,9 +64,6 @@ function SummaryLink({ label, warn, onClick }: { label: string; warn?: boolean; 
 /** 选择框里的一项。 */
 interface ChoiceItem { id: string; label: string; hint?: string; warn?: boolean; disabled?: boolean; action?: ReactNode }
 
-/** 选择框里的条目清单：沿用设置页列表型弹窗的内嵌卡片。 */
-const listClass = 'divide-y divide-border/60 overflow-hidden rounded-surface-inner border border-border/70 bg-card'
-
 /** 已选的排前面；顺序在打开时定下，之后勾选不挪位置，免得行从指针下跑开。 */
 const chosenFirst = (ids: string[], chosen: string[]) => [...ids.filter(id => chosen.includes(id)), ...ids.filter(id => !chosen.includes(id))]
 
@@ -103,9 +100,9 @@ function ChoicesDialog({ open, title, description, items, chosen, empty, onToggl
   // 紧凑时：有搜索词列匹配的（最多 RESULTS_MAX 条），没有时只列已选的
   const shown = !compact ? matches : filter ? matches.slice(0, RESULTS_MAX) : pinned.map(id => byId.get(id) ?? { id, label: id })
   const status = (text: ReactNode) => <p className="grid h-20 place-items-center text-sm text-muted-foreground" role="status">{text}</p>
-  const rows = (entries: ChoiceItem[]) => <div className={`${listClass} max-h-[min(44vh,20rem)] overflow-y-auto`}>
+  const rows = (entries: ChoiceItem[]) => <SurfaceCard as="div" variant="inset" className="max-h-[min(44vh,20rem)]">
     {entries.map(item => <CheckRow key={item.id} checked={chosen.includes(item.id)} disabled={item.disabled && !chosen.includes(item.id)} label={item.label} hint={item.hint} warn={item.warn} action={item.action} onToggle={() => toggle(item.id)} />)}
-  </div>
+  </SurfaceCard>
   return <Dialog open={open} onOpenChange={value => { if (!value) onClose() }}>
     <DialogContent className="max-w-xl">
       <DialogHeader><DialogTitle>{title}</DialogTitle>{description && <DialogDescription>{description}</DialogDescription>}</DialogHeader>
@@ -258,16 +255,16 @@ export type SettingsEditor = ReturnType<typeof useSettingsEditor>
  */
 export function SettingsLoadState({ editor, label, messages }: { editor: SettingsEditor; label: string; messages: MessageScope }) {
   const { t } = useMessages(messages)
-  if (editor.failed) return <div className="settings-row" role="alert">
+  if (editor.failed) return <RowFrame role="alert">
     <div className="w-full py-2 text-center text-sm text-muted-foreground">
       <p>{label}</p>
       <Button variant="link" size="sm" onClick={editor.reload}>{t('actions.retry')}</Button>
     </div>
-  </div>
+  </RowFrame>
   const row = (wide: string) => <div className="min-w-0 flex-1 space-y-2"><Skeleton className="h-3.5 w-24" /><Skeleton className={`h-3 ${wide}`} /></div>
   return <>
-    <div className="settings-row" role="status" aria-label={t('settings.loading')}>{row('w-56')}</div>
-    <div className="settings-row" aria-hidden="true">{row('w-40')}</div>
+    <RowFrame role="status" aria-label={t('settings.loading')}>{row('w-56')}</RowFrame>
+    <RowFrame aria-hidden="true">{row('w-40')}</RowFrame>
   </>
 }
 
@@ -383,7 +380,7 @@ export function SourcesGroup({ editor, title, description, messages }: { editor:
     const summary = links.length && !feed.error ? null : feedSummary(feed)
     const description = feed.inbox && !feed.error ? null : summary
     return <SettingsRow key={feed.id} title={name} {...description ? { description } : {}}
-      {...!feed.available ? { className: 'opacity-60' } : isOn(feed.id) && feed.error ? { className: 'settings-row-attention' } : {}}
+      {...!feed.available && { className: 'opacity-60' }} attention={feed.available && isOn(feed.id) && !!feed.error}
       action={toggle(feed.id, name, !feed.available)}>
       {feed.inbox && <SummaryLink label={(!feed.error && summary) || t('settings.inboxConfig')} onClick={() => setOpened({ feed: feed.id, key: null })} />}
       {links.length > 0 && <div className="flex flex-wrap gap-x-3">
