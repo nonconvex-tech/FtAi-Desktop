@@ -140,7 +140,7 @@ pnpm package:browser-extension --keep-key # 离线直装包（写入 channels.js
 
 握手先判断协议版本，再检查 `extensionId` 是否是非空字符串，最后从静态打包的 `channels.json` 查档位。协议不匹配优先给出升级方向，协议相同但 ID 缺失或类型不对返回 `invalid_params`；异档或未知 ID 返回 `extension_channel_mismatch`。后者只记日志，不改变设置页状态，也不影响已有正常连接。握手里的扩展 ID 是自报字段，身份核对由宿主完成（见下）。
 
-Rust 宿主转换 Native Messaging 帧与 NDJSON，不解释 JSON、不持会话状态，任何方向 EOF 都结束进程。宿主核对两头身份：拉起它的必须是正版 Google Chrome，socket 另一端必须是正版 FtAi（开发者团队 ID 由构建时的 `FTAI_APPLE_TEAM_ID` 注入，应用标识 `tech.ft.ftai-desktop`）；开发档不做这两条核对（实现见 `apps/browser-host/src/identity.rs`）。最大单帧 8 MiB，读取正文按 UTF-8 截断到 2 MiB；查询与初始握手的超时是 10 秒。
+Rust 宿主转换 Native Messaging 帧与 NDJSON，不解释 JSON、不持会话状态，任何方向 EOF 都结束进程。宿主核对两头身份：拉起它的必须是正版 Google Chrome，socket 另一端必须是正版 FtAi。macOS 核对签名：开发者团队 ID 由 `FTAI_APPLE_TEAM_ID` 注入，应用标识为 `tech.ft.ftai-desktop`。Windows 核对安装位置：对端必须属于同一 Windows 用户，且是宿主所属安装目录里的 `FtAi Desktop.exe`，不需要任何构建变量。开发档不做这两条核对（实现见 `apps/browser-host/src/identity.rs`）。最大单帧 8 MiB，读取正文按 UTF-8 截断到 2 MiB；查询与初始握手的超时是 10 秒。
 
 默认 UDS 是 `~/.ftai/browser-host.sock`；App 和宿主也都遵守 `FTAI_HOME`。Chrome 从图形界面启动时不会继承终端里临时设置的环境变量：使用自定义 home 时，应确保 App 与启动 Chrome 的环境一致。主进程将 home 设为 0700，socket 设为 0600。只清理已拒绝连接的旧 socket，不删除同名普通文件，也不替换仍存活的服务。
 

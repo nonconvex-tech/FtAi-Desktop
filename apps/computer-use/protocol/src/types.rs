@@ -24,7 +24,8 @@ pub enum PermissionKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PeerCheck {
-    /// 正式：只认编译时注入的开发者团队（`FTAI_APPLE_TEAM_ID`，见 helper 的 `peer.rs`）签名的对端。
+    /// 正式：macOS 只认编译时注入的开发者团队（`FTAI_APPLE_TEAM_ID`，见 helper 的 `peer.rs`）签名的对端，
+    /// Windows 只认同一安装目录里的 FtAi 宿主（见 helper 的 `peer_win.rs`）。
     Team,
     /// 开发版（`dev-peer` 构建）：只要求同一用户。
     SameUser,

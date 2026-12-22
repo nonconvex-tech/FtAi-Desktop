@@ -3,10 +3,10 @@
 //! 顺序就是核对时机：定档位 → ①核对拉起方 → 连 socket → ②核对 socket 对方 → 才开始双向搬运。
 //! ①不过：根本不去连 socket；②不过：一个字节都不转发。stdin/stdout、连接器与签名查询都可注入，
 //! 单元测试用内存里的一对 socket 断言这两条「不连」「不转发」。
-//! ②核对必须把 `connector` 返回的**那一条** socket 交给 `peer_signature`（审计令牌只在这条
-//! 连接上），再连一条拿到的就不是同一个对端了。
+//! ②核对必须把 `connector` 返回的**那一条** socket 交给查询（对端身份只能从这条连接上取），
+//! 再连一条拿到的就不是同一个对端了。
 
-use crate::identity::{self, PeerConnection, SignatureQuery};
+use crate::identity::{self, Counterpart, PeerConnection, SignatureQuery, VerifyFailure};
 use crate::{lines_to_native, native_to_lines};
 use std::io::{self, BufReader, Read, Write};
 #[cfg(unix)]
@@ -59,17 +59,13 @@ pub fn run_host(
     connector: impl FnOnce() -> io::Result<PeerConnection>,
     query: &dyn SignatureQuery,
 ) -> Result<(), HostFailure> {
-    run_host_for_team(
-        input,
-        output,
-        caller,
-        connector,
-        query,
-        identity::FTAI_TEAM_ID,
-    )
+    run_verified_host(input, output, caller, connector, |counterpart, socket| {
+        identity::verify_counterpart(counterpart, socket, query)
+    })
 }
 
 /// 可指定期望团队 ID 的宿主主流程（供单测在不设置编译期环境变量时锁定核对规则）。
+#[cfg(unix)]
 pub fn run_host_for_team(
     input: impl Read + Send + 'static,
     output: impl Write,
@@ -78,28 +74,28 @@ pub fn run_host_for_team(
     query: &dyn SignatureQuery,
     expected_team_id: Option<&str>,
 ) -> Result<(), HostFailure> {
+    run_verified_host(input, output, caller, connector, |counterpart, socket| {
+        identity::verify_counterpart_for_team(counterpart, socket, query, expected_team_id)
+    })
+}
+
+fn run_verified_host(
+    input: impl Read + Send + 'static,
+    output: impl Write,
+    caller: Option<&str>,
+    connector: impl FnOnce() -> io::Result<PeerConnection>,
+    verify: impl Fn(Counterpart, Option<&PeerConnection>) -> Result<(), VerifyFailure>,
+) -> Result<(), HostFailure> {
     let channel = identity::channel_for_caller_extension_id(caller);
     // ①核对发生在连 socket **之前**：不通过就连都不连，也就没有「先连上、对端已经能发数据」的窗口。
-    if identity::verifies(identity::Counterpart::Launcher, channel) {
-        identity::verify_counterpart_for_team(
-            identity::Counterpart::Launcher,
-            None,
-            query,
-            expected_team_id,
-        )
-        .map_err(HostFailure::Launcher)?;
+    if identity::verifies(Counterpart::Launcher, channel) {
+        verify(Counterpart::Launcher, None).map_err(HostFailure::Launcher)?;
     }
     let socket = connector().map_err(HostFailure::Connect)?;
     // ②核对发生在连上 socket **之后、转发任何字节之前**：这一条连接就是后面对端要用的那条，
-    // 审计令牌（LOCAL_PEERTOKEN）也只在这条连接上，所以把 `socket` 交给查询，不能让它自己再连一次。
-    if identity::verifies(identity::Counterpart::Peer, channel) {
-        identity::verify_counterpart_for_team(
-            identity::Counterpart::Peer,
-            Some(&socket),
-            query,
-            expected_team_id,
-        )
-        .map_err(HostFailure::Peer)?;
+    // 对端身份（审计令牌或管道服务端进程号）也只能从这条连接上取，所以把 `socket` 交给查询，不能让它自己再连一次。
+    if identity::verifies(Counterpart::Peer, channel) {
+        verify(Counterpart::Peer, Some(&socket)).map_err(HostFailure::Peer)?;
     }
     forward(input, output, socket).map_err(HostFailure::Forward)
 }

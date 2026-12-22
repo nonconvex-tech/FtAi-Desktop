@@ -4,10 +4,10 @@
 //! 真实实现走 macOS Security 框架（审计令牌 / 进程号），见 `crate::system_signature`，由实机验收覆盖。
 //!
 //! 两条核对：①拉起宿主的一方必须是正版 Google Chrome；②socket 另一端必须是正版 FtAi。
-//! 开发档不做这两条核对；正式档没有配置团队 ID 时一律拒绝（fail-closed）。
+//! 开发档不做这两条核对；macOS 正式档没有配置团队 ID 时一律拒绝（fail-closed）。
 
-// ②核对要带着「已经连上的那条连接」去取对端身份（macOS 走 Unix socket LOCAL_PEERTOKEN，
-// Windows 走 Named Pipe GetNamedPipeServerProcessId + 同用户 SID + Authenticode）。
+// ②核对要带着「已经连上的那条连接」去取对端身份（macOS 走 Unix socket LOCAL_PEERTOKEN 与签名，
+// Windows 走 Named Pipe GetNamedPipeServerProcessId + 同用户 SID + 安装位置）。
 #![cfg(any(unix, windows))]
 
 use serde::Deserialize;
@@ -20,9 +20,8 @@ pub type PeerConnection = UnixStream;
 #[cfg(windows)]
 pub type PeerConnection = crate::pipe_win::PipeStream;
 
-/// FtAi 的开发者团队 ID（macOS）或 Authenticode 签名主体（Windows）。
-/// macOS 由编译期 `FTAI_APPLE_TEAM_ID` / `APPLE_TEAM_ID` 注入（未配置时 fail-closed）；
-/// Windows 由编译期 `FTAI_WINDOWS_SIGNING_SUBJECT` 注入（未配置时 fail-closed）。
+/// FtAi 的开发者团队 ID，由编译期 `FTAI_APPLE_TEAM_ID` / `APPLE_TEAM_ID` 注入（未配置时 fail-closed）。
+/// Windows 按安装位置认 FtAi，没有对应的配置（见 [`SignatureQuery::peer_is_installed_ftai`]）。
 #[cfg(unix)]
 pub const FTAI_TEAM_ID: Option<&str> = match option_env!("FTAI_APPLE_TEAM_ID") {
     Some(id) if !id.is_empty() => Some(id),
@@ -32,17 +31,9 @@ pub const FTAI_TEAM_ID: Option<&str> = match option_env!("FTAI_APPLE_TEAM_ID") {
     },
 };
 
-#[cfg(windows)]
-pub const FTAI_TEAM_ID: Option<&str> = match option_env!("FTAI_WINDOWS_SIGNING_SUBJECT") {
-    Some(subject) if !subject.is_empty() => Some(subject),
-    _ => None,
-};
-
-/// FtAi 桌面应用的应用标识；macOS 必须与 `electron-builder.yml` 的 `appId` 一致，Windows 为主程序名（小写）。
+/// FtAi 桌面应用的应用标识，必须与 `electron-builder.yml` 的 `appId` 一致。
 #[cfg(unix)]
 pub const FTAI_BUNDLE_ID: &str = "tech.ft.ftai-desktop";
-#[cfg(windows)]
-pub const FTAI_BUNDLE_ID: &str = "ftai desktop.exe";
 
 /// Google 的开发者团队 ID（macOS）或 Authenticode 签名主体（Windows）。
 #[cfg(unix)]
@@ -166,10 +157,15 @@ pub enum Counterpart {
 /// 「取某一头的签名」的可替换接口：单元测试用假结果，真实系统调用留给实机验收。
 ///
 /// 两头分开成两个方法：①拉起方只需要进程自身能问到的信息；②socket 对方必须从
-/// **已经连上的这条连接**上取审计令牌（`LOCAL_PEERTOKEN`），拿不到连接就没法核对。
+/// **已经连上的这条连接**上取身份（macOS 是审计令牌 `LOCAL_PEERTOKEN`，Windows 是管道服务端进程号），
+/// 拿不到连接就没法核对。
 pub trait SignatureQuery {
     fn launcher_signature(&self) -> Signature;
+    #[cfg(unix)]
     fn peer_signature(&self, socket: &PeerConnection) -> Signature;
+    /// Windows 安装包里的程序没有单独签名，因此不看签名，只认同一用户、同一安装目录里的 FtAi 主程序。
+    #[cfg(windows)]
+    fn peer_is_installed_ftai(&self, pipe: &PeerConnection) -> bool;
 }
 
 /// 核对没通过的原因；`reason()` 里的稳定标识会写到 stderr，便于实机定位是哪一条没通过。
@@ -200,17 +196,49 @@ pub fn verifies(counterpart: Counterpart, channel: Channel) -> bool {
     }
 }
 
-/// 按头的种类核对签名要求；不通过时返回具体原因。
+/// 按头的种类核对身份要求；不通过时返回具体原因。
 ///
-/// `socket` 是**已经连上的那一条连接**：②核对要从它取审计令牌，因此必须由调用方把连接
+/// `socket` 是**已经连上的那一条连接**：②核对要从它取对端身份，因此必须由调用方把连接
 /// 交进来，而不是让查询自己再连一次（再连一次拿到的就不是同一个对端了）。①核对发生在
 /// 连 socket 之前，那时还没有连接，传 `None`。
+#[cfg(unix)]
 pub fn verify_counterpart(
     counterpart: Counterpart,
     socket: Option<&PeerConnection>,
     query: &dyn SignatureQuery,
 ) -> Result<(), VerifyFailure> {
     verify_counterpart_for_team(counterpart, socket, query, FTAI_TEAM_ID)
+}
+
+/// 同 macOS 的 `verify_counterpart`；②核对按安装位置认 FtAi，没有连接时同样拒绝。
+#[cfg(windows)]
+pub fn verify_counterpart(
+    counterpart: Counterpart,
+    socket: Option<&PeerConnection>,
+    query: &dyn SignatureQuery,
+) -> Result<(), VerifyFailure> {
+    match counterpart {
+        Counterpart::Launcher => verify_launcher(query),
+        Counterpart::Peer => match socket {
+            Some(pipe) if query.peer_is_installed_ftai(pipe) => Ok(()),
+            _ => Err(VerifyFailure::PeerNotFtAi),
+        },
+    }
+}
+
+/// ①拉起宿主的一方必须是正版 Google Chrome。
+fn verify_launcher(query: &dyn SignatureQuery) -> Result<(), VerifyFailure> {
+    match query.launcher_signature() {
+        Signature::Signed { team_id, bundle_id }
+            if is_chrome_team(&team_id)
+                && CHROME_BUNDLE_IDS
+                    .iter()
+                    .any(|expected| matches_bundle(&bundle_id, expected)) =>
+        {
+            Ok(())
+        }
+        _ => Err(VerifyFailure::LauncherNotGoogleChrome),
+    }
 }
 
 fn is_chrome_team(team_id: &str) -> bool {
@@ -236,6 +264,7 @@ fn matches_bundle(actual: &str, expected: &str) -> bool {
 }
 
 /// 按指定的期望团队 ID 核对签名要求；`expected_team_id` 为 `None` 时对端核对一律拒绝（fail-closed）。
+#[cfg(unix)]
 pub fn verify_counterpart_for_team(
     counterpart: Counterpart,
     socket: Option<&PeerConnection>,
@@ -243,17 +272,7 @@ pub fn verify_counterpart_for_team(
     expected_team_id: Option<&str>,
 ) -> Result<(), VerifyFailure> {
     match counterpart {
-        Counterpart::Launcher => match query.launcher_signature() {
-            Signature::Signed { team_id, bundle_id }
-                if is_chrome_team(&team_id)
-                    && CHROME_BUNDLE_IDS
-                        .iter()
-                        .any(|expected| matches_bundle(&bundle_id, expected)) =>
-            {
-                Ok(())
-            }
-            _ => Err(VerifyFailure::LauncherNotGoogleChrome),
-        },
+        Counterpart::Launcher => verify_launcher(query),
         // 没有连接就没有「另一端」可核对：这种调用是错的，按不通过处理（核对只在 fail closed 的方向留余地）。
         Counterpart::Peer => match socket {
             Some(socket) => match query.peer_signature(socket) {
