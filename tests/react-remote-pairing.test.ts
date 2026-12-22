@@ -39,12 +39,15 @@ const addableDevices = vi.hoisted(() => ({
   devices: [] as unknown[] | null,
   failed: false,
   adding: null as string | null,
+  deleting: null as string | null,
   add: vi.fn(),
+  deleteDevice: vi.fn(async () => true),
   reload: vi.fn(),
 }))
 const notice = vi.hoisted(() => ({ showNotice: vi.fn() }))
 
-vi.mock('../packages/plugin-sdk-internal/lib/app.js', () => ({
+vi.mock('../packages/plugin-sdk-internal/lib/app.js', async () => ({
+  ...await import('@/components/react/ui/IconButton'),
   useAccount: () => account,
   usePermissionPreference: () => ({ mode: 'autoReview', ready: true, remember: async () => {} }),
   useOpenFeatureDetail: () => vi.fn(),
@@ -89,7 +92,11 @@ afterEach(async () => {
   noDevices.reveal.mockClear()
   addableDevices.failed = false
   addableDevices.adding = null
+  addableDevices.deleting = null
   addableDevices.add.mockClear()
+  addableDevices.deleteDevice.mockReset()
+  addableDevices.deleteDevice.mockResolvedValue(true)
+  notice.showNotice.mockClear()
   for (const f of cleanups.splice(0).reverse()) await f()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
@@ -292,5 +299,70 @@ it('设备专属页：默认行精简展示，系统/版本/IP 与项目统计�
   } finally {
     noDevices.supported = false
     noDevices.devices = []
+  }
+})
+
+it('设备专属页：同账号设备列表仅对离线设备提供删除入口，确认后注销并提示结果', async () => {
+  noDevices.supported = true
+  noDevices.devices = []
+  addableDevices.devices = [
+    {
+      id: 'srv-online',
+      name: 'FtZhangJiaCheng',
+      os: 'macos',
+      arch: 'aarch64',
+      appVersion: '0.16.2',
+      online: true,
+      lastOnlineAt: null,
+    },
+    {
+      id: 'srv-offline',
+      name: 'b80ba1380f20',
+      os: 'linux',
+      arch: 'x86_64',
+      appVersion: '0.16.1',
+      online: false,
+      lastOnlineAt: 1_700_000_000_000,
+    },
+  ]
+  try {
+    const f = await fixture({ page: true })
+    await f.push()
+
+    // 在线设备不展示删除按钮
+    expect(document.querySelector('[data-delete-offline-device="srv-online"]')).toBeNull()
+
+    // 展开离线设备分组后可见离线设备的删除按钮
+    await click(button(zh.connected.offlineGroup.replace('{count}', '1')))
+    const deleteBtn = document.querySelector('[data-delete-offline-device="srv-offline"]')!
+    expect(deleteBtn).not.toBeNull()
+
+    // 点击弹出二次确认框，取消时不调用删除
+    await click(deleteBtn)
+    expect(document.body.textContent).toContain(zh.connected.deleteOfflineConfirmTitle.replace('{device}', 'b80ba1380f20'))
+    await click(button(zh.cancel))
+    expect(addableDevices.deleteDevice).not.toHaveBeenCalled()
+
+    // 再次打开并确认删除
+    await click(deleteBtn)
+    await click(button(zh.connected.deleteOfflineConfirm))
+    expect(addableDevices.deleteDevice).toHaveBeenCalledWith('srv-offline')
+    expect(notice.showNotice).toHaveBeenCalledWith(
+      'success',
+      zh.connected.deletedOfflineNotice.replace('{device}', 'b80ba1380f20'),
+    )
+
+    // 删除失败时提示错误
+    addableDevices.deleteDevice.mockResolvedValueOnce(false)
+    await click(deleteBtn)
+    await click(button(zh.connected.deleteOfflineConfirm))
+    expect(notice.showNotice).toHaveBeenLastCalledWith(
+      'error',
+      zh.connected.deleteOfflineFailed.replace('{device}', 'b80ba1380f20'),
+    )
+  } finally {
+    noDevices.supported = false
+    noDevices.devices = []
+    addableDevices.devices = []
   }
 })

@@ -330,6 +330,15 @@ impl Controller {
             .ok_or_else(|| error("signed-out", "not signed in"))
     }
 
+    /// 控制端预签/上传/清理远程附件时所需的 HTTP 客户端与登录连接。
+    pub(crate) fn attachment_context(
+        &self,
+    ) -> Result<(reqwest::Client, FtaiConnection), RemoteError> {
+        let connection = self.connection()?;
+        let http = network_client(&self.ctx, &self.direct);
+        Ok((http, connection))
+    }
+
     /// 服务端登记的同账号被控端，原样。
     async fn servers(&self) -> Result<Vec<Value>, RemoteError> {
         let connection = self.connection()?;
@@ -367,6 +376,19 @@ impl Controller {
             .collect();
         devices.sort_by(|a, b| b.online.cmp(&a.online).then_with(|| a.name.cmp(&b.name)));
         Ok(devices)
+    }
+
+    /// 注销当前账号下的一条被控端登记记录（用于清理不再使用的离线/测试机器）。
+    pub async fn delete_device(&self, server_id: &str) -> Result<(), RemoteError> {
+        let server_id = server_id.trim();
+        if server_id.is_empty() {
+            return Err(error("invalid-params", "serverId must not be empty"));
+        }
+        let connection = self.connection()?;
+        let http = network_client(&self.ctx, &self.direct);
+        api::delete_server(&http, &connection, server_id)
+            .await
+            .map_err(|failure| error("request-failed", failure.message))
     }
 
     /// 开始添加一台新机器：生成添加码并以这台电脑的登录身份向账号服务登记，顶掉上一次没做完的添加。

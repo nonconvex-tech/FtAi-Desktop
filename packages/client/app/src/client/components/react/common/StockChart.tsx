@@ -1,3 +1,4 @@
+import type { OverlayLabel } from "@/components/shared/stock-chart/overlay-hover";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { IconCamera, IconCheck, IconChevronDown, IconHelpCircle, IconX } from "@tabler/icons-react";
 import type { StockChartPriceScaleMode, StockChartProps } from "@ftai/plugin-sdk/app";
@@ -95,6 +96,7 @@ function StockChartBody(props: StockChartProps) {
   const infoTrigger = useRef<HTMLButtonElement | null>(null);
   const [view, setView] = useState<StockChartView | null>(null);
   const [infoKey, setInfoKey] = useState<IndicatorInfoKey | null>(null);
+  const [overlayLabel, setOverlayLabel] = useState<OverlayLabel | null>(null);
   const [markPopover, setMarkPopover] = useState<StockChartMarkPopover | null>(
     null,
   );
@@ -148,6 +150,7 @@ function StockChartBody(props: StockChartProps) {
         onReachStart: () => callbacks.current.onReachStart?.(),
         onCandleDblclick: (candle) =>
           callbacks.current.onCandleDblclick?.(candle),
+        onOverlayLabel: setOverlayLabel,
         onMarkPopover: setMarkPopover,
         onRangeStats: setRangeStats,
         onTvState: setTvState,
@@ -354,7 +357,7 @@ function StockChartBody(props: StockChartProps) {
                   <span>{item.value}</span>
                 </span>
               ))}
-              {rowIndex === 1 &&
+              {rowIndex === view.detailHeader!.rows.length - 1 &&
                 view.detailHeader?.mainIndicatorInfoKey &&
                 help(view.detailHeader?.mainIndicatorInfoKey)}
             </div>
@@ -551,6 +554,16 @@ function StockChartBody(props: StockChartProps) {
       )}
       {/* 标记浮层：标题是那根 K 线的日期，每个事件一节（事件色方块 + 标题，链接靠右），下面是名称/值行。
           尺寸见 .stock-chart-mark-popover。 */}
+      {overlayLabel && (
+        <div aria-hidden="true" className="stock-chart-overlay-label pointer-events-none absolute right-0 z-[2] flex -translate-y-1/2 items-center text-xs"
+          style={{ left: overlayLabel.x, top: (container.current?.offsetTop ?? 0) + overlayLabel.y, color: overlayLabel.color }}>
+          <span className="absolute size-1.5 -translate-x-1/2 rounded-full bg-current ring-1 ring-background" />
+          <span className="h-px w-5 min-w-1.5 shrink bg-current" />
+          <span className="shrink-0 break-all rounded border border-current bg-background py-px text-center" style={{ maxWidth: "calc(100% - 6px)" }}>
+            <span className="text-foreground">{overlayLabel.name}</span>
+          </span>
+        </div>
+      )}
       {markPopover && (
         <div
           role="tooltip"

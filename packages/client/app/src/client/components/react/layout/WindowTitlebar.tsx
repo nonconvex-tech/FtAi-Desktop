@@ -12,6 +12,7 @@ import { logger } from '@/lib/logger'
 import { isMac } from '@/lib/platform'
 import { formatShortcut, type KeybindingId } from '@/lib/keybinding-utils'
 import { Button } from '../ui/Button'
+import { IconButton } from '../ui/IconButton'
 import { StatusDot, type StatusDotTone } from '../ui/StatusDot'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from '../ui/DropdownMenu'
@@ -31,19 +32,19 @@ export function windowTitlebarGeometry(shell: ReactShell, state = shell.windowCh
   }
 }
 /** 带快捷键提示的图标按钮；macOS 窗口栏与非 macOS 页面顶栏共用，两处只在尺寸档与外观类名上不同。 */
-function ShortcutIconButton({ label, shortcut, size, className, onClick, expanded, disabled, children }: { label: string; shortcut: KeybindingId; size: 'icon' | 'icon-xs'; className: string; onClick(): void; expanded?: boolean; disabled?: boolean; children: ReactNode }) {
-  return <Tooltip><TooltipTrigger asChild><Button variant="ghost" size={size} className={`window-no-drag ${className}`} disabled={disabled} aria-label={label} aria-expanded={expanded} onClick={onClick}>{children}</Button></TooltipTrigger>
+function ShortcutIconButton({ label, shortcut, size, className, onClick, expanded, disabled, children }: { label: string; shortcut: KeybindingId; size: 'lg' | 'sm'; className: string; onClick(): void; expanded?: boolean; disabled?: boolean; children: ReactNode }) {
+  return <Tooltip><TooltipTrigger asChild><IconButton size={size} className={`window-no-drag ${className}`} disabled={disabled} aria-label={label} aria-expanded={expanded} onClick={onClick}>{children}</IconButton></TooltipTrigger>
     <TooltipContent side="bottom" className="flex items-center gap-1.5">{label}<ShortcutHint actionId={shortcut} /></TooltipContent></Tooltip>
 }
 function WindowButton(props: { label: string; shortcut: KeybindingId; onClick(): void; expanded?: boolean; disabled?: boolean; children: ReactNode }) {
-  return <ShortcutIconButton {...props} size="icon" className="window-navigation-control icon-button-tertiary relative rounded-md hover:bg-sidebar-row-fill active:bg-sidebar-row-fill-strong disabled:opacity-25" />
+  return <ShortcutIconButton {...props} size="lg" className="window-navigation-control disabled:opacity-25" />
 }
 /** window：macOS 窗口栏导航组里的 32px 控件；page：非 macOS 页面顶栏标题前的 24px 控件（窗口栏是菜单行，放不下它）。 */
 export function NewChatButton({ application, placement }: { application: ReactApplication; placement: 'window' | 'page' }) {
   const { t } = useCoreMessages(), shell = useOptionalShell()
   const start = () => { if (shell) shell.sidebar.newChat(); else application.chatNavigation.newChat() }
   return placement === 'window' ? <WindowButton label={t('sidebar.newChat')} shortcut="newChat" onClick={start}><IconEdit /></WindowButton>
-    : <ShortcutIconButton label={t('sidebar.newChat')} shortcut="newChat" size="icon-xs" className="page-toolbar-button me-(--page-toolbar-action-gap)" onClick={start}><IconEdit /></ShortcutIconButton>
+    : <ShortcutIconButton label={t('sidebar.newChat')} shortcut="newChat" size="sm" className="me-(--page-toolbar-action-gap)" onClick={start}><IconEdit /></ShortcutIconButton>
 }
 /** 侧栏提醒的语气到状态点语气的对应；按语气穷举。 */
 const ATTENTION_DOT = { accent: 'info', warning: 'warning' } as const satisfies Record<'accent' | 'warning', StatusDotTone>

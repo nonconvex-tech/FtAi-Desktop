@@ -120,7 +120,7 @@ describe("自选面板尺寸", () => {
     const { ui, prefs } = setup("list");
     expect(ui.getSnapshot().panelSizes).toEqual({});
     ui.setPanelSize("list", 400);
-    ui.setPanelSize("multi-column", 280);
+    ui.setPanelSize("multi-column", 0.57);
     ui.setPanelSize("primary-split", 0.62);
     ui.setPanelSize("market-split", 0.46);
     ui.setPanelSize("market", 0.51);
@@ -128,14 +128,61 @@ describe("自选面板尺寸", () => {
     ui.dispose();
 
     const next = createWatchlistUI(prefs, vi.fn());
-    next.setPanelSize("list", 360);
+    next.setPanelSize("list", 0.64);
     next.resetAccount();
     ui.setPanelSize("list", 290);
     const restored = createWatchlistUI(prefs, vi.fn());
     expect(restored.getSnapshot().panelSizes).toEqual({
-      list: 360, "multi-column": 280, "primary-split": 0.62,
+      list: 0.64, "multi-column": 0.57, "primary-split": 0.62,
       "market-split": 0.46, market: 0.51, detail: 0.35,
     });
+  });
+
+  it("在六宫格也能重置全部预设，保留当前布局、市场和详情尺寸，撤销可持久恢复", () => {
+    const saved = {
+      list: 400, "multi-column": 0.53, "primary-split": 0.62,
+      "market-split": 0.46, market: 0.51, detail: 0.35,
+    };
+    const { ui, prefs } = setup("six-grid", JSON.stringify(saved));
+    expect(ui.canResetPresetPanels()).toBe(true);
+    const undo = ui.resetPresetPanels();
+    expect(ui.getSnapshot().preset).toBe("six-grid");
+    expect(ui.canResetPresetPanels()).toBe(false);
+    expect(ui.resetPresetPanels()).toBeUndefined();
+    expect(createWatchlistUI(prefs, vi.fn()).getSnapshot().panelSizes).toEqual({
+      market: 0.51, detail: 0.35,
+    });
+    undo!();
+    expect(createWatchlistUI(prefs, vi.fn()).getSnapshot().panelSizes).toEqual(saved);
+  });
+
+  it("详情页单独重置和撤销，不影响自选预设和市场页", () => {
+    const saved = { list: 0.55, "market-split": 0.63, market: 0.51, detail: 0.32 };
+    const { ui, prefs } = setup("list", JSON.stringify(saved));
+    const undo = ui.resetDetailSplit();
+    expect(createWatchlistUI(prefs, vi.fn()).getSnapshot().panelSizes).toEqual({
+      list: 0.55, "market-split": 0.63, market: 0.51,
+    });
+    expect(ui.resetDetailSplit()).toBeUndefined();
+    undo!();
+    expect(ui.getSnapshot().panelSizes).toEqual(saved);
+    const secondUndo = ui.resetDetailSplit();
+    ui.setPanelSize("detail", 0.48);
+    secondUndo!();
+    expect(ui.getSnapshot().panelSizes).toEqual({ ...saved, detail: 0.48 });
+  });
+
+  it("撤销保留重置后的新调整，已卸载的页面不能回写", () => {
+    const { ui, prefs } = setup("list", JSON.stringify({ list: 0.52, "market-split": 0.6 }));
+    const undo = ui.resetPresetPanels();
+    ui.setPanelSize("list", 0.48);
+    ui.setPanelSize("detail", 0.4);
+    undo!();
+    expect(ui.getSnapshot().panelSizes).toEqual({ list: 0.48, "market-split": 0.6, detail: 0.4 });
+    const staleUndo = ui.resetPresetPanels();
+    ui.dispose();
+    staleUndo!();
+    expect(createWatchlistUI(prefs, vi.fn()).getSnapshot().panelSizes).toEqual({ detail: 0.4 });
   });
 
   it("存档损坏时沿用默认布局，非法尺寸不影响其他布局", () => {

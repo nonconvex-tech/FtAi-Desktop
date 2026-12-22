@@ -151,6 +151,10 @@ export type StockChartPriceScaleMode = "normal" | "percentage" | "logarithmic";
 /** 画线锚点数与 KLineChart 的 totalStep − 1 一致。 */
 export const stockChartDrawingPointCounts = {
   horizontalLine: 1,
+  verticalLine: 1,
+  arrowSegment: 2,
+  triangle: 3,
+  ellipse: 2,
   ray: 2,
   segment: 2,
   straightLine: 2,

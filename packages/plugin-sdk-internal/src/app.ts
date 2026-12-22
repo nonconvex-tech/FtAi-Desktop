@@ -1,6 +1,6 @@
 /** 只供一方插件的内部 React 接口；不发布，不向第三方模板开放。 */
 import type { Context } from 'cordis'
-import type { ComponentType, ReactNode } from 'react'
+import type { ComponentPropsWithoutRef, ComponentType, ForwardRefExoticComponent, ReactNode, RefAttributes } from 'react'
 
 // ── 新对话的默认权限 ────────────────────────────────────────────────────────
 
@@ -132,6 +132,34 @@ export declare const SessionChat: ComponentType<{ header?: ReactNode; replyFoote
 /** 一条会话此刻的状态标（运行中、待输入、待审批、出错、未读），与首页侧栏这条会话的标记一致；空闲时不画。 */
 export declare const SessionStatusMark: ComponentType<{ sessionId: string }>
 
+export interface SidebarRowProps extends ComponentPropsWithoutRef<'button'> {
+  /** 当前选中的条目：强档底色，并标 `aria-current="page"`。 */
+  active?: boolean
+  /** 标题下还有第二行：高度随内容，至少一行高，内容顶对齐。 */
+  multiline?: boolean
+  /** 行内最后一个 `span` 的溢出方式：默认省略号；`clip` 只裁切不出省略号；`none` 不管，由子元素自己处理。 */
+  overflow?: 'ellipsis' | 'clip' | 'none'
+}
+/** 侧栏顶部的一行：左边标题、右边图标操作。插件在侧栏中部的列表用 `compact`（32px 高）。 */
+export declare const SidebarHeader: ComponentType<ComponentPropsWithoutRef<'div'> & { compact?: boolean }>
+/** 主窗口侧栏里的一行，与首页侧栏的导航、项目、会话行同一个组件；`className` 只放布局，不改高度、圆角、颜色与字号。 */
+export declare const SidebarRow: ForwardRefExoticComponent<SidebarRowProps & RefAttributes<HTMLButtonElement>>
+export interface IconButtonProps extends ComponentPropsWithoutRef<'button'> {
+  /** 按钮尺寸：`sm` 24px、`md` 28px（默认）、`lg` 32px。图标大小跟着档位走，不另写。 */
+  size?: 'sm' | 'md' | 'lg'
+  /** 图标后带数字或短文字时放开宽度，高度不变。 */
+  wide?: boolean
+  /** 它对应的页面正开着。 */
+  active?: boolean
+}
+/**
+ * 三级图标按钮，与主窗口的窗口栏、侧栏头部与底栏、面板工具栏里的同一个组件；`className` 只放布局，不改尺寸、圆角与颜色。
+ * 放进 `railFooter` 槽位的入口用 `lg`。
+ */
+export declare const IconButton: ForwardRefExoticComponent<IconButtonProps & RefAttributes<HTMLButtonElement>>
+/** 侧栏里整行就是折叠开关的分区标题，与首页侧栏的分区头同一个组件。 */
+export declare const SidebarSectionButton: ForwardRefExoticComponent<ComponentPropsWithoutRef<'button'> & RefAttributes<HTMLButtonElement>>
+
 // ── 远程设备（设备中心）────────────────────────────────────────────────────
 
 /** 这台电脑当控制端连着的一台设备的连接状态。 */
@@ -222,8 +250,12 @@ export interface AddableDevices {
   readonly failed: boolean
   /** 正在加的那一台；加完（成功或失败，失败由应用提示）后为 null。 */
   readonly adding: string | null
-  /** 加进侧栏并开始连接；正在加一台时不接新的。 */
+  /** 正在从账号列表注销的那一台离线设备；完成后为 null。 */
+  readonly deleting: string | null
+  /** 加进侧栏并开始连接；正在加或删一台时不接新的。 */
   add(id: string): void
+  /** 从当前账号的设备列表注销一台离线设备；成功返回 true，失败返回 false。 */
+  deleteDevice(id: string): Promise<boolean>
   /** 重新读一次。 */
   reload(): void
 }

@@ -60,6 +60,7 @@ import {
 } from "@/lib/review-tree";
 import type { GitFileVersions } from "@/services/git.service";
 import { Button } from "../ui/Button";
+import { IconButton } from "../ui/IconButton";
 import { Notice } from "../ui/Notice";
 import { SearchInput } from "../ui/SearchInput";
 import { Spinner } from "../ui/Spinner";
@@ -1475,15 +1476,12 @@ export const ReviewPanel = memo(function ReviewPanel({
             <div className="inline-flex items-center gap-0.5">
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    className="page-toolbar-button"
+                  <IconButton
                     aria-label={t("changes.compare.prevComment")}
                     onClick={() => jumpComment(-1)}
                   >
                     <IconChevronUp />
-                  </Button>
+                  </IconButton>
                 </TooltipTrigger>
                 <TooltipContent side="bottom">
                   {t("changes.compare.prevComment")}
@@ -1491,15 +1489,12 @@ export const ReviewPanel = memo(function ReviewPanel({
               </Tooltip>
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    className="page-toolbar-button"
+                  <IconButton
                     aria-label={t("changes.compare.nextComment")}
                     onClick={() => jumpComment(1)}
                   >
                     <IconChevronDown />
-                  </Button>
+                  </IconButton>
                 </TooltipTrigger>
                 <TooltipContent side="bottom">
                   {t("changes.compare.nextComment")}
@@ -1509,10 +1504,7 @@ export const ReviewPanel = memo(function ReviewPanel({
           )}
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="page-toolbar-button"
+              <IconButton
                 aria-label={t("changes.compare.findInChanges")}
                 aria-pressed={findOpen}
                 onClick={() => {
@@ -1528,7 +1520,7 @@ export const ReviewPanel = memo(function ReviewPanel({
                 }}
               >
                 <IconSearch />
-              </Button>
+              </IconButton>
             </TooltipTrigger>
             <TooltipContent side="bottom">
               {t("changes.compare.findInChanges")}
@@ -1537,16 +1529,13 @@ export const ReviewPanel = memo(function ReviewPanel({
           {current.cwd && (
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  className="page-toolbar-button"
+                <IconButton
                   aria-label={treeToggleLabel}
                   aria-pressed={treeOpen}
                   onClick={() => panels.toggleReviewTree(scopeKey)}
                 >
                   <IconSubtask />
-                </Button>
+                </IconButton>
               </TooltipTrigger>
               <TooltipContent side="bottom">{treeToggleLabel}</TooltipContent>
             </Tooltip>
@@ -1554,14 +1543,11 @@ export const ReviewPanel = memo(function ReviewPanel({
           {/* 对齐 Claude 降噪：顶层只暴露最常用 3 项，其余折叠进二级「更多设置」 */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="page-toolbar-button"
+              <IconButton
                 aria-label={t("changes.header.reviewOptions")}
               >
                 <IconDots />
-              </Button>
+              </IconButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="end"

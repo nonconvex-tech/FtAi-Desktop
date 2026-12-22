@@ -1,3 +1,4 @@
+import { IconPin } from "@tabler/icons-react";
 import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { cn, Button, Skeleton, StockChart } from "@ftai/plugin-sdk/app";
 import { IconRefresh } from "@tabler/icons-react";
@@ -9,6 +10,7 @@ import {
 } from "./context.tsx";
 import { shallowEqual } from "./store-selector.ts";
 import { SelectBox } from "./SelectBox.tsx";
+import { isWatchlistPinned } from "../lib/watchlist-sort.ts";
 import type { ListColumn } from "../lib/list-columns.ts";
 import type { createWatchlistColumns } from "../lib/watchlist-columns.ts";
 import type { RowVisibility } from "../lib/row-visibility.ts";
@@ -30,6 +32,7 @@ export type ListLayout = ReturnType<typeof createWatchlistColumns<ListColumn>>;
 
 /** 列表这一刻的列几何：列序、每列的单元格样式与类名。由 View 按列布局版本与勾选列算一次，表头与各行共用。 */
 export interface ListGeometry {
+  ordinalLeft: number;
   columns: readonly ListColumn[];
   style: Readonly<Record<string, Record<string, string>>>;
   className: Readonly<Record<string, string>>;
@@ -58,6 +61,7 @@ interface ListRowProps {
   symbol: string;
   layout: ListLayout;
   geometry: ListGeometry;
+  ordinal: number | undefined;
   selecting: boolean;
   checked: boolean;
   batchDeleting: boolean;
@@ -74,6 +78,7 @@ export const ListRow = memo(function ListRow({
   symbol,
   layout,
   geometry,
+  ordinal,
   selecting,
   checked,
   batchDeleting,
@@ -86,13 +91,17 @@ export const ListRow = memo(function ListRow({
     { t } = messages,
     { formatClose, formatChangeRate, formatWatchlistValue } =
       createWatchlistFormat(messages);
-  const { item, charts, active, pending } = useRuntimeSelector(
-    (state) => ({
-      item: findWatchlistItem(state.items, symbol),
-      charts: state.charts[symbol],
-      active: state.activeSymbol === symbol,
-      pending: state.pending.has(symbol),
-    }),
+  const { item, charts, active, pending, pinned } = useRuntimeSelector(
+    (state) => {
+      const item = findWatchlistItem(state.items, symbol);
+      return {
+        item,
+        charts: state.charts[symbol],
+        active: state.activeSymbol === symbol,
+        pending: state.pending.has(symbol),
+        pinned: item && isWatchlistPinned(item, state.pins),
+      };
+    },
     shallowEqual,
   );
   const ref = useRef<HTMLTableRowElement | null>(null),
@@ -154,6 +163,7 @@ export const ListRow = memo(function ListRow({
           />
         </td>
       )}
+      {ordinal !== undefined && <td className="watchlist-column-cell is-fixed px-1 tabular-nums text-muted-foreground" style={{ left: geometry.ordinalLeft }}>{ordinal}</td>}
       {geometry.columns.map((column, index) => {
         const value =
           column.kind === "detail"
@@ -180,6 +190,7 @@ export const ListRow = memo(function ListRow({
                 type="button"
                 className={cn("focus-ring block w-full min-w-0 truncate rounded-md text-left text-foreground", column.key === "name" && "font-medium")}
               >
+                {column.key === "name" && pinned && <IconPin aria-label={t("rowActions.pin")} className="mr-0.5 inline size-3" />}
                 {column.key === "symbol"
                   ? formatWatchlistSymbol(item.symbol)
                   : name}

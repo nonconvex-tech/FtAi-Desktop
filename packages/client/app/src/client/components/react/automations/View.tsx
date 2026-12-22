@@ -14,6 +14,8 @@ import type { ScheduleCatalogEntry, ScheduleDeliveryRecord, ScheduleHistoryPage 
 import { automationSuggestions, unscheduledAutomationSuggestions, type AutomationSuggestionId } from "@/prompts/automation-suggestions";
 import { createMessages as createCoreMessages } from "@/i18n/core";
 import { sidebarMenuButtonVariants } from "@/components/ui/sidebar/variants";
+import { SidebarHeader } from "../sidebar/SidebarHeader";
+import { SidebarSectionButton } from "../sidebar/SidebarSectionTitle";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { Spinner } from "../ui/Spinner";
@@ -58,7 +60,7 @@ export const AutomationSidebar = memo(function AutomationSidebar() {
   const sharedStatusOwners = useMemo(() => sharedSessionStatusOwners(tasks, activeDeliveries), [tasks, activeDeliveries]);
   return <aside className="window-drag-region flex h-full min-h-0 flex-col px-1 pb-1 text-sidebar-foreground" aria-label={t("automations.listTitle")}>
     <div className="px-1 pb-1">
-      <div className="app-shell-context-header">
+      <SidebarHeader compact>
         <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{t("automations.listTitle")}</h2>
         <DropdownMenu>
           <Tooltip><TooltipTrigger asChild><DropdownMenuTrigger asChild>
@@ -74,7 +76,7 @@ export const AutomationSidebar = memo(function AutomationSidebar() {
           setSearchOpen(!searchOpen);
           if (searchOpen) automation.setSearch("");
         }}><IconSearch /></Button></TooltipTrigger><TooltipContent>{t("automations.search.label")}</TooltipContent></Tooltip>
-      </div>
+      </SidebarHeader>
       {searchOpen && <Input autoFocus type="search" className="window-no-drag mb-1" aria-label={t("automations.search.label")} placeholder={t("automations.search.placeholder")} value={search} onChange={event => automation.setSearch(event.target.value)} />}
       <DropdownMenu>
         <DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="lg" className="window-no-drag w-full justify-start" disabled={!!busy}>
@@ -97,10 +99,10 @@ export const AutomationSidebar = memo(function AutomationSidebar() {
         const open = !!search || !collapsed[group];
         return <section key={group} className="group/section">
           {/* 搜索时分组强制展开，点标题不切换（否则清空搜索后才突然收起）。整行就是折叠按钮；展开时箭头悬浮才出现，折叠时常显并转向右，与主侧栏的分组标题一致。 */}
-          <button type="button" className="app-shell-context-section-title group/row focus-ring flex w-full items-center gap-1 rounded-md px-2 text-left text-base font-medium leading-5 text-tertiary" aria-expanded={open} onClick={() => { if (!search) automation.toggleGroup(group); }}>
+          <SidebarSectionButton aria-expanded={open} onClick={() => { if (!search) automation.toggleGroup(group); }}>
             <span className="min-w-0 truncate">{t(`automations.groups.${group}`)}</span>
             <IconChevronDown className={cn("size-3.5 shrink-0", open ? "opacity-0 group-hover/row:opacity-100 group-focus-visible/row:opacity-100" : "-rotate-90")} />
-          </button>
+          </SidebarSectionButton>
           {open && items.map(task => <TaskRow key={task.id} task={task} automation={automation} activeId={selected?.taskId === task.id ? selected.sessionId : undefined} busy={!!busy || busyTasks.includes(task.id)} ownsSharedStatus={!!task.newChatPerRun || sharedStatusOwners.has(task.id)} />)}
         </section>;
       })}

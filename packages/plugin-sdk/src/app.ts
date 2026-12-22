@@ -251,6 +251,9 @@ export declare const DropdownMenuContent: ForwardRefExoticComponent<ComponentPro
 /** 下拉菜单操作项；onSelect 可阻止默认关闭，disabled 时不可选。删除、移除这类操作用 variant="destructive"，需要留意的项用 variant="warning"，不要自己写颜色。 */
 export declare const DropdownMenuItem: ForwardRefExoticComponent<Omit<ComponentPropsWithoutRef<'div'>, 'onSelect'> & { disabled?: boolean; variant?: 'default' | 'warning' | 'destructive'; onSelect?(event: Event): void } & RefAttributes<HTMLDivElement>>
 
+/** 菜单分组标题，不参与键盘选项导航。 */
+export declare const DropdownMenuLabel: ForwardRefExoticComponent<ComponentPropsWithoutRef<'div'> & RefAttributes<HTMLDivElement>>
+
 /** 菜单单选组；使用 value/onValueChange。 */
 export declare const DropdownMenuRadioGroup: ForwardRefExoticComponent<ComponentPropsWithoutRef<'div'> & { value?: string; onValueChange?(value: string): void } & RefAttributes<HTMLDivElement>>
 

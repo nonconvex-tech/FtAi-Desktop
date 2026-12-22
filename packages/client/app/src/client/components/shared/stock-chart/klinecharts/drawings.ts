@@ -9,6 +9,10 @@ export const MAIN_PANE_ID = "candle_pane";
 const PASSIVE_FIGURE = "ftai_drawing_passive";
 const OVERLAYS: Record<StockChartDrawingTool, string> = {
   horizontalLine: "horizontalStraightLine",
+  verticalLine: "verticalStraightLine",
+  arrowSegment: "ftai_arrow_segment",
+  triangle: "ftai_triangle",
+  ellipse: "ftai_ellipse",
   ray: "rayLine",
   segment: "segment",
   straightLine: "straightLine",
@@ -31,6 +35,38 @@ const editableName = (name: string) => `ftai_editable_${name}`;
 type PassiveFigure = { name: string; attrs: unknown; styles: unknown };
 
 export function registerDrawingOverlays(lib: typeof import("klinecharts")) {
+  lib.registerOverlay({
+    name: OVERLAYS.arrowSegment, totalStep: 3, needDefaultPointFigure: true,
+    createPointFigures: ({ coordinates: [a, b] }) => {
+      if (!a || !b) return [];
+      // 两翼沿线段反向对称展开约 27°，短线时翼长最多占一半，避免遮住起点。
+      const angle = Math.atan2(b.y - a.y, b.x - a.x);
+      const length = Math.min(10, Math.hypot(b.x - a.x, b.y - a.y) / 2);
+      const wings = [-0.48, 0.48].map(offset => ({
+        x: b.x - length * Math.cos(angle + offset), y: b.y - length * Math.sin(angle + offset),
+      }));
+      return { type: "line", attrs: [{ coordinates: [a, b] }, { coordinates: [wings[0], b, wings[1]] }] };
+    },
+  });
+  lib.registerOverlay({
+    name: OVERLAYS.triangle, totalStep: 4, needDefaultPointFigure: true,
+    createPointFigures: ({ coordinates }) => coordinates.length < 2 ? [] : {
+      type: "line", attrs: { coordinates: coordinates.length === 3 ? [...coordinates, coordinates[0]] : coordinates },
+    },
+  });
+  lib.registerOverlay({
+    name: OVERLAYS.ellipse, totalStep: 3, needDefaultPointFigure: true,
+    createPointFigures: ({ coordinates: [a, b] }) => {
+      if (!a || !b) return [];
+      const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
+      // 复用库的线段图元，使椭圆的选中命中和只读投影与其余画线一致。
+      const coordinates = Array.from({ length: 65 }, (_, i) => {
+        const angle = i * Math.PI / 32;
+        return { x: cx + (b.x - cx) * Math.cos(angle), y: cy + (b.y - cy) * Math.sin(angle) };
+      });
+      return { type: "line", attrs: { coordinates } };
+    },
+  });
   lib.registerOverlay({
     name: OVERLAYS.rect,
     totalStep: stockChartDrawingPointCounts.rect + 1,
@@ -306,6 +342,23 @@ export function createDrawingLayer(
     };
   }
 
+  // 行情图的横轴锚点吸附到 K 线。Shift 保留该时间坐标，按屏幕宽度回算第二点的价格。
+  let shiftPressed = false;
+  const readModifier = (event: PointerEvent) => { shiftPressed = event.shiftKey; };
+  container.addEventListener("pointermove", readModifier, true);
+  container.addEventListener("pointerdown", readModifier, true);
+  function constrainEllipse(points: Partial<Point>[]) {
+    if (!shiftPressed || points.length !== 2) return;
+    const filter = { paneId: MAIN_PANE_ID };
+    const pixels = chart.convertToPixel(points, filter);
+    if (!Array.isArray(pixels)) return;
+    const [a, b] = pixels;
+    if (a?.x == null || a.y == null || b?.x == null || b.y == null) return;
+    const y = a.y + (b.y < a.y ? -1 : 1) * Math.abs(b.x - a.x);
+    const converted = chart.convertFromPixel([{ x: b.x, y }], filter);
+    const price = Array.isArray(converted) ? converted[0]?.value : converted.value;
+    if (price !== undefined && Number.isFinite(price)) points[1]!.value = price;
+  }
   let disposed = false;
   function sync(
     next: StockChartDrawingProps,
@@ -349,7 +402,9 @@ export function createDrawingLayer(
       draft = { id, tool };
       chart.createOverlay({
         ...overlay({ id, tool, points: [], locked: false }),
+        onDrawing: ({ overlay }) => { if (tool === "ellipse") constrainEllipse(overlay.points); },
         onDrawEnd: ({ overlay: finished }) => {
+          if (tool === "ellipse") constrainEllipse(finished.points);
           draft = null;
           drawingClick = true;
           settledAt = performance.now();
@@ -425,6 +480,8 @@ export function createDrawingLayer(
     },
     dispose() {
       disposed = true;
+      container.removeEventListener("pointermove", readModifier, true);
+      container.removeEventListener("pointerdown", readModifier, true);
       chart.getDom(MAIN_PANE_ID, "main")?.removeEventListener("click", clearSelection);
       closeEditor();
     },

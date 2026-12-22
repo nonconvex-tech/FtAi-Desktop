@@ -20,7 +20,7 @@ import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useOptionalShell } from '@/composables/react/useShell'
 import { useMainSessionId } from '@/composables/react/useMainSessionId'
 import { cn } from '@/lib/utils'
-import { Button } from '../ui/Button'
+import { IconButton } from '../ui/IconButton'
 import { Spinner } from '../ui/Spinner'
 import { StatusDot, type StatusDotTone } from '../ui/StatusDot'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
@@ -204,17 +204,16 @@ export function SubAgentStatusRow({
   const stopAllButton = !archived && (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          className="icon-button-tertiary me-1.5 shrink-0"
+        <IconButton
+          size="sm"
+          className="me-1.5"
           data-subagent-stop-all-bar
           aria-label={t('chat.subAgent.actions.stopAll')}
           disabled={stoppingAll}
           onClick={handleStopAll}
         >
           {stoppingAll ? <Spinner /> : <IconPlayerStopFilled className="size-3" />}
-        </Button>
+        </IconButton>
       </TooltipTrigger>
       <TooltipContent side="top">{t('chat.subAgent.actions.stopAll')}</TooltipContent>
     </Tooltip>

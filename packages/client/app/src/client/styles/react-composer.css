@@ -24,22 +24,6 @@
   pointer-events: none;
 }
 
-.react-composer-card {
-  position: relative;
-  z-index: 1;
-  overflow: clip;
-  background: var(--chat-input-card-bg);
-  border: 0;
-  box-shadow: var(--elevation-composer);
-  border-radius: 1.5rem;
-}
-
-/* 拖着对话里的图经过输入框：整张卡片都是落点，用与文件拖放遮罩同色的内描边提示，进出即时切换不做过渡。 */
-.react-composer-card[data-image-drop-active="true"] {
-  outline: 1px solid color-mix(in oklch, var(--primary) 40%, transparent);
-  outline-offset: -1px;
-}
-
 /* 两段式 Esc 停止的待确认提示：悬浮在输入框上方居中，进出按应用动效淡入并轻微上移。 */
 .react-esc-stop-hint {
   position: absolute;

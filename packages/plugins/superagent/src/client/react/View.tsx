@@ -9,18 +9,13 @@ import {
   Button, ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger, FeaturePage, Notice, openExternal, SearchInput, SegmentedControl, SettingsGroup, StatusDot, Switch,
   Tooltip, TooltipContent, TooltipTrigger, useFeatureActions, useMessages, useOpenInApp, useShellNotice,
 } from '@ftai/plugin-sdk/app'
-import { SessionChat, SessionStatusMark } from '@ftai/plugin-sdk-internal/app'
+import { SessionChat, SessionStatusMark, SidebarHeader, SidebarRow, SidebarSectionButton } from '@ftai/plugin-sdk-internal/app'
 import { IconCheck, IconChevronDown, IconSearch, IconSettings } from '@tabler/icons-react'
 import type { Mode, SetupView, TicketAction, TicketView } from '../../types.ts'
 import { FEATURE_ID, SettingsLoadState, SourcesGroup, useSettingsEditor } from './Settings.tsx'
 import { groupOf, RemoteFailure, selectedTicket, sidebarList, sourceLabel, visibleTickets, type HostPort, type Runtime } from './runtime.ts'
 
 const MODES: readonly Mode[] = ['observe', 'auto']
-/**
- * 工单行，几何与配色同首页侧栏的会话行（侧栏行的 hover / 选中两档 scrim，见应用的 sidebar 变体）；聚焦用软环。
- * 行高与圆角不写在这里：行带 `data-size="sm"`，由应用样式表里主侧栏的行规则统一给（30px、10px 圆角）。
- */
-const ROW_CLASS = 'sidebar-menu-button-motion focus-ring flex w-full items-center gap-2 overflow-hidden rounded-md px-2 text-left text-base leading-5 hover:bg-sidebar-row-fill hover:text-sidebar-accent-foreground active:bg-sidebar-row-fill-strong data-[active=true]:bg-sidebar-row-fill-strong data-[active=true]:text-sidebar-accent-foreground data-[active=true]:hover:bg-sidebar-row-fill-strong'
 /**
  * 正文里的「来自」一行。
  * Git：评论或待办，与 Issue / MR 的链接（`项目#iid` / `项目!iid`），点了在内置浏览器打开；打不开时（当前视图没有右栏可用）交给系统浏览器。
@@ -89,10 +84,10 @@ function TicketRow({ ticket, active, select, host, setup, messages }: { ticket: 
     : group === 'running' && ticket.sessionId ? <SessionStatusMark sessionId={ticket.sessionId} />
     : null
   const button = <TooltipTrigger asChild>
-    <button type="button" data-sidebar="menu-button" data-size="sm" data-active={active} aria-current={active || undefined} className={ROW_CLASS} onClick={select}>
+    <SidebarRow active={active} overflow="none" onClick={select}>
       <span className="min-w-0 flex-1 truncate">{ticket.title}</span>
       {mark}
-    </button>
+    </SidebarRow>
   </TooltipTrigger>
   const tip = <TooltipContent side="right" className="max-w-72">{originLine(ticket, setup, m) || ticket.title}</TooltipContent>
   if (group === 'ended') return <Tooltip>{button}{tip}</Tooltip>
@@ -132,7 +127,7 @@ export function createContextPane(runtime: Runtime, messages: MessageScope) {
     const renderRow = (ticket: TicketView) => host && snapshot && <TicketRow key={ticket.id} ticket={ticket} active={selected?.id === ticket.id} select={() => runtime.select(ticket.id)} host={host} setup={snapshot.setup} messages={messages} />
     return <aside className="window-drag-region flex h-full min-h-0 flex-col px-1 pb-1 text-sidebar-foreground" aria-label={t('page.title')}>
       <div className="px-1 pb-1">
-        <div className="app-shell-context-header">
+        <SidebarHeader compact>
           <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{t('page.title')}</h2>
           <HeaderButton label={t('search.label')} aria-expanded={searchOpen} onClick={() => {
             // 收起搜索框时清掉搜索词，列表回到全部
@@ -140,7 +135,7 @@ export function createContextPane(runtime: Runtime, messages: MessageScope) {
             setSearchOpen(!searchOpen)
           }}><IconSearch /></HeaderButton>
           <HeaderButton label={t('actions.settings')} onClick={() => { actions.openSettings() }}><IconSettings /></HeaderButton>
-        </div>
+        </SidebarHeader>
         {searchOpen && <SearchInput autoFocus variant="surface" size="sm" containerClassName="window-no-drag mb-1" aria-label={t('search.label')} placeholder={t('search.placeholder')} value={search} onValueChange={runtime.setSearch} />}
       </div>
       <div className="window-no-drag min-h-0 flex-1 overflow-y-auto px-1">
@@ -149,10 +144,10 @@ export function createContextPane(runtime: Runtime, messages: MessageScope) {
         <div className="flex flex-col gap-px">{open.map(renderRow)}</div>
         {ended.length > 0 && <section className="pt-2">
           {/* 整行是折叠按钮，折叠时箭头转向右（同主侧栏的分组标题）。搜索时强制展开 */}
-          <button type="button" className="app-shell-context-section-title focus-ring flex w-full items-center gap-1 rounded-md px-2 text-left text-base font-medium leading-5 text-tertiary" aria-expanded={showEnded} onClick={() => { if (!search.trim()) runtime.toggleEnded() }}>
+          <SidebarSectionButton aria-expanded={showEnded} onClick={() => { if (!search.trim()) runtime.toggleEnded() }}>
             <span className="min-w-0 truncate">{t('list.ended')}</span>
             <IconChevronDown className={`size-3.5 shrink-0 ${showEnded ? '' : '-rotate-90'}`} aria-hidden />
-          </button>
+          </SidebarSectionButton>
           {showEnded && <div className="flex flex-col gap-px pt-1">{ended.map(renderRow)}</div>}
         </section>}
       </div>

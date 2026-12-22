@@ -668,6 +668,8 @@ ctx.ftaiFeatures.register({
 
 ## 使用应用提供的组件
 
+在行情图表工具栏中，可以用 `DropdownMenuLabel` 标记工具分组，用同一个 `DropdownMenuRadioGroup` 表示跨组单选。把当前工具传给 KLineChart 的 `drawingTool`，绘制完成或取消后按 `onDrawingToolChange` 的回传值更新选中状态。竖线、箭头、三角形和椭圆的锚点约定见[应用组件与 API](./reference/app-api.md)。
+
 `@ftai/plugin-sdk/app` 提供按钮、开关、弹窗、菜单、输入框、提示、滚动区域、Markdown 正文、功能页与对话摘要的部件和行情图表等组件，以及当前会话、偏好、日志、打开链接等 API：
 
 ```ts

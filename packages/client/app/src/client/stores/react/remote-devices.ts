@@ -6,6 +6,7 @@ import type { DeviceJoin, RemoteDevice, RemoteDeviceState, RemoteJoinEvent, Remo
 export interface RemoteDevicesServices {
   supported(): Promise<boolean>
   available(): Promise<RemoteDevice[]>
+  deleteServer(serverId: string): Promise<void>
   /** `loadFailed` 为真时读加过的设备失败了（`devices` 为空不代表没加过）。 */
   onChanged(handler: (devices: readonly RemoteDeviceState[], loadFailed?: boolean) => void): () => void
   /** 重读加过的设备（上一次读失败了）。 */
@@ -74,6 +75,7 @@ export function createRemoteDevices(service: RemoteDevicesServices) {
       await service.add({ serverId, name: listed?.name || name, os: listed?.os || 'linux' }, join)
     },
     remove(serverId: string) { return service.remove(serverId) },
+    deleteServer(serverId: string) { return service.deleteServer(serverId) },
     retry(serverId: string) { service.retry(serverId) },
     reload() { if (!lifetime.disposed) service.reload() },
     /** 这台电脑登录了：因为没登录停下的设备重连。 */

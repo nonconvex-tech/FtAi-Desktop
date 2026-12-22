@@ -86,6 +86,7 @@
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-info: var(--info);
+  --color-market-report-accent: var(--market-report-accent);
   /* 状态指示灯专用色：小圆点与图标角标用明快色阶，与需要保证浅底对比度的文本语义色分离 */
   --color-status-online: var(--status-online);
   --color-status-pending: var(--status-pending);
@@ -187,24 +188,12 @@
   --browser-address-hover-bg: rgb(0 0 0 / 6.5%);
   --browser-tile-bg: #ffffff;
   --browser-tile-border: rgb(0 0 0 / 9%);
-  /* 侧栏底部常驻纯图标按钮（设备、更新、设置）：32px 方形轻遮罩，18px 细线图标。 */
-  --app-shell-rail-button-size: 32px;
-  --app-shell-rail-icon-size: 18px;
-  --app-shell-rail-icon-stroke: 1.6;
-  --app-shell-rail-padding: 8px;
-  --app-shell-rail-padding-bottom: 4px;
-  --app-shell-rail-gap: 8px;
-  --app-shell-context-header-height: 44px;
-  --app-shell-context-header-padding-start: 8px;
-  --app-shell-context-header-padding-end: 4px;
-  --app-shell-context-row-height: 30px;
-  --app-shell-context-row-radius: 10px;
-  /* 分组头：14px 标题配 21px 行高、上下各 2px（对齐 Codex 侧栏分区标题），比导航行矮 5px */
-  --app-shell-context-section-title-height: 25px;
-  /* 导航行 16px 图标线宽：1.6/24 折算约 1.07px，对齐 Codex 侧栏图标约 1px 的细线，
+  /* 壳层图标线宽，底部图标按钮与侧栏行共用：按 16px 图标算 1.6/24 约 1.07px，对齐 Codex 侧栏图标约 1px 的细线，
      比全局 16px 图标（1.33px）轻一档，避免图标比 14px 正文更重。 */
-  --app-shell-context-icon-stroke: 1.6;
-  --app-shell-brand-height: 18px;
+  --app-shell-icon-stroke: 1.6;
+  /* 分组头（SidebarSectionTitle）：14px 标题配 21px 行高、上下各 2px（对齐 Codex 侧栏分区标题），比 30px 的导航行（SidebarRow）矮 5px。
+     主侧栏与设置侧栏共用；粘顶分区头的滚动时间线也按这个值留位置。 */
+  --app-shell-context-section-title-height: 25px;
   --app-motion-duration: 560ms;
   --app-motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --sidebar-layout-motion-duration: 240ms;
@@ -212,7 +201,6 @@
   /* 整体框架与表面层级 Token（参考 Codex 设计系统标定） */
   --height-toolbar: 2.5rem;
   --height-toolbar-sm: 2.25rem;
-  --app-shell-main-content-frame-top-offset: var(--height-toolbar);
   --app-content-top-fade-height: 1rem;
   --surface: var(--background);
   --surface-secondary: oklch(1 0 0);
@@ -512,6 +500,7 @@
   --market-overlay-6: #4a5b7a;
   /* 分时均价线取调色板第 1 色（分时图上没有均线，不撞色）。 */
   --market-vwap: var(--market-line-1);
+  --market-report-accent: var(--primary);
   /* KLineChart 画线图形与文字输入框的边框色。 */
   --market-drawing: #315ac9;
   /* K 线顶部的事件标记（除权除息等）：橙色小方块配白字。 */
@@ -708,6 +697,7 @@
   --success-foreground: oklch(0.2 0 0);
   --warning: oklch(0.879 0.169 91.605);
   --info: oklch(0.809 0.105 251.813);
+  --market-report-accent: var(--info);
   /* 状态指示灯（深色版；idle 取不透明中灰，在半透明深灰与纯黑侧栏上均清晰且不透底层线条） */
   --status-online: oklch(0.792 0.185 150.5);
   --status-pending: oklch(0.828 0.169 84.429);
@@ -1282,33 +1272,6 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 10px), transparent 100%);
   mask-image: linear-gradient(to bottom, black calc(100% - 10px), transparent 100%);
 }
-.react-shell-context-pane .app-shell-context-header {
-  height: 32px;
-}
-
-.app-shell-rail-button {
-  flex-shrink: 0;
-  width: var(--app-shell-rail-button-size);
-  height: var(--app-shell-rail-button-size);
-  border-radius: var(--radius-md);
-}
-
-.app-shell-rail-button > svg {
-  width: var(--app-shell-rail-icon-size);
-  height: var(--app-shell-rail-icon-size);
-  stroke-width: var(--app-shell-rail-icon-stroke);
-}
-
-.app-shell-rail-button:hover,
-.app-shell-rail-button[data-state="open"] {
-  background: var(--sidebar-row-fill);
-}
-
-.app-shell-rail-button[aria-current="page"],
-.app-shell-rail-button:active {
-  background: var(--sidebar-row-fill-strong);
-}
-
 /* 主画布铺满侧栏以右的窗口，与侧栏之间只留一条细分隔线（内置浏览器同步读取本节点的几何与圆角作为裁剪路径）。 */
 .app-shell-page-surface {
   position: relative;
@@ -1324,42 +1287,6 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 
 .react-shell-context [data-sidebar="shell"] {
   padding-top: 0;
-}
-
-.app-shell-context-header {
-  display: flex;
-  align-items: center;
-  flex-shrink: 0;
-  height: var(--app-shell-context-header-height);
-  gap: var(--app-shell-rail-gap);
-  padding-inline: var(--app-shell-context-header-padding-start)
-    var(--app-shell-context-header-padding-end);
-}
-
-/* 只校准主窗口的统一侧栏导航，不改变复用 SidebarMenuButton 的其他列表密度。多行条目（需要处理视图）按内容自适应高度。 */
-.react-shell-context [data-sidebar="shell"] [data-sidebar="menu-button"][data-size="sm"]:not([data-multiline="true"]) {
-  height: var(--app-shell-context-row-height);
-  border-radius: var(--app-shell-context-row-radius);
-}
-
-.react-shell-context [data-sidebar="shell"] [data-sidebar="menu-button"][data-size="sm"][data-multiline="true"] {
-  height: auto;
-  min-height: var(--app-shell-context-row-height);
-  border-radius: var(--app-shell-context-row-radius);
-}
-
-.react-shell-context [data-sidebar="shell"] [data-sidebar="menu-button"] > svg {
-  stroke-width: var(--app-shell-context-icon-stroke);
-}
-
-/* 主侧栏与设置侧栏的分组头共用同一高度，两处是同一语义角色。 */
-.app-shell-context-section-title {
-  height: var(--app-shell-context-section-title-height);
-}
-
-.app-shell-brand {
-  height: var(--app-shell-brand-height);
-  width: auto;
 }
 
 /* 主页面的标题和标签共用同一套槽位，窗口/页面位置只由 AppShell 按平台决定。 */
@@ -1457,44 +1384,6 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 .page-toolbar[data-size="window"] .thread-header-identity[data-project="false"] {
   padding-left: var(--page-toolbar-window-padding-inline);
 }
-.page-toolbar-button {
-  flex-shrink: 0;
-  border-radius: var(--radius-md);
-}
-.page-toolbar-button:hover {
-  background: var(--sidebar-row-fill);
-}
-.page-toolbar-button[aria-pressed="true"],
-.page-toolbar-button:active {
-  background: var(--sidebar-row-fill-strong);
-}
-
-/* 三级图标按钮（一级图标栏、窗口栏与页面工具栏的纯图标入口）：Tabler 把轮廓拆成多段 path，
-   半透明颜色会在 path 交叠处叠色发深。按钮自身仍用 --icon-tertiary（进度数字等文字不变），
-   直属图标改用不透明前景色、由整枚 svg 的 opacity 表达三级层级（先合成再混合）；
-   hover、展开、按下与当前态恢复前景色。 */
-.app-shell-rail-button,
-.page-toolbar-button,
-.icon-button-tertiary {
-  color: var(--icon-tertiary);
-}
-.app-shell-rail-button:is(:hover, :active, [data-state="open"], [aria-current="page"]),
-.page-toolbar-button:is(:hover, :active, [aria-pressed="true"]),
-.icon-button-tertiary:is(:hover, :active, [data-state="open"], [aria-pressed="true"]) {
-  color: var(--foreground);
-}
-.app-shell-rail-button > svg,
-.page-toolbar-button > svg,
-.icon-button-tertiary > svg {
-  color: var(--foreground);
-  opacity: var(--icon-tertiary-opacity);
-}
-.app-shell-rail-button:is(:hover, :active, [data-state="open"], [aria-current="page"]) > svg,
-.page-toolbar-button:is(:hover, :active, [aria-pressed="true"]) > svg,
-.icon-button-tertiary:is(:hover, :active, [data-state="open"], [aria-pressed="true"]) > svg {
-  opacity: 1;
-}
-
 .page-heading {
   display: flex;
   align-items: flex-start;
@@ -1641,7 +1530,7 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 
 /* 引导指着的入口：图标转主色，垫一层淡主色底，内圈一道主色描边呼吸；减少动态效果时描边不动。
    光圈画在按钮里面：导航栏的入口列横向裁切（overflow-x: hidden），向外扩的光圈左右会被切掉。
-   双属性选择器压过导航按钮自己的底色、图标颜色与半透明（.app-shell-rail-button 及其 > svg）。 */
+   双属性选择器压过导航按钮自己的底色、图标颜色与半透明（图标按钮组件及其直属 svg）。 */
 [data-feature-tip][data-feature-tip-active] {
   background: color-mix(in oklch, var(--primary) 12%, transparent);
   animation: feature-tip-pulse 1.8s ease-in-out infinite;
@@ -4834,29 +4723,6 @@ button.feature-tile:hover {
   to {
     transform: translateX(var(--sidebar-label-scroll-offset));
   }
-}
-
-/* 新草稿的项目栏位置与几何。 */
-.chat-intro-project-bar {
-  position: relative;
-  z-index: 0;
-  margin-inline: 0.8125rem;
-  margin-bottom: -1rem;
-  padding: 0 0.25rem 1rem;
-  border-radius: 1rem 1rem 0 0;
-  background: var(--composer-project-bar-bg);
-}
-
-/* 项目名、分支名可能很长：整行不换行，放不下时横向滚动（不画滚动条，与 Codex 一致）。 */
-.chat-intro-project-bar-track {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 0.5rem;
-  overflow-x: auto;
-  overflow-y: hidden;
-  padding-block: 0.3125rem;
-  scrollbar-width: none;
 }
 
 /* 两框架共用列宽拖拽反馈；捕获期间不让光标和选择随命中元素跳变。 */

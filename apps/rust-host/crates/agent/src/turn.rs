@@ -125,6 +125,13 @@ pub enum PromptAttachment {
     /// 上传好的文件：这个会话的收据（[`Engine::upload_file`](crate::engine::Engine::upload_file)）。
     #[serde(rename_all = "camelCase")]
     File { receipt_id: String },
+    /// 本机文件原路径引用：仅本机桌面端发送允许，不拷贝进附件库，无大小限制。
+    #[serde(rename_all = "camelCase")]
+    LocalFile {
+        path: String,
+        #[serde(default)]
+        name: Option<String>,
+    },
     /// 图片：base64 的原始字节与声明的格式，准入时规范化后存进附件存储。
     #[serde(rename_all = "camelCase")]
     Image {
@@ -2958,16 +2965,19 @@ pub(crate) async fn prompt_from(
         true => Some(session.admission.lock().await),
         false => None,
     };
-    // 收据先换成文件、图片先存好：有一个不对就整个被拒，设置也不动
+    // 收据先换成文件、本机路径核对属性、图片先存好：有一个不对就整个被拒，设置也不动
     let receipts: Vec<&str> = prompt
         .attachments
         .iter()
         .filter_map(|attachment| match attachment {
             PromptAttachment::File { receipt_id } => Some(receipt_id.as_str()),
-            PromptAttachment::Image { .. } => None,
+            PromptAttachment::LocalFile { .. } | PromptAttachment::Image { .. } => None,
         })
         .collect();
     let mut files = session.staged_files(&receipts)?.into_iter();
+    let mut local_files = crate::uploads::admit_local_files(&prompt.attachments, desktop)
+        .await?
+        .into_iter();
     let mut images = match has_images {
         true => crate::uploads::admit_images(engine, &prompt.attachments).await?,
         false => Vec::new(),
@@ -2985,6 +2995,9 @@ pub(crate) async fn prompt_from(
     for attachment in &prompt.attachments {
         content.push(match attachment {
             PromptAttachment::File { .. } => json!({ "type": "file", "attachment": files.next() }),
+            PromptAttachment::LocalFile { .. } => {
+                json!({ "type": "file", "attachment": local_files.next() })
+            }
             PromptAttachment::Image { .. } => {
                 json!({ "type": "image", "attachment": images.next() })
             }

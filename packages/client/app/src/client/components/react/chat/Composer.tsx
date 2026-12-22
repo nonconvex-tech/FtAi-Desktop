@@ -58,6 +58,7 @@ import { highlightMatches } from '@/lib/text-highlight'
 import { skillScopeKey } from '@/lib/skill-presentation'
 import type { ChatSkill, Session } from '@/types'
 import type { SuggestionItem } from '@/composables/react/useComposerSuggestions'
+import { ComposerCard } from './ComposerCard'
 import { ProjectPicker } from '../sidebar/ProjectPicker'
 import { FileTypeIcon } from '../panels/FileTypeIcon'
 import { Badge } from '../ui/Badge'
@@ -391,7 +392,7 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
       },
       plain = event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n'),
       clipboardFiles = [...event.clipboardData.files],
-      // 远程会话不收附件（附件要先上传，还没做）：说一声，文字照常粘贴
+      // 旧版远程被控端不支持附件时提示原因，文字照常粘贴
       refused = unsupported('attachments'),
       files = refused === null ? clipboardFiles : []
     if (refused !== null && clipboardFiles.length) application.foundation.notices.showNotice('error', refused)
@@ -421,7 +422,7 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
       errorNotice(error)
     }
   }
-  const acceptImageAttachments = !onRemoteDevice(session)
+  const acceptImageAttachments = unsupported('attachments') === null
   // 只有对话里的图才把整张卡片标成落点；Finder 文件交给 Workspace 的整页拖放遮罩与落盘。
   function dragOver(event: DragEvent<HTMLDivElement>) {
     if (
@@ -619,9 +620,8 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
           {interacting ? (
             <InteractionOverlay sessionId={session.id} globalKeyboardNavigation={globalKeyboardNavigation} />
           ) : (
-            <div
+            <ComposerCard
               ref={card}
-              className="react-composer-card"
               data-image-drop-active={drop || undefined}
               onDragEnter={dragOver}
               onDragOver={dragOver}
@@ -691,7 +691,7 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
               />
               <EditorLinkTooltip link={linkTooltip.link} onClose={linkTooltip.clear} />
               <ComposerToolbar session={toolbarSession} menu={menu} setMenu={changeMenu} attach={chooseAttachments} />
-            </div>
+            </ComposerCard>
           )}
         </div>
         {!interacting && suggestions.open && (

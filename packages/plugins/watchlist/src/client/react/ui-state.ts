@@ -36,6 +36,8 @@ export const PRESETS = [
   },
 ] as const;
 export type Preset = (typeof PRESETS)[number]["id"];
+const presetPanels = PRESETS.map(({ id }) => id).filter((id) => id !== "six-grid");
+
 export type Tab =
   | { id: "home"; kind: "home" }
   | { id: "market"; kind: "market" }
@@ -126,6 +128,27 @@ export function createWatchlistUI(
       previousPage !== state.marketPage
     )
       invalidate();
+  }
+  function savePanelSizes(panelSizes: typeof state.panelSizes) {
+    preferences.writePanelSizes(JSON.stringify(panelSizes));
+    publish({ panelSizes });
+  }
+  // 各布局共用存档，重置和撤销只改对应范围，详情页的比例由所有标的共享。
+  function resetSizes(keys: readonly PanelKey[]) {
+    if (disposed) return;
+    const remaining = { ...state.panelSizes };
+    const previous: typeof state.panelSizes = {};
+    for (const key of keys) {
+      const value = remaining[key];
+      if (value !== undefined) previous[key] = value;
+      delete remaining[key];
+    }
+    if (!Object.keys(previous).length) return;
+    savePanelSizes(remaining);
+    return () => {
+      // 提示显示期间若又手动调整过，以新尺寸为准。
+      if (!disposed) savePanelSizes({ ...previous, ...state.panelSizes });
+    };
   }
   function closeExcept(anchor: string, keep: string[]) {
     const ids = new Set([...PINNED_TAB_IDS, ...keep]);
@@ -270,9 +293,16 @@ export function createWatchlistUI(
     },
     setPanelSize(key: PanelKey, value: number) {
       if (disposed || !validPanelSize(key, value) || state.panelSizes[key] === value) return;
-      const panelSizes = { ...state.panelSizes, [key]: value };
-      preferences.writePanelSizes(JSON.stringify(panelSizes));
-      publish({ panelSizes });
+      savePanelSizes({ ...state.panelSizes, [key]: value });
+    },
+    canResetPresetPanels() {
+      return presetPanels.some((key) => state.panelSizes[key] !== undefined);
+    },
+    resetPresetPanels() {
+      return resetSizes(presetPanels);
+    },
+    resetDetailSplit() {
+      return resetSizes(["detail"]);
     },
     gridInterval(gridInterval: StockInterval) {
       // 撤销后 publish 不再生效，埋点也不能照发；同值切换不计。

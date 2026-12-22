@@ -123,6 +123,7 @@ export function usePluginAddableDevices(): AddableDevices {
   const [candidates, setCandidates] = useState<readonly RemoteDevice[] | null>(null),
     [failed, setFailed] = useState(false),
     [adding, setAdding] = useState<string | null>(null),
+    [deleting, setDeleting] = useState<string | null>(null),
     [generation, setGeneration] = useState(0)
   useEffect(() => {
     // 未登录时不请求同账号设备列表，静默降级为空列表，避免出现「无法加载当前账号下的设备」。
@@ -146,12 +147,30 @@ export function usePluginAddableDevices(): AddableDevices {
   const add = useCallback(
     (id: string) => {
       const device = candidates?.find((candidate) => candidate.serverId === id)
-      if (!device || adding !== null) return
+      if (!device || adding !== null || deleting !== null) return
       setAdding(id)
       // 失败由侧栏的添加统一提示；无论成败都放开，之后能再点
       void shell.sidebar.addDevice(device).finally(() => setAdding(null))
     },
-    [candidates, shell, adding]
+    [candidates, shell, adding, deleting]
+  )
+  const deleteDevice = useCallback(
+    async (id: string): Promise<boolean> => {
+      const device = candidates?.find((candidate) => candidate.serverId === id)
+      if (!remote || !device || device.online || adding !== null || deleting !== null) return false
+      setDeleting(id)
+      try {
+        await remote.deleteServer(id)
+        setCandidates((current) => current?.filter((candidate) => candidate.serverId !== id) ?? current)
+        return true
+      } catch (error) {
+        logger.warn('[react:device-center] deleting offline device failed', error)
+        return false
+      } finally {
+        setDeleting(null)
+      }
+    },
+    [candidates, remote, adding, deleting]
   )
   const reload = useCallback(() => setGeneration((value) => value + 1), [])
   const devices = useMemo(
@@ -169,5 +188,5 @@ export function usePluginAddableDevices(): AddableDevices {
       ) ?? null,
     [candidates, t]
   )
-  return useMemo(() => ({ devices, failed, adding, add, reload }), [devices, failed, adding, add, reload])
+  return useMemo(() => ({ devices, failed, adding, deleting, add, deleteDevice, reload }), [devices, failed, adding, deleting, add, deleteDevice, reload])
 }

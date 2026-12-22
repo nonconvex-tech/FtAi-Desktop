@@ -1,6 +1,5 @@
 import { useId } from 'react'
 import {
-  Button,
   StatusDot,
   Tooltip,
   TooltipContent,
@@ -9,6 +8,7 @@ import {
   useMessages,
 } from '@ftai/plugin-sdk/app'
 import {
+  IconButton,
   useAccount,
   useConnectedDevices,
   useFeatureViewActive,
@@ -64,18 +64,16 @@ export function createRailEntry(runtime: RemoteControlRuntime, scope: MessageSco
       <Tooltip>
         <TooltipTrigger asChild>
           <span className="relative inline-flex shrink-0">
-            <Button
-              variant="ghost"
-              size="icon-lg"
-              className="app-shell-rail-button"
+            <IconButton
+              size="lg"
               data-active={active || undefined}
-              aria-current={active ? 'page' : undefined}
+              active={active}
               aria-label={entryLabel}
               aria-describedby={entryHintId}
               onClick={handleClick}
             >
               <IconDevices />
-            </Button>
+            </IconButton>
             {/* 状态点垫一圈侧栏底色，避免底层图标线条穿透。外层用 flex 只包住圆点，行内元素会被行高撑成竖条盖住图标。 */}
             <span className="pointer-events-none absolute right-1 bottom-1 flex rounded-full bg-sidebar p-0.5">
               <StatusDot tone={indicatorTone} />

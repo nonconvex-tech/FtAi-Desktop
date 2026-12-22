@@ -19,12 +19,10 @@ export interface ImageAttachmentRef {
   name?: string;
 }
 
-/** 会话里的文件附件。 */
-export interface FileAttachmentRef {
-  attachmentId: string;
-  name: string;
-  bytes: number;
-}
+/** 会话里的文件附件（存盘副本带 `attachmentId`；本地原路径直引带 `path`）。 */
+export type FileAttachmentRef =
+  | { attachmentId: string; name: string; bytes: number; path?: undefined }
+  | { path: string; name: string; bytes: number; attachmentId?: undefined };
 
 /** 消息内容的一段。`tool-addition`、`tool-removal` 是宿主记下的工具增减，界面不显示。 */
 export type ContentBlock =
@@ -197,8 +195,11 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
     /** Unix 毫秒。 */
     time: number;
     data: SessionEventMap[K];
-    /** 模型历史表层替换操作（如压缩检查点或溢出裁剪替换，不代表新的工具执行结果）。 */
-    surfaceOp?: { op: string; [key: string]: unknown };
+    /**
+     * 这条事件怎么进模型看得到的上下文：普通消息与工具结果是 `append`；`replace` 换掉已有的一段
+     * （压缩检查点、溢出裁剪），不代表新的工具执行结果。
+     */
+    surfaceOp?: "append" | { op: "replace"; startSeq: number; endSeq: number };
     /** 读不懂时可以跳过的事件（插件自定义的记录）。 */
     ignorable?: true;
   };

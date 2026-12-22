@@ -27,7 +27,7 @@ async fn stored(store: &AttachmentStore, bytes: &[u8], name: &str) -> FileRef {
 }
 
 #[tokio::test]
-async fn images_become_image_parts_and_files_upload_receipts_in_order() {
+async fn images_become_image_parts_and_files_become_local_path_refs_without_copying() {
     let dir = tempfile::tempdir().unwrap();
     let home = dunce::canonicalize(dir.path()).unwrap();
     drop(session(&home, "s1", &home));
@@ -54,39 +54,37 @@ async fn images_become_image_parts_and_files_upload_receipts_in_order() {
     )
     .await
     .unwrap();
-    let mut staged = staged.as_array().unwrap().clone();
     assert_eq!(
-        staged.remove(1),
-        json!({ "type": "image", "mediaType": "image/png", "data": "iVBORw==", "name": "shot.png" })
+        staged,
+        json!([
+            { "type": "localFile", "path": notes, "name": "notes.txt" },
+            { "type": "image", "mediaType": "image/png", "data": "iVBORw==", "name": "shot.png" },
+            { "type": "localFile", "path": report, "name": "report.md" },
+            { "type": "localFile", "path": bmp, "name": "old.bmp" },
+        ])
     );
-    assert_eq!(staged.len(), 3);
-    for receipt in &staged {
-        assert_eq!(receipt["type"], "file");
-        assert!(
-            receipt["receiptId"]
-                .as_str()
-                .is_some_and(|id| !id.is_empty())
-        );
-    }
 
-    // 存进了附件库：同样的内容、同样的名字就是那一份，界面按附件 id 与名字找回副本
+    // 本地普通文件不再拷贝进附件库
     let store = app.context().get(ATTACHMENTS).unwrap();
-    for (bytes, name) in [
-        (&b"hello"[..], "notes.txt"),
-        (b"# report", "report.md"),
-        (b"BM", "old.bmp"),
-    ] {
-        let file = stored(&store, bytes, name).await;
-        let path = call(
-            &remote,
-            "ftaiSessions.fileAttachmentPath",
-            json!({ "attachmentId": file.attachment_id, "name": name }),
-        )
-        .await
-        .unwrap();
-        assert_eq!(path, json!(store.file_host_path(&file).unwrap()));
-        assert_eq!(std::fs::read(path.as_str().unwrap()).unwrap(), bytes);
-    }
+    let probe = stored(
+        &AttachmentStore::new(&home.join("probe")),
+        b"hello",
+        "notes.txt",
+    )
+    .await;
+    assert!(!store.file_host_path(&probe).unwrap().exists());
+
+    // 历史存盘副本仍可通过 fileAttachmentPath 找回
+    let saved = stored(&store, b"legacy", "legacy.txt").await;
+    let path = call(
+        &remote,
+        "ftaiSessions.fileAttachmentPath",
+        json!({ "attachmentId": saved.attachment_id, "name": "legacy.txt" }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(path, json!(store.file_host_path(&saved).unwrap()));
+    assert_eq!(std::fs::read(path.as_str().unwrap()).unwrap(), b"legacy");
 }
 
 #[tokio::test]
@@ -156,19 +154,23 @@ async fn nothing_is_staged_when_an_attachment_is_missing_a_directory_or_too_larg
     // 目录
     let error = refused(vec![attachment("file", &home, "folder")]).await;
     assert_eq!(error["code"], "ftai-sessions/attachment-unreadable");
-    // 合计超过 64 MiB
-    let big = home.join("big.bin");
+    // 本地超大普通文件（超过旧版 64 MiB）直接放行，不拷贝也不拒发
+    let big = home.join("big.tar.gz");
     std::fs::File::create(&big)
         .unwrap()
-        .set_len(40 * 1024 * 1024)
+        .set_len(80 * 1024 * 1024)
         .unwrap();
-    let error = refused(vec![
-        attachment("file", &big, "a.bin"),
-        attachment("file", &big, "b.bin"),
-    ])
-    .await;
-    assert_eq!(error["code"], "ftai-sessions/files-too-large");
-    assert_eq!(error["details"], json!({ "limitBytes": 64 * 1024 * 1024 }));
+    let staged_big = call(
+        &remote,
+        "ftaiSessions.stageAttachments",
+        stage(vec![attachment("file", &big, "big.tar.gz")]),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        staged_big,
+        json!([{ "type": "localFile", "path": big, "name": "big.tar.gz" }])
+    );
     // 单张图片超过附件库的上限（20 MiB），读之前就拒
     let large = home.join("large.png");
     std::fs::File::create(&large)

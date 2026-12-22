@@ -2,6 +2,7 @@ import { createFeatureRegistry } from '@/stores/react/features'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createWorkspace } from '@/stores/react/workspace'
 import { createComposer } from '@/stores/react/composer'
+import { remoteSupportsAttachments } from '@/lib/session-location'
 import { createChat } from '@/stores/react/chat'
 import { createSending } from '@/stores/react/sending'
 import { chatTurnId, type ChatStreamEvent, type SessionQueue } from '@/services/chat.service'
@@ -670,4 +671,51 @@ it('输入框直接回车提交 /compact 与 /compact <自定义重点> 走手�
   f.composer.setText('a', '/compact 保留错误')
   expect(await f.composer.requestSubmit('a')).toBe(false)
   expect(f.services.chat.streamMessage).not.toHaveBeenCalled()
+})
+
+it('远程会话的附件收集按宿主是否开放 session.importRemoteAttachment 门控，放行新版被控端并拒绝旧版', async () => {
+  expect(remoteSupportsAttachments(undefined)).toBe(true)
+  expect(remoteSupportsAttachments({ status: { kind: 'connecting' } })).toBe(true)
+  expect(remoteSupportsAttachments({ status: { kind: 'ready', methods: ['session.sendMessage'] } })).toBe(false)
+  expect(remoteSupportsAttachments({ status: { kind: 'ready', methods: ['session.sendMessage', 'session.importRemoteAttachment'] } })).toBe(true)
+
+  const f = applicationFixture()
+  const workspace = createWorkspace(f.services.foundation.persistence, f.services.session, key => key)
+  await workspace.hydrate()
+  workspace.applyCatalog({
+    ready: true,
+    sessions: [
+      { ...hostSession('remote-new'), device: 'srv-new' },
+      { ...hostSession('remote-old'), device: 'srv-old' },
+    ],
+    sideChats: [],
+  })
+  const supported = new Map<string, boolean>([['srv-new', true], ['srv-old', false]])
+  f.services.composer.attachments.inspectPaths.mockResolvedValue({
+    attachments: [{ id: 'att-1', kind: 'file', name: 'note.txt', path: '/tmp/note.txt', size: 12, mimeType: 'text/plain' }],
+    directoryCount: 0,
+    unavailableCount: 0,
+  })
+  f.services.composer.attachments.readClipboardFiles.mockResolvedValue(['/tmp/note.txt'])
+  const composer = createComposer(
+    workspace,
+    f.services.composer,
+    f.services.foundation.persistence,
+    key => key,
+    undefined,
+    session => (session?.device === undefined ? true : supported.get(session.device) ?? true),
+  )
+  disposers.push(() => { composer.dispose(); workspace.dispose() })
+
+  // 旧版被控端拒绝拖入和剪贴板附件
+  expect(await composer.addPaths('remote-old', ['/tmp/note.txt'])).toBeNull()
+  expect(await composer.clipboardAttachments('remote-old', null)).toEqual({ handled: false, notice: null })
+  expect(f.services.composer.attachments.inspectPaths).not.toHaveBeenCalled()
+  expect(workspace.drafts.get('remote-old').draftAttachments ?? []).toHaveLength(0)
+
+  // 新版被控端允许拖入和剪贴板附件
+  expect(await composer.addPaths('remote-new', ['/tmp/note.txt'])).toBeNull()
+  expect(workspace.drafts.get('remote-new').draftAttachments).toHaveLength(1)
+  const clip = await composer.clipboardAttachments('remote-new', null)
+  expect(clip.handled).toBe(true)
 })

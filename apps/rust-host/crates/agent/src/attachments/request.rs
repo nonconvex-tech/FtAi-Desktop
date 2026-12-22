@@ -432,6 +432,15 @@ pub(crate) fn file_handle_text(file: &FileRef, path: Option<&str>) -> String {
     }
 }
 
+/// 本机原始文件路径交给模型的样子：直接指向用户磁盘上的原文件，提醒模型按需读取且勿未经要求原地覆盖。
+pub(crate) fn local_file_handle_text(name: &str, bytes: u64, path: &str) -> String {
+    let identity = format!("File {} ({bytes} bytes)", quoted(name));
+    format!(
+        "[{identity}: local file at {}. Read that path with your file tools when its contents are needed; this is the user's original file, so avoid modifying or overwriting it in place unless asked. When delegating file work, include this path in the delegation prompt; only subagents sharing this execution environment can read it.]",
+        quoted(path)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

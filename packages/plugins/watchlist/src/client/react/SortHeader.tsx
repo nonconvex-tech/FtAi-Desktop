@@ -87,29 +87,33 @@ export function sortCellClick(toggle: () => void) {
 }
 
 /**
- * 右栏相关股票与成分股两张表共用的现价、涨跌幅表头格：点文字按钮或单元格空白处都切换排序。
+ * 相关股票与成分股共用的表头，成分股额外支持按名称排序：点文字按钮或单元格空白处都切换排序。
  * 排序受控，状态由调用方保存（换标的时由调用方清空）。
  */
 export function RelatedSortHeaderCells({
+  sortableName,
   sort,
   onSort,
 }: {
+  sortableName: boolean;
   sort: RelatedSort | null;
   onSort(update: (value: RelatedSort | null) => RelatedSort | null): void;
 }) {
   const { t } = useMessages();
-  return (["close", "change_rate"] as const).map((key) => {
+  return (["name", "close", "change_rate"] as const).map((key) => {
+    if (key === "name" && !sortableName)
+      return <th key={key} scope="col" className="text-left text-muted-foreground">{t("columns.name")}</th>;
     const toggle = () => onSort((value) => nextWatchlistSort(value, key));
     return (
       <th
         key={key}
         scope="col"
-        className="text-right"
+        className={key === "name" ? "text-left" : "text-right"}
         aria-sort={watchlistAriaSort(sort, key)}
         onClick={sortCellClick(toggle)}
       >
         <SortButton
-          label={t(key === "close" ? "columns.close" : "columns.change")}
+          label={t(key === "change_rate" ? "columns.change" : `columns.${key}`)}
           direction={sort?.key === key ? sort.direction : null}
           onToggle={toggle}
         />

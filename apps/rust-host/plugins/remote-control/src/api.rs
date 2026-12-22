@@ -3,6 +3,7 @@
 //!
 //! 服务端没部署这些路由时，反代把请求落回前端页面（200 + HTML）；这里认出来当作失败，不把一整页 HTML 当 JSON 解析。
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use ftai_plugin_ftai_account::types::FtaiConnection;
@@ -201,6 +202,32 @@ pub async fn servers(
     }
 }
 
+/// 注销当前账号下的一条被控端登记记录（404 视为已注销，保持幂等）。
+pub async fn delete_server(
+    client: &reqwest::Client,
+    connection: &FtaiConnection,
+    server_id: &str,
+) -> Result<(), ApiError> {
+    let path = format!(
+        "/api/v1/desktop/remote/servers/{}",
+        utf8_percent_encode(server_id, URI_COMPONENT)
+    );
+    match request_json(
+        client,
+        connection,
+        reqwest::Method::DELETE,
+        &path,
+        &[],
+        None,
+    )
+    .await
+    {
+        Ok(_) => Ok(()),
+        Err(error) if error.status == Some(404) => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
 /// 这条登记现在有没有长连接；账号名下已没有这条登记（被注销）时为 None。
 pub async fn server_online(
     client: &reqwest::Client,
@@ -234,5 +261,190 @@ pub async fn entry_code(
     match body["image"].as_str() {
         Some(image) if image.starts_with("data:image/") => Ok(image.to_owned()),
         _ => Err(failed(None, "entry-code response has no image".into())),
+    }
+}
+
+/// 服务端签发的远程附件直传 OSS 预签名上传凭证。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PresignedAttachmentUpload {
+    pub transfer_id: String,
+    pub upload_url: String,
+    pub headers: BTreeMap<String, String>,
+    pub max_bytes: Option<u64>,
+}
+
+/// 为指定被控端申请一条私有 OSS 预签名 PUT URL。
+pub async fn presign_attachment_upload(
+    client: &reqwest::Client,
+    connection: &FtaiConnection,
+    server_id: &str,
+    bytes: u64,
+) -> Result<PresignedAttachmentUpload, ApiError> {
+    let path = format!(
+        "/api/v1/desktop/remote/servers/{}/attachments/presign",
+        utf8_percent_encode(server_id, URI_COMPONENT)
+    );
+    let body = request_json(
+        client,
+        connection,
+        reqwest::Method::POST,
+        &path,
+        &[],
+        Some(json!({ "bytes": bytes })),
+    )
+    .await?;
+    let transfer_id = body["transfer_id"]
+        .as_str()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| failed(None, "presign response has no transfer_id".into()))?
+        .to_owned();
+    let upload_url = body["upload_url"]
+        .as_str()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| failed(None, "presign response has no upload_url".into()))?
+        .to_owned();
+    let mut headers = BTreeMap::new();
+    if let Some(map) = body["headers"].as_object() {
+        for (k, v) in map {
+            if let Some(value) = v.as_str() {
+                headers.insert(k.clone(), value.to_owned());
+            }
+        }
+    }
+    let max_bytes = body["max_bytes"].as_u64();
+    Ok(PresignedAttachmentUpload {
+        transfer_id,
+        upload_url,
+        headers,
+        max_bytes,
+    })
+}
+
+/// 被控端按 `transfer_id` 向服务端换取短期 OSS 预签名 GET URL。
+pub async fn attachment_download_url(
+    client: &reqwest::Client,
+    connection: &FtaiConnection,
+    server_id: &str,
+    transfer_id: &str,
+) -> Result<String, ApiError> {
+    let path = format!(
+        "/api/v1/desktop/remote/servers/{}/attachments/{}/download-url",
+        utf8_percent_encode(server_id, URI_COMPONENT),
+        utf8_percent_encode(transfer_id, URI_COMPONENT)
+    );
+    let body = request_json(client, connection, reqwest::Method::POST, &path, &[], None).await?;
+    match body["download_url"].as_str() {
+        Some(url) if !url.is_empty() => Ok(url.to_owned()),
+        _ => Err(failed(
+            None,
+            "download-url response has no download_url".into(),
+        )),
+    }
+}
+
+/// 删除已完成拉取或已取消的远程附件临时 OSS 对象（404 视为已清理）。
+pub async fn delete_attachment(
+    client: &reqwest::Client,
+    connection: &FtaiConnection,
+    server_id: &str,
+    transfer_id: &str,
+) -> Result<(), ApiError> {
+    let path = format!(
+        "/api/v1/desktop/remote/servers/{}/attachments/{}",
+        utf8_percent_encode(server_id, URI_COMPONENT),
+        utf8_percent_encode(transfer_id, URI_COMPONENT)
+    );
+    match request_json(
+        client,
+        connection,
+        reqwest::Method::DELETE,
+        &path,
+        &[],
+        None,
+    )
+    .await
+    {
+        Ok(_) => Ok(()),
+        Err(error) if error.status == Some(404) => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use axum::Router;
+    use axum::extract::{Path, State};
+    use axum::http::{HeaderMap, StatusCode};
+    use axum::routing::delete;
+
+    use super::*;
+
+    #[derive(Default)]
+    struct MockState {
+        deleted: Mutex<Vec<String>>,
+        auth_header: Mutex<Option<String>>,
+    }
+
+    #[tokio::test]
+    async fn delete_server_handles_success_idempotent_404_and_errors() {
+        let state = Arc::new(MockState::default());
+        let app = Router::new()
+            .route(
+                "/api/v1/desktop/remote/servers/{server_id}",
+                delete(
+                    |State(state): State<Arc<MockState>>,
+                     Path(server_id): Path<String>,
+                     headers: HeaderMap| async move {
+                        *state.auth_header.lock().unwrap() = headers
+                            .get("x-token-user-auth")
+                            .and_then(|v| v.to_str().ok())
+                            .map(str::to_owned);
+                        match server_id.as_str() {
+                            "drs-missing" => StatusCode::NOT_FOUND,
+                            "drs-fail" => StatusCode::INTERNAL_SERVER_ERROR,
+                            _ => {
+                                state.deleted.lock().unwrap().push(server_id);
+                                StatusCode::OK
+                            }
+                        }
+                    },
+                ),
+            )
+            .with_state(state.clone());
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let client = reqwest::Client::new();
+        let connection = FtaiConnection {
+            base_url: format!("http://{addr}"),
+            user_id: "u1".into(),
+            headers: vec![("x-token-user-auth".into(), "tok-123".into())],
+        };
+
+        delete_server(&client, &connection, "drs-offline-1")
+            .await
+            .unwrap();
+        assert_eq!(*state.deleted.lock().unwrap(), vec!["drs-offline-1"]);
+        assert_eq!(
+            state.auth_header.lock().unwrap().as_deref(),
+            Some("tok-123")
+        );
+
+        // 404 视为已注销，幂等返回 Ok
+        delete_server(&client, &connection, "drs-missing")
+            .await
+            .unwrap();
+
+        // 服务端 500 正常向上抛错
+        let err = delete_server(&client, &connection, "drs-fail")
+            .await
+            .unwrap_err();
+        assert_eq!(err.status, Some(500));
     }
 }

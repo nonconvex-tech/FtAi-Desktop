@@ -63,11 +63,11 @@ const WorkspaceContent = memo(function WorkspaceContent({ application, features,
   const main = useRef<HTMLElement>(null), summary = shell?.chatSummary
   const summaryVisible = useSyncExternalStore(summary?.store.subscribe ?? noSubscription, () => !!summary && chatSummaryVisible(summary.store.getState()))
   const summaryWide = useSyncExternalStore(summary?.store.subscribe ?? noSubscription, () => summary?.store.getState().wide ?? false)
-  // 远程设备上的会话收起绑本机的东西：插件的标题栏与浮层、侧聊、摘要卡（改动的文件读的是本机）、拖入附件
+  // 远程设备上的会话收起绑本机的东西：插件的标题栏与浮层、侧聊、摘要卡（改动的文件读的是本机）
   const remote = onRemoteDevice(session), unsupported = useRemoteUnsupported(session)
-  // 能接住拖入的会话；远程会话也接住，遮罩说明暂不支持附件（拖进来没有反应会让人以为坏了），但不让放下
+  // 能接住拖入的会话；旧版远控宿主不支持附件时遮罩说明原因并拒绝放下，新版远控与本机均允许拖入
   const dropTarget = ready && !!session && !session.archived && !appSession
-  const canDropFiles = dropTarget && !remote
+  const canDropFiles = dropTarget && unsupported('attachments') === null
   const summaryShown = summaryVisible && !!session && !session.pending && !intro && !remote
   useEffect(() => {
     setDragging(false)

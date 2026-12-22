@@ -203,6 +203,24 @@
   flex: 2 1 0;
 }
 
+/* 自选预设保持图表与信息区 3:2，达到上限后让图表吃掉余宽。市场页精简报价和详情页不参与。 */
+:is(.watchlist-market-split-quote, .watchlist-list-bottom-market)[data-quote-layout] {
+  --watchlist-trade-column-max: 160px;
+  max-width: calc(2 * var(--watchlist-trade-column-max));
+}
+
+:is(.watchlist-market-split-quote, .watchlist-list-bottom-market)[data-quote-layout="depth"] {
+  max-width: calc(240px + var(--watchlist-trade-column-max));
+}
+
+/* 窄栏上下排，宽栏成交列占 3/7 且不超过 160px，盘口最多可用 240px。 */
+@container (min-width: 18rem) {
+  .watchlist-quote-depth-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) min(calc(100% * 3 / 7), var(--watchlist-trade-column-max));
+  }
+}
+
 /* 周期工具条：只横向滚动。单写 overflow-x: auto 时 overflow-y 也算成 auto，按钮比行高略高就会在
    Windows 上出现竖向滚动条，看着像按钮旁的上下箭头，点了只把内容滚动 1px。 */
 .watchlist-market-split-kline-toolbar,

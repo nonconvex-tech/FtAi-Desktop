@@ -68,11 +68,11 @@ it("工具卡片的视图：失败的调用仍显示原因，不认识的卡片�
   expect(restored).toMatchObject({ item: { displayTitle: "Edited", output: "Error: boom", error: { message: "Error: boom" }, status: "failed" } });
 });
 
-it("模型历史表层替换 tool/result（surfaceOp）在实时流和历史回放中都不覆盖原始工具卡片", () => {
+it("工具结果（surfaceOp 为 append）照常完成工具卡片，模型历史表层替换的 tool/result 不覆盖它，实时流与历史回放一致", () => {
   const events = [
     turnStart(1, 1),
     { type: "tool/call", seq: 2, time: 100, data: { turn: 1, step: 1, callId: "c-read", name: "read", arguments: "{\"file_path\":\"a.txt\"}" } },
-    { type: "tool/result", seq: 3, time: 130, data: { turn: 1, step: 1, message: { toolCallId: "c-read", content: [{ type: "text", text: "ORIGINAL_FULL_OUTPUT" }] } } },
+    { type: "tool/result", seq: 3, time: 130, surfaceOp: "append", data: { turn: 1, step: 1, message: { toolCallId: "c-read", content: [{ type: "text", text: "ORIGINAL_FULL_OUTPUT" }] } } },
     { type: "tool/result", seq: 4, time: 150, surfaceOp: { op: "replace", startSeq: 3, endSeq: 3 }, data: { turn: 1, step: 1, message: { toolCallId: "c-read", content: [{ type: "text", text: "[... tool result middle pruned ...]" }] } } },
     turnEnd(5, 1, { kind: "completed" }),
   ];

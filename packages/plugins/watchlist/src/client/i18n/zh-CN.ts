@@ -1,7 +1,14 @@
 const zhCN = {
   drawings: {
     toolbar: "画线工具",
+    more: '更多画线',
+    lines: '线段与直线',
+    shapes: '形状',
     tools: {
+      verticalLine: '垂直线',
+      arrowSegment: '箭头线段',
+      triangle: '三角形',
+      ellipse: '椭圆',
       horizontalLine: "水平线",
       ray: "射线",
       segment: "线段",
@@ -35,6 +42,13 @@ const zhCN = {
   navLabel: '自选',
   columnInteraction: { resize: '调整{name}列宽' },
   sort: { toggle: '按{name}排序' },
+  rowActions: {
+    copyCode: '复制代码',
+    copyName: '复制名称',
+    open: '打开详情',
+    pin: '置顶',
+    unpin: '取消置顶',
+  },
   deletion: {
     action: '删除自选股',
     title: '删除自选股',
@@ -198,6 +212,11 @@ const zhCN = {
     },
   },
   presets: {
+    resetList: '重置列表设置',
+    listRestored: '已重置列表设置',
+    resetPanels: '重置所有预设布局的面板尺寸',
+    panelsRestored: '已恢复默认面板尺寸',
+    undo: '撤销',
     menu: '预设',
     primary: '主分栏',
     list: '列表',
@@ -388,6 +407,7 @@ const zhCN = {
       kline: '{name} {interval} 图',
     },
     aside: {
+      resetSplit: "重置详情页图表和资料区宽度",
       label: '{name}（{symbol}）资料',
       introduction: '公司简介',
       dividends: '分红送转',
@@ -467,12 +487,22 @@ const zhCN = {
         marginableNo: '否',
       },
       reportType: {
+        halfYear: '半年报',
         q1: '一季报',
         h1: '中报',
         q3: '三季报',
         annual: '年报',
       },
       report: {
+        yoy: '同比 {percent}',
+        unit: '单位：{unit}',
+        year: '年度',
+        collapse: '收起',
+        until: '截至',
+        undisclosed: '未披露',
+        trillions: '万亿元',
+        hundredMillions: '亿元',
+        tenThousands: '万元',
         period: '报告期',
         revenue: '营收',
         netProfit: '净利润',
