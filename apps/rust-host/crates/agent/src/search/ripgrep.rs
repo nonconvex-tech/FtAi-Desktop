@@ -7,13 +7,18 @@
 //!   只处理普通文件；直接给出的不是目录的路径照样处理（rg 的 explicit）。
 //! - 路径照 rg 打印：不给 path 时相对工作目录、不带 `./`；给相对路径时以它开头；给绝对路径时是绝对路径。
 //! - 搜内容：Rust 正则、区分大小写、按行匹配；文件编码按 BOM 识别（UTF-16 转成 UTF-8）；遍历到的文件遇到 NUL 就当
-//!   二进制停下，直接给出的文件用内存映射搜（同 rg：此时不做 NUL 的替换）。
+//!   二进制停下，直接给出的文件把 NUL 换成换行接着搜。
 //! - 失败照 rg 的退出码：遍历或读文件出错、不给 path 时一个文件也没搜到，都算出错（退出码 2），哪怕已经找到结果；诊断
 //!   照 rg 写到 stderr 的样子（`rg: ` 开头），交给 0.12 同样的分类与文字。
+//!
+//! 与 rg 不同的地方：不用内存映射。rg 在 Linux 与 Windows 上搜单个文件时用它（macOS 上从不用），映射之后取消不了，只能等
+//! 整个文件搜完；普通读取在每次读之前看取消标志，三个平台的结果也一致。
 //!
 //! 与 0.12 不同的地方：rg 多线程搜内容时文件的先后不定，这里按路径排好；原始输出的上限（20 MB）按 rg 的输出估算：
 //! 列文件是确切的字节数，搜内容按路径与匹配行的字节数计（rg 的 JSON 还有字段开销，实际更早触顶）。
 
+use std::fs::File;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -21,7 +26,7 @@ use std::time::SystemTime;
 
 use grep_matcher::LineTerminator;
 use grep_regex::{RegexMatcher, RegexMatcherBuilder};
-use grep_searcher::{BinaryDetection, MmapChoice, Searcher, SearcherBuilder, Sink, SinkMatch};
+use grep_searcher::{BinaryDetection, Searcher, SearcherBuilder, Sink, SinkMatch};
 use ignore::overrides::{Override, OverrideBuilder};
 use ignore::{DirEntry, WalkBuilder, WalkState};
 
@@ -397,6 +402,21 @@ fn matcher(pattern: &str) -> Result<RegexMatcher, String> {
     })
 }
 
+/// 取消后当作读到末尾（结果随后整个丢掉）。Sink 只在有匹配时才被调用，没有匹配的大文件要靠这里停下。
+struct UntilCancelled<'a, R> {
+    inner: R,
+    cancelled: &'a AtomicBool,
+}
+
+impl<R: Read> Read for UntilCancelled<'_, R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Ok(0);
+        }
+        self.inner.read(buffer)
+    }
+}
+
 /// 收下一个文件里的匹配行（rg 的 JSON 打印每个 `match` 记录就是一行）。
 struct Collect<'a> {
     lines: Vec<(u64, Vec<u8>)>,
@@ -463,7 +483,7 @@ pub fn search(
             return Err(diagnostics.failure("grep", limits).unwrap());
         }
     };
-    // 只搜一个文件时 rg 单线程、用内存映射；否则最多 12 个线程
+    // 同 rg：只搜一个文件时单线程，否则最多 12 个线程
     let one_file = path.is_some() && !scope.walk.is_dir();
     let threads = if one_file {
         1
@@ -472,16 +492,11 @@ pub fn search(
             .map_or(1, |n| n.get())
             .min(12)
     };
-    let mut searcher = SearcherBuilder::new();
-    searcher
+    let searcher = SearcherBuilder::new()
         .line_terminator(LineTerminator::byte(b'\n'))
         .line_number(true)
-        .multi_line(false);
-    if one_file && scope.walk.is_file() {
-        // SAFETY: 同 rg：只读、不保留映射里的数据；文件被并发截短时可能 SIGBUS，rg 也接受这一点
-        searcher.memory_map(unsafe { MmapChoice::auto() });
-    }
-    let searcher = searcher.build();
+        .multi_line(false)
+        .build();
     let mut builder = WalkBuilder::new(&scope.walk);
     builder
         .add_custom_ignore_filename(".rgignore")
@@ -509,7 +524,7 @@ pub fn search(
             return WalkState::Continue;
         };
         searched.store(true, Ordering::Relaxed);
-        // 直接给出的文件遇到 NUL 换成换行接着搜（用内存映射时不起作用），遍历到的遇到 NUL 就停
+        // 直接给出的文件遇到 NUL 换成换行接着搜，遍历到的遇到 NUL 就停
         searcher.set_binary_detection(if haystack.explicit {
             BinaryDetection::convert(b'\x00')
         } else {
@@ -523,7 +538,14 @@ pub fn search(
             max_bytes: limits.raw_output_max_bytes,
         };
         raw_bytes.fetch_add(display.len(), Ordering::Relaxed);
-        if let Err(error) = searcher.search_path(&matcher, &haystack.path, &mut sink) {
+        let outcome = File::open(&haystack.path).and_then(|file| {
+            let reader = UntilCancelled {
+                inner: file,
+                cancelled,
+            };
+            searcher.search_reader(&matcher, reader, &mut sink)
+        });
+        if let Err(error) = outcome {
             diagnostics.error(format!("{display}: {error}"));
             return WalkState::Continue;
         }
@@ -606,5 +628,63 @@ mod tests {
         assert_eq!(parent.display(Path::new("/w/../x/b")), "../x/b");
         let absolute = Scope::new(workdir, Some("/elsewhere"));
         assert_eq!(absolute.display(Path::new("/elsewhere/c")), "/elsewhere/c");
+    }
+
+    #[test]
+    fn cancelling_stops_in_the_middle_of_a_file_without_matches() {
+        /// 永远读不完、也没有匹配的文件；读到第三次时取消。
+        struct Endless<'a>(usize, &'a AtomicBool);
+        impl Read for Endless<'_> {
+            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+                self.0 += 1;
+                if self.0 == 3 {
+                    self.1.store(true, Ordering::Relaxed);
+                }
+                buffer.fill(b'\n');
+                Ok(buffer.len())
+            }
+        }
+        let cancelled = AtomicBool::new(false);
+        let mut endless = Endless(0, &cancelled);
+        let mut sink = Collect {
+            lines: Vec::new(),
+            cancelled: &cancelled,
+            raw_bytes: &AtomicUsize::new(0),
+            max_bytes: usize::MAX,
+        };
+        let reader = UntilCancelled {
+            inner: &mut endless,
+            cancelled: &cancelled,
+        };
+        SearcherBuilder::new()
+            .build()
+            .search_reader(matcher("needle").unwrap(), reader, &mut sink)
+            .unwrap();
+        assert_eq!((endless.0, sink.lines.len()), (3, 0));
+    }
+
+    #[test]
+    fn a_file_given_directly_is_searched_past_nul_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.bin"), b"one needle\n\0\0\ntwo needle\n").unwrap();
+        let limits = Limits {
+            raw_output_max_bytes: 1024,
+            stderr_max_bytes: 1024,
+        };
+        let lines = |path| {
+            search(
+                dir.path(),
+                "needle",
+                path,
+                None,
+                &limits,
+                &AtomicBool::new(false),
+            )
+            .unwrap()
+            .into_iter()
+            .map(|found| found.line)
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(lines(Some("a.bin")), ["one needle", "two needle"]);
     }
 }
