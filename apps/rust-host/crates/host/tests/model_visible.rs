@@ -73,8 +73,9 @@ const TOOL_BUDGET: usize = 4_000;
 /// 允许常驻的工具（`.agents/guides/model-visible.md`「上下文装配」）：每个预设第一步发出的工具都要在这里。其余工具默认按需加载，
 /// 加进来须有使用频率数据或走查中的实测失败，并经用户同意，变更写明理由。只对某个 agent 或会话注册的工具（如 Orchestrator
 /// 的交接工具）不在默认会话里出现，不归这里管。
+/// - `job_kill`：按需加载时实测 flash 级模型照后台命令的说明直接调它，9 次有 8 次第一次失败，失控的命令多跑 1～28 秒。
 /// - `browser_navigate`、`browser_keep`：按需加载时实测 flash 级模型不先加载它们，改用 `browser_open` 或不标留下（见 browser 插件）。
-const RESIDENT: [&str; 25] = [
+const RESIDENT: [&str; 26] = [
     "ask_user_question",
     "bash",
     "browser_keep",
@@ -87,6 +88,7 @@ const RESIDENT: [&str; 25] = [
     "edit",
     "glob",
     "grep",
+    "job_kill",
     "job_output",
     "memory_read",
     "memory_write",
