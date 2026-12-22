@@ -429,8 +429,9 @@ pub fn plugin() -> PluginSpec {
             .ok_or_else(|| anyhow::anyhow!("agent engine is gone"))?;
         let killed_by_model = Arc::new(Mutex::new(HashSet::new()));
         for kind in [Kind::Output, Kind::List, Kind::Kill] {
-            // 读输出常驻；列出与停下用得少，按需加载
-            let resident = matches!(kind, Kind::Output);
+            // 列出用得少，按需加载。停下要常驻：命令转到后台时的说明就让模型用它，这时失控的命令正占着电脑，先加载再调一次
+            // 会让它多跑一轮
+            let resident = matches!(kind, Kind::Output | Kind::Kill);
             let tool = Tool {
                 schema: kind.schema(),
                 executor: Arc::new(JobTool {
@@ -450,7 +451,7 @@ pub fn plugin() -> PluginSpec {
             &ctx,
             JOBS_GROUP,
             ToolGroup {
-                purpose: "List your background jobs, or stop one that no longer matters".into(),
+                purpose: "List your background jobs".into(),
                 instructions: String::new(),
             },
         );

@@ -2,9 +2,9 @@
 //! tool/result 的 `meta`（命令的工作目录）照搬，系统提示里的用法段（`tool:bash`）同样。命令怎么跑见 [`process`]。
 //! Windows 上换成 `pwsh`（见文末），两者共用下面的执行、后台与结果。
 //!
-//! - 每次调用都把进程登记成一个后台任务（crate::jobs）。`run_in_background` 立即返回任务 id；否则等它结束，过了时限
-//!   （默认 60 秒）还没结束就转到后台：给出到那时的输出与任务 id，命令接着跑，跑完通知模型。前台等到结束的，任务记录
-//!   随之移除。登记被拒（这个会话已有 10 个在跑）时退回只在前台跑，到时限就停下。
+//! - 每次调用都把进程登记成一个后台任务（crate::jobs）并等它结束，过了时限（默认 60 秒）还没结束就转到后台：给出到那时
+//!   的输出与任务 id，命令接着跑，跑完通知模型。`run_in_background` 走同一条路，只是固定等 [`BACKGROUND_WAIT_MS`]。等到
+//!   结束的，任务记录随之移除。登记被拒（这个会话已有 10 个在跑）时退回只在前台跑，到时限就停下。
 //! - 先确认会话的工作目录（crate::working_directory，不在了退回项目目录）；`workdir` 是相对路径时拼在它后面。
 //! - 调用取消时停下这条命令（等它结束，最多一个时限），记录随之移除。
 //!
@@ -51,6 +51,10 @@ use crate::sandbox::{self, Escalation, Policy, runner};
 /// 系统提示里 bash 与 pwsh 的用法段（0.12 的 `system-prompt` 的 TOOL_BASH、TOOL_PWSH）。
 const TOOL_BASH_ORDER: i32 = 1000;
 const TOOL_PWSH_ORDER: i32 = 1010;
+
+/// `run_in_background` 返回前先等这么久，把开头的输出一起交给模型。0.12 立即返回，启动就出错的命令要等模型下次读输出才
+/// 看得到：反复崩溃又重启的脚本不会自己结束，模型等它结束就会一直等到时限，期间占满处理器。
+const BACKGROUND_WAIT_MS: f64 = 3_000.0;
 
 /// 这个工具跑哪种 shell。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,7 +163,7 @@ fn shell_parameters(
             "command": { "type": "string", "description": format!("The {command_label} command to execute.") },
             "timeoutMs": { "type": "number", "description": format!("Timeout in ms (default {default_timeout_ms}, max 600000). On expiry it moves to a background job unless 10 background jobs are running (then killed in foreground).") },
             "workdir": { "type": "string", "description": "Working directory (defaults to the current working directory; relative paths resolve against it)." },
-            "run_in_background": { "type": "boolean", "description": "Run in background with no timeout and return a job id (use job_output / job_kill). Fails if 10 background jobs are running." }
+            "run_in_background": { "type": "boolean", "description": format!("Run in background with no timeout. Returns within {}s: the final result if it already finished, otherwise the output so far and a job id (use job_output / job_kill). Fails if 10 background jobs are running.", BACKGROUND_WAIT_MS / 1000.0) }
         },
         "required": ["description", "command"]
     });
@@ -700,9 +704,11 @@ impl ToolExecutor for ShellTool {
             let owner = exec.agent.id.clone();
             let started = start_job(&jobs, &live, shell, &args.command, &owner, &spec);
             let result = match (args.background, started) {
-                (true, Ok(job)) => ToolResult::ok(format!("started background job {}", job.id)),
+                (background, Ok(job)) => {
+                    let wait_ms = if background { BACKGROUND_WAIT_MS } else { spec.timeout_ms };
+                    wait_on_job(&jobs, job, &owner, &spec, wait_ms, escalation_available).await
+                }
                 (true, Err(message)) => return ToolResult::error(&message),
-                (false, Ok(job)) => wait_on_job(&jobs, job, &owner, &spec, escalation_available).await,
                 (false, Err(message)) => {
                     tracing::warn!(
                         "{}: job registration refused, running in the foreground with the timeout kill instead: Error: {message}",
@@ -786,13 +792,14 @@ fn start_job(
     })
 }
 
-/// 前台等登记好的命令（0.12 的 waitOnJob）：结束了给结果并移除记录；到时还在跑就转到后台。调用被取消（这个 future
-/// 被丢掉）时停下它，等它结束后移除记录。
+/// 等登记好的命令最多 `wait_ms`（0.12 的 waitOnJob）：结束了给结果并移除记录；到时还在跑就留在后台。调用被取消（这个
+/// future 被丢掉）时停下它，等它结束后移除记录。
 async fn wait_on_job(
     jobs: &Arc<JobRegistry>,
     attached: Attached,
     owner: &str,
     spec: &ShellSpec,
+    wait_ms: f64,
     escalation_available: bool,
 ) -> ToolResult {
     let mut stop = StopOnDrop {
@@ -802,7 +809,7 @@ async fn wait_on_job(
         timeout_ms: spec.timeout_ms,
         armed: true,
     };
-    let view = jobs.wait(&attached.id, spec.timeout_ms, Some(owner)).await;
+    let view = jobs.wait(&attached.id, wait_ms, Some(owner)).await;
     stop.armed = false;
     let view = match view {
         Ok(view) => view,
@@ -820,7 +827,7 @@ async fn wait_on_job(
             }
             output.push_str(&dropped_notice(&read.job.output.spill_paths));
         }
-        return ToolResult::ok(render_promoted(&output, spec.timeout_ms, &attached.id));
+        return ToolResult::ok(render_promoted(&output, wait_ms, &attached.id));
     }
     let _ = jobs.remove(&attached.id, Some(owner));
     match attached.process.result().await {
@@ -832,7 +839,7 @@ async fn wait_on_job(
     }
 }
 
-/// 前台调用被丢掉时停下它的任务（0.12 的 waitOnJob 里的 stop）：模型没见过这个 id，结束后记录随之移除，不通知。
+/// 调用被丢掉时停下它的任务（0.12 的 waitOnJob 里的 stop）：模型没见过这个 id，结束后记录随之移除，不通知。
 struct StopOnDrop {
     jobs: Arc<JobRegistry>,
     id: String,
