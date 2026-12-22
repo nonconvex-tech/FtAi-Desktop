@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { IconArrowLeft } from "@tabler/icons-react";
+import { IconArrowLeft, IconCircleArrowUp, type TablerIcon } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { capabilityError } from "@/stores/react/capabilities";
@@ -384,7 +384,92 @@ export function CapabilityDetailHeader({
     </div>
   );
 }
-/** 分区标题：与设置页分组标题同阶（13px 半粗），去掉冗余底部横线。 */
+/** 列表里一行字的空态与失败态，可带图标和一个操作；整页没有内容时用 EmptyState。 */
+export function Placeholder({
+  icon: Icon,
+  tone = "muted",
+  className,
+  children,
+}: {
+  icon?: TablerIcon;
+  tone?: "muted" | "destructive";
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      className={cn(
+        "flex min-h-24 items-center justify-center gap-2 rounded-xl border border-dashed border-(--settings-card-border) p-4 text-xs",
+        DESCRIPTION_TONE[tone],
+        className,
+      )}
+    >
+      {Icon && <Icon className="size-4 shrink-0" />}
+      {children}
+    </div>
+  );
+}
+/** 版本号：列表、悬停浮卡与详情页标题共用。 */
+export function VersionLabel({ version }: { version: string }) {
+  const { t } = useCoreMessages();
+  return (
+    <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
+      {t("settings.pluginManager.version", { version })}
+    </span>
+  );
+}
+const COMMAND =
+  "inline-flex h-5 shrink-0 items-center rounded-full border border-(--settings-card-border) px-2 font-mono text-xs text-muted-foreground";
+
+/** 技能的斜杠命令，描边胶囊：灰底徽标在行悬停时会融进底色。给了 onCopy 就能点，点它只复制，不打开所在的条目。 */
+export function SkillCommand({ name, onCopy }: { name: string; onCopy?(): void }) {
+  const { t } = useCoreMessages();
+  if (!onCopy) return <span className={COMMAND}>/{name}</span>;
+  const label = t("capabilityCenter.skills.copyCommand", { name });
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          className={cn(COMMAND, "focus-ring hover:border-(--settings-control-border-hover) hover:text-foreground")}
+          aria-label={label}
+          onClick={(event) => {
+            event.stopPropagation();
+            onCopy();
+          }}
+        >
+          /{name}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="top">{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+/** 「更新」按钮：列表、详情与全部更新共用；compact 放在条目底部的元信息行里。 */
+export function UpdateButton({
+  compact = false,
+  disabled,
+  onClick,
+  children,
+}: {
+  compact?: boolean;
+  disabled: boolean;
+  onClick(): void;
+  children: ReactNode;
+}) {
+  return (
+    <Button
+      variant="secondary"
+      size={compact ? "xs" : "sm"}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      <IconCircleArrowUp />
+      <span>{children}</span>
+    </Button>
+  );
+}
+/** 分区标题，与设置页分组标题同一档。 */
 export function SectionTitle({
   title,
   count,
@@ -398,7 +483,7 @@ export function SectionTitle({
 }) {
   return (
     <div className={cn("flex items-center justify-between gap-3", className)}>
-      <h2 className="cap-section-title">
+      <h2 className="text-sm font-semibold text-foreground">
         {title}
         {count !== undefined && (
           <span className="ml-1.5 font-normal tabular-nums text-muted-foreground">
@@ -410,11 +495,12 @@ export function SectionTitle({
     </div>
   );
 }
-const DESCRIPTION_TONE = {
+export const DESCRIPTION_TONE = {
   muted: "text-muted-foreground",
   warning: "text-warning",
   destructive: "text-destructive",
 } satisfies Record<"muted" | "warning" | "destructive", string>;
+export type DescriptionTone = keyof typeof DESCRIPTION_TONE;
 
 /**
  * 能力中心条目的完整信息悬浮窗：当列表/网格里的描述被单行截断时，悬停 320ms 后展示完整名称、说明与元信息，
@@ -431,7 +517,7 @@ export function CapabilityHoverCard({
   title: string;
   badge?: ReactNode;
   description?: string | null;
-  descriptionTone?: keyof typeof DESCRIPTION_TONE;
+  descriptionTone?: DescriptionTone;
   meta?: readonly (string | undefined | false | null)[];
   children: ReactNode;
 }) {

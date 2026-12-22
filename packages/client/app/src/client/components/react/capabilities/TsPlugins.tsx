@@ -6,7 +6,6 @@ import {
   IconCheck,
   IconChevronDown,
   IconChevronRight,
-  IconCircleArrowUp,
   IconCopy,
   IconExternalLink,
   IconPackage,
@@ -41,6 +40,7 @@ import { Input } from "../ui/Input";
 import { Notice } from "../ui/Notice";
 import { PageHeading } from "../ui/PageHeading";
 import { Spinner } from "../ui/Spinner";
+import { SurfaceCard } from "../ui/SurfaceCard";
 import { Switch } from "../ui/Switch";
 import {
   Dialog,
@@ -56,16 +56,19 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "../ui/DropdownMenu";
+import { CapabilityGrid, CapabilityItem, ItemLabel } from "./CapabilityItem";
 import {
   CapabilityDetailHeader,
-  CapabilityHoverCard,
   CapabilitySearch,
   Glyph,
+  Placeholder,
   SectionTitle,
   TooltipButton,
+  UpdateButton,
+  VersionLabel,
   useCapabilities,
 } from "./common";
-import { EnabledSwitch, Placeholder, RemoveButton, Stop, linkProps } from "./Details";
+import { EnabledSwitch, RemoveButton } from "./Details";
 import { CapabilityList, InstallPluginDialog } from "./PluginCapabilities";
 import { ReadmeView } from "./ReadmeView";
 
@@ -919,24 +922,6 @@ function PendingButton({ children }: { children: ReactNode }) {
   );
 }
 
-/** 「更新」按钮：列表、详情、全部更新共用。 */
-function UpdateButton({
-  disabled,
-  onClick,
-  children,
-}: {
-  disabled: boolean;
-  onClick(): void;
-  children: ReactNode;
-}) {
-  return (
-    <Button variant="secondary" size="sm" disabled={disabled} onClick={onClick}>
-      <IconCircleArrowUp />
-      <span>{children}</span>
-    </Button>
-  );
-}
-
 /**
  * 市场条目的状态按钮：安装、已安装、更新、需更新应用；有操作进行时安装与更新不可点。`updating` 是它在「全部更新」的
  * 这一批里：整批结束前一直显示更新中。
@@ -1111,98 +1096,83 @@ export function TsPluginCenter({
             </Button>
           </div>
         ) : installed.length ? (
-          <div className="settings-card mt-2.5">
+          <SurfaceCard as="div" className="mt-2.5">
             {installed.map((plugin) => {
               const listing = entry(plugin.name),
                 title = pluginTitle(plugin.name, plugin, listing),
                 description = managedDescription(plugin, t, locale()),
                 attention = !!(plugin.problem || plugin.contractIssue);
               return (
-                <CapabilityHoverCard
+                <CapabilityItem
                   key={plugin.name}
-                  title={title}
-                  badge={plugin.version ? <VersionLabel version={plugin.version} /> : undefined}
-                  description={description}
-                  descriptionTone={attention ? "destructive" : "muted"}
-                  meta={[
-                    plugin.name,
-                    listing?.author,
-                    listing?.origin
-                      ? t(`capabilityCenter.tsPlugins.origin.${listing.origin}`)
-                      : undefined,
-                  ]}
-                >
-                  <div
-                    {...linkProps(
-                      t("capabilityCenter.tsPlugins.viewDetails", { name: title }),
-                      () => open(plugin.name),
-                    )}
-                    className="cap-row focus-ring"
-                  >
+                  label={t("capabilityCenter.tsPlugins.viewDetails", { name: title })}
+                  onOpen={() => open(plugin.name)}
+                  leading={
                     <Glyph
                       plugin={{ name: plugin.name, icon: listing?.icon ?? undefined }}
-                      className={cn("size-9 rounded-lg", !plugin.enabled && "opacity-50")}
+                      className={cn("size-10 rounded-xl", !plugin.enabled && "opacity-50")}
                     />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex min-w-0 flex-wrap items-baseline gap-2">
-                        <span className="cap-row-title truncate">{title}</span>
-                        {plugin.version && <VersionLabel version={plugin.version} />}
-                        {listing?.installedWithdrawn && (
-                          <Badge tone="warning">{t("capabilityCenter.tsPlugins.withdrawn")}</Badge>
-                        )}
-                        {plugin.dev && <Badge tone="info">{t("capabilityCenter.tsPlugins.developing")}</Badge>}
-                        {!listing && market && !plugin.dev && (
-                          <span className="shrink-0 text-xs text-muted-foreground">
-                            {t("capabilityCenter.tsPlugins.notListed")}
-                          </span>
-                        )}
-                      </div>
-                      {description && (
-                        <div
-                          className={cn(
-                            "mt-0.5 line-clamp-2 text-xs leading-5",
-                            attention ? "text-destructive" : "text-muted-foreground",
-                          )}
-                        >
-                          {description}
-                        </div>
+                  }
+                  title={title}
+                  labels={
+                    <>
+                      {plugin.version && <VersionLabel version={plugin.version} />}
+                      {listing?.installedWithdrawn && (
+                        <Badge tone="warning">{t("capabilityCenter.tsPlugins.withdrawn")}</Badge>
                       )}
-                    </div>
-                    <Stop>
-                      <div className="flex shrink-0 items-center gap-2.5">
-                        {listing?.status === "updateAvailable" && (
-                          <MarketButton
-                            plugin={listing}
-                            busy={busy}
-                            installing={state.operation === `install:${plugin.name}`}
-                            updating={state.updatingPackages.has(plugin.name)}
-                            onInstall={() => actions.installFromMarket(listing, title)}
-                          />
-                        )}
-                        {/* 开发中的插件没有开关，不要了就卸载 */}
-                        {!plugin.dev && (
-                          <Switch
-                            checked={plugin.enabled}
-                            disabled={busy}
-                            aria-label={t("settings.pluginManager.toggleLabel", { name: title })}
-                            onCheckedChange={(enabled) =>
-                              actions.setEnabled(plugin.name, title, enabled)
-                            }
-                          />
-                        )}
-                      </div>
-                    </Stop>
-                  </div>
-                </CapabilityHoverCard>
+                      {plugin.dev && <Badge tone="info">{t("capabilityCenter.tsPlugins.developing")}</Badge>}
+                      {!listing && market && !plugin.dev && (
+                        <ItemLabel>{t("capabilityCenter.tsPlugins.notListed")}</ItemLabel>
+                      )}
+                    </>
+                  }
+                  description={description}
+                  descriptionTone={attention ? "destructive" : "muted"}
+                  descriptionLines={2}
+                  action={
+                    <>
+                      {listing?.status === "updateAvailable" && (
+                        <MarketButton
+                          plugin={listing}
+                          busy={busy}
+                          installing={state.operation === `install:${plugin.name}`}
+                          updating={state.updatingPackages.has(plugin.name)}
+                          onInstall={() => actions.installFromMarket(listing, title)}
+                        />
+                      )}
+                      {/* 开发中的插件没有开关，不要了就卸载 */}
+                      {!plugin.dev && (
+                        <Switch
+                          checked={plugin.enabled}
+                          disabled={busy}
+                          aria-label={t("settings.pluginManager.toggleLabel", { name: title })}
+                          onCheckedChange={(enabled) =>
+                            actions.setEnabled(plugin.name, title, enabled)
+                          }
+                        />
+                      )}
+                    </>
+                  }
+                  preview={{
+                    badge: plugin.version && <VersionLabel version={plugin.version} />,
+                    meta: [
+                      plugin.name,
+                      listing?.author ?? undefined,
+                      listing?.origin
+                        ? t(`capabilityCenter.tsPlugins.origin.${listing.origin}`)
+                        : undefined,
+                    ],
+                  }}
+                />
               );
             })}
-          </div>
+          </SurfaceCard>
         ) : (
-          <div className="cap-empty-box mt-2.5 p-6 text-center text-xs text-muted-foreground">
+          <Placeholder className="mt-2.5">
             {keyword
               ? t("capabilityCenter.tsPlugins.noInstalledMatches")
               : t("settings.pluginManager.empty")}
-          </div>
+          </Placeholder>
         )}
       </section>
       <section className="mt-7 space-y-6">
@@ -1224,78 +1194,60 @@ export function TsPluginCenter({
             {t("capabilityCenter.tsPlugins.marketLoading")}
           </p>
         ) : market && !market.plugins.length ? (
-          <div className="cap-empty-box p-10 text-center text-xs text-muted-foreground">
-            <IconBox className="mx-auto size-7 text-muted-foreground" />
-            <div className="mt-2 font-medium">{t("capabilityCenter.tsPlugins.marketEmpty")}</div>
-          </div>
+          <Placeholder icon={IconBox}>
+            {t("capabilityCenter.tsPlugins.marketEmpty")}
+          </Placeholder>
         ) : keyword && market && !listings.length ? (
-          <div className="cap-empty-box p-10 text-center text-xs text-muted-foreground">
-            <div className="font-medium">{t("capabilityCenter.tsPlugins.noMatches")}</div>
-          </div>
+          <Placeholder>{t("capabilityCenter.tsPlugins.noMatches")}</Placeholder>
         ) : (
           groups.map((group) => (
             <div key={group.id}>
               <SectionTitle className="mb-2.5" title={group.name} count={group.items.length} />
-              <div className="cap-grid">
+              <CapabilityGrid>
                 {group.items.map((plugin) => {
                   const name = localized(plugin.name);
                   return (
-                    <CapabilityHoverCard
+                    <CapabilityItem
                       key={`${group.id}:${plugin.package}`}
+                      label={t("capabilityCenter.tsPlugins.viewDetails", { name })}
+                      onOpen={() => open(plugin.package)}
+                      leading={
+                        <Glyph
+                          plugin={{ name: plugin.package, icon: plugin.icon ?? undefined }}
+                          className="size-10 rounded-xl"
+                        />
+                      }
                       title={name}
-                      badge={
-                        plugin.origin ? (
-                          <OriginMark origin={plugin.origin} inlineCommunity />
-                        ) : undefined
+                      labels={
+                        <>
+                          {plugin.internalOnly && <InternalUserMark />}
+                          {plugin.origin && <OriginMark origin={plugin.origin} inlineCommunity />}
+                        </>
                       }
                       description={localized(plugin.summary)}
-                      meta={[
-                        plugin.author,
-                        plugin.package,
-                        plugin.targetVersion
-                          ? t("settings.pluginManager.version", { version: plugin.targetVersion })
-                          : undefined,
-                      ]}
-                    >
-                      <div
-                        {...linkProps(
-                          t("capabilityCenter.tsPlugins.viewDetails", { name }),
-                          () => open(plugin.package),
-                        )}
-                        className="cap-grid-cell focus-ring group"
-                      >
-                        <div className="flex min-w-0 flex-1 items-center gap-3">
-                          <Glyph
-                            plugin={{ name: plugin.package, icon: plugin.icon ?? undefined }}
-                            className="size-10 shrink-0 rounded-xl"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              <span className="cap-row-title truncate">{name}</span>
-                              {plugin.internalOnly && <InternalUserMark />}
-                              {plugin.origin && (
-                                <OriginMark origin={plugin.origin} inlineCommunity />
-                              )}
-                            </div>
-                            <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                              {localized(plugin.summary)}
-                            </p>
-                          </div>
-                        </div>
-                        <Stop>
-                          <MarketButton
-                            plugin={plugin}
-                            busy={busy}
-                            installing={state.operation === `install:${plugin.package}`}
-                            updating={state.updatingPackages.has(plugin.package)}
-                            onInstall={() => actions.installFromMarket(plugin, name)}
-                          />
-                        </Stop>
-                      </div>
-                    </CapabilityHoverCard>
+                      action={
+                        <MarketButton
+                          plugin={plugin}
+                          busy={busy}
+                          installing={state.operation === `install:${plugin.package}`}
+                          updating={state.updatingPackages.has(plugin.package)}
+                          onInstall={() => actions.installFromMarket(plugin, name)}
+                        />
+                      }
+                      preview={{
+                        badge: plugin.origin && <OriginMark origin={plugin.origin} inlineCommunity />,
+                        meta: [
+                          plugin.author ?? undefined,
+                          plugin.package,
+                          plugin.targetVersion
+                            ? t("settings.pluginManager.version", { version: plugin.targetVersion })
+                            : undefined,
+                        ],
+                      }}
+                    />
                   );
                 })}
-              </div>
+              </CapabilityGrid>
             </div>
           ))
         )}
@@ -1345,16 +1297,6 @@ function StorageSummary({
   );
 }
 
-/** 版本号的统一写法：列表、悬浮卡与详情页标题共用。 */
-function VersionLabel({ version }: { version: string }) {
-  const { t } = useCoreMessages();
-  return (
-    <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
-      {t("settings.pluginManager.version", { version })}
-    </span>
-  );
-}
-
 /**
  * 市场管理员标注的来源：卡片上名称旁与详情页头部各一处，和管理员写的普通标签分开。
  * 「官方」用带认证图标的信息色徽标醒目标识；卡片上的「社区」保持克制灰字，避免喧宾夺主。
@@ -1376,7 +1318,7 @@ function OriginMark({
       </Badge>
     );
   if (inlineCommunity)
-    return <span className="shrink-0 text-xs text-muted-foreground">{label}</span>;
+    return <ItemLabel>{label}</ItemLabel>;
   return <Badge>{label}</Badge>;
 }
 
@@ -1386,7 +1328,7 @@ function ExternalAddress({ url }: { url: string }) {
   return (
     <button
       type="button"
-      className="cap-inline-link inline-flex max-w-full items-center gap-1 text-primary hover:underline"
+      className="inline-flex max-w-full items-center gap-1 text-primary hover:underline"
       title={url}
       onClick={() => void cap.services.openExternal(url)}
     >
@@ -1623,7 +1565,7 @@ export function TsPluginDetail({ name }: { name: string }) {
               {!!listing.versions.length && (
                 <button
                   type="button"
-                  className="cap-inline-link ml-2.5 font-sans text-primary hover:underline"
+                  className="ml-2.5 font-sans text-primary hover:underline"
                   onClick={() => document.getElementById(versionsId)?.scrollIntoView({ block: "start" })}
                 >
                   {t("capabilityCenter.tsPlugins.versionHistory")}

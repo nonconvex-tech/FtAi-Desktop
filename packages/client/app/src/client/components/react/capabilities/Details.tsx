@@ -2,7 +2,6 @@ import {
   useEffect,
   useMemo,
   useState,
-  type KeyboardEvent,
   type ReactNode,
 } from "react";
 import { useStore } from "zustand";
@@ -57,17 +56,21 @@ import {
 import { Badge, type BadgeTone } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Notice } from "../ui/Notice";
+import { SurfaceCard } from "../ui/SurfaceCard";
 import { SearchInput } from "../ui/SearchInput";
 import { Spinner } from "../ui/Spinner";
 import { StatusDot } from "../ui/StatusDot";
 import { Switch } from "../ui/Switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/Tabs";
 import { Markdown } from "../chat/Markdown";
+import { CapabilityItem, ItemLabel } from "./CapabilityItem";
 import {
   CapabilityDetailHeader,
   Confirmation,
   Glyph,
+  Placeholder,
   SectionTitle,
+  SkillCommand,
   TooltipButton,
   marketDisplayVersion,
   packErrorText,
@@ -149,52 +152,6 @@ export function RemoveButton({
     </TooltipButton>
   );
 }
-/** 详情页里的空态与失败态：统一柔和虚线容器，与列表页空态同源。 */
-export function Placeholder({
-  icon: PlaceholderIcon,
-  tone = "muted",
-  children,
-}: {
-  icon?: TablerIcon;
-  tone?: "muted" | "destructive";
-  children: ReactNode;
-}) {
-  return (
-    <div
-      className={cn(
-        "cap-empty-box mt-3 flex min-h-24 items-center gap-3 px-4 py-4 text-xs",
-        tone === "destructive" ? "text-destructive" : "text-muted-foreground",
-      )}
-    >
-      {PlaceholderIcon && <PlaceholderIcon className="size-4 shrink-0" />}
-      {children}
-    </div>
-  );
-}
-/** 整行作为链接；行内开关单独处理点击，不触发进入详情。 */
-export function linkProps(label: string, open: () => void) {
-  return {
-    role: "link",
-    tabIndex: 0,
-    "aria-label": label,
-    onClick: open,
-    onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
-      if (event.target !== event.currentTarget) return;
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        open();
-      }
-    },
-  } as const;
-}
-export function Stop({ children }: { children: ReactNode }) {
-  return (
-    <span className="contents" onClick={(event) => event.stopPropagation()}>
-      {children}
-    </span>
-  );
-}
-
 /** 来源徽章形态的可点链接，跳到来源能力包。 */
 function SourceLink({
   onClick,
@@ -650,7 +607,7 @@ export function PackDetail({
         />
         {pack ? (
           skills.length ? (
-            <div className="settings-card mt-3">
+            <SurfaceCard as="div" className="mt-3">
               {skills.map((skill) => {
                 const open = () =>
                   cap.navigate({
@@ -660,33 +617,18 @@ export function PackDetail({
                     fromPack: true,
                   });
                 return (
-                  <div
+                  <CapabilityItem
                     key={skill.id}
-                    {...linkProps(
-                      t("settings.skills.viewDetails", { name: skill.name }),
-                      open,
-                    )}
-                    className="cap-row focus-ring"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="cap-row-title truncate">
-                          {skillDisplayName(
-                            { ...skill, pluginId: pack.id },
-                            t,
-                          )}
-                        </span>
-                        <Badge className="font-mono">/{skill.name}</Badge>
-                      </div>
-                      <div className="mt-0.5 truncate text-xs leading-5 text-muted-foreground">
-                        {skill.shortDescription ||
-                          skill.description ||
-                          t(
-                            "settings.pluginSettings.detail.skillNoDescription",
-                          )}
-                      </div>
-                    </div>
-                    <Stop>
+                    label={t("settings.skills.viewDetails", { name: skill.name })}
+                    onOpen={open}
+                    title={skillDisplayName({ ...skill, pluginId: pack.id }, t)}
+                    labels={<SkillCommand name={skill.name} />}
+                    description={
+                      skill.shortDescription ||
+                      skill.description ||
+                      t("settings.pluginSettings.detail.skillNoDescription")
+                    }
+                    action={
                       <Switch
                         checked={skill.enabled}
                         disabled={
@@ -712,21 +654,21 @@ export function PackDetail({
                           )
                         }
                       />
-                    </Stop>
-                  </div>
+                    }
+                  />
                 );
               })}
-            </div>
+            </SurfaceCard>
           ) : state.loading ? (
-            <Placeholder>
+            <Placeholder className="mt-3">
               {t("settings.pluginSettings.detail.loadingSkills")}
             </Placeholder>
           ) : state.error ? (
-            <Placeholder icon={IconAlertCircle} tone="destructive">
+            <Placeholder className="mt-3" icon={IconAlertCircle} tone="destructive">
               {capabilityError(state.error, t)}
             </Placeholder>
           ) : (
-            <Placeholder icon={IconSparkles}>
+            <Placeholder className="mt-3" icon={IconSparkles}>
               {t("settings.pluginSettings.detail.noSkills")}
             </Placeholder>
           )
@@ -737,7 +679,7 @@ export function PackDetail({
             })}
           </p>
         ) : (
-          <Placeholder icon={IconSparkles}>
+          <Placeholder className="mt-3" icon={IconSparkles}>
             {t("settings.pluginSettings.detail.noSkills")}
           </Placeholder>
         )}
@@ -748,48 +690,38 @@ export function PackDetail({
         <section className="mt-7">
           <SectionTitle title="MCP" count={mcpCount} />
           {pack ? (
-            <div className="settings-card mt-3">
+            <SurfaceCard as="div" className="mt-3">
               {servers.map((server) => {
                 const enabled = server.config.enabled !== false,
                   status = mcpStatusDisplay(server, t);
                 return (
-                  <div
+                  <CapabilityItem
                     key={server.name}
-                    {...linkProps(
-                      t("settings.mcp.viewDetails", { name: server.name }),
-                      () =>
-                        cap.navigate({
-                          tab: "mcp",
-                          id: server.name,
-                          pack: pack.id,
-                          fromPack: true,
-                        }),
-                    )}
-                    className="cap-row focus-ring"
-                  >
-                    <StatusDot tone={status.tone} />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="cap-row-title truncate">
-                          {server.name}
-                        </span>
-                        {/* 健康就绪行只留绿点与工具数，异常/启动中状态再显式标出徽章，减少视觉噪点。 */}
-                        {server.state !== "ready" && (
-                          <Badge tone={status.tone}>{status.label}</Badge>
-                        )}
-                        {server.state === "ready" && (
-                          <span className="text-xs tabular-nums text-muted-foreground">
-                            {t("capabilityCenter.mcp.toolCount", {
-                              count: server.tools.length,
-                            })}
-                          </span>
-                        )}
-                      </div>
-                      <div className="mt-0.5 truncate text-xs leading-5 text-muted-foreground">
-                        {serverSummary(server, t)}
-                      </div>
-                    </div>
-                    <Stop>
+                    label={t("settings.mcp.viewDetails", { name: server.name })}
+                    onOpen={() =>
+                      cap.navigate({
+                        tab: "mcp",
+                        id: server.name,
+                        pack: pack.id,
+                        fromPack: true,
+                      })
+                    }
+                    leading={<StatusDot tone={status.tone} />}
+                    title={server.name}
+                    // 健康就绪行只留绿点与工具数，异常/启动中状态再显式标出徽章，减少视觉噪点。
+                    labels={
+                      server.state === "ready" ? (
+                        <ItemLabel>
+                          {t("capabilityCenter.mcp.toolCount", {
+                            count: server.tools.length,
+                          })}
+                        </ItemLabel>
+                      ) : (
+                        <Badge tone={status.tone}>{status.label}</Badge>
+                      )
+                    }
+                    description={serverSummary(server, t)}
+                    action={
                       <Switch
                         checked={enabled}
                         disabled={
@@ -821,11 +753,11 @@ export function PackDetail({
                           )
                         }
                       />
-                    </Stop>
-                  </div>
+                    }
+                  />
                 );
               })}
-            </div>
+            </SurfaceCard>
           ) : (
             <div className="py-4 text-xs text-muted-foreground">
               <p>

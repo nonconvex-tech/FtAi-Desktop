@@ -1,0 +1,165 @@
+import type { KeyboardEvent, ReactNode } from "react";
+import { cn } from "@/lib/utils";
+import { Skeleton } from "../ui/Skeleton";
+import { SurfaceCard } from "../ui/SurfaceCard";
+import {
+  CapabilityHoverCard,
+  DESCRIPTION_TONE,
+  type DescriptionTone,
+} from "./common";
+
+const PADDING = "px-4 py-3";
+
+/**
+ * 能力中心里一条可点开详情的能力（插件、能力包、技能、MCP）：左侧图标或状态点，中间标题与说明，右侧开关或按钮。
+ * 单列放进 {@link SurfaceCard}，双列放进 {@link CapabilityGrid}，外观相同。
+ */
+export function CapabilityItem({
+  label,
+  onOpen,
+  leading,
+  title,
+  labels,
+  description,
+  descriptionTone = "muted",
+  descriptionLines = 1,
+  meta,
+  action,
+  stacked = false,
+  footer,
+  dimmed = false,
+  preview,
+}: {
+  /** 整条的读屏名称。 */
+  label: string;
+  onOpen(): void;
+  leading?: ReactNode;
+  title: string;
+  /** 标题后面的版本、来源与徽标。里面能点的东西自己拦住冒泡，否则会连带打开详情。 */
+  labels?: ReactNode;
+  description?: string;
+  descriptionTone?: DescriptionTone;
+  descriptionLines?: 1 | 2;
+  meta?: string;
+  /** 右侧的开关与按钮；点这一块不会打开详情。 */
+  action?: ReactNode;
+  /** 内容靠上对齐：同一行的格子有的带 footer 有的没有时，图标与开关仍在同一高度。 */
+  stacked?: boolean;
+  footer?: ReactNode;
+  /** 所属能力包已停用，整条变淡。 */
+  dimmed?: boolean;
+  /** 悬停时用浮卡给出被截断的全文；说明不给就用 `description`。 */
+  preview?: {
+    badge?: ReactNode;
+    description?: string;
+    meta: readonly (string | undefined)[];
+  };
+}) {
+  const item = (
+    <div
+      role="link"
+      tabIndex={0}
+      aria-label={label}
+      className={cn(
+        // 卡片裁掉溢出内容，聚焦环要画在里面；聚焦时带上圆角，靠着卡片四角才不缺口。
+        "focus-ring -outline-offset-2 focus-visible:rounded-xl",
+        "flex min-w-0 flex-col gap-2 hover:bg-(--settings-row-hover-surface)",
+        !stacked && "justify-center",
+        dimmed && "opacity-50",
+        PADDING,
+      )}
+      onClick={onOpen}
+      onKeyDown={(event: KeyboardEvent<HTMLElement>) => {
+        // 焦点在里面的开关或按钮上时，回车与空格归它们自己。
+        if (event.target !== event.currentTarget) return;
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        onOpen();
+      }}
+    >
+      <div className={cn("flex gap-3", stacked ? "items-start" : "items-center")}>
+        {leading}
+        <div className="min-w-0 flex-1">
+          {/* 最低与徽标同高，有没有徽标的条目高度一致。 */}
+          <div className="flex min-h-5 flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="truncate text-sm font-medium text-foreground">{title}</span>
+            {labels}
+          </div>
+          {description && (
+            <p
+              className={cn(
+                "mt-0.5 text-xs leading-5",
+                descriptionLines === 1 ? "truncate" : "line-clamp-2",
+                DESCRIPTION_TONE[descriptionTone],
+              )}
+            >
+              {description}
+            </p>
+          )}
+          {meta && (
+            <p className="truncate text-xs tabular-nums text-muted-foreground">{meta}</p>
+          )}
+        </div>
+        {action && (
+          <div
+            className="flex shrink-0 items-center gap-2"
+            onClick={(event) => event.stopPropagation()}
+          >
+            {action}
+          </div>
+        )}
+      </div>
+      {footer}
+    </div>
+  );
+  if (!preview) return item;
+  return (
+    <CapabilityHoverCard
+      title={title}
+      badge={preview.badge}
+      description={preview.description ?? description}
+      descriptionTone={descriptionTone}
+      meta={preview.meta}
+    >
+      {item}
+    </CapabilityHoverCard>
+  );
+}
+
+/** 标题后面的灰字：来源、传输方式、工具数。需要用户处理的状态用 Badge。 */
+export function ItemLabel({ children }: { children: ReactNode }) {
+  return (
+    <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{children}</span>
+  );
+}
+
+/** 双列卡片：格子各画下边线，左列画右边线；最后一排的下边线移出卡片被裁掉，奇数个时不会留下悬空的线。 */
+export function CapabilityGrid({
+  className,
+  children,
+}: {
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <SurfaceCard as="div" className={className}>
+      <div className="-mb-px grid *:border-b *:border-(--settings-card-divider) md:grid-cols-2 md:*:odd:border-r">
+        {children}
+      </div>
+    </SurfaceCard>
+  );
+}
+
+/** 与 {@link CapabilityItem} 等高的加载占位。 */
+export function CapabilityItemSkeleton() {
+  return (
+    <div className={cn("flex items-center gap-3", PADDING)}>
+      <Skeleton className="size-10 shrink-0 rounded-xl" />
+      <div className="flex-1 space-y-1.5">
+        <Skeleton className="h-3.5 w-1/2" />
+        <Skeleton className="h-3 w-3/4" />
+      </div>
+      <Skeleton className="h-7 w-14 shrink-0 rounded-full" />
+    </div>
+  );
+}
