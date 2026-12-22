@@ -466,7 +466,7 @@ export const TEAM_IM_CONVERSATIONS: MockConversation[] = [
     id: "im-3",
     title: "客户端架构与插件 SDK",
     sender: "赵越",
-    preview: "FeaturePage 的列宽与 SettingsPage 共用 --settings-content-width，切页不会跳动。",
+    preview: "FeaturePage 的列宽与 SettingsPage 共用 .settings-column，切页不会跳动。",
     time: "昨天",
     messages: [
       {

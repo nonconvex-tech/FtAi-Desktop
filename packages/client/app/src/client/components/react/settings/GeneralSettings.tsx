@@ -8,7 +8,6 @@ import { normalizeTheme } from "@/types/appearance";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
-import { SettingsSegmented } from "./SettingsSegmented";
 import {
   IconDeviceDesktop,
   IconLanguage,
@@ -19,6 +18,7 @@ import { useShell } from "@/composables/react/useShell";
 import { Switch } from "../ui/Switch";
 import { Button } from "../ui/Button";
 import { Notice } from "../ui/Notice";
+import { SegmentedControl } from "../ui/SegmentedControl";
 import { UPSTREAM_SOURCES } from "@/lib/licenses/upstream-sources";
 
 const appearanceOptions = [
@@ -220,7 +220,7 @@ function LicensesDetail({ onBack }: { onBack: () => void }) {
     >
       <SettingsGroup variant="plain">
         <pre
-          className="settings-license-text text-xs font-mono whitespace-pre-wrap [overflow-wrap:anywhere]"
+          className="rounded-2xl border border-(--code-block-border) bg-(--code-block-bg) p-4 font-mono text-xs whitespace-pre-wrap [overflow-wrap:anywhere]"
           aria-label={t("settings.licenses.title")}
         >
           {chunks.slice(0, visibleCount).map((chunk, index) => (
@@ -289,14 +289,15 @@ export function GeneralSettings() {
           title={t("settings.general.appearance.title")}
           description={t("settings.general.appearance.description")}
           action={
-            <SettingsSegmented
+            <SegmentedControl
+              role="radiogroup"
+              equalWidth
               value={theme}
               onValueChange={(value) =>
                 foundation.preferences.setTheme(normalizeTheme(value))
               }
-              options={appearanceOptions}
-              groupLabel={t("settings.general.appearance.title")}
-              messages={messages}
+              options={appearanceOptions.map(({ labelKey, ...option }) => ({ ...option, label: t(labelKey) }))}
+              label={t("settings.general.appearance.title")}
             />
           }
         />
@@ -317,12 +318,13 @@ export function GeneralSettings() {
           title={t("settings.general.language.title")}
           description={t("settings.general.language.description")}
           action={
-            <SettingsSegmented
+            <SegmentedControl
+              role="radiogroup"
+              equalWidth
               value={messages.getSnapshot().preference}
               onValueChange={setLocale}
-              options={languageOptions}
-              groupLabel={t("settings.general.language.title")}
-              messages={messages}
+              options={languageOptions.map(({ labelKey, ...option }) => ({ ...option, label: t(labelKey) }))}
+              label={t("settings.general.language.title")}
             />
           }
         />
@@ -332,14 +334,15 @@ export function GeneralSettings() {
           title={t("settings.general.followUpBehavior.title")}
           description={t("settings.general.followUpBehavior.description")}
           action={
-            <SettingsSegmented
-              messages={messages}
+            <SegmentedControl
+              role="radiogroup"
+              equalWidth
               value={queueMode ? "queue" : "steer"}
               options={["queue", "steer"].map((value) => ({
                 value,
-                labelKey: `settings.general.followUpBehavior.${value}`,
+                label: t(`settings.general.followUpBehavior.${value}`),
               }))}
-              groupLabel={t("settings.general.followUpBehavior.title")}
+              label={t("settings.general.followUpBehavior.title")}
               onValueChange={(value) =>
                 app.workspace.setQueueMode(value === "queue")
               }

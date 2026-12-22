@@ -283,7 +283,7 @@ export function AppShell({ application, features, shell }: { application: ReactA
           不建 container：container-type 自带 layout containment，会让 MCP 表面与面板拖拽柄这些 fixed 后代改以主区为包含块，视口坐标随之错位。 */}
       <main className="app-shell-page-surface app-shell-main-surface app-shell-page-main min-w-0 flex-1 overflow-hidden" data-context-expanded={expanded}>
         {!isMac && toolbar}
-        {settingsOpen && <div className="settings-content text-selectable flex min-h-0 flex-1 flex-col overflow-hidden overscroll-none" key={selectedPage.id + ":" + settingsRevision}>{selectedPage.content}</div>}
+        {settingsOpen && <div className="flex min-h-0 flex-1 flex-col overflow-hidden overscroll-none px-(--settings-content-padding-inline) pt-7 pb-8 text-selectable" key={selectedPage.id + ":" + settingsRevision}>{selectedPage.content}</div>}
         {/* 设置只接管展示：工作区保活隐藏而不是 display:none，隐藏内容同时退出键盘导航。 */}
         <div {...(settingsOpen ? { inert: '' } : {})} className={`react-shell-workspace flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${settingsOpen ? KEEPALIVE_HIDDEN : ''}`}>
           <ImportBanner/><FtshareMigrationBanner/><FeatureSlot host={features} kind="banner" />

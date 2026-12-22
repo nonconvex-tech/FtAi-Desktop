@@ -91,8 +91,8 @@
 
 | 需求场景 | 必须使用 | 禁止写法 |
 |---|---|---|
-| 通用全胶囊分段切换（筛选/周期/Tab） | `SegmentedControl`（应用 `components/react/ui/SegmentedControl` 与 `@ftai/plugin-sdk/app` 均有导出；`size="xs" \| "sm" \| "md"`、`role="group" \| "tablist"`、`equalWidth`） | 手写 `rounded-md bg-muted/60 p-0.5` 方角分段或重复拼接轨道/滑块样式 |
-| 设置页整页 / 分组 / 设置行 / 分段 | `SettingsPage` + `SettingsGroup` + `SettingsRow` + `SettingsSegmented` | 手写 `h2.text-2xl`、`max-w-4xl`、`rounded-surface border bg-card`、`border-t border-border/60` |
+| 通用全胶囊分段切换（筛选/周期/Tab） | `SegmentedControl`（应用 `components/react/ui/SegmentedControl` 与 `@ftai/plugin-sdk/app` 均有导出；`size="xs" \| "sm" \| "md"`、`role="group" \| "radiogroup" \| "tablist"`、`equalWidth`） | 手写 `rounded-md bg-muted/60 p-0.5` 方角分段或重复拼接轨道/滑块样式 |
+| 设置页整页 / 分组 / 设置行 | `SettingsPage` + `SettingsGroup` + `SettingsRow`；行内单选用 `SegmentedControl` 的 `role="radiogroup"` | 手写 `h2.text-2xl`、`max-w-4xl`、`rounded-surface border bg-card`、`border-t border-border/60` |
 | 插件功能页（说明、统计、步骤、亮点） | `@ftai/plugin-sdk/app` 的 `FeaturePage`、`FeatureIntro`、`FeatureStats`、`FeatureTiles`、`FeatureSteps`、`FeatureStatus` | 自造页面头部、白卡内套灰框、把主按钮孤立换行落左下角 |
 | 域 B 表面卡片与对话底部产出卡 | `SurfaceCard`（`variant="section"` 16px 分组卡 + 6% 自动发丝线 / `variant="output"` 14px 对话产出卡；应用与 `@ftai/plugin-sdk/app` 均有导出） | 旧版 `surface-card rounded-surface bg-card` 或 `bg-background`（深色融底）、手写零散卡片边框 |
 | 能力中心主列表与二级详情页 | `CapabilityItem`（单列放进 `SurfaceCard`，双列放进 `CapabilityGrid`）、`Placeholder`；详情页用 `DetailHeader`、`InfoGrid` + `Info`、`DocumentCard`；筛选与搜索用 `FilterPills`、`SearchInput` | 裸露键值对、半透明灰底 README 卡、方角状态标签堆叠 |

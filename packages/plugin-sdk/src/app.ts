@@ -23,7 +23,7 @@ export interface SegmentedControlProps<T extends string = string> {
   options: readonly SegmentedControlOption<T>[]
   label: string
   size?: 'xs' | 'sm' | 'md'
-  role?: 'group' | 'tablist'
+  role?: 'group' | 'radiogroup' | 'tablist'
   equalWidth?: boolean
   disabled?: boolean
   className?: string

@@ -50,7 +50,6 @@ const SETTINGS_PRIMITIVES = new Set([
   "SettingsPage.tsx",
   "SettingsGroup.tsx",
   "SettingsRow.tsx",
-  "SettingsSegmented.tsx",
 ]);
 
 /** 存量文件白名单（仅允许逐项清零，禁止新增） */
@@ -232,7 +231,7 @@ describe("UI 风格规范静态守卫", () => {
     for (const [file, items] of hits) {
       if (!LEGACY_SQUARE_SEGMENTED.has(file)) unexpected.push(...items);
     }
-    expect(unexpected, "请复用 SegmentedControl / SettingsSegmented 等全胶囊分段原语").toEqual([]);
+    expect(unexpected, "请复用 SegmentedControl 全胶囊分段原语").toEqual([]);
 
     const stale = [...LEGACY_SQUARE_SEGMENTED].filter(
       (file) => existsSync(join(ROOT, file)) && !hits.has(file),

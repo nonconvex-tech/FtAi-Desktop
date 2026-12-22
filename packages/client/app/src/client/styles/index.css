@@ -157,9 +157,6 @@
   --panel-divider-width: 1px;
   --panel-divider: var(--border);
   --page-toolbar-divider: var(--border-subtle);
-  --page-heading-gap: 16px;
-  --page-heading-description-gap: 6px;
-  --page-heading-copy-basis: 18rem;
   --tab-strip-height: var(--page-toolbar-control-size);
   /* 标签条对齐 Codex 右栏标签：宽 90–240px、相邻 2px；选中与悬停同一层轻遮罩，不做浮卡、描边与投影。
      顶栏与画布同为主画布底色，窗口栏和页面内工具栏用同一套选中态。 */
@@ -265,51 +262,20 @@
   --chat-summary-bg: #ffffff;
   --chat-summary-shadow: 0 0 0 1px rgb(0 0 0 / 7%), 0 4px 16px rgb(0 0 0 / 5%);
   --chat-summary-divider: rgb(0 0 0 / 6%);
-  /* 设置页：页头、章节、卡片与设置行的统一几何（纯白现代版）。所有设置子页面必须消费这些 token，
-     不在组件里散写列宽、圆角、分隔线和控件宽度——设置页的漂移全部来自这些魔法值
-     被逐页复制后各自演化。
-     颜色：浅色主内容区与卡片严格纯白（#ffffff），靠清晰克制的外框（9.5%）与更轻的内分隔线（6%）建立秩序；
+  /* 设置页、功能页与能力中心的表面色。几何写在组件里。
+     浅色主内容区与卡片严格纯白（#ffffff），靠清晰克制的外框（9.5%）与更轻的内分隔线（6%）建立秩序；
      暗色采用哑光石墨阶梯（页底 #181818 -> 卡片 #1f1f1f -> 描边 10% 白），取值见 .dark 分支。 */
-  --settings-content-width: 46.25rem;
   --settings-content-padding-inline: clamp(1rem, 4vw, 2.5rem);
-  --settings-content-padding-top: 1.75rem;
-  --settings-content-padding-bottom: 2rem;
-  --settings-page-header-gap: 1.375rem;
-  /* 章节之间的间距明显大于章节内部，卡片外的功能名才能读成分组标题而非行标题。 */
-  --settings-group-gap: 1.75rem;
-  --settings-group-header-gap: 0.625rem;
-  --settings-group-title-gap: 0.25rem;
-  --settings-group-description-max-width: 44rem;
   --settings-card-radius: var(--surface-radius);
   --settings-card-bg: #ffffff;
   --settings-card-border: rgb(0 0 0 / 9.5%);
   --settings-card-divider: rgb(0 0 0 / 6%);
-  --settings-form-padding: 1rem;
-  --settings-form-gap: 1rem;
-  --settings-row-min-height: 3.375rem;
-  --settings-row-single-min-height: 2.625rem;
-  --settings-row-padding-block: 0.6875rem;
-  --settings-row-single-padding-block: 0.5rem;
-  --settings-row-padding-inline: 1rem;
-  --settings-row-gap: 1.5rem;
-  --settings-row-title-gap: 0.1875rem;
-  --settings-row-control-gap: 0.5rem;
-  /* 行首图标底座（SettingsRow 的 icon）：边长、与文字的间距和底色。 */
-  --settings-row-icon-size: 1.875rem;
-  --settings-row-icon-gap: 0.75rem;
   --settings-row-icon-bg: rgb(0 0 0 / 5%);
-  /* 右侧控件区基准宽度：同一页里控件类型各不相同（开关、下拉、分段、按钮），
-     给出下限才不会出现宽窄不一的锯齿边。分段控件按内容自然等宽排布。 */
-  --settings-row-control-min-width: 10rem;
-  --settings-segmented-width: auto;
-  --settings-segmented-item-height: 1.625rem;
   /* 轨道与选中段分开成 token：浅色轨道略深半档以托起纯白胶囊滑块；暗色轨道压暗、滑块提亮。 */
   --settings-segmented-track-bg: rgb(0 0 0 / 5.5%);
   --settings-segmented-thumb-bg: #ffffff;
   /* 分段控件选中段的浮起投影：轻轮廓影，兼顾清晰度与纯白极简克制感。 */
   --settings-segmented-thumb-shadow: 0 0 0 0.5px rgb(0 0 0 / 6%), 0 1px 2px rgb(0 0 0 / 8%);
-  /* 整行警示态底色（worktree 需手动处理的条目），配套 .settings-row-attention。 */
-  --settings-row-attention-surface: color-mix(in oklch, var(--warning) 10%, transparent);
   /* 进入二级页的整行悬停底色，配套 .settings-row-link。 */
   --settings-row-hover-surface: rgb(0 0 0 / 3%);
 
@@ -323,12 +289,6 @@
   --settings-active-accent-fg: var(--primary);
   --settings-active-accent-bg: color-mix(in oklch, var(--primary) 9%, transparent);
   --settings-active-accent-border: color-mix(in oklch, var(--primary) 50%, transparent);
-  /* 开源许可全文：只读等宽文本块，配套 .settings-license-text。
-     底色与描边直接复用代码块 token 而不是另写一套等值表面色——两者是同一个视觉语义
-     （等宽只读文本），并存两套必然漂移；又因为被引用的 token 自身已带暗色分支，
-     这里不再重复给暗色取值。 */
-  --settings-license-text-bg: var(--code-block-bg);
-  --settings-license-text-border: var(--code-block-border);
   /* Transcript 活动记录：缩略图条的几何与失败色。 */
   --transcript-thumb-width: 2.25rem;
   --transcript-thumb-height: 1.375rem;
@@ -737,7 +697,6 @@ html.platform-non-macos .app-shell-page-main {
     .overflow-x-auto,
     .overflow-auto,
     [data-scroll-area-viewport],
-    .settings-page-scroll,
     .feature-page,
     .chat-summary-card,
     .chat-turn-rail-list
@@ -1270,49 +1229,6 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 .page-toolbar[data-size="window"] .thread-header-identity[data-project="false"] {
   padding-left: var(--page-toolbar-window-padding-inline);
 }
-.page-heading {
-  display: flex;
-  align-items: flex-start;
-  flex-wrap: wrap;
-  min-width: 0;
-  gap: var(--page-heading-gap);
-}
-.page-heading-leading {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--page-toolbar-tabs-padding-inline);
-  flex: 1 1 var(--page-heading-copy-basis);
-  min-width: 0;
-}
-.page-heading-copy {
-  flex: 1;
-  min-width: 0;
-}
-.page-heading-title-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--page-toolbar-tabs-padding-inline);
-}
-.page-heading-title {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.page-heading-description {
-  margin-top: var(--page-heading-description-gap);
-  overflow-wrap: anywhere;
-}
-.page-heading-metadata {
-  margin-top: var(--page-toolbar-tabs-padding-inline);
-}
-.page-heading-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--page-toolbar-action-gap);
-  max-width: 100%;
-}
-
 .app-shell-main-surface {
   isolation: isolate;
   background-color: var(--color-surface, var(--background));
@@ -1656,59 +1572,13 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   }
 }
 
-/* ── 设置页公共类 ──────────────────────────────────────────────────────────
-   结构与几何集中在这里，组件模板只负责语义与内容。一处定义，各设置子页面共享。 */
+/* ── 设置页与功能页共用的列、卡片和行 ──────────────────────────────────────
+   只留插件还在直接使用的类；页头、分组、分段控件等的取值写在各自组件里。 */
 
-/* 页头与内容共用的居中列：列表页与详情页必须同宽，切换视图时不得出现宽度跳变。 */
 .settings-column {
   margin-inline: auto;
   width: 100%;
-  max-width: var(--settings-content-width);
-}
-
-.settings-page {
-  display: flex;
-  min-height: 0;
-  flex: 1 1 0%;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-/* 设置内容区外框：所有设置子页面共享同一 inset，子页面不得自设 px/py。 */
-.settings-content {
-  padding-inline: var(--settings-content-padding-inline);
-  padding-top: var(--settings-content-padding-top);
-  padding-bottom: var(--settings-content-padding-bottom);
-}
-
-/* 页头固定不滚动；与下方内容的间距由 token 统一，不靠调用方补 margin。 */
-.settings-page-header {
-  flex-shrink: 0;
-  padding-bottom: var(--settings-page-header-gap);
-}
-
-/* 搜索、排序等页级工具条：位于页头之下、卡片之外，同样不滚动。 */
-.settings-page-toolbar {
-  display: flex;
-  flex-shrink: 0;
-  gap: 0.5rem;
-  margin-top: var(--settings-page-header-gap);
-}
-
-.settings-page-scroll {
-  display: flex;
-  min-height: 0;
-  flex: 1 1 0%;
-  flex-direction: column;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
-.settings-page-content {
-  display: flex;
-  flex-direction: column;
-  gap: var(--settings-group-gap);
+  max-width: 46.25rem;
 }
 
 /* 功能页：整页一起滚动；内容列与设置页同宽，从页内进设置再返回时列宽不跳。 */
@@ -1718,42 +1588,13 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding-inline: var(--settings-content-padding-inline);
-  padding-top: var(--settings-content-padding-top);
-  padding-bottom: var(--settings-content-padding-bottom);
+  padding: 1.75rem var(--settings-content-padding-inline) 2rem;
 }
 
 .feature-page-content {
   display: flex;
   flex-direction: column;
-  gap: var(--settings-group-gap);
-}
-
-/* 编辑页底部主操作条：与内容共用居中列，右对齐。 */
-.settings-page-footer {
-  display: flex;
-  flex-shrink: 0;
-  justify-content: flex-end;
-  gap: 0.5rem;
-  padding-top: var(--settings-page-header-gap);
-}
-
-/* 列表尾部操作行：跟在最后一张卡片之后、左对齐的页级动作（市场入口、整页刷新）。 */
-.settings-list-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-/* 功能名在卡片外，卡片内只承载同一功能的设置行。 */
-.settings-group-header {
-  padding-bottom: var(--settings-group-header-gap);
-}
-
-.settings-group-description {
-  margin-top: var(--settings-group-title-gap);
-  max-width: var(--settings-group-description-max-width);
+  gap: 1.75rem;
 }
 
 .settings-card {
@@ -1768,67 +1609,45 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 .settings-card.is-form {
   display: flex;
   flex-direction: column;
-  gap: var(--settings-form-gap);
-  padding: var(--settings-form-padding);
+  gap: 1rem;
+  padding: 1rem;
 }
 
-/* 已有设置行内展开的字段组只补字段间距，行本身负责卡片和内边距。 */
-.settings-form-fields {
-  display: flex;
-  flex-direction: column;
-  gap: var(--settings-form-gap);
-}
-
-/* 卡片内相邻行自动补发丝分隔线。用兄弟选择器而不是让调用方逐行写 border-t：
-   逐行写的写法在 v-if 切换首行时会留下一条悬空分隔线，而且漏写只在视觉上
-   暴露，没有任何机制能拦住。注释节点不是元素，v-if 关掉的行不会占位。 */
+/* 卡片内相邻项自动补发丝分隔线：由容器画，首项怎么增减都不会留下悬空的线。 */
 .settings-card:not(.is-form):not(.settings-model-grid) > * + * {
   border-top: 1px solid var(--settings-card-divider);
 }
 
 .settings-row {
   display: flex;
-  min-height: var(--settings-row-min-height);
+  min-height: 3.5rem;
   align-items: center;
   justify-content: space-between;
-  gap: var(--settings-row-gap);
-  padding-block: var(--settings-row-padding-block);
-  padding-inline: var(--settings-row-padding-inline);
+  gap: 1.5rem;
+  padding: 0.75rem 1rem;
 }
 
-/* 无副标题、无附加内容块的纯单行设置项（如快捷键、代理当前生效）收紧高度，避免列表纵向臃肿。 */
+/* 只有一行标题的设置项（快捷键、代理当前生效）收紧高度。 */
 .settings-row.is-single {
-  min-height: var(--settings-row-single-min-height);
-  padding-block: var(--settings-row-single-padding-block);
+  min-height: 2.625rem;
+  padding-block: 0.5rem;
 }
 
-/* 整行宽内容（列表编辑器等）改为纵向排布：挤在左栏里会被 min-w-0 压成窄柱。 */
+/* 整行宽内容（列表编辑器等）纵向排布，不挤在左栏里。 */
 .settings-row.is-stacked {
   flex-direction: column;
   align-items: stretch;
-  gap: var(--settings-row-padding-block);
+  gap: 0.75rem;
 }
 
-/* 纵向排布时，标题行与右侧控件仍需保持横向对峙关系。 */
-.settings-row-main {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--settings-row-gap);
-}
-
-/* 整行警示态（worktree 需手动处理的条目）。卡片自身无内边距、行铺满卡片宽度，
-   底色天然出血到卡片边缘，不需要负边距抵容器留白——旧的 .surface-card + px-3
-   形态才需要，那段 hack 已随卡片化一并删除。 */
+/* 整行警示态，底色铺满卡片宽度。 */
 .settings-row-attention {
-  background-color: var(--settings-row-attention-surface);
+  background-color: color-mix(in oklch, var(--warning) 10%, transparent);
 }
 
-/* 进入二级页的整行（SettingsRow 的 onOpen）：整行是按钮，悬停底色同警示态一样铺满卡片宽度。
-   只过渡聚焦环，同 soft-ring；聚焦环向内收，免得被卡片的 overflow: hidden 裁掉。 */
+/* 进入二级页的整行（SettingsRow 的 onOpen）。聚焦环向内收并带圆角，免得被卡片裁掉或在首尾行缺角。 */
 .settings-row-link {
   width: 100%;
-  cursor: pointer;
   text-align: start;
   outline: 2px solid transparent;
   outline-offset: -2px;
@@ -1840,51 +1659,29 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 }
 
 .settings-row-link:focus-visible {
-  @apply soft-ring-active;
+  @apply soft-ring-active rounded-xl;
+}
+
+.settings-row-title {
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
 }
 
 .settings-row-description {
-  margin-top: var(--settings-row-title-gap);
+  margin-top: 0.125rem;
 }
 
-/* 行首图标与标题、说明并排，底座见 --settings-row-icon-bg。 */
-.settings-row-leading {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: var(--settings-row-icon-gap);
-}
-
+/* 行首图标底座。 */
 .settings-row-icon {
   display: flex;
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  width: var(--settings-row-icon-size);
-  height: var(--settings-row-icon-size);
+  width: 1.875rem;
+  height: 1.875rem;
   border-radius: var(--radius-md);
   background-color: var(--settings-row-icon-bg);
   color: var(--foreground);
-}
-
-.settings-row-control {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--settings-row-control-gap);
-  min-width: var(--settings-row-control-min-width);
-}
-
-/* 开源许可全文：整页唯一的容器，随页面一起滚动而不是在块内滚动——许可页的形态对齐
-   参考实现（Codex 的「打开源许可证」），一份文档从头读到尾，块内滚动会把声明切成
-   一个需要单独操作的小窗口。字号与字体族由调用方用 text-xs / font-mono 给出，
-   本类只管几何与表面。 */
-.settings-license-text {
-  border: 1px solid var(--settings-license-text-border);
-  border-radius: var(--settings-card-radius);
-  background: var(--settings-license-text-bg);
-  padding: var(--settings-form-padding);
 }
 
 /* 进度条（Progress 组件）。填充比例与语义色由组件写进 --progress-value、--progress-color，颜色缺省为主色。 */
@@ -1935,72 +1732,7 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   }
 }
 
-/* macOS 风格分段控件：全胶囊轨道 + 纯白浮起滑块。
-   改用 inline-grid + minmax(max-content, 1fr)：各段仍严格等宽，同时三段「跟随系统+图标」
-   不再截断，二选一（如跟进行为、下载源）自然收窄而不空拉三项宽轨道。 */
-.settings-segmented {
-  display: inline-grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(max-content, 1fr);
-  flex-shrink: 0;
-  border-radius: 9999px;
-  background: var(--settings-segmented-track-bg);
-  padding: 0.1875rem;
-}
-
-.settings-segmented-item {
-  display: flex;
-  height: var(--settings-segmented-item-height);
-  min-width: 0;
-  align-items: center;
-  justify-content: center;
-  gap: 0.3125rem;
-  border-radius: 9999px;
-  padding-inline: 0.6875rem;
-  font-size: 0.78125rem;
-  line-height: 1;
-  font-weight: 450;
-  white-space: nowrap;
-  color: var(--muted-foreground);
-  transition: color 120ms ease, background-color 140ms ease, box-shadow 140ms ease;
-}
-
-.settings-segmented-item:hover {
-  color: var(--foreground);
-}
-
-.settings-segmented-item.is-selected {
-  background: var(--settings-segmented-thumb-bg);
-  color: var(--foreground);
-  font-weight: 500;
-  box-shadow: var(--settings-segmented-thumb-shadow);
-}
-
-/* ── 设置页、功能页与能力中心共用现代字阶与控件精修（严格限定三类内容域，不影响弹窗与聊天区） ── */
-
-:is(.settings-page, .feature-page, [data-capability-center]) .page-heading-title {
-  font-size: 1.375rem;
-  line-height: 1.875rem;
-  letter-spacing: -0.02em;
-}
-
-:is(.settings-page, .feature-page, [data-capability-center]) .page-heading-description {
-  font-size: 0.8125rem;
-  line-height: 1.25rem;
-}
-
-:is(.settings-page, .feature-page) .settings-group-header h3 {
-  font-size: 0.8125rem;
-  line-height: 1.25rem;
-  font-weight: 600;
-}
-
-:is(.settings-page, .feature-page) .settings-row-title {
-  font-size: 0.84375rem;
-  line-height: 1.25rem;
-}
-
-.settings-page .settings-network-test-bar input:not([type="checkbox"]):not([type="radio"]):not([type="file"]) {
+.settings-network-test-bar input:not([type="checkbox"]):not([type="radio"]):not([type="file"]) {
   flex: 1;
   min-width: 0;
 }
@@ -3245,89 +2977,7 @@ body.change-sidebar-resizing *::after {
   opacity: 0.3;
 }
 
-/* ── 公共高频组合原语（SegmentedControl / SearchInput / SplitButton） ── */
-
-.ui-segmented {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 0.125rem;
-  border-radius: 9999px;
-  background: var(--settings-segmented-track-bg);
-  padding: 0.125rem;
-}
-
-.ui-segmented[data-size="md"] {
-  padding: 0.1875rem;
-}
-
-.ui-segmented[data-equal-width="true"] {
-  display: inline-grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(max-content, 1fr);
-}
-
-.ui-segmented-item {
-  display: inline-flex;
-  min-width: 0;
-  cursor: pointer;
-  align-items: center;
-  justify-content: center;
-  gap: 0.3125rem;
-  border-radius: 9999px;
-  white-space: nowrap;
-  font-weight: 450;
-  line-height: 1;
-  color: var(--muted-foreground);
-  transition: color 120ms ease, background-color 140ms ease, box-shadow 140ms ease;
-}
-
-.ui-segmented[data-size="xs"] .ui-segmented-item {
-  height: 1.375rem;
-  padding-inline: 0.5rem;
-  font-size: var(--text-xs);
-}
-
-.ui-segmented[data-size="xs"] .ui-segmented-item > svg {
-  width: 0.75rem;
-  height: 0.75rem;
-  flex-shrink: 0;
-}
-
-.ui-segmented[data-size="sm"] .ui-segmented-item {
-  height: 1.625rem;
-  padding-inline: 0.625rem;
-  font-size: var(--text-xs);
-}
-
-.ui-segmented[data-size="sm"] .ui-segmented-item > svg,
-.ui-segmented[data-size="md"] .ui-segmented-item > svg {
-  width: 0.875rem;
-  height: 0.875rem;
-  flex-shrink: 0;
-}
-
-.ui-segmented[data-size="md"] .ui-segmented-item {
-  height: 1.75rem;
-  padding-inline: 0.75rem;
-  font-size: 0.78125rem;
-}
-
-.ui-segmented-item:hover:not(:disabled) {
-  color: var(--foreground);
-}
-
-.ui-segmented-item:disabled {
-  cursor: not-allowed;
-  opacity: 0.5;
-}
-
-.ui-segmented-item[data-selected="true"] {
-  background: var(--settings-segmented-thumb-bg);
-  color: var(--foreground);
-  font-weight: 500;
-  box-shadow: var(--settings-segmented-thumb-shadow);
-}
+/* ── 公共高频组合原语（SearchInput / SplitButton） ── */
 
 .ui-search-field {
   position: relative;

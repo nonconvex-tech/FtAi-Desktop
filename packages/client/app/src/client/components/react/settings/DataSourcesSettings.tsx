@@ -563,7 +563,7 @@ export function DataSourcesSettings() {
         </SettingsGroup>
       )}
       <SettingsGroup variant="plain">
-        <div className="settings-list-actions">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             onClick={() => controller.market(true)}
           >

@@ -11,11 +11,11 @@ import type { PluginRegistry } from "@/services/plugin-manager.service";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
-import { SettingsSegmented } from "./SettingsSegmented";
 import { InternalUserMark } from "./AccountSettings";
 import { useInternalNetworkTestUrl } from "@/lib/internal-sso-registry";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
+import { SegmentedControl } from "../ui/SegmentedControl";
 import { Spinner } from "../ui/Spinner";
 import { cn } from "@/lib/utils";
 
@@ -96,18 +96,16 @@ export function NetworkSettings() {
           title={t("settings.network.mode.label")}
           description={t(`settings.network.mode.${form.mode}Hint`)}
           action={
-            <SettingsSegmented
-              messages={messages}
+            <SegmentedControl
+              role="radiogroup"
+              equalWidth
               value={form.mode}
-              onValueChange={(value) => {
-                const mode = PROXY_MODES.find((item) => item === value);
-                if (mode) void controller.mode(mode);
-              }}
+              onValueChange={(mode) => void controller.mode(mode)}
               options={PROXY_MODES.map((value) => ({
                 value,
-                labelKey: `settings.network.mode.${value}`,
+                label: t(`settings.network.mode.${value}`),
               }))}
-              groupLabel={t("settings.network.mode.label")}
+              label={t("settings.network.mode.label")}
             />
           }
         />
@@ -316,26 +314,25 @@ export function PluginRegistryGroup() {
         title={t("settings.network.pluginRegistry.label")}
         description={t("settings.network.pluginRegistry.description")}
         action={
-          <SettingsSegmented
-            messages={messages}
+          <SegmentedControl
+            role="radiogroup"
+            equalWidth
             value={registry}
-            onValueChange={(value) => {
-              const next = PLUGIN_REGISTRIES.find((item) => item === value);
-              if (!next) return;
-              manager
+            onValueChange={(next) =>
+              void manager
                 .setRegistry(next)
                 .catch(() =>
                   app.foundation.notices.showNotice(
                     "error",
                     t("settings.network.pluginRegistry.saveFailed"),
                   ),
-                );
-            }}
+                )
+            }
             options={PLUGIN_REGISTRIES.map((value) => ({
               value,
-              labelKey: `settings.network.pluginRegistry.${value}`,
+              label: t(`settings.network.pluginRegistry.${value}`),
             }))}
-            groupLabel={t("settings.network.pluginRegistry.label")}
+            label={t("settings.network.pluginRegistry.label")}
           />
         }
       />

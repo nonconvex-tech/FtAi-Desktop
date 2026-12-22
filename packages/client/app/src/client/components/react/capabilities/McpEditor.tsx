@@ -450,7 +450,7 @@ export function McpEditor({
               }
               content={
                 advancedOpen ? (
-                  <div className="settings-form-fields">
+                  <div className="flex flex-col gap-4">
                     {draft.transport === "http" ? (
                       <>
                         <Field label={t("settings.mcpEditor.bearerTokenEnv")}>

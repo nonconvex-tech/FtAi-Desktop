@@ -138,7 +138,7 @@ export function ImportSettings() {
               }
             >
               {entry.detail && (
-                <p className="settings-row-description break-all font-mono text-xs text-muted-foreground">
+                <p className="mt-0.5 break-all font-mono text-xs text-muted-foreground">
                   {entry.detail}
                 </p>
               )}

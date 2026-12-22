@@ -264,7 +264,6 @@ export function CapabilityCenter() {
     return (
       <main
         className="relative min-h-0 flex-1 overflow-hidden"
-        data-capability-center=""
       >
         <div className={cn(COLUMN, "h-full pt-8 pb-10 lg:pt-10")}>
           <McpEditor
@@ -298,7 +297,6 @@ export function CapabilityCenter() {
   return (
     <main
       className="relative min-h-0 flex-1 overflow-hidden"
-      data-capability-center=""
     >
       <div className="h-full overflow-y-auto">
         {detail ? (
