@@ -1,9 +1,9 @@
-import { Fragment, memo, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { Fragment, memo, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { useStore } from 'zustand'
 import { mcpAppKey } from '@/stores/react/mcp-apps'
 import { TodoChecklist } from './RunStatus'
 import { McpAppAnchor } from './McpApps'
-import { IconAlertCircle, IconBrowser, IconBulb, IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconDatabase, IconFileSearch, IconFileText, IconFold, IconHandClick, IconListCheck, IconLoader2, IconPencil, IconPlayerStop, IconPlug, IconRobotFace, IconTerminal, IconTerminal2, IconTool, IconWallet, IconWorld, IconWorldSearch, type Icon } from '@tabler/icons-react'
+import { IconAlertCircle, IconBrowser, IconBulb, IconCheck, IconChevronDown, IconCopy, IconDatabase, IconFileSearch, IconFileText, IconFold, IconHandClick, IconListCheck, IconLoader2, IconPencil, IconPlayerStop, IconPlug, IconRobotFace, IconTerminal, IconTerminal2, IconTool, IconWallet, IconWorld, IconWorldSearch, type Icon } from '@tabler/icons-react'
 import type { ChatBlock, ChatItem, ChatErrorInfo, ToolInputStreamState } from '@/types'
 import type { DataSourceCatalogNode } from '@/types/host/data-sources'
 import { formatMcpToolName, toolDisplayTitle, toolDisplayScript } from '@/lib/tool-display-title'
@@ -29,13 +29,15 @@ import { useOptionalShell } from '@/composables/react/useShell'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import { Button } from '../ui/Button'
 import { Badge } from '../ui/Badge'
-import { cn } from '@/lib/utils'
 import { FilePathLabel } from '../panels/FilePathLabel'
+import { cn } from '@/lib/utils'
 import { Markdown, type MarkdownStockCards } from './Markdown'
 import { MessageImage, ToolResultImages, TrajectoryThumbnails } from './Images'
 import { SendFiles } from './SendFiles'
 import { SubAgentCall, SubAgentNote } from './SubAgent'
 import { HandoverRow } from './HandoverRow'
+import { TRANSCRIPT_IMAGE_CLASS, TranscriptCard, TranscriptCardHeader, TranscriptCardLabel, TranscriptCardSection, TranscriptCode, TranscriptCopyButton, TranscriptErrorLabel, TranscriptMoreButton, TranscriptText } from './TranscriptCard'
+import { TranscriptFlow, TranscriptRow, TranscriptRowDetails, TranscriptRowHost, TranscriptRowIcon, TranscriptRowList, TranscriptRowMeta, TranscriptRowTitle, TranscriptRowVerb } from './TranscriptRow'
 import { ToolOutputView, ToolResultView } from './ToolResultView'
 import { parseStructuredToolResult, truncateBrowserDocument, type StructuredToolResult } from '@/lib/tool-result-format'
 import { dedupeTrajectoryImages, legacyReadImagePath, toolTrajectoryImages } from '@/lib/tool-image'
@@ -114,7 +116,7 @@ export function Blocks({ blocks, streaming = false, live = false, cwd, messageId
   const debugMode = useStore(application.foundation.preferences.store, state => state.debugMode)
   // 子 agent 记录只供摘要卡片取名，委派由轨迹里的委派调用表示；未决策的提问由交互浮层承担。
   const visible = groupActivityBlocks(blocks.filter(block => block.type !== 'subagent' && !(block.type === 'userInput' && !block.decided)), { debugMode })
-  return <div className="space-y-3">{visible.map((block, index) => {
+  return <TranscriptFlow>{visible.map((block, index) => {
     if (block.type === 'activityGroup') return <ActivityGroupRow key={block.key} group={block} streaming={streaming} live={live && index === visible.length - 1} debugMode={debugMode} cwd={cwd} sessionId={sessionId} />
     if (block.type === 'text') return <Markdown key={'text:'+(block.itemId ?? index)} source={block.text} cwd={cwd} messageId={messageId} role="assistant" segment={'text:'+(block.itemId ?? index)} className={index === 0 ? HIDE_LEADING_HR : undefined} stockCard={stockCard} stockCardScope={stockCardScope?.(block) ?? block.itemId ?? `text-${index}`} streaming={streaming} />
     if (block.type === 'reasoning') return <Reasoning key={'reasoning:'+(block.itemId ?? index)} block={block} streaming={streaming} cwd={cwd} />
@@ -126,7 +128,7 @@ export function Blocks({ blocks, streaming = false, live = false, cwd, messageId
     if (block.type === 'handback') return <HandoverRow key={'handback:'+block.itemId} id={block.itemId} kind={block.requested ? 'toPlanningRequested' : 'toPlanning'} body={block.text} cwd={cwd} />
     if (block.type === 'subagentNote') return <SubAgentNote key={'subagent-note:'+block.itemId} note={block} sessionId={sessionId} />
     return null
-  })}</div>
+  })}</TranscriptFlow>
 }
 /** 已决策的提问收成一行「模型提问 → 答案」；保密题不回显明文。 */
 function UserInputSummary({ block }: { block: Extract<ChatBlock, { type: 'userInput' }> }) {
@@ -137,13 +139,6 @@ function UserInputSummary({ block }: { block: Extract<ChatBlock, { type: 'userIn
     {block.interrupted ? <IconAlertCircle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" /> : <IconCheck className="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true" />}
     <div className="min-w-0"><span>{t('chat.questions.title')}</span><span className="mx-1 text-tertiary">→</span><span className="text-foreground">{summary}</span></div>
   </div></div>
-}
-/** 对话记录里可点开的行：种类（单条 item / 分组 group）、进行中、失败与展开箭头集中在这里，各行只给内容。 */
-function TranscriptRowButton({ kind, running = false, error = false, open, chevronVisible = false, onClick, children }: { kind: 'item' | 'group'; running?: boolean; error?: boolean; open: boolean; chevronVisible?: boolean; onClick(): void; children: ReactNode }) {
-  return <button type="button" className={cn('transcript-row transcript-row-button', kind === 'group' ? 'transcript-group-row' : 'transcript-item-row', error && 'is-error', running && 'is-running')} aria-expanded={open} onClick={onClick}>
-    {children}
-    <IconChevronRight className={cn('transcript-disclosure', open && 'is-open', chevronVisible && 'is-visible')} aria-hidden="true" />
-  </button>
 }
 /** 展开状态只有一个来源：用户手动操作过就以手动为准，否则跟随调试模式（调试模式默认全部展开）。 */
 function useRowOpen(debugMode: boolean) {
@@ -161,11 +156,11 @@ const Reasoning = memo(function Reasoning({ block, streaming, cwd }: { block: Ex
   }, [active])
   const end = active ? now : block.endedAt, elapsed = end === undefined ? null : Math.max(0, end - block.startedAt)
   const duration = elapsed !== null && elapsed >= DURATION_VISIBLE_MS ? formatDuration(elapsed, messages.locale()) : ''
-  return <div className="min-w-0"><TranscriptRowButton kind="item" running={active} open={open} onClick={() => setOpen(!open)}>
+  return <TranscriptRowHost><TranscriptRow running={active} open={open} onClick={() => setOpen(!open)}>
     <ActivityIcon kind="reasoning" running={active} />
-    <span className="transcript-row-title">{t(active ? 'chat.reasoning.item' : 'chat.reasoning.done')}</span>
-    {duration && <span className="transcript-row-meta">· {duration}</span>}
-  </TranscriptRowButton>{open && <div className="transcript-item-details"><Markdown source={block.text} cwd={cwd} className="transcript-detail-prose text-muted-foreground font-normal" /></div>}</div>
+    <TranscriptRowTitle>{t(active ? 'chat.reasoning.item' : 'chat.reasoning.done')}</TranscriptRowTitle>
+    {duration && <TranscriptRowMeta>· {duration}</TranscriptRowMeta>}
+  </TranscriptRow>{open && <TranscriptRowDetails><Markdown source={block.text} cwd={cwd} className="transcript-detail-prose text-muted-foreground font-normal" /></TranscriptRowDetails>}</TranscriptRowHost>
 })
 
 /** 行首图标按种类统一映射（UI-STYLE-GUIDE「Transcript 活动记录」），各行不另选。 */
@@ -173,10 +168,10 @@ const ACTIVITY_ICONS: Record<ToolActivityKind | 'reasoning', Icon> = {
   edit: IconPencil, read: IconFileText, search: IconFileSearch, command: IconTerminal2, webSearch: IconWorldSearch, webFetch: IconWorld,
   data: IconDatabase, browser: IconBrowser, computer: IconHandClick, mcp: IconPlug, agent: IconRobotFace, tool: IconTool, todo: IconListCheck, compaction: IconFold, reasoning: IconBulb,
 }
-/** 行首的种类图标：运行中换成转圈，被中止的命令换成停止图标；失败标红由行上的 is-error 负责。 */
+/** 行首的种类图标：运行中换成转圈，被中止的命令换成停止图标；失败标红由行的 error 状态负责。 */
 function ActivityIcon({ kind, running = false, aborted = false }: { kind: ToolActivityKind | 'reasoning'; running?: boolean; aborted?: boolean }) {
   const Glyph = running ? IconLoader2 : aborted ? IconPlayerStop : ACTIVITY_ICONS[kind]
-  return <Glyph className={'transcript-row-icon'+(running ? ' animate-spin motion-reduce:animate-none' : '')} data-activity-icon={running ? 'running' : aborted ? 'aborted' : kind} aria-hidden="true" />
+  return <TranscriptRowIcon icon={Glyph} spinning={running} data-activity-icon={running ? 'running' : aborted ? 'aborted' : kind} />
 }
 
 /**
@@ -190,16 +185,16 @@ const ActivityGroupRow = memo(function ActivityGroupRow({ group, streaming, live
   const parts = activitySummary(group.entries)
   const thumbs = useMemo(() => open ? [] : activityEntriesImages(group.entries, cwd), [open, group.entries, cwd])
   const rows: readonly DisplayActivityRow[] = useMemo(() => debugMode ? group.entries : mergeConsecutiveActivityEntries(group.entries), [debugMode, group.entries])
-  return <div className="transcript-row-host" data-activity-group={group.key}>
-    <TranscriptRowButton kind="group" running={live} open={open} onClick={toggle}>
+  return <TranscriptRowHost data-activity-group={group.key}>
+    <TranscriptRow kind="group" running={live} open={open} onClick={toggle}>
       {current ? current.type === 'browserActivity' ? <BrowserRowLabel group={current} running={streaming && browserActivityRunning(current)} />
         : current.type === 'computerActivity' ? <ComputerRowLabel group={current} running={streaming && computerActivityRunning(current)} />
         : <ToolRowLabel item={current.item} cwd={cwd} />
-        : <><ActivityIcon kind={parts[0]?.kind ?? 'tool'} /><span className="transcript-row-title is-sentence">{parts.map(part => activitySummaryText(part, t)).join(t('chat.tool.activity.separator'))}</span></>}
-    </TranscriptRowButton>
+        : <><ActivityIcon kind={parts[0]?.kind ?? 'tool'} /><TranscriptRowTitle sentence>{parts.map(part => activitySummaryText(part, t)).join(t('chat.tool.activity.separator'))}</TranscriptRowTitle></>}
+    </TranscriptRow>
     {!open && thumbs.length > 0 && <TrajectoryThumbnails items={thumbs} />}
-    {open && <div className="transcript-detail-list">{rows.map(entry => <ActivityEntryRow key={displayRowKey(entry)} entry={entry} streaming={streaming} debugMode={debugMode} cwd={cwd} sessionId={sessionId} />)}</div>}
-  </div>
+    {open && <TranscriptRowList>{rows.map(entry => <ActivityEntryRow key={displayRowKey(entry)} entry={entry} streaming={streaming} debugMode={debugMode} cwd={cwd} sessionId={sessionId} />)}</TranscriptRowList>}
+  </TranscriptRowHost>
 }, (prev, next) => prev.streaming === next.streaming && prev.live === next.live && prev.debugMode === next.debugMode && prev.cwd === next.cwd && prev.sessionId === next.sessionId
   && prev.group.key === next.group.key && sameList(prev.group.entries, next.group.entries, sameEntry))
 function displayRowKey(entry: DisplayActivityRow): string {
@@ -225,24 +220,24 @@ function BrowserRowLabel({ group, running }: { group: BrowserActivityGroup; runn
   const { t } = useCoreMessages()
   return <>
     <ActivityIcon kind="browser" running={running} />
-    <span className="transcript-row-title">{t(`chat.tool.browser.${running ? 'using' : 'used'}.${browserActivityBrowser(group)}`)}</span>
-    <span className="transcript-row-meta">· {t('chat.tool.browser.steps', { count: group.items.length }, group.items.length)}</span>
+    <TranscriptRowTitle>{t(`chat.tool.browser.${running ? 'using' : 'used'}.${browserActivityBrowser(group)}`)}</TranscriptRowTitle>
+    <TranscriptRowMeta>· {t('chat.tool.browser.steps', { count: group.items.length }, group.items.length)}</TranscriptRowMeta>
   </>
 }
 const BrowserGroup = memo(function BrowserGroup({ group, streaming, debugMode = false, cwd, sessionId }: { group: BrowserActivityGroup; streaming: boolean; debugMode?: boolean; cwd?: string; sessionId?: string }) {
   const [open, toggle] = useRowOpen(debugMode), running = streaming && browserActivityRunning(group)
   const thumbs = useMemo(() => open ? [] : dedupeTrajectoryImages(group.items.flatMap(item => toolTrajectoryImages(item, cwd))), [open, group.items, cwd])
-  return <div className="transcript-row-host"><TranscriptRowButton kind="group" running={running} open={open} onClick={toggle}>
+  return <TranscriptRowHost><TranscriptRow kind="group" running={running} open={open} onClick={toggle}>
     <BrowserRowLabel group={group} running={running} />
-  </TranscriptRowButton>{!open && thumbs.length > 0 && <TrajectoryThumbnails items={thumbs} />}{open && <div className="transcript-detail-list">{group.items.map(item => <Tool key={item.id} item={item} streaming={streaming} cwd={cwd} sessionId={sessionId} />)}</div>}</div>
+  </TranscriptRow>{!open && thumbs.length > 0 && <TrajectoryThumbnails items={thumbs} />}{open && <TranscriptRowList>{group.items.map(item => <Tool key={item.id} item={item} streaming={streaming} cwd={cwd} sessionId={sessionId} />)}</TranscriptRowList>}</TranscriptRowHost>
 }, (prev, next) => prev.streaming === next.streaming && prev.debugMode === next.debugMode && prev.cwd === next.cwd && prev.sessionId === next.sessionId && sameBrowserGroup(prev.group, next.group))
 
 function ComputerRowLabel({ group, running }: { group: ComputerActivityGroup; running: boolean }) {
   const { t } = useCoreMessages()
   return <>
     <ActivityIcon kind="computer" running={running} />
-    <span className="transcript-row-title">{t(running ? 'chat.tool.computer.using' : 'chat.tool.computer.used')}</span>
-    <span className="transcript-row-meta">· {t('chat.tool.computer.steps', { count: group.items.length }, group.items.length)}</span>
+    <TranscriptRowTitle>{t(running ? 'chat.tool.computer.using' : 'chat.tool.computer.used')}</TranscriptRowTitle>
+    <TranscriptRowMeta>· {t('chat.tool.computer.steps', { count: group.items.length }, group.items.length)}</TranscriptRowMeta>
   </>
 }
 /** 电脑操控步骤子组（与 BrowserGroup 对称）：默认收起并在右侧挂出吸收的临时截图缩略图，展开后缩略图收起并合并连续同类微操。 */
@@ -250,9 +245,9 @@ const ComputerGroup = memo(function ComputerGroup({ group, streaming, debugMode 
   const [open, toggle] = useRowOpen(debugMode), running = streaming && computerActivityRunning(group)
   const thumbs = useMemo(() => open ? [] : dedupeTrajectoryImages(group.allItems.flatMap(item => toolTrajectoryImages(item, cwd))), [open, group.allItems, cwd])
   const rows = useMemo(() => debugMode ? group.items : mergeConsecutiveToolItems(group.items), [debugMode, group.items])
-  return <div className="transcript-row-host" data-computer-group={group.key}><TranscriptRowButton kind="group" running={running} open={open} onClick={toggle}>
+  return <TranscriptRowHost data-computer-group={group.key}><TranscriptRow kind="group" running={running} open={open} onClick={toggle}>
     <ComputerRowLabel group={group} running={running} />
-  </TranscriptRowButton>{!open && thumbs.length > 0 && <TrajectoryThumbnails items={thumbs} />}{open && <div className="transcript-detail-list">{rows.map(row => row.type === 'mergedTools' ? <MergedToolsRow key={row.key} run={row} streaming={streaming} cwd={cwd} sessionId={sessionId} /> : <Tool key={row.id} item={row} streaming={streaming} cwd={cwd} sessionId={sessionId} />)}</div>}</div>
+  </TranscriptRow>{!open && thumbs.length > 0 && <TrajectoryThumbnails items={thumbs} />}{open && <TranscriptRowList>{rows.map(row => row.type === 'mergedTools' ? <MergedToolsRow key={row.key} run={row} streaming={streaming} cwd={cwd} sessionId={sessionId} /> : <Tool key={row.id} item={row} streaming={streaming} cwd={cwd} sessionId={sessionId} />)}</TranscriptRowList>}</TranscriptRowHost>
 }, (prev, next) => prev.streaming === next.streaming && prev.debugMode === next.debugMode && prev.cwd === next.cwd && prev.sessionId === next.sessionId && sameComputerGroup(prev.group, next.group))
 
 /** 连续多次同类型已完成工具调用（如连续多次悬停、读文件）的合并行，点击后再展开逐条详情。 */
@@ -261,14 +256,14 @@ const MergedToolsRow = memo(function MergedToolsRow({ run, streaming, cwd, sessi
   const first = run.items[0]!
   const firstLabel = mergedToolFirstLabel(first, cwd, t)
   const thumbs = useMemo(() => open ? [] : dedupeTrajectoryImages(run.items.flatMap(item => toolTrajectoryImages(item, cwd))), [open, run.items, cwd])
-  return <div className="transcript-row-host" data-merged-tools={run.key}>
-    <TranscriptRowButton kind="item" open={open} onClick={() => setOpen(!open)}>
+  return <TranscriptRowHost data-merged-tools={run.key}>
+    <TranscriptRow open={open} onClick={() => setOpen(!open)}>
       <ActivityIcon kind={run.kind} />
-      <span className="transcript-row-title">{t('chat.tool.merged.summary', { first: firstLabel, count: run.items.length })}</span>
-    </TranscriptRowButton>
+      <TranscriptRowTitle>{t('chat.tool.merged.summary', { first: firstLabel, count: run.items.length })}</TranscriptRowTitle>
+    </TranscriptRow>
     {!open && thumbs.length > 0 && <TrajectoryThumbnails items={thumbs} />}
-    {open && <div className="transcript-detail-list">{run.items.map(item => <Tool key={item.id} item={item} streaming={streaming} cwd={cwd} sessionId={sessionId} />)}</div>}
-  </div>
+    {open && <TranscriptRowList>{run.items.map(item => <Tool key={item.id} item={item} streaming={streaming} cwd={cwd} sessionId={sessionId} />)}</TranscriptRowList>}
+  </TranscriptRowHost>
 }, (prev, next) => prev.streaming === next.streaming && prev.cwd === next.cwd && prev.sessionId === next.sessionId && prev.run.key === next.run.key && sameList(prev.run.items, next.run.items))
 
 function mergedToolFirstLabel(item: ChatItem, cwd: string | undefined, t: (key: string) => string): string {
@@ -337,7 +332,7 @@ const StreamingToolElapsed = memo(function StreamingToolElapsed({ startedAt, fro
   }, [frozen, startedAt])
   const elapsed = Math.max(0, now - startedAt)
   if (elapsed < DURATION_VISIBLE_MS) return null
-  return <span className="transcript-row-meta is-visible tabular-nums">· {formatDuration(elapsed, messages.locale())}</span>
+  return <TranscriptRowMeta visible>· {formatDuration(elapsed, messages.locale())}</TranscriptRowMeta>
 })
 
 /** 流式工具参数的尾部内容只读预览：默认贴底跟随，用户主动向上滚阅时停止拉回底部。 */
@@ -354,12 +349,12 @@ function StreamingInputPreview({ preview, truncated }: { preview: string; trunca
     if (!el) return
     stickBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 24
   }
-  return <div className="transcript-detail-card text-selectable">
-    <section className="transcript-detail-section">
-      <span className="transcript-detail-label">{t(truncated ? 'chat.tool.streamingPreviewTailLabel' : 'chat.tool.streamingPreviewLabel')}</span>
-      <pre ref={preRef} onScroll={onScroll} className="transcript-detail-pre max-h-60 overflow-auto">{preview}</pre>
-    </section>
-  </div>
+  return <TranscriptCard>
+    <TranscriptCardSection>
+      <TranscriptCardLabel>{t(truncated ? 'chat.tool.streamingPreviewTailLabel' : 'chat.tool.streamingPreviewLabel')}</TranscriptCardLabel>
+      <TranscriptCode ref={preRef} onScroll={onScroll} className="max-h-60 overflow-auto">{preview}</TranscriptCode>
+    </TranscriptCardSection>
+  </TranscriptCard>
 }
 
 type ToolProps = { item: ChatItem; streaming?: boolean; cwd?: string; sessionId?: string }
@@ -446,10 +441,10 @@ function useToolRow(item: ChatItem, cwd?: string) {
   const row = <>
     <ActivityIcon kind={toolActivityKind(item)} running={running} aborted={aborted} />
     {/* 有标题时不显示动词前缀，运行、失败与中止只留读屏文字（状态在图标上） */}
-    {title ? (running || failed || aborted) && <span className="sr-only">{verb}</span> : <span className="shrink-0 transcript-row-verb">{verb}</span>}
-    {!title && filePathTool ? <FilePathLabel path={summary} tone="inherit" className="min-w-0" /> : summary && <span className={'transcript-row-title'+(plainSummary ? '' : ' font-mono text-xs')}>{summary}</span>}
-    {lineRange && <span className="transcript-row-meta">{lineRange}</span>}
-    {streamingTokens && <span className="transcript-row-meta is-visible tabular-nums">· {streamingTokens}</span>}
+    {title ? (running || failed || aborted) && <span className="sr-only">{verb}</span> : <TranscriptRowVerb>{verb}</TranscriptRowVerb>}
+    {!title && filePathTool ? <FilePathLabel path={summary} tone="inherit" className="min-w-0" /> : summary && <TranscriptRowTitle code={!plainSummary}>{summary}</TranscriptRowTitle>}
+    {lineRange && <TranscriptRowMeta>{lineRange}</TranscriptRowMeta>}
+    {streamingTokens && <TranscriptRowMeta visible>· {streamingTokens}</TranscriptRowMeta>}
     {streamingInput && <StreamingToolElapsed startedAt={streamingInput.startedAt} frozen={!!streamingInput.frozen} />}
     {ftshareLimit && <span className="shrink-0 text-xs text-warning" data-ftshare-limit={ftshareLimit.kind}>{t('dataSources.ftshareLimit.rowBadge.'+ftshareLimit.kind)}</span>}
     {packName && <Badge>{t('chat.tool.fromPlugin', { name: packName })}</Badge>}
@@ -497,66 +492,66 @@ function ToolCall({ item, streaming = false, cwd, sessionId }: ToolProps) {
   const errorText = item.type === 'contextCompaction' && item.error
     ? [t(chatErrorMessage(item.error).key), errorDiagnostic(item.error, t).details].filter(Boolean).join('\n')
     : 'error' in item && item.error?.message ? t('chat.tool.error', { value: item.error.message }) : ''
-  return <div className="transcript-row-host" data-tool-id={item.id}>
-    {hasDetail ? <TranscriptRowButton kind="item" running={running} error={failed} open={detailOpen} chevronVisible={hasStreamingPreview} onClick={() => appUsable ? application.mcpApps.toggle(appKey) : setOpen(!open)}>{row}</TranscriptRowButton>
-      : <span className={cn('transcript-row transcript-row-static transcript-item-row', failed && 'is-error', running && 'is-running')}>{row}</span>}
+  return <TranscriptRowHost data-tool-id={item.id}>
+    {hasDetail ? <TranscriptRow running={running} error={failed} open={detailOpen} chevronVisible={hasStreamingPreview} onClick={() => appUsable ? application.mcpApps.toggle(appKey) : setOpen(!open)}>{row}</TranscriptRow>
+      : <TranscriptRow running={running} error={failed}>{row}</TranscriptRow>}
     {!detailOpen && thumbs.length > 0 && <TrajectoryThumbnails items={thumbs} />}
     {sessionId && item.type === 'mcpToolCall' && <McpAppAnchor sessionId={sessionId} item={item} active={!streaming} />}
-    {open && hasDetail && <div className="transcript-item-details">
+    {open && hasDetail && <TranscriptRowDetails>
       {hasStreamingPreview ? <StreamingInputPreview preview={streamingPreview} truncated={!!streamingInput?.previewTruncated} /> : <>
-        {titledOperation && <div className="transcript-detail-card text-selectable"><section className="transcript-detail-section"><pre className="transcript-detail-pre">{titledOperation}</pre></section></div>}
+        {titledOperation && <TranscriptCard><TranscriptCardSection><TranscriptCode>{titledOperation}</TranscriptCode></TranscriptCardSection></TranscriptCard>}
         {item.type === 'commandExecution' ? <CommandCard item={item} failed={failed} titled={!!title} />
-          : item.type === 'mcpToolCall' && <div className="transcript-detail-card text-selectable">
-            {argumentsJson && <section className="transcript-detail-section"><span className="transcript-detail-label">{t('chat.tool.argumentsLabel')}</span><pre className="transcript-detail-pre">{argumentsJson}</pre></section>}
-            {resultJson && <section className="transcript-detail-section"><span className="transcript-detail-label">{t('chat.tool.resultLabel')}</span><pre className="transcript-detail-pre">{resultJson}</pre></section>}
-          </div>}
+          : item.type === 'mcpToolCall' && <TranscriptCard>
+            {argumentsJson && <TranscriptCardSection><TranscriptCardLabel>{t('chat.tool.argumentsLabel')}</TranscriptCardLabel><TranscriptCode>{argumentsJson}</TranscriptCode></TranscriptCardSection>}
+            {resultJson && <TranscriptCardSection><TranscriptCardLabel>{t('chat.tool.resultLabel')}</TranscriptCardLabel><TranscriptCode>{resultJson}</TranscriptCode></TranscriptCardSection>}
+          </TranscriptCard>}
         {/* 待办清单与思考一样按自然语言长文的 prose 密度。 */}
         {item.type === 'todoList' ? <div className="transcript-detail-prose"><TodoChecklist todos={item.todos} /></div>
-          : item.type === 'contextCompaction' ? errorText && <p className="transcript-detail-error">{errorText}</p>
+          : item.type === 'contextCompaction' ? errorText && <TranscriptText tone="error">{errorText}</TranscriptText>
           : item.type === 'dynamicToolCall' ? <DynamicResults results={dynamicResults} failed={failed} />
           : item.type === 'toolCall' && dataKind ? <DataResult argumentsJson={argumentsJson} output={item.output ?? ''} error={errorText} />
           // read、web_fetch 与 visualize_read_guide 原本省略超长正文；失败时给出具体原因。
-          : item.type === 'toolCall' && ((title && (read || webFetch)) || readImageFailed || visualizeGuide) && (failed || item.error) ? <p className="transcript-detail-error">{errorText || verb}</p>
+          : item.type === 'toolCall' && ((title && (read || webFetch)) || readImageFailed || visualizeGuide) && (failed || item.error) ? <TranscriptText tone="error">{errorText || verb}</TranscriptText>
           : item.type === 'toolCall' && !webFetch && !visualizeGuide && (!read || canPreviewImageRead) ? imageRead ? <ReadImagePreview path={legacyReadImagePath(item, cwd)} name={summary} />
             : <>
               {item.output && <ToolOutputView output={item.output} failed={failed} />}
-              {errorText && <p className="transcript-detail-error">{errorText}</p>}
-              {!item.output && !errorText && argumentsJson && <div className="transcript-detail-card text-selectable"><section className="transcript-detail-section"><span className="transcript-detail-label">{t('chat.tool.argumentsLabel')}</span><pre className="transcript-detail-pre">{argumentsJson}</pre></section></div>}
+              {errorText && <TranscriptText tone="error">{errorText}</TranscriptText>}
+              {!item.output && !errorText && argumentsJson && <TranscriptCard><TranscriptCardSection><TranscriptCardLabel>{t('chat.tool.argumentsLabel')}</TranscriptCardLabel><TranscriptCode>{argumentsJson}</TranscriptCode></TranscriptCardSection></TranscriptCard>}
             </>
-          : webSearchDetail && <p className="transcript-detail-text">{webSearchDetail}</p>}
+          : webSearchDetail && <TranscriptText>{webSearchDetail}</TranscriptText>}
         {item.type === 'toolCall' && !!item.resultImages?.length && <ToolResultImages images={item.resultImages} />}
       </>}
-    </div>}
-  </div>
+    </TranscriptRowDetails>}
+  </TranscriptRowHost>
 }
-function CommandCopyButton({ copied, title, label, onCopy }: { copied: boolean; title: string; label: string; onCopy(): void }) {
-  return <button type="button" className="transcript-command-copy-btn" title={title} onClick={event => { event.stopPropagation(); onCopy() }}>{copied ? <IconCheck className="size-3 text-success" aria-hidden="true" /> : <IconCopy className="size-3" aria-hidden="true" />}<span>{label}</span></button>
-}
-/** 命令执行的终端卡片：头部 shell、失败标签、耗时与两个复制按钮，内容区是 $ 提示行与输出。 */
+/** 命令执行的终端卡片：顶栏是 shell、失败标签、耗时与两个复制按钮，下面依次是命令与输出。 */
 function CommandCard({ item, failed, titled }: { item: Extract<ChatItem, { type: 'commandExecution' }>; failed: boolean; titled: boolean }) {
   const { t } = useCoreMessages(), command = useClipboard(), output = useClipboard()
   const parsed = parseCommand(item.command), text = item.aggregatedOutput ?? ''
-  return <div className="transcript-command-card">
-    <div className="transcript-command-header">
-      <div className="transcript-command-meta">
-        <IconTerminal className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <span className="transcript-command-shell">{parsed.shell || 'terminal'}</span>
-        {failed && <span className="transcript-status-pill is-error">{t('chat.tool.runFailed')}</span>}
-        {!!item.durationMs && <span className="transcript-command-duration">{formatDurationMs(item.durationMs)}</span>}
+  return <TranscriptCard>
+    <TranscriptCardHeader>
+      <div className="flex min-w-0 items-center gap-1.5">
+        <IconTerminal className="size-3.5 shrink-0" aria-hidden="true" />
+        <span className="font-mono font-medium lowercase">{parsed.shell || 'terminal'}</span>
+        {failed && <TranscriptErrorLabel>{t('chat.tool.runFailed')}</TranscriptErrorLabel>}
+        {!!item.durationMs && <span className="tabular-nums text-tertiary">{formatDurationMs(item.durationMs)}</span>}
       </div>
-      <div className="transcript-command-actions">
-        <CommandCopyButton copied={command.copied} title={t(command.copied ? 'chat.tool.copied' : 'chat.tool.copyCommand')} label={t(command.copied ? 'chat.tool.copied' : 'chat.tool.command')} onCopy={() => { if (parsed.command) void command.copy(parsed.command) }} />
-        {text && <CommandCopyButton copied={output.copied} title={t(output.copied ? 'chat.tool.copied' : 'chat.tool.copyOutput')} label={t(output.copied ? 'chat.tool.copied' : 'chat.tool.output')} onCopy={() => void output.copy(text)} />}
+      <div className="flex shrink-0 items-center">
+        <TranscriptCopyButton copied={command.copied} title={t(command.copied ? 'chat.tool.copied' : 'chat.tool.copyCommand')} onCopy={() => { if (parsed.command) void command.copy(parsed.command) }}>{t(command.copied ? 'chat.tool.copied' : 'chat.tool.command')}</TranscriptCopyButton>
+        {text && <TranscriptCopyButton copied={output.copied} title={t(output.copied ? 'chat.tool.copied' : 'chat.tool.copyOutput')} onCopy={() => void output.copy(text)}>{t(output.copied ? 'chat.tool.copied' : 'chat.tool.output')}</TranscriptCopyButton>}
       </div>
-    </div>
-    <div className="transcript-command-content text-selectable">
-      <div className="transcript-command-prompt-row"><span className="transcript-command-prompt" aria-hidden="true">$</span><span className={'transcript-command-text'+(titled ? ' whitespace-pre-wrap' : '')}>{parsed.command}</span></div>
-      {text ? <div className="transcript-command-output">{text}</div>
-        : <div className={'transcript-command-empty'+(failed ? ' is-error' : '')}><span>{t(failed ? 'chat.tool.runFailed' : 'chat.tool.noOutputSuccess')}</span></div>}
-    </div>
-  </div>
+    </TranscriptCardHeader>
+    <TranscriptCardSection>
+      <div className="flex gap-1.5 font-mono text-xs font-medium leading-5 text-foreground">
+        <span className="shrink-0 select-none! text-tertiary" aria-hidden="true">$</span>
+        <span className={cn('min-w-0 cursor-text [overflow-wrap:anywhere]', titled && 'whitespace-pre-wrap')}>{parsed.command}</span>
+      </div>
+    </TranscriptCardSection>
+    {text ? <TranscriptCardSection className="max-h-96 overflow-y-auto"><TranscriptCode>{text}</TranscriptCode></TranscriptCardSection>
+      : !failed && <TranscriptCardSection><TranscriptText tone="hint">{t('chat.tool.noOutputSuccess')}</TranscriptText></TranscriptCardSection>}
+  </TranscriptCard>
 }
-/** 动态工具只显示结果：每段文字一个限高、框内滚动的等宽框，失败时红框显示原文（含错误码）。 */
+/** 动态工具只显示结果：每段文字一张限高、内部滚动的卡片，失败时描红边并显示原文（含错误码）。 */
 function DynamicResults({ results, failed }: { results: readonly DynamicResult[]; failed: boolean }) {
   const { t, n } = useCoreMessages(), application = useApplication(), drag = useRef<string | null>(null)
   useEffect(() => () => { chatImageDrag.end(drag.current); drag.current = null }, [results])
@@ -565,13 +560,13 @@ function DynamicResults({ results, failed }: { results: readonly DynamicResult[]
   const screenshotName = t('chat.browserScreenshot.alt')
   const screenshots = results.flatMap(result => result.kind === 'screenshot' ? [{ source: result.url, name: screenshotName }] : [])
   let screenshotIndex = 0
-  return <div className="transcript-tool-results">{results.map((result, index) => result.kind === 'text' ? <Fragment key={index}>
+  return <>{results.map((result, index) => result.kind === 'text' ? <Fragment key={index}>
     {!failed && result.parsed ? <ToolResultView parsed={result.parsed} rawText={result.rawText} dataToolResult onOpenLink={openLink} />
-      : <pre data-tool-result="" data-tool-result-error={failed ? '' : undefined} className={'transcript-tool-result'+(failed ? ' is-error' : '')}>{result.text}</pre>}
-    {result.truncated && <p data-tool-result-truncated="" className="transcript-detail-empty">{t('chat.tool.resultTruncated', { count: n(TOOL_RESULT_MAX_CHARS) })}</p>}
+      : <TranscriptCard data-tool-result="" data-tool-result-error={failed ? '' : undefined} error={failed}><TranscriptCardSection className="max-h-80 overflow-y-auto"><TranscriptCode error={failed}>{result.text}</TranscriptCode></TranscriptCardSection></TranscriptCard>}
+    {result.truncated && <TranscriptText data-tool-result-truncated="" tone="hint">{t('chat.tool.resultTruncated', { count: n(TOOL_RESULT_MAX_CHARS) })}</TranscriptText>}
   </Fragment> : result.kind === 'screenshot' ? <MessageImage key={`${index}:${result.url}`} source={result.url} name={screenshotName} title={screenshotName} openLabel={t('chat.browserScreenshot.open')} downloadName="screenshot" gallery={screenshots} index={screenshotIndex++} />
-    : result.kind === 'image' ? <img key={index} data-tool-result-image="" src={result.url} alt={t('chat.tool.resultImageAlt')} className="transcript-tool-result-image" onDragStart={event => { drag.current = chatImageDrag.start(event.nativeEvent, { kind: 'dataUrl', dataUrl: result.url }) }} onDragEnd={() => { chatImageDrag.end(drag.current); drag.current = null }} />
-    : <a key={index} href="#" className="markdown-resource-link markdown-image-remote focus-ring" title={result.href} data-resource-href={result.href} onClick={openLink(result.href)}>{result.text}</a>)}</div>
+    : result.kind === 'image' ? <img key={index} data-tool-result-image="" src={result.url} alt={t('chat.tool.resultImageAlt')} className={TRANSCRIPT_IMAGE_CLASS} onDragStart={event => { drag.current = chatImageDrag.start(event.nativeEvent, { kind: 'dataUrl', dataUrl: result.url }) }} onDragEnd={() => { chatImageDrag.end(drag.current); drag.current = null }} />
+    : <a key={index} href="#" className="markdown-resource-link markdown-image-remote focus-ring" title={result.href} data-resource-href={result.href} onClick={openLink(result.href)}>{result.text}</a>)}</>
 }
 /** 数据源工具：入参是模型构造的查询参数，返回内容是查到的数据或读到的文档。 */
 function DataResult({ argumentsJson, output, error }: { argumentsJson: string; output: string; error: string }) {
@@ -579,15 +574,13 @@ function DataResult({ argumentsJson, output, error }: { argumentsJson: string; o
   const lines = output ? output.split('\n').length : 0, collapsible = lines > RESULT_PREVIEW_LINES || output.length > RESULT_PREVIEW_CHARS
   const head = output.split('\n').slice(0, RESULT_PREVIEW_LINES).join('\n')
   const shown = !collapsible || expanded ? output : head.length > RESULT_PREVIEW_CHARS ? `${head.slice(0, RESULT_PREVIEW_CHARS)}…` : head
-  return <div className="transcript-detail-card text-selectable">
-    {argumentsJson && <section className="transcript-detail-section"><span className="transcript-detail-label">{t('chat.tool.argumentsLabel')}</span><pre className="transcript-detail-pre">{argumentsJson}</pre></section>}
-    {output && <section className="transcript-detail-section"><span className="transcript-detail-label">{t('chat.tool.resultLabel')}</span><pre className="transcript-detail-pre">{shown}</pre>
-      {collapsible && <button type="button" className="focus-ring mt-1 flex items-center gap-1 self-start rounded-sm text-xs text-muted-foreground hover:text-foreground" aria-expanded={expanded} onClick={event => { event.stopPropagation(); setExpanded(!expanded) }}>
-        {t(expanded ? 'chat.tool.data.showLess' : 'chat.tool.data.showAllLines', { count: lines })}<IconChevronDown className={'size-3 transition-transform'+(expanded ? ' rotate-180' : '')} aria-hidden="true" />
-      </button>}
-    </section>}
-    {error && <p className="transcript-detail-error transcript-detail-section">{error}</p>}
-  </div>
+  return <TranscriptCard>
+    {argumentsJson && <TranscriptCardSection><TranscriptCardLabel>{t('chat.tool.argumentsLabel')}</TranscriptCardLabel><TranscriptCode>{argumentsJson}</TranscriptCode></TranscriptCardSection>}
+    {output && <TranscriptCardSection><TranscriptCardLabel>{t('chat.tool.resultLabel')}</TranscriptCardLabel><TranscriptCode>{shown}</TranscriptCode>
+      {collapsible && <TranscriptMoreButton expanded={expanded} onToggle={() => setExpanded(!expanded)}>{t(expanded ? 'chat.tool.data.showLess' : 'chat.tool.data.showAllLines', { count: lines })}</TranscriptMoreButton>}
+    </TranscriptCardSection>}
+    {error && <TranscriptCardSection><TranscriptText tone="error">{error}</TranscriptText></TranscriptCardSection>}
+  </TranscriptCard>
 }
 /** 旧会话图片 read 的按需预览：展开时才读，读到前显示加载文案；可拖进输入框成为原文件的图片附件。 */
 function ReadImagePreview({ path, name }: { path: string | null; name: string }) {
@@ -598,11 +591,11 @@ function ReadImagePreview({ path, name }: { path: string | null; name: string })
     if (path) void application.content.readImage(path).then(url => { if (active) setImage(url ?? null) })
     return () => { active = false; chatImageDrag.end(drag.current); drag.current = null }
   }, [application, path])
-  return <div className="transcript-detail-card max-w-1/2 w-fit self-start">
-    {image === undefined ? <p className="transcript-detail-empty transcript-detail-section">{t('chat.tool.loadingImagePreview')}</p>
+  return <TranscriptCard className="w-fit max-w-1/2 self-start">
+    {image === undefined ? <TranscriptCardSection><TranscriptText tone="hint">{t('chat.tool.loadingImagePreview')}</TranscriptText></TranscriptCardSection>
       : image ? <img src={image} alt={t('chat.tool.imagePreviewAlt', { name })} className="block h-auto max-h-72 max-w-full" onDragStart={event => { drag.current = path ? chatImageDrag.start(event.nativeEvent, { kind: 'path', path }) : null }} onDragEnd={() => { chatImageDrag.end(drag.current); drag.current = null }} />
-      : <p className="transcript-detail-error transcript-detail-section">{t('chat.tool.imagePreviewUnavailable')}</p>}
-  </div>
+      : <TranscriptCardSection><TranscriptText tone="error">{t('chat.tool.imagePreviewUnavailable')}</TranscriptText></TranscriptCardSection>}
+  </TranscriptCard>
 }
 /**
  * 数据工具入参里的 `{ sourceId, nodeId, query }` 解析成「源名 · 条目标题/搜索词」：源名取已安装包的 locales，
