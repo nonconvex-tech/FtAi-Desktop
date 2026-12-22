@@ -51,6 +51,8 @@ fn request(reasoning: bool, effort: Option<&str>) -> Request {
             ],
         },
         reasoning_effort: effort.map(Into::into),
+        service_tier: None,
+        batch_deadline_minutes: None,
         session_id: None,
         max_output_tokens: None,
         temperature: None,

@@ -309,6 +309,7 @@ impl ChatCreate {
                 texts: vec![prompt.to_owned()],
                 attachments: Vec::new(),
                 setup: None,
+                batch_options: None,
                 mode: Mode::Queue,
                 client_time_zone: None,
             },

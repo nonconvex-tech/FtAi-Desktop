@@ -49,6 +49,10 @@ pub struct Request {
     pub model: ModelSpec,
     pub context: Context,
     pub reasoning_effort: Option<String>,
+    /// 交给 FT 感知层的服务档位；普通服务不设置。
+    pub service_tier: Option<String>,
+    /// FT Batch 的最晚完成时间，作为 FT 感知层的请求头发送。
+    pub batch_deadline_minutes: Option<u32>,
     /// 会话 id：Responses 拿它作提示缓存的键（`prompt_cache_key`）与会话亲和的请求头（同 0.12 经 pi-ai 发出的）。
     pub session_id: Option<String>,
     /// 本次调用单独要求的预算（如标题、压缩或子 Agent）。不改动模型目录的默认值和压缩预留。
@@ -150,6 +154,14 @@ fn request_headers(
     }
     for (name, value) in &credentials.headers {
         set(name, value)?;
+    }
+    if request.service_tier.as_deref() == Some("ft_batch")
+        && let Some(minutes) = request
+            .batch_deadline_minutes
+            .filter(|minutes| *minutes > 0)
+    {
+        set("x-ft-batch", "1")?;
+        set("x-ft-batch-deadline-minutes", &minutes.to_string())?;
     }
     Ok(headers)
 }
@@ -339,7 +351,7 @@ mod tests {
 
     #[test]
     fn route_headers_replace_the_defaults() {
-        let request = Request {
+        let mut request = Request {
             provider: "p".into(),
             model: ModelSpec {
                 id: "claude-opus-5-5".into(),
@@ -356,6 +368,8 @@ mod tests {
             },
             context: Context::default(),
             reasoning_effort: Some("high".into()),
+            service_tier: None,
+            batch_deadline_minutes: None,
             session_id: None,
             max_output_tokens: None,
             temperature: None,
@@ -381,7 +395,7 @@ mod tests {
             ErrorCode::InvalidRequest
         );
         // Gemini 使用 x-goog-api-key 鉴权头
-        let mut gemini_request = request;
+        let mut gemini_request = request.clone();
         gemini_request.model.api = ModelApi::GoogleGenerativeAi;
         let gemini_creds = RouteCredentials {
             base_url: "https://generativelanguage.googleapis.com/v1beta".into(),
@@ -393,6 +407,18 @@ mod tests {
         assert_eq!(gemini_headers["x-goog-api-key"], "gkey");
         assert!(gemini_headers.get("authorization").is_none());
         assert!(gemini_headers.get("x-api-key").is_none());
+
+        request.model.api = ModelApi::OpenaiResponses;
+        request.service_tier = Some("ft_batch".into());
+        request.batch_deadline_minutes = Some(60);
+        let batch_credentials = RouteCredentials {
+            base_url: "https://ft.example/v1".into(),
+            api_key: Some("key".into()),
+            headers: Default::default(),
+        };
+        let batch_headers =
+            request_headers(&batch_credentials, &request, &batch_credentials.base_url).unwrap();
+        assert_eq!(batch_headers["x-ft-batch-deadline-minutes"], "60");
     }
 
     #[test]

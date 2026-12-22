@@ -320,6 +320,9 @@ pub(crate) fn body(request: &Request, max_tokens: u32) -> Value {
         "max_tokens": max_tokens,
         "stream": true,
     });
+    if let Some(service_tier) = &request.service_tier {
+        body["service_tier"] = service_tier.clone().into();
+    }
     if !system.is_empty() {
         body["system"] =
             json!([{ "type": "text", "text": system, "cache_control": cache_control() }]);
@@ -791,6 +794,8 @@ mod tests {
             },
             context: crate::context::Context::default(),
             reasoning_effort: effort.map(str::to_owned),
+            service_tier: None,
+            batch_deadline_minutes: None,
             session_id: Some("s1".into()),
             max_output_tokens: None,
             temperature: None,

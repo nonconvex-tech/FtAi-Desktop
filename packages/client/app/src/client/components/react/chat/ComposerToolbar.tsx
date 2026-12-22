@@ -11,6 +11,7 @@ import {
   IconCheck,
   IconChevronDown,
   IconChevronRight,
+  IconClock,
   IconDatabase,
   IconMinus,
   IconPaperclip,
@@ -48,6 +49,7 @@ import type {
   SessionDraft,
 } from '@/types'
 import { Button } from '../ui/Button'
+import { Input } from '../ui/Input'
 import { Switch } from '../ui/Switch'
 import { Spinner } from '../ui/Spinner'
 import { MENU_INDICATOR } from '../ui/menu-styles'
@@ -89,8 +91,8 @@ const permissionIcons = {
   autoReview: IconShieldCheck,
   full: IconShieldExclamation,
 }
-export type ComposerMenu = 'add' | 'model' | 'preset' | 'permission' | null
-export type ComposerToolbarSession = Pick<Session, 'id' | 'pending' | 'ephemeralKind' | 'selectedProviderName' | 'selectedModel' | 'reasoningEffort' | 'permissionMode' | 'dataSourceSelections' | 'webSearchEnabled' | 'device' | 'agentPreset'> & Pick<SessionDraft, 'draftGoal'>
+export type ComposerMenu = 'add' | 'model' | 'preset' | 'permission' | 'batch' | null
+export type ComposerToolbarSession = Pick<Session, 'id' | 'pending' | 'ephemeralKind' | 'selectedProviderName' | 'selectedModel' | 'reasoningEffort' | 'serviceTier' | 'batchDeadlineMinutes' | 'permissionMode' | 'dataSourceSelections' | 'webSearchEnabled' | 'device' | 'agentPreset'> & Pick<SessionDraft, 'draftGoal'>
 
 /** 菜单只消费工具栏字段，正文增量不能反复触发菜单项的文本同步 effect。 */
 export const ComposerToolbar = memo(function ComposerToolbar({
@@ -159,6 +161,15 @@ export const ComposerToolbar = memo(function ComposerToolbar({
     model = provider?.models.find((item) => item.id === selection.model)
   // Orchestrator 项没有可选的推理强度：触发器上不显示强度，菜单直接进模型列表。
   const orchestrator = !!model?.orchestrator
+  const batchAvailable = true
+  const batchEnabled = session.serviceTier === 'ft_batch'
+  const batchDeadlineMinutes = session.batchDeadlineMinutes ?? 60
+  const [customDeadlineDraft, setCustomDeadlineDraft] = useState(String(batchDeadlineMinutes))
+  const [customDeadlineInvalid, setCustomDeadlineInvalid] = useState(false)
+  const [customDeadlineEditing, setCustomDeadlineEditing] = useState(false)
+  const batchDeadlineValue = batchEnabled
+    ? [30, 60, 120].includes(batchDeadlineMinutes) ? String(batchDeadlineMinutes) : 'custom'
+    : undefined
   const subscriptions = useSubscriptionProviders()
   const subscription = provider?.subscription ? subscriptions.find(item => item.provider === provider.name) : undefined
   // 运行中宿主会固定订阅来源。若当前路由已撤下，也不能利用「暂无选择」绕开固定来源。
@@ -315,6 +326,11 @@ export const ComposerToolbar = memo(function ComposerToolbar({
         onOpenChange={(open) => {
           if (open) {
             requestedFocus.current = null
+            if (name === 'batch') {
+              setCustomDeadlineDraft(String(batchDeadlineMinutes))
+              setCustomDeadlineInvalid(false)
+              setCustomDeadlineEditing(batchDeadlineValue === 'custom')
+            }
             // 每次打开都从强度视图开始（Orchestrator 没有强度、目录里一个模型都没有时要说明原因，都从模型列表开始），且不带视图切换动画。
             if (name === 'model') {
               setView(!model || orchestrator ? 'models' : 'effort')
@@ -393,6 +409,18 @@ export const ComposerToolbar = memo(function ComposerToolbar({
       <IconPlus />
     </Button>
   )
+  function updateCustomDeadline(value: string) {
+    const minutes = Number(value.trim())
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 120) {
+      setCustomDeadlineInvalid(true)
+      return
+    }
+    setCustomDeadlineInvalid(false)
+    workspace.updateLocal(session.id, {
+      serviceTier: 'ft_batch',
+      batchDeadlineMinutes: minutes,
+    })
+  }
   return (
     <div className="composer-toolbar flex min-h-8 items-center justify-between gap-2 px-2 pb-2 pt-0.5">
       <div className="flex items-center gap-0.5 text-muted-foreground">
@@ -711,6 +739,84 @@ export const ComposerToolbar = memo(function ComposerToolbar({
           </div>
         )}
         <FeatureComposerToolbar session={session} unsupported={unsupported('pluginTools')} />
+        {batchAvailable && dropdown(
+          'batch',
+          <Button
+            variant={batchEnabled ? 'secondary' : 'ghost'}
+            size="sm"
+            aria-pressed={batchEnabled}
+            aria-label={t(batchEnabled ? 'chat.composer.batchEnabled' : 'chat.composer.batchDisabled')}
+          >
+            <IconClock aria-hidden="true" />
+            <span className="hidden sm:inline">{t('chat.composer.batch')}</span>
+          </Button>,
+          <>
+            <DropdownMenuLabel>{t('chat.composer.batchDeadline')}</DropdownMenuLabel>
+            <DropdownMenuRadioGroup value={batchDeadlineValue}>
+              {[30, 60, 120].map((minutes) => (
+                <DropdownMenuRadioItem
+                  key={minutes}
+                  value={String(minutes)}
+                  onSelect={() => {
+                    setCustomDeadlineEditing(false)
+                    workspace.updateLocal(session.id, {
+                      serviceTier: 'ft_batch',
+                      batchDeadlineMinutes: minutes,
+                    })
+                  }}
+                >
+                  {t('chat.composer.batchDeadlineMinutes', { minutes })}
+                </DropdownMenuRadioItem>
+              ))}
+              <DropdownMenuRadioItem
+                value="custom"
+                onSelect={(event) => {
+                  event.preventDefault()
+                  setCustomDeadlineEditing(true)
+                  updateCustomDeadline(customDeadlineDraft)
+                }}
+              >
+                {t('chat.composer.batchDeadlineCustom')}
+              </DropdownMenuRadioItem>
+            </DropdownMenuRadioGroup>
+            {(customDeadlineEditing || batchDeadlineValue === 'custom') && <div className="space-y-2 px-2 py-1.5">
+              <div className="flex items-center gap-1.5">
+                <Input
+                  type="number"
+                  min={1}
+                  max={120}
+                  step={1}
+                  value={customDeadlineDraft}
+                  aria-label={t('chat.composer.batchDeadlinePrompt')}
+                  onChange={(event) => {
+                    const value = event.target.value
+                    setCustomDeadlineDraft(value)
+                    setCustomDeadlineEditing(true)
+                    updateCustomDeadline(value)
+                  }}
+                  onKeyDown={(event) => {
+                    event.stopPropagation()
+                  }}
+                  className="w-20"
+                  size="sm"
+                />
+                <span className="text-xs text-muted-foreground">min</span>
+              </div>
+              {customDeadlineInvalid && (
+                <div className="text-xs text-destructive">{t('chat.composer.batchDeadlineInvalid')}</div>
+              )}
+            </div>}
+            {batchEnabled && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => workspace.updateLocal(session.id, { serviceTier: undefined })}>
+                  {t('chat.composer.batchDisable')}
+                </DropdownMenuItem>
+              </>
+            )}
+          </>,
+          'w-44',
+        )}
       </div>
       <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
         {showContextUsage && session.ephemeralKind !== 'sideChat' && (

@@ -315,8 +315,11 @@ fn prompt(session_id: &str) -> Prompt {
             permission_preset: "read-only".into(),
             provider: "ftai".into(),
             model: MODEL.into(),
+            service_tier: None,
+            batch_deadline_minutes: None,
             reasoning_effort: Some("medium".into()),
         }),
+        batch_options: None,
         mode: Mode::Queue,
         client_time_zone: Some("Asia/Singapore".into()),
     }
@@ -1289,6 +1292,7 @@ fn follow_up(session_id: &str, request_id: &str, text: &str, mode: Mode) -> Prom
         texts: vec![text.to_owned()],
         attachments: Vec::new(),
         setup: None,
+        batch_options: None,
         mode,
         client_time_zone: None,
     }

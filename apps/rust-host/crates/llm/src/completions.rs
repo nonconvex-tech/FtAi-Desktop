@@ -355,6 +355,9 @@ pub(crate) fn body(request: &Request, max_tokens: u32, base_url: &str) -> Value 
         body["prompt_cache_key"] = key.into();
     }
     body["stream_options"] = json!({ "include_usage": true });
+    if let Some(service_tier) = &request.service_tier {
+        body["service_tier"] = service_tier.clone().into();
+    }
     if compat.supports_store {
         body["store"] = false.into();
     }

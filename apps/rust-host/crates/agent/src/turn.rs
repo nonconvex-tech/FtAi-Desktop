@@ -52,7 +52,7 @@ use ftai_remote::RemoteError;
 use ftai_session::{Event, SurfaceOp, now_millis};
 use futures::future::BoxFuture;
 use futures::{FutureExt, StreamExt};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
@@ -86,7 +86,21 @@ pub struct Setup {
     pub provider: String,
     pub model: String,
     #[serde(default)]
+    pub service_tier: Option<String>,
+    #[serde(default)]
+    pub batch_deadline_minutes: Option<u32>,
+    #[serde(default)]
     pub reasoning_effort: Option<String>,
+}
+
+/// 运行中追加的一条消息自己的 Batch 设置；只在它被认领时写入会话选择。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchOptions {
+    #[serde(default)]
+    pub service_tier: Option<String>,
+    #[serde(default)]
+    pub batch_deadline_minutes: Option<u32>,
 }
 
 /// 发送的方式：排队（`queue`，当前这一轮正常跑完之后单独成一轮）或插话（`steer`，尽快交给模型：打断正在流式输出的回复，
@@ -99,7 +113,7 @@ pub enum Mode {
     Steer,
 }
 
-/// 一次发送。运行中追加的输入（排队、插话）不带设置，用会话当前的模型与权限。
+/// 一次发送。运行中的追加输入可以带自己的设置；设置会随消息排队，认领时才应用。
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Prompt {
@@ -111,6 +125,8 @@ pub struct Prompt {
     pub attachments: Vec<PromptAttachment>,
     #[serde(default)]
     pub setup: Option<Setup>,
+    #[serde(default)]
+    pub batch_options: Option<BatchOptions>,
     #[serde(default)]
     pub mode: Mode,
     /// 界面的时区（IANA 名或 `UTC`），记在消息来源里，时间注入据此给出「浏览器时区」。
@@ -542,6 +558,8 @@ struct Selected {
     route: Resolved,
     effort: Option<String>,
     max_tokens: Option<u32>,
+    service_tier: Option<String>,
+    batch_deadline_minutes: Option<u32>,
 }
 
 /// 系统提示要写的 system/message：会话里还没有时追加（文本为空也写，同 0.12）；有了而文本变了时替换开头那条
@@ -913,6 +931,26 @@ impl Engine {
                     session.claim(target)?
                 }
             };
+            // 运行中的追加输入不能在入队时切换当前请求；等消息真正被认领后再应用它自己的 Batch 设置。
+            if let Some(options) = claimed.iter().rev().find_map(|message| {
+                message["source"]["deferredBatchOptions"]
+                    .as_object()
+                    .and_then(|_| {
+                        serde_json::from_value::<BatchOptions>(
+                            message["source"]["deferredBatchOptions"].clone(),
+                        )
+                        .ok()
+                    })
+            }) {
+                if let Err(error) = self.record_batch_options(
+                    &session,
+                    options.service_tier.as_deref(),
+                    options.batch_deadline_minutes,
+                    false,
+                ) {
+                    break Ending::failed_with("INVALID_REQUEST", format!("{error:#}"));
+                }
+            }
             // 否决时认领的输入已出队却不交给模型（同 0.12 的 preStep）；准备期间取消时放回队列，写进对话之后才算这一轮的
             match runner.pre_assemble(step + 1).await {
                 Some(Ok(())) => {}
@@ -1059,6 +1097,22 @@ impl Engine {
     pub(crate) fn request_proposal(&self, session: &LiveSession) -> LlmCallConfig {
         let state = session.state.lock().unwrap();
         let selection = proposed_selection(&state.events);
+        let service_tier = selection["serviceTier"].as_str().map(str::to_owned);
+        let configured_minutes = selection["batchDeadlineMinutes"]
+            .as_u64()
+            .and_then(|minutes| u32::try_from(minutes).ok());
+        let batch_deadline_minutes = if service_tier.as_deref() == Some("ft_batch") {
+            selection["batchDeadlineAt"]
+                .as_u64()
+                .map(|deadline_at| {
+                    let remaining = deadline_at.saturating_sub(now_millis());
+                    let minutes = remaining.saturating_add(59_999) / 60_000;
+                    u32::try_from(minutes.max(1)).unwrap_or(u32::MAX)
+                })
+                .or(configured_minutes)
+        } else {
+            configured_minutes
+        };
         LlmCallConfig {
             provider: selection["provider"]
                 .as_str()
@@ -1066,6 +1120,8 @@ impl Engine {
                 .to_owned(),
             model: selection["model"].as_str().unwrap_or_default().to_owned(),
             reasoning_effort: selection["reasoningEffort"].as_str().map(str::to_owned),
+            service_tier,
+            batch_deadline_minutes,
             max_tokens: state.max_tokens,
             ..LlmCallConfig::default()
         }
@@ -1090,12 +1146,14 @@ impl Engine {
             route,
             max_tokens: config.max_tokens,
             effort: config.reasoning_effort,
+            service_tier: config.service_tier,
+            batch_deadline_minutes: config.batch_deadline_minutes,
         })
     }
 
     /// 发送时对齐界面给的设置：权限预设（[`Engine::set_permission_preset`]）与模型（[`Engine::select_model`]）。
     pub(crate) fn apply_setup(&self, session: &LiveSession, setup: &Setup) -> anyhow::Result<()> {
-        self.apply_setup_for(session, setup, None)
+        self.apply_setup_for(session, setup, None, true)
     }
 
     fn apply_setup_for(
@@ -1103,6 +1161,7 @@ impl Engine {
         session: &LiveSession,
         setup: &Setup,
         subscription: Option<&Resolved>,
+        reset_batch_deadline: bool,
     ) -> anyhow::Result<()> {
         // 模型不可用时什么都不记；先对齐权限再对齐模型（同 0.12 界面发送前的顺序）
         self.ensure_choice(&setup.provider, &setup.model, subscription)?;
@@ -1113,6 +1172,12 @@ impl Engine {
             &setup.model,
             setup.reasoning_effort.as_deref(),
             subscription,
+        )?;
+        self.record_batch_options(
+            session,
+            setup.service_tier.as_deref(),
+            setup.batch_deadline_minutes,
+            reset_batch_deadline,
         )
     }
 
@@ -1288,6 +1353,50 @@ impl Engine {
         reasoning_effort: Option<&str>,
     ) -> anyhow::Result<Option<Value>> {
         self.record_choice(session, provider, model, reasoning_effort, None)
+    }
+
+    fn record_batch_options(
+        &self,
+        session: &LiveSession,
+        service_tier: Option<&str>,
+        batch_deadline_minutes: Option<u32>,
+        reset_batch_deadline: bool,
+    ) -> anyhow::Result<()> {
+        ensure_ordinary(session)?;
+        self.open_for_writing(session)?;
+        let mut selection = proposed_selection(&session.state.lock().unwrap().events);
+        if !selection.is_object() {
+            return Ok(());
+        }
+        if let Some(service_tier) = service_tier.filter(|value| !value.is_empty()) {
+            selection["serviceTier"] = service_tier.into();
+            let minutes = batch_deadline_minutes
+                .filter(|minutes| *minutes > 0)
+                .unwrap_or(60);
+            if reset_batch_deadline || selection["batchDeadlineAt"].as_u64().is_none() {
+                let deadline_at =
+                    now_millis().saturating_add(u64::from(minutes).saturating_mul(60_000));
+                selection["batchDeadlineAt"] = deadline_at.into();
+                selection["batchDeadlineMinutes"] = minutes.into();
+            }
+        } else if let Some(object) = selection.as_object_mut() {
+            object.remove("serviceTier");
+            object.remove("batchDeadlineMinutes");
+            object.remove("batchDeadlineAt");
+        }
+        let last_selection = session
+            .state
+            .lock()
+            .unwrap()
+            .events
+            .iter()
+            .rev()
+            .find(|event| event.kind == "model/selection")
+            .map(|event| event.data.clone());
+        if last_selection.as_ref() != Some(&selection) {
+            session.record_one(Event::new("model/selection", selection))?;
+        }
+        Ok(())
     }
 
     fn record_choice(
@@ -1702,6 +1811,12 @@ impl Turn<'_> {
         step: u64,
         proposal: &LlmCallConfig,
     ) -> Option<Result<Selected, Ending>> {
+        if batch_deadline_expired(self.session) {
+            return Some(Err(Ending::failed_with(
+                "DEADLINE_EXCEEDED",
+                "the Batch task reached its deadline",
+            )));
+        }
         // 受限请求不能交给插件改写，避免换模型、重放 next() 额外收费，或因账号失效改用另一条路由。
         let pinned = self.session.state.lock().unwrap().subscription.clone();
         if pinned.is_some() || self.engine.routes.is_subscription(&proposal.provider) {
@@ -1870,6 +1985,13 @@ impl Turn<'_> {
                 Attempt::Steered => return Ok(StepOutcome::Continue),
                 Attempt::Failed(error) => error,
             };
+            if selected.service_tier.as_deref() == Some("ft_batch") {
+                // Batch 提交已经产生远端任务，网络断开后重发会创建重复 Batch；失败交给用户手动重试。
+                return Ok(StepOutcome::Done(Ending::failed(
+                    &error,
+                    &selected.route.provider,
+                )));
+            }
             // 图片超过路由的预算：卸载最早的几张后重建再发（0.12 的 `compaction-image-offload` 在 agent/request-error 给出 retry，
             // 不记重试事件）；没有能卸载的就照原样失败
             if let ErrorCode::ImageOffloadRequired(count) = error.code {
@@ -2084,6 +2206,8 @@ impl Turn<'_> {
             context: built,
             reasoning_effort: selected.effort.clone(),
             max_output_tokens: selected.max_tokens,
+            service_tier: selected.service_tier.clone(),
+            batch_deadline_minutes: selected.batch_deadline_minutes,
             session_id: Some(self.session.id.clone()),
             temperature: None,
             stop: Vec::new(),
@@ -2973,9 +3097,21 @@ pub(crate) async fn prompt_from(
         false => Vec::new(),
     }
     .into_iter();
+    let running = session.running();
     if let Some(setup) = &prompt.setup {
         engine.await_routes(Some(&setup.provider)).await;
-        engine.apply_setup_for(&session, setup, subscription.as_deref())?;
+        engine.apply_setup_for(&session, setup, subscription.as_deref(), !running)?;
+    }
+    let defer_batch_options = running && prompt.batch_options.is_some();
+    if let Some(options) = &prompt.batch_options
+        && !defer_batch_options
+    {
+        engine.record_batch_options(
+            &session,
+            options.service_tier.as_deref(),
+            options.batch_deadline_minutes,
+            !running,
+        )?;
     }
     let mut content: Vec<Value> = prompt
         .texts
@@ -2994,9 +3130,16 @@ pub(crate) async fn prompt_from(
     if let Some(zone) = &prompt.client_time_zone {
         source["clientTimeZone"] = zone.clone().into();
     }
+    if defer_batch_options {
+        source["deferredBatchOptions"] = serde_json::to_value(
+            prompt
+                .batch_options
+                .as_ref()
+                .expect("deferred Batch options exist"),
+        )?;
+    }
     let message = json!({ "content": content, "source": source, "role": "user", "id": uuid() });
     // 空闲时新发的消息直接开下一轮，停着的排队消息不抢在它前面（开轮只取插话，见 LiveSession::claim）
-    let running = session.running();
     let target = if running && prompt.mode == Mode::Queue {
         Target::NextTurn
     } else {
@@ -3259,6 +3402,15 @@ pub(crate) fn proposed_selection(events: &[Event]) -> Value {
         })
         .or_else(|| crate::subagent::descriptor_route(events))
         .unwrap_or_default()
+}
+
+fn batch_deadline_expired(session: &LiveSession) -> bool {
+    let state = session.state.lock().unwrap();
+    let selection = proposed_selection(&state.events);
+    selection["serviceTier"].as_str() == Some("ft_batch")
+        && selection["batchDeadlineAt"]
+            .as_u64()
+            .is_some_and(|deadline_at| deadline_at <= now_millis())
 }
 
 /// 取消会话正在运行的这一轮（界面的停止）：闭合自动唤醒闸门，阻止子 Agent 与后台命令结束通知在停后自动拉起新一轮。

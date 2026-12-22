@@ -32,5 +32,7 @@ export function sessionSetupOf(request: ChatRunSetup): NonNullable<PromptRequest
     provider: request.providerName,
     model: request.model,
     ...(request.effort === undefined ? {} : { reasoningEffort: request.effort }),
+    ...(request.serviceTier === undefined ? {} : { serviceTier: request.serviceTier }),
+    ...(request.batchDeadlineMinutes === undefined ? {} : { batchDeadlineMinutes: request.batchDeadlineMinutes }),
   };
 }

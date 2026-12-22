@@ -282,6 +282,10 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
           }
           const { editorContent: _, ...payload } = structuredClone(snapshot.payload)
           await services.chat.submitFollowUp({ sessionId: id, clientUserMessageId, ...payload, content: expand(snapshot.payload.content.trim()),
+            batchOptions: {
+              ...(snapshot.config.serviceTier === undefined ? {} : { serviceTier: snapshot.config.serviceTier }),
+              ...(snapshot.config.batchDeadlineMinutes === undefined ? {} : { batchDeadlineMinutes: snapshot.config.batchDeadlineMinutes }),
+            },
             ...(snapshot.config.delegated ? { delegated: true } : {}) }, submitMode === 'steer' ? 'steer' : 'queue')
           if (!disposed && !message) composer.clearTransferred(snapshot, true)
           return !disposed

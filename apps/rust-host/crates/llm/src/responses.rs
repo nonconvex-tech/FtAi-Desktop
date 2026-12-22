@@ -299,6 +299,9 @@ pub(crate) fn body(request: &Request, max_tokens: u32) -> Value {
         body["prompt_cache_key"] = key.into();
     }
     body["store"] = false.into();
+    if let Some(service_tier) = &request.service_tier {
+        body["service_tier"] = service_tier.clone().into();
+    }
     if compat.supports_max_output_tokens {
         body["max_output_tokens"] = max_tokens.max(MIN_OUTPUT_TOKENS).into();
     }

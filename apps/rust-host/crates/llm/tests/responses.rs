@@ -125,6 +125,8 @@ fn input_matches_pi_ai() {
             ],
         },
         reasoning_effort: Some("medium".into()),
+        service_tier: Some("ft_batch".into()),
+        batch_deadline_minutes: Some(60),
         session_id: Some("session-1".into()),
         max_output_tokens: None,
         temperature: None,
@@ -138,6 +140,7 @@ fn input_matches_pi_ai() {
     assert_eq!(body["input"].to_string(), expected.to_string());
     assert_eq!(body["prompt_cache_key"], "session-1");
     assert_eq!(body["store"], false);
+    assert_eq!(body["service_tier"], "ft_batch");
     assert_eq!(
         body["tools"],
         json!([{ "type": "function", "name": "bash", "description": "Run", "parameters": { "type": "object", "properties": {} }, "strict": false }])
@@ -161,6 +164,7 @@ fn input_matches_pi_ai() {
             "stream",
             "prompt_cache_key",
             "store",
+            "service_tier",
             "max_output_tokens",
             "tools",
             "reasoning",
@@ -182,6 +186,8 @@ fn no_reasoning_parameters_without_efforts() {
             tools: Vec::new(),
         },
         reasoning_effort: Some("medium".into()),
+        service_tier: None,
+        batch_deadline_minutes: None,
         session_id: None,
         max_output_tokens: None,
         temperature: None,
@@ -206,6 +212,8 @@ fn temperature_is_sent_and_stop_is_not() {
             tools: Vec::new(),
         },
         reasoning_effort: None,
+        service_tier: None,
+        batch_deadline_minutes: None,
         session_id: None,
         max_output_tokens: None,
         temperature: Some(0.5),
@@ -230,6 +238,8 @@ fn request() -> Request {
             )],
         },
         reasoning_effort: None,
+        service_tier: None,
+        batch_deadline_minutes: None,
         session_id: Some("session".into()),
         max_output_tokens: Some(4096),
         temperature: Some(0.25),

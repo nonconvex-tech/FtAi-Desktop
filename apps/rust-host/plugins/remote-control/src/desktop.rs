@@ -679,6 +679,7 @@ impl Desktop for EngineDesktop {
                     .collect(),
                 attachments,
                 setup: None,
+                batch_options: None,
                 mode: Mode::Queue,
                 client_time_zone: None,
             },

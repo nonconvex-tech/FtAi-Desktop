@@ -19,7 +19,7 @@ export const SESSION_DRAFT_FIELDS = [
 ] as const satisfies readonly (keyof SessionDraft)[];
 
 /** 挂在会话对象上的本机字段。 */
-const SESSION_FIELDS = ["worktree", "worktreeCreationFailure"] as const satisfies readonly (keyof Session)[];
+const SESSION_FIELDS = ["worktree", "worktreeCreationFailure", "serviceTier", "batchDeadlineMinutes"] as const satisfies readonly (keyof Session)[];
 
 export const SESSION_LOCAL_FIELDS = [...SESSION_DRAFT_FIELDS, ...SESSION_FIELDS] as const;
 

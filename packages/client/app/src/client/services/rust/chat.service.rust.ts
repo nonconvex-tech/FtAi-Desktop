@@ -665,6 +665,7 @@ export const chatServiceRust: ChatService = {
         ...(request.delegated ? { delegated: true } : {}),
         texts,
         ...(attachments.length === 0 ? {} : { attachments }),
+        ...(request.batchOptions === undefined ? {} : { batchOptions: request.batchOptions }),
         mode,
         ...clientTimeZone(),
       } satisfies PromptRequest);

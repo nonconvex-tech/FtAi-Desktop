@@ -92,6 +92,10 @@ export type ChatMessageRequest = {
   providerName: string
   /** 推理强度；只在模型支持这一档时给（见 lib/model-selection.ts 的 supportedEffort）。 */
   effort?: ActiveChatReasoningEffort
+  /** FT 的服务档位；当前 UI 只写 ft_batch。 */
+  serviceTier?: string
+  /** FT Batch 的最晚完成时间（分钟）。 */
+  batchDeadlineMinutes?: number
   /** 会话所属项目；第一次发送时会话建在这个项目里（null 表示不属于任何项目）。 */
   projectId: string | null
   /**
@@ -128,13 +132,17 @@ export interface ChatStreamOptions {
 }
 
 /** 一段运行要用的会话设置：交给宿主运行之前对齐（工作目录、权限预设与模型）。 */
-export type ChatRunSetup = Pick<ChatMessageRequest, "model" | "providerName" | "effort" | "cwd" | "permissionMode">
+export type ChatRunSetup = Pick<ChatMessageRequest, "model" | "providerName" | "effort" | "serviceTier" | "batchDeadlineMinutes" | "cwd" | "permissionMode">
+
+export type ChatBatchOptions = Pick<ChatRunSetup, "serviceTier" | "batchDeadlineMinutes">
 
 /** 会话运行中追加的一条输入（排队或插话），带界面给这条用户消息分配的 id。 */
 export type ChatFollowUpRequest = ChatUserInput & {
   delegated?: boolean
   sessionId: string
   clientUserMessageId: string
+  /** 运行中追加的这条消息自己的 Batch 设置；宿主会等它被认领时再应用。 */
+  batchOptions?: ChatBatchOptions
 }
 
 /** 宿主队列里的一条：排在当前这一轮之后（排队），或等着插进当前这一轮（插话）。 */

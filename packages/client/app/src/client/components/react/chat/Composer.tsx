@@ -160,11 +160,11 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
   const toolbarSession = useMemo<ComposerToolbarSession>(() => ({
     id: session.id, pending: session.pending, ephemeralKind: session.ephemeralKind,
     selectedProviderName: session.selectedProviderName, selectedModel: session.selectedModel,
-    reasoningEffort: session.reasoningEffort, permissionMode: session.permissionMode,
+    reasoningEffort: session.reasoningEffort, serviceTier: session.serviceTier, batchDeadlineMinutes: session.batchDeadlineMinutes, permissionMode: session.permissionMode,
     webSearchEnabled: session.webSearchEnabled, dataSourceSelections: session.dataSourceSelections, draftGoal,
     ...(session.device === undefined ? {} : { device: session.device }),
     ...(session.agentPreset === undefined ? {} : { agentPreset: session.agentPreset }),
-  }), [session.id, session.pending, session.ephemeralKind, session.selectedProviderName, session.selectedModel, session.reasoningEffort, session.permissionMode, session.webSearchEnabled, session.dataSourceSelections, draftGoal, session.device, session.agentPreset])
+  }), [session.id, session.pending, session.ephemeralKind, session.selectedProviderName, session.selectedModel, session.reasoningEffort, session.serviceTier, session.batchDeadlineMinutes, session.permissionMode, session.webSearchEnabled, session.dataSourceSelections, draftGoal, session.device, session.agentPreset])
   const changeMenu = useCallback((value: ComposerMenu) => {
     suggestions.close(); setMenu(value); setMcp(false)
   }, [suggestions.close])

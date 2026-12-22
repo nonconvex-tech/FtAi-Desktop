@@ -114,7 +114,7 @@ export interface ImageAttachment {
  */
 export type PromptAttachment = { type: "file"; receiptId: string } | { type: "image"; mediaType: string; data: string; name?: string };
 
-/** `session.prompt` 的参数：一次发送，发送前要对齐的会话设置随之给出。运行中追加的输入（排队、插话）不带设置，用会话当前的模型与权限。 */
+/** `session.prompt` 的参数：一次发送，发送前要对齐的会话设置随之给出。运行中追加的 Batch 设置随消息排队。 */
 export interface PromptRequest {
   sessionId: string;
   requestId: string;
@@ -128,6 +128,12 @@ export interface PromptRequest {
     provider: string;
     model: string;
     reasoningEffort?: string;
+    serviceTier?: string;
+    batchDeadlineMinutes?: number;
+  };
+  batchOptions?: {
+    serviceTier?: string;
+    batchDeadlineMinutes?: number;
   };
   /** 排队（默认，当前这一轮之后单独成一轮）或插话（当前这一轮的下一步交给模型）。 */
   mode?: "queue" | "steer";

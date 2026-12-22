@@ -200,8 +200,11 @@ impl Harness {
                 permission_preset: "read-only".into(),
                 provider: "ftai".into(),
                 model: MODEL.into(),
+                service_tier: None,
+                batch_deadline_minutes: None,
                 reasoning_effort: None,
             }),
+            batch_options: None,
             mode: Mode::Queue,
             client_time_zone: None,
         }

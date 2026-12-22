@@ -247,8 +247,11 @@ async fn send_prompt(engine: &Arc<Engine>, session_id: &str, request_id: &str, t
             permission_preset: "danger-full-access".into(),
             provider: "ftai".into(),
             model: MODEL.into(),
+            service_tier: None,
+            batch_deadline_minutes: None,
             reasoning_effort: None,
         }),
+        batch_options: None,
         mode: Mode::Queue,
         client_time_zone: None,
     };
