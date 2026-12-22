@@ -35,7 +35,7 @@
 | `Switch` | `md` 20×36（默认，设置行）、`sm` 16×28（菜单与工具条里的行内开关） |
 | `RadioGroup` | 单选组（Radix）：整行可点，左侧圆点，方向键切换 |
 | `Tabs` | 标签切换面板（Radix），自动关联 id 与 aria-controls。只切换筛选、没有面板的用 `SegmentedControl` |
-| `EmptyState` | 列表、页面、搜索没有内容，或整块内容打不开时：图标、一句话标题、可选说明与操作。整块面板用 `fill` 撑满并居中；出错用 `tone="destructive"` |
+| `EmptyState` | 列表、页面、搜索没有内容，或整块内容打不开时：图标、一句话标题、可选说明与操作。整块面板用 `fill` 撑满并居中；出错用 `tone="destructive"`，还没开始用的功能的首屏介绍用 `tone="intro"` |
 | `Placeholder` | 一行灰字的列表空态与失败态，默认带虚线框；侧边树、菜单、浮层里用 `plain`，不带框 |
 | `LoadingRow` | 读取中：转圈加一行灰字；整块面板用 `fill` 撑满并居中 |
 | `Toolbar` + `ToolbarContent` + `ToolbarActions` | 顶栏与面板工具条，`size` 为 `window` / `page`（主页面顶栏，由外壳按平台决定）、`panel`（右侧面板，38px）、`address`（内置浏览器，32px）；主页面顶栏左侧的标题、路径或标签放进 `ToolbarPath` |
@@ -104,7 +104,7 @@
 | 右侧面板的树与文件清单 | `panels/TreeRow`：行用 `TreeRow`（层级 `depth`、选中 `selected`、代码命中行 `dense`），行首用 `FolderMark` / `FileMark`，名字用 `FileName`；悬停浅一档、选中深一档，与侧栏一致 | 逐处手写行高、缩进与选中底色 |
 | 搜索框 / 工具栏检索框 | `SearchInput`（应用与 `@ftai/plugin-sdk/app` 均有导出：`variant="pill"` 域 C 全胶囊软凹槽 / `variant="surface"` 域 B 柔和圆角实体面，内置图标与清空按钮、转发 ref） | 手写 `relative` + 绝对定位 `IconSearch` + 方角线框 `rounded-md` 输入框 |
 | 一体化拆分按钮（文件打开 / 加自选 / 审批） | `SplitButton`（应用与 `@ftai/plugin-sdk/app` 均有导出）包裹两个 `Button`（支持 Tooltip/Dropdown 包装触发器，自动去内圆角与 `-1px` 折叠共享缝） | 手写 `rounded-r-none` / `-ml-px rounded-l-none` 或方角拼接、两半高度不一致 |
-| 通用按钮与图标 | `Button` 四档尺寸 + `@tabler/icons-react`（实心用 `*Filled`，不伪造 `fill`）；说明用的图标直接放：引导与介绍用主色（卡头 20px、居中的首屏 28px），空状态用 `EmptyState` 自带的灰色 | 给图标垫灰底或彩色底块（服务商等品牌标识的统一底座除外）、手写 `<button>` 替代普通按钮、引入 `lucide-react` / `reka-ui` |
+| 通用按钮与图标 | `Button` 四档尺寸 + `@tabler/icons-react`（实心用 `*Filled`，不伪造 `fill`）；说明用的图标直接放：引导与介绍用主色（卡头 20px，居中的首屏用 `EmptyState` 的 `tone="intro"`），弹窗页头传给 `DialogHeader` 的 `icon`，颜色跟随状态，空状态用 `EmptyState` 自带的灰色 | 给图标垫灰底或彩色底块（服务商等品牌标识的统一底座、头像与附件缩略图的占位除外）、手写 `<button>` 替代普通按钮、引入 `lucide-react` / `reka-ui` |
 | 聚焦环、字号与语义色 | `soft-ring focus-visible:soft-ring-active`、标准 Tailwind 档位与语义 token | `text-[Npx]`、`red-500`/`emerald-700` 等调色板色阶、`focus-visible:ring-2`、`ring-offset-*` |
 
 ---

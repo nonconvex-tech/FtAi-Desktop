@@ -36,7 +36,7 @@ import { Button, SettingsPage, useWorkspace } from '@ftai/plugin-sdk/app'
 | `StatusDot` | `tone?`（同上）、`label?` | 6px 状态圆点。有 `label` 时朗读，否则对读屏隐藏 |
 | `Spinner`   | `size?`：`sm`（14px，默认）、`md`（16px）、`label?` | 加载转圈，颜色跟随文字 |
 | `Notice`    | `tone?`：`info`（默认）、`success`、`warning`、`danger`；`title`、`children?`、`action?` | 行内结果与错误提示。`title` 是一句话结论，`children` 是灰色补充说明，`action` 放右侧操作 |
-| `EmptyState` | `icon?`、`title`、`description?`、`action?` | 列表、页面、搜索没有内容时显示。图标传元素，尺寸和颜色由组件决定 |
+| `EmptyState` | `icon?`、`title`、`description?`、`action?`、`fill?`、`tone?` | 列表、页面、搜索没有内容时显示。图标传元素，尺寸和颜色由组件决定。`fill` 撑满所在区域并居中；`tone="destructive"` 用于内容打不开，`tone="intro"` 用于还没开始用的功能的首屏介绍 |
 | `Progress`  | `value?`（0–1）、`tone?`：`primary`（默认）、`warning`、`danger`；`label` | 进度条。不给 `value` 表示进行中但总量未知；用量类指标可传 `role="meter"` |
 | `Skeleton`  | 原生 `div` 属性 | 加载占位条，尺寸由调用方给 |
 
@@ -46,7 +46,7 @@ import { Button, SettingsPage, useWorkspace } from '@ftai/plugin-sdk/app'
 | ------------------- | ----------------------------------------------------- | -------------------------------------------------------------------- |
 | `Dialog`            | `open?`、`onOpenChange?(open)`                        | 弹窗的外层容器                                                       |
 | `DialogContent`     | `size?`：`sm`（384px）、`md`（448px，默认）、`lg`（576px）；`hideClose?`、`onOpenAutoFocus?`、`onCloseAutoFocus?` | 内容区，管理焦点。宽度用 `size`，不写 `max-w-*`。`hideClose` 隐藏关闭按钮，例如提交过程中不允许关闭 |
-| `DialogHeader`      | 原生 `div` 属性                                       | 头部，放置标题和说明                                                 |
+| `DialogHeader`      | `icon?` 和原生 `div` 属性                             | 头部，放置标题和说明。`icon` 是标题左侧的图标，尺寸由组件决定，颜色写在图标上 |
 | `DialogTitle`       | 原生 `h2` 属性                                        | 标题，用于无障碍关联                                                 |
 | `DialogDescription` | 原生 `p` 属性                                         | 说明，屏幕阅读器也会朗读                                             |
 | `DialogFooter`      | 原生 `div` 属性                                       | 底部按钮区                                                           |

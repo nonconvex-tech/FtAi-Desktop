@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { IconCheck, IconChevronDown } from "@tabler/icons-react";
 import { Button } from "./Button";
+import { Placeholder } from "./Placeholder";
 import { SearchInput } from "./SearchInput";
 import {
   DropdownMenu,
@@ -102,9 +103,7 @@ export function SearchMenu({
               </DropdownMenuItem>
             ))
           ) : (
-            <p className="p-3 text-center text-xs text-muted-foreground">
-              {empty}
-            </p>
+            <Placeholder plain>{empty}</Placeholder>
           )}
         </div>
       </DropdownMenuContent>

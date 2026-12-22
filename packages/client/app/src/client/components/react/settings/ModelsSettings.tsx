@@ -939,9 +939,7 @@ function ProviderEditor() {
             )}
           </Placeholder>
         ) : !visible.length ? (
-          <p className="py-4 text-center text-xs text-muted-foreground">
-            {t("settings.providers.discovery.noMatches")}
-          </p>
+          <Placeholder plain>{t("settings.providers.discovery.noMatches")}</Placeholder>
         ) : (
           <div className="divide-y divide-border border-t border-border">
             {visible.map((model) => (

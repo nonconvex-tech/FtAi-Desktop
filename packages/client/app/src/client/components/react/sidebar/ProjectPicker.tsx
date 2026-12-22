@@ -25,6 +25,7 @@ import {
   DropdownMenuSubContent
 } from '../ui/DropdownMenu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
+import { Placeholder } from '../ui/Placeholder'
 import { WorktreeLaunchControls } from './WorktreeLaunchControls'
 import { DeviceTag } from './SidebarParts'
 import { useRemoteDevicesState } from '@/composables/react/useSessionStates'
@@ -158,9 +159,7 @@ export function ProjectPicker({ sessionId }: { sessionId: string }) {
                 )
               })}
               {!filtered.length && (
-                <div className="px-2 py-3 text-center text-xs text-tertiary">
-                  {t('sidebar.noMatchingProjects')}
-                </div>
+                <Placeholder plain>{t('sidebar.noMatchingProjects')}</Placeholder>
               )}
             </div>
             <div className="shrink-0 p-1 pt-0">

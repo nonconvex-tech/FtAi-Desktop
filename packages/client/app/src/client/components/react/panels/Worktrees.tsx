@@ -541,22 +541,15 @@ export function WorktreeHandoff({ sessionId }: { sessionId: string }) {
           onPointerDownOutside={(event) => event.preventDefault()}
           onInteractOutside={(event) => event.preventDefault()}
         >
-          <DialogHeader className="gap-y-3 pr-8">
-            <div className="flex size-10 items-center justify-center text-foreground">
-              {creating ? (
-                <Spinner size="md" />
-              ) : (
-                <IconArrowsLeftRight className="size-5" />
-              )}
-            </div>
-            <DialogTitle className="text-xl">
+          <DialogHeader icon={creating ? <Spinner /> : <IconArrowsLeftRight />}>
+            <DialogTitle>
               {t(
                 mode === "toLocal"
                   ? "worktree.handoff.toLocal.title"
                   : "worktree.handoff.toWorktree.title",
               )}
             </DialogTitle>
-            <DialogDescription className="text-sm leading-6">
+            <DialogDescription>
               {withBranchChip(
                 t(
                   mode === "create"
