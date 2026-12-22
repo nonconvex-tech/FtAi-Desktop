@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from "react";
-import { IconArrowLeft } from "@tabler/icons-react";
+import { useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
+import { IconCircleArrowUp, type TablerIcon } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { capabilityError } from "@/stores/react/capabilities";
@@ -21,10 +21,9 @@ import {
 } from "../ui/Dialog";
 import { Badge, type BadgeTone } from "../ui/Badge";
 import { Button, type ButtonProps } from "../ui/Button";
-import { HoverCard, HoverCardContent, HoverCardTrigger } from "../ui/HoverCard";
 import { Notice } from "../ui/Notice";
-import { PageHeading } from "../ui/PageHeading";
 import { SearchInput } from "../ui/SearchInput";
+import { Spinner } from "../ui/Spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 import {
   resolvePluginFallbackIcon,
@@ -213,7 +212,37 @@ export function CapabilitySearch({
   );
 }
 
-/** 分类/来源/状态筛选标签条：全胶囊形态，与全站纯白现代控件语言一致。 */
+/** 胶囊标签：当前项浅底。顶栏的分区与列表的筛选共用；选中的语义（aria-current、aria-pressed）由调用处给。 */
+export function Pill({
+  selected,
+  count,
+  className,
+  children,
+  ...props
+}: ComponentPropsWithoutRef<"button"> & { selected: boolean; count?: number }) {
+  return (
+    <button
+      type="button"
+      {...props}
+      className={cn(
+        "focus-ring inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm",
+        selected
+          ? "bg-sidebar-row-fill-strong font-medium text-foreground"
+          : "text-muted-foreground hover:bg-sidebar-row-fill hover:text-foreground",
+        className,
+      )}
+    >
+      {children}
+      {count !== undefined && (
+        <span className="text-xs font-normal tabular-nums text-muted-foreground">
+          {count}
+        </span>
+      )}
+    </button>
+  );
+}
+
+/** 分类、来源、状态的筛选条：一次选一个，只过滤下面的列表。 */
 export function FilterPills<T extends string>({
   items,
   value,
@@ -224,38 +253,26 @@ export function FilterPills<T extends string>({
   items: readonly { id: T; label: string; count?: number }[];
   value: NoInfer<T>;
   onChange(value: NoInfer<T>): void;
-  label?: string;
+  label: string;
   className?: string;
 }) {
   return (
     <div
-      role="tablist"
+      role="group"
       aria-label={label}
       className={cn("flex flex-wrap items-center gap-1", className)}
     >
-      {items.map((item) => {
-        const selected = item.id === value;
-        return (
-          <button
-            key={item.id}
-            type="button"
-            role="tab"
-            aria-selected={selected}
-            className={cn(
-              "cap-filter-pill focus-ring",
-              selected && "is-selected",
-            )}
-            onClick={() => onChange(item.id)}
-          >
-            <span>{item.label}</span>
-            {item.count !== undefined && (
-              <span className="text-xs tabular-nums text-muted-foreground">
-                {item.count}
-              </span>
-            )}
-          </button>
-        );
-      })}
+      {items.map((item) => (
+        <Pill
+          key={item.id}
+          selected={item.id === value}
+          aria-pressed={item.id === value}
+          count={item.count}
+          onClick={() => onChange(item.id)}
+        >
+          {item.label}
+        </Pill>
+      ))}
     </div>
   );
 }
@@ -352,39 +369,101 @@ function GlyphBox({
     </div>
   );
 }
-/** 详情页的精炼吸顶标题条（磨砂纯白/深石墨背景与 6% 发丝底线）。 */
-export const STICKY_HEADING = "cap-detail-head";
-
-/**
- * 能力中心详情页统一吸顶卡头：将左对齐「← 返回…」按钮置于标题上方（与设置二级页、设备子页保持一致），
- * 并随吸顶卡头常驻，浏览长 README 或工具列表时也能随时一键回到列表/市场。
- */
-export function CapabilityDetailHeader({
-  backLabel,
-  onBack,
-  ...headingProps
-}: Parameters<typeof PageHeading>[0] & {
-  backLabel: string;
-  onBack(): void;
+/** 列表里一行字的空态与失败态，可带图标和一个操作；整页没有内容时用 EmptyState。 */
+export function Placeholder({
+  icon: Icon,
+  tone = "muted",
+  className,
+  children,
+}: {
+  icon?: TablerIcon;
+  tone?: "muted" | "destructive";
+  className?: string;
+  children: ReactNode;
 }) {
   return (
-    <div className={STICKY_HEADING}>
-      <div className="settings-page-back">
-        <Button
-          variant="ghost"
-          size="xs"
-          className="settings-page-back-button"
-          onClick={onBack}
-        >
-          <IconArrowLeft aria-hidden="true" />
-          <span className="truncate">{backLabel}</span>
-        </Button>
-      </div>
-      <PageHeading {...headingProps} />
+    <div
+      className={cn(
+        "flex min-h-24 items-center justify-center gap-2 rounded-xl border border-dashed border-(--settings-card-border) p-4 text-xs",
+        DESCRIPTION_TONE[tone],
+        className,
+      )}
+    >
+      {Icon && <Icon className="size-4 shrink-0" />}
+      {children}
     </div>
   );
 }
-/** 分区标题：与设置页分组标题同阶（13px 半粗），去掉冗余底部横线。 */
+/** 版本号：列表、悬停浮卡与详情页标题共用。 */
+export function VersionLabel({ version }: { version: string }) {
+  const { t } = useCoreMessages();
+  return (
+    <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
+      {t("settings.pluginManager.version", { version })}
+    </span>
+  );
+}
+const COMMAND =
+  "inline-flex h-5 shrink-0 items-center rounded-full border border-(--settings-card-border) px-2 font-mono text-xs text-muted-foreground";
+
+/** 技能的斜杠命令，描边胶囊：灰底徽标在行悬停时会融进底色。给了 onCopy 就能点，点它只复制，不打开所在的条目。 */
+export function SkillCommand({ name, onCopy }: { name: string; onCopy?(): void }) {
+  const { t } = useCoreMessages();
+  if (!onCopy) return <span className={COMMAND}>/{name}</span>;
+  const label = t("capabilityCenter.skills.copyCommand", { name });
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          className={cn(COMMAND, "focus-ring hover:border-(--settings-control-border-hover) hover:text-foreground")}
+          aria-label={label}
+          onClick={(event) => {
+            event.stopPropagation();
+            onCopy();
+          }}
+        >
+          /{name}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="top">{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+/** 「更新」按钮：列表、详情与全部更新共用；compact 放在条目底部的元信息行里。 */
+export function UpdateButton({
+  compact = false,
+  disabled,
+  onClick,
+  children,
+}: {
+  compact?: boolean;
+  disabled: boolean;
+  onClick(): void;
+  children: ReactNode;
+}) {
+  return (
+    <Button
+      variant="secondary"
+      size={compact ? "xs" : "sm"}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      <IconCircleArrowUp />
+      <span>{children}</span>
+    </Button>
+  );
+}
+/** 安装、更新进行中：不可点，转圈；与 {@link UpdateButton} 同尺寸，状态切换时不跳。 */
+export function PendingButton({ children }: { children: ReactNode }) {
+  return (
+    <Button variant="secondary" size="sm" disabled>
+      <Spinner />
+      {children}
+    </Button>
+  );
+}
+/** 分区标题，与设置页分组标题同一档。 */
 export function SectionTitle({
   title,
   count,
@@ -398,7 +477,7 @@ export function SectionTitle({
 }) {
   return (
     <div className={cn("flex items-center justify-between gap-3", className)}>
-      <h2 className="cap-section-title">
+      <h2 className="text-sm font-semibold text-foreground">
         {title}
         {count !== undefined && (
           <span className="ml-1.5 font-normal tabular-nums text-muted-foreground">
@@ -410,72 +489,12 @@ export function SectionTitle({
     </div>
   );
 }
-const DESCRIPTION_TONE = {
+export const DESCRIPTION_TONE = {
   muted: "text-muted-foreground",
   warning: "text-warning",
   destructive: "text-destructive",
 } satisfies Record<"muted" | "warning" | "destructive", string>;
-
-/**
- * 能力中心条目的完整信息悬浮窗：当列表/网格里的描述被单行截断时，悬停 320ms 后展示完整名称、说明与元信息，
- * 不必逐个点进详情页。包裹整格卡片/整行，保证悬停高亮区域与浮卡触发热区 1:1 一致，无内边距死区。
- */
-export function CapabilityHoverCard({
-  title,
-  badge,
-  description,
-  descriptionTone = "muted",
-  meta,
-  children,
-}: {
-  title: string;
-  badge?: ReactNode;
-  description?: string | null;
-  descriptionTone?: keyof typeof DESCRIPTION_TONE;
-  meta?: readonly (string | undefined | false | null)[];
-  children: ReactNode;
-}) {
-  const cleanMeta = (meta ?? []).filter((item): item is string => Boolean(item));
-  const cleanDesc = description?.trim();
-  if (!cleanDesc && cleanMeta.length === 0) return <>{children}</>;
-  return (
-    <HoverCard openDelay={320} closeDelay={100}>
-      <HoverCardTrigger asChild>{children}</HoverCardTrigger>
-      <HoverCardContent
-        side="top"
-        align="start"
-        sideOffset={8}
-        className="cap-hover-card"
-      >
-        <div className="flex flex-wrap items-baseline gap-1.5">
-          <span className="text-xs font-semibold leading-5 text-foreground">
-            {title}
-          </span>
-          {badge}
-        </div>
-        {cleanDesc && (
-          <p
-            className={cn(
-              "mt-1.5 whitespace-pre-wrap break-words text-xs leading-5",
-              DESCRIPTION_TONE[descriptionTone],
-            )}
-          >
-            {cleanDesc}
-          </p>
-        )}
-        {cleanMeta.length > 0 && (
-          <div className="cap-hover-card-meta tabular-nums">
-            {cleanMeta.map((item, idx) => (
-              <span key={`${item}:${idx}`} className="break-all">
-                {item}
-              </span>
-            ))}
-          </div>
-        )}
-      </HoverCardContent>
-    </HoverCard>
-  );
-}
+export type DescriptionTone = keyof typeof DESCRIPTION_TONE;
 
 /** 只有图标的幽灵按钮，悬停在上方给出与无障碍名称相同的提示。 */
 export function TooltipButton({

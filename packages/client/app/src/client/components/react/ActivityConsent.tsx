@@ -27,8 +27,8 @@ function ActivityDetails() {
     </HoverCardTrigger>
     {/* 读屏说明保留在模态内部，不依赖 Portal 是否已挂载或被隐藏。 */}
     <span id={id} hidden>{sections.map(([label, text]) => `${label}: ${text}`).join(' ')} {t('settings.general.activity.choice')}</span>
-    <HoverCardContent side="top" align="end" sideOffset={8} role="tooltip"
-      className="cap-hover-card window-no-drag-clip pointer-events-auto max-h-(--radix-hover-card-content-available-height) space-y-2 overflow-y-auto overscroll-contain text-xs leading-5">
+    <HoverCardContent side="top" align="end" sideOffset={8} role="tooltip" solid
+      className="pointer-events-auto max-h-(--radix-hover-card-content-available-height) w-84 max-w-(--radix-hover-card-content-available-width) space-y-2 overflow-y-auto overscroll-contain px-4 text-xs leading-5">
       {sections.map(([label, text]) => <div key={label}>
         <p className="font-semibold text-foreground">{label}</p>
         <p className="text-muted-foreground">{text}</p>

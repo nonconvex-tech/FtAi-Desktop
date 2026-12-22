@@ -7,6 +7,7 @@ import { parseNewProviderDetail } from "@/lib/provider-presets";
 import { isSubscriptionDetail, subscriptionDetail, useSubscriptionProviders } from "@/lib/subscription-providers";
 import { resolveDataSourceDisplay } from "@/services/data-sources.service";
 import { COMPUTER_USE_SETTINGS_ID } from "@/stores/react/settings-pages";
+import { Crumb } from "../ui/Crumb";
 import { localizedText, useFeaturePlugin } from "./FeatureDetail";
 import { PERSONALIZATION_DETAILS } from "./PersonalizationSettings";
 
@@ -15,19 +16,6 @@ function Separator() {
     <span aria-hidden className="shrink-0 text-tertiary">
       /
     </span>
-  );
-}
-
-/** 可点击的上级路径。 */
-function Crumb({ onClick, children }: { onClick: () => void; children: string }) {
-  return (
-    <button
-      type="button"
-      className="focus-ring min-w-0 truncate rounded-md text-muted-foreground hover:text-foreground"
-      onClick={onClick}
-    >
-      {children}
-    </button>
   );
 }
 
