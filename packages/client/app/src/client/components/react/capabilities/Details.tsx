@@ -61,13 +61,14 @@ import { StatusDot } from "../ui/StatusDot";
 import { Switch } from "../ui/Switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/Tabs";
 import { Markdown } from "../chat/Markdown";
-import { CapabilityItem, ItemLabel } from "./CapabilityItem";
+import { CardItem, ItemLabel } from "../ui/CardItem";
 import { DetailHeader, DocumentCard, Info, InfoGrid, InfoLink } from "./DetailParts";
+import { Fact, Facts } from "../ui/Facts";
+import { Placeholder } from "../ui/Placeholder";
 import {
   Confirmation,
   Glyph,
   PendingButton,
-  Placeholder,
   SectionTitle,
   SkillCommand,
   TooltipButton,
@@ -169,17 +170,6 @@ function SourceLink({
     >
       <Badge tone="info">{children}</Badge>
     </button>
-  );
-}
-
-/** 技能信息条里的一格：标签在上、值在下。 */
-function SkillFact({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="min-w-0 px-4 py-3 text-xs">
-      <div className="text-muted-foreground">{label}</div>
-      {/* 内边距配负边距，给里面按钮的聚焦环留位置，同 Info。 */}
-      <div className="-mx-1 -mb-1 truncate p-1 font-medium text-foreground">{children}</div>
-    </div>
   );
 }
 
@@ -559,7 +549,7 @@ export function PackDetail({
                     fromPack: true,
                   });
                 return (
-                  <CapabilityItem
+                  <CardItem
                     key={skill.id}
                     label={t("settings.skills.viewDetails", { name: skill.name })}
                     onOpen={open}
@@ -637,7 +627,7 @@ export function PackDetail({
                 const enabled = server.config.enabled !== false,
                   status = mcpStatusDisplay(server, t);
                 return (
-                  <CapabilityItem
+                  <CardItem
                     key={server.name}
                     label={t("settings.mcp.viewDetails", { name: server.name })}
                     onOpen={() =>
@@ -994,18 +984,18 @@ export function SkillDetail({ skill }: { skill: SkillEntry }) {
       )}
 
       <SurfaceCard as="div" className="mt-5">
-        <div className="grid *:border-(--settings-card-divider) max-sm:*:not-first:border-t sm:grid-cols-3 sm:*:not-first:border-l">
-          <SkillFact label={t("capabilityCenter.skills.source")}>
+        <Facts>
+          <Fact label={t("capabilityCenter.skills.source")}>
             {source}
             {origin?.source && ` · ${origin.source}`}
-          </SkillFact>
-          <SkillFact label={t("capabilityCenter.skills.invocation")}>
+          </Fact>
+          <Fact label={t("capabilityCenter.skills.invocation")}>
             {skillInvocationLabel(skill, t)}
-          </SkillFact>
-          <SkillFact label={t("capabilityCenter.skills.location")}>
+          </Fact>
+          <Fact label={t("capabilityCenter.skills.location")}>
             <button
               type="button"
-              className="focus-ring flex max-w-full items-center gap-1 rounded-sm font-mono font-normal hover:text-primary"
+              className="focus-ring flex max-w-full items-center gap-1 rounded-sm font-mono text-xs font-normal hover:text-primary"
               title={skill.path}
               onClick={() =>
                 void copy(skill.path, t("capabilityCenter.skills.pathCopied"))
@@ -1014,8 +1004,8 @@ export function SkillDetail({ skill }: { skill: SkillEntry }) {
               <span className="truncate">{skill.path}</span>
               <IconCopy className="size-3 shrink-0" aria-hidden="true" />
             </button>
-          </SkillFact>
-        </div>
+          </Fact>
+        </Facts>
       </SurfaceCard>
 
       <section className="mt-7">
@@ -1391,7 +1381,7 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
                   {filteredTools.map((tool) => {
                     const approval = approvalBadgeMeta(tool.approvalMode, t);
                     return (
-                      <CapabilityItem
+                      <CardItem
                         key={tool.name}
                         stacked
                         title={tool.title || tool.name}
@@ -1437,7 +1427,7 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
                   address: item.uriTemplate,
                 })),
               ].map((item) => (
-                <CapabilityItem
+                <CardItem
                   key={item.address}
                   leading={
                     <IconPlug className="size-4 shrink-0 text-muted-foreground" />

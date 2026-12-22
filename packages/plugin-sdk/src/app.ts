@@ -23,7 +23,7 @@ export interface SegmentedControlProps<T extends string = string> {
   options: readonly SegmentedControlOption<T>[]
   label: string
   size?: 'xs' | 'sm' | 'md'
-  role?: 'group' | 'tablist'
+  role?: 'group' | 'radiogroup' | 'tablist'
   equalWidth?: boolean
   disabled?: boolean
   className?: string
@@ -40,8 +40,9 @@ export interface SplitButtonProps extends ComponentPropsWithoutRef<'div'> {
   label?: string
 }
 export interface SurfaceCardProps extends ComponentPropsWithoutRef<'div'> {
-  variant?: 'section' | 'output'
-  as?: 'section' | 'div'
+  /** section 是分组卡片，form 是表单卡片，inset 是弹窗里的列表框，output 是对话产出卡；section 与 inset 自动在直接子项之间画分隔线。 */
+  variant?: 'section' | 'form' | 'inset' | 'output'
+  as?: 'section' | 'div' | 'ul'
 }
 export interface SettingsPageProps {
   title: string; description?: ReactNode; back?: boolean; onBack?: () => void
@@ -49,6 +50,8 @@ export interface SettingsPageProps {
 }
 export interface FeaturePageProps {
   title: string; description?: ReactNode; titleSuffix?: ReactNode; actions?: ReactNode
+  /** 页内的二级页传入，在标题左侧显示返回键。 */
+  onBack?: () => void
   onScroll?: UIEventHandler<HTMLDivElement>; children?: ReactNode
 }
 export interface FeatureIntroProps {
@@ -100,6 +103,8 @@ export interface SettingsGroupProps {
 export interface SettingsRowProps {
   title: string; description?: string; truncateTitle?: boolean; titleSuffix?: ReactNode
   action?: ReactNode; content?: ReactNode; children?: ReactNode; className?: string
+  /** 要用户处理的行，整行铺警示底色。 */
+  attention?: boolean
 }
 export interface AppPreferences { get(key: string, fallback: unknown): Promise<unknown>; set(key: string, value: unknown): Promise<void> }
 export interface AppChat {
@@ -332,7 +337,7 @@ export declare const PageHeading: ComponentType<{ title: string; description?: R
 /** 功能页外壳：整页滚动，列宽与设置页相同，页头右侧放设置入口等操作；ref 指向滚动容器。 */
 export declare const FeaturePage: ForwardRefExoticComponent<FeaturePageProps & RefAttributes<HTMLDivElement>>
 
-/** 功能页的图标底座。 */
+/** 功能页卡头的图标：20px 主色图标，不垫底色块。 */
 export declare const FeatureBadge: ComponentType<{ icon: FeatureIcon }>
 
 /** 名字首字的头像，给人、会话、团队和账户；前缀括号不算名字。 */
@@ -371,8 +376,8 @@ export declare const HoverCard: ComponentType<{ open?: boolean; defaultOpen?: bo
 /** 悬停卡片触发区域；asChild 合并到唯一子元素，转发 ref。 */
 export declare const HoverCardTrigger: ForwardRefExoticComponent<ComponentPropsWithoutRef<'a'> & { asChild?: boolean } & RefAttributes<HTMLAnchorElement>>
 
-/** 悬停卡片内容；支持定位（`sideOffset` 默认 6、`collisionPadding` 默认 8）与标准 div props。 */
-export declare const HoverCardContent: ForwardRefExoticComponent<ComponentPropsWithoutRef<'div'> & { side?: 'top' | 'right' | 'bottom' | 'left'; align?: 'start' | 'center' | 'end'; sideOffset?: number; alignOffset?: number; collisionPadding?: number | Partial<Record<'top' | 'right' | 'bottom' | 'left', number>> } & RefAttributes<HTMLDivElement>>
+/** 悬停卡片内容；支持定位（`sideOffset` 默认 6、`collisionPadding` 默认 8）与标准 div props。盖在列表和卡片上时传 `solid`，实心底不透出下面的字。 */
+export declare const HoverCardContent: ForwardRefExoticComponent<ComponentPropsWithoutRef<'div'> & { solid?: boolean; side?: 'top' | 'right' | 'bottom' | 'left'; align?: 'start' | 'center' | 'end'; sideOffset?: number; alignOffset?: number; collisionPadding?: number | Partial<Record<'top' | 'right' | 'bottom' | 'left', number>> } & RefAttributes<HTMLDivElement>>
 
 /** 覆盖式滚动区域：滚动条浮在内容上、指针进入且溢出时显示；其余 div props 落在根上。 */
 export declare const ScrollArea: ForwardRefExoticComponent<ScrollAreaProps & RefAttributes<HTMLDivElement>>

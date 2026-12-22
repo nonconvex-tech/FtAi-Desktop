@@ -24,6 +24,7 @@ import {
   Popover,
   PopoverTrigger,
   PopoverContent,
+  SegmentedControl,
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
@@ -579,32 +580,17 @@ export function createTabs(env: Environment) {
     }, [docs.length, state.active]);
     return (
       <>
-        {/* 分段控件与标签的外观刻意不同：胶囊轨道 + 浮起的选中段（复用设置页分段控件的 token）。
+        {/* 分段控件与标签的外观刻意不同：胶囊轨道 + 浮起的选中段。
             打开个股时不显示选中段——位置由标签条上选中的个股标签表达，两处同时高亮会互相抢；点任一段回到对应列表页。 */}
-        <div
+        <SegmentedControl
           role="radiogroup"
-          aria-label={t("tabs.modules")}
-          className="settings-segmented watchlist-module-segmented window-no-drag shrink-0"
-        >
-          {modules.map((module) => {
-            const selected = state.active === module.id;
-            return (
-              <button
-                key={module.id}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                className={cn(
-                  "settings-segmented-item focus-ring px-3 text-xs",
-                  selected && "is-selected",
-                )}
-                onClick={() => ui.activate(module.id)}
-              >
-                {module.label}
-              </button>
-            );
-          })}
-        </div>
+          size="sm"
+          className="window-no-drag h-(--tab-strip-height)"
+          label={t("tabs.modules")}
+          value={state.active}
+          onValueChange={(id) => ui.activate(id)}
+          options={modules.map((module) => ({ value: module.id, label: module.label }))}
+        />
         {docs.length > 0 && (
           <div aria-hidden className="mx-1 h-4 w-px shrink-0 bg-border" />
         )}

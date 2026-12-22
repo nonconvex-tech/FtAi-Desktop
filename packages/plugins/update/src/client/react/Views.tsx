@@ -147,7 +147,7 @@ export function createViews(runtime: Updater, messages: MessageScope) {
           : statusDescription(state, t)
       return <SettingsPage title={t('settings.title')} description={t('settings.description')}>
         <SettingsGroup>
-          <SettingsRow title={title} description={description} className={status === 'error' ? 'settings-row-attention' : ''} action={settingsAction(state, progress, scope)}
+          <SettingsRow title={title} description={description} attention={status === 'error'} action={settingsAction(state, progress, scope)}
             content={status === 'downloading' ? <UpdateProgressBar label={title} progress={progress} /> : undefined} />
           {/* 覆写 --chat-font-size 而不是写 text-xs：Markdown 的标题与间距都由它推算，要一起缩小。 */}
           {notes && <SettingsRow title={t('releaseNotes')} content={<MarkdownView source={notes} allowRemoteImages className="[--chat-font-size:var(--text-xs)]" />} />}

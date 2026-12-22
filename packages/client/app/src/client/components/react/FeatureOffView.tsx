@@ -10,7 +10,7 @@ import type { FeaturePlugin } from "@/services/plugin-manager.service";
 import { InternalUserMark } from "./settings/AccountSettings";
 import { localized, localizedText, useFeaturePlugin } from "./settings/FeatureDetail";
 import { Button } from "./ui/Button";
-import { FeatureBadge, FeaturePage } from "./ui/FeaturePage";
+import { FeatureOffCard, FeaturePage } from "./ui/FeaturePage";
 
 /**
  * 一方功能关着时的功能页。插件常驻，「更多」里的入口还在，页面由应用照包里的显示信息画：
@@ -51,14 +51,11 @@ function FeatureOff({ plugin, registration }: { plugin: FeaturePlugin; registrat
         ) : undefined
       }
     >
-      <section className="settings-card">
-        <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
-          <div className="flex min-w-0 flex-1 basis-60 items-center gap-3">
-            {Icon ? <FeatureBadge icon={Icon} /> : null}
-            <p className="settings-row-title min-w-0 flex-1 font-medium text-foreground">
-              {localizedText(plugin.description, locale())}
-            </p>
-          </div>
+      <FeatureOffCard
+        icon={Icon}
+        description={localizedText(plugin.description, locale())}
+        notice={notice}
+        action={
           <Button
             disabled={busy}
             aria-label={t("settings.features.offPage.actionLabel", { name: title })}
@@ -66,17 +63,8 @@ function FeatureOff({ plugin, registration }: { plugin: FeaturePlugin; registrat
           >
             {t("settings.features.offPage.action")}
           </Button>
-        </div>
-        {notice.length ? (
-          <div className="px-5 py-4">
-            <ul className="list-disc space-y-2 pl-5 text-xs leading-5 text-muted-foreground">
-              {notice.map((point) => (
-                <li key={point}>{point}</li>
-              ))}
-            </ul>
-          </div>
-        ) : null}
-      </section>
+        }
+      />
     </FeaturePage>
   );
 }

@@ -29,7 +29,9 @@ declare module "vitest" {
  * 11. 核心视觉域 `:root` 字面量颜色 token 必须成对提供 `.dark` 覆盖，防止暗黑融底；
  * 12. 禁止 `cursor-pointer` / `cursor-not-allowed`：原生应用一律箭头光标，写了也会被全局规则压住而不生效；
  * 13. 聚焦环（`focus-ring` / `soft-ring`）不得与 `outline-none` 写在同一个 class 串里：后者排在后面，会把聚焦环关掉；
- * 14. 禁止 `text-2xs` / `text-3xs`：字号最小一档是 `text-xs`，未定义的档位不生成样式，会悄悄继承父级字号。
+ * 14. 禁止 `text-2xs` / `text-3xs`：字号最小一档是 `text-xs`，未定义的档位不生成样式，会悄悄继承父级字号；
+ * 15. 禁止再写已撤掉的 `settings-card`、`settings-row`、`feature-*` 等类名：样式表里已没有它们，写了不生成样式，改用 SurfaceCard、
+ *     SettingsRow、RowFrame 与 Feature* 组件。
  *
  * 历史存量登记在 `LEGACY_*` 白名单，只许缩减、不许新增；清零后应从清单中移除。
  */
@@ -50,7 +52,6 @@ const SETTINGS_PRIMITIVES = new Set([
   "SettingsPage.tsx",
   "SettingsGroup.tsx",
   "SettingsRow.tsx",
-  "SettingsSegmented.tsx",
 ]);
 
 /** 存量文件白名单（仅允许逐项清零，禁止新增） */
@@ -183,6 +184,14 @@ describe("UI 风格规范静态守卫", () => {
     expect([...hits.values()].flat()).toEqual([]);
   });
 
+  it("禁止再写已撤掉的设置页与功能页类名，改用对应组件", () => {
+    const hits = scanPattern(
+      uiFiles,
+      /(?<![\w-])(?:settings-(?:card|column|row(?:-[a-z]+)*)|feature-(?:page(?:-content)?|badge|monogram|device-glyph|stats?|stat-btn|step-num|tiles?|subhead|hover-card|hover-trigger|conv-trigger|modal-(?:list|search))|server-setup-(?:keepalive|cmd|pair|step-dot))(?![\w-])/g,
+    );
+    expect([...hits.values()].flat()).toEqual([]);
+  });
+
   it("禁止重新引入 lucide-react 或 reka-ui", () => {
     const clientFiles = [
       ...walkTsFiles(APP_CLIENT_DIR),
@@ -232,7 +241,7 @@ describe("UI 风格规范静态守卫", () => {
     for (const [file, items] of hits) {
       if (!LEGACY_SQUARE_SEGMENTED.has(file)) unexpected.push(...items);
     }
-    expect(unexpected, "请复用 SegmentedControl / SettingsSegmented 等全胶囊分段原语").toEqual([]);
+    expect(unexpected, "请复用 SegmentedControl 全胶囊分段原语").toEqual([]);
 
     const stale = [...LEGACY_SQUARE_SEGMENTED].filter(
       (file) => existsSync(join(ROOT, file)) && !hits.has(file),

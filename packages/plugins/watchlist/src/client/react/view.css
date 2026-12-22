@@ -119,13 +119,6 @@
   box-shadow: var(--watchlist-chart-pane-selected-shadow);
 }
 
-/* 模块分段控件：宽度随内容、内边距 2px；段高 = 标签条高度减去上下各 2px 内边距。 */
-.settings-segmented.watchlist-module-segmented {
-  width: auto;
-  padding: 2px;
-  --settings-segmented-item-height: calc(var(--tab-strip-height) - 4px);
-}
-
 .watchlist-list-bottom-panel {
   flex: 0 0 auto;
   height: var(

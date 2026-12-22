@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useStore } from "zustand";
 import {
   IconCheck,
@@ -31,14 +31,13 @@ import { SettingsPage } from "../settings/SettingsPage";
 import { SettingsGroup } from "../settings/SettingsGroup";
 import { SettingsRow } from "../settings/SettingsRow";
 import { Button } from "../ui/Button";
+import { Field } from "../ui/Field";
 import { Input } from "../ui/Input";
 import { Notice } from "../ui/Notice";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Select } from "../ui/Select";
 import { Textarea } from "../ui/Textarea";
 import { useCapabilities } from "./common";
-
-const LABEL = "text-sm font-medium leading-none";
 
 /** 新建 MCP 时 JSON 模式的示例占位内容（HTTP 优先）。 */
 const JSON_PLACEHOLDER = `{
@@ -450,7 +449,7 @@ export function McpEditor({
               }
               content={
                 advancedOpen ? (
-                  <div className="settings-form-fields">
+                  <div className="flex flex-col gap-4">
                     {draft.transport === "http" ? (
                       <>
                         <Field label={t("settings.mcpEditor.bearerTokenEnv")}>
@@ -517,10 +516,9 @@ export function McpEditor({
         </>
       ) : (
         <SettingsGroup variant="form">
-          <div className="space-y-1.5">
-            <label className={LABEL} htmlFor="mcp-json-input">
-              {t("settings.mcpEditor.jsonLabel")}
-            </label>
+          <Field label={t("settings.mcpEditor.jsonLabel")}>
+            {(id) => (
+              <>
             <p className="text-xs text-muted-foreground">
               {t("settings.mcpEditor.jsonHint")}
             </p>
@@ -530,7 +528,7 @@ export function McpEditor({
               </p>
             )}
             <Textarea
-              id="mcp-json-input"
+              id={id}
               className="min-h-60 font-mono"
               value={jsonText}
               placeholder={JSON_PLACEHOLDER}
@@ -542,29 +540,12 @@ export function McpEditor({
               }}
             />
             {jsonError && <Notice tone="danger" title={jsonError} />}
-          </div>
+              </>
+            )}
+          </Field>
         </SettingsGroup>
       )}
     </SettingsPage>
-  );
-}
-
-/** 渲染期生成唯一 id 把 label 与控件关联起来。 */
-function Field({
-  label,
-  children,
-}: {
-  label: string;
-  children(id: string): ReactNode;
-}) {
-  const id = useId();
-  return (
-    <div className="grid gap-1.5">
-      <label className={LABEL} htmlFor={id}>
-        {label}
-      </label>
-      {children(id)}
-    </div>
   );
 }
 
@@ -580,16 +561,17 @@ function Section({
 }) {
   const { t } = useCoreMessages();
   return (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between">
-        <div className={LABEL}>{title}</div>
+    <Field
+      label={title}
+      aside={
         <Button variant="ghost" size="sm" onClick={onAdd}>
           <IconPlus />
           {t("settings.mcpEditor.add")}
         </Button>
-      </div>
+      }
+    >
       {children}
-    </div>
+    </Field>
   );
 }
 

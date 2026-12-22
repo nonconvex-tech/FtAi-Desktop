@@ -120,7 +120,7 @@ describe('公共高频 UI 组合原语', () => {
     expect(emptyHost.querySelector('button[aria-label="清空"]')).toBeNull()
   })
 
-  it('SplitButton 与 SurfaceCard 输出预期语义角色与视觉域类名', () => {
+  it('SplitButton 与 SurfaceCard 输出预期的语义标签', () => {
     const host = mount(
       h(
         'div',
@@ -139,9 +139,7 @@ describe('公共高频 UI 组合原语', () => {
     expect(group?.classList.contains('ui-split-button')).toBe(true)
     const sectionCard = host.querySelector('[data-testid="section-card"]')
     expect(sectionCard?.tagName).toBe('SECTION')
-    expect(sectionCard?.classList.contains('settings-card')).toBe(true)
     const outputCard = host.querySelector('[data-testid="output-card"]')
     expect(outputCard?.tagName).toBe('DIV')
-    expect(outputCard?.classList.contains('chat-output-card')).toBe(true)
   })
 })

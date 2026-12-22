@@ -1,6 +1,6 @@
 /** 只供一方插件的内部 React 接口；不发布，不向第三方模板开放。 */
 import type { Context } from 'cordis'
-import type { ComponentPropsWithoutRef, ComponentType, ForwardRefExoticComponent, ReactNode, RefAttributes } from 'react'
+import type { ComponentPropsWithoutRef, ComponentType, ForwardRefExoticComponent, HTMLAttributes, ReactNode, RefAttributes } from 'react'
 
 // ── 新对话的默认权限 ────────────────────────────────────────────────────────
 
@@ -95,6 +95,26 @@ export interface AppPermissionPreference {
 export declare const useEnsureHostSession: () => (sessionId: string) => Promise<void>
 
 export declare const InternalUserMark: ComponentType
+
+/** 功能关着时的说明卡：这是什么、开启后会怎样、一个开启按钮。自己接管关闭页（`renderWhenOff`）的插件用它，与应用画的关闭页相同。 */
+export declare const FeatureOffCard: ComponentType<{
+  icon?: ComponentType<{ className?: string | undefined }> | undefined
+  description: string
+  /** 开启后会怎样，逐条写。 */
+  notice?: readonly string[]
+  action: ReactNode
+}>
+
+export interface RowFrameProps extends HTMLAttributes<HTMLElement> {
+  /** `button` 是整行可点的行，悬停时变色。 */
+  as?: 'div' | 'li' | 'button'
+  /** 只有一行标题，收紧高度。 */
+  single?: boolean
+  /** 要用户处理的行，整行铺警示底色。 */
+  attention?: boolean
+}
+/** 卡片里一行的外框，高度与内边距同 `SettingsRow`。标题加控件的行用 `SettingsRow`，行首另有布局时用它。 */
+export declare const RowFrame: ComponentType<RowFrameProps>
 
 /** 这个功能的页标题旁该不该放 {@link InternalUserMark}：远程开关的受众只有内部用户，且当前是内部用户。 */
 export declare const useInternalFeatureMark: (featureId: string) => boolean

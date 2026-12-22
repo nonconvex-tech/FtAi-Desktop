@@ -20,6 +20,7 @@ import {
 } from "../ui/Dialog";
 import { Notice } from "../ui/Notice";
 import { Spinner } from "../ui/Spinner";
+import { SurfaceCard } from "../ui/SurfaceCard";
 
 /**
  * 插件声明的能力（docs/plugins/capabilities.md）在界面上的三处：详情页的「能力」一节、安装确认里的清单，以及按包名
@@ -104,7 +105,7 @@ function Capabilities({
       ) : capabilities.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t("capabilityCenter.tsPlugins.capabilities.none")}</p>
       ) : (
-        <ul className="settings-card">
+        <SurfaceCard as="ul">
           {sortedCapabilities(capabilities).map((capability) => {
             const key = capabilityMessageKey(capability);
             const dangerous = DANGEROUS_CAPABILITIES.has(capability);
@@ -136,7 +137,7 @@ function Capabilities({
               </li>
             );
           })}
-        </ul>
+        </SurfaceCard>
       )}
       <p className="text-xs text-muted-foreground">{t("capabilityCenter.tsPlugins.capabilities.boundary")}</p>
     </div>

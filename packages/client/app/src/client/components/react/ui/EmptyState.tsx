@@ -13,7 +13,8 @@ export function EmptyState({ icon, title, description, action, className }: {
   className?: string
 }) {
   return <div className={cn('flex flex-col items-center justify-center gap-1 px-6 py-10 text-center', className)}>
-    {icon && <span aria-hidden className="mb-2 text-tertiary [&>svg]:size-6">{icon}</span>}
+    {/* 用整体透明度而不是半透明颜色：线条交叉处不会叠深。 */}
+    {icon && <span aria-hidden className="mb-2 text-foreground opacity-50 [&>svg]:size-7">{icon}</span>}
     <div className="text-sm font-medium text-foreground">{title}</div>
     {description && <div className="max-w-sm text-sm text-muted-foreground">{description}</div>}
     {action && <div className="mt-3">{action}</div>}

@@ -56,13 +56,13 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "../ui/DropdownMenu";
-import { CapabilityGrid, CapabilityItem, ItemLabel } from "./CapabilityItem";
+import { CardGrid, CardItem, ItemLabel } from "../ui/CardItem";
 import { DetailHeader, DocumentCard, Info, InfoGrid, InfoLink } from "./DetailParts";
+import { Placeholder } from "../ui/Placeholder";
 import {
   CapabilitySearch,
   Glyph,
   PendingButton,
-  Placeholder,
   SectionTitle,
   TooltipButton,
   UpdateButton,
@@ -368,14 +368,14 @@ function PluginErrorDialog({
               <p className="text-muted-foreground">{report.items[0]!.reason}</p>
             </div>
           ) : (
-            <ul className="max-h-60 divide-y divide-border/60 overflow-auto rounded-surface-inner border border-border/70 bg-card">
+            <SurfaceCard as="ul" variant="inset" className="max-h-60">
               {report.items.map((item, index) => (
                 <li key={`${item.name ?? "item"}:${index}`} className="grid gap-0.5 px-3 py-2.5">
                   {item.name && <p className="text-sm font-medium">{item.name}</p>}
                   <p className="text-xs leading-5 text-muted-foreground">{item.reason}</p>
                 </li>
               ))}
-            </ul>
+            </SurfaceCard>
           )}
           {combinedDetail && <TechnicalDetails detail={combinedDetail} />}
         </div>
@@ -1094,7 +1094,7 @@ export function TsPluginCenter({
                 description = managedDescription(plugin, t, locale()),
                 attention = !!(plugin.problem || plugin.contractIssue);
               return (
-                <CapabilityItem
+                <CardItem
                   key={plugin.name}
                   label={t("capabilityCenter.tsPlugins.viewDetails", { name: title })}
                   onOpen={() => open(plugin.name)}
@@ -1194,11 +1194,11 @@ export function TsPluginCenter({
           groups.map((group) => (
             <div key={group.id}>
               <SectionTitle className="mb-2.5" title={group.name} count={group.items.length} />
-              <CapabilityGrid>
+              <CardGrid>
                 {group.items.map((plugin) => {
                   const name = localized(plugin.name);
                   return (
-                    <CapabilityItem
+                    <CardItem
                       key={`${group.id}:${plugin.package}`}
                       label={t("capabilityCenter.tsPlugins.viewDetails", { name })}
                       onOpen={() => open(plugin.package)}
@@ -1238,7 +1238,7 @@ export function TsPluginCenter({
                     />
                   );
                 })}
-              </CapabilityGrid>
+              </CardGrid>
             </div>
           ))
         )}
@@ -1622,7 +1622,7 @@ export function TsPluginDetail({ name }: { name: string }) {
           />
           <SurfaceCard as="div" className="mt-3">
             {versions.map((version) => (
-              <CapabilityItem
+              <CardItem
                 key={version.version}
                 title={version.version}
                 labels={

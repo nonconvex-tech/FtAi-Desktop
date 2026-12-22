@@ -16,6 +16,7 @@ import { SettingsRow } from "./SettingsRow";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { Notice } from "../ui/Notice";
+import { Placeholder } from "../ui/Placeholder";
 import { Spinner } from "../ui/Spinner";
 import { InternalUserMark } from "./AccountSettings";
 import { FeatureDetail, localizedText, managedDescription } from "./FeatureDetail";
@@ -227,9 +228,10 @@ function PluginTrustGroups({ access }: { access: ReactPluginTrust }) {
       <SettingsGroup
         title={t("settings.pluginManager.trust.group")}
         description={t("settings.pluginManager.trust.groupDescription")}
+        variant={grants.length ? "rows" : "plain"}
       >
         {grants.length === 0 ? (
-          <SettingsRow title={t("settings.pluginManager.trust.noGrants")} />
+          <Placeholder className="min-h-16">{t("settings.pluginManager.trust.noGrants")}</Placeholder>
         ) : (
           grants.map((grant) => {
             const params = { plugin: grant.plugin, capability: capabilityLabel(grant.capability, t) };

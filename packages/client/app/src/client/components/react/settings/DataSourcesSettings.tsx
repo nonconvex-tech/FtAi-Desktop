@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, useRef } from "react";
+import { useEffect, useState, useRef } from "react";
 import { useStore } from "zustand";
 import {
   IconAdjustments,
@@ -29,9 +29,10 @@ import { SettingsRow } from "./SettingsRow";
 import { InternalUserMark } from "./AccountSettings";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
-import { EmptyState } from "../ui/EmptyState";
+import { Field } from "../ui/Field";
 import { Input } from "../ui/Input";
 import { Notice } from "../ui/Notice";
+import { Placeholder } from "../ui/Placeholder";
 import { Spinner } from "../ui/Spinner";
 import { Switch } from "../ui/Switch";
 import { Tooltip, TooltipTrigger, TooltipContent } from "../ui/Tooltip";
@@ -54,8 +55,7 @@ export function DataSourcesSettings() {
     shell = useShell(),
     detail = useStore(shell.store, (state) => state.settingsDetail),
     messages = useCoreMessages(),
-    { t } = messages;
-  const fieldId = useId(),
+    { t } = messages,
     currentDetail = useRef(detail);
   currentDetail.current = detail;
   const [draft, setDraft] = useState<Record<string, string>>({}),
@@ -337,60 +337,58 @@ export function DataSourcesSettings() {
                 <>
                   {fields.map((field) => {
                     const fieldLabel =
-                        field === BEARER_TOKEN_FIELD
-                          ? t("settings.dataSources.credentials.tokenLabel")
-                          : field,
-                      inputId = `${fieldId}-${field}`;
+                      field === BEARER_TOKEN_FIELD
+                        ? t("settings.dataSources.credentials.tokenLabel")
+                        : field;
                     return (
-                    <div key={field} className="grid gap-1.5">
-                      <label htmlFor={inputId} className="text-sm font-medium leading-none">
-                        {fieldLabel}
-                      </label>
-                      <div className="relative">
-                        <Input
-                          id={inputId}
-                          type={show ? "text" : "password"}
-                          autoComplete="off"
-                          className="pr-10"
-                          placeholder={
-                            configured.includes(field)
-                              ? t(
-                                  "settings.dataSources.credentials.placeholderConfigured",
-                                )
-                              : ftshareSignedIn &&
-                                  field.toUpperCase() === "FTSHARE_API_KEY"
-                                ? t(
-                                    "settings.dataSources.credentials.placeholderAccountKey",
-                                  )
-                                : t(
-                                    "settings.dataSources.credentials.placeholderEmpty",
-                                  )
-                          }
-                          value={draft[field] ?? ""}
-                          onChange={(event) =>
-                            setDraft({ ...draft, [field]: event.target.value })
-                          }
-                        />
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Button
-                              variant="ghost"
-                              size="icon-sm"
-                              className="absolute right-1.5 top-1/2 -translate-y-1/2"
-                              aria-label={toggleLabel}
-                              onClick={() => setShow(!show)}
-                            >
-                              {show ? (
-                                <IconEyeOff />
-                              ) : (
-                                <IconEye />
-                              )}
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent side="top">{toggleLabel}</TooltipContent>
-                        </Tooltip>
-                      </div>
-                    </div>
+                      <Field key={field} label={fieldLabel}>
+                        {(inputId) => (
+                          <div className="relative">
+                            <Input
+                              id={inputId}
+                              type={show ? "text" : "password"}
+                              autoComplete="off"
+                              className="pr-10"
+                              placeholder={
+                                configured.includes(field)
+                                  ? t(
+                                      "settings.dataSources.credentials.placeholderConfigured",
+                                    )
+                                  : ftshareSignedIn &&
+                                      field.toUpperCase() === "FTSHARE_API_KEY"
+                                    ? t(
+                                        "settings.dataSources.credentials.placeholderAccountKey",
+                                      )
+                                    : t(
+                                        "settings.dataSources.credentials.placeholderEmpty",
+                                      )
+                              }
+                              value={draft[field] ?? ""}
+                              onChange={(event) =>
+                                setDraft({ ...draft, [field]: event.target.value })
+                              }
+                            />
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Button
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  className="absolute right-1.5 top-1/2 -translate-y-1/2"
+                                  aria-label={toggleLabel}
+                                  onClick={() => setShow(!show)}
+                                >
+                                  {show ? (
+                                    <IconEyeOff />
+                                  ) : (
+                                    <IconEye />
+                                  )}
+                                </Button>
+                              </TooltipTrigger>
+                              <TooltipContent side="top">{toggleLabel}</TooltipContent>
+                            </Tooltip>
+                          </div>
+                        )}
+                      </Field>
                     );
                   })}
                   <div className="flex items-center justify-between gap-4">
@@ -495,15 +493,9 @@ export function DataSourcesSettings() {
     >
       {error}
       {data.catalogErrors.sources ? (
-        <SettingsGroup variant="plain">
-          <p className="py-6 text-sm text-muted-foreground">
-            {t("settings.dataSources.loadFailed")}
-          </p>
-        </SettingsGroup>
+        <Placeholder tone="destructive">{t("settings.dataSources.loadFailed")}</Placeholder>
       ) : !data.loading && !sources.length ? (
-        <SettingsGroup variant="plain">
-          <EmptyState title={t("settings.dataSources.empty")} />
-        </SettingsGroup>
+        <Placeholder>{t("settings.dataSources.empty")}</Placeholder>
       ) : (
         <SettingsGroup
           title={t("settings.dataSources.listTitle")}
@@ -563,7 +555,7 @@ export function DataSourcesSettings() {
         </SettingsGroup>
       )}
       <SettingsGroup variant="plain">
-        <div className="settings-list-actions">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             onClick={() => controller.market(true)}
           >
@@ -636,7 +628,7 @@ function DataSourceMarket() {
             </Button>
           </div>
         ) : !entries.length ? (
-          <EmptyState title={t("settings.dataSources.market.empty")} />
+          <Placeholder>{t("settings.dataSources.market.empty")}</Placeholder>
         ) : (
           // 两侧 4px 留白让行内按钮的聚焦环不被滚动区裁掉。
           <div className="-mx-1 max-h-[60vh] overflow-y-auto px-1">

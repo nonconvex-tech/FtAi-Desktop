@@ -129,7 +129,7 @@ export function ImportSettings() {
           {overview.attention.map((entry, index) => (
             <SettingsRow
               key={index}
-              className="settings-row-attention"
+              attention
               title={entry.item ? itemName(entry.item) : kindLabel(entry.kind)}
               description={
                 entry.text.scope === "literal"
@@ -138,7 +138,7 @@ export function ImportSettings() {
               }
             >
               {entry.detail && (
-                <p className="settings-row-description break-all font-mono text-xs text-muted-foreground">
+                <p className="mt-0.5 break-all font-mono text-xs text-muted-foreground">
                   {entry.detail}
                 </p>
               )}

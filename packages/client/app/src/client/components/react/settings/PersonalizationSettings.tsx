@@ -16,8 +16,10 @@ import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
+import { Placeholder } from "../ui/Placeholder";
 import { Select } from "../ui/Select";
 import { Spinner } from "../ui/Spinner";
+import { SurfaceCard } from "../ui/SurfaceCard";
 import { Switch } from "../ui/Switch";
 import {
   Dialog,
@@ -290,10 +292,17 @@ function InstructionsEditor({ model, onBack }: { model: ReactPersonalization; on
       title={t("settings.personalization.instructions.title")}
       description={t("settings.personalization.instructions.description")}
     >
-      {/* 单层一体化编辑器卡片：外层 .settings-card 承载边框与焦点环，内部无框文本域配合底栏路径/计数/保存。 */}
-      <SettingsGroup cardClassName={cn("settings-editor-card", tooLong && "is-invalid")}>
+      {/* 编辑器就是整张卡片，文本域自己不画框；聚焦与超长都画在卡片边框上。 */}
+      <SurfaceCard
+        as="div"
+        className={
+          tooLong
+            ? "border-destructive/65"
+            : "focus-within:border-(--settings-control-border-hover)"
+        }
+      >
         <textarea
-          className="settings-editor-textarea"
+          className="block min-h-80 w-full resize-none bg-transparent p-4 text-base leading-6 outline-none placeholder:text-muted-foreground disabled:opacity-50"
           aria-label={t("settings.personalization.instructions.title")}
           aria-invalid={tooLong || undefined}
           value={draft ?? ""}
@@ -301,11 +310,11 @@ function InstructionsEditor({ model, onBack }: { model: ReactPersonalization; on
           placeholder={t("settings.personalization.instructions.placeholder")}
           onChange={(event) => setEdited(event.target.value)}
         />
-        <div className="settings-editor-footer">
-          <span className="settings-editor-path" title={fileHint}>
+        <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+          <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground" title={fileHint}>
             {fileHint ?? ""}
           </span>
-          <div className="settings-editor-actions">
+          <div className="flex shrink-0 items-center gap-3">
             {saved && (
               <span className={cn("text-xs tabular-nums", tooLong ? "text-destructive" : "text-muted-foreground")}>
                 {t("settings.personalization.instructions.count", { count: n(count), max: n(max) })}
@@ -325,7 +334,7 @@ function InstructionsEditor({ model, onBack }: { model: ReactPersonalization; on
             </Button>
           </div>
         </div>
-      </SettingsGroup>
+      </SurfaceCard>
       {saved?.sharedPath && (
         <p className="break-all px-1 text-xs text-muted-foreground">
           {t("settings.personalization.instructions.shared", { path: saved.sharedPath })}
@@ -424,11 +433,9 @@ function MemoryManager({ model, onBack }: { model: ReactPersonalization; onBack(
           <Spinner size="md" />
         </SettingsGroup>
       ) : entries.length === 0 ? (
-        <SettingsGroup variant="plain">
-          <p className="text-sm text-muted-foreground">
-            {t(isAccount ? "settings.personalization.memory.emptyAccount" : "settings.personalization.memory.empty")}
-          </p>
-        </SettingsGroup>
+        <Placeholder>
+          {t(isAccount ? "settings.personalization.memory.emptyAccount" : "settings.personalization.memory.empty")}
+        </Placeholder>
       ) : (
         <SettingsGroup
           title={t("settings.personalization.memory.count", { n: entries.length })}
@@ -550,7 +557,7 @@ function MemoryManager({ model, onBack }: { model: ReactPersonalization; onBack(
                   <p className="text-xs font-medium text-muted-foreground">
                     {t("settings.personalization.memory.consolidate.upsertsHeading", { n: preview.upserts.length })}
                   </p>
-                  <div className="divide-y divide-border/60 rounded-surface-inner border border-border/70 bg-card">
+                  <SurfaceCard as="div" variant="inset">
                     {preview.upserts.map((item) => (
                       <div key={item.name} className="space-y-1 px-3 py-2.5">
                         <div className="flex items-baseline gap-2">
@@ -586,7 +593,7 @@ function MemoryManager({ model, onBack }: { model: ReactPersonalization; onBack(
                         )}
                       </div>
                     ))}
-                  </div>
+                  </SurfaceCard>
                 </div>
               )}
               {preview.deletes.length > 0 && (
@@ -594,7 +601,7 @@ function MemoryManager({ model, onBack }: { model: ReactPersonalization; onBack(
                   <p className="text-xs font-medium text-muted-foreground">
                     {t("settings.personalization.memory.consolidate.deletesHeading", { n: preview.deletes.length })}
                   </p>
-                  <div className="divide-y divide-border/60 rounded-surface-inner border border-border/70 bg-card">
+                  <SurfaceCard as="div" variant="inset">
                     {preview.deletes.map((item) => (
                       <div key={item.name} className="space-y-1 px-3 py-2.5">
                         <div className="flex items-baseline gap-2">
@@ -604,7 +611,7 @@ function MemoryManager({ model, onBack }: { model: ReactPersonalization; onBack(
                         {item.reason && <p className="text-xs leading-5 text-muted-foreground">{item.reason}</p>}
                       </div>
                     ))}
-                  </div>
+                  </SurfaceCard>
                 </div>
               )}
               {preview.unchangedCount > 0 && (

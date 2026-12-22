@@ -75,7 +75,7 @@
 
 ### 设置页约束
 
-- `components/react/settings/` 的子页用 `SettingsPage`、`SettingsGroup`、`SettingsRow` 组合。复用 `--settings-*` 与 `.settings-*`，禁止手写页头、卡片、裸 `<section>` 外壳、列宽、行内边距、逐行分隔线或等价字面量。新几何档位、控件、卡片或分组先补公共 token 或组件。
+- `components/react/settings/` 的子页用 `SettingsPage`、`SettingsGroup`、`SettingsRow` 组合。卡片用 `SurfaceCard`，行首另有布局的行用 `RowFrame`，禁止手写页头、卡片、裸 `<section>` 外壳、列宽、行内边距、逐行分隔线或等价字面量。新几何档位、控件、卡片或分组先补公共组件。
 - 右侧控件限规范中的六种形态。同一卡片内各行操作完全同构时才可用纯图标按钮，必须配 tooltip、`aria-label` 并始终保留布局位置。
 - 核心页在 `components/react/settings/settings-pages.tsx` 登记，共用 `stores/react/settings-pages.ts` 判断可用性。具名内容用 ReactNode props，默认内容用 children。shell 的 `settingsDetail` 控制详情，切换或重复打开时清理。插件页用 `FeatureDefinition.settings`，仅电脑操控单列侧栏，详见[设置与开关](.agents/guides/plugins.md#设置与开关)。
 
