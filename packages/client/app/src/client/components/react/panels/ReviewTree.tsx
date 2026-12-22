@@ -5,14 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
-  type ComponentPropsWithoutRef,
-  type ReactNode,
 } from "react";
-import {
-  IconChevronRight,
-  IconFolder,
-  IconFolderOpen,
-} from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { isAuxiliaryChangePath } from "@/lib/change-view-options";
@@ -20,9 +13,11 @@ import { createColumnResize } from "@/lib/column-resize";
 import { displayFilePath } from "@/lib/path-display";
 import { reviewStatusTone, reviewTreeRows } from "@/lib/review-tree";
 import { ColResizeHandle } from "../ui/ColResizeHandle";
-import { Spinner } from "../ui/Spinner";
+import { Placeholder } from "../ui/Placeholder";
+import { LoadingRow } from "../ui/LoadingRow";
 import { StatusDot } from "../ui/StatusDot";
 import { FileTypeIcon } from "./FileTypeIcon";
+import { ExpandChevron, FileMark, FileName, FolderMark, TreeRow } from "./TreeRow";
 import { LoadMoreSentinel } from "./LoadMoreSentinel";
 
 // 与全量文件树同一组几何：偏好宽度 150–480，正文至少保留 240；拖过 120 才收起，
@@ -31,25 +26,6 @@ const MIN_WIDTH = 150,
   MAX_WIDTH = 480,
   CONTENT_RESERVE = 240,
   COLLAPSE_THRESHOLD = 120;
-
-// 行内缩进：基础留白、每级目录缩进，以及文件行为对齐目录行文字而让出的箭头槽位（箭头 12 + 间距 6）。
-const ROW_INDENT = 4,
-  DEPTH_INDENT = 12,
-  CHEVRON_SLOT = 18,
-  FLAT_INDENT = 8;
-
-/** 文件名拆成主体与扩展名：主体尾部省略，扩展名（文件类型）始终可见。 */
-function FileName({ name }: { name: string }) {
-  const dot = name.lastIndexOf("."),
-    stem = dot <= 0 ? name : name.slice(0, dot),
-    suffix = dot <= 0 ? "" : name.slice(dot);
-  return (
-    <span className="flex min-w-0 items-baseline">
-      <span className="truncate">{stem}</span>
-      {suffix && <span className="shrink-0">{suffix}</span>}
-    </span>
-  );
-}
 
 /** 文件状态字母（A/M/D…），颜色由状态决定；位置由调用处用 className 声明。 */
 export function StatusCode({
@@ -69,64 +45,6 @@ export function StatusCode({
     >
       {code}
     </span>
-  );
-}
-
-/** 折叠组、目录与文件头共用的展开箭头。 */
-export function ExpandChevron({ expanded }: { expanded: boolean }) {
-  return (
-    <IconChevronRight
-      className={cn(
-        "size-3 shrink-0 text-tertiary transition-transform",
-        expanded && "rotate-90",
-      )}
-    />
-  );
-}
-
-/** 面板内的加载提示行；上下留白由调用处声明。 */
-export function LoadingRow({
-  label,
-  className,
-}: {
-  label: ReactNode;
-  className?: string;
-}) {
-  return (
-    <div
-      role="status"
-      className={cn(
-        "flex items-center justify-center gap-2 text-xs text-muted-foreground",
-        className,
-      )}
-    >
-      <Spinner />
-      {label}
-    </div>
-  );
-}
-
-/** 文件列表、目录树与折叠组头共用的行：容器提供左右留白，行自身占满宽度。 */
-function TreeRow({
-  highlighted = false,
-  indent,
-  ...props
-}: Omit<ComponentPropsWithoutRef<"button">, "style"> & {
-  highlighted?: boolean;
-  indent: number;
-}) {
-  return (
-    <button
-      type="button"
-      {...props}
-      style={{ paddingLeft: indent }}
-      className={cn(
-        "flex h-7 w-full min-w-0 items-center gap-1.5 rounded-lg pr-2 text-xs focus-ring",
-        highlighted
-          ? "bg-sidebar-row-fill-strong font-medium text-foreground"
-          : "text-muted-foreground hover:bg-sidebar-row-fill hover:text-foreground",
-      )}
-    />
   );
 }
 
@@ -257,8 +175,7 @@ export const ReviewTree = memo(function ReviewTree({
           key={entry.path}
           title={rel}
           data-path={entry.path}
-          highlighted={entry.path === selectedPath}
-          indent={FLAT_INDENT}
+          selected={entry.path === selectedPath}
           onClick={() => onSelect(entry.path)}
         >
           <FileTypeIcon name={file} />
@@ -283,12 +200,8 @@ export const ReviewTree = memo(function ReviewTree({
           title={row.name}
           data-path={row.path}
           aria-expanded={row.directory ? expanded : undefined}
-          highlighted={row.path === selectedPath}
-          indent={
-            ROW_INDENT +
-            row.depth * DEPTH_INDENT +
-            (row.directory ? 0 : CHEVRON_SLOT)
-          }
+          depth={row.depth}
+          selected={row.path === selectedPath}
           onClick={() => {
             if (!row.directory) {
               onSelect(row.path);
@@ -301,18 +214,7 @@ export const ReviewTree = memo(function ReviewTree({
             });
           }}
         >
-          {row.directory ? (
-            <>
-              <ExpandChevron expanded={expanded} />
-              {expanded ? (
-                <IconFolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
-              ) : (
-                <IconFolder className="size-3.5 shrink-0 text-muted-foreground" />
-              )}
-            </>
-          ) : (
-            <FileTypeIcon name={row.name} />
-          )}
+          {row.directory ? <FolderMark expanded={expanded} /> : <FileMark name={row.name} />}
           <FileName name={row.name} />
           {row.code ? (
             <StatusCode code={row.code} className="ml-auto" />
@@ -345,10 +247,7 @@ export const ReviewTree = memo(function ReviewTree({
         />
         <div ref={scroll} className="min-h-0 flex-1 overflow-auto px-1.5 py-1">
           {loading && !hasAny ? (
-            <LoadingRow
-              label={t("sidePanel.fileTree.loading")}
-              className="py-6"
-            />
+            <LoadingRow label={t("sidePanel.fileTree.loading")} />
           ) : (
             <>
               {groupByFolder
@@ -358,11 +257,11 @@ export const ReviewTree = memo(function ReviewTree({
                 <div className="-mx-1.5 mt-1.5 border-t border-border/40 px-1.5 pt-1">
                   <TreeRow
                     aria-expanded={auxiliaryOpen}
-                    indent={ROW_INDENT}
+                    depth={0}
                     onClick={() => setAuxiliaryOpen((v) => !v)}
                   >
                     <ExpandChevron expanded={auxiliaryOpen} />
-                    <span className="min-w-0 flex-1 truncate text-left">
+                    <span className="min-w-0 flex-1 truncate">
                       {t("changes.compare.auxiliaryGroup")}
                     </span>
                     <span className="shrink-0 tabular-nums text-xs text-tertiary">
@@ -376,9 +275,9 @@ export const ReviewTree = memo(function ReviewTree({
                 </div>
               )}
               {!hasAny && (
-                <p className="px-3 py-6 text-center text-xs text-muted-foreground">
+                <Placeholder plain>
                   {t("sidePanel.fileTree.noChanges")}
-                </p>
+                </Placeholder>
               )}
               {hasMore && (
                 <LoadMoreSentinel

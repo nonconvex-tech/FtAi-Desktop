@@ -1,3 +1,4 @@
+import { cn } from '@/lib/utils'
 import { useRef, type ComponentPropsWithoutRef, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
@@ -32,8 +33,8 @@ export function windowTitlebarGeometry(shell: ReactShell, state = shell.windowCh
   }
 }
 /** 带快捷键提示的图标按钮；macOS 窗口栏与非 macOS 页面顶栏共用，两处只在尺寸档与外观类名上不同。 */
-function ShortcutIconButton({ label, shortcut, size, className, onClick, expanded, disabled, children }: { label: string; shortcut: KeybindingId; size: 'lg' | 'sm'; className: string; onClick(): void; expanded?: boolean; disabled?: boolean; children: ReactNode }) {
-  return <Tooltip><TooltipTrigger asChild><IconButton size={size} className={`window-no-drag ${className}`} disabled={disabled} aria-label={label} aria-expanded={expanded} onClick={onClick}>{children}</IconButton></TooltipTrigger>
+function ShortcutIconButton({ label, shortcut, size, className, onClick, expanded, disabled, children }: { label: string; shortcut: KeybindingId; size: 'lg' | 'sm'; className?: string; onClick(): void; expanded?: boolean; disabled?: boolean; children: ReactNode }) {
+  return <Tooltip><TooltipTrigger asChild><IconButton size={size} className={cn('window-no-drag', className)} disabled={disabled} aria-label={label} aria-expanded={expanded} onClick={onClick}>{children}</IconButton></TooltipTrigger>
     <TooltipContent side="bottom" className="flex items-center gap-1.5">{label}<ShortcutHint actionId={shortcut} /></TooltipContent></Tooltip>
 }
 function WindowButton(props: { label: string; shortcut: KeybindingId; onClick(): void; expanded?: boolean; disabled?: boolean; children: ReactNode }) {
@@ -44,7 +45,7 @@ export function NewChatButton({ application, placement }: { application: ReactAp
   const { t } = useCoreMessages(), shell = useOptionalShell()
   const start = () => { if (shell) shell.sidebar.newChat(); else application.chatNavigation.newChat() }
   return placement === 'window' ? <WindowButton label={t('sidebar.newChat')} shortcut="newChat" onClick={start}><IconEdit /></WindowButton>
-    : <ShortcutIconButton label={t('sidebar.newChat')} shortcut="newChat" size="sm" className="me-(--page-toolbar-action-gap)" onClick={start}><IconEdit /></ShortcutIconButton>
+    : <ShortcutIconButton label={t('sidebar.newChat')} shortcut="newChat" size="sm" onClick={start}><IconEdit /></ShortcutIconButton>
 }
 /** 侧栏提醒的语气到状态点语气的对应；按语气穷举。 */
 const ATTENTION_DOT = { accent: 'info', warning: 'warning' } as const satisfies Record<'accent' | 'warning', StatusDotTone>

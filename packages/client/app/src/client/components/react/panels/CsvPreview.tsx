@@ -24,9 +24,9 @@ import {
 } from "@/lib/csv";
 import { cn } from "@/lib/utils";
 import { Button } from "../ui/Button";
+import { LoadingRow } from "../ui/LoadingRow";
+import { EmptyState } from "../ui/EmptyState";
 import { Notice } from "../ui/Notice";
-import { Spinner } from "../ui/Spinner";
-import { FileEmptyState } from "./FileEmptyState";
 
 /** 固定行高让虚拟滚动只需按滚动位移换算可见行，不必逐行测量。 */
 const ROW_HEIGHT = 32;
@@ -220,33 +220,31 @@ export function CsvPreview({
 
   if (state.status === "loading") {
     return (
-      <FileEmptyState>
-        <Spinner size="md" />
-        <p>{t("sidePanel.file.csv.loading")}</p>
-      </FileEmptyState>
+      <LoadingRow fill label={t("sidePanel.file.csv.loading")} />
     );
   }
 
   if (state.status === "error") {
     return (
-      <FileEmptyState>
-        <IconAlertTriangle className="size-6" />
-        <p>{t("sidePanel.file.csv.parseFailed")}</p>
-        {onShowSource && (
-          <Button variant="outline" size="sm" onClick={onShowSource}>
-            {t("sidePanel.file.viewSource")}
-          </Button>
-        )}
-      </FileEmptyState>
+      <EmptyState
+        fill
+        tone="destructive"
+        icon={<IconAlertTriangle />}
+        title={t("sidePanel.file.csv.parseFailed")}
+        action={
+          onShowSource && (
+            <Button variant="outline" size="sm" onClick={onShowSource}>
+              {t("sidePanel.file.viewSource")}
+            </Button>
+          )
+        }
+      />
     );
   }
 
   if (rows.length === 0) {
     return (
-      <FileEmptyState>
-        <IconTable className="size-6" />
-        <p>{t("sidePanel.file.csv.empty")}</p>
-      </FileEmptyState>
+      <EmptyState fill icon={<IconTable />} title={t("sidePanel.file.csv.empty")} />
     );
   }
 

@@ -35,8 +35,10 @@
 | `Switch` | `md` 20×36（默认，设置行）、`sm` 16×28（菜单与工具条里的行内开关） |
 | `RadioGroup` | 单选组（Radix）：整行可点，左侧圆点，方向键切换 |
 | `Tabs` | 标签切换面板（Radix），自动关联 id 与 aria-controls。只切换筛选、没有面板的用 `SegmentedControl` |
-| `EmptyState` | 列表、页面、搜索没有内容时：图标、一句话标题、可选说明与操作 |
-| `Placeholder` | 一行灰字的列表空态与失败态，虚线框 |
+| `EmptyState` | 列表、页面、搜索没有内容，或整块内容打不开时：图标、一句话标题、可选说明与操作。整块面板用 `fill` 撑满并居中；出错用 `tone="destructive"` |
+| `Placeholder` | 一行灰字的列表空态与失败态，默认带虚线框；侧边树、菜单、浮层里用 `plain`，不带框 |
+| `LoadingRow` | 读取中：转圈加一行灰字；整块面板用 `fill` 撑满并居中 |
+| `Toolbar` + `ToolbarContent` + `ToolbarActions` | 顶栏与面板工具条，`size` 为 `window` / `page`（主页面顶栏，由外壳按平台决定）、`panel`（右侧面板，38px）、`address`（内置浏览器，32px）；主页面顶栏左侧的标题、路径或标签放进 `ToolbarPath` |
 | `Field` | 表单字段：标签、控件、说明，标签自动关联控件 |
 | `Facts` + `Fact` | 卡片里并排的几格基本信息，标签在上、值在下 |
 | `Progress` | 进度条，`value` 取 0–1，不给表示进行中但总量未知；用量类指标传 `role="meter"` |
@@ -99,6 +101,7 @@
 | 插件功能页（说明、统计、步骤、亮点） | `@ftai/plugin-sdk/app` 的 `FeaturePage`、`FeatureIntro`、`FeatureStats`、`FeatureTiles`、`FeatureSteps`、`FeatureStatus`；一方插件自己接管关闭页时用 `@ftai/plugin-sdk-internal/app` 的 `FeatureOffCard` | 自造页面头部、白卡内套灰框、把主按钮孤立换行落左下角 |
 | 域 B 表面卡片与对话底部产出卡 | `SurfaceCard`（`variant="section"` 16px 分组卡、`"inset"` 12px 弹窗列表，两者自动在直接子项之间画 6% 发丝线，不成行的内容先包一层；`"form"` 表单卡；`"output"` 14px 对话产出卡；应用与 `@ftai/plugin-sdk/app` 均有导出） | 旧版 `surface-card rounded-surface bg-card` 或 `bg-background`（深色融底）、手写零散卡片边框 |
 | 能力中心主列表与二级详情页 | `CardItem`（单列放进 `SurfaceCard`，双列放进 `CardGrid`）、`Placeholder`；详情页用 `DetailHeader`、`InfoGrid` + `Info`、`DocumentCard`；筛选与搜索用 `FilterPills`、`SearchInput` | 裸露键值对、半透明灰底 README 卡、方角状态标签堆叠 |
+| 右侧面板的树与文件清单 | `panels/TreeRow`：行用 `TreeRow`（层级 `depth`、选中 `selected`、代码命中行 `dense`），行首用 `FolderMark` / `FileMark`，名字用 `FileName`；悬停浅一档、选中深一档，与侧栏一致 | 逐处手写行高、缩进与选中底色 |
 | 搜索框 / 工具栏检索框 | `SearchInput`（应用与 `@ftai/plugin-sdk/app` 均有导出：`variant="pill"` 域 C 全胶囊软凹槽 / `variant="surface"` 域 B 柔和圆角实体面，内置图标与清空按钮、转发 ref） | 手写 `relative` + 绝对定位 `IconSearch` + 方角线框 `rounded-md` 输入框 |
 | 一体化拆分按钮（文件打开 / 加自选 / 审批） | `SplitButton`（应用与 `@ftai/plugin-sdk/app` 均有导出）包裹两个 `Button`（支持 Tooltip/Dropdown 包装触发器，自动去内圆角与 `-1px` 折叠共享缝） | 手写 `rounded-r-none` / `-ml-px rounded-l-none` 或方角拼接、两半高度不一致 |
 | 通用按钮与图标 | `Button` 四档尺寸 + `@tabler/icons-react`（实心用 `*Filled`，不伪造 `fill`）；说明用的图标直接放：引导与介绍用主色（卡头 20px、居中的首屏 28px），空状态用 `EmptyState` 自带的灰色 | 给图标垫灰底或彩色底块（服务商等品牌标识的统一底座除外）、手写 `<button>` 替代普通按钮、引入 `lucide-react` / `reka-ui` |

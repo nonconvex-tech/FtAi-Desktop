@@ -47,6 +47,7 @@ import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { Notice } from "../ui/Notice";
+import { Placeholder } from "../ui/Placeholder";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/Popover";
 import { RadioGroup, RadioGroupItem } from "../ui/RadioGroup";
 import { Spinner } from "../ui/Spinner";
@@ -863,9 +864,9 @@ function TargetPicker({
               </div>
             ))
           ) : (
-            <p className="px-3 py-5 text-center text-xs text-muted-foreground">
+            <Placeholder plain>
               {t("worktree.handoff.noMatchingTargets")}
-            </p>
+            </Placeholder>
           )}
         </div>
       </PopoverContent>

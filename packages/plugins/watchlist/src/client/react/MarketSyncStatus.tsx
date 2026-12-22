@@ -21,7 +21,7 @@ import { listMarketStatus, marketsOf } from "./runtime.ts";
 import { shallowEqual, useStoreSelector } from "./store-selector.ts";
 
 /**
- * 标题栏宽度降级阈值（基于 `.page-toolbar-path` 可用宽度）：
+ * 标题栏宽度降级阈值（基于顶栏左侧的可用宽度）：
  * - ≥ 420px：完整态（状态灯 + 简短状态 + 时间）；
  * - 260–419px：紧凑态（状态灯 + 仅时间；异常时显示超短词）；
  * - < 260px：仅状态灯（点击仍可展开完整详情浮层）。

@@ -87,17 +87,16 @@ import {
   DialogTitle,
 } from "../ui/Dialog";
 import { EmptyState } from "../ui/EmptyState";
+import { Toolbar, ToolbarActions, ToolbarContent } from "../ui/Toolbar";
+import { Placeholder } from "../ui/Placeholder";
+import { LoadingRow } from "../ui/LoadingRow";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "../ui/HoverCard";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 import { DiffContent } from "./SourceText";
 import { FileTypeIcon } from "./FileTypeIcon";
 import { LoadMoreSentinel } from "./LoadMoreSentinel";
-import {
-  ExpandChevron,
-  LoadingRow,
-  ReviewTree,
-  StatusCode,
-} from "./ReviewTree";
+import { ReviewTree, StatusCode } from "./ReviewTree";
+import { ExpandChevron, TreeRow } from "./TreeRow";
 
 const EMPTY_STATS = new Map<string, { added: number; removed: number }>();
 
@@ -1071,6 +1070,7 @@ export const ReviewPanel = memo(function ReviewPanel({
         </section>
       ) : (
         <EmptyState
+          fill
           icon={<IconHistory />}
           title={t("changes.local.emptyTitle")}
           description={t("changes.local.emptyDescription")}
@@ -1089,38 +1089,38 @@ export const ReviewPanel = memo(function ReviewPanel({
         )
       )}
       {state.loading && !state.availability ? (
-        <LoadingRow label={t("changes.git.loading")} className="flex-1" />
+        <LoadingRow fill label={t("changes.git.loading")} />
       ) : state.availability && !state.availability.available ? (
-        <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-7 text-center">
-          <IconGitBranch className="mb-3 size-6 text-muted-foreground" />
-          <p className="text-sm font-medium text-foreground">
-            {t("changes.git.notEnabled")}
-          </p>
-          <p
-            className={cn(
-              "mt-1.5 text-xs leading-5",
-              state.availability.reasonCode === "cwd-missing"
-                ? "text-destructive"
-                : "text-muted-foreground",
-            )}
-          >
-            {state.availability.reason || t("changes.git.notRepository")}
-          </p>
-          {state.availability.canInitialize && (
-            <Button
-              variant="secondary"
-              className="mt-4"
-              disabled={busy}
-              onClick={() => mutate("initialize")}
+        <EmptyState
+          fill
+          icon={<IconGitBranch />}
+          title={t("changes.git.notEnabled")}
+          description={
+            <span
+              className={cn(
+                state.availability.reasonCode === "cwd-missing" && "text-destructive",
+              )}
             >
-              {state.busy ? <Spinner /> : <IconGitBranch />}
-              {t("changes.git.initialize")}
-            </Button>
-          )}
-          <p className="mt-3 text-xs leading-4 text-tertiary">
-            {t("changes.git.localRecordsHint")}
-          </p>
-        </div>
+              {state.availability.reason || t("changes.git.notRepository")}
+            </span>
+          }
+          action={
+            <>
+              {state.availability.canInitialize && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => mutate("initialize")}
+                >
+                  {state.busy ? <Spinner /> : <IconGitBranch />}
+                  {t("changes.git.initialize")}
+                </Button>
+              )}
+              <p className="mt-3 text-xs text-tertiary">{t("changes.git.localRecordsHint")}</p>
+            </>
+          }
+        />
       ) : (
         state.availability && (
           <div
@@ -1145,6 +1145,7 @@ export const ReviewPanel = memo(function ReviewPanel({
               </section>
             ) : (
               <EmptyState
+                fill
                 icon={<IconCheck />}
                 title={
                   state.emptyReason ||
@@ -1199,12 +1200,8 @@ export const ReviewPanel = memo(function ReviewPanel({
       className="flex min-h-0 min-w-0 flex-1 flex-col outline-none"
     >
       {/* 极简单层工具栏：Claude 同款两级对比胶囊 + 计数 HoverCard + 精简操作 */}
-      <header
-        className="page-toolbar window-no-drag shrink-0"
-        data-size="panel"
-        data-tabs
-      >
-        <div className="page-toolbar-content">
+      <Toolbar as="header" size="panel">
+        <ToolbarContent>
           <div className="flex min-w-0 items-center gap-1.5">
             <DropdownMenu
               onOpenChange={(open) => {
@@ -1269,12 +1266,11 @@ export const ReviewPanel = memo(function ReviewPanel({
                     {referenceStatus.loading && !state.references ? (
                       <LoadingRow
                         label={t("changes.git.loadingReferences")}
-                        className="px-3 py-4"
                       />
                     ) : referenceStatus.failed && !state.references ? (
-                      <p className="px-3 py-4 text-center text-xs text-muted-foreground">
+                      <Placeholder plain>
                         {t("changes.git.referencesLoadFailed")}
-                      </p>
+                      </Placeholder>
                     ) : commits.length ? (
                       commits.map((value) => (
                         <DropdownMenuItem
@@ -1293,9 +1289,9 @@ export const ReviewPanel = memo(function ReviewPanel({
                         </DropdownMenuItem>
                       ))
                     ) : (
-                      <p className="px-3 py-4 text-center text-xs text-muted-foreground">
+                      <Placeholder plain>
                         {t("changes.git.noCommits")}
-                      </p>
+                      </Placeholder>
                     )}
                   </DropdownMenuSubContent>
                 </DropdownMenuSub>
@@ -1346,9 +1342,9 @@ export const ReviewPanel = memo(function ReviewPanel({
                           ))}
                         </DropdownMenuRadioGroup>
                       ) : (
-                        <p className="px-3 py-4 text-center text-xs text-muted-foreground">
+                        <Placeholder plain>
                           {t("changes.git.noMatchingBranches")}
-                        </p>
+                        </Placeholder>
                       )}
                     </div>
                   </DropdownMenuSubContent>
@@ -1434,15 +1430,13 @@ export const ReviewPanel = memo(function ReviewPanel({
                     <div className="text-xs text-muted-foreground">
                       {t("changes.compare.quickJump")}
                     </div>
-                    <div className="max-h-44 space-y-0.5 overflow-y-auto">
+                    <div className="max-h-44 overflow-y-auto">
                       {quickJumpList.map((entry) => {
                         const rel = displayPath(entry.path);
                         const itemStat = statsFor(entry);
                         return (
-                          <button
+                          <TreeRow
                             key={entry.path}
-                            type="button"
-                            className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs hover:bg-sidebar-row-fill"
                             onClick={() =>
                               onTreeSelect(absolutePath(entry.path))
                             }
@@ -1460,7 +1454,7 @@ export const ReviewPanel = memo(function ReviewPanel({
                             ) : (
                               <StatusCode code={reviewStatusCode(entry.code)} />
                             )}
-                          </button>
+                          </TreeRow>
                         );
                       })}
                     </div>
@@ -1469,9 +1463,9 @@ export const ReviewPanel = memo(function ReviewPanel({
               </HoverCardContent>
             </HoverCard>
           </div>
-        </div>
+        </ToolbarContent>
 
-        <div className="page-toolbar-actions window-no-drag">
+        <ToolbarActions>
           {draftComments.length > 0 && (
             <div className="inline-flex items-center gap-0.5">
               <Tooltip>
@@ -1641,8 +1635,8 @@ export const ReviewPanel = memo(function ReviewPanel({
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
-        </div>
-      </header>
+        </ToolbarActions>
+      </Toolbar>
 
       <div className="relative flex min-h-0 flex-1">
         {/* 更改内查找浮条（⌘F 唤出） */}
@@ -1871,7 +1865,7 @@ const ReviewFile = memo(function ReviewFile({
       />
     );
   if (!contents)
-    return <LoadingRow label={t("changes.diff.loading")} className="py-5" />;
+    return <LoadingRow label={t("changes.diff.loading")} />;
   if (richPreview && preview?.mimeType.startsWith("image/"))
     return (
       <div className="flex justify-center px-3 py-2">
@@ -1892,9 +1886,9 @@ const ReviewFile = memo(function ReviewFile({
           className="h-96 w-full rounded-md border border-border/50"
           onError={() => setFailedPreview(preview.base64)}
         >
-          <p className="py-4 text-center text-xs text-muted-foreground">
+          <Placeholder plain>
             {t("changes.diff.previewFailed")}
-          </p>
+          </Placeholder>
         </object>
       </div>
     );

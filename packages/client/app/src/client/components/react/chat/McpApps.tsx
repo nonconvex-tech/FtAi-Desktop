@@ -18,7 +18,6 @@ import { mcpAppKey, type McpAppEntry } from '@/stores/react/mcp-apps'
 import type { ChatItem } from '@/types'
 import { cn } from '@/lib/utils'
 import { Button } from '../ui/Button'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/Tabs'
 import { Notice } from '../ui/Notice'
 import { Spinner } from '../ui/Spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
@@ -238,25 +237,4 @@ function Surface({
 
 function SurfaceButton({ label, onClick, children }: { label: string; onClick(): void; children: ReactNode }) {
   return <Tooltip><TooltipTrigger asChild><Button variant="outline" size="icon-xs" aria-label={label} onClick={onClick}>{children}</Button></TooltipTrigger><TooltipContent side="left">{label}</TooltipContent></Tooltip>
-}
-
-/** 最小 MCP 标签面板只登记挂载点，返回聊天和切标签都经 moveBefore 复用原 iframe。 */
-export function McpAppPanel({ hidden = false }: { hidden?: boolean }) {
-  const application = useApplication(), { mcpApps, workspace } = application, { t } = useCoreMessages(), host = useRef<HTMLDivElement>(null)
-  useStore(workspace.store, state => state.currentSessionId)
-  useStore(application.sideChats.store)
-  const entries = useStore(mcpApps.store, state => state.entries), panels = useStore(mcpApps.store, state => state.panels)
-  const sessionId = application.mcpPanelSession()
-  const tabs = [...entries.values()].filter(entry => entry.sessionId === sessionId && entry.mode === 'fullscreen' && entry.phase !== 'failed' && entry.phase !== 'hibernated')
-  const active = hidden ? undefined : tabs.find(entry => entry.key === panels.get(sessionId ?? '')) ?? tabs[0]
-  useLayoutEffect(() => {
-    if (active && host.current) return mcpApps.registerHost(active.key, 'fullscreen', host.current)
-  }, [mcpApps, active?.key, active?.instanceId])
-  if (!active) return null
-  return <Tabs asChild value={active.key} onValueChange={key => mcpApps.setMode(key, 'fullscreen')}><aside className="react-mcp-panel flex min-h-0 min-w-0 flex-col" aria-label={t('sidePanel.tabs.mcpApp')}>
-    <div className="page-toolbar page-toolbar-panel shrink-0"><TabsList className="flex-1 overflow-x-auto" aria-label={t('sidePanel.tabs.mcpApp')}>
-      {tabs.map(tab => <TabsTrigger key={tab.key} value={tab.key}>{mcpAppTitle(tab.item)}</TabsTrigger>)}
-    </TabsList><Button variant="ghost" size="icon-xs" aria-label={t('chat.mcpApp.exitSidePanel')} title={t('chat.mcpApp.exitSidePanel')} onClick={() => mcpApps.setMode(active.key, 'inline')}><IconMinimize aria-hidden="true" /></Button></div>
-    <TabsContent ref={host} value={active.key} tabIndex={-1} className="relative flex-1" data-mcp-app-panel-host={active.item.id} />
-  </aside></Tabs>
 }
