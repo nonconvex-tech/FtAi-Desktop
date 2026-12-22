@@ -39,6 +39,7 @@ import {
 } from "../../app/mcp/mcp-presentation";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
+import { Crumb } from "../ui/Crumb";
 import { Notice } from "../ui/Notice";
 import { Spinner } from "../ui/Spinner";
 import { StatusDot } from "../ui/StatusDot";
@@ -60,6 +61,7 @@ import {
   FilterPills,
   Glyph,
   PendingButton,
+  Pill,
   Placeholder,
   SectionTitle,
   SkillCommand,
@@ -104,6 +106,10 @@ const drilledFromPack = (location: { pack?: string; fromPack?: boolean }) =>
   Boolean(location.pack && location.fromPack !== false);
 
 /** 能力中心的顶栏左侧：四个分区（插件、能力包、技能、MCP），进入详情后接上下钻路径。 */
+function CrumbSeparator() {
+  return <IconChevronRight className="mx-1.5 size-3.5 shrink-0 text-tertiary" />;
+}
+
 export function CapabilityToolbar() {
   const cap = useCapabilities(),
     state = useStore(cap.store),
@@ -162,46 +168,44 @@ export function CapabilityToolbar() {
         aria-label={t("capabilityCenter.navigationLabel")}
       >
         {CAPABILITY_TABS.map((tab) => (
-          <button
+          <Pill
             key={tab}
-            type="button"
-            className={cn(
-              "cap-toolbar-tab window-no-drag",
-              active === tab && "is-active",
-            )}
+            selected={active === tab}
+            aria-current={active === tab ? "page" : undefined}
             onClick={() => cap.navigate({ tab })}
           >
             {t(`capabilityCenter.tabs.${tab}`)}
-          </button>
+          </Pill>
         ))}
       </nav>
       {showPackCrumb && (
         <>
-          <IconChevronRight className="mx-2 size-3.5 shrink-0 text-tertiary" />
-          <button
-            type="button"
-            className="window-no-drag min-w-0 truncate rounded-md px-1 py-0.5 hover:bg-accent"
+          <CrumbSeparator />
+          <Crumb
             onClick={() => cap.navigate({ tab: "packs", id: location.pack })}
           >
             {parent ? pluginDisplayName(parent, t) : location.pack}
-          </button>
+          </Crumb>
         </>
       )}
       {name && (
         <>
-          <IconChevronRight className="mx-2 size-3.5 shrink-0 text-tertiary" />
+          <CrumbSeparator />
           <span className="truncate">{name}</span>
         </>
       )}
       {location.tab === "plugins" && location.id && (
         <>
-          <IconChevronRight className="mx-2 size-3.5 shrink-0 text-tertiary" />
+          <CrumbSeparator />
           <TsPluginTitle name={location.id} />
         </>
       )}
     </div>
   );
 }
+
+/** 内容列最宽 800px：双列格子放得下，单列列表又不至于太散。 */
+const COLUMN = "mx-auto flex w-full max-w-200 flex-col px-6 lg:px-8";
 
 export function CapabilityCenter() {
   const cap = useCapabilities(),
@@ -262,7 +266,7 @@ export function CapabilityCenter() {
         className="relative min-h-0 flex-1 overflow-hidden"
         data-capability-center=""
       >
-        <div className="cap-column flex h-full flex-col px-6 pb-10 pt-8 lg:px-8 lg:pt-10">
+        <div className={cn(COLUMN, "h-full pt-8 pb-10 lg:pt-10")}>
           <McpEditor
             key={JSON.stringify(location)}
             name={location.editor === "edit" ? location.id : undefined}
@@ -299,11 +303,11 @@ export function CapabilityCenter() {
       <div className="h-full overflow-y-auto">
         {detail ? (
           // 详情没有顶部留白：吸顶标题从滚动区顶边开始。
-          <div className="cap-column flex flex-col px-6 pb-14 lg:px-8">
+          <div className={cn(COLUMN, "pb-14")}>
             {detail}
           </div>
         ) : (
-          <div className="cap-column flex flex-col px-6 pb-16 pt-8 lg:px-8 lg:pt-10">
+          <div className={cn(COLUMN, "pt-8 pb-16 lg:pt-10")}>
             <CapabilityList tab={location.tab} />
           </div>
         )}

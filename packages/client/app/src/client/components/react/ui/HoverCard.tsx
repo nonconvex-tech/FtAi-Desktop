@@ -26,11 +26,14 @@ export const HoverCardTrigger = forwardRef<
     />
   )
 })
-// 统一材质、尺寸与开合动画；个别卡片的宽度与内边距由调用方覆盖。
+/**
+ * 统一材质、尺寸与开合动画；个别卡片的宽度与内边距由调用方覆盖。
+ * 默认是毛玻璃；盖在列表和卡片上的传 solid：实心底不透出下面的字，描边让它在深色下与同色的卡片分得开。
+ */
 export const HoverCardContent = forwardRef<
   HTMLDivElement,
-  ComponentPropsWithoutRef<typeof Primitive.Content>
->(function HoverCardContent({ className, sideOffset = 6, ...props }, ref) {
+  ComponentPropsWithoutRef<typeof Primitive.Content> & { solid?: boolean }
+>(function HoverCardContent({ className, solid = false, sideOffset = 6, ...props }, ref) {
   const container = usePortalContainer()
   return (
     <EscapeLayer>{revision => <Primitive.Portal container={container}>
@@ -42,7 +45,8 @@ export const HoverCardContent = forwardRef<
         data-react-escape-layer=""
         data-react-escape-revision={revision}
         className={cn(
-          'window-no-drag-clip surface-card glass-panel z-50 w-64 rounded-lg p-3 text-sm text-popover-foreground outline-none animate-in fade-in-0 zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 motion-reduce:animate-none',
+          solid ? 'border border-border-heavy bg-popover shadow-popover' : 'surface-card glass-panel',
+          'window-no-drag-clip z-50 w-64 rounded-lg p-3 text-sm text-popover-foreground outline-none animate-in fade-in-0 zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 motion-reduce:animate-none',
           className
         )}
       />

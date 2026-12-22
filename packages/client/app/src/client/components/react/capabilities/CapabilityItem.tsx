@@ -1,12 +1,9 @@
 import type { KeyboardEvent, ReactNode } from "react";
 import { cn } from "@/lib/utils";
+import { HoverCard, HoverCardContent, HoverCardTrigger } from "../ui/HoverCard";
 import { Skeleton } from "../ui/Skeleton";
 import { SurfaceCard } from "../ui/SurfaceCard";
-import {
-  CapabilityHoverCard,
-  DESCRIPTION_TONE,
-  type DescriptionTone,
-} from "./common";
+import { DESCRIPTION_TONE, type DescriptionTone } from "./common";
 
 const PADDING = "px-4 py-3";
 const LINES = { 1: "truncate", 2: "line-clamp-2", all: "wrap-anywhere" };
@@ -124,7 +121,7 @@ export function CapabilityItem({
   );
   if (!preview) return item;
   return (
-    <CapabilityHoverCard
+    <ItemPreview
       title={title}
       badge={preview.badge}
       description={
@@ -135,7 +132,66 @@ export function CapabilityItem({
       meta={preview.meta}
     >
       {item}
-    </CapabilityHoverCard>
+    </ItemPreview>
+  );
+}
+
+/** 条目的悬停浮卡：说明在行里会被截断，悬停片刻给出全文与元信息，不必逐个点进详情。 */
+function ItemPreview({
+  title,
+  badge,
+  description,
+  descriptionTone = "muted",
+  meta,
+  children,
+}: {
+  title: string;
+  badge?: ReactNode;
+  description?: string | null;
+  descriptionTone?: DescriptionTone;
+  meta?: readonly (string | undefined | false | null)[];
+  children: ReactNode;
+}) {
+  const cleanMeta = (meta ?? []).filter((item): item is string => Boolean(item));
+  const cleanDesc = description?.trim();
+  if (!cleanDesc && cleanMeta.length === 0) return <>{children}</>;
+  return (
+    <HoverCard openDelay={320} closeDelay={100}>
+      <HoverCardTrigger asChild>{children}</HoverCardTrigger>
+      <HoverCardContent
+        side="top"
+        align="start"
+        sideOffset={8}
+        solid
+        className="w-84 max-w-(--radix-hover-card-content-available-width) px-4"
+      >
+        <div className="flex flex-wrap items-baseline gap-1.5">
+          <span className="text-xs font-semibold leading-5 text-foreground">
+            {title}
+          </span>
+          {badge}
+        </div>
+        {cleanDesc && (
+          <p
+            className={cn(
+              "mt-1.5 whitespace-pre-wrap break-words text-xs leading-5",
+              DESCRIPTION_TONE[descriptionTone],
+            )}
+          >
+            {cleanDesc}
+          </p>
+        )}
+        {cleanMeta.length > 0 && (
+          <div className="mt-2.5 flex flex-wrap gap-x-2.5 gap-y-1 border-t border-(--settings-card-divider) pt-2 text-xs tabular-nums text-muted-foreground">
+            {cleanMeta.map((item, idx) => (
+              <span key={`${item}:${idx}`} className="break-all">
+                {item}
+              </span>
+            ))}
+          </div>
+        )}
+      </HoverCardContent>
+    </HoverCard>
   );
 }
 

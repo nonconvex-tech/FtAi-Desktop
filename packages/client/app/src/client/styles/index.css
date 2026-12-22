@@ -1220,7 +1220,9 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   align-items: center;
   flex: 1;
   min-width: 0;
-  overflow: hidden;
+  /* 内容可能与容器等高、贴着左缘：裁剪放宽 2px，控件外侧的聚焦环才完整。 */
+  overflow: clip;
+  overflow-clip-margin: 2px;
 }
 /* 浏览器工具条 32px 高、与网页之间不画横线（对齐 Codex）；其他面板工具条仍是 38px。 */
 .page-toolbar.browser-panel-toolbar {
@@ -2417,99 +2419,6 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   border-color: var(--settings-active-accent-border);
   background-color: var(--settings-active-accent-bg);
   color: var(--settings-active-accent-fg);
-}
-
-/* ── 能力中心（插件 / 能力包 / 技能 / MCP）纯白现代体系 ────────────────────────────── */
-
-/* 能力中心列宽收束至 800px：既给 2 列插件/能力包网格留足呼吸空间，又避免单列技能与 MCP 列表过宽发散。 */
-.cap-column {
-  margin-inline: auto;
-  width: 100%;
-  max-width: 50rem;
-}
-
-/* 顶栏四分区切换采用全胶囊语言，与全站胶囊按钮及筛选条统一。 */
-.cap-toolbar-tab {
-  border-radius: 9999px;
-  padding: 0.3125rem 0.75rem;
-  font-size: 0.78125rem;
-  line-height: 1.125rem;
-  font-weight: 450;
-  color: var(--muted-foreground);
-  transition: background-color 120ms ease, color 120ms ease;
-}
-
-.cap-toolbar-tab:hover {
-  background-color: var(--settings-row-hover-surface);
-  color: var(--foreground);
-}
-
-.cap-toolbar-tab.is-active {
-  background-color: var(--sidebar-row-fill-strong);
-  color: var(--foreground);
-  font-weight: 550;
-}
-
-/* 分类/来源筛选标签全胶囊化，选中态用轻柔中性底 + 清晰细边，不抢主操作按钮视觉焦点。 */
-.cap-filter-pill {
-  display: inline-flex;
-  height: 1.875rem;
-  align-items: center;
-  gap: 0.3125rem;
-  border-radius: 9999px;
-  border: 1px solid transparent;
-  padding-inline: 0.75rem;
-  font-size: 0.78125rem;
-  line-height: 1;
-  font-weight: 450;
-  color: var(--muted-foreground);
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
-}
-
-.cap-filter-pill:hover {
-  background-color: var(--settings-row-hover-surface);
-  color: var(--foreground);
-}
-
-.cap-filter-pill.is-selected {
-  border-color: var(--settings-card-border);
-  background-color: var(--sidebar-row-fill-strong);
-  color: var(--foreground);
-  font-weight: 550;
-}
-
-/* 能力中心悬停详情浮卡：采用实心表面避免底层文字透出，沿用纯白/深石墨卡片语言与 popover 投影。 */
-.cap-hover-card {
-  width: 21rem;
-  max-width: min(24rem, calc(100vw - 2rem));
-  border-radius: 0.875rem;
-  border: 1px solid var(--settings-card-border);
-  background: var(--settings-card-bg);
-  color: var(--foreground);
-  padding: 0.875rem 1rem;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  box-shadow: var(--popover-shadow);
-}
-
-.dark .cap-hover-card {
-  /* 显式压过 .dark .glass-panel 的半透玻璃底，并较 #1f1f1f 卡片微抬一档，保证深色浮卡边界清晰不透字。 */
-  background: #262626;
-  border-color: rgb(255 255 255 / 14%);
-  color: var(--foreground);
-}
-
-.cap-hover-card-meta {
-  margin-top: 0.625rem;
-  padding-top: 0.5rem;
-  border-top: 1px solid var(--settings-card-divider);
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.375rem 0.625rem;
-  font-size: var(--text-xs);
-  line-height: 1rem;
-  color: var(--muted-foreground);
 }
 
 /* ── 功能页共享视觉原语（设备、企微助手、微信助手、站点等 FeaturePage 统一升级） ─────── */
