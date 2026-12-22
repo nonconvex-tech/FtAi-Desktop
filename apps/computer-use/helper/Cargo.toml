@@ -76,7 +76,7 @@ block2 = "0.6"
 # 截图 JPEG 编码（轻量纯 Rust 实现，与 rust-host 锁定的版本对齐）。
 jpeg-encoder = "0.7"
 # Windows 原生能力：UI Automation COM、PrintWindow/GDI/DWM 窗口截图、SendInput 与低级键鼠钩子、
-# Named Pipe 服务端、ACL/SID 与 Authenticode 签名校验。按需只开用到的特性。
+# Named Pipe 服务端与 ACL/SID。按需只开用到的特性。
 windows = { version = "0.62", features = [
   "Win32_Foundation",
   "Win32_Graphics_Dwm",
@@ -84,8 +84,6 @@ windows = { version = "0.62", features = [
   "Win32_Media_MediaFoundation",
   "Win32_Security",
   "Win32_Security_Authorization",
-  "Win32_Security_Cryptography",
-  "Win32_Security_WinTrust",
   "Win32_Storage_FileSystem",
   "Win32_Storage_Xps",
   "Win32_System_Com",

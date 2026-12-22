@@ -44,7 +44,10 @@ pub fn signed(team_id: &str, bundle_id: &str) -> Signature {
 /// 由 `tests/host_run.rs` 的探测用例单独锁）。
 pub struct FakeQuery {
     pub launcher: Signature,
+    #[cfg(unix)]
     pub peer: Signature,
+    #[cfg(windows)]
+    pub peer_is_ftai: bool,
 }
 
 impl SignatureQuery for FakeQuery {
@@ -52,7 +55,13 @@ impl SignatureQuery for FakeQuery {
         self.launcher.clone()
     }
 
+    #[cfg(unix)]
     fn peer_signature(&self, _socket: &PeerConnection) -> Signature {
         self.peer.clone()
+    }
+
+    #[cfg(windows)]
+    fn peer_is_installed_ftai(&self, _pipe: &PeerConnection) -> bool {
+        self.peer_is_ftai
     }
 }

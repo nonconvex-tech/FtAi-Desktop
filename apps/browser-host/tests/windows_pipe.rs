@@ -2,7 +2,7 @@
 //! 用真实本机 `CreateNamedPipeW` 服务端验证：
 //! - 确定性管道名哈希与 TypeScript 端一致；
 //! - ①拉起方核对不通过时不连接管道；
-//! - ②对端核对不通过时不转发任何字节，且 `peer_signature` 收到的是当前连接句柄（服务端 PID 为当前测试进程）；
+//! - ②对端核对不通过时不转发任何字节，且核对收到的是当前连接句柄（服务端 PID 为当前测试进程）；
 //! - 开发档跳过核对并正常双向转发；
 //! - 正式档双端核对通过后全双工双向转发且无死锁。
 #![cfg(windows)]
@@ -10,7 +10,7 @@
 mod common;
 
 use common::{FakeQuery, caller_argument, extension_id_of, frame, signed};
-use ftai_browser_host::host_run::{HostFailure, run_host_for_team};
+use ftai_browser_host::host_run::{HostFailure, run_host};
 use ftai_browser_host::identity::{
     self, Channel, Counterpart, PeerConnection, Signature, SignatureQuery, VerifyFailure,
 };
@@ -34,8 +34,6 @@ use windows::Win32::System::Pipes::{
     PIPE_WAIT,
 };
 use windows::core::PCWSTR;
-
-const TEST_TEAM_ID: &str = "Test FtAi Corp";
 
 fn unique_pipe_name(label: &str) -> String {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -151,26 +149,15 @@ fn run_host_with_timeout(
     connector: impl FnOnce() -> io::Result<PeerConnection> + Send + 'static,
     query: Box<dyn SignatureQuery + Send>,
 ) -> (Result<(), HostFailure>, Vec<u8>) {
-    run_host_with_timeout_for_team(input, caller, connector, query, Some(TEST_TEAM_ID))
-}
-
-fn run_host_with_timeout_for_team(
-    input: impl Read + Send + 'static,
-    caller: Option<String>,
-    connector: impl FnOnce() -> io::Result<PeerConnection> + Send + 'static,
-    query: Box<dyn SignatureQuery + Send>,
-    expected_team_id: Option<&'static str>,
-) -> (Result<(), HostFailure>, Vec<u8>) {
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
         let mut stdout = Vec::new();
-        let outcome = run_host_for_team(
+        let outcome = run_host(
             input,
             &mut stdout,
             caller.as_deref(),
             connector,
             query.as_ref(),
-            expected_team_id,
         );
         let _ = sender.send((outcome, stdout));
     });
@@ -198,19 +185,19 @@ fn windows_pipe_name_is_deterministic_case_and_slash_insensitive() {
 }
 
 #[test]
-fn windows_identity_rules_accept_google_chrome_and_ftai_only() {
+fn windows_identity_rules_accept_google_chrome_only_and_require_a_connected_peer() {
     let valid_query = FakeQuery {
         launcher: signed("Google LLC", "Chrome.exe"),
-        peer: signed(TEST_TEAM_ID, "FtAi Desktop.exe"),
+        peer_is_ftai: true,
     };
     assert_eq!(
-        identity::verify_counterpart_for_team(
-            Counterpart::Launcher,
-            None,
-            &valid_query,
-            Some(TEST_TEAM_ID),
-        ),
+        identity::verify_counterpart(Counterpart::Launcher, None, &valid_query),
         Ok(())
+    );
+    // 没有连接就没有「另一端」可核对，必须拒绝。
+    assert_eq!(
+        identity::verify_counterpart(Counterpart::Peer, None, &valid_query),
+        Err(VerifyFailure::PeerNotFtAi)
     );
     assert_eq!(
         identity::channel_for_caller_extension_id(Some(&caller_argument(&extension_id_of("dev")))),
@@ -225,88 +212,12 @@ fn windows_identity_rules_accept_google_chrome_and_ftai_only() {
 
     let bad_launcher = FakeQuery {
         launcher: signed("Other Corp", "chrome.exe"),
-        peer: signed(TEST_TEAM_ID, "FtAi Desktop.exe"),
+        peer_is_ftai: true,
     };
     assert_eq!(
-        identity::verify_counterpart_for_team(
-            Counterpart::Launcher,
-            None,
-            &bad_launcher,
-            Some(TEST_TEAM_ID),
-        ),
+        identity::verify_counterpart(Counterpart::Launcher, None, &bad_launcher),
         Err(VerifyFailure::LauncherNotGoogleChrome)
     );
-
-    // 未配置编译期签名主体时 FTAI_TEAM_ID 必须默认 None（fail-closed，与 macOS 语义一致）。
-    assert_eq!(
-        identity::FTAI_TEAM_ID,
-        option_env!("FTAI_WINDOWS_SIGNING_SUBJECT").filter(|subject| !subject.is_empty())
-    );
-}
-
-#[test]
-fn peer_fails_closed_when_team_id_is_unconfigured() {
-    // 即使两端签名都有效，只要 expected_team_id 为 None，正式档对端核对必须 fail-closed 拒绝且不转发任何字节。
-    let pipe_name = unique_pipe_name("team-unconfigured");
-    let server = TestPipeServer::create(&pipe_name);
-    let server_thread = std::thread::spawn(move || {
-        let mut n = 0;
-        if server.accept_allow_early_close() {
-            let mut buf = [0u8; 64];
-            n = server.read_available(&mut buf);
-        }
-        server.disconnect();
-        n
-    });
-
-    let valid_query = FakeQuery {
-        launcher: signed("Google LLC", "chrome.exe"),
-        peer: signed(TEST_TEAM_ID, identity::FTAI_BUNDLE_ID),
-    };
-    let caller = caller_argument(&extension_id_of("production"));
-    let connect_name = pipe_name.clone();
-    let (outcome, stdout) = run_host_with_timeout_for_team(
-        Cursor::new(frame(b"{\"id\":7}")),
-        Some(caller),
-        move || PipeStream::connect(&connect_name),
-        Box::new(valid_query),
-        None,
-    );
-    assert!(matches!(
-        outcome,
-        Err(HostFailure::Peer(VerifyFailure::PeerNotFtAi))
-    ));
-    assert!(stdout.is_empty());
-    let received_by_server = server_thread.join().expect("server thread");
-    assert_eq!(
-        received_by_server, 0,
-        "未配置团队 ID 时 fail-closed 拒绝，不许向管道写入任何字节"
-    );
-
-    // 直接调用 verify_counterpart_for_team 在 expected_team_id = None 且持真实连接时同样拒绝。
-    let pipe_name_direct = unique_pipe_name("team-unconfigured-direct");
-    let direct_server = TestPipeServer::create(&pipe_name_direct);
-    let (accepted_tx, accepted_rx) = mpsc::channel();
-    let direct_thread = std::thread::spawn(move || {
-        direct_server.accept();
-        let _ = accepted_tx.send(());
-        direct_server.disconnect();
-    });
-    let pipe = PipeStream::connect(&pipe_name_direct).expect("connect direct pipe");
-    let direct_query = FakeQuery {
-        launcher: signed("Google LLC", "chrome.exe"),
-        peer: signed(TEST_TEAM_ID, identity::FTAI_BUNDLE_ID),
-    };
-    assert_eq!(
-        identity::verify_counterpart_for_team(Counterpart::Peer, Some(&pipe), &direct_query, None),
-        Err(VerifyFailure::PeerNotFtAi)
-    );
-    // 等待服务端完成 ConnectNamedPipe 再关闭客户端句柄，避免客户端提前关管触发 ERROR_NO_DATA 竞态。
-    accepted_rx
-        .recv_timeout(Duration::from_secs(5))
-        .expect("server should accept direct pipe");
-    drop(pipe);
-    direct_thread.join().expect("direct server thread");
 }
 
 #[test]
@@ -315,7 +226,7 @@ fn failing_launcher_check_never_connects_pipe() {
     let mark = Arc::clone(&connected);
     let query = FakeQuery {
         launcher: Signature::Unsigned,
-        peer: signed(TEST_TEAM_ID, identity::FTAI_BUNDLE_ID),
+        peer_is_ftai: true,
     };
     let caller = caller_argument(&extension_id_of("production"));
     let (outcome, stdout) = run_host_with_timeout(
@@ -368,9 +279,9 @@ fn failing_peer_check_receives_connected_pipe_and_forwards_zero_bytes() {
         fn launcher_signature(&self) -> Signature {
             signed("Google LLC", "chrome.exe")
         }
-        fn peer_signature(&self, pipe: &PeerConnection) -> Signature {
+        fn peer_is_installed_ftai(&self, pipe: &PeerConnection) -> bool {
             *self.seen_pid.lock().unwrap() = pipe.server_pid();
-            Signature::Unsigned
+            false
         }
     }
 
@@ -403,14 +314,14 @@ fn dev_channel_and_production_channel_forward_both_ways_over_named_pipe() {
             "dev",
             FakeQuery {
                 launcher: Signature::Unsigned,
-                peer: Signature::Unsigned,
+                peer_is_ftai: false,
             },
         ),
         (
             "production",
             FakeQuery {
                 launcher: signed("Google LLC", "chrome.exe"),
-                peer: signed(TEST_TEAM_ID, identity::FTAI_BUNDLE_ID),
+                peer_is_ftai: true,
             },
         ),
     ] {
@@ -464,7 +375,7 @@ fn immediate_stdin_eof_shuts_down_named_pipe_without_deadlock() {
 
         let query = FakeQuery {
             launcher: Signature::Unsigned,
-            peer: Signature::Unsigned,
+            peer_is_ftai: false,
         };
         let caller = caller_argument(&extension_id_of("dev"));
         let connect_name = pipe_name.clone();

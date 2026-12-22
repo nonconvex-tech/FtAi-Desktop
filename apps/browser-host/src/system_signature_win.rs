@@ -1,19 +1,15 @@
-//! Windows 真实系统签名查询（WinVerifyTrust + CryptQueryObject + 同用户 SID）。
+//! Windows 真实系统身份查询（WinVerifyTrust + CryptQueryObject + 同用户 SID + 安装位置）。
 //!
 //! 与 macOS 的 `system_signature.rs` 对应：
 //! - ①拉起方（Chrome）：经 Toolhelp 进程快照查父进程 PID，取完整可执行路径，先经 `WinVerifyTrust`
 //!   验证系统信任链 Authenticode 签名，再从嵌入式 PKCS#7 签名者证书提取 X.500 Subject RDN 值，
 //!   返回 `(签名主体, 小写可执行文件名)` 交由 `identity` 核对是否为正版 Google Chrome。
 //! - ②Named Pipe 对端（FtAi）：经 `GetNamedPipeServerProcessId` 从**已连接的这条管道**取服务端 PID，
-//!   先核对与当前进程属于同一 Windows 用户 SID，再核对 Authenticode 签名与主体；
-//!   考虑到当前 Windows 安装包仅对外层 NSIS 安装器签名、内层 `FtAi Desktop.exe` 可能尚未单独签名，
-//!   除非编译期显式设置 `FTAI_WINDOWS_REQUIRE_PEER_SIGNATURE=1`，否则仅当文件确实无签名
-//!   （`TRUST_E_NOSIGNATURE`）且当前进程规范路径严格位于 `<install_dir>\resources\binaries\ftai-browser-host.exe`、
-//!   对端规范路径严格等于 `<install_dir>\FtAi Desktop.exe` 时，视为已验证的本机 FtAi 安装副本。
+//!   核对与当前进程属于同一 Windows 用户 SID，且对端是 `<install_dir>\FtAi Desktop.exe`。Windows 安装包里的
+//!   程序没有单独签名，所以按安装位置认：当前宿主必须是同一安装目录里的
+//!   `<install_dir>\resources\binaries\ftai-browser-host.exe`，其余一律拒绝。
 
-use crate::identity::{
-    self, CHROME_TEAM_IDS, FTAI_BUNDLE_ID, FTAI_TEAM_ID, Signature, SignatureQuery,
-};
+use crate::identity::{CHROME_TEAM_IDS, Signature, SignatureQuery};
 use crate::pipe_win::PipeStream;
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -69,20 +65,18 @@ impl SignatureQuery for SystemSignatureQuery {
                 if !parent_predates_child(gppid, ppid) || !is_same_user(gppid) {
                     return Signature::Unavailable;
                 }
-                return signature_of_pid(gppid, false);
+                return signature_of_pid(gppid);
             }
         }
-        signature_of_pid(ppid, false)
+        signature_of_pid(ppid)
     }
 
-    fn peer_signature(&self, pipe: &PipeStream) -> Signature {
+    fn peer_is_installed_ftai(&self, pipe: &PipeStream) -> bool {
         let Some(pid) = pipe.server_pid() else {
-            return Signature::Unavailable;
+            return false;
         };
-        if !is_same_user(pid) {
-            return Signature::Unavailable;
-        }
-        signature_of_pid(pid, true)
+        is_same_user(pid)
+            && process_image_path(pid).is_some_and(|path| matches_installed_ftai_host(&path))
     }
 }
 
@@ -233,22 +227,15 @@ fn process_image_path(pid: u32) -> Option<PathBuf> {
 }
 
 /// 查询指定进程的代码签名与可执行文件名身份。
-pub fn signature_of_pid(pid: u32, allow_installed_ftai_fallback: bool) -> Signature {
-    let Some(exe_path) = process_image_path(pid) else {
-        return Signature::Unavailable;
-    };
-    verify_executable_signature_inner(&exe_path, allow_installed_ftai_fallback)
+fn signature_of_pid(pid: u32) -> Signature {
+    process_image_path(pid).map_or(Signature::Unavailable, |exe_path| {
+        verify_executable_signature(&exe_path)
+    })
 }
 
-/// 直接校验指定可执行文件的真实 Authenticode 签名与主体（不启用未签名安装副本兜底，供测试与核验使用）。
+/// 校验指定可执行文件的真实 Authenticode 签名与主体。
+/// 只有文件确实无签名才算 [`Signature::Unsigned`]，签名篡改、吊销、不受信任等一律 [`Signature::Unavailable`]。
 pub fn verify_executable_signature(exe_path: &Path) -> Signature {
-    verify_executable_signature_inner(exe_path, false)
-}
-
-fn verify_executable_signature_inner(
-    exe_path: &Path,
-    allow_installed_ftai_fallback: bool,
-) -> Signature {
     let Some(bundle_id) = exe_path
         .file_name()
         .and_then(|name| name.to_str())
@@ -256,55 +243,16 @@ fn verify_executable_signature_inner(
     else {
         return Signature::Unavailable;
     };
-
     match verify_authenticode(exe_path) {
-        Ok(()) => {
-            if let Some(subject) = extract_signer_subject(exe_path) {
-                let team_id = pick_subject_identity(&subject);
-                return Signature::Signed { team_id, bundle_id };
+        Ok(()) => extract_signer_subject(exe_path).map_or(Signature::Unavailable, |subject| {
+            Signature::Signed {
+                team_id: pick_subject_identity(&subject),
+                bundle_id,
             }
-            Signature::Unavailable
-        }
-        Err(status) => {
-            let require_sig = option_env!("FTAI_WINDOWS_REQUIRE_PEER_SIGNATURE") == Some("1");
-            classify_unverified_signature(
-                status,
-                &bundle_id,
-                exe_path,
-                allow_installed_ftai_fallback,
-                require_sig,
-                matches_installed_ftai_host,
-            )
-        }
+        }),
+        Err(status) if status == TRUST_E_NOSIGNATURE.0 => Signature::Unsigned,
+        Err(_) => Signature::Unavailable,
     }
-}
-
-/// 仅在 `status == TRUST_E_NOSIGNATURE`（文件确实无签名）时才考虑未签名同安装目录兜底；
-/// 任何签名篡改、吊销、不受信任或其他 WinVerifyTrust 错误一律返回 `Signature::Unavailable`。
-fn classify_unverified_signature(
-    status: i32,
-    bundle_id: &str,
-    exe_path: &Path,
-    allow_installed_ftai_fallback: bool,
-    require_sig: bool,
-    is_installed_ftai: impl FnOnce(&Path) -> bool,
-) -> Signature {
-    if status != TRUST_E_NOSIGNATURE.0 {
-        return Signature::Unavailable;
-    }
-    if allow_installed_ftai_fallback
-        && !require_sig
-        && bundle_id == FTAI_BUNDLE_ID
-        && is_installed_ftai(exe_path)
-    {
-        if let Some(team_id) = FTAI_TEAM_ID {
-            return Signature::Signed {
-                team_id: team_id.to_owned(),
-                bundle_id: bundle_id.to_owned(),
-            };
-        }
-    }
-    Signature::Unsigned
 }
 
 /// 核对当前宿主严格位于 `<install_dir>\resources\binaries\ftai-browser-host.exe`，
@@ -496,14 +444,9 @@ fn extract_signer_subject(path: &Path) -> Option<String> {
 }
 
 /// 从 X.500 DN 字符串拆出所有 RDN 值（与 `verify-windows-signature.ps1` 的解析规则一致），
-/// 若命中已知 Google 或 FtAi 主体则返回对应值，否则返回第一个非空 RDN 值。
+/// 若命中已知 Google 主体则返回对应值，否则返回第一个非空 RDN 值。
 fn pick_subject_identity(subject: &str) -> String {
     let values = split_subject_rdn_values(subject);
-    if let Some(expected) = identity::FTAI_TEAM_ID {
-        if let Some(hit) = values.iter().find(|value| value.as_str() == expected) {
-            return hit.clone();
-        }
-    }
     if let Some(hit) = values
         .iter()
         .find(|value| CHROME_TEAM_IDS.contains(&value.as_str()))
@@ -564,7 +507,6 @@ fn push_rdn_value(values: &mut Vec<String>, part: &str) {
 mod tests {
     use super::*;
     use std::fs;
-    use windows::Win32::Foundation::TRUST_E_BAD_DIGEST;
 
     #[test]
     fn split_subject_rdn_values_only_keeps_cn_and_o() {
@@ -577,47 +519,6 @@ mod tests {
         assert_eq!(
             split_subject_rdn_values("OU=Google LLC, L=Shanghai, C=CN"),
             Vec::<String>::new()
-        );
-    }
-
-    #[test]
-    fn tampered_signature_is_never_downgraded_to_unsigned_fallback() {
-        let dummy = Path::new(r"C:\Program Files\FtAi Desktop\FtAi Desktop.exe");
-        // 签名被篡改（TRUST_E_BAD_DIGEST）：即使允许未签名安装副本兜底且未开启强制签名，也必须拒绝。
-        assert_eq!(
-            classify_unverified_signature(
-                TRUST_E_BAD_DIGEST.0,
-                FTAI_BUNDLE_ID,
-                dummy,
-                true,
-                false,
-                |_| true,
-            ),
-            Signature::Unavailable
-        );
-        // 确实无签名（TRUST_E_NOSIGNATURE）且开启 require_sig：拒绝兜底，返回 Unsigned。
-        assert_eq!(
-            classify_unverified_signature(
-                TRUST_E_NOSIGNATURE.0,
-                FTAI_BUNDLE_ID,
-                dummy,
-                true,
-                true,
-                |_| true,
-            ),
-            Signature::Unsigned
-        );
-        // 确实无签名、未开启 require_sig、且安装路径校验不通过：返回 Unsigned。
-        assert_eq!(
-            classify_unverified_signature(
-                TRUST_E_NOSIGNATURE.0,
-                FTAI_BUNDLE_ID,
-                dummy,
-                true,
-                false,
-                |_| false,
-            ),
-            Signature::Unsigned
         );
     }
 
