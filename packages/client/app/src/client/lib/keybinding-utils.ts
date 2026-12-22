@@ -125,13 +125,17 @@ function normalizeMainKey(e: KeyboardEvent): string | null {
   return key.toLowerCase();
 }
 
+/** 当前平台的主修饰键（mac 为 Command，其他平台为 Ctrl）是否按下；键盘与鼠标事件通用。 */
+export function hasModKey(e: Pick<KeyboardEvent, "metaKey" | "ctrlKey">): boolean {
+  return isMac ? e.metaKey : e.ctrlKey;
+}
+
 /** 从 keydown 事件生成组合串；匹配与录制共用，保证两端序列化一致。纯修饰键返回 null。 */
 export function comboFromEvent(e: KeyboardEvent): string | null {
   const key = normalizeMainKey(e);
   if (!key) return null;
-  const mod = isMac ? e.metaKey : e.ctrlKey;
   const parts: string[] = [];
-  if (mod) parts.push("mod");
+  if (hasModKey(e)) parts.push("mod");
   // 仅 mac 上 Control 是独立修饰键；其他平台 ctrlKey 已计入 mod
   if (isMac && e.ctrlKey) parts.push("ctrl");
   if (e.altKey) parts.push("alt");
