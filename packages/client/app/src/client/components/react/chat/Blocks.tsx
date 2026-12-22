@@ -1,9 +1,9 @@
-import { Fragment, memo, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { Fragment, memo, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { useStore } from 'zustand'
 import { mcpAppKey } from '@/stores/react/mcp-apps'
 import { TodoChecklist } from './RunStatus'
 import { McpAppAnchor } from './McpApps'
-import { IconAlertCircle, IconBrowser, IconBulb, IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconDatabase, IconFileSearch, IconFileText, IconFold, IconHandClick, IconListCheck, IconLoader2, IconPencil, IconPlayerStop, IconPlug, IconRobotFace, IconTerminal, IconTerminal2, IconTool, IconWallet, IconWorld, IconWorldSearch, type Icon } from '@tabler/icons-react'
+import { IconAlertCircle, IconBrowser, IconBulb, IconCheck, IconChevronDown, IconCopy, IconDatabase, IconFileSearch, IconFileText, IconFold, IconHandClick, IconListCheck, IconLoader2, IconPencil, IconPlayerStop, IconPlug, IconRobotFace, IconTerminal, IconTerminal2, IconTool, IconWallet, IconWorld, IconWorldSearch, type Icon } from '@tabler/icons-react'
 import type { ChatBlock, ChatItem, ChatErrorInfo, ToolInputStreamState } from '@/types'
 import type { DataSourceCatalogNode } from '@/types/host/data-sources'
 import { formatMcpToolName, toolDisplayTitle, toolDisplayScript } from '@/lib/tool-display-title'
@@ -29,13 +29,13 @@ import { useOptionalShell } from '@/composables/react/useShell'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import { Button } from '../ui/Button'
 import { Badge } from '../ui/Badge'
-import { cn } from '@/lib/utils'
 import { FilePathLabel } from '../panels/FilePathLabel'
 import { Markdown, type MarkdownStockCards } from './Markdown'
 import { MessageImage, ToolResultImages, TrajectoryThumbnails } from './Images'
 import { SendFiles } from './SendFiles'
 import { SubAgentCall, SubAgentNote } from './SubAgent'
 import { HandoverRow } from './HandoverRow'
+import { TranscriptRow, TranscriptRowDetails, TranscriptRowHost, TranscriptRowIcon, TranscriptRowList, TranscriptRowMeta, TranscriptRowTitle, TranscriptRowVerb } from './TranscriptRow'
 import { ToolOutputView, ToolResultView } from './ToolResultView'
 import { parseStructuredToolResult, truncateBrowserDocument, type StructuredToolResult } from '@/lib/tool-result-format'
 import { dedupeTrajectoryImages, legacyReadImagePath, toolTrajectoryImages } from '@/lib/tool-image'
@@ -138,13 +138,6 @@ function UserInputSummary({ block }: { block: Extract<ChatBlock, { type: 'userIn
     <div className="min-w-0"><span>{t('chat.questions.title')}</span><span className="mx-1 text-tertiary">→</span><span className="text-foreground">{summary}</span></div>
   </div></div>
 }
-/** 对话记录里可点开的行：种类（单条 item / 分组 group）、进行中、失败与展开箭头集中在这里，各行只给内容。 */
-function TranscriptRowButton({ kind, running = false, error = false, open, chevronVisible = false, onClick, children }: { kind: 'item' | 'group'; running?: boolean; error?: boolean; open: boolean; chevronVisible?: boolean; onClick(): void; children: ReactNode }) {
-  return <button type="button" className={cn('transcript-row transcript-row-button', kind === 'group' ? 'transcript-group-row' : 'transcript-item-row', error && 'is-error', running && 'is-running')} aria-expanded={open} onClick={onClick}>
-    {children}
-    <IconChevronRight className={cn('transcript-disclosure', open && 'is-open', chevronVisible && 'is-visible')} aria-hidden="true" />
-  </button>
-}
 /** 展开状态只有一个来源：用户手动操作过就以手动为准，否则跟随调试模式（调试模式默认全部展开）。 */
 function useRowOpen(debugMode: boolean) {
   const [manual, setManual] = useState<boolean | null>(null), open = manual ?? debugMode
@@ -161,11 +154,11 @@ const Reasoning = memo(function Reasoning({ block, streaming, cwd }: { block: Ex
   }, [active])
   const end = active ? now : block.endedAt, elapsed = end === undefined ? null : Math.max(0, end - block.startedAt)
   const duration = elapsed !== null && elapsed >= DURATION_VISIBLE_MS ? formatDuration(elapsed, messages.locale()) : ''
-  return <div className="min-w-0"><TranscriptRowButton kind="item" running={active} open={open} onClick={() => setOpen(!open)}>
+  return <div className="min-w-0"><TranscriptRow running={active} open={open} onClick={() => setOpen(!open)}>
     <ActivityIcon kind="reasoning" running={active} />
-    <span className="transcript-row-title">{t(active ? 'chat.reasoning.item' : 'chat.reasoning.done')}</span>
-    {duration && <span className="transcript-row-meta">· {duration}</span>}
-  </TranscriptRowButton>{open && <div className="transcript-item-details"><Markdown source={block.text} cwd={cwd} className="transcript-detail-prose text-muted-foreground font-normal" /></div>}</div>
+    <TranscriptRowTitle>{t(active ? 'chat.reasoning.item' : 'chat.reasoning.done')}</TranscriptRowTitle>
+    {duration && <TranscriptRowMeta>· {duration}</TranscriptRowMeta>}
+  </TranscriptRow>{open && <TranscriptRowDetails><Markdown source={block.text} cwd={cwd} className="transcript-detail-prose text-muted-foreground font-normal" /></TranscriptRowDetails>}</div>
 })
 
 /** 行首图标按种类统一映射（UI-STYLE-GUIDE「Transcript 活动记录」），各行不另选。 */
@@ -173,10 +166,10 @@ const ACTIVITY_ICONS: Record<ToolActivityKind | 'reasoning', Icon> = {
   edit: IconPencil, read: IconFileText, search: IconFileSearch, command: IconTerminal2, webSearch: IconWorldSearch, webFetch: IconWorld,
   data: IconDatabase, browser: IconBrowser, computer: IconHandClick, mcp: IconPlug, agent: IconRobotFace, tool: IconTool, todo: IconListCheck, compaction: IconFold, reasoning: IconBulb,
 }
-/** 行首的种类图标：运行中换成转圈，被中止的命令换成停止图标；失败标红由行上的 is-error 负责。 */
+/** 行首的种类图标：运行中换成转圈，被中止的命令换成停止图标；失败标红由行的 error 状态负责。 */
 function ActivityIcon({ kind, running = false, aborted = false }: { kind: ToolActivityKind | 'reasoning'; running?: boolean; aborted?: boolean }) {
   const Glyph = running ? IconLoader2 : aborted ? IconPlayerStop : ACTIVITY_ICONS[kind]
-  return <Glyph className={'transcript-row-icon'+(running ? ' animate-spin motion-reduce:animate-none' : '')} data-activity-icon={running ? 'running' : aborted ? 'aborted' : kind} aria-hidden="true" />
+  return <TranscriptRowIcon icon={Glyph} spinning={running} data-activity-icon={running ? 'running' : aborted ? 'aborted' : kind} />
 }
 
 /**
@@ -190,16 +183,16 @@ const ActivityGroupRow = memo(function ActivityGroupRow({ group, streaming, live
   const parts = activitySummary(group.entries)
   const thumbs = useMemo(() => open ? [] : activityEntriesImages(group.entries, cwd), [open, group.entries, cwd])
   const rows: readonly DisplayActivityRow[] = useMemo(() => debugMode ? group.entries : mergeConsecutiveActivityEntries(group.entries), [debugMode, group.entries])
-  return <div className="transcript-row-host" data-activity-group={group.key}>
-    <TranscriptRowButton kind="group" running={live} open={open} onClick={toggle}>
+  return <TranscriptRowHost data-activity-group={group.key}>
+    <TranscriptRow kind="group" running={live} open={open} onClick={toggle}>
       {current ? current.type === 'browserActivity' ? <BrowserRowLabel group={current} running={streaming && browserActivityRunning(current)} />
         : current.type === 'computerActivity' ? <ComputerRowLabel group={current} running={streaming && computerActivityRunning(current)} />
         : <ToolRowLabel item={current.item} cwd={cwd} />
-        : <><ActivityIcon kind={parts[0]?.kind ?? 'tool'} /><span className="transcript-row-title is-sentence">{parts.map(part => activitySummaryText(part, t)).join(t('chat.tool.activity.separator'))}</span></>}
-    </TranscriptRowButton>
+        : <><ActivityIcon kind={parts[0]?.kind ?? 'tool'} /><TranscriptRowTitle sentence>{parts.map(part => activitySummaryText(part, t)).join(t('chat.tool.activity.separator'))}</TranscriptRowTitle></>}
+    </TranscriptRow>
     {!open && thumbs.length > 0 && <TrajectoryThumbnails items={thumbs} />}
-    {open && <div className="transcript-detail-list">{rows.map(entry => <ActivityEntryRow key={displayRowKey(entry)} entry={entry} streaming={streaming} debugMode={debugMode} cwd={cwd} sessionId={sessionId} />)}</div>}
-  </div>
+    {open && <TranscriptRowList>{rows.map(entry => <ActivityEntryRow key={displayRowKey(entry)} entry={entry} streaming={streaming} debugMode={debugMode} cwd={cwd} sessionId={sessionId} />)}</TranscriptRowList>}
+  </TranscriptRowHost>
 }, (prev, next) => prev.streaming === next.streaming && prev.live === next.live && prev.debugMode === next.debugMode && prev.cwd === next.cwd && prev.sessionId === next.sessionId
   && prev.group.key === next.group.key && sameList(prev.group.entries, next.group.entries, sameEntry))
 function displayRowKey(entry: DisplayActivityRow): string {
@@ -225,24 +218,24 @@ function BrowserRowLabel({ group, running }: { group: BrowserActivityGroup; runn
   const { t } = useCoreMessages()
   return <>
     <ActivityIcon kind="browser" running={running} />
-    <span className="transcript-row-title">{t(`chat.tool.browser.${running ? 'using' : 'used'}.${browserActivityBrowser(group)}`)}</span>
-    <span className="transcript-row-meta">· {t('chat.tool.browser.steps', { count: group.items.length }, group.items.length)}</span>
+    <TranscriptRowTitle>{t(`chat.tool.browser.${running ? 'using' : 'used'}.${browserActivityBrowser(group)}`)}</TranscriptRowTitle>
+    <TranscriptRowMeta>· {t('chat.tool.browser.steps', { count: group.items.length }, group.items.length)}</TranscriptRowMeta>
   </>
 }
 const BrowserGroup = memo(function BrowserGroup({ group, streaming, debugMode = false, cwd, sessionId }: { group: BrowserActivityGroup; streaming: boolean; debugMode?: boolean; cwd?: string; sessionId?: string }) {
   const [open, toggle] = useRowOpen(debugMode), running = streaming && browserActivityRunning(group)
   const thumbs = useMemo(() => open ? [] : dedupeTrajectoryImages(group.items.flatMap(item => toolTrajectoryImages(item, cwd))), [open, group.items, cwd])
-  return <div className="transcript-row-host"><TranscriptRowButton kind="group" running={running} open={open} onClick={toggle}>
+  return <TranscriptRowHost><TranscriptRow kind="group" running={running} open={open} onClick={toggle}>
     <BrowserRowLabel group={group} running={running} />
-  </TranscriptRowButton>{!open && thumbs.length > 0 && <TrajectoryThumbnails items={thumbs} />}{open && <div className="transcript-detail-list">{group.items.map(item => <Tool key={item.id} item={item} streaming={streaming} cwd={cwd} sessionId={sessionId} />)}</div>}</div>
+  </TranscriptRow>{!open && thumbs.length > 0 && <TrajectoryThumbnails items={thumbs} />}{open && <TranscriptRowList>{group.items.map(item => <Tool key={item.id} item={item} streaming={streaming} cwd={cwd} sessionId={sessionId} />)}</TranscriptRowList>}</TranscriptRowHost>
 }, (prev, next) => prev.streaming === next.streaming && prev.debugMode === next.debugMode && prev.cwd === next.cwd && prev.sessionId === next.sessionId && sameBrowserGroup(prev.group, next.group))
 
 function ComputerRowLabel({ group, running }: { group: ComputerActivityGroup; running: boolean }) {
   const { t } = useCoreMessages()
   return <>
     <ActivityIcon kind="computer" running={running} />
-    <span className="transcript-row-title">{t(running ? 'chat.tool.computer.using' : 'chat.tool.computer.used')}</span>
-    <span className="transcript-row-meta">· {t('chat.tool.computer.steps', { count: group.items.length }, group.items.length)}</span>
+    <TranscriptRowTitle>{t(running ? 'chat.tool.computer.using' : 'chat.tool.computer.used')}</TranscriptRowTitle>
+    <TranscriptRowMeta>· {t('chat.tool.computer.steps', { count: group.items.length }, group.items.length)}</TranscriptRowMeta>
   </>
 }
 /** 电脑操控步骤子组（与 BrowserGroup 对称）：默认收起并在右侧挂出吸收的临时截图缩略图，展开后缩略图收起并合并连续同类微操。 */
@@ -250,9 +243,9 @@ const ComputerGroup = memo(function ComputerGroup({ group, streaming, debugMode 
   const [open, toggle] = useRowOpen(debugMode), running = streaming && computerActivityRunning(group)
   const thumbs = useMemo(() => open ? [] : dedupeTrajectoryImages(group.allItems.flatMap(item => toolTrajectoryImages(item, cwd))), [open, group.allItems, cwd])
   const rows = useMemo(() => debugMode ? group.items : mergeConsecutiveToolItems(group.items), [debugMode, group.items])
-  return <div className="transcript-row-host" data-computer-group={group.key}><TranscriptRowButton kind="group" running={running} open={open} onClick={toggle}>
+  return <TranscriptRowHost data-computer-group={group.key}><TranscriptRow kind="group" running={running} open={open} onClick={toggle}>
     <ComputerRowLabel group={group} running={running} />
-  </TranscriptRowButton>{!open && thumbs.length > 0 && <TrajectoryThumbnails items={thumbs} />}{open && <div className="transcript-detail-list">{rows.map(row => row.type === 'mergedTools' ? <MergedToolsRow key={row.key} run={row} streaming={streaming} cwd={cwd} sessionId={sessionId} /> : <Tool key={row.id} item={row} streaming={streaming} cwd={cwd} sessionId={sessionId} />)}</div>}</div>
+  </TranscriptRow>{!open && thumbs.length > 0 && <TrajectoryThumbnails items={thumbs} />}{open && <TranscriptRowList>{rows.map(row => row.type === 'mergedTools' ? <MergedToolsRow key={row.key} run={row} streaming={streaming} cwd={cwd} sessionId={sessionId} /> : <Tool key={row.id} item={row} streaming={streaming} cwd={cwd} sessionId={sessionId} />)}</TranscriptRowList>}</TranscriptRowHost>
 }, (prev, next) => prev.streaming === next.streaming && prev.debugMode === next.debugMode && prev.cwd === next.cwd && prev.sessionId === next.sessionId && sameComputerGroup(prev.group, next.group))
 
 /** 连续多次同类型已完成工具调用（如连续多次悬停、读文件）的合并行，点击后再展开逐条详情。 */
@@ -261,14 +254,14 @@ const MergedToolsRow = memo(function MergedToolsRow({ run, streaming, cwd, sessi
   const first = run.items[0]!
   const firstLabel = mergedToolFirstLabel(first, cwd, t)
   const thumbs = useMemo(() => open ? [] : dedupeTrajectoryImages(run.items.flatMap(item => toolTrajectoryImages(item, cwd))), [open, run.items, cwd])
-  return <div className="transcript-row-host" data-merged-tools={run.key}>
-    <TranscriptRowButton kind="item" open={open} onClick={() => setOpen(!open)}>
+  return <TranscriptRowHost data-merged-tools={run.key}>
+    <TranscriptRow open={open} onClick={() => setOpen(!open)}>
       <ActivityIcon kind={run.kind} />
-      <span className="transcript-row-title">{t('chat.tool.merged.summary', { first: firstLabel, count: run.items.length })}</span>
-    </TranscriptRowButton>
+      <TranscriptRowTitle>{t('chat.tool.merged.summary', { first: firstLabel, count: run.items.length })}</TranscriptRowTitle>
+    </TranscriptRow>
     {!open && thumbs.length > 0 && <TrajectoryThumbnails items={thumbs} />}
-    {open && <div className="transcript-detail-list">{run.items.map(item => <Tool key={item.id} item={item} streaming={streaming} cwd={cwd} sessionId={sessionId} />)}</div>}
-  </div>
+    {open && <TranscriptRowList>{run.items.map(item => <Tool key={item.id} item={item} streaming={streaming} cwd={cwd} sessionId={sessionId} />)}</TranscriptRowList>}
+  </TranscriptRowHost>
 }, (prev, next) => prev.streaming === next.streaming && prev.cwd === next.cwd && prev.sessionId === next.sessionId && prev.run.key === next.run.key && sameList(prev.run.items, next.run.items))
 
 function mergedToolFirstLabel(item: ChatItem, cwd: string | undefined, t: (key: string) => string): string {
@@ -337,7 +330,7 @@ const StreamingToolElapsed = memo(function StreamingToolElapsed({ startedAt, fro
   }, [frozen, startedAt])
   const elapsed = Math.max(0, now - startedAt)
   if (elapsed < DURATION_VISIBLE_MS) return null
-  return <span className="transcript-row-meta is-visible tabular-nums">· {formatDuration(elapsed, messages.locale())}</span>
+  return <TranscriptRowMeta visible>· {formatDuration(elapsed, messages.locale())}</TranscriptRowMeta>
 })
 
 /** 流式工具参数的尾部内容只读预览：默认贴底跟随，用户主动向上滚阅时停止拉回底部。 */
@@ -446,10 +439,10 @@ function useToolRow(item: ChatItem, cwd?: string) {
   const row = <>
     <ActivityIcon kind={toolActivityKind(item)} running={running} aborted={aborted} />
     {/* 有标题时不显示动词前缀，运行、失败与中止只留读屏文字（状态在图标上） */}
-    {title ? (running || failed || aborted) && <span className="sr-only">{verb}</span> : <span className="shrink-0 transcript-row-verb">{verb}</span>}
-    {!title && filePathTool ? <FilePathLabel path={summary} tone="inherit" className="min-w-0" /> : summary && <span className={'transcript-row-title'+(plainSummary ? '' : ' font-mono text-xs')}>{summary}</span>}
-    {lineRange && <span className="transcript-row-meta">{lineRange}</span>}
-    {streamingTokens && <span className="transcript-row-meta is-visible tabular-nums">· {streamingTokens}</span>}
+    {title ? (running || failed || aborted) && <span className="sr-only">{verb}</span> : <TranscriptRowVerb>{verb}</TranscriptRowVerb>}
+    {!title && filePathTool ? <FilePathLabel path={summary} tone="inherit" className="min-w-0" /> : summary && <TranscriptRowTitle code={!plainSummary}>{summary}</TranscriptRowTitle>}
+    {lineRange && <TranscriptRowMeta>{lineRange}</TranscriptRowMeta>}
+    {streamingTokens && <TranscriptRowMeta visible>· {streamingTokens}</TranscriptRowMeta>}
     {streamingInput && <StreamingToolElapsed startedAt={streamingInput.startedAt} frozen={!!streamingInput.frozen} />}
     {ftshareLimit && <span className="shrink-0 text-xs text-warning" data-ftshare-limit={ftshareLimit.kind}>{t('dataSources.ftshareLimit.rowBadge.'+ftshareLimit.kind)}</span>}
     {packName && <Badge>{t('chat.tool.fromPlugin', { name: packName })}</Badge>}
@@ -497,12 +490,12 @@ function ToolCall({ item, streaming = false, cwd, sessionId }: ToolProps) {
   const errorText = item.type === 'contextCompaction' && item.error
     ? [t(chatErrorMessage(item.error).key), errorDiagnostic(item.error, t).details].filter(Boolean).join('\n')
     : 'error' in item && item.error?.message ? t('chat.tool.error', { value: item.error.message }) : ''
-  return <div className="transcript-row-host" data-tool-id={item.id}>
-    {hasDetail ? <TranscriptRowButton kind="item" running={running} error={failed} open={detailOpen} chevronVisible={hasStreamingPreview} onClick={() => appUsable ? application.mcpApps.toggle(appKey) : setOpen(!open)}>{row}</TranscriptRowButton>
-      : <span className={cn('transcript-row transcript-row-static transcript-item-row', failed && 'is-error', running && 'is-running')}>{row}</span>}
+  return <TranscriptRowHost data-tool-id={item.id}>
+    {hasDetail ? <TranscriptRow running={running} error={failed} open={detailOpen} chevronVisible={hasStreamingPreview} onClick={() => appUsable ? application.mcpApps.toggle(appKey) : setOpen(!open)}>{row}</TranscriptRow>
+      : <TranscriptRow running={running} error={failed}>{row}</TranscriptRow>}
     {!detailOpen && thumbs.length > 0 && <TrajectoryThumbnails items={thumbs} />}
     {sessionId && item.type === 'mcpToolCall' && <McpAppAnchor sessionId={sessionId} item={item} active={!streaming} />}
-    {open && hasDetail && <div className="transcript-item-details">
+    {open && hasDetail && <TranscriptRowDetails>
       {hasStreamingPreview ? <StreamingInputPreview preview={streamingPreview} truncated={!!streamingInput?.previewTruncated} /> : <>
         {titledOperation && <div className="transcript-detail-card text-selectable"><section className="transcript-detail-section"><pre className="transcript-detail-pre">{titledOperation}</pre></section></div>}
         {item.type === 'commandExecution' ? <CommandCard item={item} failed={failed} titled={!!title} />
@@ -526,8 +519,8 @@ function ToolCall({ item, streaming = false, cwd, sessionId }: ToolProps) {
           : webSearchDetail && <p className="transcript-detail-text">{webSearchDetail}</p>}
         {item.type === 'toolCall' && !!item.resultImages?.length && <ToolResultImages images={item.resultImages} />}
       </>}
-    </div>}
-  </div>
+    </TranscriptRowDetails>}
+  </TranscriptRowHost>
 }
 function CommandCopyButton({ copied, title, label, onCopy }: { copied: boolean; title: string; label: string; onCopy(): void }) {
   return <button type="button" className="transcript-command-copy-btn" title={title} onClick={event => { event.stopPropagation(); onCopy() }}>{copied ? <IconCheck className="size-3 text-success" aria-hidden="true" /> : <IconCopy className="size-3" aria-hidden="true" />}<span>{label}</span></button>

@@ -336,9 +336,9 @@ describe("Tool 组件集成：结构化渲染与查看原文切换", () => {
     } as ChatItem;
 
     await f.render(h(Tool, { item }));
-    await act(async () => f.el.querySelector<HTMLButtonElement>(".transcript-row-button")!.click());
+    await act(async () => f.el.querySelector<HTMLButtonElement>("button[data-transcript-row]")!.click());
 
-    const details = f.el.querySelector(".transcript-item-details")!;
+    const details = f.el.querySelector("[data-transcript-details]")!;
     expect(details.textContent).not.toContain("<external_apps:");
     expect(details.textContent).toContain("Antigravity");
     expect(details.textContent).toContain("antigravity.exe");
@@ -375,7 +375,7 @@ describe("Tool 组件集成：结构化渲染与查看原文切换", () => {
     } as ChatItem;
 
     await f.render(h(Tool, { item }));
-    await act(async () => f.el.querySelector<HTMLButtonElement>(".transcript-row-button")!.click());
+    await act(async () => f.el.querySelector<HTMLButtonElement>("button[data-transcript-row]")!.click());
 
     const resultBox = f.el.querySelector("[data-tool-result]")!;
     expect(resultBox).not.toBeNull();
@@ -410,7 +410,7 @@ describe("Tool 组件集成：结构化渲染与查看原文切换", () => {
     } as ChatItem;
 
     await f.render(h(Tool, { key: "sk-1", item: skillItem }));
-    await act(async () => f.el.querySelector<HTMLButtonElement>(".transcript-row-button")!.click());
+    await act(async () => f.el.querySelector<HTMLButtonElement>("button[data-transcript-row]")!.click());
     expect(f.el.textContent).not.toContain("<skill_content");
     expect(f.el.textContent).toContain("bump-version");
     expect(f.el.textContent).toContain("Step 1: Sync upstream");
@@ -427,7 +427,7 @@ describe("Tool 组件集成：结构化渲染与查看原文切换", () => {
     } as ChatItem;
 
     await f.render(h(Tool, { key: "ed-1", item: editItem }));
-    await act(async () => f.el.querySelector<HTMLButtonElement>(".transcript-row-button")!.click());
+    await act(async () => f.el.querySelector<HTMLButtonElement>("button[data-transcript-row]")!.click());
     expect(f.el.textContent).not.toContain("<path>");
     expect(f.el.textContent).toContain("src/a.ts");
     expect(f.el.textContent).toContain("Updated file");
@@ -455,7 +455,7 @@ describe("Tool 组件集成：结构化渲染与查看原文切换", () => {
     } as ChatItem;
 
     await f.render(h(Tool, { item }));
-    await act(async () => f.el.querySelector<HTMLButtonElement>(".transcript-row-button")!.click());
+    await act(async () => f.el.querySelector<HTMLButtonElement>("button[data-transcript-row]")!.click());
 
     expect(f.el.textContent).toContain("1568x843 · 0.82x");
     expect(f.el.textContent).not.toContain("0.8166666666666667");

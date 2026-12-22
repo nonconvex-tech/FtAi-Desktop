@@ -3218,7 +3218,7 @@ const enUS = {
         skillLoaded: "Skill instructions loaded",
       },
       // 执行轨迹里收起的一组步骤的摘要：各段用 separator 连起来，只列出现过的类别。
-      // 各段一律小写，句首字母由样式统一大写（.transcript-row-title.is-sentence）
+      // 各段一律小写，句首字母由样式统一大写（TranscriptRowTitle 的 sentence）
       activity: {
         separator: ", ",
         edit: "edited {count} file | edited {count} files", read: "read {count} file | read {count} files",

@@ -95,7 +95,7 @@ test("PDF/PPTX 工具图可按需加载、多图放大，重载后从历史恢�
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   expect(await page.evaluate(() => (window as any).toolImageTest.reads)).toEqual([]);
   await toggle.click();
-  const images = page.locator(".transcript-item-details img");
+  const images = page.locator("[data-transcript-details] img");
   await expect(images).toHaveCount(2);
   await expect.poll(() => images.evaluateAll(elements => elements.map(element => [(element as HTMLImageElement).naturalWidth, (element as HTMLImageElement).naturalHeight]))).toEqual([[918, 1188], [1280, 720]]);
   await images.nth(1).click();
@@ -104,13 +104,13 @@ test("PDF/PPTX 工具图可按需加载、多图放大，重载后从历史恢�
   await page.keyboard.press("Escape");
   await page.reload();
   await page.locator("button[aria-expanded]").first().click();
-  await expect(page.locator(".transcript-item-details img")).toHaveCount(2);
-  await expect.poll(() => page.locator(".transcript-item-details img").first().evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
+  await expect(page.locator("[data-transcript-details] img")).toHaveCount(2);
+  await expect.poll(() => page.locator("[data-transcript-details] img").first().evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
   await page.screenshot({ path: test.info().outputPath("restored-tool-images.png") });
   await page.evaluate(() => (window as any).toolImageTest.setLocalePreference("en-US"));
   await expect(page.locator("html")).toHaveAttribute("lang", "en-US");
   await expect(page.getByRole("button", { name: "Enlarge tool image", exact: true })).toHaveCount(2);
-  await expect(page.locator(".transcript-item-details img").first()).toHaveAttribute("alt", "Image returned by the tool");
+  await expect(page.locator("[data-transcript-details] img").first()).toHaveAttribute("alt", "Image returned by the tool");
   await page.evaluate(() => (window as any).toolImageTest.setLocalePreference("zh-CN"));
   await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
   await expect(page.getByRole("button", { name: "放大查看工具图片", exact: true })).toHaveCount(2);
@@ -124,8 +124,8 @@ test("缺失附件给出提示且保留其他图片；远程地址不能触发�
   await page.waitForFunction(() => Boolean((window as any).toolImageTest));
   await page.evaluate(value => (window as any).toolImageTest.show(value), events(["missing", "slide", "remote"]));
   await page.locator("button[aria-expanded]").first().click();
-  await expect(page.locator(".transcript-item-details img")).toHaveCount(1);
-  await expect(page.locator('.transcript-item-details').getByText('图片无法显示', { exact: false })).toHaveCount(2);
+  await expect(page.locator("[data-transcript-details] img")).toHaveCount(1);
+  await expect(page.locator('[data-transcript-details]').getByText('图片无法显示', { exact: false })).toHaveCount(2);
   expect(remoteRequests).toEqual([]);
 });
 
@@ -134,7 +134,7 @@ test("read 已有宿主图片时不再等待本地路径预览，也不重复显
   await page.waitForFunction(() => Boolean((window as any).toolImageTest));
   await page.evaluate(value => (window as any).toolImageTest.show(value), events(["slide"], "read", JSON.stringify({ type: "image", path: "/removed/original.png" })));
   await page.locator("button[aria-expanded]").first().click();
-  await expect(page.locator(".transcript-item-details img")).toHaveCount(1);
+  await expect(page.locator("[data-transcript-details] img")).toHaveCount(1);
   await expect(page.locator(".transcript-detail-empty")).toHaveCount(0);
   expect(await page.evaluate(() => (window as any).toolImageTest.reads)).toEqual(["images/slide"]);
 });

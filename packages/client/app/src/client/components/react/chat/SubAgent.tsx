@@ -25,6 +25,7 @@ import { Spinner } from '../ui/Spinner'
 import { StatusDot, type StatusDotTone } from '../ui/StatusDot'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import { STATUS_CHEVRON, STATUS_DETAIL, STATUS_META, STATUS_ROW, STATUS_ROW_BUTTON, STATUS_TITLE } from './composer-status'
+import { TranscriptRow, TranscriptRowDetails, TranscriptRowHost, TranscriptRowIcon, TranscriptRowTitle } from './TranscriptRow'
 
 export interface SubAgentTarget { sessionId: string; label: string; cwd: string }
 
@@ -85,21 +86,18 @@ export function SubAgentStatusLabel({ status }: { status: SubAgentStatus }) {
 export function SubAgentCall({ item, cwd = '' }: { item: Extract<ChatItem, { type: 'toolCall' }>; cwd?: string }) {
   const { t } = useCoreMessages(), name = toolDisplayTitle(item) ?? t('sidePanel.tabs.subAgent')
   const sessionId = item.subAgentSessionId
-  if (!sessionId) return <div className="transcript-row-host" data-tool-id={item.id}>
-    <span className={cn('transcript-row transcript-row-static transcript-item-row', item.status === 'inProgress' && 'is-running')}>
-      <IconRobotFace className="transcript-row-icon" aria-hidden="true" /><span className="transcript-row-title">{name}</span>
-    </span>
-  </div>
-  return <div className="transcript-row-host" data-tool-id={item.id}><SubAgentCallButton sessionId={sessionId} name={name} cwd={cwd} /></div>
+  if (!sessionId) return <TranscriptRowHost data-tool-id={item.id}>
+    <TranscriptRow running={item.status === 'inProgress'}><TranscriptRowIcon icon={IconRobotFace} /><TranscriptRowTitle>{name}</TranscriptRowTitle></TranscriptRow>
+  </TranscriptRowHost>
+  return <TranscriptRowHost data-tool-id={item.id}><SubAgentCallButton sessionId={sessionId} name={name} cwd={cwd} /></TranscriptRowHost>
 }
 
 function SubAgentCallButton({ sessionId, name, cwd }: { sessionId: string; name: string; cwd: string }) {
   const { t } = useCoreMessages(), status = useSubAgentStatus(sessionId), open = useOpenSubAgent()
-  return <button type="button" className="transcript-row transcript-row-button transcript-item-row" title={t('chat.subAgent.openSession', { name })} onClick={() => open({ sessionId, label: name, cwd })}>
-    <IconRobotFace className="transcript-row-icon" aria-hidden="true" />
-    <span className="transcript-row-title">{name}</span>
+  return <TranscriptRow title={t('chat.subAgent.openSession', { name })} onClick={() => open({ sessionId, label: name, cwd })}>
+    <TranscriptRowIcon icon={IconRobotFace} /><TranscriptRowTitle>{name}</TranscriptRowTitle>
     <SubAgentStatusLabel status={status} />
-  </button>
+  </TranscriptRow>
 }
 
 /**
@@ -110,13 +108,12 @@ export function SubAgentNote({ note, sessionId }: { note: Extract<ChatBlock, { t
   const app = useApplication(), { t } = useCoreMessages(), [open, setOpen] = useState(false)
   const name = useStore(app.workspace.messages.store, state => sessionSubAgents(state.messages.get(sessionId ?? '') ?? NO_MESSAGES).find(agent => agent.sessionId === note.subAgentSessionId)?.label)
   const title = t('chat.subAgent.note.'+(note.event === 'settled' ? 'settled' : 'message')+(name ? '' : 'Unnamed'), { name })
-  const icon = <IconRobotFace className="transcript-row-icon" aria-hidden="true" />
-  return <div className="transcript-row-host" data-subagent-note={note.itemId}>
-    {note.text ? <button type="button" className="transcript-row transcript-row-button transcript-item-row" aria-expanded={open} onClick={() => setOpen(!open)}>
-      {icon}<span className="transcript-row-title">{title}</span><IconChevronRight className={cn('transcript-disclosure', open && 'is-open')} aria-hidden="true" />
-    </button> : <span className="transcript-row transcript-row-static transcript-item-row">{icon}<span className="transcript-row-title">{title}</span></span>}
-    {open && note.text && <div className="transcript-item-details"><div className="transcript-detail-prose whitespace-pre-wrap text-selectable">{note.text}</div></div>}
-  </div>
+  return <TranscriptRowHost data-subagent-note={note.itemId}>
+    <TranscriptRow open={note.text ? open : undefined} onClick={note.text ? () => setOpen(!open) : undefined}>
+      <TranscriptRowIcon icon={IconRobotFace} /><TranscriptRowTitle>{title}</TranscriptRowTitle>
+    </TranscriptRow>
+    {open && note.text && <TranscriptRowDetails><div className="transcript-detail-prose whitespace-pre-wrap text-selectable">{note.text}</div></TranscriptRowDetails>}
+  </TranscriptRowHost>
 }
 
 const EMPTY_SUB_AGENTS: readonly SessionSubAgent[] = []
