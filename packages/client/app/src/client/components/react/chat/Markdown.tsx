@@ -94,7 +94,7 @@ export const Markdown = memo(function Markdown({ source, cwd, messageId, role, s
       openLink(link.dataset.resourceHref ?? '', ownerIdOf(target), browser)
     }
   }
-  return <div ref={linkTooltip.root} className={`markdown-view text-selectable relative ${className}`} data-streaming={streaming || undefined} onClick={click} onAuxClick={click} onContextMenu={contextMenu} {...linkTooltip.handlers} onCopy={event => {
+  return <div ref={linkTooltip.root} className={`markdown-view text-selectable relative ${className}`} data-quote-message-id={messageId} data-quote-message-role={role} data-streaming={streaming || undefined} onClick={click} onAuxClick={click} onContextMenu={contextMenu} {...linkTooltip.handlers} onCopy={event => {
     const selection = window.getSelection()
     if (!selection?.rangeCount || selection.isCollapsed) return
     const range = selection.getRangeAt(0)
@@ -109,7 +109,7 @@ export const Markdown = memo(function Markdown({ source, cwd, messageId, role, s
         const cardId = stockCardId(stockCard?.turnId, stockCardScope, node.cardIndex)
         return <StockCard key={node.key} params={node.params} snapshot={cardId ? stockCard?.snapshots?.find(snapshot => snapshot.cardId === cardId) ?? null : null} turnId={stockCard?.turnId} cardId={cardId} cardIndex={node.cardIndex} captureEnabled={stockCard?.captureEnabled} onSnapshot={stockCard?.onSnapshot} />
       }
-      const html = <CodeHtml key={node.key} html={node.html} messageId={messageId} role={role} segment={segment+':'+node.key} allowRemoteImages={trusted} />
+      const html = <CodeHtml key={node.key} html={node.html} segment={messageId && segment+':'+node.key} allowRemoteImages={trusted} />
       return node.type === 'html' ? html : <FeatureMarkdown key={node.key} host={features} lang={node.lang} content={node.content} fallback={html} />
     })}
     {linkTooltip.tooltip}
@@ -140,7 +140,7 @@ function blockKindOf(html: string): string | undefined {
   return undefined
 }
 
-const CodeHtml = memo(function CodeHtml({ html, messageId, role, segment, allowRemoteImages = false }: { html: string; messageId?: string; role?: string; segment: string; allowRemoteImages?: boolean }) {
+const CodeHtml = memo(function CodeHtml({ html, segment, allowRemoteImages = false }: { html: string; segment?: string; allowRemoteImages?: boolean }) {
   const { t } = useCoreMessages(), application = useApplication(), [host, setHost] = useState<HTMLDivElement | null>(null)
   const tRef = useRef(t)
   tRef.current = t
@@ -156,8 +156,7 @@ const CodeHtml = memo(function CodeHtml({ html, messageId, role, segment, allowR
       void application.content.copy(text).then(() => {
         if (!active || !target.isConnected) return
         clearTimeout(timers.get(target)); target.classList.add('is-copied')
-        const label = target.querySelector('.code-block-copy-text'); if (label) label.textContent = tRef.current('common.copied')
-        timers.set(target, setTimeout(() => { timers.delete(target); if (!target.isConnected) return; target.classList.remove('is-copied'); if (label) label.textContent = tRef.current('common.copy') }, COPIED_FEEDBACK_MS))
+        timers.set(target, setTimeout(() => { timers.delete(target); target.classList.remove('is-copied') }, COPIED_FEEDBACK_MS))
       }).catch(() => application.foundation.notices.showNotice('error', tRef.current('shell.noticeActionFailed')))
     }
     host.addEventListener('click', copied)
@@ -166,7 +165,7 @@ const CodeHtml = memo(function CodeHtml({ html, messageId, role, segment, allowR
   const innerHtml = useMemo(() => ({ __html: html }), [html])
   const blockKind = blockKindOf(html)
   const blockHan = html.startsWith('<p data-markdown-han-text="true"') ? 'true' : undefined
-  return <div ref={setHost} className="markdown-html" data-block-kind={blockKind} data-block-han={blockHan} data-quote-message-id={messageId} data-quote-message-role={role} data-quote-segment-id={segment} dangerouslySetInnerHTML={innerHtml} onErrorCapture={event => {
+  return <div ref={setHost} className="markdown-html" data-block-kind={blockKind} data-block-han={blockHan} data-quote-segment-id={segment} dangerouslySetInnerHTML={innerHtml} onErrorCapture={event => {
     if (!(event.target instanceof HTMLImageElement)) return
     // 可信正文的坏图一律保留浏览器原样；模型输出里扩展名像图片、内容却不是的坏图换成与读取失败相同的占位。
     if (allowRemoteImages) return
@@ -191,7 +190,7 @@ export const MarkdownView = memo(function MarkdownView({ source, allowRemoteImag
     const generation = sourceGeneration.current
     void application.content.requestLink(link.dataset.resourceHref ?? '', undefined, undefined, () => sourceGeneration.current === generation)
   }
-  return <div ref={linkTooltip.root} className={`markdown-view text-selectable relative ${className}`} onClick={openLink} onAuxClick={openLink} {...linkTooltip.handlers}>{nodes.map(node => node.type !== 'stock-card' && <CodeHtml key={node.key} html={node.html} segment={node.key} allowRemoteImages={allowRemoteImages} />)}{linkTooltip.tooltip}</div>
+  return <div ref={linkTooltip.root} className={`markdown-view text-selectable relative ${className}`} onClick={openLink} onAuxClick={openLink} {...linkTooltip.handlers}>{nodes.map(node => node.type !== 'stock-card' && <CodeHtml key={node.key} html={node.html} allowRemoteImages={allowRemoteImages} />)}{linkTooltip.tooltip}</div>
 })
 
 type Anchor = { left: number; top: number; width: number; height: number }

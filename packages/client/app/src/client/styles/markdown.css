@@ -190,7 +190,8 @@
   border-bottom: 1px solid var(--code-block-header-border);
   user-select: none;
 }
-.markdown-view :where(.code-block-lang) {
+.markdown-view :where(.code-block-header)::before {
+  content: attr(data-code-lang);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   font-weight: 500;
@@ -211,6 +212,12 @@
   padding: 0.125rem 0.5rem;
   font-size: var(--text-xs);
   font-weight: 500;
+}
+.markdown-view :where(.code-block-copy-btn)::after {
+  content: attr(data-copy-label);
+}
+.markdown-view :where(.code-block-copy-btn.is-copied)::after {
+  content: attr(data-copied-label);
 }
 .markdown-view :where(.table-block-action) {
   justify-content: center;

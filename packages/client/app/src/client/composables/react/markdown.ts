@@ -245,7 +245,8 @@ function getSharedMarkdownEngine(): MarkdownEngine {
     return `<span class="markdown-skill-mention" data-skill-mention="true" data-serialized="${serialized}" data-markdown-tooltip="${detail}" data-markdown-tooltip-title="${label}"${descAttr} aria-label="${ariaLabel}">${inner}</span>`;
   };
 
-  // 替换默认 fence 渲染器：输出带语言标头 + 独立复制按钮的代码块卡片
+  // 替换默认 fence 渲染器：输出带语言标头 + 独立复制按钮的代码块卡片。
+  // 语言名与按钮文字由样式从 data-* 画出：它们不是正文，跨代码块选中、复制和引用时不能混进内容。
   md.renderer.rules.fence = (tokens, index, options, env) => {
     const token = tokens[index];
     const info = token.info ? md.utils.unescapeAll(token.info).trim() : "";
@@ -267,12 +268,10 @@ function getSharedMarkdownEngine(): MarkdownEngine {
 
     return (
       `<div class="code-block-card" data-code-block="true">`
-      + `<div class="code-block-header">`
-      + `<span class="code-block-lang">${langLabel}</span>`
+      + `<div class="code-block-header" data-code-lang="${langLabel}">`
       + `<button type="button" class="code-block-copy-btn" data-code-block-copy="true" data-copy-label="${copyLabel}" data-copied-label="${copiedLabel}" aria-label="${copyLabel}" title="${copyLabel}">`
       + svgIcon(13, COPY_ICON_PATHS, 'code-block-copy-icon')
       + svgIcon(13, CHECK_ICON_PATHS, 'code-block-check-icon')
-      + `<span class="code-block-copy-text">${copyLabel}</span>`
       + `</button>`
       + `</div>`
       + `<pre class="code-block-pre"><code class="hljs${langClass}">${highlighted}</code></pre>`
