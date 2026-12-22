@@ -16,7 +16,10 @@ import { createMessages as createCoreMessages } from "@/i18n/core";
 import { sidebarMenuButtonVariants } from "@/components/ui/sidebar/variants";
 import { SidebarHeader } from "../sidebar/SidebarHeader";
 import { SidebarSectionButton } from "../sidebar/SidebarSectionTitle";
+import { SettingsGroup } from "../settings/SettingsGroup";
 import { Button } from "../ui/Button";
+import { EmptyState } from "../ui/EmptyState";
+import { RowFrame } from "../ui/RowFrame";
 import { Input } from "../ui/Input";
 import { Spinner } from "../ui/Spinner";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from "../ui/DropdownMenu";
@@ -243,15 +246,13 @@ export const AutomationsView = memo(function AutomationsView({ children }: { chi
   const icons = { dailyBrief: IconBell, weeklyReview: IconNotebook, blockerCheck: IconFileSearch };
   return <main className="flex h-full min-h-0 flex-col items-center justify-center overflow-y-auto p-5">
     <div className="w-full max-w-lg">
-      <IconClock className="mx-auto size-9 text-muted-foreground" />
-      <h2 className="mt-3 text-center text-base font-semibold">{t(`automations.${copy}.title`)}</h2>
-      <p className="mt-1 text-center text-sm text-muted-foreground">{t(`automations.${copy}.description`)}</p>
-      {state.status === "ready" && suggestions.length > 0 && <section className="mt-6 border-t border-border/60 pt-3">
-        <h3 className="text-sm font-semibold">{t("automations.suggestions.title")}</h3>
-        {suggestions.map(item => { const Icon = icons[item.id]; return <button key={item.id} type="button" className="focus-ring flex w-full items-start gap-3 py-3 text-left hover:bg-accent/20" onClick={() => automation.open({ mode: "create", suggestionId: item.id })}>
-          <Icon className="mt-0.5 size-4 shrink-0" aria-hidden="true" /><span><span className="block text-sm font-medium">{t(`automations.suggestions.${item.id}.name`)}</span><span className="block text-xs text-muted-foreground">{t(`automations.suggestions.${item.id}.description`)}</span></span>
-        </button>; })}
-      </section>}
+      <EmptyState tone={copy === "start" ? "intro" : undefined} icon={<IconClock />} title={t(`automations.${copy}.title`)} description={t(`automations.${copy}.description`)} className="px-0 pt-0 pb-8" />
+      {state.status === "ready" && suggestions.length > 0 && <SettingsGroup title={t("automations.suggestions.title")}>
+        {suggestions.map(item => { const Icon = icons[item.id]; return <RowFrame as="button" key={item.id} className="justify-start gap-3" onClick={() => automation.open({ mode: "create", suggestionId: item.id })}>
+          <Icon className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <span className="min-w-0"><span className="block text-sm font-medium">{t(`automations.suggestions.${item.id}.name`)}</span><span className="mt-0.5 block text-xs text-muted-foreground">{t(`automations.suggestions.${item.id}.description`)}</span></span>
+        </RowFrame>; })}
+      </SettingsGroup>}
     </div>
   </main>;
 });

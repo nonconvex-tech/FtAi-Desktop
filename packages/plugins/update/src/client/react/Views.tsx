@@ -92,16 +92,6 @@ function ReleaseNotesBox({ title, source }: { title: string; source: string }) {
   </div>
 }
 
-/** 带圆形图标的弹窗头。 */
-function IconDialogHeader({ icon, iconBox, title, description }: { icon: ReactNode; iconBox: string; title: ReactNode; description: ReactNode }) {
-  return <DialogHeader>
-    <div className="flex items-start gap-3 pr-7">
-      <div className={`mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-full ${iconBox}`}>{icon}</div>
-      <div className="min-w-0 text-left"><DialogTitle>{title}</DialogTitle><DialogDescription>{description}</DialogDescription></div>
-    </div>
-  </DialogHeader>
-}
-
 /** 主弹窗头部的状态图标；检查、下载、安装中统一是转圈。 */
 const STATUS_ICON = {
   idle: { icon: IconRefresh, color: 'text-muted-foreground' },
@@ -324,8 +314,10 @@ export function createViews(runtime: Updater, messages: MessageScope) {
             const menuId = active?.closest('[role="menu"]')?.id
             returnFocus.current = menuId ? document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(menuId)}"]`) ?? active : active
           }} onCloseAutoFocus={event => { if (returnFocus.current?.isConnected) { event.preventDefault(); returnFocus.current.focus() } }}>
-            <IconDialogHeader iconBox="bg-muted" title={title} description={description}
-              icon={StatusIcon ? <StatusIcon className={`size-5 ${statusColor}`} /> : <Spinner size="md" className={statusColor} />} />
+            <DialogHeader icon={StatusIcon ? <StatusIcon className={statusColor} /> : <Spinner className={statusColor} />}>
+              <DialogTitle>{title}</DialogTitle>
+              <DialogDescription>{description}</DialogDescription>
+            </DialogHeader>
             {notes && <ReleaseNotesBox title={t('releaseNotes')} source={notes} />}
             {(state.status === 'downloading' || state.status === 'installing') && <div className="space-y-2">
               <div className="flex items-center justify-between text-xs text-muted-foreground"><span>{state.status === 'installing' ? t('installingProgress') : downloaded}</span><span>{progress !== null && formatPercent(n, progress)}</span></div>
@@ -367,9 +359,10 @@ export function createViews(runtime: Updater, messages: MessageScope) {
         {/* 更新完成后的本版更新说明弹窗：关闭时自动收起侧栏的「已更新到 vX.Y.Z」卡片。 */}
         <Dialog open={state.postUpdateDialogOpen && postNotice !== null} onOpenChange={runtime.setPostUpdateDialogOpen}>
           <DialogContent size="lg">
-            <IconDialogHeader iconBox="bg-success/10" icon={<IconCircleCheck className="size-5 text-success" />}
-              title={t('postUpdate.title', { version: formatVersion(postNotice?.version ?? '') })}
-              description={t('postUpdate.description', { from: formatVersion(postNotice?.fromVersion ?? ''), version: formatVersion(postNotice?.version ?? '') })} />
+            <DialogHeader icon={<IconCircleCheck className="text-success" />}>
+              <DialogTitle>{t('postUpdate.title', { version: formatVersion(postNotice?.version ?? '') })}</DialogTitle>
+              <DialogDescription>{t('postUpdate.description', { from: formatVersion(postNotice?.fromVersion ?? ''), version: formatVersion(postNotice?.version ?? '') })}</DialogDescription>
+            </DialogHeader>
             {postNotes
               ? <ReleaseNotesBox title={t('releaseNotes')} source={postNotes} />
               : <p className="text-sm text-muted-foreground">{t('postUpdate.noNotes')}</p>}

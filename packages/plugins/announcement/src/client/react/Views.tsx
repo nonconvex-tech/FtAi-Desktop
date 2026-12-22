@@ -63,7 +63,7 @@ export function createViews(runtime: Announcements, messages: MessageScope, logg
       const cta = item && callToAction(item)
       const close = () => { if (item) runtime.dismiss(item.id) }
       return <Dialog open={item !== null} onOpenChange={open => { if (!open) close() }}><DialogContent onOpenAutoFocus={() => { returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null }} onCloseAutoFocus={event => { if (returnFocus.current?.isConnected) { event.preventDefault(); returnFocus.current.focus() } }}>
-        {item && <><DialogHeader><div className="flex items-start gap-3 pr-7"><div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-full bg-muted/70"><Icon className={`size-5 ${color}`} /></div><div className="min-w-0 text-left"><DialogTitle>{item.title}</DialogTitle><DialogDescription className="sr-only">{t('modalDescription')}</DialogDescription></div></div></DialogHeader>
+        {item && <><DialogHeader icon={<Icon className={color} />}><DialogTitle>{item.title}</DialogTitle><DialogDescription className="sr-only">{t('modalDescription')}</DialogDescription></DialogHeader>
           <div className="max-h-72 overflow-y-auto text-sm leading-5 text-muted-foreground"><MarkdownView source={item.content} allowRemoteImages /></div>
           <DialogFooter><Button variant={cta ? 'ghost' : 'default'} onClick={close}>{t('gotIt')}</Button>{cta && <Button onClick={() => {
             // 外链晚返回时只关闭原公告；账号/公告变化后不能误关新的弹窗。

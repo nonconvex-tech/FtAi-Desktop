@@ -31,6 +31,7 @@ import {
 } from '../ui/DropdownMenu'
 import { StatusDot } from '../ui/StatusDot'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
+import { Placeholder } from '../ui/Placeholder'
 import { PromptContent } from './SidebarDialogs'
 
 // 「本地文件状态」不是分支名；git 分支名不能含空格，用它作单选值不会与分支重名。
@@ -240,9 +241,7 @@ export function WorktreeLaunchControls({
               ))}
             </DropdownMenuRadioGroup>
             {!branches.length && (
-              <div className="px-2 py-3 text-center text-xs text-tertiary">
-                {t('worktree.noMatchingBranches')}
-              </div>
+              <Placeholder plain>{t('worktree.noMatchingBranches')}</Placeholder>
             )}
           </div>
           {/* 本地模式底部：创建并检出新分支。 */}

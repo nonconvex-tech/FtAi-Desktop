@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, type ComponentPropsWithoutRef, type HTMLAttributes } from 'react'
+import { forwardRef, useEffect, type ComponentPropsWithoutRef, type HTMLAttributes, type ReactNode } from 'react'
 import * as Primitive from '@radix-ui/react-dialog'
 import { IconX } from '@tabler/icons-react'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
@@ -56,8 +56,13 @@ export const DialogTitle = forwardRef<HTMLHeadingElement, ComponentPropsWithoutR
 export const DialogDescription = forwardRef<HTMLParagraphElement, ComponentPropsWithoutRef<typeof Primitive.Description>>(function DialogDescription({ className, ...props }, ref) {
   return <Primitive.Description {...props} ref={ref} className={cn('text-sm text-muted-foreground', className)} />
 })
-export function DialogHeader({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div {...props} className={cn('flex flex-col gap-y-1.5 text-center sm:text-left', className)} />
+/** 标题与说明。icon 是标题左侧的 20px 图标，直接放、不垫底色块，颜色由传入的图标带；给了图标时右侧让出关闭按钮的位置。 */
+export function DialogHeader({ icon, className, children, ...props }: HTMLAttributes<HTMLDivElement> & { icon?: ReactNode }) {
+  if (!icon) return <div {...props} className={cn('flex flex-col gap-y-1.5 text-center sm:text-left', className)}>{children}</div>
+  return <div {...props} className={cn('flex items-start gap-3 pr-7 text-left', className)}>
+    <span aria-hidden="true" className="-my-px shrink-0 [&>svg]:size-5">{icon}</span>
+    <div className="flex min-w-0 flex-col gap-y-1.5">{children}</div>
+  </div>
 }
 export function DialogFooter({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
   return <div {...props} className={cn('flex flex-col-reverse sm:flex-row sm:justify-end sm:gap-x-2', className)} />

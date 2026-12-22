@@ -189,7 +189,15 @@ export interface EmptyStateProps {
   description?: ReactNode
   /** 下方的操作按钮。 */
   action?: ReactNode
+  /** 撑满所在区域并居中。 */
+  fill?: boolean
+  /** `destructive` 用于整块内容打不开，图标变红并立即朗读；`intro` 用于还没开始用的功能的首屏介绍，图标用主色、标题大一档。 */
+  tone?: 'intro' | 'destructive'
   className?: string
+}
+export interface DialogHeaderProps extends ComponentPropsWithoutRef<'div'> {
+  /** 标题左侧的 20px 图标，颜色由传入的图标带；直接显示，不垫底色块。 */
+  icon?: ReactNode
 }
 export interface ProgressProps extends Omit<ComponentPropsWithoutRef<'div'>, 'children'> {
   /** 0–1；不给表示总量未知，显示循环滚动的进行态。 */
@@ -452,7 +460,7 @@ export declare const Dialog: ComponentType<DialogProps>
 export declare const DialogContent: ForwardRefExoticComponent<DialogContentProps & RefAttributes<HTMLDivElement>>
 
 /** 对话框标题区，接收原生 div props 与 children。 */
-export declare const DialogHeader: ComponentType<ComponentPropsWithoutRef<'div'>>
+export declare const DialogHeader: ComponentType<DialogHeaderProps>
 
 /** 对话框操作区，接收原生 div props 与 children。 */
 export declare const DialogFooter: ComponentType<ComponentPropsWithoutRef<'div'>>

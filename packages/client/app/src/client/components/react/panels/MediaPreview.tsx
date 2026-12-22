@@ -600,9 +600,7 @@ export const AudioPreview = memo(function AudioPreview({
     >
       <div className="w-full max-w-md rounded-surface border border-border/70 bg-card p-4 shadow-xs">
         <div className="mb-4 flex items-center gap-3">
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted text-primary">
-            <IconMusic className="size-5" aria-hidden="true" />
-          </div>
+          <IconMusic className="size-5 shrink-0 text-primary" aria-hidden="true" />
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-medium text-foreground" title={name}>
               {name}
