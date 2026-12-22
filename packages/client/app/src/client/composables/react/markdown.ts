@@ -3,6 +3,7 @@ import MarkdownIt, { type Token } from 'markdown-it'
 import markdownItCjkFriendly from 'markdown-it-cjk-friendly'
 import { katex } from '@mdit/plugin-katex'
 import { markdownLinkIconHtml, serializeSkillEditorToken, skillChipIconHtml } from '@/lib/markdown-links'
+import { QUOTE_SOURCE_ATTR } from '@/lib/quote-markdown'
 import { findSkillGestures, type ResolvedInlineSkill } from '@/lib/skill-gestures'
 import { skillScopeKey } from '@/lib/skill-presentation'
 import { resolveFileReference } from '@/lib/local-file-reference'
@@ -313,9 +314,62 @@ function getSharedMarkdownEngine(): MarkdownEngine {
     output: "html",
     logger: () => "ignore" as const,
   });
+  // 公式渲染成一堆定位用的字符，选中后读不出原文；把 TeX 源码带在最外层元素上，供引用还原。
+  const withQuoteSource = (rule: string, sourceOf: (token: Token) => string | null) => {
+    const render = md.renderer.rules[rule]!;
+    md.renderer.rules[rule] = (tokens, index, options, env, self) => {
+      const html = render(tokens, index, options, env, self), source = sourceOf(tokens[index]!);
+      return source === null ? html : html.replace(/^<\w+/, (tag) => `${tag} ${QUOTE_SOURCE_ATTR}="${md.utils.escapeHtml(source)}"`);
+    };
+  };
+  const displayMath = (token: Token) => `$$\n${token.content.trim()}\n$$`;
+  withQuoteSource("math_inline", (token) => `$${token.content.trim()}$`);
+  withQuoteSource("math_block", displayMath);
+  // ```math 代码块不经过 math_block 规则，由公式插件包装的 fence 规则渲染。
+  withQuoteSource("fence", (token) => token.info.trim() === "math" ? displayMath(token) : null);
 
   sharedEngine = md
   return md
+}
+
+/**
+ * 引用内容按 Markdown 保存和发送，界面上的摘录只显示文字：去掉标记，保留换行、列表符号与代码缩进。
+ */
+export function markdownPlainText(source: string): string {
+  const lines: string[] = []
+  // 每层列表的下一个序号，无序列表为 null。
+  const lists: (number | null)[] = []
+  let marker = '', cells: string[] | null = null
+  for (const token of getSharedMarkdownEngine().parse(source, {})) {
+    switch (token.type) {
+      case 'bullet_list_open': lists.push(null); break
+      case 'ordered_list_open': lists.push(Number(token.attrGet('start') ?? 1)); break
+      case 'bullet_list_close':
+      case 'ordered_list_close': lists.pop(); break
+      case 'list_item_open': {
+        const number = lists[lists.length - 1] ?? null
+        marker = '  '.repeat(lists.length - 1) + (number === null ? '• ' : `${number}. `)
+        if (number !== null) lists[lists.length - 1] = number + 1
+        break
+      }
+      case 'tr_open': cells = []; break
+      case 'tr_close': lines.push((cells ?? []).join('  ')); cells = null; break
+      case 'inline': {
+        const text = (token.children ?? []).map(child => {
+          if (child.type === 'softbreak' || child.type === 'hardbreak') return '\n'
+          const label = (child.meta as { label?: string } | null)?.label
+          return label === undefined ? child.content : `@${label}`
+        }).join('')
+        if (cells) cells.push(text)
+        else { lines.push(marker + text); marker = '' }
+        break
+      }
+      case 'fence':
+      case 'code_block':
+      case 'math_block': lines.push(token.content.replace(/^\n+|\s+$/g, ''))
+    }
+  }
+  return lines.join('\n')
 }
 
 function enableHighlight(md: MarkdownEngine) {

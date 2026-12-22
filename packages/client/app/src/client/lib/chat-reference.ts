@@ -48,7 +48,7 @@ export interface ChatReference {
   id: string
   kind: ChatReferenceKind
   origin: ChatReferenceOrigin
-  /** snapshot 形态的冻结内容；pointer 形态为空。 */
+  /** snapshot 形态的冻结内容：对话消息是选中部分的 Markdown，文件选区是源码。pointer 形态为空。 */
   content?: string
   /** 用户针对该引用直接输入的可信指令；不属于冻结 snapshot。 */
   comment?: string

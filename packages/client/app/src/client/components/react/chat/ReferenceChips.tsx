@@ -11,6 +11,7 @@ import {
 } from '@/lib/chat-reference'
 import { displayFileName, displayWorkspaceFilePath } from '@/lib/path-display'
 import { reviewCommentLocation, type ReviewComment } from '@/lib/review-comment'
+import { markdownPlainText } from '@/composables/react/markdown'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useOptionalShell } from '@/composables/react/useShell'
@@ -26,6 +27,16 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
  * 已发送消息里的对话批注与已选文本用 SentMessageAnnotations / SentFileSelections 直接展示内容，
  * 不再只留数量芯片；删除沿用调用方的逐条删除入口，组件不持有引用数组。
  */
+
+const referenceTexts = new WeakMap<ChatReference, string>()
+/** 展示用的文字：对话消息的引用是 Markdown，去掉标记；文件选区是源码，原样显示。引用对象不可变，按对象缓存，打字时不重复解析。 */
+function referenceText(reference: ChatReference): string {
+  const content = reference.content ?? ''
+  if (reference.origin.type !== 'message') return content
+  let text = referenceTexts.get(reference)
+  if (text === undefined) referenceTexts.set(reference, text = markdownPlainText(content))
+  return text
+}
 
 /**
  * 数量芯片：悬停或聚焦时浮出详情卡；可删除时右侧紧跟「全部删除」。
@@ -184,7 +195,7 @@ export function MessageAnnotationChip({
             <span className="w-5 shrink-0 pt-px text-xs leading-5 text-muted-foreground">{annotation.number}.</span>
             <div className="min-w-0 flex-1 break-words text-xs leading-5">
               <div className="text-muted-foreground">{t('chat.quote.selectedTextLabel')}</div>
-              <div className="text-foreground">{referenceTooltipContent(annotation.reference.content ?? '')}</div>
+              <div className="text-foreground">{referenceTooltipContent(referenceText(annotation.reference))}</div>
               {annotation.reference.comment && (
                 <div className="mt-1.5">
                   <div className="text-muted-foreground">{t('chat.quote.userCommentLabel')}</div>
@@ -251,7 +262,7 @@ export function FileSelectionReferenceChip({
         {references.map((reference, index) => (
           <div key={reference.id} role="listitem" className="flex min-w-0 items-start gap-1 px-2 py-0.5">
             <span className="line-clamp-3 min-w-0 flex-1 break-words text-xs leading-5 text-foreground">
-              {t('chat.quote.fileSelectionPreview', { text: fileSelectionPreview(reference.content ?? '') })}
+              {t('chat.quote.fileSelectionPreview', { text: fileSelectionPreview(referenceText(reference)) })}
             </span>
             {onRemove && (
               <Button
@@ -324,7 +335,7 @@ export function SentMessageAnnotations({ annotations }: { annotations: readonly 
       {annotations.map((annotation) => (
         <SentQuoteCard
           key={annotation.reference.id}
-          content={annotation.reference.content ?? ''}
+          content={referenceText(annotation.reference)}
           comment={annotation.reference.comment}
           number={annotation.number}
         />
@@ -339,7 +350,7 @@ export function SentFileSelections({ references }: { references: readonly FileSe
   return (
     <div role="list" aria-label={t('chat.quote.fileSelectionListLabel')} className="flex max-w-full flex-col gap-1.5">
       {references.map((reference) => (
-        <SentQuoteCard key={reference.id} content={reference.content ?? ''} comment={reference.comment} />
+        <SentQuoteCard key={reference.id} content={referenceText(reference)} comment={reference.comment} />
       ))}
     </div>
   )

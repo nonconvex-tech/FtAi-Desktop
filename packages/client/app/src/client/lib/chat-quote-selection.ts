@@ -1,5 +1,6 @@
 import type { AnnotationTextFragment } from "./chat-annotation.ts"
 import type { MessageReferenceSelection } from "./chat-reference.ts"
+import { quoteMarkdown } from "./quote-markdown.ts"
 
 /**
  * 一段连续的 Markdown 正文。一条助手消息可能有多段正文，中间夹着工具状态，
@@ -21,6 +22,8 @@ export interface QuoteSelection {
   body: HTMLElement
   source: QuoteSelectionSource
   selection: MessageReferenceSelection
+  /** 选中内容的 Markdown。 */
+  text: string
 }
 
 type AnchoredText = AnnotationTextFragment & { segment: HTMLElement }
@@ -62,7 +65,7 @@ function textOffsetWithin(segment: Element, node: Text): number {
 /**
  * 解析选区的归属与文本锚点；选中的文字必须全部来自同一段正文，否则返回 null。
  *
- * 行情卡片与插件渲染的代码块在正文里但没有文本锚点，可以夹在选区中间，不能单独引用。
+ * 行情卡片与插件渲染的代码块在正文里但没有文本锚点，可以夹在选区中间，但不进引用内容，也不能单独引用。
  */
 export function resolveQuoteSelection(range: Range): QuoteSelection | null {
   let body: HTMLElement | null = null
@@ -85,6 +88,10 @@ export function resolveQuoteSelection(range: Range): QuoteSelection | null {
   const segmentId = first.segment.dataset.quoteSegmentId
   const endSegmentId = last.segment.dataset.quoteSegmentId
   if (!messageId || (role !== "user" && role !== "assistant") || !segmentId || !endSegmentId) return null
+  const covered = body.ownerDocument.createRange()
+  covered.setStart(first.node, first.start)
+  covered.setEnd(last.node, last.end)
+  const segments = Array.from(body.querySelectorAll(SEGMENT_SELECTOR))
   return {
     body,
     source: { messageId, role },
@@ -94,5 +101,6 @@ export function resolveQuoteSelection(range: Range): QuoteSelection | null {
       ...(endSegmentId !== segmentId && { endSegmentId }),
       end: textOffsetWithin(last.segment, last.node) + last.end,
     },
+    text: quoteMarkdown(covered, segments.slice(segments.indexOf(first.segment), segments.indexOf(last.segment) + 1)),
   }
 }

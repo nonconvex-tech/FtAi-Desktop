@@ -6,7 +6,7 @@ import { quoteMenuPosition, quoteRangeAnchorRect, rectIntersectsViewport } from 
 import { createMessageReference } from '@/lib/chat-reference'
 import type { ReactThreadOps } from '@/stores/react/thread-ops'
 
-interface Capture extends QuoteSelection { range: Range; text: string }
+interface Capture extends QuoteSelection { range: Range }
 /** 捕获与位置分开：滚动只重算视口锚点，不清掉结构化引用；全部监听/高亮由这一列表拥有。 */
 export function useConversationQuote(host: RefObject<HTMLDivElement>, column: RefObject<HTMLDivElement>, menu: RefObject<HTMLDivElement>, workspace: ReactWorkspace, sessionId: string | null, edits?: Pick<ReactThreadOps, 'quoteReference'>, visible?: (id: string) => boolean) {
   const id = 'react-quote-'+useId().replace(/[^a-zA-Z0-9_-]/g, ''), captured = useRef<Capture | null>(null)
@@ -37,9 +37,9 @@ export function useConversationQuote(host: RefObject<HTMLDivElement>, column: Re
       if (event.target instanceof Element && event.target.closest('[data-chat-quote-menu]')) return
       const selected = window.getSelection()
       if (!selected?.rangeCount || selected.isCollapsed) { clear(); return }
-      const range = selected.getRangeAt(0), resolved = resolveQuoteSelection(range), text = selected.toString().trim()
-      if (!resolved || !element!.contains(resolved.body) || !text) { clear(); return }
-      const value = { ...resolved, range: range.cloneRange(), text }
+      const range = selected.getRangeAt(0), resolved = resolveQuoteSelection(range)
+      if (!resolved || !element!.contains(resolved.body)) { clear(); return }
+      const value = { ...resolved, range: range.cloneRange() }
       captured.current = value; setCapture(value)
       if (api && Highlight) {
         if (!style.isConnected) document.head.append(style)
