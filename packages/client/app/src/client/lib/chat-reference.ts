@@ -18,13 +18,17 @@ import { parseTypedTurnText, REFERENCE_COMMENT_TEXT_TYPE, REFERENCE_TEXT_TYPE, s
 export type ChatReferenceKind = "snapshot" | "pointer"
 
 /**
- * 消息正文选区在单个连续渲染段中的文本偏移。
+ * 消息正文选区的文本锚点。正文按顶层块（段落、列表、代码块）渲染，两端各自以所在的块为基准。
  *
  * 偏移按 DOM 文本节点的 UTF-16 长度计算，只用于界面重建高亮；模型仍只接收冻结 snapshot。
  */
 export interface MessageReferenceSelection {
+  /** 起点所在的块。 */
   segmentId: string
   start: number
+  /** 终点所在的块；与起点同块时省略。 */
+  endSegmentId?: string
+  /** 在终点所在块内的偏移。 */
   end: number
 }
 
@@ -44,7 +48,7 @@ export interface ChatReference {
   id: string
   kind: ChatReferenceKind
   origin: ChatReferenceOrigin
-  /** snapshot 形态的冻结内容；pointer 形态为空。 */
+  /** snapshot 形态的冻结内容：对话消息是选中部分的 Markdown，文件选区是源码。pointer 形态为空。 */
   content?: string
   /** 用户针对该引用直接输入的可信指令；不属于冻结 snapshot。 */
   comment?: string

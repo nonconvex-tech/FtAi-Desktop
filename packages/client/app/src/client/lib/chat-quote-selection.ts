@@ -1,148 +1,106 @@
+import type { AnnotationTextFragment } from "./chat-annotation.ts"
+import type { MessageReferenceSelection } from "./chat-reference.ts"
+import { quoteMarkdown } from "./quote-markdown.ts"
+
+/**
+ * 一段连续的 Markdown 正文。一条助手消息可能有多段正文，中间夹着工具状态，
+ * 因此按正文节点而不是 messageId 判断两处文字是否连续。
+ */
+const BODY_SELECTOR = "[data-quote-message-id]"
+/** 正文里的顶层块。流式输出逐块更新，文本偏移以块为基准，其他块重新渲染时锚点仍然有效。 */
+const SEGMENT_SELECTOR = "[data-quote-segment-id]"
+/** 全局样式只放开这类元素的文字选择；Range 盖到的其他文字，用户并没有选中。 */
+const SELECTABLE_SELECTOR = ".text-selectable"
+
 /** 选中片段的归属信息，由消息 DOM 上的稳定 data-* 标记提供。 */
 export interface QuoteSelectionSource {
-  messageId: string;
-  role: "user" | "assistant";
-  /** 单条消息内的连续 Markdown 正文身份；工具卡分隔后的正文必须使用不同 id。 */
-  segmentId: string;
+  messageId: string
+  role: "user" | "assistant"
 }
 
-const MESSAGE_ID_ATTR = "data-quote-message-id";
-const MESSAGE_ROLE_ATTR = "data-quote-message-role";
-const MESSAGE_SEGMENT_ATTR = "data-quote-segment-id";
-
-export interface QuoteSelectionRoot {
-  element: Element;
-  source: QuoteSelectionSource;
+export interface QuoteSelection {
+  body: HTMLElement
+  source: QuoteSelectionSource
+  selection: MessageReferenceSelection
+  /** 选中内容的 Markdown。 */
+  text: string
 }
 
-function findSelectionRoot(node: Node | null): QuoteSelectionRoot | null {
-  let element: Element | null = node?.nodeType === 1
-    ? node as Element
-    : (node?.parentElement ?? null);
-  while (element) {
-    const messageId = element.getAttribute(MESSAGE_ID_ATTR);
-    if (messageId) {
-      const role = element.getAttribute(MESSAGE_ROLE_ATTR);
-      const segmentId = element.getAttribute(MESSAGE_SEGMENT_ATTR);
-      if ((role !== "user" && role !== "assistant") || !segmentId) return null;
-      return {
-        element,
-        source: { messageId, role, segmentId },
-      };
-    }
-    element = element.parentElement;
+type AnchoredText = AnnotationTextFragment & { segment: HTMLElement }
+
+/**
+ * 按文档顺序给出 Range 实际盖住的文字，跳过只含空白的部分。
+ *
+ * 不直接使用 Range 的两个端点：三击整段时终点落在下一段开头，拖过正文末尾时终点落在操作栏，
+ * 这些端点都没有盖住文字，不代表用户选到了那里。
+ */
+function* coveredText(range: Range): Generator<AnnotationTextFragment> {
+  const root = range.commonAncestorContainer
+  const walker = root.ownerDocument!.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  // 从起点开始遍历；整列对话都在公共祖先里时，不必扫过前面的消息。
+  walker.currentNode = range.startContainer
+  let current: Node | null = range.startContainer.nodeType === Node.TEXT_NODE
+    ? range.startContainer
+    : walker.nextNode()
+  for (; current; current = walker.nextNode()) {
+    if (range.comparePoint(current, 0) > 0) return
+    if (!range.intersectsNode(current)) continue
+    const node = current as Text
+    const start = node === range.startContainer ? range.startOffset : 0
+    const end = node === range.endContainer ? range.endOffset : node.data.length
+    if (node.data.slice(start, end).trim()) yield { node, start, end }
   }
-  return null;
 }
 
-function boundaryNode(node: Node, offset: number, edge: "start" | "end"): Node {
-  if (findSelectionRoot(node)) return node;
-  const children = node.childNodes;
-  if (!children.length) return node;
-
-  // WebKit 常把端点放在父容器 child boundary：start 指向 offset 后的 child，
-  // end 指向 offset 前的 child。这样“结束在下一条消息起点”的选区仍归前一条消息。
-  if (edge === "start") return children[offset] ?? children[Math.max(0, offset - 1)] ?? node;
-  return children[Math.max(0, offset - 1)] ?? children[offset] ?? node;
+/** 块内某个 Text 节点之前的文本长度，与批注投影按 Text 节点累计的口径一致。 */
+function textOffsetWithin(segment: Element, node: Text): number {
+  const walker = segment.ownerDocument.createTreeWalker(segment, NodeFilter.SHOW_TEXT)
+  let offset = 0
+  for (let current = walker.nextNode(); current && current !== node; current = walker.nextNode()) {
+    offset += (current as Text).data.length
+  }
+  return offset
 }
 
 /**
- * 解析 Range 两端归属；两端必须落在同一个连续正文节点。
+ * 解析选区的归属与文本锚点；选中的文字必须全部来自同一段正文，否则返回 null。
  *
- * 不能只比较 messageId：一条助手消息可能有多段正文，中间夹着工具状态。正文节点不同就拒绝，
- * 同时也自然排除时间、操作按钮和「已处理」等没有引用标记的消息 UI。
+ * 行情卡片与插件渲染的代码块在正文里但没有文本锚点，可以夹在选区中间，但不进引用内容，也不能单独引用。
  */
-export function resolveQuoteRange(
-  range: Pick<Range, "startContainer" | "startOffset" | "endContainer" | "endOffset">,
-): QuoteSelectionRoot | null {
-  const start = findSelectionRoot(boundaryNode(
-    range.startContainer,
-    range.startOffset,
-    "start",
-  ));
-  const end = findSelectionRoot(boundaryNode(
-    range.endContainer,
-    range.endOffset,
-    "end",
-  ));
-  if (!start || !end) return null;
-  return start.element === end.element ? start : null;
-}
-
-export interface QuoteRangeTextSelection {
-  segmentId: string;
-  start: number;
-  end: number;
-}
-
-/**
- * 把连续正文偏移还原为逐 Text 节点 Range，供 CSS Custom Highlight 精确绘制。
- *
- * 跨块原生 Selection 会把段落余白和表格单元格一起铺色；拆成独立 Range 后只保留实际文字片段，
- * 同时不包裹或改写 Markdown DOM，避免与 React 对 dangerouslySetInnerHTML 正文的更新竞争节点。
- */
-export function quoteTextFragmentRanges(
-  root: Element,
-  selection: QuoteRangeTextSelection,
-): Range[] {
-  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  const ranges: Range[] = [];
-  let cursor = 0;
-  let current = walker.nextNode();
-
-  while (current) {
-    const node = current as Text;
-    const nodeEnd = cursor + node.data.length;
-    const sliceStart = Math.max(selection.start, cursor);
-    const sliceEnd = Math.min(selection.end, nodeEnd);
-    if (sliceEnd > sliceStart) {
-      const localStart = sliceStart - cursor;
-      const localEnd = sliceEnd - cursor;
-      // 与 annotation 投影一致：块间纯换行不着色，也不能制造整块空白高亮。
-      if (node.data.slice(localStart, localEnd).trim()) {
-        const range = root.ownerDocument.createRange();
-        range.setStart(node, localStart);
-        range.setEnd(node, localEnd);
-        ranges.push(range);
-      }
-    }
-    cursor = nodeEnd;
-    current = walker.nextNode();
+export function resolveQuoteSelection(range: Range): QuoteSelection | null {
+  let body: HTMLElement | null = null
+  let first: AnchoredText | null = null
+  let last: AnchoredText | null = null
+  for (const text of coveredText(range)) {
+    const parent = text.node.parentElement
+    if (!parent?.closest(SELECTABLE_SELECTOR)) continue
+    const owner = parent.closest<HTMLElement>(BODY_SELECTOR)
+    if (!owner || (body && owner !== body)) return null
+    body = owner
+    const segment = parent.closest<HTMLElement>(SEGMENT_SELECTOR)
+    if (!segment) continue
+    last = { ...text, segment }
+    first ??= last
   }
+  if (!body || !first || !last) return null
 
-  return ranges;
-}
-
-function boundaryTextOffset(
-  range: Range,
-  root: Element,
-  edge: "start" | "end",
-): number | null {
-  const container = edge === "start" ? range.startContainer : range.endContainer;
-  const offset = edge === "start" ? range.startOffset : range.endOffset;
-  // WebKit 把端点放在正文父容器的 child boundary 时，归属解析已经确认相邻 child 是本正文。
-  // 此时使用正文首/尾作为规范化端点，不能拿父容器偏移直接构造越界 Range。
-  if (container !== root && !root.contains(container)) {
-    return edge === "start" ? 0 : (root.textContent?.length ?? 0);
+  const { quoteMessageId: messageId, quoteMessageRole: role } = body.dataset
+  const segmentId = first.segment.dataset.quoteSegmentId
+  const endSegmentId = last.segment.dataset.quoteSegmentId
+  if (!messageId || (role !== "user" && role !== "assistant") || !segmentId || !endSegmentId) return null
+  const covered = body.ownerDocument.createRange()
+  covered.setStart(first.node, first.start)
+  covered.setEnd(last.node, last.end)
+  const segments = Array.from(body.querySelectorAll(SEGMENT_SELECTOR))
+  return {
+    body,
+    source: { messageId, role },
+    selection: {
+      segmentId,
+      start: textOffsetWithin(first.segment, first.node) + first.start,
+      ...(endSegmentId !== segmentId && { endSegmentId }),
+      end: textOffsetWithin(last.segment, last.node) + last.end,
+    },
+    text: quoteMarkdown(covered, segments.slice(segments.indexOf(first.segment), segments.indexOf(last.segment) + 1)),
   }
-
-  try {
-    const measure = root.ownerDocument.createRange();
-    measure.setStart(root, 0);
-    measure.setEnd(container, offset);
-    return measure.toString().length;
-  } catch {
-    return null;
-  }
-}
-
-/** 捕获相对连续正文根节点的精确文本偏移；之后重建高亮不再依赖原生 Selection。 */
-export function quoteRangeTextSelection(
-  range: Range,
-  resolved: QuoteSelectionRoot,
-): QuoteRangeTextSelection | null {
-  const start = boundaryTextOffset(range, resolved.element, "start");
-  const end = boundaryTextOffset(range, resolved.element, "end");
-  if (start === null || end === null || end <= start) return null;
-  return { segmentId: resolved.source.segmentId, start, end };
 }

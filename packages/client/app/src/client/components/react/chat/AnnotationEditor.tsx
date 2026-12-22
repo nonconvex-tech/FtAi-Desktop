@@ -13,8 +13,10 @@ import { cn } from '@/lib/utils'
 import { isMessageChatReference } from '@/lib/chat-annotation'
 import { annotationDockSide } from '@/lib/chat-quote-menu'
 import { normalizeReferenceComment } from '@/lib/chat-reference'
+import { hasModKey } from '@/lib/keybinding-utils'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
+import { ShortcutHint } from '../common/ShortcutHint'
 import { InverseButton } from './InverseButton'
 import { Button } from '../ui/Button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
@@ -60,7 +62,7 @@ export function AnnotationEditor({
     restore = useRef<HTMLElement | null>(null)
   const [draft, setDraft] = useState(''),
     [position, setPosition] = useState<Placement | null>(null),
-    [command, setCommand] = useState(false)
+    [modHeld, setModHeld] = useState(false)
   const activeRef = useRef(active)
   activeRef.current = active
   const positionRef = useRef(() => {})
@@ -119,7 +121,6 @@ export function AnnotationEditor({
       if (marker && !active.quick)
         marker.scrollIntoView({ block: 'center', inline: 'nearest' })
       positionRef.current()
-      input.current?.focus({ preventScroll: true })
     }
     frame = requestAnimationFrame(prepare)
     return () => {
@@ -161,7 +162,7 @@ export function AnnotationEditor({
     }
     function key(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
-      if (event.key === 'Meta') setCommand(true)
+      setModHeld(hasModKey(event))
       if (event.key === 'Escape' && activeRef.current) {
         event.preventDefault()
         close()
@@ -258,9 +259,11 @@ export function AnnotationEditor({
     }
     document.addEventListener('keydown', key)
     document.addEventListener('pointerdown', outside)
-    const up = () => setCommand(false)
+    const up = (event: KeyboardEvent) => setModHeld(hasModKey(event))
+    // 切到其他窗口后收不到松键事件，失焦时直接复位。
+    const blur = () => setModHeld(false)
     window.addEventListener('keyup', up)
-    window.addEventListener('blur', up)
+    window.addEventListener('blur', blur)
     positionRef.current = place
     if (hasSelectionAnnotations) schedule()
     return () => {
@@ -275,13 +278,17 @@ export function AnnotationEditor({
       document.removeEventListener('keydown', key)
       document.removeEventListener('pointerdown', outside)
       window.removeEventListener('keyup', up)
-      window.removeEventListener('blur', up)
+      window.removeEventListener('blur', blur)
     }
   }, [host, column, composer, sessionId, hasSelectionAnnotations, hasActive])
   useLayoutEffect(() => {
     positionRef.current()
-    if (active) input.current?.focus({ preventScroll: true })
   }, [active?.token, active?.quick])
+  const placed = position !== null
+  useLayoutEffect(() => {
+    // 卡片定位前是 visibility: hidden，此时聚焦不生效，要等定位后显示出来再聚焦。
+    if (active && placed) input.current?.focus({ preventScroll: true })
+  }, [active?.token, active?.quick, placed])
   useLayoutEffect(() => {
     const popup = card.current
     if (!popup || !active) return
@@ -302,7 +309,7 @@ export function AnnotationEditor({
     popup.addEventListener('wheel', wheel, { passive: false })
     return () => popup.removeEventListener('wheel', wheel)
   }, [active?.token, active?.quick, host])
-  // 快捷档空输入不保存；编辑档没有改动时不保存（⌘↵ 也一样）。
+  // 快捷档空输入不保存；编辑档没有改动时不保存（⌘↵ / Ctrl+↵ 也一样）。
   function save(submit = false) {
     if (!active || !reference || !sessionId || (active.quick ? !draft.trim() : !changed))
       return
@@ -344,7 +351,7 @@ export function AnnotationEditor({
                   placeholder={t('chat.quote.commentPlaceholder')}
                   className="h-full min-w-0 flex-1 border-0 bg-transparent px-2.5 py-0 text-sm text-foreground outline-none placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none"
                   onKeyDown={(event) => {
-                    // Shift+Enter 放过；Enter 保存，⌘↵ 保存并发送。
+                    // Shift+Enter 放过；Enter 保存，⌘↵ / Ctrl+↵ 保存并发送。
                     if (
                       event.nativeEvent.isComposing ||
                       event.nativeEvent.keyCode === 229 ||
@@ -354,7 +361,7 @@ export function AnnotationEditor({
                       return
                     event.preventDefault()
                     event.stopPropagation()
-                    save(event.metaKey)
+                    save(hasModKey(event))
                   }}
                 />
                 <Tooltip>
@@ -364,13 +371,13 @@ export function AnnotationEditor({
                         size="icon-sm"
                         disabled={!draft.trim()}
                         aria-label={t(
-                          command
+                          modHeld
                             ? 'chat.quote.sendCommentAction'
                             : 'chat.quote.saveCommentAction',
                         )}
-                        onClick={(event) => save(command || event.metaKey)}
+                        onClick={(event) => save(modHeld || hasModKey(event))}
                       >
-                        {command ? (
+                        {modHeld ? (
                           <IconArrowUp />
                         ) : (
                           <IconCheck />
@@ -381,11 +388,11 @@ export function AnnotationEditor({
                   <TooltipContent side="top" align="end" className="flex items-center gap-3 text-xs">
                     <span className="flex items-center gap-2">
                       <span>{t('chat.quote.saveCommentAction')}</span>
-                      <kbd className="rounded-full bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">↵</kbd>
+                      <ShortcutHint keys="enter" />
                     </span>
                     <span className="flex items-center gap-2">
                       <span>{t('chat.quote.sendCommentAction')}</span>
-                      <kbd className="rounded-full bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">⌘↵</kbd>
+                      <ShortcutHint keys="mod+enter" />
                     </span>
                   </TooltipContent>
                 </Tooltip>
@@ -404,7 +411,7 @@ export function AnnotationEditor({
                   onKeyDown={(event) => {
                     if (
                       !event.nativeEvent.isComposing &&
-                      event.metaKey &&
+                      hasModKey(event) &&
                       event.key === 'Enter'
                     ) {
                       event.preventDefault()

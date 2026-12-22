@@ -3,6 +3,7 @@ import MarkdownIt, { type Token } from 'markdown-it'
 import markdownItCjkFriendly from 'markdown-it-cjk-friendly'
 import { katex } from '@mdit/plugin-katex'
 import { markdownLinkIconHtml, serializeSkillEditorToken, skillChipIconHtml } from '@/lib/markdown-links'
+import { QUOTE_SOURCE_ATTR } from '@/lib/quote-markdown'
 import { findSkillGestures, type ResolvedInlineSkill } from '@/lib/skill-gestures'
 import { skillScopeKey } from '@/lib/skill-presentation'
 import { resolveFileReference } from '@/lib/local-file-reference'
@@ -245,7 +246,8 @@ function getSharedMarkdownEngine(): MarkdownEngine {
     return `<span class="markdown-skill-mention" data-skill-mention="true" data-serialized="${serialized}" data-markdown-tooltip="${detail}" data-markdown-tooltip-title="${label}"${descAttr} aria-label="${ariaLabel}">${inner}</span>`;
   };
 
-  // 替换默认 fence 渲染器：输出带语言标头 + 独立复制按钮的代码块卡片
+  // 替换默认 fence 渲染器：输出带语言标头 + 独立复制按钮的代码块卡片。
+  // 语言名与按钮文字由样式从 data-* 画出：它们不是正文，跨代码块选中、复制和引用时不能混进内容。
   md.renderer.rules.fence = (tokens, index, options, env) => {
     const token = tokens[index];
     const info = token.info ? md.utils.unescapeAll(token.info).trim() : "";
@@ -267,12 +269,10 @@ function getSharedMarkdownEngine(): MarkdownEngine {
 
     return (
       `<div class="code-block-card" data-code-block="true">`
-      + `<div class="code-block-header">`
-      + `<span class="code-block-lang">${langLabel}</span>`
+      + `<div class="code-block-header" data-code-lang="${langLabel}">`
       + `<button type="button" class="code-block-copy-btn" data-code-block-copy="true" data-copy-label="${copyLabel}" data-copied-label="${copiedLabel}" aria-label="${copyLabel}" title="${copyLabel}">`
       + svgIcon(13, COPY_ICON_PATHS, 'code-block-copy-icon')
       + svgIcon(13, CHECK_ICON_PATHS, 'code-block-check-icon')
-      + `<span class="code-block-copy-text">${copyLabel}</span>`
       + `</button>`
       + `</div>`
       + `<pre class="code-block-pre"><code class="hljs${langClass}">${highlighted}</code></pre>`
@@ -314,9 +314,62 @@ function getSharedMarkdownEngine(): MarkdownEngine {
     output: "html",
     logger: () => "ignore" as const,
   });
+  // 公式渲染成一堆定位用的字符，选中后读不出原文；把 TeX 源码带在最外层元素上，供引用还原。
+  const withQuoteSource = (rule: string, sourceOf: (token: Token) => string | null) => {
+    const render = md.renderer.rules[rule]!;
+    md.renderer.rules[rule] = (tokens, index, options, env, self) => {
+      const html = render(tokens, index, options, env, self), source = sourceOf(tokens[index]!);
+      return source === null ? html : html.replace(/^<\w+/, (tag) => `${tag} ${QUOTE_SOURCE_ATTR}="${md.utils.escapeHtml(source)}"`);
+    };
+  };
+  const displayMath = (token: Token) => `$$\n${token.content.trim()}\n$$`;
+  withQuoteSource("math_inline", (token) => `$${token.content.trim()}$`);
+  withQuoteSource("math_block", displayMath);
+  // ```math 代码块不经过 math_block 规则，由公式插件包装的 fence 规则渲染。
+  withQuoteSource("fence", (token) => token.info.trim() === "math" ? displayMath(token) : null);
 
   sharedEngine = md
   return md
+}
+
+/**
+ * 引用内容按 Markdown 保存和发送，界面上的摘录只显示文字：去掉标记，保留换行、列表符号与代码缩进。
+ */
+export function markdownPlainText(source: string): string {
+  const lines: string[] = []
+  // 每层列表的下一个序号，无序列表为 null。
+  const lists: (number | null)[] = []
+  let marker = '', cells: string[] | null = null
+  for (const token of getSharedMarkdownEngine().parse(source, {})) {
+    switch (token.type) {
+      case 'bullet_list_open': lists.push(null); break
+      case 'ordered_list_open': lists.push(Number(token.attrGet('start') ?? 1)); break
+      case 'bullet_list_close':
+      case 'ordered_list_close': lists.pop(); break
+      case 'list_item_open': {
+        const number = lists[lists.length - 1] ?? null
+        marker = '  '.repeat(lists.length - 1) + (number === null ? '• ' : `${number}. `)
+        if (number !== null) lists[lists.length - 1] = number + 1
+        break
+      }
+      case 'tr_open': cells = []; break
+      case 'tr_close': lines.push((cells ?? []).join('  ')); cells = null; break
+      case 'inline': {
+        const text = (token.children ?? []).map(child => {
+          if (child.type === 'softbreak' || child.type === 'hardbreak') return '\n'
+          const label = (child.meta as { label?: string } | null)?.label
+          return label === undefined ? child.content : `@${label}`
+        }).join('')
+        if (cells) cells.push(text)
+        else { lines.push(marker + text); marker = '' }
+        break
+      }
+      case 'fence':
+      case 'code_block':
+      case 'math_block': lines.push(token.content.replace(/^\n+|\s+$/g, ''))
+    }
+  }
+  return lines.join('\n')
 }
 
 function enableHighlight(md: MarkdownEngine) {

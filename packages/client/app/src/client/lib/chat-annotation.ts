@@ -1,4 +1,4 @@
-import type { ChatReference } from "./chat-reference.ts"
+import type { ChatReference, MessageReferenceSelection } from "./chat-reference.ts"
 
 export type MessageChatReference = ChatReference & {
   origin: Extract<ChatReference["origin"], { type: "message" }>
@@ -141,6 +141,47 @@ function textNodesWithin(root: HTMLElement): Text[] {
   return nodes
 }
 
+export interface AnnotationTextFragment {
+  node: Text
+  start: number
+  end: number
+}
+
+/**
+ * 把文本锚点还原为逐 Text 节点的片段，跨块选区包含两端之间的所有块。
+ *
+ * 只保留实际文字：markdown-it 会在块之间生成纯换行 Text 节点，高亮它们会铺满空白行、把段落余白和
+ * 表格单元格一并染色，还会把编号带到表格外。任一端对不上当前 DOM 时返回空，不猜测位置。
+ */
+export function annotationTextFragments(
+  root: Element,
+  selection: MessageReferenceSelection,
+): AnnotationTextFragment[] {
+  const segments = Array.from(root.querySelectorAll<HTMLElement>("[data-quote-segment-id]"))
+  const indexOf = (id: string) => segments.findIndex((segment) => segment.dataset.quoteSegmentId === id)
+  const first = indexOf(selection.segmentId)
+  const last = selection.endSegmentId === undefined ? first : indexOf(selection.endSegmentId)
+  if (first < 0 || last < first) return []
+
+  const fragments: AnnotationTextFragment[] = []
+  for (let index = first; index <= last; index += 1) {
+    const nodes = textNodesWithin(segments[index]!)
+    const lengths = nodes.map((node) => node.data.length)
+    const slices = annotationTextSlices(
+      lengths,
+      index === first ? selection.start : 0,
+      index === last ? selection.end : lengths.reduce((sum, length) => sum + length, 0),
+    )
+    // 中间的块可以没有文字（如分隔线），两端必须能对上。
+    if (!slices.length && (index === first || index === last)) return []
+    for (const { nodeIndex, start, end } of slices) {
+      const node = nodes[nodeIndex]!
+      if (node.data.slice(start, end).trim()) fragments.push({ node, start, end })
+    }
+  }
+  return fragments
+}
+
 /** 激活态只切换既有投影节点的 class，保留 DOM 身份才能让放大与收起动画双向生效。 */
 export function updateMessageAnnotationActiveState(
   root: HTMLElement,
@@ -189,30 +230,12 @@ export function applyMessageAnnotationHighlights(
   for (const annotation of annotations) {
     const selection = annotation.reference.origin.selection
     if (!selection) continue
-    const segment = Array.from(
-      root.querySelectorAll<HTMLElement>("[data-quote-segment-id]"),
-    ).find((candidate) => candidate.dataset.quoteSegmentId === selection.segmentId)
-    if (!segment) continue
-
-    const textNodes = textNodesWithin(segment)
-    const slices = annotationTextSlices(
-      textNodes.map((node) => node.data.length),
-      selection.start,
-      selection.end,
-    )
-    if (!slices.length) continue
     let markerAnchor: HTMLElement | null = null
     // 从后往前包裹，前方 Text 节点的偏移不会被后方 split/surround 改写。
-    for (let sliceIndex = slices.length - 1; sliceIndex >= 0; sliceIndex -= 1) {
-      const slice = slices[sliceIndex]
-      const textNode = textNodes[slice.nodeIndex]
-      if (!textNode) continue
-      // markdown-it 会在块之间生成纯换行 Text 节点；高亮它们会铺满空白行，并把编号带到表格外。
-      if (!textNode.data.slice(slice.start, slice.end).trim()) continue
-      // 无论是否完整覆盖 Markdown 块，都只包裹实际文字；块级铺底会把段落余白和表格单元格一并染色。
+    for (const { node, start, end } of annotationTextFragments(root, selection).reverse()) {
       const range = root.ownerDocument.createRange()
-      range.setStart(textNode, slice.start)
-      range.setEnd(textNode, slice.end)
+      range.setStart(node, start)
+      range.setEnd(node, end)
       const highlight = root.ownerDocument.createElement("mark")
       highlight.className = "chat-message-annotation-highlight"
       highlight.setAttribute(HIGHLIGHT_ATTR, annotation.reference.id)
