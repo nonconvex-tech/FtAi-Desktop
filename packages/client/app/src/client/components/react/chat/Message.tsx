@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
-import { IconChevronDown, IconChevronRight, IconPlayerStop, IconPrompt } from '@tabler/icons-react'
+import { IconPlayerStop, IconPrompt } from '@tabler/icons-react'
 import type { ChatInterruptionSource, ChatRetryState } from '@/types'
 import type { StockCardSnapshot } from '@/types/stock-quote'
 import type { PresentedChatMessage } from '@/lib/chat-turn-presentation'
@@ -26,6 +26,9 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import { HandoffMilestone } from '../panels/Worktrees'
 import { MessageAction, MessageEditCard } from './MessageEdit'
 import { TurnUsageButton } from './TurnUsage'
+import { TurnStatus, TurnToggle } from './TurnStatus'
+import { UserMessageBubble } from './UserMessageBubble'
+import { MoreButton } from './MoreButton'
 import { useHostedChatExtras } from './hosted-chat-extras'
 import { ensureInlineSkillGestures, resolveMessageSkills } from '@/lib/skill-gestures'
 import type { Skill } from '@/types'
@@ -207,22 +210,16 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
           {!!sent.files.length && <SentFileSelections references={sent.files} />}
         </div>}
       </div>}
-      {editing ? <MessageEditCard sessionId={message.sessionId} cwd={cwd} /> : displayContent && <div className="user-message-bubble text-chat text-foreground">
-        {/* 长消息默认收起：限高与底部渐隐只作用在正文层，展开按钮留在气泡内。 */}
-        <div className={'user-message-content text-selectable'+(long && !expanded ? ' user-message-collapsed' : '')}><Markdown source={body} cwd={cwd} messageId={message.id} role="user" trusted stockCards={false} skills={resolvedSkills} /></div>
-        {(digest || long) && (() => {
-          const chevron = <IconChevronDown className={'size-3 '+(expanded ? 'rotate-180' : '')} aria-hidden="true" />
-          const toggle = <button type="button" className="user-message-expand flex w-full items-center gap-1 text-xs text-muted-foreground hover:text-foreground" onClick={() => setExpanded(!expanded)}>
-            {digest ? <><IconPrompt className="size-3" aria-hidden="true" />{t('chat.message.promptDigest.badge')}{chevron}</> : <>{chevron}{t(expanded ? 'chat.message.collapse' : 'chat.message.expandAll')}</>}
-          </button>
-          return digest
-            ? <Tooltip><TooltipTrigger asChild>{toggle}</TooltipTrigger><TooltipContent side="top">{t(expanded ? 'chat.message.promptDigest.hideOriginal' : 'chat.message.promptDigest.showOriginal')}</TooltipContent></Tooltip>
-            : toggle
-        })()}
-      </div>}
+      {editing ? <MessageEditCard sessionId={message.sessionId} cwd={cwd} /> : displayContent && <UserMessageBubble collapsed={long && !expanded} footer={
+        digest ? <Tooltip>
+          <TooltipTrigger asChild><MoreButton expanded={expanded} onClick={() => setExpanded(!expanded)}><IconPrompt aria-hidden="true" />{t('chat.message.promptDigest.badge')}</MoreButton></TooltipTrigger>
+          <TooltipContent side="top">{t(expanded ? 'chat.message.promptDigest.hideOriginal' : 'chat.message.promptDigest.showOriginal')}</TooltipContent>
+        </Tooltip>
+          : long && <MoreButton expanded={expanded} onClick={() => setExpanded(!expanded)}>{t(expanded ? 'chat.message.collapse' : 'chat.message.expandAll')}</MoreButton>
+      }><Markdown source={body} cwd={cwd} messageId={message.id} role="user" trusted stockCards={false} skills={resolvedSkills} /></UserMessageBubble>}
       {!editing && !embedded && <div className="absolute right-0 top-full mt-1 hidden items-center justify-end gap-1.5 text-xs text-muted-foreground group-hover:flex">
         <span className={MESSAGE_TIME}>{formatMessageTime(message.createdAt, messages.locale(), t('time.yesterday'))}</span>
-        <CopyButton text={displayContent} />{message.role === 'user' && canEdit !== false && <MessageAction sessionId={message.sessionId} messageId={message.id} kind="edit" shown={canEdit} hasTurnId={!!message.turnId} />}
+        <div className="flex items-center gap-1"><CopyButton text={displayContent} />{message.role === 'user' && canEdit !== false && <MessageAction sessionId={message.sessionId} messageId={message.id} kind="edit" shown={canEdit} hasTurnId={!!message.turnId} />}</div>
       </div>}
     </div>
   </article>
@@ -232,12 +229,11 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
   const textBlocks = message.blocks?.filter(block => block.type === 'text') ?? []
   const stockCardScope = (block: (typeof textBlocks)[number]) => 'text-'+textBlocks.indexOf(block)
   return <article ref={setElement} data-message-id={message.id} className={'group min-w-0 space-y-3 '+(embedded ? 'py-1.5' : 'pt-3 pb-2')+(virtualized ? ' react-chat-message-historical' : '')}>
-    {/* 计时头与折叠头都放在 min-h-6 的行里，流式与完成态切换时行高不跳。 */}
-    {collapsed && !failed && hasTrajectory && <div className="flex min-h-6 items-center"><button type="button" className="chat-turn-header" aria-expanded={open} onClick={() => setOpenChoice(!open)}><TurnDurationText start={turnStart} end={turnEnd} working={working} /><IconChevronRight className={'chat-turn-disclosure '+(open ? 'rotate-90 text-foreground' : '')} aria-hidden="true" /></button></div>}
-    {streaming && !collapsed && !embedded && !entry.turnContinues && layout.startedWork && !failed && <div className="flex min-h-6 items-center"><span className="chat-turn-status"><TurnDurationText start={turnStart} end={turnEnd} working /></span></div>}
+    {collapsed && !failed && hasTrajectory && <TurnToggle open={open} onToggle={() => setOpenChoice(!open)}><TurnDurationText start={turnStart} end={turnEnd} working={working} /></TurnToggle>}
+    {streaming && !collapsed && !embedded && !entry.turnContinues && layout.startedWork && !failed && <TurnStatus><TurnDurationText start={turnStart} end={turnEnd} working /></TurnStatus>}
     {(!collapsed || open || failed || embedded) && <div className={'space-y-3'+(collapsed && !failed ? ' pt-1' : '')}><Blocks blocks={failed ? layout.visible : intermediate} streaming={streaming} live={streaming && !collapsed} cwd={cwd} messageId={message.id} sessionId={message.sessionId} stockCard={stockCard} stockCardScope={stockCardScope} /></div>}
     {!failed && collapsed && compaction.length > 0 && <Blocks blocks={compaction} streaming={streaming} cwd={cwd} messageId={message.id} sessionId={message.sessionId} stockCard={stockCard} stockCardScope={stockCardScope} />}
-    {stopped && !embedded && !entry.turnContinues && <div className="flex min-h-6 items-center gap-1.5 text-chat tabular-nums font-medium text-muted-foreground"><span className="inline-flex items-center gap-1" role="status" aria-live={last ? 'polite' : 'off'} title={t('chat.message.interruptionHint')}><IconPlayerStop className="size-3.5" aria-hidden="true" />{t(INTERRUPTION_LABEL[message.interruption?.source ?? 'backend'])}</span>{interruptedAction && <><span aria-hidden="true">·</span>{interruptedAction}</>}</div>}
+    {stopped && !embedded && !entry.turnContinues && <TurnStatus><span className="inline-flex items-center gap-1" role="status" aria-live={last ? 'polite' : 'off'} title={t('chat.message.interruptionHint')}><IconPlayerStop className="size-3.5" aria-hidden="true" />{t(INTERRUPTION_LABEL[message.interruption?.source ?? 'backend'])}</span>{interruptedAction && <><span aria-hidden="true">·</span>{interruptedAction}</>}</TurnStatus>}
     {message.retryState?.status === 'retrying' && !stopped && <ChatRetryStatus state={message.retryState} />}
     {!failed && collapsed && cards.length > 0 && <Blocks blocks={cards} streaming={streaming} cwd={cwd} messageId={message.id} sessionId={message.sessionId} stockCard={stockCard} stockCardScope={stockCardScope} />}
     {!failed && answer.map(block => { const segment = 'text:'+(block.itemId ?? message.blocks?.indexOf(block)); return <Markdown key={segment} source={block.text} cwd={cwd} messageId={message.id} role="assistant" segment={segment} stockCard={stockCard} stockCardScope={stockCardScope(block)} streaming={streaming} /> })}

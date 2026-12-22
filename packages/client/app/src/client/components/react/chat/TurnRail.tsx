@@ -98,7 +98,7 @@ export const TurnRail = memo(function TurnRail({ entries, host, column, bottomIn
     // 滚动停稳后让落点的气泡闪一下，眼睛马上能找到是哪一条：平滑滚动要几百毫秒，点击时就闪会在途中淡完。减弱动效时不闪。
     const highlight = 'color-mix(in srgb, var(--foreground) 14%, var(--user-message-bg))'
     onJump(target, () => {
-      if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) target.querySelector('.user-message-bubble')?.animate(
+      if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) target.querySelector('[data-user-bubble]')?.animate(
         [{ backgroundColor: highlight }, { backgroundColor: highlight, offset: 0.35 }, { backgroundColor: 'var(--user-message-bg)' }],
         { duration: 1200, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' },
       )

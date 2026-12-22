@@ -15,7 +15,8 @@ import { cn } from '@/lib/utils'
 import { Badge, type BadgeTone } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { StatusDot } from '../ui/StatusDot'
-import { TranscriptCard, TranscriptCardHeader, TranscriptCardSection, TranscriptCode, TranscriptMoreButton } from './TranscriptCard'
+import { MoreButton } from './MoreButton'
+import { TranscriptCard, TranscriptCardHeader, TranscriptCardSection, TranscriptCode } from './TranscriptCard'
 
 const SKILL_PREVIEW_LINES = 8
 const SKILL_PREVIEW_CHARS = 500
@@ -428,9 +429,9 @@ function SkillContentCard({
           )}
           {shown && <TranscriptCode>{shown}</TranscriptCode>}
           {collapsible && (
-            <TranscriptMoreButton expanded={expanded} onToggle={() => setExpanded(value => !value)}>
+            <MoreButton className="-ml-2 mt-1" expanded={expanded} onClick={() => setExpanded(value => !value)}>
               {t(expanded ? 'chat.tool.data.showLess' : 'chat.tool.data.showAllLines', { count: lines.length })}
-            </TranscriptMoreButton>
+            </MoreButton>
           )}
         </TranscriptCardSection>
       }

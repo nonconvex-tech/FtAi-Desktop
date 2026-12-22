@@ -36,7 +36,8 @@ import { MessageImage, ToolResultImages, TrajectoryThumbnails } from './Images'
 import { SendFiles } from './SendFiles'
 import { SubAgentCall, SubAgentNote } from './SubAgent'
 import { HandoverRow } from './HandoverRow'
-import { TRANSCRIPT_IMAGE_CLASS, TranscriptCard, TranscriptCardHeader, TranscriptCardLabel, TranscriptCardSection, TranscriptCode, TranscriptCopyButton, TranscriptErrorLabel, TranscriptMoreButton, TranscriptText } from './TranscriptCard'
+import { MoreButton } from './MoreButton'
+import { TRANSCRIPT_IMAGE_CLASS, TranscriptCard, TranscriptCardHeader, TranscriptCardLabel, TranscriptCardSection, TranscriptCode, TranscriptCopyButton, TranscriptErrorLabel, TranscriptText } from './TranscriptCard'
 import { TranscriptFlow, TranscriptRow, TranscriptRowDetails, TranscriptRowHost, TranscriptRowIcon, TranscriptRowList, TranscriptRowMeta, TranscriptRowTitle, TranscriptRowVerb } from './TranscriptRow'
 import { ToolOutputView, ToolResultView } from './ToolResultView'
 import { parseStructuredToolResult, truncateBrowserDocument, type StructuredToolResult } from '@/lib/tool-result-format'
@@ -577,7 +578,7 @@ function DataResult({ argumentsJson, output, error }: { argumentsJson: string; o
   return <TranscriptCard>
     {argumentsJson && <TranscriptCardSection><TranscriptCardLabel>{t('chat.tool.argumentsLabel')}</TranscriptCardLabel><TranscriptCode>{argumentsJson}</TranscriptCode></TranscriptCardSection>}
     {output && <TranscriptCardSection><TranscriptCardLabel>{t('chat.tool.resultLabel')}</TranscriptCardLabel><TranscriptCode>{shown}</TranscriptCode>
-      {collapsible && <TranscriptMoreButton expanded={expanded} onToggle={() => setExpanded(!expanded)}>{t(expanded ? 'chat.tool.data.showLess' : 'chat.tool.data.showAllLines', { count: lines })}</TranscriptMoreButton>}
+      {collapsible && <MoreButton className="-ml-2 mt-1" expanded={expanded} onClick={() => setExpanded(!expanded)}>{t(expanded ? 'chat.tool.data.showLess' : 'chat.tool.data.showAllLines', { count: lines })}</MoreButton>}
     </TranscriptCardSection>}
     {error && <TranscriptCardSection><TranscriptText tone="error">{error}</TranscriptText></TranscriptCardSection>}
   </TranscriptCard>
