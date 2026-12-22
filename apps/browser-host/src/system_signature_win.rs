@@ -6,8 +6,8 @@
 //!   返回 `(签名主体, 小写可执行文件名)` 交由 `identity` 核对是否为正版 Google Chrome。
 //! - ②Named Pipe 对端（FtAi）：经 `GetNamedPipeServerProcessId` 从**已连接的这条管道**取服务端 PID，
 //!   核对与当前进程属于同一 Windows 用户 SID，且对端是 `<install_dir>\FtAi Desktop.exe`。Windows 安装包里的
-//!   程序没有单独签名，所以按安装位置认：当前宿主必须是同一安装目录里的
-//!   `<install_dir>\resources\binaries\ftai-browser-host.exe`，其余一律拒绝。
+//!   程序没有单独签名，所以按安装位置认：当前宿主要么位于 `<install_dir>\resources\binaries\ftai-browser-host.exe`，
+//!   要么是与该文件逐字节一致的 FtAi Native Messaging 部署副本，其余一律拒绝。
 
 use crate::identity::{CHROME_TEAM_IDS, Signature, SignatureQuery};
 use crate::pipe_win::PipeStream;
@@ -255,8 +255,9 @@ pub fn verify_executable_signature(exe_path: &Path) -> Signature {
     }
 }
 
-/// 核对当前宿主严格位于 `<install_dir>\resources\binaries\ftai-browser-host.exe`，
-/// 且对端规范路径严格等于同一 `<install_dir>\FtAi Desktop.exe`（防止任意目录复制宿主二进制伪造）。
+/// 判断宿主是否是 FtAi 安装包中的程序，或是主进程为 Chrome Native Messaging 部署的同字节副本。
+/// 对端规范路径必须严格等于同一 `<install_dir>\FtAi Desktop.exe`；部署副本还必须逐字节等于
+/// `<install_dir>\resources\binaries\ftai-browser-host.exe`，避免任意目录中的伪造宿主接入。
 fn matches_installed_ftai_host(peer_exe: &Path) -> bool {
     let Ok(self_exe) = std::env::current_exe() else {
         return false;
@@ -264,7 +265,41 @@ fn matches_installed_ftai_host(peer_exe: &Path) -> bool {
     is_installed_ftai_peer_for_self(&self_exe, peer_exe)
 }
 
-/// 以规范化绝对路径校验 `self_exe` 与 `peer_exe` 属于同一 FtAi 安装目录布局。
+/// Windows 主进程会把宿主复制到 `%LOCALAPPDATA%\FtAi\NativeMessagingHosts\<host>` 后再注册给 Chrome。
+/// 这里限定为这一级目录与两个固定文件名，不能把任意临时目录里的同名文件当作部署副本。
+fn is_native_host_deployment_copy(path: &Path) -> bool {
+    let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") else {
+        return false;
+    };
+    let root = PathBuf::from(local_app_data)
+        .join("FtAi")
+        .join("NativeMessagingHosts");
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    let Some(host_root) = parent.parent() else {
+        return false;
+    };
+    let normalized_parent = normalize_win_path(parent);
+    let normalized_root = normalize_win_path(&root);
+    let root_prefix = format!("{}\\", normalized_root);
+    let relative_parent = normalized_parent.strip_prefix(&root_prefix);
+    let Some(host_name) = relative_parent else {
+        return false;
+    };
+    if host_name.is_empty() || host_name.contains('\\') {
+        return false;
+    }
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            name.eq_ignore_ascii_case("FtAi for Chrome.exe")
+                || name.eq_ignore_ascii_case("FtAi for Chrome Dev.exe")
+        })
+        && normalize_win_path(host_root) == normalize_win_path(&root)
+}
+
+/// 以规范化绝对路径和宿主内容校验 `self_exe` 与 `peer_exe` 属于同一 FtAi 安装。
 pub fn is_installed_ftai_peer_for_self(self_exe: &Path, peer_exe: &Path) -> bool {
     let (Ok(canonical_self), Ok(canonical_peer)) = (
         std::fs::canonicalize(self_exe),
@@ -275,37 +310,49 @@ pub fn is_installed_ftai_peer_for_self(self_exe: &Path, peer_exe: &Path) -> bool
     if !canonical_self.is_file() || !canonical_peer.is_file() {
         return false;
     }
-    let Some(self_name) = canonical_self.file_name().and_then(|n| n.to_str()) else {
+    let Some(peer_name) = canonical_peer.file_name().and_then(|n| n.to_str()) else {
         return false;
     };
-    if !self_name.eq_ignore_ascii_case("ftai-browser-host.exe") {
+    if !peer_name.eq_ignore_ascii_case("FtAi Desktop.exe") {
         return false;
     }
-    let Some(binaries_dir) = canonical_self.parent() else {
-        return false;
-    };
-    if !binaries_dir
-        .file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n.eq_ignore_ascii_case("binaries"))
-    {
-        return false;
-    }
-    let Some(resources_dir) = binaries_dir.parent() else {
-        return false;
-    };
-    if !resources_dir
-        .file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n.eq_ignore_ascii_case("resources"))
-    {
-        return false;
-    }
-    let Some(install_dir) = resources_dir.parent() else {
+    let Some(install_dir) = canonical_peer.parent() else {
         return false;
     };
     let expected_peer = install_dir.join("FtAi Desktop.exe");
-    normalize_win_path(&canonical_peer) == normalize_win_path(&expected_peer)
+    if normalize_win_path(&canonical_peer) != normalize_win_path(&expected_peer) {
+        return false;
+    }
+    let expected_host = install_dir
+        .join("resources")
+        .join("binaries")
+        .join("ftai-browser-host.exe");
+    let Ok(canonical_expected_host) = std::fs::canonicalize(expected_host) else {
+        return false;
+    };
+    if !canonical_expected_host.is_file() {
+        return false;
+    }
+
+    let Some(self_name) = canonical_self.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    if self_name.eq_ignore_ascii_case("ftai-browser-host.exe") {
+        // 直接从安装目录启动时，宿主必须就是与 FtAi 同包的那个文件，而不是任意目录里的同名副本。
+        return normalize_win_path(&canonical_self) == normalize_win_path(&canonical_expected_host);
+    }
+    if !is_native_host_deployment_copy(&canonical_self) {
+        return false;
+    }
+
+    // 主进程会把宿主复制到 AppData 后再交给 Chrome；复制副本没有安装目录路径，只能用内容绑定到同包宿主。
+    let Ok(deployed_bytes) = std::fs::read(&canonical_self) else {
+        return false;
+    };
+    let Ok(installed_bytes) = std::fs::read(&canonical_expected_host) else {
+        return false;
+    };
+    deployed_bytes == installed_bytes
 }
 
 /// 调用 `WinVerifyTrust` 校验文件 Authenticode 签名链。
@@ -549,11 +596,33 @@ mod tests {
 
         assert!(is_installed_ftai_peer_for_self(&real_host, &real_desktop));
         assert!(!is_installed_ftai_peer_for_self(&real_host, &evil_desktop));
+        assert!(!is_installed_ftai_peer_for_self(&evil_host, &real_desktop));
         assert!(!is_installed_ftai_peer_for_self(&real_host, &real_host));
         // 若宿主自身不在 resources\binaries\ftai-browser-host.exe 布局下，也不通过。
         let flat_host = real_install.join("ftai-browser-host.exe");
         fs::write(&flat_host, b"host-binary-bytes").expect("write flat host");
         assert!(!is_installed_ftai_peer_for_self(&flat_host, &real_desktop));
+
+        // Windows 主进程实际把宿主复制到 LOCALAPPDATA 后交给 Chrome；同字节部署副本应通过，篡改后必须拒绝。
+        if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+            let deployed_dir = PathBuf::from(local_app_data)
+                .join("FtAi")
+                .join("NativeMessagingHosts")
+                .join(format!("test-{}", std::process::id()));
+            fs::create_dir_all(&deployed_dir).expect("create deployed host dir");
+            let deployed_host = deployed_dir.join("FtAi for Chrome.exe");
+            fs::write(&deployed_host, b"host-binary-bytes").expect("write deployed host");
+            assert!(is_installed_ftai_peer_for_self(
+                &deployed_host,
+                &real_desktop
+            ));
+            fs::write(&deployed_host, b"tampered-host").expect("tamper deployed host");
+            assert!(!is_installed_ftai_peer_for_self(
+                &deployed_host,
+                &real_desktop
+            ));
+            let _ = fs::remove_dir_all(deployed_dir);
+        }
 
         let _ = fs::remove_dir_all(&root);
     }
