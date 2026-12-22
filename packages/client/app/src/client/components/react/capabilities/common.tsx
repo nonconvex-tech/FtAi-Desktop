@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { IconArrowLeft, IconCircleArrowUp, type TablerIcon } from "@tabler/icons-react";
+import { IconCircleArrowUp, type TablerIcon } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { capabilityError } from "@/stores/react/capabilities";
@@ -23,8 +23,8 @@ import { Badge, type BadgeTone } from "../ui/Badge";
 import { Button, type ButtonProps } from "../ui/Button";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "../ui/HoverCard";
 import { Notice } from "../ui/Notice";
-import { PageHeading } from "../ui/PageHeading";
 import { SearchInput } from "../ui/SearchInput";
+import { Spinner } from "../ui/Spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 import {
   resolvePluginFallbackIcon,
@@ -352,38 +352,6 @@ function GlyphBox({
     </div>
   );
 }
-/** 详情页的精炼吸顶标题条（磨砂纯白/深石墨背景与 6% 发丝底线）。 */
-export const STICKY_HEADING = "cap-detail-head";
-
-/**
- * 能力中心详情页统一吸顶卡头：将左对齐「← 返回…」按钮置于标题上方（与设置二级页、设备子页保持一致），
- * 并随吸顶卡头常驻，浏览长 README 或工具列表时也能随时一键回到列表/市场。
- */
-export function CapabilityDetailHeader({
-  backLabel,
-  onBack,
-  ...headingProps
-}: Parameters<typeof PageHeading>[0] & {
-  backLabel: string;
-  onBack(): void;
-}) {
-  return (
-    <div className={STICKY_HEADING}>
-      <div className="settings-page-back">
-        <Button
-          variant="ghost"
-          size="xs"
-          className="settings-page-back-button"
-          onClick={onBack}
-        >
-          <IconArrowLeft aria-hidden="true" />
-          <span className="truncate">{backLabel}</span>
-        </Button>
-      </div>
-      <PageHeading {...headingProps} />
-    </div>
-  );
-}
 /** 列表里一行字的空态与失败态，可带图标和一个操作；整页没有内容时用 EmptyState。 */
 export function Placeholder({
   icon: Icon,
@@ -466,6 +434,15 @@ export function UpdateButton({
     >
       <IconCircleArrowUp />
       <span>{children}</span>
+    </Button>
+  );
+}
+/** 安装、更新进行中：不可点，转圈；与 {@link UpdateButton} 同尺寸，状态切换时不跳。 */
+export function PendingButton({ children }: { children: ReactNode }) {
+  return (
+    <Button variant="secondary" size="sm" disabled>
+      <Spinner />
+      {children}
     </Button>
   );
 }

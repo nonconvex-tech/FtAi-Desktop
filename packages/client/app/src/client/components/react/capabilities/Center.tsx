@@ -59,6 +59,7 @@ import {
   ErrorText,
   FilterPills,
   Glyph,
+  PendingButton,
   Placeholder,
   SectionTitle,
   SkillCommand,
@@ -988,10 +989,9 @@ function MarketRow({
       meta={metaParts.join(" · ")}
       action={
         status === "installing" ? (
-          <Button variant="secondary" size="sm" disabled>
-            <Spinner />
+          <PendingButton>
             {t("settings.pluginSettings.marketplace.installing")}
-          </Button>
+          </PendingButton>
         ) : status === "updateAvailable" ? (
           <UpdateButton disabled={disabled} onClick={() => onUpdate(entry)}>
             {t("settings.pluginSettings.marketplace.update")}

@@ -1,7 +1,6 @@
 import { createContext, useContext, type ReactNode } from 'react'
-import { IconArrowLeft } from '@tabler/icons-react'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
-import { Button } from '../ui/Button'
+import { PageBack } from '../ui/PageBack'
 
 export interface SettingsPageProps {
   title: string
@@ -26,14 +25,8 @@ export function SettingsPage({ title, description, back, onBack, titleSuffix, ac
   const { t } = useCoreMessages(), parentBack = useContext(SettingsParentBack), lead = useContext(SettingsPageLead)
   return <section className="settings-page text-selectable">
     <div className="settings-column settings-page-header">
-      {(back || parentBack) && <div className="settings-page-back">
-        {/* 返回入口置于标题上方，保证二级页标题与说明跟下方内容卡片左缘严格对齐。 */}
-        {/* 页面自己声明返回时以它为准：插件页内部的详情要先回到插件页。 */}
-        <Button variant="ghost" size="xs" className="settings-page-back-button" aria-label={t('common.back')} onClick={back ? onBack : parentBack ?? undefined}>
-          <IconArrowLeft />
-          <span>{t('common.back')}</span>
-        </Button>
-      </div>}
+      {/* 页面自己声明返回时以它为准：插件页内部的详情要先回到插件页。 */}
+      {(back || parentBack) && <PageBack onClick={back ? onBack : parentBack ?? undefined}>{t('common.back')}</PageBack>}
       <header className="page-heading">
         <div className="page-heading-leading">
           <div className="page-heading-copy">

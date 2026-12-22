@@ -95,7 +95,7 @@
 | 设置页整页 / 分组 / 设置行 / 分段 | `SettingsPage` + `SettingsGroup` + `SettingsRow` + `SettingsSegmented` | 手写 `h2.text-2xl`、`max-w-4xl`、`rounded-surface border bg-card`、`border-t border-border/60` |
 | 插件功能页（说明、统计、步骤、亮点） | `@ftai/plugin-sdk/app` 的 `FeaturePage`、`FeatureIntro`、`FeatureStats`、`FeatureTiles`、`FeatureSteps`、`FeatureStatus` | 自造页面头部、白卡内套灰框、把主按钮孤立换行落左下角 |
 | 域 B 表面卡片与对话底部产出卡 | `SurfaceCard`（`variant="section"` 16px 分组卡 + 6% 自动发丝线 / `variant="output"` 14px 对话产出卡；应用与 `@ftai/plugin-sdk/app` 均有导出） | 旧版 `surface-card rounded-surface bg-card` 或 `bg-background`（深色融底）、手写零散卡片边框 |
-| 能力中心主列表与二级详情页 | `CapabilityItem`（单列放进 `SurfaceCard`，双列放进 `CapabilityGrid`）、`Placeholder`、`CapabilityDetailHeader`、`.cap-meta-grid`、`.cap-stat-strip`、`.cap-doc-card` + `SegmentedControl` + `SearchInput` | 裸露键值对、半透明灰底 README 卡、方角状态标签堆叠 |
+| 能力中心主列表与二级详情页 | `CapabilityItem`（单列放进 `SurfaceCard`，双列放进 `CapabilityGrid`）、`Placeholder`；详情页用 `DetailHeader`、`InfoGrid` + `Info`、`DocumentCard`；筛选与搜索用 `FilterPills`、`SearchInput` | 裸露键值对、半透明灰底 README 卡、方角状态标签堆叠 |
 | 搜索框 / 工具栏检索框 | `SearchInput`（应用与 `@ftai/plugin-sdk/app` 均有导出：`variant="pill"` 域 C 全胶囊软凹槽 / `variant="surface"` 域 B 柔和圆角实体面，内置图标与清空按钮、转发 ref） | 手写 `relative` + 绝对定位 `IconSearch` + 方角线框 `rounded-md` 输入框 |
 | 一体化拆分按钮（文件打开 / 加自选 / 审批） | `SplitButton`（应用与 `@ftai/plugin-sdk/app` 均有导出）包裹两个 `Button`（支持 Tooltip/Dropdown 包装触发器，自动去内圆角与 `-1px` 折叠共享缝） | 手写 `rounded-r-none` / `-ml-px rounded-l-none` 或方角拼接、两半高度不一致 |
 | 通用按钮与图标 | `Button` 四档尺寸 + `@tabler/icons-react`（实心用 `*Filled`，不伪造 `fill`） | 手写 `<button>` 替代普通按钮、引入 `lucide-react` / `reka-ui` |
@@ -110,7 +110,7 @@
 | 要做的界面 | 参考真实源码（直接抄作业） | 对应活展板切片 |
 |---|---|---|
 | 设置页与设置二级页 | `packages/client/app/src/client/components/react/settings/SettingsPage.tsx`、`GeneralSettings.tsx` | `01 · 设置页` |
-| 能力中心列表与详情页 | `packages/client/app/src/client/components/react/capabilities/CapabilityItem.tsx`、`common.tsx`、`Details.tsx` | `02 / 02b` |
+| 能力中心列表与详情页 | `packages/client/app/src/client/components/react/capabilities/CapabilityItem.tsx`、`DetailParts.tsx`、`common.tsx` | `02 / 02b` |
 | 一方插件功能页 | `packages/plugins/remote-control/src/client/react/`、`packages/client/app/src/client/components/react/features/FeaturePrimitives.tsx` | `02 / 02b` |
 | 单侧栏与全宽顶栏壳层 | `packages/client/app/src/client/components/react/AppShell.tsx`、`sidebar/Sidebar.tsx` | `03 · 侧栏与主对话` |
 | 对话流卡片、表格、审批/提问与摘要浮卡 | `packages/client/app/src/client/components/react/chat/Outputs.tsx`、`StockCard.tsx`、`AgentInteractionCard.tsx`、`styles/react-chat.css`、`styles/markdown.css` | `03b · 对话流内容区` |

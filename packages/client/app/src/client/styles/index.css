@@ -1976,21 +1976,6 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 
 /* ── 设置页、功能页与能力中心共用现代字阶与控件精修（严格限定三类内容域，不影响弹窗与聊天区） ── */
 
-/* 二级设置页返回行置于主标题上方，避免把标题与说明整体向右推缩进 36px，保持与下方卡片严格左对齐。 */
-.settings-page-back {
-  margin-bottom: 0.375rem;
-}
-
-/* 尺寸走 Button 的 xs 档；这里只把按钮的内边距抵回去，让文字与标题左对齐，并用次级文字色。 */
-.settings-page-back-button {
-  margin-left: -0.5rem;
-  color: var(--muted-foreground);
-}
-
-.settings-page-back-button:hover {
-  color: var(--foreground);
-}
-
 :is(.settings-page, .feature-page, [data-capability-center]) .page-heading-title {
   font-size: 1.375rem;
   line-height: 1.875rem;
@@ -2002,13 +1987,13 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   line-height: 1.25rem;
 }
 
-:is(.settings-page, .feature-page, [data-capability-center]) .settings-group-header h3 {
+:is(.settings-page, .feature-page) .settings-group-header h3 {
   font-size: 0.8125rem;
   line-height: 1.25rem;
   font-weight: 600;
 }
 
-:is(.settings-page, .feature-page, [data-capability-center]) .settings-row-title {
+:is(.settings-page, .feature-page) .settings-row-title {
   font-size: 0.84375rem;
   line-height: 1.25rem;
 }
@@ -2493,13 +2478,6 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   font-weight: 550;
 }
 
-.cap-row-title {
-  font-size: 0.84375rem;
-  line-height: 1.25rem;
-  font-weight: 500;
-  color: var(--foreground);
-}
-
 /* 能力中心悬停详情浮卡：采用实心表面避免底层文字透出，沿用纯白/深石墨卡片语言与 popover 投影。 */
 .cap-hover-card {
   width: 21rem;
@@ -2532,172 +2510,6 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   font-size: var(--text-xs);
   line-height: 1rem;
   color: var(--muted-foreground);
-}
-
-/* ── 能力中心内页原语（详情吸顶头、2 列基本信息网格、3 等分元信息条、阅读卡、全胶囊分段） ── */
-
-/* 精炼吸顶详情卡头：内置左对齐返回行与标题区，以 6% 发丝底线和磨砂画布自然承接正文滚动。 */
-.cap-detail-head {
-  position: sticky;
-  top: 0;
-  z-index: 20;
-  margin-inline: -1.5rem;
-  padding: 0.875rem 1.5rem 1.125rem;
-  border-bottom: 1px solid var(--settings-card-divider);
-  background: color-mix(in oklch, var(--background) 94%, transparent);
-}
-
-@supports (backdrop-filter: blur(1px)) {
-  .cap-detail-head {
-    background: color-mix(in oklch, var(--background) 88%, transparent);
-    -webkit-backdrop-filter: blur(12px);
-    backdrop-filter: blur(12px);
-  }
-}
-
-@media (min-width: 1024px) {
-  .cap-detail-head {
-    margin-inline: -2rem;
-    padding-inline: 2rem;
-  }
-}
-
-/* 统一 2 列纯白发丝线基本信息网格（插件详情、能力包详情、MCP 配置共用，替代裸键值对与松散卡片）。 */
-.cap-meta-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  overflow: hidden;
-  border-radius: var(--settings-card-radius);
-  border: 1px solid var(--settings-card-border);
-  background-color: var(--settings-card-bg);
-}
-
-.cap-meta-cell {
-  display: flex;
-  min-width: 0;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 0.875rem;
-  padding: 0.75rem 1.125rem;
-  border-bottom: 1px solid var(--settings-card-divider);
-  border-right: 1px solid var(--settings-card-divider);
-  font-size: 0.78125rem;
-  line-height: 1.25rem;
-}
-
-.cap-meta-cell:nth-child(2n) {
-  border-right: 0;
-}
-
-.cap-meta-cell:nth-last-child(-n + 2):nth-child(odd),
-.cap-meta-cell:last-child {
-  border-bottom: 0;
-}
-
-.cap-meta-label {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 0.375rem;
-  color: var(--muted-foreground);
-}
-
-.cap-meta-value {
-  min-width: 0;
-  overflow: hidden;
-  text-align: right;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--foreground);
-  font-variant-numeric: tabular-nums;
-}
-
-@media (max-width: 720px) {
-  .cap-meta-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .cap-meta-cell {
-    border-right: 0;
-    border-bottom: 1px solid var(--settings-card-divider);
-  }
-
-  .cap-meta-cell:last-child {
-    border-bottom: 0;
-  }
-}
-
-/* 技能详情 3 等分纯白元数据条：与设置页额度卡片、FeatureStats 同源的竖向 6% 发丝线三等分。 */
-.cap-stat-strip {
-  display: grid;
-  grid-template-columns: 1fr;
-  overflow: hidden;
-  border-radius: var(--settings-card-radius);
-  border: 1px solid var(--settings-card-border);
-  background-color: var(--settings-card-bg);
-}
-
-.cap-stat-cell {
-  min-width: 0;
-  padding: 0.8125rem 1.125rem;
-}
-
-.cap-stat-cell + .cap-stat-cell {
-  border-top: 1px solid var(--settings-card-divider);
-}
-
-@media (min-width: 640px) {
-  .cap-stat-strip {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .cap-stat-cell + .cap-stat-cell {
-    border-top: 0;
-    border-left: 1px solid var(--settings-card-divider);
-  }
-}
-
-.cap-stat-copy {
-  display: inline-flex;
-  max-width: 100%;
-  cursor: pointer;
-  align-items: center;
-  gap: 0.3125rem;
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  line-height: 1.125rem;
-  color: var(--foreground);
-  transition: color 120ms ease;
-}
-
-.cap-stat-copy:hover {
-  color: var(--settings-active-accent-fg);
-}
-
-/* README 与 SKILL.md 纯白阅读卡：去除旧版半透明灰底，深色下为哑光 #1f1f1f。 */
-.cap-doc-card {
-  border-radius: var(--settings-card-radius);
-  border: 1px solid var(--settings-card-border);
-  background-color: var(--settings-card-bg);
-  padding: 1.25rem 1.5rem;
-}
-
-/* 版本历史卡片底部的展开全部操作行。 */
-.cap-version-more {
-  display: flex;
-  width: 100%;
-  cursor: pointer;
-  align-items: center;
-  justify-content: center;
-  padding: 0.6875rem 1rem;
-  font-size: 0.78125rem;
-  font-weight: 500;
-  color: var(--settings-active-accent-fg);
-  transition: background-color 120ms ease;
-}
-
-.cap-version-more:hover {
-  background-color: var(--settings-row-hover-surface);
 }
 
 /* ── 功能页共享视觉原语（设备、企微助手、微信助手、站点等 FeaturePage 统一升级） ─────── */
