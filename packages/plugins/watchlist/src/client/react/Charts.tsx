@@ -17,7 +17,7 @@ import {
   StockChart,
   stockChartOptions,
 } from '@ftai/plugin-sdk/app'
-import { isMinuteInterval, marketOfSymbol, type SecurityInfo, type StockInterval } from "@ftai/market-data";
+import { isMinuteInterval, marketOfSymbol, supportsInterval, type SecurityInfo, type StockInterval } from "@ftai/market-data";
 import { formatWatchlistSymbol } from "../lib/watchlist-symbol.ts";
 import { latestIntradayDay } from "../lib/multi-day-intraday.ts";
 import type { WatchlistIntradayDays } from "./ui-state.ts";
@@ -206,10 +206,13 @@ export function Chart(props: ChartProps) {
   }
   // 详情与列表分别提供 Decimal 和原始报价，但基准及指数均价线规则必须一致。
   const quote = props.security ?? props.quote;
+  // 标的没有这个周期的图时不发请求，显示「暂无数据」。
+  const capabilities = props.security?.capabilities,
+    supported = supportsInterval(capabilities, interval, days);
   const intraday = interval === "intraday",
     paged = !!props.paged && !intraday,
-    plain = useSeries(symbol, interval, days, props.fallback, !paged, props.range),
-    pages = usePagedCandles(symbol, interval, paged, !!props.zoom, earliestDrawing),
+    plain = useSeries(symbol, interval, days, props.fallback, supported && !paged, props.range),
+    pages = usePagedCandles(symbol, interval, supported && paged, !!props.zoom, earliestDrawing),
     { block, retry } = paged ? pages : plain,
     candlePanes = intraday ? EMPTY : props.panes ?? (selection.candlePane ? [selection.candlePane] : EMPTY),
     indicators = useMemo<readonly StockChartIndicator[]>(
@@ -302,9 +305,11 @@ export function Chart(props: ChartProps) {
         : EMPTY,
     [intraday, selection.intradayPane, props.intradayPanes?.join(",")],
   );
-  const needsBase = intraday && (panes.includes("volumeRatio") || props.detail),
+  // 分时副图的两份数据都由分钟 K 算出。
+  const minutes = intraday && supportsInterval(capabilities, "1m"),
+    needsBase = minutes && (panes.includes("volumeRatio") || props.detail),
     needsCandles =
-      intraday && (panes.some((p) => p !== "volumeRatio") || props.detail);
+      minutes && (panes.some((p) => p !== "volumeRatio") || props.detail);
   const { base, candles } = useIntradaySources(
     symbol,
     days,

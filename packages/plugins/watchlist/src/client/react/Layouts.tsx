@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { type StockChartCandleRange, Button, cn, ScrollArea, Tooltip, TooltipTrigger, TooltipContent } from '@ftai/plugin-sdk/app'
-import type { StockInterval, SecurityInfo } from "@ftai/market-data";
+import { resolveInterval, supportsInterval, type SecurityInfo, type StockInterval } from "@ftai/market-data";
 import { IconAlertCircle, IconChevronDown, IconChevronLeft, IconChevronRight, IconChevronUp } from "@tabler/icons-react";
 import type { WatchlistItem } from "../services/watchlist-api.ts";
 import {
@@ -547,13 +547,17 @@ export function BottomPanel({
       height: number;
       el: HTMLElement;
     } | null>(null),
-    [interval, setInterval] = useState<StockInterval>("intraday"),
+    [chosenInterval, setInterval] = useState<(typeof INTERVALS)[number]>("intraday"),
     // 只跟当前选中的那一行：别的行换报价不重渲染底栏。
     item = useRuntimeSelector((value) =>
       findWatchlistItem(value.items, value.activeSymbol),
     );
   // 左图与盘口共享同一份基础/补充行情，换手率等头部字段使用相同股本，不额外请求。
   const security = useSecurity(item?.symbol ?? "");
+  // 选过的周期这一行没有时换成有的，换到别的行仍用选过的；一种图都没有时不给工具条，图表区显示「暂无数据」。
+  const capabilities = security.info.data?.capabilities,
+    resolvedInterval = resolveInterval(capabilities, chosenInterval, INTERVALS),
+    interval: StockInterval = resolvedInterval ?? chosenInterval;
   // 父容器只包含表格与底栏，和 CSS 百分比高度共用同一个基准。
   function resize(height: number, save: (ratio: number) => void) {
     const available = root.current?.parentElement?.clientHeight;
@@ -651,13 +655,13 @@ export function BottomPanel({
       {open && (
         <div className="watchlist-list-bottom-content">
           <section className="watchlist-list-bottom-chart">
-            <div className="watchlist-list-bottom-chart-toolbar">
+            {resolvedInterval !== null && <div className="watchlist-list-bottom-chart-toolbar">
               <div
                 className="flex min-w-0 items-center gap-1"
                 role="group"
                 aria-label={t("grid.intervalLabel")}
               >
-                {INTERVALS.map((value) => (
+                {INTERVALS.filter((value) => supportsInterval(capabilities, value)).map((value) => (
                   <Button
                     key={value}
                     size="sm"
@@ -678,7 +682,7 @@ export function BottomPanel({
                 scope={interval === "intraday" ? "intraday" : "kline"}
                 onSelect={onSelect}
               />
-            </div>
+            </div>}
             <div className="flex min-h-0 flex-1 p-1">
               {item ? (
                 <BottomChart
