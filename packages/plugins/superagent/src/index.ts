@@ -90,7 +90,7 @@ export class Superagent extends TypertRemoteService {
     this.inboxDir = join(ctx.localInstall.dataDir, 'inbox')
     this.feeds = new Feeds(ctx, this.store, triggers => this.onTriggers(triggers), () => this.changed())
     this.evaluator = this.store.then(store => new Evaluator(ctx, store, {
-      git: host => this.git.client(host),
+      git: async host => this.git.clientForRepos(host, (await this.localRepos(store)).keys()),
       feedTools: () => this.feeds.tools(state(store).settings),
       blockedTools: () => this.feeds.blockedTools(store),
       hints: () => this.feeds.hints(state(store).settings),
@@ -99,7 +99,7 @@ export class Superagent extends TypertRemoteService {
       changed: () => this.changed(),
     }))
     this.executor = this.store.then(store => new Executor(ctx, store, {
-      git: host => this.git.client(host),
+      git: async host => this.git.clientForRepos(host, (await this.localRepos(store)).keys()),
       hints: () => this.feeds.hints(state(store).settings),
       blockedTools: () => this.feeds.blockedTools(store),
       reassess: () => { void this.evaluator.then(evaluator => evaluator.kick(), () => {}) },

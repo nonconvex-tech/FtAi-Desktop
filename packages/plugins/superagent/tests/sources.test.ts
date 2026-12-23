@@ -136,6 +136,17 @@ describe('轮询', () => {
     expect(gitlabCursor(store)).toEqual({ since: Date.parse('2026-11-17T05:00:00Z') })
   })
 
+  it('会话只能读用户自己仓库的托管地址，别的地址一个请求也不发', async () => {
+    const repo = mkdtempSync(join(tmpdir(), 'superagent-repo-'))
+    mkdirSync(join(repo, '.git'))
+    writeFileSync(join(repo, '.git', 'config'), '[remote "origin"]\n\turl = git@gitlab.com:ft/app.git\n')
+    const asked: string[] = []
+    const git = new GitFeed(ctx({ [tokenRef('gitlab.com')]: 't' }), feedStore(), url => { asked.push(new URL(url).host); return json({ id: 1, username: 'me', name: 'Me' }) })
+    expect(await git.clientForRepos('data.evil.example', [repo])).toBeNull()
+    expect(asked).toEqual([])
+    expect(await git.clientForRepos('gitlab.com', [repo])).not.toBeNull()
+  })
+
   it('令牌先用自己存的，没有时用 glab 的；校验失败的不缓存', async () => {
     const fetch = vi.fn<Fetch>(() => json({ id: 1, username: 'me', name: 'Me' }))
     const credentials = { [tokenRef('gitlab.com')]: 'stored' }

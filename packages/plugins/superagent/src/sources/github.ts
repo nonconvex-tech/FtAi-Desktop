@@ -66,6 +66,8 @@ export class GithubClient implements HostClient {
   private lastModified: string | null = null
   /** 上一次通知请求时的仓库集合（小写排序）：勾选仓库变化时清掉 `lastModified`，避免 304 跳过新增仓库的通知。 */
   private lastProjectsKey: string | null = null
+  /** 上一次通知请求从哪读起（毫秒）：这次更早（回看）时不带 `lastModified`，否则没有新通知就回 304，更早的读不到。 */
+  private lastSince = 0
   /** `X-Poll-Interval` 要求的下一次通知请求时间（毫秒）；不到就跳过这一轮。 */
   private nextPoll = 0
 
@@ -113,11 +115,11 @@ export class GithubClient implements HostClient {
    * ponytail: 只取第一页 50 条通知（新到旧），一轮新增超过 50 条时中间的会漏；1 分钟一轮碰不到
    */
   async events(projects: string[], me: HostUser, since: number, signal?: AbortSignal): Promise<HostRead> {
-    if (this.now() < this.nextPoll) return { events: [], latest: null }
+    if (this.now() < this.nextPoll) return { events: [], latest: null, skipped: true }
     const normalized = projects.map(project => project.toLowerCase())
     const projectSet = new Set(normalized)
     const projectsKey = [...projectSet].sort().join('\u0000')
-    const ifModifiedSince = this.lastProjectsKey === projectsKey ? this.lastModified : null
+    const ifModifiedSince = this.lastProjectsKey === projectsKey && since >= this.lastSince ? this.lastModified : null
     const response = await this.request(`/notifications?all=true&per_page=50&since=${encodeURIComponent(new Date(since).toISOString())}`, signal, ifModifiedSince ? { 'if-modified-since': ifModifiedSince } : {})
     this.nextPoll = this.now() + Math.max(60, Number(response.headers?.get('x-poll-interval')) || 60) * 1000
     if (response.status === 304) return { events: [], latest: null }
@@ -146,6 +148,7 @@ export class GithubClient implements HostClient {
     // 全部评论读完后再记 Last-Modified：中途拉评论失败时下一轮重试不会收到 304 而漏事件
     this.lastModified = nextModified
     this.lastProjectsKey = projectsKey
+    this.lastSince = since
     return { events: out, latest }
   }
 

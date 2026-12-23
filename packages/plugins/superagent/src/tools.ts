@@ -47,7 +47,7 @@ export function gitReadTool(clientFor: (host: string) => Promise<HostClient | nu
       const thread = parseThread(args.thread)
       if (!thread) throw new Error('thread must look like git:<host>:<project>#<number> or git:<host>:<project>!<number>')
       const client = await clientFor(thread.host)
-      if (!client) throw new Error(`no working token for ${thread.host}`)
+      if (!client) throw new Error(`cannot read ${thread.host}: it hosts none of the user's repositories, or has no working token`)
       return client.thread(thread.project, thread.mr, thread.iid, exec.signal)
     },
   })

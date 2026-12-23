@@ -100,14 +100,15 @@ export class GitFeed implements MessageFeed<GitCursor> {
 
   async poll(cursor: GitCursor | null, signal?: AbortSignal): Promise<{ events: FeedEvent[]; cursor: GitCursor }> {
     const store = await this.store
-    // 回看（`since`）给的是不分地址的 `*`：这一轮每个地址都从它读起，读完换成各地址自己的游标
+    // 回看（`since`）给的是不分地址的 `*`：先换成各地址自己的游标，没连上或没读成的地址下一轮还从那里读
     const { [ANY_HOST]: rewound, ...next }: GitCursor = { ...cursor }
     const events: FeedEvent[] = []
     const now = this.now()
     for (const [host, projects] of await this.projectsByHost()) {
+      if (rewound) next[host] = rewound
       const auth = await this.authOf(host)
       if ('error' in auth) continue
-      const current = rewound ?? next[host]
+      const current = next[host]
       // 首次开启只设游标（本机时间），之前已有的不处理
       if (!current) { next[host] = { since: now }; continue }
       try {
@@ -120,9 +121,10 @@ export class GitFeed implements MessageFeed<GitCursor> {
           .filter(thread => { const parsed = parseThread(thread); return parsed?.host === host && projectSet.has(parsed.project.toLowerCase()) })
         const ticketNotes = await auth.client.threadNotes([...new Set(threads)], auth.user, since, signal)
         events.push(...mine.events, ...ticketNotes.events)
-        // 游标用托管平台给的时间（这一轮见到的最新），不用本机时间：本机时钟比服务器快时，中间那段会漏。没见到新的就不动
+        // 游标用托管平台给的时间（这一轮见到的最新），不用本机时间：本机时钟比服务器快时，中间那段会漏。没见到新的就不动；
+        // 通知这一轮没去读（限流间隔内）时也不动：工单那一路见到的时间可能更晚，推过去中间的通知就漏了
         const latest = Math.max(mine.latest ?? 0, ticketNotes.latest ?? 0)
-        if (latest > current.since) next[host] = { since: latest }
+        if (!mine.skipped && latest > current.since) next[host] = { since: latest }
       } catch (error) {
         if (error instanceof HostError && error.code === 'unauthorized') this.auth.delete(host)
         this.home.logger.warn(`superagent: git poll ${host} failed: ${String(error)}`)
@@ -141,6 +143,15 @@ export class GitFeed implements MessageFeed<GitCursor> {
       void pending.then(auth => { if ('error' in auth && this.auth.get(host) === pending) this.auth.delete(host) })
     }
     return pending
+  }
+
+  /**
+   * 给会话里的读取工具用的客户端：地址由模型给，可能是照着消息里的话写的，所以只认用户自己仓库（`repos`，本机路径）的托管地址，
+   * 别的一个请求也不发（连探测平台都不发，主机名里能夹带数据）。不是这些地址或没连上时为 null。
+   */
+  async clientForRepos(host: string, repos: Iterable<string>): Promise<HostClient | null> {
+    const remotes = await Promise.all([...repos].map(repoRemote))
+    return remotes.some(remote => remote?.host === host) ? this.client(host) : null
   }
 
   /** 这个地址已校验的客户端；没连上时为 null。 */

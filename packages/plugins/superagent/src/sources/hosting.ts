@@ -70,6 +70,8 @@ export const logUnavailable = (error: unknown, scope: string) => `(log unavailab
 export interface HostRead {
   events: FeedEvent[]
   latest: number | null
+  /** 这一轮没去读（限流间隔内）：游标不能动，免得跳过还没读的。 */
+  skipped?: true
 }
 
 /** 一个托管地址的只读客户端。插件里没有任何写托管平台的请求。 */
