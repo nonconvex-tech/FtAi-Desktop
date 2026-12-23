@@ -23,6 +23,7 @@ fn gemini_request(model: &str, effort: Option<&str>, images: bool) -> Request {
             images,
             hidden: false,
             reserve_output: true,
+            verbosity: None,
             compat: None,
         },
         context: Context::default(),

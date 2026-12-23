@@ -38,6 +38,7 @@ description: 在 FtAi Desktop 中配置 OpenAI 官方 API，同时支持 Chat Co
 ## 注意事项
 
 - 如当前网络无法直连 `api.openai.com`，请先在 [网络、代理与存储管理](../network-and-storage.md) 中配置代理，自定义模型的请求会自动遵循应用代理设置。
+- GPT-5、GPT-6 系列的「回复长度」默认为「简短」。如需更详细的回复，可在模型行右侧展开参数，改为「适中」或「详细」。
 - 若某些特定模型需要手动切换 `Chat Completions` 与 `Responses`，可在模型行右侧展开参数调整。
 
 返回 [模型接入指南](../providers.md)。

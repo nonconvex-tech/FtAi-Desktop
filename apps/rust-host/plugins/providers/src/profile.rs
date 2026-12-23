@@ -1,8 +1,8 @@
 //! 第三方提供方在 profile 补丁里的样子：`llm-pi-ai` 行的 `config.providers.<路由 id>`，与 0.12 共用。
 //!
 //! 只认 0.12 的设置页与导入器写的字段：`displayName`、`api`、`baseURL`、`apiKeyEnv`、`models[{id, name?, contextWindow?,
-//! maxTokens?}]`，外加本版设置页的 `models[].images`（能否收图）、`models[].reasoning`（能否选思考强度）与 `headers`
-//! （自定义请求头，0.12 只能手写，字段名与写法相同）。llm-pi-ai 还认 `compat`、`reasoningEfforts` 等，只能手写进文件，这里
+//! maxTokens?}]`，外加本版设置页的 `models[].images`（能否收图）、`models[].reasoning`（能否选思考强度）、`models[].verbosity`
+//! （回复长度）与 `headers`（自定义请求头，0.12 只能手写，字段名与写法相同）。llm-pi-ai 还认 `compat`、`reasoningEfforts` 等，只能手写进文件，这里
 //! 读到时记日志、不生效；设置页保存时整条覆盖（同 0.12），这些字段随之丢掉。`preset` 仅在动态端口网关上写入。
 //!
 //! 一个服务可以有几个地址，每个地址说一种协议，每个模型走其中一种（如 OpenRouter 上 Claude 走 Anthropic Messages、其余走
@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 
-use ftai_ext::{ModelApi, ModelRoute, ModelSpec};
+use ftai_ext::{ModelApi, ModelRoute, ModelSpec, Verbosity};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -43,6 +43,10 @@ pub struct ProviderModel {
     /// 请求里系统提示改用 developer 角色、Responses 还会要加密推理内容，不少第三方网关见到这些直接报错。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<bool>,
+    /// 回复长度，只对两种 OpenAI 协议有效。设置页上的选项；不写为默认：OpenAI 官方地址上的 GPT 用简短，其余不发
+    /// （[`automatic_verbosity`]）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verbosity: Option<Verbosity>,
     /// 模型走的协议，要是这个服务有地址的协议；不写为第一个地址的协议（`Profile::api`）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api: Option<String>,
@@ -217,6 +221,15 @@ pub fn providers(config: Option<&Value>) -> Vec<(String, Profile)> {
         .collect()
 }
 
+/// 用户没选回复长度时用的值。只认 OpenAI 官方地址：第三方服务可能不认识这个参数而拒绝请求，由用户自己选。
+fn automatic_verbosity(url: &str, model: &str) -> Option<Verbosity> {
+    let official =
+        reqwest::Url::parse(url).is_ok_and(|url| url.host_str() == Some("api.openai.com"));
+    official
+        .then(|| ftai_llm::default_verbosity(model))
+        .flatten()
+}
+
 /// 校验一条路由并换成模型路由（llm-pi-ai 的 resolveRouteModels 在没有内置目录时的规则）：协议支持两种 OpenAI 协议与
 /// Anthropic Messages，每个协议的地址不空（[`endpoints`]），要有至少一个模型，模型 id 不空不重复、走的协议有地址，请求头合法。收不收图、能不能选思考强度看设置页上的开关
 /// （`images`、`reasoning`）。
@@ -279,6 +292,10 @@ pub fn route(id: &str, profile: &Profile) -> Result<Route, String> {
             images: model.images.unwrap_or(false),
             hidden: false,
             reserve_output: model.max_tokens.is_some(),
+            verbosity: model.verbosity.or_else(|| {
+                let (_, url) = endpoints.iter().find(|(existing, _)| *existing == api)?;
+                automatic_verbosity(url, &model.id)
+            }),
             compat: None,
         });
     }
@@ -324,6 +341,27 @@ mod tests {
             .headers
             .insert("authorization".into(), "invalid".into());
         assert!(route("local", &gateway).is_err());
+    }
+
+    #[test]
+    fn verbosity_defaults_only_on_the_official_openai_address() {
+        let resolved = |url: &str, model: Value| {
+            let saved = json!({ "api": "openai-responses", "baseURL": url, "models": [model] });
+            let profile: Profile = serde_json::from_value(saved.clone()).unwrap();
+            // 自动不写进配置，选了的原样写回
+            assert_eq!(serde_json::to_value(&profile).unwrap(), saved);
+            route("custom-a", &profile).unwrap().route.models[0].verbosity
+        };
+        let official = "https://api.openai.com/v1";
+        let third_party = "https://api.openai.com.example.com/v1";
+        let gpt = json!({ "id": "gpt-6.3-astra" });
+        let chosen = json!({ "id": "gpt-6.3-astra", "verbosity": "medium" });
+        assert_eq!(resolved(official, gpt.clone()), Some(Verbosity::Low));
+        assert_eq!(resolved(third_party, gpt), None);
+        for url in [official, third_party] {
+            assert_eq!(resolved(url, chosen.clone()), Some(Verbosity::Medium));
+        }
+        assert_eq!(resolved(official, json!({ "id": "o3" })), None);
     }
 
     #[test]

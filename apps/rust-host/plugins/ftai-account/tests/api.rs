@@ -5,12 +5,14 @@
 mod common;
 
 use common::{Reply, Server, dead_url};
+use ftai_ext::Verbosity;
 use ftai_llm::routes::{ModelDescription, ModelTag};
 use ftai_plugin_ftai_account::account_api::{AccountApi, VerifiedUser};
 use ftai_plugin_ftai_account::ftai_api::{
     FormPart, FtaiApi, FtaiRequestInit, RequestBody, ServerModel, WebSearchHit, parse_model_list,
 };
 use ftai_plugin_ftai_account::http::Clients;
+use ftai_plugin_ftai_account::models::spec;
 use ftai_plugin_ftai_account::types::{FtaiCompany, FtaiSession, FtaiUser};
 use serde_json::{Map, Value, json};
 
@@ -490,6 +492,19 @@ fn model_lists_accept_nesting_and_drop_duplicates_and_entries_without_an_id() {
             model("r", "r", None, None, true),
         ]
     );
+}
+
+#[test]
+fn gpt_on_the_responses_api_defaults_to_short_replies() {
+    let models = parse_model_list(&json!({
+        "data": [
+            { "id": "managed-ext/openai/gpt-6.3-astra", "wire_api": "responses" },
+            { "id": "ftai/gpt-6.3-astra" },
+            { "id": "deepseek-v4.1-flash", "wire_api": "responses" },
+        ],
+    }));
+    let verbosity: Vec<_> = models.iter().map(|model| spec(model).verbosity).collect();
+    assert_eq!(verbosity, [Some(Verbosity::Low), None, None]);
 }
 
 #[test]

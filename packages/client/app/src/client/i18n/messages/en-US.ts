@@ -1505,6 +1505,9 @@ const enUS = {
         imagesHint: "When on, images in the chat are sent to the model; when off, they are replaced with a text note. Turning it on for a model that can't read images makes requests fail.",
         reasoningLabel: "Supports reasoning effort",
         reasoningHint: "When on, a reasoning effort (low / medium / high / extra high) can be chosen for this model. Models without reasoning may reject requests.",
+        verbosityLabel: "Reply length",
+        verbosityHint: "Controls how detailed the model's replies are. Choose Short for briefer replies.",
+        verbosity: { auto: "Default", low: "Short", medium: "Medium", high: "Detailed" },
         /** 手工新增、尚未填写 ID 的模型在列表顶部的占位显示。 */
         untitledModel: "Untitled model",
         modelProtocolLabel: "Protocol",

@@ -316,6 +316,9 @@ pub(crate) fn body(request: &Request, max_tokens: u32) -> Value {
         body["reasoning"] = json!({ "effort": effort, "summary": "auto" });
         body["include"] = json!(["reasoning.encrypted_content"]);
     }
+    if let Some(verbosity) = request.model.verbosity {
+        body["text"] = json!({ "verbosity": verbosity });
+    }
     body
 }
 

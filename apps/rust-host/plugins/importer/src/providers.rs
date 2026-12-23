@@ -96,6 +96,7 @@ fn model_of(entry: &Value, id: String) -> ProviderModel {
         // 旧版没有这一项，导入后按不收图处理，需要的话在设置页打开
         images: None,
         reasoning: None,
+        verbosity: None,
         api: None,
     }
 }

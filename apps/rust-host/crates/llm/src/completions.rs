@@ -380,6 +380,9 @@ pub(crate) fn body(request: &Request, max_tokens: u32, base_url: &str) -> Value 
         body["tools"] = json!([]);
     }
     thinking_params(&mut body, request, &compat, detected.thinking);
+    if let Some(verbosity) = request.model.verbosity {
+        body["verbosity"] = json!(verbosity);
+    }
     body
 }
 

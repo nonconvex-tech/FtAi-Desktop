@@ -237,6 +237,36 @@ it("能力开关：已保存的照保存的，新加的默认开，获取到的�
   });
   g.dispose();
 });
+it("回复长度：默认不写，选了的照写，不是 GPT 或协议没有这个参数时不写", async () => {
+  const f = modelsFixture();
+  f.model.edit("one");
+  const base = f.model.store.getState().editor!.models[0];
+  expect(base.verbosity).toBe("auto");
+  f.model.update({
+    endpoints: [
+      { api: "openai-completions", baseUrl: "https://a.example/v1" },
+      { api: "anthropic-messages", baseUrl: "https://a.example/anthropic" },
+    ],
+    models: [
+      { ...base, uid: "a", id: "gpt-5" },
+      { ...base, uid: "b", id: "openai/gpt-6", verbosity: "low" },
+      { ...base, uid: "c", id: "gpt-6", verbosity: "low", api: "anthropic-messages" },
+      { ...base, uid: "d", id: "gpt-4.1", verbosity: "low" },
+      { ...base, uid: "e", id: "qwen", verbosity: "low" },
+    ],
+  });
+  await f.model.save();
+  const saved = vi.mocked(f.services.provider.saveCustomProvider).mock.calls[0][0]
+    .models;
+  expect(saved.map((item) => item.verbosity)).toEqual([
+    undefined,
+    "low",
+    undefined,
+    undefined,
+    undefined,
+  ]);
+  f.dispose();
+});
 it("保存重复点击合并、失败保留密钥草稿，成功清空并复用稳定路由", async () => {
   const f = modelsFixture(),
     save = deferred<string>();

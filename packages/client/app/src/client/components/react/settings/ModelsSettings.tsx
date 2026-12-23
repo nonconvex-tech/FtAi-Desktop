@@ -48,6 +48,7 @@ import {
   parseProviderTokens,
   formatProviderTokens,
   renameModel,
+  supportsVerbosity,
   type ProviderDraftModel,
   type ProviderHeaderRow,
 } from "@/stores/react/models-settings";
@@ -116,6 +117,8 @@ const TOKEN_FIELDS = [
     fallback: 262144,
   },
 ] as const;
+
+const VERBOSITIES = ["auto", "low", "medium", "high"] as const;
 
 function protocolOf(value: string): ProviderProtocol | undefined {
   return PROTOCOLS.find((protocol) => protocol === value);
@@ -1103,6 +1106,29 @@ function ProviderEditor() {
                             options={protocols.map((value) => ({
                               value,
                               label: PROTOCOL_LABELS[value],
+                            }))}
+                          />
+                        )}
+                      </Field>
+                    )}
+                    {supportsVerbosity(model) && (
+                      <Field
+                        compact
+                        className="sm:col-span-2"
+                        label={t("settings.providers.editor.verbosityLabel")}
+                        hint={t("settings.providers.editor.verbosityHint")}
+                      >
+                        {(id) => (
+                          <Select
+                            id={id}
+                            value={model.verbosity}
+                            onValueChange={(value) => {
+                              const verbosity = VERBOSITIES.find((item) => item === value);
+                              if (verbosity) updateModel(model.uid, { verbosity });
+                            }}
+                            options={VERBOSITIES.map((value) => ({
+                              value,
+                              label: t(`settings.providers.editor.verbosity.${value}`),
                             }))}
                           />
                         )}

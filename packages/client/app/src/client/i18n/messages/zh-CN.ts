@@ -1500,6 +1500,9 @@ const zhCN = {
         imagesHint: "打开后对话里的图片会直接发给模型；关着时图片换成文字说明。模型不支持时打开会报错。",
         reasoningLabel: "支持思考强度",
         reasoningHint: "打开后可以给这个模型选思考强度（低 / 中等 / 高 / 超高）。不支持推理的模型打开后可能报错。",
+        verbosityLabel: "回复长度",
+        verbosityHint: "控制模型回复的详细程度，选择「简短」可缩短回复。",
+        verbosity: { auto: "默认", low: "简短", medium: "适中", high: "详细" },
         /** 手工新增、尚未填写 ID 的模型在列表顶部的占位显示。 */
         untitledModel: "未命名模型",
         modelProtocolLabel: "协议",

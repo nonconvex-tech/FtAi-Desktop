@@ -627,6 +627,8 @@ ctx.llm.registerRoute({
 
 `api` 支持 `openai-completions` 和 `openai-responses`，请求会发往 `{baseUrl}/chat/completions` 或 `{baseUrl}/responses`。`hidden: true` 的模型不出现在模型目录中，只能由插件按 id 请求。模型清单发生变化时，先调用注册时返回的函数注销旧路由，再重新注册。
 
+`verbosity` 可选 `low`、`medium` 或 `high`，对应 OpenAI 的回复长度参数。只在确认服务支持时填写，省略时请求不带这个参数。
+
 如果模型服务的协议不属于这两种，可以用 `ctx.llm.registerAdapter(routes, { stream })` 自行发送请求，逐块给出流式输出，宿主负责核对输出的格式。
 
 ### Responses 兼容设置

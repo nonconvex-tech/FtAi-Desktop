@@ -28,6 +28,8 @@ struct Entry {
     input_modalities: Option<Vec<String>>,
     supported_reasoning_levels: Option<Vec<Value>>,
     default_reasoning_level: Option<String>,
+    support_verbosity: Option<bool>,
+    default_verbosity: Option<Value>,
 }
 
 fn parse(catalog: Catalog) -> Result<Vec<ModelSpec>, Issue> {
@@ -75,6 +77,11 @@ fn parse(catalog: Catalog) -> Result<Vec<ModelSpec>, Issue> {
                 .input_modalities
                 .is_some_and(|values| values.iter().any(|v| v == "image")),
             hidden: false,
+            // 目录说支持才带，取目录给的默认值；认不出的取值当作没给，不因此丢掉这个模型
+            verbosity: entry
+                .default_verbosity
+                .filter(|_| entry.support_verbosity == Some(true))
+                .and_then(|value| serde_json::from_value(value).ok()),
             compat: Some(ModelCompat::Responses(ResponsesCompat {
                 instructions: ResponsesInstructions::Instructions,
                 tools: ResponsesTools::Namespace,
@@ -190,6 +197,27 @@ mod tests {
             }))
         ));
         assert_eq!(parse(Catalog { models: vec![] }), Err(Issue::NoModels));
+    }
+
+    #[test]
+    fn verbosity_follows_the_catalog_and_unknown_values_keep_the_model() {
+        let row = |slug: &str, support: Value, default: Value| {
+            json!({"visibility":"list", "slug":slug, "display_name":slug,
+                "support_verbosity":support, "default_verbosity":default})
+        };
+        let models = parse(Catalog {
+            models: vec![
+                row("low", json!(true), json!("low")),
+                row("unsupported", json!(false), json!("low")),
+                row("no-default", json!(true), Value::Null),
+                row("unknown", json!(true), json!("terse")),
+            ],
+        })
+        .unwrap();
+        assert_eq!(
+            models.iter().map(|m| m.verbosity).collect::<Vec<_>>(),
+            [Some(ftai_ext::Verbosity::Low), None, None, None]
+        );
     }
 
     #[test]
