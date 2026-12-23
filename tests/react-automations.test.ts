@@ -124,7 +124,7 @@ it.each(["task", "history", "creation"] as const)("目录读取期间切到 %s �
   expect(f.a.store.getState().creationSessionId).toBe(target === "creation" ? "setup-chat" : null);
   expect(f.app.workspace.store.getState().currentSessionId).toBe("a");
 });
-it("已安排页的 Goal 订阅与作用于对话的快捷键跟着右栏会话，首页侧栏快捷键不可用", async () => {
+it("已安排页的 Goal 订阅与作用于对话的快捷键跟着右栏会话；改首页会话的快捷键不可用，切换会话的可用", async () => {
   const f = await fixture(), registry = createFeatureRegistry(), features = createFeatureHost(registry, f.app), shell = createShell(f.app, features);
   cleanup.push(() => { shell.dispose(); features.dispose(); registry.dispose(); });
   const remote = scheduledTask("other", { sessionId: "b" });
@@ -139,10 +139,12 @@ it("已安排页的 Goal 订阅与作用于对话的快捷键跟着右栏会话�
   vi.spyOn(f.app.sideChats, "parentAvailable").mockReturnValue(true);
   expect(f.app.foundation.keybindings.run("openSideChat")).toBe(true);
   expect(open).toHaveBeenCalledWith("b");
-  expect(shell.store.getState().coreView).toBe("automations");
-  expect(f.app.foundation.keybindings.run("nextSession")).toBe(false);
+  expect(shell.store.getState().page.kind).toBe("automations");
+  expect(f.app.foundation.keybindings.run("togglePinSession")).toBe(false);
   expect(f.app.workspace.store.getState().currentSessionId).toBe("a");
-  shell.openHome();
+  expect(f.app.foundation.keybindings.run("nextSession")).toBe(true);
+  expect(shell.store.getState().page.kind).toBe("chat");
+  f.app.workspace.selectSession("a");
   expect(watch).toHaveBeenLastCalledWith("a", expect.any(Function));
 });
 it("保存使用打开时的基线，未改规则不把90秒改成分钟；冲突保留草稿", async () => {
@@ -327,6 +329,21 @@ it("冷启动已有的投递只登记，不把历史结果重复通知", async (
   await settle();
   expect(f.service.schedules.deliveryOutcome).not.toHaveBeenCalled();
   expect(f.a.store.getState().notices).toEqual([]);
+});
+it("点任务完成的系统通知回到已安排页，选中那次投递的会话，首页的会话不动", async () => {
+  const f = await fixture(), registry = createFeatureRegistry(), features = createFeatureHost(registry, f.app), shell = createShell(f.app, features);
+  cleanup.push(() => { shell.dispose(); features.dispose(); registry.dispose(); });
+  f.app.chatNavigation.openSession("a");
+  shell.openSettings("general");
+  await f.a.refresh();
+  const notify = vi.mocked(f.services.foundation.notifications.notifyAutomationCompleted).mockResolvedValue(true);
+  f.setTasks([scheduledTask("task-a", { lastDelivery: { ...delivery("run"), sessionId: "b" } })]);
+  await f.a.refresh();
+  await settle();
+  f.events.notificationClick.emit({ tag: notify.mock.calls[0]![0].tag! });
+  expect(shell.store.getState()).toEqual({ page: { kind: "automations" }, settings: null });
+  expect(f.a.store.getState().selected).toEqual({ taskId: "task-a", sessionId: "b" });
+  expect(f.app.workspace.store.getState().currentSessionId).toBe("a");
 });
 it("账号切换导致开启中任务的模型不可用时亮红点且拒绝立即运行，换回可用模型后红点消失", async () => {
   const f = await fixture();

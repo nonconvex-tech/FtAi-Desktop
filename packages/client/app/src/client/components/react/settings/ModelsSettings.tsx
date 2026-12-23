@@ -41,6 +41,7 @@ import {
   type ProviderPreset,
   type ProviderRegion,
 } from "@/lib/provider-presets";
+import { settingsDetailOf } from "@/lib/shell-place";
 import { brandIcon } from "@/services/model-icon.service";
 import {
   defaultModelProtocol,
@@ -138,7 +139,7 @@ export function ModelsSettings() {
     identity = useStore(app.identity),
     messages = useCoreMessages(),
     { t } = messages,
-    detail = useStore(shell.store, (state) => state.settingsDetail),
+    detail = useStore(shell.store, settingsDetailOf),
     subscriptions = useSubscriptionProviders(),
     subscription = subscriptions.find((item) => subscriptionDetail(item.provider) === detail),
     subscriptionPage = isSubscriptionDetail(detail),
@@ -590,16 +591,15 @@ function ProviderEditor() {
           size="lg"
           disabled={state.saving || state.detectingMagpie || invalidPort}
           onClick={() => {
-            const opened = shell.store.getState().settingsDetail;
+            const opened = settingsDetailOf(shell.store.getState());
             void controller.save().then((id) => {
-              const current = shell.store.getState();
+              const current = shell.store.getState().settings;
               // 新建的保存后回到列表，看到它出现在「已接入」里；编辑的留在原页。切走了就不抢页面
               if (
                 id &&
                 !editor.id &&
-                current.settingsOpen &&
-                current.settingsId === "models" &&
-                current.settingsDetail === opened
+                current?.page === "models" &&
+                current.detail === opened
               )
                 shell.setSettingsDetail(null);
             });

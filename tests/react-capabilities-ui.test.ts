@@ -159,7 +159,7 @@ it("MCP 状态面板的管理入口跳到能力中心的 MCP 分区，并关闭�
   await f.render(h(McpStatusPanel, { onClose }));
   const manage = f.app.foundation.messages.t("capabilityCenter.mcp.manage");
   await click(f.el.querySelector(`[aria-label="${manage}"]`)!);
-  expect(f.shell.store.getState().coreView).toBe("capabilities");
+  expect(f.shell.store.getState().page.kind).toBe("capabilities");
   expect(f.cap.store.getState().location).toEqual({ tab: "mcp" });
   expect(onClose).toHaveBeenCalledOnce();
 });
@@ -179,24 +179,18 @@ it("能力中心详情页返回：从父列表进入时沿历史后退，从设�
   const f = await fixture();
   // 1) 从「设置 · 功能与插件」跨区直达插件详情：页内返回切到插件列表，之后点窗口栏后退应直接回到设置页，不跳回详情。
   f.shell.openSettings("features");
-  f.shell.history.flush();
   f.shell.openCapabilities({ tab: "plugins", id: "demo-plugin" });
-  f.shell.history.flush();
   f.shell.backFromCapabilityDetail({ tab: "plugins" });
-  expect(f.shell.store.getState().coreView).toBe("capabilities");
+  expect(f.shell.store.getState().page.kind).toBe("capabilities");
   expect(f.cap.store.getState().location).toEqual({ tab: "plugins" });
   f.shell.history.back();
-  expect(f.shell.store.getState().settingsOpen).toBe(true);
-  expect(f.shell.store.getState().settingsId).toBe("features");
+  expect(f.shell.store.getState().settings?.page).toBe("features");
 
   // 2) 从插件列表正常进入插件详情：页内返回走历史退回一步，再点窗口栏后退回到之前的设置页，不重复压栈。
   f.shell.openCapabilities({ tab: "plugins" });
-  f.shell.history.flush();
   f.cap.navigate({ tab: "plugins", id: "demo-plugin" });
-  f.shell.history.flush();
   f.shell.backFromCapabilityDetail({ tab: "plugins" });
   expect(f.cap.store.getState().location).toEqual({ tab: "plugins" });
   f.shell.history.back();
-  expect(f.shell.store.getState().settingsOpen).toBe(true);
-  expect(f.shell.store.getState().settingsId).toBe("features");
+  expect(f.shell.store.getState().settings?.page).toBe("features");
 });

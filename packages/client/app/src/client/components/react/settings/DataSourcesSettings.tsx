@@ -13,6 +13,7 @@ import {
   IconShieldCheck,
   IconTrash,
 } from "@tabler/icons-react";
+import { settingsDetailOf } from "@/lib/shell-place";
 import { useApplication } from "@/composables/react/useApplication";
 import { useShell } from "@/composables/react/useShell";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
@@ -53,7 +54,7 @@ export function DataSourcesSettings() {
     account = useStore(app.identity, (state) => state.account),
     sso = useStore(personal.store),
     shell = useShell(),
-    detail = useStore(shell.store, (state) => state.settingsDetail),
+    detail = useStore(shell.store, settingsDetailOf),
     messages = useCoreMessages(),
     { t } = messages,
     currentDetail = useRef(detail);

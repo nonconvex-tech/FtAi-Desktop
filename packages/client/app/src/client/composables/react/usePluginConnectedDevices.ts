@@ -58,7 +58,6 @@ export function usePluginConnectedDevices(): ConnectedDevices {
         shell.sidebar.openRemoteProject(id)
       },
       newChat(id: string) {
-        shell.openHome()
         shell.sidebar.newChat(null, id)
       }
     }),

@@ -22,6 +22,7 @@ import type { ReactApplication } from './application'
 import { shownSessionId } from './automations'
 import type { FeatureHost } from './feature-host'
 import type { FeatureRegistration } from './features'
+import type { ReactNavigation } from './navigation'
 
 export type PanelTab =
   | { id: string; kind: 'browser'; ownerId: string }
@@ -90,6 +91,7 @@ function legacyChangePanelWidth(ratio: number, workspaceWidth: number) {
 export function createPanels(
   app: ReactApplication,
   features: FeatureHost,
+  navigation: ReactNavigation,
   preferences?: PanelPreferencesService
 ) {
   const lifetime = createLifetime((error) => logger.error('[react:panels] cleanup failed', error))
@@ -140,11 +142,9 @@ export function createPanels(
     // 插件可晚于工作区注册。借助快照项对应的运行时 id 找回相邻位置，未恢复的选中项单独保留。
     snapshotTabIds = new WeakMap<object, string>(),
     deferredSelection = new Map<string, object>()
-  let coreView: 'chat' | 'capabilities' | 'automations' = 'chat'
   let syncing = false,
     dirty = false,
     suppressReveal = false,
-    active = true,
     persistQueued = false,
     transferring = false
   /** 屏蔽「展开并选中」：期间由资源订阅回来的登记不改面板选择；嵌套时恢复进入前的值。 */
@@ -526,16 +526,19 @@ export function createPanels(
       }
     })
   }
+  /** 主列停在哪个功能的页面上；不是功能页时为 undefined。 */
+  function pageFeature() {
+    const { page } = navigation.store.getState()
+    return page.kind === 'feature' ? features.registry.store.getState().registrations.find((r) => r.feature.id === page.id)?.feature : undefined
+  }
   /**
    * 当前视图托管的会话：已安排页（选中的任务或运行）与声明了 `view.session` 的功能页。这类视图的主列显示自己的会话，
    * 右栏、子 agent 与作用于主列的快捷键都跟着它，首页的当前会话保持不变。首页与不托管会话的视图返回 undefined。
    */
   function hosted(): { session: string | null } | undefined {
-    if (coreView === 'automations') return app.automations ? { session: shownSessionId(app.automations.store.getState()) } : undefined
-    if (coreView !== 'chat') return undefined
-    const view = features.store.getState().view
-    const definition = view ? features.registry.store.getState().registrations.find((r) => featureKey(r.feature.id) === view)?.feature.view : undefined
-    return definition?.session ? { session: definition.session() } : undefined
+    if (navigation.store.getState().page.kind === 'automations') return app.automations ? { session: shownSessionId(app.automations.store.getState()) } : undefined
+    const view = pageFeature()?.view
+    return view?.session ? { session: view.session() } : undefined
   }
   /** 要打开的内容属于别的会话时切过去；托管会话的视图不切，否则会把首页换成那条会话并跳回首页，打开随之落空。 */
   function follow(ownerId: string) {
@@ -555,15 +558,17 @@ export function createPanels(
     try {
       do {
         dirty = false
-        const registry = features.registry.store.getState().registrations,
-          view = features.store.getState().view
-        const feature = registry.find((r) => featureKey(r.feature.id) === view && r.feature.view)
+        const { page, settings } = navigation.store.getState(),
+          registry = features.registry.store.getState().registrations,
+          feature = pageFeature(), view = feature?.view
         const hosting = hosted(), id = hosting ? hosting.session : app.workspace.store.getState().currentSessionId
         if (id !== store.getState().mainSessionId) store.setState({ mainSessionId: id })
         // 托管会话的视图此刻没有会话、又声明了 `sidePanel` 时，右栏按功能页自己的来（作用域 `feature:<id>`），
         // 例如主动助理的建议还没有会话，卡片上的链接仍能在右栏浏览器打开；有会话时右栏跟着会话。
-        const host = hosting && (hosting.session || !feature?.feature.view?.sidePanel) ? hosting : undefined
-        const key = host ? (id ? chatScopeKey(id) : null) : coreView === 'chat' ? (feature?.feature.view?.sidePanel ? view : !view && id ? chatScopeKey(id) : null) : null
+        const host = hosting && (hosting.session || !view?.sidePanel) ? hosting : undefined
+        const key = host || page.kind === 'chat'
+          ? id ? chatScopeKey(id) : null
+          : feature && view?.sidePanel ? featureKey(feature.id) : null
         if (key !== store.getState().scopeKey)
           store.setState({
             scopeKey: key,
@@ -590,16 +595,16 @@ export function createPanels(
           !!session &&
           !session.archived &&
           !!resolveSessionWorkspace(session, [...app.workspace.store.getState().projects]).cwd &&
-          (!!host || (!view && coreView !== 'capabilities'))
+          (!!host || page.kind === 'chat')
         const available =
-          active &&
+          !settings &&
           !remote &&
           !!key &&
-          (!!host || feature?.feature.view?.sidePanel !== 'browser' ||
+          (!!host || view?.sidePanel !== 'browser' ||
             [...app.browserRuntime.store.getState().tabs.values()].some(
               (tab) => scopeFor(tab.sessionId) === key
             )) &&
-          !(!host && feature?.feature.view?.sidePanelVisible && !feature.feature.view.sidePanelVisible())
+          !(!host && view?.sidePanelVisible && !view.sidePanelVisible())
         if (available !== store.getState().available || local !== store.getState().localAvailable)
           store.setState({ available, localAvailable: local })
         for (const tab of app.browserRuntime.store.getState().tabs.values()) {
@@ -653,9 +658,9 @@ export function createPanels(
           }
         // 插件撤销由插件回收资源；核心只去掉标签，不调用已撤销定义的 dispose。
         if (stale.length) removeNow(stale, false)
-        if (!host && feature?.feature.view?.sidePanel === 'tab' && key && !initializedFeatures.has(key)) {
+        if (!host && feature && view?.sidePanel === 'tab' && key && !initializedFeatures.has(key)) {
           initializedFeatures.add(key)
-          if (!raw.has(key)) openFeature(feature.feature.id)
+          if (!raw.has(key)) openFeature(feature.id)
         }
       } while (dirty && !lifetime.disposed)
     } finally {
@@ -846,6 +851,7 @@ export function createPanels(
         sync()
     })
   )
+  lifetime.add(navigation.store.subscribe(sync))
   lifetime.add(features.store.subscribe(sync))
   lifetime.add(
     features.registry.store.subscribe((state, before) => {
@@ -894,15 +900,7 @@ export function createPanels(
   function browserOnly() {
     // 托管会话的视图有会话时右栏属于那个会话，不受页面 `sidePanel` 限制（与 sync 中 host 的判断一致）。
     if (hosted()?.session) return false
-    const view = features.store.getState().view
-    return (
-      !!view &&
-      features.registry.store
-        .getState()
-        .registrations.some(
-          (r) => featureKey(r.feature.id) === view && r.feature.view?.sidePanel === 'browser'
-        )
-    )
+    return pageFeature()?.view?.sidePanel === 'browser'
   }
   function openFeature(id: string, data?: unknown) {
     const key = store.getState().scopeKey,
@@ -935,7 +933,8 @@ export function createPanels(
   }
   function openBrowser(after?: string, url = BROWSER_BLANK_URL) {
     const key = store.getState().scopeKey
-    if (!key || (!store.getState().available && !(active && browserOnly()))) return false
+    const reachable = store.getState().available || (!navigation.store.getState().settings && browserOnly())
+    if (!key || !reachable) return false
     return withRevealSuppressed(() => {
       const tab = app.browserRuntime.openUserTab(ownerOfScope(key), url)
       if (!tab) return false
@@ -1034,7 +1033,6 @@ export function createPanels(
     mainSessionId,
     /** 当前视图托管着会话（见 `hosted`）：主列的快捷键与右栏照常可用，作用在托管的会话上。 */
     hosting: () => !!hosted(),
-    setCoreView(view: typeof coreView) { if (view !== coreView) { coreView = view; sync() } },
     /** 新标签工具复用原位置；打开失败保留空白页，已有单例只激活，不搬动或销毁它。 */
     replaceBlank(id: string, run: () => unknown) {
       const source = find(id)
@@ -1058,12 +1056,6 @@ export function createPanels(
     },
     toggleSide,
     browserOnly,
-    setVisible(visible: boolean) {
-      if (active !== visible) {
-        active = visible
-        sync()
-      }
-    },
     /** 拖动右栏手柄时的开合：与用户手动开合一样，清掉自动收起的记号；不新建标签。 */
     setSideOpen(open: boolean) {
       const key = store.getState().scopeKey

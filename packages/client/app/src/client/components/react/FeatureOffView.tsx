@@ -4,7 +4,7 @@ import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { useFeatureAvailability } from "@/composables/react/useFeatureAvailability";
 import { useFeatureSwitch } from "@/composables/react/useFeatureSwitch";
 import { useShell } from "@/composables/react/useShell";
-import { featureKey } from "@/lib/feature-ids";
+import { featurePageOf } from "@/lib/shell-place";
 import type { FeatureRegistration } from "@/stores/react/features";
 import type { FeaturePlugin } from "@/services/plugin-manager.service";
 import { InternalUserMark } from "./settings/AccountSettings";
@@ -19,9 +19,9 @@ import { FeatureOffCard, FeaturePage } from "./ui/FeaturePage";
  */
 export function FeatureOffView() {
   const shell = useShell(),
-    selected = useStore(shell.features.store, (state) => state.view),
+    id = useStore(shell.store, featurePageOf),
     registration = useStore(shell.features.registry.store, (state) =>
-      state.registrations.find(({ feature }) => featureKey(feature.id) === selected),
+      state.registrations.find(({ feature }) => feature.id === id),
     ),
     plugin = useFeaturePlugin(registration?.owner);
   if (!registration || !plugin) return null;

@@ -213,10 +213,6 @@ export function createAutomations(
     tasks: [] as readonly ScheduleCatalogEntry[],
     status: "loading" as "loading" | "ready" | "unavailable",
     catalogError: false,
-    revealRevision: 0,
-    revealSource: null as AutomationSource | null,
-    /** 递增时外壳切到已安排页（不打开弹窗）。 */
-    pageRevision: 0,
     filter: "all" as AutomationFilter,
     /** 侧栏分组的折叠状态：只在应用运行期间保留，重启恢复默认（已开启展开，其余折叠）。 */
     collapsed: { active: false, paused: true, inactive: true } as Record<ScheduleCatalogEntry["status"], boolean>,
@@ -250,6 +246,9 @@ export function createAutomations(
   /** 这里新建、没起名的任务所在的会话：名字由宿主跟随会话标题，不能把会话改成占位名（改名会定住标题）。 */
   const untitled = new Set<string>();
   const t = messages.t;
+  /** 去已安排页并做页内的改动。外壳接上后两者是同一次导航（attachOpener）；没有外壳时只做页内的改动。 */
+  const insideOnly = (inside: () => void) => inside();
+  let openPage = insideOnly;
   /**
    * 只有用户点选（或通知跳转、新建成功）才选中任务，从不自动选中：首次进入、删除任务、再点左侧入口，
    * 以及选中的任务被筛选、搜索或目录刷新隐藏时，右侧都回到工作建议。选中状态归应用实例，离开页面再回来仍停在原任务。
@@ -268,8 +267,7 @@ export function createAutomations(
     const entry = task(taskId);
     if (lifetime.disposed || !entry) return;
     if (!visibleTasks([entry], store.getState().filter, store.getState().search).length) store.setState({ filter: "all", search: "" });
-    select(entry, sessionId);
-    store.setState((state) => ({ pageRevision: state.pageRevision + 1 }));
+    openPage(() => select(entry, sessionId));
   }
   /** 选中的任务看不到了（被筛选、搜索隐藏或已不在目录里）就回到工作建议；新建聊天停留期间不动。 */
   function reconcile() {
@@ -662,12 +660,13 @@ export function createAutomations(
         focusComposer(sessionId);
       });
     },
+    /** 从别的页面打开任务弹窗：先去已安排页。 */
     reveal(source: AutomationSource) {
-      if (!lifetime.disposed)
-        store.setState((s) => ({
-          revealSource: source,
-          revealRevision: s.revealRevision + 1,
-        }));
+      if (!lifetime.disposed) openPage(() => open(source));
+    },
+    attachOpener(opener: typeof openPage) {
+      openPage = opener;
+      return () => { if (openPage === opener) openPage = insideOnly; };
     },
     connect() {
       if (!connected && !lifetime.disposed) {

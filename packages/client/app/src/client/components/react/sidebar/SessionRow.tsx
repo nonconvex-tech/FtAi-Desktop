@@ -17,6 +17,7 @@ import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { isMac } from '@/lib/platform-info'
 import { isUnread, type SessionStatus } from '@/lib/sidebar-sessions'
 import { cn } from '@/lib/utils'
+import { isHomeShown } from '@/lib/shell-place'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '../ui/ContextMenu'
 import { OverflowLabel } from './OverflowLabel'
 import { RenameSessionDialog } from './SidebarDialogs'
@@ -89,12 +90,9 @@ export const SessionRow = memo(function SessionRow({
   useStore(app.workspace.store, (state) => state.operatingSessionIds.has(id))
   // 置顶、归档能否操作还看应用是否就绪；冷启动时列表先于就绪渲染，不订阅它按钮会一直停在禁用。
   useStore(app.store, (state) => state.phase)
-  // 仅当前选中的行才关注设置页、核心视图与功能视图状态，非选中行切换页面时 isActive 恒为 false、不重渲染。
-  // 切到「插件」「自选」等顶层页面时侧栏保持常驻，必须同时确认 coreView === 'chat' 才高亮当前会话行。
-  const inChat = useStore(shell.store, (state) => isSelected && !state.settingsOpen && state.coreView === 'chat'),
-    hasView = useStore(shell.features.store, (state) => isSelected && !!state.view)
+  // 只有当前会话的行才看在不在首页：别的行切换页面时恒为 false、不重渲染。侧栏在「插件」「自选」等页面上也在，那时不高亮。
+  const isActive = useStore(shell.store, (place) => isSelected && isHomeShown(place))
   if (!session) return null
-  const isActive = inChat && !hasView
   // 没连上的设备上的会话不显示状态；当前激活行隐藏「待输入」药丸并回落到次优状态（对齐 Codex）。
   const shownStatus: SessionStatus = offline
     ? 'idle'

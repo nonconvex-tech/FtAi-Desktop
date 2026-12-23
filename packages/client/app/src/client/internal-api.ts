@@ -9,7 +9,6 @@ import { useStore } from 'zustand'
 import { useApplication } from '@/composables/react/useApplication'
 import { useFeatureAvailability } from '@/composables/react/useFeatureAvailability'
 import { useShell } from '@/composables/react/useShell'
-import { featureKey } from '@/lib/feature-ids'
 import { usePluginAccount } from '@/composables/react/usePluginAccount'
 import { hasDesktopBridge } from '@/lib/ipc'
 import { dialogService } from '@/services/dialog.service'
@@ -50,6 +49,7 @@ export { provideSubscriptionRemote } from '@/services'
 export { registerChatSourceProvider, useChatSourceProviders } from '@/lib/chat-sources-registry'
 export { registerChatTurnCardProvider } from '@/lib/chat-turn-cards-registry'
 export { registerApprovalCardProvider } from '@/lib/approval-cards-registry'
+import { isShowing } from '@/lib/shell-place'
 export { authorizeInWindow, cancelAuthWindow } from '@/services/auth-window.service'
 export { invokeHostCore, streamHostCore } from '@/services/host-core.service'
 
@@ -77,9 +77,7 @@ export const useOpenFeatureDetail: typeof Sdk.useOpenFeatureDetail = () => {
   const shell = useShell()
   return useCallback((featureId: string) => {
     // 详情按插件的包名定位；功能已撤销、找不到插件时停在列表上
-    const owner = ownerOfFeature(shell, featureId)
-    shell.openSettings('features')
-    if (owner) shell.setSettingsDetail(owner)
+    shell.openSettings('features', ownerOfFeature(shell, featureId))
   }, [shell])
 }
 
@@ -103,9 +101,7 @@ export const useServerSetupSession: typeof Sdk.useServerSetupSession = () => {
 
 export const useFeatureViewActive: typeof Sdk.useFeatureViewActive = featureId => {
   const shell = useShell()
-  const settingsOpen = useStore(shell.store, (state) => state.settingsOpen)
-  const view = useStore(shell.features.store, (state) => state.view)
-  return !settingsOpen && view === featureKey(featureId)
+  return useStore(shell.store, (place) => isShowing(place, { kind: 'feature', id: featureId }))
 }
 
 export const useOpenHome: typeof Sdk.useOpenHome = () => {

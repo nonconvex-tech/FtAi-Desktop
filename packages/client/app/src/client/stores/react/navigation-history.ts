@@ -1,143 +1,134 @@
 import { createStore } from 'zustand/vanilla'
 import type { CapabilityLocation } from './capabilities'
 
-export type ShellLocation =
+/** 主列停在的位置：哪一页，以及那一页里面的位置。 */
+export type PageLocation =
   | { kind: 'automations' }
   | { kind: 'capability'; location: CapabilityLocation }
   | { kind: 'chat'; sessionId: string; readOnlyArchived?: boolean }
   // state 是声明了 view.history 的功能报的视图内部位置；没有时与未声明的功能同一个键。
   | { kind: 'feature'; id: string; state?: string }
-  | { kind: 'settings'; id: string; detail?: string }
-const key = (location: ShellLocation) => JSON.stringify(location)
+/** 盖在主列上的设置。底下是哪一页不另记：它就是这组设置前面那一条。 */
+export type SettingsLocation = { kind: 'settings'; id: string; detail?: string }
+export type ShellLocation = PageLocation | SettingsLocation
 
-/** 单一窗口内的导航历史。恢复同步定位，历史 IO 继续由聊天实例负责，迟到历史不能重新导航。 */
+type Entries = readonly ShellLocation[]
+export const sameLocation = (a: ShellLocation | null | undefined, b: ShellLocation | null | undefined) => JSON.stringify(a) === JSON.stringify(b)
+const LIMIT = 100
+
+/**
+ * 单一窗口内的导航历史。由 navigation 在每次跳转结束、或页面里面的位置变了时调用 `record`，当场记下。
+ * 恢复是同步定位，历史消息的读取继续由聊天实例负责，迟到的读取不能重新导航。
+ */
 export function createNavigationHistory(host: {
-  current(): ShellLocation | null
+  /** 主列停在的位置，不管设置盖没盖住它；会话目录还没到时为 null。 */
+  page(): PageLocation | null
+  settings(): SettingsLocation | null
   valid(location: ShellLocation): boolean
-  apply(location: ShellLocation): void
+  /** 回到这一页；`settings` 是盖在它上面的设置，没有时为 null。 */
+  apply(page: PageLocation | null, settings: SettingsLocation | null): void
 }) {
   const store = createStore(() => ({
-    entries: [] as readonly ShellLocation[],
+    entries: [] as Entries,
     index: -1,
     canGoBack: false,
     canGoForward: false
   }))
   let disposed = false,
     applying = false,
-    queued = false,
     replacing = false
+  const current = () => host.settings() ?? host.page()
+  /** 第 `index` 条停在哪一页：往前越过盖在上面的这一组设置；没有时为 -1。 */
+  function pageIndex(entries: Entries, index: number) {
+    while (entries[index]?.kind === 'settings') index--
+    return index
+  }
   function target(direction: -1 | 1) {
-    const state = store.getState(),
-      current = host.current()
-    for (let i = state.index + direction; i >= 0 && i < state.entries.length; i += direction) {
-      const candidate = state.entries[i]!
-      if (host.valid(candidate) && (!current || key(candidate) !== key(current))) return i
-    }
+    const { entries, index } = store.getState(), here = current()
+    for (let i = index + direction; i >= 0 && i < entries.length; i += direction)
+      if (host.valid(entries[i]!) && !sameLocation(entries[i], here)) return i
     return -1
   }
+  /** 重算能不能前进、后退：位置没变，会话归档、功能撤掉也会让历史里的位置失效或恢复。 */
   function refresh() {
-    const canGoBack = target(-1) >= 0,
-      canGoForward = target(1) >= 0,
-      state = store.getState()
-    if (state.canGoBack !== canGoBack || state.canGoForward !== canGoForward)
-      store.setState({ canGoBack, canGoForward })
+    const canGoBack = target(-1) >= 0, canGoForward = target(1) >= 0, state = store.getState()
+    if (state.canGoBack !== canGoBack || state.canGoForward !== canGoForward) store.setState({ canGoBack, canGoForward })
+  }
+  /**
+   * 第 `at` 条之后接上 `location`，返回到它为止的各条。第 `at` 条已经失效（插件撤销、会话归档导致的自动回退），
+   * 或正在 replace() 时，替换它而不是压入；前一条正是这里时并成一条。设置只替换设置：它底下那一页一定留在它前面。
+   */
+  function put(entries: Entries, at: number, location: ShellLocation): Entries {
+    const entry = entries[at], covers = location.kind === 'settings' && entry?.kind !== 'settings'
+    if (entry && !covers && (replacing || !host.valid(entry))) at--
+    if (sameLocation(entries[at], location)) at--
+    return [...entries.slice(0, at + 1), location]
   }
   function record() {
     if (disposed || applying) return
-    queued = false
-    const location = host.current(),
-      state = store.getState(),
-      previous = state.entries[state.index]
-    if (!location) {
-      refresh()
-      return
+    const state = store.getState(), page = host.page(), settings = host.settings()
+    const base = pageIndex(state.entries, state.index)
+    let { entries, index } = state
+    if (settings) {
+      // 盖着时底下自己换了页（会话归档、功能撤掉）：改这组设置前面那一条，设置原样接在后面。
+      if (page && !sameLocation(entries[base], page)) {
+        const before = put(entries, base, page)
+        entries = [...before, ...entries.slice(base + 1)]
+        index += before.length - (base + 1)
+      }
+      if (!sameLocation(entries[index], settings)) { entries = put(entries, index, settings); index = entries.length - 1 }
+    } else if (page) {
+      // 露出来的就是设置底下那一页，是关掉了设置：回到那一条，设置留在“前进”里。
+      // 落在别的页是跳走了，照常压入；从设置里跳走的，后退先回到设置。
+      if (sameLocation(entries[base], page)) index = base
+      else { entries = put(entries, index, page); index = entries.length - 1 }
     }
-    if (previous && key(previous) === key(location)) {
-      refresh()
-      return
-    }
-    // 设置里的返回退出整组页面；沿用底层目标的位置，让“前进”仍能回到设置。
-    if (previous?.kind === 'settings' && location.kind !== 'settings') {
-      for (let i = state.index - 1; i >= 0; i--)
-        if (host.valid(state.entries[i]!) && key(state.entries[i]!) === key(location)) {
-          store.setState({ index: i })
-          refresh()
-          return
-        }
-    }
-    // 插件撤销、会话归档导致的自动回退替换失效项，不把它再次压入返回路径；replace() 里的导航同样替换当前这一条。
-    const prefix =
-      replacing || (previous && !host.valid(previous))
-        ? state.entries.slice(0, state.index)
-        : state.entries.slice(0, state.index + 1)
-    const entries = (
-      prefix.length && key(prefix[prefix.length - 1]!) === key(location)
-        ? prefix
-        : [...prefix, location]
-    ).slice(-100)
-    store.setState({ entries, index: entries.length - 1 })
+    const extra = Math.max(0, entries.length - LIMIT)
+    if (entries !== state.entries || index !== state.index) store.setState({ entries: extra ? entries.slice(extra) : entries, index: index - extra })
     refresh()
   }
-  function changed() {
-    if (disposed || applying) return
-    // 一次显式导航可能同时改会话、功能和设置。合并同一调用栈的中间态，按钮同步废弃旧前进分支。
-    const current = host.current(),
-      state = store.getState(),
-      entry = state.entries[state.index]
-    if (current && entry && key(current) !== key(entry)) store.setState({ canGoForward: false })
-    if (!queued) {
-      queued = true
-      queueMicrotask(() => {
-        if (queued) record()
-      })
-    }
-  }
   function go(direction: -1 | 1) {
-    if (disposed) return
-    if (queued) record()
-    const index = target(direction)
+    const index = disposed ? -1 : target(direction)
     if (index < 0) return
+    const { entries } = store.getState(), entry = entries[index]!
     applying = true
     try {
       store.setState({ index })
-      host.apply(store.getState().entries[index]!)
+      if (entry.kind === 'settings') host.apply((entries[pageIndex(entries, index)] ?? null) as PageLocation | null, entry)
+      else host.apply(entry, null)
     } finally {
       applying = false
-      refresh()
+      // 设置底下那一页可能已经回不去（会话归档、功能撤掉），按实际停在的页改过来。
+      if (host.settings()) record()
+      else refresh()
     }
   }
   record()
   return {
     store,
-    changed,
-    flush: record,
+    record,
     back: () => go(-1),
     forward: () => go(1),
     /** 后退会去的位置（跳过失效项），没有时为 null。页面的返回要判断「从哪来」时读它，不按当前界面状态猜。 */
     previous(): ShellLocation | null {
-      if (disposed) return null
-      if (queued) record()
-      const index = target(-1)
+      const index = disposed ? -1 : target(-1)
       return index < 0 ? null : store.getState().entries[index]!
     },
     /**
      * 执行一次导航，让它替换当前这一条而不是压入新的一条。页内「返回上一级」用：离开的页不留在后退路径上，
-     * 否则在上一级点后退又回到这一页，页内返回与窗口栏的后退交替点会来回跳。当场记下，不等微任务，标记不外泄到别的导航。
+     * 否则在上一级点后退又回到这一页，页内返回与窗口栏的后退交替点会来回跳。
      */
     replace(navigate: () => void) {
       if (disposed) return
-      if (queued) record()
       replacing = true
       try {
         navigate()
-        record()
       } finally {
         replacing = false
       }
     },
     dispose() {
       disposed = true
-      queued = false
     }
   }
 }

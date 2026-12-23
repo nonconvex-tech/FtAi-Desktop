@@ -46,6 +46,7 @@ export interface FeatureView {
    * 没有会话时按 `sidePanel` 用页面自己的右栏（作用域 `feature:<id>`），没声明就没有右栏。
    */
   session?(): string | null
+  /** 用户通过导航打开这个视图（导航栏、前进后退、插件自身的跳转）；从盖着它的设置回来不算。 */
   onOpen?(): void
   /** 视图内部的位置进应用的前进、后退历史，缺省只记「在这个视图」；例如标签页式的视图报当前标签，后退先在标签之间退。 */
   history?: FeatureViewHistory

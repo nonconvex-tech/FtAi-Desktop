@@ -45,14 +45,13 @@ export function createSessionOperations(workspace: ReactWorkspace,
     pending: ReadonlyMap<string, Action>; errors: ReadonlyMap<string, { action: Action; error: unknown }>
     archivePrompt: { sessionId: string; count: number; running?: boolean } | null
     deletePrompt: DeletePromptState | null
-    /** 归档提示或侧栏选项里点「已归档对话」时递增，由外壳订阅后打开「已归档对话」设置页（同数据源设置的 revealRevision）。 */
-    revealArchivedRevision: number
-  }>(() => ({ pending: new Map(), errors: new Map(), archivePrompt: null, deletePrompt: null, revealArchivedRevision: 0 }))
+  }>(() => ({ pending: new Map(), errors: new Map(), archivePrompt: null, deletePrompt: null }))
   const windows = new Map<string, ArchiveWindow>()
   const releases = new Set<() => void>()
   const requestingArchive = new Set<string>()
   const requestingDelete = new Set<string>()
   let disposed = false
+  let openArchived = () => {}
   const unsubscribe = workspace.store.subscribe(state => {
     if (disposed) return
     for (const id of windows.keys()) if (!state.sessions.get(id)?.archived) windows.delete(id)
@@ -175,14 +174,15 @@ export function createSessionOperations(workspace: ReactWorkspace,
       messageKey: 'sidebar.archiveToast.message',
       actions: [
         { get label() { return host.t('sidebar.archiveToast.undo') }, onClick: () => { undoSelected = true; void restore(id, true) } },
-        { get label() { return host.t('sidebar.archiveToast.settings') }, onClick: () => store.setState(state => ({ revealArchivedRevision: state.revealArchivedRevision + 1 })) },
+        { get label() { return host.t('sidebar.archiveToast.settings') }, onClick: () => openArchived() },
       ],
       onDismiss: reason => { if (!disposed && !undoSelected && reason !== 'scopeDisposed') void cleanup(id) },
     })
   }
   return {
     store, canOperate, canRequestArchive, canRequestDelete, hasUnsharedWorktree, restore, cleanup,
-    revealArchived() { if (!disposed) store.setState(state => ({ revealArchivedRevision: state.revealArchivedRevision + 1 })) },
+    /** 归档提示里的「已归档对话」打开哪里，由外壳接上。 */
+    attachArchivedOpener(opener: () => void) { openArchived = opener; return () => { if (openArchived === opener) openArchived = () => {} } },
     protectedForQuota(id: string) { return windows.has(id) || store.getState().pending.has(id) },
     rename(id: string, title: string) {
       const text = title.trim()

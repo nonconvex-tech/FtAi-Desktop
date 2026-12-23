@@ -216,7 +216,7 @@ export function CapabilityCenter() {
     { t } = useCoreMessages(),
     data = useStore(app.composer.store),
     market = useStore(cap.market.store),
-    settingsOpen = useStore(shell.store, (s) => s.settingsOpen);
+    settingsOpen = useStore(shell.store, (s) => s.settings !== null);
   useEffect(() => {
     cap.market.setActive(!settingsOpen && state.location.tab === "packs");
     return () => cap.market.setActive(false);

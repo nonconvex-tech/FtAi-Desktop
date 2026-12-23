@@ -40,7 +40,7 @@ const WorkspaceContent = memo(function WorkspaceContent({ application, sessionId
   const notice = useStore(application.foundation.notices.store, state => !!state.notice)
   const shell = useOptionalShell()
   const visible = useSyncExternalStore(shell?.panels.store.subscribe ?? noSubscription, () => !!session && application.isSessionVisible(session.id))
-  const settingsOpen = useSyncExternalStore(shell?.store.subscribe ?? noSubscription, () => shell?.store.getState().settingsOpen ?? false)
+  const settingsOpen = useSyncExternalStore(shell?.store.subscribe ?? noSubscription, () => !!shell?.store.getState().settings)
   const [dragging, setDragging] = useState(false)
   const intro = !session?.archived && isIntroSession(session, streaming)
   // 外部应用声明不列出的会话只读：输入框换成去应用里查看的提示，不收拖入的附件、不开侧聊

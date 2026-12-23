@@ -1,6 +1,5 @@
 import { createStore } from 'zustand/vanilla'
 import { createLifetime } from '@/lib/lifetime'
-import { featureKey } from '@/lib/feature-ids'
 import { isMac } from '@/lib/platform-info'
 import { isValidCombo } from '@/lib/keybinding-utils'
 import { logger } from '@/lib/logger'
@@ -15,12 +14,17 @@ export function createFeatureHost(registry: FeatureRegistry, application: ReactA
   const lifetime = createLifetime(error => logger.error('[react:features] cleanup failed', error))
   const running = new Map<FeatureRegistration, () => void>()
   const commands = new Map<string, { command: InstalledCommand; remove(): void }>()
-  const store = createStore<{ view: `feature:${string}` | null; settings: `feature:${string}` | null; revision: number }>(() => ({ view: null, settings: null, revision: 0 }))
+  /** 功能的注册、权限或文案变了就加一。停在哪个功能的页面上归 navigation，不在这里存。 */
+  const store = createStore(() => ({ revision: 0 }))
   let started = false, syncing = false, dirty = false
   const internal = () => application.identity.getState().account?.internal ?? false
   const canOpen = (registration: FeatureRegistration) => !registration.feature.view?.internal || internal()
   // 设置可以没有一级视图；所有入口按设置自身的约束判断，不能借用 view.internal。
   const canOpenSettings = ({ feature }: FeatureRegistration) => !!feature.settings && (!feature.settings.internal || internal())
+  /** 此刻打得开页面的注册项；没有页面、没有权限或已经撤掉时为 undefined。 */
+  const viewOf = (id: string) => registry.store.getState().registrations.find(registration => registration.feature.id === id && registration.feature.view && canOpen(registration))
+  /** 此刻打得开设置的注册项。 */
+  const settingsOf = (id: string) => registry.store.getState().registrations.find(registration => registration.feature.id === id && canOpenSettings(registration))
   function guarded(action: () => void, id: string) {
     try { action() } catch (error) { logger.error('[react:features] lifecycle failed', { id, error }) }
   }
@@ -65,12 +69,7 @@ export function createFeatureHost(registry: FeatureRegistry, application: ReactA
           commands.set(command.key, { command, remove })
         } catch (error) { logger.error('[react:features] command rejected', { key: command.key, error }) }
       }
-      const state = store.getState()
-      store.setState({
-        view: latest.registrations.some(registration => featureKey(registration.feature.id) === state.view && registration.feature.view && canOpen(registration)) ? state.view : null,
-        settings: latest.registrations.some(registration => featureKey(registration.feature.id) === state.settings && canOpenSettings(registration)) ? state.settings : null,
-        revision: state.revision + 1,
-      })
+      store.setState({ revision: store.getState().revision + 1 })
       application.foundation.setFeatureCommands(latest.commands.flatMap(command => {
         try { return commands.get(command.key)?.command.registration === command.registration && command.appMenu && (command.available?.() ?? true) ? [{ key: command.key, label: command.label(), placement: command.appMenu }] : [] }
         catch (error) { logger.error('[react:features] command availability failed', { key: command.key, error }); return [] }
@@ -84,10 +83,10 @@ export function createFeatureHost(registry: FeatureRegistry, application: ReactA
     commands.clear()
     for (const [registration, cleanup] of [...running].reverse()) { running.delete(registration); guarded(cleanup, registration.feature.id) }
     application.foundation.setFeatureCommands([])
-    store.setState({ view: null, settings: null, revision: store.getState().revision + 1 })
+    store.setState({ revision: store.getState().revision + 1 })
   }
   return {
-    registry, store, canOpen, canOpenSettings,
+    registry, store, canOpen, canOpenSettings, viewOf, settingsOf,
     /** 由真实 DOM 的首次挂载通知；重复 ref、StrictMode 与普通状态更新均不重复启动。 */
     start() {
       if (started || lifetime.disposed) return
@@ -106,17 +105,12 @@ export function createFeatureHost(registry: FeatureRegistry, application: ReactA
       lifetime.add(application.foundation.messages.subscribe(sync))
       sync()
     },
-    openView(id: string) {
-      if (lifetime.disposed) return false
-      const registration = registry.store.getState().registrations.find(({ feature }) => feature.id === id && feature.view)
-      if (!registration || !canOpen(registration)) return false
+    /** 将要停到这个功能的页面上：通知它的 onOpen，再确认它没有在回调里撤掉自己。返回能不能打开，换页由 navigation 做。 */
+    enterView(id: string): boolean {
+      const registration = lifetime.disposed ? undefined : viewOf(id)
+      if (!registration) return false
       guarded(() => registration.feature.view?.onOpen?.(), id)
-      if (!registry.store.getState().registrations.includes(registration) || !canOpen(registration)) return false
-      store.setState({ view: featureKey(id) }); return true
-    },
-    openSettings(id: string) {
-      if (lifetime.disposed || !registry.store.getState().registrations.some(registration => registration.feature.id === id && canOpenSettings(registration))) return false
-      store.setState({ settings: featureKey(id) }); return true
+      return viewOf(id) === registration
     },
     /**
      * 声明了这个外部应用（`externalApp.profile`）的功能：名称，与能打开时它的视图 id（没有视图或打不开时为 null）。
@@ -133,8 +127,6 @@ export function createFeatureHost(registry: FeatureRegistry, application: ReactA
         return null
       }
     },
-    closeView() { if (!lifetime.disposed) store.setState({ view: null }) },
-    closeSettings() { if (!lifetime.disposed) store.setState({ settings: null }) },
     dispose,
   }
 }

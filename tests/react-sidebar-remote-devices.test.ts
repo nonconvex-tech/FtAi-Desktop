@@ -17,6 +17,7 @@ import type { AddableDevices, ConnectedDevices } from '@ftai/plugin-sdk-internal
 import type { FeatureAvailability } from '@/services/feature-availability.service'
 import type { DeviceJoin, RemoteDevice, RemoteDeviceState, RemoteJoinEvent, SavedDevice } from '@/services/remote-devices.service'
 import { applicationFixture, hostSession } from './helpers/react-application'
+import { viewFeature } from './helpers/view-feature'
 
 /**
  * 侧栏里的远程设备：每台设备一组，组内是它的项目与无项目会话，本机的分区
@@ -280,4 +281,16 @@ it('deleting an offline addable device unregisters it and removes it from the li
   expect(f.remoteDevices.deleteServer).toHaveBeenLastCalledWith('d-off')
   expect(f.addable.current!.devices?.map(d => d.id)).toEqual(['d-on'])
   expect(f.addable.current!.deleting).toBeNull()
+})
+
+it('the pairing dialog stays closed while the Devices page is visible and opens once Settings covers it', async () => {
+  const f = await fixture()
+  f.shell.features.registry.register(viewFeature('remote-control'))
+  await act(async () => { f.shell.openView('remote-control') })
+  await f.setDevices([device({ kind: 'pairing', code: '123456', expiresAt: Date.now() + 60_000 })])
+  expect(f.shell.sidebar.store.getState().pairing).toBeNull()
+  await act(async () => { f.shell.openSettings('general') })
+  expect(f.shell.sidebar.store.getState().pairing).toBe('d1')
+  await act(async () => { f.shell.closeSettings() })
+  expect(f.shell.sidebar.store.getState().pairing).toBeNull()
 })

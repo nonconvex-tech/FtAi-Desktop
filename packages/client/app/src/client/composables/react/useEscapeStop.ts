@@ -7,7 +7,7 @@ const noSubscription = () => () => {}
 /** 每个 composer 只处理所属的可见焦点会话；计时器和监听均随本次运行/视图撤销。 */
 export function useEscapeStop(application: ReactApplication, sessionId: string, keyboard: boolean) {
   const shell = useOptionalShell()
-  const settings = useSyncExternalStore(shell?.store.subscribe ?? noSubscription, () => shell?.store.getState().settingsOpen ?? false)
+  const settings = useSyncExternalStore(shell?.store.subscribe ?? noSubscription, () => !!shell?.store.getState().settings)
   const running = useStore(application.chat.store, state => !!state.sessions.get(sessionId)?.running)
   const [armed, setArmed] = useState(false)
   useLayoutEffect(() => {
