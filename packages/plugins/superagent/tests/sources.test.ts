@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { Context } from 'cordis'
 import { GitlabClient, glabConfigToken, glabToken, tokenRef } from '../src/sources/gitlab.ts'
 import type { Fetch } from '../src/sources/hosting.ts'
+import { Evaluator } from '../src/eval.ts'
 import { Feeds } from '../src/feeds.ts'
 import { GitFeed, type GitCursor } from '../src/sources/git-feed.ts'
 import { patchState, state, type Store } from '../src/store.ts'
@@ -247,6 +248,43 @@ describe('关着的来源的工具', () => {
     await patchState(store, current => ({ settings: { ...current.settings, feeds: { chat: false, mail: true } } }))
     off()
     expect([...feeds.blockedTools(store)]).toEqual(['chat_read'])
+  })
+
+  it('Git 关着时评估会话里没有读它的工具，调用也拒绝；开着时才有', async () => {
+    const store = feedStore()
+    const feeds = new Feeds(ctx(), Promise.resolve(store), () => {})
+    const git = new GitFeed(ctx(), store)
+    feeds.add({ id: 'git', name: 'Git', threadIsTask: true, tools: git.tools, poll: async () => ({ events: [], cursor: null }) }, true)
+    feeds.add({ id: 'chat', name: 'Chat', threadIsTask: false, poll: async () => ({ events: [], cursor: null }) })
+    await feeds.poll('chat')
+    /** 开着这些来源时，评估会话里有没有读 Git 的工具（注册在会话上的不受白名单限制），关口拒不拒绝。 */
+    const assess = async (on: Record<string, boolean>) => {
+      await patchState(store, current => ({ settings: { ...current.settings, feeds: on } }))
+      await store.table('triggers').put('e', { id: 'e', source: 'chat', thread: 'chat:c', at: 1, author: 'a', title: '', text: 'x', url: null, kind: 'mention', priority: 'high', threadIsTask: false, status: 'pending', ticketId: null, rejectedBy: [], timeouts: 2 })
+      const seen = Promise.withResolvers<{ listed: boolean; refused: boolean }>()
+      const create = async ({ setup }: { setup(agent: unknown): void }) => {
+        const registered: string[] = []
+        setup({
+          tools: {
+            register: (tool: { name: string }) => { registered.push(tool.name) }, restrict() {},
+            guard: (check: (execution: { name: string }) => unknown) => seen.resolve({ listed: registered.includes('superagent_git_read'), refused: check({ name: 'superagent_git_read' }) !== undefined }),
+          },
+          systemPrompt: { section() {} },
+        })
+        return { agent: { id: 'm', followup: async () => {}, whenIdle: async () => {} }, dispose: async () => {} }
+      }
+      const home = { logger: { warn() {} }, agents: { create, resume: create }, permissionPresets: { set: async () => {} }, ftaiConfiguredModels: { get: async () => null } } as unknown as Context
+      const evaluator = new Evaluator(home, store, {
+        git: async () => null, feedTools: () => feeds.tools(state(store).settings), blockedTools: () => feeds.blockedTools(store),
+        hints: () => [], repos: async () => new Map(), projects: async () => new Map(), changed() {},
+      })
+      evaluator.kick()
+      const result = await seen.promise
+      await evaluator.dispose()
+      return result
+    }
+    expect(await assess({ git: false, chat: true })).toEqual({ listed: false, refused: true })
+    expect(await assess({ git: true, chat: true })).toEqual({ listed: true, refused: false })
   })
 })
 

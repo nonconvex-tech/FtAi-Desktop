@@ -46,6 +46,8 @@ export class GitFeed implements MessageFeed<GitCursor> {
   readonly name = 'Git'
   /** 同一 Issue、MR 或 PR 的后续事件直接归到已在处理它的工单。 */
   readonly threadIsTask = true
+  /** 声明出来，关掉 Git 后两个会话都不能再用用户的登录读它（见 `Feeds.blockedTools`）。 */
+  readonly tools = ['superagent_git_read']
   readonly hint = 'Read the Issue, merge request or pull request of a git event with superagent_git_read and its thread key.'
   /** 托管地址 → 已校验的令牌与账号；令牌换了或校验失败时重新解析。 */
   private readonly auth = new Map<string, Promise<HostAuth>>()

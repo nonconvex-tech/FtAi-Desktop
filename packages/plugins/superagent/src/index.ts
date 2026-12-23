@@ -140,7 +140,7 @@ export class Superagent extends TypertRemoteService {
     // Git：检查中发现令牌失效会丢掉缓存的连接，每轮之后重算连接状态（第一轮也给页面一份初始状态）
     const git = this.git
     ctx.effect(() => this.feeds.add({
-      id: git.id, name: git.name, threadIsTask: git.threadIsTask, hint: git.hint,
+      id: git.id, name: git.name, threadIsTask: git.threadIsTask, tools: git.tools, hint: git.hint,
       since: at => ({ [ANY_HOST]: { since: at } }),
       poll: async (cursor, signal) => {
         // 项目里新加的仓库先勾上，这一轮就读

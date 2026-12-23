@@ -27,9 +27,9 @@ export const MAX_TIMEOUTS = 3
 /** 主会话起不来（宿主报错）时隔多久再试。 */
 export const RETRY_MS = 60_000
 const BATCH_LIMIT = 30
-/** 主会话总有的工具：Git 的只读读取与记录去向；开着的来源声明的另外加上。 */
+/** 主会话总有的工具；读来源的工具（含 Git 的）由开着的来源声明，另外加上。 */
 // 记忆只给读（账号记忆里用户说过要管、不要管的事）：事件正文不可信，不能让它写进记忆
-const ASSESSOR_TOOLS = ['superagent_git_read', 'superagent_route', 'memory_read']
+const ASSESSOR_TOOLS = ['superagent_route', 'memory_read']
 
 export interface EvaluatorDeps {
   git(host: string): Promise<HostClient | null>
@@ -184,7 +184,9 @@ export class Evaluator {
         this.deps.changed()
         return results
       }))
-      agentCtx.tools.register(gitReadTool(this.deps.git))
+      // 白名单只收全局工具，注册在会话上的一直看得见：Git 开着（声明了这个工具）时才注册。来源的工具变了会重开会话
+      const gitRead = gitReadTool(this.deps.git)
+      if (feedTools.includes(gitRead.name)) agentCtx.tools.register(gitRead)
       agentCtx.tools.restrict({ allow: [...ASSESSOR_TOOLS, ...feedTools] })
       agentCtx.tools.guard(execution => sourceOffGuard(this.deps.blockedTools(), execution.name), { failClosed: true })
       agentCtx.systemPrompt.section({ name: 'superagent-assessor', order: 900, text: async () => assessorPrompt(this.deps.hints(), state(this.store).locale, await agentCtx.tools.get('memory_read') !== undefined) })
