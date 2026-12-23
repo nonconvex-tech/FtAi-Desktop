@@ -124,6 +124,16 @@ describe('挑工单', () => {
   })
 })
 
+describe('点选回复选项', () => {
+  it('没发出去时选项放回来；发出去了才清掉', async () => {
+    const store = await seed([ticket('a')])
+    await expect(new Executor(host(() => { throw new Error('offline') }).home, store, deps).answer('a', 0)).rejects.toThrow()
+    expect(store.table('tickets').get('a')).toMatchObject({ status: 'ready', options: ['用这个'] })
+    await new Executor(host(() => {}).home, store, deps).answer('a', 0)
+    expect(store.table('tickets').get('a')!.options).toBeNull()
+  })
+})
+
 describe('回到工单', () => {
   const run = async (turn: Parameters<typeof host>[0], logs?: Record<string, SessionEvent[]>) => {
     const store = await seed([ticket('a')])

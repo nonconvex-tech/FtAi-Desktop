@@ -100,7 +100,7 @@ export class Executor {
     const now = Date.now()
     const next = await this.tickets.update(id, ticket => {
       const fields = typeof patch === 'function' ? patch(ticket) : patch
-      // 结束时记下时间；已结束的回不来，不用清
+      // 结束时记下时间；恢复时由 `restore` 清掉
       const ending = fields.status !== undefined && ENDED.includes(fields.status) && !ENDED.includes(ticket.status)
       return { ...ticket, ...fields, updatedAt: now, ...ending ? { endedAt: now } : {} }
     })
@@ -438,15 +438,21 @@ export class Executor {
 
   /**
    * 页面上点选并确认的回复选项：当作用户在会话里发了这一条（同用户自己打字，不经排队、不占执行位置，`onStatus` 跟着改状态）。
-   * 暂停时也能发，同用户在已有对话里自行回复。先清掉选项，免得连点发两次。
+   * 暂停时也能发，同用户在已有对话里自行回复。先清掉选项，免得连点发两次；没发出去时放回来，让用户能重选。
    */
   async answer(id: string, index: number): Promise<void> {
     const ticket = this.tickets.get(id)
     const text = ticket?.options?.[index]
     if (!ticket || !text || !NEEDS_ME.includes(ticket.status) || !ticket.sessionId || (this.active.has(id) && this.revisiting !== id)) throw new Error(`ticket ${id} cannot answer`)
     await this.update(id, { options: null })
-    const owned = await this.session(ticket)
-    await owned.agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
+    try {
+      const owned = await this.session(ticket)
+      await owned.agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
+    } catch (error) {
+      // 期间状态变了或有了新选项的不动
+      await this.update(id, current => NEEDS_ME.includes(current.status) && !current.options ? { options: ticket.options ?? null } : {})
+      throw error
+    }
   }
 
   /**
