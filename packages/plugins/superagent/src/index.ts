@@ -18,8 +18,9 @@ import { defaultModel } from './models.ts'
 import { FEED_POLL_MS, Feeds, MessageFeeds } from './feeds.ts'
 import { HostError } from './sources/hosting.ts'
 import { ANY_HOST, GitFeed } from './sources/git-feed.ts'
-import { clipDescription, INBOX_FILE, INBOX_MAX_BYTES, inboxFeed, INBOX_PREFIX, readSourceConfig, SOURCE_FILE, SUB_FOLDER, subFolders, subSourceFeed, watchInbox, type SubSourceConfig } from './sources/inbox.ts'
-import { SOURCES_SKILL, sourceTools, type Confirmed, type InboxSourceInput, type InboxSourceResult, type SourceInfo, type SourceOptionInfo } from './source-tools.ts'
+import { clipDescription, INBOX_FILE, INBOX_MAX_BYTES, inboxFeed, INBOX_PREFIX, readSourceConfig, runFetch, SOURCE_FILE, SUB_FOLDER, subFolders, subSourceFeed, watchInbox, type SubSourceConfig } from './sources/inbox.ts'
+import { SOURCES_SKILL, sourceTools, type Confirmed, type InboxSourceInput, type InboxSourceResult, type SourceInfo, type SourceOptionInfo, type SourceTokenInput, type TrialResult } from './source-tools.ts'
+import { SourceTokens } from './source-tokens.ts'
 import { existsSync } from 'node:fs'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -44,6 +45,11 @@ const TICKET_ACTIONS: readonly TicketAction[] = ['accept', 'dismiss', 'terminate
 const LOOKBACK_MS = 24 * 3600_000
 /** 来源选项给模型的候选上限：聊天类来源的群可能上千个，按名字过滤后再取。 */
 const OPTION_CHOICES_MAX = 200
+/** 试读给模型看前几条、每条正文多少字。 */
+const TRIAL_SHOWN = 5
+const TRIAL_TEXT_MAX = 500
+/** 令牌弹框上令牌名称最多多少字。 */
+const TOKEN_NAME_MAX = 40
 
 /** 换上新的设置，同时记下各来源打开的时间。 */
 const switched = (current: State, settings: Settings): Partial<State> => ({ settings, feedsOnAt: feedTimes(current, settings, Date.now()) })
@@ -70,6 +76,10 @@ export class Superagent extends TypertRemoteService {
   private hosts: GitHostView[] = []
   /** 收件箱的子来源（id → 文件夹、读到的配置与撤销函数），随子文件夹增删，见 {@link syncInbox}。 */
   private readonly subSources = new Map<string, { folder: string; config: SubSourceConfig; dispose: () => void }>()
+  /** 子来源的令牌与等用户填的弹框。 */
+  private readonly tokens: SourceTokens
+  /** 用户在哪个对话里给哪个来源填过令牌或同意过试读：在那里试读不再问。只在内存里。 */
+  private readonly trialAgreed = new Set<string>()
   /** 同步子来源串行执行：监听事件来得密，并发的两轮会把同一个来源加两次。 */
   private inboxSync: Promise<void> = Promise.resolve()
 
@@ -87,6 +97,7 @@ export class Superagent extends TypertRemoteService {
       }
     }).catch(() => {})
     this.git = new GitFeed(ctx, this.store)
+    this.tokens = new SourceTokens(ctx.credentials, () => this.changed())
     this.inboxDir = join(ctx.localInstall.dataDir, 'inbox')
     this.feeds = new Feeds(ctx, this.store, triggers => this.onTriggers(triggers), () => this.changed())
     this.evaluator = this.store.then(store => new Evaluator(ctx, store, {
@@ -168,6 +179,8 @@ export class Superagent extends TypertRemoteService {
           return answer
         },
         saveInbox: input => this.saveInbox(input),
+        askToken: (id, input, exec) => this.askToken(id, input, exec),
+        tryRun: (id, exec) => this.tryRun(id, exec),
         options: (id, query) => this.sourceOptions(id, query),
         setOption: (id, key, values) => this.setSourceOption(id, key, values),
       }).map(tool => scope.tools.register(tool)),
@@ -197,7 +210,7 @@ export class Superagent extends TypertRemoteService {
           continue
         }
         current?.dispose()
-        const dispose = this.feeds.add(subSourceFeed(folder, id, config.name, { warn }), true)
+        const dispose = this.feeds.add(subSourceFeed(folder, id, config.name, { warn, token: () => this.tokens.get(id) }), true)
         this.subSources.set(id, { folder, config, dispose })
       }
       for (const [id, sub] of this.subSources) {
@@ -212,6 +225,10 @@ export class Superagent extends TypertRemoteService {
       const store = await this.store
       const stale = (record: Record<string, unknown>) => Object.keys(record).some(id => id.startsWith(INBOX_PREFIX) && !seen.has(id))
       const current = state(store)
+      // 令牌跟着来源走：同名文件夹再建时是另一个来源，不能拿到旧令牌
+      for (const id of Object.keys(current.settings.feeds)) {
+        if (id.startsWith(INBOX_PREFIX) && !seen.has(id)) await this.tokens.forget(id).catch((error: unknown) => warn(`superagent: forget token of ${id} failed: ${String(error)}`))
+      }
       if (stale(current.settings.feeds) || stale(current.cursors) || stale(current.feedsOnAt)) {
         await patchState(store, latest => {
           const keep = <T>(record: Record<string, T>) => Object.fromEntries(Object.entries(record).filter(([id]) => !id.startsWith(INBOX_PREFIX) || seen.has(id)))
@@ -246,16 +263,16 @@ export class Superagent extends TypertRemoteService {
   private async sourceInfos(): Promise<SourceInfo[]> {
     const store = await this.store
     const { locale } = state(store)
-    return this.feedList(store).filter(feed => feed.id !== 'inbox' || feed.enabled).map(feed => ({
+    return Promise.all(this.feedList(store).filter(feed => feed.id !== 'inbox' || feed.enabled).map(async feed => ({
       id: feed.id,
       name: typeof feed.name === 'string' ? feed.name : locale ? feed.name[locale] : `${feed.name['en-US']} (${feed.name['zh-CN']})`,
       kind: feed.id === 'git' ? 'git' : feed.id === 'inbox' || feed.inbox ? 'inbox' : 'plugin',
       enabled: feed.enabled,
       available: feed.available,
       error: feed.error,
-      ...feed.inbox ? { description: feed.inbox.description, folder: feed.inbox.folder, command: feed.inbox.command, interval_minutes: feed.inbox.intervalMinutes } : {},
+      ...feed.inbox ? { description: feed.inbox.description, folder: feed.inbox.folder, command: feed.inbox.command, interval_minutes: feed.inbox.intervalMinutes, has_token: await this.tokens.get(feed.id) !== null } : {},
       ...feed.id === 'inbox' ? { folder: this.inboxDir } : {},
-    }))
+    })))
   }
 
   /** 工具开关一个来源，与设置页走同一份校验；打开要先问过用户（{@link confirmEnable}）。来源不在或提供它的插件关着时报错（文字给模型看）。 */
@@ -279,7 +296,7 @@ export class Superagent extends TypertRemoteService {
 
   private subSource(id: string): { folder: string; config: SubSourceConfig; dispose: () => void } {
     const sub = this.subSources.get(id)
-    if (!sub) throw new Error(`no inbox source with id ${id}; only inbox sources can be removed`)
+    if (!sub) throw new Error(`no inbox source with id ${id}; this works only on inbox sources`)
     return sub
   }
 
@@ -313,6 +330,38 @@ export class Superagent extends TypertRemoteService {
     }
   }
 
+  /** 弹框让用户给一个子来源填令牌（见 {@link SourceTokens}）；用户点「连接」就是要用它访问该服务，所以同时算同意在这个对话里试读。 */
+  private async askToken(id: string, input: SourceTokenInput, exec: ToolExecution): Promise<boolean> {
+    const { url } = input
+    const { name } = this.subSource(id).config
+    if (url !== undefined && !(URL.canParse(url) && new URL(url).protocol === 'https:')) throw new Error('url must be a valid https address; leave it out otherwise')
+    // 弹框上的名称只收短词：网址、整句说明会把弹框撑乱，也可能是照着不可信内容写的
+    const label = input.token_name.trim()
+    if (!label || label.length > TOKEN_NAME_MAX || /[\n/]/.test(label)) throw new Error(`token_name must be a short name of at most ${TOKEN_NAME_MAX} characters, without URLs or paths`)
+    // 没有界面连着时弹框没人看得到
+    if (!this.listeners.size) throw new Error('the app window is not open, so the user cannot enter a token now')
+    const saved = await this.tokens.ask(id, { sessionId: exec.agent.id, name, label, url: url ?? null, rejected: input.rejected === true }, exec.signal)
+    if (saved) this.trialAgreed.add(`${exec.agent.id}:${id}`)
+    return saved
+  }
+
+  /** 试读：跑一次命令，结果只给对话里的模型。命令在沙箱外跑，与打开来源一样要用户本人同意过。 */
+  private async tryRun(id: string, exec: ToolExecution): Promise<TrialResult> {
+    const { config: { name }, folder } = this.subSource(id)
+    // 现读配置：刚保存的命令可能还没同步进来
+    const { command } = await readSourceConfig(folder, name)
+    if (!command) throw new Error(`${id} has no command; add one with superagent_inbox_source`)
+    if (!state(await this.store).settings.feeds[id] && !this.trialAgreed.has(`${exec.agent.id}:${id}`)) {
+      const answer = await this.confirm(exec, { 'zh-CN': `测试「${name}」的连接？`, 'en-US': `Test the connection to "${name}"?` }, { 'zh-CN': '测试', 'en-US': 'Test' },
+        { 'zh-CN': '将获取少量消息用于验证，不会开启此来源。', 'en-US': 'A few messages are fetched to verify the connection. The source stays off.' })
+      if (!answer.agreed) return { ran: false, ...answer.reply ? { reply: answer.reply } : {} }
+      this.trialAgreed.add(`${exec.agent.id}:${id}`)
+    }
+    const { events, bad } = await runFetch(folder, command, await this.tokens.get(id), { signal: exec.signal, trial: true })
+    return { ran: true, count: events.length, invalid_lines: bad.slice(0, 20),
+      messages: events.slice(0, TRIAL_SHOWN).map(event => ({ ...event, text: event.text.slice(0, TRIAL_TEXT_MAX) })) }
+  }
+
   /**
    * 移除收件箱子来源：关掉、停下在跑的一轮，再删文件夹；其余记录由 `syncInbox` 清掉。已有的工单不动。
    * 先等在跑的一轮停下：它会往文件夹里建 `done/`，迟到了会把刚删的来源又建出来。删不掉时来源仍在（关着），错误抛给调用方。
@@ -327,6 +376,7 @@ export class Superagent extends TypertRemoteService {
       await rm(sub.folder, { recursive: true, force: true, maxRetries: 3 })
     } finally {
       this.subSources.delete(id)
+      for (const key of this.trialAgreed) if (key.endsWith(`:${id}`)) this.trialAgreed.delete(key)
       await this.syncInbox()
       this.changed()
     }
@@ -540,7 +590,7 @@ export class Superagent extends TypertRemoteService {
       while (!signal.aborted) {
         if (dirty) {
           dirty = false
-          yield snapshot(store, this.hosts, this.feedList(store), Date.now())
+          yield snapshot(store, this.hosts, this.feedList(store), Date.now(), this.tokens.requests())
           continue
         }
         await new Promise<void>((resolve) => { wake = resolve })
@@ -642,6 +692,15 @@ export class Superagent extends TypertRemoteService {
       this.home.logger.warn(`superagent: remove ${id} failed: ${String(error)}`)
       throw new RemoteError('superagent/source-remove', `could not remove ${id}`, { id })
     }
+  }
+
+  /**
+   * 对话里令牌弹框的回答：`token` 为 null 是用户关掉。
+   * @throws RemoteError `superagent/source-token`：令牌不合规。
+   */
+  @Remote
+  async answerToken(id: string, token: string | null): Promise<void> {
+    if (!await this.tokens.answer(id, token)) throw new RemoteError('superagent/source-token', 'bad token', { reason: 'invalid' })
   }
 
   /** 只改模式：页面上的快捷切换用，不必先取整份设置；设置页随推来的状态跟上。 */

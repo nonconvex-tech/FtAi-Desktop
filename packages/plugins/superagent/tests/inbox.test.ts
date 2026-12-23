@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { INBOX_FILE, inboxEvent, readSourceConfig, subFolders, subSourceFeed } from '../src/sources/inbox.ts'
+import { cleanToken, SourceTokens, sourceTokenRef } from '../src/source-tokens.ts'
+import { INBOX_FILE, inboxEvent, readSourceConfig, runFetch, subFolders, subSourceFeed } from '../src/sources/inbox.ts'
 
 describe('收件箱', () => {
   it('必填 id 与 text，可选字段不合规时当没给，正文截到 2000 字', () => {
@@ -61,5 +62,52 @@ describe('收件箱子来源', () => {
   it('工具写的文件路径不能跳出文件夹或写隐藏文件', () => {
     for (const ok of ['fetch.py', 'lib/util.py', 'state/seen.json']) expect(INBOX_FILE.test(ok)).toBe(true)
     for (const bad of ['../x', 'a/../b', '.env', 'a/.hidden', '/abs', 'a//b', '']) expect(INBOX_FILE.test(bad)).toBe(false)
+  })
+})
+
+describe('来源的令牌', () => {
+  const store = () => {
+    const values = new Map<string, string>()
+    return { values, credentials: { resolve: async (ref: string) => values.has(ref) ? { value: values.get(ref)! } as never : undefined, set: async (ref: string, value: string) => { values.set(ref, value) }, unset: async (ref: string) => { values.delete(ref) } } }
+  }
+  const request = { sessionId: 's', name: 'Mail', label: 'API key', url: null, rejected: false }
+  const live = () => new AbortController().signal
+
+  it('只收一行合规的；`a-b` 与 `a_b` 各存各的', () => {
+    expect([cleanToken(' abc '), cleanToken(''), cleanToken('a\nb'), cleanToken('x'.repeat(5000)), cleanToken(3)]).toEqual(['abc', null, null, null, null])
+    expect(new Set(['inbox-a-b', 'inbox-a_b', 'inbox-ab', 'inbox-a-_b', 'inbox-a_-b'].map(sourceTokenRef)).size).toBe(5)
+  })
+
+  it('填好存下，关掉不存；不合规的留着再填；取消时抛错；移除来源时令牌一起删', async () => {
+    const { values, credentials } = store()
+    const tokens = new SourceTokens(credentials, () => {})
+    const saved = tokens.ask('inbox-mail', request, live())
+    const [asked] = tokens.requests()
+    expect(asked).toMatchObject(request)
+    expect(await tokens.answer(asked!.id, 'a\nb')).toBe(false)
+    expect(tokens.requests()).toHaveLength(1)
+    expect(await tokens.answer(asked!.id, ' secret ')).toBe(true)
+    expect([await saved, await tokens.get('inbox-mail'), tokens.requests()]).toEqual([true, 'secret', []])
+    const closed = tokens.ask('inbox-mail', request, live())
+    await tokens.answer(tokens.requests()[0]!.id, null)
+    expect([await closed, await tokens.get('inbox-mail')]).toEqual([false, 'secret'])
+    const abort = new AbortController()
+    const cancelled = tokens.ask('inbox-mail', request, abort.signal)
+    abort.abort()
+    await expect(cancelled).rejects.toThrow()
+    const removed = tokens.ask('inbox-mail', request, live())
+    await tokens.forget('inbox-mail')
+    expect([await removed, values.size, tokens.requests()]).toEqual([false, 0, []])
+  })
+
+  it('命令经环境变量拿到令牌与试读标记；输出与报错里的令牌遮掉', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'superagent-token-'))
+    writeFileSync(join(dir, 'fetch.cjs'), 'const { SOURCE_TOKEN: token, SOURCE_TRIAL: trial } = process.env\nif (process.argv[2]) { console.error(token); process.exit(1) }\nconsole.log(JSON.stringify({ id: "1", text: `${token?.length} ${trial} ${token}` }))\nconsole.log("bad")\n')
+    const command = `"${process.execPath}" fetch.cjs`
+    expect(await runFetch(dir, command, 'secret', { trial: true })).toEqual({ events: [{ id: '1', text: '6 1 ***' }], bad: [2] })
+    expect((await runFetch(dir, command, null)).events[0]!.text).toBe('undefined undefined undefined')
+    const failure = await runFetch(dir, `${command} fail`, 'secret').catch((error: Error) => error.message)
+    expect(failure).toContain('***')
+    expect(failure).not.toContain('secret')
   })
 })

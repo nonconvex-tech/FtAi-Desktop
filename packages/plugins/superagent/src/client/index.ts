@@ -16,6 +16,7 @@ import { createRuntime, RemoteFailure } from './react/runtime.ts'
 import { createSettings, FEATURE_ID } from './react/Settings.tsx'
 import { createNotifier, createView } from './react/View.tsx'
 import { createChatHeader, createSessionMark } from './react/Sessions.tsx'
+import { createTokenDialog } from './react/TokenDialog.tsx'
 import type { Snapshot } from '../types.ts'
 
 async function unwrap<T>(pending: Promise<RemoteResult<T>>): Promise<T> {
@@ -51,6 +52,7 @@ export function apply(ctx: Context) {
     overlay: createNotifier(runtime, messages),
     sessionMark: createSessionMark(runtime, messages),
     chatHeader: createChatHeader(runtime, messages),
+    chatOverlay: createTokenDialog(runtime, messages),
   })
   ctx.effect(() => () => { runtime.dispose() }, 'superagent: React state')
 
@@ -72,6 +74,7 @@ export function apply(ctx: Context) {
       defaultModels: () => unwrap(host.defaultModels()),
       saveSettings: settings => unwrap(host.saveSettings(settings)),
       removeSource: id => unwrap(host.removeSource(id)),
+      answerToken: (id, token) => unwrap(host.answerToken(id, token)),
       setMode: mode => unwrap(host.setMode(mode)),
       setGitToken: (gitHost, token) => unwrap(host.setGitToken(gitHost, token)),
       clearGitToken: gitHost => unwrap(host.clearGitToken(gitHost)),

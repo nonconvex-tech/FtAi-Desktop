@@ -3,7 +3,7 @@ import { basename } from 'node:path'
 import { isLive } from './routing.ts'
 import { parseThread } from './sources/hosting.ts'
 import { state, type Store } from './store.ts'
-import type { FeedView, GitHostView, Snapshot, TicketView } from './types.ts'
+import type { FeedView, GitHostView, Snapshot, TicketView, TokenRequest } from './types.ts'
 import { isRunning } from './feed-on.ts'
 
 /** 已结束的工单在页面上最多带几个。 */
@@ -15,7 +15,7 @@ const startOfDay = (now: number) => { const day = new Date(now); day.setHours(0,
 /** 页面上起因正文最多带多少字：摘要里先折叠成几行，展开看全文；更长的去来源里看。 */
 export const ORIGIN_TEXT_MAX = 2000
 
-export function snapshot(store: Store, hosts: GitHostView[], feeds: FeedView[], now: number): Snapshot {
+export function snapshot(store: Store, hosts: GitHostView[], feeds: FeedView[], now: number, tokenRequests: TokenRequest[] = []): Snapshot {
   const triggers = store.table('triggers')
   const all = [...store.table('tickets').entries()].map(([, ticket]) => ticket).sort((a, b) => b.updatedAt - a.updatedAt)
   const shown = [...all.filter(isLive), ...all.filter(ticket => !isLive(ticket)).slice(0, ENDED_SHOWN)]
@@ -43,7 +43,7 @@ export function snapshot(store: Store, hosts: GitHostView[], feeds: FeedView[], 
     lastAt = Math.max(lastAt ?? 0, trigger.at)
   }
   const picked = all.filter(ticket => ticket.createdAt >= today).length
-  return { tickets,
+  return { tickets, ...tokenRequests.length ? { tokenRequests } : {},
     setup: { repos: settings.repos.map(repo => basename(repo.path)), hosts, mode: settings.mode, feeds, settings, running: isRunning(current), today: { read, lastAt, picked }, lookback: lookbackOffer },
   }
 }

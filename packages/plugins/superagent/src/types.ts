@@ -189,9 +189,22 @@ export interface TicketView extends Ticket {
 /** 用户在页面上对工单的操作：执行、忽略建议，右键的结束，已结束的恢复，与中断后的继续。工单的完成由执行模型在会话里报 `done`。 */
 export type TicketAction = 'accept' | 'dismiss' | 'terminate' | 'restore' | 'resume'
 
+/** 对话里替一个自定义来源要令牌：弹框的句子都是固定文案，模型只给几个短字段：令牌在那个服务里叫什么（`label`）、
+ * 获取页面（没给时为 null）；`rejected` 是上一次填的被服务拒绝了。不含令牌本身。 */
+export interface TokenRequest {
+  id: string
+  sessionId: string
+  name: string
+  label: string
+  url: string | null
+  rejected: boolean
+}
+
 /** 页面的状态：经 `watch` 推送。已结束的只带最近 50 个。 */
 export interface Snapshot {
   tickets: TicketView[]
+  /** 等用户填的来源令牌，在发起的对话里弹框；没有时不带。 */
+  tokenRequests?: TokenRequest[]
   setup: SetupView
 }
 
@@ -277,7 +290,9 @@ declare module '@ftai/plugin-sdk/host'
     'superagent/feed-choices': { feed: string; key: string }
     /** 收件箱子来源不在，或文件删不掉。 */
     'superagent/source-remove': { id: string }
-    /** 工单此刻不能做这个操作（状态变了）；`reason: 'paused'` 是总开关关着。 */
+    /** 填的令牌不合规（空、过长或带换行）。 */
+    'superagent/source-token': { reason: 'invalid' }
+    /** 工单此刻不能做这个操作（状态变了）；`reason: 'paused'` 是来源全关着。 */
     'superagent/action-failed': { action: string; reason?: 'paused' }
   }
 }

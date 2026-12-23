@@ -9,7 +9,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ComponentPropsW
 import type { MessageScope } from '@ftai/plugin-sdk/features'
 import {
   Button, ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Notice, SearchInput, SegmentedControl,
-  StatusDot, Tooltip, TooltipContent, TooltipTrigger, useFeatureActions, useMessages, useShellNotice,
+  StatusDot, Tooltip, TooltipContent, TooltipTrigger, useFeatureActions, useMessages, useShellNotice, useWindowFocus, useWorkspace,
 } from '@ftai/plugin-sdk/app'
 import { SessionChat, SessionStatusMark, SidebarRow, SidebarSectionButton } from '@ftai/plugin-sdk-internal/app'
 import { IconCheck, IconChevronDown, IconCircleCheck, IconDots, IconSettings, IconX } from '@tabler/icons-react'
@@ -405,6 +405,17 @@ export function createNotifier(runtime: Runtime, messages: MessageScope) {
       }
       seen.current = next
     }, [snapshot, actions, t])
+    // 令牌弹框只在发起的对话里显示：用户此刻不在看那个对话时提醒一次，点开就到
+    const { sessionId } = useWorkspace()
+    const focused = useWindowFocus()
+    const asked = useRef(new Set<string>())
+    useEffect(() => {
+      for (const request of snapshot?.tokenRequests ?? []) {
+        if (asked.current.has(request.id)) continue
+        asked.current.add(request.id)
+        if (!focused || sessionId !== request.sessionId) void actions.notify({ title: t('notify.token'), body: request.name, onClick: () => { void actions.openSession(request.sessionId) } })
+      }
+    }, [snapshot, actions, t, sessionId, focused])
     return null
   }
 }

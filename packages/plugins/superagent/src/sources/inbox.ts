@@ -152,6 +152,31 @@ export const STATE_FOLDER = 'state'
 
 const run = promisify(exec)
 
+/** 给脚本的环境变量：用户填的令牌，与试读的标记（有它时脚本不能记「读到哪了」）。写进 Skill 的约定。 */
+export const TOKEN_ENV = 'SOURCE_TOKEN'
+export const TRIAL_ENV = 'SOURCE_TRIAL'
+
+/**
+ * 跑一次取消息的命令，输出一行一条；坏行不算，行号列在 `bad`。失败（超时、输出过大、退出码非零）时抛错。
+ * 安全边界：输出与报错会给模型看、进日志，里面出现的令牌原文先遮掉；脚本有意变形后再输出的挡不住。
+ */
+export async function runFetch(folder: string, command: string, token: string | null, { signal, trial = false }: { signal?: AbortSignal | undefined; trial?: boolean } = {}): Promise<{ events: FeedEvent[]; bad: number[] }> {
+  const hide = (text: string) => token ? text.replaceAll(token, '***') : text
+  // 两个变量都按这一次的来，不沿用应用自己环境里的同名变量
+  const env = { ...process.env, [TOKEN_ENV]: token ?? undefined, [TRIAL_ENV]: trial ? '1' : undefined }
+  const { stdout } = await run(command, { cwd: folder, timeout: SCRIPT_TIMEOUT_MS, maxBuffer: SCRIPT_MAX_BYTES, ...signal ? { signal } : {}, windowsHide: true, encoding: 'utf8', env })
+    .catch((error: unknown) => { throw new Error(hide(error instanceof Error ? error.message : String(error))) })
+  const events: FeedEvent[] = [], bad: number[] = []
+  hide(stdout).split(/\r?\n/).forEach((raw, index) => {
+    if (!raw.trim()) return
+    let event: FeedEvent | null = null
+    try { event = inboxEvent(JSON.parse(raw)) } catch { /* 坏行 */ }
+    if (event) events.push(event)
+    else bad.push(index + 1)
+  })
+  return { events, bad }
+}
+
 /**
  * 子来源：先按间隔跑取消息的命令（有的话），再读文件夹里的 `*.jsonl`，两路的消息格式相同。
  *
@@ -162,6 +187,8 @@ const run = promisify(exec)
  */
 export function subSourceFeed(folder: string, id: string, name: string, deps: {
   warn(line: string): void
+  /** 用户给这个来源填的令牌；没填过时为 null。 */
+  token?: () => Promise<string | null>
   now?: () => number
 }): MessageFeed<{ ranAt: number } | null> {
   const now = deps.now ?? Date.now
@@ -175,14 +202,9 @@ export function subSourceFeed(folder: string, id: string, name: string, deps: {
       const events: FeedEvent[] = []
       let next = cursor
       if (config.command && (!cursor || now() - cursor.ranAt >= config.intervalMinutes * 60_000)) {
-        const { stdout } = await run(config.command, { cwd: folder, timeout: SCRIPT_TIMEOUT_MS, maxBuffer: SCRIPT_MAX_BYTES, signal, windowsHide: true, encoding: 'utf8' })
-        stdout.split(/\r?\n/).forEach((raw, index) => {
-          if (!raw.trim()) return
-          let event: FeedEvent | null = null
-          try { event = inboxEvent(JSON.parse(raw)) } catch { /* 坏行 */ }
-          if (event) events.push(event)
-          else deps.warn(`superagent: ${id} command output line ${index + 1} is not a valid message, skipped`)
-        })
+        const read = await runFetch(folder, config.command, await deps.token?.() ?? null, { signal })
+        events.push(...read.events)
+        for (const line of read.bad) deps.warn(`superagent: ${id} command output line ${line} is not a valid message, skipped`)
         next = { ranAt: now() }
       }
       const read = await files.poll(null, signal, {})
