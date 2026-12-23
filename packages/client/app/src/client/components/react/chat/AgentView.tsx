@@ -9,6 +9,7 @@ import type { AgentViewEntry, AgentViewGesture, ReactAgentView } from '@/stores/
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useOptionalShell } from '@/composables/react/useShell'
 import { cn } from '@/lib/utils'
+import { isHomeShown } from '@/lib/shell-place'
 import { Button } from '../ui/Button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/DropdownMenu'
@@ -39,11 +40,7 @@ export function AgentViewOverlay({ view, area, sessionId, hidden: hiddenByHost =
   const state = useStore(view.store)
   const shell = useOptionalShell()
   // 设置页盖住或切离首页聊天视图时不渲染：撤掉容器，核心随之停流，被控标签退回视口外；回到对话后重新挂容器、重新取流。
-  const shellHidden = useSyncExternalStore(shell?.store.subscribe ?? noSubscription, () => {
-    const s = shell?.store.getState()
-    return !!s && (s.settingsOpen || s.coreView !== 'chat')
-  })
-  const featureViewOpen = useSyncExternalStore(shell?.features.store.subscribe ?? noSubscription, () => !!shell?.features.store.getState().view)
+  const shellHidden = useSyncExternalStore(shell?.store.subscribe ?? noSubscription, () => !!shell && !isHomeShown(shell.store.getState()))
   // 右栏「完整视图」盖住对话时同样不渲染：主列这时只是 invisible 与 inert、没有卸载，
   // 对话区照常有尺寸，不判断的话会在看不见的地方继续取流。判据与 PanelWorkspace 的 mainCovered 一致。
   const mainCovered = useSyncExternalStore(shell?.panels.store.subscribe ?? noSubscription, () => {
@@ -51,7 +48,7 @@ export function AgentViewOverlay({ view, area, sessionId, hidden: hiddenByHost =
     const panels = shell.panels.store.getState()
     return panels.available && shell.panels.current().open && panels.fullView && !panels.mainViewActive
   })
-  const hidden = hiddenByHost || shellHidden || featureViewOpen || mainCovered
+  const hidden = hiddenByHost || shellHidden || mainCovered
   const { geometry, measure } = useAreaGeometry(area, state.visible && !hidden, sessionId)
   // 卡片、收起、手势变化时重量一次：输入框与摘要卡的位置可能在没有尺寸变化时就变了（ResizeObserver 看不到）。
   useLayoutEffect(() => { measure() }, [state, measure])

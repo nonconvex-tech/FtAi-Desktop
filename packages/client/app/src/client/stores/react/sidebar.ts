@@ -9,6 +9,7 @@ import type { scheduleService, ScheduleCatalogEntry } from '@/services/schedule.
 import type { gitService } from '@/services/git.service'
 import type { ReactApplication } from './application'
 import type { FeatureHost } from './feature-host'
+import type { ReactNavigation } from './navigation'
 import { createWorktreeLaunch, type WorktreeLaunchGit } from './worktree-launch'
 import {
   IDLE_STATE,
@@ -25,6 +26,7 @@ import {
   type SidebarOrganization
 } from '@/lib/sidebar-sessions'
 import { resolveProjectInsertBefore, type PinnedItemKey } from '@/lib/sidebar-order'
+import { featurePageOf } from '@/lib/shell-place'
 import {
   INITIAL_EXPANSION,
   buildSidebarList,
@@ -65,6 +67,7 @@ type ProjectDialog =
 export function createSidebar(
   app: ReactApplication,
   features: FeatureHost,
+  navigation: ReactNavigation,
   preferences?: LayoutPreferencesService,
   services?: SidebarServices
 ) {
@@ -136,8 +139,8 @@ export function createSidebar(
     })
   )
   lifetime.add(
-    features.store.subscribe((next, before) => {
-      if (next.view !== before.view) navigationRevision++
+    navigation.store.subscribe((next, before) => {
+      if (featurePageOf(next) !== featurePageOf(before)) navigationRevision++
     })
   )
   // 配对验证码对话框：远程设备一进入配对就弹出。加设备的对话框这时已经关了，侧栏里的验证码行又常在滚动区底部或收起的组里，
@@ -150,7 +153,7 @@ export function createSidebar(
   const dismissedPairings = new Set<string>()
   function syncPairing() {
     if (lifetime.disposed || !app.remoteDevices) return
-    const inDevicesPage = features.store.getState().view === 'feature:remote-control'
+    const inDevicesPage = featurePageOf(navigation.store.getState()) === 'remote-control'
     if (store.getState().dialog?.kind === 'addServer' || inDevicesPage) {
       if (store.getState().pairing !== null) store.setState({ pairing: null })
       return
@@ -175,8 +178,8 @@ export function createSidebar(
       })
     )
     lifetime.add(
-      features.store.subscribe((next, before) => {
-        if (next.view !== before.view) syncPairing()
+      navigation.store.subscribe((next, before) => {
+        if (featurePageOf(next) !== featurePageOf(before)) syncPairing()
       })
     )
     lifetime.add(

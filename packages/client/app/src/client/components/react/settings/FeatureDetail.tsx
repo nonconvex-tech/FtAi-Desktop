@@ -5,6 +5,7 @@ import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { useFeatureAvailability } from "@/composables/react/useFeatureAvailability";
 import { useFeatureSwitch } from "@/composables/react/useFeatureSwitch";
 import { useShell } from "@/composables/react/useShell";
+import { isFeatureKey } from "@/lib/feature-ids";
 import type { ManagedPlugin } from "@/services/plugin-manager.service";
 import type { FeatureRow } from "@/stores/react/plugin-management";
 import { FeatureSlot } from "../FeatureSlot";
@@ -131,10 +132,7 @@ export function FeatureDetail({
   async function toggle(enabled: boolean) {
     // 直达的插件设置页 `feature:<id>` 换到这一行在「功能与插件」里的详情（画的是同一页）：不常驻的插件（电脑操控、第三方插件）
     // 一停用设置页就不在，壳会退回「常规」。独立页（占侧栏的电脑操控）不换页：这一页由核心侧栏表常驻，绕开这一步正是为了不跳走。
-    if (!enabled && !standalone && shell.features.store.getState().settings) {
-      shell.openSettings("features");
-      shell.setSettingsDetail(plugin.name);
-    }
+    if (!enabled && !standalone && isFeatureKey(shell.store.getState().settings?.page ?? "")) shell.openSettings("features", plugin.name);
     if ((await setEnabled(enabled)) && enabled) setOpening(true);
   }
   const lead = (

@@ -6,6 +6,7 @@ import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { useFeatureAvailability } from "@/composables/react/useFeatureAvailability";
 import { useShell } from "@/composables/react/useShell";
 import { grantsForUser } from "@/lib/plugin-capabilities";
+import { settingsDetailOf } from "@/lib/shell-place";
 import { credentialAccessKey, type ReactCredentialAccess } from "@/stores/react/credential-access";
 import type { ReactPluginTrust } from "@/stores/react/plugin-trust";
 import type { FeatureRow } from "@/stores/react/plugin-management";
@@ -38,7 +39,7 @@ export function PluginManagement() {
       (s) => s.registrations,
     ),
     account = useStore(app.identity, (s) => s.account),
-    detail = useStore(shell.store, (s) => s.settingsDetail),
+    detail = useStore(shell.store, settingsDetailOf),
     availability = useFeatureAvailability();
   // 功能的 listed() 等判断随注册表修订号变化，订阅它才会在变化时重渲。
   useStore(shell.features.registry.store, (s) => s.revision);

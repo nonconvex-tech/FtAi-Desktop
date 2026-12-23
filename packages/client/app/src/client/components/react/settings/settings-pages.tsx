@@ -10,6 +10,7 @@ import type { MessageScope } from '@/i18n/react'
 import type { FeatureHost } from '@/stores/react/feature-host'
 import { useShell } from '@/composables/react/useShell'
 import { featureKey } from '@/lib/feature-ids'
+import { settingsDetailOf } from '@/lib/shell-place'
 import { FeatureSlot } from '../FeatureSlot'
 import { GeneralSettings } from './GeneralSettings'
 import { KeybindingsSettings } from './KeybindingsSettings'
@@ -94,7 +95,7 @@ export function settingsDetailPages(host: FeatureHost): SettingsDetailPage[] {
 function ComputerUseSettings() {
   const plugin = useFeaturePlugin(COMPUTER_USE_PLUGIN_NAME)
   const shell = useShell()
-  const detail = useStore(shell.store, state => state.settingsDetail)
+  const detail = useStore(shell.store, settingsDetailOf)
   const chrome = useChromeSettings()
   // Chrome 扩展开不开放跟随能力键的远程可用性：运行中关掉时详情页当场退回电脑操控页
   const chromeEnabled = useFeatureAvailability().available(BROWSER_EXTENSION_PACKAGE)

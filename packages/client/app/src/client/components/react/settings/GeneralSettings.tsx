@@ -20,6 +20,7 @@ import { Button } from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { UPSTREAM_SOURCES } from "@/lib/licenses/upstream-sources";
+import { settingsDetailOf } from "@/lib/shell-place";
 
 const appearanceOptions = [
   {
@@ -257,7 +258,7 @@ export function GeneralSettings() {
     foundation.preferences.store,
   );
   const activity = useStore(app.activity.store);
-  const detail = useStore(shell.store, (state) => state.settingsDetail);
+  const detail = useStore(shell.store, settingsDetailOf);
   const queueMode = useStore(
     app.workspace.store,
     (state) => state.queueModeEnabled,

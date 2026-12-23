@@ -24,14 +24,14 @@ function Separator() {
 export function SettingsBreadcrumbs({ label, parent }: { label: string; parent?: { id: string; label: string } | undefined }) {
   const app = useApplication(),
     shell = useShell(),
-    state = useStore(shell.store),
+    { page, detail: opened } = useStore(shell.store, (place) => place.settings) ?? { page: "", detail: null },
     messages = useCoreMessages(),
     managedSettings = useManagedModelExtension()?.settings,
     subscriptions = useSubscriptionProviders(),
     { t } = messages;
   // 插件列表与数据源都是异步读到的：订阅它们，晚到时末段标签才会补上。
   const featurePlugin = useFeaturePlugin(
-    state.settingsId === "features" ? (state.settingsDetail ?? undefined) : undefined,
+    page === "features" ? (opened ?? undefined) : undefined,
   );
   useStore(app.composer.store, (composer) => composer.sources);
   /** 子视图的名字；认不出的不显示，不把它说成别的页面。 */
@@ -76,9 +76,7 @@ export function SettingsBreadcrumbs({ label, parent }: { label: string; parent?:
         return null;
     }
   }
-  const detail = state.settingsDetail
-    ? detailLabel(state.settingsId, state.settingsDetail)
-    : null;
+  const detail = opened ? detailLabel(page, opened) : null;
   return (
     // 整条路径在标题栏拖拽区内：可选中文字、不拖动窗口。
     <ToolbarPath className="text-selectable window-no-drag">

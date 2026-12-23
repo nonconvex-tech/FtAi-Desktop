@@ -16,7 +16,7 @@ test('一级视图插槽只渲染已声明视图，普通功能不能借入口�
   f.registry.register(viewFeature('watchlist', {component})); f.registry.register(featureMeta('announcement'))
   await f.render(h(FeatureSlot,{host:f.features,kind:'view'}))
   expect(f.el.querySelectorAll('[data-feature-view]')).toHaveLength(1)
-  expect(f.features.openView('watchlist')).toBe(true); expect(f.features.openView('announcement')).toBe(false); expect(f.features.openView('missing')).toBe(false)
+  expect(f.shell.openView('watchlist')).toBe(true); expect(f.shell.openView('announcement')).toBe(false); expect(f.shell.openView('missing')).toBe(false)
 })
 test('命令 key 按功能隔离，不可用的命令不执行', async () => {
   const f = await fixture(), sendA = vi.fn(), sendB = vi.fn(); let signedIn = false

@@ -13,7 +13,6 @@ import { useDeviceName } from '@/composables/react/useRemoteDevice'
 import { useFeatureAvailability } from '@/composables/react/useFeatureAvailability'
 import type { ReactApplication } from '@/stores/react/application'
 import type { FeatureHost } from '@/stores/react/feature-host'
-import { featureKey } from '@/lib/feature-ids'
 import { FeatureSlot } from '../FeatureSlot'
 import { FeatureOffView } from '../FeatureOffView'
 import type { FeaturePlugin } from '@/services/plugin-manager.service'
@@ -142,18 +141,17 @@ const NO_FEATURES = createStore<{ features: readonly FeaturePlugin[] }>(() => ({
 export function useWorkspaceView(application: ReactApplication, features: FeatureHost, shell: import('@/stores/react/shell').ReactShell): WorkspaceView {
   const { t } = useCoreMessages()
   const availability = useFeatureAvailability()
-  const coreView = useStore(shell.store, state => state.coreView)
-  const selected = useStore(features.store, state => state.view)
+  const page = useStore(shell.store, place => place.page)
   const registrations = useStore(features.registry.store, state => state.registrations)
   useStore(features.registry.store, state => state.revision)
   const id = useStore(application.workspace.store, state => state.currentSessionId)
   const title = useStore(application.workspace.store, state => id ? state.sessions.get(id)?.title : undefined)
   const hasMessages = useStore(application.workspace.messages.store, state => id ? (state.messages.get(id)?.length ?? 0) > 0 : false)
-  const registration = registrations.find(registration => featureKey(registration.feature.id) === selected && registration.feature.view && features.canOpen(registration))
+  const registration = page.kind === 'feature' ? registrations.find(registration => registration.feature.id === page.id && registration.feature.view && features.canOpen(registration)) : undefined
   // 一方功能关着时插件常驻、入口还在，主列换成应用画的关闭页；列表还没读到时按开着
   const off = useStore(application.pluginManagement?.store ?? NO_FEATURES, state => !!registration && state.features.some(plugin => plugin.name === registration.owner && !plugin.enabled))
-  if (coreView === 'automations' && application.automations) return { key: 'automations', component: ScheduledWorkspace, context: AutomationSidebar, toolbar: { title: t('automations.title') }, sidePanel: { usage: 'session', mainTab: { title: t('sidebar.automations'), icon: IconClock } } }
-  if (coreView === 'capabilities' && application.capabilities) return { key: 'capabilities', component: CapabilityCenter, context: null, toolbar: { component: CapabilityToolbar } }
+  if (page.kind === 'automations') return { key: 'automations', component: ScheduledWorkspace, context: AutomationSidebar, toolbar: { title: t('automations.title') }, sidePanel: { usage: 'session', mainTab: { title: t('sidebar.automations'), icon: IconClock } } }
+  if (page.kind === 'capabilities') return { key: 'capabilities', component: CapabilityCenter, context: null, toolbar: { component: CapabilityToolbar } }
   if (registration?.feature.view) {
     const { feature, serial, owner } = registration, view = feature.view!
     const toolbar = typeof view.toolbar === 'function' ? view.toolbar() : view.toolbar

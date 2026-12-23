@@ -88,7 +88,7 @@ export function ErrorCard({ error, retryCount, sessionId }: { error: ChatErrorIn
         code={failure.code}
         {...(failure.status === undefined ? {} : { status: failure.status })}
         {...(failure.providerCode ? { providerCode: failure.providerCode } : {})}
-        onOpen={() => { shell.openSettings('models'); shell.setSettingsDetail(subscriptionDetail(subscription.provider)) }}
+        onOpen={() => { shell.openSettings('models', subscriptionDetail(subscription.provider)) }}
       >{explanation}</subscription.ErrorRecovery> : explanation}
       {/* 标题已表达错误类型，首屏只留帮助判断下一步的 HTTP 状态。 */}
       {status && <div className="mt-1.5 text-xs text-muted-foreground">HTTP {status}</div>}

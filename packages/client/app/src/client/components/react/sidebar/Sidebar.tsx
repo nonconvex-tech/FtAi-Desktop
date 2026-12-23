@@ -13,6 +13,7 @@ import {
   IconX
 } from '@tabler/icons-react'
 import { SHOW_BETA_TAG } from '@shared/app-name'
+import { featurePageOf, isHomeShown } from '@/lib/shell-place'
 import ftaiLogo from '@/assets/ftai-logo.svg'
 import type { ReactApplication } from '@/stores/react/application'
 import type { ReactShell } from '@/stores/react/shell'
@@ -59,10 +60,8 @@ export const Sidebar = memo(function Sidebar({
   const pendingNewChat = useStore(app.workspace.store, (state) =>
     state.currentSessionId ? !!state.sessions.get(state.currentSessionId)?.pending : false
   )
-  const settingsOpen = useStore(shell.store, (state) => state.settingsOpen),
-    coreView = useStore(shell.store, (state) => state.coreView),
-    activeView = useStore(shell.features.store, (state) => state.view)
-  const newChatActive = !settingsOpen && coreView === 'chat' && !activeView && pendingNewChat
+  const newChatActive = useStore(shell.store, isHomeShown) && pendingNewChat
+  const away = useStore(shell.store, (place) => !!place.settings || featurePageOf(place) !== null)
   const list = useSidebarList(app, shell)
   const listViewport = useRef<HTMLDivElement>(null)
   const [scrolled, setScrolled] = useState(false)
@@ -93,7 +92,7 @@ export const Sidebar = memo(function Sidebar({
   // 每次切换只做一次，之后用户自己收起、滚走都不再拉回来。
   const locatedSession = useRef<string | null>(null)
   useLayoutEffect(() => {
-    if (!ready || !currentId || settingsOpen || activeView || revealing || locatedSession.current === currentId) return
+    if (!ready || !currentId || away || revealing || locatedSession.current === currentId) return
     const viewport = listViewport.current,
       listed = sidebar.expandTo(currentId),
       row = viewport?.querySelector<HTMLElement>(`[data-session-row="${escapeAttrValue(currentId)}"]`)
@@ -108,19 +107,16 @@ export const Sidebar = memo(function Sidebar({
       covered = { top: attentionOn ? 25 : 10, bottom: 20 }
     if (offset < covered.top || offset + height > viewport.clientHeight - covered.bottom)
       viewport.scrollTo({ top: viewport.scrollTop + offset + height / 2 - viewport.clientHeight / 2, behavior: 'instant' })
-  }, [ready, currentId, settingsOpen, activeView, revealing, list, attentionOn, sidebar])
+  }, [ready, currentId, away, revealing, list, attentionOn, sidebar])
 
   // Esc 清空多选；侧栏常驻挂载，不在首页聊天上下文或有菜单/弹窗优先消费 Esc 时不清空。
   useEffect(() => {
     if (!selecting) return
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
-      const s = shell.store.getState()
       const sb = sidebar.store.getState()
       if (
-        s.settingsOpen ||
-        s.coreView !== 'chat' ||
-        shell.features.store.getState().view ||
+        !isHomeShown(shell.store.getState()) ||
         sb.searchOpen ||
         sb.dialog ||
         app.sessionOperations.store.getState().archivePrompt ||

@@ -9,6 +9,7 @@ import {
   IconTrash,
   IconWorldMap,
 } from "@tabler/icons-react";
+import { settingsDetailOf } from "@/lib/shell-place";
 import { useApplication } from "@/composables/react/useApplication";
 import { useShell } from "@/composables/react/useShell";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
@@ -173,7 +174,7 @@ async function loadStorage(notices: Notices, model: DataModel) {
 export function BrowserSettings() {
   const { browserSettings, foundation } = useApplication(),
     shell = useShell(),
-    detail = useStore(shell.store, (state) => state.settingsDetail),
+    detail = useStore(shell.store, settingsDetailOf),
     // 有电脑操控页时 Chrome 扩展放在那一页最下面，浏览器页不再有 Chrome 部分，也不建读取器（不订阅、不探测应用商店）
     chromeHere = useChromeOnBrowserPage(),
     chrome = useChromeSettings(chromeHere),

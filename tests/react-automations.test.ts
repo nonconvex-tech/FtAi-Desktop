@@ -139,7 +139,7 @@ it("已安排页的 Goal 订阅与作用于对话的快捷键跟着右栏会话�
   vi.spyOn(f.app.sideChats, "parentAvailable").mockReturnValue(true);
   expect(f.app.foundation.keybindings.run("openSideChat")).toBe(true);
   expect(open).toHaveBeenCalledWith("b");
-  expect(shell.store.getState().coreView).toBe("automations");
+  expect(shell.store.getState().page.kind).toBe("automations");
   expect(f.app.foundation.keybindings.run("nextSession")).toBe(false);
   expect(f.app.workspace.store.getState().currentSessionId).toBe("a");
   shell.openHome();

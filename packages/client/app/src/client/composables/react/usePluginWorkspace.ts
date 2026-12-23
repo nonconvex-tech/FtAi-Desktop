@@ -11,7 +11,7 @@ export function usePluginWorkspace() {
   const app = useApplication(),
     shell = useShell();
   const phase = useStore(app.store, (state) => state.phase);
-  const settingsOpen = useStore(shell.store, (state) => state.settingsOpen);
+  const settingsOpen = useStore(shell.store, (state) => state.settings !== null);
   const localAvailable = useStore(
     shell.panels.store,
     (state) => state.localAvailable,

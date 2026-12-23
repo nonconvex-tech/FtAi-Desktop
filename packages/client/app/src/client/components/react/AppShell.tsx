@@ -30,6 +30,7 @@ import { Toolbar, ToolbarContent, ToolbarPath } from './ui/Toolbar'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/Tooltip'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from './ui/ContextMenu'
 import { isMac } from '@/lib/platform-info'
+import { isHomeShown, isShowing } from '@/lib/shell-place'
 import { useShellLayout } from '@/composables/react/useShellLayout'
 import { Sidebar } from './sidebar/Sidebar'
 import { SidebarDialogs } from './sidebar/SidebarDialogs'
@@ -138,14 +139,8 @@ export function AppShell({ application, features, shell }: { application: ReactA
     handledSkipLanding.current = skipLandingToken
     shell.openSettings('models')
   }, [authMain, skipLandingToken, shell])
-  const { coreView, settingsOpen, settingsId: coreSettingsId, settingsRevision } = useStore(shell.store, useShallow(state => ({
-    coreView: state.coreView,
-    settingsOpen: state.settingsOpen,
-    settingsId: state.settingsId,
-    settingsRevision: state.settingsRevision,
-  })))
-  const capabilitiesOpen = coreView === 'capabilities'
-  const { view, settings } = useStore(features.store, useShallow(state => ({ view: state.view, settings: state.settings })))
+  const place = useStore(shell.store), settingsOpen = place.settings !== null
+  const showing = (id: string) => isShowing(place, { kind: 'feature', id })
   const registrations = useStore(features.registry.store, state => state.registrations)
   // 注册表内容就地变化时 registrations 引用不变，订阅 revision 才能让导航与设置页重新计算。
   useStore(features.registry.store, state => state.revision)
@@ -187,27 +182,26 @@ export function AppShell({ application, features, shell }: { application: ReactA
   // hook 都要在这次提前返回之前调用：运行失败时少调一个，React 会直接抛错、画不出失败页。
   if (failed) return <>{windowControls}<RuntimeFailure /></>
   const views = registrations.filter(registration => registration.feature.view?.rail && features.canOpen(registration)).sort((a, b) => a.feature.view!.rail!.order - b.feature.view!.rail!.order || a.feature.id.localeCompare(b.feature.id))
-  const more = moreViews(features, pinned), moreActive = !settingsOpen && more.some(({ feature }) => view === featureKey(feature.id))
+  const more = moreViews(features, pinned), moreActive = more.some(({ feature }) => showing(feature.id))
   const groups = settingsPages(features, messages, application), pages = [...groups.flatMap(group => group.items), ...settingsDetailPages(features)]
-  const selectedId = settings ?? coreSettingsId
-  const selectedPage = pages.find(page => page.id === selectedId) ?? pages.find(page => page.id === 'general')!
+  const selectedPage = pages.find(page => page.id === place.settings?.page) ?? pages.find(page => page.id === 'general')!
   // 二级页不占侧栏，高亮它的父页。
   const parentPage = pages.find(page => page.id === selectedPage.parent), activePageId = parentPage?.id ?? selectedPage.id
-  const homeActive = !settingsOpen && !view && coreView === 'chat'
   // 收起侧栏时在顶栏左上补一个新对话入口；当前已在新对话空页时不再重复提供。
-  const showNewChat = !settingsOpen && !expanded && !(homeActive && pending)
+  const showNewChat = !settingsOpen && !expanded && !(isHomeShown(place) && pending)
+  const automationsActive = isShowing(place, { kind: 'automations' })
   const navItems: NavItem[] = [
-    ...(application.capabilities ? [{ key: 'core:plugins', tipAnchor: 'rail:plugins', order: 20, label: t('sidebar.plugins'), icon: IconPuzzle, activeIcon: IconPuzzleFilled, active: !settingsOpen && capabilitiesOpen, open: () => shell.openCapabilities() }] : []),
-    ...(application.automations ? [{ key: 'core:automations', tipAnchor: 'rail:automations', order: 30, label: t('sidebar.automations'), icon: IconClock, activeIcon: IconClockFilled, active: !settingsOpen && coreView === 'automations' && !view, badge: automationsModelUnavailable ? t('automations.railModelUnavailable') : undefined, open: () => { if (!settingsOpen && coreView === 'automations' && !view) application.automations!.showSuggestions(); shell.openAutomations() } }] : []),
+    ...(application.capabilities ? [{ key: 'core:plugins', tipAnchor: 'rail:plugins', order: 20, label: t('sidebar.plugins'), icon: IconPuzzle, activeIcon: IconPuzzleFilled, active: isShowing(place, { kind: 'capabilities' }), open: () => shell.openCapabilities() }] : []),
+    ...(application.automations ? [{ key: 'core:automations', tipAnchor: 'rail:automations', order: 30, label: t('sidebar.automations'), icon: IconClock, activeIcon: IconClockFilled, active: automationsActive, badge: automationsModelUnavailable ? t('automations.railModelUnavailable') : undefined, open: () => { if (automationsActive) application.automations!.showSuggestions(); shell.openAutomations() } }] : []),
     ...views.map(({ serial, feature, owner }) => {
       const entry = feature.view!.rail!
-      return { key: `feature:${serial}`, tipAnchor: `rail:${featureKey(feature.id)}`, order: entry.order, label: entry.label(), icon: entry.icon, activeIcon: entry.activeIcon, active: !settingsOpen && view === featureKey(feature.id), internal: feature.view!.internal || availability.internalMark(owner), open: () => shell.openView(feature.id) }
+      return { key: `feature:${serial}`, tipAnchor: `rail:${featureKey(feature.id)}`, order: entry.order, label: entry.label(), icon: entry.icon, activeIcon: entry.activeIcon, active: showing(feature.id), internal: feature.view!.internal || availability.internalMark(owner), open: () => shell.openView(feature.id) }
     }),
   ].sort((a, b) => a.order - b.order)
   // 用户固定的功能页排在原有入口之后、「更多」之前，按固定的先后排列，不参与上面的 order 排序。
   navItems.push(...pinnedViews(features, pinned).map(({ serial, feature, owner }) => {
     const entry = feature.view!.more!
-    return { key: `pinned:${serial}`, tipAnchor: `rail:${featureKey(feature.id)}`, order: 0, label: entry.label(), icon: entry.icon, activeIcon: entry.activeIcon ?? entry.icon, active: !settingsOpen && view === featureKey(feature.id), internal: feature.view!.internal || availability.internalMark(owner), open: () => shell.openView(feature.id), unpin: () => shell.railPins.unpin(feature.id) }
+    return { key: `pinned:${serial}`, tipAnchor: `rail:${featureKey(feature.id)}`, order: 0, label: entry.label(), icon: entry.icon, activeIcon: entry.activeIcon ?? entry.icon, active: showing(feature.id), internal: feature.view!.internal || availability.internalMark(owner), open: () => shell.openView(feature.id), unpin: () => shell.railPins.unpin(feature.id) }
   }))
   const primaryNav = <>
     {navItems.map(item => {
@@ -284,7 +278,7 @@ export function AppShell({ application, features, shell }: { application: ReactA
           不建 container：container-type 自带 layout containment，会让 MCP 表面与面板拖拽柄这些 fixed 后代改以主区为包含块，视口坐标随之错位。 */}
       <main className="app-shell-page-surface app-shell-main-surface app-shell-page-main min-w-0 flex-1 overflow-hidden" data-context-expanded={expanded}>
         {!isMac && toolbar}
-        {settingsOpen && <div className="flex min-h-0 flex-1 flex-col overflow-hidden overscroll-none px-(--settings-content-padding-inline) pt-7 pb-8 text-selectable" key={selectedPage.id + ":" + settingsRevision}>{selectedPage.content}</div>}
+        {settingsOpen && <div className="flex min-h-0 flex-1 flex-col overflow-hidden overscroll-none px-(--settings-content-padding-inline) pt-7 pb-8 text-selectable" key={selectedPage.id + ":" + place.settings?.revision}>{selectedPage.content}</div>}
         {/* 设置只接管展示：工作区保活隐藏而不是 display:none，隐藏内容同时退出键盘导航。 */}
         <div {...(settingsOpen ? { inert: '' } : {})} className={`react-shell-workspace flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${settingsOpen ? KEEPALIVE_HIDDEN : ''}`}>
           <ImportBanner/><FtshareMigrationBanner/><FeatureSlot host={features} kind="banner" />

@@ -176,9 +176,9 @@ function FtshareLimitCard({ notice, sessionId }: { notice: FtshareLimitNotice; s
   const description = t(key+'description.'+notice.kind+'.'+notice.authMode)
   const hint = notice.authMode === 'unauthenticatedSignedOut' ? t(key+'unauthenticatedApiKeyHint') : notice.authMode === 'unauthenticatedSignedIn' ? t(key+'signedInMissingKeyHint') : ''
   const openWebsite = () => void application.content.requestLink(FTSHARE_WEBSITE_URL)
-  // 没有数据源设置页的应用实例不给这个入口；先切到「数据源」页再进 FTShare 详情：openSettings 会清掉详情
+  // 没有数据源设置页的应用实例不给这个入口；点它直接进「数据源」页里 FTShare 的详情
   const local = !onRemoteDevice(application.workspace.getSession(sessionId))
-  const openSettings = shell && local && application.dataSourcesSettings && notice.authMode !== 'accountKey' ? () => { shell.openSettings('dataSources'); shell.setSettingsDetail(FTSHARE_SOURCE_ID) } : undefined
+  const openSettings = shell && local && application.dataSourcesSettings && notice.authMode !== 'accountKey' ? () => { shell.openSettings('dataSources', FTSHARE_SOURCE_ID) } : undefined
   return <section role="status" aria-label={t(key+'label')} data-ftshare-limit={notice.kind} data-ftshare-auth={notice.authMode} className="chat-output-card flex items-start gap-3 px-3.5 py-3">
     <IconAlertCircle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
     {/* 文字与按钮同在一个可换行的行里：放不下时按钮整组换到文字下方，与文字左对齐 */}

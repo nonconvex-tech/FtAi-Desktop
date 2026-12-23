@@ -6,6 +6,7 @@ import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { useShell } from "@/composables/react/useShell";
 import { logger } from "@/lib/logger";
 import { cn } from "@/lib/utils";
+import { settingsDetailOf } from "@/lib/shell-place";
 import type { MemoryTarget } from "@/services/auto-memory.service";
 import type { BaseStyle, Personalization, TraitLevel } from "@/services/personalization.service";
 import type { ReactPersonalization } from "@/stores/react/personalization";
@@ -41,7 +42,7 @@ export function PersonalizationSettings() {
   const app = useApplication(),
     personalization = app.personalization!,
     shell = useShell(),
-    detail = useStore(shell.store, (state) => state.settingsDetail);
+    detail = useStore(shell.store, settingsDetailOf);
   if (detail === PERSONALIZATION_DETAILS.instructions)
     return <InstructionsEditor model={personalization} onBack={() => shell.setSettingsDetail(null)} />;
   if (detail === PERSONALIZATION_DETAILS.memories)
