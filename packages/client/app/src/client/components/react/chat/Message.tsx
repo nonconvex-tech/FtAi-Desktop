@@ -13,6 +13,7 @@ import { goalVisibleRounds } from '@/lib/chat-goal'
 import { formatMessageTime } from '@/lib/time'
 import { taskItemStatus } from '@/lib/chat-task'
 import { numberMessageAnnotations, applyMessageAnnotationHighlights, updateMessageAnnotationActiveState, fileSelectionReferences, otherNonMessageReferences } from '@/lib/chat-annotation'
+import { textSegments } from '@/lib/chat-reveal'
 import { useChatFeatures } from './context'
 import { Markdown, type MarkdownStockCards } from './Markdown'
 import { logger } from '@/lib/logger'
@@ -178,9 +179,11 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
   }, [requestedSource, activeAnnotation, references, message.id, element])
   const reveal = useStore(application.quoteSources.store, state => state.request?.messageId === message.id && state.request.sessionId === message.sessionId ? state.request : null)
   useLayoutEffect(() => {
-    if (!reveal?.selection || !element) return
-    // 只在所引段落没画出来时展开过程，不改动读者已经收起的其他部分；用户长消息可能正好截掉所引文字，直接展开。
-    const shown = [...element.querySelectorAll<HTMLElement>('[data-quote-segment-id]')].some(node => node.dataset.quoteSegmentId === reveal.selection!.segmentId)
+    if (!element || !(reveal?.selection || reveal?.match)) return
+    // 只在所引、所搜的段落没画出来时展开过程，不改动读者已经收起的其他部分；用户长消息可能正好截掉那段文字，直接展开。
+    const { selection, match } = reveal
+    const shown = match ? match.textIndex === undefined || textSegments(element, match.textIndex).length > 0
+      : [...element.querySelectorAll<HTMLElement>('[data-quote-segment-id]')].some(node => node.dataset.quoteSegmentId === selection!.segmentId)
     if (!shown) setOpenChoice(true)
     if (message.role === 'user') setExpanded(true)
   }, [reveal, element, message.role])

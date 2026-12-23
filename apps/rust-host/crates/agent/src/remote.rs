@@ -247,6 +247,11 @@ struct ForkParams {
 }
 
 #[derive(Deserialize)]
+struct SearchParams {
+    query: String,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RenameParams {
     session_id: String,
@@ -435,6 +440,7 @@ pub fn plugin(config: EngineConfig) -> PluginSpec {
             crate::prompt::register(engine.registry(), &ctx)?;
             crate::archive::register(&ctx, &engine);
             engine.unload_periodically();
+            engine.start_search_index();
             crate::permissions::register(engine.registry(), &ctx, Arc::downgrade(&engine))?;
             // 通知要等监听者，注册与撤销是同步的：另起任务，没有监听者时什么都不做
             let notifier = ctx.clone();
@@ -734,6 +740,17 @@ fn register(ctx: &Context, engine: Arc<Engine>) -> anyhow::Result<()> {
         }
     })?;
 
+    // 按标题与正文搜没归档的会话：读索引，放到阻塞线程上
+    let e = engine.clone();
+    remote.call(ctx, "session.search", move |params: SearchParams| {
+        let engine = e.clone();
+        async move {
+            tokio::task::spawn_blocking(move || engine.search_sessions(&params.query))
+                .await
+                .map_err(RemoteError::internal)
+        }
+    })?;
+
     let e = engine.clone();
     remote.call(ctx, "session.rename", move |params: RenameParams| {
         let engine = e.clone();
@@ -1023,6 +1040,7 @@ fn register(ctx: &Context, engine: Arc<Engine>) -> anyhow::Result<()> {
         "session.compact",
         "session.fork",
         "session.rename",
+        "session.search",
         "session.selectModel",
         "models.catalog",
         "models.watch",

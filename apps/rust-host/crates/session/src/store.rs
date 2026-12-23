@@ -3,8 +3,8 @@
 //! 写入的耐久性照 0.12：新会话在第一次追加时才落盘，先写临时文件、fsync，再以不覆盖的方式链接到正式文件名；
 //! 之后每批事件压成一帧追加并 fsync，失败时截回原长度。写句柄持有会话的写锁（lock.rs）。
 
-use std::fs::OpenOptions;
-use std::io::Write;
+use std::fs::{File, OpenOptions};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -59,6 +59,66 @@ pub struct Scanned {
     pub stamp: Stamp,
 }
 
+/// 逐行读一个会话日志，不把整个文件解进内存、也不解析事件：只要其中几类事件的一方（正文搜索的索引）按
+/// [`crate::format::line_kind`] 先挑出要的行再解析，占大头的工具结果与流式记录只解压、不建对象。
+pub struct LogLines {
+    header: Header,
+    reader: BufReader<zstd::stream::read::Decoder<'static, BufReader<File>>>,
+    line: Vec<u8>,
+    read: u64,
+}
+
+impl LogLines {
+    /// 打开日志、读出会话头；读不出或格式不支持时报错。
+    pub fn open(log: &Path) -> anyhow::Result<LogLines> {
+        let mut reader = BufReader::new(zstd::stream::read::Decoder::new(File::open(log)?)?);
+        let mut line = Vec::new();
+        anyhow::ensure!(read_line(&mut reader, &mut line), "empty session file");
+        let header: Header = serde_json::from_slice(&line)?;
+        ensure_supported(&header)?;
+        Ok(LogLines {
+            header,
+            reader,
+            line,
+            read: 0,
+        })
+    }
+
+    pub fn header(&self) -> &Header {
+        &self.header
+    }
+
+    /// 已经读出的事件行数，也就是下一行的 seq。
+    pub fn next_seq(&self) -> u64 {
+        self.read
+    }
+
+    /// 下一个完整的事件行（不含换行）；读完，或读到残缺的尾部时为 None。
+    pub fn next_line(&mut self) -> Option<&str> {
+        if !read_line(&mut self.reader, &mut self.line) {
+            return None;
+        }
+        let line = std::str::from_utf8(&self.line).ok()?;
+        self.read += 1;
+        Some(line)
+    }
+}
+
+/// 读一整行到 `line`（去掉换行）；没有完整的一行时返回 false（写到一半的帧解压会出错，当作到此为止，同 [`container::decode`]）。
+fn read_line(reader: &mut impl BufRead, line: &mut Vec<u8>) -> bool {
+    line.clear();
+    reader.read_until(b'\n', line).is_ok() && line.pop() == Some(b'\n')
+}
+
+fn ensure_supported(header: &Header) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        header.version == FORMAT_VERSION,
+        "unsupported session format version {}",
+        header.version
+    );
+    Ok(())
+}
+
 /// 读出的整个会话。
 #[derive(Debug, Clone)]
 pub struct Loaded {
@@ -75,11 +135,7 @@ pub struct SessionStore {
 fn read_header(path: &Path) -> anyhow::Result<Header> {
     let bytes = std::fs::read(path)?;
     let header: Header = serde_json::from_str(&container::decode_first_line(&bytes)?)?;
-    anyhow::ensure!(
-        header.version == FORMAT_VERSION,
-        "unsupported session format version {}",
-        header.version
-    );
+    ensure_supported(&header)?;
     Ok(header)
 }
 
@@ -233,11 +289,7 @@ fn load(path: &Path) -> anyhow::Result<Loaded> {
         .next()
         .ok_or_else(|| anyhow::anyhow!("empty session file {}", path.display()))?;
     let header: Header = serde_json::from_str(&header_line)?;
-    anyhow::ensure!(
-        header.version == FORMAT_VERSION,
-        "unsupported session format version {}",
-        header.version
-    );
+    ensure_supported(&header)?;
     let mut events = Vec::new();
     for (index, line) in lines.enumerate() {
         let event = Event::from_line(&line)?;

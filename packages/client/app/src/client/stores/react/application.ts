@@ -62,6 +62,7 @@ import { createSideChats, type ReactSideChats } from './side-chats'
 import { createWorktrees, type WorktreeServices } from './worktrees'
 import { createWorkbench, type WorkbenchServices } from './workbench'
 import { createChatNavigation } from './chat-navigation'
+import { createSessionSearch } from './session-search'
 import { createStockCards, type StockCardServices } from './stock-cards'
 import { createHostCommands } from './host-commands'
 import type { CommandService } from '@/services/command.service'
@@ -115,7 +116,7 @@ export interface ApplicationServices {
   auth: Pick<AuthService, 'onAccountChanged'>
   provider: Pick<ProviderService, 'onCatalogChanged' | 'onDeviceCatalogs' | 'listCustomProviders'>
   project: Pick<ProjectService, 'onCatalogChanged'>
-  session: Pick<SessionService, 'create' | 'onCatalogChanged' | 'selectModel' | 'setPermissionMode' | 'setWebSearchEnabled' | 'setDataSourceSelections' | 'rename' | 'pin' | 'unpin' | 'archive' | 'unarchive' | 'delete' | 'markRead' | 'markUnread'>
+  session: Pick<SessionService, 'create' | 'onCatalogChanged' | 'search' | 'selectModel' | 'setPermissionMode' | 'setWebSearchEnabled' | 'setDataSourceSelections' | 'rename' | 'pin' | 'unpin' | 'archive' | 'unarchive' | 'delete' | 'markRead' | 'markUnread'>
   chat: Pick<ChatService, 'onInteractionRequest' | 'onInteractionResolved' | 'respondApproval' | 'answerQuestion' | 'streamMessage' | 'streamCompact' | 'submitFollowUp' | 'updateQueuedPrompt' | 'forkSession' | 'forkSideChat' | 'fileAttachmentPath'> & ChatReadService
   browser: Parameters<typeof createBrowserTools>[0]
   stockCards: StockCardServices
@@ -526,6 +527,8 @@ export function createApplication(services: ApplicationServices) {
   lifetime.add(() => threads.dispose())
   lifetime.add(() => sideChats.dispose())
   lifetime.add(() => chatNavigation.dispose())
+  const sessionSearch = createSessionSearch(services.session)
+  lifetime.add(() => sessionSearch.dispose())
   lifetime.add(store.subscribe(() => chatNavigation.routeNotification()))
   lifetime.add(browserRuntime.store.subscribe((state, before) => {
     for (const id of state.panels) if (!before.panels.has(id)) { sideChats.activateResource(sideChats.sourceOf(id) ?? id, id); subAgents.close() }
@@ -839,7 +842,7 @@ export function createApplication(services: ApplicationServices) {
     return () => { if (get() === value) { set(undefined); after?.() } }
   }
   return {
-    activity, remoteDevices, startServerSetup, serverSetup, autoArchive, accountFlow, worktreeSettings, importSettings, storageSettings, dataSourcesSettings, ftshareMigration, modelsSettings, networkSettings, personalSettings, personalization, automations, capabilityLinks, capabilities, pluginManagement, credentialAccess, pluginTrust, agentPresets, featureAvailability, hostCommands, browserSettings, workbench, worktrees, store, identity, catalogs, interactions, browserTools, foundation, workspace, chat, content, composer, mcpApps, browserRuntime, agentView, sending, goals, stockCards, subAgents, sessionOperations, replacements, threads, quoteSources, sideChats, chatNavigation, relatedSessionIds, browserPanelSession, mcpPanelSession, isSessionVisible, ready, fail,
+    activity, remoteDevices, startServerSetup, serverSetup, autoArchive, accountFlow, worktreeSettings, importSettings, storageSettings, dataSourcesSettings, ftshareMigration, modelsSettings, networkSettings, personalSettings, personalization, automations, capabilityLinks, capabilities, pluginManagement, credentialAccess, pluginTrust, agentPresets, featureAvailability, hostCommands, browserSettings, workbench, worktrees, store, identity, catalogs, interactions, browserTools, foundation, workspace, chat, content, composer, mcpApps, browserRuntime, agentView, sending, goals, stockCards, subAgents, sessionOperations, replacements, threads, quoteSources, sideChats, chatNavigation, sessionSearch, relatedSessionIds, browserPanelSession, mcpPanelSession, isSessionVisible, ready, fail,
     attachPanelTransfer(handler: NonNullable<typeof panelTransfer>) { return attachHook(() => panelTransfer, value => { panelTransfer = value }, handler) },
     attachPanelVisibility(provider: (id: string) => boolean) { return attachHook(() => panelVisibility, value => { panelVisibility = value }, provider) },
     attachMainSession(provider: () => string | null) { return attachHook(() => mainSessionProvider, value => { mainSessionProvider = value }, provider, mainSessionChanged) },

@@ -34,6 +34,8 @@ export type ChatStreamEvent =
   | { type: "text-delta"; delta: string; itemId?: string; phase?: MessagePhase }
   /** agentMessage 完成时才拿到阶段标记（started 时可能还没有），补写到对应正文块。 */
   | { type: "text-phase"; itemId: string; phase: MessagePhase }
+  /** 一段正文落盘了，`seq` 是它在会话日志里的位置：流式时的 `itemId` 按那次模型调用编，与历史还原的不同，靠它对上同一段。 */
+  | { type: "text-settled"; itemId: string; seq: number }
   | { type: "reasoning-delta"; itemId: string; delta: string; startedAt?: number }
   /** 流式活性心跳：收到 `block-start` 或无可见卡片的流式增量时刷新活跃时间；`reasoning` 表示已进入无明文思考阶段。 */
   | { type: "stream-activity"; kind: "stream" | "reasoning"; startedAt?: number }

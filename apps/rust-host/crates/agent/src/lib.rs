@@ -1,5 +1,5 @@
 //! Agent 核心：一轮对话的循环、模型请求、工具调用与审批、文件服务与文件工具（fs）、文件搜索（search）、命令（shell）与
-//! 后台任务（jobs）、超长结果的溢出存储（spill）、附件存储（attachments）与文件上传（uploads）、提问、待办清单（todo）、Orchestrator 模式（orchestrator）、Goal 与它的轮次（goal）、会话标题（title）、会话分叉（fork）、委派、工作目录与交付文件（present），会话按 v4 格式落盘，会话目录（catalog），归档的会话（archive）；对界面
+//! 后台任务（jobs）、超长结果的溢出存储（spill）、附件存储（attachments）与文件上传（uploads）、提问、待办清单（todo）、Orchestrator 模式（orchestrator）、Goal 与它的轮次（goal）、会话标题（title）、会话分叉（fork）、委派、工作目录与交付文件（present），会话按 v4 格式落盘，会话目录（catalog）与正文搜索（session_search），归档的会话（archive）；对界面
 //! 提供会话与对话组的方法（remote.rs）。
 
 pub mod approval;
@@ -38,6 +38,7 @@ pub mod registry;
 pub mod remote;
 pub mod sandbox;
 pub mod search;
+pub mod session_search;
 pub mod shell;
 pub mod spill;
 pub mod subagent;

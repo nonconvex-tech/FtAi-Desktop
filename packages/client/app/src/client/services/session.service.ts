@@ -1,4 +1,5 @@
 import type { ActiveChatReasoningEffort, DataSourceSelection, PermissionMode, SessionApp, SessionContextUsage, SessionReadState } from "@/types"
+import type { SessionSearchResult } from "@/types/host/session-search"
 import type { UnlistenFn } from "@/lib/ipc"
 
 /** 宿主上的一个会话：侧栏与输入框要的元数据，都取自宿主的会话列表、工作区登记与会话投影。 */
@@ -74,6 +75,11 @@ export interface SessionService {
    * `agentPreset` 是新会话的 Agent 预设，不给时用默认的；远程设备上的会话不收。
    */
   create(sessionId: string, projectId: string | null, device?: string, agentPreset?: string): Promise<void>
+  /**
+   * 按标题与正文搜没归档的会话，本机与连着的远程设备一起搜。每有一处返回就以到目前为止的全部结果回调一次，本机的不等远程的；
+   * 远程设备断开、出错或版本太旧时就当没有结果。本机搜不了时同样回调空结果。都返回或 `signal` 中止后兑现，不拒绝。
+   */
+  search(query: string, onResult: (result: SessionSearchResult) => void, signal: AbortSignal): Promise<void>
   rename(sessionId: string, title: string): Promise<void>
   /** 归档；会话正在运行时先停下它。 */
   archive(sessionId: string): Promise<void>

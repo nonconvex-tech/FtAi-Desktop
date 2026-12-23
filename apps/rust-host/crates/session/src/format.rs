@@ -191,6 +191,13 @@ impl Event {
     }
 }
 
+/// 一行事件的类型，不解析整行：两个宿主都把 `type` 写在行首。写法不同（如手工改过）时为 None，由调用方照常解析。
+pub fn line_kind(line: &str) -> Option<&str> {
+    let rest = line.strip_prefix(r#"{"type":""#)?;
+    let kind = &rest[..rest.find('"')?];
+    (!kind.contains('\\')).then_some(kind)
+}
+
 /// `sourceEventSeqs` 的存储编码：严格递增时，长度不少于 3 的连续段写成 `[起, 止]`，其余照写（同 0.12）。
 pub fn encode_ranges(seqs: &[u64]) -> Value {
     let increasing = seqs.windows(2).all(|pair| pair[0] < pair[1]);
@@ -271,6 +278,14 @@ mod tests {
         let parsed: Header = serde_json::from_str(r#"{"type":"session","version":4,"id":"s","createdAt":1,"isSeeded":true,"parentSession":"p","delegationDepth":0}"#).unwrap();
         assert!(parsed.is_seeded);
         assert!(serde_json::from_str::<Header>(r#"{"type":"session","version":4,"id":"s","createdAt":1,"isSeeded":false,"delegationDepth":0,"sandboxMode":"x"}"#).is_err());
+    }
+
+    #[test]
+    fn line_kind_reads_the_type_without_parsing_the_row() {
+        let line = Event::new("user/message", json!({ "type": "x" })).to_line();
+        assert_eq!(line_kind(&line), Some("user/message"));
+        assert_eq!(line_kind(r#"{"seq":0,"type":"user/message"}"#), None);
+        assert_eq!(line_kind(r#"{"type":"a\"b"}"#), None);
     }
 
     #[test]

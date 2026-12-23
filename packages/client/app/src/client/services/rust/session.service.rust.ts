@@ -13,12 +13,14 @@
 import { ProjectNameConflictError, type ProjectCatalog, type ProjectService } from "@/services/project.service";
 import type { HostSession, SessionCatalog, SessionService } from "@/services/session.service";
 import { readStateOf, toHostProject, workspaceMembership } from "./session-catalog";
+import { logger } from "@/lib/logger";
+import type { SessionSearchHit, SessionSearchResult } from "@/types/host/session-search";
 import { presetOfMode } from "./permission-presets";
 import type { CatalogSession, CatalogSnapshot, PermissionPresetParams, SelectModelParams, SessionRun, WorkspaceSnapshot, WorkspaceView } from "./protocol";
 import { RustHostError, rustRequest, rustWatch } from "./rust-client";
 import { onSideChatsChanged, sideChatIndex } from "./side-chats.rust";
 import { placeProject, placeSession } from "./placement";
-import { onEachDevice } from "./remote-devices";
+import { devicesSupporting, onEachDevice } from "./remote-devices";
 
 let latest: CatalogSnapshot | undefined;
 let workspaces: WorkspaceSnapshot | undefined;
@@ -194,6 +196,8 @@ export function sessionCwd(sessionId: string): string | undefined {
   return listedSession(sessionId)?.cwd;
 }
 
+const SEARCH_METHOD = "session.search";
+
 export const sessionServiceRust: SessionService = {
   onCatalogChanged(handler) {
     sessionHandlers.add(handler);
@@ -210,6 +214,24 @@ export const sessionServiceRust: SessionService = {
     // 预设是本机的：远程设备上的会话用那台设备的默认预设
     const preset = device === undefined && agentPreset !== undefined ? { agentPreset } : {};
     await rustRequest("session.create", { sessionId, ...(projectId !== null ? { projectId } : {}), ...preset }, undefined, device);
+  },
+
+  async search(query, onResult, signal) {
+    const hits: SessionSearchHit[] = [];
+    let indexing = false;
+    const searchOn = async (device?: string): Promise<void> => {
+      try {
+        const result = await rustRequest<SessionSearchResult>(SEARCH_METHOD, { query }, signal, device);
+        hits.push(...result.hits);
+        indexing ||= result.indexing;
+      } catch (error) {
+        // 远程设备断开是常事，不记；本机的只记错误码，不记搜索词
+        if (device !== undefined) return;
+        if (!signal.aborted) logger.warn("[RustHost] 会话搜索失败", { code: error instanceof RustHostError ? error.code : "unknown" });
+      }
+      if (!signal.aborted) onResult({ hits: [...hits], indexing });
+    };
+    await Promise.all([searchOn(), ...devicesSupporting(SEARCH_METHOD).map(searchOn)]);
   },
 
   async rename(sessionId, title) {

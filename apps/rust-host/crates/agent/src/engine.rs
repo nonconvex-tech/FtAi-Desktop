@@ -41,6 +41,7 @@ use crate::interactions::Interactions;
 use crate::permissions::{Permissions, SandboxMode};
 use crate::projection::{MessageProjections, Projected};
 use crate::registry::ToolRegistry;
+use crate::session_search::SessionSearchResult;
 
 /// `session.follow` 的推送。
 #[derive(Debug, Clone, Serialize)]
@@ -1604,6 +1605,22 @@ impl Engine {
         self.catalog.changed();
     }
 
+    /// 开始在后台建、跟进正文搜索的索引（见 crate::session_search）。
+    pub(crate) fn start_search_index(&self) {
+        self.catalog.search.start(&self.data_home);
+    }
+
+    /// 按标题与正文搜没归档的会话。读索引，不要在异步任务里直接调。
+    pub fn search_sessions(&self, query: &str) -> SessionSearchResult {
+        let archived = self
+            .ctx
+            .get(SESSION_WORKSPACES)
+            .map(|workspaces| workspaces.archived_session_ids().into_iter().collect())
+            .unwrap_or_default();
+        let sessions = self.catalog.searchable(&self.store, &archived);
+        self.catalog.search.search(query, &sessions)
+    }
+
     pub fn watch_catalog(&self) -> mpsc::UnboundedReceiver<()> {
         self.catalog.watch()
     }
@@ -2393,6 +2410,7 @@ impl Engine {
         .map_err(RemoteError::internal)?
         .map_err(RemoteError::internal)?;
 
+        self.catalog.search.removed(target_ids.clone());
         // 删盘完成后再通知目录刷新，避免订阅者在删盘前从磁盘读回过期行；随后通知各插件清理登记与附属存储。
         self.catalog.changed();
         self.ctx.emit::<SessionDeleted>(target_ids).await;

@@ -114,6 +114,7 @@
 
 - 读写冻结的会话格式 v4（持久事件、插件记录与投影快照），兼容读取 0.12 写出的会话（2026-11-18 起不再支持降级回装 0.12.5）。
 - macOS / Linux 对 `session.lock` 加 `flock`，Windows 使用命名信号量 `Local\dsh-session-lock-` 做写锁隔离。
+- **正文搜索（`crates/agent/src/session_search/`）**：`session.search` 查派生的 SQLite FTS5 索引 `$FTAI_HOST_HOME/search-index.sqlite`，只收用户发出的消息（含附件名）与助手正文，标题取自内存里的会话目录。独立线程在启动后台补齐、之后随记随收；索引损坏或版本不同时删掉重建，不影响会话。
 - 仅发送时取写句柄；宿主异常退出留下的未闭合轮次在取写句柄时补写闭合事件，只读查看时仅在推给界面的事件流中补齐，不写盘、不占锁。
 - `$FTAI_HOST_HOME`（默认 `~/.ftai/harness`）下统一存放设置、凭据引用、MCP/Skill 开关、定时任务，以及插件配置所在的 profile 补丁层 `profiles/ftai/cordis.patch.yml`（与 0.12 共用这个文件，`crates/profile`）。
 

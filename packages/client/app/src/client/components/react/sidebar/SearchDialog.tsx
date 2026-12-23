@@ -3,6 +3,7 @@ import { useStore } from 'zustand'
 import { IconSearch, IconX, IconZoomCancel } from '@tabler/icons-react'
 import * as DialogPrimitive from '@radix-ui/react-dialog'
 import { comboFromEvent } from '@/lib/keybinding-utils'
+import { focusSnippet, mergeSearchRows, searchTerms, termRanges, type SessionSearchContent } from '@/lib/session-search'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import type { ReactApplication } from '@/stores/react/application'
 import type { ReactShell } from '@/stores/react/shell'
@@ -12,6 +13,7 @@ import { EscapeLayer } from '../ui/EscapeLayer'
 import { Button } from '../ui/Button'
 import { EmptyState } from '../ui/EmptyState'
 import { ScrollArea } from '../ui/ScrollArea'
+import { Spinner } from '../ui/Spinner'
 import { ShortcutHint } from '../common/ShortcutHint'
 import { DeviceTag } from './SidebarParts'
 
@@ -19,27 +21,22 @@ const SEARCH_PAGE_SIZE = 50
 // Mod+1…Mod+9 直达前九条结果；提示与按键处理共用此数。
 const QUICK_PICK_COUNT = 9
 
-function Highlight({ title, query }: { title: string; query: string }) {
-  const needle = query.trim().toLowerCase()
-  if (!needle) return <>{title}</>
-  const lower = title.toLowerCase()
+function Highlight({ text, terms }: { text: string; terms: readonly string[] }) {
   const parts = []
   let cursor = 0
-  for (;;) {
-    const index = lower.indexOf(needle, cursor)
-    if (index < 0) break
+  for (const [start, end] of termRanges(text, terms)) {
     parts.push(
-      title.slice(cursor, index),
-      <mark key={index} className="bg-transparent font-semibold text-primary">
-        {title.slice(index, index + needle.length)}
+      text.slice(cursor, start),
+      <mark key={start} className="bg-transparent font-semibold text-primary">
+        {text.slice(start, end)}
       </mark>
     )
-    cursor = index + needle.length
+    cursor = end
   }
   return (
     <>
       {parts}
-      {title.slice(cursor)}
+      {text.slice(cursor)}
     </>
   )
 }
@@ -49,7 +46,8 @@ const SearchResultRow = memo(function SearchResultRow({
   index,
   listId,
   title,
-  query,
+  content,
+  terms,
   projectName,
   device,
   isActive,
@@ -60,13 +58,15 @@ const SearchResultRow = memo(function SearchResultRow({
   index: number
   listId: string
   title: string
-  query: string
+  content: SessionSearchContent | undefined
+  terms: readonly string[]
   projectName: string | undefined
   device: string | undefined
   isActive: boolean
   onHover(index: number): void
   onChoose(id: string): void
 }) {
+  const { t } = useCoreMessages()
   return (
     <button
       id={`${listId}-${id}`}
@@ -77,8 +77,19 @@ const SearchResultRow = memo(function SearchResultRow({
       onMouseEnter={() => onHover(index)}
       onClick={() => onChoose(id)}
     >
-      <span className="min-w-0 flex-1 truncate font-medium text-foreground">
-        <Highlight title={title} query={query} />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-medium text-foreground">
+          <Highlight text={title} terms={terms} />
+        </span>
+        {/* 命中在对话内容里：补一行片段，点开后滚到这条消息 */}
+        {content && (
+          <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+            <span className="mr-1.5 text-tertiary">
+              {t(content.role === 'user' ? 'sidebar.searchRoleUser' : 'sidebar.searchRoleAssistant')}
+            </span>
+            <Highlight text={focusSnippet(content.snippet, terms)} terms={terms} />
+          </span>
+        )}
       </span>
       {projectName && (
         <span className="ml-auto max-w-36 shrink-0 truncate text-right text-xs text-muted-foreground">
@@ -108,14 +119,18 @@ function SearchDialogBody({ app, shell }: { app: ReactApplication; shell: ReactS
     () => app.workspace.visibleIds(sessions, ids),
     [app, sessions, ids]
   )
-  const needle = query.trim().toLowerCase()
-  const results = useMemo(() => {
-    if (!needle) return visibleIds
-    return visibleIds.filter((id) => {
-      const session = sessions.get(id)
-      return session ? session.title.toLowerCase().includes(needle) : false
-    })
-  }, [visibleIds, sessions, needle])
+  const search = app.sessionSearch
+  const wanted = query.trim()
+  const hits = useStore(search.store, (state) => state.hits),
+    pending = useStore(search.store, (state) => state.query !== wanted),
+    indexing = useStore(search.store, (state) => state.indexing)
+  useEffect(() => search.search(wanted), [search, wanted])
+  useEffect(() => () => search.search(''), [search])
+  const terms = useMemo(() => searchTerms(query), [query])
+  const results = useMemo(
+    () => mergeSearchRows(visibleIds, (id) => sessions.get(id), terms, hits, pending),
+    [visibleIds, sessions, terms, hits, pending]
+  )
   const [active, setActive] = useState(0),
     [renderLimit, setRenderLimit] = useState(SEARCH_PAGE_SIZE),
     input = useRef<HTMLInputElement>(null),
@@ -123,7 +138,7 @@ function SearchDialogBody({ app, shell }: { app: ReactApplication; shell: ReactS
     returnFocus = useRef<HTMLElement | null>(null),
     listId = useId()
   const activeIndex = results.length ? Math.min(active, results.length - 1) : -1
-  const activeId = activeIndex >= 0 ? results[activeIndex] : undefined
+  const activeId = activeIndex >= 0 ? results[activeIndex]!.id : undefined
   const effectiveLimit = Math.min(results.length, Math.max(renderLimit, activeIndex + 1))
   const renderedResults = useMemo(
     () => results.slice(0, effectiveLimit),
@@ -139,12 +154,14 @@ function SearchDialogBody({ app, shell }: { app: ReactApplication; shell: ReactS
   }, [activeId, listId])
   const choose = useCallback(
     (id: string) => {
-      if (app.chatNavigation.openSession(id)) {
+      const content = results.find((row) => row.id === id)?.content
+      const target = content && { messageSeq: content.messageSeq, role: content.role, terms }
+      if (app.chatNavigation.openSession(id, { target })) {
         selected.current = true
         sidebar.closeSearch()
       }
     },
-    [app, sidebar]
+    [app, sidebar, results, terms]
   )
   return (
     <EscapeLayer>
@@ -176,7 +193,7 @@ function SearchDialogBody({ app, shell }: { app: ReactApplication; shell: ReactS
               if (event.nativeEvent.isComposing || event.repeat) return
               const match = /^mod\+(\d)$/.exec(comboFromEvent(event.nativeEvent) ?? ''),
                 position = match ? Number(match[1]) : 0,
-                id = position >= 1 && position <= QUICK_PICK_COUNT ? results[position - 1] : undefined
+                id = position >= 1 && position <= QUICK_PICK_COUNT ? results[position - 1]?.id : undefined
               if (id) {
                 event.preventDefault()
                 event.stopPropagation()
@@ -241,9 +258,17 @@ function SearchDialogBody({ app, shell }: { app: ReactApplication; shell: ReactS
                 </Button>
               )}
             </div>
-            {!!results.length && (
-              <div className="flex h-8 items-end px-4 pb-1 text-xs font-medium text-muted-foreground">
-                {t(query.trim() ? 'sidebar.searchResults' : 'sidebar.recentChats')}
+            {(!!results.length || indexing) && (
+              <div className="flex h-8 items-end justify-between gap-3 px-4 pb-1 text-xs font-medium text-muted-foreground">
+                <span className="shrink-0">
+                  {t(terms.length ? 'sidebar.searchResults' : 'sidebar.recentChats')}
+                </span>
+                {indexing && (
+                  <span role="status" className="flex min-w-0 items-center gap-1.5 font-normal">
+                    <Spinner />
+                    <span className="truncate">{t('sidebar.searchIndexing')}</span>
+                  </span>
+                )}
               </div>
             )}
             {/* 覆盖式滚动条；面板是 grid，滚动区作为网格项被拉伸到确定高度，视口的 h-full 才能滚动。 */}
@@ -259,7 +284,7 @@ function SearchDialogBody({ app, shell }: { app: ReactApplication; shell: ReactS
             >
               {results.length ? (
                 <div id={listId} role="listbox" className="px-1.5 pb-1.5">
-                  {renderedResults.map((id, index) => {
+                  {renderedResults.map(({ id, content }, index) => {
                     const session = sessions.get(id)!
                     const projectName = session.projectId
                       ? projectMap.get(session.projectId)?.name
@@ -271,7 +296,8 @@ function SearchDialogBody({ app, shell }: { app: ReactApplication; shell: ReactS
                         index={index}
                         listId={listId}
                         title={session.title}
-                        query={query}
+                        content={content}
+                        terms={terms}
                         projectName={projectName}
                         device={session.device}
                         isActive={index === activeIndex}
@@ -287,11 +313,14 @@ function SearchDialogBody({ app, shell }: { app: ReactApplication; shell: ReactS
                   role="listbox"
                   className="flex min-h-40 items-center justify-center"
                 >
-                  <EmptyState
-                    icon={<IconZoomCancel />}
-                    title={t(query.trim() ? 'sidebar.noSearchResults' : 'sidebar.noChats')}
-                    description={query.trim() ? t('sidebar.noSearchResultsHint') : undefined}
-                  />
+                  {/* 正文结果还没回来时留白，不先说没有 */}
+                  {!pending && (
+                    <EmptyState
+                      icon={<IconZoomCancel />}
+                      title={t(terms.length ? 'sidebar.noSearchResults' : 'sidebar.noChats')}
+                      description={terms.length ? t('sidebar.noSearchResultsHint') : undefined}
+                    />
+                  )}
                 </div>
               )}
             </ScrollArea>
@@ -325,7 +354,8 @@ function SearchDialogBody({ app, shell }: { app: ReactApplication; shell: ReactS
 }
 
 /**
- * 搜索只过滤宿主目录的标题；焦点留输入框，结果导航不触发发送或终止后台流。
+ * 标题按宿主目录在输入的同时过滤，对话内容由宿主搜（stores/react/session-search.ts），到了再合进来；焦点留输入框，结果导航
+ * 不触发发送或终止后台流。
  * 直接组 Dialog 原语：面板固定在窗口上部、没有开合动画，结果数量变化时输入框不跳动。
  * 关闭态仅订阅 searchOpen，不订阅会话目录、不做排序或过滤。
  */

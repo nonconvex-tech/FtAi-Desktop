@@ -1073,6 +1073,7 @@ export class RunTranslator {
     } else if (text.length > attempt.text.length) {
       events.push({ type: "text-delta", itemId: `text:${attemptId}`, delta: text.slice(attempt.text.length) });
     }
+    if (text) events.push({ type: "text-settled", itemId: `text:${attemptId}`, seq: event.seq });
   }
 
   private durable(event: SessionEvent, events: ChatStreamEvent[]): void {

@@ -4,7 +4,7 @@ import { genId, nowMs } from '@/lib/utils'
 import { markMessageInterrupted } from '@/lib/chat-interruption'
 import {
   appendHandback, appendReasoning, appendSubAgent, appendSubAgentNote, appendTerminalError, appendText, applyToolLifecycle,
-  clearRetryStateOnRecovery, finalizeAssistantMessage, setReasoning, setTextPhase, updateRetryState,
+  clearRetryStateOnRecovery, finalizeAssistantMessage, setReasoning, setTextPhase, setTextSeq, updateRetryState,
 } from '@/lib/chat-stream-blocks'
 import { mergeRestoredHistory } from '../session-history'
 
@@ -180,6 +180,7 @@ export function applyRunEvent(
       }
       case 'text-delta': message.hiddenReasoningStartedAt = undefined; message.content += event.delta; appendText(message.blocks ??= [], event.delta, event.itemId, event.phase); break
       case 'text-phase': setTextPhase(message.blocks ?? [], event.itemId, event.phase); break
+      case 'text-settled': setTextSeq(message.blocks ?? [], event.itemId, event.seq); break
       case 'reasoning-delta': message.hiddenReasoningStartedAt = undefined; message.reasoning = (message.reasoning ?? '') + event.delta; appendReasoning(message.blocks ??= [], event.itemId, event.delta, event.startedAt); break
       case 'reasoning-full': message.hiddenReasoningStartedAt = undefined; if (event.text && !message.reasoning) message.reasoning = event.text; setReasoning(message.blocks ??= [], event.itemId, event.text, event.startedAt, event.endedAt); break
       case 'stream-activity':

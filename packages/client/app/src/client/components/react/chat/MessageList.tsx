@@ -9,6 +9,7 @@ import { useConversationScroll } from '@/composables/react/useConversationScroll
 import { usePausableStore } from '@/composables/react/usePausableStore'
 import { useConversationQuote } from '@/composables/react/useConversationQuote'
 import { useQuoteReveal } from '@/composables/react/useQuoteReveal'
+import { useMessageTarget } from '@/composables/react/useMessageTarget'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { Message } from './Message'
@@ -57,6 +58,7 @@ export const MessageList = memo(function MessageList({ sessionId, mainSessionId,
   const followKey = `${contentKey}:${running}:${pendingSteers}:${bottomInset}`
   // 已安排页复用主对话交互，但不覆盖首页同一会话的滚动位置。
   const { jump, interrupt } = useConversationScroll(host, column, workspace, id, history === 'loaded', contentKey, followKey, lastUser?.id, !mainSessionId, paused)
+  useMessageTarget(application, id, messages, history === 'loaded' && !paused)
   useQuoteReveal(host, jump, application.quoteSources, id)
   // 只订阅编辑态是否存在与跨会话编辑卡片目标 id，不订阅整份 EditState：编辑框打字不再唤醒整个 MessageList。
   const hasEdit = useStore(application.threads.store, state =>
