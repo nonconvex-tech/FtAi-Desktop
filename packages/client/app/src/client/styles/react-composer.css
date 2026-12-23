@@ -174,6 +174,28 @@
   color: var(--muted-foreground);
 }
 
+/* 联想候选行悬浮详情卡：浮在半透明候选列表之上，采用实心表面与清晰描边避免底层候选项文字透出。 */
+.react-composer-suggestion-tooltip {
+  max-width: min(22rem, calc(100vw - 1.5rem));
+  max-height: min(20rem, var(--radix-tooltip-content-available-height, 20rem));
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--settings-card-border);
+  background: var(--settings-card-bg);
+  padding: 0.5rem 0.75rem;
+  color: var(--foreground);
+  line-height: 1.25rem;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: var(--popover-shadow);
+}
+
+.dark .react-composer-suggestion-tooltip {
+  /* 压过 .dark .glass-panel 的半透玻璃底，较候选列表微抬一档，保证深色下边界清晰不融底。 */
+  background: #262626;
+  border-color: rgb(255 255 255 / 14%);
+  color: var(--foreground);
+}
+
 /* `/mcp` 状态面板：只滚列表区，标题栏固定。 */
 .react-mcp-status-panel {
   display: flex;
