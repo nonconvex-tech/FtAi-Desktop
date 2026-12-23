@@ -41,10 +41,9 @@ import {
   classifyUnsupportedPreviewKind,
   prefersNativeOpenTarget,
 } from "@shared/local-media";
-import type { CheckedTextRead } from "@/types/host/files";
 import type { PanelTab } from "@/stores/react/panels";
+import type { OpenFile, OpenFileState } from "@/stores/react/open-files";
 import type { FileTree, ReactWorkbench } from "@/stores/react/workbench";
-import type { FileViewSnapshot } from "@/services/file-viewer.service";
 import type {
   WorkspaceContentSearchResult,
   WorkspaceDirEntry,
@@ -115,7 +114,6 @@ import {
   CodeEditor,
   type CodeEditorHandle,
   type EditorCursorInfo,
-  type EditorManualSaveState,
 } from "./CodeEditor";
 import { CsvPreview } from "./CsvPreview";
 import { DocumentPreview } from "./DocumentPreview";
@@ -182,13 +180,6 @@ function formatLabelForPath(path: string): string {
   return map[ext] ?? ext.toUpperCase();
 }
 
-const INITIAL_MANUAL_SAVE: EditorManualSaveState = {
-  savesOnlyOnPress: false,
-  dirty: false,
-  saving: false,
-  hasConflict: false,
-};
-
 export const FilePanel = memo(function FilePanel({
   tab,
   visible,
@@ -222,14 +213,13 @@ export const FilePanel = memo(function FilePanel({
   );
 
   const [hasBeenVisible, setHasBeenVisible] = useState(visible),
-    [reader, setReader] = useState<ReturnType<ReactWorkbench["file"]> | null>(null),
+    [opened, setOpened] = useState<{ path: string; file: OpenFile } | null>(null),
     [refresh, setRefresh] = useState(0),
     [source, setSource] = useState(false),
     [copiedPath, setCopiedPath] = useState(false),
     // 树内高亮（可以是目录）决定外部打开与新建目标，查看内容跟随文件选择
     [highlight, setHighlight] = useState<string | null>(null),
     [cursorInfo, setCursorInfo] = useState<EditorCursorInfo | null>(null),
-    [manualSave, setManualSave] = useState<EditorManualSaveState>(INITIAL_MANUAL_SAVE),
     [treeSearchRequest, setTreeSearchRequest] = useState<{
       prefix: string;
       seq: number;
@@ -240,18 +230,16 @@ export const FilePanel = memo(function FilePanel({
     if (visible && !hasBeenVisible) setHasBeenVisible(true);
   }, [visible, hasBeenVisible]);
   useEffect(() => {
-    if (!activated) return;
-    const value = workbench.file();
-    setReader(value);
-    return () => value.dispose();
-  }, [workbench, activated]);
+    if (!activated || !tab.path) return;
+    const file = workbench.files.open(tab.path);
+    setOpened({ path: tab.path, file });
+    return () => file.release();
+  }, [workbench, activated, tab.path]);
   useEffect(() => {
-    if (activated && reader) void reader.load(tab.path);
     setHighlight(null);
     setCopiedPath(false);
     setCursorInfo(null);
-    setManualSave(INITIAL_MANUAL_SAVE);
-  }, [activated, reader, tab.path, tab.ownerId, cwd, refresh]);
+  }, [tab.path]);
   // 换文件回到默认视图，刷新与冲突重读保持当前视图。
   useEffect(() => setSource(false), [tab.path]);
   // 表格行与源码行不一一对应，带行号打开 CSV（搜索结果、行号链接）时直接进源码定位。
@@ -329,9 +317,11 @@ export const FilePanel = memo(function FilePanel({
     [app, t],
   );
 
-  const row = useStore(reader?.store ?? emptyFileStore);
-  const snapshot = row.path === tab.path ? row.snapshot : null;
-  const checked = row.path === tab.path ? row.checked : null;
+  const file = opened?.path === tab.path ? opened.file : null;
+  const row = useStore(file?.store ?? emptyFileStore);
+  const snapshot = row.snapshot;
+  // 可编辑的文件取编辑中的文本，预览与复制跟着最新改动；其余取读到的内容
+  const text = row.text ?? snapshot?.text ?? null;
   const document = isDocumentPreviewPath(tab.path),
     markdown = snapshot?.mimeType === "text/markdown" && snapshot.text !== null,
     csvReadOnlyEncoding = Boolean(
@@ -349,24 +339,13 @@ export const FilePanel = memo(function FilePanel({
     revealLabel = t(revealInFileManagerKey()),
     treeLabel = t(treeOpen ? "sidePanel.fileTree.close" : "sidePanel.fileTree.open");
 
-  // 文本在 2 MB 可编辑上限内且有带哈希的快照时可编辑；非 UTF-8 的 CSV 不取快照，只读展示。
-  const editableText = Boolean(
-    snapshot &&
-      snapshot.exists &&
-      snapshot.isFile &&
-      !snapshot.tooLarge &&
-      snapshot.text !== null &&
-      checked &&
-      checked.exists &&
-      !checked.tooLarge &&
-      !checked.binary &&
-      checked.text !== null,
-  );
+  const editableText = row.text !== null;
   // Markdown 与 CSV 默认显示预览，切到源码后才用轻量 CodeMirror 6 编辑器
   const showCodeEditor = editableText && (source || (!markdown && !csv));
-  // 受保护文件或冲突中的修改不会在编辑器卸载时自动写回，切走前须先保存或取消。
+  const dirty = row.text !== row.savedText;
+  // 受保护文件或保存没成功的修改要先保存或取消，才能切到预览。
   const sourceHasPendingEdits =
-    showCodeEditor && manualSave.dirty && (manualSave.savesOnlyOnPress || manualSave.hasConflict);
+    showCodeEditor && dirty && (row.manualSave || row.problem !== null);
   const previewToggle = !(markdown || csvReady)
     ? null
     : source
@@ -386,22 +365,10 @@ export const FilePanel = memo(function FilePanel({
           text: t(editableText ? "sidePanel.file.editAction" : "sidePanel.file.viewSource"),
           Icon: editableText ? IconPencil : IconCode,
         };
-  const isReadOnlyLargeText = Boolean(
-    snapshot &&
-      snapshot.exists &&
-      snapshot.isFile &&
-      !snapshot.tooLarge &&
-      snapshot.text !== null &&
-      checked?.tooLarge,
-  );
-
   const lineCount = useMemo(() => {
     if (cursorInfo) return cursorInfo.lineCount;
-    if (snapshot?.text !== null && snapshot?.text !== undefined) {
-      return snapshot.text.split("\n").length;
-    }
-    return null;
-  }, [cursorInfo, snapshot?.text]);
+    return text === null ? null : text.split("\n").length;
+  }, [cursorInfo, text]);
 
   const unsupportedMessageKey = (() => {
     const kind = classifyUnsupportedPreviewKind(tab.path);
@@ -487,9 +454,9 @@ export const FilePanel = memo(function FilePanel({
                       </span>
                     </div>
                     {showCodeEditor && (
-                      <Badge tone={manualSave.savesOnlyOnPress ? "warning" : "success"}>
+                      <Badge tone={row.manualSave ? "warning" : "success"}>
                         {t(
-                          manualSave.savesOnlyOnPress
+                          row.manualSave
                             ? "sidePanel.file.manualSaveMode"
                             : "sidePanel.file.autoSaveEnabled",
                         )}
@@ -571,22 +538,20 @@ export const FilePanel = memo(function FilePanel({
                 </HoverCardContent>
               </HoverCard>
             )}
-            {/* 仅受保护文件未保存或存在冲突时在文件名旁露一个极轻圆点 */}
-            {showCodeEditor &&
-              ((manualSave.savesOnlyOnPress && manualSave.dirty) ||
-                manualSave.hasConflict) && (
-                <StatusDot tone={manualSave.hasConflict ? "danger" : "info"} />
-              )}
+            {/* 受保护文件未保存或保存没成功时在文件名旁露一个极轻圆点；看预览时编辑器里的横幅不在，也靠它提醒 */}
+            {((row.manualSave && dirty) || row.problem) && (
+              <StatusDot tone={row.problem ? "danger" : "info"} />
+            )}
           </div>
         </ToolbarContent>
         <ToolbarActions>
           {/* 对齐 Claude Desktop：普通文件走 1000ms 静默自动保存、不放保存按钮；仅受保护文件改脏时才出现「取消 / 保存」。 */}
-          {showCodeEditor && manualSave.savesOnlyOnPress && manualSave.dirty && (
+          {showCodeEditor && row.manualSave && dirty && (
             <div className="mr-1 flex items-center gap-1">
               <Button
                 variant="ghost"
                 size="sm"
-                disabled={manualSave.saving}
+                disabled={row.saving}
                 onClick={() => editorRef.current?.discardChanges()}
               >
                 {t("sidePanel.file.cancelEdit")}
@@ -594,10 +559,10 @@ export const FilePanel = memo(function FilePanel({
               <Button
                 variant="default"
                 size="sm"
-                disabled={manualSave.saving}
-                onClick={() => void editorRef.current?.saveNow()}
+                disabled={row.saving}
+                onClick={() => void file?.save()}
               >
-                {manualSave.saving && <Spinner />}
+                {row.saving && <Spinner />}
                 {t("sidePanel.file.saveFile")}
               </Button>
             </div>
@@ -682,18 +647,19 @@ export const FilePanel = memo(function FilePanel({
                   <IconCopy aria-hidden="true" />
                   {t("sidePanel.file.copyPath")}
                 </DropdownMenuItem>
-                {snapshot?.text !== null && snapshot?.text !== undefined && (
-                  <DropdownMenuItem
-                    onSelect={() =>
-                      copyFileContents(editorRef.current?.getText() ?? snapshot.text ?? "")
-                    }
-                  >
+                {text !== null && (
+                  <DropdownMenuItem onSelect={() => copyFileContents(text)}>
                     <IconCopy aria-hidden="true" />
                     {t("sidePanel.file.copyContents")}
                   </DropdownMenuItem>
                 )}
                 {tab.path && (
-                  <DropdownMenuItem onSelect={() => setRefresh((v) => v + 1)}>
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      void file?.load();
+                      setRefresh((v) => v + 1);
+                    }}
+                  >
                     <IconRefresh aria-hidden="true" />
                     {t("sidePanel.file.refresh")}
                   </DropdownMenuItem>
@@ -860,14 +826,14 @@ export const FilePanel = memo(function FilePanel({
                   </ContextMenu>
                 </div>
               </div>
-            ) : snapshot.text !== null ? (
+            ) : text !== null ? (
               markdown && !source ? (
                 <div className="min-h-0 min-w-0 flex-1 overflow-auto">
                   <div className="px-4 py-3">
                     {/* 文件内容里的 stock-card 围栏按代码块显示，不渲染行情卡片 */}
                     <Markdown
                       trusted
-                      source={snapshot.text}
+                      source={text}
                       cwd={tab.path.replace(/[\\/][^\\/]*$/, "")}
                       stockCards={false}
                     />
@@ -877,34 +843,25 @@ export const FilePanel = memo(function FilePanel({
                 <CsvPreview
                   key={tab.path}
                   path={tab.path}
-                  text={snapshot.text}
+                  text={text}
                   visible={visible}
                   onShowSource={() => setSource(true)}
                 />
-              ) : showCodeEditor && checked && checked.text !== null && reader ? (
+              ) : showCodeEditor && file ? (
                 <CodeEditor
                   ref={editorRef}
-                  key={`${tab.path}:${refresh}`}
+                  key={tab.path}
+                  file={file}
                   path={tab.path}
-                  initialText={checked.text}
-                  initialHash={checked.hash}
-                  savesOnlyOnPress={checked.savesOnlyOnPress}
-                  hasReplacementChars={checked.hasReplacementChars}
                   ownerId={tab.ownerId}
                   visible={visible}
                   line={tab.line}
                   revealSeq={tab.revealSeq}
-                  writeChecked={reader.writeChecked}
-                  onSaved={(text, hash, sizeBytes) =>
-                    reader.syncSaved(tab.path, text, hash, sizeBytes)
-                  }
-                  onReload={() => setRefresh((v) => v + 1)}
                   onCursorChange={setCursorInfo}
-                  onManualSaveStateChange={setManualSave}
                 />
               ) : (
                 <>
-                  {isReadOnlyLargeText && (
+                  {row.tooLargeToEdit && (
                     <div className="shrink-0 border-b border-border/60 bg-muted/40 px-3 py-1 text-xs text-muted-foreground">
                       {t("sidePanel.file.readOnlyLarge")}
                     </div>
@@ -919,7 +876,7 @@ export const FilePanel = memo(function FilePanel({
                   <SourceText
                     key={tab.path}
                     path={tab.path}
-                    text={snapshot.text}
+                    text={text}
                     ownerId={tab.ownerId}
                     visible={visible}
                     line={tab.line}
@@ -949,13 +906,19 @@ export const FilePanel = memo(function FilePanel({
   );
 });
 
-// 读取器在 Effect 中取得生命周期，首帧只订阅稳定空源，不在 render 时分配应用资源。
-const emptyFileStore = createStore(() => ({
+// 文件在 Effect 中取得，首帧只订阅稳定空源，不在 render 时分配应用资源。
+const emptyFileStore = createStore<OpenFileState>(() => ({
   path: "",
-  snapshot: null as FileViewSnapshot | null,
-  checked: null as CheckedTextRead | null,
+  snapshot: null,
   loading: false,
   error: false,
+  text: null,
+  savedText: null,
+  manualSave: false,
+  hasReplacementChars: false,
+  tooLargeToEdit: false,
+  saving: false,
+  problem: null,
 }));
 
 type OpenTarget = Awaited<
@@ -1561,11 +1524,10 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
         app.foundation.notices.showNotice("success", t("sidePanel.fileTree.created"));
       } else {
         const parent = parentDirOf(inlineEdit.entry.path, cwd);
-        const moved = await tree.rename(inlineEdit.entry.path, joinDir(parent, name));
+        const { path } = inlineEdit.entry;
+        // 打开着的标签跟到新路径，没保存的改动一起过去
+        await panels.renameFile(path, () => tree.rename(path, joinDir(parent, name)));
         app.foundation.notices.showNotice("success", t("sidePanel.fileTree.renamed"));
-        if (!inlineEdit.entry.isDir && selected === inlineEdit.entry.path) {
-          onSelect(moved);
-        }
       }
       setInlineEdit(null);
     } catch {
@@ -1573,7 +1535,7 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
     } finally {
       setBusyAction(false);
     }
-  }, [inlineEdit, tree, busyAction, app, t, onSelect, cwd, selected]);
+  }, [inlineEdit, tree, busyAction, app, panels, t, onSelect, cwd]);
 
   const confirmTrash = useCallback(async () => {
     if (!trashTarget || !tree || busyAction) return;

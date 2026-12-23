@@ -1,15 +1,11 @@
 import { createStore } from "zustand/vanilla";
-import type {
-  fileViewerService,
-  FileViewSnapshot,
-} from "@/services/file-viewer.service";
+import type { fileViewerService } from "@/services/file-viewer.service";
 import type {
   workspaceFilesService,
   WorkspaceContentSearchResult,
   WorkspaceDirEntry,
   WorkspaceSearchHit,
 } from "@/services/workspace-files.service";
-import type { CheckedTextRead } from "@/types/host/files";
 import type {
   gitService,
   GitChangeEntry,
@@ -45,9 +41,9 @@ import {
   type TurnFileTexts,
 } from "@/lib/turn-changes";
 import { displayExternalFilePath } from "@/lib/path-display";
-import { isDocumentPreviewPath } from "@/lib/document-preview";
 import { logger } from "@/lib/logger";
 import { createLifetime } from "@/lib/lifetime";
+import { createOpenFiles } from "./open-files";
 
 export interface WorkbenchServices {
   files: typeof fileViewerService;
@@ -91,7 +87,7 @@ export type ReviewContents = {
   preview?: { base64: string; mimeType: string };
 };
 
-/** 文件与审阅的 IO 资源归应用实例；组件只持有一份可销毁的读取控制器。 */
+/** 文件与审阅的 IO 资源归应用实例；组件只持有可释放的句柄。 */
 export function createWorkbench(
   services: WorkbenchServices,
   workspace: ReactWorkspace,
@@ -111,8 +107,10 @@ export function createWorkbench(
     string,
     { scope: ChangeScope; commit?: string; branch?: string }
   >();
-  // 记录含未提交审阅/评论编辑态的会话引用计数，供 PanelWorkspace LRU 保活判断（不触发 store 广播）。
+  // 记录正在写审阅评论的会话引用计数，供 PanelWorkspace LRU 保活判断（不触发 store 广播）。
   const editingReviews = new Map<string, number>();
+  const files = createOpenFiles(services.files);
+  lifetime.add(() => files.dispose());
   const resources = new Set<() => void>();
   lifetime.add(() => {
     for (const dispose of [...resources]) dispose();
@@ -133,6 +131,7 @@ export function createWorkbench(
   }
   return {
     store,
+    files,
     services: { launcher: services.launcher },
     selectOpenTarget(kind: 'file' | 'workspace', id: string) {
       if (lifetime.disposed) return
@@ -197,9 +196,6 @@ export function createWorkbench(
     hasReviewEditing(ownerId: string) {
       return (editingReviews.get(ownerId) ?? 0) > 0;
     },
-    file() {
-      return own(createFileReader(services));
-    },
     tree(cwd: string) {
       return own(createFileTree(services.tree, cwd));
     },
@@ -235,78 +231,6 @@ export function createWorkbench(
   };
 }
 export type ReactWorkbench = ReturnType<typeof createWorkbench>;
-
-function createFileReader(services: WorkbenchServices) {
-  const store = createStore(() => ({
-    path: "",
-    snapshot: null as FileViewSnapshot | null,
-    /** 供轻量代码编辑器使用的带哈希快照；二进制/媒体/超限或只读 mock 环境为 null。 */
-    checked: null as CheckedTextRead | null,
-    loading: false,
-    error: false,
-  }));
-  let generation = 0,
-    disposed = false;
-  return {
-    store,
-    async load(path: string) {
-      const token = ++generation;
-      // 同一路径重读（刷新）时旧内容留在屏幕上，只在换文件时清空，避免内容区闪成加载态。
-      store.setState((s) => ({
-        path,
-        snapshot: s.path === path ? s.snapshot : null,
-        checked: s.path === path ? s.checked : null,
-        loading: !!path && !isDocumentPreviewPath(path),
-        error: false,
-      }));
-      if (!path || disposed || isDocumentPreviewPath(path)) return;
-      try {
-        const snapshot = await services.files.read(path);
-        if (disposed || token !== generation) return;
-        let checked: CheckedTextRead | null = null;
-        if (
-          snapshot.exists &&
-          snapshot.isFile &&
-          !snapshot.tooLarge &&
-          snapshot.text !== null &&
-          // 非 UTF-8 的 CSV/TSV 只读展示，避免编辑器按 UTF-8 保存时改写原编码。
-          (!snapshot.textEncoding || snapshot.textEncoding === "utf-8") &&
-          typeof services.files.readChecked === "function"
-        ) {
-          checked = await services.files.readChecked(path).catch(() => null);
-          if (disposed || token !== generation) return;
-        }
-        store.setState({ snapshot, checked, loading: false });
-      } catch (error) {
-        if (!disposed && token === generation) {
-          logger.warn("[react:workbench] file read failed", { path, error });
-          store.setState({ error: true, loading: false });
-        }
-      }
-    },
-    /** 编辑器保存成功后原地同步最新文本、哈希与大小，避免触发整页重载闪烁。 */
-    syncSaved(path: string, text: string, hash: string, sizeBytes: number) {
-      if (disposed) return;
-      store.setState((s) => {
-        if (s.path !== path || !s.snapshot) return s;
-        return {
-          snapshot: { ...s.snapshot, text, sizeBytes },
-          checked: s.checked
-            ? { ...s.checked, text, hash, sizeBytes }
-            : s.checked,
-        };
-      });
-    },
-    writeChecked(path: string, text: string, expectedHash?: string | null) {
-      return services.files.writeChecked(path, text, expectedHash);
-    },
-    dispose() {
-      disposed = true;
-      generation++;
-      store.setState({ snapshot: null, checked: null, loading: false });
-    },
-  };
-}
 
 /** 搜索 token 每个树独立；切工作区/关标签时既中止宿主搜索，也使已回来的 Promise 失效。 */
 function createFileTree(service: WorkbenchServices["tree"], cwd: string) {
@@ -1188,6 +1112,5 @@ function createReview(services: WorkbenchServices, context: ReviewContext) {
     },
   };
 }
-export type FileReader = ReturnType<typeof createFileReader>;
 export type FileTree = ReturnType<typeof createFileTree>;
 export type ReviewController = ReturnType<typeof createReview>;

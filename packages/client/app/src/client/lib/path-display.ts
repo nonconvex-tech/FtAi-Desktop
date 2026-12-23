@@ -28,6 +28,18 @@ export function normalizeAbsolutePath(path: string): string | null {
   return prefix + parts.join("/");
 }
 
+/**
+ * 判断两种写法是否指向同一个文件的键：折叠 `.`、`..` 与重复分隔符；Windows 盘符与 UNC 路径另外不分大小写和斜杠方向。
+ * 认错会把内容写进别的文件，所以只合并确定等价的写法：POSIX 路径里的反斜杠是文件名的一部分，大小写也照原样。
+ * 符号链接等写法看不出来，由宿主写入时的哈希校验兜底。
+ */
+export function filePathKey(path: string): string {
+  const windows = /^(?:[A-Za-z]:[\\/]|[\\/]{2})/.test(path);
+  if (!windows && path.includes("\\")) return path;
+  const normalized = normalizeAbsolutePath(path) ?? path;
+  return windows ? normalized.toLowerCase() : normalized;
+}
+
 function comparablePath(path: string): string {
   const normalized = trimTrailingSlash(normalizeSlashes(path));
   return /^[A-Za-z]:\//.test(normalized) ? normalized.toLowerCase() : normalized;

@@ -7,7 +7,8 @@ import { createLifetime } from '@/lib/lifetime'
 import { genId } from '@/lib/utils'
 import { logger } from '@/lib/logger'
 import { resolveFileReference } from '@/lib/local-file-reference'
-import { resolveSessionWorkspace, isPathWithin } from '@/lib/workspace'
+import { filePathKey } from '@/lib/path-display'
+import { resolveSessionWorkspace, isPathWithin, remapWorktreeCwd } from '@/lib/workspace'
 import { normalizeScopeKey, chatScopeKey, isChatScope, ownerOfScope } from '../side-panel-scope'
 import { adjacentFullViewItem } from '@/lib/workspace-layout'
 import { normalizePanelSnapshot, supportsSidePanel } from '@/lib/panel-tabs'
@@ -23,6 +24,7 @@ import { shownSessionId } from './automations'
 import type { FeatureHost } from './feature-host'
 import type { FeatureRegistration } from './features'
 import type { ReactNavigation } from './navigation'
+import type { SaveProblem, UnsavedReason } from './open-files'
 
 export type PanelTab =
   | { id: string; kind: 'browser'; ownerId: string }
@@ -48,6 +50,13 @@ export interface PanelScopeState {
   /** 审阅面板右侧的改动过滤树开关；与文件目录树独立，默认收起，与文件目录树一致。 */
   reviewTreeOpen: boolean
 }
+/** 关标签前要用户决定的文件：手动保存的可以现在保存，保存没成功的只能放弃或回去处理。 */
+export interface FileClosePrompt {
+  tabId: string
+  path: string
+  reason: 'manual' | SaveProblem['kind']
+}
+export type FileCloseAnswer = 'save' | 'discard' | 'cancel'
 /** SDK 只接收声明过的标签值，注册所有者与代际记录留在核心内部。 */
 export function featureTabValue(tab: FeatureTab): FeatureTab {
   return { id: tab.id, kind: tab.kind, data: tab.data }
@@ -125,6 +134,7 @@ export function createPanels(
     dragging: null as { id: string; scopeKey: string } | null,
     focusRevision: 0,
     closePrompt: [] as string[],
+    fileClosePrompt: null as FileClosePrompt | null,
     skipSideChatConfirmation: saved?.skipSideChatConfirmation ?? false,
     width: 0,
     height: 0,
@@ -142,6 +152,7 @@ export function createPanels(
     // 插件可晚于工作区注册。借助快照项对应的运行时 id 找回相邻位置，未恢复的选中项单独保留。
     snapshotTabIds = new WeakMap<object, string>(),
     deferredSelection = new Map<string, object>()
+  let answerFileClose: ((answer: FileCloseAnswer) => void) | undefined
   let syncing = false,
     dirty = false,
     suppressReveal = false,
@@ -377,6 +388,65 @@ export function createPanels(
       }
     })
   }
+  const sameFile = (a: string, b: string) => filePathKey(a) === filePathKey(b)
+  /**
+   * 这些标签关掉（或换成别的文件）后，第一个会丢掉改动的文件。别的标签还开着同一个文件时改动仍在那里，不算。
+   */
+  function unsavedFile(ids: readonly string[], ignored: readonly string[] = []) {
+    const leaving = new Set(ids), files: Extract<PanelTab, { kind: 'file' }>[] = [], staying: string[] = []
+    for (const scope of store.getState().scopes.values())
+      for (const tab of scope.side) {
+        if (tab.kind !== 'file' || !tab.path) continue
+        if (leaving.has(tab.id)) files.push(tab)
+        else staying.push(tab.path)
+      }
+    for (const tab of files) {
+      if ([...staying, ...ignored].some(path => sameFile(path, tab.path))) continue
+      const reason: UnsavedReason | null = app.workbench?.files.unsaved(tab.path) ?? null
+      if (reason) return { tabId: tab.id, path: tab.path, reason }
+    }
+    return undefined
+  }
+  /** 标签里的改动自己写不进磁盘，要用户决定；这时不能把标签换成别的文件。 */
+  function needsAnswer(id: string) {
+    const reason = unsavedFile([id])?.reason
+    return !!reason && reason !== 'pending'
+  }
+  function askFileClose(prompt: FileClosePrompt) {
+    answerFileClose?.('cancel')
+    store.setState({ fileClosePrompt: prompt })
+    return new Promise<FileCloseAnswer>(resolve => {
+      answerFileClose = answer => {
+        answerFileClose = undefined
+        store.setState({ fileClosePrompt: null })
+        resolve(answer)
+      }
+    })
+  }
+  /**
+   * 关标签前处理没保存的文件：能自动保存的写完，剩下的逐个问。返回 false 时一个标签都不关。
+   * 每一步之后都按最新状态重新判断：等待期间用户可能又输入，「保存」也可能遇到冲突而要换一种问法。
+   */
+  async function settleFiles(ids: readonly string[]) {
+    const files = app.workbench!.files, discarded: string[] = []
+    for (let item = unsavedFile(ids); item; item = unsavedFile(ids, discarded)) {
+      const { tabId, path, reason } = item
+      if (reason === 'pending') {
+        await files.settle(path)
+        continue
+      }
+      const answer = await askFileClose({ tabId, path, reason })
+      if (answer === 'save') await files.save(path)
+      else if (answer === 'discard') discarded.push(path)
+      else {
+        // 回到这个文件，让用户处理
+        if (find(tabId)?.key === store.getState().scopeKey) activate(tabId)
+        return false
+      }
+    }
+    discarded.forEach(files.forget)
+    return !lifetime.disposed
+  }
   function close(ids: readonly string[], confirmed = false) {
     const valid = ids.filter((id) => !!find(id))
     if (
@@ -387,6 +457,12 @@ export function createPanels(
       store.setState({ closePrompt: valid })
       return
     }
+    if (unsavedFile(valid)) {
+      store.setState({ closePrompt: [] })
+      void settleFiles(valid).then(ok => { if (ok) closeNow(valid.filter(id => !!find(id))) })
+    } else closeNow(valid)
+  }
+  function closeNow(valid: readonly string[]) {
     for (const id of valid) {
       const f = find(id)!,
         item = serialize(f.tab)
@@ -569,7 +645,7 @@ export function createPanels(
         const key = host || page.kind === 'chat'
           ? id ? chatScopeKey(id) : null
           : feature && view?.sidePanel ? featureKey(feature.id) : null
-        if (key !== store.getState().scopeKey)
+        if (key !== store.getState().scopeKey) {
           store.setState({
             scopeKey: key,
             fullView: false,
@@ -578,6 +654,8 @@ export function createPanels(
             autoCollapsed: false,
             closePrompt: []
           })
+          answerFileClose?.('cancel')
+        }
         const session = id ? app.workspace.getSession(id) : undefined
         // 等应用整体 ready 再恢复面板作用域，避免启动阶段在 phase='starting' 时提前挂载需要宿主会话的插件标签；
         // 归档会话只读预览也不恢复活跃面板标签，取消归档后再正常恢复。
@@ -952,10 +1030,15 @@ export function createPanels(
     if (key !== store.getState().scopeKey) follow(ownerId)
     if (key !== store.getState().scopeKey) return false
     const scope = store.getState().scopes.get(key) ?? empty()
-    // 链接共用一个预览槽；文件树/菜单入口把槽固定，关闭后的读取由内容控制器作废。
-    const same = scope.side.find(t => t.kind === 'file' && (t.path === path || isPathWithin(t.path, path) && isPathWithin(path, t.path)))
+    // 链接共用一个预览槽；文件树/菜单入口把槽固定。
+    const same = scope.side.find(t => t.kind === 'file' && sameFile(t.path, path))
     if (same?.kind === 'file') path = same.path
-    const slot = same ?? scope.side.find(t => t.kind === 'file' && (preview ? t.preview : t.path === ''))
+    // 槽里的改动先写完再换；写不了的留在原标签，另开一个
+    const slot = same ?? scope.side.find(t => t.kind === 'file' && (preview ? t.preview && !needsAnswer(t.id) : t.path === ''))
+    if (!same && slot?.kind === 'file' && unsavedFile([slot.id])) {
+      void app.workbench.files.settle(slot.path).then(() => openFile(path, ownerId, preview, line))
+      return true
+    }
     const id = slot?.id ?? genId('file:')
     const tab: PanelTab = { id, kind: 'file', ownerId, path, preview: same && same.kind === 'file' ? preview && same.preview : preview, line, revealSeq: (slot?.kind === 'file' ? slot.revealSeq ?? 0 : 0) + 1 }
     if (slot) patchScope(key, { side: scope.side.map(t => t.id === id ? tab : t) })
@@ -969,7 +1052,7 @@ export function createPanels(
     const f = find(id)
     if (!f || f.tab.kind !== 'file' || !path.trim()) return
     const currentTab = f.tab
-    const same = f.scope.side.find(t => t.kind === 'file' && (t.path === path || isPathWithin(t.path, path) && isPathWithin(path, t.path)) && t.id !== id)
+    const same = f.scope.side.find(t => t.kind === 'file' && t.id !== id && sameFile(t.path, path))
     if (same && same.kind === 'file') {
       if (line !== undefined) {
         patchScope(f.key, { side: f.scope.side.map(t => t.id === same.id ? { ...same, line, revealSeq: (same.revealSeq ?? 0) + 1 } : t) })
@@ -977,7 +1060,30 @@ export function createPanels(
       activate(same.id)
       return
     }
+    // 原来的文件先写完再换；写不了的留在原标签，新文件另开一个
+    const unsaved = sameFile(currentTab.path, path) ? undefined : unsavedFile([id])
+    if (unsaved?.reason === 'pending') {
+      void app.workbench!.files.settle(unsaved.path).then(() => updateFile(id, path, line))
+      return
+    }
+    if (unsaved) {
+      add(f.key, { id: genId('file:'), kind: 'file', ownerId: currentTab.ownerId, path, line, revealSeq: 1 }, true, id)
+      return
+    }
     patchScope(f.key, { side: f.scope.side.map(t => t.id === id ? { ...currentTab, path, preview: undefined, line, revealSeq: line !== undefined ? (currentTab.revealSeq ?? 0) + 1 : currentTab.revealSeq } : t) })
+  }
+  /** 改名或移动文件、文件夹：所有会话里开着它（或它下面文件）的标签跟到新路径。 */
+  async function renameFile(from: string, run: () => Promise<string>) {
+    const to = await app.workbench!.files.rename(from, run)
+    if (lifetime.disposed) return
+    for (const [key, scope] of store.getState().scopes) {
+      const side = scope.side.map(tab =>
+        tab.kind === 'file' && tab.path && isPathWithin(from, tab.path)
+          ? { ...tab, path: remapWorktreeCwd(from, to, tab.path) }
+          : tab
+      )
+      if (side.some((tab, index) => tab !== scope.side[index])) patchScope(key, { side })
+    }
   }
   function openReview(ownerId = mainSessionId() ?? '', turnId?: string, path?: string) {
     if (!app.workbench || !ownerId || browserOnly() || lifetime.disposed || app.workspace.getSession(ownerId)?.archived) return false
@@ -1202,7 +1308,8 @@ export function createPanels(
         logger.warn('[react:panels] feature update failed', { featureId, tabId, error })
       }
     },
-    openFile, updateFile, openReview,
+    answerFileClose: (answer: FileCloseAnswer) => answerFileClose?.(answer),
+    openFile, updateFile, renameFile, openReview,
     pinFile(id: string) { const f = find(id); if (f?.tab.kind === 'file') patchScope(f.key, { side: f.scope.side.map(t => t.id === id ? { ...f.tab, preview: undefined } : t) }) },
     toggleTree: (key = store.getState().scopeKey) => toggleFlag(key, 'treeOpen'),
     toggleReviewTree: (key = store.getState().scopeKey) => toggleFlag(key, 'reviewTreeOpen'),
@@ -1213,6 +1320,7 @@ export function createPanels(
       if (lifetime.disposed) return
       persist()
       lifetime.dispose()
+      answerFileClose?.('cancel')
       app.browserRuntime.blockInteraction(false)
       store.setState({
         scopes: new Map(),

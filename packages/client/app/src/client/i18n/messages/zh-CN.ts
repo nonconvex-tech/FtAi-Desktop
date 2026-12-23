@@ -3843,6 +3843,16 @@ const zhCN = {
       overrideChanges: "覆盖",
       saveAnyway: "仍要保存",
       tryAgain: "重试",
+      close: {
+        saveTitle: "是否保存对「{name}」的修改？",
+        unsavedTitle: "「{name}」的修改尚未保存",
+        manual: "此文件不会自动保存。如果不保存，你的修改将丢失。",
+        conflict: "此文件已在磁盘上更改，你的修改未能保存。关闭后，这些修改将丢失。",
+        missing: "此文件已在磁盘上被删除，你的修改未能保存。关闭后，这些修改将丢失。",
+        failed: "无法保存此文件。关闭后，你的修改将丢失。",
+        dontSave: "不保存",
+        closeWithoutSaving: "不保存并关闭",
+      },
       readOnlyLarge: "文件超过 2 MB，以只读模式显示",
       csv: {
         tableLabel: "CSV 表格预览",
