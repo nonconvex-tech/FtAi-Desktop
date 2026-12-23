@@ -3,6 +3,7 @@
  * REPLY_LANGUAGE 决定。工具怎么用写在工具说明里（`tools.ts`），这里只提工具名。
  */
 import type { Ticket, Trigger, UiLocale } from './types.ts'
+import type { SubmoduleSetup } from './git.ts'
 
 const LANGUAGE: Record<UiLocale, string> = { 'zh-CN': 'Simplified Chinese', 'en-US': 'English' }
 
@@ -101,8 +102,8 @@ export function batchInput(candidates: Trigger[], open: Ticket[], repos: Map<str
   ].join('\n')
 }
 
-/** 工单会话的第一条消息。`worktreeError`：建 worktree 失败的报错。 */
-export function ticketBrief(ticket: Ticket, triggers: Trigger[], worktree: Ticket['worktree'], userBranch: string | null, worktreeError: string | null = null): string {
+/** 工单会话的第一条消息。`worktreeError`：建 worktree 失败的报错。`submodules`：工单 worktree 里各子模块挂没挂上 worktree。 */
+export function ticketBrief(ticket: Ticket, triggers: Trigger[], worktree: Ticket['worktree'], userBranch: string | null, worktreeError: string | null = null, submodules: SubmoduleSetup[] = []): string {
   // 建 worktree 失败时会话开在用户的仓库目录里：只请模型说明原因、报卡住了，不在用户的检出里干活
   const setup = worktreeError
     ? [`Creating the worktree for this ticket failed: ${worktreeError}`,
@@ -110,6 +111,13 @@ export function ticketBrief(ticket: Ticket, triggers: Trigger[], worktree: Ticke
     : worktree
     ? [`The work happens in the worktree ${worktree.path} on branch ${worktree.branch}, started from the default branch${worktree.base ? ` ${worktree.base}` : ''}.`,
       `The user's own checkout of this repository, ${ticket.repo}, is on ${userBranch ? `branch ${userBranch}` : 'a detached HEAD'}.`,
+      ...submodules.length ? [
+        'Submodules of this worktree:',
+        ...submodules.map(item => item.error === null
+          ? `- ${item.path}: ready, on branch ${worktree.branch} at the commit this worktree records. Change and commit submodule code there.`
+          : `- ${item.path}: not set up (${item.error}). If the work needs it, report blocked and say why; do not initialize or clone it yourself.`),
+      ] : [],
+      `Do not create branches or worktrees in, or change files of, the user's own checkout ${ticket.repo} or its submodules.`,
       'First run `git fetch` in the worktree. If that fails, report blocked with the output.',
       'Then check whether the goal is already met, before choosing where the work starts.',
       'Then choose where the work starts, before changing anything. Stay on the default branch unless the work belongs elsewhere: the source branch of a merge request or pull request it is about, a branch the events name, or a branch the code you need only exists on (the user\'s branch, for example). To start from that branch, call superagent_switch_base.']

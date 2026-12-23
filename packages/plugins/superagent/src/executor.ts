@@ -18,7 +18,7 @@ import { agentOptions as toOptions, modelOf } from './models.ts'
 import { ENDED, isLive } from './routing.ts'
 import type { HostClient } from './sources/hosting.ts'
 import { state, type Store } from './store.ts'
-import { commitAll, currentBranch, isDirty, pruneWorktrees, removeWorktreeKeepBranch, switchBase, unmergedCommits } from './git.ts'
+import { addSubmoduleWorktrees, commitAll, commitSubmodules, currentBranch, isDirty, pruneWorktrees, removeSubmoduleWorktrees, removeWorktreeKeepBranch, switchBase, unmergedCommits, type SubmoduleSetup } from './git.ts'
 import { RETRY_MS } from './eval.ts'
 import { gitReadTool, handbackTool, outboundGuard, replyOptions, reportTool, sourceOffGuard, switchBaseTool, type ReportInput } from './tools.ts'
 import type { Ticket, TicketStatus, Trigger } from './types.ts'
@@ -157,9 +157,18 @@ export class Executor {
         }
         if (!isLive(this.tickets.get(id)!)) return
       }
+      // 子模块每次发说明前都对一遍（已挂好的跳过）：建好 worktree 后建会话失败、下一轮重来时照样挂上
+      let submodules: SubmoduleSetup[] = []
+      if (ticket.repo && ticket.worktree) {
+        submodules = await addSubmoduleWorktrees(ticket.repo, ticket.worktree.path, ticket.worktree.branch).catch((error: unknown) => {
+          this.home.logger.warn(`superagent: submodule worktrees for ticket ${id} failed: ${String(error)}`)
+          return []
+        })
+        if (!isLive(this.tickets.get(id)!)) return
+      }
       const events = [...ticket.triggerIds, ...ticket.inbox].map(item => triggers.get(item)).filter((item): item is Trigger => item !== undefined)
       // 起点先用默认分支，用户这份仓库在哪个分支一并告诉模型，由它看完事情决定要不要换（superagent_switch_base）
-      text = ticketBrief(ticket, events, ticket.worktree, ticket.repo ? await currentBranch(ticket.repo) : null, worktreeError)
+      text = ticketBrief(ticket, events, ticket.worktree, ticket.repo ? await currentBranch(ticket.repo) : null, worktreeError, submodules)
     } else {
       const events = ticket.inbox.map(item => triggers.get(item)).filter((item): item is Trigger => item !== undefined)
       if (!events.length) {
@@ -478,7 +487,7 @@ export class Executor {
 
   /**
    * 结束时收尾 worktree：没提交的改动先提交到工单分支上；分支上的提交都已应用到其他本地分支（或没有新提交）时连分支一起删，
-   * 否则只删 worktree、分支永远留给用户自己合并或删。失败只记日志、记录留着，下次启动再试。
+   * 否则只删 worktree、分支永远留给用户自己合并或删。子模块按同样的规则先收（`removeSubmoduleWorktrees`）。失败只记日志、记录留着，下次启动再试。
    */
   private async cleanup(ticket: Ticket): Promise<void> {
     const { worktree, repo } = ticket
@@ -486,11 +495,16 @@ export class Executor {
     // 目录已经不在了（被手动删了）：git 读不出它，不处理的话每次启动都重试、报同一条错。让 git 忘掉它（失败不管），清掉记录，分支不动
     if (!existsSync(worktree.path)) {
       await pruneWorktrees(repo).catch(() => {})
+      // 子模块仓库里挂在它下面的 worktree 也一并忘掉（`removeSubmoduleWorktrees` 在外层目录不在时只做这一步）
+      await removeSubmoduleWorktrees(repo, worktree.path, worktree.branch).catch(() => {})
       await this.update(ticket.id, { worktree: null })
       return
     }
     try {
+      // 先提交子模块里的改动，外层提交时再记下子模块的新指针；拆完子模块的 worktree 再拆外层。中途失败记录留着，下次启动重试
+      await commitSubmodules(repo, worktree.path, LEFTOVER_COMMIT)
       if (await isDirty(worktree.path)) await commitAll(worktree.path, LEFTOVER_COMMIT)
+      await removeSubmoduleWorktrees(repo, worktree.path, worktree.branch)
       if (await unmergedCommits(repo, worktree.branch)) await removeWorktreeKeepBranch(repo, worktree.path)
       // 删分支用 -D：已经按上面的标准确认过没有未应用的提交
       else await this.home.ftaiWorktrees.remove(repo, worktree.path, worktree.branch, true)
