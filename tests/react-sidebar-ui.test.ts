@@ -11,6 +11,7 @@ import { ApplicationProvider } from '@/composables/react/useApplication'
 import { TooltipProvider } from '@/components/react/ui/Tooltip'
 import { Sidebar } from '@/components/react/sidebar/Sidebar'
 import { SearchDialog } from '@/components/react/sidebar/SearchDialog'
+import { visibleSessionIds } from '@/lib/sidebar-list'
 import { applicationFixture, hostSession } from './helpers/react-application'
 import { renderFixture } from './helpers/react-render'
 
@@ -150,7 +151,7 @@ it('搜索 Mod+数字仅弹窗生效；输入法回车不选择，关闭后不�
       new KeyboardEvent('keydown', { key: '1', code: 'Digit1', ctrlKey: true, bubbles: true })
     )
   )
-  expect(f.app.workspace.store.getState().currentSessionId).toBe(f.shell.sidebar.store.getState().order[0])
+  expect(f.app.workspace.store.getState().currentSessionId).toBe(visibleSessionIds(f.shell.sidebar.list())[0])
   expect(f.shell.sidebar.store.getState().searchOpen).toBe(false)
 })
 

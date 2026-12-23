@@ -11,6 +11,7 @@ import type { ReactApplication } from './application'
 import type { FeatureHost } from './feature-host'
 import { createWorktreeLaunch, type WorktreeLaunchGit } from './worktree-launch'
 import {
+  IDLE_STATE,
   countsForAttention,
   endedInError,
   isSidebarOrganization,
@@ -24,6 +25,7 @@ import {
   type SidebarOrganization
 } from '@/lib/sidebar-sessions'
 import type { PinnedItemKey } from '@/lib/sidebar-order'
+import { INITIAL_EXPANSION, buildSidebarList, closedAncestors, sessionGroupSources, visibleSessionIds } from '@/lib/sidebar-list'
 
 export interface SidebarServices {
   project: Pick<ProjectService, 'create' | 'rename' | 'remove' | 'reorder'>
@@ -83,8 +85,8 @@ export function createSidebar(
     /** 多选的会话与 Shift 范围的锚点（上次点击的行）。 */
     selection: new Set<string>() as ReadonlySet<string>,
     anchor: null as string | null,
-    /** 侧栏此刻可见的会话行，按显示顺序；由侧栏组件按真实 DOM 发布，快捷键与 Shift 范围按它走。 */
-    order: [] as readonly string[],
+    /** 「展开显示」、展开全部项目与功能分组的开合；重启后回到默认。 */
+    expansion: INITIAL_EXPANSION,
     /**
      * 要滚到的远程设备组（revealDevice）：组件渲染出那一组后滚过去并清掉。滚动要真实 DOM，所以只在这里记下请求；
      * `revision` 让同一台设备的再次定位也能触发。
@@ -259,12 +261,31 @@ export function createSidebar(
     }
     return result
   }
-  /** 快捷键与范围选择用的可见顺序：侧栏没显示（收起）时发布的顺序可能过时，只留仍可见的；一条都没有时按列表的排序。 */
+  /** 侧栏此刻的列表结构，按各 store 的当前值现算。 */
+  function list() {
+    const { sessions, projects, pinnedOrder, currentSessionId } = app.workspace.store.getState(),
+      { organization, attention, attentionKept, collapsed, expansion } = store.getState()
+    const ids = app.workspace.visibleIds(),
+      states = sessionStates(ids)
+    return buildSidebarList({
+      sessions: ids.map((id) => sessions.get(id)!),
+      projects,
+      pinnedOrder,
+      devices: (app.remoteDevices?.store.getState().devices ?? []).map((device) => device.serverId),
+      organization,
+      attention,
+      attentionKept,
+      currentId: currentSessionId,
+      stateOf: (id) => states.get(id) ?? IDLE_STATE,
+      collapsed,
+      expansion,
+      groupSources: sessionGroupSources(features.registry.store.getState().registrations)
+    })
+  }
+  /** 快捷键与范围选择用的可见顺序；分区都收着、一条都看不见时按列表的排序。 */
   function visibleOrder() {
-    const visible = app.workspace.visibleIds(),
-      set = new Set(visible)
-    const order = store.getState().order.filter((id) => set.has(id))
-    return order.length ? order : visible
+    const order = visibleSessionIds(list())
+    return order.length ? order : app.workspace.visibleIds()
   }
   function open(id: string | null | undefined) {
     if (id && active()) app.chatNavigation.openSession(id)
@@ -311,6 +332,11 @@ export function createSidebar(
     store.setState({ dialog: null, selection: new Set(), anchor: null })
     const result = kind === 'archive' ? await app.sessionOperations.archiveMany(dialog.ids) : await app.sessionOperations.deleteMany(dialog.ids)
     return result.failed === 0
+  }
+  function setGroupOpen(key: string, open: boolean) {
+    const { expansion } = store.getState()
+    if (lifetime.disposed || expansion.groups[key] === open) return
+    store.setState({ expansion: { ...expansion, groups: { ...expansion.groups, [key]: open } } })
   }
   function setOrganization(organization: SidebarOrganization) {
     if (lifetime.disposed) return
@@ -432,15 +458,27 @@ export function createSidebar(
       else collapsed.add(key)
       saveCollapsed(collapsed)
     },
-    /** 批量展开折叠键（当前会话自动定位时展开其所属分区与项目，对齐 Codex）。 */
-    ensureOpen(keys: readonly string[]) {
-      if (lifetime.disposed || !keys.length) return
-      const current = store.getState().collapsed
-      if (keys.every((key) => !current.has(key))) return
-      const collapsed = new Set(current)
-      for (const key of keys) collapsed.delete(key)
-      saveCollapsed(collapsed)
+    /** 展开会话所在的分区、项目与功能分组，让它的行露出来（切换当前会话时自动定位，对齐 Codex）；列表里没有它时返回 false。 */
+    expandTo(sessionId: string) {
+      const closed = lifetime.disposed ? null : closedAncestors(list(), sessionId)
+      if (!closed) return false
+      const collapsed = new Set(store.getState().collapsed)
+      for (const fold of closed) {
+        if (fold.kind === 'group') setGroupOpen(fold.key, true)
+        else collapsed.delete(fold.key)
+      }
+      if (collapsed.size !== store.getState().collapsed.size) saveCollapsed(collapsed)
+      return true
     },
+    /** 「展开显示」：这一批再多展示 10 条，`size` 是它的默认条数。 */
+    loadMore(key: string, size: number) {
+      const { expansion } = store.getState()
+      if (!lifetime.disposed) store.setState({ expansion: { ...expansion, limits: { ...expansion.limits, [key]: (expansion.limits[key] ?? size) + 10 } } })
+    },
+    showAllProjects() {
+      if (!lifetime.disposed) store.setState((state) => ({ expansion: { ...state.expansion, allProjects: true } }))
+    },
+    setGroupOpen,
     getScrollTop: () => savedScrollTop,
     setScrollTop(top: number) {
       savedScrollTop = Math.max(0, top)
@@ -729,6 +767,7 @@ export function createSidebar(
       )
     },
     sessionStates,
+    list,
     setOrganization,
     /** 打开或退出「需要处理」视图；退出时忘掉视图里读过的会话。 */
     toggleAttention() {
@@ -743,11 +782,6 @@ export function createSidebar(
     },
     clearRead() {
       if (!lifetime.disposed) store.setState({ attentionKept: new Set() })
-    },
-    setOrder(order: readonly string[]) {
-      const before = store.getState().order
-      if (lifetime.disposed || (order.length === before.length && order.every((id, index) => id === before[index]))) return
-      store.setState({ order })
     },
     /**
      * 多选：`range` 选中锚点到这一行之间的可见行（替换原来的选择），`toggle` 增减这一行；锚点移到这一行。

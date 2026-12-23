@@ -24,6 +24,7 @@ import { ApplicationProvider } from '@/composables/react/useApplication'
 import { TooltipProvider } from '@/components/react/ui/Tooltip'
 import { Sidebar } from '@/components/react/sidebar/Sidebar'
 import { shouldCancelSidebarPointerMove } from '@/components/react/sidebar/SidebarSortable'
+import { visibleSessionIds } from '@/lib/sidebar-list'
 import type { Project, Session } from '@/types'
 import { applicationFixture, hostSession } from './helpers/react-application'
 
@@ -287,7 +288,7 @@ describe('侧边栏置顶混排与项目拖拽集成行为', () => {
     expect(f.pinnedDomKeys()).toEqual(['project:p0', 'session:s1', 'session:s2'])
 
     // 快捷键可见顺序同步跟随混排顺序：先 p0 下的 u1，再 s1，再 s2
-    expect(f.shell.sidebar.store.getState().order).toEqual(['u1', 's1', 's2'])
+    expect(visibleSessionIds(f.shell.sidebar.list())).toEqual(['u1', 's1', 's2'])
 
     // 新置顶一个项目 p1，默认排在置顶区最前，旧混排顺序保留
     await act(async () => {

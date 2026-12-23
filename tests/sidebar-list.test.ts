@@ -1,0 +1,142 @@
+import { describe, expect, it } from 'vitest'
+import {
+  INITIAL_EXPANSION,
+  buildSidebarList,
+  closedAncestors,
+  visibleSessionIds,
+  visibleSlice,
+  type SessionGroupSource,
+  type SidebarListInput
+} from '@/lib/sidebar-list'
+import { IDLE_STATE, type SessionState } from '@/lib/sidebar-sessions'
+import type { Project, Session } from '@/types'
+
+const session = (id: string, fields: Partial<Session> = {}): Session => ({
+  id,
+  title: id,
+  projectId: null,
+  updatedAt: 0,
+  webSearchEnabled: true,
+  ...fields
+})
+const project = (id: string, fields: Partial<Project> = {}): Project => ({ id, name: id, createdAt: 0, updatedAt: 0, ...fields }) as Project
+const many = (count: number, prefix: string, fields: Partial<Session> = {}) =>
+  Array.from({ length: count }, (_, index) => session(`${prefix}${index}`, fields))
+
+function build(input: Partial<Omit<SidebarListInput, 'stateOf'>> & { states?: Record<string, SessionState> }) {
+  const { states = {}, ...rest } = input
+  return buildSidebarList({
+    sessions: [],
+    projects: [],
+    pinnedOrder: [],
+    devices: [],
+    organization: 'project',
+    attention: false,
+    attentionKept: new Set(),
+    currentId: null,
+    collapsed: new Set(),
+    expansion: INITIAL_EXPANSION,
+    groupSources: [],
+    stateOf: (id) => states[id] ?? IDLE_STATE,
+    ...rest
+  })
+}
+const unread: SessionState = { status: 'unread', offline: false }
+const keys = (list: ReturnType<typeof build>) => list.map((section) => section.key)
+const closed = (list: ReturnType<typeof build>, id: string) => closedAncestors(list, id)?.map((fold) => fold.key)
+
+describe('visibleSlice', () => {
+  it('超出首批两条及以上时只展示首批；只多出一条时全部展示', () => {
+    expect(visibleSlice([1, 2, 3, 4, 5, 6, 7], 5)).toEqual([1, 2, 3, 4, 5])
+    expect(visibleSlice([1, 2, 3, 4, 5, 6], 5)).toEqual([1, 2, 3, 4, 5, 6])
+    expect(visibleSlice([1, 2, 3], 5)).toEqual([1, 2, 3])
+  })
+  it('当前会话落在分页之后时附在末尾；若此后仅剩一条则一并展示', () => {
+    expect(visibleSlice([1, 2, 3, 4, 5, 6, 7, 8], 5, (n) => n === 8)).toEqual([1, 2, 3, 4, 5, 8])
+    expect(visibleSlice([1, 2, 3, 4, 5, 6, 7], 5, (n) => n === 7)).toEqual([1, 2, 3, 4, 5, 6, 7])
+  })
+})
+
+describe('各视图的分区', () => {
+  const sessions = [
+    session('pin', { pinned: true }),
+    session('in-pinned', { projectId: 'pinned' }),
+    session('in-normal', { projectId: 'normal' }),
+    session('remote', { device: 'd1' }),
+    session('loose')
+  ]
+  const projects = [project('pinned', { pinned: true }), project('normal')]
+
+  it('按项目：置顶、项目、对话，会话各列一次', () => {
+    const list = build({ sessions, projects })
+    expect(keys(list)).toEqual(['section:pinned', 'section:projects', 'section:chats'])
+    expect(visibleSessionIds(list)).toEqual(['pin', 'in-pinned', 'in-normal', 'remote', 'loose'])
+  })
+  it('按设备：本机与每台设备各一组；设备都移除了就按项目', () => {
+    const list = build({ sessions, projects, organization: 'device', devices: ['d1'] })
+    expect(keys(list)).toEqual(['section:pinned', 'section:device:local', 'section:device:d1'])
+    expect(visibleSessionIds(list)).toEqual(['pin', 'in-pinned', 'in-normal', 'loose', 'remote'])
+    expect(keys(build({ sessions, projects, organization: 'device' }))).toContain('section:projects')
+  })
+  it('单一列表：置顶项目下的会话不在「最近对话」里再列一遍', () => {
+    const list = build({ sessions, projects, organization: 'list' })
+    expect(keys(list)).toEqual(['section:pinned', 'section:chats'])
+    expect(visibleSessionIds(list)).toEqual(['pin', 'in-pinned', 'in-normal', 'remote', 'loose'])
+  })
+  it('需要处理：没连上的设备上的不进，读过的在清除前留在原位，其余按天分组', () => {
+    const now = Date.now()
+    const list = build({
+      attention: true,
+      sessions: [session('pin', { pinned: true, updatedAt: now }), ...['new', 'read', 'offline', 'idle'].map((id) => session(id, { updatedAt: now }))],
+      attentionKept: new Set(['read']),
+      states: { new: unread, offline: { status: 'unread', offline: true } }
+    })
+    expect(keys(list)).toEqual(['section:attention', 'section:pinned', 'section:today'])
+    expect(visibleSessionIds(list)).toEqual(['new', 'read', 'pin', 'offline', 'idle'])
+  })
+})
+
+describe('分页与折叠', () => {
+  it('项目只列前几个，有未读或含当前会话的照常列出；展开全部后都列', () => {
+    const projects = Array.from({ length: 9 }, (_, index) => project(`p${index}`)),
+      sessions = projects.map((item) => session(`s-${item.id}`, { projectId: item.id }))
+    const shown = (expansion = INITIAL_EXPANSION) =>
+      visibleSessionIds(build({ projects, sessions, currentId: 's-p7', states: { 's-p6': unread }, expansion }))
+    expect(shown()).toEqual(['s-p0', 's-p1', 's-p2', 's-p3', 's-p4', 's-p6', 's-p7'])
+    expect(shown({ ...INITIAL_EXPANSION, allProjects: true })).toHaveLength(9)
+  })
+  it('「展开显示」按批次各记各的条数', () => {
+    const input = { projects: [project('p')], sessions: [...many(20, 'in', { projectId: 'p' }), ...many(20, 'loose')] }
+    expect(visibleSessionIds(build(input))).toHaveLength(5 + 10)
+    expect(visibleSessionIds(build({ ...input, expansion: { ...INITIAL_EXPANSION, limits: { 'project:p': 15 } } }))).toHaveLength(15 + 10)
+  })
+})
+
+describe('closedAncestors', () => {
+  const projects = [project('p')],
+    sessions = [session('grouped', { projectId: 'p' }), session('plain', { projectId: 'p' }), session('loose')]
+  const source: SessionGroupSource = {
+    serial: 3,
+    groups: {
+      load: async () => {},
+      groupOf: (id) => (id === 'grouped' ? { id: 'g', createdAt: 1 } : null),
+      orderSessions: (_id, items) => [...items],
+      defaultOpen: () => false,
+      row: () => null
+    }
+  }
+
+  it('从外到内给出收着的各层，已展开的不列', () => {
+    const collapsed = new Set(['section:projects', 'project:p'])
+    const list = build({ projects, sessions, collapsed, groupSources: [source] })
+    expect(closed(list, 'grouped')).toEqual(['section:projects', 'project:p', '3:g'])
+    expect(closed(list, 'plain')).toEqual(['section:projects', 'project:p'])
+    expect(closed(list, 'loose')).toEqual([])
+    expect(visibleSessionIds(list)).toEqual(['loose'])
+  })
+  it('功能分组展开后不再列；不在列表里的会话返回 null', () => {
+    const list = build({ projects, sessions, groupSources: [source], expansion: { ...INITIAL_EXPANSION, groups: { '3:g': true } } })
+    expect(closed(list, 'grouped')).toEqual([])
+    expect(closed(list, 'missing')).toBeUndefined()
+  })
+})

@@ -41,8 +41,6 @@ import type { ReactShell } from '@/stores/react/shell'
 import type { RemoteDeviceState } from '@/services/remote-devices.service'
 import { onRemoteDevice } from '@/lib/session-location'
 import { appOnly } from '@/lib/session-app'
-import type { FeatureRegistration } from '@/stores/react/features'
-import type { FeatureSessionGroup } from '@ftai/plugin-sdk/features'
 import type { Project, Session } from '@/types'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useDeviceName } from '@/composables/react/useRemoteDevice'
@@ -52,7 +50,6 @@ import {
   SIDEBAR_AUX_INDENT,
   SIDEBAR_NESTED_INDENT
 } from '@/components/app/sidebar/indent'
-import { visibleSlice } from '@/components/app/sidebar/list-paging'
 import { displayWorkspaceFilePath } from '@/lib/path-display'
 import { SHOW_BETA_TAG } from '@shared/app-name'
 import ftaiLogo from '@/assets/ftai-logo.svg'
@@ -110,6 +107,17 @@ import {
   type PinnedItemKey
 } from '@/lib/sidebar-order'
 import {
+  PROJECT_PAGE_SIZE,
+  SECTION_PAGE_SIZE,
+  groupOpen,
+  recentSessions,
+  sessionGroupSources,
+  splitGroups,
+  visibleSlice,
+  type SessionGroup,
+  type SidebarExpansion
+} from '@/lib/sidebar-list'
+import {
   SidebarSortableItem,
   SidebarSortableList,
   useSidebarDragging,
@@ -122,8 +130,6 @@ import { SidebarSectionButton, SidebarSectionTitle } from './SidebarSectionTitle
 type HoverCardSide = ComponentPropsWithoutRef<typeof HoverCardContent>['side']
 type HoverCardAlign = ComponentPropsWithoutRef<typeof HoverCardContent>['align']
 
-/** 每个项目默认展示的会话条数，也是「项目」分区默认展示的项目个数。 */
-const DEFAULT_VISIBLE_COUNT = 5
 // 会话行尾的置顶、归档：hover 行或行内按钮获得键盘焦点（:focus-visible）时淡入（对齐 Codex，更多操作走右键菜单）。
 const trailingActions = 'absolute right-1 flex items-center gap-0.5'
 const trailingHidden =
@@ -371,7 +377,6 @@ function Empty({ children, nested = false }: { children: ReactNode; nested?: boo
 
 const EMPTY_SESSIONS: readonly Session[] = Object.freeze([])
 const EMPTY_SELECTION: ReadonlySet<string> = new Set()
-const EMPTY_FEATURE_OPEN: Readonly<Record<string, boolean>> = Object.freeze({})
 
 function escapeAttrValue(value: string): string {
   return typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
@@ -470,10 +475,7 @@ export const Sidebar = memo(function Sidebar({
   const states = useSessionStates(app, shell, ids)
   const stateOf = (id: string) => states.get(id) ?? IDLE_STATE
   const listViewport = useRef<HTMLDivElement>(null)
-  const [allProjects, setAllProjects] = useState(false),
-    [limits, setLimits] = useState<Readonly<Record<string, number>>>({}),
-    [featureGroupOpen, setFeatureGroupOpen] = useState<Readonly<Record<string, boolean>>>({}),
-    [scrolled, setScrolled] = useState(false)
+  const [scrolled, setScrolled] = useState(false)
   const devices = useRemoteDevicesState(app, (state) => state.devices)
   const devicesSupported = useRemoteDevicesState(app, (state) => state.supported)
   const devicesUnreadable = useRemoteDevicesState(app, (state) => state.loadFailed)
@@ -481,7 +483,8 @@ export const Sidebar = memo(function Sidebar({
     attentionOn = useStore(sidebar.store, (state) => state.attention),
     kept = useStore(sidebar.store, (state) => state.attentionKept),
     selection = useStore(sidebar.store, (state) => state.selection),
-    collapsed = useStore(sidebar.store, (state) => state.collapsed)
+    collapsed = useStore(sidebar.store, (state) => state.collapsed),
+    expansion = useStore(sidebar.store, (state) => state.expansion)
   const registrations = useStore(shellRegistry(shell).store, (state) => state.registrations)
   const registryRevision = useStore(shellRegistry(shell).store, (state) => state.revision)
   const effectiveSelection = selection.size ? selection : EMPTY_SELECTION
@@ -554,18 +557,15 @@ export const Sidebar = memo(function Sidebar({
     () => new Map(pinnedItems.map((item) => [item.key, item])),
     [pinnedItems]
   )
-  const hasSessionGroups = useMemo(
-    () => registrations.some((r) => !!r.feature.sessionGroups),
-    [registrations]
-  )
+  const groupSources = useMemo(() => sessionGroupSources(registrations), [registrations])
   const splitByProject = useMemo(() => {
-    if (!hasSessionGroups) return null
+    if (!groupSources.length) return null
     const map = new Map<string, ReturnType<typeof splitGroups>>()
     for (const [projectId, projectSessions] of unpinnedByProject) {
-      map.set(projectId, splitGroups(projectSessions, registrations))
+      map.set(projectId, splitGroups(projectSessions, groupSources))
     }
     return map
-  }, [hasSessionGroups, unpinnedByProject, registrations, registryRevision])
+  }, [groupSources, unpinnedByProject, registryRevision])
   const projectNameOf = (session: Session) =>
     session.projectId ? projectById.get(session.projectId)?.name : undefined
 
@@ -600,32 +600,7 @@ export const Sidebar = memo(function Sidebar({
     if (!ready || !currentId || settingsOpen || activeView || revealing) return
     if (prevRevealedSession.current !== currentId) {
       prevRevealedSession.current = currentId
-      const target = sessions.find((s) => s.id === currentId)
-      if (target) {
-        const keys: string[] = []
-        const isPinnedProject = target.projectId ? pinnedProjectIds.has(target.projectId) : false
-        if (attentionOn) {
-          const st = stateOf(target.id)
-          const inAttention = !st.offline && (belongsToAttention(st.status) || kept.has(target.id))
-          if (inAttention) keys.push('section:attention')
-          else if (target.pinned) keys.push('section:pinned')
-        } else if (mode === 'list') {
-          keys.push(target.pinned ? 'section:pinned' : 'section:chats')
-        } else if (mode === 'device') {
-          if (target.pinned) keys.push('section:pinned')
-          else if (isPinnedProject && target.projectId) keys.push('section:pinned', `project:${target.projectId}`)
-          else {
-            keys.push(`section:device:${target.device ?? 'local'}`)
-            if (target.projectId) keys.push(`project:${target.projectId}`)
-          }
-        } else {
-          if (target.pinned) keys.push('section:pinned')
-          else if (target.projectId) keys.push(isPinnedProject ? 'section:pinned' : 'section:projects', `project:${target.projectId}`)
-          else keys.push('section:chats')
-        }
-        sidebar.ensureOpen(keys)
-        pendingScrollSession.current = currentId
-      }
+      if (sidebar.expandTo(currentId)) pendingScrollSession.current = currentId
     }
     if (pendingScrollSession.current !== currentId) return
     const viewport = listViewport.current
@@ -646,7 +621,7 @@ export const Sidebar = memo(function Sidebar({
       sidebar.setScrollTop(viewport.scrollTop)
       setScrolled(viewport.scrollTop > 0)
     }
-  }, [ready, currentId, settingsOpen, activeView, revealing, sessions, pinnedProjectIds, attentionOn, mode, kept, collapsed, sidebar])
+  }, [ready, currentId, settingsOpen, activeView, revealing, sessions, attentionOn, mode, kept, collapsed, expansion, sidebar])
   // Esc 清空多选；侧栏常驻挂载，不在首页聊天上下文或有菜单/弹窗优先消费 Esc 时不清空。
   const selecting = selection.size > 0
   useEffect(() => {
@@ -671,22 +646,9 @@ export const Sidebar = memo(function Sidebar({
     return () => window.removeEventListener('keydown', onKey)
   }, [selecting, sidebar, shell, app])
 
-  /** 一批的「展开显示」：每次多 10 条，展开状态只在这次挂载里保留。 */
-  const limitOf = (key: string, initial: number) => limits[key] ?? initial
-  const loadMore = useCallback((key: string, initial: number) => {
-    setLimits((current) => ({ ...current, [key]: (current[key] ?? initial) + 10 }))
-  }, [])
-  const loadMoreProject = useCallback(
-    (projectId: string) => loadMore(`project:${projectId}`, DEFAULT_VISIBLE_COUNT),
-    [loadMore]
-  )
-  const toggleFeatureGroup = useCallback((key: string, nextOpen: boolean) => {
-    setFeatureGroupOpen((current) =>
-      current[key] === nextOpen ? current : { ...current, [key]: nextOpen }
-    )
-  }, [])
+  const limitOf = (key: string, initial: number) => expansion.limits[key] ?? initial
   const expand = (key: string, initial: number) => (container: HTMLElement | null) => {
-    void withListResize(container, () => loadMore(key, initial))
+    void withListResize(container, () => sidebar.loadMore(key, initial))
   }
   const row = (
     session: Session,
@@ -733,7 +695,7 @@ export const Sidebar = memo(function Sidebar({
         )}
         {hasMore &&
           (infinite && typeof IntersectionObserver !== 'undefined' ? (
-            <InfiniteSentinel root={listViewport} count={visible.length} onMore={() => loadMore(key, initial)} />
+            <InfiniteSentinel root={listViewport} count={visible.length} onMore={() => sidebar.loadMore(key, initial)} />
           ) : (
             <Pager onClick={expand(key, initial)} />
           ))}
@@ -757,10 +719,7 @@ export const Sidebar = memo(function Sidebar({
         open={!collapsed.has(`project:${project.id}`)}
         sessions={projectSessions}
         split={splitByProject ? (splitByProject.get(project.id) ?? null) : null}
-        featureGroupOpen={hasSessionGroups ? featureGroupOpen : EMPTY_FEATURE_OPEN}
-        onToggleFeatureGroup={toggleFeatureGroup}
-        limit={limitOf(`project:${project.id}`, DEFAULT_VISIBLE_COUNT)}
-        onLoadMore={loadMoreProject}
+        expansion={expansion}
         states={states}
         selection={effectiveSelection}
         currentId={activeInProject}
@@ -771,59 +730,12 @@ export const Sidebar = memo(function Sidebar({
     )
   }
   const summary = (items: readonly Session[]) => aggregate(items.map((s) => stateOf(s.id)))
-  // 「项目」只显示前 DEFAULT_VISIBLE_COUNT 个；截断之外的项目，含当前会话或有待处理、未读、运行中会话的照常显示
+  // 「项目」只显示前 PROJECT_PAGE_SIZE 个；截断之外的项目，含当前会话或有待处理、未读、运行中会话的照常显示
   const important = (project: Project) =>
     (unpinnedByProject.get(project.id) ?? EMPTY_SESSIONS).some((s) => {
       const state = stateOf(s.id)
       return s.id === currentId || (!state.offline && state.status !== 'idle')
     })
-
-  const visibleOrder: string[] = []
-  const pushProjectOrder = (project: Project) => {
-    if (collapsed.has(`project:${project.id}`)) return
-    const projectSessions = unpinnedByProject.get(project.id) ?? EMPTY_SESSIONS
-    if (!projectSessions.length) return
-    const limit = limitOf(`project:${project.id}`, DEFAULT_VISIBLE_COUNT)
-    const split = splitByProject?.get(project.id)
-    if (split) {
-      for (const entry of split.groups) {
-        const gKey = `${entry.registration.serial}:${entry.group.id}`
-        const gOpen =
-          featureGroupOpen[gKey] ?? entry.registration.feature.sessionGroups!.defaultOpen(entry.group.id)
-        if (gOpen) {
-          for (const s of entry.sessions) visibleOrder.push(s.id)
-        }
-      }
-      const visibleLoose = visibleSlice(
-        split.loose,
-        limit,
-        currentId ? (s) => s.id === currentId : undefined
-      )
-      for (const s of visibleLoose) visibleOrder.push(s.id)
-    } else {
-      const visibleLoose = visibleSlice(
-        projectSessions,
-        limit,
-        currentId ? (s) => s.id === currentId : undefined
-      )
-      for (const s of visibleLoose) visibleOrder.push(s.id)
-    }
-  }
-  const pushPinnedOrder = () => {
-    if (pinnedItems.length === 0 || collapsed.has('section:pinned')) return
-    for (const item of pinnedItems) {
-      if (item.kind === 'session') visibleOrder.push(item.session.id)
-      else pushProjectOrder(item.project)
-    }
-  }
-  const pushPagedOrder = (key: string, items: readonly Session[], initial: number) => {
-    const visible = visibleSlice(
-      items,
-      limitOf(key, initial),
-      currentId ? (s) => s.id === currentId : undefined
-    )
-    for (const s of visible) visibleOrder.push(s.id)
-  }
 
   const handlePinnedReorder = useCallback(
     (activeKey: string, overKey: string) => {
@@ -953,16 +865,6 @@ export const Sidebar = memo(function Sidebar({
     )
     for (const s of pinnedRest) shown.add(s.id)
     const dayGroups = groupByDay([...sessions].filter((s) => !shown.has(s.id)).sort((a, b) => b.updatedAt - a.updatedAt))
-    if (ready) {
-      for (const s of attentionList) visibleOrder.push(s.id)
-      if (pinnedRest.length > 0 && !collapsed.has('section:pinned')) {
-        for (const s of pinnedRest) visibleOrder.push(s.id)
-      }
-      for (const entry of dayGroups) {
-        if (entry.kind === 'earlier') pushPagedOrder('attention:earlier', entry.items, 10)
-        else for (const s of entry.items) visibleOrder.push(s.id)
-      }
-    }
     const clearable = attentionList.some((s) => !belongsToAttention(stateOf(s.id).status))
     const dayLabel = (entry: (typeof dayGroups)[number]) =>
       entry.kind === 'today'
@@ -1022,7 +924,7 @@ export const Sidebar = memo(function Sidebar({
               paged(
                 'attention:earlier',
                 entry.items,
-                10,
+                SECTION_PAGE_SIZE,
                 { secondaryOf: prioritySecondary },
                 index === dayGroups.length - 1
               )
@@ -1037,10 +939,7 @@ export const Sidebar = memo(function Sidebar({
     )
   } else if (mode === 'list') {
     // 单一列表（对齐 Codex list 模式）：隐藏项目区，直接呈「置顶 → 最近对话」平铺列表，触底自动加载。
-    if (ready) {
-      pushPinnedOrder()
-      if (!collapsed.has('section:chats')) pushPagedOrder('list:chats', unpinned, 10)
-    }
+    const recent = recentSessions(unpinned, projects)
     body = (
       <>
         {pinnedSection}
@@ -1048,7 +947,7 @@ export const Sidebar = memo(function Sidebar({
           shell={shell}
           section="chats"
           label={t('sidebar.recentChats')}
-          aggregate={summary(unpinned)}
+          aggregate={summary(recent)}
           action={
             <div className="flex shrink-0 items-center gap-1">
               <OrganizeMenu shell={shell} hasDevices={devices.length > 0} onViewArchived={() => app.sessionOperations.revealArchived()} />
@@ -1056,7 +955,7 @@ export const Sidebar = memo(function Sidebar({
             </div>
           }
         >
-          {unpinned.length ? paged('list:chats', unpinned, 10, {}, true) : <Empty>{t('sidebar.noChats')}</Empty>}
+          {recent.length ? paged('list:chats', recent, SECTION_PAGE_SIZE, {}, true) : <Empty>{t('sidebar.noChats')}</Empty>}
         </Section>
       </>
     )
@@ -1064,13 +963,6 @@ export const Sidebar = memo(function Sidebar({
     const localProjects = normalProjects.filter((p) => !onRemoteDevice(p)),
       localProjectIds = new Set(localProjects.map((p) => p.id)),
       localLoose = loose.filter((s) => !onRemoteDevice(s))
-    if (ready) {
-      pushPinnedOrder()
-      if (!collapsed.has('section:device:local')) {
-        for (const p of localProjects) pushProjectOrder(p)
-        pushPagedOrder('device:local', localLoose, 10)
-      }
-    }
     body = (
       <>
         {pinnedSection}
@@ -1094,7 +986,7 @@ export const Sidebar = memo(function Sidebar({
                 sortable: true,
                 segmentKey: 'device:local'
               })}
-              {paged('device:local', localLoose, 10, { tag: false })}
+              {paged('device:local', localLoose, SECTION_PAGE_SIZE, { tag: false })}
             </div>
           ) : (
             <Empty>{t('sidebar.noChats')}</Empty>
@@ -1105,10 +997,6 @@ export const Sidebar = memo(function Sidebar({
           const deviceProjectIds = new Set(deviceProjects.map((p) => p.id))
           const deviceSessions = unpinned.filter((s) => s.device === device.serverId)
           const deviceLoose = deviceSessions.filter((s) => !s.projectId)
-          if (ready && !collapsed.has(`section:device:${device.serverId}`)) {
-            for (const p of deviceProjects) pushProjectOrder(p)
-            if (deviceLoose.length) pushPagedOrder(`device:${device.serverId}`, deviceLoose, 10)
-          }
           return (
             <DeviceSection
               key={device.serverId}
@@ -1125,7 +1013,7 @@ export const Sidebar = memo(function Sidebar({
                 segmentKey: `device:${device.serverId}`
               })}
               {deviceLoose.length > 0 &&
-                paged(`device:${device.serverId}`, deviceLoose, 10, { tag: false })}
+                paged(`device:${device.serverId}`, deviceLoose, SECTION_PAGE_SIZE, { tag: false })}
             </DeviceSection>
           )
         })}
@@ -1133,23 +1021,14 @@ export const Sidebar = memo(function Sidebar({
     )
   } else {
     // 按项目：本机与远程设备的项目同列（本机在前），「对话」放全部无项目的会话；组织菜单挂在分区头（对齐 Codex）。
-    const filteredProjects = normalProjects.filter((p, index) => index < DEFAULT_VISIBLE_COUNT || important(p))
-    const limited = allProjects || normalProjects.length - filteredProjects.length <= 1 ? normalProjects : filteredProjects
+    const filteredProjects = normalProjects.filter((p, index) => index < PROJECT_PAGE_SIZE || important(p))
+    const limited = expansion.allProjects || normalProjects.length - filteredProjects.length <= 1 ? normalProjects : filteredProjects
     // 宿主项目顺序按设备独立维护（workspace.insertBefore），因此按设备分段支持同设备项目互拖，离线设备禁止拖拽。
     const projectSegments: { key: string; device: string | undefined; projects: Project[] }[] = []
     for (const project of limited) {
       const last = projectSegments[projectSegments.length - 1]
       if (last && last.device === project.device) last.projects.push(project)
       else projectSegments.push({ key: `projects:${project.device ?? 'local'}`, device: project.device, projects: [project] })
-    }
-    if (ready) {
-      pushPinnedOrder()
-      if (!collapsed.has('section:projects')) {
-        for (const p of limited) pushProjectOrder(p)
-      }
-      if (!collapsed.has('section:chats')) {
-        pushPagedOrder('chats', loose, 10)
-      }
     }
     body = (
       <>
@@ -1184,7 +1063,7 @@ export const Sidebar = memo(function Sidebar({
             {limited.length < normalProjects.length && (
               <Pager
                 onClick={(container) => {
-                  void withListResize(container, () => setAllProjects(true))
+                  void withListResize(container, sidebar.showAllProjects)
                 }}
               />
             )}
@@ -1203,19 +1082,11 @@ export const Sidebar = memo(function Sidebar({
             </div>
           }
         >
-          {loose.length ? paged('chats', loose, 10, {}, true) : <Empty>{t('sidebar.noStandaloneChats')}</Empty>}
+          {loose.length ? paged('chats', loose, SECTION_PAGE_SIZE, {}, true) : <Empty>{t('sidebar.noStandaloneChats')}</Empty>}
         </Section>
       </>
     )
   }
-
-  // 直接从渲染用的有序会话数据推导可见顺序并发布，替代挂在整棵列表上的 MutationObserver + querySelectorAll。
-  const visibleOrderRef = useRef<readonly string[]>(visibleOrder)
-  visibleOrderRef.current = visibleOrder
-  const visibleOrderKey = visibleOrder.join('\n')
-  useLayoutEffect(() => {
-    sidebar.setOrder(visibleOrderRef.current)
-  }, [sidebar, visibleOrderKey])
 
   const selected = sessions.filter((s) => selection.has(s.id))
   // 等配对的设备：底部出现「N 台设备等待配对」，是关掉配对对话框后找回验证码的入口。点击重新打开对话框，
@@ -1533,10 +1404,7 @@ const ProjectGroup = memo(function ProjectGroup({
   open,
   sessions,
   split,
-  featureGroupOpen,
-  onToggleFeatureGroup,
-  limit,
-  onLoadMore,
+  expansion,
   states,
   selection,
   currentId,
@@ -1550,10 +1418,7 @@ const ProjectGroup = memo(function ProjectGroup({
   open: boolean
   sessions: readonly Session[]
   split: ReturnType<typeof splitGroups> | null
-  featureGroupOpen: Readonly<Record<string, boolean>>
-  onToggleFeatureGroup(key: string, nextOpen: boolean): void
-  limit: number
-  onLoadMore(projectId: string): void
+  expansion: SidebarExpansion
   states: ReadonlyMap<string, SessionState>
   selection: ReadonlySet<string>
   currentId: string | null
@@ -1581,7 +1446,8 @@ const ProjectGroup = memo(function ProjectGroup({
     )
   }
   const looseItems = split ? split.loose : sessions
-  const visibleLoose = visibleSlice(looseItems, limit, currentId ? (s) => s.id === currentId : undefined)
+  const pageKey = `project:${project.id}`
+  const visibleLoose = visibleSlice(looseItems, expansion.limits[pageKey] ?? PROJECT_PAGE_SIZE, currentId ? (s) => s.id === currentId : undefined)
   return (
     <div data-project-group={project.id}>
       <ProjectRow
@@ -1599,16 +1465,15 @@ const ProjectGroup = memo(function ProjectGroup({
         {sessions.length ? (
           <div data-paged-list className="flex flex-col gap-px">
             {split?.groups.map((entry) => {
-              const gKey = `${entry.registration.serial}:${entry.group.id}`
-              const gOpen =
-                featureGroupOpen[gKey] ??
-                entry.registration.feature.sessionGroups!.defaultOpen(entry.group.id)
+              const open = groupOpen(entry, expansion)
               return (
                 <FeatureGroup
-                  key={gKey}
-                  {...entry}
-                  open={gOpen}
-                  onToggle={(nextOpen) => onToggleFeatureGroup(gKey, nextOpen)}
+                  key={entry.key}
+                  source={entry.source}
+                  group={entry.group}
+                  sessions={entry.sessions}
+                  open={open}
+                  onToggle={() => shell.sidebar.setGroupOpen(entry.key, !open)}
                   row={row}
                 />
               )
@@ -1618,7 +1483,7 @@ const ProjectGroup = memo(function ProjectGroup({
               <Pager
                 nested
                 onClick={(container) => {
-                  void withListResize(container, () => onLoadMore(project.id))
+                  void withListResize(container, () => shell.sidebar.loadMore(pageKey, PROJECT_PAGE_SIZE))
                 }}
               />
             )}
@@ -1632,56 +1497,21 @@ const ProjectGroup = memo(function ProjectGroup({
 })
 // 注册表由 shell 直接提供，不经全局单例间接读取。
 const shellRegistry = (shell: ReactShell) => shell.features.registry
-interface GroupEntry {
-  registration: FeatureRegistration
-  group: FeatureSessionGroup
-  sessions: Session[]
-}
-function splitGroups(sessions: readonly Session[], registrations: readonly FeatureRegistration[]) {
-  const grouped = new Map<string, GroupEntry>(),
-    loose: Session[] = []
-  for (const session of sessions) {
-    let claimed = false
-    for (const registration of registrations) {
-      const group = registration.feature.sessionGroups?.groupOf(session.id)
-      if (!group) continue
-      const key = `${registration.serial}:${group.id}`,
-        entry = grouped.get(key)
-      if (entry) entry.sessions.push(session)
-      else grouped.set(key, { registration, group, sessions: [session] })
-      claimed = true
-      break
-    }
-    if (!claimed) loose.push(session)
-  }
-  return {
-    loose,
-    groups: [...grouped.values()]
-      .sort((a, b) => b.group.createdAt - a.group.createdAt)
-      .map((entry) => ({
-        ...entry,
-        sessions: entry.registration.feature.sessionGroups!.orderSessions(
-          entry.group.id,
-          entry.sessions
-        )
-      }))
-  }
-}
 /** 组行由功能渲染、只拿到 groupId 与 open；包裹层接点击切换，组行内的操作按钮可 preventDefault 免于切换。 */
 function FeatureGroup({
-  registration,
+  source,
   group,
   sessions,
   open,
   onToggle,
   row
-}: GroupEntry & { open: boolean; onToggle(nextOpen: boolean): void; row(session: Session): ReactNode }) {
-  const Row = registration.feature.sessionGroups!.row
+}: Omit<SessionGroup, 'key'> & { open: boolean; onToggle(): void; row(session: Session): ReactNode }) {
+  const Row = source.groups.row
   return (
     <div>
       <div
         onClick={(event) => {
-          if (!event.defaultPrevented) onToggle(!open)
+          if (!event.defaultPrevented) onToggle()
         }}
       >
         <Row groupId={group.id} open={open} />
