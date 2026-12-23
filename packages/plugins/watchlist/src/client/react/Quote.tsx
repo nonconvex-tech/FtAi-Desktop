@@ -36,7 +36,10 @@ import {
 import { RelatedSortHeaderCells } from "./SortHeader.tsx";
 import {
   marketOfSymbol,
+  providesQuoteField,
   quoteDataTimeMillis,
+  supportsInterval,
+  type SecurityCapabilities,
   type SecurityInfo,
   type SecurityStatus,
   type SecurityDetail,
@@ -93,7 +96,13 @@ const TERM_HINTS: Readonly<Record<string, string>> = {
   peDynamic: "detail.aside.glossary.peDynamic",
 };
 
-/** 盘口、成交、估值与区间涨幅各面板共用的字段行；取值上下文由调用方给出，两处的昨收口径因此一致。 */
+/** 标的有没有这个字段：行情字段看声明，实时详情里的委差随盘口、其余几项随估值。能力还没到时都按有，先画占位。 */
+function hasAsideField(capabilities: SecurityCapabilities | undefined, field: AsideField): boolean {
+  if (typeof field === "string") return providesQuoteField(capabilities, field);
+  return !capabilities || (field.extra === "orderDiff" ? capabilities.orderBookLevels > 0 : capabilities.valuation);
+}
+
+/** 盘口、成交、估值与区间涨幅各面板共用的字段行，只列标的有的字段；取值上下文由调用方给出，两处的昨收口径因此一致。 */
 function asideFieldRows(
   fields: readonly AsideField[],
   ctx: {
@@ -110,7 +119,7 @@ function asideFieldRows(
     const hintKey = TERM_HINTS[key];
     return hintKey ? t(hintKey) : undefined;
   };
-  return fields.map((field) => {
+  return fields.filter((field) => hasAsideField(infoData?.capabilities, field)).map((field) => {
     if (typeof field !== "string") {
       const raw = extrasData?.[field.extra];
       // 委差上游按股给出，展示按手。
@@ -439,7 +448,8 @@ export function QuoteHeader(props: QuoteHeaderProps) {
                   className={cn(
                     "font-semibold leading-7 tracking-tight",
                     props.compact ? "text-xl" : "text-2xl",
-                    getChangeRateClass(changeRate),
+                    // 灰色表示涨跌暂缺；本来就不提供涨跌的标的用普通前景色。
+                    providesQuoteField(infoData.capabilities, "change_rate") ? getChangeRateClass(changeRate) : "text-foreground",
                   )}
                 >
                   {formatWatchlistValue(infoData.close?.toNumber(), "price")}
@@ -450,16 +460,20 @@ export function QuoteHeader(props: QuoteHeaderProps) {
                     getChangeRateClass(changeRate),
                   )}
                 >
-                  <span>
-                    {formatWatchlistValue(
-                      infoData.change?.toNumber(),
-                      "price",
-                      true,
-                    )}
-                  </span>
-                  <span>
-                    {formatWatchlistValue(changeRate, "percent", true)}
-                  </span>
+                  {providesQuoteField(infoData.capabilities, "change") && (
+                    <span>
+                      {formatWatchlistValue(
+                        infoData.change?.toNumber(),
+                        "price",
+                        true,
+                      )}
+                    </span>
+                  )}
+                  {providesQuoteField(infoData.capabilities, "change_rate") && (
+                    <span>
+                      {formatWatchlistValue(changeRate, "percent", true)}
+                    </span>
+                  )}
                 </span>
               </div>
               <p className="inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap text-xs leading-4 text-muted-foreground">
@@ -517,7 +531,10 @@ export function MarketQuoteList({
   );
   const changeRate = infoData?.change_rate?.toNumber() ?? null;
   const previousClose = previousCloseOf(infoData);
-  const range = useRange52w(symbol, infoData);
+  const capabilities = infoData?.capabilities;
+  // 52 周高低由日 K 算出。
+  const hasDaily = supportsInterval(capabilities, "1d");
+  const range = useRange52w(symbol, infoData, hasDaily);
   if (info.status === "loading")
     return (
       <Skeleton rows={MARKET_QUOTE_FIELDS.length} className="px-2.5 py-2" />
@@ -536,7 +553,9 @@ export function MarketQuoteList({
       />
     );
   const extremes = range52wRows(range, t, formatWatchlistValue);
-  const rows = MARKET_QUOTE_FIELDS.map((key) => {
+  const rows = MARKET_QUOTE_FIELDS.filter((key) =>
+    key === "high52w" || key === "low52w" ? hasDaily : providesQuoteField(capabilities, key),
+  ).map((key) => {
     if (key === "high52w" || key === "low52w")
       return extremes.find((row) => row.key === key)!;
     if (key === "close")
@@ -551,7 +570,11 @@ export function MarketQuoteList({
       return {
         key,
         label: t("columns.change"),
-        value: `${formatWatchlistValue(changeRate, "percent", true)} (${formatWatchlistValue(infoData?.change?.toNumber(), "price", true)})`,
+        value:
+          formatWatchlistValue(changeRate, "percent", true) +
+          (providesQuoteField(capabilities, "change")
+            ? ` (${formatWatchlistValue(infoData?.change?.toNumber(), "price", true)})`
+            : ""),
         class: getChangeRateClass(changeRate),
       };
     const column = watchlistDetailColumns.find(
@@ -690,11 +713,10 @@ export function QuotePanel(props: QuotePanelProps) {
   // 两段都没有时只剩成交一段。成交字段按标的类型取：指数没有换手与个股字段，换成 INDEX_FIELDS（三处共用本组件，一并生效）。
   const capabilities = infoData?.capabilities;
   const showDepth = presetQuoteLayout(info) === "depth";
-  const showValuation = capabilities ? capabilities.valuation : true;
-  const onlyTrade = !showDepth && !showValuation;
   const depthLevels = capabilities?.orderBookLevels ?? PLACEHOLDER_DEPTH_LEVELS;
   const isIndex = infoData?.type === "index";
-  const withRange = isIndex && !stacked;
+  // 52 周高低由日 K 算出，没有日 K 就不列。
+  const withRange = isIndex && !stacked && supportsInterval(capabilities, "1d");
   const range = useRange52w(infoData?.symbol ?? "", infoData, withRange);
 
   // 个股详情、列表底部面板与行情分栏共用这一份实现，字段顺序一致。
@@ -703,13 +725,15 @@ export function QuotePanel(props: QuotePanelProps) {
   const fieldRows = (fields: readonly AsideField[]) =>
     asideFieldRows(fields, { t, formatWatchlistValue, infoData, extrasData, previousClose, changeRate });
 
-  const depthSummaryRows = DEPTH_SUMMARY_ROWS.map((pair) => {
-    const [left, right] = fieldRows(pair);
-    return { left: left!, right: right! };
-  });
+  const tradeRows = [
+    ...fieldRows(isIndex ? (stacked ? INDEX_FIELDS : [...INDEX_FIELDS, ...INDEX_RANGE_FIELDS]) : TRADE_FIELDS),
+    ...(withRange ? range52wRows(range, t, formatWatchlistValue) : []),
+  ];
+  const valuationRows = !capabilities || capabilities.valuation ? fieldRows(VALUATION_FIELDS) : [];
+  const showValuation = valuationRows.length > 0;
+  const onlyTrade = !showDepth && !showValuation;
   // 第一行为「委比 / 委差」，第二行为「涨停 / 跌停」（移到买卖五档中轴条，视觉节奏更清晰）。
-  const ratioSummaryRow = depthSummaryRows[0]!;
-  const limitSummaryRow = depthSummaryRows[1]!;
+  const [ratioSummaryRows, limitSummaryRows] = DEPTH_SUMMARY_ROWS.map((pair) => fieldRows(pair)) as [AsideRow[], AsideRow[]];
   const bidAskRatio = infoData?.bid_ask_ratio?.toNumber() ?? null;
   // 委比 = (委买 - 委卖) / (委买 + 委卖) ∈ [-1, 1]，换算买盘占比 = (ratio + 1) / 2；先夹住比值，换算后自然落在 0~100。
   const bidPowerPercent =
@@ -780,6 +804,9 @@ export function QuotePanel(props: QuotePanelProps) {
             </Button>
           }
         />
+      ) : !showDepth && !showValuation && tradeRows.length === 0 ? (
+        // 抬头里的现价之外，标的没有别的行情数据。
+        <div className="py-4 text-center text-xs text-muted-foreground">{t("detail.empty")}</div>
       ) : (
         // 没有行情（空态）时照常画出盘口、成交、估值的标签，数值为占位符，不整块显示暂无数据。
         // 并排只在面板够宽时成立：行情分栏在 1280 宽的窗口里报价栏只剩约 160px，并排会把挂单金额挤成两行压到下一档。
@@ -816,8 +843,7 @@ export function QuotePanel(props: QuotePanelProps) {
                 </div>
                 {/* 委比 / 委差与双色买卖力量对比条 */}
                 <div className="flex items-center justify-between gap-2 whitespace-nowrap text-xs leading-4 tabular-nums">
-                  <LabelValue row={ratioSummaryRow.left} />
-                  <LabelValue row={ratioSummaryRow.right} />
+                  {ratioSummaryRows.map((row) => <LabelValue key={row.key} row={row} />)}
                 </div>
                 {bidPowerPercent !== null && (
                   <div className="watchlist-ratio-bar" aria-hidden="true">
@@ -828,9 +854,9 @@ export function QuotePanel(props: QuotePanelProps) {
                 {/* 数值不换行：行高固定，卖五~卖一与买一~买五之间嵌涨跌停中轴条。 */}
                 <div className="mt-1.5 grid grid-cols-[max-content_minmax(0,1fr)_auto] items-center gap-x-2 whitespace-nowrap text-xs leading-4 tabular-nums">
                   <DepthRows rows={askRows} side="ask" barPercent={depthBarPercent} />
+                  {/* 没有涨跌停的市场，中轴条只留作买卖盘的分隔。 */}
                   <div className="watchlist-depth-mid col-span-3">
-                    <LabelValue row={limitSummaryRow.left} />
-                    <LabelValue row={limitSummaryRow.right} />
+                    {limitSummaryRows.map((row) => <LabelValue key={row.key} row={row} />)}
                   </div>
                   <DepthRows rows={bidRows} side="bid" barPercent={depthBarPercent} />
                 </div>
@@ -843,39 +869,38 @@ export function QuotePanel(props: QuotePanelProps) {
                 !stacked && showDepth && "@min-[18rem]:border-l",
               )}
             >
-              <section
-                aria-label={t("detail.aside.sections.trade")}
-                className={cn(
-                  "min-w-0 border-border-subtle px-2.5 py-2",
-                  showValuation && "border-b",
-                )}
-              >
-                {stacked && (
-                  <div className="watchlist-aside-section-head">
-                    <h4 className="watchlist-aside-section-title">
-                      {t("detail.aside.sections.trade")}
-                    </h4>
-                  </div>
-                )}
-                <dl
+              {tradeRows.length > 0 && (
+                <section
+                  aria-label={t("detail.aside.sections.trade")}
                   className={cn(
-                    "watchlist-aside-quote grid text-xs leading-4.5 tabular-nums",
-                    // 个股详情里只剩这一段时（如 A 股指数），按产品要求排成一列。
-                    !stacked && showDepth
-                      ? AUTO_FIT_GRID
-                      : stacked && onlyTrade
-                        ? "grid-cols-1"
-                        : "grid-cols-2 gap-x-5",
+                    "min-w-0 border-border-subtle px-2.5 py-2",
+                    showValuation && "border-b",
                   )}
                 >
-                  {[
-                    ...fieldRows(isIndex ? (withRange ? [...INDEX_FIELDS, ...INDEX_RANGE_FIELDS] : INDEX_FIELDS) : TRADE_FIELDS),
-                    ...(withRange ? range52wRows(range, t, formatWatchlistValue) : []),
-                  ].map((row) => (
-                    <AsideKeyValue key={row.key} row={row} />
-                  ))}
-                </dl>
-              </section>
+                  {stacked && (
+                    <div className="watchlist-aside-section-head">
+                      <h4 className="watchlist-aside-section-title">
+                        {t("detail.aside.sections.trade")}
+                      </h4>
+                    </div>
+                  )}
+                  <dl
+                    className={cn(
+                      "watchlist-aside-quote grid text-xs leading-4.5 tabular-nums",
+                      // 个股详情里只剩这一段时（如 A 股指数），按产品要求排成一列。
+                      !stacked && showDepth
+                        ? AUTO_FIT_GRID
+                        : stacked && onlyTrade
+                          ? "grid-cols-1"
+                          : "grid-cols-2 gap-x-5",
+                    )}
+                  >
+                    {tradeRows.map((row) => (
+                      <AsideKeyValue key={row.key} row={row} />
+                    ))}
+                  </dl>
+                </section>
+              )}
               {showValuation && (
                 <section
                   aria-label={t("detail.aside.sections.valuation")}
@@ -894,7 +919,7 @@ export function QuotePanel(props: QuotePanelProps) {
                       stacked ? "watchlist-aside-valuation-grid grid-cols-2 gap-x-5" : AUTO_FIT_GRID,
                     )}
                   >
-                    {fieldRows(VALUATION_FIELDS).map((row) => (
+                    {valuationRows.map((row) => (
                       <AsideKeyValue key={row.key} row={row} />
                     ))}
                   </dl>
@@ -1064,7 +1089,7 @@ function DetailAsideBody(props: DetailAsideProps) {
 
   const rangeRows = [
     ...fieldRows(RANGE_FIELDS),
-    ...range52wRows(mergedRange52w, t, formatWatchlistValue),
+    ...(supportsInterval(capabilities, "1d") ? range52wRows(mergedRange52w, t, formatWatchlistValue) : []),
   ];
 
   function disclosureYoy(report: FinancialReport): number | null {
@@ -1164,9 +1189,15 @@ function DetailAsideBody(props: DetailAsideProps) {
   }
 
   // 财务指标、利润柱图与披露来自财报，行业来自基础信息：没有这份资料（如 A 股指数）的板块不画；能力还没到时都画出占位。
-  const rightSections = RIGHT_SECTIONS.filter((section) =>
-    !capabilities || SECTION_CAPABILITY[section] === undefined || capabilities[SECTION_CAPABILITY[section]],
-  );
+  // 区间涨幅随行情字段与日 K，一行都没有时不画。
+  const rightSections = RIGHT_SECTIONS.filter((section) => {
+    if (section === "range") return rangeRows.length > 0;
+    return !capabilities || SECTION_CAPABILITY[section] === undefined || capabilities[SECTION_CAPABILITY[section]];
+  });
+  // 简介与行业、上市日期同属公司资料（A 股指数没有）。
+  const showIntroduction = !capabilities || capabilities.profile;
+  const showRelated = !capabilities || capabilities.related;
+  const hasRightColumn = rightSections.length > 0 || showIntroduction || showRelated;
 
   return (
     <Fragment>
@@ -1242,8 +1273,9 @@ function DetailAsideBody(props: DetailAsideProps) {
             currentTab !== "basic" && "hidden",
           )}
         >
-          <div className="watchlist-aside-responsive-grid">
-            <div className="flex min-w-0 flex-col border-b border-border-subtle watchlist-aside-col-left">
+          {/* 右列一项都没有时行情占满整栏，不留半边空白。 */}
+          <div className={hasRightColumn ? "watchlist-aside-responsive-grid" : undefined}>
+            <div className={cn("flex min-w-0 flex-col", hasRightColumn && "border-b border-border-subtle watchlist-aside-col-left")}>
               <QuotePanel
                 stacked
                 info={info}
@@ -1393,7 +1425,7 @@ function DetailAsideBody(props: DetailAsideProps) {
                   ) : null}
                 </section>
               ))}
-              {!isIndex && (
+              {showIntroduction && (
                 <section className="px-2.5 py-2">
                   <div className="watchlist-aside-section-head">
                     <h4 className="watchlist-aside-section-title">
@@ -1421,7 +1453,7 @@ function DetailAsideBody(props: DetailAsideProps) {
                   )}
                 </section>
               )}
-              <section className="px-2.5 py-2">
+              {showRelated && <section className="px-2.5 py-2">
                 <div className="watchlist-aside-section-head">
                   {isIndex ? (
                     <h4 className="watchlist-aside-section-title flex items-center gap-1">
@@ -1556,7 +1588,7 @@ function DetailAsideBody(props: DetailAsideProps) {
                 {relatedMutationMessage ? (
                   <Notice tone="danger" title={relatedMutationMessage} className="mt-2" />
                 ) : null}
-              </section>
+              </section>}
             </div>
           </div>
         </div>

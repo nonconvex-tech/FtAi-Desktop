@@ -14,10 +14,14 @@ import {
   MARKETS,
   marketMonthRange,
   parseSecurityInfo,
+  providesQuoteField,
+  resolveInterval,
+  SECURITY_QUOTE_FIELDS,
   STOCK_TRADING_STATUSES,
   quoteDataTimeMillis,
   resolveMarketStatus,
   StockMarketError,
+  supportsInterval,
   type FtaiMarketRemote,
 } from '../src/index.ts'
 
@@ -72,6 +76,7 @@ const lastCall = () => market.calls.at(-1)!
 const CN = MARKETS.cn
 
 const CAPABILITIES = {
+  quote_fields: [...SECURITY_QUOTE_FIELDS],
   intraday: true,
   candlestick_intervals: ['Minute', 'Minute5', 'Day', 'Week', 'Month'],
   order_book_levels: 5,
@@ -196,6 +201,7 @@ test('标的信息带所属市场与数据能力；不认识的 K 线周期跳�
   }))
   expect(info.market).toBe('cn')
   expect(info.capabilities).toEqual({
+    quoteFields: SECURITY_QUOTE_FIELDS,
     intraday: true,
     candlestickIntervals: ['Minute', 'Day'],
     orderBookLevels: 0,
@@ -212,7 +218,47 @@ test('标的信息带所属市场与数据能力；不认识的 K 线周期跳�
     { capabilities: { ...CAPABILITIES, dividends: 'yes' } },
     { capabilities: { ...CAPABILITIES, order_book_levels: -1 } },
     { capabilities: { ...CAPABILITIES, candlestick_intervals: 'Day' } },
+    { capabilities: { ...CAPABILITIES, quote_fields: 'close' } },
   ]) expect(() => parseSecurityInfo(securityInfoFixture(overrides))).toThrow(StockMarketError)
+})
+
+test('报价字段以声明为准：没声明的一律为空、可以不在响应里，声明了的必须在', () => {
+  const partial = { ...securityInfoFixture(), capabilities: { ...CAPABILITIES, quote_fields: ['close', 'change_rate', 'bid_price'] } }
+  const { change, prev_close: _omitted, ...body } = partial
+  const info = parseSecurityInfo({ ...body, change })
+  expect(info.capabilities.quoteFields).toEqual(['close', 'change_rate'])
+  expect(info.close?.toString()).toBe('1438.2')
+  expect(info.change_rate?.toString()).toBe('0.0087')
+  expect(info.change).toBeNull()
+  expect(info.prev_close).toBeNull()
+  expect(providesQuoteField(info.capabilities, 'close')).toBe(true)
+  expect(providesQuoteField(info.capabilities, 'change')).toBe(false)
+  const { close: _missing, ...withoutClose } = partial
+  expect(() => parseSecurityInfo(withoutClose)).toThrow(StockMarketError)
+})
+
+test('服务端还没有报价字段声明时按字段齐全处理', () => {
+  const { quote_fields: _absent, ...capabilities } = CAPABILITIES
+  expect(parseSecurityInfo(securityInfoFixture({ capabilities })).capabilities.quoteFields).toEqual(SECURITY_QUOTE_FIELDS)
+})
+
+test('周期看声明的上游数据：聚合周期看 5 分钟 K，多日分时看 1 分钟 K，能力还没到时都按有', () => {
+  const of = (overrides: Record<string, unknown>) =>
+    parseSecurityInfo(securityInfoFixture({ capabilities: { ...CAPABILITIES, ...overrides } })).capabilities
+  const daily = of({ intraday: false, candlestick_intervals: ['Day'] })
+  expect(supportsInterval(daily, '1d')).toBe(true)
+  for (const interval of ['intraday', '1m', '5m', '2h', '1w'] as const) expect(supportsInterval(daily, interval), interval).toBe(false)
+  const intradayOnly = of({ intraday: true, candlestick_intervals: ['Minute5'] })
+  expect(supportsInterval(intradayOnly, 'intraday')).toBe(true)
+  expect(supportsInterval(intradayOnly, 'intraday', 5)).toBe(false)
+  expect(supportsInterval(intradayOnly, '90m')).toBe(true)
+  expect(supportsInterval(undefined, '1w')).toBe(true)
+
+  const options = ['intraday', '1d', '1w'] as const
+  expect(resolveInterval<(typeof options)[number]>(daily, 'intraday', options)).toBe('1d')
+  expect(resolveInterval<(typeof options)[number]>(daily, '1d', options)).toBe('1d')
+  expect(resolveInterval<(typeof options)[number]>(undefined, '1w', options)).toBe('1w')
+  expect(resolveInterval<(typeof options)[number]>(of({ intraday: false, candlestick_intervals: [] }), '1d', options)).toBeNull()
 })
 
 test('不属于已登记市场的代码不发请求，按 400 失败', async () => {

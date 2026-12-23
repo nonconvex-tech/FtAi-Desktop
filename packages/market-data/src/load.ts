@@ -11,6 +11,7 @@ import type { CandlestickInterval, JsonValue, SecurityListKind } from '@ftai/plu
 import Decimal from 'decimal.js'
 import { isMarketId, marketOfSymbol, type MarketDefinition, type MarketId } from './markets.ts'
 import {
+  SECURITY_QUOTE_FIELDS,
   STOCK_TRADING_STATUSES,
   isQuoteNumeric,
   type DividendRecord,
@@ -21,6 +22,7 @@ import {
   type SecurityDetail,
   type SecurityInfo,
   type SecurityProfile,
+  type SecurityQuoteField,
   type SecurityStatus,
   type StockCandlestick,
   type StockInstrumentType,
@@ -217,13 +219,6 @@ function parseStockQuote(value: unknown): StockQuote {
   }
 }
 
-const SECURITY_NUMERIC_FIELDS = [
-  'close', 'change', 'change_rate', 'prev_close', 'open', 'high', 'low', 'limit_up', 'limit_down',
-  'avg', 'volume', 'turnover', 'turnover_rate', 'amplitude', 'bid_ask_ratio', 'change_rate_day5',
-  'change_rate_day10', 'change_rate_day20', 'change_rate_day60', 'change_rate_ytd', 'bvps', 'eps_ttm',
-  'pe_ttm', 'pb', 'ps_ttm', 'roe_ttm', 'market_cap', 'float_a_market_cap', 'shares', 'float_a_shares',
-] as const
-
 const CAPABILITY_FLAGS = [
   ['intraday', 'intraday'],
   ['valuation', 'valuation'],
@@ -234,24 +229,56 @@ const CAPABILITY_FLAGS = [
 ] as const
 const CANDLESTICK_INTERVALS: readonly CandlestickInterval[] = ['Minute', 'Minute5', 'Day', 'Week', 'Month']
 
-/** 数据能力逐项校验；服务端以后新增、本版不认识的 K 线周期跳过，不当成错误。 */
+/** 数据能力逐项校验；服务端以后新增、本版不认识的 K 线周期与报价字段跳过，不当成错误。 */
 function parseCapabilities(value: unknown): SecurityCapabilities {
   if (!isRecord(value)) throw new StockMarketError('Invalid market field: capabilities')
   const flags = Object.fromEntries(CAPABILITY_FLAGS.map(([key, field]) => {
     if (typeof value[field] !== 'boolean') throw new StockMarketError(`Invalid market field: capabilities.${field}`)
     return [key, value[field]]
-  })) as Omit<SecurityCapabilities, 'candlestickIntervals' | 'orderBookLevels'>
+  })) as Omit<SecurityCapabilities, 'quoteFields' | 'candlestickIntervals' | 'orderBookLevels'>
+  // 还没有这一项的服务端只提供 A 股，字段是全的
+  const quoteFields = value.quote_fields === undefined ? SECURITY_QUOTE_FIELDS : value.quote_fields
   const intervals = value.candlestick_intervals
   const levels = value.order_book_levels
+  if (!Array.isArray(quoteFields)) throw new StockMarketError('Invalid market field: capabilities.quote_fields')
   if (!Array.isArray(intervals)) throw new StockMarketError('Invalid market field: capabilities.candlestick_intervals')
   if (typeof levels !== 'number' || !Number.isSafeInteger(levels) || levels < 0) {
     throw new StockMarketError('Invalid market field: capabilities.order_book_levels')
   }
   return {
     ...flags,
+    quoteFields: SECURITY_QUOTE_FIELDS.filter((field) => quoteFields.includes(field)),
     candlestickIntervals: CANDLESTICK_INTERVALS.filter((interval) => intervals.includes(interval)),
     orderBookLevels: levels,
   }
+}
+
+// 下面两个判断里能力为 undefined 表示标的信息还没到，按有处理：界面先画占位、各项资料照常并行请求，到了再按声明收掉没有的。
+
+/** 标的信息里有没有这个报价或指标字段。 */
+export function providesQuoteField(capabilities: SecurityCapabilities | undefined, field: SecurityQuoteField): boolean {
+  return !capabilities || capabilities.quoteFields.includes(field)
+}
+
+/** 有没有这个周期的图表。15 分到 2 小时由 5 分钟 K 聚合，多日分时（`days` 大于 1）由 1 分钟 K 拼成，都看上游有没有那一种。 */
+export function supportsInterval(
+  capabilities: SecurityCapabilities | undefined,
+  interval: StockInterval,
+  days = 1,
+): boolean {
+  if (!capabilities) return true
+  if (interval !== 'intraday') return capabilities.candlestickIntervals.includes(CANDLE_INTERVALS[interval])
+  return days > 1 ? capabilities.candlestickIntervals.includes('Minute') : capabilities.intraday
+}
+
+/** 要显示的周期：`wanted` 有就用它，没有时换成 `options` 里第一个有的，一个都没有时为 null。 */
+export function resolveInterval<T extends StockInterval>(
+  capabilities: SecurityCapabilities | undefined,
+  wanted: T,
+  options: readonly T[],
+): T | null {
+  if (supportsInterval(capabilities, wanted)) return wanted
+  return options.find((option) => supportsInterval(capabilities, option)) ?? null
 }
 
 /** 详情接口保留服务端字段名，数值统一转换为 Decimal，避免渲染层丢失精度。 */
@@ -261,10 +288,11 @@ export function parseSecurityInfo(value: unknown): SecurityInfo {
   const type = requiredString(value, 'type')
   if (!isMarketId(value.market)) throw new StockMarketError('Invalid market field: market')
   const tsNanos = requiredDecimal(value, 'ts_nanos').toString()
+  const capabilities = parseCapabilities(value.capabilities)
   return {
     type,
     market: value.market,
-    capabilities: parseCapabilities(value.capabilities),
+    capabilities,
     symbol: requiredString(value, 'symbol'),
     symbol_id: requiredString(value, 'symbol_id'),
     symbol_name: requiredString(value, 'symbol_name'),
@@ -272,8 +300,9 @@ export function parseSecurityInfo(value: unknown): SecurityInfo {
     ts_nanos: tsNanos,
     updatedAtMillis: requiredNanosAsMillis(value, 'ts_nanos'),
     ...Object.fromEntries(
-      SECURITY_NUMERIC_FIELDS.map((key) => [key, nullableDecimal(value, key)]),
-    ) as Pick<SecurityInfo, (typeof SECURITY_NUMERIC_FIELDS)[number]>,
+      // 声明了的字段必须在响应里（可以为 null）；没声明的以声明为准，不看响应里有没有
+      SECURITY_QUOTE_FIELDS.map((key) => [key, providesQuoteField(capabilities, key) ? nullableDecimal(value, key) : null]),
+    ) as Pick<SecurityInfo, SecurityQuoteField>,
     introduction: value.introduction === null ? null : requiredString(value, 'introduction'),
   }
 }

@@ -83,11 +83,22 @@ export interface StockQuote {
   turnover: Decimal
 }
 
+/** 标的信息里的报价与指标字段，与服务端字段同名；{@link SecurityCapabilities.quoteFields} 从中声明这只标的有哪些。 */
+export const SECURITY_QUOTE_FIELDS = [
+  'close', 'change', 'change_rate', 'prev_close', 'open', 'high', 'low', 'limit_up', 'limit_down',
+  'avg', 'volume', 'turnover', 'turnover_rate', 'amplitude', 'bid_ask_ratio', 'change_rate_day5',
+  'change_rate_day10', 'change_rate_day20', 'change_rate_day60', 'change_rate_ytd', 'bvps', 'eps_ttm',
+  'pe_ttm', 'pb', 'ps_ttm', 'roe_ttm', 'market_cap', 'float_a_market_cap', 'shares', 'float_a_shares',
+] as const
+export type SecurityQuoteField = (typeof SECURITY_QUOTE_FIELDS)[number]
+
 /**
  * 标的有哪些数据，随标的由服务端下发。界面按它决定显示哪些板块与周期，不按标的类型或市场猜。
  * 为 false 的资料不请求、不显示；为 true 的资料上游仍可能没有（404），照常按没有数据显示。
  */
 export interface SecurityCapabilities {
+  /** 标的信息里有哪些报价与指标字段。没声明的字段值一律为 null，界面不列；声明了但此刻没有值的列出占位符。 */
+  quoteFields: readonly SecurityQuoteField[]
   intraday: boolean
   candlestickIntervals: CandlestickInterval[]
   /** 盘口档数，0 为没有盘口。 */

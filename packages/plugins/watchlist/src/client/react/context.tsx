@@ -228,15 +228,21 @@ export function useSecurity(symbol: string) {
     (signal) => data.loadSecurityInfo(symbol, signal),
     { poll: true, enabled: !!symbol },
   );
+  // 三段并行请求，标的信息到了才知道有哪些数据：没有的那段随即停下，不再请求与轮询。
+  const capabilities = info.block.data?.capabilities;
   const detail = useBlock(
     `detail:${symbol}`,
     (signal) => data.loadSecurityDetail(symbol, signal),
-    { poll: true, pollOnError: true, enabled: !!symbol },
+    {
+      poll: true,
+      pollOnError: true,
+      enabled: !!symbol && (!capabilities || capabilities.orderBookLevels > 0 || capabilities.valuation),
+    },
   );
   const description = useBlock(
     `profile:${symbol}`,
     (signal) => data.loadSecurityProfile(symbol, signal),
-    { enabled: !!symbol },
+    { enabled: !!symbol && capabilities?.profile !== false },
   );
   const infoBlock = useMemo(
     () =>
