@@ -63,7 +63,7 @@ export interface ReportInput {
 export const OPTIONS_MAX = 3
 export const OPTION_CHARS = 60
 
-/** 「已经做好」最多几条、每条最长多少字。 */
+/** 「处理结果」最多几条、每条最长多少字。 */
 export const DONE_MAX = 4
 export const DONE_CHARS = 120
 
@@ -80,7 +80,7 @@ export function shortList(raw: unknown, max: number, chars: number): string[] | 
 
 /** 模型给的回复选项：最多 {@link OPTIONS_MAX} 条，过长的截断。没有时为 null。 */
 export const replyOptions = (raw: unknown): string[] | null => shortList(raw, OPTIONS_MAX, OPTION_CHARS)
-/** 模型给的「已经做好」：最多 {@link DONE_MAX} 条，过长的截断。没有时为 null。 */
+/** 模型给的「处理结果」：最多 {@link DONE_MAX} 条，过长的截断。没有时为 null。 */
 export const doneItems = (raw: unknown): string[] | null => shortList(raw, DONE_MAX, DONE_CHARS)
 
 /** 模型给的日志短句：收成一行，过长的截断。没有时为 null。 */
@@ -94,7 +94,7 @@ export function reportTool(report: (input: ReportInput) => Promise<void>): ToolD
       state: { type: 'string', enum: ['ready', 'question', 'blocked', 'dropped', 'done'], required: true },
       options: { type: 'array', items: { type: 'string' }, description: 'ready, question and blocked: up to 3 short replies the user can pick, the one you recommend first, one that ends the ticket last. The page shows them under your reply and sends the picked one as the user\'s message; do not also list them in the reply.' },
       done: { type: 'array', items: { type: 'string' }, description: 'What you have done for the user so far on this ticket, 2 to 4 short results in the past tense, such as "Found the cause: …" or "Fixed it on branch …". The page shows them above the input box; leave out when you did nothing yet.' },
-      log: { type: 'string', description: 'ready and done: one line for the activity log on the home page, in the language of the ticket title: what you did, in the past tense, about 10 words or 20 Chinese characters. No question, request or next step.' },
+      log: { type: 'string', description: 'ready and done: one line for the activity log on the home page, in the language of the ticket title: what you did, in the past tense, about 10 words or 20 Chinese characters. No question, request or next step, and do not mention the user: write what was done, not who confirmed it.' },
     },
     output: { schema: { type: 'json' }, render: (_args, value) => json(value) },
     execute: async args => {

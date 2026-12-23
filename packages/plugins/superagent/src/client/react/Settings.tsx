@@ -7,7 +7,7 @@
  * - Git 一行合并了本机项目与托管平台：仓库从项目里自动带出、默认勾上；本机有 gh / glab 的登录就直接用。所有勾选的仓库都读不到时
  *   摘要才换成橙色「还没连接」。选择框里仓库按托管地址分组，地址与连接状态只写在组标题上（同一地址的仓库共用一个连接）；
  *   点组标题在原地展开这个地址的连接管理（填、换令牌或断开），不叠第二层弹窗。读不了的仓库（没有认得的远程、不在 GitLab 或 GitHub 上）不列。
- * - 添加与打开分开：插件来源先从「添加来源」里选了才列出（{@link splitFeeds}），开关只管读不读；`pinned` 的（如企微助手）与 Git 始终列出。
+ * - 添加与打开分开：插件来源先从「添加来源」里选了才列出（{@link splitFeeds}），开关只管读不读；`pinned` 的与 Git 始终列出。
  * - 已添加、提供它的插件却关着的来源照样列出，开关置灰并提示先打开那个插件；选过的值照样记着，移除后再添加也还在。
  *
  * 「添加来源」是菜单，列出还没添加的插件来源与「自定义来源」；自定义来源开一个新对话，输入框里填好调用 Skill `superagent-sources` 的话，由 FtAi 搭好来源
@@ -161,7 +161,7 @@ function ChoicesDialog({ open, title, description, items, chosen, empty, onToggl
         : items === 'failed' ? status(t('settings.choicesFailed'))
         : list.length === 0 ? status(empty)
         : compact && !filter ? <div className="space-y-2">
-          <div className="text-xs text-muted-foreground">{chosen.length ? t('settings.optionCount', { count: n(chosen.length) }, chosen.length) : t('settings.optionNone')}</div>
+          {chosen.length > 0 && <div className="text-xs text-muted-foreground">{t('settings.optionCount', { count: n(chosen.length) }, chosen.length)}</div>}
           {shown.length ? rows(shown) : <p className="text-sm text-muted-foreground">{t('settings.searchToChoose')}</p>}
         </div>
         : shown.length === 0 ? status(t('settings.choicesNoMatch'))

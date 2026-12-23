@@ -2,7 +2,7 @@
  * 主动助理页：主面板分两列，左列是工单列表（按「新进展 / 处理中 / 已完成」分段），右列是选中工单的详情；没选时右列是首页
  * （模式、来源卡片、回看卡片与日志）。应用左栏照常是导航与会话，不放工单。
  * 有会话的工单，详情就是首页侧栏里那条普通对话，两边看的是同一份状态（输入、运行、已读）：对话开头一张开场白卡片，输入框上方的状态卡里
- * 在做时是执行模型的待办清单，等用户处理时是「已经做好」，回复选项跟在最后一条回复下面。建议还没有会话：开场白卡片列出「我会这样做」，底部给「执行」「不用了」。
+ * 在做时是执行模型的待办清单，等用户处理时是「处理结果」，回复选项跟在最后一条回复下面。建议还没有会话：开场白卡片列出「我会这样做」，底部给「执行」「忽略」。
  * 都按宿主推来的状态画；状态还没到时画读取中的样子。
  */
 import { useEffect, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type ReactNode } from 'react'
@@ -216,8 +216,8 @@ function ReplyOptions({ ticket, host, messages }: { ticket: TicketView; host: Ho
 }
 
 /**
- * 等用户处理时输入框上方状态卡里的内容：一行「✓ 已经做好：第一条」，点开逐条列出。代替这一轮留下的待办清单。
- * 没有「已经做好」时调用方不传，状态卡照常显示待办。
+ * 等用户处理时输入框上方状态卡里的内容：一行「✓ 处理结果：第一条」，点开逐条列出。代替这一轮留下的待办清单。
+ * 没有「处理结果」时调用方不传，状态卡照常显示待办。
  */
 function DoneStatus({ ticket, messages }: { ticket: TicketView; messages: MessageScope }) {
   const { t, n } = useMessages(messages)
@@ -252,7 +252,7 @@ function ResumeLink({ ticket, host, setup, messages }: { ticket: TicketView; hos
 
 /**
  * 工单会话：应用画的会话（`view.session` 托管的那条），开头是开场白卡片。在做时输入框上方是执行模型的待办清单（应用画）；
- * 等用户处理时换成「已经做好」，回复选项跟在最后一条回复下面。中断了的在最后的中断标记后面给「继续」；已结束的在最后画结束分隔线。
+ * 等用户处理时换成「处理结果」，回复选项跟在最后一条回复下面。中断了的在最后的中断标记后面给「继续」；已结束的在最后画结束分隔线。
  */
 function TicketChat({ ticket, host, setup, messages }: { ticket: TicketView; host: HostPort; setup: SetupView | undefined; messages: MessageScope }) {
   const resumable = !!ticket.interrupted && (ticket.status === 'blocked' || ticket.status === 'waiting' || ticket.status === 'ready')
@@ -266,7 +266,7 @@ function TicketChat({ ticket, host, setup, messages }: { ticket: TicketView; hos
 
 /**
  * 还没有会话的工单：建议（只观察模式下评估记下的）与排队中的。开场白卡片列出「我会这样做」，用户只凭它和标题决定；
- * 底部在输入框的位置给「执行」「不用了」（排队的写排队中或已暂停）。点了「执行」，会话建好后自己换成对话。结束了的建议在卡片下画结束分隔线。
+ * 底部在输入框的位置给「执行」「忽略」（排队的写排队中或已暂停）。点了「执行」，会话建好后自己换成对话。结束了的建议在卡片下画结束分隔线。
  */
 function TicketPane({ ticket, host, setup, messages }: { ticket: TicketView; host: HostPort; setup: SetupView | undefined; messages: MessageScope }) {
   const { t } = useMessages(messages)
@@ -400,7 +400,7 @@ export function createNotifier(runtime: Runtime, messages: MessageScope) {
         const at = ticket.reportedAt ?? 0
         next.set(ticket.id, at)
         if (known && at > (known.get(ticket.id) ?? 0) && groupOf(ticket.status) === 'needsMe') {
-          void actions.notify({ title: t(`notify.${ticket.status}`), body: ticket.title, onClick: () => { actions.openView(); runtime.select(ticket.id, true) } })
+          void actions.notify({ title: t('notify.update'), body: ticket.title, onClick: () => { actions.openView(); runtime.select(ticket.id, true) } })
         }
       }
       seen.current = next

@@ -311,7 +311,7 @@ export class Executor {
     const status = REPORT_STATUS[input.state]
     // 选项只给还要用户处理的状态；结束了的不留
     const options = NEEDS_ME.includes(status) ? replyOptions(input.options) : null
-    // 「已经做好」每次交回都换成这一次的；没给的不清掉上一次的（追问的回合常只答问题），结束时存进结束记录
+    // 「处理结果」每次交回都换成这一次的；没给的不清掉上一次的（追问的回合常只答问题），结束时存进结束记录
     const done = doneItems(input.done)
     const at = Date.now()
     // 首页日志只记做好的与完成的；这次没写短句时沿用上一次的

@@ -7,7 +7,7 @@ import type { Settings } from './types.ts'
 export const INBOX_PREFIX = 'inbox-'
 
 /**
- * 来源在设置里开着。没设过的一律关着（Git、插件注册的来源与收件箱都是）：用户亲手打开了才读，开着企微助手也不会自动读企微消息。
+ * 来源在设置里开着。没设过的一律关着（Git、插件注册的来源与收件箱都是）：用户亲手打开了才读，提供来源的插件开着也不会自动读。
  */
 export const isFeedOn = (settings: Pick<Settings, 'feeds'>, id: string) => settings.feeds[id] ?? false
 
