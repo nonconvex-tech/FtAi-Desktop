@@ -224,11 +224,19 @@ function createOpenFile(files: FileService, path: string, schedule: Schedule) {
     moveTo(path: string) {
       store.setState({ path });
     },
-    /** 编辑器文本对应的文件原文，评论据此认领同一份源码。 */
-    source: (text: string) => formatTextFile(text, format),
+    /** 显示的文本对应的文件原文，评论据此认领同一份源码。只读文件的写法没有拆出来，直接用读到的原文。 */
+    source(text: string) {
+      const { text: editing, snapshot } = store.getState();
+      return editing === null ? (snapshot?.text ?? "") : formatTextFile(text, format);
+    },
   };
 }
 type OpenFileEntry = ReturnType<typeof createOpenFile>;
+
+/** 界面上显示的文本：可编辑的取编辑中的，只读的取读到的；换行统一成 `\n`。没有文本时为 null。 */
+export function shownText({ text, snapshot }: OpenFileState): string | null {
+  return text ?? snapshot?.text?.replace(/\r\n?/g, "\n") ?? null;
+}
 
 const defaultSchedule: Schedule = (run, ms) => {
   const timer = setTimeout(run, ms);

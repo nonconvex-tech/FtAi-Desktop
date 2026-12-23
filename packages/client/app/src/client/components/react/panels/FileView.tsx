@@ -24,7 +24,7 @@ import {
   type UnsupportedPreviewKind,
 } from "@shared/local-media";
 import type { PanelTab } from "@/stores/react/panels";
-import type { OpenFile } from "@/stores/react/open-files";
+import { shownText, type OpenFile } from "@/stores/react/open-files";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { useFileActions } from "@/composables/react/useFileActions";
@@ -46,7 +46,6 @@ import { FileFallbackActions } from "./FileFallbackActions";
 import { FileInfo } from "./FileInfo";
 import { FileOptionsMenu, FileToolbar } from "./FileToolbar";
 import { AudioPreview, ImagePreview, VideoPreview, formatFileSize } from "./MediaPreview";
-import { SourceText } from "./SourceText";
 
 type FileTab = Extract<PanelTab, { kind: "file" }>;
 
@@ -139,7 +138,8 @@ function OpenedFile({
           : null,
     previewing = preview !== null && !source,
     // Markdown 与 CSV 默认显示预览，切到源码后才用编辑器
-    editing = editable && !previewing,
+    sourcing = readable && !previewing,
+    editing = editable && sourcing,
     toggle =
       preview &&
       (source
@@ -212,7 +212,7 @@ function OpenedFile({
                 <TooltipContent side="bottom">{t(toggle.label)}</TooltipContent>
               </Tooltip>
             )}
-            {editing && (
+            {sourcing && (
               <Tooltip>
                 <TooltipTrigger asChild>
                   <IconButton
@@ -228,13 +228,10 @@ function OpenedFile({
             <FileOptionsMenu
               target={target}
               hasTree={!!cwd}
-              onGoToLine={editing ? () => editor.current?.openGoToLine() : undefined}
+              onGoToLine={sourcing ? () => editor.current?.openGoToLine() : undefined}
               onCopyText={
                 readable
-                  ? () => {
-                      const { text, snapshot } = file.store.getState();
-                      void copyText(text ?? snapshot?.text ?? "");
-                    }
+                  ? () => void copyText(shownText(file.store.getState()) ?? "")
                   : undefined
               }
               onRefresh={() => {
@@ -360,19 +357,7 @@ function FileContent({
         onShowSource={onShowSource}
       />
     );
-  if (editable)
-    return (
-      <CodeEditor
-        ref={editor}
-        file={file}
-        path={path}
-        ownerId={tab.ownerId}
-        visible={visible}
-        line={tab.line}
-        revealSeq={tab.revealSeq}
-      />
-    );
-  if (snapshot.text !== null)
+  if (editable || snapshot.text !== null)
     return (
       <>
         {tooLargeToEdit && <ReadOnlyNote>{t("sidePanel.file.readOnlyLarge")}</ReadOnlyNote>}
@@ -383,9 +368,10 @@ function FileContent({
             })}
           </ReadOnlyNote>
         )}
-        <SourceText
+        <CodeEditor
+          ref={editor}
+          file={file}
           path={path}
-          text={snapshot.text}
           ownerId={tab.ownerId}
           visible={visible}
           line={tab.line}

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type RefObject } from "react";
 import { useStore } from "zustand";
 import { IconCheck, IconCopy, IconFolder, IconFolderOpen } from "@tabler/icons-react";
-import type { OpenFile } from "@/stores/react/open-files";
+import { shownText, type OpenFile } from "@/stores/react/open-files";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { useFileActions } from "@/composables/react/useFileActions";
 import {
@@ -67,7 +67,7 @@ interface FileInfoProps {
   file: OpenFile;
   path: string;
   cwd?: string;
-  /** 正在用编辑器显示；预览和只读内容没有保存方式与光标。 */
+  /** 正在编辑；预览和只读内容没有保存方式。 */
   editing: boolean;
   editor: RefObject<CodeEditorHandle>;
   onShowInTree(): void;
@@ -128,11 +128,10 @@ function FileInfoCard({
     manualSave = useStore(file.store, (s) => s.manualSave),
     [cursor] = useState(() => editor.current?.cursor() ?? null),
     [copied, setCopied] = useState(false);
-  const lineCount = useMemo(() => {
-    const { text } = file.store.getState(),
-      shown = text ?? snapshot?.text;
-    return shown == null ? null : shown.split("\n").length;
-  }, [file, snapshot]);
+  const lineCount = useMemo(
+    () => shownText({ ...file.store.getState(), snapshot })?.split("\n").length ?? null,
+    [file, snapshot],
+  );
   useEffect(() => {
     if (!copied) return;
     const timer = setTimeout(() => setCopied(false), 1500);
@@ -181,7 +180,9 @@ function FileInfoCard({
               <dt className="text-muted-foreground">
                 {t("sidePanel.file.infoLines", { count: n(lineCount) })}
               </dt>
-              <dd className="text-muted-foreground">UTF-8</dd>
+              <dd className="text-muted-foreground">
+                {(snapshot.textEncoding ?? "utf-8").toUpperCase()}
+              </dd>
             </div>
           )}
         </dl>

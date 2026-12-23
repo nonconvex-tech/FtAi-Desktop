@@ -1,12 +1,12 @@
 import { expect, it, vi } from "vitest";
-import { createOpenFiles, type OpenFile } from "@/stores/react/open-files";
+import { createOpenFiles, shownText, type OpenFile } from "@/stores/react/open-files";
 import type { WriteTextCheckedResult } from "@/types/host/files";
 import { deferred } from "./helpers/react-application";
 
 vi.mock("@/lib/logger", () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 
 /** 内存里的磁盘，写入按宿主的规则核对哈希；自动保存的计时由用例手动触发。 */
-function fixture(initial: Record<string, string>, options: { manual?: string[] } = {}) {
+function fixture(initial: Record<string, string>, options: { manual?: string[]; tooLarge?: string[] } = {}) {
   const disk = new Map(Object.entries(initial)),
     writes: { path: string; text: string; status: string }[] = [],
     timers = new Set<() => void>();
@@ -30,7 +30,7 @@ function fixture(initial: Record<string, string>, options: { manual?: string[] }
       reached?.();
       await wait;
       return {
-        exists: text !== null, isDirectory: false, tooLarge: false, binary: false, text,
+        exists: text !== null, isDirectory: false, tooLarge: !!options.tooLarge?.includes(path), binary: false, text,
         hash: text === null ? null : hash(text), sizeBytes: text?.length ?? 0,
         hasReplacementChars: false, savesOnlyOnPress: !!options.manual?.includes(path),
       };
@@ -322,4 +322,14 @@ it("有没有没保存的改动：任何一个文件没写进磁盘就算，标�
   expect(unsaved()).toBe(true);
   f.files.forget("/m");
   expect(unsaved()).toBe(false);
+});
+
+it("过大的文件只读：显示的换行统一，评论按读到的原文认领，不能编辑", async () => {
+  const f = fixture({ "/big": "a\r\nb\r\n" }, { tooLarge: ["/big"] }), big = await f.open("/big");
+  expect(shownText(big.store.getState())).toBe("a\nb\n");
+  expect(big.source("a\nb\n")).toBe("a\r\nb\r\n");
+  big.edit("x");
+  await big.settle();
+  expect(big.unsaved()).toBeNull();
+  expect(f.disk.get("/big")).toBe("a\r\nb\r\n");
 });

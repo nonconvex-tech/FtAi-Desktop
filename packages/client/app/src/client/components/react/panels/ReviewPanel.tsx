@@ -92,7 +92,7 @@ import { Placeholder } from "../ui/Placeholder";
 import { LoadingRow } from "../ui/LoadingRow";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "../ui/HoverCard";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
-import { DiffContent } from "./SourceText";
+import { DiffContent } from "./DiffContent";
 import { FileTypeIcon } from "./FileTypeIcon";
 import { LoadMoreSentinel } from "./LoadMoreSentinel";
 import { ReviewTree, StatusCode } from "./ReviewTree";
