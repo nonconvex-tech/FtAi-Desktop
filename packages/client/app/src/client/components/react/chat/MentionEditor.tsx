@@ -25,6 +25,7 @@ import { chatImageDrag, resolveComposerDrop } from '@/lib/chat-image-drag'
 import { applyEditorTextInsert, applyEditorTextMove, planEditorTextMove } from '@/lib/composer-text-move'
 import { cn } from '@/lib/utils'
 import { EditorLinkTooltip, useEditorLinkTooltip } from './EditorLinkTooltip'
+import { SuggestionTooltip } from './SuggestionTooltip'
 
 /**
  * 编辑已发消息的输入区：与主输入框共用 contenteditable 适配与 chip 渲染，只提供 @ 插件联想；
@@ -271,23 +272,33 @@ export function MentionEditor({
           onMouseDown={(event) => event.preventDefault()}
         >
           {plugins.map((plugin, index) => (
-            <button
+            <SuggestionTooltip
               key={plugin.id}
-              type="button"
-              role="option"
-              aria-selected={index === active}
-              className={cn('react-mention-editor-item', index === active && 'bg-accent')}
-              onMouseEnter={() => setSelected(index)}
-              onClick={() => apply(plugin)}
+              label={plugin.label}
+              description={plugin.description || undefined}
+              active={index === active}
             >
-              <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
-                <IconPuzzle className="size-3.5" />
-              </span>
-              <span className="flex min-w-0 flex-1 items-baseline gap-3">
-                <span className="min-w-0 flex-1 truncate text-xs font-medium">{plugin.label}</span>
-                <span className="min-w-0 flex-1 truncate text-right text-xs text-muted-foreground">{plugin.description}</span>
-              </span>
-            </button>
+              <button
+                type="button"
+                role="option"
+                aria-selected={index === active}
+                className={cn('react-mention-editor-item', index === active && 'bg-accent')}
+                onMouseEnter={() => setSelected(index)}
+                onClick={() => apply(plugin)}
+              >
+                <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+                  <IconPuzzle className="size-3.5" />
+                </span>
+                <span className="flex min-w-0 flex-1 items-baseline gap-3">
+                  <span data-suggestion-truncate="" className="min-w-0 flex-1 truncate text-xs font-medium">
+                    {plugin.label}
+                  </span>
+                  <span data-suggestion-truncate="" className="min-w-0 flex-1 truncate text-right text-xs text-muted-foreground">
+                    {plugin.description}
+                  </span>
+                </span>
+              </button>
+            </SuggestionTooltip>
           ))}
           {!plugins.length && (
             <div className="px-3 py-3 text-sm text-muted-foreground">{t('chat.composer.noMatchingPlugins')}</div>

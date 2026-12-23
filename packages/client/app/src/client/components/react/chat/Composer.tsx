@@ -66,6 +66,7 @@ import { WorktreeRecovery } from '../panels/Worktrees'
 import { ComposerToolbar, type ComposerMenu, type ComposerToolbarSession } from './ComposerToolbar'
 import { DraftChips } from './DraftChips'
 import { EditorLinkTooltip, useEditorLinkTooltip } from './EditorLinkTooltip'
+import { SuggestionTooltip } from './SuggestionTooltip'
 import { useChatFeatures } from './context'
 import { SendStatus, WorktreeRestoreCard } from './SendControls'
 import { InteractionOverlay } from './InteractionOverlay'
@@ -517,7 +518,7 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
     ).length
   function label(item: SuggestionItem, className: string) {
     return (
-      <span className={className}>
+      <span data-suggestion-truncate="" className={className}>
         {item.highlight
           ? highlightMatches(item.label, query).map((part, index) => (
               <span key={index} className={part.match ? 'text-primary' : undefined}>
@@ -542,7 +543,10 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
               'min-w-0 shrink truncate text-xs font-medium' +
                 (IDENTIFIER_LABEL.test(item.label) ? ' font-mono' : ''),
             )}
-            <span className="react-composer-suggestion-description min-w-0 flex-1 truncate text-xs">
+            <span
+              data-suggestion-truncate=""
+              className="react-composer-suggestion-description min-w-0 flex-1 truncate text-xs"
+            >
               {item.description}
             </span>
           </span>
@@ -572,7 +576,10 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
         ) : (
           <span className="flex min-w-0 flex-1 items-baseline gap-3">
             {label(item, 'min-w-0 flex-1 truncate text-xs font-medium')}
-            <span className="react-composer-suggestion-description min-w-0 flex-1 truncate text-right text-xs">
+            <span
+              data-suggestion-truncate=""
+              className="react-composer-suggestion-description min-w-0 flex-1 truncate text-right text-xs"
+            >
               {item.description}
             </span>
           </span>
@@ -708,18 +715,15 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
             // 按下不夺走编辑器焦点，点击候选时浮层不会因编辑器失焦先关掉。
             onMouseDown={(event) => event.preventDefault()}
           >
-            {suggestions.items.map((item, index) => (
-              <Fragment key={item.kind + ':' + item.id}>
-                {item.group &&
-                  suggestions.items[index - 1]?.group !== item.group && (
-                    <SuggestionGroupLabel>{item.group}</SuggestionGroupLabel>
-                  )}
+            {suggestions.items.map((item, index) => {
+              const active = suggestions.selected === index
+              const button = (
                 <button
                   type="button"
                   id={`${listId}-${index}`}
                   role="option"
-                  aria-selected={suggestions.selected === index}
-                  data-active={suggestions.selected === index || undefined}
+                  aria-selected={active}
+                  data-active={active || undefined}
                   className="react-composer-suggestion"
                   title={item.path}
                   onMouseEnter={() => suggestions.setSelected(index)}
@@ -727,8 +731,31 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
                 >
                   {row(item)}
                 </button>
-              </Fragment>
-            ))}
+              )
+              const dataItem = item.kind === 'source' || item.kind === 'category' || item.kind === 'item'
+              return (
+                <Fragment key={item.kind + ':' + item.id}>
+                  {item.group &&
+                    suggestions.items[index - 1]?.group !== item.group && (
+                      <SuggestionGroupLabel>{item.group}</SuggestionGroupLabel>
+                    )}
+                  {item.kind === 'path' ? (
+                    button
+                  ) : (
+                    <SuggestionTooltip
+                      label={item.label}
+                      description={item.description || undefined}
+                      badge={item.kind === 'pack' && item.badge ? `@${item.badge}` : undefined}
+                      monoLabel={dataItem && IDENTIFIER_LABEL.test(item.label)}
+                      align={item.kind === 'session' || dataItem ? 'start' : 'end'}
+                      active={active}
+                    >
+                      {button}
+                    </SuggestionTooltip>
+                  )}
+                </Fragment>
+              )
+            })}
             {suggestions.kind === 'slash' ? (
               !suggestions.items.length && (
                 <div className="react-composer-suggestion-empty">
