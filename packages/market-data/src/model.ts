@@ -16,12 +16,14 @@ export type StockInstrumentType = 'stock' | 'index'
 export type StockMarketStatus = 'preOpen' | 'trading' | 'lunchBreak' | 'closed'
 /**
  * 服务端 `/api/v2/market/markets/{market}/status` 按交易日历给出的交易状态（当地时间，左闭右开），节假日为 `closed_all_day`。
- * 目前只有 A 股一个市场，取值即 A 股的各个阶段；新增市场时按它的阶段扩充。
+ * 取值为 A 股的各个阶段；美股没有交易状态（见 {@link MarketTradingStatus}），接入有状态的市场时按它的阶段扩充。
  */
 export const STOCK_TRADING_STATUSES = [
   'closed_all_day', 'closed_pre_open', 'open_call_auction', 'pre_open', 'open', 'lunch_break', 'closed_post_close',
 ] as const
 export type StockTradingStatus = (typeof STOCK_TRADING_STATUSES)[number]
+/** 一个市场的交易状态；`untracked` 是服务端没有这个市场的交易状态，界面不显示开盘或休市，报价一直按间隔刷新。 */
+export type MarketTradingStatus = StockTradingStatus | 'untracked'
 
 export interface StockIntradayPoint {
   timeMillis: number
@@ -120,6 +122,7 @@ export interface SecurityInfo {
   capabilities: SecurityCapabilities
   symbol: string
   symbol_id: string
+  /** 数据源没有名称时为不带后缀的代码。 */
   symbol_name: string
   board: string | null
   ts_nanos: string

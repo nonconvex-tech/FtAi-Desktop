@@ -16,6 +16,7 @@ import {
   isQuoteNumeric,
   type DividendRecord,
   type FinancialReport,
+  type MarketTradingStatus,
   type OrderLevel,
   type RelatedSecurity,
   type SecurityCapabilities,
@@ -230,7 +231,7 @@ const CAPABILITY_FLAGS = [
 const CANDLESTICK_INTERVALS: readonly CandlestickInterval[] = ['Minute', 'Minute5', 'Day', 'Week', 'Month']
 
 /** 数据能力逐项校验；服务端以后新增、本版不认识的 K 线周期与报价字段跳过，不当成错误。 */
-function parseCapabilities(value: unknown): SecurityCapabilities {
+export function parseCapabilities(value: unknown): SecurityCapabilities {
   if (!isRecord(value)) throw new StockMarketError('Invalid market field: capabilities')
   const flags = Object.fromEntries(CAPABILITY_FLAGS.map(([key, field]) => {
     if (typeof value[field] !== 'boolean') throw new StockMarketError(`Invalid market field: capabilities.${field}`)
@@ -289,13 +290,14 @@ export function parseSecurityInfo(value: unknown): SecurityInfo {
   if (!isMarketId(value.market)) throw new StockMarketError('Invalid market field: market')
   const tsNanos = requiredDecimal(value, 'ts_nanos').toString()
   const capabilities = parseCapabilities(value.capabilities)
+  const symbolId = requiredString(value, 'symbol_id')
   return {
     type,
     market: value.market,
     capabilities,
     symbol: requiredString(value, 'symbol'),
-    symbol_id: requiredString(value, 'symbol_id'),
-    symbol_name: requiredString(value, 'symbol_name'),
+    symbol_id: symbolId,
+    symbol_name: value.symbol_name === null ? symbolId : requiredString(value, 'symbol_name'),
     board: value.board === null ? null : requiredString(value, 'board'),
     ts_nanos: tsNanos,
     updatedAtMillis: requiredNanosAsMillis(value, 'ts_nanos'),
@@ -871,10 +873,14 @@ export function createMarketData(source: MarketDataSource) {
     return await loadTradingDayCandles(symbol, 'Minute', dayCount + 1, 'None', signal) ?? []
   }
 
-  /** 某个市场的交易状态，以服务端的交易日历为准（节假日只有它知道）；市场对不上或取值表外的状态按响应不合法处理。 */
-  async function loadMarketStatus(market: MarketId, signal?: AbortSignal): Promise<StockTradingStatus> {
+  /**
+   * 某个市场的交易状态，以服务端的交易日历为准（节假日只有它知道）；服务端没有这个市场的状态时给 null，这里记为 `untracked`。
+   * 市场对不上或取值表外的状态按响应不合法处理。
+   */
+  async function loadMarketStatus(market: MarketId, signal?: AbortSignal): Promise<MarketTradingStatus> {
     return requestJson(`market status ${market}`, (remote) => remote.marketStatus(market, signal), signal, (value) => {
       const status = isRecord(value) && value.market === market ? value.status : undefined
+      if (status === null) return 'untracked'
       if (!STOCK_TRADING_STATUSES.includes(status as StockTradingStatus)) {
         throw new StockMarketError('Invalid market status response')
       }

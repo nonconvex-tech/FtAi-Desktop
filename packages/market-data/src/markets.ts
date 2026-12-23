@@ -9,7 +9,7 @@
  */
 
 /** 市场标识，与服务端 `/api/v2/market` 的 `market` 字段一致。 */
-export type MarketId = 'cn'
+export type MarketId = 'cn' | 'us'
 
 /** 一个常规交易时段，当地时间自 0 点起的分钟数，左闭右闭（收盘那一分钟属于本时段）。 */
 export interface TradingSession {
@@ -40,6 +40,11 @@ export interface MarketDefinition {
   /** ISO 4217 币种。 */
   currency: string
   exchanges: readonly MarketExchange[]
+  /**
+   * 标的信息里 `ts_nanos` 的含义：`response` 是服务端生成响应的时刻，休市后仍往后走，显示时收到最近一段的收盘；
+   * `trade` 是这笔价格自己的时刻（可能在常规时段之外），原样显示。
+   */
+  quoteTime: 'response' | 'trade'
   /** 价格小数位：按服务端标的类型（`stock`、`etf`、`index` 等），表外的类型用 `default`。 */
   priceDecimals: { default: number; byType: Readonly<Record<string, number>> }
 }
@@ -56,6 +61,7 @@ const CN: MarketDefinition = {
   weekdays: [1, 2, 3, 4, 5],
   lotSize: 100,
   currency: 'CNY',
+  quoteTime: 'response',
   exchanges: [
     { suffix: 'SH', aliases: ['XSHG'], code: SIX_DIGITS },
     { suffix: 'SZ', aliases: ['XSHE'], code: SIX_DIGITS },
@@ -65,7 +71,26 @@ const CN: MarketDefinition = {
   priceDecimals: { default: 2, byType: { etf: 3 } },
 }
 
-export const MARKETS: Readonly<Record<MarketId, MarketDefinition>> = { cn: CN }
+const US: MarketDefinition = {
+  id: 'us',
+  timeZone: 'America/New_York',
+  // 只列常规时段；盘前、盘后与夜盘也有报价，但不画进分时轴
+  sessions: [{ open: hm(9, 30), close: hm(16, 0) }],
+  weekdays: [1, 2, 3, 4, 5],
+  // 按股显示
+  lotSize: 1,
+  currency: 'USD',
+  quoteTime: 'trade',
+  // 不区分交易所，统一一个后缀；股份类别用点隔开（BRK.B）
+  exchanges: [{ suffix: 'US', aliases: [], code: /^[A-Z]+(?:\.[A-Z]+)*$/ }],
+  priceDecimals: { default: 2, byType: {} },
+}
+
+/** 应用的本土市场：一直开放，标题栏的同步时间也按它的当地时间显示。 */
+export const HOME_MARKET: MarketDefinition = CN
+
+/** 按登记顺序排列，本土市场在最前。 */
+export const MARKETS: Readonly<Record<MarketId, MarketDefinition>> = { cn: CN, us: US }
 
 const MARKET_LIST: readonly MarketDefinition[] = Object.values(MARKETS)
 

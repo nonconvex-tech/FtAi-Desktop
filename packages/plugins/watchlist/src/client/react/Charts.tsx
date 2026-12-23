@@ -17,7 +17,7 @@ import {
   StockChart,
   stockChartOptions,
 } from '@ftai/plugin-sdk/app'
-import { isMinuteInterval, marketOfSymbol, supportsInterval, type SecurityInfo, type StockInterval } from "@ftai/market-data";
+import { isMinuteInterval, marketOfSymbol, supportsInterval, type SecurityCapabilities, type SecurityInfo, type StockInterval } from "@ftai/market-data";
 import { formatWatchlistSymbol } from "../lib/watchlist-symbol.ts";
 import { latestIntradayDay } from "../lib/multi-day-intraday.ts";
 import type { WatchlistIntradayDays } from "./ui-state.ts";
@@ -101,8 +101,8 @@ export function BlockContent<T>({
       ) : (
         <div
           className={cn(
-            "flex min-h-0 flex-1 items-center text-muted-foreground",
-            cell ? "py-4 text-sm" : "justify-center text-xs",
+            "flex min-h-0 flex-1 items-center justify-center text-muted-foreground",
+            cell ? "py-4 text-sm" : "text-xs",
           )}
         >
           {emptyText ?? t("detail.empty")}
@@ -131,6 +131,8 @@ export interface ChartProps {
   days?: WatchlistIntradayDays;
   security?: SecurityInfo | undefined;
   quote?: IntradayQuote | undefined;
+  /** 没有标的信息时（六宫格）由列表行给出有哪些数据。 */
+  capabilities?: SecurityCapabilities | undefined;
   panes?: readonly StockChartPane[] | undefined;
   intradayPanes?: readonly StockChartIntradayPane[] | undefined;
   interactive?: boolean;
@@ -207,7 +209,7 @@ export function Chart(props: ChartProps) {
   // 详情与列表分别提供 Decimal 和原始报价，但基准及指数均价线规则必须一致。
   const quote = props.security ?? props.quote;
   // 标的没有这个周期的图时不发请求，显示「暂无数据」。
-  const capabilities = props.security?.capabilities,
+  const capabilities = props.security?.capabilities ?? props.capabilities,
     supported = supportsInterval(capabilities, interval, days);
   const intraday = interval === "intraday",
     paged = !!props.paged && !intraday,
@@ -330,7 +332,7 @@ export function Chart(props: ChartProps) {
   // 未就绪时的标题：六宫格格内是加粗的股票名，四周期格复用图表 header 首行的几何与用词，数据到达后只在同一行后追加数值。
   const title = props.grid ? (
     <h3 className="text-sm font-semibold text-foreground">{name}</h3>
-  ) : props.pendingHeader ? (
+  ) : props.pendingHeader && (intraday || supported) ? (
     <h3 className="flex shrink-0 items-baseline gap-x-1.5 overflow-hidden whitespace-nowrap text-xs leading-4.5 tabular-nums">
       {intraday ? (
         <span className="font-semibold text-foreground">{name}</span>

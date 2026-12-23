@@ -1,4 +1,4 @@
-import { marketDateKey, type MarketDefinition, type StockTradingStatus } from "@ftai/market-data";
+import { marketDateKey, type MarketDefinition, type MarketTradingStatus } from "@ftai/market-data";
 import type { MessageScope } from "@ftai/plugin-sdk/features";
 
 export type MarketSyncKind =
@@ -17,7 +17,7 @@ export interface MarketSyncStatusInput {
   connected: boolean;
   hasError: boolean;
   syncFailed: boolean;
-  marketStatus: StockTradingStatus | null;
+  marketStatus: MarketTradingStatus | null;
   signedIn: boolean;
   hasRealtimeSymbols: boolean;
 }
@@ -114,6 +114,17 @@ export function resolveMarketSyncStatus(
           ? "syncStatus.hint.timed"
           : "syncStatus.hint.timedSignedOut",
       };
+    case "untracked":
+      return {
+        ...IDLE_BASE,
+        kind: "timed",
+        dotClass: "bg-primary",
+        shortKey: "syncStatus.short.timed",
+        statusTitleKey: "syncStatus.title.untracked",
+        badgeKey: "syncStatus.badge.timed",
+        channelKey: "syncStatus.channel.timed",
+        hintKey: "syncStatus.hint.timed",
+      };
     case "open_call_auction":
       return {
         ...pendingBase,
@@ -184,7 +195,7 @@ export function isSameMarketDay(market: MarketDefinition, a: number, b: number):
 }
 
 /**
- * 标题栏紧凑同步时间（按列表所属市场的当地时间，A 股即北京时间）：同一自然日展示 `HH:mm:ss`，跨日未刷新时补月日 `MM/DD HH:mm`。
+ * 标题栏紧凑同步时间（按给定市场的当地时间，标题栏用本土市场，即北京时间）：同一自然日展示 `HH:mm:ss`，跨日未刷新时补月日 `MM/DD HH:mm`。
  * 统一使用 24 小时制（hour12: false），避免英文环境下出现 AM/PM 挤压标题栏空间。
  */
 export function formatSyncClock(

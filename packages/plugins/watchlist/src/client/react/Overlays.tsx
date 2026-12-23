@@ -27,7 +27,7 @@ import {
 } from "../lib/chart-overlays.ts";
 import { formatWatchlistSymbol } from "../lib/watchlist-symbol.ts";
 import type { SecuritySearchItem } from "../services/watchlist-api.ts";
-import type { StockInterval } from "@ftai/market-data";
+import { HOME_MARKET, type StockInterval } from "@ftai/market-data";
 import { useEnvironment, useMessages, useRuntimeSelector } from "./context.tsx";
 
 const SCOPES: readonly OverlayScope[] = ["stock", "all"],
@@ -58,7 +58,8 @@ export function OverlayMenu({
     if (!trimmed) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      api.searchSecurities(trimmed, controller.signal).then(
+      // 叠加对比要有图可画，只搜本土市场。
+      api.searchSecurities(trimmed, [HOME_MARKET.id], controller.signal).then(
         (items) => setResults({ query: trimmed, items }),
         () => {
           if (!controller.signal.aborted) setResults({ query: trimmed, items: null });

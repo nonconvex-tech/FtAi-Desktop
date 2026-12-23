@@ -119,6 +119,9 @@ export declare const RowFrame: ComponentType<RowFrameProps>
 /** 这个功能的页标题旁该不该放 {@link InternalUserMark}：远程开关的受众只有内部用户，且当前是内部用户。 */
 export declare const useInternalFeatureMark: (featureId: string) => boolean
 
+/** 受远程开关管控的能力键（宿主登记的，不是插件行，如 `@ftai/market-us`）此刻开没开放；没登记或结果还没到时为 false。 */
+export declare const useCapabilityAvailable: (key: string) => boolean
+
 /** 打开这个功能在「功能与插件」里的详情页（启用开关在那里），用于「不需要时可在设置里关闭」这类提示的入口。 */
 export declare const useOpenFeatureDetail: () => (featureId: string) => void
 

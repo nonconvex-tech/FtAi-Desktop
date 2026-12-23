@@ -17,6 +17,7 @@ import type { RowVisibility } from "../lib/row-visibility.ts";
 import {
   createWatchlistFormat,
   getChangeRateClass,
+  getPriceClass,
   getDetailValueClass,
   getWatchlistHeatTier,
   parseWatchlistNumber,
@@ -197,7 +198,10 @@ export const ListRow = memo(function ListRow({
               </button>
             ) : column.kind === "base" ? (
               <span
-                className={cn("block max-w-full truncate", getChangeRateClass(item.change_rate))}
+                className={cn(
+                  "block max-w-full truncate",
+                  column.key === "close" ? getPriceClass(item.close, item.change_rate) : getChangeRateClass(item.change_rate),
+                )}
               >
                 {column.key === "close"
                   ? formatClose(item.close, watchlistPriceDigits(item.symbol, item.type))

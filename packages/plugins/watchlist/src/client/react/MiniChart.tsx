@@ -25,7 +25,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@ftai/plugin-sdk/app";
-import { marketOfSymbol, tradingMinuteOf, type MarketDefinition, type StockCandlestick } from "@ftai/market-data";
+import { marketOfSymbol, supportsInterval, tradingMinuteOf, type MarketDefinition, type StockCandlestick } from "@ftai/market-data";
 import type { Block } from "../components/watchlist-financials.ts";
 import {
   seriesEmpty,
@@ -79,7 +79,7 @@ function clockLabel(minutes: number): string {
 import { isAbortError } from "../lib/abort.ts";
 import {
   createWatchlistFormat,
-  getChangeRateClass,
+  getPriceClass,
   parseWatchlistNumber,
   watchlistPriceDigits,
 } from "../lib/watchlist-format.ts";
@@ -110,7 +110,7 @@ const colorOf = (rate: number | null) =>
         : DOWN;
 
 /** 日 K 最近 KLINE_COUNT 根与各均线，叠上实时报价；复权口径跟主页面同一份；多取 MA_PREHEAT 根只用来算均线。 */
-function useDailyCandles(symbol: string) {
+function useDailyCandles(symbol: string, enabled: boolean) {
   const { data } = useEnvironment();
   const quote = useQuote(symbol);
   const adjust = useRuntimeSelector((state) => state.candleAdjust);
@@ -121,7 +121,7 @@ function useDailyCandles(symbol: string) {
         limit: KLINE_COUNT + MA_PREHEAT,
         adjust,
       }),
-    { poll: true, empty: seriesEmpty, enabled: !!symbol },
+    { poll: true, empty: seriesEmpty, enabled: enabled && !!symbol },
   );
   return useMemo(() => {
     const series =
@@ -213,8 +213,8 @@ export function MiniChartPanel({
   const { symbol } = item;
   const market = marketOfSymbol(symbol);
   const name = item.name ?? symbol;
-  const intraday = useSeries(symbol, "intraday", 1, true).block;
-  const daily = useDailyCandles(symbol);
+  const intraday = useSeries(symbol, "intraday", 1, true, supportsInterval(item.capabilities, "intraday")).block;
+  const daily = useDailyCandles(symbol, supportsInterval(item.capabilities, "1d"));
   const plot = useMemo(() => {
     if (intraday.data?.kind !== "intraday" || !market) return null;
     const reference = intradayReferenceClose(
@@ -348,7 +348,7 @@ export function MiniChartPanel({
           </TooltipTrigger>
           <TooltipContent side="bottom">{toggleLabel}</TooltipContent>
         </Tooltip>
-        <div ref={info.right} className={`flex min-w-0 flex-col items-end gap-0.5 ${getChangeRateClass(rate)}`}>
+        <div ref={info.right} className={`flex min-w-0 flex-col items-end gap-0.5 ${getPriceClass(item.close, rate)}`}>
           <span className="w-fit max-w-full truncate text-base font-bold leading-5">{closeText}</span>
           <span className="w-fit max-w-full truncate text-xs">{rateText}</span>
         </div>

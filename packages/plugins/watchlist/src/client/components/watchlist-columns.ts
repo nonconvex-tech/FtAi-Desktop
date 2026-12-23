@@ -11,7 +11,7 @@ export interface ColumnGeometry {
 
 export type WatchlistDetailKey = keyof Omit<
   WatchlistItem,
-  'board' | 'change_rate' | 'close' | 'name' | 'pinned' | 'symbol' | 'type' | 'ts_nanos'
+  'board' | 'change_rate' | 'close' | 'name' | 'pinned' | 'symbol' | 'type' | 'ts_nanos' | 'capabilities'
 >
 export type WatchlistDetailColumn = {
   key: WatchlistDetailKey

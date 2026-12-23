@@ -149,8 +149,10 @@ describe('行情 REST', () => {
       service.candlesticks('600519.SH', { interval: 'Day', limit: 0, adjust: 'Forward' }, signal),
       service.candlesticks('600519.SH', { interval: 'Day', limit: 5, adjust: 'Forward', sinceTsMillis: -1 }, signal),
       service.candlesticks('600519.SH', { interval: 'Day', limit: 5, adjust: 'Sideways' as 'Forward' }, signal),
-      service.searchSecurities('  ', 10, signal),
-      service.searchSecurities('a', 51, signal),
+      service.searchSecurities('  ', 10, ['cn'], signal),
+      service.searchSecurities('a', 51, ['cn'], signal),
+      service.searchSecurities('a', 10, [], signal),
+      service.searchSecurities('a', 10, ['cn&limit=1'], signal),
     ]) await expect(pending).rejects.toMatchObject({ code: 'ftai-market/invalid-argument' })
     expect(account.requests).toHaveLength(sent)
   })

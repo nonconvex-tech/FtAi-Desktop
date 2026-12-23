@@ -21,6 +21,8 @@ export const NEWS_FEED_PATH = '/api/v1/feed'
 /** 资讯每页条数；界面按「这一页不满」判断没有更多，与它保持一致。 */
 export const NEWS_FEED_PAGE_SIZE = 20
 const MAX_SYMBOL_LENGTH = 32
+/** 市场标识（如 `cn`）的形状。 */
+const MARKET_ID = /^[a-z]{1,16}$/
 
 type JsonRecord = { [key: string]: JsonValue }
 
@@ -112,11 +114,14 @@ export class FtaiWatchlist extends TypertRemoteService {
    * 当前用户的自选列表，带详细行情字段。
    * 有效的行存为备份；占位行（见 {@link isPlaceholderItem}）的行情整行换成该标的最近一份有效的，
    * 只有置顶状态取这次的（那是用户的设置，不是行情）；宿主启动后还没拿到过有效行时原样返回。
-   * @throws RemoteError `ftai-watchlist/signed-out`、`unavailable`。
+   * @param markets - 要哪些市场的自选（如 `['cn']`）：服务端缺省只给 A 股，声明了才返回其他市场的，并附上每行的数据能力。
+   * @throws RemoteError `ftai-watchlist/signed-out`、`invalid-argument`、`unavailable`。
    */
   @Remote
-  async list(signal: AbortSignal): Promise<JsonValue> {
-    const response = await this.send(`${WATCHLIST_PATH}?${new URLSearchParams({ detail: 'true' }).toString()}`, 'GET', signal)
+  async list(markets: string[], signal: AbortSignal): Promise<JsonValue> {
+    if (markets.length === 0 || !markets.every((market) => MARKET_ID.test(market))) throw invalidArgument('invalid markets')
+    const query = new URLSearchParams({ detail: 'true', markets: markets.join(',') })
+    const response = await this.send(`${WATCHLIST_PATH}?${query.toString()}`, 'GET', signal)
     const value = this.json(response)
     if (!Array.isArray(value)) return value
     return value.map((item) => {

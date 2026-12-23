@@ -91,12 +91,18 @@ describe('带夏令时的时区', () => {
   })
 })
 
+test('数据时间就是报价时刻的市场，盘前盘后与夜盘原样显示', () => {
+  const night = Date.UTC(2026, 11, 23, 7, 46, 15)
+  expect(quoteDataTimeMillis(MARKETS.us, night)).toBe(night)
+})
+
 describe('市场注册表', () => {
   test('后缀认短写与长写、不分大小写，标准写法为短后缀；代码格式不对或市场未登记时为 null', () => {
     expect(parseMarketSymbol('600000.XSHG')).toMatchObject({ code: '600000', symbol: '600000.SH', exchange: { suffix: 'SH' } })
     expect(parseMarketSymbol('000001.sz')?.symbol).toBe('000001.SZ')
     expect(parseMarketSymbol('830799.BJSE')?.market.id).toBe('cn')
-    for (const symbol of ['12345.SH', '600000', '.SH', '00700.HK', 'AAPL.US', '600000.SH.SZ']) {
+    expect(parseMarketSymbol('BRK.B.us')).toMatchObject({ code: 'BRK.B', symbol: 'BRK.B.US', market: { id: 'us' } })
+    for (const symbol of ['12345.SH', '600000', '.SH', '00700.HK', '600000.SH.SZ', '600000.US', 'BRK..US', '.US']) {
       expect(marketOfSymbol(symbol)).toBeNull()
     }
   })

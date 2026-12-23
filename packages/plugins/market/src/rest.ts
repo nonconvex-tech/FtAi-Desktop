@@ -83,11 +83,13 @@ export function securityListPath(symbol: string, list: SecurityListKind): string
   return list === 'related' ? `${path}?limit=${String(RELATED_LIMIT)}` : path
 }
 
-export function searchPath(query: string, limit: number): string {
+/** `markets` 是要搜的市场：服务端缺省只给 A 股，其他市场要声明支持才返回。 */
+export function searchPath(query: string, limit: number, markets: readonly string[]): string {
   const trimmed = query.trim()
   if (trimmed.length === 0 || trimmed.length > MAX_SEARCH_LENGTH) throw invalid('invalid search query')
   if (!isSafeCount(limit) || limit > MAX_SEARCH_LIMIT) throw invalid('invalid search limit')
-  return `${SECURITIES_PATH}search?${new URLSearchParams({ q: trimmed, limit: String(limit) }).toString()}`
+  if (markets.length === 0 || !markets.every((market) => MARKET_ID.test(market))) throw invalid('invalid search markets')
+  return `${SECURITIES_PATH}search?${new URLSearchParams({ q: trimmed, limit: String(limit), markets: markets.join(',') }).toString()}`
 }
 
 /**

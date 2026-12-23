@@ -50,6 +50,11 @@ export function getChangeRateClass(rate: number | null): string {
   return "text-foreground";
 }
 
+/** 现价跟着涨跌着色；有价格但没有涨跌（数据源不提供）时用正文色，不显示成灰字。 */
+export function getPriceClass(close: string | null, rate: number | null): string {
+  return rate === null && close !== null ? "text-foreground" : getChangeRateClass(rate);
+}
+
 /**
  * detail 字段着色：值缺失或规则所需的基准缺失时返回空串，交给容器沿用默认前景色，
  * 不返回中性色是为了避免把「没有着色规则」也渲染成灰字。

@@ -5,7 +5,13 @@
  */
 import { stripSecurityNamePrefix } from "../lib/security-name.ts";
 import type { RemoteResult } from "@ftai/plugin-sdk/remote";
-import { isQuoteNumeric, type QuoteNumeric } from "@ftai/market-data";
+import {
+  isQuoteNumeric,
+  parseCapabilities,
+  type MarketId,
+  type QuoteNumeric,
+  type SecurityCapabilities,
+} from "@ftai/market-data";
 import type { Context } from "cordis";
 import type {} from '@ftai/plugin-sdk/remote'
 import type {} from "@ftai/plugin-watchlist/remote";
@@ -59,6 +65,8 @@ export type WatchlistItem = {
   float_a_shares?: QuoteNumeric | undefined;
   /** 行情时间（纳秒），随详细行情返回；实时报价与轮询结果按它取新。 */
   ts_nanos?: QuoteNumeric | undefined;
+  /** 有哪些数据；没有行情的行与还没有这一项的服务端不给，按有处理。 */
+  capabilities?: SecurityCapabilities | undefined;
 };
 
 const WATCHLIST_DETAIL_NUMERIC_FIELDS = [
@@ -146,13 +154,17 @@ function isWatchlistItem(value: unknown): value is WatchlistItem {
   );
 }
 
-function isSecuritySearchItem(value: unknown): value is SecuritySearchItem {
-  if (!isRecord(value)) return false;
-  const item = value;
-  return ["name", "symbol_id", "symbol"].every((key) => {
-    const field = item[key];
-    return typeof field === "string" && field.trim().length > 0;
-  });
+const isFilled = (value: unknown): value is string =>
+  typeof value === "string" && value.trim().length > 0;
+
+/** 只留展示用的字段；数据源没有名称（`name` 为 null）的标的用代码当名称。 */
+function parseSecuritySearchItem(value: unknown): SecuritySearchItem {
+  if (!isRecord(value)) throw new Error("expected security search item");
+  const { symbol, symbol_id } = value;
+  const name = value.name === null ? symbol_id : value.name;
+  if (!isFilled(name) || !isFilled(symbol_id) || !isFilled(symbol))
+    throw new Error("expected security search item with valid fields");
+  return { name, symbol_id, symbol };
 }
 
 /** 无权益用户会拿到脱敏后的空标题 / 空摘要，仍是合法条目，这里只校验类型不校验非空。 */
@@ -236,16 +248,26 @@ export function createWatchlistService(ports: WatchlistServicePorts) {
     };
   }
 
+  /** `markets` 之外的自选服务端不返回，仍存在账号里。 */
   async function fetchWatchlist(
+    markets: readonly MarketId[],
     signal?: AbortSignal,
   ): Promise<WatchlistItem[]> {
     const ctx = await ports.watchlist(signal);
     signal?.throwIfAborted();
+    const parseItems = arrayOf(isWatchlistItem, "watchlist");
     return call(
       "watchlist",
-      () => ctx.remote.ftaiWatchlist.list(signal),
+      () => ctx.remote.ftaiWatchlist.list([...markets], signal),
       signal,
-      arrayOf(isWatchlistItem, "watchlist"),
+      (value) =>
+        parseItems(value).map((item) => ({
+          ...item,
+          capabilities:
+            item.capabilities === undefined
+              ? undefined
+              : parseCapabilities(item.capabilities),
+        })),
     );
   }
 
@@ -268,9 +290,10 @@ export function createWatchlistService(ports: WatchlistServicePorts) {
     );
   }
 
-  /** 证券搜索经宿主的行情插件（@ftai/plugin-market）发出，它是公开接口、不带登录头。 */
+  /** 在给定市场里搜证券，经宿主的行情插件（@ftai/plugin-market）发出，它是公开接口、不带登录头。 */
   async function searchSecurities(
     query: string,
+    markets: readonly MarketId[],
     signal?: AbortSignal,
   ): Promise<SecuritySearchItem[]> {
     const normalizedQuery = query.trim();
@@ -281,21 +304,19 @@ export function createWatchlistService(ports: WatchlistServicePorts) {
       call(
         "market search",
         () =>
-          ctx.remote.ftaiMarket.searchSecurities(text, SEARCH_LIMIT, signal),
+          ctx.remote.ftaiMarket.searchSecurities(text, SEARCH_LIMIT, [...markets], signal),
         signal,
-        arrayOf(isSecuritySearchItem, "security search"),
+        (value) => {
+          if (!Array.isArray(value)) throw new Error("expected security search array");
+          return value.map(parseSecuritySearchItem);
+        },
       );
     let items = await search(normalizedQuery);
     signal?.throwIfAborted();
     const unprefixed = stripSecurityNamePrefix(normalizedQuery);
     // 原名称命中时不多发请求；回退仍使用同一取消信号及边界校验。
     if (!items.length && unprefixed !== normalizedQuery) items = await search(unprefixed);
-    // 只留展示用的字段，不把行情服务的其余字段带进界面状态与持久化
-    return items.map((item) => ({
-      name: item.name,
-      symbol_id: item.symbol_id,
-      symbol: item.symbol,
-    }));
+    return items;
   }
 
   async function addWatchlist(
