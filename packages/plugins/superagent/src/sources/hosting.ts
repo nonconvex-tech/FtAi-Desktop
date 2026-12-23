@@ -10,6 +10,7 @@ export type Fetch = (url: string, init: { headers: Record<string, string>; signa
   ok: boolean
   status: number
   json(): Promise<unknown>
+  text(): Promise<string>
   headers?: { get(name: string): string | null }
 }>
 
@@ -34,7 +35,36 @@ export type ThreadView = {
   url: string
   description: string
   comments: { author: string; at: string; body: string }[]
+  /** MR / PR 才有：最近一次流水线；没有流水线时为 null，令牌读不了时是原因。 */
+  pipeline?: PipelineView | { error: string } | null
 }
+
+/**
+ * 最近一次流水线（GitLab pipeline，GitHub 是 PR 头提交的 check runs）：总状态与没通过的作业，作业日志只留末尾。
+ * 允许失败的作业不算。最多 {@link FAILED_JOBS_MAX} 个作业，每个日志最多 {@link LOG_TAIL_CHARS} 字符。
+ */
+export type PipelineView = {
+  status: string
+  sha: string
+  url: string
+  failedJobs: { name: string; url: string; log: string }[]
+}
+
+export const FAILED_JOBS_MAX = 5
+export const LOG_TAIL_CHARS = 4000
+
+/** 作业日志末尾：去掉终端颜色与 GitLab 的折叠段标记，按回车只留每行最后一次刷新的内容，取最后 {@link LOG_TAIL_CHARS} 字符。 */
+export function logTail(raw: string): string {
+  const text = raw
+    .replace(/\x1b\[[0-9;]*[A-Za-z]/g, '')
+    .replace(/section_(start|end):\d+:[^\r\n]*\r?/g, '')
+    .split('\n').map(line => line.split('\r').filter(Boolean).at(-1) ?? '').join('\n')
+    .trimEnd()
+  return text.length > LOG_TAIL_CHARS ? `…${text.slice(-LOG_TAIL_CHARS)}` : text
+}
+
+/** 读不到日志时给模型的说明：多半是令牌权限不够。 */
+export const logUnavailable = (error: unknown, scope: string) => `(log unavailable: ${error instanceof Error ? error.message : String(error)}; the token may lack ${scope})`
 
 /** 一轮读到的事件，与这一轮见到的最新时间（服务器时间，毫秒）；没见到新的时为 null，游标不动。 */
 export interface HostRead {

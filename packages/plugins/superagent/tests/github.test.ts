@@ -7,7 +7,7 @@ import { state } from '../src/store.ts'
 import { memoryStore } from './memory-store.ts'
 
 const reply = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
-  Promise.resolve({ ok: status < 400, status, json: async () => body, headers: { get: (name: string) => headers[name] ?? null } })
+  Promise.resolve({ ok: status < 400, status, json: async () => body, text: async () => typeof body === 'string' ? body : JSON.stringify(body), headers: { get: (name: string) => headers[name] ?? null } })
 const me = { id: 1, username: 'me', name: 'Me' }
 const since = Date.parse('2026-11-17T00:00:00Z')
 const at = (hour: number) => `2026-11-17T0${hour}:00:00Z`

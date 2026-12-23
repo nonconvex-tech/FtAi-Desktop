@@ -18,7 +18,7 @@ function feedStore(): Store {
   return store
 }
 
-const json = (body: unknown, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body })
+const json = (body: unknown, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body, text: async () => typeof body === 'string' ? body : JSON.stringify(body) })
 const ctx = (credentials: Record<string, string> = {}) => ({
   logger: { warn: vi.fn(), info: vi.fn() },
   credentials: {

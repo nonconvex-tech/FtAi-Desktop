@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { FeedEvent } from '@ftai/plugin-sdk/host'
-import { hostEvent, HostError, parseThread, threadOf, type Fetch, type HostClient, type HostRead, type HostUser, type ThreadView } from './hosting.ts'
+import { FAILED_JOBS_MAX, hostEvent, HostError, logTail, logUnavailable, parseThread, threadOf, type Fetch, type HostClient, type HostRead, type HostUser, type PipelineView, type ThreadView } from './hosting.ts'
 
 /** 凭据的引用名：环境变量的写法，按托管地址各一个。 */
 export const tokenRef = (host: string) => `SUPERAGENT_GITLAB_${host.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`
@@ -66,7 +66,7 @@ export class GitlabClient implements HostClient {
   readonly platform = 'gitlab'
   constructor(readonly host: string, private readonly token: string, private readonly fetch: Fetch) {}
 
-  private async get<T>(path: string, signal?: AbortSignal): Promise<T> {
+  private async request(path: string, signal?: AbortSignal) {
     let response
     try {
       response = await this.fetch(`https://${this.host}/api/v4${path}`, { headers: { 'PRIVATE-TOKEN': this.token, accept: 'application/json' }, ...signal ? { signal } : {} })
@@ -75,6 +75,11 @@ export class GitlabClient implements HostClient {
     }
     if (response.status === 401 || response.status === 403) throw new HostError('unauthorized', `HTTP ${response.status}`)
     if (!response.ok) throw new HostError(response.status === 404 ? 'unsupported' : 'unreachable', `HTTP ${response.status}`)
+    return response
+  }
+
+  private async get<T>(path: string, signal?: AbortSignal): Promise<T> {
+    const response = await this.request(path, signal)
     try {
       return await response.json() as T
     } catch {
@@ -132,6 +137,37 @@ export class GitlabClient implements HostClient {
     return {
       title: item.title, state: item.state, url: item.web_url, description: item.description ?? '',
       comments: notes.filter(note => !note.system).reverse().map(note => ({ author: note.author?.name ?? note.author?.username ?? '', at: note.created_at, body: note.body })),
+      ...mr ? { pipeline: await this.pipeline(project, iid, signal) } : {},
+    }
+  }
+
+  /**
+   * MR 最近一次流水线与其中失败的作业（不含允许失败的）、作业日志末尾。读不了流水线（令牌缺 `read_api`）时给原因而不是抛错：
+   * 线程本身已经读到了。单个作业的日志读不到时只在那个作业上说明。
+   * ponytail: 下游流水线（trigger 作业）里失败的作业不展开，只看到 trigger 作业本身失败；要看再按 bridges 递归
+   */
+  private async pipeline(project: string, iid: number, signal?: AbortSignal): Promise<PipelineView | { error: string } | null> {
+    const encoded = encodeURIComponent(project)
+    type Pipeline = { id: number; status: string; sha: string; web_url: string }
+    type Job = { id: number; name: string; web_url: string; allow_failure: boolean }
+    try {
+      const [latest] = await this.get<Pipeline[]>(`/projects/${encoded}/merge_requests/${iid}/pipelines?per_page=1`, signal)
+      if (!latest) return null
+      const jobs = (await this.get<Job[]>(`/projects/${encoded}/pipelines/${latest.id}/jobs?scope[]=failed&per_page=100`, signal)).filter(job => !job.allow_failure).slice(0, FAILED_JOBS_MAX)
+      const failedJobs = []
+      for (const job of jobs) {
+        const log = await this.request(`/projects/${encoded}/jobs/${job.id}/trace`, signal).then(async response => logTail(await response.text()), (error: unknown) => {
+          if (signal?.aborted) throw error
+          return logUnavailable(error, 'read_api')
+        })
+        failedJobs.push({ name: job.name, url: job.web_url, log })
+      }
+      return { status: latest.status, sha: latest.sha, url: latest.web_url, failedJobs }
+    } catch (error) {
+      if (signal?.aborted) throw error
+      // 项目关了流水线（404）：当作没有
+      if (error instanceof HostError && error.code === 'unsupported') return null
+      return { error: `cannot read pipelines with the configured token: ${error instanceof Error ? error.message : String(error)}` }
     }
   }
 

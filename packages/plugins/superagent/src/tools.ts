@@ -37,7 +37,7 @@ export function routeTool(route: (decisions: RouteDecision[]) => Promise<RouteRe
 export function gitReadTool(clientFor: (host: string) => Promise<HostClient | null>): ToolDefinition {
   return defineTool({
     name: 'superagent_git_read',
-    description: 'Read an Issue, merge request or pull request of a git event: title, state, description and the latest 30 comments (for a pull request, also review comments and reviews). thread is the thread key shown with the event, such as git:<host>:<project>#<number> for an Issue or git:<host>:<project>!<number> for a merge request or pull request. Read only.',
+    description: 'Read an Issue, merge request or pull request of a git event with the configured token: title, state, description and the latest 30 comments (for a pull request, also review comments and reviews). For a merge request or pull request, also its latest pipeline (checks on GitHub): status, and each failed job with the end of its log. thread is the thread key shown with the event, such as git:<host>:<project>#<number> for an Issue or git:<host>:<project>!<number> for a merge request or pull request. Read only.',
     parameters: { thread: { type: 'string', required: true } },
     output: { schema: { type: 'json' }, render: (_args, value) => json(value) },
     isConcurrencySafe: true,
