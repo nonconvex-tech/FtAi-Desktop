@@ -2,6 +2,7 @@
  * 界面一半的运行时：持有宿主一半的调用端口，以及宿主推来的页面状态。功能关着时宿主一半不加载，`host` 为 null，
  * 页面与设置据此显示关着的样子。快照只在变化时换新引用，供 useSyncExternalStore 订阅。
  */
+import type { MessageFeedOffer } from '@ftai/plugin-sdk-internal/app'
 import type { DefaultModels, FeedChoice, FeedView, GitHostView, Localized, Mode, Settings, SettingsView, SetupView, Snapshot, SourceKind, TicketAction, TicketStatus, TicketView } from '../../types.ts'
 
 export interface HostPort {
@@ -56,6 +57,18 @@ export const localize = (text: string | Localized, locale: string): string =>
  */
 export const listedFeeds = (setup: SetupView | undefined): FeedView[] =>
   (setup?.feeds ?? []).filter(feed => feed.id !== 'git' && (feed.id !== 'inbox' || feed.enabled))
+
+/**
+ * 补上功能还没开启、因此从没注册过的来源（`offers`），画成与「提供它的插件关着」同一种行。已在清单里的不重复补；
+ * 状态还没到时不补，免得开着的来源先闪一下置灰。
+ */
+export const withOffers = (setup: SetupView | undefined, offers: readonly MessageFeedOffer[]): FeedView[] => {
+  const feeds = listedFeeds(setup)
+  if (!setup) return feeds
+  return [...feeds, ...offers.filter(offer => !feeds.some(feed => feed.id === offer.id)).map((offer): FeedView => ({
+    id: offer.id, name: offer.name, builtin: false, enabled: false, available: false, provider: offer.name, options: [], error: null, inbox: null,
+  }))]
+}
 
 /** 翻译用的一半：`t` 与当前语言（`useMessages` 的结果就是）。 */
 export interface Messages { t(key: string, named?: Record<string, unknown>, plural?: number): string; locale(): string }

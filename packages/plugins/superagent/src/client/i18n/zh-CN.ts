@@ -102,7 +102,7 @@ export default {
     optionSummary: '{title}：{value}',
     optionNone: '未选',
     gitDescription: '读这些仓库的待办、通知和评论',
-    providerOff: '先打开「{name}」才能使用。',
+    providerOff: '打开{name}以使用',
     feedGone: '提供它的插件没有开启。',
     optionCount: '已选 {count} 项',
     searchChoices: '搜索 {count} 项',

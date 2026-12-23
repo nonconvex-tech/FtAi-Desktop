@@ -102,7 +102,7 @@ export default {
     optionSummary: '{title}: {value}',
     optionNone: 'none chosen',
     gitDescription: 'Reads to-dos, notifications and comments in these repositories',
-    providerOff: 'Turn on {name} first.',
+    providerOff: 'Turn on {name} to use',
     feedGone: 'The plugin that provides it is off.',
     optionCount: '{count} chosen',
     searchChoices: 'Search {count} items',

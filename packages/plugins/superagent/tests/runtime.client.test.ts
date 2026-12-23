@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createRuntime, RETRY_DELAYS, ticketSections, visibleTickets, type HostPort } from '../src/client/react/runtime.ts'
+import { createRuntime, RETRY_DELAYS, ticketSections, visibleTickets, withOffers, type HostPort } from '../src/client/react/runtime.ts'
 import type { Snapshot, TicketView } from '../src/types.ts'
 
 const view = (id: string, status: TicketView['status']) => ({ id, status }) as TicketView
@@ -117,5 +117,15 @@ describe('列表与搜索', () => {
     expect(runtime.getSnapshot()).toMatchObject({ selected: 'a', search: 'pipeline', closed: { ended: true } })
     runtime.select('c', true)
     expect(runtime.getSnapshot()).toMatchObject({ selected: 'c', search: '', closed: { ended: false } })
+  })
+
+  it('没开启过的来源补成不可用的一行；已注册的以注册的为准，状态没到时不补', () => {
+    const offer = (id: string) => ({ id, feature: id, name: { 'zh-CN': id, 'en-US': id } })
+    const feed = { id: 'a', name: 'A', builtin: false, enabled: true, available: true, provider: null, options: [], error: null, inbox: null }
+    const setup = { ...snapshot([]).setup, feeds: [feed] }
+    const rows = withOffers(setup, [offer('a'), offer('b')])
+    expect(rows[0]).toBe(feed)
+    expect(rows.slice(1)).toMatchObject([{ id: 'b', available: false, enabled: false }])
+    expect(withOffers(undefined, [offer('b')])).toEqual([])
   })
 })

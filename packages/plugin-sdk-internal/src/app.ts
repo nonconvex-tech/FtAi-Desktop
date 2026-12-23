@@ -709,6 +709,23 @@ export declare const registerChatSourceProvider: (provider: ChatSourceProvider) 
 /** 订阅当前已注册的对话来源提供方列表。 */
 export declare const useChatSourceProviders: () => readonly ChatSourceProvider[]
 
+// ── 能提供消息来源的功能 ─────────────────────────────────────────────────────
+
+/** 功能开启后会经 `ctx.messageFeeds` 注册的来源。功能关着时宿主一半不加载，由常驻的界面一半登记，好让用户知道有它。 */
+export interface MessageFeedOffer {
+  /** 来源的 id，与 `MessageFeed.id` 一致：来源注册上之后以注册的为准。 */
+  readonly id: string
+  /** 提供它的功能的 id，用来打开功能页。 */
+  readonly feature: string
+  readonly name: { readonly 'zh-CN': string; readonly 'en-US': string }
+}
+
+/** 登记能提供的来源，返回撤销函数（随插件代际释放）。 */
+export declare const registerMessageFeedOffer: (offer: MessageFeedOffer) => () => void
+
+/** 订阅当前登记的、能提供的来源。 */
+export declare const useMessageFeedOffers: () => readonly MessageFeedOffer[]
+
 // ── 可选每轮回复下方产物卡扩展 ───────────────────────────────────────────────
 
 /** 助手单轮回复内发生的一次工具调用摘要（用于推导该轮专属产物卡）。 */

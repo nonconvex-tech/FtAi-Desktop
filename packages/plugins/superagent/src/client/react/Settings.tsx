@@ -1,13 +1,14 @@
 /**
  * 设置页：「工作方式」与「来源」两个分组；来源分组（{@link SourcesGroup}）主动助理首页也用。来源列表只有一种行：名字、一行状态与开关，
- * 先是 Git，再是收件箱的子来源与其他插件经 `ctx.messageFeeds` 注册的来源（{@link listedFeeds}）。来源没设过时一律关着，用户打开至少一个才开始干活。
+ * 先是 Git，再是收件箱的子来源与其他插件经 `ctx.messageFeeds` 注册的来源（{@link withOffers}）。来源没设过时一律关着，用户打开至少一个才开始干活。
  *
  * - 有选项时（Git 要读的仓库、插件声明的多选项），行里是一行可点的摘要（如「仓库的待办、通知和评论 ›」），点开是同一种选择框
  *   （{@link ChoicesDialog}），勾一项存一次。行上不放「设置」按钮。
  * - Git 一行合并了本机项目与托管平台：仓库从项目里自动带出、默认勾上；本机有 gh / glab 的登录就直接用。所有勾选的仓库都读不到时
  *   摘要才换成橙色「还没连接」。选择框里仓库按托管地址分组，地址与连接状态只写在组标题上（同一地址的仓库共用一个连接）；
  *   点组标题在原地展开这个地址的连接管理（填、换令牌或断开），不叠第二层弹窗。读不了的仓库（没有认得的远程、不在 GitLab 或 GitHub 上）不列。
- * - 注册过、提供它的插件现在关着的来源照样列出，开关置灰并提示先打开那个插件；选过的值照样记着。
+ * - 提供它的插件关着的来源照样列出（注册过的，与插件登记了、还没开启过的），开关置灰并提示先打开那个插件，能找到它的功能页时
+ *   提示可点、直接过去；选过的值照样记着。
  *
  * 接入新来源只有分组右上角的「添加来源」：开一个新对话，输入框里填好调用 Skill `superagent-sources` 的话，由 FtAi 搭好来源
  * （收件箱子来源，或改用户自己插件的源码）。界面上不再讲文件格式与插件契约，那些写在 Skill 与文档里。整份设置一次保存，宿主校验。
@@ -19,12 +20,12 @@ import {
   DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, Input, Notice, openExternal, SegmentedControl, SettingsGroup, SettingsPage, SettingsRow, Skeleton, Spinner, SurfaceCard, Switch,
   useFeatureActions, useMessages, useShellNotice,
 } from '@ftai/plugin-sdk/app'
-import { InternalUserMark, RowFrame, useInternalFeatureMark, useStartChat } from '@ftai/plugin-sdk-internal/app'
+import { InternalUserMark, RowFrame, useInternalFeatureMark, useMessageFeedOffers, useStartChat } from '@ftai/plugin-sdk-internal/app'
 import {
   IconChevronDown, IconChevronRight, IconExternalLink, IconLoader2, IconPlus, IconSearch,
 } from '@tabler/icons-react'
 import type { DefaultModels, FeedChoice, FeedOptionView, FeedView, GitHostView, ModelChoice, ModelOption, Platform, Settings, SettingsView } from '../../types.ts'
-import { listedFeeds, localize, RemoteFailure, RETRY_DELAYS, type HostPort, type Runtime } from './runtime.ts'
+import { localize, RemoteFailure, RETRY_DELAYS, withOffers, type HostPort, type Runtime } from './runtime.ts'
 
 export const FEATURE_ID = 'superagent'
 
@@ -54,6 +55,12 @@ function SummaryLink({ label, warn, onClick }: { label: string; warn?: boolean; 
   return <button type="button" className={`mt-0.5 inline-flex items-center gap-0.5 text-xs ${warn ? 'text-warning hover:underline' : 'text-muted-foreground hover:text-foreground'}`} onClick={onClick}>
     {label}<IconChevronRight className="size-3" aria-hidden="true" />
   </button>
+}
+
+/** 来源还没开启时的提示：点了打开提供它的功能页，在那里开启。 */
+function ProviderLink({ feature, label }: { feature: string; label: string }) {
+  const actions = useFeatureActions(feature)
+  return <SummaryLink label={label} onClick={() => { actions.openView() }} />
 }
 
 /** 选择框里的一项；`group` 是分组键（Git 仓库的托管地址），搜索也匹配它。 */
@@ -304,6 +311,7 @@ export function SourcesGroup({ editor, title, description, messages }: { editor:
   const { t } = m
   const { host, snapshot, view, save } = editor
   const startChat = useStartChat()
+  const offers = useMessageFeedOffers()
   const { showNotice } = useShellNotice()
   // 打开着的选择框；内容随推来的状态更新
   const [opened, setOpened] = useState<Opened>(null)
@@ -387,7 +395,7 @@ export function SourcesGroup({ editor, title, description, messages }: { editor:
   }
 
   // 设置页只列收件箱子来源，旧版根来源留给已有投递继续使用。
-  const others = listedFeeds(snapshot?.setup).filter(feed => feed.id !== 'inbox')
+  const others = withOffers(snapshot?.setup, offers).filter(feed => feed.id !== 'inbox')
   const optionSummary = (feed: FeedView, option: FeedOptionView) => {
     const count = picked(feed.id, option.key).length
     return t('settings.optionSummary', { title: localize(option.title, m.locale()), value: count ? t('settings.optionCount', { count: m.n(count) }, count) : t('settings.optionNone') })
@@ -415,10 +423,12 @@ export function SourcesGroup({ editor, title, description, messages }: { editor:
     const links = feed.available ? feed.options : []
     // 有选项摘要时它就是这一行的状态，不再写「由谁提供」；出错、置灰时照常写
     const summary = links.length && !feed.error ? null : feedSummary(feed)
-    const description = feed.inbox && !feed.error ? null : summary
+    const offer = feed.available ? undefined : offers.find(item => item.id === feed.id)
+    const description = offer || (feed.inbox && !feed.error) ? null : summary
     return <SettingsRow key={feed.id} title={name} {...description ? { description } : {}}
       {...!feed.available && { className: 'opacity-60' }} attention={feed.available && isOn(feed.id) && !!feed.error}
       action={toggle(feed.id, name, !feed.available)}>
+      {offer && <ProviderLink feature={offer.feature} label={t('settings.providerOff', { name: localize(offer.name, m.locale()) })} />}
       {feed.inbox && <SummaryLink label={(!feed.error && summary) || t('settings.inboxConfig')} onClick={() => setOpened({ feed: feed.id, key: null })} />}
       {links.length > 0 && <div className="flex flex-wrap gap-x-3">
         {links.map(option => <SummaryLink key={option.key} label={optionSummary(feed, option)} onClick={() => setOpened({ feed: feed.id, key: option.key })} />)}
