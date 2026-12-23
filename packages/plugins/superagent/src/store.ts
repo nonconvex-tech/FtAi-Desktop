@@ -4,7 +4,7 @@
  */
 import { defineDomain, domainTable, type Domain, type RecordSchema } from '@ftai/plugin-sdk/host'
 import { DEFAULT_SETTINGS } from './settings.ts'
-import type { Localized, Settings, Ticket, Trigger, UiLocale } from './types.ts'
+import type { EndedRecord, Localized, Settings, Ticket, Trigger, UiLocale } from './types.ts'
 import type { Platform } from './sources/hosting.ts'
 
 export interface State {
@@ -30,6 +30,10 @@ export interface State {
   lastPollAt: number | null
   /** 首页要不要问回看最近 24 小时，见 `SetupView.lookback`。 */
   lookbackOffer: boolean
+  /**
+   * 结束记录（见 {@link EndedRecord}）：工单删除时存下，保留 90 天。量小（每件一行、不含对话），放在全局槽里，不另开表。
+   */
+  endedRecords: EndedRecord[]
 }
 
 // ponytail: 记录只校验是对象，不逐字段校验；字段变了再加版本与迁移
@@ -38,7 +42,7 @@ const record = <T>(): RecordSchema<T> => ({
   safeParse: value => ({ success: typeof value === 'object' && value !== null }),
 })
 
-const INITIAL: State = { settings: DEFAULT_SETTINGS, cursors: {}, knownFeeds: {}, mainSessionId: null, locale: null, platforms: {}, approvedCommands: {}, knownRepos: null, lastPollAt: null, lookbackOffer: false }
+const INITIAL: State = { settings: DEFAULT_SETTINGS, cursors: {}, knownFeeds: {}, mainSessionId: null, locale: null, platforms: {}, approvedCommands: {}, knownRepos: null, lastPollAt: null, lookbackOffer: false, endedRecords: [] }
 
 export const DOMAIN = defineDomain({
   name: 'superagent',

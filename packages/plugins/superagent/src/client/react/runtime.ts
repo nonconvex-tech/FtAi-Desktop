@@ -39,8 +39,8 @@ export interface Bindings {
   retryWatch: (() => void) | null
   /** 页面左栏选中的工单；主列显示它的会话（建议显示评估写的打算）。只在内存里，重启后不选。 */
   selected: string | null
-  /** 左栏底部「已结束」展开着；默认收起。 */
-  endedOpen: boolean
+  /** 列表收起的段；默认只收起「已完成」。只在内存里。 */
+  closed: Record<Section, boolean>
   /** 左栏的搜索词；只在内存里。 */
   search: string
 }
@@ -77,16 +77,25 @@ export function visibleTickets(tickets: readonly TicketView[], search: string): 
 }
 
 /**
- * 左栏的单列表：不分组。没结束的按状态标排：等你回话的（「待输入」：要你回答、做好了、卡住了与建议）在前，它在做的（转圈）在后；
- * 同类按最近一次汇报（没有时按更新时间）从新到旧。已结束的另成一段（折叠在最底下），按结束时间从新到旧。
+ * 列表的三段，状态名只写在段标题上：等你确认（建议，与要你回答、做好了、卡住了）、处理中（在做与排队）、已完成（已结束的三种）。
+ * 前两段按最近一次汇报（没有时按更新时间）从新到旧，已完成按结束时间从新到旧。
  */
-export function sidebarList(tickets: readonly TicketView[]): { open: TicketView[]; ended: TicketView[] } {
-  const rank = (ticket: TicketView) => groupOf(ticket.status) === 'running' ? 1 : 0
+export type Section = 'needsMe' | 'running' | 'ended'
+export const SECTIONS: readonly Section[] = ['needsMe', 'running', 'ended']
+export const sectionOf = (status: TicketStatus): Section | undefined => {
+  const group = groupOf(status)
+  return group === 'suggested' ? 'needsMe' : group
+}
+
+export function ticketSections(tickets: readonly TicketView[]): Record<Section, TicketView[]> {
   const recent = (ticket: TicketView) => ticket.reportedAt ?? ticket.updatedAt
-  const open = tickets.filter(ticket => groupOf(ticket.status) !== 'ended' && groupOf(ticket.status))
-    .sort((a, b) => rank(a) - rank(b) || recent(b) - recent(a))
-  const ended = tickets.filter(ticket => groupOf(ticket.status) === 'ended').sort((a, b) => (b.endedAt ?? b.updatedAt) - (a.endedAt ?? a.updatedAt))
-  return { open, ended }
+  const ended = (ticket: TicketView) => ticket.endedAt ?? ticket.updatedAt
+  const pick = (section: Section) => tickets.filter(ticket => sectionOf(ticket.status) === section)
+  return {
+    needsMe: pick('needsMe').sort((a, b) => recent(b) - recent(a)),
+    running: pick('running').sort((a, b) => recent(b) - recent(a)),
+    ended: pick('ended').sort((a, b) => ended(b) - ended(a)),
+  }
 }
 
 export type Runtime = ReturnType<typeof createRuntime>
@@ -112,7 +121,7 @@ export const RETRY_DELAYS: readonly number[] = [2_000, 5_000, 10_000]
 export function createRuntime(onChange: () => void = () => {}) {
   // 页面主列挂着的实例数：在页内再点导航栏图标时才回到默认页，从别处打开页面不动选中
   let viewing = 0
-  let bindings: Bindings = { host: null, snapshot: null, retryWatch: null, selected: null, endedOpen: false, search: '' }
+  let bindings: Bindings = { host: null, snapshot: null, retryWatch: null, selected: null, closed: { needsMe: false, running: false, ended: true }, search: '' }
   const listeners = new Set<() => void>()
   const publish = (next: Partial<Bindings>) => {
     bindings = { ...bindings, ...next }
@@ -121,7 +130,7 @@ export function createRuntime(onChange: () => void = () => {}) {
   }
   /**
    * 选中一个工单。页面左栏点行用它；通知与聊天标题栏的「← 主动助理」给 `reveal`：被搜索藏起来时清掉搜索词、
-   * 已结束的展开「已结束」，让它在左栏里看得见。
+   * 所在的段收着时展开，让它在列表里看得见。
    */
   function select(id: string | null, reveal = false) {
     const next: Partial<Bindings> = {}
@@ -129,7 +138,8 @@ export function createRuntime(onChange: () => void = () => {}) {
     const ticket = reveal && id ? bindings.snapshot?.tickets.find(item => item.id === id) : undefined
     if (ticket) {
       if (!visibleTickets([ticket], bindings.search).length) next.search = ''
-      if (groupOf(ticket.status) === 'ended' && !bindings.endedOpen) next.endedOpen = true
+      const section = sectionOf(ticket.status)
+      if (section && bindings.closed[section]) next.closed = { ...bindings.closed, [section]: false }
     }
     if (Object.keys(next).length) publish(next)
   }
@@ -179,7 +189,7 @@ export function createRuntime(onChange: () => void = () => {}) {
       const ticket = selectedTicket(bindings)
       return ticket?.status === 'queued' && ticket.awaitingBrief ? null : ticket?.sessionId ?? null
     },
-    toggleEnded() { publish({ endedOpen: !bindings.endedOpen }) },
+    toggleSection(section: Section) { publish({ closed: { ...bindings.closed, [section]: !bindings.closed[section] } }) },
     /** 主列挂上时调用，返回卸下时的清理。 */
     mountView() { viewing++; return () => { viewing-- } },
     /** 导航栏图标被点（`view.onOpen`）：已在页内时清掉选中，主列回到默认页。 */

@@ -136,8 +136,15 @@ export interface Ticket {
   endedAt: number | null
   triggerIds: string[]
   threads: string[]
-  /** 评估的判断：会做什么、为什么。只观察模式下建议卡片标题下那段打算就是它，用户只凭它和标题决定去做还是忽略。 */
+  /**
+   * 评估写的开场白：助理口吻的一两句，谁、在哪、什么事与打算。工单详情开头的卡片就是它；后续消息挂到建议上时评估重写它。
+   * 旧记录里是一句打算。
+   */
   judgment: string
+  /** 评估写的「我会这样做」，1–3 条；建议的详情列在开场白卡片下面。旧记录没有。 */
+  steps?: string[]
+  /** 执行模型最近一次交回状态时写的「已经做好」，2–4 条；等用户处理时显示在输入框上方，结束时存进结束记录。没给时为 null。 */
+  done?: string[] | null
   /** 评估选的仓库（勾选仓库的路径）；不涉及代码时为 null。 */
   repo: string | null
   sessionId: string | null
@@ -147,6 +154,22 @@ export interface Ticket {
   reportedAt: number | null
   /** 转来、还没交给会话的后续事件。 */
   inbox: string[]
+}
+
+/**
+ * 结束记录：工单按已结束保留期删除时另存的一行，只给评估与开工说明当前情（最近结束的相关工单），页面不显示、不能恢复。
+ * 不存对话与消息原文。
+ */
+export interface EndedRecord {
+  id: string
+  title: string
+  repo: string | null
+  threads: string[]
+  /** 起因（第一条事件）的来源；没有时为 null。 */
+  source: SourceKind | null
+  status: Extract<TicketStatus, 'done' | 'dropped' | 'dismissed'>
+  endedAt: number
+  done: string[] | null
 }
 
 /** 页面上的一个工单：带上起因（第一条事件）里卡片要显示的几项。 */

@@ -1,6 +1,6 @@
 import type {} from '@ftai/plugin-superagent/remote'
 /**
- * 主动助理的界面一半：页面（左栏工单栏、主列工单会话）、设置页、导航入口，以及侧栏会话行上的标记与工单会话的标题栏。数据都在宿主一半，经 remote 命名空间 `ftaiSuperagent` 取；功能关着时宿主一半
+ * 主动助理的界面一半：页面（左列工单列表、右列工单详情）、设置页、导航入口，以及侧栏会话行上的标记与工单会话的标题栏。数据都在宿主一半，经 remote 命名空间 `ftaiSuperagent` 取；功能关着时宿主一半
  * 不加载、命名空间不在，页面由应用画关闭的样子，设置页只给说明。
  */
 import type { Context } from 'cordis'
@@ -14,7 +14,7 @@ import zhMeta from '../../locale/zh-CN.json'
 import enMeta from '../../locale/en.json'
 import { createRuntime, RemoteFailure } from './react/runtime.ts'
 import { createSettings, FEATURE_ID } from './react/Settings.tsx'
-import { createContextPane, createNotifier, createView } from './react/View.tsx'
+import { createNotifier, createView } from './react/View.tsx'
 import { createChatHeader, createSessionMark } from './react/Sessions.tsx'
 import type { Snapshot } from '../types.ts'
 
@@ -36,10 +36,9 @@ export function apply(ctx: Context) {
     id: FEATURE_ID,
     name: () => meta().title,
     description: () => meta().description,
-    // 同已安排页：左栏是工单栏，主列托管选中工单的会话（选中或清单变了时运行时 invalidate）
+    // 主面板分两列：左列工单列表，右列托管选中工单的会话（选中或清单变了时运行时 invalidate）；应用左栏照常是导航与会话
     view: {
       component: createView(runtime, messages),
-      context: createContextPane(runtime, messages),
       session: () => runtime.session(),
       // 选中的工单还没有会话（建议）时用页面自己的右栏浏览器：卡片上的原消息、MR 链接在应用里打开，几张建议共用
       sidePanel: 'browser',

@@ -4,10 +4,11 @@
  */
 import { repoOfThread } from './repos.ts'
 import { isFeedOn } from './settings.ts'
-import { state, type Store } from './store.ts'
-import type { Settings, Ticket, TicketStatus, Trigger } from './types.ts'
+import { patchState, state, type Store } from './store.ts'
+import { shortList } from './tools.ts'
+import type { EndedRecord, Settings, Ticket, TicketStatus, Trigger } from './types.ts'
 
-/** 已结束：都归档会话，不能恢复。 */
+/** 已结束：都归档会话，用户可以在页面上恢复（`Executor.restore`）。 */
 export const ENDED: readonly TicketStatus[] = ['done', 'dropped', 'dismissed']
 export const isLive = (ticket: Ticket) => !ENDED.includes(ticket.status)
 
@@ -24,9 +25,41 @@ export async function purgeEnded(store: Store, now: number): Promise<number> {
   // 归它的事件除了开单时的 triggerIds，还有后来经 attach 转进来的（只记在事件的 ticketId 上，交付后不留在工单里）
   const ids = new Set(expired.map(([id]) => id))
   const owned = new Set([...expired.flatMap(([, ticket]) => ticket.triggerIds), ...[...triggers.entries()].filter(([, trigger]) => trigger.ticketId !== null && ids.has(trigger.ticketId)).map(([id]) => id)])
+  // 删之前另存结束记录，给以后的评估与开工说明当前情；超过 RECORD_KEEP_MS 的记录一并删掉
+  const records: EndedRecord[] = expired.map(([, ticket]) => endedRecord(ticket, triggers.get(ticket.triggerIds[0] ?? '')?.source ?? null))
+  const stale = state(store).endedRecords.some(record => now - record.endedAt > RECORD_KEEP_MS)
+  if (records.length || stale) {
+    await patchState(store, current => ({ endedRecords: [...current.endedRecords.filter(record => now - record.endedAt <= RECORD_KEEP_MS && !ids.has(record.id)), ...records] }))
+  }
   for (const trigger of owned) await triggers.delete(trigger)
   for (const id of ids) await tickets.delete(id)
   return expired.length
+}
+
+/** 结束记录保留多久（产品约定 90 天）。 */
+export const RECORD_KEEP_MS = 90 * 24 * 60 * 60 * 1000
+/** 前情最多附几件。 */
+export const RECENT_ENDED_MAX = 5
+
+function endedRecord(ticket: Ticket, source: string | null): EndedRecord {
+  return {
+    id: ticket.id, title: ticket.title, repo: ticket.repo, threads: ticket.threads, source,
+    status: ticket.status as EndedRecord['status'], endedAt: ticket.endedAt ?? ticket.updatedAt, done: ticket.done ?? null,
+  }
+}
+
+/**
+ * 最近结束的相关工单（前情）：还在表里的已结束工单与结束记录合在一起，按 `match` 挑，90 天内、按结束时间从新到旧，最多 {@link RECENT_ENDED_MAX} 件。
+ * 只给客观结果（标题、结束原因、时间、交回的 `done`），不让模型从中总结经验。
+ */
+export function recentEnded(store: Store, now: number, match: (record: EndedRecord) => boolean, exclude?: string): EndedRecord[] {
+  const triggers = store.table('triggers')
+  const ended = [...store.table('tickets').entries()].map(([, ticket]) => ticket).filter(ticket => !isLive(ticket))
+    .map(ticket => endedRecord(ticket, triggers.get(ticket.triggerIds[0] ?? '')?.source ?? null))
+  const known = new Set(ended.map(record => record.id))
+  return [...ended, ...state(store).endedRecords.filter(record => !known.has(record.id))]
+    .filter(record => record.id !== exclude && now - record.endedAt <= RECORD_KEEP_MS && match(record))
+    .sort((a, b) => b.endedAt - a.endedAt).slice(0, RECENT_ENDED_MAX)
 }
 
 export function liveTickets(store: Store): Ticket[] {
@@ -43,8 +76,8 @@ export async function attach(store: Store, trigger: Trigger, ticketId: string, n
 
 /**
  * 待评估的事件过一遍不调模型的步骤，返回要交给主会话的一批（按时间先后）：
- * - 来源说线程就是任务（`threadIsTask`，如 GitLab 的同一 Issue 或 MR）的事件落在已有工单的线程上时直接转过去；退回过它的工单不算。
- *   建议的线程已结束（`ends`，如关闭或合并）时记为无需处理。
+ * - 来源说线程就是任务（`threadIsTask`，如 GitLab 的同一 Issue 或 MR）的事件落在已开工工单的线程上时直接转过去；退回过它的工单不算。
+ *   落在建议上的交给评估（由它挂回建议并重写），只有线程已结束（`ends`，如关闭或合并）时直接记为无需处理。
  * 这一步对全部待评估的事件都做；剩下的按线程分组，一批只交一个线程（最多 `limit` 个）：
  * 有高优先级事件的线程先评估，按其中最早一条高优先级事件的时间排；其余线程按最早一条事件的时间排。
  * 这样私聊、@我不会被群聊的积压挡住；主会话只有一个，一批一个线程，它看到的上下文也更清楚。
@@ -68,11 +101,12 @@ export async function admit(store: Store, now: number, limit = Infinity): Promis
   for (const trigger of pending) {
     if (!state(store).settings.active) return []
     const owner = trigger.threadIsTask ? tickets.find(ticket => ticket.threads.includes(trigger.thread) && !trigger.rejectedBy.includes(ticket.id)) : undefined
-    if (owner) {
+    // 落在建议上的后续消息先交给评估：评估把它挂回这条建议时一并重写开场白与打算（`applyRoute`）。
+    // 线程已结束（Issue / MR 关闭或合并）的除外：建议还没开会话，没有模型能去核实，原来的请求已经结束，直接记为无需处理（不发通知）
+    if (owner && (owner.status !== 'suggested' || trigger.ends)) {
       await attach(store, trigger, owner.id, now)
-      // 建议还没开会话，没有模型能去核实：它的线程已结束（Issue / MR 关闭或合并）时原来的请求已经结束，直接记为无需处理（不发通知）。
       // 开了会话的工单由执行模型核实后自己交回。升级前存下、没有这两个字段的事件交给评估
-      if (owner.status === 'suggested' && trigger.ends) {
+      if (owner.status === 'suggested') {
         await store.table('tickets').update(owner.id, ticket => ({ ...ticket, status: 'dropped', updatedAt: now, endedAt: now }))
         tickets.splice(tickets.indexOf(owner), 1)
       }
@@ -98,6 +132,10 @@ export interface RouteDecision {
   trigger_id: string
   kind: 'ignore' | 'accept' | 'attach'
   reason: string
+  /** accept 与挂到建议上的 attach：开场白（助理口吻，谁、在哪、什么事与打算）。 */
+  summary?: string
+  /** accept 与挂到建议上的 attach：「我会这样做」，1–3 条。 */
+  steps?: string[]
   /** accept：工单标题。 */
   title?: string
   /** accept：在本机靠什么做（列出的仓库、项目或来源本身给的内容）。必填：说不出来的不该开工单，只用来逼模型先想清楚，不存。 */
@@ -117,6 +155,13 @@ export type RouteResult = {
   refused?: string
   ticket_id?: string
 }
+
+/** 「我会这样做」最多几条、每条最长多少字。 */
+export const STEPS_MAX = 3
+export const STEP_CHARS = 80
+
+/** 评估给的打算：去掉空白与重复，最多 {@link STEPS_MAX} 条，过长的截断。没有时为 null。 */
+export const planSteps = (raw: unknown): string[] | null => shortList(raw, STEPS_MAX, STEP_CHARS)
 
 const newTicketId = (now: number) => `t${now.toString(36)}${Math.random().toString(36).slice(2, 6)}`
 
@@ -160,7 +205,14 @@ export async function applyRoute(store: Store, settings: Settings, batch: Readon
       const ticket = decision.ticket_id ? tickets.get(decision.ticket_id) : undefined
       if (!ticket || !isLive(ticket)) { results.push({ ...head, refused: 'ticket_id is not an open ticket' }); continue }
       if (trigger.rejectedBy.includes(ticket.id)) { results.push({ ...head, refused: 'that ticket handed this message back; accept it or ignore it' }); continue }
+      // 建议还没开工，用户只凭开场白与打算决定：挂进来的消息可能改变了它，要评估照着这条消息重写
+      const summary = decision.summary?.trim()
+      if (ticket.status === 'suggested' && !summary) { results.push({ ...head, refused: 'that ticket is a suggestion: also give summary and steps, rewritten to take this message into account' }); continue }
       await attach(store, trigger, ticket.id, now)
+      if (ticket.status === 'suggested' && summary) {
+        const steps = planSteps(decision.steps)
+        await tickets.update(ticket.id, current => ({ ...current, judgment: summary, ...steps ? { steps } : {} }))
+      }
       decided.add(trigger.id)
       results.push({ ...head, ticket_id: ticket.id })
       continue
@@ -182,7 +234,7 @@ export async function applyRoute(store: Store, settings: Settings, batch: Readon
       id, title, status: settings.mode === 'auto' ? 'queued' : 'suggested', createdAt: now, updatedAt: now, endedAt: null,
       triggerIds: members.map(member => member.id), threads: [...new Set(members.map(member => member.thread))],
       // 没给仓库时按 Git 事件的远程补上（主会话常漏填）；明确给了的以它为准
-      judgment: reason, repo,
+      judgment: decision.summary?.trim() || reason, steps: planSteps(decision.steps) ?? [], repo,
       sessionId: null, worktree: null, reportedAt: null, inbox: [],
     }
     await tickets.put(id, ticket)

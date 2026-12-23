@@ -10,7 +10,7 @@ const json = (value: unknown) => [{ type: 'text' as const, text: JSON.stringify(
 export function routeTool(route: (decisions: RouteDecision[]) => Promise<RouteResult[]>): ToolDefinition {
   return defineTool({
     name: 'superagent_route',
-    description: 'Record where each candidate of the current batch goes, one decision per trigger_id, all in one call. kind ignore needs only a reason. kind attach adds the candidate to an open ticket (ticket_id). kind accept opens a new ticket: give title, reason (what you will do), uses, repo when the work involves code in a listed repository, and also_trigger_ids for other candidates about the same work. Each decision is answered on its own; a refused one leaves the others recorded, so fix and resend only the refused ones. The user decides on a new ticket from its title and reason alone, before any work starts.',
+    description: 'Record where each candidate of the current batch goes, one decision per trigger_id, all in one call. kind ignore needs only a reason. kind attach adds the candidate to an open ticket (ticket_id); for a suggestion, also give its rewritten summary and steps. kind accept opens a new ticket: give title, summary, steps, uses, repo when the work involves code in a listed repository, and also_trigger_ids for other candidates about the same work. Each decision is answered on its own; a refused one leaves the others recorded, so fix and resend only the refused ones. The user decides on a new ticket from its title, summary and steps alone, before any work starts.',
     parameters: {
       decisions: {
         type: 'array', required: true,
@@ -19,8 +19,10 @@ export function routeTool(route: (decisions: RouteDecision[]) => Promise<RouteRe
           properties: {
             trigger_id: { type: 'string', required: true },
             kind: { type: 'string', enum: ['ignore', 'accept', 'attach'], required: true },
-            reason: { type: 'string', required: true, description: 'ignore and attach: one sentence, why. accept: the plan the user approves, shown on its own under the title, so start with the action and no subject. One sentence, two at most. Only work that can be done on this computer: find the cause, fix it on a branch, draft a reply for the user to send. For a problem in the code, text or configuration of a repository, plan the change itself, not suggestions or a patch. Never promise to send, post, comment or push. Do not restate the event.' },
-            title: { type: 'string', description: 'accept: a short name for the work, like a chat title: about 5 words, or about 10 Chinese characters and never more than 12. Name the one main action and its object; leave details, lists of items and second tasks to reason. Not who asked or where it came from; no prefix, colon or list. The ticket list shows it on one narrow line.' },
+            reason: { type: 'string', required: true, description: 'One sentence: why this decision.' },
+            summary: { type: 'string', description: 'accept, and attach to a suggestion: in the assistant\'s voice, one or two sentences: who raised it and where, what it is, and what you will do. Only work that can be done on this computer: find the cause, fix it on a branch, draft a reply for the user to send; for a problem in a repository\'s code, text or configuration, the change itself. Never promise to send, post, comment or push.' },
+            steps: { type: 'array', items: { type: 'string' }, description: 'accept, and attach to a suggestion: 1 to 3 short steps you will take, each one action.' },
+            title: { type: 'string', description: 'accept: a short name for the work, like a chat title: about 5 words, or about 10 Chinese characters and never more than 12. Name the one main action and its object; leave details, lists of items and second tasks to summary. Not who asked or where it came from; no prefix, colon or list. The ticket list shows it on one narrow line.' },
             repo: { type: 'string', description: 'accept: the path of a listed repository, when the work involves its code.' },
             uses: { type: 'string', description: 'accept: what on this computer the work is done with, in a few words: a listed repository or project, or what the source itself provides. If nothing, ignore the candidate instead.' },
             also_trigger_ids: { type: 'array', items: { type: 'string' }, description: 'accept: other candidates of this batch about the same work.' },
@@ -53,19 +55,29 @@ export function gitReadTool(clientFor: (host: string) => Promise<HostClient | nu
 export interface ReportInput {
   state: ReportState
   options?: string[]
+  done?: string[]
 }
 
 /** 回复选项最多几条、每条最长多少字。 */
 export const OPTIONS_MAX = 3
 export const OPTION_CHARS = 60
 
-/** 模型给的回复选项：去掉空白与重复，最多 {@link OPTIONS_MAX} 条，过长的截断。没有时为 null。 */
-export function replyOptions(raw: unknown): string[] | null {
+/** 「已经做好」最多几条、每条最长多少字。 */
+export const DONE_MAX = 4
+export const DONE_CHARS = 120
+
+/** 模型给的短句列表：去掉空白与重复，最多 `max` 条，超过 `chars` 字的截断。没有时为 null。 */
+export function shortList(raw: unknown, max: number, chars: number): string[] | null {
   if (!Array.isArray(raw)) return null
   const items = [...new Set(raw.filter((item): item is string => typeof item === 'string').map(item => item.trim()).filter(Boolean))]
-    .slice(0, OPTIONS_MAX).map(item => item.length > OPTION_CHARS ? `${item.slice(0, OPTION_CHARS - 1)}…` : item)
+    .slice(0, max).map(item => item.length > chars ? `${item.slice(0, chars - 1)}…` : item)
   return items.length ? items : null
 }
+
+/** 模型给的回复选项：最多 {@link OPTIONS_MAX} 条，过长的截断。没有时为 null。 */
+export const replyOptions = (raw: unknown): string[] | null => shortList(raw, OPTIONS_MAX, OPTION_CHARS)
+/** 模型给的「已经做好」：最多 {@link DONE_MAX} 条，过长的截断。没有时为 null。 */
+export const doneItems = (raw: unknown): string[] | null => shortList(raw, DONE_MAX, DONE_CHARS)
 
 export function reportTool(report: (input: ReportInput) => Promise<void>): ToolDefinition {
   return defineTool({
@@ -73,7 +85,8 @@ export function reportTool(report: (input: ReportInput) => Promise<void>): ToolD
     description: 'Record this ticket\'s state. ready: your work waits for the user: a reply draft to send, a conclusion, or commits to apply. question: one concrete question to the user blocks you. blocked: something stops you, outside your reach or an error; say what in your reply. dropped: the goal no longer applies, checked, the user told you in this conversation to drop it, or there is nothing for the user or for you to do on this computer. done: the ticket\'s goal is met, checked against the code or the Issue, merge request or pull request, by you or anyone else; a draft or conclusion the user still has to act on is ready, not done. dropped and done end the ticket. Call it once at the end of the turn, then end the turn with your reply to the user. The user reads that reply; this tool records only the state.',
     parameters: {
       state: { type: 'string', enum: ['ready', 'question', 'blocked', 'dropped', 'done'], required: true },
-      options: { type: 'array', items: { type: 'string' }, description: 'ready, question and blocked: up to 3 short replies the user can pick, the one you recommend first, one that ends the ticket last. The page shows them under your reply and sends the picked one as the user\'s message; do not also list them in the reply.' },
+      options: { type: 'array', items: { type: 'string' }, description: 'ready, question and blocked: up to 3 short replies the user can pick, the one you recommend first, one that ends the ticket last. The page shows them above the input box and sends the picked one as the user\'s message; do not also list them in the reply.' },
+      done: { type: 'array', items: { type: 'string' }, description: 'What you have done for the user so far on this ticket, 2 to 4 short results in the past tense, such as "Found the cause: …" or "Fixed it on branch …". The page shows them above the input box; leave out when you did nothing yet.' },
     },
     output: { schema: { type: 'json' }, render: (_args, value) => json(value) },
     execute: async args => {

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createRuntime, RETRY_DELAYS, sidebarList, visibleTickets, type HostPort } from '../src/client/react/runtime.ts'
+import { createRuntime, RETRY_DELAYS, ticketSections, visibleTickets, type HostPort } from '../src/client/react/runtime.ts'
 import type { Snapshot, TicketView } from '../src/types.ts'
 
 const view = (id: string, status: TicketView['status']) => ({ id, status }) as TicketView
@@ -67,11 +67,12 @@ describe('选中的工单', () => {
     expect(runtime.session()).toBeNull()
   })
 
-  it('已结束默认收起，可以来回折叠', () => {
+  it('已完成默认收起，各段可以来回折叠', () => {
     const runtime = createRuntime()
-    expect(runtime.getSnapshot().endedOpen).toBe(false)
-    runtime.toggleEnded()
-    expect(runtime.getSnapshot().endedOpen).toBe(true)
+    expect(runtime.getSnapshot().closed).toEqual({ needsMe: false, running: false, ended: true })
+    runtime.toggleSection('ended')
+    runtime.toggleSection('running')
+    expect(runtime.getSnapshot().closed).toEqual({ needsMe: false, running: true, ended: false })
   })
 
   it('页内再点导航栏图标回到默认页；从别处打开页面不动选中', () => {
@@ -97,23 +98,24 @@ describe('列表与搜索', () => {
     expect(visibleTickets(list, '').map(item => item.id)).toEqual(['a', 'b'])
   })
 
-  it('等你回话的（含建议）在前、在做的在后，同类从新到旧；已结束另成一段按结束时间', () => {
+  it('分三段：等你确认（含建议）、处理中、已完成；前两段从新到旧，已完成按结束时间', () => {
     const at = (id: string, status: TicketView['status'], updatedAt: number, extra: Partial<TicketView> = {}) => ({ ...ticket(id, 'chat', id, 'x'), status, updatedAt, ...extra }) as TicketView
-    const { open, ended } = sidebarList([at('run', 'running', 9), at('old', 'waiting', 1), at('sug', 'suggested', 5), at('new', 'ready', 2, { reportedAt: 8 }),
+    const sections = ticketSections([at('run', 'running', 9), at('queue', 'queued', 4), at('old', 'waiting', 1), at('sug', 'suggested', 5), at('new', 'ready', 2, { reportedAt: 8 }),
       at('e1', 'done', 0, { endedAt: 3 }), at('e2', 'dismissed', 0, { endedAt: 7 })])
-    expect(open.map(item => item.id)).toEqual(['new', 'sug', 'old', 'run'])
-    expect(ended.map(item => item.id)).toEqual(['e2', 'e1'])
+    expect(sections.needsMe.map(item => item.id)).toEqual(['new', 'sug', 'old'])
+    expect(sections.running.map(item => item.id)).toEqual(['run', 'queue'])
+    expect(sections.ended.map(item => item.id)).toEqual(['e2', 'e1'])
   })
 
-  it('从通知或标题栏选中时，被搜索藏起来的清掉搜索词、已结束的展开；在左栏点行不动', () => {
+  it('从通知或标题栏选中时，被搜索藏起来的清掉搜索词、所在的段展开；在左栏点行不动', () => {
     const runtime = createRuntime()
     let push!: (value: Snapshot) => void
     runtime.bindHost({ watch: (update: (value: Snapshot) => void) => { push = update; return () => {} } } as unknown as HostPort)
     push(snapshot([...list, { ...ticket('c', 'chat', 'Old', 'Carol'), status: 'done' }]))
     runtime.setSearch('pipeline')
     runtime.select('a')
-    expect(runtime.getSnapshot()).toMatchObject({ selected: 'a', search: 'pipeline', endedOpen: false })
+    expect(runtime.getSnapshot()).toMatchObject({ selected: 'a', search: 'pipeline', closed: { ended: true } })
     runtime.select('c', true)
-    expect(runtime.getSnapshot()).toMatchObject({ selected: 'c', search: '', endedOpen: true })
+    expect(runtime.getSnapshot()).toMatchObject({ selected: 'c', search: '', closed: { ended: false } })
   })
 })

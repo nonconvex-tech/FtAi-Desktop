@@ -15,12 +15,12 @@ import { createUserMessage, type OwnedAgent } from '@ftai/plugin-sdk/host'
 import type {} from '@ftai/plugin-sdk-internal/host'
 import { followupInput, RESUME_INPUT, ticketBrief, workerPrompt, type SourceHint } from './prompts.ts'
 import { agentOptions as toOptions, modelOf } from './models.ts'
-import { ENDED, isLive } from './routing.ts'
+import { ENDED, isLive, recentEnded } from './routing.ts'
 import type { HostClient } from './sources/hosting.ts'
 import { state, type Store } from './store.ts'
 import { addSubmoduleWorktrees, commitAll, commitSubmodules, currentBranch, isDirty, pruneWorktrees, removeSubmoduleWorktrees, removeWorktreeKeepBranch, switchBase, unmergedCommits, type SubmoduleSetup } from './git.ts'
 import { RETRY_MS } from './eval.ts'
-import { gitReadTool, handbackTool, outboundGuard, replyOptions, reportTool, sourceOffGuard, switchBaseTool, type ReportInput } from './tools.ts'
+import { doneItems, gitReadTool, handbackTool, outboundGuard, replyOptions, reportTool, sourceOffGuard, switchBaseTool, type ReportInput } from './tools.ts'
 import type { Ticket, TicketStatus, Trigger } from './types.ts'
 
 /** 工单会话的权限预设：「替我审批」，审批请求交给审查者，后台运行时不停下来等人。 */
@@ -168,7 +168,10 @@ export class Executor {
       }
       const events = [...ticket.triggerIds, ...ticket.inbox].map(item => triggers.get(item)).filter((item): item is Trigger => item !== undefined)
       // 起点先用默认分支，用户这份仓库在哪个分支一并告诉模型，由它看完事情决定要不要换（superagent_switch_base）
-      text = ticketBrief(ticket, events, ticket.worktree, ticket.repo ? await currentBranch(ticket.repo) : null, worktreeError, submodules)
+      // 前情：同一仓库或同一线程最近结束的工单
+      const { repo, threads } = ticket
+      const ended = recentEnded(this.store, Date.now(), record => (!!repo && record.repo === repo) || record.threads.some(thread => threads.includes(thread)), ticket.id)
+      text = ticketBrief(ticket, events, ticket.worktree, ticket.repo ? await currentBranch(ticket.repo) : null, worktreeError, submodules, ended)
     } else {
       const events = ticket.inbox.map(item => triggers.get(item)).filter((item): item is Trigger => item !== undefined)
       if (!events.length) {
@@ -302,7 +305,9 @@ export class Executor {
     const status = REPORT_STATUS[input.state]
     // 选项只给还要用户处理的状态；结束了的不留
     const options = NEEDS_ME.includes(status) ? replyOptions(input.options) : null
-    await this.update(id, { status, reportedAt: Date.now(), interrupted: false, autoResumed: false, options })
+    // 「已经做好」每次交回都换成这一次的；没给的不清掉上一次的（追问的回合常只答问题），结束时存进结束记录
+    const done = doneItems(input.done)
+    await this.update(id, { status, reportedAt: Date.now(), interrupted: false, autoResumed: false, options, ...done ? { done } : {} })
   }
 
   /** 退回一个转来的事件：重新评估，不再转给这个工单。 */
