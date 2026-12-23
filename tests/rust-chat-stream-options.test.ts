@@ -297,6 +297,18 @@ describe("消息没写进对话", () => {
     expect((await events).map((event) => event.type)).toEqual(["turn-started", "error"]);
   });
 
+  test("加载历史时就停着的排队消息，之后轮到时被否决：照样带上它的内容", async () => {
+    const fake = session("parked");
+    append(fake, { type: "agent/inbox/spliced", seq: 1, time: 0, data: { target: "next-turn", start: 0, inserted: [{ source: { kind: "user", rpcId: "m-9" }, content: [{ type: "text", text: "parked" }] }] } });
+    await chat.loadHistory({ id: "parked" } as never);
+    fake.running = true;
+    const events = drain(chat.followSession("parked"));
+    await flush();
+    append(fake, turnStart(2, 1), { type: "agent/inbox/spliced", seq: 3, time: 0, data: { target: "next-turn", start: 0, removedCount: 1, inserted: [] } }, { ...turnEnd(4, 1), data: { turn: 1, reason: { kind: "blocked" } } });
+    setRunning(fake, false);
+    expect((await events).at(-1)).toMatchObject({ type: "error", dropped: [{ clientUserMessageId: "m-9", input: { content: "parked" } }] });
+  });
+
   test("消息回到队列、宿主已经空闲时停止：宿主不会再推来状态，流照样结束", async () => {
     const fake = session("requeued");
     const stop = new AbortController();

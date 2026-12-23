@@ -242,9 +242,9 @@ async function* followRun(
   submit?: { request: PromptRequest; onAccepted?: ChatMessageRequest["onAccepted"] },
 ): AsyncGenerator<ChatStreamEvent, void, void> {
   const { consumer, queue } = stream;
-  const translator = new RunTranslator(sessionId, deliveries.resumeAfter(sessionId) ?? -1, sessionCwd(sessionId) ?? "");
+  const translator = new RunTranslator(sessionId, deliveries.resumeAfter(sessionId) ?? -1, sessionCwd(sessionId) ?? "", deliveries.inboxOf(sessionId));
   // 起点（总在两轮之间）之前的已经交过：这条流一批都没交完就被解绑时，接手的跟随也要从这里补放
-  deliveries.mark(sessionId, { through: translator.through });
+  deliveries.mark(sessionId, translator.position);
   const follow = new AbortController();
   let hostRunning = true;
   let everRan = false;
@@ -264,8 +264,7 @@ async function* followRun(
   };
   stream.stop?.addEventListener("abort", onStop, { once: true });
   const pushTranslated = (events: ChatStreamEvent[]): void => {
-    const openTurnSeq = translator.openTurnSeq;
-    pushBatch(queue, events, { through: translator.through, ...(openTurnSeq === undefined ? {} : { openTurnSeq }) });
+    pushBatch(queue, events, translator.position);
   };
   /** 先交出挂起的用户消息，再以错误收尾。 */
   const fail = (error: ChatErrorInfo): void => {
