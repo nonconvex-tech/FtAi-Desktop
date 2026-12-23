@@ -71,4 +71,10 @@ export function validateSettings(input: unknown): Settings {
   }
 }
 
+/** 把还没有开关项的来源按给的顺序接在后面，关着；到 {@link MAX_FEEDS} 为止，已有的不动。 */
+export const withAdded = (switches: Record<string, boolean>, ids: string[]): Record<string, boolean> => {
+  const fresh = ids.filter(id => !Object.hasOwn(switches, id)).slice(0, Math.max(0, MAX_FEEDS - Object.keys(switches).length))
+  return { ...switches, ...Object.fromEntries(fresh.map(id => [id, false])) }
+}
+
 export { isFeedOn, isRunning } from './feed-on.ts'

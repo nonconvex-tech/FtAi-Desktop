@@ -1,21 +1,21 @@
 /**
- * 主动助理页：主面板分两列，左列是工单列表（按「等你确认 / 处理中 / 已完成」分段），右列是选中工单的详情；没选时右列是首页
- * （总开关、模式、今天的统计、回看卡片与来源）。应用左栏照常是导航与会话，不放工单。
+ * 主动助理页：主面板分两列，左列是工单列表（按「新进展 / 处理中 / 已完成」分段），右列是选中工单的详情；没选时右列是首页
+ * （模式、来源卡片、回看卡片与日志）。应用左栏照常是导航与会话，不放工单。
  * 有会话的工单，详情就是首页侧栏里那条普通对话，两边看的是同一份状态（输入、运行、已读）：对话开头一张开场白卡片，输入框上方的状态卡里
- * 在做时是执行模型的待办清单，等你确认时是「已经做好」，回复选项跟在最后一条回复下面。建议还没有会话：开场白卡片列出「我会这样做」，底部给「执行」「不用了」。
- * 都按宿主推来的状态画；功能关着时由应用画关闭的样子。
+ * 在做时是执行模型的待办清单，等用户处理时是「已经做好」，回复选项跟在最后一条回复下面。建议还没有会话：开场白卡片列出「我会这样做」，底部给「执行」「不用了」。
+ * 都按宿主推来的状态画；状态还没到时画读取中的样子。
  */
 import { useEffect, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type ReactNode } from 'react'
 import type { MessageScope } from '@ftai/plugin-sdk/features'
 import {
   Button, ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Notice, SearchInput, SegmentedControl,
-  SettingsGroup, Tooltip, TooltipContent, TooltipTrigger, useFeatureActions, useMessages, useShellNotice,
+  StatusDot, Tooltip, TooltipContent, TooltipTrigger, useFeatureActions, useMessages, useShellNotice,
 } from '@ftai/plugin-sdk/app'
 import { SessionChat, SessionStatusMark, SidebarRow, SidebarSectionButton } from '@ftai/plugin-sdk-internal/app'
 import { IconCheck, IconChevronDown, IconCircleCheck, IconDots, IconSettings, IconX } from '@tabler/icons-react'
 import type { Mode, SetupView, TicketAction, TicketView } from '../../types.ts'
-import { FEATURE_ID, SettingsLoadState, SourcesGroup, useSettingsEditor } from './Settings.tsx'
-import { groupOf, RemoteFailure, SECTIONS, selectedTicket, sourceLabel, ticketSections, visibleTickets, type Bindings, type HostPort, type Runtime } from './runtime.ts'
+import { FEATURE_ID, SourcesGroup, useSettingsEditor } from './Settings.tsx'
+import { activityLog, groupOf, localize, RemoteFailure, SECTIONS, selectedTicket, sourceLabel, ticketSections, visibleTickets, type Bindings, type HostPort, type LogEntry, type Runtime } from './runtime.ts'
 
 const MODES: readonly Mode[] = ['observe', 'auto']
 /** 输入框上方状态卡里的一行，几何与字号照应用的状态行（28px、12px 字）。 */
@@ -83,7 +83,7 @@ function IconButton({ label, children, ...props }: { label: string; children: Re
 
 /**
  * 左列：头部是搜索与设置（标题在应用顶栏里）；下面按段列出，段标题能点着折叠，收着时后面写件数，「已完成」默认收着（只列最近 50 件）。
- * 没有内容的段不画；搜索时各段强制展开。一件都没有时只一行：总开关关着写「还没开启」，开着写「还没有要你处理的事」。
+ * 没有内容的段不画；搜索时各段强制展开。一件都没有时只一行「暂无事项」。
  */
 function TicketList({ runtime, state, messages }: { runtime: Runtime; state: Bindings; messages: MessageScope }) {
   const { t, n } = useMessages(messages)
@@ -99,7 +99,7 @@ function TicketList({ runtime, state, messages }: { runtime: Runtime; state: Bin
       <IconButton label={t('actions.settings')} onClick={() => { actions.openSettings() }}><IconSettings /></IconButton>
     </div>
     <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-      {host && snapshot && !all.length && <p className="px-2.5 py-1.5 text-xs text-muted-foreground">{t(snapshot.setup.running ? 'list.empty' : 'list.off')}</p>}
+      {host && snapshot && !all.length && <p className="px-2.5 py-1.5 text-xs text-muted-foreground">{t('list.empty')}</p>}
       {all.length > 0 && searching && SECTIONS.every(section => !sections[section].length) && <p className="px-2.5 py-1.5 text-xs text-muted-foreground">{t('search.empty')}</p>}
       {host && snapshot && SECTIONS.map(section => {
         const items = sections[section]
@@ -216,7 +216,7 @@ function ReplyOptions({ ticket, host, messages }: { ticket: TicketView; host: Ho
 }
 
 /**
- * 等你确认时输入框上方状态卡里的内容：一行「✓ 已经做好：第一条」，点开逐条列出。代替这一轮留下的待办清单。
+ * 等用户处理时输入框上方状态卡里的内容：一行「✓ 已经做好：第一条」，点开逐条列出。代替这一轮留下的待办清单。
  * 没有「已经做好」时调用方不传，状态卡照常显示待办。
  */
 function DoneStatus({ ticket, messages }: { ticket: TicketView; messages: MessageScope }) {
@@ -252,7 +252,7 @@ function ResumeLink({ ticket, host, setup, messages }: { ticket: TicketView; hos
 
 /**
  * 工单会话：应用画的会话（`view.session` 托管的那条），开头是开场白卡片。在做时输入框上方是执行模型的待办清单（应用画）；
- * 等你确认时换成「已经做好」，回复选项跟在最后一条回复下面。中断了的在最后的中断标记后面给「继续」；已结束的在最后画结束分隔线。
+ * 等用户处理时换成「已经做好」，回复选项跟在最后一条回复下面。中断了的在最后的中断标记后面给「继续」；已结束的在最后画结束分隔线。
  */
 function TicketChat({ ticket, host, setup, messages }: { ticket: TicketView; host: HostPort; setup: SetupView | undefined; messages: MessageScope }) {
   const resumable = !!ticket.interrupted && (ticket.status === 'blocked' || ticket.status === 'waiting' || ticket.status === 'ready')
@@ -292,43 +292,71 @@ function TicketPane({ ticket, host, setup, messages }: { ticket: TicketView; hos
   </div>
 }
 
+/** 日志的一行：时间、圆点（上下连成线）与一句话；事能点，点了选中它。 */
+function LogRow({ entry, today, first, last, runtime, messages }: { entry: LogEntry; today: boolean; first: boolean; last: boolean; runtime: Runtime; messages: MessageScope }) {
+  const m = useMessages(messages)
+  const { t, n, d } = m
+  const line = (hidden: boolean) => <span className={`w-px flex-1 bg-border ${hidden ? 'invisible' : ''}`} />
+  const body = <>
+    <time className="w-12 shrink-0 text-xs tabular-nums text-tertiary" dateTime={new Date(entry.at).toISOString()}>{d(entry.at, today ? { hour: '2-digit', minute: '2-digit', hour12: false } : { month: 'numeric', day: 'numeric' })}</time>
+    <span aria-hidden="true" className="flex shrink-0 flex-col items-center gap-1 self-stretch">{line(first)}<StatusDot tone={entry.kind === 'ticket' ? 'success' : 'neutral'} />{line(last)}</span>
+  </>
+  const row = 'flex h-9 w-full items-center gap-3 text-base'
+  if (entry.kind === 'ticket') return <li><button type="button" className={`focus-ring group rounded-md text-left ${row}`} onClick={() => runtime.select(entry.id, true)}>
+    {body}<span className="min-w-0 truncate group-hover:text-primary">{entry.text}</span>
+  </button></li>
+  const text = entry.kind === 'started' ? t('home.log.started', { name: entry.feed.id === 'git' ? t('settings.git') : localize(entry.feed.name, m.locale()) })
+    : entry.picked > 0 ? t('home.log.readPicked', { read: n(entry.read), picked: n(entry.picked) }, entry.picked) : t('home.log.read', { read: n(entry.read) }, entry.read)
+  return <li className={row}>{body}<span className="min-w-0 truncate text-muted-foreground">{text}</span></li>
+}
+
+/** 首页下半的日志：做过什么，分「今天」「之前」；一条都没有时只写「暂无消息」。没有按钮，要用户处理的在左列里。 */
+function ActivityLog({ tickets, setup, runtime, messages }: { tickets: readonly TicketView[]; setup: SetupView; runtime: Runtime; messages: MessageScope }) {
+  const { t } = useMessages(messages)
+  const entries = activityLog(tickets, setup, Date.now())
+  const midnight = new Date().setHours(0, 0, 0, 0)
+  const groups = [
+    { key: 'today', items: entries.filter(entry => entry.at >= midnight) },
+    { key: 'earlier', items: entries.filter(entry => entry.at < midnight) },
+  ].filter(group => group.items.length)
+  return <div className="space-y-5 pt-2">
+    {!groups.length && <section><h2 className="text-xs text-tertiary">{t('home.log.today')}</h2><p className="flex h-9 items-center text-sm text-muted-foreground">{t('home.log.empty')}</p></section>}
+    {groups.map(({ key, items }) => <section key={key}>
+      <h2 className="pb-1 text-xs text-tertiary">{t(`home.log.${key}`)}</h2>
+      <ol>{items.map((entry, index) => <LogRow key={entry.kind === 'ticket' ? entry.id : entry.kind === 'started' ? `started:${entry.feed.id}` : 'read'}
+        entry={entry} today={key === 'today'} first={index === 0} last={index === items.length - 1} runtime={runtime} messages={messages} />)}</ol>
+    </section>)}
+  </div>
+}
+
 /**
- * 首页（没选工单时的主列）：标题与说明；开着来源且今天读到过消息时多一行统计；一个来源都没开时（来源默认全关，开了才干活）
- * 来源列表上方放一张说明来源是什么、怎么打开的提示；模式两段切换，旁边一句话跟着选中的变；回看卡片；来源列表。
+ * 首页（没选工单时的主列）：标题、模式、来源卡片、回看卡片与日志，第一次打开与平常是同一套。标题只说有没有在留意，
+ * 不写有几件事要处理：那些在左列里，首页不重复、不催。
  * 回看卡片只在开着来源、列表里没有没结束的事、并且宿主说该问（打开时已有 24 小时以上没读过来源）时出现，点哪个按钮都消失。
  */
 function Home({ runtime, host, messages }: { runtime: Runtime; host: HostPort; messages: MessageScope }) {
-  const { t, n } = useMessages(messages)
+  const { t } = useMessages(messages)
   const { showNotice } = useShellNotice()
   const editor = useSettingsEditor(runtime, messages)
   const { snapshot } = editor
   const setup = snapshot?.setup
   const call = (work: Promise<unknown>) => { work.catch(() => { showNotice('error', t('settings.saveFailed')) }) }
-  // 状态还没推来：页头照常，来源卡片位置画骨架（失败时卡片里给「重试」）
-  if (!setup) return <main className="h-full min-h-0 overflow-y-auto"><div className="mx-auto w-full max-w-2xl space-y-6 px-6 py-10">
-    <div className="space-y-1"><h1 className="text-xl font-semibold">{t('page.title')}</h1><p className="text-sm text-muted-foreground">{t('main.description')}</p></div>
-    <SettingsGroup><SettingsLoadState editor={editor} label={t('settings.sourcesLoadFailed')} messages={messages} /></SettingsGroup>
-  </div></main>
-  const pending = snapshot.tickets.some(ticket => groupOf(ticket.status) !== 'ended')
+  const pending = snapshot?.tickets.some(ticket => groupOf(ticket.status) !== 'ended')
   return <main className="h-full min-h-0 overflow-y-auto">
-    <div className="mx-auto w-full max-w-2xl space-y-6 px-6 py-10">
-      <div className="space-y-1">
-        <h1 className="text-xl font-semibold">{t('page.title')}</h1>
-        <p className="text-sm text-muted-foreground">{t('main.description')}</p>
-        {setup.running && setup.today.read > 0 && <p className="text-sm text-muted-foreground">{t('home.stats', { read: n(setup.today.read), picked: n(setup.today.picked) }, setup.today.picked)}</p>}
-      </div>
-      <div className="flex flex-wrap items-center gap-3">
+    <div className="mx-auto w-full max-w-2xl space-y-6 px-6 py-12">
+      {/* 状态还没推来时不知道开没开来源，模式先空着、标题写功能名，来源位置画骨架（失败时给「重试」） */}
+      <h1 className="text-2xl font-semibold">{setup ? t(setup.running ? 'home.watching' : 'home.choose') : t('page.title')}</h1>
+      {setup && <div className="flex flex-wrap items-center gap-3">
         <SegmentedControl label={t('settings.mode')} value={setup.mode} equalWidth options={MODES.map(mode => ({ value: mode, label: t(`settings.modes.${mode}`) }))}
           onValueChange={mode => call(host.setMode(mode))} />
         <p className="min-w-0 flex-1 text-sm text-muted-foreground">{t(`home.modeHints.${setup.mode}`)}</p>
-      </div>
-      {setup.running && setup.lookback && !pending && <Notice tone="info" title={t('home.lookbackTitle')} action={<div className="flex gap-2">
+      </div>}
+      <SourcesGroup editor={editor} cards messages={messages} />
+      {setup?.running && setup.lookback && !pending && <Notice tone="info" title={t('home.lookbackTitle')} action={<div className="flex gap-2">
         <Button size="sm" onClick={() => call(host.lookback(true))}>{t('home.lookbackGo')}</Button>
         <Button size="sm" variant="outline" onClick={() => call(host.lookback(false))}>{t('home.lookbackSkip')}</Button>
       </div>} />}
-      {/* 一个来源都没开（新用户默认就是这样）时紧挨来源列表放一张说明：来源是什么、开了会怎样、去哪开 */}
-      {!setup.running && <Notice title={t('home.offTitle')}>{t('home.offHint')}</Notice>}
-      <SourcesGroup editor={editor} title={t('home.sources')} messages={messages} />
+      {setup && <ActivityLog tickets={snapshot.tickets} setup={setup} runtime={runtime} messages={messages} />}
     </div>
   </main>
 }

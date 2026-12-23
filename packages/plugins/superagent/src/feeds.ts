@@ -14,7 +14,7 @@
 import { Service, type Context } from 'cordis'
 import type { FeedEvent, FeedOption, LocalizedText, MessageFeed, MessageFeedsService } from '@ftai/plugin-sdk/host'
 import { isFeedOn, isRunning, MAX_FEED_OPTIONS } from './settings.ts'
-import { CommandNotApproved, INBOX_PREFIX } from './sources/inbox.ts'
+import { INBOX_PREFIX } from './sources/inbox.ts'
 import { patchState, state, type Store } from './store.ts'
 import type { FeedChoice, FeedError, FeedView, Localized, Settings, Trigger } from './types.ts'
 
@@ -54,7 +54,7 @@ interface Entry {
   abort: AbortController
   /** 连续失败的轮数，成功一轮清零。 */
   failures: number
-  /** 设置页显示的问题：连续失败 {@link FAILING_ROUNDS} 轮，或取消息的命令改过、等用户重新确认。 */
+  /** 设置页显示的问题：连续失败 {@link FAILING_ROUNDS} 轮。 */
   error: FeedError | null
 }
 
@@ -277,10 +277,10 @@ export class Feeds {
     }
   }
 
-  /** 记下这一轮的结果：命令没确认当场提示，其余失败连续 {@link FAILING_ROUNDS} 轮才提示；问题变了时通知设置页。 */
+  /** 记下这一轮的结果：失败连续 {@link FAILING_ROUNDS} 轮才提示；问题变了时通知设置页。 */
   private settle(entry: Entry, error: unknown): void {
     entry.failures = error === null ? 0 : entry.failures + 1
-    const next: FeedError | null = error instanceof CommandNotApproved ? 'command-changed' : entry.failures >= FAILING_ROUNDS ? 'failing' : null
+    const next: FeedError | null = entry.failures >= FAILING_ROUNDS ? 'failing' : null
     if (next === entry.error) return
     entry.error = next
     this.onChange()

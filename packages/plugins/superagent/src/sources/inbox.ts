@@ -11,7 +11,6 @@
  * - 2 秒内改过的文件这一轮不读，免得读到写了一半的文件；目录有变化时等 2.5 秒再读一轮（`watchInbox`），另有每分钟一轮兜底。
  */
 import { exec } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { watch } from 'node:fs'
 import { mkdir, readdir, readFile, rename, stat, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -19,7 +18,7 @@ import { promisify } from 'node:util'
 import type { FeedEvent, MessageFeed } from '@ftai/plugin-sdk/host'
 import { INBOX_PREFIX } from '../feed-on.ts'
 
-/** 子来源的 id 前缀：注册的来源不能用（定义在 `feed-on.ts`，界面也要用）。 */
+/** 子来源的 id 前缀：注册的来源不能用（定义在 `feed-on.ts`）。 */
 export { INBOX_PREFIX }
 
 export const INBOX_MAX_BYTES = 1024 * 1024
@@ -106,13 +105,23 @@ const INTERVAL_DEFAULT = 5
 const INTERVAL_MAX = 24 * 60
 const NAME_MAX = 64
 const COMMAND_MAX = 2000
+/** 来源说明最长多少字（产品约束）：给用户看的一两句，写长了截断。 */
+const DESCRIPTION_MAX = 120
 
 /** 子来源的配置（`source.json`）。 */
 export interface SubSourceConfig {
   name: string
+  /** 给用户看的说明：读哪里、读什么；没写时为 null。 */
+  description: string | null
   /** 取消息的命令；只靠外部程序往文件夹里写时为 null。 */
   command: string | null
   intervalMinutes: number
+}
+
+/** 说明收成一段，最长 {@link DESCRIPTION_MAX} 字。 */
+export const clipDescription = (text: string): string => {
+  const line = text.trim().replace(/\s+/g, ' ')
+  return line.length > DESCRIPTION_MAX ? `${line.slice(0, DESCRIPTION_MAX - 1)}…` : line
 }
 
 /** 读子文件夹的 `source.json`；没有或写错时名字用文件夹名、没有命令，不合规的字段当没给。 */
@@ -123,9 +132,10 @@ export async function readSourceConfig(folder: string, fallbackName: string): Pr
     if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) value = parsed as Record<string, unknown>
   } catch { /* 没有或写错 */ }
   const name = typeof value.name === 'string' && value.name.trim() ? value.name.trim().slice(0, NAME_MAX) : fallbackName
+  const description = typeof value.description === 'string' && value.description.trim() ? clipDescription(value.description) : null
   const command = typeof value.command === 'string' && value.command.trim() && value.command.length <= COMMAND_MAX ? value.command.trim() : null
   const minutes = typeof value.intervalMinutes === 'number' && Number.isInteger(value.intervalMinutes) ? value.intervalMinutes : INTERVAL_DEFAULT
-  return { name, command, intervalMinutes: Math.min(Math.max(minutes, 1), INTERVAL_MAX) }
+  return { name, description, command, intervalMinutes: Math.min(Math.max(minutes, 1), INTERVAL_MAX) }
 }
 
 /** 收件箱下当作来源的子文件夹（不含 `done/`），按名字排。目录不在时为空，别的读取错误照样抛出（调用方据此不清理开关）。 */
@@ -137,43 +147,8 @@ export async function subFolders(dir: string): Promise<string[]> {
   return entries.filter(entry => entry.isDirectory() && entry.name !== 'done' && SUB_FOLDER.test(entry.name)).map(entry => entry.name).sort()
 }
 
-/** 脚本自己的状态放这里：不算进 {@link sourceFingerprint}，每次运行改了它也不用重新确认。 */
+/** 脚本自己的状态放这里，写进 Skill 的约定。 */
 export const STATE_FOLDER = 'state'
-/** 文件夹顶层不算进指纹的：配置（命令单独算）、读完的消息、脚本状态。 */
-const UNPINNED = new Set([SOURCE_FILE, 'done', STATE_FOLDER])
-
-/**
- * 子来源要用户确认的内容的指纹：`source.json` 里的命令，加上文件夹里其余文件（递归）的内容。没有命令时为空串。
- *
- * 只比命令文本挡不住改脚本：命令常是 `python3 fetch.py`，改 `fetch.py` 命令不变。所以脚本与它读的文件一起算进来，
- * 只排除消息文件（文件名含 `.jsonl`，含写到一半的临时名）、隐藏文件、{@link UNPINNED} 与 Python 运行时自动写的 `__pycache__`
- * （ponytail: 篡改 `.pyc` 挡不住；要挡就让命令带 `-B` 并把 `__pycache__` 也算进来）。
- * 命令引用文件夹外的文件时那些文件不在指纹里，Skill 要求脚本放进文件夹。
- */
-export async function sourceFingerprint(folder: string): Promise<string> {
-  const { command } = await readSourceConfig(folder, '')
-  if (!command) return ''
-  const hash = createHash('sha256').update(command)
-  const walk = async (dir: string, prefix: string): Promise<void> => {
-    const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
-    for (const entry of entries.sort((a, b) => a.name < b.name ? -1 : 1)) {
-      if (entry.name.startsWith('.') || entry.name.includes('.jsonl') || (!prefix && UNPINNED.has(entry.name)) || entry.name === '__pycache__') continue
-      const path = join(dir, entry.name)
-      if (entry.isDirectory()) await walk(path, `${prefix}${entry.name}/`)
-      else if (entry.isFile()) hash.update(`\0${prefix}${entry.name}\0`).update(createHash('sha256').update(await readFile(path)).digest('hex'))
-    }
-  }
-  await walk(folder, '')
-  return hash.digest('hex')
-}
-
-/** 命令或脚本改过、还没被用户重新确认：不运行，设置页提示关掉再打开。 */
-export class CommandNotApproved extends Error {
-  constructor() {
-    super('the command or its script changed since the user turned this source on')
-    this.name = 'CommandNotApproved'
-  }
-}
 
 const run = promisify(exec)
 
@@ -181,14 +156,12 @@ const run = promisify(exec)
  * 子来源：先按间隔跑取消息的命令（有的话），再读文件夹里的 `*.jsonl`，两路的消息格式相同。
  *
  * - 游标是命令上次成功跑完的时间；没到间隔不跑。命令失败时抛错，游标不动，文件也留到下一轮再读（来源坏了时整条不读，设置页提示出错）。
- * - 安全边界：命令与文件夹里的脚本只在与用户打开开关时一致时才跑（`approved` 记的是 {@link sourceFingerprint}）。
- *   用户关掉再打开才算确认改过的内容，免得读了不可信消息的会话改写 `source.json` 或脚本就能在后台跑任意命令。
+ * - 安全边界：只有打开来源要用户同意。开着时命令与脚本改了就按新的跑，不比对、不再确认（产品决定，2026-12-22），所以能写这个
+ *   文件夹的就能在后台跑命令；挡住读不可信消息的会话靠它们自己的限制：评估会话的工具白名单、工单会话的沙箱与 `outboundGuard`。
  * - 命令在子文件夹里经系统 shell 跑，不读用户的 shell 配置；标准输出一行一条，超时、输出过大、退出码非零都算失败。
  */
 export function subSourceFeed(folder: string, id: string, name: string, deps: {
   warn(line: string): void
-  /** 用户打开开关时确认的指纹（{@link sourceFingerprint}）；没确认过时为 null。 */
-  approved(id: string): Promise<string | null>
   now?: () => number
 }): MessageFeed<{ ranAt: number } | null> {
   const now = deps.now ?? Date.now
@@ -202,7 +175,6 @@ export function subSourceFeed(folder: string, id: string, name: string, deps: {
       const events: FeedEvent[] = []
       let next = cursor
       if (config.command && (!cursor || now() - cursor.ranAt >= config.intervalMinutes * 60_000)) {
-        if (await deps.approved(id) !== await sourceFingerprint(folder)) throw new CommandNotApproved()
         const { stdout } = await run(config.command, { cwd: folder, timeout: SCRIPT_TIMEOUT_MS, maxBuffer: SCRIPT_MAX_BYTES, signal, windowsHide: true, encoding: 'utf8' })
         stdout.split(/\r?\n/).forEach((raw, index) => {
           if (!raw.trim()) return

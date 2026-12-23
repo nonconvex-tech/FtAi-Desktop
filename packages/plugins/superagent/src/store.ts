@@ -20,14 +20,14 @@ export interface State {
   locale: UiLocale | null
   /** 托管地址 → 平台（探测过的；认不出的记 `unsupported`）。连不上的不记，下次再探。 */
   platforms: Record<string, Platform | 'unsupported'>
-  /** 收件箱子来源 id → 用户打开开关时命令加脚本的指纹（`sourceFingerprint`，没有命令记空串）。与这里不一致时不跑，见 `subSourceFeed`。 */
-  approvedCommands: Record<string, string>
+  /** 来源 id → 用户打开它的时间（毫秒），首页日志的「开始关注」；关掉时删掉，升级前就开着的没有。 */
+  feedsOnAt: Record<string, number>
   /**
    * 给用户看过的仓库（项目里有认得的远程的）：不在这里的新仓库自动勾上，用户取消勾选的不再自动勾回。
    * null 是还没记过：没勾过仓库的（新用户）把现有的全勾上；勾过的（旧数据）只把现有的记下、不改他的选择。
    */
   knownRepos: string[] | null
-  /** 总开关开着时最近一次读来源的时间（毫秒）；从没读过为 null。打开总开关时据它判断要不要问回看。 */
+  /** 开着来源时最近一次读来源的时间（毫秒）；从没读过为 null。打开第一个来源时据它判断要不要问回看。 */
   lastPollAt: number | null
   /** 首页要不要问回看最近 24 小时，见 `SetupView.lookback`。 */
   lookbackOffer: boolean
@@ -45,7 +45,7 @@ const record = <T>(): RecordSchema<T> => ({
   safeParse: value => ({ success: typeof value === 'object' && value !== null }),
 })
 
-const INITIAL: State = { settings: DEFAULT_SETTINGS, cursors: {}, knownFeeds: {}, mainSessionId: null, locale: null, platforms: {}, approvedCommands: {}, knownRepos: null, lastPollAt: null, lookbackOffer: false, revisitedAt: null, endedRecords: [] }
+const INITIAL: State = { settings: DEFAULT_SETTINGS, cursors: {}, knownFeeds: {}, mainSessionId: null, locale: null, platforms: {}, feedsOnAt: {}, knownRepos: null, lastPollAt: null, lookbackOffer: false, revisitedAt: null, endedRecords: [] }
 
 export const DOMAIN = defineDomain({
   name: 'superagent',
@@ -66,13 +66,13 @@ export type Store = Domain<typeof DOMAIN>
  * 原来总开关开着（存着 `active: true`）的用户一直在跑：把 Git 与注册过的非收件箱来源里没设过的补成开着，升级后照旧运行。
  * 只在读时补；下一次任何写全局槽（`patchState`，开着来源时每轮读来源都会写）都会把补好的值存下、`active` 随之去掉，之后不再补，
  * 所以只认 `active: true`，不能拿「开着哪个来源」推断，否则新用户以后注册的来源也会被补开。
- * 原来总开关关着（存着 `active: false`）的用户本来没在跑：手动开过的来源也一并清成关着，免得升级后被自动启动。
+ * 原来总开关关着（存着 `active: false`）的用户本来没在跑：手动开过的来源也一并写成关着，免得升级后被自动启动；开关项留着，动过开关的才照样列在来源里。
  * 同样只认显式的 `false`：迁移后 `active` 已去掉，缺省不能当成关着，否则用户之后开的来源会被反复清掉。
  */
 export function state(store: Store): State {
   const value = store.global.get() as State
   const { active, ...stored } = (value.settings ?? {}) as Partial<Settings> & { active?: boolean }
-  const feeds = active === false ? {} : { ...stored.feeds ?? {} }
+  const feeds = Object.fromEntries(Object.entries(stored.feeds ?? {}).map(([id, on]) => [id, on && active !== false]))
   if (active === true) {
     for (const id of ['git', ...Object.keys(value.knownFeeds ?? {})]) {
       if (id !== 'inbox' && !id.startsWith(INBOX_PREFIX)) feeds[id] ??= true

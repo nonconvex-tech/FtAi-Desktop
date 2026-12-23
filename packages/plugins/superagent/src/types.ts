@@ -22,7 +22,8 @@ export interface RepoChoice {
 export interface Settings {
   mode: Mode
   repos: RepoChoice[]
-  /** 来源的开关：来源 id → 开着。没有这一项时一律关着（见 `isFeedOn`）；一个都没开时主动助理不干活（`isRunning`）；注册的来源撤销后这一项留着。 */
+  /** 来源的开关：来源 id → 开着。没有这一项时一律关着（见 `isFeedOn`）；一个都没开时主动助理不干活（`isRunning`）；注册的来源撤销后这一项留着。
+   * 有这一项就是添加了这个来源，各项的先后就是添加的先后：改开关要原地改，移除才删掉。 */
   feeds: Record<string, boolean>
   /** 来源声明的选项选了什么：来源 id → 选项 key → 勾中的 id。注册的来源撤销后照样留着。 */
   feedOptions: Record<string, Record<string, string[]>>
@@ -145,6 +146,8 @@ export interface Ticket {
   steps?: string[]
   /** 执行模型最近一次交回状态时写的「已经做好」，2–4 条；等用户处理时显示在输入框上方，结束时存进结束记录。没给时为 null。 */
   done?: string[] | null
+  /** 首页日志的一行：最近一次交回 `ready`、`done` 的时间与短句（没写时为 null，显示标题）。之后状态再变也留着。旧记录没有。 */
+  log?: { at: number; text: string | null }
   /** 评估选的仓库（勾选仓库的路径）；不涉及代码时为 null。 */
   repo: string | null
   sessionId: string | null
@@ -202,11 +205,13 @@ export interface SetupView {
   hosts: GitHostView[]
   /** 来源与开关：内置的、收件箱的子来源、此刻注册着的，与注册过、现在不在的（`available` 为否，提示先打开提供它的插件）。 */
   feeds: FeedView[]
+  /** 存着的整份设置，给开着的设置表单跟上别处的改动（后台勾上的仓库、对话里改的来源与选项）：表单整份保存，不跟上会用旧值盖掉。 */
+  settings: Settings
   mode: Mode
   /** 在干活：至少开着一个来源（`isRunning`）。 */
   running: boolean
-  /** 今天（本机时区）读到的消息条数与新开的工单数，给首页的统计。 */
-  today: { read: number; picked: number }
+  /** 今天（本机时区）读到的消息条数、其中最近一条的时间与新开的工单数，给首页的日志。 */
+  today: { read: number; lastAt: number | null; picked: number }
   /** 要不要问用户回看最近 24 小时：打开第一个来源时（或开着来源启动时）已有 24 小时以上没读过来源；用户点了任一按钮后不再问。 */
   lookback: boolean
 }
@@ -232,11 +237,12 @@ export interface FeedChoice {
   label: string
 }
 
-/** 来源的问题：连续几轮读取失败，或取消息的命令改过、要用户关掉再打开确认。 */
-export type FeedError = 'failing' | 'command-changed'
+/** 来源的问题：连续几轮读取失败。 */
+export type FeedError = 'failing'
 
-/** 收件箱子来源的文件夹与取消息的命令（没有命令时为 null）。 */
+/** 收件箱子来源的说明、文件夹与取消息的命令（没有时为 null）。页面只显示说明，其余给模型看。 */
 export interface InboxSourceView {
+  description: string | null
   folder: string
   command: string | null
   intervalMinutes: number
@@ -248,6 +254,8 @@ export interface FeedView {
   name: string | Localized
   builtin: boolean
   enabled: boolean
+  /** 用户打开它的时间；没记过的没有。 */
+  enabledAt?: number
   /** 来源此刻在（注册着）；不在时设置页提示先打开 `provider`。 */
   available: boolean
   /** 提供它的插件的名字；没给时为 null。 */
@@ -267,6 +275,8 @@ declare module '@ftai/plugin-sdk/host'
     'superagent/git-token': { reason: 'unauthorized' | 'unsupported' | 'unreachable' }
     /** 来源或它的选项不在，或候选取不到。 */
     'superagent/feed-choices': { feed: string; key: string }
+    /** 收件箱子来源不在，或文件删不掉。 */
+    'superagent/source-remove': { id: string }
     /** 工单此刻不能做这个操作（状态变了）；`reason: 'paused'` 是总开关关着。 */
     'superagent/action-failed': { action: string; reason?: 'paused' }
   }

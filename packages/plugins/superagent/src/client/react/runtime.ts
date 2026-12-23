@@ -1,6 +1,6 @@
 /**
- * 界面一半的运行时：持有宿主一半的调用端口，以及宿主推来的页面状态。功能关着时宿主一半不加载，`host` 为 null，
- * 页面与设置据此显示关着的样子。快照只在变化时换新引用，供 useSyncExternalStore 订阅。
+ * 界面一半的运行时：持有宿主一半的调用端口，以及宿主推来的页面状态。宿主一半还没就绪时 `host` 为 null，
+ * 页面与设置据此显示读取中的样子。快照只在变化时换新引用，供 useSyncExternalStore 订阅。
  */
 import type { MessageFeedOffer } from '@ftai/plugin-sdk-internal/app'
 import type { DefaultModels, FeedChoice, FeedView, GitHostView, Localized, Mode, Settings, SettingsView, SetupView, Snapshot, SourceKind, TicketAction, TicketStatus, TicketView } from '../../types.ts'
@@ -9,6 +9,8 @@ export interface HostPort {
   settingsView(): Promise<SettingsView>
   defaultModels(): Promise<DefaultModels>
   saveSettings(settings: Settings): Promise<Settings>
+  /** 移除一个收件箱子来源，连同它的文件。 */
+  removeSource(id: string): Promise<void>
   setMode(mode: Mode): Promise<void>
   /** 失败时抛 {@link RemoteFailure}。 */
   setGitToken(host: string, token: string): Promise<GitHostView>
@@ -70,14 +72,57 @@ export const withOffers = (setup: SetupView | undefined, offers: readonly Messag
   }))]
 }
 
+/**
+ * 插件来源分成已添加的（列出来）与还能添加的（列在「添加来源」的菜单里）。添加与打开是两回事：设置里有它的开关项就是添加了，值才是开没开。
+ * 自定义来源接好就算添加；`pinned` 的始终列出、排在最前，其余按添加的先后（开关项的先后）排。提供它的插件不在、又没处可去开启的，不给添加。
+ */
+export function splitFeeds(feeds: readonly FeedView[], offers: readonly MessageFeedOffer[], switches: Record<string, boolean>): { added: FeedView[]; addable: FeedView[] } {
+  const offerOf = (feed: FeedView) => offers.find(offer => offer.id === feed.id)
+  const order = Object.keys(switches)
+  // 还没有开关项的（刚接好、宿主还没记下）排最后
+  const rank = (feed: FeedView) => offerOf(feed)?.pinned ? -1 : order.includes(feed.id) ? order.indexOf(feed.id) : order.length
+  const added = feeds.filter(feed => feed.inbox || feed.id === 'inbox' || feed.enabled || Object.hasOwn(switches, feed.id) || offerOf(feed)?.pinned)
+    .sort((a, b) => rank(a) - rank(b))
+  return { added, addable: feeds.filter(feed => !added.includes(feed) && (feed.available || offerOf(feed))) }
+}
+
 /** 翻译用的一半：`t` 与当前语言（`useMessages` 的结果就是）。 */
 export interface Messages { t(key: string, named?: Record<string, unknown>, plural?: number): string; locale(): string }
 
-/** 来源的显示名：没注册过的来源只剩 id。 */
+/** 来源的显示名：移除了的自定义来源统一写「自定义来源」，别的没注册过的只剩 id。 */
 export function sourceLabel(id: SourceKind, setup: SetupView | undefined, m: Messages): string {
   if (BUILTIN_SOURCES.includes(id)) return m.t(`filters.${id}`)
   const feed: FeedView | undefined = setup?.feeds.find(item => item.id === id)
-  return feed ? localize(feed.name, m.locale()) : id
+  if (feed) return localize(feed.name, m.locale())
+  // 前缀同宿主一半的 INBOX_PREFIX；界面不能引用宿主一半的运行时代码
+  return id.startsWith('inbox-') ? m.t('settings.customSource') : id
+}
+
+/** 首页日志的一行。 */
+export type LogEntry = { at: number } & (
+  | { kind: 'ticket'; id: string; text: string }
+  | { kind: 'read'; read: number; picked: number }
+  | { kind: 'started'; feed: FeedView }
+)
+/** 日志列多久以内的、最多几条（产品约束）。 */
+const LOG_KEEP_MS = 7 * 86_400_000
+const LOG_MAX = 20
+
+/**
+ * 首页日志，从新到旧：做好的与完成的事（旧记录没有短句时用标题与汇报、结束的时间）、今天看了多少条消息、开着的来源从什么时候开始关注。
+ * 建议、提问与卡住的不列，它们在左列里。
+ */
+export function activityLog(tickets: readonly TicketView[], setup: Pick<SetupView, 'today' | 'feeds'>, now: number): LogEntry[] {
+  const { read, lastAt, picked } = setup.today
+  const entries: LogEntry[] = [
+    ...tickets.flatMap((ticket): LogEntry[] => {
+      const at = ticket.log?.at ?? (ticket.status === 'ready' ? ticket.reportedAt : ticket.status === 'done' ? ticket.endedAt : null)
+      return at ? [{ kind: 'ticket', at, id: ticket.id, text: ticket.log?.text ?? ticket.title }] : []
+    }),
+    ...lastAt !== null ? [{ kind: 'read' as const, at: lastAt, read, picked }] : [],
+    ...setup.feeds.flatMap((feed): LogEntry[] => feed.enabled && feed.enabledAt ? [{ kind: 'started', at: feed.enabledAt, feed }] : []),
+  ]
+  return entries.filter(entry => now - entry.at <= LOG_KEEP_MS).sort((a, b) => b.at - a.at).slice(0, LOG_MAX)
 }
 
 /** 左栏搜索：标题、起因（人、会话名或 Issue / MR 标题）与评估写的打算，不分大小写。 */
@@ -88,7 +133,7 @@ export function visibleTickets(tickets: readonly TicketView[], search: string): 
 }
 
 /**
- * 列表的三段，状态名只写在段标题上：等你确认（建议，与要你回答、做好了、卡住了）、处理中（在做与排队）、已完成（已结束的三种）。
+ * 列表的三段，状态名只写在段标题上：新进展（建议，与要你回答、做好了、卡住了）、处理中（在做与排队）、已完成（已结束的三种）。
  * 前两段按最近一次汇报（没有时按更新时间）从新到旧，已完成按结束时间从新到旧。
  */
 export type Section = 'needsMe' | 'running' | 'ended'

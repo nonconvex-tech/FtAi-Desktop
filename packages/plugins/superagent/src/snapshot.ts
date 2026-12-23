@@ -33,12 +33,17 @@ export function snapshot(store: Store, hosts: GitHostView[], feeds: FeedView[], 
     return { ...ticket, origin: head ? { source: head.source, author: head.author, title: head.title, at: head.at, url: head.url, kind: head.kind, text: head.text.slice(0, ORIGIN_TEXT_MAX), git } : null }
   })
   const current = state(store), { settings, lookbackOffer } = current
-  // 首页统计：今天读到的消息（按事件时间）与新开的工单
+  // 首页日志：今天读到的消息（按事件时间）与新开的工单
   const today = startOfDay(now)
   let read = 0
-  for (const [, trigger] of triggers.entries()) if (trigger.at >= today) read++
+  let lastAt: number | null = null
+  for (const [, trigger] of triggers.entries()) {
+    if (trigger.at < today) continue
+    read++
+    lastAt = Math.max(lastAt ?? 0, trigger.at)
+  }
   const picked = all.filter(ticket => ticket.createdAt >= today).length
   return { tickets,
-    setup: { repos: settings.repos.map(repo => basename(repo.path)), hosts, mode: settings.mode, feeds, running: isRunning(current), today: { read, picked }, lookback: lookbackOffer },
+    setup: { repos: settings.repos.map(repo => basename(repo.path)), hosts, mode: settings.mode, feeds, settings, running: isRunning(current), today: { read, lastAt, picked }, lookback: lookbackOffer },
   }
 }

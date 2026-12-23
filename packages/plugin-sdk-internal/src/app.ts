@@ -718,6 +718,10 @@ export interface MessageFeedOffer {
   /** 提供它的功能的 id，用来打开功能页。 */
   readonly feature: string
   readonly name: { readonly 'zh-CN': string; readonly 'en-US': string }
+  /** 来源卡片上的图标，一般就是功能的图标；不给时用通用的插件图标。 */
+  readonly icon?: ComponentType<{ className?: string | undefined }> | undefined
+  /** 为 true 时始终列在来源里；否则用户从「添加来源」里选了才列。 */
+  readonly pinned?: boolean | undefined
 }
 
 /** 登记能提供的来源，返回撤销函数（随插件代际释放）。 */

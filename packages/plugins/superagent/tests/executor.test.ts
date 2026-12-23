@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { type Store } from '../src/store.ts'
-import { outboundGuard, replyOptions } from '../src/tools.ts'
+import { logLine, outboundGuard, replyOptions } from '../src/tools.ts'
 import { interruptedOnStart } from '../src/executor.ts'
 import type { Ticket, Trigger } from '../src/types.ts'
 import { memoryStore } from './memory-store.ts'
@@ -72,6 +72,15 @@ describe('启动时上次还在跑的工单', () => {
     for (const [item, active] of [[{ ...running, autoResumed: true }, true], [{ ...running, sessionId: null }, true], [running, false]] as const) {
       expect(interruptedOnStart(item, active, 9)).toEqual({ auto: false, patch: { status: 'blocked', interrupted: true, reportedAt: 9 } })
     }
+  })
+})
+
+describe('日志短句', () => {
+  it('收成一行，过长的截断；没有时为 null', () => {
+    expect(logLine(' 修好了\n截断 ')).toBe('修好了 截断')
+    expect(logLine('x'.repeat(80))).toHaveLength(60)
+    expect(logLine('  ')).toBeNull()
+    expect(logLine(undefined)).toBeNull()
   })
 })
 

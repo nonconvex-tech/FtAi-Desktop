@@ -259,8 +259,7 @@ describe('注册服务', () => {
     expect(feeds.list(store)).toEqual([{ id: 'mail', name: 'mail', builtin: false, enabled: true, available: false, provider: null, options: [], error: null, inbox: null }])
   })
 
-  it('连续失败 3 轮才提示出错，命令没确认当场提示；成功一轮清掉', async () => {
-    const { CommandNotApproved } = await import('../src/sources/inbox.ts')
+  it('连续失败 3 轮才提示出错；成功一轮清掉', async () => {
     const store = feedStore()
     const changes = vi.fn()
     const feeds = new Feeds(ctx(), Promise.resolve(store), () => {}, changes)
@@ -272,15 +271,13 @@ describe('注册服务', () => {
     expect(error()).toBeNull()
     await feeds.poll('mail')
     expect(error()).toBe('failing')
-    failure = new CommandNotApproved()
-    await feeds.poll('mail')
-    expect(error()).toBe('command-changed')
     failure = null
     await feeds.poll('mail')
     expect(error()).toBeNull()
     // 关着的来源不提示
-    failure = new CommandNotApproved()
-    await feeds.poll('mail')
+    failure = new Error('boom')
+    for (let round = 0; round < 3; round++) await feeds.poll('mail')
+    expect(error()).toBe('failing')
     await patchState(store, current => ({ settings: { ...current.settings, feeds: { mail: false } } }))
     expect(error()).toBeNull()
   })

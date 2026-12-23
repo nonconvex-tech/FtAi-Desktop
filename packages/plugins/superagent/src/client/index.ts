@@ -1,7 +1,7 @@
 import type {} from '@ftai/plugin-superagent/remote'
 /**
- * 主动助理的界面一半：页面（左列工单列表、右列工单详情）、设置页、导航入口，以及侧栏会话行上的标记与工单会话的标题栏。数据都在宿主一半，经 remote 命名空间 `ftaiSuperagent` 取；功能关着时宿主一半
- * 不加载、命名空间不在，页面由应用画关闭的样子，设置页只给说明。
+ * 主动助理的界面一半：页面（左列工单列表、右列工单详情）、设置页、导航入口，以及侧栏会话行上的标记与工单会话的标题栏。数据都在宿主一半，经 remote 命名空间 `ftaiSuperagent` 取；功能停用后
+ * 两半都不加载，入口、页面与设置页一起消失。
  */
 import type { Context } from 'cordis'
 import type {} from '@ftai/plugin-sdk/remote'
@@ -71,6 +71,7 @@ export function apply(ctx: Context) {
       settingsView: () => unwrap(host.settingsView()),
       defaultModels: () => unwrap(host.defaultModels()),
       saveSettings: settings => unwrap(host.saveSettings(settings)),
+      removeSource: id => unwrap(host.removeSource(id)),
       setMode: mode => unwrap(host.setMode(mode)),
       setGitToken: (gitHost, token) => unwrap(host.setGitToken(gitHost, token)),
       clearGitToken: gitHost => unwrap(host.clearGitToken(gitHost)),

@@ -56,6 +56,7 @@ export interface ReportInput {
   state: ReportState
   options?: string[]
   done?: string[]
+  log?: string
 }
 
 /** 回复选项最多几条、每条最长多少字。 */
@@ -65,6 +66,9 @@ export const OPTION_CHARS = 60
 /** 「已经做好」最多几条、每条最长多少字。 */
 export const DONE_MAX = 4
 export const DONE_CHARS = 120
+
+/** 首页日志的短句最长多少字。 */
+export const LOG_CHARS = 60
 
 /** 模型给的短句列表：去掉空白与重复，最多 `max` 条，超过 `chars` 字的截断。没有时为 null。 */
 export function shortList(raw: unknown, max: number, chars: number): string[] | null {
@@ -79,14 +83,18 @@ export const replyOptions = (raw: unknown): string[] | null => shortList(raw, OP
 /** 模型给的「已经做好」：最多 {@link DONE_MAX} 条，过长的截断。没有时为 null。 */
 export const doneItems = (raw: unknown): string[] | null => shortList(raw, DONE_MAX, DONE_CHARS)
 
+/** 模型给的日志短句：收成一行，过长的截断。没有时为 null。 */
+export const logLine = (raw: unknown): string | null => shortList(typeof raw === 'string' ? [raw.replace(/\s+/g, ' ')] : null, 1, LOG_CHARS)?.[0] ?? null
+
 export function reportTool(report: (input: ReportInput) => Promise<void>): ToolDefinition {
   return defineTool({
     name: 'superagent_report',
     description: 'Record this ticket\'s state. ready: your work waits for the user: a reply draft to send, a conclusion, or commits to apply. question: one concrete question to the user blocks you. blocked: something stops you, outside your reach or an error; say what in your reply. dropped: the goal no longer applies, checked, the user told you in this conversation to drop it, or there is nothing for the user or for you to do on this computer. done: the ticket\'s goal is met, checked against the code or the Issue, merge request or pull request, by you or anyone else; a draft or conclusion the user still has to act on is ready, not done. dropped and done end the ticket. Call it once at the end of the turn, then end the turn with your reply to the user. The user reads that reply; this tool records only the state.',
     parameters: {
       state: { type: 'string', enum: ['ready', 'question', 'blocked', 'dropped', 'done'], required: true },
-      options: { type: 'array', items: { type: 'string' }, description: 'ready, question and blocked: up to 3 short replies the user can pick, the one you recommend first, one that ends the ticket last. The page shows them above the input box and sends the picked one as the user\'s message; do not also list them in the reply.' },
+      options: { type: 'array', items: { type: 'string' }, description: 'ready, question and blocked: up to 3 short replies the user can pick, the one you recommend first, one that ends the ticket last. The page shows them under your reply and sends the picked one as the user\'s message; do not also list them in the reply.' },
       done: { type: 'array', items: { type: 'string' }, description: 'What you have done for the user so far on this ticket, 2 to 4 short results in the past tense, such as "Found the cause: …" or "Fixed it on branch …". The page shows them above the input box; leave out when you did nothing yet.' },
+      log: { type: 'string', description: 'ready and done: one line for the activity log on the home page, in the language of the ticket title: what you did, in the past tense, about 10 words or 20 Chinese characters. No question, request or next step.' },
     },
     output: { schema: { type: 'json' }, render: (_args, value) => json(value) },
     execute: async args => {

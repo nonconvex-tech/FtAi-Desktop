@@ -8,7 +8,7 @@
  * @module @ftai/plugin-superagent
  */
 import type { Context } from 'cordis'
-import { Remote, RemoteError, TypertRemoteService } from '@ftai/plugin-sdk/host'
+import { Remote, RemoteError, TypertRemoteService, type ToolExecution } from '@ftai/plugin-sdk/host'
 import type {} from '@ftai/plugin-sdk-internal/host'
 import { Evaluator } from './eval.ts'
 import { Executor, Paused } from './executor.ts'
@@ -18,17 +18,17 @@ import { defaultModel } from './models.ts'
 import { FEED_POLL_MS, Feeds, MessageFeeds } from './feeds.ts'
 import { HostError } from './sources/hosting.ts'
 import { ANY_HOST, GitFeed } from './sources/git-feed.ts'
-import { INBOX_FILE, INBOX_MAX_BYTES, inboxFeed, INBOX_PREFIX, readSourceConfig, SOURCE_FILE, SUB_FOLDER, subFolders, sourceFingerprint, subSourceFeed, watchInbox, type SubSourceConfig } from './sources/inbox.ts'
-import { SOURCES_SKILL, sourceTools, type InboxSourceInput, type InboxSourceResult, type SourceInfo, type SourceOptionInfo } from './source-tools.ts'
+import { clipDescription, INBOX_FILE, INBOX_MAX_BYTES, inboxFeed, INBOX_PREFIX, readSourceConfig, SOURCE_FILE, SUB_FOLDER, subFolders, subSourceFeed, watchInbox, type SubSourceConfig } from './sources/inbox.ts'
+import { SOURCES_SKILL, sourceTools, type Confirmed, type InboxSourceInput, type InboxSourceResult, type SourceInfo, type SourceOptionInfo } from './source-tools.ts'
 import { existsSync } from 'node:fs'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { repoRemote } from './repos.ts'
-import { validateSettings } from './settings.ts'
-import { DOMAIN, patchState, state, type Store } from './store.ts'
+import { validateSettings, withAdded } from './settings.ts'
+import { DOMAIN, patchState, state, type State, type Store } from './store.ts'
 import { snapshot } from './snapshot.ts'
-import { UI_LOCALES, type DefaultModels, type FeedChoice, type FeedView, type Mode, type GitHostView, type ModelChoice, type ModelOption, type RepoCandidate, type Settings, type SettingsView, type Snapshot, type TicketAction, type Trigger, type UiLocale } from './types.ts'
-import { isRunning } from './feed-on.ts'
+import { UI_LOCALES, type DefaultModels, type FeedChoice, type FeedView, type Localized, type Mode, type GitHostView, type ModelChoice, type ModelOption, type RepoCandidate, type Settings, type SettingsView, type Snapshot, type TicketAction, type Trigger, type UiLocale } from './types.ts'
+import { feedTimes, isRunning } from './feed-on.ts'
 
 export type * from './types.ts'
 
@@ -45,8 +45,11 @@ const LOOKBACK_MS = 24 * 3600_000
 /** 来源选项给模型的候选上限：聊天类来源的群可能上千个，按名字过滤后再取。 */
 const OPTION_CHOICES_MAX = 200
 
+/** 换上新的设置，同时记下各来源打开的时间。 */
+const switched = (current: State, settings: Settings): Partial<State> => ({ settings, feedsOnAt: feedTimes(current, settings, Date.now()) })
+
 export class Superagent extends TypertRemoteService {
-  static inject = ['storageDomain', 'workspaceRegistry', 'llm', 'credentials', 'agents', 'workingDirectory', 'permissionPresets', 'ftaiWorktrees', 'ftaiConfiguredModels', 'localInstall', 'sessionQuery']
+  static inject = ['storageDomain', 'workspaceRegistry', 'llm', 'credentials', 'agents', 'workingDirectory', 'permissionPresets', 'ftaiWorktrees', 'ftaiConfiguredModels', 'localInstall', 'sessionQuery', 'userQuestions']
 
   /**
    * 本插件自己的上下文。不能用 `this.ctx`：界面经 remote 调进来时 cordis 让方法里的 `this.ctx` 指向调用方，
@@ -155,12 +158,20 @@ export class Superagent extends TypertRemoteService {
     ctx.inject(['tools'], scope => {
       const disposers = [...sourceTools({
         list: () => this.sourceInfos(),
-        set: (id, on) => this.setFeed(id, on),
+        enable: (id, exec) => this.confirmEnable(id, exec),
+        disable: id => this.setFeed(id, false),
+        remove: async (id, exec) => {
+          const name = this.subSource(id).config.name
+          const answer = await this.confirm(exec, { 'zh-CN': `移除「${name}」？`, 'en-US': `Remove "${name}"?` }, { 'zh-CN': '移除', 'en-US': 'Remove' },
+            { 'zh-CN': '移除后无法恢复，已有的事项会保留。', 'en-US': 'This cannot be undone. Existing items are kept.' })
+          if (answer.agreed) await this.removeInbox(id)
+          return answer
+        },
         saveInbox: input => this.saveInbox(input),
         options: (id, query) => this.sourceOptions(id, query),
         setOption: (id, key, values) => this.setSourceOption(id, key, values),
       }).map(tool => scope.tools.register(tool)),
-      scope.tools.describe({ purpose: 'The user wants to see, connect, turn on or off, or configure the message sources of the proactive assistant' })]
+      scope.tools.describe({ purpose: 'The user wants to see, connect, change, remove, turn on or off, or configure the message sources of the proactive assistant' })]
       scope.effect(() => () => { for (const dispose of disposers) dispose() }, 'superagent: source tools')
     })
     ctx.inject(['skills'], scope => { scope.skills.register(SOURCES_SKILL) })
@@ -186,7 +197,7 @@ export class Superagent extends TypertRemoteService {
           continue
         }
         current?.dispose()
-        const dispose = this.feeds.add(subSourceFeed(folder, id, config.name, { warn, approved: async source => state(await this.store).approvedCommands[source] ?? null }), true)
+        const dispose = this.feeds.add(subSourceFeed(folder, id, config.name, { warn }), true)
         this.subSources.set(id, { folder, config, dispose })
       }
       for (const [id, sub] of this.subSources) {
@@ -195,17 +206,22 @@ export class Superagent extends TypertRemoteService {
         this.subSources.delete(id)
         changed = true
       }
-      // 文件夹删掉就是删掉这个来源：开关、确认过的命令与游标一起清掉，不像插件来源那样留着等它回来
-      // （留着会占设置里来源开关的上限；同名文件夹再建时从关着开始，命令要重新确认）。按存储里的找，应用关着时删掉的也清。
+      // 文件夹删掉就是删掉这个来源：开关与游标一起清掉，不像插件来源那样留着等它回来
+      // （留着会占设置里来源开关的上限；同名文件夹再建时从关着开始）。按存储里的找，应用关着时删掉的也清。
       // 读目录出错时 subFolders 抛错、走不到这里，不会把开关全清掉
       const store = await this.store
       const stale = (record: Record<string, unknown>) => Object.keys(record).some(id => id.startsWith(INBOX_PREFIX) && !seen.has(id))
       const current = state(store)
-      if (stale(current.settings.feeds) || stale(current.approvedCommands) || stale(current.cursors)) {
+      if (stale(current.settings.feeds) || stale(current.cursors) || stale(current.feedsOnAt)) {
         await patchState(store, latest => {
           const keep = <T>(record: Record<string, T>) => Object.fromEntries(Object.entries(record).filter(([id]) => !id.startsWith(INBOX_PREFIX) || seen.has(id)))
-          return { settings: { ...latest.settings, feeds: keep(latest.settings.feeds) }, approvedCommands: keep(latest.approvedCommands), cursors: keep(latest.cursors) }
+          return { settings: { ...latest.settings, feeds: keep(latest.settings.feeds) }, cursors: keep(latest.cursors), feedsOnAt: keep(latest.feedsOnAt) }
         })
+        changed = true
+      }
+      // 新接入的记一项关着的开关：来源列表按开关项的先后（添加的先后）排。记满了不再记，照样列在最后
+      if ([...seen].some(id => !Object.hasOwn(state(store).settings.feeds, id))) {
+        await patchState(store, latest => ({ settings: { ...latest.settings, feeds: withAdded(latest.settings.feeds, [...seen]) } }))
         changed = true
       }
       if (changed) this.changed()
@@ -213,29 +229,16 @@ export class Superagent extends TypertRemoteService {
     return this.inboxSync
   }
 
-  /** 各子来源此刻的指纹（命令加脚本，见 `sourceFingerprint`），在改开关之前算好交给 {@link approvals}。 */
-  private async fingerprints(): Promise<Map<string, string>> {
-    return new Map(await Promise.all([...this.subSources].map(async ([id, sub]) => [id, await sourceFingerprint(sub.folder)] as const)))
-  }
-
-  /**
-   * 开关变了时更新确认过的指纹：子来源从关到开时记下此刻的指纹，关掉时删掉。
-   * 之后命令或脚本改了就与这里不一致，不再运行，直到用户关掉再打开（见 `subSourceFeed`）。
-   */
-  private approvals(prints: Map<string, string>, current: Record<string, string>, before: Settings, after: Settings): Record<string, string> {
-    const next = { ...current }
-    for (const id of this.subSources.keys()) {
-      if (after.feeds[id] !== true) delete next[id]
-      else if (before.feeds[id] !== true) next[id] = prints.get(id) ?? ''
-    }
-    return next
-  }
-
-  /** 来源列表：收件箱的子来源带上文件夹与命令。 */
+  /** 来源列表：带上打开的时间，收件箱的子来源带上说明、文件夹与命令。 */
   private feedList(store: Store): FeedView[] {
+    const { feedsOnAt } = state(store)
     return this.feeds.list(store).map(feed => {
       const sub = this.subSources.get(feed.id)
-      return sub ? { ...feed, inbox: { folder: sub.folder, command: sub.config.command, intervalMinutes: sub.config.intervalMinutes } } : feed
+      const at = feedsOnAt[feed.id]
+      return {
+        ...feed, ...at === undefined ? {} : { enabledAt: at },
+        ...sub ? { inbox: { folder: sub.folder, description: sub.config.description, command: sub.config.command, intervalMinutes: sub.config.intervalMinutes } } : {},
+      }
     })
   }
 
@@ -250,29 +253,88 @@ export class Superagent extends TypertRemoteService {
       enabled: feed.enabled,
       available: feed.available,
       error: feed.error,
-      ...feed.inbox ? { folder: feed.inbox.folder, command: feed.inbox.command, interval_minutes: feed.inbox.intervalMinutes } : {},
+      ...feed.inbox ? { description: feed.inbox.description, folder: feed.inbox.folder, command: feed.inbox.command, interval_minutes: feed.inbox.intervalMinutes } : {},
       ...feed.id === 'inbox' ? { folder: this.inboxDir } : {},
     }))
   }
 
-  /** 工具开关一个来源，与设置页走同一份校验；来源不在或提供它的插件关着时报错（文字给模型看）。 */
+  /** 工具开关一个来源，与设置页走同一份校验；打开要先问过用户（{@link confirmEnable}）。来源不在或提供它的插件关着时报错（文字给模型看）。 */
   private async setFeed(id: string, on: boolean): Promise<void> {
     const store = await this.store
+    this.knownFeed(store, id, on)
+    const was = isRunning(state(store))
+    await patchState(store, current => switched(current, validateSettings({ ...current.settings, feeds: { ...current.settings.feeds, [id]: on } })))
+    this.changed()
+    await this.runningChanged(store, was)
+    this.feeds.tick()
+  }
+
+  /** 来源不在，或要打开而提供它的插件关着时报错。 */
+  private knownFeed(store: Store, id: string, on: boolean): FeedView {
     const feed = this.feeds.list(store).find(item => item.id === id)
     if (!feed) throw new Error(`no source with id ${id}; list them with superagent_sources`)
     if (on && !feed.available) throw new Error(`source ${id} comes from a plugin that is turned off; ask the user to turn that plugin on first`)
-    const prints = await this.fingerprints()
-    await patchState(store, current => {
-      const settings = validateSettings({ ...current.settings, feeds: { ...current.settings.feeds, [id]: on } })
-      return { settings, approvedCommands: this.approvals(prints, current.approvedCommands, current.settings, settings) }
-    })
-    this.changed()
-    this.feeds.tick()
+    return feed
+  }
+
+  private subSource(id: string): { folder: string; config: SubSourceConfig; dispose: () => void } {
+    const sub = this.subSources.get(id)
+    if (!sub) throw new Error(`no inbox source with id ${id}; only inbox sources can be removed`)
+    return sub
+  }
+
+  /** 对话里打开来源：弹卡片问用户，同意才打开。已经开着的不问。 */
+  private async confirmEnable(id: string, exec: ToolExecution): Promise<Confirmed> {
+    const store = await this.store
+    const feed = this.knownFeed(store, id, true)
+    const { locale } = state(store)
+    if (feed.enabled) return { agreed: true }
+    const name = (language: UiLocale) => typeof feed.name === 'string' ? feed.name : feed.name[locale ?? language]
+    const answer = await this.confirm(exec, { 'zh-CN': `开启「${name('zh-CN')}」？`, 'en-US': `Turn on "${name('en-US')}"?` }, { 'zh-CN': '开启', 'en-US': 'Turn on' })
+    if (answer.agreed) await this.setFeed(id, true)
+    return answer
+  }
+
+  /** 在发起调用的对话里弹卡片问用户同不同意；关掉卡片算不同意，没人能回答（如应用没开着）时抛错。界面语言没报过时用英文。 */
+  private async confirm(exec: ToolExecution, question: Localized, yes: Localized, detail?: Localized): Promise<Confirmed> {
+    const language = state(await this.store).locale ?? 'en-US'
+    try {
+      const { answers } = await this.home.userQuestions.ask({
+        sessionId: exec.agent.id, signal: exec.signal,
+        questions: [{ id: 'confirm', question: question[language], ...detail ? { detail: detail[language] } : {},
+          options: [{ label: yes[language] }, { label: language === 'zh-CN' ? '暂不' : 'Not now' }] }],
+      })
+      const answer = answers[0]
+      const reply = answer?.custom?.trim()
+      return reply ? { agreed: false, reply } : { agreed: answer?.selected[0] === yes[language] }
+    } catch (error) {
+      if ((error as { code?: unknown }).code === 'ASK_CANCELLED') return { agreed: false }
+      throw error
+    }
+  }
+
+  /**
+   * 移除收件箱子来源：关掉、停下在跑的一轮，再删文件夹；其余记录由 `syncInbox` 清掉。已有的工单不动。
+   * 先等在跑的一轮停下：它会往文件夹里建 `done/`，迟到了会把刚删的来源又建出来。删不掉时来源仍在（关着），错误抛给调用方。
+   */
+  private async removeInbox(id: string): Promise<void> {
+    const sub = this.subSource(id)
+    await this.setFeed(id, false)
+    const settled = this.feeds.poll(id)
+    sub.dispose()
+    await settled
+    try {
+      await rm(sub.folder, { recursive: true, force: true, maxRetries: 3 })
+    } finally {
+      this.subSources.delete(id)
+      await this.syncInbox()
+      this.changed()
+    }
   }
 
   /**
    * 新建或修改收件箱子来源：写 `source.json` 与模型给的脚本文件，立刻同步进来源列表（新建的开关关着）。
-   * 由工具来写，模型就不用申请写工作区外的插件数据目录。改了开着的来源的命令或脚本时，返回里提示要用户重新确认。
+   * 由工具来写，模型就不用申请写工作区外的插件数据目录。开着的来源改完下一次运行就生效。
    */
   private async saveInbox(input: InboxSourceInput): Promise<InboxSourceResult> {
     const { folder } = input
@@ -288,23 +350,23 @@ export class Superagent extends TypertRemoteService {
     if (files.reduce((sum, [, content]) => sum + Buffer.byteLength(content), 0) > INBOX_MAX_BYTES) throw new Error('files must total at most 1 MB')
     const path = join(this.inboxDir, folder)
     const created = !existsSync(path)
-    if (created && !input.name?.trim()) throw new Error('name is required for a new source')
+    if (created && !(input.name?.trim() && input.description?.trim())) throw new Error('name and description are required for a new source')
     await mkdir(path, { recursive: true })
     const config = await readSourceConfig(path, folder)
     const command = input.command === undefined ? config.command : input.command.trim() || null
     const interval = input.interval_minutes ?? config.intervalMinutes
     const name = input.name?.trim().slice(0, 64) || config.name
+    const description = input.description?.trim() ? clipDescription(input.description) : config.description
     for (const [file, content] of files) {
       await mkdir(dirname(join(path, file)), { recursive: true })
       await writeFile(join(path, file), content)
     }
-    await writeFile(join(path, SOURCE_FILE), `${JSON.stringify({ name, ...command ? { command, intervalMinutes: interval } : {} }, null, 2)}\n`)
+    await writeFile(join(path, SOURCE_FILE), `${JSON.stringify({ name, ...description ? { description } : {}, ...command ? { command, intervalMinutes: interval } : {} }, null, 2)}\n`)
     await this.syncInbox()
     const id = `${INBOX_PREFIX}${folder}`
     const current = state(await this.store)
     const enabled = current.settings.feeds[id] === true
-    const stale = enabled && current.approvedCommands[id] !== await sourceFingerprint(path)
-    return { id, folder: path, created, enabled, ...stale ? { needs_reapproval: true } : {} }
+    return { id, folder: path, created, enabled }
   }
 
   /** 能勾的仓库：有认得的远程、在 GitLab 或 GitHub 上（同设置页，没认出平台的地址也能勾，连上时再认）。 */
@@ -554,10 +616,9 @@ export class Superagent extends TypertRemoteService {
   @Remote
   async saveSettings(input: Settings): Promise<Settings> {
     const settings = validateSettings(input)
-    const prints = await this.fingerprints()
     const store = await this.store
     const was = isRunning(state(store))
-    await patchState(store, current => ({ settings, approvedCommands: this.approvals(prints, current.approvedCommands, current.settings, settings) }))
+    await patchState(store, current => switched(current, settings))
     this.changed()
     await this.runningChanged(store, was)
     // 刚打开的来源立刻读一轮（关着的跳过）
@@ -567,6 +628,20 @@ export class Superagent extends TypertRemoteService {
     // 勾选的仓库变了，用到的地址随之变
     void this.refreshHosts().catch(() => {})
     return settings
+  }
+
+  /**
+   * 页面上移除一个收件箱子来源（用户已确认）。
+   * @throws RemoteError `superagent/source-remove`：来源不在，或文件删不掉。
+   */
+  @Remote
+  async removeSource(id: string): Promise<void> {
+    try {
+      await this.removeInbox(id)
+    } catch (error) {
+      this.home.logger.warn(`superagent: remove ${id} failed: ${String(error)}`)
+      throw new RemoteError('superagent/source-remove', `could not remove ${id}`, { id })
+    }
   }
 
   /** 只改模式：页面上的快捷切换用，不必先取整份设置；设置页随推来的状态跟上。 */

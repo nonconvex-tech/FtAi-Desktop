@@ -21,7 +21,7 @@ import { state, type Store } from './store.ts'
 import { addSubmoduleWorktrees, commitAll, commitSubmodules, currentBranch, isDirty, pruneWorktrees, removeSubmoduleWorktrees, removeWorktreeKeepBranch, switchBase, unmergedCommits, type SubmoduleSetup } from './git.ts'
 import { RETRY_MS } from './eval.ts'
 import { canRevisit, storyLines } from './revisit.ts'
-import { doneItems, gitReadTool, handbackTool, outboundGuard, replyOptions, reportTool, sourceOffGuard, switchBaseTool, type ReportInput } from './tools.ts'
+import { doneItems, gitReadTool, handbackTool, logLine, outboundGuard, replyOptions, reportTool, sourceOffGuard, switchBaseTool, type ReportInput } from './tools.ts'
 import type { Ticket, TicketStatus, Trigger } from './types.ts'
 import { isRunning } from './feed-on.ts'
 
@@ -313,7 +313,13 @@ export class Executor {
     const options = NEEDS_ME.includes(status) ? replyOptions(input.options) : null
     // 「已经做好」每次交回都换成这一次的；没给的不清掉上一次的（追问的回合常只答问题），结束时存进结束记录
     const done = doneItems(input.done)
-    await this.update(id, { status, reportedAt: Date.now(), interrupted: false, autoResumed: false, options, ...done ? { done } : {} })
+    const at = Date.now()
+    // 首页日志只记做好的与完成的；这次没写短句时沿用上一次的
+    const logged = status === 'ready' || status === 'done'
+    await this.update(id, current => ({
+      status, reportedAt: at, interrupted: false, autoResumed: false, options, ...done ? { done } : {},
+      ...logged ? { log: { at, text: logLine(input.log) ?? current.log?.text ?? null } } : {},
+    }))
   }
 
   /** 退回一个转来的事件：重新评估，不再转给这个工单。 */

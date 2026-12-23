@@ -1,31 +1,31 @@
 /**
  * 设置页：「工作方式」与「来源」两个分组；来源分组（{@link SourcesGroup}）主动助理首页也用。来源列表只有一种行：名字、一行状态与开关，
- * 先是 Git，再是收件箱的子来源与其他插件经 `ctx.messageFeeds` 注册的来源（{@link withOffers}）。来源没设过时一律关着，用户打开至少一个才开始干活。
+ * 先是始终列出的插件来源与 Git，再是用户添加的（收件箱的子来源、其他插件经 `ctx.messageFeeds` 注册的来源，{@link withOffers}），按添加的先后。来源没设过时一律关着，用户打开至少一个才开始干活。
  *
  * - 有选项时（Git 要读的仓库、插件声明的多选项），行里是一行可点的摘要（如「仓库的待办、通知和评论 ›」），点开是同一种选择框
  *   （{@link ChoicesDialog}），勾一项存一次。行上不放「设置」按钮。
  * - Git 一行合并了本机项目与托管平台：仓库从项目里自动带出、默认勾上；本机有 gh / glab 的登录就直接用。所有勾选的仓库都读不到时
  *   摘要才换成橙色「还没连接」。选择框里仓库按托管地址分组，地址与连接状态只写在组标题上（同一地址的仓库共用一个连接）；
  *   点组标题在原地展开这个地址的连接管理（填、换令牌或断开），不叠第二层弹窗。读不了的仓库（没有认得的远程、不在 GitLab 或 GitHub 上）不列。
- * - 提供它的插件关着的来源照样列出（注册过的，与插件登记了、还没开启过的），开关置灰并提示先打开那个插件，能找到它的功能页时
- *   提示可点、直接过去；选过的值照样记着。
+ * - 添加与打开分开：插件来源先从「添加来源」里选了才列出（{@link splitFeeds}），开关只管读不读；`pinned` 的（如企微助手）与 Git 始终列出。
+ * - 已添加、提供它的插件却关着的来源照样列出，开关置灰并提示先打开那个插件；选过的值照样记着，移除后再添加也还在。
  *
- * 接入新来源只有分组右上角的「添加来源」：开一个新对话，输入框里填好调用 Skill `superagent-sources` 的话，由 FtAi 搭好来源
+ * 「添加来源」是菜单，列出还没添加的插件来源与「自定义来源」；自定义来源开一个新对话，输入框里填好调用 Skill `superagent-sources` 的话，由 FtAi 搭好来源
  * （收件箱子来源，或改用户自己插件的源码）。界面上不再讲文件格式与插件契约，那些写在 Skill 与文档里。整份设置一次保存，宿主校验。
  */
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ComponentType, type ReactElement, type ReactNode } from 'react'
 import type { MessageScope } from '@ftai/plugin-sdk/features'
 import {
-  Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DropdownMenu, DropdownMenuContent,
+  Button, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DropdownMenu, DropdownMenuContent, DropdownMenuItem,
   DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, Input, Notice, openExternal, SegmentedControl, SettingsGroup, SettingsPage, SettingsRow, Skeleton, Spinner, SurfaceCard, Switch,
   useFeatureActions, useMessages, useShellNotice,
 } from '@ftai/plugin-sdk/app'
 import { InternalUserMark, RowFrame, useInternalFeatureMark, useMessageFeedOffers, useStartChat } from '@ftai/plugin-sdk-internal/app'
 import {
-  IconChevronDown, IconChevronRight, IconExternalLink, IconLoader2, IconPlus, IconSearch,
+  IconChevronDown, IconChevronRight, IconExternalLink, IconGitBranch, IconInbox, IconLoader2, IconPlug, IconPlus, IconSearch,
 } from '@tabler/icons-react'
 import type { DefaultModels, FeedChoice, FeedOptionView, FeedView, GitHostView, ModelChoice, ModelOption, Platform, Settings, SettingsView } from '../../types.ts'
-import { localize, RemoteFailure, RETRY_DELAYS, withOffers, type HostPort, type Runtime } from './runtime.ts'
+import { localize, RemoteFailure, RETRY_DELAYS, splitFeeds, withOffers, type HostPort, type Runtime } from './runtime.ts'
 
 export const FEATURE_ID = 'superagent'
 
@@ -44,8 +44,9 @@ function Choice<T extends string>({ value, options, onChange, disabled }: { valu
 
 /** 选择框里的勾选行：方框与文字在 label 里，整块可点。 */
 function CheckRow({ checked, label, onToggle }: { checked: boolean; label: string; onToggle(): void }) {
-  return <label className="flex items-center gap-3 px-3 py-2.5">
-    <input type="checkbox" className="shrink-0" checked={checked} onChange={onToggle} />
+  const id = useId()
+  return <label htmlFor={id} className="flex items-center gap-3 px-3 py-2.5">
+    <Checkbox id={id} checked={checked} onCheckedChange={onToggle} />
     <span className="min-w-0 flex-1 truncate text-sm">{label}</span>
   </label>
 }
@@ -61,6 +62,47 @@ function SummaryLink({ label, warn, onClick }: { label: string; warn?: boolean; 
 function ProviderLink({ feature, label }: { feature: string; label: string }) {
   const actions = useFeatureActions(feature)
   return <SummaryLink label={label} onClick={() => { actions.openView() }} />
+}
+
+/** 来源卡片的网格与外框，读取中的骨架共用；三列，窄了减列。 */
+const CARD_GRID = 'grid grid-cols-1 gap-3 @sm:grid-cols-2 @lg:grid-cols-3'
+const CARD = 'relative flex h-28 flex-col justify-between rounded-xl border p-4'
+
+/**
+ * 首页的一张来源卡片：图标与开关一行，名字与一行小字在下。铺满整张的按钮打开设置，开关浮在它上面、各点各的；
+ * 没有可打开的（如没有选项的插件来源）时只有开关。
+ */
+function SourceCard({ icon: Icon, name, note, warn, on, available = true, action, onOpen, wrap = button => button }: {
+  icon: ComponentType<{ className?: string | undefined }>; name: string; note: string; warn?: boolean; on: boolean; available?: boolean; action?: ReactNode; onOpen?: (() => void) | undefined
+  /** 给铺满的按钮套一层，如作为菜单的触发器。 */
+  wrap?: (button: ReactElement) => ReactNode
+}) {
+  const id = useId()
+  return <div className={`${CARD} ${action ? 'border-border bg-card' : 'border-dashed border-border'} ${onOpen ? 'hover:bg-muted/40' : ''}`}>
+    {onOpen && wrap(<button type="button" aria-labelledby={`${id}-name`} aria-describedby={`${id}-note`} className="focus-ring absolute inset-0 rounded-xl" onClick={onOpen} />)}
+    <div className="pointer-events-none flex items-center justify-between">
+      <Icon className={`size-5 ${on ? 'text-primary' : 'text-tertiary'}`} aria-hidden="true" />
+      {action && <span className="pointer-events-auto relative flex">{action}</span>}
+    </div>
+    <div className={`pointer-events-none min-w-0 ${available ? '' : 'opacity-60'}`}>
+      <div id={`${id}-name`} className="truncate text-base font-medium">{name}</div>
+      <div id={`${id}-note`} className={`flex items-center text-xs ${warn ? 'text-warning' : 'text-muted-foreground'}`}>
+        <span className="truncate">{note}</span>{onOpen && action && <IconChevronRight className="size-3 shrink-0" aria-hidden="true" />}
+      </div>
+    </div>
+  </div>
+}
+
+/** 提供它的功能还没开启的来源卡片：点了去那个功能页开启。 */
+function OfferCard({ feature, ...card }: { feature: string } & Omit<Parameters<typeof SourceCard>[0], 'onOpen'>) {
+  const actions = useFeatureActions(feature)
+  return <SourceCard {...card} onOpen={() => { actions.openView() }} />
+}
+
+/** 弹窗里去功能页开启的按钮。 */
+function ProviderButton({ feature, label, onOpen }: { feature: string; label: string; onOpen(): void }) {
+  const actions = useFeatureActions(feature)
+  return <Button autoFocus onClick={() => { onOpen(); actions.openView() }}>{label}</Button>
 }
 
 /** 选择框里的一项；`group` 是分组键（Git 仓库的托管地址），搜索也匹配它。 */
@@ -80,9 +122,9 @@ const RESULTS_MAX = 30
  * 取消勾选的行留到关掉为止（免得点错了找不回来），搜索里新勾的也加进去。
  * `items` 为 null 时在取候选、为 'failed' 时取不到；`renderList` 自己画清单（Git 每个托管地址一张卡片），不给时平铺在一张卡片里。
  */
-function ChoicesDialog({ open, title, description, items, chosen, empty, onToggle, onClose, renderList, messages }: {
+function ChoicesDialog({ open, title, description, items, chosen, empty, onToggle, onClose, onRemove, renderList, messages }: {
   open: boolean; title: string; description: string | null; items: ChoiceItem[] | null | 'failed'; chosen: string[]; empty: string
-  onToggle(id: string): void; onClose(): void; renderList?: (entries: ChoiceItem[], row: (item: ChoiceItem) => ReactNode) => ReactNode; messages: MessageScope
+  onToggle(id: string): void; onClose(): void; onRemove?: (() => void) | undefined; renderList?: (entries: ChoiceItem[], row: (item: ChoiceItem) => ReactNode) => ReactNode; messages: MessageScope
 }) {
   const { t, n } = useMessages(messages)
   const [query, setQuery] = useState('')
@@ -108,7 +150,7 @@ function ChoicesDialog({ open, title, description, items, chosen, empty, onToggl
     : <SurfaceCard as="div" variant="inset" className="max-h-[min(44vh,20rem)]">{entries.map(row)}</SurfaceCard>
   return <Dialog open={open} onOpenChange={value => { if (!value) onClose() }}>
     {/* 打开时不把焦点交给第一项：Git 的第一项是组标题，带焦点框像被选中。条目多时焦点照常落在搜索框 */}
-    <DialogContent className="max-w-xl" onOpenAutoFocus={event => { if (!compact) event.preventDefault() }}>
+    <DialogContent size="lg" onOpenAutoFocus={event => { if (!compact) event.preventDefault() }}>
       <DialogHeader><DialogTitle>{title}</DialogTitle>{description && <DialogDescription>{description}</DialogDescription>}</DialogHeader>
       {compact && <div className="relative">
         <IconSearch className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -127,7 +169,10 @@ function ChoicesDialog({ open, title, description, items, chosen, empty, onToggl
           {rows(shown)}
           {compact && matches.length > RESULTS_MAX && <p className="text-xs text-muted-foreground">{t('settings.moreMatches', { count: n(matches.length - RESULTS_MAX) })}</p>}
         </div>}
-      <DialogFooter><Button onClick={onClose}>{t('actions.close')}</Button></DialogFooter>
+      <DialogFooter>
+        {onRemove && <Button variant="destructive" className="me-auto" onClick={onRemove}>{t('settings.remove')}</Button>}
+        <Button onClick={onClose}>{t('actions.close')}</Button>
+      </DialogFooter>
     </DialogContent>
   </Dialog>
 }
@@ -138,8 +183,6 @@ const PLATFORM_UI: Record<Platform, { tokenPage(host: string): string; placehold
   github: { tokenPage: host => `https://${host}/settings/tokens/new?scopes=repo&description=FtAi`, placeholder: 'ghp_…', cli: 'gh' },
 }
 
-/** 一个托管地址的连接。没连上时分两步：打开平台的新建令牌页，粘贴后当场校验；平台还没认出（连不上）时只能粘贴。
- * 连上后显示账号，可换令牌或断开（沿用本机命令行工具登录的没有可断开的令牌）。令牌只写不读，这个地址上勾选的仓库共用一个连接。 */
 /**
  * Git 选择框里一个托管地址的组标题：地址、连接状态（「@账号 · 令牌」，出问题时橙色写原因）与展开箭头。
  * 整行可点，原地展开下方的 {@link HostPanel}。宿主只探勾选了仓库的地址，没探过（`view` 为空）的只写地址、不能展开；
@@ -188,20 +231,19 @@ function HostPanel({ host, port, onDone, messages }: { host: GitHostView; port: 
     }
   }
   const submit = () => { if (!busy && token.trim()) void run(() => port.setGitToken(host.host, token)) }
-  const link = 'h-auto px-0'
   const field = (label: string, action: string) => <div className="space-y-1">
     <div className="text-xs text-muted-foreground">{label}</div>
     <div className="flex items-center gap-3">
       <Input type="password" autoComplete="off" value={token} placeholder={ui?.placeholder ?? ''} aria-label={label}
         onChange={event => setToken(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') submit() }} />
-      <Button variant="link" size="sm" className={`${link} shrink-0`} disabled={busy || !token.trim()} onClick={submit}>{busy && <Spinner size="sm" />}{action}</Button>
+      <Button variant="outline" className="shrink-0" disabled={busy || !token.trim()} onClick={submit}>{busy && <Spinner size="sm" />}{action}</Button>
     </div>
   </div>
-  return <div className="space-y-3 border-t border-border/60 bg-muted/40 px-3 py-3 text-sm">
+  return <div className="space-y-3 border-t border-border/60 px-3 py-3 text-sm">
     {connected && host.source === 'token' ? <>
       {field(t('settings.replaceToken'), t('settings.replace'))}
-      {/* 删掉自己存的令牌：本机有 gh / glab 登录时会自动回到它，不算断开，用普通链接写明去向 */}
-      <Button variant="link" size="sm" className={host.cliLogin ? link : `${link} text-destructive`} disabled={busy} onClick={() => { void run(() => port.clearGitToken(host.host)) }}>
+      {/* 删掉自己存的令牌：本机有 gh / glab 登录时会自动回到它，不算断开，不用红色，写明去向 */}
+      <Button variant={host.cliLogin ? 'outline' : 'destructive'} size="sm" disabled={busy} onClick={() => { void run(() => port.clearGitToken(host.host)) }}>
         {host.cliLogin ? t('settings.useCli', { cli: ui?.cli ?? '' }) : t('settings.disconnect')}</Button>
     </> : connected ? <>
       <p className="text-xs text-muted-foreground">{t('settings.useTokenHint', { cli: ui?.cli ?? '' })}</p>
@@ -210,7 +252,7 @@ function HostPanel({ host, port, onDone, messages }: { host: GitHostView; port: 
       <p className="text-xs text-muted-foreground">{t(`settings.platforms.${platform}.reads`)}</p>
       <ol className="space-y-4">
         <Step index={1} title={t(`settings.platforms.${platform}.step1`)} hint={t(`settings.platforms.${platform}.step1Hint`)}>
-          <Button variant="link" size="sm" className={link} onClick={() => { void openExternal(ui.tokenPage(host.host)) }}>
+          <Button variant="outline" size="sm" onClick={() => { void openExternal(ui.tokenPage(host.host)) }}>
             <IconExternalLink />{t(`settings.platforms.${platform}.openTokenPage`)}</Button>
         </Step>
         <Step index={2} title={t('settings.connectStep2')} hint={t('settings.connectStep2Hint')}>{field(t('settings.tokenLabel'), t('settings.connect'))}</Step>
@@ -232,7 +274,7 @@ const modelKey = (choice: ModelChoice | null) => choice ? `${choice.provider}\u0
 /** 一个托管地址的连接状态：没校验过的地址（刚勾选、宿主还没探）按未连接。 */
 const hostState = (host: GitHostView | undefined) => host?.account ? 'connected' : host?.error ?? 'no-token'
 
-/** 打开的来源弹窗：Git 用 `repos`，收件箱配置没有选项 key。 */
+/** 打开的来源弹窗：Git 用 `repos`，自定义来源没有选项 key。 */
 type Opened = { feed: string; key: string | null } | null
 
 /** 设置的读写：设置页与主动助理首页共用。取不到时 `failed`；保存失败时提示并以宿主存着的为准还原。 */
@@ -258,15 +300,17 @@ export function useSettingsEditor(runtime: Runtime, messages: MessageScope) {
     void load(0)
     return () => { current = false; clearTimeout(timer) }
   }, [host, attempt])
-  // 模式在首页有快捷入口（不经这里保存）：按推来的状态跟上，免得这里之后整份保存时把它改回去
-  const pushedMode = snapshot?.setup.mode
+  // 设置也会在别处改：首页的模式、后台自动勾上的仓库、对话里接入的来源与改的选项。整份跟上推来的，否则这里之后整份保存会用旧值盖掉。
+  // 按内容（含先后）比，免得每次推送都换
+  const pushed = JSON.stringify(snapshot?.setup.settings)
   useEffect(() => {
-    setView(current => {
-      if (!current) return current
-      const mode = pushedMode ?? current.settings.mode
-      return mode === current.settings.mode ? current : { ...current, settings: { ...current.settings, mode } }
-    })
-  }, [pushedMode])
+    if (pushed) setView(current => current && { ...current, settings: JSON.parse(pushed) as Settings })
+  }, [pushed])
+  // 推来的仓库不在候选里（刚加的项目）：重取一次候选，列表里才有它的名字与托管地址
+  const missing = view?.settings.repos.some(repo => !view.repos.some(candidate => candidate.path === repo.path)) ?? false
+  useEffect(() => {
+    if (missing) host?.settingsView().then(setView, () => {})
+  }, [missing, host])
   async function save(next: Settings) {
     if (!host || !view) return
     setView({ ...view, settings: next })
@@ -279,7 +323,19 @@ export function useSettingsEditor(runtime: Runtime, messages: MessageScope) {
       reload()
     }
   }
-  return { host, snapshot, view: snapshot ? view : undefined, failed: failed || !!retryWatch, reload, save }
+  /** 移除自定义来源；本地的设置里一起去掉，免得之后整份保存又把它的开关写回去。 */
+  async function remove(id: string): Promise<boolean> {
+    if (!host) return false
+    try {
+      await host.removeSource(id)
+      setView(current => current && { ...current, settings: { ...current.settings, feeds: Object.fromEntries(Object.entries(current.settings.feeds).filter(([key]) => key !== id)) } })
+      return true
+    } catch {
+      showNotice('error', t('settings.removeFailed'))
+      return false
+    }
+  }
+  return { host, snapshot, view: snapshot ? view : undefined, failed: failed || !!retryWatch, reload, save, remove }
 }
 export type SettingsEditor = ReturnType<typeof useSettingsEditor>
 
@@ -303,18 +359,20 @@ export function SettingsLoadState({ editor, label, messages }: { editor: Setting
 }
 
 /**
- * 来源分组：设置页与主动助理首页共用，标题由调用方给（首页按总开关写「开启后会看这些来源」或「在看这些来源」）。
- * 右上角「添加来源」开一个新对话，输入框里预填提示词，用户读它就知道怎么接；需要令牌时对话里弹卡片填。
+ * 来源：设置页画成带标题的列表，首页（`cards`）画成卡片，开关、弹窗与保存共用一份。
+ * 「添加来源」（列表在右上角，首页是最后一张虚线卡片）开一个新对话，输入框里预填提示词，用户读它就知道怎么接；需要令牌时对话里弹卡片填。
  */
-export function SourcesGroup({ editor, title, description, messages }: { editor: SettingsEditor; title: string; description?: string; messages: MessageScope }) {
+export function SourcesGroup({ editor, title = '', description, cards = false, messages }: { editor: SettingsEditor; title?: string; description?: string; cards?: boolean; messages: MessageScope }) {
   const m = useMessages(messages)
   const { t } = m
-  const { host, snapshot, view, save } = editor
+  const { host, snapshot, view, save, remove } = editor
   const startChat = useStartChat()
   const offers = useMessageFeedOffers()
   const { showNotice } = useShellNotice()
   // 打开着的选择框；内容随推来的状态更新
   const [opened, setOpened] = useState<Opened>(null)
+  // 自定义来源弹窗的「移除」：先换成确认，再等宿主删完
+  const [removing, setRemoving] = useState<'confirm' | 'busy' | null>(null)
   // 插件来源选项的候选：打开选择框时现取，取的时候为 null，取不到时为 'failed'
   const [choices, setChoices] = useState<FeedChoice[] | 'failed' | null>(null)
   // 选择框里清单的顺序，打开或取到候选时按「已选在前」定下，之后勾选不挪位置
@@ -339,9 +397,25 @@ export function SourcesGroup({ editor, title, description, messages }: { editor:
   }, [choiceFeed, choiceKey, host])
   const settings = view?.settings
   // 来源属于主动助理，在「对话」下开新对话，避免接入过程继承当前项目。
-  const addSource = () => { if (!startChat(t('settings.addSourcePrompt'), { projectId: null })) showNotice('error', t('settings.addSourceFailed')) }
-  const addButton = <Button variant="outline" onClick={addSource}><IconPlus />{t('settings.addSource')}</Button>
-  if (!host || !settings || !view) return <SettingsGroup title={title} {...description ? { description } : {}} action={addButton}>
+  const chat = (prompt: string) => { if (!startChat(prompt, { projectId: null })) showNotice('error', t('settings.addSourceFailed')) }
+  const addSource = () => chat(t('settings.addSourcePrompt'))
+  const listed = splitFeeds(withOffers(snapshot?.setup, offers), offers, settings?.feeds ?? {})
+  // 「添加来源」始终是菜单，没有可选的插件来源时也只剩「自定义来源」一项：点了每次都一样。添加只列出来、先不打开
+  const addMenu = (trigger: ReactElement) => <DropdownMenu>
+    <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
+    <DropdownMenuContent align={cards ? 'start' : 'end'}>
+      {settings && listed.addable.map(feed => {
+        const Icon = offers.find(offer => offer.id === feed.id)?.icon ?? IconPlug
+        return <DropdownMenuItem key={feed.id} onSelect={() => { void save({ ...settings, feeds: { ...settings.feeds, [feed.id]: false } }) }}><Icon />{localize(feed.name, m.locale())}</DropdownMenuItem>
+      })}
+      <DropdownMenuItem onSelect={addSource}><IconInbox />{t('settings.customSource')}</DropdownMenuItem>
+    </DropdownMenuContent>
+  </DropdownMenu>
+  const addButton = addMenu(<Button variant="outline"><IconPlus />{t('settings.addSource')}</Button>)
+  if (cards && !editor.failed && (!host || !settings || !view)) return <div className="@container" role="status" aria-label={t('settings.loading')}>
+    <div className={CARD_GRID}>{[0, 1, 2].map(index => <div key={index} className={`${CARD} border-border`}><Skeleton className="size-5" /><div className="space-y-2"><Skeleton className="h-3.5 w-20" /><Skeleton className="h-3 w-28" /></div></div>)}</div>
+  </div>
+  if (!host || !settings || !view) return cards ? <SettingsGroup><SettingsLoadState editor={editor} label={t('settings.sourcesLoadFailed')} messages={messages} /></SettingsGroup> : <SettingsGroup title={title} {...description ? { description } : {}} action={addButton}>
     <SettingsLoadState editor={editor} label={t('settings.sourcesLoadFailed')} messages={messages} />
   </SettingsGroup>
 
@@ -352,8 +426,8 @@ export function SourcesGroup({ editor, title, description, messages }: { editor:
   const picked = (feed: string, key: string) => settings.feedOptions[feed]?.[key] ?? []
   // 尚未显式设置的来源沿用宿主下发的默认值，刚点过的开关先显示本地选择。
   const isOn = (id: string) => settings.feeds[id] ?? snapshot?.setup.feeds.find(feed => feed.id === id)?.enabled ?? false
-  /** 来源的开关（规范「设置行右侧控件」：开关始终在最右）。总开关关着时照样能调，开启后照这个来。 */
-  const toggle = (id: string, name: string, disabled = false) => <Switch checked={isOn(id)} disabled={disabled} aria-label={name}
+  /** 来源的开关：列表里在行的最右，卡片里在右上角、小一档。 */
+  const toggle = (id: string, name: string, disabled = false) => <Switch size={cards ? 'sm' : 'md'} checked={isOn(id)} disabled={disabled} aria-label={name}
     onCheckedChange={on => save({ ...settings, feeds: { ...settings.feeds, [id]: on } })} />
 
   // Git：勾选的仓库里有一个读得到就照常写读什么；一个都读不到（地址都没连上）才换成橙色「还没连接」
@@ -363,7 +437,7 @@ export function SourcesGroup({ editor, title, description, messages }: { editor:
     setOrder(chosenFirst([...new Set([...settings.repos.map(repo => repo.path), ...view.repos.map(repo => repo.path)])], settings.repos.map(repo => repo.path)))
     setOpened({ feed: 'git', key: 'repos' })
   }
-  const close = () => { setOpened(null); setExpandedHost(null) }
+  const close = () => { setOpened(null); setExpandedHost(null); setRemoving(null) }
   // 读不了的仓库（没有认得的远程、不在 GitLab 或 GitHub 上）不列；已经勾过的照样列出好取消，归到原来的地址下，没有地址可归的放最后
   const repoItems = order.flatMap((path): ChoiceItem[] => {
     const candidate = candidates.get(path)
@@ -395,7 +469,11 @@ export function SourcesGroup({ editor, title, description, messages }: { editor:
   }
 
   // 设置页只列收件箱子来源，旧版根来源留给已有投递继续使用。
-  const others = withOffers(snapshot?.setup, offers).filter(feed => feed.id !== 'inbox')
+  const others = listed.added.filter(feed => feed.id !== 'inbox')
+  // 插件来源的移除只是不再列出、不再读：选过的值留着，随时能再添加，所以不用确认
+  const pinned = (feed: FeedView) => !!offers.find(offer => offer.id === feed.id)?.pinned
+  const removable = (feed: FeedView) => !feed.inbox && !pinned(feed)
+  const drop = (id: string) => { close(); void save({ ...settings, feeds: Object.fromEntries(Object.entries(settings.feeds).filter(([key]) => key !== id)) }) }
   const optionSummary = (feed: FeedView, option: FeedOptionView) => {
     const count = picked(feed.id, option.key).length
     return t('settings.optionSummary', { title: localize(option.title, m.locale()), value: count ? t('settings.optionCount', { count: m.n(count) }, count) : t('settings.optionNone') })
@@ -403,16 +481,15 @@ export function SourcesGroup({ editor, title, description, messages }: { editor:
   const feedSummary = (feed: FeedView) => {
     // 提供它的插件关着：开关置灰，提示先打开那个插件；选项要等来源在了才能选
     if (!feed.available) return feed.provider ? t('settings.providerOff', { name: localize(feed.provider, m.locale()) }) : t('settings.feedGone')
-    // 有命令时显示运行内容和间隔，供用户打开开关前确认。
-    const command = feed.inbox?.command ? t('settings.inboxCommand', { minutes: m.n(feed.inbox.intervalMinutes), command: feed.inbox.command }, feed.inbox.intervalMinutes) : null
-    // 开着时的问题优先：命令改过要关掉再打开确认（同时列出新命令，用户看过再确认），或连续几轮读取失败
-    if (feed.error) return [t(`settings.feedErrors.${feed.error}`), feed.error === 'command-changed' ? command : null].filter(Boolean).join(' ')
-    if (feed.inbox) return command
+    // 开着时的问题优先：连续几轮读取失败
+    if (feed.error) return t(`settings.feedErrors.${feed.error}`)
+    if (feed.inbox) return t('settings.customSource')
     return feed.provider ? t('settings.providedBy', { name: localize(feed.provider, m.locale()) }) : t('settings.pluginFeed')
   }
   const openFeed = opened && opened.feed !== 'git' ? others.find(feed => feed.id === opened.feed) ?? null : null
   const openOption = openFeed?.options.find(option => option.key === opened?.key) ?? null
   const openInbox = openFeed?.inbox ?? null
+  const openOffer = offers.find(offer => offer.id === openFeed?.id)
   const inboxName = openFeed ? localize(openFeed.name, m.locale()) : ''
   const choiceItems = Array.isArray(choices) ? (() => {
     const labels = new Map(choices.map(choice => [choice.id, choice.label || choice.id]))
@@ -424,41 +501,93 @@ export function SourcesGroup({ editor, title, description, messages }: { editor:
     // 有选项摘要时它就是这一行的状态，不再写「由谁提供」；出错、置灰时照常写
     const summary = links.length && !feed.error ? null : feedSummary(feed)
     const offer = feed.available ? undefined : offers.find(item => item.id === feed.id)
-    const description = offer || (feed.inbox && !feed.error) ? null : summary
+    // 可移除、又没有选项可点开的：这一行说明点开弹窗，移除在里面
+    const plain = removable(feed) && !links.length
+    const description = plain || offer || (feed.inbox && !feed.error) ? null : summary
     return <SettingsRow key={feed.id} title={name} {...description ? { description } : {}}
       {...!feed.available && { className: 'opacity-60' }} attention={feed.available && isOn(feed.id) && !!feed.error}
       action={toggle(feed.id, name, !feed.available)}>
-      {offer && <ProviderLink feature={offer.feature} label={t('settings.providerOff', { name: localize(offer.name, m.locale()) })} />}
-      {feed.inbox && <SummaryLink label={(!feed.error && summary) || t('settings.inboxConfig')} onClick={() => setOpened({ feed: feed.id, key: null })} />}
+      {plain && <SummaryLink label={feedSummary(feed)} onClick={() => setOpened({ feed: feed.id, key: null })} />}
+      {offer && !plain && <ProviderLink feature={offer.feature} label={t('settings.providerOff', { name: localize(offer.name, m.locale()) })} />}
+      {feed.inbox && <SummaryLink label={t('settings.customSource')} onClick={() => setOpened({ feed: feed.id, key: null })} />}
       {links.length > 0 && <div className="flex flex-wrap gap-x-3">
         {links.map(option => <SummaryLink key={option.key} label={optionSummary(feed, option)} onClick={() => setOpened({ feed: feed.id, key: option.key })} />)}
       </div>}
     </SettingsRow>
   }
-  // 顺序：插件提供的来源在前，Git 其次，用户接入的收件箱子来源在后
+  /** 首页的卡片：小字只写一句，长的说明在弹窗里。ponytail: 插件来源有几个选项时卡片只开第一个，其余在设置页改；真有这样的来源再做。 */
+  const feedCard = (feed: FeedView) => {
+    const name = localize(feed.name, m.locale())
+    const offer = offers.find(item => item.id === feed.id)
+    const option = feed.options[0]
+    const card = { name, on: isOn(feed.id), icon: feed.inbox ? IconInbox : offer?.icon ?? IconPlug, action: toggle(feed.id, name, !feed.available) }
+    const details = removable(feed) ? () => setOpened({ feed: feed.id, key: null }) : undefined
+    if (!feed.available) {
+      return offer?.pinned
+        ? <OfferCard key={feed.id} {...card} feature={offer.feature} available={false} on={false} note={t('settings.providerOff', { name: localize(offer.name, m.locale()) })} />
+        : <SourceCard key={feed.id} {...card} available={false} on={false} note={feedSummary(feed)} onOpen={details} />
+    }
+    const error = isOn(feed.id) && feed.error
+    return <SourceCard key={feed.id} {...card} warn={!!error}
+      note={error ? t(`settings.feedErrorsShort.${error}`) : option ? optionSummary(feed, option) : feedSummary(feed)}
+      onOpen={feed.inbox || option ? () => setOpened({ feed: feed.id, key: option?.key ?? null }) : details} />
+  }
+  // 顺序：始终列出的插件来源在前，Git 其次，用户添加的按添加的先后在后
   return <>
-    <SettingsGroup title={title} {...description ? { description } : {}} action={addButton}>
-      {others.filter(feed => !feed.inbox).map(feedRow)}
+    {cards ? <div className="@container"><div className={CARD_GRID}>
+      {others.filter(pinned).map(feedCard)}
+      <SourceCard icon={IconGitBranch} name={t('settings.git')} on={isOn('git')} action={toggle('git', t('settings.git'))} onOpen={openRepos}
+        warn={isOn('git') && gitUnreadable} note={t(gitUnreadable ? 'settings.gitNotConnected' : 'settings.gitSummary')} />
+      {others.filter(feed => !pinned(feed)).map(feedCard)}
+      <SourceCard icon={IconPlus} name={t('settings.addSource')} on={false} note={t('settings.addSourceHint')} onOpen={() => {}} wrap={addMenu} />
+    </div></div> : <SettingsGroup title={title} {...description ? { description } : {}} action={addButton}>
+      {others.filter(pinned).map(feedRow)}
       <SettingsRow title={t('settings.git')} action={toggle('git', t('settings.git'))}>
         <SummaryLink warn={gitUnreadable} label={t(gitUnreadable ? 'settings.gitNotConnected' : 'settings.gitSummary')} onClick={openRepos} />
       </SettingsRow>
-      {others.filter(feed => feed.inbox).map(feedRow)}
-    </SettingsGroup>
+      {others.filter(feed => !pinned(feed)).map(feedRow)}
+    </SettingsGroup>}
 
-    {openInbox && <Dialog open onOpenChange={value => { if (!value) close() }}>
-      <DialogContent className="max-w-xl">
+    {openFeed && !openInbox && !openOption && <Dialog open onOpenChange={value => { if (!value) close() }}>
+      <DialogContent size="sm">
+        <DialogHeader>
+          <DialogTitle>{localize(openFeed.name, m.locale())}</DialogTitle>
+          <DialogDescription>{feedSummary(openFeed)}</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          {removable(openFeed) && <Button variant="destructive" className="me-auto" onClick={() => drop(openFeed.id)}>{t('settings.remove')}</Button>}
+          <Button variant="outline" onClick={close}>{t('actions.close')}</Button>
+          {!openFeed.available && openOffer && <ProviderButton feature={openOffer.feature} label={t('settings.openProvider', { name: localize(openOffer.name, m.locale()) })} onOpen={close} />}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>}
+
+    {openFeed && openInbox && !removing && <Dialog open onOpenChange={value => { if (!value) close() }}>
+      <DialogContent>
         <DialogHeader>
           <DialogTitle>{inboxName}</DialogTitle>
-          <DialogDescription className="break-all">{openInbox.folder}{openInbox.folder.startsWith('/') ? '/' : '\\'}source.json</DialogDescription>
+          <DialogDescription>{t('settings.customSource')}</DialogDescription>
         </DialogHeader>
-        <div>
-          <p className="mb-2 text-xs text-muted-foreground">{t('settings.inboxEffectiveConfig')}</p>
-          <pre className="max-h-[min(44vh,20rem)] overflow-auto whitespace-pre-wrap break-words rounded-surface-inner border border-border bg-muted/50 p-3 text-xs">{JSON.stringify({
-            name: inboxName,
-            ...(openInbox.command ? { command: openInbox.command, intervalMinutes: openInbox.intervalMinutes } : {}),
-          }, null, 2)}</pre>
-        </div>
-        <DialogFooter><Button variant="outline" onClick={close}>{t('actions.close')}</Button></DialogFooter>
+        <p className="break-words text-base">{openInbox.description ?? t('settings.noDescription')}</p>
+        {isOn(openFeed.id) && openFeed.error && <Notice tone="warning" title={t(`settings.feedErrors.${openFeed.error}`)} />}
+        <DialogFooter>
+          <Button variant="destructive" className="me-auto" onClick={() => setRemoving('confirm')}>{t('settings.remove')}</Button>
+          <Button variant="outline" onClick={close}>{t('actions.close')}</Button>
+          <Button autoFocus onClick={() => { close(); chat(t('settings.editSourcePrompt', { name: inboxName })) }}>{t('settings.editInChat')}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>}
+
+    {openFeed && openInbox && removing && <Dialog open onOpenChange={value => { if (!value && removing !== 'busy') close() }}>
+      <DialogContent size="sm">
+        <DialogHeader>
+          <DialogTitle>{t('settings.removeTitle', { name: inboxName })}</DialogTitle>
+          <DialogDescription>{t('settings.removeHint')}</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="outline" disabled={removing === 'busy'} onClick={() => setRemoving(null)}>{t('actions.cancel')}</Button>
+          <Button variant="destructive" disabled={removing === 'busy'} onClick={() => { setRemoving('busy'); void remove(openFeed.id).then(close) }}>{t('settings.remove')}</Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>}
 
@@ -471,6 +600,7 @@ export function SourcesGroup({ editor, title, description, messages }: { editor:
     <ChoicesDialog open={openFeed !== null && openOption !== null} title={openOption ? localize(openOption.title, m.locale()) : ''}
       description={openOption?.description ? localize(openOption.description, m.locale()) : null} items={choiceItems}
       chosen={openFeed && openOption ? picked(openFeed.id, openOption.key) : []} empty={t('settings.choicesEmpty')} messages={messages} onClose={close}
+      onRemove={openFeed && removable(openFeed) ? () => drop(openFeed.id) : undefined}
       onToggle={id => {
         if (!openFeed || !openOption) return
         const chosen = picked(openFeed.id, openOption.key)

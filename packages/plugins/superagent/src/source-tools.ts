@@ -2,13 +2,14 @@
  * 配置来源的工具与 Skill：用户在普通对话里让 FtAi 接入新来源、开关来源。全局注册（用户的对话都看得到）。
  *
  * 安全边界：主动助理自己的会话读的是不可信的消息，不能用这些工具。评估会话有白名单（`eval.ts`），
- * 工单会话由 `tools.ts` 的 `outboundGuard` 按名字拒绝（{@link SOURCE_TOOLS}）。打开来源要用户审批：打开意味着开始读用户的消息、
- * 跑取消息的命令并消耗评估额度；关掉不用。
+ * 工单会话由 `tools.ts` 的 `outboundGuard` 按名字拒绝（{@link SOURCE_TOOLS}）。打开与移除来源由工具自己弹卡片问用户
+ * （{@link SourceToolDeps}），不用 `needsApproval`：「替我审批」下那是审查模型代答，「完全访问」下直接拒绝，都到不了用户。
+ * 打开意味着开始读用户的消息、跑取消息的命令并消耗评估额度；关掉不用问。
  */
-import { defineTool, type SkillRegistration, type ToolDefinition } from '@ftai/plugin-sdk/host'
+import { defineTool, type SkillRegistration, type ToolDefinition, type ToolExecution } from '@ftai/plugin-sdk/host'
 import { SOURCE_FILE, STATE_FOLDER } from './sources/inbox.ts'
 
-export const SOURCE_TOOLS: ReadonlySet<string> = new Set(['superagent_sources', 'superagent_source_enable', 'superagent_source_disable', 'superagent_inbox_source', 'superagent_source_options', 'superagent_source_set_option'])
+export const SOURCE_TOOLS: ReadonlySet<string> = new Set(['superagent_sources', 'superagent_source_enable', 'superagent_source_disable', 'superagent_source_remove', 'superagent_inbox_source', 'superagent_source_options', 'superagent_source_set_option'])
 
 /** 给模型看的一个来源（类型别名而不是接口：工具结果要能当 JSON 值）。 */
 export type SourceInfo = {
@@ -19,7 +20,8 @@ export type SourceInfo = {
   /** 插件来源的插件关着时为 false。 */
   available: boolean
   error: string | null
-  /** 收件箱来源的文件夹、命令与间隔（分钟）。 */
+  /** 收件箱来源的说明、文件夹、命令与间隔（分钟）。 */
+  description?: string | null
   folder?: string
   command?: string | null
   interval_minutes?: number
@@ -35,10 +37,11 @@ export type SourceOptionInfo = {
   truncated?: true
 }
 
-/** `superagent_inbox_source` 的参数：新建时要 name，修改时只改给了的字段与文件。 */
+/** `superagent_inbox_source` 的参数：新建时要 name 与 description，修改时只改给了的字段与文件。 */
 export type InboxSourceInput = {
   folder: string
   name?: string
+  description?: string
   /** 空串去掉命令。 */
   command?: string
   interval_minutes?: number
@@ -51,14 +54,19 @@ export type InboxSourceResult = {
   folder: string
   created: boolean
   enabled: boolean
-  /** 开着的来源命令或脚本改了：在用户关掉再打开之前不再运行。 */
-  needs_reapproval?: true
 }
+
+/** 用户在卡片上的回答；没同意而是写了别的话时带上原话，给模型接着办。 */
+export type Confirmed = { agreed: boolean; reply?: string }
 
 export interface SourceToolDeps {
   list(): Promise<SourceInfo[]>
-  /** 开关一个来源；来源不在或不可用时抛错，错误文字给模型看。 */
-  set(id: string, on: boolean): Promise<void>
+  /** 问过用户再打开；已经开着的不问。来源不在或不可用时抛错，错误文字给模型看。 */
+  enable(id: string, exec: ToolExecution): Promise<Confirmed>
+  /** 关掉一个来源，不问。 */
+  disable(id: string): Promise<void>
+  /** 问过用户再移除收件箱子来源，连同文件夹；不是子来源时抛错。 */
+  remove(id: string, exec: ToolExecution): Promise<Confirmed>
   /** 新建或修改收件箱子来源；文件夹名、文件名不合规或文件过大时抛错，错误文字给模型看。 */
   saveInbox(input: InboxSourceInput): Promise<InboxSourceResult>
   /** 来源的选项与候选（`query` 按名字过滤）；来源不在、没有选项或取不到候选时抛错。 */
@@ -73,26 +81,39 @@ export function sourceTools(deps: SourceToolDeps): ToolDefinition[] {
   const toggle = (on: boolean) => defineTool({
     name: on ? 'superagent_source_enable' : 'superagent_source_disable',
     description: on
-      ? 'Turn on a message source of the proactive assistant (id from superagent_sources). From then on new messages from it are read and assessed. The user approves this call.'
+      ? 'Turn on a message source of the proactive assistant (id from superagent_sources). From then on new messages from it are read and assessed. A source that is already on stays on, also after it was changed. The tool itself asks the user in a card and waits for the answer. enabled is false when the user declined; reply is what they wrote instead.'
       : 'Turn off a message source of the proactive assistant (id from superagent_sources). Its messages are no longer read.',
     parameters: { id: { type: 'string', required: true } },
-    ...on ? { needsApproval: true } : {},
     output: { schema: { type: 'json' }, render: (_args, value) => json(value) },
-    execute: async args => {
-      await deps.set(args.id, on)
-      return { id: args.id, enabled: on }
+    execute: async (args, exec) => {
+      if (!on) {
+        await deps.disable(args.id)
+        return { id: args.id, enabled: false }
+      }
+      const { agreed, reply } = await deps.enable(args.id, exec)
+      return { id: args.id, enabled: agreed, ...reply ? { reply } : {} }
     },
   })
   return [
     defineTool({
       name: 'superagent_sources',
-      description: 'List the message sources of the proactive assistant: id, name, kind (git, inbox or plugin), whether each is on, and any problem. Inbox sources also show their folder and fetch command.',
+      description: 'List the message sources of the proactive assistant: id, name, kind (git, inbox or plugin), whether each is on, and any problem. Inbox sources also show their description, folder and fetch command.',
       parameters: {},
       output: { schema: { type: 'json' }, render: (_args, value) => json(value) },
       execute: async () => ({ sources: await deps.list() }),
     }),
     toggle(true),
     toggle(false),
+    defineTool({
+      name: 'superagent_source_remove',
+      description: 'Remove an inbox source of the proactive assistant (id from superagent_sources) and delete its folder. This cannot be undone. Only when the user asks to remove it; to stop reading it for now, use superagent_source_disable. The tool itself asks the user in a card and waits for the answer. removed is false when the user declined.',
+      parameters: { id: { type: 'string', required: true } },
+      output: { schema: { type: 'json' }, render: (_args, value) => json(value) },
+      execute: async (args, exec) => {
+        const { agreed, reply } = await deps.remove(args.id, exec)
+        return { id: args.id, removed: agreed, ...reply ? { reply } : {} }
+      },
+    }),
     defineTool({
       name: 'superagent_source_options',
       description: 'Show the options of a source (id from superagent_sources) with what is chosen and what can be chosen: for git, the repositories it watches; for a plugin source, the choices it declares, such as chat groups. query filters choices by name; at most 200 are returned.',
@@ -117,10 +138,11 @@ export function sourceTools(deps: SourceToolDeps): ToolDefinition[] {
     }),
     defineTool({
       name: 'superagent_inbox_source',
-      description: `Create or update an inbox source: a folder whose new messages the proactive assistant reads once the source is on. Write the source's files with this tool, not with file edits. folder: lowercase letters, digits, - and _. name: shown to the user, required when creating. command: shell command run in the folder to fetch messages; an empty string removes it. interval_minutes: 1 to 1440, default 5. files: relative path to full content, such as the fetch script; not ${SOURCE_FILE} or *.jsonl. A new source starts off. If the source is on and its command or files changed, the result has needs_reapproval: the source stops running until the user turns it off and on.`,
+      description: `Create or update an inbox source: a folder whose new messages the proactive assistant reads once the source is on. Write the source's files with this tool, not with file edits. folder: lowercase letters, digits, - and _. name: shown to the user, only the service or content it reads, required when creating. description: shown to the user, one or two plain sentences on where it reads and what it picks, at most 40 Chinese characters or 20 words, no commands, paths or schedules; required when creating, and pass it again when a change makes it wrong. command: shell command run in the folder to fetch messages; an empty string removes it. interval_minutes: 1 to 1440, default 5. files: relative path to full content, such as the fetch script; not ${SOURCE_FILE} or *.jsonl. A new source starts off. If the source is on, changes take effect from the next run.`,
       parameters: {
         folder: { type: 'string', required: true },
         name: { type: 'string' },
+        description: { type: 'string' },
         command: { type: 'string' },
         interval_minutes: { type: 'integer' },
         files: { type: 'object', additionalProperties: true },
@@ -134,13 +156,13 @@ export function sourceTools(deps: SourceToolDeps): ToolDefinition[] {
 /** 「添加来源」用的 Skill：怎样接入新来源。工具各自的用法写在工具说明里，这里只写流程与文件格式。 */
 export const SOURCES_SKILL: SkillRegistration = {
   name: 'superagent-sources',
-  description: 'Connect a new message source to the proactive assistant, turn its sources on or off, or make the user\'s own plugin provide a source.',
+  description: 'Connect a new message source to the proactive assistant, change or remove one, turn its sources on or off, or make the user\'s own plugin provide a source.',
   source: 'superagent',
   content: `# Message sources of the proactive assistant
 
 The proactive assistant reads new messages from its sources about once a minute and decides what needs doing. Start with superagent_sources to see what exists. A source that is already listed only needs superagent_source_enable or superagent_source_disable. Its options, such as which repositories Git watches or which chat groups to follow, are read with superagent_source_options and changed with superagent_source_set_option. Logins and tokens are never entered in chat: send the user to the source's Connect button in settings.
 
-Ask the user which case applies, then follow that section.
+If the request does not say which case applies, ask. Then follow that section.
 
 ## Connect a new source
 
@@ -148,9 +170,9 @@ Ask the user which case applies, then follow that section.
 2. Choose how messages get in:
    - A program on this computer already produces them: with the user's agreement, change it to write message files into the folder. If it cannot be changed, a fetch script that runs it and converts its output, and nothing more.
    - Otherwise: a fetch script that gets them.
-3. Create the source with superagent_inbox_source, passing the script in files and the command that runs it. Change them later with the same tool.
+3. Create the source with superagent_inbox_source, passing the script in files and the command that runs it.
 4. Run the script once in a way that does not save its state (for example a --dry-run flag), so the first real run still delivers these messages. Show the user the first few.
-5. Turn the source on with superagent_source_enable.
+5. Call superagent_source_enable. It asks the user whether to turn the source on, so do not ask in text or with another tool.
 
 Message format, used by files and by the command output alike: one JSON object per line. Required: id (unique within the source; a repeated id is read once) and text. Optional: thread (messages with the same thread are one matter), author, title, url (http or https), at (milliseconds or ISO time), priority (high or low).
 
@@ -158,7 +180,17 @@ Message format, used by files and by the command output alike: one JSON object p
 - Command: runs in the folder through the system shell, without the user's shell profile, so use absolute paths for interpreters. Put the script in the folder and use only the standard library. It must finish within 60 seconds and print at most 1 MB of messages to stdout. A failed run is retried a minute later. Keep the script's own state (what it has already read) under \`${STATE_FOLDER}/\` in the folder.
 - Keep tokens and passwords out of the folder: read them from the system keychain, and tell the user how to put them there.
 - The source's interval does the scheduling. Do not create cron jobs, launchd agents or other system schedulers. The script installs and writes nothing outside the folder; outside it you change only the user's own program from step 2, with their agreement. Leave changes to the user's existing cron jobs to the user.
-- The command does not run until the source is on. While it is on, any change to the command or to the files in the folder (outside \`${STATE_FOLDER}/\`) stops it until the user turns the source off and on again in settings.
+- The command does not run until the source is on. While it is on, changes to the command and files take effect from the next run.
+
+## Change an existing source
+
+1. Find it with superagent_sources. If several could be meant, ask which one.
+2. Read the files in its folder before you change anything. If the request leaves open what should change, ask. Change only what was asked, and keep the rest, including what the script has already read.
+3. Save with superagent_inbox_source and the same folder. Give a new description when the old one no longer fits.
+4. Run the changed script once without saving its state, and show the user the first few messages.
+5. If the source is on, say that the change is in effect. If it is off, call superagent_source_enable, which asks the user whether to turn it on, so do not ask in text or with another tool.
+
+To remove a source, use superagent_source_remove. Do not delete its folder yourself.
 
 ## Make the user's own plugin provide a source
 

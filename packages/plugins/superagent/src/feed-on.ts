@@ -3,7 +3,7 @@
  */
 import type { Settings } from './types.ts'
 
-/** 收件箱子来源的 id 前缀。 */
+/** 收件箱子来源的 id 前缀；界面一半的 `sourceLabel` 也按它认，改时一起改。 */
 export const INBOX_PREFIX = 'inbox-'
 
 /**
@@ -19,3 +19,10 @@ export const isFeedOn = (settings: Pick<Settings, 'feeds'>, id: string) => setti
  */
 export const isRunning = ({ settings, knownFeeds }: { settings: Pick<Settings, 'feeds'>; knownFeeds: Record<string, unknown> }) =>
   Object.entries(settings.feeds).some(([id, on]) => on && (id === 'git' || id.startsWith(INBOX_PREFIX) || Object.hasOwn(knownFeeds, id)))
+
+/** 换设置时各来源打开的时间：刚打开的记 `now`，一直开着的照旧（没记过的不补），关掉的去掉。 */
+export const feedTimes = (before: { settings: Pick<Settings, 'feeds'>; feedsOnAt: Record<string, number> }, after: Pick<Settings, 'feeds'>, now: number): Record<string, number> =>
+  Object.fromEntries(Object.keys(after.feeds).filter(id => isFeedOn(after, id)).flatMap(id => {
+    const at = isFeedOn(before.settings, id) ? before.feedsOnAt[id] : now
+    return at === undefined ? [] : [[id, at]]
+  }))
