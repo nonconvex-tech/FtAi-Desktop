@@ -148,9 +148,9 @@ export declare const useNewChat: () => () => string | null
  * 托管会话的视图（`view.session`）主列里的对话：显示视图此刻托管的会话，与首页打开同一会话时完全同步（输入、运行状态、已读）；
  * 看得见就标已读；没有托管的会话时不画。只在声明了 `view.session` 的视图里用。
  * `header` 画在对话开头、第一条消息之前，`replyFooter` 画在最后一条回复的正文之后，`footer` 画在最后一条消息之后，都随对话滚动；`interruptedAction` 跟在最后一条消息的中断标记
- * （「已停止生成」等）后面。都只出现在视图托管的这条会话里。
+ * （「已停止生成」等）后面；`status` 是输入框上方状态卡里的一行，不随对话滚动，给了时代替这条会话的待办清单。都只出现在视图托管的这条会话里。
  */
-export declare const SessionChat: ComponentType<{ header?: ReactNode; replyFooter?: ReactNode; footer?: ReactNode; interruptedAction?: ReactNode }>
+export declare const SessionChat: ComponentType<{ header?: ReactNode; replyFooter?: ReactNode; footer?: ReactNode; interruptedAction?: ReactNode; status?: ReactNode }>
 
 /** 一条会话此刻的状态标（运行中、待输入、待审批、出错、未读），与首页侧栏这条会话的标记一致；空闲时不画。 */
 export declare const SessionStatusMark: ComponentType<{ sessionId: string }>
