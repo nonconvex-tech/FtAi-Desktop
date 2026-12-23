@@ -35,14 +35,9 @@
   --color-chart-5: var(--chart-5);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-row-fill: var(--sidebar-row-fill);
   --color-sidebar-row-fill-strong: var(--sidebar-row-fill-strong);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-ring: var(--sidebar-ring);
   --shadow-popover: var(--popover-shadow);
   --color-success-foreground: var(--success-foreground);
 
@@ -187,7 +182,6 @@
   --surface-elevated: var(--card);
   --border-subtle: color-mix(in oklab, var(--border) 60%, transparent);
   --border-hairline: color-mix(in oklab, var(--border) 35%, transparent);
-  --elevation-sidebar: 0 0 0 0.5px rgb(0 0 0 / 5%), 0 2px 8px -2px rgb(0 0 0 / 6%);
   /* 主窗口标题栏的回退顶部安全区；MainWindowTitlebar 会用红绿灯运行时几何覆盖。 */
   --main-window-titlebar-section-padding-top: 0.5rem;
   /* 内容区不再额外下移，确保标题栏内所有 28px 元素共享运行时中心线。 */
@@ -202,10 +196,8 @@
   --window-controls-width: 0px;
   /* 顶部窗口 chrome（菜单栏/原生标题栏）占用的高度；macOS 原生标题栏走 Overlay，不占用布局。 */
   --window-chrome-top: 0px;
-  /* 侧栏顶部窗口 chrome 高度：macOS 需容纳原生标题栏与红绿灯，非 macOS 与内容标题栏对齐。 */
-  --sidebar-window-chrome-top: 3rem;
-  --sidebar-vibrancy-tint: color-mix(in oklch, oklch(0.982 0 0) 80%, transparent);
-  --window-vibrancy-tint: var(--sidebar-vibrancy-tint);
+  /* 窗口与侧栏共用的底色：macOS 上是铺在毛玻璃上的半透明色，不透明时改用 --sidebar（见下方 platform-non-macos）。 */
+  --window-vibrancy-tint: color-mix(in oklch, oklch(0.982 0 0) 80%, transparent);
   /* 全局光影体系（低位偏移 + 对称柔化，阴影贴合轮廓不甩尾）：
      surface-card（普通卡片）< inset 内容卡片 < 菜单/浮层 < 模态框。 */
   --surface-card-shadow: 0 0 0 0.5px rgb(0 0 0 / 5%), 0 1px 2px rgb(0 0 0 / 8%), 0 3px 10px -2px rgb(0 0 0 / 10%);
@@ -409,23 +401,16 @@
   /* 侧栏正文与图标对齐 Codex：渲染后实测均为 #333，比主内容正文浅一档；hover 与选中只换底色，
      accent-foreground 取同值，文字不再加深（Codex 的侧栏行态同样只换底色）。 */
   --sidebar-foreground: oklch(0.35 0 0);
-  --sidebar-primary: oklch(0.585 0.2 257);
-  --sidebar-primary-foreground: oklch(1 0 0);
-  --sidebar-accent: oklch(0.96 0 0);
   --sidebar-accent-foreground: oklch(0.35 0 0);
   /* 侧栏行态填充的两档：`row-fill` 用于 hover，`row-fill-strong` 用于选中、按下和行内
-     次级按钮的 hover。两档都是「纯黑（暗色下纯白）+ alpha」的 scrim，不要改回给
-     --sidebar-accent 加透明度：窗口开着 macOS vibrancy（见 apps/electron/main/window-manager.ts），
-     侧栏底色只是铺在毛玻璃上的半透明 tint，桌面壁纸会参与合成——带色 alpha 填充在浅壁纸上
-     比底色深、在深壁纸上反而比底色浅，明暗方向随壁纸翻转；暗色主题下 tint 与
-     --sidebar-accent 明度接近，hover 几乎看不见。scrim 是相对底色加深/提亮，方向与幅度都与
-     背后是什么无关，嵌套元素还能自然叠加（行 hover + 行内按钮 hover）。
-     alpha 由不透明参考态反算（--sidebar 与 --sidebar-accent 的 sRGB 明度差），
-     因此「减少透明度」下观感与旧值一致；hover 仍是强档的 ~70%。 */
+     次级按钮的 hover。两档都是「纯黑（暗色下纯白）+ alpha」的 scrim，不要改成带色 token 加透明度：
+     窗口开着 macOS vibrancy（见 apps/electron/main/window-manager.ts），侧栏底色只是铺在毛玻璃上的
+     半透明 tint，桌面壁纸会参与合成——带色 alpha 填充在浅壁纸上比底色深、在深壁纸上反而比底色浅，
+     明暗方向随壁纸翻转。scrim 是相对底色加深/提亮，方向与幅度都与背后是什么无关，
+     嵌套元素还能自然叠加（行 hover + 行内按钮 hover）。 */
   --sidebar-row-fill: color-mix(in oklab, var(--foreground) 4.5%, transparent);
   --sidebar-row-fill-strong: color-mix(in oklab, var(--foreground) 7.5%, transparent);
   --sidebar-border: color-mix(in oklab, var(--foreground) 8%, transparent);
-  --sidebar-ring: oklch(0.585 0.2 257);
 }
 
 .dark {
@@ -437,7 +422,6 @@
   --surface-elevated: oklch(0.24 0 0);
   --border-subtle: oklch(1 0 0 / 6%);
   --border-hairline: oklch(1 0 0 / 3.5%);
-  --elevation-sidebar: 0 0 0 0.5px rgb(255 255 255 / 7%), 0 2px 8px -2px rgb(0 0 0 / 30%);
   /* 暗色同形状但更深，另加 0.5px 顶部内高光模拟受光边缘 */
   --surface-card-shadow: 0 0 0 0.5px rgb(0 0 0 / 30%), 0 1px 2px rgb(0 0 0 / 40%), 0 3px 10px -2px rgb(0 0 0 / 35%), inset 0 0.5px 0 rgb(255 255 255 / 5%);
   --surface-card-focus-shadow: 0 0 0 0.5px rgb(0 0 0 / 38%), 0 2px 4px rgb(0 0 0 / 45%), 0 6px 18px -4px rgb(0 0 0 / 50%), inset 0 0.5px 0 rgb(255 255 255 / 6%);
@@ -493,9 +477,8 @@
   --browser-address-hover-bg: rgb(255 255 255 / 9%);
   --browser-tile-bg: oklch(0.24 0 0);
   --browser-tile-border: rgb(255 255 255 / 10%);
-  /* 侧栏毛玻璃 tint 基色：深色下压沉到 oklch(0.08 0 0) 86%，确保高亮度桌面壁纸下外壳依然稳稳暗于 #121212 主画布 */
-  --sidebar-vibrancy-tint: color-mix(in oklch, oklch(0.08 0 0) 86%, transparent);
-  --window-vibrancy-tint: var(--sidebar-vibrancy-tint);
+  /* 毛玻璃底色：深色下压沉到 oklch(0.08 0 0) 86%，确保高亮度桌面壁纸下外壳依然稳稳暗于 #121212 主画布 */
+  --window-vibrancy-tint: color-mix(in oklch, oklch(0.08 0 0) 86%, transparent);
   /* 深色主题同样是明亮色相 + 低 alpha：内容底 0.185，实色行底会把代码压成色块，
      透明后由底色透上来更透气。深色下同样 alpha 看着更灰，因此彩度比浅色主题略高一点。 */
   --review-diff-add-line: oklch(0.75 0.15 160 / 0.14);
@@ -589,54 +572,20 @@
   /* 深色外壳与侧栏采用纯中性深黑 #0a0a0a，稳稳托起 #121212 主画布与 #1f1f1f 浮层卡片 */
   --sidebar: #0a0a0a;
   --sidebar-foreground: oklch(0.89 0 0);
-  --sidebar-primary: oklch(0.62 0.2 257);
-  --sidebar-primary-foreground: oklch(1 0 0);
-  --sidebar-accent: oklch(0.24 0 0);
   --sidebar-accent-foreground: oklch(0.96 0 0);
   /* 暗色反向：用纯白 scrim 提亮（黑色 scrim 在已经很深的底色上几乎无变化） */
   --sidebar-row-fill: color-mix(in oklab, rgb(255 255 255) 6%, transparent);
   --sidebar-row-fill-strong: color-mix(in oklab, rgb(255 255 255) 10%, transparent);
   --sidebar-border: oklch(1 0 0 / 7%);
-  --sidebar-ring: oklch(0.62 0.2 257);
 }
 
-/* Windows/Linux 不启用原生 vibrancy，或用户手动关闭半透明侧栏时，窗口与侧栏按不透明渲染。
-   对齐 Codex 表面层级：
-   - 浅色模式下，底板（侧栏与顶部菜单栏）为 #f9f9f9 浅灰色底板，主卡片为纯白 (#ffffff) 并带左上圆角；
-   - 深色模式下，底板（侧栏与顶部菜单栏）为纯黑 (#000000 / oklch(0 0 0))，主内容区为 #181818 (oklch(0.185 0 0)) 并带左上圆角。 */
+/* Windows/Linux 不启用原生 vibrancy，用户也可以手动关闭半透明侧栏：这时窗口底直接用不透明的侧栏底色，其余取值不变。 */
 html.platform-non-macos,
 html.sidebar-translucent-disabled {
-  --sidebar: #f9f9f9;
-  --sidebar-foreground: oklch(0.35 0 0);
-  --sidebar-accent: oklch(0.94 0 0);
-  --sidebar-accent-foreground: oklch(0.35 0 0);
-  --sidebar-row-fill: color-mix(in oklab, var(--foreground) 4.5%, transparent);
-  --sidebar-row-fill-strong: color-mix(in oklab, var(--foreground) 7.5%, transparent);
-  --sidebar-border: color-mix(in oklab, var(--foreground) 8%, transparent);
   --window-vibrancy-tint: var(--sidebar);
-  --sidebar-vibrancy-tint: var(--sidebar);
-}
-
-.dark.platform-non-macos,
-.dark.sidebar-translucent-disabled,
-.dark html.platform-non-macos,
-.dark html.sidebar-translucent-disabled,
-html.dark.platform-non-macos,
-html.dark.sidebar-translucent-disabled {
-  --sidebar: #0a0a0a;
-  --sidebar-foreground: oklch(0.89 0 0);
-  --sidebar-accent: oklch(0.18 0 0);
-  --sidebar-accent-foreground: oklch(0.96 0 0);
-  --sidebar-row-fill: color-mix(in oklab, rgb(255 255 255) 6%, transparent);
-  --sidebar-row-fill-strong: color-mix(in oklab, rgb(255 255 255) 10%, transparent);
-  --sidebar-border: oklch(1 0 0 / 7%);
-  --window-vibrancy-tint: var(--sidebar);
-  --sidebar-vibrancy-tint: var(--sidebar);
 }
 
 html.platform-non-macos {
-  /* 侧栏从全宽菜单栏下方开始，顶部不再为菜单/按钮预留空白。 */
-  --sidebar-window-chrome-top: 0px;
   /* 三枚自绘窗口控制按钮占据的宽度，菜单栏拖拽区据此让出右上角空间。 */
   --window-controls-width: calc(var(--window-controls-button-width) * 3);
 }
@@ -1148,13 +1097,6 @@ body.app-window-resizing.sidebar-layout-motion [data-sidebar="shell"] {
   border-radius: var(--surface-inner-radius);
 }
 
-/* 只过渡侧栏收起/展开时的几何变化；hover 与选中变色直接切换，不做过渡 */
-.sidebar-menu-button-motion {
-  transition-property: width, height, padding;
-  transition-duration: var(--app-motion-duration);
-  transition-timing-function: var(--app-motion-ease);
-}
-
 .surface-card {
   border-width: 0;
   box-shadow: var(--surface-card-shadow);
@@ -1312,7 +1254,6 @@ body.app-window-resizing.sidebar-layout-motion [data-sidebar="shell"] {
 
   :root {
     --window-vibrancy-tint: var(--sidebar);
-    --sidebar-vibrancy-tint: var(--sidebar);
   }
 }
 

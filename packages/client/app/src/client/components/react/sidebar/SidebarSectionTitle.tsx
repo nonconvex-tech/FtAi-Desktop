@@ -1,5 +1,5 @@
 import { forwardRef, type ComponentPropsWithoutRef } from 'react'
-import { SIDEBAR_ROW_PADDING_X } from '@/components/app/sidebar/indent'
+import { SIDEBAR_ROW_PADDING_X } from './indent'
 import { cn } from '@/lib/utils'
 
 /**

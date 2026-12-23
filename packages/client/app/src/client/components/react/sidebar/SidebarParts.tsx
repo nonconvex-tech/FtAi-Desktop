@@ -1,58 +1,97 @@
-import { cn } from '@/lib/utils'
-import { useMemo, useState, type ReactNode } from 'react'
-import { useStore } from 'zustand'
-import {
-  IconAdjustmentsHorizontal,
-  IconAlertCircle,
-  IconArchive,
-  IconBell,
-  IconCheck,
-  IconDeviceDesktop,
-  IconDevices,
-  IconPinned,
-  IconTrash,
-  IconX
-} from '@tabler/icons-react'
+import { forwardRef, useMemo, type ComponentPropsWithoutRef, type ReactElement, type ReactNode } from 'react'
+import { IconAlertCircle, IconDeviceDesktop, IconDevices } from '@tabler/icons-react'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useDeviceName } from '@/composables/react/useRemoteDevice'
 import { useApplication } from '@/composables/react/useApplication'
 import { useRemoteDevicesState, useSessionStates } from '@/composables/react/useSessionStates'
 import { useShell } from '@/composables/react/useShell'
 import { deviceHealth } from '@/lib/remote-device-status'
+import type { SessionStatus } from '@/lib/sidebar-sessions'
+import { cn } from '@/lib/utils'
 import { DeviceStatusDot, deviceHealthKey } from '../remote/DeviceStatus'
-import type { ReactShell } from '@/stores/react/shell'
-import type { Aggregate, SessionStatus, SidebarOrganization } from '@/lib/sidebar-sessions'
 import { Badge, type BadgeTone } from '../ui/Badge'
-import { Button } from '../ui/Button'
-import { IconButton } from '../ui/IconButton'
+import { Button, type ButtonProps } from '../ui/Button'
 import { Spinner } from '../ui/Spinner'
 import { StatusDot } from '../ui/StatusDot'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger
-} from '../ui/DropdownMenu'
+import { useSidebarDragging } from './SidebarSortable'
 
-/** 侧栏会话列表的小部件：头部「需要处理」开关、分区头组织菜单、行上的状态与设备标、组头聚合、批量栏。 */
+/** 侧栏各处共用的小部件：提示、分区头与行尾的操作按钮、状态标、设备标。 */
+
+export function Tip({ label, side = 'top', children }: { label: string; side?: 'top' | 'bottom'; children: ReactElement }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent side={side}>{label}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+/**
+ * 分区头行尾的图标按钮：平时不显示，悬停分区头或获得键盘焦点时出现（鼠标点过不残留）。
+ * 它的菜单开着时（`open`）一直显示，给弹层留住锚点。
+ */
+export const HeadingButton = forwardRef<HTMLButtonElement, Omit<ButtonProps, 'variant' | 'size'> & { open?: boolean }>(
+  function HeadingButton({ open = false, className, ...props }, ref) {
+    return (
+      <Button
+        ref={ref}
+        variant="ghost"
+        size="icon-xs"
+        {...props}
+        className={cn(
+          'shrink-0',
+          !open &&
+            'pointer-events-none opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100',
+          className
+        )}
+      />
+    )
+  }
+)
+
+/**
+ * 叠在行尾的操作：悬停整行或其中的按钮获得键盘焦点时淡入（对齐 Codex），拖拽中不出现。
+ * 菜单开着时（`open`）一直显示；收起时也保留几何位置，菜单关闭动画结束前弹层才有参照。
+ */
+export function RowActions({ open = false, className, ...props }: ComponentPropsWithoutRef<'div'> & { open?: boolean }) {
+  const dragging = useSidebarDragging()
+  return (
+    <div
+      data-row-actions=""
+      {...props}
+      className={cn(
+        'absolute right-1 flex items-center',
+        dragging
+          ? 'pointer-events-none opacity-0'
+          : !open &&
+              'pointer-events-none opacity-0 group-hover/menu-item:pointer-events-auto group-hover/menu-item:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100',
+        className
+      )}
+    />
+  )
+}
+
+/**
+ * 侧栏行内次级按钮（项目行「更多」「新对话」，会话行置顶/归档）：按 UI-STYLE-GUIDE 用 rounded-md 圆角方块，
+ * hover 底消费 sidebar-row-fill-strong；原生 disabled 不淡化。尺寸由调用方给出。
+ */
+export const RowButton = forwardRef<HTMLButtonElement, ComponentPropsWithoutRef<'button'>>(
+  function RowButton({ className = '', ...props }, ref) {
+    return (
+      <button
+        ref={ref}
+        type="button"
+        {...props}
+        className={`focus-ring flex items-center justify-center rounded-md hover:bg-sidebar-row-fill-strong hover:text-sidebar-accent-foreground ${className}`}
+      />
+    )
+  }
+)
 
 const pillTone: Record<'question' | 'approval', BadgeTone> = {
   question: 'info',
   approval: 'success'
-}
-
-function Tip({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent side="top">{label}</TooltipContent>
-    </Tooltip>
-  )
 }
 
 /** 行上状态标的统一槽位；给了 tip 就带悬浮提示，纯转圈不带。 */
@@ -69,9 +108,13 @@ export function SessionStatusMark({ sessionId }: { sessionId: string }) {
   return state && !state.offline && state.status !== 'idle' ? <StatusMark status={state.status} /> : null
 }
 
-/** 会话行的状态标（对齐 Codex：待输入蓝药丸 > 待审批绿药丸 > 出错 > 运行中 > 未读；空闲不画）。 */
-export function StatusMark({ status }: { status: SessionStatus }) {
+/**
+ * 状态标（对齐 Codex：待输入蓝药丸 > 待审批绿药丸 > 出错 > 运行中 > 未读；空闲不画）。
+ * `inside` 用在折叠后的分区头与项目行，画的是里面最高优先级的那个状态，说明相应改成「其中有」的说法。
+ */
+export function StatusMark({ status, inside = false }: { status: SessionStatus; inside?: boolean }) {
   const { t } = useCoreMessages()
+  if (status === 'idle') return null
   if (status === 'question' || status === 'approval')
     return <Badge tone={pillTone[status]}>{t(`sidebar.status.${status}`)}</Badge>
   if (status === 'error')
@@ -83,39 +126,13 @@ export function StatusMark({ status }: { status: SessionStatus }) {
   if (status === 'running')
     return (
       <MarkSlot>
-        <Spinner className="text-muted-foreground" label={t('sidebar.status.running')} />
+        <Spinner className="text-muted-foreground" label={t(inside ? 'sidebar.status.runningInside' : 'sidebar.status.running')} />
       </MarkSlot>
     )
-  if (status === 'unread')
-    return (
-      <MarkSlot tip={t('sidebar.unreadReply')}>
-        <StatusDot tone="info" label={t('sidebar.unreadReply')} />
-      </MarkSlot>
-    )
-  return null
-}
-
-/** 折叠后的组头与项目行聚合标（对齐 Codex）：直接展示组内最高优先级的单个状态（待输入 > 待审批 > 出错 > 运行中 > 未读）。 */
-export function AggregateMark({ value }: { value: Aggregate }) {
-  const { t } = useCoreMessages()
-  if (!value) return null
-  if (value === 'question' || value === 'approval')
-    return <Badge tone={pillTone[value]}>{t(`sidebar.status.${value}`)}</Badge>
-  if (value === 'error')
-    return (
-      <MarkSlot tip={t('sidebar.status.error')}>
-        <IconAlertCircle className="size-4 text-destructive" aria-label={t('sidebar.status.error')} />
-      </MarkSlot>
-    )
-  if (value === 'running')
-    return (
-      <MarkSlot>
-        <Spinner className="text-muted-foreground" label={t('sidebar.status.runningInside')} />
-      </MarkSlot>
-    )
+  const unread = t(inside ? 'sidebar.status.unreadInside' : 'sidebar.unreadReply')
   return (
-    <MarkSlot tip={t('sidebar.status.unreadInside')}>
-      <StatusDot tone="info" label={t('sidebar.status.unreadInside')} />
+    <MarkSlot tip={unread}>
+      <StatusDot tone="info" label={unread} />
     </MarkSlot>
   )
 }
@@ -149,147 +166,5 @@ export function DrivenMark({ feature }: { feature: string }) {
     <MarkSlot tip={label}>
       <IconDevices className="size-4 text-muted-foreground" aria-label={label} data-driven-mark />
     </MarkSlot>
-  )
-}
-
-/** 头部的「需要处理」开关：数字是待处理与未读的会话数（运行中不计）。 */
-export function AttentionToggle({
-  shell,
-  count,
-  onActivate
-}: {
-  shell: ReactShell
-  count: number
-  /** 当侧栏中间被自定义上下文面板占用时，开启「需要处理」同时切回首页会话列表。 */
-  onActivate?: () => void
-}) {
-  const { t, n } = useCoreMessages()
-  const on = useStore(shell.sidebar.store, (state) => state.attention)
-  const label = count ? t('sidebar.attention.toggleCount', { count: n(count) }) : t('sidebar.attention.toggle')
-  return (
-    <Tip label={label}>
-      <IconButton
-        wide={count > 0}
-        className="window-no-drag"
-        aria-label={label}
-        aria-pressed={on}
-        onClick={() => {
-          const turningOn = !shell.sidebar.store.getState().attention
-          shell.sidebar.toggleAttention()
-          if (turningOn) onActivate?.()
-        }}
-      >
-        <IconBell />
-        {count > 0 && <span className="text-xs font-medium tabular-nums">{n(count)}</span>}
-      </IconButton>
-    </Tip>
-  )
-}
-
-/** 分区头的「组织侧边栏」选项菜单（对齐 Codex 分区头选项按钮）：三选一组织方式 + 已归档对话快捷入口；「按设备」只在加过远程设备时出现。 */
-export function OrganizeMenu({
-  shell,
-  hasDevices,
-  onViewArchived
-}: {
-  shell: ReactShell
-  hasDevices: boolean
-  onViewArchived?: () => void
-}) {
-  const { t } = useCoreMessages(),
-    [open, setOpen] = useState(false)
-  const organization = useStore(shell.sidebar.store, (state) => state.organization)
-  const shown = organization === 'device' && !hasDevices ? 'project' : organization
-  const options: [SidebarOrganization, string][] = [
-    ['project', t('sidebar.organize.byProject')],
-    ...(hasDevices ? ([['device', t('sidebar.organize.byDevice')]] as [SidebarOrganization, string][]) : []),
-    ['list', t('sidebar.organize.oneList')]
-  ]
-  return (
-    <Tip label={t('sidebar.organize.title')}>
-      <span className="inline-flex shrink-0">
-        <DropdownMenu open={open} onOpenChange={setOpen}>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              className={cn(
-                '',
-                open
-                  ? 'opacity-100'
-                  : 'pointer-events-none opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100'
-              )}
-              aria-label={t('sidebar.organize.title')}
-            >
-              <IconAdjustmentsHorizontal />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="min-w-44">
-            <DropdownMenuLabel>{t('sidebar.organize.title')}</DropdownMenuLabel>
-            <DropdownMenuRadioGroup
-              value={shown}
-              onValueChange={(value) => shell.sidebar.setOrganization(value as SidebarOrganization)}
-            >
-              {options.map(([value, label]) => (
-                <DropdownMenuRadioItem key={value} value={value}>
-                  {label}
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
-            {onViewArchived && (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={onViewArchived}>
-                  <IconArchive />
-                  {t('sidebar.viewArchived')}
-                </DropdownMenuItem>
-              </>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </span>
-    </Tip>
-  )
-}
-
-/** 多选两条及以上时，滚动区下方的批量栏：拆成计数行与操作行，确保 238–288px 侧栏宽度下中英文操作均不溢出。 */
-export function BatchBar({ shell, ids, allPinned }: { shell: ReactShell; ids: readonly string[]; allPinned: boolean }) {
-  const { t, n } = useCoreMessages(),
-    sidebar = shell.sidebar
-  return (
-    <div data-sidebar-batch className="window-no-drag flex flex-col gap-1 px-3 pt-1" role="toolbar" aria-label={t('sidebar.batch.selected', { count: n(ids.length) })}>
-      <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-xs text-muted-foreground">
-          {t('sidebar.batch.selected', { count: n(ids.length) })}
-        </span>
-        <Tip label={t('sidebar.batch.cancel')}>
-          <Button variant="ghost" size="icon-xs" aria-label={t('sidebar.batch.cancel')} onClick={sidebar.clearSelection}>
-            <IconX />
-          </Button>
-        </Tip>
-      </div>
-      <div className="flex flex-wrap items-center gap-1">
-        <Button variant="ghost" size="sm" onClick={() => void sidebar.batchPin(ids)}>
-          <IconPinned />
-          {t(allPinned ? 'sidebar.batch.unpin' : 'sidebar.batch.pin')}
-        </Button>
-        <Button variant="ghost" size="sm" onClick={() => sidebar.batchRead(ids)}>
-          <IconCheck />
-          {t('sidebar.batch.read')}
-        </Button>
-        <Button variant="ghost" size="sm" onClick={() => void sidebar.requestBatchArchive(ids)}>
-          <IconArchive />
-          {t('sidebar.batch.archive')}
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => void sidebar.requestBatchDelete(ids)}
-        >
-          <IconTrash />
-          {t('sidebar.batch.delete')}
-        </Button>
-      </div>
-    </div>
   )
 }
