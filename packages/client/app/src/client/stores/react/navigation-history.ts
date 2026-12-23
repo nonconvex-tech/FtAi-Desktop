@@ -9,6 +9,7 @@ export type ShellLocation =
   | { kind: 'feature'; id: string; state?: string }
   | { kind: 'settings'; id: string; detail?: string }
 const key = (location: ShellLocation) => JSON.stringify(location)
+export const sameLocation = (a: ShellLocation, b: ShellLocation) => key(a) === key(b)
 
 /** 单一窗口内的导航历史。恢复同步定位，历史 IO 继续由聊天实例负责，迟到历史不能重新导航。 */
 export function createNavigationHistory(host: {

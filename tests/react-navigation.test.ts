@@ -1,5 +1,14 @@
+// @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest'
 import type { Place } from '@/lib/shell-place'
+import type { SidebarServices } from '@/stores/react/sidebar'
+import { createFeatureHost } from '@/stores/react/feature-host'
+import { createFeatureRegistry } from '@/stores/react/features'
+import { createShell } from '@/stores/react/shell'
+import { automationServices } from './helpers/react-automations'
+import { capabilitiesFixture } from './helpers/react-capabilities'
+import { applicationFixture, deferred } from './helpers/react-application'
+import { settingsFixture } from './helpers/react-settings'
 import { panelsFixture } from './helpers/react-panels'
 import { flushFoundation } from './helpers/foundation-browser'
 import { viewFeature } from './helpers/view-feature'
@@ -9,8 +18,9 @@ afterEach(() => { for (const dispose of cleanup.splice(0).reverse()) dispose(); 
 
 const settingsPage = { label: () => '设置', icon: () => null, group: 'integrations', order: 1, component: () => null } as const
 
-async function fixture() {
-  const f = await panelsFixture(cleanup)
+/** 首页之外的页面都装上：定时任务、能力中心，加一个托管会话的功能页。 */
+async function fixture(shell: Parameters<typeof createShell>[3] = {}) {
+  const f = await panelsFixture(cleanup, {}, undefined, { app: { automations: automationServices(applicationFixture()).service, capabilities: capabilitiesFixture().capabilities }, shell })
   // 托管会话的功能页：右栏与主列会话跟着它走，换页时最容易露出中间态。
   f.registry.register({ ...viewFeature('hosted', { session: () => 'b' }), settings: settingsPage })
   return f
@@ -78,4 +88,77 @@ it('后退回到功能页时恢复它自己的内部位置，关掉的位置跳�
   f.shell.history.back()
   expect(f.shell.store.getState().page).toEqual({ kind: 'feature', id: 'tabs' })
   expect(tab).toBe('乙')
+})
+
+it('后退只是揭开设置时，功能页不算重新打开；页内位置变了仍照常打开再恢复', async () => {
+  const f = await panelsFixture(cleanup), onOpen = vi.fn()
+  let tab = '甲'
+  const closed = new Set<string>()
+  f.registry.register(viewFeature('tabs', { onOpen, history: { current: () => tab, restore: key => { tab = key }, isRestorable: key => !closed.has(key) } }))
+  f.shell.openView('tabs')
+  await flushFoundation()
+  tab = '乙'
+  f.registry.invalidate()
+  await flushFoundation()
+  f.shell.openSettings('general')
+  await flushFoundation()
+  onOpen.mockClear()
+  f.shell.history.back()
+  expect(f.shell.store.getState()).toEqual({ page: { kind: 'feature', id: 'tabs' }, settings: null })
+  expect(tab).toBe('乙')
+  expect(onOpen).not.toHaveBeenCalled()
+  f.shell.history.back()
+  expect(tab).toBe('甲')
+  expect(onOpen).toHaveBeenCalledOnce()
+})
+
+/** 三类会话快捷键各取一个，`a` 是首页的当前会话。 */
+const SHORTCUTS = { 去别的会话: 'nextSession', 改首页当前会话: 'togglePinSession' } as const
+it.each([
+  ['首页', () => {}, { 去别的会话: true, 改首页当前会话: true }],
+  ['功能页', f => { f.shell.openView('hosted') }, { 去别的会话: true, 改首页当前会话: false }],
+  ['定时任务', f => { f.shell.openAutomations() }, { 去别的会话: true, 改首页当前会话: false }],
+  ['能力中心', f => { f.shell.openCapabilities() }, { 去别的会话: true, 改首页当前会话: false }],
+  ['首页盖着设置', f => { f.shell.openSettings('general') }, { 去别的会话: false, 改首页当前会话: false }],
+] satisfies [string, (f: Awaited<ReturnType<typeof fixture>>) => void, Record<keyof typeof SHORTCUTS, boolean>][])('会话快捷键在%s的可用性', async (_page, go, expected) => {
+  const f = await fixture()
+  for (const [name, id] of Object.entries(SHORTCUTS)) {
+    f.app.workspace.selectSession('a')
+    go(f)
+    expect([name, f.app.foundation.keybindings.run(id)]).toEqual([name, expected[name as keyof typeof SHORTCUTS]])
+    f.shell.openHome()
+  }
+})
+
+it('登录、引导页盖着时快捷键不在背后生效，关闭标签页的命令仍能关窗口', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
+  const { app } = await settingsFixture()
+  const registry = createFeatureRegistry(), features = createFeatureHost(registry, app), closeWindow = vi.fn(async () => {}), shell = createShell(app, features, closeWindow, { tips: { features: [], persistence: { get: async (_key, fallback) => fallback, set: async () => {} }, version: '1.0.0' } })
+  cleanup.push(() => { shell.dispose(); features.dispose(); registry.dispose(); app.dispose() })
+  const flow = app.accountFlow!
+  flow.store.setState({ view: 'onboarding' })
+  expect(app.foundation.keybindings.run('toggleSettings')).toBe(false)
+  expect(app.foundation.keybindings.run('openSearch')).toBe(false)
+  shell.closeTab()
+  expect(closeWindow).toHaveBeenCalledOnce()
+  flow.store.setState({ view: 'app' })
+  expect(app.foundation.keybindings.run('toggleSettings')).toBe(true)
+})
+
+it.each([
+  ['停在原处', () => {}, { page: { kind: 'chat' }, moved: true }],
+  ['去了能力中心', f => { f.shell.openCapabilities() }, { page: { kind: 'capabilities' }, moved: false }],
+  ['打开了设置', f => { f.shell.openSettings('general') }, { page: { kind: 'chat' }, moved: false }],
+] satisfies [string, (f: Awaited<ReturnType<typeof fixture>>) => void, { page: object; moved: boolean }][])('选目录期间%s：完成后不把离开的人拉回新对话', async (_name, go, expected) => {
+  const chosen = deferred<string | undefined>()
+  const project = { id: 'p', name: '项目', folderPath: '/picked', createdAt: 1, updatedAt: 1 }
+  const sidebar = { project: { create: vi.fn(async () => project) }, chooseDirectory: () => chosen.promise, homeDirectory: async () => '/tmp', schedules: { catalog: async () => [], onChanged: () => () => {} }, git: {} } as unknown as SidebarServices
+  const f = await fixture({ sidebar })
+  const picking = f.shell.sidebar.chooseFolder()
+  go(f)
+  chosen.resolve('/picked')
+  await picking
+  expect(f.app.workspace.store.getState().projects.map(item => item.id)).toContain('p')
+  expect(f.shell.store.getState().page).toEqual(expected.page)
+  expect(f.app.workspace.store.getState().currentSessionId !== 'a').toBe(expected.moved)
 })

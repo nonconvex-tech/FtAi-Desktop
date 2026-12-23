@@ -7,7 +7,7 @@ import type { TrackingFeatureKey, TrackingService } from '@/services/tracking.se
 import type { ReactApplication } from './application'
 import type { CapabilityLocation, CapabilityTab } from './capabilities'
 import type { FeatureHost } from './feature-host'
-import { createNavigationHistory, type ShellLocation } from './navigation-history'
+import { createNavigationHistory, sameLocation, type ShellLocation } from './navigation-history'
 import { coreSettingsAvailable } from './settings-pages'
 
 /** 能力中心各 Tab 的 feature_key：技能沿用与 Web 端同名的 `skill_hub`。 */
@@ -71,9 +71,9 @@ export function createNavigation(
   }
 
   const viewHistory = (id: string) => features.registry.store.getState().registrations.find(({ feature }) => feature.id === id)?.feature.view?.history
-  function currentLocation(): ShellLocation | null {
-    const { page, settings } = store.getState()
-    if (settings) return { kind: 'settings', id: settings.page, ...(settings.detail ? { detail: settings.detail } : {}) }
+  /** 主列停在的位置，不管设置盖没盖住它。 */
+  function pageLocation(): ShellLocation | null {
+    const { page } = store.getState()
     if (page.kind === 'capabilities') return { kind: 'capability', location: app.capabilities!.store.getState().location }
     if (page.kind === 'automations') return { kind: 'automations' }
     if (page.kind === 'feature') {
@@ -82,6 +82,10 @@ export function createNavigation(
     }
     const { currentSessionId: sessionId, previewArchivedId } = app.workspace.store.getState()
     return sessionId ? { kind: 'chat', sessionId, ...(previewArchivedId === sessionId ? { readOnlyArchived: true } : {}) } : null
+  }
+  function currentLocation(): ShellLocation | null {
+    const { settings } = store.getState()
+    return settings ? { kind: 'settings', id: settings.page, ...(settings.detail ? { detail: settings.detail } : {}) } : pageLocation()
   }
   const history = createNavigationHistory({
     current: currentLocation,
@@ -101,6 +105,9 @@ export function createNavigation(
       }
     },
     apply(location) {
+      // 目标就是设置底下的那一页：它没有离开过，关掉设置就到，不重新打开（功能的 onOpen 会清掉页内的选中）。
+      const underneath = store.getState().settings && pageLocation()
+      if (underneath && sameLocation(underneath, location)) return closeSettings()
       switch (location.kind) {
         case 'automations': openAutomations(); break
         case 'capability': openCapabilities(location.location); break

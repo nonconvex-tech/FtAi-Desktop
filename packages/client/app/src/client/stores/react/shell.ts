@@ -35,6 +35,9 @@ export function createShell(application: ReactApplication, features: FeatureHost
   const navigation = createNavigation(application, features, services.tracking)
   lifetime.add(() => navigation.dispose())
   const { active, history, openHome, openAutomations, openSettings, closeSettings } = navigation, place = navigation.store.getState
+  // 登录、引导页盖着主界面时，快捷键与菜单不能在背后操作它。
+  const shellAvailable = () => active() && (!application.accountFlow || application.accountFlow.store.getState().view === 'app')
+  const chatAvailable = () => shellAvailable() && application.store.getState().phase === 'ready'
   const windowChrome = createWindowChrome(services.window)
   const layout = createShellLayout(services.layoutPreferences)
   lifetime.add(() => windowChrome.dispose())
@@ -109,15 +112,16 @@ export function createShell(application: ReactApplication, features: FeatureHost
   lifetime.add(application.sessionOperations.store.subscribe((next, previous) => {
     if (next.revealArchivedRevision !== previous.revealArchivedRevision) openSettings('archivedProjects')
   }))
-  const chatAvailable = () => active() && application.store.getState().phase === 'ready'
-  const onChatOrFeature = () => { const { page, settings } = place(); return !settings && (page.kind === 'chat' || page.kind === 'feature') }
-  const keyboardChatAvailable = () => chatAvailable() && onChatOrFeature()
-  // 作用于主列会话的快捷键（右栏面板、文件、审阅、侧边对话）在托管会话的视图（已安排页等）也可用，对象是那个视图的会话；
-  // 首页侧栏列表的快捷键（新对话、上下切换、置顶归档等）仍只在对话页可用。
-  const keyboardMainAvailable = () => chatAvailable() && !place().settings && (onChatOrFeature() || panels.hosting())
+  // 会话的快捷键按作用对象分三类：
+  // 去别的会话（新对话、上下切换、第几条）：侧栏在哪个页面都在，只要没被设置盖着就可用；
+  const workspaceAvailable = () => chatAvailable() && !place().settings
+  // 改首页的当前会话（置顶、归档、标为未读）：只在正看着它时可用，免得改了看不见的会话；
+  const homeSessionAvailable = () => chatAvailable() && isHomeShown(place())
+  // 作用于主列会话（右栏面板、文件、审阅、侧边对话）：托管会话的页面（已安排页等）也可用，对象是那个页面的会话。
+  const mainSessionAvailable = () => workspaceAvailable() && place().page.kind !== 'capabilities'
   function closeTab() {
-    if (!chatAvailable()) return
-    if (!place().settings && panels.store.getState().available) {
+    if (!active() || application.store.getState().phase !== 'ready') return
+    if (workspaceAvailable() && panels.store.getState().available) {
       const state = panels.store.getState(), scope = panels.current()
       const id = scope.open && !(state.fullView && state.mainViewActive) ? scope.sideActive : null
       if (id) { panels.close([id]); return }
@@ -128,40 +132,39 @@ export function createShell(application: ReactApplication, features: FeatureHost
     lifetime.add(application.foundation.keybindings.registerAction('toggleSettings', () => {
       if (place().settings) closeSettings()
       else openSettings()
-    }, undefined, active))
-    lifetime.add(application.foundation.keybindings.registerAction('toggleSidebar', () => layout.toggle(), undefined, () => active() && layout.store.getState().available))
-    lifetime.add(application.foundation.keybindings.registerAction('openFileTab', () => { panels.openFile() }, undefined, () => keyboardMainAvailable() && panels.store.getState().localAvailable))
-    lifetime.add(application.foundation.keybindings.registerAction('openReview', () => { panels.openReview() }, undefined, () => keyboardMainAvailable() && panels.store.getState().localAvailable))
-    lifetime.add(application.foundation.keybindings.registerAction('toggleChangeSidebar', panels.toggleSide, undefined, () => keyboardMainAvailable() && panels.store.getState().available))
-    lifetime.add(application.foundation.keybindings.registerAction('toggleFullView', panels.toggleFullView, undefined, () => keyboardMainAvailable() && panels.store.getState().available))
+    }, undefined, shellAvailable))
+    lifetime.add(application.foundation.keybindings.registerAction('toggleSidebar', () => layout.toggle(), undefined, () => shellAvailable() && layout.store.getState().available))
+    lifetime.add(application.foundation.keybindings.registerAction('openFileTab', () => { panels.openFile() }, undefined, () => mainSessionAvailable() && panels.store.getState().localAvailable))
+    lifetime.add(application.foundation.keybindings.registerAction('openReview', () => { panels.openReview() }, undefined, () => mainSessionAvailable() && panels.store.getState().localAvailable))
+    lifetime.add(application.foundation.keybindings.registerAction('toggleChangeSidebar', panels.toggleSide, undefined, () => mainSessionAvailable() && panels.store.getState().available))
+    lifetime.add(application.foundation.keybindings.registerAction('toggleFullView', panels.toggleFullView, undefined, () => mainSessionAvailable() && panels.store.getState().available))
     const terminalFeature = 'terminal'
     lifetime.add(application.foundation.keybindings.registerAction('focusTerminal', () => {
       panels.focusOrOpenFeature(terminalFeature)
     }, undefined, () => {
       const { available, localAvailable } = panels.store.getState()
-      if (!keyboardMainAvailable() || !available || !localAvailable) return false
+      if (!mainSessionAvailable() || !available || !localAvailable) return false
       const entry = features.registry.store.getState().registrations.find(({ feature }) => feature.id === terminalFeature)
       return !!entry?.feature.sidePanelTab?.create.available()
     }))
-    lifetime.add(application.foundation.keybindings.registerAction('goBack', history.back, undefined, () => active() && history.store.getState().canGoBack))
-    lifetime.add(application.foundation.keybindings.registerAction('goForward', history.forward, undefined, () => active() && history.store.getState().canGoForward))
+    lifetime.add(application.foundation.keybindings.registerAction('goBack', history.back, undefined, () => shellAvailable() && history.store.getState().canGoBack))
+    lifetime.add(application.foundation.keybindings.registerAction('goForward', history.forward, undefined, () => shellAvailable() && history.store.getState().canGoForward))
     lifetime.add(application.foundation.keybindings.registerAction('openSearch', sidebar.openSearch, undefined, chatAvailable))
     lifetime.add(application.foundation.keybindings.registerAction('openFolder', () => { void sidebar.chooseFolder() }, undefined, () => chatAvailable() && sidebar.available))
-    lifetime.add(application.foundation.keybindings.registerAction('newChat', () => { sidebar.newChat() }, undefined, keyboardChatAvailable))
+    lifetime.add(application.foundation.keybindings.registerAction('newChat', () => { sidebar.newChat() }, undefined, workspaceAvailable))
     lifetime.add(application.foundation.keybindings.registerAction('openSideChat', () => {
       const id = panels.mainSessionId()
       // 对话页先收起功能视图；托管会话的视图（已安排页等）留在原地，侧边对话开在它的会话上。
       if (id) { if (!panels.hosting()) openHome(); void application.sideChats.open(id) }
-    }, undefined, () => keyboardMainAvailable() && application.sideChats.parentAvailable(panels.mainSessionId() ?? '')))
-    // 侧栏会话的快捷键：切换、定位与当前会话的置顶、归档、标为未读，都只在对话页可用（同新对话）
-    lifetime.add(application.foundation.keybindings.registerAction('previousSession', () => sidebar.openRelative(-1), undefined, keyboardChatAvailable))
-    lifetime.add(application.foundation.keybindings.registerAction('nextSession', () => sidebar.openRelative(1), undefined, keyboardChatAvailable))
-    lifetime.add(application.foundation.keybindings.registerAction('nextAttentionSession', sidebar.openNextAttention, undefined, keyboardChatAvailable))
+    }, undefined, () => mainSessionAvailable() && application.sideChats.parentAvailable(panels.mainSessionId() ?? '')))
+    lifetime.add(application.foundation.keybindings.registerAction('previousSession', () => sidebar.openRelative(-1), undefined, workspaceAvailable))
+    lifetime.add(application.foundation.keybindings.registerAction('nextSession', () => sidebar.openRelative(1), undefined, workspaceAvailable))
+    lifetime.add(application.foundation.keybindings.registerAction('nextAttentionSession', sidebar.openNextAttention, undefined, workspaceAvailable))
     for (const n of [1, 2, 3, 4, 5, 6, 7, 8, 9] as const)
-      lifetime.add(application.foundation.keybindings.registerAction(`openSession${n}`, () => sidebar.openNth(n), undefined, keyboardChatAvailable))
-    lifetime.add(application.foundation.keybindings.registerAction('togglePinSession', sidebar.togglePinCurrent, undefined, keyboardChatAvailable))
-    lifetime.add(application.foundation.keybindings.registerAction('archiveSession', sidebar.archiveCurrent, undefined, keyboardChatAvailable))
-    lifetime.add(application.foundation.keybindings.registerAction('markSessionUnread', sidebar.markCurrentUnread, undefined, keyboardChatAvailable))
+      lifetime.add(application.foundation.keybindings.registerAction(`openSession${n}`, () => sidebar.openNth(n), undefined, workspaceAvailable))
+    lifetime.add(application.foundation.keybindings.registerAction('togglePinSession', sidebar.togglePinCurrent, undefined, homeSessionAvailable))
+    lifetime.add(application.foundation.keybindings.registerAction('archiveSession', sidebar.archiveCurrent, undefined, homeSessionAvailable))
+    lifetime.add(application.foundation.keybindings.registerAction('markSessionUnread', sidebar.markCurrentUnread, undefined, homeSessionAvailable))
     lifetime.add(application.foundation.attachChatMenu({
       newChat() { if (chatAvailable()) sidebar.newChat() }, closeTab,
     }))
@@ -192,7 +195,7 @@ export function createShell(application: ReactApplication, features: FeatureHost
       },
     })
     const scheduler = createShellTips([featureTips.source, deprecatedModel.source], {
-      idle: () => application.store.getState().phase === 'ready' && (!application.accountFlow || application.accountFlow.store.getState().view === 'app') && windowChrome.store.getState().focused && openDialogs.count() === 0,
+      idle: () => chatAvailable() && windowChrome.store.getState().focused && openDialogs.count() === 0,
       subscribeIdle: subscribeAll([application.store.subscribe, windowChrome.store.subscribe, openDialogs.subscribe, ...(application.accountFlow ? [application.accountFlow.store.subscribe] : [])]),
     })
     lifetime.add(() => { scheduler.dispose(); featureTips.dispose(); deprecatedModel.dispose() })

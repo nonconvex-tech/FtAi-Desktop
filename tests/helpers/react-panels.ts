@@ -10,12 +10,14 @@ import { foundationBrowser, flushFoundation } from './foundation-browser'
 export async function panelsFixture(
   cleanup: (() => void)[],
   saved: Partial<PanelPreferencesSnapshot> = {},
-  layoutSaved?: { width: string | null; open: boolean }
+  layoutSaved?: { width: string | null; open: boolean },
+  /** 要多装的应用服务（如能力中心、定时任务）与外壳服务（如侧栏的选目录）。 */
+  extra: { app?: Partial<Parameters<typeof createApplication>[0]>; shell?: Parameters<typeof createShell>[3] } = {}
 ) {
   if (typeof document === 'undefined' || !document.createElement) foundationBrowser()
   else vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
   const f = workbenchFixture(),
-    app = createApplication({ ...f.services, workbench: f.workbench })
+    app = createApplication({ ...f.services, workbench: f.workbench, ...extra.app })
   await app.ready
   f.events.sessions.emit({
     ready: true,
@@ -43,7 +45,7 @@ export async function panelsFixture(
     layoutPreferences = layoutSaved
       ? { read: () => layoutSaved, writeWidth: vi.fn(), writeOpen: vi.fn() }
       : undefined,
-    shell = createShell(app, features, closeWindow, { panelPreferences: prefs, layoutPreferences })
+    shell = createShell(app, features, closeWindow, { panelPreferences: prefs, layoutPreferences, ...extra.shell })
   cleanup.push(() => {
     shell.dispose()
     features.dispose()

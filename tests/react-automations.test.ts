@@ -124,7 +124,7 @@ it.each(["task", "history", "creation"] as const)("目录读取期间切到 %s �
   expect(f.a.store.getState().creationSessionId).toBe(target === "creation" ? "setup-chat" : null);
   expect(f.app.workspace.store.getState().currentSessionId).toBe("a");
 });
-it("已安排页的 Goal 订阅与作用于对话的快捷键跟着右栏会话，首页侧栏快捷键不可用", async () => {
+it("已安排页的 Goal 订阅与作用于对话的快捷键跟着右栏会话；改首页会话的快捷键不可用，切换会话的可用", async () => {
   const f = await fixture(), registry = createFeatureRegistry(), features = createFeatureHost(registry, f.app), shell = createShell(f.app, features);
   cleanup.push(() => { shell.dispose(); features.dispose(); registry.dispose(); });
   const remote = scheduledTask("other", { sessionId: "b" });
@@ -140,9 +140,11 @@ it("已安排页的 Goal 订阅与作用于对话的快捷键跟着右栏会话�
   expect(f.app.foundation.keybindings.run("openSideChat")).toBe(true);
   expect(open).toHaveBeenCalledWith("b");
   expect(shell.store.getState().page.kind).toBe("automations");
-  expect(f.app.foundation.keybindings.run("nextSession")).toBe(false);
+  expect(f.app.foundation.keybindings.run("togglePinSession")).toBe(false);
   expect(f.app.workspace.store.getState().currentSessionId).toBe("a");
-  shell.openHome();
+  expect(f.app.foundation.keybindings.run("nextSession")).toBe(true);
+  expect(shell.store.getState().page.kind).toBe("chat");
+  f.app.workspace.selectSession("a");
   expect(watch).toHaveBeenLastCalledWith("a", expect.any(Function));
 });
 it("保存使用打开时的基线，未改规则不把90秒改成分钟；冲突保留草稿", async () => {

@@ -75,6 +75,11 @@ export function HostedChat({ header, replyFooter, footer, interruptedAction }: H
     <Workspace application={application} features={features} active={active} mainSessionId={id} />
   </HostedChatExtrasProvider> : null
 }
+/** 托管会话的页面的顶栏右侧：那条会话的画中画隐藏后，同首页一样从这里重新显示。 */
+export function HostedChatActions() {
+  const id = useMainSessionId()
+  return id ? <ToolbarActions className="ms-auto"><AgentViewIndicator sessionId={id} /></ToolbarActions> : null
+}
 function ScheduledWorkspace() {
   // 弹窗随已安排页挂载：离开页面时卸载，草稿留在 store，回到页面后照原样恢复。
   return <><AutomationsView><HostedChat /></AutomationsView><AutomationDialogs /></>

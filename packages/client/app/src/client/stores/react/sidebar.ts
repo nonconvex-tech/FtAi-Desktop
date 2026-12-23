@@ -26,7 +26,7 @@ import {
   type SidebarOrganization
 } from '@/lib/sidebar-sessions'
 import { resolveProjectInsertBefore, type PinnedItemKey } from '@/lib/sidebar-order'
-import { featurePageOf } from '@/lib/shell-place'
+import { isShowing } from '@/lib/shell-place'
 import {
   INITIAL_EXPANSION,
   buildSidebarList,
@@ -119,8 +119,16 @@ export function createSidebar(
   }
   const projectReleases = new Set<() => void>()
   let request = 0,
-    navigationRevision = 0,
     scheduleRevision = 0
+  /**
+   * 记下用户此刻停的地方，返回「还停在这里」的判断。选目录、建项目要等一会儿，完成时用户去了别处就不把人拉回新对话。
+   * 位置是不可变对象，去过别处再回来也算离开过。
+   */
+  function stayingHere() {
+    const session = () => app.workspace.store.getState().currentSessionId
+    const place = navigation.store.getState(), opened = session()
+    return () => navigation.store.getState() === place && session() === opened
+  }
   const active = () => !lifetime.disposed && app.store.getState().phase === 'ready'
   const t = app.foundation.messages.t
   // 新对话页项目栏的工作树启动与分支选择；挂载点是侧栏的 ProjectPicker，状态归侧栏所在窗口。
@@ -128,7 +136,6 @@ export function createSidebar(
   if (launch) lifetime.add(() => launch.dispose())
   lifetime.add(
     app.workspace.store.subscribe((next, before) => {
-      if (next.currentSessionId !== before.currentSessionId) navigationRevision++
       // 只有完整项目目录到齐后清理折叠键；未加载的空数组不能代表删除。
       if (next.projects === before.projects || !app.catalogs.getState().projects.ready) return
       const ids = new Set(next.projects.map((p) => `project:${p.id}`)),
@@ -138,22 +145,17 @@ export function createSidebar(
       if (collapsed.size !== store.getState().collapsed.size) saveCollapsed(collapsed)
     })
   )
-  lifetime.add(
-    navigation.store.subscribe((next, before) => {
-      if (featurePageOf(next) !== featurePageOf(before)) navigationRevision++
-    })
-  )
   // 配对验证码对话框：远程设备一进入配对就弹出。加设备的对话框这时已经关了，侧栏里的验证码行又常在滚动区底部或收起的组里，
   // 不弹出来用户就不知道要去那台设备上确认，验证码过一会儿就过期。
   // - 框里的设备连上就关；没连上前一直留在框里，过期后的自动重连、失败原因与重试接着在框里显示。
   // - 用户关掉后这台设备不再自动弹，直到它连上或被移除：验证码过期后会自动重连、换一个新码，不能每换一次就打断一次。
   //   底部的「等待配对」行（openPairing）可以随时重新打开。
   // - 同时有几台等配对时一次只开一台，关掉一台再弹下一台。
-  // - 「添加新的 Linux 服务器」或「设备」专属页开着时不弹：页面内会直接内联展示那台设备的 6 位配对码；离开后还在等配对的照常提示。
+  // - 「添加新的 Linux 服务器」开着、或正看着「设备」页时不弹：页面内会直接内联展示那台设备的 6 位配对码；离开或被设置盖住后还在等配对的照常提示。
   const dismissedPairings = new Set<string>()
   function syncPairing() {
     if (lifetime.disposed || !app.remoteDevices) return
-    const inDevicesPage = featurePageOf(navigation.store.getState()) === 'remote-control'
+    const inDevicesPage = isShowing(navigation.store.getState(), { kind: 'feature', id: 'remote-control' })
     if (store.getState().dialog?.kind === 'addServer' || inDevicesPage) {
       if (store.getState().pairing !== null) store.setState({ pairing: null })
       return
@@ -177,11 +179,7 @@ export function createSidebar(
         if (next.devices !== before.devices) syncPairing()
       })
     )
-    lifetime.add(
-      navigation.store.subscribe((next, before) => {
-        if (featurePageOf(next) !== featurePageOf(before)) syncPairing()
-      })
-    )
+    lifetime.add(navigation.store.subscribe(syncPairing))
     lifetime.add(
       store.subscribe((next, before) => {
         if ((next.dialog?.kind === 'addServer') !== (before.dialog?.kind === 'addServer')) syncPairing()
@@ -377,7 +375,7 @@ export function createSidebar(
       if (!lifetime.disposed && token === request) store.setState({ busy: false })
     }
   }
-  async function finishFolder(path: string, target: string | undefined, revision: number) {
+  async function finishFolder(path: string, target: string | undefined, staying: () => boolean) {
     if (!services || !active()) return
     const normalize = (value: string) => value.replace(/[/\\]+$/, '') || '/'
     let project = app.workspace.store
@@ -387,15 +385,15 @@ export function createSidebar(
     if (!active()) return
     app.workspace.acceptProject(project)
     if (target) app.workspace.setPendingProject(target, project.id)
-    else if (revision === navigationRevision) newChat(project.id)
+    else if (staying()) newChat(project.id)
     store.setState({ dialog: null })
   }
   async function chooseFolder(target?: string) {
-    const revision = navigationRevision
+    const staying = stayingHere()
     return run(async () => {
       const path = await services!.chooseDirectory(t('sidebar.chooseProjectFolder'))
       if (!path || !active()) return
-      await finishFolder(path, target, revision)
+      await finishFolder(path, target, staying)
     }, 'sidebar.createProjectFailed')
   }
   async function refreshTasks() {
@@ -592,7 +590,7 @@ export function createSidebar(
     },
     confirmName(name: string) {
       const dialog = store.getState().dialog,
-        revision = navigationRevision,
+        staying = stayingHere(),
         text = name.trim()
       if (!dialog || !text || (dialog.kind !== 'create' && dialog.kind !== 'rename' && dialog.kind !== 'remoteProject'))
         return Promise.resolve(false)
@@ -602,11 +600,11 @@ export function createSidebar(
             const project = await services!.project.create(text, dialog.device)
             if (!active()) return
             app.workspace.acceptProject(project)
-            if (revision === navigationRevision) newChat(project.id)
+            if (staying()) newChat(project.id)
             store.setState({ dialog: null })
           } else if (dialog.kind === 'create') {
             const folder = await services!.files.createProjectDir(text)
-            if (active()) await finishFolder(folder.path, dialog.target, revision)
+            if (active()) await finishFolder(folder.path, dialog.target, staying)
           } else {
             await services!.project.rename(dialog.id, text)
             if (active()) {
