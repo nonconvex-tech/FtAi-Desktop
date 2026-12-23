@@ -20,6 +20,7 @@ import { patchState, state, type Store } from './store.ts'
 import { gitReadTool, routeTool, sourceOffGuard } from './tools.ts'
 import { agentOptions, modelOf } from './models.ts'
 import type { ModelChoice } from './types.ts'
+import { isRunning } from './feed-on.ts'
 
 export const EVAL_TIMEOUT_MS = 120_000
 export const MAX_TIMEOUTS = 3
@@ -63,7 +64,7 @@ export class Evaluator {
 
   /** 有新事件或去向可能变了：没在跑时开始跑，在跑时跑完再来一轮。 */
   kick(): void {
-    if (this.disposed || !state(this.store).settings.active) return
+    if (this.disposed || !isRunning(state(this.store))) return
     if (this.running) { this.again = true; return }
     this.running = true
     void this.loop().catch((error: unknown) => this.home.logger.warn(`superagent: assessment failed: ${String(error)}`)).finally(() => { this.running = false })
@@ -107,11 +108,11 @@ export class Evaluator {
     const triggers = this.store.table('triggers')
     const candidates = await admit(this.store, Date.now(), BATCH_LIMIT)
     this.deps.changed()
-    if (!candidates.length || !state(this.store).settings.active) return false
+    if (!candidates.length || !isRunning(state(this.store))) return false
     const batch = new Set(candidates.map(trigger => trigger.id))
     this.batch = batch
     for (const trigger of candidates) await triggers.put(trigger.id, { ...trigger, status: 'evaluating' })
-    const paused = () => this.batch !== batch || !state(this.store).settings.active || this.disposed
+    const paused = () => this.batch !== batch || !isRunning(state(this.store)) || this.disposed
     const assess = async () => {
       if (paused()) return
       const { agent } = await this.session()

@@ -10,6 +10,7 @@ import type { ManagedPlugin } from "@/services/plugin-manager.service";
 import type { FeatureRow } from "@/stores/react/plugin-management";
 import { FeatureSlot } from "../FeatureSlot";
 import { Button } from "../ui/Button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/Dialog";
 import { Switch } from "../ui/Switch";
 import { InternalUserMark } from "./AccountSettings";
 import { SettingsGroup } from "./SettingsGroup";
@@ -83,6 +84,9 @@ export function managedDescription(plugin: ManagedPlugin, t: Translate, locale: 
  * 第三方插件的开关停用两半，关着时界面一半不在，设置页随之没有；更新、卸载与说明在「插件」Tab，开关下面给一个去那里的入口。
  * 两种行都一样：从这里打开、有功能页的接着打开功能页，用户马上看到它在做什么或要处理的事。
  *
+ * 包里写了停用说明（`disableNotice`，目前只有主动助理）的一方功能不用开关：开着时是红色「停用」按钮，按下先弹确认框（正文就是
+ * 这段说明），关着时是「启用」按钮，按下即开启。停用后入口会消失的功能用它，让用户知道入口去了哪、怎么找回来。
+ *
  * `trailing` 是核心要接在开关卡后面的内容，只在应用自己画整页（插件没有设置页或已停用）时画；插件有设置页时由插件自己摆
  * （电脑操控页的 Chrome 扩展分组：开着时插件经内部 SDK 画在页面最下面，关着时由这里补上）。
  */
@@ -118,12 +122,14 @@ export function FeatureDetail({
       (registration) => (registration.feature.view?.more || registration.feature.view?.renderWhenOff) && shell.features.canOpen(registration),
     ),
     notice = row.kind === "plugin" || row.plugin.enabled ? [] : (localized(row.plugin.enableNotice ?? null, locale()) ?? []),
+    disableNotice = row.kind === "feature" ? localized(row.plugin.disableNotice ?? null, locale()) : undefined,
     internal = registrations.some(({ feature }) => feature.view?.internal || feature.settings?.internal)
       || availability.internalMark(plugin.name);
   // 上一步是这个插件的功能页时退回功能页，其余回到「功能与插件」的列表。
   const back = () => shell.backFromFeatureSettings(registrations.map(({ feature }) => feature.id));
   // 打开之后等列表读到开着再打开功能页（开关失败或离开这一页就作罢）
   const [opening, setOpening] = useState(false);
+  const [confirmingOff, setConfirmingOff] = useState(false);
   useEffect(() => {
     if (!opening || !page || !plugin.enabled) return;
     setOpening(false);
@@ -173,6 +179,65 @@ export function FeatureDetail({
             }
           />
         </>
+      ) : disableNotice ? (
+        <SettingsRow
+          title={t(plugin.enabled ? "settings.features.detail.disable" : "settings.features.detail.enableOff")}
+          description={
+            plugin.enabled
+              ? t("settings.features.detail.disableDescription")
+              : notice.length ? t("settings.features.detail.noticeTitle") : t("settings.features.detail.enableDescription")
+          }
+          action={
+            plugin.enabled ? (
+              <Button
+                variant="destructive"
+                disabled={busy}
+                aria-label={t("settings.features.detail.disableLabel", { name: title })}
+                onClick={() => setConfirmingOff(true)}
+              >
+                {t("settings.features.detail.disableAction")}
+              </Button>
+            ) : (
+              <Button
+                disabled={busy}
+                aria-label={t("settings.features.detail.enableLabel", { name: title })}
+                onClick={() => void toggle(true)}
+              >
+                {t("settings.features.detail.enableAction")}
+              </Button>
+            )
+          }
+        >
+          {notice.length ? (
+            <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs leading-5 text-muted-foreground">
+              {notice.map((point) => (
+                <li key={point}>{point}</li>
+              ))}
+            </ul>
+          ) : null}
+          <Dialog open={confirmingOff} onOpenChange={setConfirmingOff}>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>{t("settings.features.detail.disableConfirmTitle", { name: title })}</DialogTitle>
+                <DialogDescription>{disableNotice}</DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <Button variant="ghost" onClick={() => setConfirmingOff(false)}>
+                  {t("common.cancel")}
+                </Button>
+                <Button
+                  variant="destructive"
+                  onClick={() => {
+                    setConfirmingOff(false);
+                    void toggle(false);
+                  }}
+                >
+                  {t("settings.features.detail.disableAction")}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        </SettingsRow>
       ) : (
         <SettingsRow
           title={t("settings.features.detail.enable")}

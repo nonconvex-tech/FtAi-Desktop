@@ -3,7 +3,7 @@ import { createRuntime, RETRY_DELAYS, ticketSections, visibleTickets, type HostP
 import type { Snapshot, TicketView } from '../src/types.ts'
 
 const view = (id: string, status: TicketView['status']) => ({ id, status }) as TicketView
-const snapshot = (tickets: TicketView[]): Snapshot => ({ tickets, setup: { repos: [], hosts: [], feeds: [], mode: 'observe', active: true, today: { read: 0, picked: 0 }, lookback: false } })
+const snapshot = (tickets: TicketView[]): Snapshot => ({ tickets, setup: { repos: [], hosts: [], feeds: [], mode: 'observe', running: true, today: { read: 0, picked: 0 }, lookback: false } })
 
 describe('界面运行时', () => {
   it('状态流失败先自动重试，都失败了才给手动重试；旧订阅不再覆盖新状态', () => {

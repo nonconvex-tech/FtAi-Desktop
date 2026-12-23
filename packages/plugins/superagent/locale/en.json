@@ -6,6 +6,7 @@
       "It reads only the sources you turn on in its settings, and only passes messages that pass the filters to the model.",
       "It never posts to any source and never pushes branches. Code changes stay in local worktrees.",
       "It starts in observe mode: it only records what it would do, and starts when you click Run."
-    ]
+    ],
+    "disableNotice": "Its entry in the navigation will be hidden and it stops reading sources. Existing items and settings are kept and come back when you turn it on again."
   }
 }

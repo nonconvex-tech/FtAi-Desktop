@@ -1,6 +1,6 @@
 /**
  * 设置页：「工作方式」与「来源」两个分组；来源分组（{@link SourcesGroup}）主动助理首页也用。来源列表只有一种行：名字、一行状态与开关，
- * 先是 Git，再是收件箱的子来源与其他插件经 `ctx.messageFeeds` 注册的来源（{@link listedFeeds}）。Git 与注册的来源默认开着，收件箱的默认关着。
+ * 先是 Git，再是收件箱的子来源与其他插件经 `ctx.messageFeeds` 注册的来源（{@link listedFeeds}）。来源没设过时一律关着，用户打开至少一个才开始干活。
  *
  * - 有选项时（Git 要读的仓库、插件声明的多选项），行里是一行可点的摘要（如「仓库的待办、通知和评论 ›」），点开是同一种选择框
  *   （{@link ChoicesDialog}），勾一项存一次。行上不放「设置」按钮。
@@ -223,16 +223,15 @@ export function useSettingsEditor(runtime: Runtime, messages: MessageScope) {
     void load(0)
     return () => { current = false; clearTimeout(timer) }
   }, [host, attempt])
-  // 模式与总开关在首页有快捷入口（不经这里保存）：按推来的状态跟上，免得这里之后整份保存时把它们改回去
+  // 模式在首页有快捷入口（不经这里保存）：按推来的状态跟上，免得这里之后整份保存时把它改回去
   const pushedMode = snapshot?.setup.mode
-  const pushedActive = snapshot?.setup.active
   useEffect(() => {
     setView(current => {
       if (!current) return current
-      const mode = pushedMode ?? current.settings.mode, active = pushedActive ?? current.settings.active
-      return mode === current.settings.mode && active === current.settings.active ? current : { ...current, settings: { ...current.settings, mode, active } }
+      const mode = pushedMode ?? current.settings.mode
+      return mode === current.settings.mode ? current : { ...current, settings: { ...current.settings, mode } }
     })
-  }, [pushedMode, pushedActive])
+  }, [pushedMode])
   async function save(next: Settings) {
     if (!host || !view) return
     setView({ ...view, settings: next })

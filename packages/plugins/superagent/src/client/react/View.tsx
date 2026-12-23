@@ -9,7 +9,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ComponentPropsW
 import type { MessageScope } from '@ftai/plugin-sdk/features'
 import {
   Button, ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Notice, SearchInput, SegmentedControl,
-  SettingsGroup, Switch, Tooltip, TooltipContent, TooltipTrigger, useFeatureActions, useMessages, useShellNotice,
+  SettingsGroup, Tooltip, TooltipContent, TooltipTrigger, useFeatureActions, useMessages, useShellNotice,
 } from '@ftai/plugin-sdk/app'
 import { SessionChat, SessionStatusMark, SidebarRow, SidebarSectionButton } from '@ftai/plugin-sdk-internal/app'
 import { IconCheck, IconChevronDown, IconCircleCheck, IconDots, IconSettings, IconX } from '@tabler/icons-react'
@@ -99,7 +99,7 @@ function TicketList({ runtime, state, messages }: { runtime: Runtime; state: Bin
       <IconButton label={t('actions.settings')} onClick={() => { actions.openSettings() }}><IconSettings /></IconButton>
     </div>
     <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-      {host && snapshot && !all.length && <p className="px-2.5 py-1.5 text-xs text-muted-foreground">{t(snapshot.setup.active ? 'list.empty' : 'list.off')}</p>}
+      {host && snapshot && !all.length && <p className="px-2.5 py-1.5 text-xs text-muted-foreground">{t(snapshot.setup.running ? 'list.empty' : 'list.off')}</p>}
       {all.length > 0 && searching && SECTIONS.every(section => !sections[section].length) && <p className="px-2.5 py-1.5 text-xs text-muted-foreground">{t('search.empty')}</p>}
       {host && snapshot && SECTIONS.map(section => {
         const items = sections[section]
@@ -245,7 +245,7 @@ function DoneStatus({ ticket, messages }: { ticket: TicketView; messages: Messag
 function ResumeLink({ ticket, host, setup, messages }: { ticket: TicketView; host: HostPort; setup: SetupView | undefined; messages: MessageScope }) {
   const { t } = useMessages(messages)
   const { busy, run } = useTicketActions(ticket, host, messages)
-  const paused = !setup?.active
+  const paused = !setup?.running
   return <button type="button" className="font-medium text-primary hover:underline disabled:pointer-events-none disabled:opacity-50" disabled={busy || paused}
     title={paused ? t('ticket.pauseHint') : undefined} onClick={() => { void run('resume') }}>{t('ticket.resume')}</button>
 }
@@ -273,7 +273,7 @@ function TicketPane({ ticket, host, setup, messages }: { ticket: TicketView; hos
   const { busy, run } = useTicketActions(ticket, host, messages)
   const suggested = ticket.status === 'suggested'
   const queued = ticket.status === 'queued'
-  const paused = !setup?.active
+  const paused = !setup?.running
   // react-chat-workspace 给出对话列宽变量，卡片与底栏和有会话的工单对齐
   return <div className="react-chat-workspace flex min-h-0 flex-1 flex-col">
     <div className="min-h-0 flex-1 overflow-y-auto"><div className="react-chat-content pb-6 pt-2">
@@ -293,9 +293,9 @@ function TicketPane({ ticket, host, setup, messages }: { ticket: TicketView; hos
 }
 
 /**
- * 首页（没选工单时的主列）：标题右边是总开关（默认关，关着什么都不读）；开着且今天读到过消息时多一行统计；模式两段切换，
- * 旁边一句话跟着选中的变；回看卡片；来源列表。模式与来源在总开关关着时照样能调。
- * 回看卡片只在总开关开着、列表里没有没结束的事、并且宿主说该问（打开时已有 24 小时以上没读过来源）时出现，点哪个按钮都消失。
+ * 首页（没选工单时的主列）：标题与说明；开着来源且今天读到过消息时多一行统计；一个来源都没开时（来源默认全关，开了才干活）
+ * 来源列表上方放一张说明来源是什么、怎么打开的提示；模式两段切换，旁边一句话跟着选中的变；回看卡片；来源列表。
+ * 回看卡片只在开着来源、列表里没有没结束的事、并且宿主说该问（打开时已有 24 小时以上没读过来源）时出现，点哪个按钮都消失。
  */
 function Home({ runtime, host, messages }: { runtime: Runtime; host: HostPort; messages: MessageScope }) {
   const { t, n } = useMessages(messages)
@@ -313,22 +313,21 @@ function Home({ runtime, host, messages }: { runtime: Runtime; host: HostPort; m
   return <main className="h-full min-h-0 overflow-y-auto">
     <div className="mx-auto w-full max-w-2xl space-y-6 px-6 py-10">
       <div className="space-y-1">
-        <div className="flex items-center gap-3">
-          <h1 className="min-w-0 flex-1 text-xl font-semibold">{t('page.title')}</h1>
-          <Switch checked={setup.active} aria-label={t('home.switch')} onCheckedChange={on => call(host.setActive(on))} />
-        </div>
+        <h1 className="text-xl font-semibold">{t('page.title')}</h1>
         <p className="text-sm text-muted-foreground">{t('main.description')}</p>
-        {setup.active && setup.today.read > 0 && <p className="text-sm text-muted-foreground">{t('home.stats', { read: n(setup.today.read), picked: n(setup.today.picked) }, setup.today.picked)}</p>}
+        {setup.running && setup.today.read > 0 && <p className="text-sm text-muted-foreground">{t('home.stats', { read: n(setup.today.read), picked: n(setup.today.picked) }, setup.today.picked)}</p>}
       </div>
       <div className="flex flex-wrap items-center gap-3">
         <SegmentedControl label={t('settings.mode')} value={setup.mode} equalWidth options={MODES.map(mode => ({ value: mode, label: t(`settings.modes.${mode}`) }))}
           onValueChange={mode => call(host.setMode(mode))} />
         <p className="min-w-0 flex-1 text-sm text-muted-foreground">{t(`home.modeHints.${setup.mode}`)}</p>
       </div>
-      {setup.active && setup.lookback && !pending && <Notice tone="info" title={t('home.lookbackTitle')} action={<div className="flex gap-2">
+      {setup.running && setup.lookback && !pending && <Notice tone="info" title={t('home.lookbackTitle')} action={<div className="flex gap-2">
         <Button size="sm" onClick={() => call(host.lookback(true))}>{t('home.lookbackGo')}</Button>
         <Button size="sm" variant="outline" onClick={() => call(host.lookback(false))}>{t('home.lookbackSkip')}</Button>
       </div>} />}
+      {/* 一个来源都没开（新用户默认就是这样）时紧挨来源列表放一张说明：来源是什么、开了会怎样、去哪开 */}
+      {!setup.running && <Notice title={t('home.offTitle')}>{t('home.offHint')}</Notice>}
       <SourcesGroup editor={editor} title={t('home.sources')} messages={messages} />
     </div>
   </main>

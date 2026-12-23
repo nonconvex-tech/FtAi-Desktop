@@ -20,11 +20,9 @@ export interface RepoChoice {
 }
 
 export interface Settings {
-  /** 总开关：关着时不读任何来源（不花额度），模式与来源照样能先调好。新用户关着；旧数据没有这一项时按有没有打开过的来源推（见 `store.ts`）。 */
-  active: boolean
   mode: Mode
   repos: RepoChoice[]
-  /** 来源的开关：来源 id → 开着。没有这一项时 Git 与插件注册的来源算开着、收件箱的算关着（见 `isFeedOn`）；注册的来源撤销后这一项留着。 */
+  /** 来源的开关：来源 id → 开着。没有这一项时一律关着（见 `isFeedOn`）；一个都没开时主动助理不干活（`isRunning`）；注册的来源撤销后这一项留着。 */
   feeds: Record<string, boolean>
   /** 来源声明的选项选了什么：来源 id → 选项 key → 勾中的 id。注册的来源撤销后照样留着。 */
   feedOptions: Record<string, Record<string, string[]>>
@@ -201,11 +199,11 @@ export interface SetupView {
   /** 来源与开关：内置的、收件箱的子来源、此刻注册着的，与注册过、现在不在的（`available` 为否，提示先打开提供它的插件）。 */
   feeds: FeedView[]
   mode: Mode
-  /** 总开关（{@link Settings.active}）。 */
-  active: boolean
+  /** 在干活：至少开着一个来源（`isRunning`）。 */
+  running: boolean
   /** 今天（本机时区）读到的消息条数与新开的工单数，给首页的统计。 */
   today: { read: number; picked: number }
-  /** 要不要问用户回看最近 24 小时：打开总开关时已有 24 小时以上没读过来源；用户点了任一按钮后不再问。 */
+  /** 要不要问用户回看最近 24 小时：打开第一个来源时（或开着来源启动时）已有 24 小时以上没读过来源；用户点了任一按钮后不再问。 */
   lookback: boolean
 }
 

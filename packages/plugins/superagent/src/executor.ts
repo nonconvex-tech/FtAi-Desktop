@@ -22,6 +22,7 @@ import { addSubmoduleWorktrees, commitAll, commitSubmodules, currentBranch, isDi
 import { RETRY_MS } from './eval.ts'
 import { doneItems, gitReadTool, handbackTool, outboundGuard, replyOptions, reportTool, sourceOffGuard, switchBaseTool, type ReportInput } from './tools.ts'
 import type { Ticket, TicketStatus, Trigger } from './types.ts'
+import { isRunning } from './feed-on.ts'
 
 /** 工单会话的权限预设：「替我审批」，审批请求交给审查者，后台运行时不停下来等人。 */
 export const TICKET_PRESET = 'guardian'
@@ -54,7 +55,7 @@ export const MAX_RESUME_ATTEMPTS = 5
 const LEFTOVER_COMMIT = 'superagent: uncommitted work when the ticket ended'
 
 /**
- * 启动时发现上次退出时还在跑的工单：记为中断。没自动续过、有会话、总开关开着时自动续一次（不记汇报时间，不发通知）；
+ * 启动时发现上次退出时还在跑的工单：记为中断。没自动续过、有会话、开着来源时自动续一次（不记汇报时间，不发通知）；
  * 否则交给用户（记汇报时间，按卡住了通知），页面给「继续」。
  */
 export function interruptedOnStart(ticket: Ticket, active: boolean, now: number): { auto: boolean; patch: Partial<Ticket> } {
@@ -62,7 +63,7 @@ export function interruptedOnStart(ticket: Ticket, active: boolean, now: number)
   return { auto, patch: { status: 'blocked', interrupted: true, ...auto ? { autoResumed: true } : { reportedAt: now } } }
 }
 
-/** 总开关关着时不接受执行类操作（建议转执行、继续）；`ticketAction` 据此给界面稳定的 `reason`。 */
+/** 一个来源都没开时不接受执行类操作（建议转执行、继续）；`ticketAction` 据此给界面稳定的 `reason`。 */
 export class Paused extends Error {
   constructor() { super('paused') }
 }
@@ -106,7 +107,7 @@ export class Executor {
 
   /** 按记录排下一批：先给有后续事件的工单，再开新工单。 */
   pump(): void {
-    if (this.disposed || !state(this.store).settings.active) return
+    if (this.disposed || !isRunning(state(this.store))) return
     const limit = this.limit
     const tickets = [...this.tickets.entries()].map(([, ticket]) => ticket).sort((a, b) => a.createdAt - b.createdAt)
     // 有会话、有待交付事件的开着的工单（建议还没被接受的不算）
@@ -182,7 +183,7 @@ export class Executor {
       }
       text = followupInput(events)
     }
-    if (this.disposed || !state(this.store).settings.active || !isLive(this.tickets.get(id)!)) return
+    if (this.disposed || !isRunning(state(this.store)) || !isLive(this.tickets.get(id)!)) return
     const delivered = ticket.inbox
     let owned: OwnedAgent
     try {
@@ -199,11 +200,11 @@ export class Executor {
     // 会话开着时 worktree 被删：发消息时宿主会把目录退回项目目录（用户自己的仓库），这里抛出、不发，进卡住了
     await this.enterWorktree(ticket, owned)
     // 建会话或切目录期间暂停：保留队列与待交付消息，再开启时复用已经建好的会话。
-    if (this.disposed || !state(this.store).settings.active || !isLive(this.tickets.get(id)!)) return
+    if (this.disposed || !isRunning(state(this.store)) || !isLive(this.tickets.get(id)!)) return
     const before = ticket.status
     ticket = await this.update(id, current => isLive(current) ? { status: 'running', awaitingBrief: false, inbox: current.inbox.filter(item => !delivered.includes(item)) } : {})
     if (!isLive(ticket)) return
-    if (this.disposed || !state(this.store).settings.active) {
+    if (this.disposed || !isRunning(state(this.store))) {
       await this.update(id, current => current.status === 'running' ? { status: before, awaitingBrief: before === 'queued', inbox: [...delivered, ...current.inbox] } : {})
       return
     }
@@ -340,10 +341,10 @@ export class Executor {
         continue
       }
       if (isLive(ticket) && ticket.sessionId) await this.reattach(ticket.id)
-      // 上次退出时正在跑的：中断的那一轮续不上，记为中断。没自动续过、总开关开着时发一条继续消息自动续一次；
+      // 上次退出时正在跑的：中断的那一轮续不上，记为中断。没自动续过、开着来源时发一条继续消息自动续一次；
       // 续过的再中断（如一跑就让应用退出）不再自动续，免得每次启动都重来，交给用户点「继续」
       if (ticket.status === 'running' && !this.active.has(ticket.id)) {
-        const { auto, patch } = interruptedOnStart(ticket, state(this.store).settings.active, Date.now())
+        const { auto, patch } = interruptedOnStart(ticket, isRunning(state(this.store)), Date.now())
         await this.update(ticket.id, patch)
         if (auto) void this.autoResume(ticket.id)
       }
@@ -377,7 +378,7 @@ export class Executor {
 
   /**
    * 启动时的自动续：同 `reattach`，续不上（模型清单还在加载）隔 `RETRY_MS` 再试，最多 `MAX_RESUME_ATTEMPTS` 次，
-   * 免得唯一的一次自动续白白用掉。工单已不在等续（用户先点了继续、终止了、总开关关了）时不再试；
+   * 免得唯一的一次自动续白白用掉。工单已不在等续（用户先点了继续、终止了、来源全关了）时不再试；
    * 试完还续不上的，补上 `reportedAt` 提醒用户，同没自动续的中断。计时器用单独的键，不和 `reattach` 的互相清掉。
    */
   private async autoResume(id: string, attempt = 1): Promise<void> {
@@ -386,7 +387,7 @@ export class Executor {
       await this.resume(id)
     } catch (error) {
       const ticket = this.tickets.get(id)
-      const waiting = !this.disposed && state(this.store).settings.active && !!ticket && NEEDS_ME.includes(ticket.status) && !!ticket.interrupted && !this.active.has(id) && !this.stalled.has(id)
+      const waiting = !this.disposed && isRunning(state(this.store)) && !!ticket && NEEDS_ME.includes(ticket.status) && !!ticket.interrupted && !this.active.has(id) && !this.stalled.has(id)
       if (!waiting) return
       const giveUp = attempt >= MAX_RESUME_ATTEMPTS
       this.home.logger.warn(`superagent: auto resume ticket ${id} failed (attempt ${String(attempt)}), ${giveUp ? 'leaving it to the user' : 'retry later'}: ${String(error)}`)
@@ -403,7 +404,7 @@ export class Executor {
 
   /** 建议 → 执行；忽略建议（记为已终止）。 */
   async accept(id: string): Promise<void> {
-    if (!state(this.store).settings.active) throw new Paused()
+    if (!isRunning(state(this.store))) throw new Paused()
     await this.transition(id, ['suggested'], { status: 'queued' })
   }
 
@@ -412,7 +413,7 @@ export class Executor {
    * 只对中断了的工单，暂停时不发。
    */
   async resume(id: string): Promise<void> {
-    if (!state(this.store).settings.active) throw new Paused()
+    if (!isRunning(state(this.store))) throw new Paused()
     const ticket = this.tickets.get(id)
     if (!ticket || !NEEDS_ME.includes(ticket.status) || !ticket.interrupted || !ticket.sessionId || this.active.has(id) || this.stalled.has(id)) throw new Error(`ticket ${id} cannot resume`)
     const owned = await this.session(ticket)

@@ -5,7 +5,7 @@ export default {
   list: {
     sections: { needsMe: '等你确认', running: '处理中', ended: '已完成' },
     empty: '还没有要你处理的事',
-    off: '还没开启',
+    off: '打开一个来源后开始工作',
   },
   status: {
     queued: '排队中',
@@ -23,7 +23,8 @@ export default {
     description: '关注你的消息和项目，挑出需要你处理的事。',
   },
   home: {
-    switch: '开启主动助理',
+    offTitle: '打开来源以开始使用',
+    offHint: '主动助理会从你打开的来源中读取消息。在下方打开要关注的来源，或点击「添加来源」，通过对话接入新的消息来源。',
     stats: '今天看了 {read} 条消息，筛出 {picked} 件事',
     modeHints: {
       observe: '发现要处理的事先告诉你，你点「执行」后才动手。',
@@ -47,7 +48,7 @@ export default {
     recommended: '推荐',
     optionsLabel: '回复选项',
     accept: '执行',
-    pauseHint: '主动助理已关闭，打开开关后可以继续。',
+    pauseHint: '来源都关着，打开一个来源后可以继续。',
     dismiss: '不用了',
     terminate: '结束',
     restore: '恢复',

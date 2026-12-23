@@ -5,7 +5,7 @@ export default {
   list: {
     sections: { needsMe: 'Needs you', running: 'In progress', ended: 'Done' },
     empty: 'Nothing needs you yet',
-    off: 'Not turned on',
+    off: 'Turn on a source to get started',
   },
   status: {
     queued: 'Queued',
@@ -23,7 +23,8 @@ export default {
     description: 'Watches your messages and projects and picks out what needs you.',
   },
   home: {
-    switch: 'Turn on the Proactive Assistant',
+    offTitle: 'Turn on a source to get started',
+    offHint: 'The assistant reads messages from the sources you turn on. Turn on the sources to watch below, or click Add source to connect a new message source in a chat.',
     stats: 'Read {read} messages today and picked out {picked} thing | Read {read} messages today and picked out {picked} things',
     modeHints: {
       observe: 'Tells you what needs doing and starts only after you click Run.',
@@ -47,7 +48,7 @@ export default {
     recommended: 'Recommended',
     optionsLabel: 'Reply options',
     accept: 'Run',
-    pauseHint: 'The Proactive Assistant is off. Turn it on to continue.',
+    pauseHint: 'All sources are off. Turn one on to continue.',
     dismiss: 'Not needed',
     terminate: 'End',
     restore: 'Restore',

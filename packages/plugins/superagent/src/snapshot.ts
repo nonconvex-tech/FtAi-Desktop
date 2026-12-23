@@ -4,6 +4,7 @@ import { isLive } from './routing.ts'
 import { parseThread } from './sources/hosting.ts'
 import { state, type Store } from './store.ts'
 import type { FeedView, GitHostView, Snapshot, TicketView } from './types.ts'
+import { isRunning } from './feed-on.ts'
 
 /** 已结束的工单在页面上最多带几个。 */
 const ENDED_SHOWN = 50
@@ -31,13 +32,13 @@ export function snapshot(store: Store, hosts: GitHostView[], feeds: FeedView[], 
     } : null
     return { ...ticket, origin: head ? { source: head.source, author: head.author, title: head.title, at: head.at, url: head.url, kind: head.kind, text: head.text.slice(0, ORIGIN_TEXT_MAX), git } : null }
   })
-  const { settings, lookbackOffer } = state(store)
+  const current = state(store), { settings, lookbackOffer } = current
   // 首页统计：今天读到的消息（按事件时间）与新开的工单
   const today = startOfDay(now)
   let read = 0
   for (const [, trigger] of triggers.entries()) if (trigger.at >= today) read++
   const picked = all.filter(ticket => ticket.createdAt >= today).length
   return { tickets,
-    setup: { repos: settings.repos.map(repo => basename(repo.path)), hosts, mode: settings.mode, feeds, active: settings.active, today: { read, picked }, lookback: lookbackOffer },
+    setup: { repos: settings.repos.map(repo => basename(repo.path)), hosts, mode: settings.mode, feeds, running: isRunning(current), today: { read, picked }, lookback: lookbackOffer },
   }
 }

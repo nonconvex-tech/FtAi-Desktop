@@ -18,7 +18,11 @@ const ticket = (id: string, extra: Partial<Ticket> = {}): Ticket => ({
 })
 async function seed(store: Store, triggers: Trigger[], tickets: Ticket[] = []) {
   // 事件的来源都打开：关掉的来源的事件准入时记为无需处理
-  await patchState(store, current => ({ settings: { ...current.settings, active: true, feeds: Object.fromEntries(triggers.map(item => [item.source, true])) } }))
+  await patchState(store, current => ({
+    settings: { ...current.settings, feeds: Object.fromEntries(triggers.map(item => [item.source, true])) },
+    // 事件的来源当作插件注册过的来源，开着才算在干活
+    knownFeeds: { ...current.knownFeeds, ...Object.fromEntries(triggers.map(item => [item.source, { name: item.source, provider: null }])) },
+  }))
   for (const item of triggers) await store.table('triggers').put(item.id, item)
   for (const item of tickets) await store.table('tickets').put(item.id, item)
 }
@@ -98,7 +102,7 @@ describe('本地准入', () => {
 describe('记录去向', () => {
   const batch = (...ids: string[]) => new Set(ids)
   /** 用例里事件的来源（默认 chat）都开着。 */
-  const ON = { ...DEFAULT_SETTINGS, active: true, feeds: { chat: true } }
+  const ON = { ...DEFAULT_SETTINGS, feeds: { chat: true } }
   it('开工单没给仓库时按 Git 事件的远程补上；给了的以它为准，聊天消息不补', async () => {
     const repo = mkdtempSync(join(tmpdir(), 'superagent-route-'))
     mkdirSync(join(repo, '.git'))
@@ -116,10 +120,10 @@ describe('记录去向', () => {
     expect(store.table('tickets').get(results[0]!.ticket_id!)).toMatchObject({ repo: '/unchecked' })
   })
 
-  it('暂停后不接收在途评估的开单与跟进，待评估消息保留到重新开启', async () => {
+  it('来源全关（暂停）后不接收在途评估的开单与跟进，待评估消息保留到重新开启', async () => {
     const store = memoryStore()
     await seed(store, [trigger('a', { status: 'evaluating' }), trigger('b', { status: 'evaluating' }), trigger('c')], [ticket('t1')])
-    await patchState(store, { settings: { ...ON, active: false } })
+    await patchState(store, { settings: { ...ON, feeds: {} } })
     const results = await applyRoute(store, { ...ON, mode: 'auto' }, batch('a', 'b'), [
       { trigger_id: 'a', kind: 'accept', reason: '', title: 'A', uses: 'repo' },
       { trigger_id: 'b', kind: 'attach', reason: '', ticket_id: 't1' },
@@ -164,7 +168,8 @@ describe('记录去向', () => {
   it('评估这一批时来源被关掉：不开工单、不转进工单，记为忽略', async () => {
     const store = memoryStore()
     await seed(store, [trigger('a', { status: 'evaluating' }), trigger('b', { status: 'evaluating', thread: 'chat:c2' })], [ticket('t1')])
-    const results = await applyRoute(store, { ...ON, feeds: { chat: false } }, batch('a', 'b'), [
+    // 还开着别的来源：只是单独关掉 chat，不是全关（全关是暂停，事件留着）
+    const results = await applyRoute(store, { ...ON, feeds: { chat: false, git: true } }, batch('a', 'b'), [
       { trigger_id: 'a', kind: 'accept', reason: '', title: 'A', uses: 'repo' },
       { trigger_id: 'b', kind: 'attach', reason: '', ticket_id: 't1' },
     ], 5)

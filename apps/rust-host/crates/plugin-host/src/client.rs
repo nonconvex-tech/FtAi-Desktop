@@ -58,6 +58,9 @@ pub struct PluginUi {
     /// 开启前要用户确认的几条说明（`meta.enableNotice`，字符串数组）：在「功能与插件」页打开它时由应用弹出，确认了才启用。
     /// 关着的插件没有加载界面一半，说明只能写在包里。
     pub enable_notice: Option<BTreeMap<String, Vec<String>>>,
+    /// 停用前确认框的正文（`meta.disableNotice`，字符串）：有它的一方功能在「功能与插件」页用红色「停用」按钮并先确认，
+    /// 没有的照旧是开关。写在包里是为了和开启说明同处，文案随插件走。
+    pub disable_notice: Option<BTreeMap<String, String>>,
 }
 
 impl PluginUi {
@@ -67,6 +70,7 @@ impl PluginUi {
         let mut description = BTreeMap::new();
         let mut data_label = BTreeMap::new();
         let mut enable_notice = BTreeMap::new();
+        let mut disable_notice = BTreeMap::new();
         if let Ok(entries) = std::fs::read_dir(dir.join("locale")) {
             for entry in entries.flatten() {
                 let path = entry.path();
@@ -93,6 +97,9 @@ impl PluginUi {
                 if let Some(text) = meta.get("data").and_then(Value::as_str) {
                     data_label.insert(lang.clone(), text.to_owned());
                 }
+                if let Some(text) = meta.get("disableNotice").and_then(Value::as_str) {
+                    disable_notice.insert(lang.clone(), text.to_owned());
+                }
                 // 只认非空的字符串数组，写错了当没有：宁可不弹，也不弹出空的确认框
                 let points: Option<Vec<String>> = meta
                     .get("enableNotice")
@@ -114,6 +121,7 @@ impl PluginUi {
             description: (!description.is_empty()).then_some(description),
             data_label: (!data_label.is_empty()).then_some(data_label),
             enable_notice: (!enable_notice.is_empty()).then_some(enable_notice),
+            disable_notice: (!disable_notice.is_empty()).then_some(disable_notice),
         })
     }
 }
@@ -426,7 +434,7 @@ mod tests {
         std::fs::create_dir_all(dir.path().join("locale")).unwrap();
         std::fs::write(
             dir.path().join("locale/zh-CN.json"),
-            r#"{ "meta": { "title": "自选", "description": "看行情", "enableNotice": ["只读", "存在本机"] } }"#,
+            r#"{ "meta": { "title": "自选", "description": "看行情", "enableNotice": ["只读", "存在本机"], "disableNotice": "停了就不看" } }"#,
         )
         .unwrap();
         std::fs::write(
@@ -455,6 +463,10 @@ mod tests {
                 "zh-cn".into(),
                 vec!["只读".to_owned(), "存在本机".to_owned()]
             )]))
+        );
+        assert_eq!(
+            ui.disable_notice,
+            Some(BTreeMap::from([("zh-cn".into(), "停了就不看".into())]))
         );
         assert_eq!(ui.client.unwrap().entry, dir.path().join("./lib/client.js"));
         // 没有 locale 目录时没有显示信息

@@ -7,6 +7,7 @@ import { isFeedOn } from './settings.ts'
 import { patchState, state, type Store } from './store.ts'
 import { shortList } from './tools.ts'
 import type { EndedRecord, Settings, Ticket, TicketStatus, Trigger } from './types.ts'
+import { isRunning } from './feed-on.ts'
 
 /** 已结束：都归档会话，用户可以在页面上恢复（`Executor.restore`）。 */
 export const ENDED: readonly TicketStatus[] = ['done', 'dropped', 'dismissed']
@@ -87,7 +88,7 @@ export async function attach(store: Store, trigger: Trigger, ticketId: string, n
 export async function admit(store: Store, now: number, limit = Infinity): Promise<Trigger[]> {
   const triggers = store.table('triggers')
   const { settings } = state(store)
-  if (!settings.active) return []
+  if (!isRunning(state(store))) return []
   const pending: Trigger[] = []
   for (const [, trigger] of triggers.entries()) {
     if (trigger.status !== 'pending') continue
@@ -99,7 +100,7 @@ export async function admit(store: Store, now: number, limit = Infinity): Promis
   // 线程 → 候选（按时间先后，pending 已排序）
   const threads = new Map<string, Trigger[]>()
   for (const trigger of pending) {
-    if (!state(store).settings.active) return []
+    if (!isRunning(state(store))) return []
     const owner = trigger.threadIsTask ? tickets.find(ticket => ticket.threads.includes(trigger.thread) && !trigger.rejectedBy.includes(ticket.id)) : undefined
     // 落在建议上的后续消息先交给评估：评估把它挂回这条建议时一并重写开场白与打算（`applyRoute`）。
     // 线程已结束（Issue / MR 关闭或合并）的除外：建议还没开会话，没有模型能去核实，原来的请求已经结束，直接记为无需处理（不发通知）
@@ -182,8 +183,8 @@ export async function applyRoute(store: Store, settings: Settings, batch: Readon
     const head = { trigger_id: decision.trigger_id, kind: decision.kind }
     const trigger = open(decision.trigger_id)
     if (!trigger) { results.push({ ...head, refused: 'not a candidate of this batch, or already decided' }); continue }
-    // 总开关暂停与单独关闭来源不同：保留未决事件，重新开启后再评估。
-    if (!settings.active || !state(store).settings.active) {
+    // 来源全关（暂停）与单独关闭来源不同：保留未决事件，重新开启后再评估。
+    if (!isRunning({ settings, knownFeeds: state(store).knownFeeds }) || !isRunning(state(store))) {
       results.push({ ...head, refused: 'paused' })
       continue
     }
@@ -224,8 +225,8 @@ export async function applyRoute(store: Store, settings: Settings, batch: Readon
     if (decision.repo && !repos.some(repo => repo.path === decision.repo)) { results.push({ ...head, refused: 'repo is not one of the listed repositories' }); continue }
     const members = [trigger, ...(decision.also_trigger_ids ?? []).filter(id => id !== trigger.id).map(open).filter((item): item is Trigger => item !== undefined)]
     const repo = decision.repo ?? await repoOfThread(repos, trigger.thread)
-    // 解析仓库会让出执行权，落单前再确认总开关。
-    if (!state(store).settings.active) {
+    // 解析仓库会让出执行权，落单前再确认还开着来源。
+    if (!isRunning(state(store))) {
       results.push({ ...head, refused: 'paused' })
       continue
     }

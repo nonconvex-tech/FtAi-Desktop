@@ -2,8 +2,8 @@
  * 主动助理（服务 `ctx.ftaiSuperagent`，remote 命名空间 `ftaiSuperagent`；另提供 `ctx.messageFeeds`）：盯着 Git、收件箱与别的插件注册的消息来源，发现需要用户处理的事，
  * 先在本地做完能做的，再在桌面端汇报。另注册配置来源的工具与 Skill（`source-tools.ts`），用户在对话里接入、开关来源。产品约束
  *
- * - 常驻的一方功能（宿主清单里 `resident`）：功能开关就是这个宿主一半加不加载，关着时不读来源、不调模型、不跑会话，
- *   界面一半的页面与设置照常（设置要开着才能改，关着时设置页只给开关与说明）。
+ * - 一方功能、不常驻：用户在「功能与插件」停用后两半都不加载，入口、页面与设置一起消失，数据留着，重新启用后照旧。
+ * - 开着时也要用户打开至少一个来源才干活（`isRunning`）：来源默认全关，一个都没开时不读来源、不调模型、不派发排队的事。
  * - 数据在插件自己的存储域里（`store.ts`），外部动作先写记录再执行。
  * @module @ftai/plugin-superagent
  */
@@ -27,6 +27,7 @@ import { validateSettings } from './settings.ts'
 import { DOMAIN, patchState, state, type Store } from './store.ts'
 import { snapshot } from './snapshot.ts'
 import { UI_LOCALES, type DefaultModels, type FeedChoice, type FeedView, type Mode, type GitHostView, type ModelChoice, type ModelOption, type RepoCandidate, type Settings, type SettingsView, type Snapshot, type TicketAction, type Trigger, type UiLocale } from './types.ts'
+import { isRunning } from './feed-on.ts'
 
 export type * from './types.ts'
 
@@ -113,7 +114,7 @@ export class Superagent extends TypertRemoteService {
       const timer = setInterval(() => { this.feeds.tick(); void this.heartbeat() }, FEED_POLL_MS)
       return () => clearInterval(timer)
     }, 'superagent: feed poll')
-    // 启动时总开关开着：上次读来源已是 24 小时以前（应用很久没开）时问一句回看
+    // 启动时开着来源：上次读来源已是 24 小时以前（应用很久没开）时问一句回看
     void this.store.then(store => this.offerLookback(store)).catch(() => {})
     // Git：检查中发现令牌失效会丢掉缓存的连接，每轮之后重算连接状态（第一轮也给页面一份初始状态）
     const git = this.git
@@ -358,20 +359,20 @@ export class Superagent extends TypertRemoteService {
     await this.saveSettings({ ...settings, feedOptions: { ...settings.feedOptions, [id]: { ...settings.feedOptions[id], [key]: unique } } })
   }
 
-  /** 总开关开着时每轮记下读来源的时间，给「要不要问回看」用。 */
+  /** 开着来源时每轮记下读来源的时间，给「要不要问回看」用。 */
   private async heartbeat(): Promise<void> {
     const store = await this.store
-    if (state(store).settings.active) await patchState(store, { lastPollAt: Date.now() })
+    if (isRunning(state(store))) await patchState(store, { lastPollAt: Date.now() })
     if (await purgeEnded(store, Date.now())) this.changed()
   }
 
   /**
-   * 总开关开着、上次读来源已是 {@link LOOKBACK_MS} 以前（或从没读过）、列表里没有没结束的事时，首页问一句要不要回看。
+   * 开着来源、上次读来源已是 {@link LOOKBACK_MS} 以前（或从没读过）、列表里没有没结束的事时，首页问一句要不要回看。
    * 三条都按这一刻算：有没结束的事时不问，之后那些事结束了也不再冒出来。
    */
   private async offerLookback(store: Store): Promise<void> {
-    const { settings, lastPollAt } = state(store)
-    if (!settings.active || (lastPollAt !== null && Date.now() - lastPollAt < LOOKBACK_MS)) return
+    const { lastPollAt } = state(store)
+    if (!isRunning(state(store)) || (lastPollAt !== null && Date.now() - lastPollAt < LOOKBACK_MS)) return
     if (liveTickets(store).length) return
     await patchState(store, { lookbackOffer: true, lastPollAt: Date.now() })
     this.changed()
@@ -385,26 +386,24 @@ export class Superagent extends TypertRemoteService {
     const store = await this.store
     await patchState(store, { lookbackOffer: false })
     this.changed()
-    if (go && state(store).settings.active) await this.feeds.rewind(Date.now() - LOOKBACK_MS)
+    if (go && isRunning(state(store))) await this.feeds.rewind(Date.now() - LOOKBACK_MS)
   }
 
-  /** 只改总开关：首页右上角的开关用。从关到开时立刻读一轮，并按 {@link offerLookback} 决定要不要问回看。 */
-  @Remote
-  async setActive(on: boolean): Promise<void> {
-    if (typeof on !== 'boolean') return
-    const store = await this.store
-    if (state(store).settings.active === on) return
-    await patchState(store, current => ({ settings: { ...current.settings, active: on } }))
-    this.changed()
+  /**
+   * 开着的来源从无到有、从有到无：取代原来的总开关。关掉最后一个来源等于暂停（取消本轮评估，排队的留着）；
+   * 打开第一个来源时接着评估暂停前留下的候选，并按 {@link offerLookback} 决定要不要问回看。读一轮由调用方触发。
+   */
+  private async runningChanged(store: Store, was: boolean): Promise<void> {
+    const now = isRunning(state(store))
+    if (now === was) return
     const evaluator = await this.evaluator
-    if (!on) {
+    if (!now) {
       evaluator.pause()
       return
     }
     // 即使这次没有读到新消息，也要继续评估暂停前留下的候选。
     evaluator.kick()
     await this.offerLookback(store)
-    this.feeds.tick()
   }
 
   /**
@@ -543,12 +542,10 @@ export class Superagent extends TypertRemoteService {
     const settings = validateSettings(input)
     const prints = await this.fingerprints()
     const store = await this.store
-    // 总开关只由 setActive 写入。保存来源可能晚于关闭操作完成，不能拿旧表单重新开启。
-    await patchState(store, current => {
-      settings.active = current.settings.active
-      return { settings, approvedCommands: this.approvals(prints, current.approvedCommands, current.settings, settings) }
-    })
+    const was = isRunning(state(store))
+    await patchState(store, current => ({ settings, approvedCommands: this.approvals(prints, current.approvedCommands, current.settings, settings) }))
     this.changed()
+    await this.runningChanged(store, was)
     // 刚打开的来源立刻读一轮（关着的跳过）
     this.feeds.tick()
     // 刚关掉的来源：积压的待评估事件立刻记为忽略，不等下一条新事件

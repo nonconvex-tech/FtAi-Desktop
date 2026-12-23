@@ -10,11 +10,11 @@ import { GitFeed, type GitCursor } from '../src/sources/git-feed.ts'
 import { patchState, state, type Store } from '../src/store.ts'
 import { memoryStore } from './memory-store.ts'
 
-/** 总开关与来源开关都开着的存储（新用户总开关关着，关着时一个来源也不读）。 */
+/** 来源开关都开着的存储（来源默认全关，关着的不读）。 */
 function feedStore(): Store {
   const store = memoryStore()
   const value = store.global.get()
-  void store.global.set({ ...value, settings: { ...value.settings, active: true, feeds: { git: true, chat: true, mail: true } } })
+  void store.global.set({ ...value, settings: { ...value.settings, feeds: { git: true, chat: true, mail: true } } })
   return store
 }
 
@@ -195,7 +195,7 @@ describe('来源调度', () => {
 })
 
 describe('来源开关', () => {
-  it('总开关关着时一个来源也不读；打开后没设过的注册来源算开着，收件箱算关着；关掉的来源不读', async () => {
+  it('没设过的来源（注册来源与收件箱）一律不读；打开的读，关掉的不读', async () => {
     const store = memoryStore()
     const feeds = new Feeds(ctx(), Promise.resolve(store), () => {})
     // 读一轮游标加一：看游标就知道读没读，不数调用次数
@@ -204,7 +204,7 @@ describe('来源开关', () => {
     feeds.add({ id: 'inbox-mail', name: 'Mail', threadIsTask: false, poll }, true)
     const read = async (...ids: string[]) => { await Promise.all(ids.map(id => feeds.poll(id))); return [state(store).cursors.chat, state(store).cursors['inbox-mail']] }
     expect(await read('chat', 'inbox-mail')).toEqual([undefined, undefined])
-    await patchState(store, current => ({ settings: { ...current.settings, active: true } }))
+    await patchState(store, current => ({ settings: { ...current.settings, feeds: { chat: true } } }))
     expect(await read('chat', 'inbox-mail')).toEqual([1, undefined])
     await patchState(store, current => ({ settings: { ...current.settings, feeds: { chat: false } } }))
     expect(await read('chat')).toEqual([1, undefined])

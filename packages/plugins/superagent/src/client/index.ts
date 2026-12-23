@@ -69,7 +69,6 @@ export function apply(ctx: Context) {
       clearGitToken: gitHost => unwrap(host.clearGitToken(gitHost)),
       ticketAction: (id, action) => unwrap(host.ticketAction(id, action)),
       ticketAnswer: (id, index) => unwrap(host.ticketAnswer(id, index)),
-      setActive: on => unwrap(host.setActive(on)),
       lookback: go => unwrap(host.lookback(go)),
       feedChoices: (feed, key) => unwrap(host.feedChoices(feed, key)),
       watch(update, failed) {

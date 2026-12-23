@@ -3,7 +3,6 @@ import { RemoteError } from '@ftai/plugin-sdk/host'
 import type { ModelChoice, RepoChoice, Settings } from './types.ts'
 
 export const DEFAULT_SETTINGS: Settings = {
-  active: false,
   mode: 'observe',
   repos: [],
   feeds: {},
@@ -61,10 +60,8 @@ export function validateSettings(input: unknown): Settings {
     // 旧版本存过的 prepare 字段直接丢掉
     return { path: text(repo.path, `repos.${index}.path`, 4096) }
   })
-  // 只取认得的字段：旧版本存过的 rules、concurrency、gitlabPollMinutes（已不给用户改）随这一次保存丢掉
-  if (typeof value.active !== 'boolean') invalid('active')
+  // 只取认得的字段：旧版本存过的 rules、concurrency、gitlabPollMinutes（已不给用户改）与总开关 active 随这一次保存丢掉
   return {
-    active: value.active as boolean,
     mode,
     repos: repos.filter((repo, index) => repos.findIndex(other => other.path === repo.path) === index),
     feeds: feeds(value.feeds),
@@ -74,4 +71,4 @@ export function validateSettings(input: unknown): Settings {
   }
 }
 
-export { isFeedOn } from './feed-on.ts'
+export { isFeedOn, isRunning } from './feed-on.ts'

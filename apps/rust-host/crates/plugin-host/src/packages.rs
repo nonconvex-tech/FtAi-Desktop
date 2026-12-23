@@ -690,6 +690,9 @@ struct PluginItem {
     /// 开启前要用户确认的说明（`meta.enableNotice`），按小写的语言 id；包里没有时不给。
     #[serde(skip_serializing_if = "Option::is_none")]
     enable_notice: Option<std::collections::BTreeMap<String, Vec<String>>>,
+    /// 停用前确认框的正文（`meta.disableNotice`），按小写的语言 id；包里没有时不给，停用照旧是开关。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    disable_notice: Option<std::collections::BTreeMap<String, String>>,
     /// 插件声明的能力，详情页列出；契约早于 2.3.0、不用声明的插件不给（详情页标「未声明能力」）。
     #[serde(skip_serializing_if = "Option::is_none")]
     capabilities: Option<ftai_ext::Capabilities>,
@@ -725,6 +728,7 @@ fn list(service: &TsPlugins, packages: &Packages) -> Vec<PluginItem> {
             description: plugin.ui.description,
             data_label: plugin.ui.data_label,
             enable_notice: plugin.ui.enable_notice,
+            disable_notice: plugin.ui.disable_notice,
             capabilities: plugin.capabilities,
         })
         .collect();
@@ -742,6 +746,7 @@ fn list(service: &TsPlugins, packages: &Packages) -> Vec<PluginItem> {
                 description: None,
                 data_label: None,
                 enable_notice: None,
+                disable_notice: None,
                 capabilities: None,
                 dev: developing.contains(&skipped.name),
             });
