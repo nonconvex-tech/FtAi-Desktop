@@ -104,7 +104,7 @@ export const SCRIPT_MAX_BYTES = INBOX_MAX_BYTES
 const INTERVAL_DEFAULT = 5
 const INTERVAL_MAX = 24 * 60
 const NAME_MAX = 64
-const COMMAND_MAX = 2000
+export const COMMAND_MAX = 2000
 /** 来源说明最长多少字（产品约束）：给用户看的一两句，写长了截断。 */
 const DESCRIPTION_MAX = 120
 

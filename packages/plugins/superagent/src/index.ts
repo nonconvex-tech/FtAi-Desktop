@@ -18,7 +18,7 @@ import { defaultModel } from './models.ts'
 import { FEED_POLL_MS, Feeds, MessageFeeds } from './feeds.ts'
 import { HostError } from './sources/hosting.ts'
 import { ANY_HOST, GitFeed } from './sources/git-feed.ts'
-import { clipDescription, INBOX_FILE, INBOX_MAX_BYTES, inboxFeed, INBOX_PREFIX, readSourceConfig, runFetch, SOURCE_FILE, SUB_FOLDER, subFolders, subSourceFeed, watchInbox, type SubSourceConfig } from './sources/inbox.ts'
+import { clipDescription, COMMAND_MAX, INBOX_FILE, INBOX_MAX_BYTES, inboxFeed, INBOX_PREFIX, readSourceConfig, runFetch, SOURCE_FILE, SUB_FOLDER, subFolders, subSourceFeed, watchInbox, type SubSourceConfig } from './sources/inbox.ts'
 import { SOURCES_SKILL, sourceTools, type Confirmed, type InboxSourceInput, type InboxSourceResult, type SourceInfo, type SourceOptionInfo, type SourceTokenInput, type TrialResult } from './source-tools.ts'
 import { SourceTokens } from './source-tokens.ts'
 import { existsSync } from 'node:fs'
@@ -389,6 +389,8 @@ export class Superagent extends TypertRemoteService {
   private async saveInbox(input: InboxSourceInput): Promise<InboxSourceResult> {
     const { folder } = input
     if (!SUB_FOLDER.test(folder) || folder === 'done') throw new Error('folder must be 1 to 58 lowercase letters, digits, - or _, start with a letter or digit, and not be "done"')
+    // 超长的命令读配置时会被当成没有：在写之前拒绝，不能报成功却从不执行
+    if ((input.command?.length ?? 0) > COMMAND_MAX) throw new Error(`command must be at most ${COMMAND_MAX} characters; put the logic in a script file and run that`)
     const files: [string, string][] = []
     for (const [name, content] of Object.entries(input.files ?? {})) {
       if (typeof content !== 'string') throw new Error(`content of ${name} must be a string`)
@@ -456,26 +458,29 @@ export class Superagent extends TypertRemoteService {
 
   /** 工具整份换掉一个选项的已选值，与设置页走同一份保存；新加的值要在候选里（已选的照样能留着）。 */
   private async setSourceOption(id: string, key: string, values: string[]): Promise<void> {
-    const { settings } = state(await this.store)
+    const store = await this.store
+    // 每次现读：取候选要等，期间用户可能关掉了来源，拿等之前的整份设置写回去会把它又打开
+    const settings = () => state(store).settings
     const unique = [...new Set(values)]
     if (id === 'git') {
       if (key !== 'repos') throw new Error('git has one option: repos')
       const usable = new Set((await this.usableRepos()).map(repo => repo.path))
-      const kept = new Set(settings.repos.map(repo => repo.path))
+      const kept = new Set(settings().repos.map(repo => repo.path))
       const bad = unique.filter(path => !usable.has(path) && !kept.has(path))
       if (bad.length) throw new Error(`not a repository that can be watched: ${bad.join(', ')}; pick ids from superagent_source_options`)
-      await this.saveSettings({ ...settings, repos: unique.map(path => ({ path })) })
+      await this.saveSettings({ ...settings(), repos: unique.map(path => ({ path })) })
       return
     }
-    const feed = this.feeds.list(await this.store).find(item => item.id === id)
+    const feed = this.feeds.list(store).find(item => item.id === id)
     if (!feed?.available) throw new Error(`no available source with id ${id}; list them with superagent_sources`)
     if (!feed.options.some(item => item.key === key)) throw new Error(`source ${id} has no option ${key}`)
     const choices = await this.feeds.choices(id, key, AbortSignal.timeout(30_000))
     if (!choices) throw new Error(`could not read the choices of ${id}.${key}; try again later`)
-    const allowed = new Set([...choices.map(choice => choice.id), ...settings.feedOptions[id]?.[key] ?? []])
+    const allowed = new Set([...choices.map(choice => choice.id), ...settings().feedOptions[id]?.[key] ?? []])
     const bad = unique.filter(value => !allowed.has(value))
     if (bad.length) throw new Error(`not a choice of ${id}.${key}: ${bad.join(', ')}; pick ids from superagent_source_options`)
-    await this.saveSettings({ ...settings, feedOptions: { ...settings.feedOptions, [id]: { ...settings.feedOptions[id], [key]: unique } } })
+    const latest = settings()
+    await this.saveSettings({ ...latest, feedOptions: { ...latest.feedOptions, [id]: { ...latest.feedOptions[id], [key]: unique } } })
   }
 
   /** 开着来源时每轮记下读来源的时间，给「要不要问回看」用。 */
