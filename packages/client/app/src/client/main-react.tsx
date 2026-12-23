@@ -71,6 +71,7 @@ import {
 import { scheduleService } from '@/services/schedule.service'
 import { releaseChromeGroup } from '@/services/chrome-group-release'
 import { fileViewerService } from '@/services/file-viewer.service'
+import { updaterService } from '@/services/updater.service'
 import { resolveExternalResourceTarget, openExternalResource, revealInFolder, openInSystemBrowser } from '@/services/external-link.service'
 import { turnChangesService } from '@/services/turn-changes.service'
 import { listWebOpenTargets, openWebResourceWith, resolveBuiltInBrowserUrl } from '@/services/web-open.service'
@@ -192,6 +193,15 @@ export function createAppRenderer(platform: FeaturePlatform) {
       }
       window.addEventListener('beforeunload', flushUnsaved)
       lifetime.add(() => window.removeEventListener('beforeunload', flushUnsaved))
+      // 空闲静默更新会重启应用：有没保存的文件改动时让主进程先等着
+      const files = application.workbench?.files
+      if (files) {
+        const report = ({ unsaved }: { unsaved: boolean }) => {
+          void updaterService.setUnsavedFiles(unsaved).catch(error => logger.warn('[react] unsaved files report failed', error))
+        }
+        report(files.store.getState())
+        lifetime.add(files.store.subscribe(report))
+      }
       const features = createFeatureHost(platform.registry, application)
       lifetime.add(() => features.dispose())
       const shell = createShell(application, features, () => windowChromeService.close(), { window: windowChromeService, git: gitService, layoutPreferences: layoutPreferencesService, panelPreferences: panelPreferencesService, sidebar: { project: projectService, files: workspaceFilesService, homeDirectory: () => appService.getHomeDirectory(), chooseDirectory: title => dialogService.chooseDirectory(title), reveal: revealInFolder, schedules: scheduleService, git: gitService }, tips: { features: FEATURE_TIPS, persistence: persistenceService, version: __APP_VERSION__ }, tracking: trackingService })

@@ -12,6 +12,8 @@ const networkCostManager = new NetworkCostManager();
 export interface UpdaterIpcHooks {
   /** 查询 Rust 宿主活跃状态，用于更新前的任务保护。 */
   getHostWorkStatus?: () => Promise<UpdaterHostWorkStatus>;
+  /** 页面里有没有没保存的文件改动，供空闲静默重启判断。 */
+  setUnsavedFiles?: (unsaved: boolean) => void;
   /** 查询静默更新失败状态，用于跳过延迟直接提示重试。 */
   getStealthStatus?: () => UpdaterStealthStatus;
 }
@@ -50,6 +52,8 @@ export function registerUpdaterIpc(
     });
     return true;
   });
+
+  handle(updaterIpc.setUnsavedFiles, (unsaved) => { hooks.setUnsavedFiles?.(unsaved === true); });
 
   handle(updaterIpc.download, () => updaterManager.downloadUpdate());
 

@@ -256,6 +256,48 @@ describe("StealthUpdateScheduler 空闲调度状态机", () => {
     expect(performStealthInstall).toHaveBeenCalledTimes(1);
   });
 
+  test("有没保存的文件改动时不重启：倒计时中出现立刻取消，保存后重新等满 10 分钟", async () => {
+    const { state, scheduler, performStealthInstall } = createHarness();
+    scheduler.reportUpdaterStateChange();
+
+    await vi.advanceTimersByTimeAsync(DEFAULT_STEALTH_IDLE_DELAY_MS - 5_000);
+    scheduler.setUnsavedFiles(true);
+    expect(scheduler.isCountdownActive()).toBe(false);
+    expect(scheduler.idleBlocker()).toBe("unsaved_files");
+
+    // 锁屏离开或失焦都不能绕过
+    scheduler.reportScreenLock();
+    scheduler.reportWindowBlur();
+    await vi.advanceTimersByTimeAsync(DEFAULT_STEALTH_IDLE_DELAY_MS * 2);
+    expect(performStealthInstall).not.toHaveBeenCalled();
+
+    // 用户正看着窗口时保存：等失焦后才开始计时
+    state.focused = true;
+    scheduler.reportScreenUnlock();
+    scheduler.setUnsavedFiles(false);
+    expect(scheduler.isCountdownActive()).toBe(false);
+    state.focused = false;
+    scheduler.reportWindowBlur();
+    await vi.advanceTimersByTimeAsync(DEFAULT_STEALTH_IDLE_DELAY_MS - 1);
+    expect(performStealthInstall).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(performStealthInstall).toHaveBeenCalledTimes(1);
+  });
+
+  test("查询宿主期间出现没保存的文件改动：取消触发，保存后恢复", async () => {
+    let answer: (result: HostIdleResult) => void = () => undefined;
+    const checkHostIdle = vi.fn(() => new Promise<HostIdleResult>((resolve) => { answer = resolve; }));
+    const { state, scheduler, performStealthInstall } = createHarness({ checkHostIdle });
+    scheduler.reportUpdaterStateChange();
+    await vi.advanceTimersByTimeAsync(DEFAULT_STEALTH_IDLE_DELAY_MS);
+    scheduler.setUnsavedFiles(true);
+    answer(state.hostIdle);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(performStealthInstall).not.toHaveBeenCalled();
+    scheduler.setUnsavedFiles(false);
+    expect(scheduler.isCountdownActive()).toBe(true);
+  });
+
   test("本地门禁拦截：forced / 关闭自动下载 / 需 UAC 提权 / 全屏 / 熔断 / 休眠", async () => {
     const { state, scheduler } = createHarness();
 

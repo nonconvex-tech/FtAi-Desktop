@@ -22,6 +22,8 @@ export interface WindowManagerOptions {
   onFocusChange?: (focused: boolean) => void;
   /** 主窗口全屏状态变化通知（全屏期间禁止静默重启）。 */
   onFullScreenChange?: () => void;
+  /** 主窗口原来的页面已经不在：换成了新页面（含刷新）、渲染进程异常退出或窗口关闭。页面报过的状态随之作废。 */
+  onPageGone?: () => void;
 }
 
 /** 校验保存的窗口坐标是否与当前可用显示器有足够交集，防止拔掉外接屏后窗口落到屏外。 */
@@ -269,7 +271,11 @@ export class WindowManager {
     });
 
     // 故障页上的「重新加载」是页面自己发起的导航，不经 load；以实际完成的导航为准
-    win.webContents.on("did-navigate", (_event, url) => { this.pageUrl = url; });
+    win.webContents.on("did-navigate", (_event, url) => {
+      this.pageUrl = url;
+      this.options.onPageGone?.();
+    });
+    win.webContents.on("render-process-gone", () => { this.options.onPageGone?.(); });
     void win.loadURL(this.pageUrl);
     if (process.env.ELECTRON_OPEN_DEVTOOLS === "true") {
       win.webContents.openDevTools({ mode: "detach" });
@@ -317,6 +323,7 @@ export class WindowManager {
       this.pendingMaximizeOnShow = false;
       this.keptBehindOtherApps = false;
       this.mainWindow = null;
+      this.options.onPageGone?.();
     });
 
     return win;

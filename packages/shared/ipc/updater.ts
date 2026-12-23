@@ -80,6 +80,8 @@ export const updaterIpc = {
   /** 已是最新（含开发环境跳过检查）时 available 为 false。 */
   check: defineInvoke<void, UpdaterCheckResult | null>("app_updater_check"),
   setIdentity: defineInvoke<UpdateIdentity, boolean>("app_updater_set_identity"),
+  /** 页面里有没有没保存的文件改动：启动时报一次，之后变化时再报。有时不做空闲静默重启。 */
+  setUnsavedFiles: defineInvoke<boolean, void>("app_updater_set_unsaved_files"),
   /** 返回下载到本地的安装包路径。 */
   download: defineInvoke<void, string[]>("app_updater_download"),
   /** 触发安装并退出重启；返回 true 只表示安装序列已启动。 */
