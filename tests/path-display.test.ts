@@ -4,6 +4,7 @@ import {
   displayFilePath,
   displayWorkspaceFilePath,
   isFilePathOutsideRoots,
+  normalizeAbsolutePath,
 } from "@/lib/path-display.ts";
 
 test("工作区内绝对路径显示为相对路径", () => {
@@ -46,4 +47,12 @@ test("识别工作区外路径", () => {
 test("工作区外审计路径显示为绝对路径", () => {
   expect(displayExternalFilePath("/shared/main.ts", "/repo")).toBe("/shared/main.ts");
   expect(displayExternalFilePath("../shared/main.ts", "/repo/project")).toBe("/repo/shared/main.ts");
+});
+
+test("绝对路径统一为 '/' 写法并折叠 . 与 ..，非绝对路径不处理", () => {
+  expect(normalizeAbsolutePath("C:\\repo\\src\\main.ts")).toBe("C:/repo/src/main.ts");
+  expect(normalizeAbsolutePath("C:/repo\\src\\.\\..\\main.ts")).toBe("C:/repo/main.ts");
+  expect(normalizeAbsolutePath("/repo/src/")).toBe("/repo/src");
+  expect(normalizeAbsolutePath("src/main.ts")).toBeNull();
+  expect(normalizeAbsolutePath("")).toBeNull();
 });

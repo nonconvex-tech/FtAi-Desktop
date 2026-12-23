@@ -299,7 +299,8 @@ export function CapabilityCenter() {
     <main
       className="relative min-h-0 flex-1 overflow-hidden"
     >
-      <div className="h-full overflow-y-auto">
+      {/* 两侧预留滚动条位置：滚动条占宽时，切换标签或进出详情，内容不会左右移动。 */}
+      <div className="h-full overflow-y-auto [scrollbar-gutter:stable_both-edges]">
         {detail ? (
           // 详情没有顶部留白：吸顶标题从滚动区顶边开始。
           <div className={cn(COLUMN, "pb-14")}>

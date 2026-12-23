@@ -21,7 +21,7 @@ export interface FeaturePageProps {
 
 /** 功能页外壳：与设置页共用内容列。内容按用户所处的阶段各走一种布局，用下面这组部件拼。ref 给要记住滚动位置的页面。 */
 export const FeaturePage = forwardRef<HTMLDivElement, FeaturePageProps>(function FeaturePage({ title, description, titleSuffix, actions, onBack, onScroll, children }, ref) {
-  return <div ref={ref} onScroll={onScroll} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-(--settings-content-padding-inline) pt-7 pb-8 text-selectable">
+  return <div ref={ref} onScroll={onScroll} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain [scrollbar-gutter:stable_both-edges] px-(--settings-content-padding-inline) pt-7 pb-8 text-selectable">
     <PageColumn className="flex flex-col gap-7">
       <PageHeading title={title} description={description} titleSuffix={titleSuffix} actions={actions} {...(onBack && { onBack })} />
       {children}

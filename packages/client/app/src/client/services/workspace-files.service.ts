@@ -1,5 +1,6 @@
 import type { ContentSearchMatch, ProjectDirectory } from "@/types/host/files";
 import { call, hasDesktopBridge } from "@/lib/ipc";
+import { normalizeAbsolutePath } from "@/lib/path-display";
 import { shellIpc } from "@shared/ipc/shell";
 import { fileWatchService, type StopFileWatch } from "./file-watch.service";
 import { ftaiFiles } from "./rust/files.rust";
@@ -41,23 +42,6 @@ export interface WorkspaceContentSearchResult {
 
 /** 进行中的搜索按调用方给的 token 记下，新的同 token 搜索与 `cancelSearch` 都中止它。 */
 const searches = new Map<string, AbortController>();
-
-/**
- * 规范化绝对路径（POSIX、Windows 盘符、UNC），统一为 '/' 分隔；非绝对路径返回 null。
- * `.` 与 `..` 按路径语义折叠，越过根时停在根上，与 path.resolve 一致。
- */
-function normalizeAbsolutePath(path: string): string | null {
-  const slashed = path.replace(/\\/g, "/");
-  const prefix = /^(?:[A-Za-z]:\/|\/+)/.exec(slashed)?.[0];
-  if (!prefix) return null;
-  const parts: string[] = [];
-  for (const part of slashed.slice(prefix.length).split("/")) {
-    if (!part || part === ".") continue;
-    if (part === "..") parts.pop();
-    else parts.push(part);
-  }
-  return prefix + parts.join("/");
-}
 
 /**
  * 解析要浏览的目录：`dir` 可以是相对工作区根的路径，也可以是文件树条目的绝对路径。
