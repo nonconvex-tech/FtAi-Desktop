@@ -54,6 +54,8 @@ export interface GitHostView {
   platform: Platform | null
   account: string | null
   source: 'token' | 'cli' | null
+  /** 用自己存的令牌连着时，本机 gh / glab 有没有这个地址的登录（只看取不取得到令牌，不校验）：有的话删掉令牌就改回它。其余情况为 false。 */
+  cliLogin: boolean
   error: 'no-token' | 'unauthorized' | 'unsupported' | 'unreachable' | null
 }
 

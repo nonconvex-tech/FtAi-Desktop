@@ -58,7 +58,7 @@ describe('页面状态里的工单起因', () => {
     await seed(store, [ticket('t1', { triggerIds: ['git:gh:review:3'] }), ticket('t2', { triggerIds: ['git:gh:notification:n1:5'] })], [
       trigger('git:gh:review:3', { ticketId: 't1', thread: 'git:gh:o/r!7' }), trigger('git:gh:notification:n1:5', { ticketId: 't2', thread: 'git:gh:o/r!7' }),
     ])
-    const hosts = [{ host: 'gh', platform: 'github' as const, account: 'me', source: 'token' as const, error: null }]
+    const hosts = [{ host: 'gh', platform: 'github' as const, account: 'me', source: 'token' as const, cliLogin: false, error: null }]
     const { tickets } = snapshot(store, hosts, [], Date.now())
     expect(tickets.find(item => item.id === 't1')!.origin!.git).toEqual({ ref: 'o/r#7', target: 'pr', kind: 'comment' })
     expect(tickets.find(item => item.id === 't2')!.origin!.git).toEqual({ ref: 'o/r#7', target: 'pr', kind: 'notification' })

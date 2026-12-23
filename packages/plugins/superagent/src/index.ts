@@ -573,8 +573,9 @@ export class Superagent extends TypertRemoteService {
     try {
       const user = await this.git.setToken(host, token)
       // 设置页的连接状态读推过去的状态：先推一份新的再返回
-      await this.refreshHosts().catch(() => {})
-      return { host, platform: (await this.git.client(host))?.platform ?? null, account: user.username, source: 'token', error: null }
+      const hosts = await this.refreshHosts().catch(() => [])
+      return hosts.find(item => item.host === host)
+        ?? { host, platform: (await this.git.client(host))?.platform ?? null, account: user.username, source: 'token', cliLogin: false, error: null }
     } catch (error) {
       if (error instanceof HostError) throw new RemoteError('superagent/git-token', error.message, { reason: error.code })
       throw error

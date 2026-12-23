@@ -23,8 +23,8 @@ export type GitCursor = Record<string, { since: number }>
 /** 回看时游标里不分地址的那一项，见 {@link GitFeed.poll}。 */
 export const ANY_HOST = '*'
 
-/** 一个托管地址的令牌与账号：`source` 是令牌从哪来（自己存的或本机命令行工具的）。 */
-type HostAuth = { client: HostClient; user: HostUser; source: 'token' | 'cli' } | { error: HostError['code'] | 'no-token' }
+/** 一个托管地址的令牌与账号：`source` 是令牌从哪来（自己存的或本机命令行工具的）；`cliLogin` 见 {@link GitHostView.cliLogin}。 */
+type HostAuth = { client: HostClient; user: HostUser; source: 'token' | 'cli'; cliLogin: boolean } | { error: HostError['code'] | 'no-token' }
 
 /** 每个平台怎么建客户端、令牌存在哪、本机命令行工具的令牌怎么取。 */
 interface PlatformKit {
@@ -155,11 +155,13 @@ export class GitFeed implements MessageFeed<GitCursor> {
     if (platform === 'unsupported') return { error: 'unsupported' }
     const kit = PLATFORMS[platform]
     const stored = (await this.home.credentials.resolve(kit.tokenRef(host)).catch(() => null))?.value
-    const token = stored ?? await kit.cliToken(host).catch(() => null)
+    // 用着自己存的令牌也看一眼本机登录：设置页据此把「断开连接」换成「改回本机 gh 登录」（删掉令牌后会自动回到它）
+    const cli = await kit.cliToken(host).catch(() => null)
+    const token = stored ?? cli
     if (!token) return { error: 'no-token' }
     const client = kit.client(host, token, this.fetch)
     try {
-      return { client, user: await client.user(), source: stored ? 'token' : 'cli' }
+      return { client, user: await client.user(), source: stored ? 'token' : 'cli', cliLogin: Boolean(stored && cli) }
     } catch (failure) {
       return { error: failure instanceof HostError ? failure.code : 'unreachable' }
     }
@@ -174,7 +176,8 @@ export class GitFeed implements MessageFeed<GitCursor> {
     const client = kit.client(host, token.trim(), this.fetch)
     const user = await client.user()
     await this.home.credentials.set(kit.tokenRef(host), token.trim())
-    this.auth.set(host, Promise.resolve({ client, user, source: 'token' }))
+    const cli = await kit.cliToken(host).catch(() => null)
+    this.auth.set(host, Promise.resolve({ client, user, source: 'token', cliLogin: Boolean(cli) }))
     return user
   }
 
@@ -189,7 +192,8 @@ export class GitFeed implements MessageFeed<GitCursor> {
     return Promise.all([...(await this.projectsByHost()).keys()].map(async host => {
       const [found, auth] = await Promise.all([this.platformOf(host), this.authOf(host)])
       const platform = found === 'unsupported' ? null : found
-      return 'error' in auth ? { host, platform, account: null, source: null, error: auth.error } : { host, platform, account: auth.user.username, source: auth.source, error: null }
+      return 'error' in auth ? { host, platform, account: null, source: null, cliLogin: false, error: auth.error }
+        : { host, platform, account: auth.user.username, source: auth.source, cliLogin: auth.cliLogin, error: null }
     }))
   }
 }

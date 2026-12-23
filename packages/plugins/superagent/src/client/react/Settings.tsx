@@ -5,7 +5,8 @@
  * - 有选项时（Git 要读的仓库、插件声明的多选项），行里是一行可点的摘要（如「仓库的待办、通知和评论 ›」），点开是同一种选择框
  *   （{@link ChoicesDialog}），勾一项存一次。行上不放「设置」按钮。
  * - Git 一行合并了本机项目与托管平台：仓库从项目里自动带出、默认勾上；本机有 gh / glab 的登录就直接用。所有勾选的仓库都读不到时
- *   摘要才换成橙色「还没连接」；哪个仓库读不到只在选择框里标出，行尾给「连接」，点开填令牌（先关掉选择框，不叠弹窗）。
+ *   摘要才换成橙色「还没连接」。选择框里仓库按托管地址分组，地址与连接状态只写在组标题上（同一地址的仓库共用一个连接）；
+ *   点组标题在原地展开这个地址的连接管理（填、换令牌或断开），不叠第二层弹窗。读不了的仓库（没有认得的远程、不在 GitLab 或 GitHub 上）不列。
  * - 注册过、提供它的插件现在关着的来源照样列出，开关置灰并提示先打开那个插件；选过的值照样记着。
  *
  * 接入新来源只有分组右上角的「添加来源」：开一个新对话，输入框里填好调用 Skill `superagent-sources` 的话，由 FtAi 搭好来源
@@ -14,13 +15,13 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { MessageScope } from '@ftai/plugin-sdk/features'
 import {
-  Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DropdownMenu, DropdownMenuContent, DropdownMenuItem,
+  Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DropdownMenu, DropdownMenuContent,
   DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, Input, Notice, openExternal, SegmentedControl, SettingsGroup, SettingsPage, SettingsRow, Skeleton, Spinner, SurfaceCard, Switch,
   useFeatureActions, useMessages, useShellNotice,
 } from '@ftai/plugin-sdk/app'
 import { InternalUserMark, RowFrame, useInternalFeatureMark, useStartChat } from '@ftai/plugin-sdk-internal/app'
 import {
-  IconChevronDown, IconChevronRight, IconExternalLink, IconLoader2, IconPlugConnectedX, IconPlus, IconSearch,
+  IconChevronDown, IconChevronRight, IconExternalLink, IconLoader2, IconPlus, IconSearch,
 } from '@tabler/icons-react'
 import type { DefaultModels, FeedChoice, FeedOptionView, FeedView, GitHostView, ModelChoice, ModelOption, Platform, Settings, SettingsView } from '../../types.ts'
 import { listedFeeds, localize, RemoteFailure, RETRY_DELAYS, type HostPort, type Runtime } from './runtime.ts'
@@ -40,18 +41,12 @@ function Choice<T extends string>({ value, options, onChange, disabled }: { valu
   </DropdownMenu>
 }
 
-/** 选择框里的勾选行：方框与文字在 label 里，整块可点；`action` 放在行尾（如读不到的仓库的「连接」），点它不勾选。 */
-function CheckRow({ checked, disabled, label, hint, warn, action, onToggle }: { checked: boolean; disabled?: boolean | undefined; label: string; hint?: string | undefined; warn?: boolean | undefined; action?: ReactNode; onToggle(): void }) {
-  return <div className="flex items-center gap-2 pr-3">
-    <label className={`flex min-w-0 flex-1 items-start gap-3 px-3 py-2.5 ${disabled ? 'opacity-60' : ''}`}>
-      <input type="checkbox" className="mt-0.5 shrink-0" checked={checked} disabled={disabled} onChange={onToggle} />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm">{label}</span>
-        {hint && <span className={`block truncate text-xs ${warn ? 'text-warning' : 'text-muted-foreground'}`}>{hint}</span>}
-      </span>
-    </label>
-    {action}
-  </div>
+/** 选择框里的勾选行：方框与文字在 label 里，整块可点。 */
+function CheckRow({ checked, label, onToggle }: { checked: boolean; label: string; onToggle(): void }) {
+  return <label className="flex items-center gap-3 px-3 py-2.5">
+    <input type="checkbox" className="shrink-0" checked={checked} onChange={onToggle} />
+    <span className="min-w-0 flex-1 truncate text-sm">{label}</span>
+  </label>
 }
 
 /** 来源行里可点的摘要（如「3 个仓库 ›」）：点开这个来源的配置弹窗。 */
@@ -61,8 +56,8 @@ function SummaryLink({ label, warn, onClick }: { label: string; warn?: boolean; 
   </button>
 }
 
-/** 选择框里的一项。 */
-interface ChoiceItem { id: string; label: string; hint?: string; warn?: boolean; disabled?: boolean; action?: ReactNode }
+/** 选择框里的一项；`group` 是分组键（Git 仓库的托管地址），搜索也匹配它。 */
+interface ChoiceItem { id: string; label: string; group?: string }
 
 /** 已选的排前面；顺序在打开时定下，之后勾选不挪位置，免得行从指针下跑开。 */
 const chosenFirst = (ids: string[], chosen: string[]) => [...ids.filter(id => chosen.includes(id)), ...ids.filter(id => !chosen.includes(id))]
@@ -76,11 +71,11 @@ const RESULTS_MAX = 30
  * 来源选项的选择框：Git 要盯的仓库与插件来源声明的多选项共用。勾一项存一次（`onToggle`），没有保存按钮。
  * 条目少时整列列出；多时（{@link COMPACT_FROM}）平时只列已选的，输入搜索词才列匹配的。已选清单在打开时定下，
  * 取消勾选的行留到关掉为止（免得点错了找不回来），搜索里新勾的也加进去。
- * `items` 为 null 时在取候选、为 'failed' 时取不到；`actions` 放在底部按钮行左侧（Git 的「管理连接」）。
+ * `items` 为 null 时在取候选、为 'failed' 时取不到；`renderList` 自己画清单（Git 每个托管地址一张卡片），不给时平铺在一张卡片里。
  */
-function ChoicesDialog({ open, title, description, items, chosen, empty, onToggle, onClose, actions, messages }: {
+function ChoicesDialog({ open, title, description, items, chosen, empty, onToggle, onClose, renderList, messages }: {
   open: boolean; title: string; description: string | null; items: ChoiceItem[] | null | 'failed'; chosen: string[]; empty: string
-  onToggle(id: string): void; onClose(): void; actions?: ReactNode; messages: MessageScope
+  onToggle(id: string): void; onClose(): void; renderList?: (entries: ChoiceItem[], row: (item: ChoiceItem) => ReactNode) => ReactNode; messages: MessageScope
 }) {
   const { t, n } = useMessages(messages)
   const [query, setQuery] = useState('')
@@ -95,16 +90,18 @@ function ChoicesDialog({ open, title, description, items, chosen, empty, onToggl
   const filter = query.trim().toLowerCase()
   const list = Array.isArray(items) ? items : []
   const compact = list.length > COMPACT_FROM
-  const matches = filter ? list.filter(item => item.label.toLowerCase().includes(filter) || item.hint?.toLowerCase().includes(filter)) : list
+  const matches = filter ? list.filter(item => item.label.toLowerCase().includes(filter) || item.group?.toLowerCase().includes(filter)) : list
   const byId = new Map(list.map(item => [item.id, item]))
   // 紧凑时：有搜索词列匹配的（最多 RESULTS_MAX 条），没有时只列已选的
   const shown = !compact ? matches : filter ? matches.slice(0, RESULTS_MAX) : pinned.map(id => byId.get(id) ?? { id, label: id })
   const status = (text: ReactNode) => <p className="grid h-20 place-items-center text-sm text-muted-foreground" role="status">{text}</p>
-  const rows = (entries: ChoiceItem[]) => <SurfaceCard as="div" variant="inset" className="max-h-[min(44vh,20rem)]">
-    {entries.map(item => <CheckRow key={item.id} checked={chosen.includes(item.id)} disabled={item.disabled && !chosen.includes(item.id)} label={item.label} hint={item.hint} warn={item.warn} action={item.action} onToggle={() => toggle(item.id)} />)}
-  </SurfaceCard>
+  const row = (item: ChoiceItem) => <CheckRow key={item.id} checked={chosen.includes(item.id)} label={item.label} onToggle={() => toggle(item.id)} />
+  const rows = (entries: ChoiceItem[]) => renderList
+    ? <div className="max-h-[min(52vh,26rem)] space-y-3 overflow-y-auto">{renderList(entries, row)}</div>
+    : <SurfaceCard as="div" variant="inset" className="max-h-[min(44vh,20rem)]">{entries.map(row)}</SurfaceCard>
   return <Dialog open={open} onOpenChange={value => { if (!value) onClose() }}>
-    <DialogContent className="max-w-xl">
+    {/* 打开时不把焦点交给第一项：Git 的第一项是组标题，带焦点框像被选中。条目多时焦点照常落在搜索框 */}
+    <DialogContent className="max-w-xl" onOpenAutoFocus={event => { if (!compact) event.preventDefault() }}>
       <DialogHeader><DialogTitle>{title}</DialogTitle>{description && <DialogDescription>{description}</DialogDescription>}</DialogHeader>
       {compact && <div className="relative">
         <IconSearch className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -123,7 +120,7 @@ function ChoicesDialog({ open, title, description, items, chosen, empty, onToggl
           {rows(shown)}
           {compact && matches.length > RESULTS_MAX && <p className="text-xs text-muted-foreground">{t('settings.moreMatches', { count: n(matches.length - RESULTS_MAX) })}</p>}
         </div>}
-      <DialogFooter>{actions && <div className="mr-auto flex flex-wrap gap-2">{actions}</div>}<Button onClick={onClose}>{t('actions.close')}</Button></DialogFooter>
+      <DialogFooter><Button onClick={onClose}>{t('actions.close')}</Button></DialogFooter>
     </DialogContent>
   </Dialog>
 }
@@ -136,7 +133,35 @@ const PLATFORM_UI: Record<Platform, { tokenPage(host: string): string; placehold
 
 /** 一个托管地址的连接。没连上时分两步：打开平台的新建令牌页，粘贴后当场校验；平台还没认出（连不上）时只能粘贴。
  * 连上后显示账号，可换令牌或断开（沿用本机命令行工具登录的没有可断开的令牌）。令牌只写不读，这个地址上勾选的仓库共用一个连接。 */
-function ConnectDialog({ host, port, onClose, onSaved, messages }: { host: GitHostView; port: HostPort; onClose(): void; onSaved(): void; messages: MessageScope }) {
+/**
+ * Git 选择框里一个托管地址的组标题：地址、连接状态（「@账号 · 令牌」，出问题时橙色写原因）与展开箭头。
+ * 整行可点，原地展开下方的 {@link HostPanel}。宿主只探勾选了仓库的地址，没探过（`view` 为空）的只写地址、不能展开；
+ * 不是 GitLab 或 GitHub 的地址没有可管的，也不能展开。
+ */
+function HostHeader({ name, view, open, onToggle, messages }: { name: string; view: GitHostView | undefined; open: boolean; onToggle(): void; messages: MessageScope }) {
+  const { t } = useMessages(messages)
+  const state = hostState(view)
+  const status = !view ? null : state === 'connected'
+    ? t(view.source === 'cli' ? 'settings.viaCli' : 'settings.viaToken', { account: view.account ?? '', cli: view.platform ? PLATFORM_UI[view.platform].cli : '' })
+    : t(`settings.hostShort.${state}`)
+  const expandable = Boolean(view) && state !== 'unsupported'
+  const body = <>
+    <span className="min-w-0 flex-1 truncate font-medium">{name}</span>
+    {status && <span className={`shrink-0 text-xs ${state === 'connected' ? 'text-muted-foreground' : 'text-warning'}`}>{status}</span>}
+    {expandable && <IconChevronDown aria-hidden="true" className={`size-4 shrink-0 text-muted-foreground transition-transform ${open ? 'rotate-180' : ''}`} />}
+  </>
+  const className = 'flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm'
+  return expandable
+    ? <button type="button" aria-expanded={open} className={`${className} hover:bg-muted/60`} onClick={onToggle}>{body}</button>
+    : <div className={className}>{body}</div>
+}
+
+/**
+ * 组标题下展开的连接管理，只放操作、不重复组标题上的状态：
+ * 令牌连上的换令牌，或断开（本机有 gh / glab 登录时写成「改回本机 gh 登录」）；沿用本机 gh / glab 登录的可以改用令牌（本机登录是用户终端里的，这里不替他退出）；
+ * 没连上或令牌失效的给两步引导（打开预填好的令牌页、粘贴）。令牌当场由宿主校验，成功后收起。
+ */
+function HostPanel({ host, port, onDone, messages }: { host: GitHostView; port: HostPort; onDone(): void; messages: MessageScope }) {
   const { t } = useMessages(messages)
   const [token, setToken] = useState('')
   const [busy, setBusy] = useState(false)
@@ -148,41 +173,44 @@ function ConnectDialog({ host, port, onClose, onSaved, messages }: { host: GitHo
     setBusy(true); setError(null)
     try {
       await work()
-      onSaved()
+      setToken(''); setBusy(false); onDone()
     } catch (failure) {
       const reason = failure instanceof RemoteFailure && typeof failure.details?.reason === 'string' ? failure.details.reason : 'unreachable'
       setError(t(reason === 'unauthorized' && platform ? `settings.platforms.${platform}.unauthorized` : `settings.connectErrors.${reason}`))
       setBusy(false)
     }
   }
-  const input = <Input type="password" autoComplete="off" value={token} placeholder={ui?.placeholder ?? ''} aria-label={t('settings.tokenLabel')} onChange={event => setToken(event.target.value)} />
-  return <Dialog open onOpenChange={open => { if (!open) onClose() }}>
-    <DialogContent>
-      <DialogHeader>
-        <DialogTitle>{connected ? host.host : t('settings.connectTitle', { host: host.host })}</DialogTitle>
-        {connected
-          ? <DialogDescription>{t(host.source === 'cli' ? 'settings.manageCli' : 'settings.manageToken', { account: host.account ?? '', cli: ui?.cli ?? '' })}</DialogDescription>
-          : <>
-            <DialogDescription>{t('settings.connectDescription', { host: host.host })}</DialogDescription>
-            {platform && <DialogDescription>{t(`settings.platforms.${platform}.reads`)}</DialogDescription>}
-          </>}
-      </DialogHeader>
-      {connected ? <label className="block space-y-1 text-sm"><span>{t('settings.replaceToken')}</span>{input}</label>
-        : platform && ui ? <ol className="space-y-4">
-          <Step index={1} title={t(`settings.platforms.${platform}.step1`)} hint={t(`settings.platforms.${platform}.step1Hint`)}>
-            <Button variant="outline" onClick={() => { void openExternal(ui.tokenPage(host.host)) }}>
-              <IconExternalLink />{t(`settings.platforms.${platform}.openTokenPage`)}</Button>
-          </Step>
-          <Step index={2} title={t('settings.connectStep2')} hint={t('settings.connectStep2Hint')}>{input}</Step>
-        </ol> : <label className="block space-y-1 text-sm"><span>{t('settings.tokenLabel')}</span>{input}</label>}
-      {error && <Notice tone="danger" title={error} />}
-      <DialogFooter>
-        {connected && host.source === 'token' && <Button variant="outline" className="group mr-auto" disabled={busy} onClick={() => run(() => port.clearGitToken(host.host))}><IconPlugConnectedX className="group-hover:text-destructive" />{t('settings.disconnect')}</Button>}
-        <Button variant="outline" onClick={onClose}>{t(connected ? 'actions.close' : 'actions.cancel')}</Button>
-        <Button disabled={busy || !token.trim()} onClick={() => { void run(() => port.setGitToken(host.host, token)) }}>{busy && <Spinner size="sm" />}{t(connected ? 'settings.replace' : 'settings.connect')}</Button>
-      </DialogFooter>
-    </DialogContent>
-  </Dialog>
+  const submit = () => { if (!busy && token.trim()) void run(() => port.setGitToken(host.host, token)) }
+  const link = 'h-auto px-0'
+  const field = (label: string, action: string) => <div className="space-y-1">
+    <div className="text-xs text-muted-foreground">{label}</div>
+    <div className="flex items-center gap-3">
+      <Input type="password" autoComplete="off" value={token} placeholder={ui?.placeholder ?? ''} aria-label={label}
+        onChange={event => setToken(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') submit() }} />
+      <Button variant="link" size="sm" className={`${link} shrink-0`} disabled={busy || !token.trim()} onClick={submit}>{busy && <Spinner size="sm" />}{action}</Button>
+    </div>
+  </div>
+  return <div className="space-y-3 border-t border-border/60 bg-muted/40 px-3 py-3 text-sm">
+    {connected && host.source === 'token' ? <>
+      {field(t('settings.replaceToken'), t('settings.replace'))}
+      {/* 删掉自己存的令牌：本机有 gh / glab 登录时会自动回到它，不算断开，用普通链接写明去向 */}
+      <Button variant="link" size="sm" className={host.cliLogin ? link : `${link} text-destructive`} disabled={busy} onClick={() => { void run(() => port.clearGitToken(host.host)) }}>
+        {host.cliLogin ? t('settings.useCli', { cli: ui?.cli ?? '' }) : t('settings.disconnect')}</Button>
+    </> : connected ? <>
+      <p className="text-xs text-muted-foreground">{t('settings.useTokenHint', { cli: ui?.cli ?? '' })}</p>
+      {field(t('settings.tokenLabel'), t('settings.useToken'))}
+    </> : platform && ui ? <>
+      <p className="text-xs text-muted-foreground">{t(`settings.platforms.${platform}.reads`)}</p>
+      <ol className="space-y-4">
+        <Step index={1} title={t(`settings.platforms.${platform}.step1`)} hint={t(`settings.platforms.${platform}.step1Hint`)}>
+          <Button variant="link" size="sm" className={link} onClick={() => { void openExternal(ui.tokenPage(host.host)) }}>
+            <IconExternalLink />{t(`settings.platforms.${platform}.openTokenPage`)}</Button>
+        </Step>
+        <Step index={2} title={t('settings.connectStep2')} hint={t('settings.connectStep2Hint')}>{field(t('settings.tokenLabel'), t('settings.connect'))}</Step>
+      </ol>
+    </> : field(t('settings.tokenLabel'), t('settings.connect'))}
+    {error && <Notice tone="danger" title={error} />}
+  </div>
 }
 
 /** 引导步骤：序号、标题与说明，可带一段内容。 */
@@ -283,7 +311,8 @@ export function SourcesGroup({ editor, title, description, messages }: { editor:
   const [choices, setChoices] = useState<FeedChoice[] | 'failed' | null>(null)
   // 选择框里清单的顺序，打开或取到候选时按「已选在前」定下，之后勾选不挪位置
   const [order, setOrder] = useState<string[]>([])
-  const [tokenHost, setTokenHost] = useState<GitHostView | null>(null)
+  // Git 选择框里展开着连接管理的托管地址，一次只展开一个
+  const [expandedHost, setExpandedHost] = useState<string | null>(null)
   // 候选取到时要按当下已选的排序，effect 里读最新的设置
   const viewRef = useRef(view)
   viewRef.current = view
@@ -326,27 +355,36 @@ export function SourcesGroup({ editor, title, description, messages }: { editor:
     setOrder(chosenFirst([...new Set([...settings.repos.map(repo => repo.path), ...view.repos.map(repo => repo.path)])], settings.repos.map(repo => repo.path)))
     setOpened({ feed: 'git', key: 'repos' })
   }
-  const close = () => setOpened(null)
-  const manage = (item: GitHostView) => { close(); setTokenHost(item) }
-  const repoItems = order.map((path): ChoiceItem => {
+  const close = () => { setOpened(null); setExpandedHost(null) }
+  // 读不了的仓库（没有认得的远程、不在 GitLab 或 GitHub 上）不列；已经勾过的照样列出好取消，归到原来的地址下，没有地址可归的放最后
+  const repoItems = order.flatMap((path): ChoiceItem[] => {
     const candidate = candidates.get(path)
-    // 没有认得的远程仓库、不在 GitLab 或 GitHub 上的不能勾；已勾的照样能取消
-    const unusable = !candidate?.host || candidate.platform === 'unsupported'
-    if (unusable) return { id: path, label: candidate?.title ?? path, disabled: true,
-      hint: candidate?.platform === 'unsupported' ? t('settings.unsupportedRepo') : t('settings.noRemote') }
-    const view = hostOf(candidate.host)
-    const state = hostState(view)
-    const cli = view?.platform ? PLATFORM_UI[view.platform].cli : ''
-    // 第二行：服务器与用的是哪个登录；已勾、读不到的写原因并在行尾给「连接」（宿主不探没勾的地址，不标）
-    const chosen = settings.repos.some(repo => repo.path === path)
-    const problem = chosen && state !== 'connected'
-    const login = view?.account ? t(view.source === 'cli' ? 'settings.viaCli' : 'settings.viaToken', { cli, account: view.account }) : null
-    return { id: path, label: candidate.title, warn: problem,
-      hint: [candidate.host, problem ? t(`settings.hostShort.${state}`) : login].filter(Boolean).join(' · '),
-      ...problem && view && state !== 'unsupported' ? { action: <Button variant="outline" size="sm" onClick={() => manage(view)}>{t('settings.connect')}</Button> } : {} }
+    const usable = Boolean(candidate?.host) && candidate?.platform !== 'unsupported'
+    if (!usable && !settings.repos.some(repo => repo.path === path)) return []
+    return [{ id: path, label: candidate?.title ?? path, ...candidate?.host ? { group: candidate.host } : {} }]
   })
-  // 用自己填的令牌连上的地址：底部「管理连接」里换令牌或断开（沿用本机登录的没有要管理的）
-  const tokenHosts = [...new Set(chosenHosts)].map(hostOf).filter((item): item is GitHostView => item?.source === 'token')
+  // 按托管地址分组，每个地址一张卡片，先后随第一个仓库（已选在前）。卡片顶上是组标题，展开的连接管理紧贴其下、带高度过渡，
+  // 收起时不卸载（输了一半的令牌还在）并设 inert，免得键盘焦点进到看不见的输入框
+  const groupedRepos = (entries: ChoiceItem[], row: (item: ChoiceItem) => ReactNode) => {
+    const groups = new Map<string, ChoiceItem[]>()
+    for (const item of entries) groups.set(item.group ?? '', [...groups.get(item.group ?? '') ?? [], item])
+    const keys = [...groups.keys()].sort((a, b) => Number(!a) - Number(!b))
+    return keys.map(key => {
+      const hostView = key ? hostOf(key) : undefined
+      const open = expandedHost === key && Boolean(hostView)
+      return <SurfaceCard as="div" variant="inset" key={key}>
+        {key && <div>
+          <HostHeader name={key} view={hostView} open={open} messages={messages} onToggle={() => setExpandedHost(open ? null : key)} />
+          {hostView && hostState(hostView) !== 'unsupported' && <div {...open ? {} : { inert: '', 'aria-hidden': true as const }} className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none ${open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}>
+            <div className="min-h-0 overflow-hidden">
+              <HostPanel key={hostView.host} host={hostView} port={host} messages={messages} onDone={() => setExpandedHost(null)} />
+            </div>
+          </div>}
+        </div>}
+        {groups.get(key)!.map(row)}
+      </SurfaceCard>
+    })
+  }
 
   // 设置页只列收件箱子来源，旧版根来源留给已有投递继续使用。
   const others = listedFeeds(snapshot?.setup).filter(feed => feed.id !== 'inbox')
@@ -418,13 +456,7 @@ export function SourcesGroup({ editor, title, description, messages }: { editor:
       chosen={settings.repos.map(repo => repo.path)} empty={t('settings.reposEmpty')} messages={messages} onClose={close}
       // 托管地址随勾选的仓库变：宿主保存后重校，新的连接状态随推来的状态到
       onToggle={path => save({ ...settings, repos: settings.repos.some(repo => repo.path === path) ? settings.repos.filter(repo => repo.path !== path) : [...settings.repos, { path }] })}
-      actions={tokenHosts.length === 1 ? <Button variant="ghost" size="sm" onClick={() => manage(tokenHosts[0]!)}>{t('settings.manageConnection')}</Button>
-        : tokenHosts.length > 1 && <DropdownMenu>
-          <DropdownMenuTrigger asChild><Button variant="ghost" size="sm" className="gap-1">{t('settings.manageConnection')}<IconChevronDown /></Button></DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="max-h-80 overflow-y-auto">
-            {tokenHosts.map(item => <DropdownMenuItem key={item.host} onSelect={() => manage(item)}>{item.host} · {item.account}</DropdownMenuItem>)}
-          </DropdownMenuContent>
-        </DropdownMenu>} />
+      renderList={groupedRepos} />
 
     <ChoicesDialog open={openFeed !== null && openOption !== null} title={openOption ? localize(openOption.title, m.locale()) : ''}
       description={openOption?.description ? localize(openOption.description, m.locale()) : null} items={choiceItems}
@@ -436,8 +468,6 @@ export function SourcesGroup({ editor, title, description, messages }: { editor:
           [openOption.key]: chosen.includes(id) ? chosen.filter(item => item !== id) : [...chosen, id] } } })
       }} />
 
-    {tokenHost && <ConnectDialog key={tokenHost.host} host={tokenHost} port={host} messages={messages} onClose={() => setTokenHost(null)}
-      onSaved={() => setTokenHost(null)} />}
   </>
 }
 
