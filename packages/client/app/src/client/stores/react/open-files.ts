@@ -242,12 +242,24 @@ const defaultSchedule: Schedule = (run, ms) => {
 export function createOpenFiles(files: FileService, schedule: Schedule = defaultSchedule) {
   const entries = new Map<string, { file: OpenFileEntry; holders: number }>();
   const at = (path: string) => entries.get(filePathKey(path))?.file;
+  /** 有没有文件的内容还没写进磁盘，含标签已经不在、改动还留着的；静默更新据此推迟重启。 */
+  const store = createStore(() => ({ unsaved: false }));
+  function syncUnsaved() {
+    const unsaved = [...entries.values()].some(({ file }) => file.unsaved() !== null);
+    if (unsaved !== store.getState().unsaved) store.setState({ unsaved });
+  }
+  function create(path: string) {
+    const file = createOpenFile(files, path, schedule);
+    file.store.subscribe(syncUnsaved);
+    return { file, holders: 0 };
+  }
 
   return {
+    store,
     /** 取得一个文件并读取最新内容；已经打开的共用同一份。 */
     open(path: string) {
       const key = filePathKey(path);
-      const entry = entries.get(key) ?? { file: createOpenFile(files, path, schedule), holders: 0 };
+      const entry = entries.get(key) ?? create(path);
       entries.set(key, entry);
       entry.holders += 1;
       void entry.file.load();
@@ -274,6 +286,7 @@ export function createOpenFiles(files: FileService, schedule: Schedule = default
     forget(path: string) {
       at(path)?.stopTimer();
       entries.delete(filePathKey(path));
+      syncUnsaved();
     },
     /**
      * 改名或移动文件、文件夹。先写完会自动保存的改动，免得之后写回旧路径；

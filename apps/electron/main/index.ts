@@ -153,6 +153,8 @@ if (!gotTheLock) {
       else stealthScheduler?.reportWindowBlur();
     },
     onFullScreenChange: () => { stealthScheduler?.reportWindowFullScreenChange(); },
+    // 页面没了，没保存的改动也不在了；不清掉会一直挡着静默更新。新页面启动时自己会再报
+    onPageGone: () => { stealthScheduler?.setUnsavedFiles(false); },
   });
 
   // 页面的界面插件由 Rust 宿主组合（现有渲染进程是其中固定的一行），宿主就绪或故障时切换窗口内容。
@@ -345,6 +347,7 @@ if (!gotTheLock) {
       protocolManager,
       {
         getHostWorkStatus: () => hostManager.checkHostIdle(),
+        setUnsavedFiles: (unsaved) => { stealthScheduler.setUnsavedFiles(unsaved); },
         getStealthStatus: () => ({
           lastInstallFailedVersion,
           failedVersions: readStealthUpdateState(userDataDir).failedVersions,

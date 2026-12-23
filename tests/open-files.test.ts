@@ -298,3 +298,28 @@ it("文档预览不读内容；读不出文本的文件只有元信息，不能�
   missing.edit("x");
   expect(missing.unsaved()).toBeNull();
 });
+
+it("有没有没保存的改动：任何一个文件没写进磁盘就算，标签已经不在的也算", async () => {
+  const f = fixture({ "/a": "a", "/m": "m" }, { manual: ["/m"] }),
+    a = await f.open("/a"),
+    m = await f.open("/m"),
+    unsaved = () => f.files.store.getState().unsaved;
+  expect(unsaved()).toBe(false);
+  a.edit("a2");
+  expect(unsaved()).toBe(true);
+  await f.pause(a);
+  expect(unsaved()).toBe(false);
+  // 保存没成功的一直算，放弃后才不算
+  f.disk.set("/a", "theirs");
+  a.edit("a3");
+  await f.pause(a);
+  expect(unsaved()).toBe(true);
+  await a.discard();
+  expect(unsaved()).toBe(false);
+  m.edit("m2");
+  m.release();
+  await f.files.settle("/m");
+  expect(unsaved()).toBe(true);
+  f.files.forget("/m");
+  expect(unsaved()).toBe(false);
+});

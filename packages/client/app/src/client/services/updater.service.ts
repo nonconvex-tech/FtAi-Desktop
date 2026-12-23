@@ -19,6 +19,10 @@ export const updaterService = {
   setIdentity(identity: UpdateIdentity): Promise<boolean> {
     return call(updaterIpc.setIdentity, identity);
   },
+  /** 告诉主进程有没有没保存的文件改动；有时不做空闲静默重启。 */
+  setUnsavedFiles(unsaved: boolean): Promise<void> {
+    return call(updaterIpc.setUnsavedFiles, unsaved);
+  },
   /** 返回下载到本地的安装包路径；进度经 onDownloadProgress 推送。 */
   download(): Promise<string[]> {
     return call(updaterIpc.download);

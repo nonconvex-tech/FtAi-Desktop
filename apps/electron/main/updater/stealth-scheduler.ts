@@ -2,9 +2,9 @@
  * 空闲无感自动更新调度器（StealthUpdateScheduler）。
  *
  * 当更新包已静默下载完成（`downloaded`）且属于非强制更新（`action === "optional"`）时，
- * 持续监听窗口焦点、全屏、系统休眠与 Rust 宿主活跃度：
+ * 持续监听窗口焦点、全屏、系统休眠、没保存的文件改动与 Rust 宿主活跃度：
  * - 所有本地门禁满足后启动 10 分钟空闲倒计时；
- * - 倒计时期间一旦用户重新聚焦窗口、进入全屏或系统休眠，立刻取消；
+ * - 倒计时期间一旦用户重新聚焦窗口、进入全屏、系统休眠或出现没保存的文件改动，立刻取消；
  * - 倒计时结束时向 Rust 宿主执行二次终检（`GET /health/idle`），确认无活跃对话/终端/审批/远程控制后，
  *   触发无感静默安装并重启。
  */
@@ -28,6 +28,7 @@ export type StealthIdleBlocker =
   | "elevation_required"
   | "window_focused"
   | "window_fullscreen"
+  | "unsaved_files"
   | "in_flight";
 
 export interface HostIdleResult {
@@ -80,6 +81,7 @@ export class StealthUpdateScheduler {
   private autoUpdateEnabled = true;
   private systemSuspended = false;
   private screenLocked = false;
+  private unsavedFiles = false;
   private triggerInFlight = false;
   private disposed = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -106,6 +108,8 @@ export class StealthUpdateScheduler {
     // 但用户已不在操作界面，放行锁屏作为空闲静默更新窗口（解锁时若窗口仍聚焦会立刻取消倒计时）
     if (!this.screenLocked && this.options.isAnyWindowFocused()) return "window_focused";
     if (!this.screenLocked && this.options.isAnyWindowFullScreen()) return "window_fullscreen";
+    // 重启会丢掉受保护文件或冲突中的改动，锁屏离开也一样要等
+    if (this.unsavedFiles) return "unsaved_files";
     return null;
   }
 
@@ -115,6 +119,12 @@ export class StealthUpdateScheduler {
 
   public setAutoUpdateEnabled(enabled: boolean): void {
     this.autoUpdateEnabled = enabled;
+    this.reevaluate();
+  }
+
+  /** 页面里有没有没保存的文件改动；全部保存或放弃后重新等满整段空闲时间。 */
+  public setUnsavedFiles(unsaved: boolean): void {
+    this.unsavedFiles = unsaved;
     this.reevaluate();
   }
 
