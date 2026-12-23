@@ -31,6 +31,8 @@ export interface State {
   lastPollAt: number | null
   /** 首页要不要问回看最近 24 小时，见 `SetupView.lookback`。 */
   lookbackOffer: boolean
+  /** 上次回头看等着用户的工单的时间（`revisit.ts`，一天最多一次）；从没看过为 null。 */
+  revisitedAt: number | null
   /**
    * 结束记录（见 {@link EndedRecord}）：工单删除时存下，保留 90 天。量小（每件一行、不含对话），放在全局槽里，不另开表。
    */
@@ -43,7 +45,7 @@ const record = <T>(): RecordSchema<T> => ({
   safeParse: value => ({ success: typeof value === 'object' && value !== null }),
 })
 
-const INITIAL: State = { settings: DEFAULT_SETTINGS, cursors: {}, knownFeeds: {}, mainSessionId: null, locale: null, platforms: {}, approvedCommands: {}, knownRepos: null, lastPollAt: null, lookbackOffer: false, endedRecords: [] }
+const INITIAL: State = { settings: DEFAULT_SETTINGS, cursors: {}, knownFeeds: {}, mainSessionId: null, locale: null, platforms: {}, approvedCommands: {}, knownRepos: null, lastPollAt: null, lookbackOffer: false, revisitedAt: null, endedRecords: [] }
 
 export const DOMAIN = defineDomain({
   name: 'superagent',

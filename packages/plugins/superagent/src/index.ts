@@ -12,6 +12,7 @@ import { Remote, RemoteError, TypertRemoteService } from '@ftai/plugin-sdk/host'
 import type {} from '@ftai/plugin-sdk-internal/host'
 import { Evaluator } from './eval.ts'
 import { Executor, Paused } from './executor.ts'
+import { Revisitor } from './revisit.ts'
 import { liveTickets, purgeEnded } from './routing.ts'
 import { defaultModel } from './models.ts'
 import { FEED_POLL_MS, Feeds, MessageFeeds } from './feeds.ts'
@@ -45,7 +46,7 @@ const LOOKBACK_MS = 24 * 3600_000
 const OPTION_CHOICES_MAX = 200
 
 export class Superagent extends TypertRemoteService {
-  static inject = ['storageDomain', 'workspaceRegistry', 'llm', 'credentials', 'agents', 'workingDirectory', 'permissionPresets', 'ftaiWorktrees', 'ftaiConfiguredModels', 'localInstall']
+  static inject = ['storageDomain', 'workspaceRegistry', 'llm', 'credentials', 'agents', 'workingDirectory', 'permissionPresets', 'ftaiWorktrees', 'ftaiConfiguredModels', 'localInstall', 'sessionQuery']
 
   /**
    * 本插件自己的上下文。不能用 `this.ctx`：界面经 remote 调进来时 cordis 让方法里的 `this.ctx` 指向调用方，
@@ -59,6 +60,7 @@ export class Superagent extends TypertRemoteService {
   private readonly inboxDir: string
   private readonly evaluator: Promise<Evaluator>
   private readonly executor: Promise<Executor>
+  private readonly revisitor: Promise<Revisitor>
   /** 记录变了时通知（界面的状态流）。 */
   private readonly listeners = new Set<() => void>()
   /** GitLab 地址的连接状态：设置、令牌变了与每轮检查后重算，变了才推给页面。 */
@@ -100,12 +102,17 @@ export class Superagent extends TypertRemoteService {
       reassess: () => { void this.evaluator.then(evaluator => evaluator.kick(), () => {}) },
       changed: () => this.changed(),
     }))
+    this.revisitor = this.store.then(store => new Revisitor(ctx, store, {
+      revisit: async (id, reason) => (await this.executor).revisit(id, reason),
+      full: async () => (await this.executor).full,
+    }))
     // 启动时续上开着的工单、接着评估上次留下的候选
     void this.executor.then(executor => executor.resumeAll(), (error: unknown) => ctx.logger.warn(`superagent: resume failed: ${String(error)}`))
     void this.evaluator.then(evaluator => evaluator.kick(), () => {})
     ctx.effect(() => () => {
       void this.evaluator.then(evaluator => evaluator.dispose(), () => {})
       void this.executor.then(executor => executor.dispose(), () => {})
+      void this.revisitor.then(revisitor => revisitor.dispose(), () => {})
       this.feeds.dispose()
     }, 'superagent: lifetime')
     // 别的插件经 `ctx.messageFeeds` 注册来源
@@ -387,6 +394,13 @@ export class Superagent extends TypertRemoteService {
     await patchState(store, { lookbackOffer: false })
     this.changed()
     if (go && isRunning(state(store))) await this.feeds.rewind(Date.now() - LOOKBACK_MS)
+  }
+
+  /** 用户切回应用（窗口获得焦点）：不等结果，今天看过没有由 {@link Revisitor} 判断。 */
+  @Remote
+  async revisit(): Promise<void> {
+    const revisitor = await this.revisitor
+    void revisitor.run()
   }
 
   /**

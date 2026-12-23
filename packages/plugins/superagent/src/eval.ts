@@ -187,7 +187,7 @@ export class Evaluator {
       agentCtx.tools.register(gitReadTool(this.deps.git))
       agentCtx.tools.restrict({ allow: [...ASSESSOR_TOOLS, ...feedTools] })
       agentCtx.tools.guard(execution => sourceOffGuard(this.deps.blockedTools(), execution.name), { failClosed: true })
-      agentCtx.systemPrompt.section({ name: 'superagent-assessor', order: 900, text: () => assessorPrompt(this.deps.hints(), state(this.store).locale) })
+      agentCtx.systemPrompt.section({ name: 'superagent-assessor', order: 900, text: async () => assessorPrompt(this.deps.hints(), state(this.store).locale, await agentCtx.tools.get('memory_read') !== undefined) })
     }
     const id = state(this.store).mainSessionId
     if (id) {

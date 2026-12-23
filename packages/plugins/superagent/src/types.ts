@@ -154,6 +154,8 @@ export interface Ticket {
   reportedAt: number | null
   /** 转来、还没交给会话的后续事件。 */
   inbox: string[]
+  /** 主动助理自己回头推进过几次（`Executor.revisit`）：时间，与有没有跟用户说。只给下次判断要不要再提。旧记录没有。 */
+  revisits?: { at: number; spoke: boolean }[]
 }
 
 /**

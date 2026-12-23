@@ -13,13 +13,14 @@ import { existsSync } from 'node:fs'
 import type { Context } from 'cordis'
 import { createUserMessage, type OwnedAgent } from '@ftai/plugin-sdk/host'
 import type {} from '@ftai/plugin-sdk-internal/host'
-import { followupInput, RESUME_INPUT, ticketBrief, workerPrompt, type SourceHint } from './prompts.ts'
+import { followupInput, RESUME_INPUT, revisitTicketInput, ticketBrief, workerPrompt, type SourceHint } from './prompts.ts'
 import { agentOptions as toOptions, modelOf } from './models.ts'
 import { ENDED, isLive, recentEnded } from './routing.ts'
 import type { HostClient } from './sources/hosting.ts'
 import { state, type Store } from './store.ts'
 import { addSubmoduleWorktrees, commitAll, commitSubmodules, currentBranch, isDirty, pruneWorktrees, removeSubmoduleWorktrees, removeWorktreeKeepBranch, switchBase, unmergedCommits, type SubmoduleSetup } from './git.ts'
 import { RETRY_MS } from './eval.ts'
+import { canRevisit, storyLines } from './revisit.ts'
 import { doneItems, gitReadTool, handbackTool, outboundGuard, replyOptions, reportTool, sourceOffGuard, switchBaseTool, type ReportInput } from './tools.ts'
 import type { Ticket, TicketStatus, Trigger } from './types.ts'
 import { isRunning } from './feed-on.ts'
@@ -78,6 +79,8 @@ export class Executor {
   private readonly agents = new Map<string, Promise<OwnedAgent>>()
   /** 正在由这里驱动一轮的工单；值是这一轮是不是后续事件（占预留位置）。 */
   private readonly active = new Map<string, boolean>()
+  /** `active` 里正在回头看的那张：期间用户照样能点回复选项，排在这一轮后面。 */
+  private revisiting: string | null = null
   /** 会话建不起来（排队的新工单）或续不上（启动时开着的工单）、等一会儿再试的工单，与对应的计时器。 */
   private readonly delayed = new Map<string, ReturnType<typeof setTimeout>>()
   /** 结束收尾（`finalize`）：每个工单只做一次。 */
@@ -105,20 +108,22 @@ export class Executor {
     return next
   }
 
+  /** 执行位置都占满了：新工单的 N 个，加留给后续事件与回头看的 1 个。 */
+  get full(): boolean { return this.active.size >= this.limit + 1 }
+
   /** 按记录排下一批：先给有后续事件的工单，再开新工单。 */
   pump(): void {
     if (this.disposed || !isRunning(state(this.store))) return
-    const limit = this.limit
     const tickets = [...this.tickets.entries()].map(([, ticket]) => ticket).sort((a, b) => a.createdAt - b.createdAt)
     // 有会话、有待交付事件的开着的工单（建议还没被接受的不算）
     for (const ticket of tickets) {
-      if (this.active.size >= limit + 1) return
+      if (this.full) return
       if (isLive(ticket) && ticket.status !== 'suggested' && ticket.status !== 'queued' && ticket.sessionId && ticket.inbox.length && !this.active.has(ticket.id) && !this.stalled.has(ticket.id)) this.run(ticket.id, true)
     }
     // 新工单最多占 N 个，总数不超过 N + 1：预留的那 1 个只有后续事件能用
     const fresh = () => [...this.active.values()].filter(followup => !followup).length
     for (const ticket of tickets) {
-      if (fresh() >= limit || this.active.size >= limit + 1) return
+      if (fresh() >= this.limit || this.full) return
       if (ticket.status === 'queued' && (!ticket.sessionId || ticket.awaitingBrief) && !this.active.has(ticket.id) && !this.delayed.has(ticket.id)) this.run(ticket.id, false)
     }
   }
@@ -432,10 +437,47 @@ export class Executor {
   async answer(id: string, index: number): Promise<void> {
     const ticket = this.tickets.get(id)
     const text = ticket?.options?.[index]
-    if (!ticket || !text || !NEEDS_ME.includes(ticket.status) || !ticket.sessionId || this.active.has(id)) throw new Error(`ticket ${id} cannot answer`)
+    if (!ticket || !text || !NEEDS_ME.includes(ticket.status) || !ticket.sessionId || (this.active.has(id) && this.revisiting !== id)) throw new Error(`ticket ${id} cannot answer`)
     await this.update(id, { options: null })
     const owned = await this.session(ticket)
     await owned.agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
+  }
+
+  /**
+   * 主动助理自己回头推进一张等着用户的工单（`revisit.ts` 挑的）。期间不改工单状态：模型交回了结果才变（`report`，随之通知），
+   * 没有新东西、失败、被停下或应用退出时工单原样不动。挑的这段时间里执行位置占满了也不动，今天不再试。用户在这期间说了话而没得到交代的，按平常的规则记为卡住了。
+   */
+  async revisit(id: string, reason: string): Promise<void> {
+    const ticket = this.tickets.get(id)
+    if (this.disposed || !isRunning(state(this.store)) || !ticket || !canRevisit(ticket) || this.full || this.active.has(id) || this.stalled.has(id)) return
+    this.active.set(id, true)
+    this.revisiting = id
+    const at = Date.now()
+    try {
+      const owned = await this.session(ticket)
+      await this.enterWorktree(ticket, owned)
+      // 准备期间用户已经接着说了、结束了工单，或来源关了：不打扰
+      const current = this.tickets.get(id)
+      if (this.disposed || !isRunning(state(this.store)) || !current || !canRevisit(current) || await owned.agent.status === 'running') return
+      await owned.agent.followup(createUserMessage({ content: [{ type: 'text', text: revisitTicketInput(reason) }], source: { kind: 'superagent-ticket' } }))
+      await owned.agent.whenIdle()
+      const spoke = (this.tickets.get(id)?.reportedAt ?? 0) >= at
+      // 不走 `update`：没有新东西时不动更新时间，列表里不挪位置
+      await this.tickets.update(id, latest => ({ ...latest, revisits: [...latest.revisits ?? [], { at, spoke }] }))
+      if (this.disposed) return
+      const said = storyLines(await owned.agent.session.readEvents()).filter(line => line.who === 'user' && line.at >= at).at(-1)
+      const after = this.tickets.get(id)!
+      if (said && isLive(after) && (after.reportedAt ?? 0) < said.at) await this.update(id, { status: 'blocked', reportedAt: Date.now(), interrupted: true })
+    } catch (error) {
+      this.home.logger.warn(`superagent: revisit ticket ${id} failed: ${String(error)}`)
+      if (error instanceof MissingWorktree) await this.markMissing(id)
+    } finally {
+      this.revisiting = null
+      this.active.delete(id)
+      const after = this.tickets.get(id)
+      if (after && !isLive(after)) await this.finalize(id)
+      this.pump()
+    }
   }
 
   async dismiss(id: string): Promise<void> { await this.transition(id, ['suggested'], { status: 'dismissed' }); await this.finalize(id) }
