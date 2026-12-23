@@ -274,7 +274,7 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
       if (!message) host.clearCancelled(id)
       if (followUp) {
         const clientUserMessageId = genId('m-')
-        chat.rememberPayload(id, clientUserMessageId, snapshot.payload, onSuccess)
+        chat.rememberPayload(id, clientUserMessageId, snapshot.payload, onSuccess, message ? undefined : () => !disposed && composer.returnTransferred(snapshot))
         try {
           await workspace.hostWritesSettled(id)
           // 追加请求不带模型，宿主沿用当前轮。等待写入期间改选模型或撤销订阅，不能按新通道消耗旧请求。

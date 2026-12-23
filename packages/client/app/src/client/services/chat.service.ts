@@ -11,6 +11,12 @@ export interface ChatRequestUsage {
   cachedInputTokens: number
 }
 
+/** 宿主取走了、却没写进对话的一条用户消息；`input` 按宿主收到的内容还原。 */
+export interface DroppedMessage {
+  clientUserMessageId: string
+  input: ChatUserInput
+}
+
 /**
  * 对话流式事件：单一判别联合。
  * store 用 for-await 逐个消费，按 type 更新占位消息的 steps/content/report/status。
@@ -60,7 +66,8 @@ export type ChatStreamEvent =
       /** 这一轮用的模型与用量的合计（三种终态都带），记到这一轮最后一条回答上。 */
       turnUsage?: TurnUsage
     }
-  | { type: "error"; error: ChatErrorInfo; turnUsage?: TurnUsage }
+  /** `dropped` 是这一轮取走了、却没写进对话的用户消息（第一步之前就被插件拦下或失败）：宿主不再留着它们，由界面安置。 */
+  | { type: "error"; error: ChatErrorInfo; turnUsage?: TurnUsage; dropped?: readonly DroppedMessage[] }
   /** 这一轮里 Goal 完成了；`rounds` 是它一共运行的轮数。 */
   | { type: "goal-completed"; rounds: number }
   /** 这一轮建出了一个子 agent：`sessionId` 是它的会话，`label` 是委派时的描述。 */

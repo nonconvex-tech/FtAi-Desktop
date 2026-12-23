@@ -12,7 +12,7 @@
 import { DENIAL_LIMIT_REASON as GUARDIAN_DENIAL_LIMIT } from "@/types/host/guardian";
 import type { McpAppResultMeta } from "@/types/host/mcp";
 import type { FtshareAuthMode, FtshareLimitKind, FtshareLimitNotice } from "@/types/host/data-sources";
-import type { ChatRequestUsage, ChatStreamEvent } from "@/services/chat.service";
+import type { ChatRequestUsage, ChatStreamEvent, DroppedMessage } from "@/services/chat.service";
 import type { ChatGoal, ChatItem, ChatTodo, JsonValue, ToolInputStreamState, TurnUsage } from "@/types";
 import { failureError, messageBlocked, type ChatErrorInfo } from "@/lib/chat-error";
 import { logger } from "@/lib/logger";
@@ -1253,7 +1253,10 @@ export class RunTranslator {
         for (const [callId, record] of this.calls) {
           if (record.streamingInput !== undefined) this.calls.delete(callId);
         }
-        const dropped = this.inbox.takeClaimed().some((requestId) => !this.requestIds.has(requestId));
+        const dropped = this.inbox.takeClaimed().filter(({ requestId }) => !this.requestIds.has(requestId)).map(({ requestId, content }) => ({
+          clientUserMessageId: requestId,
+          input: userInputFromPrompt(content, { sessionId: this.sessionId, idPrefix: `${requestId}:`, createdAt: event.time, skills: [] }),
+        }));
         // 同历史（chat-history.ts）：没走到第一步就停了的一轮没有内容，占位由界面收口
         if (event.data.reason.kind === "aborted" && !this.stepped) break;
         this.end(event.data.turn, event.data.reason, event.time, dropped, events);
@@ -1291,18 +1294,19 @@ export class RunTranslator {
     });
   }
 
-  /** `dropped`：这一轮认领了用户的消息，却没有写进对话。 */
-  private end(turn: number, reason: SessionEvent<"turn/end">["data"]["reason"], time: number, dropped: boolean, events: ChatStreamEvent[]): void {
+  /** `dropped`：这一轮认领了、却没写进对话的用户消息。 */
+  private end(turn: number, reason: SessionEvent<"turn/end">["data"]["reason"], time: number, dropped: readonly DroppedMessage[], events: ChatStreamEvent[]): void {
     const usage = this.usage === undefined ? {} : { turnUsage: this.usage };
     this.usage = undefined;
+    const lost = dropped.length === 0 ? {} : { dropped };
     if (reason.kind === "aborted" || reason.kind === "interrupted" || reason.kind === "max-tokens") {
       const cause = interruptionCause(reason);
       events.push({ type: "interrupted", endedAt: time, ...(cause === undefined ? {} : { cause }), ...usage });
     } else if (reason.kind === "error") {
-      events.push({ type: "error", error: failureError(reason.error), ...usage });
-    } else if (reason.kind === "blocked" && dropped) {
+      events.push({ type: "error", error: failureError(reason.error), ...lost, ...usage });
+    } else if (reason.kind === "blocked" && dropped.length > 0) {
       // 没有丢掉用户消息的否决（归档会话的提醒、作废的 Goal 轮次）不用告诉用户，照常结束
-      events.push({ type: "error", error: messageBlocked(), ...usage });
+      events.push({ type: "error", error: messageBlocked(), ...lost, ...usage });
     } else {
       events.push({
         type: "done",

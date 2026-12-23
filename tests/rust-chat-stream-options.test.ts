@@ -284,7 +284,7 @@ describe("解绑", () => {
 
 describe("消息没写进对话", () => {
   const spliced = (seq: number, start: number, removedCount: number, rpcIds: string[]): Event =>
-    ({ type: "agent/inbox/spliced", seq, time: 0, data: { target: "next-step", start, removedCount, inserted: rpcIds.map((rpcId) => ({ source: { kind: "user", rpcId } })) } });
+    ({ type: "agent/inbox/spliced", seq, time: 0, data: { target: "next-step", start, removedCount, inserted: rpcIds.map((rpcId) => ({ source: { kind: "user", rpcId }, content: [] })) } });
 
   test("一轮在第一步之前就被否决：宿主空闲后流自己结束", async () => {
     const fake = session("blocked");

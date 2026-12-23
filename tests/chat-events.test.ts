@@ -519,8 +519,8 @@ describe("宿主的会话事件翻译成 ChatStreamEvent", () => {
 
   describe("第一步之前就结束的一轮", () => {
     const spliced = (seq: number, data: Record<string, unknown>) => ({ type: "agent/inbox/spliced", seq, time: 0, data });
-    const notice = { source: { kind: "user-approval" } };
-    const sent = (rpcId: string) => ({ source: { kind: "user", rpcId } });
+    const notice = { source: { kind: "user-approval" }, content: [] };
+    const sent = (rpcId: string) => ({ source: { kind: "user", rpcId }, content: [{ type: "text", text: `text of ${rpcId}` }] });
 
     it("否决丢掉了用户的消息：以被拦截的错误收尾，这条消息算处理过", () => {
       const translator = new RunTranslator(SESSION, 0, "/w");
@@ -533,6 +533,8 @@ describe("宿主的会话事件翻译成 ChatStreamEvent", () => {
       expect(translator.handled("m-1")).toBe(true);
       const [event] = translator.translate(append(turnEnd(5, 1, { kind: "blocked" })));
       expect(event?.type === "error" && isMessageBlocked(event.error)).toBe(true);
+      // 带上丢掉的内容，由界面安置
+      expect(event).toMatchObject({ dropped: [{ clientUserMessageId: "m-1", input: { content: "text of m-1" } }] });
       // 之后的一轮不再算在它头上
       translator.translate(append(turnStart(6, 2)));
       expect(translator.translate(append(turnEnd(7, 2, { kind: "blocked" })))[0]?.type).toBe("done");

@@ -808,7 +808,10 @@ export function createComposer(
     returnTransferred(snapshot: ComposerSnapshot) {
       const session = workspace.getSession(snapshot.sessionId)
       if (!session || (workspace.drafts.get(session.id).draft ?? '') !== '') return false
+      // 首发的评论到宿主收下才清，这时还在草稿里；排队与插话的已经清掉，要放回来
+      const comments = workspace.drafts.get(session.id).draftReviewComments ?? []
       return update(snapshot.sessionId, {
+        draftReviewComments: [...comments, ...structuredClone(snapshot.payload.reviewComments.filter((item) => !comments.some((other) => other.id === item.id)))],
         draft: snapshot.payload.editorContent,
         draftSkills: snapshot.payload.skills.map((skill) => ({ ...skill })),
         draftAttachments: [...(workspace.drafts.get(session.id).draftAttachments ?? []), ...structuredClone(snapshot.payload.attachments)],

@@ -4,15 +4,21 @@
  * 宿主按位置记收件箱的变化（`agent/inbox/spliced`，同数组的 splice），取走时不写是哪一条，所以要从插入的那条起跟着算位置。
  * 只跟踪看着插入的消息：起点之前就在队列里的不认识，也不影响算位置。
  */
-import type { InboxSplice } from "./session-events";
+import type { ContentBlock, InboxSplice } from "./session-events";
+
+/** 一条用户提交的消息；`requestId` 是界面提交时给的。 */
+export interface ClaimedMessage {
+  requestId: string;
+  content: readonly ContentBlock[];
+}
 
 export class InboxClaims {
-  /** 还在收件箱里的，键是界面提交时的 requestId。 */
-  private readonly pending = new Map<string, { target: InboxSplice["target"]; index: number }>();
+  /** 还在收件箱里的，键是 requestId。 */
+  private readonly pending = new Map<string, { target: InboxSplice["target"]; index: number; content: readonly ContentBlock[] }>();
   /** 已经离开收件箱的；放回来时去掉。 */
   private readonly gone = new Set<string>();
   /** 离开收件箱、交给了某一轮的（不含用户删掉的）。 */
-  private readonly claimed = new Set<string>();
+  private readonly claimed = new Map<string, ClaimedMessage>();
 
   splice(change: InboxSplice): void {
     const removed = change.removedCount ?? 0;
@@ -24,11 +30,11 @@ export class InboxClaims {
       }
       this.pending.delete(requestId);
       this.gone.add(requestId);
-      if (change.outcome !== "canceled") this.claimed.add(requestId);
+      if (change.outcome !== "canceled") this.claimed.set(requestId, { requestId, content: place.content });
     }
-    change.inserted.forEach(({ source }, offset) => {
+    change.inserted.forEach(({ source, content }, offset) => {
       if (source.kind !== "user" || typeof source.rpcId !== "string") return;
-      this.pending.set(source.rpcId, { target: change.target, index: change.start + offset });
+      this.pending.set(source.rpcId, { target: change.target, index: change.start + offset, content });
       this.gone.delete(source.rpcId);
       this.claimed.delete(source.rpcId);
     });
@@ -40,9 +46,9 @@ export class InboxClaims {
   }
 
   /** 取出这一轮认领的，下一轮重新记。 */
-  takeClaimed(): string[] {
-    const requestIds = [...this.claimed];
+  takeClaimed(): ClaimedMessage[] {
+    const messages = [...this.claimed.values()];
     this.claimed.clear();
-    return requestIds;
+    return messages;
   }
 }

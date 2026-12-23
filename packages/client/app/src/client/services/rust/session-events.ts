@@ -130,7 +130,7 @@ export interface InboxSplice {
   target: "next-step" | "next-turn";
   start: number;
   removedCount?: number;
-  inserted: readonly Pick<SessionMessage, "source">[];
+  inserted: readonly Pick<SessionMessage, "source" | "content">[];
   /** 移走的是删掉或清空的；没有时是交给了这一轮。 */
   outcome?: "canceled";
 }

@@ -1,6 +1,7 @@
 import { createStore } from 'zustand/vanilla'
 import type { ChatService, ChatStreamEvent, ChatStreamOptions, SessionQueue } from '@/services/chat.service'
 import type { Message, TurnOutput, ChatTodo } from '@/types'
+import { ChatError, isMessageBlocked } from '@/lib/chat-error'
 import { createLifetime } from '@/lib/lifetime'
 import { logger } from '@/lib/logger'
 import { reconcileStaleMessages } from '@/lib/chat-interruption'
@@ -61,7 +62,7 @@ export function createChat(workspace: ReactWorkspace, service: ChatReadService, 
   const histories = new Map<string, Promise<boolean>>()
   const watched = new Map<string, ReturnType<typeof createLifetime>>()
   const outputs = new Map<string, Map<string, { turnId: string; output: TurnOutput }>>()
-  const payloads = new Map<string, Map<string, { input: QueuedMessagePayload; onSuccess?: () => void }>>()
+  const payloads = new Map<string, Map<string, { input: QueuedMessagePayload; onSuccess?: () => void; putBack?: () => boolean }>>()
   const runs = new Map<string, Run>()
   const pendingRuns = new Set<string>()
   let connected = false
@@ -88,6 +89,25 @@ export function createChat(workspace: ReactWorkspace, service: ChatReadService, 
       else if (state.claimed.some(matches)) patch(id, { claimed: state.claimed.filter(item => !matches(item)) })
     }
     return input
+  }
+  /**
+   * 安置一轮丢掉的用户消息，不能让用户写的内容消失：排队与插话被插件拦下时放回输入框；放不回的、别的窗口发的和因失败丢掉的
+   * 补成对话里的气泡。首发的气泡本来就在对话里。返回这次错误是否显示在对话里：内容都放回了输入框、这一轮又没有输出时，
+   * 对话里没有可以挂错误的地方，改为显示在输入框上方。
+   */
+  function settleDropped(id: string, run: Run, event: Extract<ChatStreamEvent, { type: 'error' }>) {
+    let inChat = run.cursor.streamingMessageId !== undefined
+    for (const { clientUserMessageId, input } of event.dropped ?? []) {
+      if (clientUserMessageId === run.cursor.initialUserMessageId) { inChat = true; continue }
+      if (isMessageBlocked(event.error) && payloads.get(id)?.get(clientUserMessageId)?.putBack?.()) { takeInput(id, clientUserMessageId); continue }
+      inChat = true
+      workspace.updateMessages(id, messages => applyRunEvent(id, messages, run.cursor, { type: 'user-message', itemId: clientUserMessageId, clientUserMessageId,
+        turnId: run.cursor.activeTurnId ?? '', input }, messageId => takeInput(id, messageId), false))
+    }
+    if (inChat) return true
+    run.cursor.activeTurnId = undefined
+    patch(id, { runError: new ChatError(event.error) })
+    return false
   }
   /**
    * 只有还在队列里的插话能撤回。出队到正式气泡出现之间可能还在等插件或流式事件，保留本机输入，
@@ -342,6 +362,7 @@ export function createChat(workspace: ReactWorkspace, service: ChatReadService, 
           if (event.type === 'done' && run.cursor.operation === 'turn') onTurnDone(id, event)
           if (event.type === 'turn-started') patch(id, { orchestratorPhase: 'planning' })
           if (event.type === 'orchestrator-note') patch(id, { orchestratorPhase: event.form === 'handoff' ? 'executing' : 'planning' })
+          if (event.type === 'error' && event.dropped && !settleDropped(id, run, event)) continue
           if (event.type === 'turn-output') receiveOutput(id, event.turnId, event.output)
           else {
             const beforeTarget = run.cursor.streamingMessageId
@@ -508,11 +529,12 @@ export function createChat(workspace: ReactWorkspace, service: ChatReadService, 
       patch(id, { stopping: true }); onInterrupted(id); run.controller.abort(); return true
     },
     cancelLocal(id: string) { detach(id) },
-    rememberPayload(id: string, clientUserMessageId: string, input: QueuedMessagePayload, onSuccess?: () => void) {
+    /** 留一份交给宿主的输入。`putBack` 在这条排队或插话被插件拦下时把它放回输入框，返回有没有放回去；代发的不给。 */
+    rememberPayload(id: string, clientUserMessageId: string, input: QueuedMessagePayload, onSuccess?: () => void, putBack?: () => boolean) {
       if (!available(id)) return
       let entries = payloads.get(id)
       if (!entries) payloads.set(id, entries = new Map())
-      entries.set(clientUserMessageId, { input: cloneQueuedMessagePayload(input), onSuccess })
+      entries.set(clientUserMessageId, { input: cloneQueuedMessagePayload(input), onSuccess, putBack })
     },
     forgetPayload(id: string, clientUserMessageId: string) { takeInput(id, clientUserMessageId) },
     dispose() {
