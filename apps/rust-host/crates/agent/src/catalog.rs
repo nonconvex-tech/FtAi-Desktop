@@ -22,6 +22,7 @@ use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 
 use crate::permissions::Knobs;
+use crate::session_search::{Searchable, SessionSearch};
 
 /// 来源应用的插件记录：外部应用（`ftai app --profile <名>`）经 `agents.create` 建会话、经 `sessions.fork` 分叉时由宿主记下，
 /// 最后一条为准。分叉的种子带着它，所以从这样的会话分叉出的会话沿用它。0.12 不认识插件记录，跳过。
@@ -77,6 +78,8 @@ impl SessionApp {
 pub(crate) struct Catalog {
     rows: Mutex<Rows>,
     watchers: Mutex<Vec<mpsc::UnboundedSender<()>>>,
+    /// 正文搜索的索引：会话的变化都经过这里，记下的、别的进程写的与删掉的由目录转告它。
+    pub(crate) search: SessionSearch,
 }
 
 #[derive(Default)]
@@ -84,6 +87,8 @@ struct Rows {
     entries: HashMap<String, Entry>,
     /// 日志文件 → 会话 id：取快照时据此认出扫到的文件。
     files: HashMap<PathBuf, String>,
+    /// 与磁盘对过至少一次。
+    loaded: bool,
 }
 
 struct Entry {
@@ -112,9 +117,10 @@ impl Catalog {
     /// 读到的别的进程写的事件因此也折得进来。`log` 是已经落盘的日志文件；新建、还没落盘的会话 `events` 为空、没有 `log`。
     /// 目录里这一行变了时通知订阅者。
     pub(crate) fn observe(&self, header: &Header, events: &[Event], log: Option<&Path>) {
-        let changed = {
+        let stamp = log.and_then(Stamp::of);
+        let (changed, from) = {
             let mut rows = self.rows.lock().unwrap();
-            let Rows { entries, files } = &mut *rows;
+            let Rows { entries, files, .. } = &mut *rows;
             let entry = entries.entry(header.id.clone()).or_insert_with(|| Entry {
                 header: header.clone(),
                 fold: Fold::default(),
@@ -126,11 +132,15 @@ impl Catalog {
                 entry.fold.apply(event);
             }
             if let Some(log) = log {
-                entry.file = Some((log.to_path_buf(), Stamp::of(log)));
+                entry.file = Some((log.to_path_buf(), stamp));
                 files.insert(log.to_path_buf(), header.id.clone());
             }
-            entry.header.origin.is_none() && before.as_ref() != Some(&row(entry))
+            let changed = entry.header.origin.is_none() && before.as_ref() != Some(&row(entry));
+            (changed, from)
         };
+        if let Some(log) = log {
+            self.search.recorded(header, &events[from..], log, stamp);
+        }
         if changed {
             self.changed();
         }
@@ -180,6 +190,7 @@ impl Catalog {
                 .map(|scanned| (scanned.log.clone(), scanned.stamp))
                 .collect()
         };
+        let changed = !stale.is_empty();
         // 读盘在锁外：首次全量读要花一些时间，不挡住记事件
         let loaded: Vec<_> = stale
             .into_iter()
@@ -192,7 +203,7 @@ impl Catalog {
             })
             .collect();
         let mut rows = self.rows.lock().unwrap();
-        let Rows { entries, files } = &mut *rows;
+        let Rows { entries, files, .. } = &mut *rows;
         for (log, stamp, loaded) in loaded {
             let fold = Fold::of(&loaded.events);
             let id = loaded.header.id.clone();
@@ -222,7 +233,48 @@ impl Catalog {
                 .as_ref()
                 .is_none_or(|(log, _)| present.contains(log))
         });
-        files.retain(|log, _| present.contains(log));
+        let gone: Vec<String> = files
+            .extract_if(|log, _| !present.contains(log))
+            .map(|(_, id)| id)
+            .collect();
+        rows.loaded = true;
+        drop(rows);
+        if !gone.is_empty() {
+            self.search.removed(gone);
+        }
+        if changed {
+            self.search.rescan();
+        }
+    }
+
+    /// 正文搜索在哪些会话里找：用户自己的会话，去掉子 agent 的、外部应用不列出的与 `archived` 里的，按更新时间从新到旧。
+    /// 只读内存，不核对磁盘：搜索每输入几个字就来一次，别的进程的改动由目录的订阅带进来。
+    pub(crate) fn searchable(
+        &self,
+        store: &SessionStore,
+        archived: &HashSet<String>,
+    ) -> Vec<Searchable> {
+        if !self.rows.lock().unwrap().loaded {
+            self.refresh(store);
+        }
+        let rows = self.rows.lock().unwrap();
+        let mut listed: Vec<(&String, &Entry)> = rows
+            .entries
+            .iter()
+            .filter(|(id, entry)| {
+                entry.header.origin.is_none()
+                    && entry.fold.app.as_ref().is_none_or(|app| app.listed)
+                    && !archived.contains(*id)
+            })
+            .collect();
+        listed.sort_by_key(|(_, entry)| std::cmp::Reverse(entry.fold.updated_at(&entry.header)));
+        listed
+            .into_iter()
+            .map(|(id, entry)| Searchable {
+                id: id.clone(),
+                title: entry.fold.title.clone(),
+            })
+            .collect()
     }
 
     /// 目录的快照：顶层会话，按排序时间从新到旧。先核对磁盘，重读别的进程写过的会话。

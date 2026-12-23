@@ -31,6 +31,7 @@ session.importRemoteAttachment
 session.prompt
 session.queue (stream)
 session.rename
+session.search
 session.selectModel
 session.todos (stream)
 session.updateQueue

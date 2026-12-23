@@ -8,4 +8,4 @@ pub mod paths;
 pub mod store;
 
 pub use format::{Event, Header, SurfaceOp};
-pub use store::{Listed, Loaded, Scanned, SessionStore, Stamp, Writer, now_millis};
+pub use store::{Listed, Loaded, LogLines, Scanned, SessionStore, Stamp, Writer, now_millis};

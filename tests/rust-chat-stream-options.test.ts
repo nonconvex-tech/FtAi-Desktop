@@ -250,7 +250,7 @@ describe("解绑", () => {
     await flush();
     append(fake, turnEnd(4, 1));
     setRunning(fake, false);
-    expect((await rest).map((event) => event.type)).toEqual(["user-message", "text-delta", "done"]);
+    expect((await rest).map((event) => event.type)).toEqual(["user-message", "text-delta", "text-settled", "done"]);
     expect(fake.prompts).toEqual(["m-1"]);
     expect(onAccepted).toHaveBeenCalledTimes(1);
     expect(chat.hasUnseenRun("r14")).toBe(false);
@@ -276,7 +276,7 @@ describe("解绑", () => {
     append(fake, turnEnd(3, 1));
     setRunning(fake, false);
     const events = await replay;
-    expect(events.map((event) => event.type)).toEqual(["turn-started", "text-delta", "done"]);
+    expect(events.map((event) => event.type)).toEqual(["turn-started", "text-delta", "text-settled", "done"]);
     expect(events[0]).toEqual(started);
     expect(events[1]).toMatchObject({ delta: "late" });
   });
@@ -443,7 +443,7 @@ describe("消费方", () => {
     await flush();
     append(fake, turnEnd(4, 1));
     setRunning(fake, false);
-    expect((await rest).map((event) => event.type)).toEqual(["user-message", "text-delta", "done"]);
+    expect((await rest).map((event) => event.type)).toEqual(["user-message", "text-delta", "text-settled", "done"]);
   });
 
   test("压缩中开始跟随：压缩流结束，宿主照常压缩，跟随接着显示之后的运行", async () => {
@@ -461,7 +461,7 @@ describe("消费方", () => {
     append(fake, turnStart(3, 2), userMessage(4, "queued"), answer(5, 2, "ok"), turnEnd(6, 2));
     setRunning(fake, false);
     expect(await taken).toMatchObject({ type: "turn-started", turnId: "r11:2" });
-    expect((await drain(following)).map((event) => event.type)).toEqual(["user-message", "text-delta", "done"]);
+    expect((await drain(following)).map((event) => event.type)).toEqual(["user-message", "text-delta", "text-settled", "done"]);
     expect(fake.cancels).toBe(0);
   });
 });
@@ -481,7 +481,7 @@ describe("交付位置与补放", () => {
     setRunning(fake, false);
     expect(chat.hasUnseenRun("r12")).toBe(true);
     const replay = await drain(chat.followSession("r12"));
-    expect(replay.map((event) => event.type)).toEqual(["turn-started", "user-message", "text-delta", "done"]);
+    expect(replay.map((event) => event.type)).toEqual(["turn-started", "user-message", "text-delta", "text-settled", "done"]);
     expect(replay[0]).toEqual(delivered);
     expect(chat.hasUnseenRun("r12")).toBe(false);
   });
@@ -492,7 +492,7 @@ describe("交付位置与补放", () => {
     await flush();
     append(fake, turnStart(1, 1), userMessage(2, "hi"), answer(3, 1, "ok"), turnEnd(4, 1));
     setRunning(fake, false);
-    expect((await all).map((event) => event.type)).toEqual(["turn-started", "user-message", "text-delta", "done"]);
+    expect((await all).map((event) => event.type)).toEqual(["turn-started", "user-message", "text-delta", "text-settled", "done"]);
     expect(chat.hasUnseenRun("r13")).toBe(false);
     expect(await drain(chat.followSession("r13"))).toEqual([]);
   });
@@ -508,7 +508,7 @@ describe("运行中加载历史", () => {
     append(fake, answer(3, 1, "remaining"), turnEnd(4, 1));
     setRunning(fake, false);
     const events = await replay;
-    expect(events.map((event) => event.type)).toEqual(["turn-started", "user-message", "text-delta", "done"]);
+    expect(events.map((event) => event.type)).toEqual(["turn-started", "user-message", "text-delta", "text-settled", "done"]);
     expect(events[0]).toMatchObject({ turnId: "f54-history:1" });
     expect(streamedText(events)).toBe("remaining");
   });
@@ -524,7 +524,7 @@ describe("运行中加载历史", () => {
     append(fake, answer(4, 1, "second", 2), turnEnd(5, 1));
     setRunning(fake, false);
     const events = await replay;
-    expect(events.map((event) => event.type)).toEqual(["turn-started", "user-message", "text-delta", "text-delta", "text-delta", "done"]);
+    expect(events.map((event) => event.type)).toEqual(["turn-started", "user-message", "text-delta", "text-settled", "text-delta", "text-delta", "text-settled", "done"]);
     expect(streamedText(events)).toBe("first second");
     expect(events.filter((event) => event.type === "text-delta").map((event) => event.itemId)).toEqual(["text:seq:3", "text:a2", "text:a2"]);
   });
@@ -536,7 +536,7 @@ describe("运行中加载历史", () => {
     append(fake, answer(3, 1, "all"), turnEnd(4, 1));
     setRunning(fake, false);
     const events = await drain(chat.followSession("h3"));
-    expect(events.map((event) => event.type)).toEqual(["turn-started", "user-message", "text-delta", "done"]);
+    expect(events.map((event) => event.type)).toEqual(["turn-started", "user-message", "text-delta", "text-settled", "done"]);
     expect(await drain(chat.followSession("h3"))).toEqual([]);
   });
 
@@ -557,7 +557,7 @@ describe("运行中加载历史", () => {
     append(fake, turnEnd(5, 1));
     setRunning(fake, false);
     const events = await replay;
-    expect(events.map((event) => event.type)).toEqual(["turn-started", "user-message", "text-delta", "text-delta", "done"]);
+    expect(events.map((event) => event.type)).toEqual(["turn-started", "user-message", "text-delta", "text-settled", "text-delta", "text-settled", "done"]);
     expect(streamedText(events)).toBe("one two");
   });
 
@@ -574,7 +574,7 @@ describe("运行中加载历史", () => {
     await flush();
     append(fake, answer(3, 1, "ok"), turnEnd(4, 1));
     setRunning(fake, false);
-    expect((await taking).map((event) => event.type)).toEqual(["turn-started", "user-message", "text-delta", "done"]);
+    expect((await taking).map((event) => event.type)).toEqual(["turn-started", "user-message", "text-delta", "text-settled", "done"]);
     answerHistory();
     await history;
     expect(await next(old)).toBeNull();
@@ -630,7 +630,7 @@ describe("生成中接手", () => {
     append(fake, answer(3, 1, "prefix suffix"), turnEnd(4, 1));
     setRunning(fake, false);
     const events = await replay;
-    expect(events.map((event) => event.type)).toEqual(["turn-started", "user-message", "text-delta", "text-delta", "done"]);
+    expect(events.map((event) => event.type)).toEqual(["turn-started", "user-message", "text-delta", "text-delta", "text-settled", "done"]);
     expect(streamedText(events)).toBe("prefix suffix");
     expect(events.filter((event) => event.type === "text-delta").every((event) => event.itemId === "text:f54-attempt")).toBe(true);
   });
@@ -651,7 +651,7 @@ describe("生成中接手", () => {
     append(fake, answer(3, 1, "prefix suffix"), turnEnd(4, 1));
     setRunning(fake, false);
     const events = await drain(chat.followSession("g2"));
-    expect(events.map((event) => event.type)).toEqual(["turn-started", "user-message", "text-delta", "done"]);
+    expect(events.map((event) => event.type)).toEqual(["turn-started", "user-message", "text-delta", "text-settled", "done"]);
     expect(streamedText(events)).toBe("prefix suffix");
   });
 
@@ -675,7 +675,7 @@ describe("生成中接手", () => {
     append(fake, answer(3, 1, "prefix suffix"), turnEnd(4, 1));
     setRunning(fake, false);
     const events = await replay;
-    expect(events.map((event) => event.type)).toEqual(["turn-started", "user-message", "text-delta", "text-delta", "done"]);
+    expect(events.map((event) => event.type)).toEqual(["turn-started", "user-message", "text-delta", "text-delta", "text-settled", "done"]);
     expect(streamedText(events)).toBe("prefix suffix");
     expect(fake.prompts).toEqual([]);
   });
@@ -701,7 +701,7 @@ describe("生成中接手", () => {
     append(fake, reply(3, 1, [{ type: "reasoning", text: "think" }, { type: "text", text: "Hello" }]), turnEnd(4, 1));
     setRunning(fake, false);
     const events = await replay;
-    expect(events.map((event) => event.type)).toEqual(["turn-started", "user-message", "reasoning-delta", "text-delta", "text-delta", "reasoning-full", "done"]);
+    expect(events.map((event) => event.type)).toEqual(["turn-started", "user-message", "reasoning-delta", "text-delta", "text-delta", "reasoning-full", "text-settled", "done"]);
     expect(events[2]).toMatchObject({ itemId: "reasoning:a1", delta: "think", startedAt: 15 });
     expect(events[5]).toMatchObject({ itemId: "reasoning:a1", text: "think", startedAt: 15, endedAt: 50 });
     expect(streamedText(events)).toBe("Hello");
@@ -732,7 +732,7 @@ describe("生成中接手", () => {
     append(fake, answer(5, 1, "final"), turnEnd(6, 1));
     setRunning(fake, false);
     const events = await replay;
-    expect(events.map((event) => event.type)).toEqual(["turn-started", "user-message", "retrying", "text-delta", "text-delta", "done"]);
+    expect(events.map((event) => event.type)).toEqual(["turn-started", "user-message", "retrying", "text-delta", "text-delta", "text-settled", "done"]);
     expect(events[2]).toMatchObject({ discardItemIds: [] });
     expect(streamedText(events)).toBe("final");
     expect(events.filter((event) => event.type === "text-delta").every((event) => event.itemId === "text:a2")).toBe(true);

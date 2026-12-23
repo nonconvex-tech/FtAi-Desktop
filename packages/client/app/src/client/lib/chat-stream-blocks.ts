@@ -177,6 +177,12 @@ export function setTextPhase(blocks: ChatBlock[], itemId: string, phase: Message
   if (found) blocks[found.index] = { ...found.block, phase };
 }
 
+/** 正文落盘后补上它在会话日志里的 seq；块不存在时忽略。 */
+export function setTextSeq(blocks: ChatBlock[], itemId: string, seq: number) {
+  const found = findBlock(blocks, "text", (block) => block.itemId === itemId);
+  if (found) blocks[found.index] = { ...found.block, seq };
+}
+
 /** Orchestrator 的交回记成这一轮轨迹里的一步；同一条按 itemId 只记一次。 */
 export function appendHandback(blocks: ChatBlock[], note: Omit<BlockOf<"handback">, "type">) {
   appendOnce(

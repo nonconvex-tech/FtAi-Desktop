@@ -19,6 +19,7 @@ vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: 
 const cleanups: (() => Promise<void>)[] = []
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   document.body.replaceChildren()
 })
@@ -153,6 +154,54 @@ it('搜索 Mod+数字仅弹窗生效；输入法回车不选择，关闭后不�
   )
   expect(f.app.workspace.store.getState().currentSessionId).toBe(visibleSessionIds(f.shell.sidebar.list())[0])
   expect(f.shell.sidebar.store.getState().searchOpen).toBe(false)
+})
+
+it('正文命中并进结果，打开时带上要定位的消息；只命中标题的不定位', async () => {
+  const f = await fixture()
+  f.services.session.search.mockImplementation(async (_query, onResult) =>
+    onResult({
+      hits: [
+        { sessionId: 'loose', matchKind: 'content', scattered: false, snippet: '聊到 Search 的一句', role: 'assistant', messageSeq: 7 },
+        // 归档的不在界面的目录里，宿主那一刻还没过滤掉也不列出
+        { sessionId: 'archived', matchKind: 'content', scattered: false, snippet: 'Search', role: 'user', messageSeq: 1 }
+      ],
+      indexing: false
+    })
+  )
+  const rows = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  await act(async () => { f.app.chatNavigation.openSession('s0') })
+  await act(async () => f.shell.sidebar.openSearch())
+  await act(async () => f.shell.sidebar.setQuery('Search'))
+  // 标题不等正文：先按标题列出
+  expect(rows()).toHaveLength(8)
+  await act(async () => vi.runOnlyPendingTimers())
+  expect(rows()).toHaveLength(9)
+
+  // 换了词、新结果还没回来：旧词的会话不留在列表里，这时按回车什么都不打开
+  await act(async () => f.shell.sidebar.setQuery('blueberry'))
+  expect(rows()).toHaveLength(0)
+  await act(async () => document.querySelector('[role="combobox"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+  expect(f.app.workspace.store.getState().currentSessionId).toBe('s0')
+  expect(f.shell.sidebar.store.getState().searchOpen).toBe(true)
+
+  await act(async () => f.shell.sidebar.setQuery('Search'))
+  await act(async () => vi.runOnlyPendingTimers())
+  await act(async () => rows()[8]!.click())
+  expect(f.app.workspace.store.getState().currentSessionId).toBe('loose')
+  expect(f.app.chatNavigation.store.getState().target).toEqual({ sessionId: 'loose', messageSeq: 7, role: 'assistant', terms: ['search'] })
+  // 历史还没读完就后退：定位作废，再前进回来不会突然滚走
+  await act(async () => f.shell.history.back())
+  expect(f.app.workspace.store.getState().currentSessionId).toBe('s0')
+  await act(async () => f.shell.history.forward())
+  expect(f.app.workspace.store.getState().currentSessionId).toBe('loose')
+  expect(f.app.chatNavigation.store.getState().target).toBeNull()
+
+  await act(async () => f.shell.sidebar.openSearch())
+  await act(async () => f.shell.sidebar.setQuery('Search 3'))
+  await act(async () => rows()[0]!.click())
+  expect(f.app.workspace.store.getState().currentSessionId).toBe('s3')
+  expect(f.app.chatNavigation.store.getState().target).toBeNull()
 })
 
 it('功能会话组只加载一次，默认折叠；撤销后成员回平铺，不遗留旧行', async () => {

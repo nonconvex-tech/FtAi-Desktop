@@ -177,6 +177,7 @@ describe("宿主的会话事件翻译成 ChatStreamEvent", () => {
     expect(translator.translate(settle(2, 1, [{ type: "reasoning", text: "想好了" }, { type: "text", text: "你好，世界" }]))).toEqual([
       expect.objectContaining({ type: "reasoning-full", itemId: "reasoning:a", text: "想好了", endedAt: 50 }),
       { type: "text-delta", itemId: "text:a", delta: "，世界" },
+      { type: "text-settled", itemId: "text:a", seq: 2 },
     ]);
   });
 
@@ -289,7 +290,7 @@ describe("宿主的会话事件翻译成 ChatStreamEvent", () => {
       { type: "assistant/message", seq: 5, time: 50, data: { turn: 2, step: 1, message: { content: [{ type: "text", text: "收到" }] } } },
       turnEnd(6, 2, { kind: "completed" }),
     ));
-    expect(events.map((event) => event.type)).toEqual(["turn-started", "user-message", "text-delta", "done"]);
+    expect(events.map((event) => event.type)).toEqual(["turn-started", "user-message", "text-delta", "text-settled", "done"]);
     expect(events[2]).toEqual({ type: "text-delta", itemId: "text:seq:5", delta: "收到" });
     expect(translator.through).toBe(6);
     // 同一批事件再交进来（补齐与实时变化重叠）不会重复翻译
@@ -302,6 +303,7 @@ describe("宿主的会话事件翻译成 ChatStreamEvent", () => {
     translator.translate(chunk("a", 1, { type: "text-delta", text: "压缩后" }));
     expect(translator.translate(append({ type: "assistant/message", seq: 2, time: 50, data: { turn: 1, step: 1, message: { content: [{ type: "text", text: "压缩后收到" }] } } }))).toEqual([
       { type: "text-delta", itemId: "text:a", delta: "收到" },
+      { type: "text-settled", itemId: "text:a", seq: 2 },
     ]);
   });
 

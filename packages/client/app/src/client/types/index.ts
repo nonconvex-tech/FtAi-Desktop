@@ -857,6 +857,8 @@ export type ChatBlock =
       type: "text"
       text: string
       itemId?: string
+      /** 流式输出的这段正文落盘后在会话日志里的 seq；从历史还原的写在 `itemId`（`text:<seq>`）里，不另记。 */
+      seq?: number
       /** 后端标记的正文阶段：commentary 是过程说明、final_answer 是最终回答；旧模型不带则未知 */
       phase?: MessagePhase
     }

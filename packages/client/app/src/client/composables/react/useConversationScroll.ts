@@ -14,6 +14,9 @@ const SETTLE_MAX_MS = 1200
 /** 消息区内点击/按键展开收起卡片后的静默窗口（毫秒）：期间纯布局尺寸变化不拉回底部。 */
 const CARD_TOGGLE_GUARD_MS = 600
 
+/** 可以滚过去的目标：元素，或一段文字（Range）。 */
+export type ScrollTarget = Pick<Element, 'getBoundingClientRect'>
+
 /** 找到当前视口顶部最靠上的直接子消息节点，记录其 id 与消息内偏移量（二分查找，O(log N)）。 */
 function captureMessageAnchor(element: HTMLElement, body: HTMLElement): ScrollAnchor | undefined {
   const children = body.children
@@ -58,7 +61,8 @@ function findMessageNode(body: HTMLElement, messageId: string): HTMLElement | nu
  * - 贴底态不保存像素位置（清为 undefined），切回永远直达最新消息；
  * - 主动上滚阅读态仅在内存记录临时位置（优先消息锚点 + 像素兜底），离开超过 10 分钟或期间有新回复/新内容时自动失效并归底。
  * - 贴底时只在 followKey 变化（消息进展或底部留白变了）或图片加载完成时滚到底；用户展开、收起卡片引起的尺寸变化不拉动视图。
- * - 返回 `jump` 把指定元素滚到视口顶部或居中（停稳后回调 onArrive，途中被用户滚动打断则不回调），供消息导航条与引用跳转用，
+ * - 返回 `jump` 把指定元素或文字滚到视口顶部或居中（停稳后回调 onArrive，途中被用户滚动打断则不回调；`instant` 不走平滑滚动，刚打开的
+ *   会话直接落到位置上），供消息导航条、引用跳转与搜索命中的定位用，
  *   返回 `interrupt` 供自绘滚动条拖拽等非滚轮手势立即退出还原/跳转状态。
  */
 export function useConversationScroll(
@@ -75,7 +79,7 @@ export function useConversationScroll(
 ) {
   const values = useRef({ sessionId, historyLoaded, contentKey, followKey, lastUserId, paused })
   values.current = { sessionId, historyLoaded, contentKey, followKey, lastUserId, paused }
-  const reveal = useRef<(target: HTMLElement, onArrive?: () => void, align?: 'start' | 'center') => void>(() => {})
+  const reveal = useRef<(target: ScrollTarget, onArrive?: () => void, align?: 'start' | 'center', instant?: boolean) => void>(() => {})
   const interruptRef = useRef<() => void>(() => {})
   const triggerRef = useRef<() => void>(() => {})
 
@@ -316,7 +320,7 @@ export function useConversationScroll(
     // 跳转算用户主动阅读：结束还原等待并停止贴底。平滑滚动的头几帧仍离底部很近，按距底重算会恢复贴底，
     // 流式输出随即把视图拉回底部，所以滚动途中不重算，停稳（scrollend）后再按落点判断；用户自己滚动也会结束跳转。
     // 只滚消息区自己：scrollIntoView 会连带滚动 overflow: hidden 的外层，整页错位。
-    reveal.current = (node, onArrive, align = 'start') => {
+    reveal.current = (node, onArrive, align = 'start', instant = false) => {
       cancelPending()
       stick = false
       const box = node.getBoundingClientRect()
@@ -335,7 +339,7 @@ export function useConversationScroll(
       }
       jumping = true
       arrived = onArrive
-      element!.scrollTo({ top: destination, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+      element!.scrollTo({ top: destination, behavior: instant || window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
     }
 
     function settle() {
@@ -417,7 +421,7 @@ export function useConversationScroll(
     triggerRef.current()
   }, [historyLoaded, contentKey, followKey, lastUserId, paused])
 
-  const jump = useCallback((target: HTMLElement, onArrive?: () => void, align?: 'start' | 'center') => reveal.current(target, onArrive, align), [])
+  const jump = useCallback((target: ScrollTarget, onArrive?: () => void, align?: 'start' | 'center', instant?: boolean) => reveal.current(target, onArrive, align, instant), [])
   const interrupt = useCallback(() => interruptRef.current(), [])
   return { jump, interrupt }
 }

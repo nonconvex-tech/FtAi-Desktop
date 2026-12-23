@@ -406,6 +406,11 @@ export function onEachDevice(start: (device: string) => () => void): () => void 
   };
 }
 
+/** 此刻连着、并且开放了 `method` 的远程设备：旧版宿主没有这个方法时不去问它。 */
+export function devicesSupporting(method: string): string[] {
+  return snapshot().filter(({ status }) => status.kind === "ready" && status.methods.includes(method)).map((device) => device.serverId);
+}
+
 export const remoteDeviceService = {
   /**
    * 这台机器能不能当控制端：远程控制插件在（没组合、停用或这个账号不可用时它的方法不存在）。看的是本机状态流的第一份推送，

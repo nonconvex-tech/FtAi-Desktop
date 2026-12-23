@@ -588,15 +588,14 @@ fn storage_usage(paths: &Paths, extensions: &HostExtensions) -> Value {
     let (data_home, ftai_home, install) = (&paths.data_home, &paths.ftai_home, &paths.install);
     let core = |id: &str, paths: Vec<PathBuf>| json!({ "kind": "core", "id": id, "paths": paths });
     let user_data = install.user_data.as_ref();
+    // 每轮改动的两侧全文（workspace-changes 插件）与正文搜索的索引也是对话的一部分
+    let mut sessions = ftai_agent::session_search::index_files(data_home);
+    sessions.extend([
+        data_home.join("sessions"),
+        data_home.join("workspace-changes"),
+    ]);
     let mut categories = vec![
-        // 每轮改动的两侧全文（workspace-changes 插件）也是对话的一部分
-        core(
-            "sessions",
-            vec![
-                data_home.join("sessions"),
-                data_home.join("workspace-changes"),
-            ],
-        ),
+        core("sessions", sessions),
         core("attachments", vec![data_home.join("attachments")]),
         // git 插件托管的 worktree
         core("worktrees", vec![data_home.join("worktrees")]),
