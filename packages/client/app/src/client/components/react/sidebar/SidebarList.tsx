@@ -154,7 +154,7 @@ function SectionActions({
   const hasDevices = useRemoteDevicesState(app, (state) => state.devices.length > 0)
   return (
     <div className="flex shrink-0 items-center gap-1">
-      <OrganizeMenu shell={shell} hasDevices={hasDevices} onViewArchived={() => app.sessionOperations.revealArchived()} />
+      <OrganizeMenu shell={shell} hasDevices={hasDevices} onViewArchived={() => shell.openSettings('archivedProjects')} />
       {newProject && <CreateProjectMenu shell={shell} />}
       {newChat && (
         <Tip label={t('sidebar.newChat')}>

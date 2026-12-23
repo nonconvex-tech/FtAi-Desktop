@@ -330,6 +330,21 @@ it("冷启动已有的投递只登记，不把历史结果重复通知", async (
   expect(f.service.schedules.deliveryOutcome).not.toHaveBeenCalled();
   expect(f.a.store.getState().notices).toEqual([]);
 });
+it("点任务完成的系统通知回到已安排页，选中那次投递的会话，首页的会话不动", async () => {
+  const f = await fixture(), registry = createFeatureRegistry(), features = createFeatureHost(registry, f.app), shell = createShell(f.app, features);
+  cleanup.push(() => { shell.dispose(); features.dispose(); registry.dispose(); });
+  f.app.chatNavigation.openSession("a");
+  shell.openSettings("general");
+  await f.a.refresh();
+  const notify = vi.mocked(f.services.foundation.notifications.notifyAutomationCompleted).mockResolvedValue(true);
+  f.setTasks([scheduledTask("task-a", { lastDelivery: { ...delivery("run"), sessionId: "b" } })]);
+  await f.a.refresh();
+  await settle();
+  f.events.notificationClick.emit({ tag: notify.mock.calls[0]![0].tag! });
+  expect(shell.store.getState()).toEqual({ page: { kind: "automations" }, settings: null });
+  expect(f.a.store.getState().selected).toEqual({ taskId: "task-a", sessionId: "b" });
+  expect(f.app.workspace.store.getState().currentSessionId).toBe("a");
+});
 it("账号切换导致开启中任务的模型不可用时亮红点且拒绝立即运行，换回可用模型后红点消失", async () => {
   const f = await fixture();
   f.events.sessions.emit({

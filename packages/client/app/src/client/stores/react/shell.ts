@@ -105,13 +105,10 @@ export function createShell(application: ReactApplication, features: FeatureHost
   if (application.automations) lifetime.add(application.automations.store.subscribe(showScheduledNotice))
   lifetime.add(windowChrome.store.subscribe(showScheduledNotice))
   lifetime.add(application.foundation.notices.store.subscribe(showScheduledNotice))
-  if (application.automations) lifetime.add(application.automations.store.subscribe((next, previous) => {
-    if (next.revealRevision !== previous.revealRevision && next.revealSource) { const source = next.revealSource; openAutomations(() => application.automations?.open(source)) }
-    if (next.pageRevision !== previous.pageRevision) openAutomations()
-  }))
-  lifetime.add(application.sessionOperations.store.subscribe((next, previous) => {
-    if (next.revealArchivedRevision !== previous.revealArchivedRevision) openSettings('archivedProjects')
-  }))
+  // 点通知、归档提示等从外壳之外发起的跳转，接到同一份导航上。
+  lifetime.add(application.chatNavigation.attachOpener(openHome))
+  if (application.automations) lifetime.add(application.automations.attachOpener(openAutomations))
+  lifetime.add(application.sessionOperations.attachArchivedOpener(() => openSettings('archivedProjects')))
   // 会话的快捷键按作用对象分三类：
   // 去别的会话（新对话、上下切换、第几条）：侧栏在哪个页面都在，只要没被设置盖着就可用；
   const workspaceAvailable = () => chatAvailable() && !place().settings
@@ -168,7 +165,6 @@ export function createShell(application: ReactApplication, features: FeatureHost
     lifetime.add(application.foundation.attachChatMenu({
       newChat() { if (chatAvailable()) sidebar.newChat() }, closeTab,
     }))
-    lifetime.add(application.chatNavigation.attachOpener(openHome))
     lifetime.add(application.store.subscribe(state => { if (state.phase === 'failed' || state.phase === 'disposed') lifetime.dispose() }))
   }
   /**

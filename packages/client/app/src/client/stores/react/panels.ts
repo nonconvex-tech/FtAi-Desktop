@@ -526,15 +526,19 @@ export function createPanels(
       }
     })
   }
+  /** 主列停在哪个功能的页面上；不是功能页时为 undefined。 */
+  function pageFeature() {
+    const { page } = navigation.store.getState()
+    return page.kind === 'feature' ? features.registry.store.getState().registrations.find((r) => r.feature.id === page.id)?.feature : undefined
+  }
   /**
    * 当前视图托管的会话：已安排页（选中的任务或运行）与声明了 `view.session` 的功能页。这类视图的主列显示自己的会话，
    * 右栏、子 agent 与作用于主列的快捷键都跟着它，首页的当前会话保持不变。首页与不托管会话的视图返回 undefined。
    */
   function hosted(): { session: string | null } | undefined {
-    const { page } = navigation.store.getState()
-    if (page.kind === 'automations') return app.automations ? { session: shownSessionId(app.automations.store.getState()) } : undefined
-    const definition = page.kind === 'feature' ? features.registry.store.getState().registrations.find((r) => r.feature.id === page.id)?.feature.view : undefined
-    return definition?.session ? { session: definition.session() } : undefined
+    if (navigation.store.getState().page.kind === 'automations') return app.automations ? { session: shownSessionId(app.automations.store.getState()) } : undefined
+    const view = pageFeature()?.view
+    return view?.session ? { session: view.session() } : undefined
   }
   /** 要打开的内容属于别的会话时切过去；托管会话的视图不切，否则会把首页换成那条会话并跳回首页，打开随之落空。 */
   function follow(ownerId: string) {
@@ -556,15 +560,15 @@ export function createPanels(
         dirty = false
         const { page, settings } = navigation.store.getState(),
           registry = features.registry.store.getState().registrations,
-          feature = page.kind === 'feature' ? registry.find((r) => r.feature.id === page.id && r.feature.view) : undefined
+          feature = pageFeature(), view = feature?.view
         const hosting = hosted(), id = hosting ? hosting.session : app.workspace.store.getState().currentSessionId
         if (id !== store.getState().mainSessionId) store.setState({ mainSessionId: id })
         // 托管会话的视图此刻没有会话、又声明了 `sidePanel` 时，右栏按功能页自己的来（作用域 `feature:<id>`），
         // 例如主动助理的建议还没有会话，卡片上的链接仍能在右栏浏览器打开；有会话时右栏跟着会话。
-        const host = hosting && (hosting.session || !feature?.feature.view?.sidePanel) ? hosting : undefined
+        const host = hosting && (hosting.session || !view?.sidePanel) ? hosting : undefined
         const key = host || page.kind === 'chat'
           ? id ? chatScopeKey(id) : null
-          : feature?.feature.view?.sidePanel ? featureKey(feature.feature.id) : null
+          : feature && view?.sidePanel ? featureKey(feature.id) : null
         if (key !== store.getState().scopeKey)
           store.setState({
             scopeKey: key,
@@ -596,11 +600,11 @@ export function createPanels(
           !settings &&
           !remote &&
           !!key &&
-          (!!host || feature?.feature.view?.sidePanel !== 'browser' ||
+          (!!host || view?.sidePanel !== 'browser' ||
             [...app.browserRuntime.store.getState().tabs.values()].some(
               (tab) => scopeFor(tab.sessionId) === key
             )) &&
-          !(!host && feature?.feature.view?.sidePanelVisible && !feature.feature.view.sidePanelVisible())
+          !(!host && view?.sidePanelVisible && !view.sidePanelVisible())
         if (available !== store.getState().available || local !== store.getState().localAvailable)
           store.setState({ available, localAvailable: local })
         for (const tab of app.browserRuntime.store.getState().tabs.values()) {
@@ -654,9 +658,9 @@ export function createPanels(
           }
         // 插件撤销由插件回收资源；核心只去掉标签，不调用已撤销定义的 dispose。
         if (stale.length) removeNow(stale, false)
-        if (!host && feature?.feature.view?.sidePanel === 'tab' && key && !initializedFeatures.has(key)) {
+        if (!host && feature && view?.sidePanel === 'tab' && key && !initializedFeatures.has(key)) {
           initializedFeatures.add(key)
-          if (!raw.has(key)) openFeature(feature.feature.id)
+          if (!raw.has(key)) openFeature(feature.id)
         }
       } while (dirty && !lifetime.disposed)
     } finally {
@@ -896,13 +900,7 @@ export function createPanels(
   function browserOnly() {
     // 托管会话的视图有会话时右栏属于那个会话，不受页面 `sidePanel` 限制（与 sync 中 host 的判断一致）。
     if (hosted()?.session) return false
-    const { page } = navigation.store.getState()
-    return (
-      page.kind === 'feature' &&
-      features.registry.store
-        .getState()
-        .registrations.some((r) => r.feature.id === page.id && r.feature.view?.sidePanel === 'browser')
-    )
+    return pageFeature()?.view?.sidePanel === 'browser'
   }
   function openFeature(id: string, data?: unknown) {
     const key = store.getState().scopeKey,

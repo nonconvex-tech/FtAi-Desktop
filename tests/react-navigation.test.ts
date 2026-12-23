@@ -197,6 +197,14 @@ it.each([
   expect(f.shell.history.store.getState().entries.slice(0, -1)).toEqual(before)
 })
 
+it('归档提示里的「已归档对话」打开对应的设置页，盖在原来那页上', async () => {
+  const f = await fixture()
+  f.shell.openCapabilities()
+  await f.app.sessionOperations.archive('b')
+  f.app.foundation.notices.store.getState().notice!.actions![1]!.onClick()
+  expect(f.shell.store.getState()).toMatchObject({ page: { kind: 'capabilities' }, settings: { page: 'archivedProjects' } })
+})
+
 it('设置盖着时底下的会话被归档：关掉设置后不再退回那条会话', async () => {
   const f = await fixture()
   f.app.chatNavigation.openSession('b')
