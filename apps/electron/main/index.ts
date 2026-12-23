@@ -131,7 +131,6 @@ if (!gotTheLock) {
     stealthScheduler?.dispose();
     windowManager.setQuitting(true);
     trayManager.destroy();
-    hostManager.disconnect();
   };
 
   /** 退出途中收到用户主动唤起事件时，将已落盘的静默 marker 升级为前景恢复，避免重启后仍藏在托盘。 */
@@ -145,7 +144,10 @@ if (!gotTheLock) {
   windowManager = new WindowManager({
     preloadPath,
     onQuerySessionEnd: () => { hostManager.suspendForSessionEnd(); },
-    onSessionEnd: finishQuit,
+    onSessionEnd: () => {
+      finishQuit();
+      hostManager.disconnect();
+    },
     onFocusChange: (focused) => {
       if (focused) stealthScheduler?.reportWindowFocus();
       else stealthScheduler?.reportWindowBlur();
@@ -406,4 +408,6 @@ if (!gotTheLock) {
   // 宿主（updaterManager 的 beforeInstall）；这里不得 preventDefault，否则会打断 macOS Squirrel.Mac (ShipIt) / Windows NSIS 的
   // quitAndInstall 安装序列
   app.on("before-quit", finishQuit);
+  // 窗口都关闭后再断开：主进程一断开，宿主就不再收页面的请求，页面卸载时发出的最后一次文件保存会丢
+  app.on("will-quit", () => { hostManager.disconnect(); });
 }

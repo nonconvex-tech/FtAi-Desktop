@@ -27,7 +27,11 @@ export function workbenchFixture() {
     tooLarge: false,
   };
   const services = {
-    files: f.services.content.files,
+    // 默认读不出带哈希的文本：文件只读展示，要测编辑的用例自己给内存磁盘
+    files: Object.assign(f.services.content.files, {
+      readChecked: vi.fn(async () => Promise.reject(new Error("unreadable"))),
+      writeChecked: vi.fn(),
+    }),
     tree: {
       listDir: vi.fn(async () => []),
       search: vi.fn(async () => []),

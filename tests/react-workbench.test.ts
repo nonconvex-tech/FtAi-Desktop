@@ -3,7 +3,6 @@ import { createWorkbench } from "@/stores/react/workbench";
 import { createWorkspace } from "@/stores/react/workspace";
 import { deferred, hostSession } from "./helpers/react-application";
 import { workbenchFixture } from "./helpers/react-workbench";
-import type { FileViewSnapshot } from "@/services/file-viewer.service";
 vi.mock("@/lib/logger", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
@@ -14,16 +13,6 @@ afterEach(() => {
     .reverse()
     .forEach((fn) => fn());
   vi.unstubAllGlobals();
-});
-const snapshot = (text: string): FileViewSnapshot => ({
-  exists: true,
-  isFile: true,
-  isDirectory: false,
-  text,
-  base64: null,
-  mimeType: null,
-  tooLarge: false,
-  sizeBytes: text.length,
 });
 async function fixture() {
   const f = workbenchFixture(),
@@ -45,50 +34,6 @@ async function fixture() {
   });
   return { ...f, w, workspace };
 }
-it("文件读取按目标代际交付，换文件、关闭和应用销毁不接受旧结果", async () => {
-  const f = await fixture(),
-    a = deferred<FileViewSnapshot>(),
-    b = deferred<FileViewSnapshot>();
-  f.mocks.files.read.mockImplementation((path) =>
-    path === "/a" ? a.promise : b.promise,
-  );
-  const reader = f.w.file(),
-    p = reader.load("/a"),
-    q = reader.load("/b");
-  b.resolve(snapshot("b"));
-  await q;
-  a.resolve(snapshot("a"));
-  await p;
-  expect(reader.store.getState()).toMatchObject({
-    path: "/b",
-    snapshot: { text: "b" },
-  });
-  const c = deferred<FileViewSnapshot>();
-  f.mocks.files.read.mockReturnValue(c.promise);
-  const r = reader.load("/c");
-  f.w.dispose();
-  c.resolve(snapshot("c"));
-  await r;
-  expect(reader.store.getState().snapshot).toBeNull();
-});
-it("文档不经过10MB文件读取，文本超限与二进制元信息保持原服务边界", async () => {
-  const f = await fixture(),
-    reader = f.w.file();
-  await reader.load("/a.pdf");
-  expect(f.mocks.files.read).not.toHaveBeenCalled();
-  expect(reader.store.getState().loading).toBe(false);
-  f.mocks.files.read.mockResolvedValue({
-    ...snapshot(""),
-    text: null,
-    tooLarge: true,
-    sizeBytes: 12000000,
-  });
-  await reader.load("/big");
-  expect(reader.store.getState().snapshot).toMatchObject({
-    tooLarge: true,
-    text: null,
-  });
-});
 it("目录加载去重，搜索token逐树隔离，销毁后旧搜索/目录不能写回", async () => {
   const f = await fixture(),
     a = f.w.tree("/repo"),

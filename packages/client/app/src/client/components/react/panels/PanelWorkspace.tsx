@@ -24,6 +24,7 @@ import type { ReactWorkbench } from '@/stores/react/workbench'
 import { matchTabShortcutEvent } from '@shared/tab-shortcuts'
 import { isMac } from '@/lib/platform-info'
 import type { WorkspaceView } from '../layout/workspace-view'
+import { FileCloseDialog } from './FileCloseDialog'
 import { TabContent } from './TabContent'
 import { TabsBar } from './TabsBar'
 import { Toolbar, ToolbarActions, ToolbarContent } from '../ui/Toolbar'
@@ -290,7 +291,7 @@ function isPinnedPanelScope(scope: PanelScopeState, workbench: ReactWorkbench | 
     ) {
       return true
     }
-    if ((tab.kind === 'review' || tab.kind === 'file') && workbench?.hasReviewEditing(tab.ownerId)) {
+    if (tab.kind === 'review' && workbench?.hasReviewEditing(tab.ownerId)) {
       return true
     }
   }
@@ -547,6 +548,7 @@ export function PanelWorkspace({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <FileCloseDialog />
     </div>
   )
 }

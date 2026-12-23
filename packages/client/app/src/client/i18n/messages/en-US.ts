@@ -3856,6 +3856,16 @@ const enUS = {
       overrideChanges: "Override",
       saveAnyway: "Save anyway",
       tryAgain: "Try again",
+      close: {
+        saveTitle: "Save changes to “{name}”?",
+        unsavedTitle: "Changes to “{name}” are not saved",
+        manual: "This file is not saved automatically. Your changes will be lost if you don't save them.",
+        conflict: "This file changed on disk, so your changes could not be saved. They will be lost if you close it.",
+        missing: "This file was deleted on disk, so your changes could not be saved. They will be lost if you close it.",
+        failed: "This file could not be saved. Your changes will be lost if you close it.",
+        dontSave: "Don't save",
+        closeWithoutSaving: "Close without saving",
+      },
       readOnlyLarge: "File exceeds 2 MB and is shown in read-only mode",
       csv: {
         tableLabel: "CSV table preview",

@@ -1,7 +1,7 @@
 /**
- * 轻量代码编辑器（基于 CodeMirror 6）：对齐 Claude Desktop 真实前端实现（无常驻底栏、普通文件 1000ms
- * 静默自动保存 + expectedHash 乐观并发锁，失焦/切换/卸载自动 flush，受保护文件或含 U+FFFD 替换字符
- * 退回显式「取消 / 保存」；支持页内 ⌘F 查找替换、⌃G 跳行、选区引用浮标与行内 ReviewCommentCard）。
+ * 轻量代码编辑器（基于 CodeMirror 6）：对齐 Claude Desktop，无常驻底栏，支持页内 ⌘F 查找替换、⌃G 跳行、
+ * 选区引用浮标与行内 ReviewCommentCard。只显示打开的文件（stores/react/open-files.ts）里的文本并上报输入，
+ * 自动保存、冲突与未保存的改动都归那里，编辑器卸载不影响它们。
  */
 import {
   forwardRef,
@@ -21,6 +21,7 @@ import {
   EditorState,
   StateEffect,
   StateField,
+  Transaction,
   type Extension,
 } from "@codemirror/state";
 import {
@@ -87,8 +88,8 @@ import {
   IconSelectAll,
   IconX,
 } from "@tabler/icons-react";
-import type { WriteTextCheckedResult } from "@/types/host/files";
 import type { ReviewComment } from "@/types";
+import type { OpenFile, SaveProblem } from "@/stores/react/open-files";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { createFileLinesReference } from "@/lib/chat-reference";
@@ -113,29 +114,16 @@ import {
 import { ReviewCommentCard } from "./ReviewCommentCard";
 import { SelectionRightClickHint } from "./SourceText";
 
-/** 与 Claude Desktop 一致：普通文件静默自动保存防抖 1000ms。 */
-export const AUTO_SAVE_DELAY_MS = 1000;
-
 export interface EditorCursorInfo {
   line: number;
   col: number;
   lineCount: number;
 }
 
-export interface EditorManualSaveState {
-  savesOnlyOnPress: boolean;
-  dirty: boolean;
-  saving: boolean;
-  hasConflict: boolean;
-}
-
 export interface CodeEditorHandle {
   openFind(): void;
   openGoToLine(): void;
-  jumpToLine(line: number, col?: number): void;
-  saveNow(): Promise<void>;
   discardChanges(): void;
-  getText(): string;
 }
 
 interface SelectionQuote {
@@ -149,13 +137,8 @@ interface SelectionQuote {
   bounds: HorizontalBounds;
 }
 
-type ConflictState =
-  | { kind: "conflict" }
-  | { kind: "missing" }
-  | { kind: "failed"; reason: string };
-
-/** 每种保存冲突的提示文案、主操作文案与是否强制覆盖；按类型穷举，新增类型漏写则编译不通过。 */
-const CONFLICT_BANNER = {
+/** 保存没成功的各种原因的提示、主操作与是否强制覆盖；按类型穷举，新增类型漏写则编译不通过。 */
+const PROBLEM_BANNER = {
   conflict: {
     message: "sidePanel.file.conflictDiskChanged",
     action: "sidePanel.file.overrideChanges",
@@ -175,7 +158,7 @@ const CONFLICT_BANNER = {
     force: false,
   },
 } as const satisfies Record<
-  ConflictState["kind"],
+  SaveProblem["kind"],
   {
     message: string;
     action: string;
@@ -424,85 +407,56 @@ function createCommentDecorationsField(getHost: (key: string) => HTMLDivElement)
 
 const EMPTY_COMMENTS: readonly ReviewComment[] = [];
 
+/** 换成另一份文本，只改不同的那一段，光标与滚动位置不动。`undoable` 为 false 时撤销不会把旧内容带回来。 */
+function setDocument(view: EditorView, next: string, undoable = true) {
+  const prev = view.state.doc.toString();
+  const shorter = Math.min(prev.length, next.length);
+  let from = 0;
+  while (from < shorter && prev.charCodeAt(from) === next.charCodeAt(from)) from += 1;
+  let tail = 0;
+  while (
+    tail < shorter - from &&
+    prev.charCodeAt(prev.length - 1 - tail) === next.charCodeAt(next.length - 1 - tail)
+  ) {
+    tail += 1;
+  }
+  view.dispatch({
+    changes: { from, to: prev.length - tail, insert: next.slice(from, next.length - tail) },
+    annotations: Transaction.addToHistory.of(undoable),
+  });
+}
+
 export const CodeEditor = memo(
   forwardRef<
     CodeEditorHandle,
     {
+      file: OpenFile;
       path: string;
-      initialText: string;
-      initialHash: string | null;
-      savesOnlyOnPress: boolean;
-      hasReplacementChars: boolean;
       ownerId: string;
       visible: boolean;
       line?: number;
       revealSeq?: number;
-      writeChecked(
-        path: string,
-        text: string,
-        expectedHash?: string | null,
-      ): Promise<WriteTextCheckedResult>;
-      onSaved(text: string, hash: string, sizeBytes: number): void;
-      onReload(): void;
       onCursorChange?(info: EditorCursorInfo): void;
-      onManualSaveStateChange?(state: EditorManualSaveState): void;
     }
   >(function CodeEditor(
-    {
-      path,
-      initialText,
-      initialHash,
-      savesOnlyOnPress,
-      hasReplacementChars,
-      ownerId,
-      visible,
-      line,
-      revealSeq,
-      writeChecked,
-      onSaved,
-      onReload,
-      onCursorChange,
-      onManualSaveStateChange,
-    },
+    { file, path, ownerId, visible, line, revealSeq, onCursorChange },
     ref,
   ) {
     const app = useApplication();
     const { t, n } = useCoreMessages();
-    const workbench = app.workbench!;
-
     const mountRef = useRef<HTMLDivElement>(null);
     const viewRef = useRef<EditorView | null>(null);
+    const mountedRef = useRef(true);
     const languageComp = useRef(new Compartment());
 
-    // 同步保存状态与防抖计时器（ref 保证失焦/卸载/切页 flush 拿到最新值）
-    const baseHashRef = useRef<string | null>(initialHash);
-    const savedTextRef = useRef<string>(initialText);
-    const dirtyRef = useRef(false);
-    const savingRef = useRef(false);
-    const conflictRef = useRef<ConflictState | null>(null);
-    const saveTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>();
-    const mountedRef = useRef(true);
-    const latestCallbacksRef = useRef({
-      writeChecked,
-      onSaved,
-      onCursorChange,
-      onManualSaveStateChange,
-      savesOnlyOnPress,
-      path,
-    });
-    latestCallbacksRef.current = {
-      writeChecked,
-      onSaved,
-      onCursorChange,
-      onManualSaveStateChange,
-      savesOnlyOnPress,
-      path,
-    };
+    const latestCursorChange = useRef(onCursorChange);
+    latestCursorChange.current = onCursorChange;
 
-    const [dirty, setDirty] = useState(false);
-    const [saving, setSaving] = useState(false);
-    const [conflict, setConflict] = useState<ConflictState | null>(null);
-    const [docTextForIdentity, setDocTextForIdentity] = useState(initialText);
+    const dirty = useStore(file.store, (s) => s.text !== s.savedText);
+    const saving = useStore(file.store, (s) => s.saving);
+    const problem = useStore(file.store, (s) => s.problem);
+    const savedText = useStore(file.store, (s) => s.savedText ?? "");
+    const hasReplacementChars = useStore(file.store, (s) => s.hasReplacementChars);
 
     // 页内查找替换与跳行浮条
     const [bar, setBar] = useState<"find" | "goto" | null>(null);
@@ -548,9 +502,10 @@ export const CodeEditor = memo(
       return !!session && !session.archived;
     });
 
+    // 评论按保存过的那份原文认领；换行与 BOM 保持文件里的写法，才能和「更改」面板对上
     const sourceIdentity = useMemo(
-      () => stableTextIdentity(docTextForIdentity),
-      [docTextForIdentity],
+      () => stableTextIdentity(file.source(savedText)),
+      [file, savedText],
     );
     const fileComments = useMemo(
       () =>
@@ -561,101 +516,14 @@ export const CodeEditor = memo(
       [draftComments, path, sourceIdentity],
     );
 
-    // 有未保存改动或冲突时标记为编辑态，防止 PanelWorkspace LRU 淘汰本标签页。
-    useEffect(() => {
-      if (!dirty && !conflict) return;
-      return workbench.markReviewEditing(ownerId);
-    }, [workbench, ownerId, dirty, conflict]);
-
-    // 通知父组件手动保存按钮状态（仅受保护文件在改脏后显示「取消 / 保存」）。
-    useEffect(() => {
-      latestCallbacksRef.current.onManualSaveStateChange?.({
-        savesOnlyOnPress,
-        dirty,
-        saving,
-        hasConflict: conflict !== null,
-      });
-    }, [savesOnlyOnPress, dirty, saving, conflict]);
-
-    const performSave = useCallback(async (forceOverride = false) => {
-      clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = undefined;
-      const view = viewRef.current;
-      if (!view || savingRef.current) return;
-      const currentText = view.state.doc.toString();
-      if (!forceOverride && currentText === savedTextRef.current && !conflictRef.current) {
-        dirtyRef.current = false;
-        if (mountedRef.current) setDirty(false);
-        return;
-      }
-      savingRef.current = true;
-      if (mountedRef.current) setSaving(true);
-      try {
-        const expected = forceOverride ? null : baseHashRef.current;
-        const result = await latestCallbacksRef.current.writeChecked(
-          latestCallbacksRef.current.path,
-          currentText,
-          expected,
-        );
-        if (result.status === "ok") {
-          baseHashRef.current = result.hash;
-          savedTextRef.current = currentText;
-          conflictRef.current = null;
-          const latestDoc = viewRef.current?.state.doc.toString() ?? currentText;
-          const stillDirty = latestDoc !== savedTextRef.current;
-          dirtyRef.current = stillDirty;
-          if (mountedRef.current) {
-            setConflict(null);
-            setDirty(stillDirty);
-            setDocTextForIdentity(currentText);
-          }
-          latestCallbacksRef.current.onSaved(currentText, result.hash, result.sizeBytes);
-          // 若保存期间用户又继续输入且非手动模式，续排下一次静默防抖
-          if (stillDirty && !latestCallbacksRef.current.savesOnlyOnPress && mountedRef.current) {
-            saveTimerRef.current = setTimeout(() => {
-              void performSave(false);
-            }, AUTO_SAVE_DELAY_MS);
-          }
-        } else if (result.status === "conflict") {
-          conflictRef.current = { kind: "conflict" };
-          if (mountedRef.current) setConflict({ kind: "conflict" });
-        } else if (result.status === "missing") {
-          conflictRef.current = { kind: "missing" };
-          if (mountedRef.current) setConflict({ kind: "missing" });
-        } else {
-          conflictRef.current = { kind: "failed", reason: result.reason };
-          if (mountedRef.current) setConflict({ kind: "failed", reason: result.reason });
-        }
-      } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
-        conflictRef.current = { kind: "failed", reason };
-        if (mountedRef.current) setConflict({ kind: "failed", reason });
-      } finally {
-        savingRef.current = false;
-        if (mountedRef.current) setSaving(false);
-      }
-    }, []);
-
+    /** 放弃改动。保存没成功时磁盘内容已经变了，重新读取；否则改回打开时的文本，仍可撤销。 */
     const discardChanges = useCallback(() => {
-      clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = undefined;
-      const view = viewRef.current;
-      if (conflictRef.current) {
-        conflictRef.current = null;
-        setConflict(null);
-        dirtyRef.current = false;
-        setDirty(false);
-        onReload();
-        return;
+      const { problem, savedText } = file.store.getState();
+      if (problem) void file.discard();
+      else if (viewRef.current && savedText !== null) {
+        setDocument(viewRef.current, savedText);
       }
-      if (view && view.state.doc.toString() !== savedTextRef.current) {
-        view.dispatch({
-          changes: { from: 0, to: view.state.doc.length, insert: savedTextRef.current },
-        });
-      }
-      dirtyRef.current = false;
-      setDirty(false);
-    }, [onReload]);
+    }, [file]);
 
     const jumpToLine = useCallback((targetLine: number, targetCol = 1) => {
       const view = viewRef.current;
@@ -706,12 +574,9 @@ export const CodeEditor = memo(
       () => ({
         openFind,
         openGoToLine,
-        jumpToLine,
-        saveNow: () => performSave(false),
         discardChanges,
-        getText: () => viewRef.current?.state.doc.toString() ?? savedTextRef.current,
       }),
-      [openFind, openGoToLine, jumpToLine, performSave, discardChanges],
+      [openFind, openGoToLine, discardChanges],
     );
 
     const captureSelectionQuote = useCallback(() => {
@@ -748,7 +613,7 @@ export const CodeEditor = memo(
         right: hostRect.right,
       };
       const snapshot = view.state.sliceDoc(startLineObj.from, endLineObj.to);
-      const docIdentity = stableTextIdentity(view.state.doc.toString());
+      const docIdentity = stableTextIdentity(file.source(view.state.doc.toString()));
       setQuote({
         path,
         startLine: startLineObj.number,
@@ -759,7 +624,7 @@ export const CodeEditor = memo(
         anchor,
         bounds,
       });
-    }, [path, visible, sessionAvailable]);
+    }, [file, path, visible, sessionAvailable]);
 
     const [editorContext, setEditorContext] = useState<{
       from: number;
@@ -787,7 +652,7 @@ export const CodeEditor = memo(
       const endPos = sel.to > sel.from ? sel.to - 1 : sel.to;
       const endLineObj = view.state.doc.lineAt(endPos);
       const snapshot = sel.empty ? "" : view.state.sliceDoc(startLineObj.from, endLineObj.to);
-      const docIdentity = stableTextIdentity(view.state.doc.toString());
+      const docIdentity = stableTextIdentity(file.source(view.state.doc.toString()));
       setEditorContext({
         from: sel.from,
         to: sel.to,
@@ -798,7 +663,7 @@ export const CodeEditor = memo(
         sourceIdentity: docIdentity,
         contextIdentity: `${path}:${startLineObj.number}-${endLineObj.number}:${docIdentity}`,
       });
-    }, [path]);
+    }, [file, path]);
 
     const handleCutSelection = useCallback(() => {
       const view = viewRef.current;
@@ -842,8 +707,10 @@ export const CodeEditor = memo(
       if (!host) return;
 
       const commentField = createCommentDecorationsField(getCommentHost);
+      // 编辑器里现在的文本，用来分辨文件的变化是不是自己上报的
+      let shown = file.store.getState().text ?? "";
       const state = EditorState.create({
-        doc: initialText,
+        doc: file.store.getState().text ?? "",
         extensions: [
           lineNumbers(),
           highlightActiveLineGutter(),
@@ -872,7 +739,7 @@ export const CodeEditor = memo(
               key: "Mod-s",
               preventDefault: true,
               run: () => {
-                void performSave(false);
+                void file.save();
                 return true;
               },
             },
@@ -900,7 +767,7 @@ export const CodeEditor = memo(
             if (update.selectionSet || update.docChanged) {
               const head = update.state.selection.main.head;
               const lineObj = update.state.doc.lineAt(head);
-              latestCallbacksRef.current.onCursorChange?.({
+              latestCursorChange.current?.({
                 line: lineObj.number,
                 col: head - lineObj.from + 1,
                 lineCount: update.state.doc.lines,
@@ -910,30 +777,14 @@ export const CodeEditor = memo(
               }
             }
             if (update.docChanged) {
-              const nextText = update.state.doc.toString();
-              const nextDirty = nextText !== savedTextRef.current;
-              dirtyRef.current = nextDirty;
-              setDirty(nextDirty);
               setQuote(null);
-              if (!latestCallbacksRef.current.savesOnlyOnPress && !conflictRef.current) {
-                clearTimeout(saveTimerRef.current);
-                if (nextDirty) {
-                  saveTimerRef.current = setTimeout(() => {
-                    void performSave(false);
-                  }, AUTO_SAVE_DELAY_MS);
-                }
-              }
+              shown = update.state.doc.toString();
+              file.edit(shown);
             }
           }),
           EditorView.domEventHandlers({
             blur: () => {
-              if (
-                dirtyRef.current &&
-                !latestCallbacksRef.current.savesOnlyOnPress &&
-                !conflictRef.current
-              ) {
-                void performSave(false);
-              }
+              file.saveIfPending();
               return false;
             },
             scroll: () => {
@@ -946,39 +797,25 @@ export const CodeEditor = memo(
 
       const view = new EditorView({ state, parent: host });
       viewRef.current = view;
+      // 文本也会从别处变：刷新、放弃改动，或另一个标签在编辑同一个文件
+      const stopSync = file.store.subscribe(({ text }) => {
+        if (text !== null && text !== shown) setDocument(view, text, false);
+      });
       const firstLine = view.state.doc.line(1);
-      latestCallbacksRef.current.onCursorChange?.({
+      latestCursorChange.current?.({
         line: firstLine.number,
         col: 1,
         lineCount: view.state.doc.lines,
       });
 
       return () => {
-        // 卸载或切文件前对普通文件的未落盘修改做一次即时 flush（受保护文件绝不自动写）
-        clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = undefined;
-        if (
-          dirtyRef.current &&
-          !latestCallbacksRef.current.savesOnlyOnPress &&
-          !conflictRef.current
-        ) {
-          const textToFlush = view.state.doc.toString();
-          if (textToFlush !== savedTextRef.current) {
-            void latestCallbacksRef.current
-              .writeChecked(
-                latestCallbacksRef.current.path,
-                textToFlush,
-                baseHashRef.current,
-              )
-              .catch(() => {});
-          }
-        }
+        stopSync();
         mountedRef.current = false;
         view.destroy();
         viewRef.current = null;
       };
-      // eslint-disable-next-line react-hooks/exhaustive-deps -- 换文件或显式刷新时由父组件 key 重建实例
-    }, [path]);
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- 换文件时由父组件 key 重建实例
+    }, [file, path]);
 
     // 外部要求跳转到指定行（如从更改面板点「在文件中编辑」或全文搜索结果点入）
     useEffect(() => {
@@ -1102,7 +939,7 @@ export const CodeEditor = memo(
     return (
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         {/* 含 U+FFFD 替换字符提示：避免静默覆写损失原始非 UTF-8 字节 */}
-        {hasReplacementChars && !conflict && (
+        {hasReplacementChars && !problem && (
           <Notice
             tone="warning"
             className="m-2 shrink-0"
@@ -1111,14 +948,14 @@ export const CodeEditor = memo(
         )}
 
         {/* 自动保存冲突 / 磁盘删除 / 写失败横幅（对齐 Claude Desktop role="alert" 模式） */}
-        {conflict && (
+        {problem && (
           <Notice
             tone="danger"
             className="m-2 shrink-0"
             title={
-              conflict.kind === "failed"
-                ? `${t(CONFLICT_BANNER.failed.message)}${conflict.reason ? ` (${conflict.reason})` : ""}`
-                : t(CONFLICT_BANNER[conflict.kind].message)
+              problem.kind === "failed"
+                ? `${t(PROBLEM_BANNER.failed.message)}${problem.reason ? ` (${problem.reason})` : ""}`
+                : t(PROBLEM_BANNER[problem.kind].message)
             }
             action={
               <div className="flex items-center gap-1.5">
@@ -1126,14 +963,14 @@ export const CodeEditor = memo(
                   {t("sidePanel.file.discardChanges")}
                 </Button>
                 <Button
-                  variant={CONFLICT_BANNER[conflict.kind].variant}
+                  variant={PROBLEM_BANNER[problem.kind].variant}
                   size="xs"
                   disabled={saving}
                   onClick={() =>
-                    void performSave(CONFLICT_BANNER[conflict.kind].force)
+                    void file.save(PROBLEM_BANNER[problem.kind].force)
                   }
                 >
-                  {t(CONFLICT_BANNER[conflict.kind].action)}
+                  {t(PROBLEM_BANNER[problem.kind].action)}
                 </Button>
               </div>
             }

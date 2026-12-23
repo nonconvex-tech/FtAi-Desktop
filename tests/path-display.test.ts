@@ -3,6 +3,7 @@ import {
   displayExternalFilePath,
   displayFilePath,
   displayWorkspaceFilePath,
+  filePathKey,
   isFilePathOutsideRoots,
   normalizeAbsolutePath,
 } from "@/lib/path-display.ts";
@@ -55,4 +56,14 @@ test("绝对路径统一为 '/' 写法并折叠 . 与 ..，非绝对路径不处
   expect(normalizeAbsolutePath("/repo/src/")).toBe("/repo/src");
   expect(normalizeAbsolutePath("src/main.ts")).toBeNull();
   expect(normalizeAbsolutePath("")).toBeNull();
+});
+
+test("同一文件的键：Windows 路径不分大小写与斜杠，POSIX 路径只折叠等价写法", () => {
+  const same = (a: string, b: string) => filePathKey(a) === filePathKey(b);
+  expect(same("C:\\Repo\\a.ts", "c:/repo/./src/../A.TS")).toBe(true);
+  expect(same("\\\\srv\\share\\a.ts", "//SRV/share/a.ts")).toBe(true);
+  expect(same("/repo//src/../a.ts", "/repo/a.ts")).toBe(true);
+  expect(same("/repo/A.ts", "/repo/a.ts")).toBe(false);
+  // POSIX 上反斜杠是文件名的一部分，不能当成目录分隔符
+  expect(same("/repo/a\\b.ts", "/repo/a/b.ts")).toBe(false);
 });

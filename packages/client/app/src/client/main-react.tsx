@@ -185,10 +185,13 @@ export function createAppRenderer(platform: FeaturePlatform) {
       })
       lifetime.add(bindServiceMessages(application.foundation.messages))
       lifetime.add(() => application.dispose())
-      // 浏览器关闭事件无法等待异步 IPC；提前发出最后一份快照，正常卸载仍由 workspace 收尾。
-      const flushDraft = () => { void application.workspace.flushLocal().catch(error => logger.warn('[react] draft flush failed', error)) }
-      window.addEventListener('beforeunload', flushDraft)
-      lifetime.add(() => window.removeEventListener('beforeunload', flushDraft))
+      // 浏览器关闭事件无法等待异步 IPC；提前发出草稿的最后一份快照与文件编辑里还没自动保存的改动，正常卸载仍由各自的 store 收尾。
+      const flushUnsaved = () => {
+        application.workbench?.files.flush()
+        void application.workspace.flushLocal().catch(error => logger.warn('[react] draft flush failed', error))
+      }
+      window.addEventListener('beforeunload', flushUnsaved)
+      lifetime.add(() => window.removeEventListener('beforeunload', flushUnsaved))
       const features = createFeatureHost(platform.registry, application)
       lifetime.add(() => features.dispose())
       const shell = createShell(application, features, () => windowChromeService.close(), { window: windowChromeService, git: gitService, layoutPreferences: layoutPreferencesService, panelPreferences: panelPreferencesService, sidebar: { project: projectService, files: workspaceFilesService, homeDirectory: () => appService.getHomeDirectory(), chooseDirectory: title => dialogService.chooseDirectory(title), reveal: revealInFolder, schedules: scheduleService, git: gitService }, tips: { features: FEATURE_TIPS, persistence: persistenceService, version: __APP_VERSION__ }, tracking: trackingService })
