@@ -848,10 +848,10 @@ export const ReviewPanel = memo(function ReviewPanel({
       ? "changes.header.collapseAll"
       : "changes.header.expandAll",
   );
-  const onTreeCollapse = useCallback(() => {
-    workbench.setTreeWidth(240);
-    panels.toggleReviewTree(scopeKey);
-  }, [workbench, panels, scopeKey]);
+  const onTreeCollapse = useCallback(
+    () => panels.toggleReviewTree(scopeKey),
+    [panels, scopeKey],
+  );
   const onTreeSelect = useCallback((path: string) => {
     setTreeSelected(path);
     focusRequest.current = { path, fromTree: true };
@@ -1169,10 +1169,11 @@ export const ReviewPanel = memo(function ReviewPanel({
     state.treeEntries.length ? state.treeEntries : entries
   ).slice(0, QUICK_JUMP_LIMIT);
 
+  const treeCwd = lastTurn ? summary?.cwd ?? current.cwd : current.cwd;
   const treeSlot = current.cwd ? (
-    <ReviewTreeSlot
-      workbench={workbench}
-      cwd={lastTurn ? summary?.cwd ?? current.cwd : current.cwd}
+    <ReviewTree
+      key={treeCwd}
+      cwd={treeCwd}
       open={treeOpen}
       visible={visible}
       position={treePosition}
@@ -1712,64 +1713,6 @@ export const ReviewPanel = memo(function ReviewPanel({
         </DialogContent>
       </Dialog>
     </section>
-  );
-});
-
-const ReviewTreeSlot = memo(function ReviewTreeSlot({
-  workbench,
-  cwd,
-  open,
-  visible,
-  position,
-  groupByFolder,
-  separateGenerated,
-  entries,
-  hasMore,
-  loading,
-  selectedPath,
-  onCollapse,
-  onSelect,
-  onLoadMore,
-}: {
-  workbench: NonNullable<ReturnType<typeof useApplication>["workbench"]>;
-  cwd: string;
-  open: boolean;
-  visible: boolean;
-  position: "left" | "right";
-  groupByFolder: boolean;
-  separateGenerated: boolean;
-  entries: readonly { path: string; code: string }[];
-  hasMore: boolean;
-  loading: boolean;
-  selectedPath?: string;
-  onCollapse(): void;
-  onSelect(path: string): void;
-  onLoadMore(): void | Promise<void>;
-}) {
-  const width = useStore(workbench.store, (s) => s.treeWidth);
-  const onResize = useCallback(
-    (next: number) => workbench.setTreeWidth(next),
-    [workbench],
-  );
-  return (
-    <ReviewTree
-      key={cwd}
-      cwd={cwd}
-      open={open}
-      visible={visible}
-      position={position}
-      groupByFolder={groupByFolder}
-      separateGenerated={separateGenerated}
-      entries={entries}
-      hasMore={hasMore}
-      loading={loading}
-      selectedPath={selectedPath}
-      width={width}
-      onResize={onResize}
-      onCollapse={onCollapse}
-      onSelect={onSelect}
-      onLoadMore={onLoadMore}
-    />
   );
 });
 

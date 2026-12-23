@@ -2,7 +2,6 @@ import type { ContentSearchMatch, ProjectDirectory } from "@/types/host/files";
 import { call, hasDesktopBridge } from "@/lib/ipc";
 import { normalizeAbsolutePath } from "@/lib/path-display";
 import { shellIpc } from "@shared/ipc/shell";
-import { fileWatchService, type StopFileWatch } from "./file-watch.service";
 import { ftaiFiles } from "./rust/files.rust";
 
 /** 工作区文件树的单个条目。 */
@@ -102,34 +101,6 @@ export const workspaceFilesService = {
     } finally {
       if (cancellationToken && searches.get(cancellationToken) === controller) searches.delete(cancellationToken);
     }
-  },
-  /**
-   * 非递归地监听文件树列过的目录，每批变化回调一次要重列的目录（调用方传入时的写法）：变化路径的上级目录，以及变化的目录
-   * 本身（被删除或换了类型），只含监听中的。宿主报的路径沿用平台写法（Windows 上是反斜杠），按规范化后的 '/' 写法对应回来。
-   * 宿主重启后断开期间的变化无从得知，补发的空通知按全部目录都变了处理。
-   */
-  async watchDirs(dirs: string[], onChange: (dirs: string[]) => void): Promise<StopFileWatch> {
-    const watched = new Map<string, string>();
-    for (const dir of dirs) {
-      const normalized = normalizeAbsolutePath(dir);
-      if (normalized && !watched.has(normalized)) watched.set(normalized, dir);
-    }
-    return fileWatchService.watch([...watched.values()].map((path) => ({ path })), (paths) => {
-      if (!paths.length) {
-        onChange([...watched.values()]);
-        return;
-      }
-      const changed = new Set<string>();
-      for (const path of paths) {
-        const normalized = normalizeAbsolutePath(path);
-        if (!normalized) continue;
-        for (const dir of [normalizeAbsolutePath(`${normalized}/..`), normalized]) {
-          const original = dir && watched.get(dir);
-          if (original) changed.add(original);
-        }
-      }
-      if (changed.size) onChange([...changed]);
-    });
   },
   /** 在 ~/Projects 下创建（或复用）同名目录；失败以 `project_dir_create_failed` 抛出，由调用方翻译。 */
   async createProjectDir(name: string): Promise<CreatedProjectDir> {

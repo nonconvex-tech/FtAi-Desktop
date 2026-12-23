@@ -1,31 +1,16 @@
-import {
-  memo,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { memo, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { isAuxiliaryChangePath } from "@/lib/change-view-options";
-import { createColumnResize } from "@/lib/column-resize";
 import { displayFilePath } from "@/lib/path-display";
 import { reviewStatusTone, reviewTreeRows } from "@/lib/review-tree";
-import { ColResizeHandle } from "../ui/ColResizeHandle";
 import { Placeholder } from "../ui/Placeholder";
 import { LoadingRow } from "../ui/LoadingRow";
 import { StatusDot } from "../ui/StatusDot";
 import { FileTypeIcon } from "./FileTypeIcon";
 import { ExpandChevron, FileMark, FileName, FolderMark, TreeRow } from "./TreeRow";
 import { LoadMoreSentinel } from "./LoadMoreSentinel";
-
-// 与全量文件树同一组几何：偏好宽度 150–480，正文至少保留 240；拖过 120 才收起，
-// 150~120 之间顶住下限不动，避免轻微越界误收起。
-const MIN_WIDTH = 150,
-  MAX_WIDTH = 480,
-  CONTENT_RESERVE = 240,
-  COLLAPSE_THRESHOLD = 120;
+import { TreeColumn } from "./TreeColumn";
 
 /** 文件状态字母（A/M/D…），颜色由状态决定；位置由调用处用 className 声明。 */
 export function StatusCode({
@@ -62,12 +47,9 @@ export const ReviewTree = memo(function ReviewTree({
   hasMore,
   loading,
   selectedPath,
-  panelWidth: providedPanelWidth,
-  width,
   position = "right",
   groupByFolder = true,
   separateGenerated = false,
-  onResize,
   onCollapse,
   onSelect,
   onLoadMore,
@@ -79,61 +61,17 @@ export const ReviewTree = memo(function ReviewTree({
   hasMore: boolean;
   loading: boolean;
   selectedPath?: string;
-  panelWidth?: number;
-  width: number;
   position?: "left" | "right";
   groupByFolder?: boolean;
   separateGenerated?: boolean;
-  onResize(width: number): void;
   onCollapse(): void;
   onSelect(path: string): void;
   onLoadMore(): void | Promise<void>;
 }) {
   const { t, n } = useCoreMessages(),
-    outer = useRef<HTMLDivElement>(null),
     scroll = useRef<HTMLDivElement>(null),
-    [measuredWidth, setMeasuredWidth] = useState(0),
     [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set()),
-    [auxiliaryOpen, setAuxiliaryOpen] = useState(false),
-    visibleRef = useRef(visible);
-  visibleRef.current = visible;
-  useEffect(() => {
-    if (providedPanelWidth !== undefined) return;
-    const parent = outer.current?.parentElement;
-    if (!parent) return;
-    const observer = new ResizeObserver((items) => {
-      if (!visibleRef.current) return;
-      const w = items[0]?.contentRect.width ?? parent.clientWidth;
-      if (w > 0) setMeasuredWidth(w);
-    });
-    observer.observe(parent);
-    return () => observer.disconnect();
-  }, [providedPanelWidth]);
-  const panelWidth = providedPanelWidth ?? measuredWidth;
-  const max =
-      panelWidth > 0
-        ? Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, panelWidth - CONTENT_RESERVE))
-        : MAX_WIDTH,
-    rendered = Math.min(width, max);
-  const handleEdge: "left" | "right" = position === "left" ? "right" : "left";
-  const latest = useRef({ rendered, max, handleEdge, onResize, onCollapse });
-  useLayoutEffect(() => {
-    latest.current = { rendered, max, handleEdge, onResize, onCollapse };
-  });
-  const resize = useMemo(
-    () =>
-      createColumnResize({
-        width: () => latest.current.rendered,
-        min: () => MIN_WIDTH,
-        max: () => latest.current.max,
-        edge: () => latest.current.handleEdge,
-        onResize: (value) => latest.current.onResize(value),
-        collapseThreshold: () => COLLAPSE_THRESHOLD,
-        onCollapse: () => latest.current.onCollapse(),
-      }),
-    [],
-  );
-  useEffect(() => () => resize.dispose(), [resize]);
+    [auxiliaryOpen, setAuxiliaryOpen] = useState(false);
 
   const { primaryEntries, auxiliaryEntries } = useMemo(() => {
     if (!separateGenerated) {
@@ -228,23 +166,8 @@ export const ReviewTree = memo(function ReviewTree({
 
   const hasAny = entries.length > 0;
   return (
-    <div
-      ref={outer}
-      className="shrink-0 overflow-hidden transition-[width] duration-[var(--sidebar-layout-motion-duration)] ease-[var(--sidebar-layout-motion-ease)] motion-reduce:transition-none"
-      style={{ width: open ? rendered : 0 }}
-    >
-      <div
-        className="relative flex h-full min-h-0 flex-col"
-        style={{ width: rendered }}
-      >
-        <ColResizeHandle
-          edge={handleEdge}
-          tooltip={t("sidePanel.fileTree.resize")}
-          onPointerDown={resize.startResize}
-          onPointerMove={resize.resize}
-          onPointerUp={resize.finishResize}
-          onPointerCancel={resize.finishResize}
-        />
+    <TreeColumn open={open} side={position} visible={visible} onCollapse={onCollapse}>
+      {() => (
         <div ref={scroll} className="min-h-0 flex-1 overflow-auto px-1.5 py-1">
           {loading && !hasAny ? (
             <LoadingRow label={t("sidePanel.fileTree.loading")} />
@@ -292,7 +215,7 @@ export const ReviewTree = memo(function ReviewTree({
             </>
           )}
         </div>
-      </div>
-    </div>
+      )}
+    </TreeColumn>
   );
 });

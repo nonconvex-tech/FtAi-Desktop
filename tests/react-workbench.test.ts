@@ -34,29 +34,6 @@ async function fixture() {
   });
   return { ...f, w, workspace };
 }
-it("目录加载去重，搜索token逐树隔离，销毁后旧搜索/目录不能写回", async () => {
-  const f = await fixture(),
-    a = f.w.tree("/repo"),
-    b = f.w.tree("/other"),
-    dir = deferred<[]>(),
-    search = deferred<[]>();
-  f.mocks.tree.listDir.mockReturnValue(dir.promise);
-  f.mocks.tree.search.mockReturnValue(search.promise);
-  const p = a.load(),
-    q = a.load();
-  expect(f.mocks.tree.listDir).toHaveBeenCalledTimes(1);
-  const x = a.search("old");
-  await b.search("");
-  const oldToken = f.mocks.tree.search.mock.calls[0][2];
-  const y = b.search("new");
-  expect(f.mocks.tree.search.mock.calls[1][2]).not.toBe(oldToken);
-  a.dispose();
-  dir.resolve([]);
-  search.resolve([]);
-  await Promise.all([p, q, x, y]);
-  expect(a.store.getState().dirs.size).toBe(0);
-  expect(f.mocks.tree.cancelSearch).toHaveBeenCalledWith(oldToken);
-});
 it("审阅监听只在可见时建立，迟到的watch句柄立即释放", async () => {
   const f = await fixture(),
     wait = deferred<() => Promise<void>>(),

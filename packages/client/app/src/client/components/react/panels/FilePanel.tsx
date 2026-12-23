@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useState } from "react";
 import { useStore } from "zustand";
 import { IconFolderOpen, IconLayoutSidebar, IconLayoutSidebarRight } from "@tabler/icons-react";
 import type { PanelTab } from "@/stores/react/panels";
@@ -12,7 +12,7 @@ import { resolveSessionWorkspace } from "@/lib/workspace";
 import { EmptyState } from "../ui/EmptyState";
 import { IconButton } from "../ui/IconButton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
-import { FileTreeSidebar } from "./FileTreeSidebar";
+import { FileTree } from "./FileTree";
 import { FileOptionsMenu, FileToolbar } from "./FileToolbar";
 import { FileView } from "./FileView";
 
@@ -60,26 +60,14 @@ export const FilePanel = memo(function FilePanel({
     [panels, tab.id, pickFolder],
   );
 
+  const toggleTree = useCallback(
+    () => panels.toggleTree(panels.find(tab.id)?.key),
+    [panels, tab.id],
+  );
   // 只展开不收起：已展开时保持不变。
   const openTree = useCallback(() => {
-    const scope = panels.find(tab.id);
-    if (!scope?.scope.treeOpen) panels.toggleTree(scope?.key);
-  }, [panels, tab.id]);
-
-  // ⇧⌘F / Ctrl+Shift+F：打开文件树并聚焦搜索框，预填 `?` 进入全文搜索（对齐 Claude Desktop）
-  const [searchRequest, setSearchRequest] = useState({ prefix: "", seq: 0 });
-  useEffect(() => {
-    if (!visible || !cwd) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === "f") {
-        event.preventDefault();
-        openTree();
-        setSearchRequest((prev) => ({ prefix: "?", seq: prev.seq + 1 }));
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [visible, cwd, openTree]);
+    if (!panels.find(tab.id)?.scope.treeOpen) toggleTree();
+  }, [panels, tab.id, toggleTree]);
 
   if (!activated) return null;
 
@@ -91,7 +79,7 @@ export const FilePanel = memo(function FilePanel({
         <IconButton
           aria-pressed={treeOpen}
           aria-label={treeLabel}
-          onClick={() => panels.toggleTree(panels.find(tab.id)?.key)}
+          onClick={toggleTree}
         >
           <TreeIcon />
         </IconButton>
@@ -138,17 +126,18 @@ export const FilePanel = memo(function FilePanel({
         </>
       )}
       {cwd && (
-        <FileTreeSidebar
+        <FileTree
           key={cwd}
           cwd={treePath(cwd)}
           open={treeOpen}
-          position={treeSide}
+          side={treeSide}
+          visible={visible}
           selected={treePath(tab.path)}
           highlight={folder || treePath(tab.path)}
-          visible={visible}
-          searchRequest={searchRequest}
           onSelect={selectFile}
           onPickFolder={pickFolder}
+          onOpen={openTree}
+          onCollapse={toggleTree}
         />
       )}
     </section>

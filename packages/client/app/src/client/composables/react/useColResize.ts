@@ -1,8 +1,11 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import type { ColResizeOptions, ColResize } from "@ftai/plugin-sdk/app";
-import { createColumnResize } from "@/lib/column-resize";
+import { createColumnResize, type ColumnResizeOptions } from "@/lib/column-resize";
 
-export function useColResize(options: ColResizeOptions): ColResize {
+/** 拖动调整列宽。实例在挂载时创建、卸载时释放；`collapseThreshold` 与 `onCollapse` 供拖过头收起的列使用。 */
+export function useColResize(
+  options: ColResizeOptions & Pick<ColumnResizeOptions, "collapseThreshold" | "onCollapse">,
+): ColResize {
   const latest = useRef(options);
   const current = useRef<ReturnType<typeof createColumnResize>>();
   useLayoutEffect(() => {
@@ -17,6 +20,8 @@ export function useColResize(options: ColResizeOptions): ColResize {
       onResize: (value) => latest.current.onResize(value),
       onStart: () => latest.current.onStart?.(),
       onFinish: () => latest.current.onFinish?.(),
+      collapseThreshold: () => latest.current.collapseThreshold?.() ?? -Infinity,
+      onCollapse: () => latest.current.onCollapse?.(),
     });
     current.current = resize;
     return () => {
