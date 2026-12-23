@@ -61,8 +61,8 @@ describe('自选', () => {
   it('以登录身份取带详细行情的列表，原样返回 JSON', async () => {
     const payload = [{ symbol: '600519.SH', pinned: false }]
     const { service, account } = await harness(() => Response.json(payload))
-    expect(await service.list(signal)).toEqual(payload)
-    expect(account.requests).toEqual([{ path: '/api/v1/watchlist?detail=true', method: 'GET', anonymous: false }])
+    expect(await service.list(['cn'], signal)).toEqual(payload)
+    expect(account.requests).toEqual([{ path: '/api/v1/watchlist?detail=true&markets=cn', method: 'GET', anonymous: false }])
   })
 
   it('close 为 0 的占位行整行换成该标的最近一份有效的，置顶取这次的，没有备份或 close 为 null 时原样返回', async () => {
@@ -72,9 +72,9 @@ describe('自选', () => {
     const missing = { symbol: '830799.BJ', pinned: false, close: null, change_rate: null }
     let payload: unknown[] = [valid, missing]
     const { service } = await harness(() => Response.json(payload))
-    expect(await service.list(signal)).toEqual([valid, missing])
+    expect(await service.list(['cn'], signal)).toEqual([valid, missing])
     payload = [placeholder, unseen, missing]
-    expect(await service.list(signal)).toEqual([{ ...valid, pinned: true }, unseen, missing])
+    expect(await service.list(['cn'], signal)).toEqual([{ ...valid, pinned: true }, unseen, missing])
   })
 
   it('加减自选按代码拼路径，代码经过编码；空、过长与点段不发请求', async () => {
@@ -104,7 +104,7 @@ describe('自选', () => {
   it('未登录时不发请求；401 同样算未登录', async () => {
     const signedOut = await harness(() => Response.json([]))
     signedOut.account.userId = null
-    await expect(signedOut.service.list(signal)).rejects.toMatchObject({ code: 'ftai-watchlist/signed-out' })
+    await expect(signedOut.service.list(['cn'], signal)).rejects.toMatchObject({ code: 'ftai-watchlist/signed-out' })
     await expect(signedOut.service.addSymbol('600519.SH', signal)).rejects.toMatchObject({ code: 'ftai-watchlist/signed-out' })
     expect(signedOut.account.requests).toEqual([])
     await current?.fiber.dispose()
@@ -122,7 +122,7 @@ describe('自选', () => {
     ]
     for (const answer of answers) {
       const { service } = await harness(answer)
-      await expect(service.list(signal)).rejects.toMatchObject({ code: 'ftai-watchlist/unavailable' })
+      await expect(service.list(['cn'], signal)).rejects.toMatchObject({ code: 'ftai-watchlist/unavailable' })
       await current?.fiber.dispose()
     }
   })

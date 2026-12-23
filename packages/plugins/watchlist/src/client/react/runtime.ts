@@ -1,10 +1,13 @@
 import {
+  HOME_MARKET,
   MARKETS,
   marketClock,
   parseMarketSymbol,
   tradingMinuteOf,
   type MarketDefinition,
   type MarketId,
+  type MarketTradingStatus,
+  type SecurityCapabilities,
   type StockCandleAdjust,
   type StockSeries,
   type StockTradingStatus,
@@ -59,20 +62,25 @@ export type ChartCell =
   | { status: "ready"; series: StockSeries };
 export type RowCharts = Record<ChartKey, ChartCell>;
 export interface WatchlistPorts {
-  list(signal: AbortSignal): Promise<WatchlistItem[]>;
+  /** `markets` 之外的自选不返回。 */
+  list(markets: readonly MarketId[], signal: AbortSignal): Promise<WatchlistItem[]>;
   add(symbol: string, signal: AbortSignal): Promise<void>;
   remove(symbol: string, signal: AbortSignal): Promise<void>;
-  search(query: string, signal: AbortSignal): Promise<SecuritySearchItem[]>;
+  search(query: string, markets: readonly MarketId[], signal: AbortSignal): Promise<SecuritySearchItem[]>;
   /** 列表行缺名称时补一次名称。 */
   resolveName?(symbol: string, signal: AbortSignal): Promise<string | null | undefined>;
-  /** background：交易时段的后台刷新（只为更新已展示的小图）；首次加载、手动刷新与重试为 false。 */
+  /**
+   * background：交易时段的后台刷新（只为更新已展示的小图）；首次加载、手动刷新与重试为 false。
+   * capabilities：这一行有哪些数据，没有的图不请求、给 null。
+   */
   series(
     symbol: string,
     signal: AbortSignal,
     background: boolean,
+    capabilities: SecurityCapabilities | undefined,
   ): Promise<Record<ChartKey, PromiseSettledResult<StockSeries | null>>>;
   /** 某个市场的交易状态（服务端按交易日历给出）。 */
-  status(market: MarketId, signal: AbortSignal): Promise<StockTradingStatus>;
+  status(market: MarketId, signal: AbortSignal): Promise<MarketTradingStatus>;
   quotes(
     symbols: string[],
     handler: (quotes: RealtimeQuote[]) => void,
@@ -88,6 +96,8 @@ export interface WatchlistPorts {
 }
 export interface WatchlistState {
   account: string | null;
+  /** 开放的市场：搜索与自选只含这些，由界面按远程开关设置（见 setMarkets）。 */
+  markets: readonly MarketId[];
   connected: boolean;
   generation: number;
   pollTick: number;
@@ -138,7 +148,7 @@ export interface WatchlistState {
   quotes: Readonly<Record<string, RealtimeQuote>>;
   charts: Readonly<Record<string, RowCharts>>;
   /** 各市场的交易状态：只取自选、详情与市场页用到的市场，取不到的没有这一项。用 {@link marketStatusOf} 按代码读。 */
-  marketStatuses: Readonly<Partial<Record<MarketId, StockTradingStatus>>>;
+  marketStatuses: Readonly<Partial<Record<MarketId, MarketTradingStatus>>>;
   /** 客户端最后一次成功同步行情的本地时间戳（毫秒）；切换主体时清空，离页返回保留至下次同步覆盖。 */
   lastSyncedAt: number | null;
   /** 手动触发的刷新是否仍在进行中。 */
@@ -247,11 +257,11 @@ function withDisplayedItems(
 }
 
 /** 每次插件激活独立持有请求与快照；主体、连接和页面寿命共同限定所有异步写回。 */
-/** 已登记的市场，按注册表顺序；第一个是应用的本土市场。 */
+/** 已登记的市场，按注册表顺序。 */
 const REGISTERED_MARKETS: readonly MarketDefinition[] = Object.values(MARKETS);
 
 /**
- * 一组代码涉及的市场，按注册表顺序。没有可识别的代码（自选为空、市场页未打开）时取注册表第一个市场，
+ * 一组代码涉及的市场，按注册表顺序。没有可识别的代码（自选为空、市场页未打开）时取本土市场，
  * 标题栏的交易状态照常显示。
  */
 export function marketsOf(symbols: Iterable<string>): MarketDefinition[] {
@@ -261,25 +271,25 @@ export function marketsOf(symbols: Iterable<string>): MarketDefinition[] {
     if (parsed) ids.add(parsed.market.id);
   }
   const markets = REGISTERED_MARKETS.filter((market) => ids.has(market.id));
-  return markets.length > 0 ? markets : REGISTERED_MARKETS.slice(0, 1);
+  return markets.length > 0 ? markets : [HOME_MARKET];
 }
 
-/** 代码所属市场的交易状态；代码不属于已登记市场或状态还没取到时为 null。 */
+/** 代码所属市场的交易状态；代码不属于已登记市场、状态还没取到或这个市场没有状态时为 null。 */
 export function marketStatusOf(
   state: Pick<WatchlistState, "marketStatuses">,
   symbol: string | null | undefined,
 ): StockTradingStatus | null {
   const market = symbol ? parseMarketSymbol(symbol)?.market : undefined;
-  return market ? (state.marketStatuses[market.id] ?? null) : null;
+  const status = market ? state.marketStatuses[market.id] : undefined;
+  return status === undefined || status === "untracked" ? null : status;
 }
 
 /**
- * 标题栏同步状态用的交易状态：自选列表涉及的第一个市场（目前只有 A 股）。
- * 列表同时有多个市场时怎么显示，接入第二个市场时再定。
+ * 标题栏同步状态用的交易状态：自选列表涉及的第一个市场，有 A 股就显示 A 股的。
  */
 export function listMarketStatus(
   state: Pick<WatchlistState, "marketStatuses" | "items">,
-): StockTradingStatus | null {
+): MarketTradingStatus | null {
   return state.marketStatuses[marketsOf(state.items.map((item) => item.symbol))[0]!.id] ?? null;
 }
 
@@ -298,6 +308,7 @@ function currentMinute(market: MarketDefinition | undefined, now = Date.now()): 
 export function createWatchlist(ports: WatchlistPorts) {
   let state: WatchlistState = {
     account: null,
+    markets: [HOME_MARKET.id],
     connected: false,
     generation: 0,
     pollTick: 0,
@@ -362,7 +373,8 @@ export function createWatchlist(ports: WatchlistPorts) {
   // 休市时轮询不刷新列表，靠这个标记补拉一次，成功即清。
   // smallCharts：当前布局要不要列表小图（自选页按预设设置）；listShown：自选页是否挂着（show 期间）。
   // 两者都满足才新拉小图：只开着小窗时不为整张自选拉小图，已缓存的留着，回到自选页直接显示。
-  let wasOpen = false,
+  // liveMarkets：上一轮轮询时在刷新的市场，收盘后靠它再刷一轮收尾。
+  let liveMarkets: ReadonlySet<MarketId> = new Set(),
     listStale = false,
     smallCharts = true,
     listShown = false,
@@ -377,6 +389,8 @@ export function createWatchlist(ports: WatchlistPorts) {
   // 离页或窗口隐藏期间错过了交易时段的行，靠它在下一轮轮询认出来补拉。
   const chartMinutes = new Map<string, number>();
   const symbolMinute = (symbol: string) => currentMinute(parseMarketSymbol(symbol)?.market);
+  // 补到的名称本次运行内沿用：列表接口一直不给名称的标的（如美股），否则每轮刷新都要逐只再问一次。
+  const resolvedNames = new Map<string, string>();
   const listeners = new Set<() => void>();
   // 偏好异步读回：读回前用户已点过表头或改过分组时以用户的为准。
   let sortTouched = false,
@@ -451,7 +465,7 @@ export function createWatchlist(ports: WatchlistPorts) {
     refreshRequest?.abort();
     refreshRequest = undefined;
     clearTimeout(pollTimer);
-    wasOpen = false;
+    liveMarkets = new Set();
     listStale = false;
     // 报价与已完成的小图保留到换主体（setAccount 清空）或插件停用：离开自选页再回来先显示上次的值，
     // 由后台读取、报价流与轮询刷新，不整表冷启动、不重拉小图。旧报价只会被更新的行情覆盖（按时间取新）。
@@ -502,14 +516,15 @@ export function createWatchlist(ports: WatchlistPorts) {
     generation: number,
   ): Promise<WatchlistItem[]> {
     if (!valid(generation, signal)) return [...items];
-    const missing = items.filter((item) => !usableName(item.name));
-    if (!missing.length || !ports.resolveName) return [...items];
+    const missing = items.filter(
+      (item) => !usableName(item.name) && !resolvedNames.has(item.symbol),
+    );
     const resolved = await Promise.all(
       missing.map(async (item) => {
         try {
           return [
             item.symbol,
-            await ports.resolveName!(item.symbol, signal),
+            await ports.resolveName?.(item.symbol, signal),
           ] as const;
         } catch {
           return null;
@@ -517,14 +532,14 @@ export function createWatchlist(ports: WatchlistPorts) {
       }),
     );
     if (!valid(generation, signal)) return [...items];
-    const names = new Map<string, string>();
     for (const entry of resolved) {
-      if (entry && usableName(entry[1])) names.set(entry[0], entry[1]);
+      if (entry && usableName(entry[1])) resolvedNames.set(entry[0], entry[1]);
     }
-    return items.map((item) => ({
-      ...item,
-      name: names.get(item.symbol) ?? (usableName(item.name) ? item.name : null),
-    }));
+    return items.map((item) =>
+      usableName(item.name)
+        ? item
+        : { ...item, name: resolvedNames.get(item.symbol) ?? null },
+    );
   }
   function saveGroups(
     groups: WatchlistGroup[],
@@ -680,7 +695,7 @@ export function createWatchlist(ports: WatchlistPorts) {
   /** 取用到的各市场的交易状态；取不到的市场没有这一项（按状态未知处理）。 */
   async function loadMarketStatuses(
     signal: AbortSignal,
-  ): Promise<Partial<Record<MarketId, StockTradingStatus>>> {
+  ): Promise<Partial<Record<MarketId, MarketTradingStatus>>> {
     const markets = marketsOf(watchedSymbols());
     const results = await Promise.all(
       markets.map((market) => ports.status(market.id, signal).catch(() => null)),
@@ -733,7 +748,8 @@ export function createWatchlist(ports: WatchlistPorts) {
     try {
       // 记发请求时刻：请求期间跨过的分钟由下一轮再补。
       const minute = symbolMinute(symbol);
-      const result = await ports.series(symbol, request.signal, background);
+      const capabilities = state.items.find((item) => item.symbol === symbol)?.capabilities;
+      const result = await ports.series(symbol, request.signal, background, capabilities);
       if (
         !valid(generation, request.signal) ||
         chartRequests.get(symbol) !== request ||
@@ -805,7 +821,7 @@ export function createWatchlist(ports: WatchlistPorts) {
     listRequest = request;
     if (!background) publish({ loading: true, error: null });
     try {
-      const items = await ports.list(request.signal);
+      const items = await ports.list(state.markets, request.signal);
       if (!valid(generation, request.signal) || listRequest !== request) return false;
       const resolvedItems = await resolveMissingNames(
         items,
@@ -959,7 +975,7 @@ export function createWatchlist(ports: WatchlistPorts) {
     searchTimer = setTimeout(async () => {
       publish({ searching: true });
       try {
-        const results = await ports.search(normalizedQuery, request.signal);
+        const results = await ports.search(normalizedQuery, state.markets, request.signal);
         if (valid(generation, request.signal) && searchRequest === request)
           publish({ results });
       } catch {
@@ -981,38 +997,37 @@ export function createWatchlist(ports: WatchlistPorts) {
     const marketStatuses = await loadMarketStatuses(request.signal);
     if (!valid(generation, request.signal) || pollRequest !== request) return;
     publish({ marketStatuses });
-    // 任一用到的市场在连续竞价中就整页刷新（收盘后再刷一轮收尾）；按市场只刷各自的行，接入第二个市场时再细分。
-    const open = Object.values(marketStatuses).includes("open");
-    if (!initial && (open || wasOpen)) {
-      publish({ pollTick: state.pollTick + 1 });
-      if (state.loaded && !state.loading && !state.error) {
-        // 先完成列表详情补全，再刷新小图，才能复用同一轮详情结果。
-        await load(true);
-      }
-      for (const symbol of visibleSymbols()) {
-        const row = state.charts[symbol];
+    // 连续竞价中的市场要刷新；没有交易状态的市场不知道何时停，一直按间隔刷新。收盘后再刷一轮收尾。
+    const live = new Set(
+      (Object.entries(marketStatuses) as [MarketId, MarketTradingStatus][]).flatMap(([id, status]) =>
+        status === "open" || status === "untracked" ? [id] : [],
+      ),
+    );
+    const due = new Set([...live, ...liveMarkets]);
+    liveMarkets = live;
+    if (!initial && due.size > 0) publish({ pollTick: state.pollTick + 1 });
+    if (!initial && (due.size > 0 || listStale) && state.loaded && !state.loading && !state.error) {
+      // 先完成列表详情补全，再刷新小图，才能复用同一轮详情结果。
+      await load(true);
+    }
+    for (const symbol of visibleSymbols()) {
+      const row = state.charts[symbol];
+      if (!row) continue;
+      const market = parseMarketSymbol(symbol)?.market.id;
+      if (!initial && market && due.has(market)) {
         // 已展示的（有图或空）与出错的格子都重拉，首次加载偶发失败的小图下一轮自愈；加载中的留给首次加载与手动重试。
-        if (row && chartKeys.some((key) => row[key].status !== "loading"))
+        if (chartKeys.some((key) => row[key].status !== "loading"))
           void loadChart(symbol, undefined, true);
-      }
-    } else {
-      if (!initial && listStale && state.loaded && !state.loading && !state.error) {
-        await load(true);
-      }
-      // 休市时不整表重拉，只补拉停在更早时段的行（如周四看过、周五没进自选页，周末回来时的两日图）。
-      // 首轮也做：回到自选页的后台加载只给新代码拉图，已缓存的行靠这里补。
-      // ponytail: 按工作日时钟判断、不认节假日，节假日里每过一个自然日多重拉一次可见行；要省时接交易日历。
-      for (const symbol of visibleSymbols()) {
-        const row = state.charts[symbol];
-        if (
-          row &&
-          chartMinutes.get(symbol) !== symbolMinute(symbol) &&
-          chartKeys.every((key) => row[key].status !== "loading")
-        )
-          void loadChart(symbol, undefined, true);
+      } else if (
+        // 休市的市场不重拉，只补停在更早时段的行（如周四看过、周五没进自选页，周末回来时的两日图）。
+        // 首轮也做：回到自选页的后台加载只给新代码拉图，已缓存的行靠这里补。
+        // ponytail: 按工作日时钟判断、不认节假日，节假日里每过一个自然日多重拉一次可见行；要省时接交易日历。
+        chartMinutes.get(symbol) !== symbolMinute(symbol) &&
+        chartKeys.every((key) => row[key].status !== "loading")
+      ) {
+        void loadChart(symbol, undefined, true);
       }
     }
-    wasOpen = open;
   }
   function schedule() {
     const generation = epoch;
@@ -1180,6 +1195,13 @@ export function createWatchlist(ports: WatchlistPorts) {
       const pins = { ...state.pins, [symbol]: pinned };
       ports.preferences.set("pins:" + state.account, pins);
       publish({ pins });
+    },
+    /** 开放的市场变了（远程开关）：重拉列表，进行中的搜索按新的市场重来。 */
+    setMarkets(markets: readonly MarketId[]) {
+      if (disposed || markets.join() === state.markets.join()) return;
+      publish({ markets });
+      if (state.loaded || state.loading) void load(state.loaded);
+      if (state.query) search(state.query);
     },
     setAccount(account: string | null) {
       if (disposed || account === state.account) return;

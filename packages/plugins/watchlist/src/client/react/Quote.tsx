@@ -35,6 +35,7 @@ import {
 } from "../lib/watchlist-sort.ts";
 import { RelatedSortHeaderCells } from "./SortHeader.tsx";
 import {
+  HOME_MARKET,
   marketOfSymbol,
   providesQuoteField,
   quoteDataTimeMillis,
@@ -377,8 +378,9 @@ export function QuoteHeader(props: QuoteHeaderProps) {
     ? t(`detail.aside.securityStatus.${props.securityStatus}`)
     : marketStatus ? t(`detail.aside.marketStatus.${marketStatus}`) : null;
 
+  /** 按市场当地时间；本土市场以外的带上时区名，免得当成北京时间。 */
   function formatUpdatedAt(value: number): string {
-    return d(value, {
+    const text = d(value, {
       year: "numeric",
       month: "2-digit",
       day: "2-digit",
@@ -387,6 +389,7 @@ export function QuoteHeader(props: QuoteHeaderProps) {
       second: "2-digit",
       ...(market ? { timeZone: market.timeZone } : {}),
     });
+    return market && market.id !== HOME_MARKET.id ? t(`detail.marketTime.${market.id}`, { time: text }) : text;
   }
 
   const isLiveMarket =
@@ -477,7 +480,7 @@ export function QuoteHeader(props: QuoteHeaderProps) {
                 </span>
               </div>
               <p className="inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap text-xs leading-4 text-muted-foreground">
-                <StatusDot tone={isLiveMarket ? "success" : "neutral"} />
+                {statusLabel ? <StatusDot tone={isLiveMarket ? "success" : "neutral"} /> : null}
                 {statusLabel ? <span>{statusLabel}</span> : null}
                 {statusLabel ? <span aria-hidden="true">·</span> : null}
                 <span className="truncate">

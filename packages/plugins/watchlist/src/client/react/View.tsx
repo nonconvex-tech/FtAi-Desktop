@@ -479,15 +479,22 @@ export function createView(env: Environment) {
     const [panelOpen, setPanelOpen] = useState(true);
     // 复权与图表基座都全局一份、只管 K 线：主分栏右侧的几张 K 线与六宫格各格的选择器放在这里的周期 / 指标旁。
     // 六宫格选分时时不给；主分栏只在右侧露出（有指标入口）时给。复权另受是否开放限制。
+    // 主分栏右侧是当前选中那只：它没有 K 线时不给复权与基座，一种图都没有时叠加与指标也不给。
+    const activeHasCandles = useRuntimeSelector(
+        (value) => findWatchlistItem(value.items, value.activeSymbol)?.capabilities?.candlestickIntervals.length !== 0,
+      ),
+      activeHasCharts = useRuntimeSelector(
+        (value) => findWatchlistItem(value.items, value.activeSymbol)?.capabilities?.intraday !== false,
+      ) || activeHasCandles;
     const showEngine =
       view.preset === "six-grid"
         ? view.gridInterval !== "intraday"
-        : view.preset === "primary-split" && mainPanes.right;
+        : view.preset === "primary-split" && mainPanes.right && activeHasCandles;
     const showAdjust = CANDLE_ADJUST_SELECTABLE && showEngine;
     // 叠加入口同放这一行：六宫格各格是不同的股票，只管「全部股票」；主分栏右侧是当前选中那只，K 线三张图读 K 线那套。
     const showOverlay =
       view.preset === "six-grid" ||
-      (view.preset === "primary-split" && mainPanes.right);
+      (view.preset === "primary-split" && mainPanes.right && activeHasCharts);
     const chartProps: LayoutCharts = {
       selection,
       ranges: ranges[view.preset] ?? {},

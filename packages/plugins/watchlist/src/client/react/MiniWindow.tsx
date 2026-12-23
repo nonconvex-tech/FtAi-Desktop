@@ -70,6 +70,7 @@ import {
 import {
   createWatchlistFormat,
   getChangeRateClass,
+  getPriceClass,
   watchlistPriceDigits,
 } from "../lib/watchlist-format.ts";
 import {
@@ -514,7 +515,7 @@ function MiniQuotes({
                   >
                     <span className="truncate">{item.name ?? item.symbol}</span>
                     <span
-                      className={`truncate text-right ${getChangeRateClass(item.change_rate)}`}
+                      className={`truncate text-right ${getPriceClass(item.close, item.change_rate)}`}
                     >
                       {formatClose(item.close, watchlistPriceDigits(item.symbol, item.type))}
                     </span>

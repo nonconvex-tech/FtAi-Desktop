@@ -212,7 +212,7 @@ test('标的信息带所属市场与数据能力；不认识的 K 线周期跳�
     related: true,
   })
   for (const overrides of [
-    { market: 'us' },
+    { market: 'hk' },
     { market: undefined },
     { capabilities: undefined },
     { capabilities: { ...CAPABILITIES, dividends: 'yes' } },
@@ -375,14 +375,37 @@ test('指数信息复用统一标的接口并校验服务端类型', async () =>
   expect(mismatch).toBe(null)
 })
 
+test('只有最新价的标的：没声明的字段不在响应里也能解析，没有名称时用代码', () => {
+  const info = parseSecurityInfo({
+    type: 'stock',
+    market: 'us',
+    capabilities: {
+      quote_fields: ['close'], intraday: false, candlestick_intervals: [], order_book_levels: 0,
+      valuation: false, profile: false, financial_reports: false, dividends: false, related: false,
+    },
+    symbol: 'BRK.B.US',
+    symbol_id: 'BRK.B',
+    symbol_name: null,
+    board: null,
+    introduction: null,
+    ts_nanos: 1_798_011_975_000_000_000,
+    close: '341.8500',
+  })
+  expect(info).toMatchObject({ market: 'us', symbol: 'BRK.B.US', symbol_name: 'BRK.B', updatedAtMillis: 1_798_011_975_000, change: null, volume: null })
+  expect(info.close?.toString()).toBe('341.85')
+})
+
 test('交易状态按市场取，原样取服务端取值表；市场对不上、表外的值与缺字段时报错', async () => {
   for (const status of STOCK_TRADING_STATUSES) {
     respondWith({ market: 'cn', status })
     expect(await loadMarketStatus('cn')).toBe(status)
   }
   expect(lastCall()).toMatchObject({ method: 'marketStatus', args: ['cn', undefined] })
+  // 服务端没有这个市场的交易状态
+  respondWith({ market: 'us', status: null })
+  expect(await loadMarketStatus('us')).toBe('untracked')
 
-  for (const invalid of [{ market: 'cn', status: 'trading' }, { market: 'us', status: 'open' }, { status: 'open' }, {}]) {
+  for (const invalid of [{ market: 'us', status: null }, { market: 'cn', status: 'trading' }, { market: 'us', status: 'open' }, { status: 'open' }, {}]) {
     respondWith(invalid)
     await expect(loadMarketStatus('cn')).rejects.toBeInstanceOf(StockMarketError)
   }

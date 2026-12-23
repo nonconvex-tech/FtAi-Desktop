@@ -18,11 +18,13 @@ import {
   stockChartOptions,
 } from '@ftai/plugin-sdk/app'
 import type { MessageScope } from "@ftai/plugin-sdk/features";
-import { useAccount } from "@ftai/plugin-sdk-internal/app";
+import { useAccount, useCapabilityAvailable } from "@ftai/plugin-sdk-internal/app";
 import {
+  HOME_MARKET,
   marketOfSymbol,
   mergeCandlesticks,
   type createMarketData,
+  type MarketId,
   type SecurityDetail,
   type SecurityInfo,
   type StockCandleAdjust,
@@ -81,6 +83,11 @@ export function isSignedInAccount(account: string | null): boolean {
   return account !== null && account !== LOCAL_WATCHLIST_ACCOUNT;
 }
 
+/** 美股的远程开关（能力键），由宿主登记；没开放或结果还没到时只有 A 股。 */
+const US_MARKET_CAPABILITY = "@ftai/market-us";
+const HOME_ONLY: readonly MarketId[] = [HOME_MARKET.id];
+const WITH_US: readonly MarketId[] = [HOME_MARKET.id, "us"];
+
 /**
  * 登录主体（用户 + 当前公司，或未登录本机主体）换了就清空界面状态、让运行时换主体，返回主体键。
  * 自选页与小窗都挂它：哪边先提交哪边切，另一边看到运行时已是新主体就跳过。
@@ -88,6 +95,9 @@ export function isSignedInAccount(account: string | null): boolean {
  */
 export function useAccountSync({ runtime, ui }: Pick<Environment, "runtime" | "ui">) {
   const { user } = useAccount();
+  const markets = useCapabilityAvailable(US_MARKET_CAPABILITY) ? WITH_US : HOME_ONLY;
+  // 先于换主体设置，首次加载就按开放的市场取。
+  useLayoutEffect(() => runtime.setMarkets(markets), [markets]);
   const key = user
     ? JSON.stringify([user.id, user.activeCompanyId])
     : LOCAL_WATCHLIST_ACCOUNT;

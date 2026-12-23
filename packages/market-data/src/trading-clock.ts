@@ -150,11 +150,12 @@ export function tradingMinuteOf(market: MarketDefinition, timeMillis: number): T
 }
 
 /**
- * 行情数据所对应的时刻，用于「数据时间」的显示。上游的 `ts_nanos` 是生成响应的时刻、不是最后成交时刻，
- * 时段之间与收盘后仍随请求往后走（收盘后打开详情会显示 16:09 之类的时刻），所以交易日的这两段收到前一段收盘与末段收盘；
+ * 行情数据所对应的时刻，用于「数据时间」的显示。`quoteTime` 为 `trade` 的市场给的就是这笔价格的时刻，原样返回；
+ * 为 `response` 的是生成响应的时刻、不是最后成交时刻，时段之间与收盘后仍随请求往后走（收盘后打开详情会显示 16:09 之类的时刻），所以交易日的这两段收到前一段收盘与末段收盘；
  * 盘中、盘前与非交易日原样返回。不认节假日，与 resolveMarketStatus 相同；要认时接交易日历。
  */
 export function quoteDataTimeMillis(market: MarketDefinition, updatedAtMillis: number): number {
+  if (market.quoteTime === 'trade') return updatedAtMillis
   const clock = marketClock(market, updatedAtMillis)
   if (!market.weekdays.includes(clock.weekday)) return updatedAtMillis
   const { sessions } = market

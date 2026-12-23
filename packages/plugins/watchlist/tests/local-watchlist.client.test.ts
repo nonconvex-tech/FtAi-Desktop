@@ -116,7 +116,7 @@ describe("本机自选服务（createLocalWatchlist）", () => {
     });
     const controller = new AbortController();
 
-    const seeded = await first.list(controller.signal);
+    const seeded = await first.list(['cn'], controller.signal);
     expect(seeded.map((entry) => entry.symbol)).toEqual(DEFAULT_LOCAL_WATCHLIST_SYMBOLS);
     expect(store.get(LOCAL_SYMBOLS_PREFERENCE)).toEqual(DEFAULT_LOCAL_WATCHLIST_SYMBOLS);
 
@@ -132,8 +132,21 @@ describe("本机自选服务（createLocalWatchlist）", () => {
       preferences,
       logger: { warn: vi.fn() },
     });
-    expect(await reopened.list(controller.signal)).toEqual([]);
+    expect(await reopened.list(['cn'], controller.signal)).toEqual([]);
     expect(loadSecurityInfo).not.toHaveBeenCalled();
+  });
+
+  it("没开放的市场不列也不请求，开放后仍在", async () => {
+    const loadSecurityInfo = vi.fn(async (symbol: string) => sampleSecurityInfo(symbol));
+    const local = createLocalWatchlist({
+      loadSecurityInfo,
+      preferences: { get: async () => ["600000.SH", "AAPL.US"], set: vi.fn() },
+      logger: { warn: vi.fn() },
+    });
+    const { signal } = new AbortController();
+    expect((await local.list(["cn"], signal)).map((entry) => entry.symbol)).toEqual(["600000.SH"]);
+    expect(loadSecurityInfo).toHaveBeenCalledTimes(1);
+    expect((await local.list(["cn", "us"], signal)).map((entry) => entry.symbol)).toEqual(["600000.SH", "AAPL.US"]);
   });
 });
 

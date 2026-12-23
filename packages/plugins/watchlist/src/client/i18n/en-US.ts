@@ -145,6 +145,7 @@ const enUS = {
       closed_post_close: 'A-shares · Closed',
       closed_pre_open: 'A-shares · Not open',
       closed_all_day: 'A-shares · Market closed',
+      untracked: 'Quotes updating on a timer',
       offline: 'Quote connection interrupted',
       syncing: 'Syncing market data',
     },
@@ -295,6 +296,7 @@ const enUS = {
   detail: {
     toolbarMore: 'More',
     placeholder: '—',
+    marketTime: { us: '{time} ET' },
     adjust: {
       label: 'Price adjustment',
       None: 'Unadjusted',

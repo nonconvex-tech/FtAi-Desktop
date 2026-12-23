@@ -27,6 +27,7 @@ import {
 import {
   createWatchlistFormat,
   getChangeRateClass,
+  getPriceClass,
   getWatchlistHeatTier,
   parseWatchlistNumber,
   watchlistPriceDigits,
@@ -274,6 +275,7 @@ export function Grid({
                   interval={interval}
                   selection={selection}
                   quote={item}
+                  capabilities={item.capabilities}
                   range={ranges[interval]}
                   onRange={(value) => onRange?.(interval, value)}
                 />
@@ -494,7 +496,7 @@ export function MultiColumn({
                         </span>
                       </td>
                       <td
-                        className={cn("watchlist-column-cell px-2.5 py-1 text-right tabular-nums", getChangeRateClass(item.change_rate))}
+                        className={cn("watchlist-column-cell px-2.5 py-1 text-right tabular-nums", getPriceClass(item.close, item.change_rate))}
                       >
                         {formatClose(item.close, watchlistPriceDigits(item.symbol, item.type))}
                       </td>

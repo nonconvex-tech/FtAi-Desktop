@@ -7,6 +7,7 @@ import {
   formatSyncClock,
   formatSyncDateTime,
   isSameMarketDay,
+  resolveMarketSyncStatus,
 } from "../src/client/lib/market-sync-status.ts";
 import zhCN from "../src/client/i18n/zh-CN.ts";
 
@@ -58,5 +59,13 @@ describe("market-sync-status 状态映射与时间格式化", () => {
     expect(formatSyncClock(MARKETS.cn, afternoon, sameDay, scope.d)).toBe("14:32:08");
     expect(formatSyncClock(MARKETS.cn, afternoon, nextDay, scope.d)).toBe("11/29 14:32");
     expect(formatSyncDateTime(MARKETS.cn, afternoon, scope.d)).toBe("2026/11/29 14:32:08");
+  });
+});
+
+describe("resolveMarketSyncStatus", () => {
+  it("只有没有交易状态的市场时显示定时更新，不停在同步中", () => {
+    const input = { connected: true, hasError: false, syncFailed: false, signedIn: true, hasRealtimeSymbols: false };
+    expect(resolveMarketSyncStatus({ ...input, marketStatus: "untracked" }).kind).toBe("timed");
+    expect(resolveMarketSyncStatus({ ...input, marketStatus: null }).kind).toBe("syncing");
   });
 });

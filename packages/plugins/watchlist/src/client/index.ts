@@ -9,6 +9,7 @@ import { createTabs } from "./react/Controls.tsx";
 import type { Context } from "cordis";
 import {
   createMarketData,
+  supportsInterval,
   type SecurityProfile,
   type SecurityInfo,
   type StockSeries,
@@ -107,10 +108,10 @@ export function apply(ctx: Context) {
   const signedIn = () => isSignedInAccount(runtime.getSnapshot().account);
   const runtime = createWatchlist({
     // 登录时走账号云端自选，未登录时自动切到本机持久化自选 + 公开行情接口。
-    list: (signal) =>
+    list: (markets, signal) =>
       signedIn()
-        ? api.fetchWatchlist(signal)
-        : localWatchlist.list(signal),
+        ? api.fetchWatchlist(markets, signal)
+        : localWatchlist.list(markets, signal),
     add: (symbol, signal) =>
       signedIn()
         ? api.addWatchlist(symbol, signal)
@@ -123,11 +124,17 @@ export function apply(ctx: Context) {
     async resolveName(symbol, signal) {
       return (await data.loadSecurityInfo(symbol, signal))?.symbol_name;
     },
-    async series(symbol, signal, background) {
+    async series(symbol, signal, background, capabilities) {
+      // 没有的图不请求，按空的显示；停牌、退市只用来决定两日图画不画，没有两日图或没有资料时也不请求。
+      const hasTwoDay = supportsInterval(capabilities, "intraday", 2);
       const [weeklyDailyKline, twoDay, description] = await Promise.allSettled([
-        data.loadStockSeries(symbol, "1d", signal, { limit: 5 }),
-        data.loadMultiDayIntradaySeries(symbol, 2, signal),
-        loadDescription(symbol, signal, background),
+        supportsInterval(capabilities, "1d")
+          ? data.loadStockSeries(symbol, "1d", signal, { limit: 5 })
+          : null,
+        hasTwoDay ? data.loadMultiDayIntradaySeries(symbol, 2, signal) : null,
+        hasTwoDay && capabilities?.profile !== false
+          ? loadDescription(symbol, signal, background)
+          : null,
       ]);
       return { weeklyDailyKline, twoDay: hideInactiveTwoDaySeries(twoDay, description) };
     },

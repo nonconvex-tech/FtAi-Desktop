@@ -4,7 +4,7 @@
  * - 行情通过公开匿名接口（`ftaiMarket.security`）限并发补齐为完整的 `WatchlistItem`，单只缺失或失败不阻塞整张列表。
  * @module @ftai/plugin-watchlist/client/services/local-watchlist
  */
-import type { SecurityInfo } from "@ftai/market-data";
+import { marketOfSymbol, type MarketId, type SecurityInfo } from "@ftai/market-data";
 import type { AppLogger } from "@ftai/plugin-sdk/app";
 import { isAbortError } from "../lib/abort.ts";
 import { MINI_INDEX_DEFAULT } from "../lib/mini-index-bar.ts";
@@ -119,6 +119,7 @@ export function securityInfoToWatchlistItem(
     shares: decimalToString(info.shares),
     float_a_shares: decimalToString(info.float_a_shares),
     ts_nanos: info.ts_nanos || null,
+    capabilities: info.capabilities,
   };
 }
 
@@ -148,10 +149,17 @@ export function createLocalWatchlist(ports: LocalWatchlistPorts) {
     return loadPromise;
   }
 
-  async function list(signal: AbortSignal): Promise<WatchlistItem[]> {
+  /** 已登记但不在 `markets` 里的市场（没开放）不列也不请求，代码仍留在本机。 */
+  async function list(
+    markets: readonly MarketId[],
+    signal: AbortSignal,
+  ): Promise<WatchlistItem[]> {
     await ensureLoaded();
     signal.throwIfAborted();
-    const snapshot = [...symbols];
+    const snapshot = symbols.filter((symbol) => {
+      const market = marketOfSymbol(symbol);
+      return !market || markets.includes(market.id);
+    });
     if (!snapshot.length) return [];
 
     const results = new Array<WatchlistItem>(snapshot.length);

@@ -323,10 +323,11 @@ export class FtaiMarket extends TypertRemoteService {
   /**
    * 证券搜索。
    * @param limit - 结果条数，至多 50。
+   * @param markets - 要搜的市场标识，如 `['cn']`。
    */
   @Remote
-  async searchSecurities(query: string, limit: number, signal: AbortSignal): Promise<JsonValue> {
-    return this.get(searchPath(query, limit), signal)
+  async searchSecurities(query: string, limit: number, markets: string[], signal: AbortSignal): Promise<JsonValue> {
+    return this.get(searchPath(query, limit, markets), signal)
   }
 
   /**

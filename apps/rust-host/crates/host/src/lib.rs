@@ -371,22 +371,28 @@ pub fn feature_switches_with_extensions(
     ))
 }
 
-/// 受管控能力键（如 Chrome 扩展的 `@ftai/browser-extension`）的可用性（[`ftai_ext::availability`]）：照 [`feature_switches`]
+/// 美股行情的能力键：自选插件按它决定搜索与自选里有没有美股（packages/plugins/watchlist 的 context.tsx 读同一个键）。
+const US_MARKET_KEY: &str = "@ftai/market-us";
+
+/// 受管控能力键（Chrome 扩展的 `@ftai/browser-extension` 与美股行情的 [`US_MARKET_KEY`]）的可用性（[`ftai_ext::availability`]）：照 [`feature_switches`]
 /// 的做法，宿主在插件启动之前把服务提供到 `ctx` 上（src/runtime.rs；测试支撑 tests/support/composed.rs 照同样的顺序）。
 /// 核心插件经 `CAPABILITY_AVAILABILITY` 读；有 TS 插件进程时，插件宿主把拉到的远程结果写进同一份。安装说明给了强制开关
 /// （[`Install::browser_extension`] 为 `Some`）时这一键固定开 / 关，不看远程结果，推给界面的也是这个值（`internalOnly` 为 false）；
 /// 不强制、又没有 TS 插件进程（命令行宿主）时按不可用。
 ///
 /// 做成「提供到上下文上」而不是只返回读的那一侧：同一份对象既是核心插件读的 `CAPABILITY_AVAILABILITY`，也是插件宿主写入远程
-/// 结果的 [`ftai_plugin_host::CAPABILITY_KEYS`]，调用方只调这一行。能力键只有开源宿主登记的 Chrome 扩展这一个，装配层不追加。
+/// 结果的 [`ftai_plugin_host::CAPABILITY_KEYS`]，调用方只调这一行。能力键都由开源宿主登记，装配层不追加。
 pub fn provide_capability_availability(
     ctx: &ftai_framework::Context,
     paths: &Paths,
 ) -> anyhow::Result<()> {
-    let keys = ftai_plugin_host::CapabilityKeys::new(&[(
-        ftai_plugin_browser::AVAILABILITY_KEY.to_owned(),
-        paths.install.browser_extension,
-    )]);
+    let keys = ftai_plugin_host::CapabilityKeys::new(&[
+        (
+            ftai_plugin_browser::AVAILABILITY_KEY.to_owned(),
+            paths.install.browser_extension,
+        ),
+        (US_MARKET_KEY.to_owned(), None),
+    ]);
     ctx.provide(
         ftai_ext::availability::CAPABILITY_AVAILABILITY,
         keys.clone() as Arc<dyn ftai_ext::availability::AvailabilityService>,

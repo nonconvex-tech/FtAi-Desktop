@@ -71,6 +71,8 @@ export const useInternalFeatureMark: typeof Sdk.useInternalFeatureMark = feature
   return owner !== undefined && availability.internalMark(owner)
 }
 
+export const useCapabilityAvailable: typeof Sdk.useCapabilityAvailable = key => useFeatureAvailability().available(key)
+
 export const useOpenFeatureDetail: typeof Sdk.useOpenFeatureDetail = () => {
   const shell = useShell()
   return useCallback((featureId: string) => {

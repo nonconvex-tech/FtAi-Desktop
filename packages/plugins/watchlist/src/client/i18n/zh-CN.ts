@@ -143,6 +143,7 @@ const zhCN = {
       closed_post_close: 'A 股 · 已收盘',
       closed_pre_open: 'A 股 · 未开盘',
       closed_all_day: 'A 股 · 休市中',
+      untracked: '行情定时更新中',
       offline: '行情连接异常',
       syncing: '正在同步行情',
     },
@@ -293,6 +294,7 @@ const zhCN = {
   detail: {
     toolbarMore: '更多',
     placeholder: '—',
+    marketTime: { us: '{time} 美东时间' },
     adjust: {
       label: '复权',
       None: '不复权',

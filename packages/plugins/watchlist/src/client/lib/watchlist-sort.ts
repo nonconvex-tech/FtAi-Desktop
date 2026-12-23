@@ -1,7 +1,7 @@
 import type { WatchlistItem } from '../services/watchlist-api.ts'
 import { parseWatchlistNumber } from './watchlist-format.ts'
 
-type NumericWatchlistSortKey = Exclude<keyof WatchlistItem, 'board' | 'name' | 'pinned' | 'symbol' | 'type' | 'ts_nanos'>
+type NumericWatchlistSortKey = Exclude<keyof WatchlistItem, 'board' | 'name' | 'pinned' | 'symbol' | 'type' | 'ts_nanos' | 'capabilities'>
 /** 可排序的数值列，以及按完整代码/当前运行时语言排序的代码、名称列。 */
 export type WatchlistSortKey = 'symbol' | 'name' | NumericWatchlistSortKey
 export type WatchlistSort = { key: WatchlistSortKey; direction: 'desc' | 'asc' }
