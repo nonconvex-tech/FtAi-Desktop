@@ -6,6 +6,7 @@ import { remoteSupportsAttachments } from '@/lib/session-location'
 import { createChat } from '@/stores/react/chat'
 import { createSending } from '@/stores/react/sending'
 import { chatTurnId, type ChatStreamEvent, type SessionQueue } from '@/services/chat.service'
+import { messageBlocked } from '@/lib/chat-error'
 import { applicationFixture, channel, deferred, hostSession } from './helpers/react-application'
 import type { SessionWorktree } from '@/types'
 import type { AppLocale } from '@/i18n/locale'
@@ -628,6 +629,68 @@ it('远程设备在宿主收下前没连上：撤下气泡、内容放回输入�
   await f.composer.requestSubmit('a')
   expect(f.workspace.drafts.get('a').draft).toBe('')
   expect(f.workspace.messages.get('a').some(message => message.role === 'user' && message.content === 'hello device')).toBe(true)
+})
+
+it('消息被插件拦下：撤下气泡、内容与附件放回输入框、不再是运行中；输入框里已有新内容时留着气泡，错误显示在对话里', async () => {
+  const f = await fixture(), error = messageBlocked(), attachment = { id: 'x', kind: 'file' as const, name: 'a.xlsx', path: '/data/a.xlsx' }
+  f.services.chat.streamMessage.mockImplementation(async function* (request) {
+    yield { type: 'turn-started', turnId: chatTurnId(request.sessionId, 1), operation: 'turn' }
+    yield { type: 'error', error }
+  })
+  f.composer.setText('a', 'hello plugin'); f.workspace.updateLocal('a', { draftAttachments: [attachment] })
+  await f.composer.requestSubmit('a')
+  expect(f.workspace.drafts.get('a')).toMatchObject({ draft: 'hello plugin', draftAttachments: [{ path: '/data/a.xlsx' }] })
+  expect(f.workspace.messages.get('a')).toEqual([])
+  expect(f.sending.errorInfo('a')).toEqual(error)
+  expect(f.chat.store.getState().sessions.get('a')).toMatchObject({ running: false, stopping: false })
+
+  const later = deferred<void>()
+  f.services.chat.streamMessage.mockImplementation(async function* (request) {
+    yield { type: 'turn-started', turnId: chatTurnId(request.sessionId, 2), operation: 'turn' }
+    await later.promise
+    yield { type: 'error', error }
+  })
+  const sending = f.composer.requestSubmit('a')
+  await vi.waitFor(() => expect(f.workspace.drafts.get('a').draft).toBe(''))
+  f.composer.setText('a', 'next thought'); later.resolve(); await sending
+  expect(f.workspace.drafts.get('a').draft).toBe('next thought')
+  expect(f.workspace.messages.get('a').map(message => message.role)).toEqual(['user', 'assistant'])
+  expect(f.chat.store.getState().sessions.get('a')!.running).toBe(false)
+})
+
+it.each([false, true])('排队的消息轮到时被插件拦下：输入框为空就放回，已有新内容（%s）时补成气泡留在对话里', async typing => {
+  const f = await fixture(), error = messageBlocked(), first = deferred<void>(), blocked = deferred<void>(), turn = (n: number) => chatTurnId('a', n)
+  let queued = ''
+  f.services.chat.submitFollowUp.mockImplementation(async request => { queued = request.clientUserMessageId })
+  f.services.chat.streamMessage.mockImplementationOnce(async function* (request) {
+    const input = { content: request.content, attachments: [], references: [], reviewComments: [], skills: [] }
+    await request.onAccepted?.({ turnId: turn(1) })
+    yield { type: 'turn-started', turnId: turn(1), operation: 'turn' }
+    yield { type: 'user-message', itemId: 'host-1', clientUserMessageId: request.clientUserMessageId, turnId: turn(1), input }
+    yield { type: 'text-delta', delta: 'answer' }
+    await first.promise
+    yield { type: 'done', messageId: turn(1) }
+    yield { type: 'turn-started', turnId: turn(2), operation: 'turn' }
+    await blocked.promise
+    yield { type: 'error', error, dropped: [{ clientUserMessageId: queued, input: { ...input, content: 'as the host saw it' } }] }
+  })
+  f.composer.setText('a', 'first'); const sending = f.composer.requestSubmit('a')
+  await vi.waitFor(() => expect(f.workspace.messages.get('a').at(-1)?.content).toBe('answer'))
+  f.composer.setText('a', 'queued one'); expect(await f.composer.requestSubmit('a')).toBe(true)
+  expect(f.workspace.drafts.get('a').draft).toBe('')
+  if (typing) f.composer.setText('a', 'next thought')
+  first.resolve(); blocked.resolve(); await sending
+  const messages = f.workspace.messages.get('a').map(message => [message.role, message.content])
+  if (typing) {
+    expect(f.workspace.drafts.get('a').draft).toBe('next thought')
+    expect(messages).toEqual([['user', 'first'], ['assistant', 'answer'], ['user', 'queued one'], ['assistant', '']])
+    expect(f.sending.errorInfo('a')).toBeNull()
+  } else {
+    expect(f.workspace.drafts.get('a').draft).toBe('queued one')
+    expect(messages).toEqual([['user', 'first'], ['assistant', 'answer']])
+    expect(f.sending.errorInfo('a')).toEqual(error)
+  }
+  expect(f.chat.store.getState().sessions.get('a')!.running).toBe(false)
 })
 
 it('空闲时新发的消息进了宿主的插话列表也不算未读，气泡只有对话里那一个', async () => {

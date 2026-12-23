@@ -23,18 +23,17 @@ use ftai_agent::sandbox;
 use ftai_agent::tool_hooks::plugin_result;
 use ftai_agent::turn::execute_tool;
 use ftai_ext::{
-    AgentRef, ApiError, BoundCall, Callback, Caller, FileRef, FsWatchApi, FsWatchFrame,
-    FtaiAccountApi, FtaiFormPart, FtaiMcpApi, FtaiNetworkApi, FtaiPacksApi, FtaiRequest,
-    FtaiResponse, FtaiTunnel, GenerateRequest, LlmApi, LlmCallConfig, LlmConfigurableProvider,
-    LlmDiscoveredModel, LlmImageRequestPricing, LlmModelContext, LlmModelDiscoveryRequest,
-    LlmModelInfo, LlmProviderInfo, ModelRef, PluginRemoteApi, PreparedCallInfo, PreparedSession,
-    PromptAssembly, PromptContextSpec, PromptSectionSpec, Registration, RemoteInvocation,
-    RemoteMethod, RemoteParam, ResolvedRetryPolicy, RouteCredentials, RouteDeclaration,
-    SessionFlushPoint, SessionLifecycle, SessionLogApi, SessionPersistenceApi, SessionsApi,
-    StoredRead, StoredSession, StreamCallback, SystemPromptApi, ToolContent, ToolErrorInfo,
-    ToolExecuteInput, ToolExecuted, ToolExecution, ToolExecutionMode, ToolFilter, ToolGroupSpec,
-    ToolModeQuery, ToolRegistration, ToolRequest, ToolResultData, ToolSchema, ToolsApi,
-    failure_finish,
+    AgentRef, ApiError, BoundCall, Callback, Caller, FsWatchApi, FsWatchFrame, FtaiAccountApi,
+    FtaiFormPart, FtaiMcpApi, FtaiNetworkApi, FtaiPacksApi, FtaiRequest, FtaiResponse, FtaiTunnel,
+    GenerateRequest, LlmApi, LlmCallConfig, LlmConfigurableProvider, LlmDiscoveredModel,
+    LlmImageRequestPricing, LlmModelContext, LlmModelDiscoveryRequest, LlmModelInfo,
+    LlmProviderInfo, ModelRef, PluginRemoteApi, PreparedCallInfo, PreparedSession, PromptAssembly,
+    PromptContextSpec, PromptSectionSpec, Registration, RemoteInvocation, RemoteMethod,
+    RemoteParam, ResolvedRetryPolicy, RouteCredentials, RouteDeclaration, SessionFlushPoint,
+    SessionLifecycle, SessionLogApi, SessionPersistenceApi, SessionsApi, StoredRead, StoredSession,
+    StreamCallback, SystemPromptApi, ToolContent, ToolErrorInfo, ToolExecuteInput, ToolExecuted,
+    ToolExecution, ToolExecutionMode, ToolFilter, ToolGroupSpec, ToolModeQuery, ToolRegistration,
+    ToolRequest, ToolResultData, ToolSchema, ToolsApi, UserFile, failure_finish,
 };
 use ftai_framework::Context;
 use ftai_llm::routes::{AdapterHandle, CredentialSource, DirectoryHandle, Resolved, StreamAdapter};
@@ -1326,7 +1325,7 @@ impl LlmApi for Llm {
     fn file_request_text(
         &self,
         _caller: &Caller,
-        file: FileRef,
+        file: UserFile,
     ) -> BoxFuture<'static, anyhow::Result<String>> {
         let text = self.generator.file_request_text(&file);
         async move { Ok(text) }.boxed()

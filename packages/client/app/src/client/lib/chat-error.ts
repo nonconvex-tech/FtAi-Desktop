@@ -90,6 +90,17 @@ export function isDeviceNotConnected(error: ChatErrorInfo | null | undefined): b
   return error?.type === "known" && error.code === DEVICE_NOT_CONNECTED;
 }
 
+const MESSAGE_BLOCKED = "message-blocked";
+
+/** 用户的消息被插件拦下，没有写进对话，也没有交给模型：发送层据此把内容放回输入框。 */
+export function messageBlocked(): ChatErrorInfo {
+  return { type: "known", key: "chat.error.message.messageBlocked", code: MESSAGE_BLOCKED, title: "chat.error.title.messageBlocked" };
+}
+
+export function isMessageBlocked(error: ChatErrorInfo | null | undefined): boolean {
+  return error?.type === "known" && error.code === MESSAGE_BLOCKED;
+}
+
 /** 界面知道含义的错误。 */
 export function knownError(key: string, params?: Readonly<Record<string, string | number>>): ChatErrorInfo {
   return { type: "known", key, ...(params === undefined ? {} : { params }) };

@@ -9,7 +9,7 @@ import type { createComposer } from './composer'
 import type { createChat } from './chat'
 import { createSendWorktree, type SendWorktreeService } from './send-worktree'
 import { modelPermission, resolveModelSelection, supportedEffort } from '@/lib/model-selection'
-import { knownError, chatErrorOf, isDeviceNotConnected, type ChatErrorInfo } from '@/lib/chat-error'
+import { knownError, chatErrorOf, isDeviceNotConnected, isMessageBlocked, type ChatErrorInfo } from '@/lib/chat-error'
 import { resolveSessionWorkspace } from '@/lib/workspace'
 import { getInitProjectPrompt } from '@/prompts/init-project'
 import { genId } from '@/lib/utils'
@@ -159,22 +159,25 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
     if (!preserveDraft) composer.clearTransferred(snapshot, false)
     onAttempt?.()
     /**
-     * 远程会话的设备在宿主收下之前没连上：这条消息根本没到那台设备。撤下本机的气泡与助手占位，内容放回输入框，
-     * 错误显示在输入框上方（设备连上后不再显示，见 SendControls），用户等设备连上再发。宿主收下之后的失败照常显示在对话里。
+     * 消息没有写进宿主的对话：远程会话的设备在收下之前没连上，或被插件拦下。撤下本机的气泡与助手占位，内容放回输入框，
+     * 错误显示在输入框上方（设备连上后不再显示，见 SendControls），由用户决定何时再发。写进对话之后的失败照常显示在对话里。
+     * 被拦下的放不回去时（代发的，或输入框里又写了别的）留着气泡、错误显示在对话里，不能让内容消失。
      */
-    async function* putBackWhenDeviceGone(stream: AsyncGenerator<ChatStreamEvent, void, void>) {
+    async function* putBackWhenUnsent(stream: AsyncGenerator<ChatStreamEvent, void, void>) {
       for await (const event of stream) {
-        if (event.type === 'error' && !accepted && isDeviceNotConnected(event.error)) {
-          workspace.updateMessages(id, messages => messages.filter(message => message.id !== assistantId && !(message.role === 'user' && message.clientUserMessageId === clientUserMessageId)))
-          chat.forgetPayload(id, clientUserMessageId)
-          if (!preserveDraft && active()) composer.returnTransferred(snapshot)
-          patch(id, { error: event.error })
-          return
+        if (event.type === 'error' && !accepted && (isDeviceNotConnected(event.error) || isMessageBlocked(event.error))) {
+          const returned = !preserveDraft && active() && composer.returnTransferred(snapshot)
+          if (returned || isDeviceNotConnected(event.error)) {
+            workspace.updateMessages(id, messages => messages.filter(message => message.id !== assistantId && !(message.role === 'user' && message.clientUserMessageId === clientUserMessageId)))
+            chat.forgetPayload(id, clientUserMessageId)
+            patch(id, { error: event.error })
+            return
+          }
         }
         yield event
       }
     }
-    return chat.consume(id, options => putBackWhenDeviceGone(services.chat.streamMessage(input, options)), { initialUserMessageId: clientUserMessageId })
+    return chat.consume(id, options => putBackWhenUnsent(services.chat.streamMessage(input, options)), { initialUserMessageId: clientUserMessageId })
   }
   function expand(content: string) { return content === '/init' ? getInitProjectPrompt(host.locale()) : content }
   const commandsRunning = new Set<string>()
@@ -271,7 +274,7 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
       if (!message) host.clearCancelled(id)
       if (followUp) {
         const clientUserMessageId = genId('m-')
-        chat.rememberPayload(id, clientUserMessageId, snapshot.payload, onSuccess)
+        chat.rememberPayload(id, clientUserMessageId, snapshot.payload, onSuccess, message ? undefined : () => !disposed && composer.returnTransferred(snapshot))
         try {
           await workspace.hostWritesSettled(id)
           // 追加请求不带模型，宿主沿用当前轮。等待写入期间改选模型或撤销订阅，不能按新通道消耗旧请求。

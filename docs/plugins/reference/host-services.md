@@ -333,6 +333,17 @@ export async function fetchFtshare(
 | `agent/turn-stopping`                                                  | 等待 | 一轮正常结束之前，这里追加的插件记录落在 `turn/end` 之前 | 只记录日志，这一轮照常结束                                      |
 | `subagent/start`、`subagent/end`                                       | 观察 | 子 Agent 的一段运行开始和结束                            |                                                                 |
 
+#### 消息中的文件 {#消息中的文件}
+
+用户消息的文件块（`{ type: 'file', attachment }`）有两种 `attachment`，按有没有 `attachmentId` 区分：
+
+| 类型           | 字段                            | 含义                                                                                         |
+| -------------- | ------------------------------- | -------------------------------------------------------------------------------------------- |
+| `FileRef`      | `attachmentId`、`name`、`bytes` | 附件存储中的副本，用 `ctx.attachments.fileHostPath()` 取路径，用 `readFileStream()` 读取内容 |
+| `LocalFileRef` | `path`、`name`、`bytes`         | 用户从本机附上的原文件，`path` 是它的绝对路径。文件可能已经被移动或删除，也不要改写它        |
+
+`agent/pre-step` 的监听器不处理文件时，把文件块原样交回即可。交回的消息形状不对时，宿主会否决这一步，并在日志中写明插件名和原因。
+
 `agent/request-error` 的 `failure.code` 是宿主用于判断重试的分类。若需区分同一分类下的具体原因，请读取 `failure.providerError` 中的 `code`、`param` 和 `requestId`，不要从错误文案中猜测。这些字段、HTTP 失败状态 `failure.status` 和建议等待时间 `failure.providerRetryAfterMs`（毫秒）都可能缺省。流开始后才收到的失败没有 HTTP 失败状态。
 
 ### 会话

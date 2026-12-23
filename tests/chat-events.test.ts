@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chatErrorMessage, chatErrorTitleKey } from "@/lib/chat-error";
+import { chatErrorMessage, chatErrorTitleKey, isMessageBlocked } from "@/lib/chat-error";
 import { compactionError, deliveredTurnOutcome, RunTranslator, forkSeq, scheduleRemindersOf, type RunEntry } from "@/services/rust/chat-events";
 import type { SessionEvent } from "@/services/rust/session-events";
 import { chatTurnId, turnOfTurnId } from "@/services/chat.service";
@@ -149,7 +149,7 @@ describe("宿主的会话事件翻译成 ChatStreamEvent", () => {
     const translator = new RunTranslator(SESSION, 0, "/w");
     translator.translate(append(turnStart(1, 1)));
     expect(translator.translate(append(userMessage(2, "/review\n看看这个", { kind: "user", rpcId: "m-1" })))).toEqual([]);
-    expect(translator.observed("m-1")).toBe(true);
+    expect(translator.handled("m-1")).toBe(true);
     expect(translator.translate(append(userMessage(3, "skill body", { kind: "skill-invocation", name: "review" })))).toEqual([]);
     const events = translator.translate(chunk("a", 1, { type: "text-delta", text: "好" }));
     expect(events[0]).toMatchObject({
@@ -515,6 +515,56 @@ describe("宿主的会话事件翻译成 ChatStreamEvent", () => {
     // 没走到第一步但不是停止的（否决、失败）照常给结局
     translator.translate(append(turnStart(6, 3)));
     expect(translator.translate(append(turnEnd(7, 3, { kind: "blocked" })))[0]?.type).toBe("done");
+  });
+
+  describe("第一步之前就结束的一轮", () => {
+    const spliced = (seq: number, data: Record<string, unknown>) => ({ type: "agent/inbox/spliced", seq, time: 0, data });
+    const notice = { source: { kind: "user-approval" }, content: [] };
+    const sent = (rpcId: string) => ({ source: { kind: "user", rpcId }, content: [{ type: "text", text: `text of ${rpcId}` }] });
+
+    it("否决丢掉了用户的消息：以被拦截的错误收尾，这条消息算处理过", () => {
+      const translator = new RunTranslator(SESSION, 0, "/w");
+      translator.translate(append(
+        spliced(1, { target: "next-step", start: 0, inserted: [notice] }),
+        spliced(2, { target: "next-step", start: 1, inserted: [sent("m-1")] }),
+      ));
+      expect(translator.handled("m-1")).toBe(false);
+      translator.translate(append(turnStart(3, 1), spliced(4, { target: "next-step", start: 0, removedCount: 2, inserted: [] })));
+      expect(translator.handled("m-1")).toBe(true);
+      const [event] = translator.translate(append(turnEnd(5, 1, { kind: "blocked" })));
+      expect(event?.type === "error" && isMessageBlocked(event.error)).toBe(true);
+      // 带上丢掉的内容，由界面安置
+      expect(event).toMatchObject({ dropped: [{ clientUserMessageId: "m-1", input: { content: "text of m-1" } }] });
+      // 之后的一轮不再算在它头上
+      translator.translate(append(turnStart(6, 2)));
+      expect(translator.translate(append(turnEnd(7, 2, { kind: "blocked" })))[0]?.type).toBe("done");
+    });
+
+    it("中止时丢掉的消息不带到下一轮", () => {
+      const translator = new RunTranslator(SESSION, 0, "/w");
+      translator.translate(append(
+        spliced(1, { target: "next-step", start: 0, inserted: [sent("m-1")] }),
+        turnStart(2, 1),
+        spliced(3, { target: "next-step", start: 0, removedCount: 1, inserted: [] }),
+        turnEnd(4, 1, { kind: "aborted", reason: { kind: "user" } }),
+        turnStart(5, 2),
+      ));
+      expect(translator.translate(append(turnEnd(6, 2, { kind: "blocked" })))[0]?.type).toBe("done");
+    });
+
+    it("认领后又放回队列的、别的位置上的都不算处理过；用户删掉的算，但不报被拦截", () => {
+      const translator = new RunTranslator(SESSION, 0, "/w");
+      translator.translate(append(
+        spliced(1, { target: "next-step", start: 0, inserted: [sent("m-1")] }),
+        spliced(2, { target: "next-turn", start: 0, inserted: [sent("m-2"), sent("m-3")] }),
+        turnStart(3, 1),
+        spliced(4, { target: "next-step", start: 0, removedCount: 1, inserted: [] }),
+        spliced(5, { target: "next-turn", start: 0, inserted: [sent("m-1")] }),
+        spliced(6, { target: "next-turn", start: 1, removedCount: 1, inserted: [], outcome: "canceled" }),
+      ));
+      expect(["m-1", "m-2", "m-3"].map((id) => translator.handled(id))).toEqual([false, true, false]);
+      expect(translator.translate(append(turnEnd(7, 1, { kind: "blocked" })))[0]?.type).toBe("done");
+    });
   });
 
   it("已流出正文后失败，错误卡保留失败路由、服务商错误码和状态，不透传额外载荷", () => {

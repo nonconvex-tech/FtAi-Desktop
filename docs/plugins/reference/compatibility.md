@@ -136,6 +136,8 @@ FtAi 在两个时机进行核对。安装时，版本不满足就拒绝安装，
 - 工具索引：新增 `ctx.tools.describe`，说明插件按需加载的工具在系统提示词索引表里的用途与用法。
 - 默认行为：插件在 `ctx.tools` 上注册的全局工具默认按需加载，模型用 `tool_search` 加载之后才拿到完整定义；写 `deferLoading: false` 可以让工具常驻。这项调整对所有契约版本的插件生效。
 
+- 文件附件的类型：用户消息里文件块的 `attachment` 从 `FileRef` 改为 `UserFile`，补上了用户从本机附上的文件（`LocalFileRef`，带 `path`、没有 `attachmentId`），见[消息中的文件](./host-services.md#消息中的文件)。原样交回消息的插件不用修改，读取 `attachmentId` 的插件要先判断它是否存在。
+
 用到新接口的插件，请把 `ftai.contract` 写到 `^2.8.0`。用法见[挂载点](./slots.md#traymenu)与[按需加载](../host.md)。
 
 ### 3.0.0（未发布）

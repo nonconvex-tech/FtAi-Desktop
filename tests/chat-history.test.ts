@@ -156,6 +156,8 @@ describe("从宿主的会话事件还原消息", () => {
     ] as never);
     expect(later.map((message) => [message.role, message.status])).toEqual([["user", "done"], ["assistant", "stopped"]]);
     // 导入的旧会话没有 step/start，空轮照旧留一条「已停止」
+    // 第一步之前就被否决的同样没有内容
+    expect(messagesFromSessionEvents(SESSION, "/w", [turnStart(1), turnEnd(1, { kind: "blocked" })] as never)).toEqual([]);
     const legacy = messagesFromSessionEvents(SESSION, "/w", [turnStart(1), turnEnd(1, { kind: "aborted", reason: { kind: "legacy" } })] as never);
     expect(legacy.map((message) => [message.role, message.status])).toEqual([["assistant", "stopped"]]);
   });

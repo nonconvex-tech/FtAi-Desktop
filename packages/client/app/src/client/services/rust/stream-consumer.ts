@@ -3,6 +3,7 @@
  */
 import type { ChatStreamEvent, ChatStreamOptions } from "@/services/chat.service";
 import type { createEventQueue } from "./event-queue";
+import { spliceInbox, type PendingMessage } from "./inbox-splice";
 import type { SessionEvent } from "./session-events";
 
 /** 每个会话当前的消费方，值是解绑它的函数。只在本客户端服务实例里，不碰宿主上别的窗口与外部驱动端的订阅。 */
@@ -77,6 +78,8 @@ export interface DeliveredPosition {
   through: number;
   /** 这时还没结束的那一轮的 turn/start 的 seq；两轮之间不给。 */
   openTurnSeq?: number;
+  /** 补放起点处收件箱里用户提交的消息，空的不给：停着的排队消息可能隔很多轮才轮到，那时还要认得是哪一条。 */
+  inbox?: readonly PendingMessage[];
 }
 
 /**
@@ -102,6 +105,10 @@ export function createDeliveryLog() {
       if (position === undefined) return undefined;
       return position.openTurnSeq === undefined ? position.through : position.openTurnSeq - 1;
     },
+    /** 补放起点处收件箱里用户提交的消息。 */
+    inboxOf(sessionId: string): readonly PendingMessage[] {
+      return positions.get(sessionId)?.inbox ?? [];
+    },
   };
 }
 
@@ -113,11 +120,16 @@ export function historyPosition(events: readonly SessionEvent[]): DeliveredPosit
   const last = events[events.length - 1];
   if (last === undefined) return undefined;
   let openTurnSeq: number | undefined;
+  let pending: readonly PendingMessage[] = [], turnStartPending = pending;
   for (const event of events) {
-    if (event.type === "turn/start") openTurnSeq = event.seq;
-    else if (event.type === "turn/end") openTurnSeq = undefined;
+    if (event.type === "turn/start") {
+      openTurnSeq = event.seq;
+      turnStartPending = pending;
+    } else if (event.type === "turn/end") openTurnSeq = undefined;
+    else if (event.type === "agent/inbox/spliced") pending = spliceInbox(pending, event.data).pending;
   }
-  return { through: last.seq, ...(openTurnSeq === undefined ? {} : { openTurnSeq }) };
+  const inbox = openTurnSeq === undefined ? pending : turnStartPending;
+  return { through: last.seq, ...(openTurnSeq === undefined ? {} : { openTurnSeq }), ...(inbox.length === 0 ? {} : { inbox }) };
 }
 
 /** 流的缓冲：解绑时整个丢弃（`discard`）。 */

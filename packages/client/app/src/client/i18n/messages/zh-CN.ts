@@ -3286,6 +3286,7 @@ const zhCN = {
         diskFull: "磁盘空间不足", pathNotFound: "路径不存在", permissionDenied: "本地访问权限不足",
         unknown: "回复未能完成",
         deviceNotConnected: "消息发送失败",
+        messageBlocked: "消息未发送",
       },
       message: {
         connection: "与模型服务的连接意外中断，请稍后重试。",
@@ -3304,6 +3305,7 @@ const zhCN = {
         permissionDenied: "应用没有权限读写本地工作目录或数据文件，请检查系统目录权限后重试。",
         unknown: "生成回复时发生了意外错误，请稍后重试。",
         deviceNotConnected: "远程设备未连接，消息内容已保留在输入框中，请在连接恢复后重新发送。",
+        messageBlocked: "这条消息被插件拦截，未提交给模型。",
       },
       card: {
         diagnosticProvider: "服务：{value}",

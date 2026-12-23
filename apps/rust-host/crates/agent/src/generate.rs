@@ -22,9 +22,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use ftai_ext::{
-    ApiError, FileRef, GenerateRequest, InputModality, LlmCallAdapterDefaults, LlmCallConfig,
+    ApiError, GenerateRequest, InputModality, LlmCallAdapterDefaults, LlmCallConfig,
     LlmModelContext, LlmModelInfo, LlmModelReasoningInfo, LlmProviderInfo, LlmReasoningEffortInfo,
-    LlmStreamPoint, LlmStreamRequest, ModelApi, RequestMessage, ToolSchema, UserContent,
+    LlmStreamPoint, LlmStreamRequest, ModelApi, RequestMessage, ToolSchema, UserContent, UserFile,
     checked_chunks,
 };
 use ftai_framework::Context;
@@ -36,9 +36,8 @@ use futures::{Stream, StreamExt};
 use serde_json::{Value, json};
 
 use crate::attachments::ATTACHMENTS;
-use crate::attachments::request::file_handle_text;
 use crate::chunk_reply::ErrorSlot;
-use crate::context::{self, Projection};
+use crate::context::{self, Projection, user_file_text};
 use crate::engine::Engine;
 use crate::turn::{Reply, usage_json};
 
@@ -109,13 +108,8 @@ impl Generator {
     }
 
     /// 文件附件进请求时的文本（0.12 的 `fileRequestText`），与派发时用的相同。
-    pub fn file_request_text(&self, file: &FileRef) -> String {
-        let attachments = self.ctx.get(ATTACHMENTS);
-        let path = attachments
-            .as_deref()
-            .and_then(|store| store.file_host_path(file).ok());
-        let path = path.as_deref().map(|path| path.to_string_lossy());
-        file_handle_text(file, path.as_deref())
+    pub fn file_request_text(&self, file: &UserFile) -> String {
+        user_file_text(file, self.ctx.get(ATTACHMENTS).as_deref())
     }
 
     /// 宿主内部的调用：不经过 `llm/stream`，见模块说明。

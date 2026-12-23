@@ -11,11 +11,11 @@
  * 任何接口。
  * @module
  */
-import type { FileAttachmentRef, ImageAttachmentRef } from './attachments.ts'
+import type { ImageAttachmentRef } from './attachments.ts'
 import type {
-  FileRef, GenerateRequest, InputModality, LlmCallAdapterDefaults, LlmCallConfig, LlmConfigurableProvider, LlmDiscoveredModel,
+  GenerateRequest, InputModality, LlmCallAdapterDefaults, LlmCallConfig, LlmConfigurableProvider, LlmDiscoveredModel,
   LlmImageRequestPricing, LlmModelContext, LlmModelDiscoveryRequest, LlmModelInfo, LlmProviderInfo, LlmStreamRequest, RequestMessage,
-  ProviderErrorDetails, ResolvedRetryPolicy, RouteCredentials, RouteDeclaration,
+  ProviderErrorDetails, ResolvedRetryPolicy, RouteCredentials, RouteDeclaration, UserFile,
 } from './generated.ts'
 
 /** 一次失败的事实：稳定的错误码（如 `AUTH`、`RATE_LIMIT`）与说明。 */
@@ -61,9 +61,10 @@ export interface ImageBlock {
   readonly attachment: ImageAttachmentRef
 }
 
+/** 文件：附件存储里的副本带 `attachmentId`，用户从本机附上的原文件带 `path`。 */
 export interface FileBlock {
   readonly type: 'file'
-  readonly attachment: FileAttachmentRef
+  readonly attachment: UserFile
 }
 
 export interface ToolCallBlock {
@@ -221,7 +222,7 @@ export interface LlmService {
   /** 路由给这个模型声明的图片定价（数据）；没有这条路由或没有声明时为 undefined。形状有变：0.12 同步给出带 `priceImages` 函数的对象。 */
   imageRequestPricing(provider: string, model: string): Promise<LlmImageRequestPricing | undefined>
   /** 文件附件进请求时的文本，与派发时用的相同。形状有变：0.12 是同步的。 */
-  fileRequestText(ref: FileRef): Promise<string>
+  fileRequestText(ref: UserFile): Promise<string>
   /** 按模型校验配置、补上路由的默认值，与 `stream` 共用同一份规则。@throws LlmError `NO_ADAPTER`、`UNKNOWN_MODEL`、`UNSUPPORTED_REASONING_EFFORT` */
   resolveCallConfig(config: LlmCallConfig, signal?: AbortSignal): Promise<LlmCallConfig>
   /** 钉住路由的注册快照，校验与派发都按它。@throws LlmError 同 `resolveCallConfig` */

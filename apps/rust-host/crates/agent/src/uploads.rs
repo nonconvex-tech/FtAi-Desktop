@@ -14,9 +14,10 @@
 use std::fmt;
 use std::path::Path;
 
+use ftai_ext::LocalFileRef;
 use ftai_remote::RemoteError;
 use futures::Stream;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::attachments::{
@@ -31,15 +32,6 @@ use crate::turn::PromptAttachment;
 pub struct StagedFile {
     pub receipt_id: String,
     pub file: FileRef,
-}
-
-/// 本机文件的原路径引用：直接指向用户本机磁盘文件，不拷贝进附件库。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LocalFileRef {
-    pub path: String,
-    pub name: String,
-    pub bytes: u64,
 }
 
 /// 附件不对（0.12 的 `session/attachment-invalid`）：`reason` 是稳定的原因码（`FILE_NOT_STAGED` 与附件存储的错误码），

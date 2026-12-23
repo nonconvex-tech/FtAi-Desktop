@@ -12,9 +12,9 @@
 import { DENIAL_LIMIT_REASON as GUARDIAN_DENIAL_LIMIT } from "@/types/host/guardian";
 import type { McpAppResultMeta } from "@/types/host/mcp";
 import type { FtshareAuthMode, FtshareLimitKind, FtshareLimitNotice } from "@/types/host/data-sources";
-import type { ChatRequestUsage, ChatStreamEvent } from "@/services/chat.service";
+import type { ChatRequestUsage, ChatStreamEvent, DroppedMessage } from "@/services/chat.service";
 import type { ChatGoal, ChatItem, ChatTodo, JsonValue, ToolInputStreamState, TurnUsage } from "@/types";
-import { failureError, type ChatErrorInfo } from "@/lib/chat-error";
+import { failureError, messageBlocked, type ChatErrorInfo } from "@/lib/chat-error";
 import { logger } from "@/lib/logger";
 import { browserScreenshotAttachmentUrl } from "@/lib/chat-browser-activity";
 import { dataToolKindOfName, isSubAgentToolName } from "@/lib/chat-task";
@@ -23,9 +23,11 @@ import { PartialToolArgsScanner } from "@/lib/partial-json-tool";
 import { parsePartialWidgetArgs } from "@/lib/partial-json-widget";
 import { BROWSER_AGENT_PAGE_TOOLS, BROWSER_AGENT_TAB_TOOLS, BROWSER_AGENT_TOOL_NAMESPACE, BROWSER_CHROME_ONLY_TOOLS } from "@shared/browser/agent/browser-agent-contract";
 import { chatTurnId } from "@/services/chat.service";
+import { spliceInbox, type PendingMessage, type SubmittedMessage } from "./inbox-splice";
 import { userInputFromPrompt } from "./prompt-content";
 import type { GoalView, TodoItem } from "./protocol";
 import type { ContentBlock, GoalChange, SessionEvent, StreamChunk, TokenUsage } from "./session-events";
+import type { DeliveredPosition } from "./stream-consumer";
 import { turnOutputOf } from "./turn-outputs";
 
 /** 流式中的临时块：一段模型输出的增量（`session.follow` 的 `chunk`），不落盘；落盘的是同一轮、同一步的 `assistant/message`。 */
@@ -836,6 +838,12 @@ export class RunTranslator {
   private lastSeq: number;
   private pendingUser: PendingUser | undefined;
   private readonly requestIds = new Set<string>();
+  /** 进行中这一轮的 turn/start 时收件箱里的消息：从轮首补放时要从它接着算。 */
+  private turnStartInbox: readonly PendingMessage[] = [];
+  /** 离开了收件箱的消息；又放回来的去掉。 */
+  private readonly gone = new Set<string>();
+  /** 进行中这一轮认领的消息（不含用户删掉的）；又放回来的去掉。 */
+  private readonly claimed = new Map<string, SubmittedMessage>();
   private readonly streamed = new Map<string, StreamedAttempt>();
   /** 每一步最近一次流式输出的模型调用：落盘的输出按轮次与步骤对上它，只补临时块没覆盖到的部分。 */
   private readonly attemptByStep = new Map<string, string>();
@@ -856,11 +864,13 @@ export class RunTranslator {
    * @param sessionId - 宿主的会话 id，也是界面上的会话 id。
    * @param afterSeq - 起点：只翻译 seq 大于它的持久事件。
    * @param cwd - 会话工作目录，命令卡片显示用。
+   * @param inbox - 起点处收件箱里的消息：起点之前排队、之后才轮到的也要认得。
    */
   constructor(
     private readonly sessionId: string,
     afterSeq: number,
     private readonly cwd: string,
+    private inbox: readonly PendingMessage[] = [],
   ) {
     this.lastSeq = afterSeq;
   }
@@ -875,14 +885,22 @@ export class RunTranslator {
     return this.turn !== undefined;
   }
 
-  /** 进行中这一轮的 turn/start 的 seq；两轮之间为 undefined。交付停在一轮中间时，补放从这里开始。 */
-  get openTurnSeq(): number | undefined {
-    return this.turnStartSeq;
+  /** 翻译到的位置。交付停在一轮中间时，补放从这一轮的 turn/start 开始。 */
+  get position(): DeliveredPosition {
+    const inbox = this.turnStartSeq === undefined ? this.inbox : this.turnStartInbox;
+    return {
+      through: this.lastSeq,
+      ...(this.turnStartSeq === undefined ? {} : { openTurnSeq: this.turnStartSeq }),
+      ...(inbox.length === 0 ? {} : { inbox }),
+    };
   }
 
-  /** 界面提交时用的 requestId 已经出现在宿主记下的用户消息上。 */
-  observed(requestId: string): boolean {
-    return this.requestIds.has(requestId);
+  /**
+   * 界面提交的这条消息宿主已经处理过：写进了对话，或从收件箱取走了。后者不一定写进对话：第一步开始之前被否决或失败的
+   * 一轮会把它丢掉，只等它写进对话的话就永远等不到。
+   */
+  handled(requestId: string): boolean {
+    return this.requestIds.has(requestId) || this.gone.has(requestId);
   }
 
   translate(entries: readonly RunEntry[]): ChatStreamEvent[] {
@@ -1115,6 +1133,7 @@ export class RunTranslator {
       case "turn/start":
         this.turn = event.data.turn;
         this.turnStartSeq = event.seq;
+        this.turnStartInbox = this.inbox;
         this.stepped = false;
         this.requests = 0;
         this.retries = 0;
@@ -1122,6 +1141,19 @@ export class RunTranslator {
         this.usage = undefined;
         events.push({ type: "turn-started", turnId: chatTurnId(this.sessionId, event.data.turn), operation: "turn" });
         break;
+      case "agent/inbox/spliced": {
+        const { pending, removed } = spliceInbox(this.inbox, event.data);
+        this.inbox = pending;
+        for (const message of removed) {
+          this.gone.add(message.requestId);
+          if (event.data.outcome !== "canceled") this.claimed.set(message.requestId, message);
+        }
+        for (const { requestId } of pending) {
+          this.gone.delete(requestId);
+          this.claimed.delete(requestId);
+        }
+        break;
+      }
       case "step/start":
         this.stepped = true;
         break;
@@ -1237,7 +1269,7 @@ export class RunTranslator {
         if (event.data.turn === null || event.data.turn !== this.turn) break;
         events.push({ type: "tool-lifecycle", event: { stage: "completed", item: compactionItem(event) } });
         break;
-      case "turn/end":
+      case "turn/end": {
         if (event.data.turn !== this.turn) break;
         this.turn = undefined;
         this.turnStartSeq = undefined;
@@ -1245,10 +1277,16 @@ export class RunTranslator {
         for (const [callId, record] of this.calls) {
           if (record.streamingInput !== undefined) this.calls.delete(callId);
         }
+        const dropped = [...this.claimed.values()].filter(({ requestId }) => !this.requestIds.has(requestId)).map(({ requestId, content }) => ({
+          clientUserMessageId: requestId,
+          input: userInputFromPrompt(content, { sessionId: this.sessionId, idPrefix: `${requestId}:`, createdAt: event.time, skills: [] }),
+        }));
+        this.claimed.clear();
         // 同历史（chat-history.ts）：没走到第一步就停了的一轮没有内容，占位由界面收口
         if (event.data.reason.kind === "aborted" && !this.stepped) break;
-        this.end(event.data.turn, event.data.reason, event.time, events);
+        this.end(event.data.turn, event.data.reason, event.time, dropped, events);
         break;
+      }
       default: {
         // Goal 在这一轮里完成（模型标记完成），完成标记记在这一轮的回答上
         const change = goalChangeOf(event);
@@ -1281,14 +1319,19 @@ export class RunTranslator {
     });
   }
 
-  private end(turn: number, reason: SessionEvent<"turn/end">["data"]["reason"], time: number, events: ChatStreamEvent[]): void {
+  /** `dropped`：这一轮认领了、却没写进对话的用户消息。 */
+  private end(turn: number, reason: SessionEvent<"turn/end">["data"]["reason"], time: number, dropped: readonly DroppedMessage[], events: ChatStreamEvent[]): void {
     const usage = this.usage === undefined ? {} : { turnUsage: this.usage };
     this.usage = undefined;
+    const lost = dropped.length === 0 ? {} : { dropped };
     if (reason.kind === "aborted" || reason.kind === "interrupted" || reason.kind === "max-tokens") {
       const cause = interruptionCause(reason);
       events.push({ type: "interrupted", endedAt: time, ...(cause === undefined ? {} : { cause }), ...usage });
     } else if (reason.kind === "error") {
-      events.push({ type: "error", error: failureError(reason.error), ...usage });
+      events.push({ type: "error", error: failureError(reason.error), ...lost, ...usage });
+    } else if (reason.kind === "blocked" && dropped.length > 0) {
+      // 没有丢掉用户消息的否决（归档会话的提醒、作废的 Goal 轮次）不用告诉用户，照常结束
+      events.push({ type: "error", error: messageBlocked(), ...lost, ...usage });
     } else {
       events.push({
         type: "done",
