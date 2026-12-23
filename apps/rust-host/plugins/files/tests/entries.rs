@@ -293,3 +293,62 @@ fn content_search_matches_lines_respects_gitignore_and_skips_binary() {
     let sensitive = search_content(&[text(&dir)], "needlevalue", true, None).unwrap();
     assert_eq!(sensitive.total_matches, 0);
 }
+
+/// 同一基准的多次写入同时到达：只能有一次成功，其余报冲突，磁盘上必须完整等于成功的那一份。
+/// 后一个用例经符号链接写同一个文件，排队要认文件本身而不是传入的写法。
+#[test]
+fn concurrent_checked_writes_let_exactly_one_through() {
+    use ftai_plugin_files::entries::{read_text_checked, write_text_checked};
+    use ftai_plugin_files::types::WriteTextCheckedResult;
+
+    let (_guard, dir) = temp_dir();
+    let file = dir.join("note.ts");
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut spellings = vec![text(&file)];
+    #[cfg(unix)]
+    {
+        let link = dir.join("link.ts");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        spellings.push(text(&link));
+    }
+    for round in 0..20 {
+        std::fs::write(&file, format!("base {round}\n")).unwrap();
+        let base = read_text_checked(&spellings[0]).unwrap().hash.unwrap();
+        // 长度各不相同：两次写入交错时会留下前一份的尾巴
+        let texts: Vec<String> = (0..4)
+            .map(|index| {
+                char::from(b'a' + index as u8)
+                    .to_string()
+                    .repeat(200_000 - index * 1_000)
+            })
+            .collect();
+        let start = std::sync::Barrier::new(texts.len());
+        let results: Vec<WriteTextCheckedResult> = std::thread::scope(|scope| {
+            let writers: Vec<_> = texts
+                .iter()
+                .enumerate()
+                .map(|(index, body)| {
+                    let (start, base) = (&start, &base);
+                    let path = &spellings[index % spellings.len()];
+                    scope.spawn(move || {
+                        start.wait();
+                        write_text_checked(path, body, Some(base)).unwrap()
+                    })
+                })
+                .collect();
+            writers.into_iter().map(|w| w.join().unwrap()).collect()
+        });
+        let winners: Vec<usize> = (0..results.len())
+            .filter(|index| matches!(results[*index], WriteTextCheckedResult::Ok { .. }))
+            .collect();
+        assert_eq!(winners.len(), 1, "round {round}");
+        assert!(
+            results
+                .iter()
+                .filter(|result| matches!(result, WriteTextCheckedResult::Conflict { .. }))
+                .count()
+                == results.len() - 1
+        );
+        assert!(std::fs::read_to_string(&file).unwrap() == texts[winners[0]]);
+    }
+}

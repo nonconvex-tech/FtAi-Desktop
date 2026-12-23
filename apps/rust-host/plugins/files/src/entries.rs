@@ -1,8 +1,10 @@
 //! 按绝对路径列目录、取元数据、读写文件，行为同 0.12 的 `entries.ts`（旧版 app-server 的 `fs/*`）。
 //! 不限制范围：调用方是本机的界面，旧版同样能读写任意路径。
 
+use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::UNIX_EPOCH;
 
 use ftai_remote::RemoteError;
@@ -317,13 +319,30 @@ pub fn read_text_checked(path: &str) -> Result<CheckedTextRead, RemoteError> {
     })
 }
 
+/// 带校验的写入按文件排队用的锁。按路径散列到固定几把，不同文件偶尔共用一把只是多等一次写入，不必记录和回收。
+static WRITE_LOCKS: [Mutex<()>; 64] = [const { Mutex::new(()) }; 64];
+
+/// 占住一个文件的写入，直到返回值释放。以解析后的真实路径为准：符号链接、Windows 的大小写与斜杠写法都落到同一把锁；
+/// 文件不存在时解析不了，用传入的路径。
+fn lock_writes(target: &Path) -> MutexGuard<'static, ()> {
+    let real = std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+    let slot = BuildHasherDefault::<DefaultHasher>::default().hash_one(&real);
+    WRITE_LOCKS[slot as usize % WRITE_LOCKS.len()]
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
 /// 带 `expected_hash` 乐观并发校验的文本写入：磁盘内容变化或文件消失时拒绝覆盖并交由前端冲突横幅决策。
+///
+/// 请求在各自的线程上执行，「核对哈希」到「写完」必须整段占住这个文件：否则两次写入会都通过核对，
+/// 再交错着写，磁盘上留下两份内容的混合。
 pub fn write_text_checked(
     path: &str,
     text: &str,
     expected_hash: Option<&str>,
 ) -> Result<WriteTextCheckedResult, RemoteError> {
     let target = absolute_path(path)?;
+    let _writing = lock_writes(&target);
     if let Some(expected) = expected_hash {
         match open_regular_file(&target) {
             Ok((mut file, info)) => {
