@@ -106,7 +106,7 @@ export function createShell(application: ReactApplication, features: FeatureHost
   lifetime.add(windowChrome.store.subscribe(showScheduledNotice))
   lifetime.add(application.foundation.notices.store.subscribe(showScheduledNotice))
   if (application.automations) lifetime.add(application.automations.store.subscribe((next, previous) => {
-    if (next.revealRevision !== previous.revealRevision && next.revealSource) { openAutomations(); application.automations?.open(next.revealSource) }
+    if (next.revealRevision !== previous.revealRevision && next.revealSource) { const source = next.revealSource; openAutomations(() => application.automations?.open(source)) }
     if (next.pageRevision !== previous.pageRevision) openAutomations()
   }))
   lifetime.add(application.sessionOperations.store.subscribe((next, previous) => {
@@ -168,7 +168,7 @@ export function createShell(application: ReactApplication, features: FeatureHost
     lifetime.add(application.foundation.attachChatMenu({
       newChat() { if (chatAvailable()) sidebar.newChat() }, closeTab,
     }))
-    lifetime.add(application.chatNavigation.store.subscribe((next, before) => { if (next.revealRevision !== before.revealRevision) openHome() }))
+    lifetime.add(application.chatNavigation.attachOpener(openHome))
     lifetime.add(application.store.subscribe(state => { if (state.phase === 'failed' || state.phase === 'disposed') lifetime.dispose() }))
   }
   /**

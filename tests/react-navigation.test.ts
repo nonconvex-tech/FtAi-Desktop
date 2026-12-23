@@ -7,10 +7,9 @@ import { createFeatureRegistry } from '@/stores/react/features'
 import { createShell } from '@/stores/react/shell'
 import { automationServices } from './helpers/react-automations'
 import { capabilitiesFixture } from './helpers/react-capabilities'
-import { applicationFixture, deferred } from './helpers/react-application'
+import { applicationFixture, deferred, hostSession } from './helpers/react-application'
 import { settingsFixture } from './helpers/react-settings'
 import { panelsFixture } from './helpers/react-panels'
-import { flushFoundation } from './helpers/foundation-browser'
 import { viewFeature } from './helpers/view-feature'
 
 const cleanup: (() => void)[] = []
@@ -79,11 +78,8 @@ it('后退回到功能页时恢复它自己的内部位置，关掉的位置跳�
   const closed = new Set<string>()
   f.registry.register(viewFeature('tabs', { history: { current: () => tab, restore: key => { tab = key }, isRestorable: key => !closed.has(key) } }))
   f.shell.openView('tabs')
-  await flushFoundation()
-  for (const next of ['乙', '丙']) { tab = next; f.registry.invalidate(); await flushFoundation() }
-  f.shell.openAutomations()
+  for (const next of ['乙', '丙']) { tab = next; f.registry.invalidate() }
   f.shell.openHome()
-  await flushFoundation()
   closed.add('丙')
   f.shell.history.back()
   expect(f.shell.store.getState().page).toEqual({ kind: 'feature', id: 'tabs' })
@@ -96,12 +92,9 @@ it('后退只是揭开设置时，功能页不算重新打开；页内位置变�
   const closed = new Set<string>()
   f.registry.register(viewFeature('tabs', { onOpen, history: { current: () => tab, restore: key => { tab = key }, isRestorable: key => !closed.has(key) } }))
   f.shell.openView('tabs')
-  await flushFoundation()
   tab = '乙'
   f.registry.invalidate()
-  await flushFoundation()
   f.shell.openSettings('general')
-  await flushFoundation()
   onOpen.mockClear()
   f.shell.history.back()
   expect(f.shell.store.getState()).toEqual({ page: { kind: 'feature', id: 'tabs' }, settings: null })
@@ -161,4 +154,58 @@ it.each([
   expect(f.app.workspace.store.getState().projects.map(item => item.id)).toContain('p')
   expect(f.shell.store.getState().page).toEqual(expected.page)
   expect(f.app.workspace.store.getState().currentSessionId !== 'a').toBe(expected.moved)
+})
+
+it('从设置跳到去过的页面：后退先回到设置，底下仍是原来那页', async () => {
+  const f = await fixture()
+  f.shell.openView('hosted')
+  f.shell.openCapabilities()
+  f.shell.openSettings('general')
+  f.shell.openView('hosted')
+  f.shell.history.back()
+  expect(f.shell.store.getState()).toMatchObject({ page: { kind: 'capabilities' }, settings: { page: 'general' } })
+  f.shell.closeSettings()
+  expect(f.shell.store.getState()).toEqual({ page: { kind: 'capabilities' }, settings: null })
+  f.shell.history.back()
+  expect(f.shell.store.getState().page).toEqual({ kind: 'feature', id: 'hosted' })
+})
+
+it('关掉设置回到打开前那一条：后退不再进设置，前进可以', async () => {
+  const f = await fixture()
+  f.shell.openAutomations()
+  f.shell.openSettings('general')
+  f.shell.openSettings('keybindings')
+  f.shell.closeSettings()
+  f.shell.history.forward()
+  expect(f.shell.store.getState()).toMatchObject({ page: { kind: 'automations' }, settings: { page: 'general' } })
+  f.shell.closeSettings()
+  f.shell.history.back()
+  expect(f.shell.store.getState()).toEqual({ page: { kind: 'chat' }, settings: null })
+})
+
+it.each([
+  ['打开会话', f => { f.app.chatNavigation.openSession('b') }],
+  ['新对话', f => { f.app.chatNavigation.newChat() }],
+  ['定位到定时任务', f => { f.app.automations!.reveal({ mode: 'create' }) }],
+] satisfies [string, (f: Awaited<ReturnType<typeof fixture>>) => void][])('%s要先改页内再换页，也只算一次跳转、只记一条历史', async (_name, go) => {
+  const f = await fixture()
+  f.shell.openCapabilities()
+  f.shell.openSettings('general')
+  const before = f.shell.history.store.getState().entries
+  const seen = watch(f, () => go(f))
+  expect(seen.places).toHaveLength(1)
+  expect(f.shell.history.store.getState().entries.slice(0, -1)).toEqual(before)
+})
+
+it('设置盖着时底下的会话被归档：关掉设置后不再退回那条会话', async () => {
+  const f = await fixture()
+  f.app.chatNavigation.openSession('b')
+  f.shell.openSettings('general')
+  f.events.sessions.emit({ ready: true, sessions: [hostSession('a', { cwd: '/repo' }), hostSession('b', { cwd: '/other', archived: true })], sideChats: [] })
+  f.shell.closeSettings()
+  const now = f.app.workspace.store.getState().currentSessionId
+  expect(now).not.toBe('b')
+  const { entries, index } = f.shell.history.store.getState()
+  expect(entries[index]).toEqual({ kind: 'chat', sessionId: now })
+  expect(entries).not.toContainEqual({ kind: 'chat', sessionId: 'b' })
 })

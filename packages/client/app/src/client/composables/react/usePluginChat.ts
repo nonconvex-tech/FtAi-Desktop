@@ -33,9 +33,7 @@ export function usePluginChat(): AppChat {
 export function usePluginNewChat() {
   const app = useApplication(), shell = useShell(), mounted = useLive()
   return useCallback((projectId?: string | null) => {
-    if (!mounted.current || app.store.getState().phase !== 'ready') return null
-    shell.openHome()
-    if (!app.chatNavigation.newChat(projectId)) return null
+    if (!mounted.current || app.store.getState().phase !== 'ready' || !app.chatNavigation.newChat(projectId)) return null
     return app.workspace.store.getState().currentSessionId
   }, [app, shell])
 }

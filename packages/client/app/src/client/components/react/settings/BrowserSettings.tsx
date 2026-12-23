@@ -550,13 +550,10 @@ function BrowserHistory({
     toggle: (key) => latest.current.toggle(key),
   }), []);
   /**
-   * 开一个新对话并在它的侧栏里打开这条记录，再关掉设置：
-   * 复用当前对话等于往无关上下文里塞网页，不关设置则侧栏被设置视图盖住、看似没反应。
+   * 开一个新对话并在它的侧栏里打开这条记录（开新对话时设置随之关掉）：复用当前对话等于往无关上下文里塞网页。
    */
   function open(url: string) {
-    const session = shell.sidebar.newChat();
-    if (!session) return;
-    shell.closeSettings();
+    if (!shell.sidebar.newChat()) return;
     shell.panels.openBrowser(undefined, url);
   }
   function remove(urls: string[]) {

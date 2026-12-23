@@ -12,7 +12,6 @@ import {
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { useRemoteDevicesState } from "@/composables/react/useSessionStates";
-import { useShell } from "@/composables/react/useShell";
 import { formatDateTime } from "@/lib/time";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
@@ -60,7 +59,6 @@ export function ArchivedSettings() {
     workspace = useStore(app.workspace.store),
     pending = useStore(app.sessionOperations.store, (state) => state.pending),
     devices = useRemoteDevicesState(app, (state) => state.devices),
-    shell = useShell(),
     messages = useCoreMessages(),
     { t } = messages;
   const offlineDevices = new Set(
@@ -137,7 +135,6 @@ export function ArchivedSettings() {
           },
           onClick() {
             app.chatNavigation.openSession(id);
-            shell.openHome();
           },
         },
       ],
