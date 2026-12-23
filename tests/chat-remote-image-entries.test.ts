@@ -2,7 +2,7 @@
 import { createElement as h } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Message } from '@/components/react/chat/Message'
-import { FilePanel } from '@/components/react/panels/Files'
+import { FilePanel } from '@/components/react/panels/FilePanel'
 import { DiffContent } from '@/components/react/panels/SourceText'
 import { SkillDetail } from '@/components/react/capabilities/Details'
 import { normalizeChangeViewOptions } from '@/lib/change-view-options'

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { IconFileUnknown } from "@tabler/icons-react";
 import type { DocumentPreview as Preview } from "@/services/document-preview.service";
 import { DocumentPreviewError } from "@/services/document-preview.service";
+import { useActivated } from "@/composables/react/useActivated";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { logger } from "@/lib/logger";
@@ -27,7 +28,7 @@ export function DocumentPreview({
   const app = useApplication(),
     { t, n } = useCoreMessages(),
     host = useRef<HTMLDivElement>(null),
-    [hasBeenVisible, setHasBeenVisible] = useState(visible),
+    activated = useActivated(visible),
     [preview, setPreview] = useState<Preview | null>(null),
     [error, setError] = useState<string | null>(null),
     [width, setWidth] = useState(0),
@@ -49,10 +50,6 @@ export function DocumentPreview({
     // 渲染失败的页：保持占位、暂不重排，离开预取范围再进入或切回标签时重试，单批失败不变成整页错误
     failed = useRef(new Set<number>());
   active.current = visible;
-  const activated = visible || hasBeenVisible;
-  useEffect(() => {
-    if (visible && !hasBeenVisible) setHasBeenVisible(true);
-  }, [visible, hasBeenVisible]);
   useEffect(() => {
     if (!activated) return;
     const controller = new AbortController();

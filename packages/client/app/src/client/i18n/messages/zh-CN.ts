@@ -241,12 +241,9 @@ const zhCN = {
     },
   },
   workspaceOpen: {
-    trigger: "在…打开",
     defaultApplication: "默认应用",
     openLocation: "打开位置",
-    openFile: "打开",
     openWith: "在 {target} 中打开",
-    chooseApplication: "选择打开方式",
     revealInFolder: "打开所在文件夹",
     revealInFinder: "在 Finder 中显示",
     revealInExplorer: "在文件资源管理器中显示",

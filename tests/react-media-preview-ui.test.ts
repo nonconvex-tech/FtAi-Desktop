@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, createElement as h } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { FilePanel } from "@/components/react/panels/Files";
+import { FilePanel } from "@/components/react/panels/FilePanel";
 import { renderFixture, settleRender } from "./helpers/react-render";
 import { hostSession } from "./helpers/react-application";
 import { workbenchFixture } from "./helpers/react-workbench";

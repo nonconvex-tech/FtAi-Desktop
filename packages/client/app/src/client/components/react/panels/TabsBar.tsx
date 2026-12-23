@@ -26,16 +26,16 @@ import { cn } from '@/lib/utils'
 import { useShell } from '@/composables/react/useShell'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
+import { useFileActions } from '@/composables/react/useFileActions'
 import { featureTabValue, type PanelTab } from '@/stores/react/panels'
 import type { WorkspaceView } from '../layout/workspace-view'
-import { FileOpen } from './Files'
+import { OpenInDefaultItem, OpenWithSubmenu } from './OpenWithMenu'
 import { FileTypeIcon } from './FileTypeIcon'
 import { sideChatTitle } from '@/lib/side-chat-title'
 import { featureCommandKey } from '@/lib/feature-ids'
 import type { KeybindingId } from '@/lib/keybinding-utils'
 import { displayFileName, displayWorkspaceFilePath } from '@/lib/path-display'
 import { resolveSessionWorkspace } from '@/lib/workspace'
-import { resolveOpenTarget } from '@/lib/open-target'
 import { revealInFileManagerKey } from '@/lib/reveal-label'
 import { BROWSER_BLANK_URL, compactBrowserAddress } from '@shared/browser/browser-navigation'
 import {
@@ -43,7 +43,8 @@ import {
   DropdownMenuTrigger,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator
+  DropdownMenuSeparator,
+  MENU_ACTION_DELAY_MS
 } from '../ui/DropdownMenu'
 import { Button } from '../ui/Button'
 import { Spinner } from '../ui/Spinner'
@@ -55,8 +56,6 @@ const TAB_DRAG_TYPE = 'application/x-ftai-side-panel-tab'
 
 /** 拖着标签悬停多久激活所指标签（与 VS Code 的 DRAG_OVER_OPEN_TAB_THRESHOLD 同值）。 */
 const DRAG_OVER_ACTIVATE_MS = 1500
-/** 标签菜单的动作等菜单退场后再执行。 */
-const MENU_ACTION_DELAY_MS = 150
 // 超长标题在右缘 12px 内渐隐，不显示省略号；短标题够不到渐变区，不受影响。
 const TITLE_CLASS =
   'min-w-0 flex-1 overflow-hidden whitespace-nowrap [mask-image:linear-gradient(to_right,black_calc(100%-12px),transparent)]'
@@ -651,6 +650,7 @@ function TabMenu({
   const app = useApplication(),
     { panels } = useShell(),
     { t } = useCoreMessages(),
+    { copyPath, reveal } = useFileActions(),
     [open, setOpen] = useState(false),
     [offset, setOffset] = useState(0),
     pending = useRef<number | undefined>(undefined),
@@ -681,28 +681,16 @@ function TabMenu({
   const groups: ReactNode[] = []
   if (tab.kind === 'file' && tab.path && app.workbench) {
     const path = tab.path
-    groups.push(<FileTargetItems path={path} later={later} />)
     groups.push(
       <>
-        <DropdownMenuItem
-          onSelect={later(() =>
-            app.content.copy(path).then(
-              () => app.foundation.notices.showNotice('success', t('sidePanel.tabMenu.file.pathCopied')),
-              () => app.foundation.notices.showNotice('error', t('sidePanel.tabMenu.file.copyPathFailed'))
-            )
-          )}
-        >
-          {t('sidePanel.tabMenu.file.copyPath')}
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          onSelect={later(() =>
-            app.content
-              .revealFile(path)
-              .catch(() => app.foundation.notices.showNotice('error', t('sidePanel.tabMenu.file.revealFailed')))
-          )}
-        >
-          {t(revealInFileManagerKey())}
-        </DropdownMenuItem>
+        <OpenInDefaultItem path={path} />
+        <OpenWithSubmenu path={path} />
+      </>
+    )
+    groups.push(
+      <>
+        <DropdownMenuItem onSelect={later(() => copyPath(path))}>{t('sidePanel.tabMenu.file.copyPath')}</DropdownMenuItem>
+        <DropdownMenuItem onSelect={later(() => reveal(path))}>{t(revealInFileManagerKey())}</DropdownMenuItem>
       </>
     )
   }
@@ -770,58 +758,6 @@ function TabMenu({
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
-  )
-}
-
-/**
- * 文件标签菜单的打开项：「在 {应用} 中打开」用与标题栏同一份打开目标偏好；菜单打开才向系统查询可用应用，
- * 查询中或没有可用应用时禁用。「打开方式」子菜单复用文件面板的 FileOpen。
- */
-function FileTargetItems({ path, later }: { path: string; later(action: () => unknown): () => void }) {
-  const app = useApplication(),
-    workbench = app.workbench!,
-    { t } = useCoreMessages(),
-    selection = useStore(workbench.store, (s) => s.fileOpenTarget),
-    [targets, setTargets] = useState<Awaited<ReturnType<typeof workbench.services.launcher.targets>> | null>(null)
-  useEffect(() => {
-    let active = true
-    setTargets(null)
-    // 查询失败按没有可用应用处理，重试入口在「打开方式」子菜单里。
-    void workbench.services.launcher.targets(path).then(
-      (list) => {
-        if (active) setTargets(list)
-      },
-      () => {
-        if (active) setTargets([])
-      }
-    )
-    return () => {
-      active = false
-    }
-  }, [workbench, path])
-  const target = targets ? resolveOpenTarget(targets, selection) : null
-  return (
-    <>
-      <DropdownMenuItem
-        disabled={!target}
-        onSelect={() => {
-          if (!target) return
-          // 先同步默认目标，菜单关闭后主操作文案也不会回跳
-          workbench.selectOpenTarget('file', target.id)
-          later(() =>
-            workbench.services.launcher.file(path, target.id).then(
-              () => app.foundation.notices.showNotice('success', t('workspaceOpen.opened', { target: target.label })),
-              () => app.foundation.notices.showNotice('error', t('workspaceOpen.errors.openFailed'))
-            )
-          )()
-        }}
-      >
-        <span className="flex-1">
-          {target ? t('workspaceOpen.openWith', { target: target.label }) : t('sidePanel.tabMenu.file.openInDefault')}
-        </span>
-      </DropdownMenuItem>
-      <FileOpen path={path} inMenu />
-    </>
   )
 }
 

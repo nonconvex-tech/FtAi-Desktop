@@ -16,6 +16,9 @@ import { MENU_CONTENT, MENU_INDICATOR, MENU_INDICATOR_ITEM, MENU_ITEM, MENU_LABE
 interface FocusReturn { input: 'pointer' | 'keyboard'; trigger: HTMLElement | null }
 const FocusReturnContext = createContext<{ current: FocusReturn } | null>(null)
 
+/** 菜单收起动画的时长：会切换应用、卸载标签或弹出系统界面的动作等它收完再执行，避免同一帧争抢焦点。 */
+export const MENU_ACTION_DELAY_MS = 150
+
 export function DropdownMenu(props: ComponentPropsWithoutRef<typeof Primitive.Root>) {
   const focus = useRef<FocusReturn>({ input: 'pointer', trigger: null })
   return <FocusReturnContext.Provider value={focus}><Primitive.Root {...props} /></FocusReturnContext.Provider>

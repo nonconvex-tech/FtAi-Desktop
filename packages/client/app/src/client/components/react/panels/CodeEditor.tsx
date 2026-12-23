@@ -114,16 +114,16 @@ import {
 import { ReviewCommentCard } from "./ReviewCommentCard";
 import { SelectionRightClickHint } from "./SourceText";
 
-export interface EditorCursorInfo {
+interface EditorCursorInfo {
   line: number;
   col: number;
-  lineCount: number;
 }
 
 export interface CodeEditorHandle {
   openFind(): void;
   openGoToLine(): void;
   discardChanges(): void;
+  cursor(): EditorCursorInfo | null;
 }
 
 interface SelectionQuote {
@@ -436,10 +436,9 @@ export const CodeEditor = memo(
       visible: boolean;
       line?: number;
       revealSeq?: number;
-      onCursorChange?(info: EditorCursorInfo): void;
     }
   >(function CodeEditor(
-    { file, path, ownerId, visible, line, revealSeq, onCursorChange },
+    { file, path, ownerId, visible, line, revealSeq },
     ref,
   ) {
     const app = useApplication();
@@ -448,9 +447,6 @@ export const CodeEditor = memo(
     const viewRef = useRef<EditorView | null>(null);
     const mountedRef = useRef(true);
     const languageComp = useRef(new Compartment());
-
-    const latestCursorChange = useRef(onCursorChange);
-    latestCursorChange.current = onCursorChange;
 
     const dirty = useStore(file.store, (s) => s.text !== s.savedText);
     const saving = useStore(file.store, (s) => s.saving);
@@ -575,6 +571,13 @@ export const CodeEditor = memo(
         openFind,
         openGoToLine,
         discardChanges,
+        cursor: () => {
+          const state = viewRef.current?.state;
+          if (!state) return null;
+          const { head } = state.selection.main,
+            line = state.doc.lineAt(head);
+          return { line: line.number, col: head - line.from + 1 };
+        },
       }),
       [openFind, openGoToLine, discardChanges],
     );
@@ -764,17 +767,8 @@ export const CodeEditor = memo(
             ...historyKeymap,
           ]),
           EditorView.updateListener.of((update) => {
-            if (update.selectionSet || update.docChanged) {
-              const head = update.state.selection.main.head;
-              const lineObj = update.state.doc.lineAt(head);
-              latestCursorChange.current?.({
-                line: lineObj.number,
-                col: head - lineObj.from + 1,
-                lineCount: update.state.doc.lines,
-              });
-              if (update.state.selection.main.empty) {
-                setQuote(null);
-              }
+            if (update.selectionSet && update.state.selection.main.empty) {
+              setQuote(null);
             }
             if (update.docChanged) {
               setQuote(null);
@@ -800,12 +794,6 @@ export const CodeEditor = memo(
       // 文本也会从别处变：刷新、放弃改动，或另一个标签在编辑同一个文件
       const stopSync = file.store.subscribe(({ text }) => {
         if (text !== null && text !== shown) setDocument(view, text, false);
-      });
-      const firstLine = view.state.doc.line(1);
-      latestCursorChange.current?.({
-        line: firstLine.number,
-        col: 1,
-        lineCount: view.state.doc.lines,
       });
 
       return () => {

@@ -1,6 +1,7 @@
 import { IconFolderOpen } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
+import { useFileActions } from "@/composables/react/useFileActions";
 import { revealInFileManagerKey } from "@/lib/reveal-label";
 import { Button } from "../ui/Button";
 
@@ -30,22 +31,13 @@ export function OpenExternalButton({ path, label }: { path: string; label: strin
 
 /** 空态里的「在 Finder / 资源管理器中显示」；跨平台自动选用对应文案。 */
 export function RevealInFolderButton({ path }: { path: string }) {
-  const app = useApplication(),
-    { t } = useCoreMessages();
+  const { t } = useCoreMessages(),
+    { reveal } = useFileActions();
   return (
     <Button
       variant="outline"
       size="sm"
-      onClick={() =>
-        void app.content
-          .revealFile(path)
-          .catch(() =>
-            app.foundation.notices.showNotice(
-              "error",
-              t("sidePanel.tabMenu.file.revealFailed"),
-            ),
-          )
-      }
+      onClick={() => void reveal(path)}
     >
       <IconFolderOpen aria-hidden="true" />
       {t(revealInFileManagerKey())}
