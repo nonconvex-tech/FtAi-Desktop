@@ -314,7 +314,7 @@ describe('侧边栏置顶混排与项目拖拽集成行为', () => {
 
     // 把 p2 拖到 p0 前面
     await act(async () => {
-      await f.shell.sidebar.reorderProject('p2', 'p0')
+      await f.shell.sidebar.reorderProject(['p0', 'p1', 'p2'], 'p2', 'p0')
     })
     expect(reorder).toHaveBeenCalledWith('p2', 'p0')
     expect(f.projectDomIds()).toEqual(['p2', 'p0', 'p1'])
@@ -322,7 +322,7 @@ describe('侧边栏置顶混排与项目拖拽集成行为', () => {
     // 下一次调用模拟宿主失败：应回滚到 ['p2', 'p0', 'p1'] 并提示错误
     reorder.mockRejectedValueOnce(new Error('disk full'))
     await act(async () => {
-      const ok = await f.shell.sidebar.reorderProject('p1', 'p2')
+      const ok = await f.shell.sidebar.reorderProject(['p2', 'p0', 'p1'], 'p1', 'p2')
       expect(ok).toBe(false)
     })
     expect(f.projectDomIds()).toEqual(['p2', 'p0', 'p1'])

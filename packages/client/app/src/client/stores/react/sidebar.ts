@@ -24,8 +24,15 @@ import {
   type SessionState,
   type SidebarOrganization
 } from '@/lib/sidebar-sessions'
-import type { PinnedItemKey } from '@/lib/sidebar-order'
-import { INITIAL_EXPANSION, buildSidebarList, closedAncestors, sessionGroupSources, visibleSessionIds } from '@/lib/sidebar-list'
+import { resolveProjectInsertBefore, type PinnedItemKey } from '@/lib/sidebar-order'
+import {
+  INITIAL_EXPANSION,
+  buildSidebarList,
+  closedAncestors,
+  sessionGroupSources,
+  visibleSessionIds,
+  type SidebarMore
+} from '@/lib/sidebar-list'
 
 export interface SidebarServices {
   project: Pick<ProjectService, 'create' | 'rename' | 'remove' | 'reorder'>
@@ -271,7 +278,7 @@ export function createSidebar(
       sessions: ids.map((id) => sessions.get(id)!),
       projects,
       pinnedOrder,
-      devices: (app.remoteDevices?.store.getState().devices ?? []).map((device) => device.serverId),
+      devices: (app.remoteDevices?.store.getState().devices ?? []).map(({ serverId, status }) => ({ serverId, ready: status.kind === 'ready' })),
       organization,
       attention,
       attentionKept,
@@ -470,13 +477,16 @@ export function createSidebar(
       if (collapsed.size !== store.getState().collapsed.size) saveCollapsed(collapsed)
       return true
     },
-    /** 「展开显示」：这一批再多展示 10 条，`size` 是它的默认条数。 */
-    loadMore(key: string, size: number) {
+    /** 「展开显示」：会话一次多列 10 条，项目一次全部列出。 */
+    showMore(more: SidebarMore) {
+      if (lifetime.disposed) return
       const { expansion } = store.getState()
-      if (!lifetime.disposed) store.setState({ expansion: { ...expansion, limits: { ...expansion.limits, [key]: (expansion.limits[key] ?? size) + 10 } } })
-    },
-    showAllProjects() {
-      if (!lifetime.disposed) store.setState((state) => ({ expansion: { ...state.expansion, allProjects: true } }))
+      store.setState({
+        expansion:
+          more.kind === 'projects'
+            ? { ...expansion, allProjects: true }
+            : { ...expansion, limits: { ...expansion.limits, [more.key]: (expansion.limits[more.key] ?? more.size) + 10 } }
+      })
     },
     setGroupOpen,
     getScrollTop: () => savedScrollTop,
@@ -638,13 +648,20 @@ export function createSidebar(
       if (!active()) return false
       return app.workspace.reorderPinned(visibleKeys, activeKey, overKey)
     },
-    /** 调整同设备项目的显示顺序：先乐观更新界面，再落宿主 `workspace.insertBefore`，失败时回滚并提示。 */
-    async reorderProject(projectId: string, beforeProjectId: string | null) {
+    /**
+     * 项目区内部拖拽排序，只在同一台设备内：先乐观更新界面，再落宿主 `workspace.insertBefore`，失败时回滚并提示。
+     * 截断没列出来的项目也要算进去，才能落到看见的位置（见 resolveProjectInsertBefore）。
+     */
+    async reorderProject(visibleIds: readonly string[], activeId: string, overId: string) {
       if (!active() || !services) return false
-      const rollback = app.workspace.moveProject(projectId, beforeProjectId)
+      const { projects } = app.workspace.store.getState(),
+        device = projects.find((project) => project.id === activeId)?.device
+      const allIds = projects.filter((project) => !project.pinned && project.device === device).map((project) => project.id)
+      const { changed, beforeProjectId } = resolveProjectInsertBefore(allIds, visibleIds, activeId, overId)
+      const rollback = changed && app.workspace.moveProject(activeId, beforeProjectId)
       if (!rollback) return false
       try {
-        await services.project.reorder(projectId, beforeProjectId)
+        await services.project.reorder(activeId, beforeProjectId)
         return !lifetime.disposed
       } catch (error) {
         rollback()

@@ -5,7 +5,9 @@ import {
   closedAncestors,
   visibleSessionIds,
   visibleSlice,
+  type ProjectEntry,
   type SessionGroupSource,
+  type SidebarList,
   type SidebarListInput
 } from '@/lib/sidebar-list'
 import { IDLE_STATE, type SessionState } from '@/lib/sidebar-sessions'
@@ -42,8 +44,8 @@ function build(input: Partial<Omit<SidebarListInput, 'stateOf'>> & { states?: Re
   })
 }
 const unread: SessionState = { status: 'unread', offline: false }
-const keys = (list: ReturnType<typeof build>) => list.map((section) => section.key)
-const closed = (list: ReturnType<typeof build>, id: string) => closedAncestors(list, id)?.map((fold) => fold.key)
+const keys = (list: SidebarList) => list.sections.map((section) => section.key)
+const closed = (list: SidebarList, id: string) => closedAncestors(list, id)?.map((fold) => fold.key)
 
 describe('visibleSlice', () => {
   it('超出首批两条及以上时只展示首批；只多出一条时全部展示', () => {
@@ -73,7 +75,7 @@ describe('各视图的分区', () => {
     expect(visibleSessionIds(list)).toEqual(['pin', 'in-pinned', 'in-normal', 'remote', 'loose'])
   })
   it('按设备：本机与每台设备各一组；设备都移除了就按项目', () => {
-    const list = build({ sessions, projects, organization: 'device', devices: ['d1'] })
+    const list = build({ sessions, projects, organization: 'device', devices: [{ serverId: 'd1', ready: true }] })
     expect(keys(list)).toEqual(['section:pinned', 'section:device:local', 'section:device:d1'])
     expect(visibleSessionIds(list)).toEqual(['pin', 'in-pinned', 'in-normal', 'loose', 'remote'])
     expect(keys(build({ sessions, projects, organization: 'device' }))).toContain('section:projects')
@@ -109,6 +111,56 @@ describe('分页与折叠', () => {
     const input = { projects: [project('p')], sessions: [...many(20, 'in', { projectId: 'p' }), ...many(20, 'loose')] }
     expect(visibleSessionIds(build(input))).toHaveLength(5 + 10)
     expect(visibleSessionIds(build({ ...input, expansion: { ...INITIAL_EXPANSION, limits: { 'project:p': 15 } } }))).toHaveLength(15 + 10)
+  })
+})
+
+describe('画列表要用的信息', () => {
+  const entriesOf = (list: SidebarList, id: string) =>
+    list.sections.find((section) => section.id === id)!.blocks.flatMap((block) => block.entries)
+
+  it('分批：给出还有没有、已列多少；末尾的批次自动加载，项目里的不自动', () => {
+    const list = build({ projects: [project('p')], sessions: [...many(20, 'in', { projectId: 'p' }), ...many(20, 'loose')] })
+    expect(list.sections.map((section) => section.more)).toEqual([null, { kind: 'sessions', key: 'chats', size: 10, shown: 10, auto: true }])
+    expect((entriesOf(list, 'projects')[0] as ProjectEntry).more).toEqual({ kind: 'sessions', key: 'project:p', size: 5, shown: 5, auto: false })
+    expect(build({ projects: Array.from({ length: 9 }, (_, index) => project(`p${index}`)) }).sections[0]!.more).toEqual({ kind: 'projects' })
+  })
+  it('聚合状态算上没列出来的会话；头部数字不计没连上的设备', () => {
+    const list = build({
+      projects: [project('p')],
+      sessions: many(20, 's', { projectId: 'p' }),
+      states: { s19: unread, s0: { status: 'question', offline: true } }
+    })
+    expect(list.sections[0]!.aggregate).toBe('unread')
+    expect((entriesOf(list, 'projects')[0] as ProjectEntry).aggregate).toBe('unread')
+    expect(list.attentionCount).toBe(1)
+  })
+  it('设备标只给离开设备组的；没连上的设备上的项目不能拖', () => {
+    const input = {
+      projects: [project('here'), project('there', { device: 'd1' })],
+      sessions: [session('remote', { device: 'd1' })],
+      devices: [{ serverId: 'd1', ready: false }]
+    }
+    const byProject = build(input)
+    expect(entriesOf(byProject, 'projects')).toMatchObject([{ offline: false }, { device: 'd1', offline: true }])
+    expect(byProject.sections[0]!.blocks.map((block) => block.sort)).toEqual(['project', null])
+    expect(entriesOf(byProject, 'chats')).toMatchObject([{ device: 'd1' }])
+    const inGroup = entriesOf(build({ ...input, organization: 'device' }), 'device:d1')
+    expect(inGroup.map((entry) => [entry.key, entry.device])).toEqual([['project:there', undefined], ['session:remote', undefined]])
+  })
+  it('设备组：项目与会话都在置顶里时不算空', () => {
+    const input = { organization: 'device' as const, devices: [{ serverId: 'd1', ready: true }] }
+    const device = (list: SidebarList) => list.sections.find((section) => section.type === 'device')
+    expect(device(build(input))).toMatchObject({ empty: true, blocks: [] })
+    const pinned = { projects: [project('p', { device: 'd1', pinned: true })], sessions: [session('s', { device: 'd1', projectId: 'p' })] }
+    expect(device(build({ ...input, ...pinned }))).toMatchObject({ empty: false, blocks: [] })
+  })
+  it('「需要处理」：副行写项目名，没有项目时为 null；有读过还留着的才能清', () => {
+    const input = { attention: true, projects: [project('p')], sessions: [session('in', { projectId: 'p' }), session('loose')], states: { in: unread } }
+    const list = build(input)
+    expect(entriesOf(list, 'attention')).toMatchObject([{ id: 'in', projectName: 'p' }])
+    expect(list.sections[1]!.blocks[0]!.entries).toMatchObject([{ id: 'loose', projectName: null }])
+    expect(list.sections[0]).toMatchObject({ clearable: false })
+    expect(build({ ...input, attentionKept: new Set(['loose']) }).sections[0]).toMatchObject({ clearable: true })
   })
 })
 

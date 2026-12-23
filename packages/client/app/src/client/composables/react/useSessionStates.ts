@@ -20,10 +20,9 @@ export function useRemoteDevicesState<T>(app: ReactApplication, select: (state: 
 }
 
 /**
- * 订阅侧栏要显示的会话状态。各来源只取会影响状态的那一部分拼成签名，
- * 正文流式输出不会让整个侧栏重排；签名变了才重算。
+ * 会影响会话状态的各个来源。每个来源只取相关的那一部分拼成签名，正文流式输出不会让订阅方跟着重算；签名变了引用才变。
  */
-export function useSessionStates(app: ReactApplication, shell: ReactShell, ids: readonly string[]) {
+function useSessionStateSources(app: ReactApplication) {
   const running = useStore(app.chat.store, useShallow((state) =>
     [...state.sessions].flatMap(([id, s]) => (s.running || s.queue.running ? [id] : []))
   ))
@@ -42,5 +41,24 @@ export function useSessionStates(app: ReactApplication, shell: ReactShell, ids: 
   const devices = useRemoteDevicesState(app, useShallow((state) =>
     state.devices.map((device) => `${device.serverId}:${device.status.kind}`)
   ))
-  return useMemo(() => shell.sidebar.sessionStates(ids), [shell, ids, running, requests, local, tabs, devices])
+  return [running, requests, local, tabs, devices] as const
+}
+
+/** 订阅一批会话在侧栏上的状态。 */
+export function useSessionStates(app: ReactApplication, shell: ReactShell, ids: readonly string[]) {
+  const sources = useSessionStateSources(app)
+  return useMemo(() => shell.sidebar.sessionStates(ids), [shell, ids, ...sources])
+}
+
+/** 订阅侧栏的列表结构（lib/sidebar-list.ts）。 */
+export function useSidebarList(app: ReactApplication, shell: ReactShell) {
+  const sources = useSessionStateSources(app)
+  const directory = useStore(app.workspace.store, useShallow(({ sessions, sessionIds, projects, pinnedOrder, currentSessionId }) =>
+    ({ sessions, sessionIds, projects, pinnedOrder, currentSessionId })
+  ))
+  const view = useStore(shell.sidebar.store, useShallow(({ organization, attention, attentionKept, collapsed, expansion }) =>
+    ({ organization, attention, attentionKept, collapsed, expansion })
+  ))
+  const features = useStore(shell.features.registry.store, useShallow(({ registrations, revision }) => ({ registrations, revision })))
+  return useMemo(() => shell.sidebar.list(), [shell, directory, view, features, ...sources])
 }

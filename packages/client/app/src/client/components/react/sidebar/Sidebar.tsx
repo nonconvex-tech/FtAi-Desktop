@@ -1,11 +1,8 @@
 import {
-  Fragment,
   forwardRef,
   memo,
-  useCallback,
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   type ComponentPropsWithoutRef,
@@ -14,6 +11,7 @@ import {
 } from 'react'
 import { withListResize } from '@/lib/list-resize-motion'
 import { useStore } from 'zustand'
+import { useShallow } from 'zustand/react/shallow'
 import {
   IconMail,
   IconMailOpened,
@@ -38,13 +36,11 @@ import {
 } from '@tabler/icons-react'
 import type { ReactApplication } from '@/stores/react/application'
 import type { ReactShell } from '@/stores/react/shell'
-import type { RemoteDeviceState } from '@/services/remote-devices.service'
 import { onRemoteDevice } from '@/lib/session-location'
-import { appOnly } from '@/lib/session-app'
-import type { Project, Session } from '@/types'
+import type { Project } from '@/types'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useDeviceName } from '@/composables/react/useRemoteDevice'
-import { useRemoteDevicesState, useSessionStates } from '@/composables/react/useSessionStates'
+import { useRemoteDevicesState, useSidebarList } from '@/composables/react/useSessionStates'
 import {
   SIDEBAR_ROW_PADDING_X,
   SIDEBAR_AUX_INDENT,
@@ -88,34 +84,15 @@ import {
 } from './SidebarParts'
 import { isMac } from '@/lib/platform-info'
 import { cn } from '@/lib/utils'
-import {
-  IDLE_STATE,
-  aggregate,
-  attentionRank,
-  belongsToAttention,
-  countsForAttention,
-  groupByDay,
-  isUnread,
-  type Aggregate,
-  type SessionState,
-  type SessionStatus
-} from '@/lib/sidebar-sessions'
-import {
-  orderPinnedItems,
-  orderPinnedSessions,
-  resolveProjectInsertBefore,
-  type PinnedItemKey
-} from '@/lib/sidebar-order'
-import {
-  PROJECT_PAGE_SIZE,
-  SECTION_PAGE_SIZE,
-  groupOpen,
-  recentSessions,
-  sessionGroupSources,
-  splitGroups,
-  visibleSlice,
-  type SessionGroup,
-  type SidebarExpansion
+import { isUnread, type Aggregate, type SessionStatus } from '@/lib/sidebar-sessions'
+import type { PinnedItemKey } from '@/lib/sidebar-order'
+import type {
+  GroupEntry,
+  ProjectEntry,
+  SessionEntry,
+  SidebarBlock,
+  SidebarMore,
+  SidebarSection
 } from '@/lib/sidebar-list'
 import {
   SidebarSortableItem,
@@ -239,30 +216,21 @@ function Collapse({
 }
 function Section({
   shell,
-  section,
+  section: { id, key, open, collapsible, sticky, aggregate: summary },
   label,
   icon,
   action,
-  aggregate: summary = null,
-  sticky = false,
-  collapsible = true,
   children
 }: {
   shell: ReactShell
-  section: string
+  section: SidebarSection
   label: string
   /** 组名前的小标记（远程设备组的连接状态点），收起时也在。 */
   icon?: ReactNode
   action?: ReactNode
-  /** 收起时组头显示的聚合（待输入 > 待审批 > 出错 > 运行中 > 未读）；展开时不显示。 */
-  aggregate?: Aggregate
-  /** 「需要处理」视图的分区头粘顶（参考 Codex 侧栏的分区头）。 */
-  sticky?: boolean
-  collapsible?: boolean
   children: ReactNode
 }) {
-  const open = useStore(shell.sidebar.store, (state) => !collapsible || !state.collapsed.has(`section:${section}`))
-  const toggle = () => shell.sidebar.toggle(`section:${section}`)
+  const toggle = () => shell.sidebar.toggle(key)
   const title = (
     <>
       {icon}
@@ -319,7 +287,7 @@ function Section({
     </div>
   )
   return (
-    <section data-sidebar-section={section} className="group/section">
+    <section data-sidebar-section={id} className="group/section">
       {heading}
       {sticky ? (
         collapsible ? (
@@ -375,34 +343,13 @@ function Empty({ children, nested = false }: { children: ReactNode; nested?: boo
 }
 
 
-const EMPTY_SESSIONS: readonly Session[] = Object.freeze([])
-const EMPTY_SELECTION: ReadonlySet<string> = new Set()
-
 function escapeAttrValue(value: string): string {
   return typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
     ? CSS.escape(value)
     : value.replace(/["\\]/g, '\\$&')
 }
 
-function sameSidebarSession(a: Session | undefined, b: Session | undefined): boolean {
-  if (a === b) return true
-  if (!a || !b) return false
-  return (
-    a.id === b.id &&
-    a.projectId === b.projectId &&
-    !!a.pending === !!b.pending &&
-    !!a.archived === !!b.archived &&
-    !!a.pinned === !!b.pinned &&
-    a.updatedAt === b.updatedAt &&
-    a.device === b.device &&
-    appOnly(a) === appOnly(b)
-  )
-}
-
-/**
- * 会话侧栏：按组织方式（按项目、按设备、单一列表）或「需要处理」视图生成分区。置顶在各种方式里都跨设备；
- * 远程设备上的会话与项目离开它的设备组就带设备标。目录只投影可见字段，正文流不需要重排整个侧栏。
- */
+/** 会话侧栏的外壳：头部、一级入口、滚动区与底部。中间的会话列表照 lib/sidebar-list.ts 给出的结构画（{@link SectionView}）。 */
 export const Sidebar = memo(function Sidebar({
   application: app,
   shell,
@@ -419,10 +366,8 @@ export const Sidebar = memo(function Sidebar({
   /** 固定在侧栏底部的常驻栏（账号 + 远程设备/更新 + 设置）。 */
   footer?: ReactNode
 }) {
-  const { t, n, d } = useCoreMessages(),
+  const { t, n } = useCoreMessages(),
     sidebar = shell.sidebar
-  const projects = useStore(app.workspace.store, (state) => state.projects)
-  const pinnedOrder = useStore(app.workspace.store, (state) => state.pinnedOrder)
   // 会话目录首次到齐前显示骨架，不先闪出空分组文案。
   const ready = useStore(app.workspace.store, (state) => state.ready)
   const currentId = useStore(app.workspace.store, (state) => state.currentSessionId)
@@ -433,141 +378,14 @@ export const Sidebar = memo(function Sidebar({
     coreView = useStore(shell.store, (state) => state.coreView),
     activeView = useStore(shell.features.store, (state) => state.view)
   const newChatActive = !settingsOpen && coreView === 'chat' && !activeView && pendingNewChat
-  const selectVisibleSessions = useMemo(() => {
-    let prevSessions: ReadonlyMap<string, Session> | null = null
-    let prevSessionIds: readonly string[] | null = null
-    let prevResult: readonly Session[] = EMPTY_SESSIONS
-    return (state: { sessions: ReadonlyMap<string, Session>; sessionIds: readonly string[] }) => {
-      if (state.sessions === prevSessions && state.sessionIds === prevSessionIds) {
-        return prevResult
-      }
-      const oldSessions = prevSessions
-      const oldSessionIds = prevSessionIds
-      prevSessions = state.sessions
-      prevSessionIds = state.sessionIds
-      if (oldSessions && oldSessionIds === state.sessionIds) {
-        let structuralChange = false
-        for (let i = 0; i < state.sessionIds.length; i++) {
-          const id = state.sessionIds[i]!
-          const next = state.sessions.get(id)
-          const prev = oldSessions.get(id)
-          if (next !== prev && !sameSidebarSession(prev, next)) {
-            structuralChange = true
-            break
-          }
-        }
-        if (!structuralChange) return prevResult
-      }
-      const nextIds = app.workspace.visibleIds(state.sessions, state.sessionIds)
-      const nextSessions = nextIds.map((id) => state.sessions.get(id)!)
-      if (
-        nextSessions.length === prevResult.length &&
-        nextSessions.every((s, index) => sameSidebarSession(prevResult[index], s))
-      ) {
-        return prevResult
-      }
-      prevResult = nextSessions
-      return prevResult
-    }
-  }, [app])
-  const sessions = useStore(app.workspace.store, selectVisibleSessions)
-  const ids = useMemo(() => sessions.map((s) => s.id), [sessions])
-  const states = useSessionStates(app, shell, ids)
-  const stateOf = (id: string) => states.get(id) ?? IDLE_STATE
+  const list = useSidebarList(app, shell)
   const listViewport = useRef<HTMLDivElement>(null)
   const [scrolled, setScrolled] = useState(false)
   const devices = useRemoteDevicesState(app, (state) => state.devices)
   const devicesSupported = useRemoteDevicesState(app, (state) => state.supported)
   const devicesUnreadable = useRemoteDevicesState(app, (state) => state.loadFailed)
-  const organization = useStore(sidebar.store, (state) => state.organization),
-    attentionOn = useStore(sidebar.store, (state) => state.attention),
-    kept = useStore(sidebar.store, (state) => state.attentionKept),
-    selection = useStore(sidebar.store, (state) => state.selection),
-    collapsed = useStore(sidebar.store, (state) => state.collapsed),
-    expansion = useStore(sidebar.store, (state) => state.expansion)
-  const registrations = useStore(shellRegistry(shell).store, (state) => state.registrations)
-  const registryRevision = useStore(shellRegistry(shell).store, (state) => state.revision)
-  const effectiveSelection = selection.size ? selection : EMPTY_SELECTION
-  // 存着「按设备」而设备都移除了：按项目显示，不改写偏好
-  const mode = organization === 'device' && !devices.length ? 'project' : organization
-  const onlineDevices = useMemo(
-    () => new Set(devices.filter((d) => d.status.kind === 'ready').map((d) => d.serverId)),
-    [devices]
-  )
-  const online = (device: string | undefined) => device === undefined || onlineDevices.has(device)
-  const { projectById, pinnedProjects, normalProjects, pinnedProjectIds, normalProjectIds } = useMemo(() => {
-    const byId = new Map<string, Project>()
-    const pinnedList: Project[] = []
-    const normalList: Project[] = []
-    const pinnedIds = new Set<string>()
-    const normalIds = new Set<string>()
-    for (const p of projects) {
-      byId.set(p.id, p)
-      if (p.pinned) {
-        pinnedList.push(p)
-        pinnedIds.add(p.id)
-      } else {
-        normalList.push(p)
-        normalIds.add(p.id)
-      }
-    }
-    return {
-      projectById: byId,
-      pinnedProjects: pinnedList,
-      normalProjects: normalList,
-      pinnedProjectIds: pinnedIds,
-      normalProjectIds: normalIds
-    }
-  }, [projects])
-  const { pinned, unpinned, loose, unpinnedByProject } = useMemo(() => {
-    const pinnedList: Session[] = []
-    const unpinnedList: Session[] = []
-    const looseList: Session[] = []
-    const byProject = new Map<string, Session[]>()
-    for (const s of sessions) {
-      if (s.pinned) {
-        pinnedList.push(s)
-      } else {
-        unpinnedList.push(s)
-        if (s.projectId) {
-          let bucket = byProject.get(s.projectId)
-          if (!bucket) {
-            bucket = []
-            byProject.set(s.projectId, bucket)
-          }
-          bucket.push(s)
-        } else {
-          looseList.push(s)
-        }
-      }
-    }
-    return {
-      pinned: pinnedList,
-      unpinned: unpinnedList,
-      loose: looseList,
-      unpinnedByProject: byProject
-    }
-  }, [sessions])
-  const pinnedItems = useMemo(
-    () => orderPinnedItems(pinnedOrder, pinned, pinnedProjects),
-    [pinnedOrder, pinned, pinnedProjects]
-  )
-  const pinnedKeys = useMemo(() => pinnedItems.map((item) => item.key), [pinnedItems])
-  const pinnedItemByKey = useMemo(
-    () => new Map(pinnedItems.map((item) => [item.key, item])),
-    [pinnedItems]
-  )
-  const groupSources = useMemo(() => sessionGroupSources(registrations), [registrations])
-  const splitByProject = useMemo(() => {
-    if (!groupSources.length) return null
-    const map = new Map<string, ReturnType<typeof splitGroups>>()
-    for (const [projectId, projectSessions] of unpinnedByProject) {
-      map.set(projectId, splitGroups(projectSessions, groupSources))
-    }
-    return map
-  }, [groupSources, unpinnedByProject, registryRevision])
-  const projectNameOf = (session: Session) =>
-    session.projectId ? projectById.get(session.projectId)?.name : undefined
+  const attentionOn = useStore(sidebar.store, (state) => state.attention),
+    selecting = useStore(sidebar.store, (state) => state.selection.size > 0)
 
   // 记忆并恢复侧栏滚动位置（对齐 Codex：重挂或从设置页返回时均恢复滚动高度）。
   useLayoutEffect(() => {
@@ -592,7 +410,7 @@ export const Sidebar = memo(function Sidebar({
       viewport.scrollTo({ top, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
     }
     sidebar.revealed(revealing.revision)
-  }, [sidebar, revealing, ready, mode])
+  }, [sidebar, revealing, ready, list])
   // 自动定位当前会话（对齐 Codex）：切换当前会话时自动展开其所属的折叠分区与项目，并把高亮行居中滚入视口。
   const prevRevealedSession = useRef<string | null>(null)
   const pendingScrollSession = useRef<string | null>(null)
@@ -621,9 +439,8 @@ export const Sidebar = memo(function Sidebar({
       sidebar.setScrollTop(viewport.scrollTop)
       setScrolled(viewport.scrollTop > 0)
     }
-  }, [ready, currentId, settingsOpen, activeView, revealing, sessions, attentionOn, mode, kept, collapsed, expansion, sidebar])
+  }, [ready, currentId, settingsOpen, activeView, revealing, list, attentionOn, sidebar])
   // Esc 清空多选；侧栏常驻挂载，不在首页聊天上下文或有菜单/弹窗优先消费 Esc 时不清空。
-  const selecting = selection.size > 0
   useEffect(() => {
     if (!selecting) return
     const onKey = (event: KeyboardEvent) => {
@@ -646,449 +463,6 @@ export const Sidebar = memo(function Sidebar({
     return () => window.removeEventListener('keydown', onKey)
   }, [selecting, sidebar, shell, app])
 
-  const limitOf = (key: string, initial: number) => expansion.limits[key] ?? initial
-  const expand = (key: string, initial: number) => (container: HTMLElement | null) => {
-    void withListResize(container, () => sidebar.loadMore(key, initial))
-  }
-  const row = (
-    session: Session,
-    options: {
-      topLevel?: boolean
-      secondary?: string
-      tag?: boolean
-      dragHandleProps?: SidebarDragHandleProps
-    } = {}
-  ) => {
-    const state = stateOf(session.id)
-    return (
-      <SessionRow
-        key={session.id}
-        app={app}
-        shell={shell}
-        id={session.id}
-        topLevel={options.topLevel ?? true}
-        status={state.status}
-        fallbackStatus={state.fallbackStatus}
-        offline={state.offline}
-        selected={selection.has(session.id)}
-        device={options.tag === false ? undefined : session.device}
-        secondary={options.secondary}
-        dragHandleProps={options.dragHandleProps}
-      />
-    )
-  }
-  /** 平铺的一批会话，超过 `initial` 条时分页；`infinite` 为真且支持 IntersectionObserver 时触底自动加载（对齐 Codex）。 */
-  const paged = (
-    key: string,
-    items: readonly Session[],
-    initial: number,
-    options: { topLevel?: boolean; tag?: boolean; secondaryOf?: (session: Session) => string | undefined } = {},
-    infinite = false
-  ) => {
-    const limit = limitOf(key, initial)
-    const visible = visibleSlice(items, limit, currentId ? (s) => s.id === currentId : undefined)
-    const hasMore = visible.length < items.length
-    return (
-      <div data-paged-list className="flex flex-col gap-px">
-        {visible.map((session) =>
-          row(session, { topLevel: options.topLevel, tag: options.tag, secondary: options.secondaryOf?.(session) })
-        )}
-        {hasMore &&
-          (infinite && typeof IntersectionObserver !== 'undefined' ? (
-            <InfiniteSentinel root={listViewport} count={visible.length} onMore={() => sidebar.loadMore(key, initial)} />
-          ) : (
-            <Pager onClick={expand(key, initial)} />
-          ))}
-      </div>
-    )
-  }
-  const group = (
-    project: Project,
-    inDeviceGroup = false,
-    dragHandleProps?: SidebarDragHandleProps
-  ) => {
-    const projectSessions = unpinnedByProject.get(project.id) ?? EMPTY_SESSIONS
-    const activeInProject =
-      currentId && projectSessions.some((s) => s.id === currentId) ? currentId : null
-    return (
-      <ProjectGroup
-        key={project.id}
-        app={app}
-        shell={shell}
-        project={project}
-        open={!collapsed.has(`project:${project.id}`)}
-        sessions={projectSessions}
-        split={splitByProject ? (splitByProject.get(project.id) ?? null) : null}
-        expansion={expansion}
-        states={states}
-        selection={effectiveSelection}
-        currentId={activeInProject}
-        device={inDeviceGroup ? undefined : project.device}
-        offline={!online(project.device)}
-        dragHandleProps={dragHandleProps}
-      />
-    )
-  }
-  const summary = (items: readonly Session[]) => aggregate(items.map((s) => stateOf(s.id)))
-  // 「项目」只显示前 PROJECT_PAGE_SIZE 个；截断之外的项目，含当前会话或有待处理、未读、运行中会话的照常显示
-  const important = (project: Project) =>
-    (unpinnedByProject.get(project.id) ?? EMPTY_SESSIONS).some((s) => {
-      const state = stateOf(s.id)
-      return s.id === currentId || (!state.offline && state.status !== 'idle')
-    })
-
-  const handlePinnedReorder = useCallback(
-    (activeKey: string, overKey: string) => {
-      sidebar.reorderPinned(pinnedKeys, activeKey as PinnedItemKey, overKey as PinnedItemKey)
-    },
-    [pinnedKeys, sidebar]
-  )
-  const renderPinnedOverlay = useCallback(
-    (activeKey: string) => {
-      const item = pinnedItemByKey.get(activeKey as PinnedItemKey)
-      if (!item) return null
-      if (item.kind === 'session') {
-        return <SessionDragOverlay title={item.session.title} device={item.session.device} />
-      }
-      return (
-        <ProjectDragOverlay
-          name={item.project.name}
-          open={!collapsed.has(`project:${item.project.id}`)}
-          device={item.project.device}
-        />
-      )
-    },
-    [collapsed, pinnedItemByKey]
-  )
-  const renderSortableProjects = (
-    visibleProjects: readonly Project[],
-    allDeviceProjects: readonly Project[],
-    options: { inDeviceGroup?: boolean; sortable: boolean; segmentKey: string }
-  ) => {
-    const inDeviceGroup = !!options.inDeviceGroup
-    if (!options.sortable || selecting || visibleProjects.length <= 1) {
-      return (
-        <Fragment key={options.segmentKey}>
-          {visibleProjects.map((project) => group(project, inDeviceGroup))}
-        </Fragment>
-      )
-    }
-    const visibleIds = visibleProjects.map((p) => p.id)
-    const allIds = allDeviceProjects.map((p) => p.id)
-    return (
-      <SidebarSortableList
-        key={options.segmentKey}
-        items={visibleIds}
-        disabled={selecting}
-        onReorder={(activeId, overId) => {
-          const { changed, beforeProjectId } = resolveProjectInsertBefore(allIds, visibleIds, activeId, overId)
-          if (changed) void sidebar.reorderProject(activeId, beforeProjectId)
-        }}
-        renderOverlay={(activeId) => {
-          const project = projectById.get(activeId)
-          if (!project) return null
-          return (
-            <ProjectDragOverlay
-              name={project.name}
-              open={!collapsed.has(`project:${project.id}`)}
-              device={inDeviceGroup ? undefined : project.device}
-            />
-          )
-        }}
-      >
-        {visibleProjects.map((project) => (
-          <SidebarSortableItem key={project.id} id={project.id} disabled={selecting}>
-            {({ dragHandleProps }) => group(project, inDeviceGroup, dragHandleProps)}
-          </SidebarSortableItem>
-        ))}
-      </SidebarSortableList>
-    )
-  }
-
-  const pinnedSection = pinnedItems.length > 0 && (
-    <Section
-      shell={shell}
-      section="pinned"
-      label={t('sidebar.pinned')}
-      aggregate={summary([...pinned, ...unpinned.filter((s) => !!s.projectId && pinnedProjectIds.has(s.projectId))])}
-    >
-      <SidebarSortableList
-        items={pinnedKeys}
-        disabled={selecting}
-        onReorder={handlePinnedReorder}
-        renderOverlay={renderPinnedOverlay}
-      >
-        {pinnedItems.map((item) => (
-          <SidebarSortableItem key={item.key} id={item.key} disabled={selecting}>
-            {({ dragHandleProps }) =>
-              item.kind === 'session'
-                ? row(item.session, { dragHandleProps })
-                : group(item.project, false, dragHandleProps)
-            }
-          </SidebarSortableItem>
-        ))}
-      </SidebarSortableList>
-    </Section>
-  )
-  const newChatAction = (
-    <Tip label={t('sidebar.newChat')}>
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        className="pointer-events-none shrink-0 opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
-        aria-label={t('sidebar.newChat')}
-        onClick={(event) => {
-          event.stopPropagation()
-          // 「对话」分组只承载无项目会话，显式传 null，不继承当前项目。
-          sidebar.newChat(null)
-        }}
-      >
-        <IconEdit className="size-3.5" />
-      </Button>
-    </Tip>
-  )
-  const prioritySecondary = (session: Session) => projectNameOf(session) || t('sidebar.chats')
-
-  let body: ReactNode
-  if (attentionOn) {
-    // 「需要处理」视图（对齐 Codex Priority 视图）：需要处理 → 置顶 → 今天 → 昨天 → 具体星期几 → 更早；分区头粘顶，行带副行上下文。
-    const attentionList = sessions
-      .filter((s) => {
-        const state = stateOf(s.id)
-        return !state.offline && (belongsToAttention(state.status) || kept.has(s.id))
-      })
-      .sort((a, b) => attentionRank(stateOf(a.id).status) - attentionRank(stateOf(b.id).status) || b.updatedAt - a.updatedAt)
-    const shown = new Set(attentionList.map((s) => s.id))
-    const pinnedRest = orderPinnedSessions(
-      pinnedOrder,
-      sessions.filter((s) => s.pinned && !shown.has(s.id))
-    )
-    for (const s of pinnedRest) shown.add(s.id)
-    const dayGroups = groupByDay([...sessions].filter((s) => !shown.has(s.id)).sort((a, b) => b.updatedAt - a.updatedAt))
-    const clearable = attentionList.some((s) => !belongsToAttention(stateOf(s.id).status))
-    const dayLabel = (entry: (typeof dayGroups)[number]) =>
-      entry.kind === 'today'
-        ? t('time.today')
-        : entry.kind === 'yesterday'
-          ? t('time.yesterday')
-          : entry.kind === 'weekday'
-            ? d(entry.dayStart, { weekday: 'long' })
-            : t('time.earlier')
-    body = (
-      <>
-        <AttentionKeeper shell={shell} ids={attentionList.map((s) => s.id)} />
-        <Section
-          shell={shell}
-          section="attention"
-          label={t('sidebar.attention.section')}
-          aggregate={summary(attentionList)}
-          sticky
-          collapsible={false}
-          action={
-            clearable && (
-              <button
-                type="button"
-                className="focus-ring shrink-0 rounded-md text-xs font-normal text-primary hover:underline"
-                onClick={sidebar.clearRead}
-              >
-                {t('sidebar.attention.clearRead')}
-              </button>
-            )
-          }
-        >
-          {attentionList.length ? (
-            <div className="flex flex-col gap-px">
-              {attentionList.map((s) => row(s, { secondary: prioritySecondary(s) }))}
-            </div>
-          ) : (
-            <Empty>{t('sidebar.attention.empty')}</Empty>
-          )}
-        </Section>
-        {pinnedRest.length > 0 && (
-          <Section shell={shell} section="pinned" label={t('sidebar.pinned')} sticky>
-            <div className="flex flex-col gap-px">
-              {pinnedRest.map((s) => row(s, { secondary: prioritySecondary(s) }))}
-            </div>
-          </Section>
-        )}
-        {dayGroups.map((entry, index) => (
-          <Section
-            key={entry.key}
-            shell={shell}
-            section={entry.key}
-            label={dayLabel(entry)}
-            sticky
-            collapsible={false}
-          >
-            {entry.kind === 'earlier' ? (
-              paged(
-                'attention:earlier',
-                entry.items,
-                SECTION_PAGE_SIZE,
-                { secondaryOf: prioritySecondary },
-                index === dayGroups.length - 1
-              )
-            ) : (
-              <div className="flex flex-col gap-px">
-                {entry.items.map((s) => row(s, { secondary: prioritySecondary(s) }))}
-              </div>
-            )}
-          </Section>
-        ))}
-      </>
-    )
-  } else if (mode === 'list') {
-    // 单一列表（对齐 Codex list 模式）：隐藏项目区，直接呈「置顶 → 最近对话」平铺列表，触底自动加载。
-    const recent = recentSessions(unpinned, projects)
-    body = (
-      <>
-        {pinnedSection}
-        <Section
-          shell={shell}
-          section="chats"
-          label={t('sidebar.recentChats')}
-          aggregate={summary(recent)}
-          action={
-            <div className="flex shrink-0 items-center gap-1">
-              <OrganizeMenu shell={shell} hasDevices={devices.length > 0} onViewArchived={() => app.sessionOperations.revealArchived()} />
-              {newChatAction}
-            </div>
-          }
-        >
-          {recent.length ? paged('list:chats', recent, SECTION_PAGE_SIZE, {}, true) : <Empty>{t('sidebar.noChats')}</Empty>}
-        </Section>
-      </>
-    )
-  } else if (mode === 'device') {
-    const localProjects = normalProjects.filter((p) => !onRemoteDevice(p)),
-      localProjectIds = new Set(localProjects.map((p) => p.id)),
-      localLoose = loose.filter((s) => !onRemoteDevice(s))
-    body = (
-      <>
-        {pinnedSection}
-        <Section
-          shell={shell}
-          section="device:local"
-          label={t('sidebar.thisComputer')}
-          aggregate={summary(unpinned.filter((s) => !onRemoteDevice(s) && (!s.projectId || localProjectIds.has(s.projectId))))}
-          action={
-            <div className="flex shrink-0 items-center gap-1">
-              <OrganizeMenu shell={shell} hasDevices={devices.length > 0} onViewArchived={() => app.sessionOperations.revealArchived()} />
-              <CreateProjectMenu shell={shell} />
-              {newChatAction}
-            </div>
-          }
-        >
-          {localProjects.length || localLoose.length ? (
-            <div className="flex flex-col gap-px">
-              {renderSortableProjects(localProjects, localProjects, {
-                inDeviceGroup: true,
-                sortable: true,
-                segmentKey: 'device:local'
-              })}
-              {paged('device:local', localLoose, SECTION_PAGE_SIZE, { tag: false })}
-            </div>
-          ) : (
-            <Empty>{t('sidebar.noChats')}</Empty>
-          )}
-        </Section>
-        {devices.map((device) => {
-          const deviceProjects = normalProjects.filter((p) => p.device === device.serverId)
-          const deviceProjectIds = new Set(deviceProjects.map((p) => p.id))
-          const deviceSessions = unpinned.filter((s) => s.device === device.serverId)
-          const deviceLoose = deviceSessions.filter((s) => !s.projectId)
-          return (
-            <DeviceSection
-              key={device.serverId}
-              app={app}
-              shell={shell}
-              device={device}
-              projects={deviceProjects}
-              hasSessions={deviceSessions.length > 0}
-              aggregate={summary(deviceSessions.filter((s) => !s.projectId || deviceProjectIds.has(s.projectId)))}
-            >
-              {renderSortableProjects(deviceProjects, deviceProjects, {
-                inDeviceGroup: true,
-                sortable: online(device.serverId),
-                segmentKey: `device:${device.serverId}`
-              })}
-              {deviceLoose.length > 0 &&
-                paged(`device:${device.serverId}`, deviceLoose, SECTION_PAGE_SIZE, { tag: false })}
-            </DeviceSection>
-          )
-        })}
-      </>
-    )
-  } else {
-    // 按项目：本机与远程设备的项目同列（本机在前），「对话」放全部无项目的会话；组织菜单挂在分区头（对齐 Codex）。
-    const filteredProjects = normalProjects.filter((p, index) => index < PROJECT_PAGE_SIZE || important(p))
-    const limited = expansion.allProjects || normalProjects.length - filteredProjects.length <= 1 ? normalProjects : filteredProjects
-    // 宿主项目顺序按设备独立维护（workspace.insertBefore），因此按设备分段支持同设备项目互拖，离线设备禁止拖拽。
-    const projectSegments: { key: string; device: string | undefined; projects: Project[] }[] = []
-    for (const project of limited) {
-      const last = projectSegments[projectSegments.length - 1]
-      if (last && last.device === project.device) last.projects.push(project)
-      else projectSegments.push({ key: `projects:${project.device ?? 'local'}`, device: project.device, projects: [project] })
-    }
-    body = (
-      <>
-        {pinnedSection}
-        <Section
-          shell={shell}
-          section="projects"
-          label={t('sidebar.projects')}
-          aggregate={summary(unpinned.filter((s) => !!s.projectId && normalProjectIds.has(s.projectId)))}
-          action={
-            <div className="flex shrink-0 items-center gap-1">
-              <OrganizeMenu
-                shell={shell}
-                hasDevices={devices.length > 0}
-                onViewArchived={() => app.sessionOperations.revealArchived()}
-              />
-              <CreateProjectMenu shell={shell} />
-            </div>
-          }
-        >
-          <div data-paged-list className="flex flex-col gap-px">
-            {projectSegments.map((segment) =>
-              renderSortableProjects(
-                segment.projects,
-                normalProjects.filter((p) => p.device === segment.device),
-                {
-                  sortable: online(segment.device),
-                  segmentKey: segment.key
-                }
-              )
-            )}
-            {limited.length < normalProjects.length && (
-              <Pager
-                onClick={(container) => {
-                  void withListResize(container, sidebar.showAllProjects)
-                }}
-              />
-            )}
-          </div>
-          {!normalProjects.length && <Empty>{t('sidebar.noProjects')}</Empty>}
-        </Section>
-        <Section
-          shell={shell}
-          section="chats"
-          label={t('sidebar.chats')}
-          aggregate={summary(loose)}
-          action={
-            <div className="flex shrink-0 items-center gap-1">
-              <OrganizeMenu shell={shell} hasDevices={devices.length > 0} onViewArchived={() => app.sessionOperations.revealArchived()} />
-              {newChatAction}
-            </div>
-          }
-        >
-          {loose.length ? paged('chats', loose, SECTION_PAGE_SIZE, {}, true) : <Empty>{t('sidebar.noStandaloneChats')}</Empty>}
-        </Section>
-      </>
-    )
-  }
-
-  const selected = sessions.filter((s) => selection.has(s.id))
   // 等配对的设备：底部出现「N 台设备等待配对」，是关掉配对对话框后找回验证码的入口。点击重新打开对话框，
   // 并把列表定位到那台设备（切到「按设备」、展开它的组），关掉对话框后组里第一行就是验证码。
   const waiting = devices.filter((device) => device.status.kind === 'pairing')
@@ -1096,10 +470,6 @@ export const Sidebar = memo(function Sidebar({
     sidebar.revealDevice(serverId)
     sidebar.openPairing(serverId)
   }
-  const attentionCount = sessions.filter((s) => {
-    const state = stateOf(s.id)
-    return !state.offline && countsForAttention(state.status)
-  }).length
   return (
     <aside
       data-sidebar="sidebar"
@@ -1121,7 +491,7 @@ export const Sidebar = memo(function Sidebar({
             )}
           </div>
           <div className="flex shrink-0 items-center gap-0.5">
-            <AttentionToggle shell={shell} count={attentionCount} />
+            <AttentionToggle shell={shell} count={list.attentionCount} />
             <Tip label={t('sidebar.search')} side="bottom">
               <IconButton className="window-no-drag" aria-label={t('sidebar.search')} onClick={sidebar.openSearch}>
                 <IconSearch />
@@ -1177,7 +547,11 @@ export const Sidebar = memo(function Sidebar({
                 渐隐只落在留白上，不会把最后一行的底部淡成白色。 */}
             <div className={`pl-1 pr-2 ${contextPane ? 'pt-1' : 'pt-2'} pb-5 text-base leading-5`}>
               {ready ? (
-                <div className="flex flex-col gap-4">{body}</div>
+                <div className="flex flex-col gap-4">
+                  {list.sections.map((section) => (
+                    <SectionView key={section.key} app={app} shell={shell} section={section} viewport={listViewport} />
+                  ))}
+                </div>
               ) : (
                 <div aria-busy="true" className="space-y-2 p-1">
                   {[0, 1, 2].map((index) => (
@@ -1189,9 +563,7 @@ export const Sidebar = memo(function Sidebar({
           </ScrollArea>
         </div>
       </div>
-      {selected.length >= 2 && (
-        <BatchBar shell={shell} ids={selected.map((s) => s.id)} allPinned={selected.every((s) => s.pinned)} />
-      )}
+      <SelectionBar app={app} shell={shell} />
       {/* 远程设备的入口在底部常驻栏的设备入口。只在有设备等配对时，侧栏底部、滚动区之外固定一行
           「N 台设备等待配对」，关掉配对对话框后从这里找回验证码；上方列表底部常驻的淡出遮罩已把它与列表分开，不另画分隔线。
           读不出加过的设备时也在这里说一声并给重试：这时侧栏没有设备组，不说的话像是设备都没了。 */}
@@ -1225,9 +597,210 @@ export const Sidebar = memo(function Sidebar({
     </aside>
   )
 })
+const NO_IDS: readonly string[] = Object.freeze([])
+/** 多选两条及以上时的批量栏；选中后又从列表里消失的会话不算。 */
+function SelectionBar({ app, shell }: { app: ReactApplication; shell: ReactShell }) {
+  const selection = useStore(shell.sidebar.store, (state) => state.selection)
+  const ids = useStore(app.workspace.store, useShallow((state) =>
+    selection.size < 2 ? NO_IDS : app.workspace.visibleIds(state.sessions, state.sessionIds).filter((id) => selection.has(id))
+  ))
+  const allPinned = useStore(app.workspace.store, (state) => ids.every((id) => state.sessions.get(id)?.pinned))
+  return ids.length < 2 ? null : <BatchBar shell={shell} ids={ids} allPinned={allPinned} />
+}
+
+/** 普通分区的标题、空状态与行尾操作。「置顶」没有内容时整个不出现，行尾也没有操作。 */
+const PLAIN_SECTIONS: Record<
+  'pinned' | 'projects' | 'chats' | 'recent' | 'local',
+  { label: string; empty?: string; actions?: { newProject?: boolean; newChat?: boolean } }
+> = {
+  pinned: { label: 'sidebar.pinned' },
+  projects: { label: 'sidebar.projects', empty: 'sidebar.noProjects', actions: { newProject: true } },
+  chats: { label: 'sidebar.chats', empty: 'sidebar.noStandaloneChats', actions: { newChat: true } },
+  recent: { label: 'sidebar.recentChats', empty: 'sidebar.noChats', actions: { newChat: true } },
+  local: { label: 'sidebar.thisComputer', empty: 'sidebar.noChats', actions: { newProject: true, newChat: true } }
+}
+
+/** 一个分区：标题、行尾操作与空状态按种类定，里面的行都由 {@link SectionBody} 画。 */
+function SectionView({
+  app,
+  shell,
+  section,
+  viewport
+}: {
+  app: ReactApplication
+  shell: ReactShell
+  section: SidebarSection
+  viewport: { current: HTMLElement | null }
+}) {
+  const { t, d } = useCoreMessages()
+  const body = (empty?: string) => (
+    <SectionBody app={app} shell={shell} section={section} viewport={viewport} empty={empty && t(empty)} />
+  )
+  if (section.type === 'device')
+    return (
+      <DeviceSection app={app} shell={shell} section={section}>
+        {body()}
+      </DeviceSection>
+    )
+  if (section.type === 'day')
+    return (
+      <Section
+        shell={shell}
+        section={section}
+        label={section.day === 'weekday' ? d(section.dayStart, { weekday: 'long' }) : t(`time.${section.day}`)}
+      >
+        {body()}
+      </Section>
+    )
+  if (section.type === 'attention')
+    return (
+      <Section
+        shell={shell}
+        section={section}
+        label={t('sidebar.attention.section')}
+        action={
+          section.clearable && (
+            <button
+              type="button"
+              className="focus-ring shrink-0 rounded-md text-xs font-normal text-primary hover:underline"
+              onClick={shell.sidebar.clearRead}
+            >
+              {t('sidebar.attention.clearRead')}
+            </button>
+          )
+        }
+      >
+        <AttentionKeeper shell={shell} section={section} />
+        {body('sidebar.attention.empty')}
+      </Section>
+    )
+  const { label, empty, actions } = PLAIN_SECTIONS[section.type]
+  return (
+    <Section shell={shell} section={section} label={t(label)} action={actions && <SectionActions app={app} shell={shell} {...actions} />}>
+      {body(empty)}
+    </Section>
+  )
+}
+
+/** 分区头行尾的操作：组织方式菜单，按需加「新项目」「新对话」。 */
+function SectionActions({
+  app,
+  shell,
+  newProject = false,
+  newChat = false
+}: {
+  app: ReactApplication
+  shell: ReactShell
+  newProject?: boolean
+  newChat?: boolean
+}) {
+  const { t } = useCoreMessages()
+  const hasDevices = useRemoteDevicesState(app, (state) => state.devices.length > 0)
+  return (
+    <div className="flex shrink-0 items-center gap-1">
+      <OrganizeMenu shell={shell} hasDevices={hasDevices} onViewArchived={() => app.sessionOperations.revealArchived()} />
+      {newProject && <CreateProjectMenu shell={shell} />}
+      {newChat && (
+        <Tip label={t('sidebar.newChat')}>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            className="pointer-events-none shrink-0 opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
+            aria-label={t('sidebar.newChat')}
+            onClick={(event) => {
+              event.stopPropagation()
+              // 分区里的「新对话」不归项目，显式传 null，不继承当前项目。
+              shell.sidebar.newChat(null)
+            }}
+          >
+            <IconEdit className="size-3.5" />
+          </Button>
+        </Tip>
+      )}
+    </div>
+  )
+}
+
+function SectionBody({
+  app,
+  shell,
+  section,
+  viewport,
+  empty
+}: {
+  app: ReactApplication
+  shell: ReactShell
+  section: SidebarSection
+  viewport: { current: HTMLElement | null }
+  empty?: string
+}) {
+  if (!section.blocks.length) return empty ? <Empty>{empty}</Empty> : null
+  return (
+    <div data-paged-list className="flex flex-col gap-px">
+      {section.blocks.map((block) => (
+        <BlockRows key={block.key} app={app} shell={shell} block={block} />
+      ))}
+      {section.more && <More shell={shell} more={section.more} viewport={viewport} />}
+    </div>
+  )
+}
+
+/** 分区里连续的一段行；段内能互相换位置的外面包一层拖拽容器，多选时停用。 */
+function BlockRows({ app, shell, block }: { app: ReactApplication; shell: ReactShell; block: SidebarBlock }) {
+  const selecting = useStore(shell.sidebar.store, (state) => state.selection.size > 0)
+  const { entries, sort } = block
+  // 只有一行时没有可换的位置
+  const fixed = selecting || entries.length < 2
+  const view = (entry: SidebarBlock['entries'][number], dragHandleProps?: SidebarDragHandleProps) =>
+    entry.kind === 'project' ? (
+      <ProjectGroup key={entry.key} app={app} shell={shell} entry={entry} dragHandleProps={dragHandleProps} />
+    ) : (
+      <SessionRow
+        key={entry.key}
+        app={app}
+        shell={shell}
+        id={entry.id}
+        {...entry.state}
+        device={entry.device}
+        projectName={entry.projectName}
+        dragHandleProps={dragHandleProps}
+      />
+    )
+  if (!sort) return <>{entries.map((entry) => view(entry))}</>
+  const keys = entries.map((entry) => entry.key)
+  return (
+    <SidebarSortableList
+      items={keys}
+      disabled={fixed}
+      onReorder={(active, over) => {
+        if (sort === 'pinned') shell.sidebar.reorderPinned(keys, active as PinnedItemKey, over as PinnedItemKey)
+        else {
+          const idOf = (key: string) => key.slice('project:'.length)
+          void shell.sidebar.reorderProject(keys.map(idOf), idOf(active), idOf(over))
+        }
+      }}
+      renderOverlay={(active) => {
+        const entry = entries.find((entry) => entry.key === active)
+        if (!entry) return null
+        return entry.kind === 'project' ? (
+          <ProjectDragOverlay name={entry.project.name} open={entry.open} device={entry.device} />
+        ) : (
+          <SessionDragOverlay title={app.workspace.getSession(entry.id)?.title ?? ''} device={entry.device} />
+        )
+      }}
+    >
+      {entries.map((entry) => (
+        <SidebarSortableItem key={entry.key} id={entry.key} disabled={fixed}>
+          {({ dragHandleProps }) => view(entry, dragHandleProps)}
+        </SidebarSortableItem>
+      ))}
+    </SidebarSortableList>
+  )
+}
+
 /** 把「需要处理」分区此刻显示的会话记下来，读过后仍留在分区里（见 sidebar store 的 attentionKept）。 */
-function AttentionKeeper({ shell, ids }: { shell: ReactShell; ids: readonly string[] }) {
-  const key = ids.join('\n')
+function AttentionKeeper({ shell, section }: { shell: ReactShell; section: SidebarSection }) {
+  const key = section.blocks.flatMap((block) => block.entries.flatMap((entry) => (entry.kind === 'session' ? [entry.id] : []))).join('\n')
   useEffect(() => {
     shell.sidebar.keepAttention(key ? key.split('\n') : [])
   }, [shell, key])
@@ -1241,30 +814,26 @@ function AttentionKeeper({ shell, ids }: { shell: ReactShell; ids: readonly stri
 function DeviceSection({
   app,
   shell,
-  device,
-  projects,
-  hasSessions,
-  aggregate: summary,
+  section,
   children
 }: {
   app: ReactApplication
   shell: ReactShell
-  device: RemoteDeviceState
-  projects: readonly Project[]
-  hasSessions: boolean
-  aggregate: Aggregate
+  section: Extract<SidebarSection, { type: 'device' }>
   children: ReactNode
 }) {
   const { t } = useCoreMessages(),
     [menu, setMenu] = useState(false)
+  const device = useRemoteDevicesState(app, (state) => state.devices.find(({ serverId }) => serverId === section.serverId))
   const name = useDeviceName(device)
-  const ready = device.status.kind === 'ready'
-  const empty = !projects.length && !hasSessions
+  if (!device) return null
+  const ready = device.status.kind === 'ready',
+    { empty } = section
   const reveal = `pointer-events-none opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100`
   return (
     <Section
       shell={shell}
-      section={`device:${device.serverId}`}
+      section={section}
       label={name}
       icon={
         <Tip label={t(deviceHealthKey(deviceHealth(device.status)))}>
@@ -1273,7 +842,6 @@ function DeviceSection({
           </span>
         </Tip>
       }
-      aggregate={summary}
       action={
         <div className="flex shrink-0 items-center gap-1">
           <DropdownMenu open={menu} onOpenChange={setMenu}>
@@ -1335,7 +903,7 @@ function DeviceSection({
           {t('sidebar.remoteDevices.offlineCached')}
         </div>
       )}
-      {!empty && <div className="flex flex-col gap-px">{children}</div>}
+      {children}
       {ready && empty && <Empty>{t('sidebar.remoteDevices.empty')}</Empty>}
     </Section>
   )
@@ -1380,6 +948,24 @@ export function CreateProjectMenu({ shell, target }: { shell: ReactShell; target
   )
 }
 /** 分批列表的「展开显示」：只画纯文字，字号、颜色与缩进挂在行上。回调拿到所在的列表容器，给高度动画用。 */
+/** 一批后面的「展开显示」。滚动区末尾的批次滚到附近自动加载（对齐 Codex），不支持 IntersectionObserver 时仍是按钮。 */
+function More({
+  shell,
+  more,
+  viewport,
+  nested
+}: {
+  shell: ReactShell
+  more: SidebarMore
+  viewport?: { current: HTMLElement | null }
+  nested?: boolean
+}) {
+  const showMore = () => shell.sidebar.showMore(more)
+  if (viewport && more.kind === 'sessions' && more.auto && typeof IntersectionObserver !== 'undefined')
+    return <InfiniteSentinel root={viewport} count={more.shown} onMore={showMore} />
+  return <Pager nested={nested} onClick={(container) => void withListResize(container, showMore)} />
+}
+
 function Pager({ onClick, nested = false }: { onClick(container: HTMLElement | null): void; nested?: boolean }) {
   const { t } = useCoreMessages()
   return (
@@ -1397,57 +983,20 @@ function Pager({ onClick, nested = false }: { onClick(container: HTMLElement | n
   )
 }
 
-const ProjectGroup = memo(function ProjectGroup({
+function ProjectGroup({
   app,
   shell,
-  project,
-  open,
-  sessions,
-  split,
-  expansion,
-  states,
-  selection,
-  currentId,
-  device,
-  offline,
+  entry,
   dragHandleProps
 }: {
   app: ReactApplication
   shell: ReactShell
-  project: Project
-  open: boolean
-  sessions: readonly Session[]
-  split: ReturnType<typeof splitGroups> | null
-  expansion: SidebarExpansion
-  states: ReadonlyMap<string, SessionState>
-  selection: ReadonlySet<string>
-  currentId: string | null
-  /** 项目离开了它的设备组时的设备名（设备标）。 */
-  device?: string
-  /** 项目所在的远程设备没连上。 */
-  offline: boolean
+  entry: ProjectEntry
   dragHandleProps?: SidebarDragHandleProps
 }) {
   const { t } = useCoreMessages()
-  const stateOf = (id: string) => states.get(id) ?? IDLE_STATE
-  const row = (session: Session) => {
-    const state = stateOf(session.id)
-    return (
-      <SessionRow
-        key={session.id}
-        app={app}
-        shell={shell}
-        id={session.id}
-        status={state.status}
-        fallbackStatus={state.fallbackStatus}
-        offline={state.offline}
-        selected={selection.has(session.id)}
-      />
-    )
-  }
-  const looseItems = split ? split.loose : sessions
-  const pageKey = `project:${project.id}`
-  const visibleLoose = visibleSlice(looseItems, expansion.limits[pageKey] ?? PROJECT_PAGE_SIZE, currentId ? (s) => s.id === currentId : undefined)
+  const { project, open, entries, more } = entry
+  const row = ({ id, state }: SessionEntry) => <SessionRow key={id} app={app} shell={shell} id={id} nested {...state} />
   return (
     <div data-project-group={project.id}>
       <ProjectRow
@@ -1455,38 +1004,19 @@ const ProjectGroup = memo(function ProjectGroup({
         shell={shell}
         project={project}
         open={open}
-        device={device}
-        offline={offline}
-        aggregate={open ? null : aggregate(sessions.map((s) => stateOf(s.id)))}
+        device={entry.device}
+        offline={entry.offline}
+        aggregate={open ? null : entry.aggregate}
         dragHandleProps={dragHandleProps}
       />
       {/* 展开区：行间 1px、顶部 1px、底部 8px，把相邻项目隔开 */}
       <Collapse open={open} className="pt-px pb-2">
-        {sessions.length ? (
+        {entries.length ? (
           <div data-paged-list className="flex flex-col gap-px">
-            {split?.groups.map((entry) => {
-              const open = groupOpen(entry, expansion)
-              return (
-                <FeatureGroup
-                  key={entry.key}
-                  source={entry.source}
-                  group={entry.group}
-                  sessions={entry.sessions}
-                  open={open}
-                  onToggle={() => shell.sidebar.setGroupOpen(entry.key, !open)}
-                  row={row}
-                />
-              )
-            })}
-            {visibleLoose.map(row)}
-            {visibleLoose.length < looseItems.length && (
-              <Pager
-                nested
-                onClick={(container) => {
-                  void withListResize(container, () => shell.sidebar.loadMore(pageKey, PROJECT_PAGE_SIZE))
-                }}
-              />
+            {entries.map((item) =>
+              item.kind === 'session' ? row(item) : <FeatureGroup key={item.key} shell={shell} entry={item} row={row} />
             )}
+            {more && <More shell={shell} more={more} nested />}
           </div>
         ) : (
           <Empty nested>{t('sidebar.noChats')}</Empty>
@@ -1494,32 +1024,22 @@ const ProjectGroup = memo(function ProjectGroup({
       </Collapse>
     </div>
   )
-})
-// 注册表由 shell 直接提供，不经全局单例间接读取。
-const shellRegistry = (shell: ReactShell) => shell.features.registry
+}
 /** 组行由功能渲染、只拿到 groupId 与 open；包裹层接点击切换，组行内的操作按钮可 preventDefault 免于切换。 */
-function FeatureGroup({
-  source,
-  group,
-  sessions,
-  open,
-  onToggle,
-  row
-}: Omit<SessionGroup, 'key'> & { open: boolean; onToggle(): void; row(session: Session): ReactNode }) {
-  const Row = source.groups.row
+function FeatureGroup({ shell, entry, row }: { shell: ReactShell; entry: GroupEntry; row(session: SessionEntry): ReactNode }) {
+  const { key, open, groupId, entries } = entry,
+    Row = entry.source.groups.row
   return (
     <div>
       <div
         onClick={(event) => {
-          if (!event.defaultPrevented) onToggle()
+          if (!event.defaultPrevented) shell.sidebar.setGroupOpen(key, !open)
         }}
       >
-        <Row groupId={group.id} open={open} />
+        <Row groupId={groupId} open={open} />
       </div>
       <Collapse open={open}>
-        <div className={`flex flex-col gap-px pt-px ${SIDEBAR_NESTED_INDENT}`}>
-          {sessions.map(row)}
-        </div>
+        <div className={`flex flex-col gap-px pt-px ${SIDEBAR_NESTED_INDENT}`}>{entries.map(row)}</div>
       </Collapse>
     </div>
   )
@@ -1910,35 +1430,34 @@ const ProjectRow = memo(function ProjectRow({
 })
 
 /**
- * 会话行（对齐 Codex）：状态由侧栏统一算好传进来（一行只显示一种，待输入在当前选中行隐藏，定时任务仅空闲时补位，不画工作树图标与悬浮卡）。
+ * 会话行（对齐 Codex）：状态由列表结构给出（一行只显示一种，待输入在当前选中行隐藏，定时任务仅空闲时补位，不画工作树图标与悬浮卡）。
  * 点击打开；当前激活行双击标题重命名；Shift 点击选范围、⌘/Ctrl 点击增减一行；hover 显示置顶与归档，更多操作走右键菜单，多选时右键选中行开批量菜单。
  */
 const SessionRow = memo(function SessionRow({
   app,
   shell,
   id,
-  topLevel = false,
+  nested = false,
   status,
   fallbackStatus,
   offline,
-  selected,
   device,
-  secondary,
+  projectName,
   dragHandleProps
 }: {
   app: ReactApplication
   shell: ReactShell
   id: string
-  topLevel?: boolean
+  /** 列在项目里：标题缩进到项目名下面。 */
+  nested?: boolean
   status: SessionStatus
   fallbackStatus?: SessionStatus
   /** 所在的远程设备没连上：半透明、不显示状态、行内操作不可用、不能被多选。 */
   offline: boolean
-  selected: boolean
-  /** 会话离开了它的设备组时的设备名（设备标）。 */
+  /** 会话离开了它的设备组时，所在设备的 serverId（设备标）。 */
   device?: string
-  /** 「需要处理」视图里的第二行副文本（项目/来源上下文）。 */
-  secondary?: string
+  /** 「需要处理」视图的副行，见 SessionEntry。 */
+  projectName?: string | null
   dragHandleProps?: SidebarDragHandleProps
 }) {
   const { t } = useCoreMessages(),
@@ -1948,6 +1467,8 @@ const SessionRow = memo(function SessionRow({
     wasInactiveOnClick = useRef(false)
   const dragging = useSidebarDragging()
   const sidebar = shell.sidebar
+  const secondary = projectName === undefined ? undefined : projectName || t('sidebar.chats')
+  const selected = useStore(sidebar.store, (state) => state.selection.has(id))
   const isSelected = useStore(app.workspace.store, (state) => state.currentSessionId === id)
   const task = useStore(shell.sidebar.store, (state) =>
     state.tasks.some((task) => task.sessionId === id && task.status === 'active')
@@ -2038,7 +1559,7 @@ const SessionRow = memo(function SessionRow({
             {...dragHandleProps}
           >
             {/* 项目内会话保留空槽维持相对项目标题的缩进；顶层会话直接从 16px 基准线起笔。 */}
-            {!topLevel && (
+            {nested && (
               <span className="flex size-4 shrink-0 items-center justify-center" aria-hidden />
             )}
             <span
