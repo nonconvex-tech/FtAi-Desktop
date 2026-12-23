@@ -11,6 +11,23 @@ export function isAbsoluteFilePath(path: string): boolean {
   return path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path);
 }
 
+/**
+ * 规范化绝对路径（POSIX、Windows 盘符、UNC），统一为 '/' 分隔；非绝对路径返回 null。
+ * `.` 与 `..` 按路径语义折叠，越过根时停在根上，与 path.resolve 一致。
+ */
+export function normalizeAbsolutePath(path: string): string | null {
+  const slashed = path.replace(/\\/g, "/");
+  const prefix = /^(?:[A-Za-z]:\/|\/+)/.exec(slashed)?.[0];
+  if (!prefix) return null;
+  const parts: string[] = [];
+  for (const part of slashed.slice(prefix.length).split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") parts.pop();
+    else parts.push(part);
+  }
+  return prefix + parts.join("/");
+}
+
 function comparablePath(path: string): string {
   const normalized = trimTrailingSlash(normalizeSlashes(path));
   return /^[A-Za-z]:\//.test(normalized) ? normalized.toLowerCase() : normalized;

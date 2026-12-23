@@ -59,6 +59,7 @@ import {
   displayFileName,
   displayFilePath,
   isFilePathOutsideRoots,
+  normalizeAbsolutePath,
 } from "@/lib/path-display";
 import { isDocumentPreviewPath } from "@/lib/document-preview";
 import { isCsvPreviewPath } from "@/lib/csv";
@@ -130,6 +131,11 @@ const POSITION_CHOICES: { value: TreeSidebarPosition; labelKey: string }[] = [
   { value: "left", labelKey: "sidePanel.fileTree.positionLeft" },
   { value: "right", labelKey: "sidePanel.fileTree.positionRight" },
 ];
+
+/** 文件树的条目一律是 '/' 写法；会话目录与对话里点开的文件在 Windows 上带反斜杠，交给文件树前先统一，否则定位和选中对不上。 */
+function treePath(path: string) {
+  return normalizeAbsolutePath(path) ?? path;
+}
 
 /** 面包屑：工作区内从工作区目录名开始，工作区外展示完整路径；最后一段是文件名。 */
 function fileBreadcrumbs(path: string, cwd?: string) {
@@ -412,14 +418,14 @@ export const FilePanel = memo(function FilePanel({
   const treeSidebar = cwd ? (
     <FileTreeSidebar
       key={cwd}
-      cwd={cwd}
+      cwd={treePath(cwd)}
       open={treeOpen}
       position={treePosition}
-      selected={tab.path}
+      selected={treePath(tab.path)}
       visible={visible}
       searchRequest={treeSearchRequest}
       onSelect={handleSelect}
-      highlight={highlight ?? tab.path}
+      highlight={highlight ?? treePath(tab.path)}
       onHighlight={setHighlight}
       onCopyPath={copyFilePath}
       onRevealPath={revealFilePath}
@@ -1894,7 +1900,7 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
                                 )}
                               </TreeRow>
                             </ContextMenuTrigger>
-                            <ContextMenuContent className="w-44">
+                            <ContextMenuContent>
                               {entry.isDir && (
                                 <>
                                   <ContextMenuItem
@@ -1985,7 +1991,7 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
               {rowTooltip.tooltip}
             </div>
           </ContextMenuTrigger>
-          <ContextMenuContent className="w-44">
+          <ContextMenuContent>
             <ContextMenuItem onSelect={() => void startCreate("newFile", cwd, 0)}>
               <IconFilePlus />
               {t("sidePanel.fileTree.newFile")}

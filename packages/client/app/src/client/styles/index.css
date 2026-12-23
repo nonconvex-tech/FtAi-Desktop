@@ -654,7 +654,7 @@ html.platform-non-macos .app-shell-page-main {
     @apply border-border outline-ring/50;
     /* 滚动条统一在这里决定，容器不用各自加类：默认看不见，指针进入该区域才显出 thumb。
        必须写在 * 上：scrollbar-color 会继承，只写在 :root 时，指针停在父级也会让没被指向的兄弟滚动区显形。
-       Chromium 有 scrollbar-color 或 scrollbar-width 时不认 ::-webkit-scrollbar，别再写那套伪元素。 */
+       Chromium 有 scrollbar-color 或 scrollbar-width 时不认 ::-webkit-scrollbar，macOS 上别写那套伪元素；其他平台见下方。 */
     scrollbar-width: thin;
     scrollbar-color: transparent transparent;
   }
@@ -663,6 +663,28 @@ html.platform-non-macos .app-shell-page-main {
      自绘的 thumb（聊天区、ScrollArea、.scrollbar-visible）同用这一个 token。 */
   *:hover {
     scrollbar-color: var(--border-heavy) transparent;
+  }
+  /* Windows 与 Linux 的原生滚动条上下带箭头，标准属性去不掉：把它们还原成 auto，改用 ::-webkit-scrollbar 自绘，
+     显隐规则与颜色同上。轨道占 10px，thumb 靠透明边框收成 6px。 */
+  html.platform-non-macos * {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+  html.platform-non-macos *::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  html.platform-non-macos *::-webkit-scrollbar-track,
+  html.platform-non-macos *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  html.platform-non-macos *::-webkit-scrollbar-thumb {
+    border: 2px solid transparent;
+    border-radius: 9999px;
+    background-clip: content-box;
+  }
+  html.platform-non-macos *:hover::-webkit-scrollbar-thumb {
+    background-color: var(--border-heavy);
   }
   /* 单写一个轴时另一轴会被算成 auto：竖向列表因滚动条占宽横向溢出、横向工具条因亚像素竖向溢出，
      都会冒出第二根滚动条。这里让另一轴不滚动；写在 base 层，同时写两个轴的 utility 仍然优先。 */
