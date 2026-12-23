@@ -13,8 +13,8 @@ import { automationGroups, isTaskModelUnavailable, sharedSessionStatusOwners, sh
 import type { ScheduleCatalogEntry, ScheduleDeliveryRecord, ScheduleHistoryPage } from "@/services/schedule.service";
 import { automationSuggestions, unscheduledAutomationSuggestions, type AutomationSuggestionId } from "@/prompts/automation-suggestions";
 import { createMessages as createCoreMessages } from "@/i18n/core";
-import { sidebarMenuButtonVariants } from "@/components/ui/sidebar/variants";
 import { SidebarHeader } from "../sidebar/SidebarHeader";
+import { SidebarRow } from "../sidebar/SidebarRow";
 import { SidebarSectionButton } from "../sidebar/SidebarSectionTitle";
 import { SettingsGroup } from "../settings/SettingsGroup";
 import { Button } from "../ui/Button";
@@ -184,10 +184,11 @@ function TaskRow({ task, automation, activeId, busy, ownsSharedStatus }: { task:
   const time = messages.d(Date.parse(task.scheduledAt), dateOptions);
   const frequency = scheduleFrequencyLabel(task, messages.locale(), t, systemTimeZone());
   return <div>
-    {/* 展开箭头与「更多」叠在行按钮两端，行按钮占满整行并在悬浮整行时高亮，两端按钮落在高亮框内。 */}
+    {/* 展开箭头与「更多」叠在行按钮两端，行按钮占满整行并在悬浮整行时高亮，两端按钮落在高亮框内。
+        行高是这份列表自己的密度：任务两行、至少 40px，运行记录 28px；其余外观同侧栏行。 */}
     <div className="group/menu-item relative">
       {task.newChatPerRun && <Tooltip><TooltipTrigger asChild><Button type="button" variant="ghost" size="icon-sm" className="absolute inset-y-0 start-0.5 z-10 my-auto" aria-label={t(expanded ? "automations.history.collapse" : "automations.history.expand")} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}><IconChevronRight className={expanded ? "rotate-90" : ""} /></Button></TooltipTrigger><TooltipContent>{t(expanded ? "automations.history.collapse" : "automations.history.expand")}</TooltipContent></Tooltip>}
-      <button type="button" data-sidebar="menu-button" data-active={mainSelected} aria-current={mainSelected || undefined} className={cn(sidebarMenuButtonVariants({ size: "sm" }), "h-auto min-h-10 py-1 pe-8 group-hover/menu-item:bg-sidebar-row-fill group-hover/menu-item:text-sidebar-accent-foreground data-[active=true]:group-hover/menu-item:bg-sidebar-row-fill-strong", task.newChatPerRun && "ps-7")} onClick={() => automation.select(task)}>
+      <SidebarRow active={mainSelected} className={cn("h-auto min-h-10 py-1 pe-8 group-hover/menu-item:bg-sidebar-row-fill group-hover/menu-item:text-sidebar-accent-foreground data-[active=true]:group-hover/menu-item:bg-sidebar-row-fill-strong", task.newChatPerRun && "ps-7")} onClick={() => automation.select(task)}>
         <span className="min-w-0 flex-1"><span className="block truncate font-medium">{task.title}</span><span className={cn("block truncate text-xs", modelUnavailable ? "text-destructive" : "text-muted-foreground")}>
           {/* 模型不可用时明确提示更换模型；否则按状态展示下次运行/暂停/结束。 */}
           {modelUnavailable ? t("automations.modelUnavailable")
@@ -201,7 +202,7 @@ function TaskRow({ task, automation, activeId, busy, ownsSharedStatus }: { task:
           : rowStatus && <span className="flex shrink-0 items-center group-hover/menu-item:hidden">
             <StatusMark status={rowStatus} />
           </span>}
-      </button>
+      </SidebarRow>
       <DropdownMenu>
         {/* 菜单触发器放在外层，保留按钮的 data-state=open，避免 Tooltip 的状态覆盖菜单常显态。 */}
         <Tooltip><DropdownMenuTrigger asChild><TooltipTrigger asChild><Button variant="ghost" size="icon-sm" aria-label={t("automations.actions.more", { name: task.title })} className="absolute inset-y-0 end-1 z-10 my-auto opacity-0 group-hover/menu-item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"><IconDots /></Button></TooltipTrigger></DropdownMenuTrigger><TooltipContent>{t("automations.actions.more", { name: task.title })}</TooltipContent></Tooltip>
@@ -227,9 +228,9 @@ function RunRow({ record, status, selected, open }: { record: ScheduleDeliveryRe
   const time = messages.d(Date.parse(record.deliveredAt), dateOptions);
   // 按钮的 aria-label 会盖住行内状态标的说明，状态并进按钮的名称里。
   const label = status ? t("automations.history.openWithStatus", { time, status: t(status === "unread" ? "sidebar.unreadReply" : `sidebar.status.${status}`) }) : t("automations.history.open", { time });
-  return <button type="button" data-sidebar="menu-button" data-active={selected} aria-current={selected || undefined} aria-label={label} className={sidebarMenuButtonVariants({ size: "sm" })} onClick={open}>
+  return <SidebarRow active={selected} aria-label={label} className="h-7" onClick={open}>
     <span className="min-w-0 flex-1 truncate">{time}</span>{status && <StatusMark status={status} />}
-  </button>;
+  </SidebarRow>;
 }
 
 export const AutomationsView = memo(function AutomationsView({ children }: { children?: ReactNode }) {

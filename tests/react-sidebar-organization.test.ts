@@ -13,6 +13,7 @@ import { ApplicationProvider } from '@/composables/react/useApplication'
 import { TooltipProvider } from '@/components/react/ui/Tooltip'
 import { Sidebar } from '@/components/react/sidebar/Sidebar'
 import { SidebarDialogs } from '@/components/react/sidebar/SidebarDialogs'
+import { visibleSessionIds } from '@/lib/sidebar-list'
 import { applicationFixture, hostSession } from './helpers/react-application'
 
 /**
@@ -92,7 +93,7 @@ async function fixture(options: { projects?: number; loose?: number } = {}) {
 it('session shortcuts step through the visible order, jump to the nth row and to the next chat needing attention', async () => {
   const f = await fixture()
   const current = () => f.app.workspace.store.getState().currentSessionId
-  const order = f.shell.sidebar.store.getState().order
+  const order = visibleSessionIds(f.shell.sidebar.list())
   expect(order[0]).toBe('pin')
   await f.press({ key: '”', code: 'BracketRight', ctrlKey: true, altKey: true })
   expect(current()).toBe(order[1])
