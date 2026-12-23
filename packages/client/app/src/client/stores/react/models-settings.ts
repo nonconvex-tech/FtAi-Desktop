@@ -10,6 +10,7 @@ import type {
   CustomProviderModel,
   ProviderEndpoint,
   ProviderProtocol,
+  ProviderVerbosity,
 } from "@/types/provider";
 import type { NoticeOptions } from "@/types/notice";
 import type { NoticeController } from "./notices";
@@ -36,6 +37,8 @@ export interface ProviderDraftModel {
   contextWindow: string;
   images: boolean;
   reasoning: boolean;
+  /** 回复长度；`auto` 保存时不写。表单不露出时（见 supportsVerbosity）保存也不写。 */
+  verbosity: ProviderVerbosity | "auto";
   /** 走哪个地址的协议，总是表单里某个地址的协议。 */
   api: ProviderProtocol;
   selected: boolean;
@@ -56,11 +59,19 @@ export function providerHeaders(rows: readonly ProviderHeaderRow[]) {
   }
   return headers;
 }
+/** GPT-5 及以后的模型：看 id 的最后一段，去掉 `openai/` 这类前缀与 OpenRouter 别名的 `~`。 */
+function isModernGpt(id: string) {
+  const name = id.trim().toLowerCase();
+  const generation = /^gpt-(\d+)/.exec(
+    name.slice(name.lastIndexOf("/") + 1).replace(/^~/, ""),
+  );
+  return !!generation && Number(generation[1]) >= 5;
+}
 /**
  * 模型在表单里的默认协议：按模型 id 认它原生的协议，服务有这个协议的地址就走它，否则走第一个地址。
  * - id 里有 `claude` 的走 Anthropic Messages；
  * - id 里有 `gemini` 的走 Google Gemini API；
- * - 最后一段（去掉 `openai/` 这类前缀与 OpenRouter 别名的 `~`）以 `gpt-<5 及以上>` 开头的走 Responses。
+ * - GPT-5 及以后的走 Responses。
  *
  * 只是表单里的默认值：保存的是表单里的协议，宿主不按 id 判断。
  */
@@ -75,11 +86,7 @@ export function defaultModelProtocol(
     return "anthropic-messages";
   if (name.includes("gemini") && has("google-generative-ai"))
     return "google-generative-ai";
-  const generation = /^gpt-(\d+)/.exec(
-    name.slice(name.lastIndexOf("/") + 1).replace(/^~/, ""),
-  );
-  if (generation && Number(generation[1]) >= 5 && has("openai-responses"))
-    return "openai-responses";
+  if (isModernGpt(id) && has("openai-responses")) return "openai-responses";
   return endpoints[0]?.api ?? "openai-completions";
 }
 /**
@@ -108,6 +115,15 @@ export function renameModel(
     id,
     api: follows ? defaultModelProtocol(id, endpoints) : model.api,
   };
+}
+/**
+ * 表单要不要露出回复长度：只给走 OpenAI 协议的 GPT-5 及以后。别的模型认不认这个参数，用户无从判断，露出来只会选错报错。
+ */
+export function supportsVerbosity({ id, api }: { id: string; api: ProviderProtocol }) {
+  return (
+    isModernGpt(id) &&
+    (api === "openai-responses" || api === "openai-completions")
+  );
 }
 /** 地址的域名（含端口）；不是 http(s) 地址时为空。 */
 function urlHost(url: string) {
@@ -261,6 +277,7 @@ export function createModelsSettings(
     contextWindow: formatProviderTokens(source.contextWindow),
     images: source.images ?? fresh,
     reasoning: source.reasoning ?? fresh,
+    verbosity: source.verbosity ?? "auto",
     // 没写协议的（新获取的、预设带的、手工添加的）按模型 id 取默认协议
     api: source.api ?? defaultModelProtocol(source.id, endpoints),
     selected: true,
@@ -680,6 +697,10 @@ export function createModelsSettings(
         // 关着的不写进配置，与旧配置（没有这一项）同义
         images: item.images || undefined,
         reasoning: item.reasoning || undefined,
+        verbosity:
+          item.verbosity === "auto" || !supportsVerbosity(item)
+            ? undefined
+            : item.verbosity,
         api: item.api,
       }));
       const id = await services.provider.saveCustomProvider({

@@ -1067,6 +1067,7 @@ mod tests {
             images: false,
             hidden,
             reserve_output: false,
+            verbosity: None,
             compat: None,
         }
     }

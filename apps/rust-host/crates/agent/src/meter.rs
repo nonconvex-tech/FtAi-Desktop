@@ -591,6 +591,7 @@ mod tests {
             images,
             hidden: false,
             reserve_output: false,
+            verbosity: None,
             compat: None,
         };
         let declare = |images: bool, pricing: Option<LlmImageRequestPricing>| RouteDeclaration {

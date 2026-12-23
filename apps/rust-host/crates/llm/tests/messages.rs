@@ -26,6 +26,7 @@ fn spec(id: &str) -> ModelSpec {
         images: true,
         hidden: false,
         reserve_output: false,
+        verbosity: None,
         compat: None,
     }
 }

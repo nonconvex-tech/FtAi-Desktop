@@ -840,6 +840,15 @@ pub enum ModelCompat {
     Responses(ResponsesCompat),
 }
 
+/// 回复长度（OpenAI 的 `verbosity`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum Verbosity {
+    Low,
+    Medium,
+    High,
+}
+
 /// 一条路由上的一个模型。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -867,6 +876,11 @@ pub struct ModelSpec {
     /// 其余按不预留算触发压缩的阈值。
     #[serde(default)]
     pub reserve_output: bool,
+    /// 回复长度，只随两种 OpenAI 协议的请求发送。不写就不发，由服务端按自己的默认处理：不认识这个参数的服务会拒绝请求，
+    /// 所以由知道对方支持的注册方声明。
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verbosity: Option<Verbosity>,
     /// 只读取当前协议对应的设置；未声明时保留该协议原有的请求格式。
     #[ts(optional)]
     #[serde(default, skip_serializing_if = "Option::is_none")]

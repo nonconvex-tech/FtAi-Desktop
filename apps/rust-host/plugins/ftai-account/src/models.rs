@@ -174,6 +174,10 @@ pub fn spec(model: &ServerModel) -> ModelSpec {
         images: model.images.unwrap_or(true),
         hidden: false,
         reserve_output: false,
+        // 只给走 Responses 的模型带；走 Chat Completions 的没有确认过都接受这个参数
+        verbosity: (api == ModelApi::OpenaiResponses)
+            .then(|| ftai_llm::default_verbosity(&model.id))
+            .flatten(),
         compat: (api == ModelApi::OpenaiCompletions).then_some(GATEWAY_COMPAT),
     }
 }

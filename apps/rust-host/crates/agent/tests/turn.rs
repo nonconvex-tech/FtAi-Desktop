@@ -84,6 +84,7 @@ fn provide_routes(app: &App, url: &str, api: ModelApi) {
         images: true,
         hidden: false,
         reserve_output: false,
+        verbosity: None,
         compat: (api == ModelApi::OpenaiCompletions).then_some(ftai_ext::ModelCompat::Completions(
             CompletionsCompat {
                 supports_developer_role: false,

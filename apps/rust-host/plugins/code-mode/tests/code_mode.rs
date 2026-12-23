@@ -1464,6 +1464,7 @@ async fn concurrent_approvals_and_turn_cancellation_keep_audit_turn_enclosed() {
                     images: false,
                     hidden: false,
                     reserve_output: false,
+                    verbosity: None,
                     compat: Some(ftai_ext::ModelCompat::Completions(CompletionsCompat {
                         supports_developer_role: false,
                         supports_store: false,

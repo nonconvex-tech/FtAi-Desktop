@@ -787,6 +787,7 @@ mod tests {
                 images: false,
                 hidden: false,
                 reserve_output: false,
+                verbosity: None,
                 compat: None,
             },
             context: crate::context::Context::default(),

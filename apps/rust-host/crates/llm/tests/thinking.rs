@@ -26,6 +26,7 @@ fn request(reasoning: bool, effort: Option<&str>) -> Request {
             images: false,
             hidden: false,
             reserve_output: false,
+            verbosity: None,
             compat: None,
         },
         context: Context {

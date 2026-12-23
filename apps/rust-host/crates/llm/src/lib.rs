@@ -18,6 +18,7 @@ pub mod routes;
 mod stop;
 pub mod stream;
 mod tool_schema;
+mod verbosity;
 
 use ftai_ext::{ModelApi, ModelSpec, RouteCredentials};
 use futures::{Stream, StreamExt};
@@ -29,6 +30,7 @@ pub use crate::error::{
     policy_retry_delay_ms, resolve_retry_policy, retry_delay_ms, retry_policy_key,
 };
 pub use crate::stream::{BlockKind, FinishReason, StreamEvent, ToolSpec, Usage};
+pub use crate::verbosity::default_verbosity;
 
 const USER_AGENT: &str = concat!("ftai-rust-host/", env!("CARGO_PKG_VERSION"));
 
@@ -352,6 +354,7 @@ mod tests {
                 images: false,
                 hidden: false,
                 reserve_output: false,
+                verbosity: None,
                 compat: None,
             },
             context: Context::default(),

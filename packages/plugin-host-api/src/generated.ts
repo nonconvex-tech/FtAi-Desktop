@@ -751,9 +751,16 @@ hidden: boolean,
  */
 reserveOutput: boolean, 
 /**
+ * 回复长度，只随两种 OpenAI 协议的请求发送。不写就不发，由服务端按自己的默认处理：不认识这个参数的服务会拒绝请求，
+ * 所以由知道对方支持的注册方声明。
+ */
+verbosity?: Verbosity, 
+/**
  * 只读取当前协议对应的设置；未声明时保留该协议原有的请求格式。
  */
 compat?: ModelCompat, };
+
+export type Verbosity = "low" | "medium" | "high";
 
 export type RetryPolicyConfig = { mode: RetryMode, maxRetries?: number, retryableCodes?: Array<string>, backoff?: BackoffConfig, };
 

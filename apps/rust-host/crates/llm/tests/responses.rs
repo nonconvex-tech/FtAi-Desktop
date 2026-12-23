@@ -4,6 +4,7 @@ use std::convert::Infallible;
 
 use ftai_ext::{
     ModelApi, ModelCompat, ModelSpec, ResponsesCompat, ResponsesInstructions, ResponsesTools,
+    Verbosity,
 };
 use ftai_llm::context::{Assistant, Block, Context, Message};
 use ftai_llm::{
@@ -27,6 +28,7 @@ fn spec() -> ModelSpec {
         images: true,
         hidden: false,
         reserve_output: false,
+        verbosity: None,
         compat: None,
     }
 }
@@ -234,6 +236,22 @@ fn request() -> Request {
         max_output_tokens: Some(4096),
         temperature: Some(0.25),
         stop: Vec::new(),
+    }
+}
+
+#[test]
+fn verbosity_is_sent_only_when_declared_and_in_each_protocols_own_field() {
+    let mut request = request();
+    assert!(request.body("").get("text").is_none());
+    request.model.verbosity = Some(Verbosity::Low);
+    assert_eq!(request.body("")["text"], json!({"verbosity": "low"}));
+    request.model.api = ModelApi::OpenaiCompletions;
+    let body = request.body("");
+    assert_eq!(body["verbosity"], "low");
+    assert!(body.get("text").is_none());
+    for api in [ModelApi::AnthropicMessages, ModelApi::GoogleGenerativeAi] {
+        request.model.api = api;
+        assert!(!request.body("").to_string().contains("verbosity"));
     }
 }
 

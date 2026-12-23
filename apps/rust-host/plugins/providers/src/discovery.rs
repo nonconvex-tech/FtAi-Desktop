@@ -253,6 +253,7 @@ pub(crate) fn read_listing_with_api(
             max_tokens,
             images: accepts_images(entry),
             reasoning: reasons(entry),
+            verbosity: None,
             // 未声明原生协议的普通服务沿用设置页的推断。
             api: api(entry),
         });

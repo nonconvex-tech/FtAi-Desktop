@@ -136,6 +136,7 @@ async fn importer_creates_routes_with_given_ids() {
         max_tokens: Some(4096),
         images: None,
         reasoning: None,
+        verbosity: None,
         api: None,
     };
     let credentials =
@@ -193,6 +194,7 @@ async fn importer_creates_routes_with_given_ids() {
             max_tokens: None,
             images: None,
             reasoning: None,
+            verbosity: None,
             api: None,
         }]);
         second.api_key_env = Some(key_ref_for(other));

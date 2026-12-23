@@ -52,6 +52,7 @@ fn protocol_address_and_models_are_copied() {
                         max_tokens: None,
                         images: None,
                         reasoning: None,
+                        verbosity: None,
                         api: None
                     }],
                     headers: Default::default(),

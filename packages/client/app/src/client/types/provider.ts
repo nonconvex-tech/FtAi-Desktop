@@ -21,6 +21,9 @@ export interface ProviderEndpoint {
   baseUrl: string
 }
 
+/** 回复长度（OpenAI 的 `verbosity`）。 */
+export type ProviderVerbosity = "low" | "medium" | "high"
+
 /** 第三方提供方的一个模型；未填的容量由宿主按默认值补齐。 */
 export interface CustomProviderModel {
   id: string
@@ -31,6 +34,8 @@ export interface CustomProviderModel {
   images?: boolean
   /** 能否选思考强度；不写按不能处理。 */
   reasoning?: boolean
+  /** 回复长度，只对两种 OpenAI 协议有效；不写为默认，由宿主按地址与模型决定发不发。 */
+  verbosity?: ProviderVerbosity
   /** 走哪个地址的协议；不写为第一个地址的协议。宿主列出的服务每个模型都写明。 */
   api?: ProviderProtocol
 }

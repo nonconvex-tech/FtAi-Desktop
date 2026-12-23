@@ -194,6 +194,7 @@ async fn boot(home: &Path, cwd: &Path) -> Harness {
         images: false,
         hidden: false,
         reserve_output: false,
+        verbosity: None,
         compat: None,
     };
     routes

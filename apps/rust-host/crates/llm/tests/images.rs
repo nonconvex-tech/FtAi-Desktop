@@ -34,6 +34,7 @@ fn request(api: ModelApi, images: bool) -> Request {
             images,
             hidden: false,
             reserve_output: false,
+            verbosity: None,
             compat: None,
         },
         context: Context {
