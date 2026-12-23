@@ -63,9 +63,13 @@ export type ImageMediaType = "image/png" | "image/jpeg" | "image/webp" | "image/
 
 export type ToolContent = { "type": "text", text: string, } | { "type": "image", attachment: ImageRef, };
 
+export type UserContent = { "type": "text", text: string, } | { "type": "image", attachment: ImageRef, } | { "type": "file", attachment: UserFile, };
+
+export type UserFile = FileRef | LocalFileRef;
+
 export type FileRef = { attachmentId: string, name: string, bytes: number, };
 
-export type UserContent = { "type": "text", text: string, } | { "type": "image", attachment: ImageRef, } | { "type": "file", attachment: FileRef, };
+export type LocalFileRef = { path: string, name: string, bytes: number, };
 
 export type UserMessage = { content: Array<UserContent>, 
 /**
@@ -1788,7 +1792,7 @@ export interface HostServices {
     /** 路由给这个模型声明的图片定价；没有这条路由或没有声明时为 null。 */
     'imageRequestPricing': { kind: 'call'; args: [provider: string, model: string]; output: LlmImageRequestPricing | null }
     /** 文件附件进请求时的文本，与派发时用的相同。 */
-    'fileRequestText': { kind: 'call'; args: [file: FileRef]; output: string }
+    'fileRequestText': { kind: 'call'; args: [file: UserFile]; output: string }
     /** 按模型校验配置、补上路由的默认值（输出上限、推理档位），与 `stream` 共用同一份规则。 */
     'resolveCallConfig': { kind: 'call'; args: [config: LlmCallConfig]; output: LlmCallConfig }
     /** `prepareCall` 的第一步：钉住路由的注册快照。句柄是一个 id，不带凭据。 */

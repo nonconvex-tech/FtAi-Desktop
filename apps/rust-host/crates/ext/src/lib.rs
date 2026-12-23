@@ -713,6 +713,22 @@ pub struct FileRef {
     pub bytes: u64,
 }
 
+/// 本机文件的原路径引用：直接指向用户磁盘上的文件，不拷贝进附件存储，所以没有 `attachmentId`。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct LocalFileRef {
+    pub path: String,
+    pub name: String,
+    pub bytes: u64,
+}
+
+/// 用户消息里的一个文件，按有没有 `attachmentId` 区分：附件存储里的副本，或本机文件的原路径。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(untagged)]
+pub enum UserFile {
+    Stored(FileRef),
+    Local(LocalFileRef),
+}
+
 /// `attachments.saveImages` 的一张：字节按 base64，`mediaType` 是调用方声明的格式（不认识的由附件存储按
 /// `UNSUPPORTED_IMAGE_TYPE` 拒绝）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -1009,7 +1025,7 @@ pub enum SystemContent {
 pub enum UserContent {
     Text { text: String },
     Image { attachment: ImageRef },
-    File { attachment: FileRef },
+    File { attachment: UserFile },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -1347,9 +1363,14 @@ pub trait FailClosed: Sized {
         false
     }
 
-    /// 核对插件给的结论：类型表达不了的要求不满足时换成 fail-closed 的结论。
-    fn checked(self) -> Self {
-        self
+    /// 核对插件给的结论：类型表达不了的要求不满足时给出原因，宿主记日志并换成 fail-closed 的结论。
+    fn checked(self) -> Result<Self, String> {
+        Ok(self)
+    }
+
+    /// 这个结论否决了整步，而且不带原因：宿主据此记下是哪个监听者否决的，否则事后查不出来。默认不是。
+    fn vetoes(&self) -> bool {
+        false
     }
 
     /// 等监听者不设上限（默认有）。进程退出时等待照样以失败结束。
@@ -1493,15 +1514,15 @@ impl FailClosed for PreToolDecision {
     }
 
     /// 给界面的说明形状不对时不要它：只影响显示，不值得为此拒绝这次调用。
-    fn checked(self) -> Self {
-        match self {
+    fn checked(self) -> Result<Self, String> {
+        Ok(match self {
             PreToolDecision::Ask {
                 reason,
                 display_reason,
                 ..
             } => PreToolDecision::ask(reason, display_reason.filter(valid_display_reason)),
             other => other,
-        }
+        })
     }
 }
 
@@ -2032,17 +2053,18 @@ impl FailClosed for PreStepDecision {
     }
 
     /// 消息会落盘并交给模型，形状不对的整步否决。
-    fn checked(self) -> Self {
-        match &self {
-            PreStepDecision::Enter { messages }
-                if messages
-                    .iter()
-                    .any(|message| UserMessage::parse(message.clone()).is_err()) =>
-            {
-                PreStepDecision::Reject
+    fn checked(self) -> Result<Self, String> {
+        if let PreStepDecision::Enter { messages } = &self {
+            for message in messages {
+                UserMessage::parse(message.clone())
+                    .map_err(|error| format!("invalid message: {error}"))?;
             }
-            _ => self,
         }
+        Ok(self)
+    }
+
+    fn vetoes(&self) -> bool {
+        matches!(self, PreStepDecision::Reject)
     }
 }
 
@@ -2594,7 +2616,7 @@ services! {
         /// 路由给这个模型声明的图片定价；没有这条路由或没有声明时为 null。
         call "imageRequestPricing" fn image_request_pricing(provider: String, model: String) -> Option<LlmImageRequestPricing>;
         /// 文件附件进请求时的文本，与派发时用的相同。
-        call "fileRequestText" fn file_request_text(file: FileRef) -> String;
+        call "fileRequestText" fn file_request_text(file: UserFile) -> String;
         /// 按模型校验配置、补上路由的默认值（输出上限、推理档位），与 `stream` 共用同一份规则。
         call "resolveCallConfig" fn resolve_call_config(config: LlmCallConfig) -> LlmCallConfig;
         /// `prepareCall` 的第一步：钉住路由的注册快照。句柄是一个 id，不带凭据。

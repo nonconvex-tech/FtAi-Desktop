@@ -1,9 +1,10 @@
 /**
  * 附件（0.12 的 `ctx.attachments`，0.12 的 `attachment` 包）：把图片存进宿主的附件存储，引用可以放进工具结果与
- * 模型请求。名字、引用的字段与错误码照 0.12；引用的形状由扩展点表生成（`ImageRef`、`FileRef`）。
+ * 模型请求。名字、引用的字段与错误码照 0.12；引用的形状由扩展点表生成（`ImageRef`、`FileRef`）。用户从本机附上的文件不进附件存储，
+ * 消息里是它的原路径（`LocalFileRef`），两种合起来是 `UserFile`。
  * @module
  */
-import type { FileRef, FileUpload, ImageAttachmentLimits, ImageMediaType, ImageRef, ImageRequestTarget, ImageUpload, RequestImageVersion } from './generated.ts'
+import type { FileRef, FileUpload, ImageAttachmentLimits, ImageMediaType, ImageRef, ImageRequestTarget, ImageUpload, RequestImageVersion, UserFile } from './generated.ts'
 
 /** 0.12 的名字：存下的一张图片（会话日志里也是这个形状），缩小过的带 `originalDimensions`。 */
 export type ImageAttachmentRef = ImageRef
@@ -41,14 +42,14 @@ export type PromptContentPart =
   | { readonly type: 'text'; readonly text: string }
   | { readonly type: 'image'; readonly mediaType: ImageMediaType; readonly data: string; readonly name?: string }
 
-/** 待准入的提示词内容：文本、base64 图片，或已经存下的文件。 */
-export type AttachmentAdmissionPart = PromptContentPart | { readonly type: 'file'; readonly attachment: FileAttachmentRef }
+/** 待准入的提示词内容：文本、base64 图片，或已有的文件引用（原样带过）。 */
+export type AttachmentAdmissionPart = PromptContentPart | { readonly type: 'file'; readonly attachment: UserFile }
 
 /** 准入之后的提示词内容：附件都换成了引用。 */
 export type AdmittedPromptContentPart =
   | { readonly type: 'text'; readonly text: string }
   | { readonly type: 'image'; readonly attachment: ImageAttachmentRef }
-  | { readonly type: 'file'; readonly attachment: FileAttachmentRef }
+  | { readonly type: 'file'; readonly attachment: UserFile }
 
 /** 读出的图片：字节已经与引用核对过。 */
 export interface StoredImageAttachment {

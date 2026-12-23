@@ -3299,6 +3299,7 @@ const enUS = {
         diskFull: "Disk space full", pathNotFound: "Path not found", permissionDenied: "Permission denied",
         unknown: "Response could not be completed",
         deviceNotConnected: "Failed to send message",
+        messageBlocked: "Message not sent",
       },
       message: {
         connection: "The connection to the model service was interrupted. Please try again shortly.",
@@ -3317,6 +3318,7 @@ const enUS = {
         permissionDenied: "The app does not have permission to read or write the local workspace or data files. Check folder permissions and try again.",
         unknown: "An unexpected error occurred while generating the response. Please try again shortly.",
         deviceNotConnected: "The remote device is not connected. Your message has been kept in the input box; resend once reconnected.",
+        messageBlocked: "A plugin blocked this message, so it was not submitted to the model.",
       },
       card: {
         diagnosticProvider: "Service: {value}",

@@ -2054,7 +2054,7 @@ fn session_not_found(id: &str) -> anyhow::Error {
     .into()
 }
 
-/// 插件给的内容：图片与文件要在附件存储里（编出来的引用写进会话后，之后的请求都读不出来）。
+/// 插件给的内容：图片与文件要读得出来（编出来的引用写进会话后，之后的请求都读不出来）。
 async fn checked_content(engine: &Engine, content: Vec<UserContent>) -> anyhow::Result<Vec<Value>> {
     let mut blocks = Vec::with_capacity(content.len());
     for block in content {

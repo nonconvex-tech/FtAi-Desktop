@@ -282,6 +282,37 @@ describe("解绑", () => {
   });
 });
 
+describe("消息没写进对话", () => {
+  const spliced = (seq: number, start: number, removedCount: number, rpcIds: string[]): Event =>
+    ({ type: "agent/inbox/spliced", seq, time: 0, data: { target: "next-step", start, removedCount, inserted: rpcIds.map((rpcId) => ({ source: { kind: "user", rpcId } })) } });
+
+  test("一轮在第一步之前就被否决：宿主空闲后流自己结束", async () => {
+    const fake = session("blocked");
+    const events = drain(chat.streamMessage(request("blocked")));
+    await flush();
+    append(fake, spliced(1, 0, 0, ["m-1"]));
+    setRunning(fake, true);
+    append(fake, turnStart(2, 1), spliced(3, 0, 1, []), { ...turnEnd(4, 1), data: { turn: 1, reason: { kind: "blocked" } } });
+    setRunning(fake, false);
+    expect((await events).map((event) => event.type)).toEqual(["turn-started", "error"]);
+  });
+
+  test("消息回到队列、宿主已经空闲时停止：宿主不会再推来状态，流照样结束", async () => {
+    const fake = session("requeued");
+    const stop = new AbortController();
+    const events = drain(chat.streamMessage(request("requeued"), { stop: stop.signal }));
+    await flush();
+    append(fake, spliced(1, 0, 0, ["m-1"]));
+    setRunning(fake, true);
+    append(fake, turnStart(2, 1), spliced(3, 0, 1, []), spliced(4, 0, 0, ["m-1"]), { ...turnEnd(5, 1), data: { turn: 1, reason: { kind: "aborted", reason: { kind: "hook" } } } });
+    setRunning(fake, false);
+    await flush();
+    stop.abort();
+    expect((await events).map((event) => event.type)).toEqual(["turn-started"]);
+    expect(fake.cancels).toBe(1);
+  });
+});
+
 describe("停止", () => {
   test("请宿主停下，流照常跟到回到空闲", async () => {
     const fake = session("r5", true);

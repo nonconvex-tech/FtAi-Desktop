@@ -233,7 +233,7 @@ function cancelSession(sessionId: string): void {
 }
 
 /**
- * 跟随宿主的一段运行直到回到空闲：先订阅再提交，要等到这次提交的用户消息出现、
+ * 跟随宿主的一段运行直到回到空闲：先订阅再提交，要等到这次提交的用户消息宿主已经处理过、
  * 没有进行中的轮次、宿主也不在运行，才算结束。整批事件交出后推进交付位置；解绑后不再交出。
  */
 async function* followRun(
@@ -250,13 +250,19 @@ async function* followRun(
   let everRan = false;
   let statusSeen = false;
   let ended = false;
+  let submitted = submit === undefined;
   const settle = (): void => {
-    const started = submit === undefined || stream.stop?.aborted === true || translator.observed(submit.request.requestId);
+    const started = submit === undefined || stream.stop?.aborted === true || translator.handled(submit.request.requestId);
     if (ended || !statusSeen || !started || translator.turnOpen || hostRunning) return;
     ended = true;
     queue.close();
     follow.abort();
   };
+  // 宿主已经跑过又空闲时，请它停下不会再推来任何东西，要在这里收尾；还没跑起来的等它推来的状态
+  const onStop = (): void => {
+    if (!consumer.detached && submitted && everRan) settle();
+  };
+  stream.stop?.addEventListener("abort", onStop, { once: true });
   const pushTranslated = (events: ChatStreamEvent[]): void => {
     const openTurnSeq = translator.openTurnSeq;
     pushBatch(queue, events, { through: translator.through, ...(openTurnSeq === undefined ? {} : { openTurnSeq }) });
@@ -303,6 +309,7 @@ async function* followRun(
     if (submit !== undefined) {
       try {
         if ((await consumer.wait(rustRequest("session.prompt", submit.request))) === null) return;
+        submitted = true;
       } catch (error) {
         yield { type: "error", error: sendErrorInfo(error, sessionDevice(sessionId)) } satisfies ChatStreamEvent;
         return;
@@ -330,6 +337,7 @@ async function* followRun(
       undelivered.delete(sessionId);
     }
   } finally {
+    stream.stop?.removeEventListener("abort", onStop);
     follow.abort();
     await following;
   }

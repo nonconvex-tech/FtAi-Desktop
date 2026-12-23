@@ -372,8 +372,9 @@ export function messagesFromSessionEvents(sessionId: string, cwd: string, events
         if (turn === undefined) break;
         const reason = event.data.reason;
         // 没走到第一步就停了：输入没写进对话（在队列里，较早的版本会丢掉），这一轮没有内容，不留一条「已停止」。
-        // 导入的旧会话不写 step/start，它的空轮是旧界面显示过的「已停止」，要留着（reason 是 legacy）
-        if (reason.kind === "aborted" && reason.reason.kind !== "legacy" && !turn.stepped && turn.assistant === undefined) {
+        // 导入的旧会话不写 step/start，它的空轮是旧界面显示过的「已停止」，要留着（reason 是 legacy）。
+        // 第一步之前就被否决的同样没有内容
+        if ((reason.kind === "blocked" || (reason.kind === "aborted" && reason.reason.kind !== "legacy")) && !turn.stepped && turn.assistant === undefined) {
           turn = undefined;
           break;
         }

@@ -125,10 +125,21 @@ export interface GoalChange {
   roundsStarted?: number;
 }
 
+/** 收件箱的一次变化：同数组的 splice，`target` 是插话（`next-step`）或排队（`next-turn`）的清单。 */
+export interface InboxSplice {
+  target: "next-step" | "next-turn";
+  start: number;
+  removedCount?: number;
+  inserted: readonly Pick<SessionMessage, "source">[];
+  /** 移走的是删掉或清空的；没有时是交给了这一轮。 */
+  outcome?: "canceled";
+}
+
 /** 界面读到的事件：键是事件的 `type`，值是它的 `data`。 */
 export interface SessionEventMap {
   "turn/start": { turn: number };
   "turn/end": { turn: number; reason: TurnEndReason };
+  "agent/inbox/spliced": InboxSplice;
   "step/start": { turn: number; step: number };
   "step/end": { turn: number; step: number };
   /** 进入模型可见历史的用户角色消息：用户亲自发出的，或宿主注入的（`source` 区分）。 */

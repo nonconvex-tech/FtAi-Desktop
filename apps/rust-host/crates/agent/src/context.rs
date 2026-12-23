@@ -13,6 +13,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use ftai_ext::UserFile;
 use ftai_llm::context::{Assistant, Block, Content, Context, Message, Part};
 use ftai_llm::{ErrorCode, LlmError};
 use ftai_session::{Event, SurfaceOp};
@@ -22,8 +23,7 @@ use crate::attachments::request::{
     MAX_REQUEST_IMAGE_BYTES, base64_len, file_handle_text, local_file_handle_text, offload_count,
     offloaded_image_text, request_image_handle_text, text_only_image_text,
 };
-use crate::attachments::{AttachmentError, AttachmentStore, FileRef, ImageRef, RequestImage};
-use crate::uploads::LocalFileRef;
+use crate::attachments::{AttachmentError, AttachmentStore, ImageRef, RequestImage};
 
 /// 附件怎么交给这次请求的模型。
 #[derive(Clone, Copy)]
@@ -269,21 +269,21 @@ pub(crate) fn project_for_adapter(
 
 /// 文件块交给模型的文本：附件库副本（含 `attachmentId`）解析副本路径，本机原路径（含 `path`）直接给出原路径说明。
 fn file_block_text(block: &Value, projection: Projection<'_>) -> Option<String> {
-    let attachment = &block["attachment"];
-    if let Ok(file) = serde_json::from_value::<FileRef>(attachment.clone()) {
-        // 路径取不到（引用无效、没有附件存储）时同 0.12 的 fileReadPath 按读不到写
-        let path = projection
-            .attachments
-            .and_then(|store| store.file_host_path(&file).ok());
-        let path = path.as_deref().map(|path| path.to_string_lossy());
-        return Some(file_handle_text(&file, path.as_deref()));
+    let file: UserFile = serde_json::from_value(block["attachment"].clone()).ok()?;
+    Some(user_file_text(&file, projection.attachments))
+}
+
+/// 用户消息里的一个文件交给模型的文本。
+pub(crate) fn user_file_text(file: &UserFile, attachments: Option<&AttachmentStore>) -> String {
+    match file {
+        UserFile::Stored(file) => {
+            // 路径取不到（引用无效、没有附件存储）时同 0.12 的 fileReadPath 按读不到写
+            let path = attachments.and_then(|store| store.file_host_path(file).ok());
+            let path = path.as_deref().map(|path| path.to_string_lossy());
+            file_handle_text(file, path.as_deref())
+        }
+        UserFile::Local(file) => local_file_handle_text(&file.name, file.bytes, &file.path),
     }
-    let local: LocalFileRef = serde_json::from_value(attachment.clone()).ok()?;
-    Some(local_file_handle_text(
-        &local.name,
-        local.bytes,
-        &local.path,
-    ))
 }
 
 /// 一块在请求里变成的文本；留着原样的是 None。

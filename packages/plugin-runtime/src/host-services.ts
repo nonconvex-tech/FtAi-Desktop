@@ -20,7 +20,7 @@ import {
   ATTACHMENT_ERROR_CODES, AttachmentError, FS_ERROR_CODES, FsError, LlmError, RemoteError, callConfigEquals,
   type AdapterRegistrationHandle, type AdmittedPromptContentPart, type AttachmentAdmissionPart, type AttachmentErrorCode,
   type AttachmentStoreService, type BoundCall, type ConfigureCall, type DirectoryRegistrationHandle, type EncodedFileAttachment,
-  type FileAttachmentRef, type FileRef, type FileSystemService, type FileUploadFrame, type FsDirEntry, type FsEditOptions,
+  type FileAttachmentRef, type FileSystemService, type FileUploadFrame, type FsDirEntry, type FsEditOptions,
   type FsEditOutcome, type FsEditRequest, type FsErrorCode, type FsInfo, type FsPathInfo, type FsTarget, type FsTextChunk,
   type FsWatchFrame, type FsWriteBytesOptions, type FsWritten, type GenerateOptions, type ImageAttachmentLimits,
   type ImageAttachmentRef, type ImageRequestTarget, type LlmAdapter, type LlmCallConfig, type LlmConfigurableProvider,
@@ -28,7 +28,7 @@ import {
   type LlmResolvedModelInfo, type LlmService, type LlmStreamOptions, type ModelRoute, type PreparedCallInfo,
   type PreparedLlmCall, type RequestImageAttachment, type RequestImageVersion, type ResolvedRetryPolicy, type RouteCredentials,
   type RouteDeclaration, type SaveFileAttachment, type SaveFileStreamAttachment, type SaveImageAttachment,
-  type StoredImageAttachment, type StreamChunk,
+  type StoredImageAttachment, type StreamChunk, type UserFile,
 } from '@ftai/plugin-host-api'
 import { freezeDeep } from './llm-stream.js'
 import type { HostPort, RegisteredOnHost } from './services.js'
@@ -476,7 +476,7 @@ export function llmService(host: HostPort): ServiceClass {
       return pricing ?? undefined
     }
 
-    async fileRequestText(ref: FileRef): Promise<string> {
+    async fileRequestText(ref: UserFile): Promise<string> {
       return await settle(host.call('llm', 'fileRequestText', [ref], host.pluginOf(this.ctx)), llmError)
     }
 

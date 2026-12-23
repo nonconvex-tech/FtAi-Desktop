@@ -9,9 +9,9 @@ use ftai_agent::engine::{Engine, IDLE_UNLOAD};
 use ftai_agent::remote::{ENGINE, EngineConfig};
 use ftai_ext::{
     AGENT_DEFAULT_MODEL_API, AGENTS_API, AgentCreated, AgentCreatedPoint, AgentOptions,
-    AgentSource, ApiError, Caller, CancelOptions, CreateAgent, InboxTarget, PreStep,
+    AgentSource, ApiError, Caller, CancelOptions, CreateAgent, InboxTarget, LocalFileRef, PreStep,
     PreStepDecision, PreStepPoint, ResumeAgent, SESSION_WORKSPACES, SessionWorkspaces, TURN_API,
-    UserContent, UserMessage, UserRole, WORKING_DIRECTORY_API,
+    UserContent, UserFile, UserMessage, UserRole, WORKING_DIRECTORY_API,
 };
 use ftai_framework::{App, PluginStatus};
 use ftai_llm::routes::{LLM, ModelRoutes};
@@ -473,6 +473,60 @@ async fn cancelling_without_keeping_the_inbox_drops_claimed_input_too() {
         // 留着收件箱时认领的输入放回队列；不留时不放回
         assert_eq!(session.inbox().next_turn.len(), usize::from(keep), "{id}");
     }
+}
+
+#[tokio::test]
+async fn a_local_file_survives_a_listener_that_rewrites_the_message() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, engine) = engine(home.path()).await;
+    let listener = app.context().child("rewrite");
+    listener.on_waterfall::<PreStepPoint, _, _>(move |input: PreStep, next| async move {
+        match next.run(input).await {
+            PreStepDecision::Enter { mut messages } => {
+                messages[0]["content"][0]["text"] = json!("rewritten");
+                PreStepDecision::Enter { messages }
+            }
+            decision => decision,
+        }
+    });
+    create(&app, "session-file", None).await.unwrap();
+    // 文件已经不在了也一样：交给模型的只是路径，不能因此丢掉用户的消息
+    let path = home.path().join("gone.xlsx").to_string_lossy().into_owned();
+    let mut sent = message("input");
+    sent.content.push(UserContent::File {
+        attachment: UserFile::Local(LocalFileRef {
+            path: path.clone(),
+            name: "gone.xlsx".to_owned(),
+            bytes: 1,
+        }),
+    });
+    let turn = app.context().get(TURN_API).unwrap();
+    turn.send(
+        &caller(),
+        "session-file".to_owned(),
+        sent,
+        InboxTarget::NextTurn,
+        true,
+    )
+    .await
+    .unwrap();
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        turn.when_idle(&caller(), "session-file".to_owned()),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let events = engine.live("session-file").unwrap().events_json();
+    let recorded = events
+        .iter()
+        .find(|event| event["type"] == "user/message" && event["data"]["id"] == "input")
+        .expect("the message is recorded");
+    assert_eq!(recorded["data"]["content"][0]["text"], "rewritten");
+    assert_eq!(
+        recorded["data"]["content"][1]["attachment"]["path"],
+        json!(path)
+    );
 }
 
 #[tokio::test]

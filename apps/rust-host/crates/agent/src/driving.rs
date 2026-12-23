@@ -1,6 +1,7 @@
 //! 给 TS 插件驱动 agent 的服务（扩展点表的 `agents`、`turn`、`agentDefaultModel`，对应 0.12 的 `ctx.agents` 与 `Agent` 上的方法），
 //! 这里只是翻译：建会话、投递、取消、收件箱都走核心原有的路径，核心之外多出的状态只有 [`Engine::plugin_agents`]：插件拿着哪些 agent、谁持有它们。
 
+use std::path::Path;
 use std::sync::{Arc, Weak};
 
 use anyhow::Context as _;
@@ -8,7 +9,7 @@ use ftai_ext::{
     AGENT_DEFAULT_MODEL_API, AGENTS_API, AgentCancelCause, AgentCommandEnv, AgentCreated,
     AgentCreatedPoint, AgentDefaultModelApi, AgentOptions, AgentRef, AgentStatus, AgentsApi,
     ApiError, Caller, CancelOptions, CreateAgent, DefaultModelSelection, InboxState, InboxTarget,
-    MaintenanceSignal, ResumeAgent, SESSION_WORKSPACES, TURN_API, TurnApi, UserContent,
+    MaintenanceSignal, ResumeAgent, SESSION_WORKSPACES, TURN_API, TurnApi, UserContent, UserFile,
     UserMessage,
 };
 use ftai_framework::Context;
@@ -113,7 +114,7 @@ fn target(target: InboxTarget) -> Target {
     }
 }
 
-/// 一条 JSON 消息里的图片与文件都在附件存储里（`agent/pre-step` 的监听者加的消息用；形状已由扩展点核对）。
+/// 一条 JSON 消息里的图片与文件都读得出来（`agent/pre-step` 的监听者加的消息用；形状已由扩展点核对）。
 pub(crate) async fn attachments_readable(engine: &Engine, message: &Value) -> Result<(), String> {
     for block in message["content"].as_array().into_iter().flatten() {
         if block["type"] == "text" {
@@ -128,31 +129,38 @@ pub(crate) async fn attachments_readable(engine: &Engine, message: &Value) -> Re
 }
 
 pub(crate) async fn block_readable(ctx: &Context, block: &UserContent) -> Result<(), String> {
-    let store = match block {
-        UserContent::Text { .. } => return Ok(()),
-        _ => ctx
-            .get(ATTACHMENTS)
-            .ok_or("the attachment store is not available")?,
+    let store = || {
+        ctx.get(ATTACHMENTS)
+            .ok_or("the attachment store is not available")
     };
     match block {
-        UserContent::Image { attachment } => store
+        UserContent::Text { .. } => Ok(()),
+        UserContent::Image { attachment } => store()?
             .read_image(attachment)
             .await
             .map(drop)
             .map_err(|error| error.to_string()),
-        UserContent::File { attachment } => store
-            .file_host_path(attachment)
+        UserContent::File {
+            attachment: UserFile::Stored(file),
+        } => store()?
+            .file_host_path(file)
             .map_err(|error| error.to_string())
             .and_then(|path| {
                 path.is_file()
                     .then_some(())
-                    .ok_or_else(|| format!("file {} is gone", attachment.attachment_id))
+                    .ok_or_else(|| format!("file {} is gone", file.attachment_id))
             }),
-        UserContent::Text { .. } => Ok(()),
+        // 本机原路径进请求时只是一段写着路径的文本，文件不在了也不会让之后的请求失败，所以只核对写法
+        UserContent::File {
+            attachment: UserFile::Local(file),
+        } => Path::new(&file.path)
+            .is_absolute()
+            .then_some(())
+            .ok_or_else(|| format!("local file path {} is not absolute", file.path)),
     }
 }
 
-/// 插件给的消息：来源要有 `kind`，图片与文件要在附件存储里（编出来的引用写进会话后，之后的请求都读不出来）。
+/// 插件给的消息：来源要有 `kind`，图片与文件要读得出来（编出来的引用写进会话后，之后的请求都读不出来）。
 async fn checked(engine: &Engine, message: UserMessage) -> anyhow::Result<Value> {
     message.check_source().map_err(invalid)?;
     for block in &message.content {

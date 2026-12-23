@@ -2321,6 +2321,7 @@ impl PointVisitor for Listener {
                     abandon,
                 };
                 let payload = serde_json::to_value(&input).expect("payload serializes");
+                let session = apps::session_of(&point, &input).flatten();
                 // 宿主不再等（这一轮取消，上游丢掉 future；或超时）时通知插件，监听者的 signal 随之触发
                 let peer = bridge.peer();
                 let call = bridge.calls.fetch_add(1, Ordering::Relaxed);
@@ -2339,7 +2340,6 @@ impl PointVisitor for Listener {
                 drop(held);
                 let replied = match reply {
                     Some(Ok(value)) => serde_json::from_value::<W::Output>(value)
-                        .map(FailClosed::checked)
                         .map_err(|error| format!("invalid plugin reply: {error}")),
                     Some(Err(error)) => Err(format!("plugin hook failed: {error}")),
                     None => Err("plugin hook timed out".to_owned()),
@@ -2349,7 +2349,31 @@ impl PointVisitor for Listener {
                     None => (None, None),
                 };
                 let decided = match replied {
-                    Ok(decided) => decided,
+                    Ok(decided) => match decided.checked() {
+                        Ok(decided) => {
+                            // 下游先否决的（归档门禁等）只是照样转回来，不算这个监听者的
+                            if decided.vetoes()
+                                && !downstream.as_ref().is_some_and(FailClosed::vetoes)
+                            {
+                                tracing::warn!(
+                                    point,
+                                    plugin = plugin.as_deref(),
+                                    session = session.as_deref(),
+                                    "plugin hook rejected the step"
+                                );
+                            }
+                            decided
+                        }
+                        Err(reason) => {
+                            tracing::warn!(
+                                point,
+                                plugin = plugin.as_deref(),
+                                session = session.as_deref(),
+                                "plugin reply refused: {reason}"
+                            );
+                            W::Output::fail_closed(&reason)
+                        }
+                    },
                     Err(failure) => {
                         tracing::warn!(point, plugin = plugin.as_deref(), fail_closed, "{failure}");
                         if fail_closed {

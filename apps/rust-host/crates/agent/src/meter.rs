@@ -10,16 +10,14 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use ftai_ext::LlmImageRequestPricing;
+use ftai_ext::{LlmImageRequestPricing, UserFile};
 use ftai_llm::routes::ModelRoutes;
 use ftai_session::{Event, SurfaceOp};
 use serde_json::Value;
 
-use crate::attachments::request::{
-    file_handle_text, image_handle_text, offloaded_image_text, text_only_image_text,
-};
-use crate::attachments::{AttachmentStore, FileRef, ImageRef};
-use crate::context::{derived_message, harness_message, offload_marks};
+use crate::attachments::request::{image_handle_text, offloaded_image_text, text_only_image_text};
+use crate::attachments::{AttachmentStore, ImageRef};
+use crate::context::{derived_message, harness_message, offload_marks, user_file_text};
 
 /// 文本密度：ASCII 4 字符 1 token（权重 1），非 ASCII（CJK/多字节字符）1 字符 1 token（权重 4）。
 const CHARS_PER_TOKEN: u64 = 4;
@@ -392,14 +390,8 @@ fn file_price(event: &Event, heuristic: u64, attachments: Option<&AttachmentStor
         .iter()
         .filter(|block| block["type"] == "file")
         .filter_map(|block| {
-            let file: FileRef = serde_json::from_value(block["attachment"].clone()).ok()?;
-            let path = attachments.and_then(|store| store.file_host_path(&file).ok());
-            let text = file_handle_text(
-                &file,
-                path.as_deref()
-                    .map(|path| path.to_string_lossy())
-                    .as_deref(),
-            );
+            let file: UserFile = serde_json::from_value(block["attachment"].clone()).ok()?;
+            let text = user_file_text(&file, attachments);
             Some((
                 estimate_structural(block),
                 estimate_content(&[serde_json::json!({ "type": "text", "text": text })]),

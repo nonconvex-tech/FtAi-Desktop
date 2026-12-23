@@ -802,8 +802,8 @@ export function createComposer(
       })
     },
     /**
-     * 发出去的内容宿主没收下（远程会话的设备没连上）：放回输入框，用户等设备连上再发。用户这期间已经接着写了就不覆盖，
-     * 免得丢掉新写的内容。
+     * 发出去的内容没写进宿主的对话（远程会话的设备没连上、被插件拦下）：放回输入框，由用户决定何时再发。用户这期间已经接着
+     * 写了就不覆盖，免得丢掉新写的内容；返回有没有放回去。
      */
     returnTransferred(snapshot: ComposerSnapshot) {
       const session = workspace.getSession(snapshot.sessionId)
