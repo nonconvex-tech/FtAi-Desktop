@@ -100,8 +100,7 @@ export function createSidebar(
      */
     revealing: null as { serverId: string; revision: number } | null
   }))
-  let revealRevision = 0,
-    savedScrollTop = 0
+  let revealRevision = 0
   /** 偏好读写失败只记警告：偏好不可用不能让侧栏创建失败或操作中断。 */
   function safely<T>(what: string, action: () => T): T | undefined {
     try {
@@ -489,10 +488,6 @@ export function createSidebar(
       })
     },
     setGroupOpen,
-    getScrollTop: () => savedScrollTop,
-    setScrollTop(top: number) {
-      savedScrollTop = Math.max(0, top)
-    },
     openSearch() {
       if (active()) store.setState({ searchOpen: true, query: '' })
     },

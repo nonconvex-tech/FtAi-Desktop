@@ -149,6 +149,15 @@ const RowButton = forwardRef<HTMLButtonElement, ComponentPropsWithoutRef<'button
   }
 )
 
+const COLLAPSE_ANIMATION = 'sidebar-collapse'
+/**
+ * 让列表里正在进行的展开、收起直接走完。刚展开时高度还从 0 起步，这时量到的位置和能滚到的范围都不是最终的，
+ * 定位之前先调它；不用等动画放完再滚。
+ */
+function finishCollapses(viewport: HTMLElement) {
+  for (const animation of viewport.getAnimations?.({ subtree: true }) ?? []) if (animation.id === COLLAPSE_ANIMATION) animation.finish()
+}
+
 /**
  * 展开、收起各做一段 200ms ease-out 高度过渡（与 list-resize-motion 同参数），
  * 收起时内容保留到动画结束再卸载。中途反向从当前高度起跑，减少动态效果时直接切换。
@@ -194,7 +203,7 @@ function Collapse({
     el.style.height = open ? '' : '0px'
     const animation = el.animate(
       [{ height: `${from}px` }, { height: `${open ? el.scrollHeight : 0}px` }],
-      { duration: 200, easing: 'ease-out' }
+      { id: COLLAPSE_ANIMATION, duration: 200, easing: 'ease-out' }
     )
     motion.current = animation
     animation.finished.then(
@@ -387,15 +396,6 @@ export const Sidebar = memo(function Sidebar({
   const attentionOn = useStore(sidebar.store, (state) => state.attention),
     selecting = useStore(sidebar.store, (state) => state.selection.size > 0)
 
-  // 记忆并恢复侧栏滚动位置（对齐 Codex：重挂或从设置页返回时均恢复滚动高度）。
-  useLayoutEffect(() => {
-    if (!ready || settingsOpen) return
-    const viewport = listViewport.current
-    if (!viewport) return
-    const saved = sidebar.getScrollTop()
-    if (saved > 0) viewport.scrollTop = saved
-    setScrolled(viewport.scrollTop > 0)
-  }, [sidebar, ready, settingsOpen])
   // 定位到远程设备组（sidebar.revealDevice）：切到「按设备」的那次渲染提交后再滚，组头才在 DOM 里。
   // 少滚 8px：滚动后列表顶部有 10px 的淡出遮罩，组头贴着顶边会被遮淡。找不到那一组（设备刚被移除）时只清掉请求。
   const revealing = useStore(sidebar.store, (state) => state.revealing)
@@ -406,40 +406,34 @@ export const Sidebar = memo(function Sidebar({
         `[data-sidebar-section="${escapeAttrValue(`device:${revealing.serverId}`)}"]`
       )
     if (viewport && target) {
+      finishCollapses(viewport)
       const top = target.getBoundingClientRect().top - viewport.getBoundingClientRect().top + viewport.scrollTop - 8
       viewport.scrollTo({ top, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
     }
     sidebar.revealed(revealing.revision)
   }, [sidebar, revealing, ready, list])
-  // 自动定位当前会话（对齐 Codex）：切换当前会话时自动展开其所属的折叠分区与项目，并把高亮行居中滚入视口。
-  const prevRevealedSession = useRef<string | null>(null)
-  const pendingScrollSession = useRef<string | null>(null)
+
+  // 切换当前会话时把它露出来（对齐 Codex）：先展开它所在的分区与项目，行出现后若在可视区外就滚到中间。
+  // 每次切换只做一次，之后用户自己收起、滚走都不再拉回来。
+  const locatedSession = useRef<string | null>(null)
   useLayoutEffect(() => {
-    if (!ready || !currentId || settingsOpen || activeView || revealing) return
-    if (prevRevealedSession.current !== currentId) {
-      prevRevealedSession.current = currentId
-      if (sidebar.expandTo(currentId)) pendingScrollSession.current = currentId
-    }
-    if (pendingScrollSession.current !== currentId) return
-    const viewport = listViewport.current
-    if (!viewport) return
-    const rowButton = viewport.querySelector<HTMLElement>(
-      `[data-session-row="${escapeAttrValue(currentId)}"] [data-active="true"]`
-    )
-    if (!rowButton) return
-    pendingScrollSession.current = null
-    if (viewport.clientHeight <= 0) return
-    const rowRect = rowButton.getBoundingClientRect(),
-      vpRect = viewport.getBoundingClientRect()
-    const topInset = attentionOn ? 25 : 0
-    const relTop = rowRect.top - vpRect.top
-    if (relTop < topInset || relTop + rowRect.height > viewport.clientHeight) {
-      const nextTop = Math.max(0, viewport.scrollTop + relTop + rowRect.height / 2 - viewport.clientHeight / 2)
-      viewport.scrollTo({ top: nextTop, behavior: 'instant' as ScrollBehavior })
-      sidebar.setScrollTop(viewport.scrollTop)
-      setScrolled(viewport.scrollTop > 0)
-    }
+    if (!ready || !currentId || settingsOpen || activeView || revealing || locatedSession.current === currentId) return
+    const viewport = listViewport.current,
+      listed = sidebar.expandTo(currentId),
+      row = viewport?.querySelector<HTMLElement>(`[data-session-row="${escapeAttrValue(currentId)}"]`)
+    // 刚展开的行要等这次更新提交后才在，列表结构随之变化，会再进来一次。
+    if (listed && !row) return
+    locatedSession.current = currentId
+    if (!viewport?.clientHeight || !row) return
+    finishCollapses(viewport)
+    const { top, height } = row.getBoundingClientRect(),
+      offset = top - viewport.getBoundingClientRect().top,
+      // 「需要处理」视图的分区头粘在顶部，占 25px
+      covered = attentionOn ? 25 : 0
+    if (offset < covered || offset + height > viewport.clientHeight)
+      viewport.scrollTo({ top: viewport.scrollTop + offset + height / 2 - viewport.clientHeight / 2, behavior: 'instant' })
   }, [ready, currentId, settingsOpen, activeView, revealing, list, attentionOn, sidebar])
+
   // Esc 清空多选；侧栏常驻挂载，不在首页聊天上下文或有菜单/弹窗优先消费 Esc 时不清空。
   useEffect(() => {
     if (!selecting) return
@@ -533,12 +527,7 @@ export const Sidebar = memo(function Sidebar({
             viewportRef={listViewport}
             data-scrolled={scrolled}
             data-sticky-sections={attentionOn ? 'true' : undefined}
-            onScroll={(event) => {
-              if (shell.store.getState().settingsOpen) return
-              const top = event.currentTarget.scrollTop
-              sidebar.setScrollTop(top)
-              setScrolled(top > 0)
-            }}
+            onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 0)}
           >
             {/* 滚动区向右伸到侧栏右缘（-mr-1 抵掉侧栏自身的内边距），覆盖式滚动条贴边显示；
                 右侧 8px 留白与上方一级导航行的右缘对齐，滚动条正好落在这段留白里，不另留轨道，也不盖住行内容。
