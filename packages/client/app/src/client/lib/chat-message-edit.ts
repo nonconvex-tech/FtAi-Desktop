@@ -120,8 +120,8 @@ export function hasMessageEditPayload(draft: MessageEditDraft): boolean {
 const forkable = new WeakMap<readonly Message[], ReadonlySet<string>>();
 
 /**
- * 任意已完成的助手回答都可作为 fork 的历史边界。按消息数组缓存：每条回答都有一个分叉按钮各自来问，
- * 同一份消息只扫一遍（流式时每帧一份新数组）。
+ * 任意已完成的助手回答都可作为 fork 的历史边界；手动压缩不是一轮回答，宿主没有对应的分叉点。
+ * 按消息数组缓存：每条回答都有一个分叉按钮各自来问，同一份消息只扫一遍（流式时每帧一份新数组）。
  */
 export function getForkableAssistantMessageIds(messages: readonly Message[]): ReadonlySet<string> {
   const cached = forkable.get(messages);
@@ -130,7 +130,7 @@ export function getForkableAssistantMessageIds(messages: readonly Message[]): Re
 
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
-    if (message.role === "assistant" && message.status === "done") {
+    if (message.role === "assistant" && message.status === "done" && message.operation !== "compaction") {
       ids.add(message.id);
     }
   }

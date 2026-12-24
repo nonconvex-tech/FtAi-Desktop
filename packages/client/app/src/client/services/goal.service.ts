@@ -20,8 +20,8 @@ export interface GoalService {
   watch(sessionId: string, handler: (goal: ChatGoal | null) => void): () => void
   /** 任一会话的宿主开始或停止为 Goal 安排轮次（自动化等待 Goal 结束时据此重新判断）。 */
   onChanged(handler: (sessionId: string) => void): () => void
-  /** 创建 Goal；宿主随后在会话空闲时开始运行第一轮。 */
-  create(request: GoalCreateRequest): Promise<void>
+  /** 创建 Goal 并返回它；宿主随后在会话空闲时开始运行第一轮。 */
+  create(request: GoalCreateRequest): Promise<ChatGoal>
   edit(sessionId: string, goal: ChatGoal, objective: string): Promise<void>
   /** 暂停；宿主正在运行这个 Goal 的一轮时停止它。 */
   pause(sessionId: string, goal: ChatGoal): Promise<void>

@@ -44,11 +44,11 @@ export const goalServiceRust: GoalService = {
   },
 
   async create(request) {
-    await rustRequest("goals.create", {
+    return chatGoal(await rustRequest<GoalView>("goals.create", {
       sessionId: request.sessionId,
       objective: request.objective,
       setup: sessionSetupOf(request),
-    });
+    }));
   },
 
   async edit(sessionId, goal, objective) {
