@@ -54,10 +54,6 @@ export function createWorkbench(
     scope: saved.scope,
     options: saved.options,
   }));
-  const sessions = new Map<
-    string,
-    { scope: ChangeScope; commit?: string; branch?: string }
-  >();
   // 记录正在写审阅评论的会话引用计数，供 PanelWorkspace LRU 保活判断（不触发 store 广播）。
   const editingReviews = new Map<string, number>();
   const files = createOpenFiles(services.files);
@@ -107,25 +103,22 @@ export function createWorkbench(
         services.preferences.writeOptions(value);
       }
     },
-    reviewState(id: string) {
-      return sessions.get(id);
+    /** 从菜单里选了范围：之后没选过范围的会话打开「更改」面板时沿用它。 */
+    setReviewScope(scope: ChangeScope) {
+      if (lifetime.disposed) return;
+      store.setState({ scope });
+      services.preferences.writeScope(scope);
     },
-    setReviewState(
-      id: string,
-      state: { scope: ChangeScope; commit?: string; branch?: string },
-    ) {
-      if (!lifetime.disposed) {
-        sessions.set(id, state);
-        store.setState({ scope: state.scope });
-        services.preferences.writeScope(state.scope);
+    /** 仓库里可以对比的分支与提交；读不到时为 null，由菜单显示失败。 */
+    async comparisonOptions(cwd: string) {
+      try {
+        return await services.git.comparisonOptions(cwd);
+      } catch (error) {
+        logger.warn("[react:workbench] comparison options unavailable", { cwd, error });
+        return null;
       }
     },
     moveSession(oldId: string, newId: string) {
-      const state = sessions.get(oldId);
-      if (state) {
-        sessions.set(newId, state);
-        sessions.delete(oldId);
-      }
       const editing = editingReviews.get(oldId);
       if (editing) {
         editingReviews.set(newId, (editingReviews.get(newId) ?? 0) + editing);
@@ -151,7 +144,7 @@ export function createWorkbench(
       return own(createFileTree(services.tree, services.watch, cwd));
     },
     review(context: ReviewContext) {
-      return own(createReview(services, context));
+      return own(createReview(services, context, store.getState().options));
     },
     async document(path: string, signal: AbortSignal) {
       // 外部取消、工作台销毁、关闭预览任一发生都终止打开与后续监听。
@@ -176,7 +169,6 @@ export function createWorkbench(
     },
     dispose() {
       lifetime.dispose();
-      sessions.clear();
       editingReviews.clear();
     },
   };

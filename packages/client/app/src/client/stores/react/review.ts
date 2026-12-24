@@ -1,6 +1,5 @@
 import { createStore } from "zustand/vanilla";
 import type {
-  GitComparisonOptions,
   GitFileVersions,
   gitService,
   GitWorkspaceAvailability,
@@ -16,7 +15,11 @@ import {
   turnFileTexts,
   type TurnFileTexts,
 } from "@/lib/turn-changes";
-import { displayExternalFilePath } from "@/lib/path-display";
+import {
+  displayExternalFilePath,
+  displayFilePath,
+  isFilePathOutsideRoots,
+} from "@/lib/path-display";
 import { rerunnable } from "@/lib/rerun";
 import { isAdditionCode } from "@/lib/review-tree";
 import { logger } from "@/lib/logger";
@@ -28,14 +31,14 @@ export interface ReviewServices {
   watch: FileWatcher;
 }
 
+/** 对比什么。换了任何一项就是另一个审阅，折叠、已查看等都重新开始。 */
 export interface ReviewContext {
-  sessionId: string;
   cwd: string;
-  project: boolean;
   scope: ChangeScope;
+  /** 分支或提交；没给时由宿主取默认分支、最近一次提交。 */
   reference?: string;
+  /** 「上一轮」的改动记录；这一轮没有改动时没有。 */
   summary?: TurnChangeSummary;
-  showWhitespace?: boolean;
 }
 
 export interface ReviewEntry {
@@ -56,6 +59,8 @@ export interface ReviewContents {
   texts: TurnFileTexts | { kind: "unavailable" };
   /** 图片与 PDF 的当前内容；已删除的是删除前的。 */
   preview?: { base64: string; mimeType: string };
+  /** 读的时候是否显示空白差异，`diff` 随它不同。 */
+  showWhitespace: boolean;
 }
 
 /** 一个文件读到的差异。更新途中与读取失败时，之前读到的内容还在。 */
@@ -85,14 +90,22 @@ export interface ReviewState {
   branch: string;
   /** 宿主实际解析出的对比基准（分支名、HEAD 或提交短标签）。 */
   resolvedReference: string;
-  references: GitComparisonOptions | null;
   busy: boolean;
   /** 最近一次操作（还原、初始化）的结果；新操作开始时清空。 */
   outcome: { ok: boolean; message: string } | null;
+  collapsed: ReadonlySet<string>;
+  /** 标为已查看的文件；它自己的差异变了就取消。 */
+  viewed: ReadonlySet<string>;
+  /** 文件列表里选中的（绝对路径）。 */
+  selected?: string;
+  /** 要滚到的文件，滚到后清空；`alone` 时其余文件都收起。 */
+  target: { path: string; alone: boolean } | null;
 }
 
 /** 宿主单页的上限。宿主每次都算出完整列表再切页，要小了只会多跑几遍 git。 */
 const LIST_PAGE_SIZE = 200;
+/** 同时读几个文件的差异。每个文件要跑十来次 git，标了很多「已查看」时一起重读会挤满进程。 */
+const MAX_READS = 8;
 
 const errorText = (error: unknown) =>
   (error instanceof Error && error.message) || String(error);
@@ -145,13 +158,34 @@ const sameAvailability = (a: GitWorkspaceAvailability | null, b: GitWorkspaceAva
   !!a &&
   (["available", "canInitialize", "repoRoot", "reason"] as const).every((key) => a[key] === b[key]);
 
-function sameContents(a: ReviewContents, b: ReviewContents) {
-  const sameTexts =
-    a.texts.kind === "text" && b.texts.kind === "text"
-      ? a.texts.before === b.texts.before && a.texts.after === b.texts.after
-      : a.texts.kind === b.texts.kind;
-  return a.diff === b.diff && sameTexts && a.preview?.base64 === b.preview?.base64;
+/** 两次读到的是不是同一份改动。只换了「隐藏空白」选项时差异文本不同，改动没变。 */
+function sameChange(a: ReviewContents, b: ReviewContents) {
+  if (a.texts.kind === "text" && b.texts.kind === "text")
+    return a.texts.before === b.texts.before && a.texts.after === b.texts.after;
+  return (
+    a.texts.kind === b.texts.kind &&
+    a.preview?.base64 === b.preview?.base64 &&
+    (a.diff === b.diff || a.showWhitespace !== b.showWhitespace)
+  );
 }
+
+function without(set: ReadonlySet<string>, path: string): ReadonlySet<string> {
+  if (!set.has(path)) return set;
+  const next = new Set(set);
+  next.delete(path);
+  return next;
+}
+
+/** 文件头与概览里的增删行数：「上一轮」用记录里的，其余读到差异后才有。 */
+export function reviewStat(entry: ReviewEntry, files: ReviewState["files"]) {
+  const file = files.get(entry.path);
+  return {
+    added: entry.added ?? file?.added ?? 0,
+    removed: entry.removed ?? file?.removed ?? 0,
+  };
+}
+
+let reviews = 0;
 
 function versionTexts({ old, new: current }: GitFileVersions): ReviewContents["texts"] {
   if (old.tooLarge || current.tooLarge) return { kind: "oversized" };
@@ -172,7 +206,11 @@ function versionPreview({ old, new: current }: GitFileVersions): ReviewContents[
  * 一个对比范围的审阅：改动文件的列表，与界面要看的文件各自的差异。
  * 面板可见时跟着磁盘变化更新，更新途中一直保留旧内容。
  */
-export function createReview(services: ReviewServices, context: ReviewContext) {
+export function createReview(
+  services: ReviewServices,
+  context: ReviewContext,
+  options: { showWhitespace: boolean },
+) {
   const { git, changes } = services,
     // 「上一轮」读记录里的快照，不会再变
     turn = context.scope === "lastTurn",
@@ -190,9 +228,11 @@ export function createReview(services: ReviewServices, context: ReviewContext) {
     repoRoot: "",
     branch: "",
     resolvedReference: "",
-    references: null,
     busy: false,
     outcome: null,
+    collapsed: new Set(),
+    viewed: new Set(),
+    target: null,
   }));
   /** 界面上正展开着、要看差异的文件。 */
   const wanted = new Set<string>();
@@ -202,19 +242,25 @@ export function createReview(services: ReviewServices, context: ReviewContext) {
   let disposed = false,
     visible = false,
     pages = 1,
+    { showWhitespace } = options,
     stopWatching: (() => void) | undefined;
 
   const entryOf = (path: string) => store.getState().entries.find((entry) => entry.path === path);
 
   async function readContents(entry: ReviewEntry): Promise<ReviewContents> {
     const { path, oldPath } = entry,
-      hideWhitespace = !context.showWhitespace;
+      spaces = { showWhitespace };
     if (!turn) {
       const [diff, versions] = await Promise.all([
-        git.comparisonDiff(context.cwd, path, gitScope, context.reference, oldPath, hideWhitespace),
+        git.comparisonDiff(context.cwd, path, gitScope, context.reference, oldPath, !showWhitespace),
         git.fileVersions(context.cwd, path, gitScope, context.reference, oldPath),
       ]);
-      return { diff, texts: versionTexts(versions), preview: versionPreview(versions) };
+      return {
+        ...spaces,
+        diff,
+        texts: versionTexts(versions),
+        preview: versionPreview(versions),
+      };
     }
     const sides =
         entry.tooLarge || entry.binary
@@ -229,9 +275,14 @@ export function createReview(services: ReviewServices, context: ReviewContext) {
             : { kind: "unavailable" };
     if (texts.kind === "text") {
       const { before, after } = texts;
-      return { texts, diff: createDisplayDiff(path, before ?? "", after ?? "", !hideWhitespace) };
+      return {
+        ...spaces,
+        texts,
+        diff: createDisplayDiff(path, before ?? "", after ?? "", spaces.showWhitespace),
+      };
     }
     return {
+      ...spaces,
       texts,
       diff: "",
       preview:
@@ -241,41 +292,52 @@ export function createReview(services: ReviewServices, context: ReviewContext) {
     };
   }
 
-  /** 读一个文件的差异；读的途中它又变了就再读一次，每次读到的都先给界面看。 */
+  /** 读一个文件的差异。读的途中它又变了，读到的先给界面看，随后由 readWanted 再读一次。 */
   function read(path: string): Promise<void> {
-    const running = reading.get(path);
-    if (running || !entryOf(path)) return running ?? Promise.resolve();
-    const job = (async () => {
-      for (let entry = entryOf(path); entry; entry = stale.has(path) ? entryOf(path) : undefined) {
-        stale.delete(path);
-        const result: Partial<ReviewFile> = await readContents(entry).then(
-          (contents) => ({ contents, ...diffStats(contents.diff), error: "" }),
-          (error: unknown) => {
-            logger.warn("[react:review] diff failed", { cwd: context.cwd, path, error });
-            return { error: errorText(error) };
-          },
-        );
+    const running = reading.get(path),
+      entry = entryOf(path);
+    if (running || !entry) return running ?? Promise.resolve();
+    stale.delete(path);
+    const job = readContents(entry)
+      .then(
+        (contents) => ({ contents, ...diffStats(contents.diff), error: "" }),
+        (error: unknown): Partial<ReviewFile> => {
+          logger.warn("[react:review] diff failed", { cwd: context.cwd, path, error });
+          return { error: errorText(error) };
+        },
+      )
+      .then((result) => {
+        reading.delete(path);
         if (disposed) return;
-        const { files } = store.getState(),
-          before = files.get(path),
-          file: ReviewFile = { added: 0, removed: 0, error: "", ...before, ...result };
-        // 内容没变就沿用原来的对象，界面不重画
-        if (before?.contents && file.contents && sameContents(before.contents, file.contents))
-          file.contents = before.contents;
-        const changed = file.contents !== before?.contents || file.error !== before?.error;
-        if (changed && entryOf(path)) store.setState({ files: new Map(files).set(path, file) });
-        if (!visible || !wanted.has(path)) break;
-      }
-      reading.delete(path);
-    })();
+        if (entryOf(path)) keep(path, result);
+        readWanted();
+      });
     reading.set(path, job);
     return job;
   }
 
+  /** 存下读到的结果。改动没变时沿用原来的对象，界面不重画；变了就不再算已查看。 */
+  function keep(path: string, result: Partial<ReviewFile>) {
+    const { files, viewed } = store.getState(),
+      before = files.get(path),
+      file: ReviewFile = { added: 0, removed: 0, error: "", ...before, ...result },
+      same = !!before?.contents && !!file.contents && sameChange(before.contents, file.contents);
+    if (same && before.contents!.diff === file.contents!.diff) file.contents = before.contents;
+    if (before && file.contents === before.contents && file.error === before.error) return;
+    store.setState({
+      files: new Map(files).set(path, file),
+      viewed: before?.contents && !same ? without(viewed, path) : viewed,
+    });
+  }
+
+  /** 读界面要看的，以及标了已查看的（收起着也要知道它变没变）。 */
   function readWanted() {
     if (!visible) return;
-    const { files } = store.getState();
-    for (const path of wanted) if (stale.has(path) || !files.has(path)) void read(path);
+    const { files, viewed } = store.getState();
+    for (const path of new Set([...wanted, ...viewed])) {
+      if (reading.size >= MAX_READS) return;
+      if (!reading.has(path) && (stale.has(path) || !files.has(path))) void read(path);
+    }
   }
 
   const readList = rerunnable(async () => {
@@ -319,7 +381,8 @@ export function createReview(services: ReviewServices, context: ReviewContext) {
         const before = known.get(entry.path);
         if (before && !sameEntry(before, entry)) stale.add(entry.path);
       }
-      const gone = [...state.files.keys()].filter((path) => !found.has(path));
+      const listed = (path: string) => found.has(path),
+        gone = [...state.files.keys()].filter((path) => !listed(path));
       for (const path of gone) stale.delete(path);
       store.setState({
         entries:
@@ -328,8 +391,12 @@ export function createReview(services: ReviewServices, context: ReviewContext) {
             ? state.entries
             : next,
         files: gone.length
-          ? new Map([...state.files].filter(([path]) => found.has(path)))
+          ? new Map([...state.files].filter(([path]) => listed(path)))
           : state.files,
+        // 已提交或还原的文件再出现时是新的改动
+        viewed: [...state.viewed].every(listed)
+          ? state.viewed
+          : new Set([...state.viewed].filter(listed)),
         total: page.total,
         complete: offset === null,
         repoRoot: page.repoRoot,
@@ -346,12 +413,17 @@ export function createReview(services: ReviewServices, context: ReviewContext) {
     }
   });
 
-  /** 重读列表，再核对受影响的文件。不给 `changed`（相对仓库根的路径）时全部核对；上次读取失败的总要再试。 */
-  async function refresh(changed?: ReadonlySet<string>) {
-    if (disposed || turn || !context.project || !context.cwd) return;
+  /** 标上可能过时的文件。不给 `changed`（相对仓库根的路径）时是全部；上次读取失败的总要再试。 */
+  function invalidate(changed?: ReadonlySet<string>) {
     for (const [path, file] of store.getState().files)
       if (file.error || !changed || touches(changed, path)) stale.add(path);
     for (const path of reading.keys()) if (!changed || touches(changed, path)) stale.add(path);
+  }
+
+  /** 重读列表，再核对受影响的文件。 */
+  async function refresh(changed?: ReadonlySet<string>) {
+    if (disposed || turn) return;
+    invalidate(changed);
     await readList.run();
   }
 
@@ -362,6 +434,8 @@ export function createReview(services: ReviewServices, context: ReviewContext) {
   }
 
   return {
+    /** 每个审阅各不相同，界面据此整块重建文件列表。 */
+    id: ++reviews,
     store,
     context,
     refresh: () => refresh(),
@@ -374,6 +448,41 @@ export function createReview(services: ReviewServices, context: ReviewContext) {
     /** 读到这个文件的差异后返回；已经读到的不重读。 */
     async load(path: string) {
       if (!store.getState().files.has(path)) await read(path);
+    },
+    /** 换「隐藏空白」选项：差异重读，读到之前仍显示旧的。 */
+    setShowWhitespace(next: boolean) {
+      if (next === showWhitespace) return;
+      showWhitespace = next;
+      invalidate();
+      readWanted();
+    },
+    toggle(path: string) {
+      const { collapsed } = store.getState();
+      store.setState({
+        collapsed: collapsed.has(path) ? without(collapsed, path) : new Set(collapsed).add(path),
+      });
+    },
+    setCollapsed(paths: Iterable<string>) {
+      store.setState({ collapsed: new Set(paths) });
+    },
+    /** 标为已查看时顺带收起；取消时不自动展开。 */
+    toggleViewed(path: string) {
+      const { viewed, collapsed } = store.getState();
+      if (viewed.has(path)) return store.setState({ viewed: without(viewed, path) });
+      store.setState({
+        viewed: new Set(viewed).add(path),
+        collapsed: new Set(collapsed).add(path),
+      });
+      readWanted();
+    },
+    /** 滚到一个文件（列表里的路径或绝对路径）。`alone`：从对话里点开的，只展开它一个。 */
+    reveal(path: string, alone = false) {
+      store.setState(
+        alone ? { target: { path, alone } } : { target: { path, alone }, selected: path },
+      );
+    },
+    revealed() {
+      store.setState({ target: null });
     },
     /** 列表没读全时接着读一页。 */
     async more() {
@@ -395,8 +504,7 @@ export function createReview(services: ReviewServices, context: ReviewContext) {
         allowed =
           action === "initialize" ||
           (gitScope !== "commit" && !!entry && !isAdditionCode(entry.code));
-      if (disposed || !visible || turn || !context.project || busy || loading || !allowed)
-        return false;
+      if (disposed || !visible || turn || busy || loading || !allowed) return false;
       store.setState({ busy: true, outcome: null });
       const outcome = await (action === "initialize"
         ? git.initialize(context.cwd)
@@ -409,15 +517,6 @@ export function createReview(services: ReviewServices, context: ReviewContext) {
       store.setState({ busy: false, outcome });
       if (visible) await refresh();
       return outcome.ok;
-    },
-    /** 读取提交与分支；失败只让 references 保持为空，由子菜单显示失败态，不占列表的错误提示。 */
-    async references() {
-      try {
-        const references = await git.comparisonOptions(context.cwd);
-        if (!disposed) store.setState({ references });
-      } catch (error) {
-        logger.warn("[react:review] references unavailable", { cwd: context.cwd, error });
-      }
     },
     async patch() {
       if (!turn) return git.patch(context.cwd, gitScope, context.reference);
@@ -441,6 +540,19 @@ export function createReview(services: ReviewServices, context: ReviewContext) {
         path,
         turn ? context.summary?.cwd : store.getState().repoRoot || context.cwd,
       );
+    },
+    /** 界面显示的路径：工作目录内为相对路径。 */
+    display(path: string) {
+      const cwd = turn ? context.summary?.cwd ?? "" : context.cwd;
+      return turn && isFilePathOutsideRoots(path, { cwd })
+        ? displayExternalFilePath(path, cwd)
+        : displayFilePath(path, { cwd });
+    },
+    /** 这个范围里写的评论归在哪个名下。 */
+    commentScope() {
+      const { scope, reference, summary } = context;
+      if (turn) return `turn:${summary?.seq ?? 0}`;
+      return `${scope}:${scope === "uncommitted" ? "" : reference ?? store.getState().resolvedReference}`;
     },
     applyCommand: gitApplyCommand,
     dispose() {

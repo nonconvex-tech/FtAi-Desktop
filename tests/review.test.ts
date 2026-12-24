@@ -29,15 +29,14 @@ function fixture(names: string[], context: Partial<ReviewContext> = {}) {
       const end = offset + limit;
       return { repoRoot: "/repo", branch: "main", reference: "HEAD", message: null, changes: all.slice(offset, end), total: all.length, nextOffset: end < all.length ? end : null };
     },
-    async comparisonDiff(_cwd: string, path: string) {
+    async comparisonDiff(_cwd: string, path: string, _scope: string, _ref: unknown, _old: unknown, hideWhitespace: boolean) {
       const text = disk.get(path) ?? "",
         failed = failure;
       await gates.diff?.promise;
       if (failed) throw new Error(failed);
-      return `@@ -1 +1 @@\n-old\n+${text}\n`;
+      return `@@ -1 +1 @@${hideWhitespace ? "" : " 含空白"}\n-old\n+${text}\n`;
     },
     fileVersions: async (_cwd: string, path: string) => ({ old: side("old"), new: side(disk.get(path) ?? "") }),
-    comparisonOptions: vi.fn(),
     patch: vi.fn(),
     initialize: vi.fn(async () => ({ message: "已初始化" })),
     discard: vi.fn(async (_cwd: string, path: string) => {
@@ -53,13 +52,11 @@ function fixture(names: string[], context: Partial<ReviewContext> = {}) {
     },
   };
   const changes = { contents: vi.fn(), preview: vi.fn() };
-  const review = createReview({ git, changes, watch } as never, {
-    sessionId: "a",
-    cwd: "/repo",
-    project: true,
-    scope: "uncommitted",
-    ...context,
-  });
+  const review = createReview(
+    { git, changes, watch } as never,
+    { cwd: "/repo", scope: "uncommitted", ...context },
+    { showWhitespace: false },
+  );
   return {
     review, disk, gates, git, changes, listeners,
     fail(message: string) { failure = message; },
@@ -246,15 +243,95 @@ it("上一轮更改直接来自记录，超限的文件不读内容，路径相�
   expect(f.review.absolute("file")).toBe("/repo/file");
 });
 
-it("没有可比对象时带上原因；提交与分支读取失败不占错误提示", async () => {
+it("没有可比对象时带上原因", async () => {
   const f = fixture([], { scope: "commit" });
   const page = f.git.comparisonStatusPage;
   f.git.comparisonStatusPage = async (...args) => ({ ...(await page(...args)), message: "还没有提交" as never });
-  f.git.comparisonOptions.mockRejectedValueOnce(new Error("boom"));
   f.review.setVisible(true);
-  await f.review.references();
   await f.settled();
-  expect(f.review.store.getState()).toMatchObject({ emptyReason: "还没有提交", error: "", references: null });
+  expect(f.review.store.getState()).toMatchObject({ emptyReason: "还没有提交", error: "" });
+});
+
+it("已查看只在这个文件自己变了时取消，收起着也算；取消后不自动展开", async () => {
+  const f = fixture(["a.ts", "b.ts", "c.ts"]);
+  f.review.setVisible(true);
+  await f.settled();
+  f.review.toggleViewed("a.ts");
+  f.review.toggleViewed("b.ts");
+  await f.settled();
+  const viewed = () => [...f.review.store.getState().viewed];
+  f.write("c.ts", "v2");
+  f.write("a.ts", "v1"); // 只是重写了一遍，内容没变
+  await f.review.refresh();
+  await f.settled();
+  expect(viewed()).toEqual(["a.ts", "b.ts"]);
+  f.write("b.ts", "v2");
+  await f.settled();
+  expect(viewed()).toEqual(["a.ts"]);
+  expect([...f.review.store.getState().collapsed]).toEqual(["a.ts", "b.ts"]);
+});
+
+it("提交或还原后再出现的文件是新的改动，不再算已查看", async () => {
+  const f = fixture(["a.ts", "b.ts"]);
+  f.review.setVisible(true);
+  await f.settled();
+  f.review.toggleViewed("a.ts");
+  await f.settled();
+  f.disk.delete("a.ts");
+  f.write("b.ts", "v2");
+  await f.settled();
+  f.write("a.ts", "v1");
+  await f.settled();
+  expect(f.review.store.getState().viewed.size).toBe(0);
+});
+
+it("换「隐藏空白」选项重读差异，读到前仍是旧的，已查看不受影响", async () => {
+  const f = fixture(["a.ts"]);
+  f.review.setVisible(true);
+  f.review.want("a.ts");
+  await f.settled();
+  f.review.toggleViewed("a.ts");
+  const diff = () => f.review.store.getState().files.get("a.ts")!.contents!.diff,
+    before = diff(),
+    slow = (f.gates.diff = gate());
+  f.review.setShowWhitespace(true);
+  await f.settled();
+  expect(diff()).toBe(before);
+  slow.open();
+  await f.settled();
+  expect(diff()).toContain("含空白");
+  expect(f.review.store.getState().viewed.has("a.ts")).toBe(true);
+});
+
+it("一次标了很多已查看也都会读到", async () => {
+  const names = Array.from({ length: 30 }, (_, i) => `f${i}.ts`),
+    f = fixture(names);
+  f.review.setVisible(true);
+  await f.settled();
+  for (const name of names) f.review.toggleViewed(name);
+  await f.settled();
+  expect(names.map(f.shown)).toEqual(names.map(() => "v1"));
+});
+
+it("定位到文件：从列表点的同时选中，从对话点开的不选中，滚到后清空", () => {
+  const f = fixture(["a.ts"]),
+    state = () => f.review.store.getState();
+  f.review.reveal("/repo/a.ts");
+  expect(state()).toMatchObject({ target: { path: "/repo/a.ts", alone: false }, selected: "/repo/a.ts" });
+  f.review.revealed();
+  f.review.reveal("b.ts", true);
+  expect(state()).toMatchObject({ target: { path: "b.ts", alone: true }, selected: "/repo/a.ts" });
+});
+
+it.each([
+  ["默认分支用宿主解析出的名字", { scope: "branch" as const }, "branch:HEAD"],
+  ["指定的分支", { scope: "branch" as const, reference: "dev" }, "branch:dev"],
+  ["未提交的不带基准", { scope: "uncommitted" as const }, "uncommitted:"],
+])("评论归属：%s", async (_name, context, expected) => {
+  const f = fixture(["a.ts"], context);
+  f.review.setVisible(true);
+  await f.settled();
+  expect(f.review.commentScope()).toBe(expected);
 });
 
 it("丢弃后不再写入状态", async () => {
