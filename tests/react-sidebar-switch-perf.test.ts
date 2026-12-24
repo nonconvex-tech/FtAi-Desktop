@@ -207,6 +207,7 @@ async function shellFixture() {
 it('文件树 reveal 对已加载目录保持幂等，不重复请求 listDir', async () => {
   const f = await shellFixture()
   const tree = f.app.workbench.tree('/repo')
+  tree.setVisible(true)
 
   await tree.reveal('/repo/src/index.ts')
   const callsAfterFirst = f.listDir.mock.calls.length

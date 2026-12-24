@@ -246,12 +246,9 @@ const enUS = {
     },
   },
   workspaceOpen: {
-    trigger: "Open in…",
     defaultApplication: "Default application",
     openLocation: "Open Location",
-    openFile: "Open",
     openWith: "Open in {target}",
-    chooseApplication: "Choose how to open",
     revealInFolder: "Show in enclosing folder",
     revealInFinder: "Reveal in Finder",
     revealInExplorer: "Show in File Explorer",

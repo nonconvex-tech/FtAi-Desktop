@@ -2,6 +2,7 @@ import { test, expect } from "vitest";
 import {
   buildReviewCommentTurnPayload,
   createReviewComment,
+  diffSelectionLines,
   reviewCommentsFromTurnPayload,
   normalizeReviewDiffSelection,
   reviewCommentSideForDiffKind,
@@ -235,4 +236,19 @@ test("评论编辑框：裸 Enter 提交，Command/Ctrl+Enter 换行，组合输
   expect(reviewCommentEditorKeyAction(key({ altKey: true }))).toBe(null)
   expect(reviewCommentEditorKeyAction(key({ isComposing: true }))).toBe(null)
   expect(reviewCommentEditorKeyAction(key({ key: "a", metaKey: true }))).toBe(null)
+})
+
+test("diff 选区的行号范围：优先新文件行号，跳过折叠段与说明行，只有一端在行上时按那一行", () => {
+  const rows = [
+    { kind: "meta" as const, text: "@@" },
+    { kind: "context" as const, text: "same", oldLine: 7, newLine: 9 },
+    { kind: "remove" as const, text: "old", oldLine: 8 },
+    { kind: "add" as const, text: "new", newLine: 10 },
+    { kind: "fold" as const, text: "" },
+  ]
+  expect(diffSelectionLines(rows, 1, 3)).toStrictEqual({ startLine: 8, endLine: 10 })
+  expect(diffSelectionLines(rows, 3, 0)).toStrictEqual({ startLine: 8, endLine: 10 })
+  expect(diffSelectionLines(rows, 1, null)).toStrictEqual({ startLine: 9, endLine: 9 })
+  expect(diffSelectionLines(rows, 4, 4)).toBeNull()
+  expect(diffSelectionLines(rows, null, null)).toBeNull()
 })

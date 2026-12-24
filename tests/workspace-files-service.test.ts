@@ -3,7 +3,7 @@ import { workspaceFilesService } from "@/services/workspace-files.service";
 import { ok, rustError } from "./helpers/rust-host";
 
 // 只替换宿主协议的文件方法（Rust 宿主的核心插件 files），错误类型用真实实现
-const remote = vi.hoisted(() => ({ list: vi.fn(), search: vi.fn(), createProjectDirectory: vi.fn(), watch: vi.fn() }));
+const remote = vi.hoisted(() => ({ list: vi.fn(), search: vi.fn(), createProjectDirectory: vi.fn() }));
 vi.mock("@/services/rust/files.rust", () => ({ ftaiFiles: remote }));
 beforeEach(() => vi.clearAllMocks());
 
@@ -84,29 +84,4 @@ it("新建项目目录原样交给宿主，失败统一为 project_dir_create_fa
 
   remote.createProjectDirectory.mockRejectedValue(rustError("ftai-files/project-directory-failed", { message: "EEXIST" }));
   await expect(workspaceFilesService.createProjectDir("notes")).rejects.toThrow("project_dir_create_failed");
-});
-
-it("文件树的目录监听：Windows 上宿主报反斜杠路径，对应回传入时的写法，只报监听中的目录", async () => {
-  let push: (frame: unknown) => void = () => {};
-  remote.watch.mockImplementation((_targets: unknown, onFrame: (frame: unknown) => void, signal: AbortSignal) =>
-    new Promise<void>((_resolve, reject) => {
-      push = onFrame;
-      signal.addEventListener("abort", () => { reject(new DOMException("aborted", "AbortError")); });
-      onFrame({ kind: "ready" });
-    }));
-  const changes: string[][] = [];
-  const stop = await workspaceFilesService.watchDirs(
-    ["C:\\ftai\\Proj", "C:/ftai/Proj/src", "C:/ftai/Proj/many"],
-    (dirs) => { changes.push(dirs); },
-  );
-  expect(remote.watch.mock.calls[0]?.[0]).toEqual([
-    { path: "C:\\ftai\\Proj" }, { path: "C:/ftai/Proj/src" }, { path: "C:/ftai/Proj/many" },
-  ]);
-  // 外部新建 src\Watch.txt；删掉的 many 报它自己；监听范围外的路径不报
-  push({ kind: "changed", paths: ["C:\\ftai\\Proj\\src\\Watch.txt", "C:\\ftai\\Proj\\many", "C:\\other\\x.txt"] });
-  expect(changes).toEqual([["C:/ftai/Proj/src", "C:\\ftai\\Proj", "C:/ftai/Proj/many"]]);
-  // 宿主重启后补发的空通知按全部目录都变了处理
-  push({ kind: "ready" });
-  expect(changes.slice(1)).toEqual([["C:\\ftai\\Proj", "C:/ftai/Proj/src", "C:/ftai/Proj/many"]]);
-  await stop();
 });

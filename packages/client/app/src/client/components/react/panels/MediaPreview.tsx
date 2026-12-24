@@ -10,6 +10,7 @@ import {
   type SyntheticEvent,
 } from "react";
 import {
+  IconCopy,
   IconDots,
   IconMaximize,
   IconMinimize,
@@ -22,8 +23,15 @@ import {
   IconVolumeOff,
 } from "@tabler/icons-react";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
+import { useFileActions } from "@/composables/react/useFileActions";
 import { cn } from "@/lib/utils";
 import { Button } from "../ui/Button";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "../ui/ContextMenu";
 import { Slider } from "../ui/Slider";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/Popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
@@ -632,3 +640,26 @@ export const AudioPreview = memo(function AudioPreview({
     </div>
   );
 });
+
+/** 图片预览：右键可复制。 */
+export function ImagePreview({ src, name }: { src: string; name: string }) {
+  const { t } = useCoreMessages(),
+    { copyImage } = useFileActions();
+  return (
+    <div className="min-h-0 min-w-0 flex-1 overflow-auto">
+      <div className="flex min-h-full items-center justify-center p-4">
+        <ContextMenu>
+          <ContextMenuTrigger asChild>
+            <img src={src} alt={name} className="max-w-full rounded-md border border-border/60" />
+          </ContextMenuTrigger>
+          <ContextMenuContent>
+            <ContextMenuItem onSelect={() => void copyImage(src)}>
+              <IconCopy aria-hidden="true" />
+              {t("sidePanel.file.copyImage")}
+            </ContextMenuItem>
+          </ContextMenuContent>
+        </ContextMenu>
+      </div>
+    </div>
+  );
+}

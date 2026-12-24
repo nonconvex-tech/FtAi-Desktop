@@ -1,9 +1,7 @@
 import type { HLJSApi } from "highlight.js";
 
 /**
- * 语法着色公共工具：扩展名 → highlight.js 语言映射、
- * 面向源码视图的“整段高亮 → 嵌套 span 树 → 按行切分”，
- * 以及面向 diff 场景的“逐行高亮 → 扁平 token 流”转换。
+ * Diff 的语法着色：扩展名 → highlight.js 语言映射，以及“逐行高亮 → 扁平 token 流”转换。
  */
 
 export interface SyntaxToken {
@@ -79,7 +77,7 @@ const HTML_ENTITIES: Record<string, string> = {
 /**
  * 把 hljs 输出的 HTML 还原成 span 树，文本拼接恒等于原文。
  * 结果只作为 React 文本与 className 渲染，不当作 HTML 插入，解析有偏差也只会显示错、不会注入；
- * 不用 DOMParser：一次解析几十万字符的 HTML 更慢，且 HTML 解析会把 `\r` 规整成 `\n`，
+ * 不用 DOMParser：HTML 解析会把 `\r` 规整成 `\n`，
  * 文本与原文不再逐字符对应。
  */
 export function parseHighlightedHtml(html: string): SyntaxNode[] {
@@ -100,66 +98,6 @@ export function parseHighlightedHtml(html: string): SyntaxNode[] {
     }
   }
   return root;
-}
-
-/**
- * 按换行把 span 树切成逐行的树：
- * 跨行的 span 在行尾闭合、在下一行按原嵌套重新打开，每行单独渲染时着色不断。
- * 行数恒等于 `text.split("\n").length`。
- */
-export function splitSyntaxLines(nodes: readonly SyntaxNode[]): SyntaxNode[][] {
-  const lines: SyntaxNode[][] = [];
-  // 当前行的根节点列表，以及当前打开的 span（外到内）；新内容写进最内层 span，没有打开的 span 时写进行根
-  let line: SyntaxNode[] = [];
-  let open: SyntaxSpan[] = [];
-  const openSpan = (className: string) => {
-    const span: SyntaxSpan = { className, children: [] };
-    (open[open.length - 1]?.children ?? line).push(span);
-    open.push(span);
-  };
-  const breakLine = () => {
-    lines.push(line);
-    const classNames = open.map((span) => span.className);
-    line = [];
-    open = [];
-    classNames.forEach(openSpan);
-  };
-  const walk = (list: readonly SyntaxNode[]) => {
-    for (const node of list) {
-      if (typeof node === "string") {
-        node.split("\n").forEach((part, index) => {
-          if (index) breakLine();
-          if (part) (open[open.length - 1]?.children ?? line).push(part);
-        });
-        continue;
-      }
-      openSpan(node.className);
-      walk(node.children);
-      open.pop();
-    }
-  };
-  walk(nodes);
-  lines.push(line);
-  return lines;
-}
-
-/**
- * 整段一次高亮，多行注释、模板字符串等跨行结构着色准确；
- * 逐行渲染时再用 splitSyntaxLines 切行。语言无效或高亮失败时返回 null（显示纯文本）。
- */
-export async function highlightSource(
-  text: string,
-  language: string,
-): Promise<SyntaxNode[] | null> {
-  const hljs = await ensureHljs();
-  if (!hljs.getLanguage(language)) return null;
-  try {
-    return parseHighlightedHtml(
-      hljs.highlight(text, { language, ignoreIllegals: true }).value,
-    );
-  } catch {
-    return null;
-  }
 }
 
 /** 把 span 树摊平成 (text, className) 序列，嵌套时取最内层非空类名 */

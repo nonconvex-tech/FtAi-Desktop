@@ -1,11 +1,6 @@
 import { createStore } from "zustand/vanilla";
 import type { fileViewerService } from "@/services/file-viewer.service";
-import type {
-  workspaceFilesService,
-  WorkspaceContentSearchResult,
-  WorkspaceDirEntry,
-  WorkspaceSearchHit,
-} from "@/services/workspace-files.service";
+import type { workspaceFilesService } from "@/services/workspace-files.service";
 import type {
   gitService,
   GitChangeEntry,
@@ -43,6 +38,7 @@ import {
 import { displayExternalFilePath } from "@/lib/path-display";
 import { logger } from "@/lib/logger";
 import { createLifetime } from "@/lib/lifetime";
+import { createFileTree } from "./file-tree";
 import { createOpenFiles } from "./open-files";
 
 export interface WorkbenchServices {
@@ -197,7 +193,7 @@ export function createWorkbench(
       return (editingReviews.get(ownerId) ?? 0) > 0;
     },
     tree(cwd: string) {
-      return own(createFileTree(services.tree, cwd));
+      return own(createFileTree(services.tree, services.watch, cwd));
     },
     review(context: ReviewContext) {
       return own(createReview(services, context));
@@ -231,253 +227,6 @@ export function createWorkbench(
   };
 }
 export type ReactWorkbench = ReturnType<typeof createWorkbench>;
-
-/** 搜索 token 每个树独立；切工作区/关标签时既中止宿主搜索，也使已回来的 Promise 失效。 */
-function createFileTree(service: WorkbenchServices["tree"], cwd: string) {
-  const store = createStore(() => ({
-    dirs: new Map<string, readonly WorkspaceDirEntry[]>(),
-    expanded: new Set<string>(),
-    loading: new Set<string>(),
-    failed: new Set<string>(),
-    query: "",
-    hits: [] as WorkspaceSearchHit[],
-    searching: false,
-    searchFailed: false,
-    contentQuery: "",
-    contentResult: null as WorkspaceContentSearchResult | null,
-    contentSearching: false,
-    contentSearchFailed: false,
-  }));
-  const pending = new Map<string, Promise<void>>(),
-    token = "react-tree:" + crypto.randomUUID(),
-    contentToken = "react-tree-content:" + crypto.randomUUID();
-  let disposed = false,
-    visible = false,
-    queryVersion = 0,
-    contentVersion = 0,
-    watchSeq = 0,
-    watchedKey = "",
-    stopWatch: StopFileWatch | undefined;
-
-  function parentDirOf(path: string): string {
-    const normalized = path.replace(/\\/g, "/").replace(/\/+$/, "");
-    const idx = normalized.lastIndexOf("/");
-    return idx > 0 ? normalized.slice(0, idx) : cwd;
-  }
-
-  async function syncWatch() {
-    if (disposed || !visible || !cwd || typeof service.watchDirs !== "function") {
-      watchedKey = "";
-      void stopWatch?.();
-      stopWatch = undefined;
-      return;
-    }
-    const dirs = [cwd, ...store.getState().expanded].sort();
-    const key = dirs.join("\0");
-    if (key === watchedKey && stopWatch) return;
-    watchedKey = key;
-    const ticket = ++watchSeq;
-    void stopWatch?.();
-    stopWatch = undefined;
-    try {
-      const release = await service.watchDirs(dirs, (changedDirs) => {
-        if (disposed || !visible || ticket !== watchSeq) return;
-        for (const dir of changedDirs) void load(dir);
-      });
-      if (disposed || !visible || ticket !== watchSeq) {
-        void release();
-      } else {
-        stopWatch = release;
-      }
-    } catch (error) {
-      if (!disposed && ticket === watchSeq) {
-        watchedKey = "";
-        logger.warn("[react:tree] watch unavailable", { cwd, error });
-      }
-    }
-  }
-
-  async function load(dir = cwd) {
-    if (disposed || !cwd) return;
-    const existing = pending.get(dir);
-    if (existing) return existing;
-    const task = (async () => {
-      store.setState((s) => ({
-        loading: new Set(s.loading).add(dir),
-        failed: new Set([...s.failed].filter((p) => p !== dir)),
-      }));
-      try {
-        const entries = await service.listDir(cwd, dir);
-        if (!disposed)
-          store.setState((s) => ({ dirs: new Map(s.dirs).set(dir, entries) }));
-      } catch {
-        if (!disposed)
-          store.setState((s) => ({ failed: new Set(s.failed).add(dir) }));
-      } finally {
-        if (!disposed)
-          store.setState((s) => ({
-            loading: new Set([...s.loading].filter((p) => p !== dir)),
-          }));
-      }
-    })().finally(() => pending.delete(dir));
-    pending.set(dir, task);
-    return task;
-  }
-  return {
-    store,
-    load,
-    setVisible(next: boolean) {
-      if (disposed || visible === next) return;
-      visible = next;
-      void syncWatch();
-    },
-    async toggle(dir: string) {
-      if (disposed) return;
-      const expanded = new Set(store.getState().expanded);
-      if (expanded.delete(dir)) {
-        store.setState({ expanded });
-        void syncWatch();
-        return;
-      }
-      expanded.add(dir);
-      store.setState({ expanded });
-      void syncWatch();
-      if (!store.getState().dirs.has(dir) || store.getState().failed.has(dir))
-        await load(dir);
-    },
-    async reveal(path: string) {
-      if (!path.startsWith(cwd.replace(/\/$/, "") + "/")) return;
-      // 已成功加载过的目录直接复用缓存，避免切回标签或面板展宽时沿路径重复发起 listDir RPC 与多余状态写入。
-      const ensureLoaded = async (dir: string) => {
-        const current = store.getState();
-        if (current.dirs.has(dir) && !current.failed.has(dir)) return;
-        await load(dir);
-      };
-      await ensureLoaded(cwd);
-      let dir = cwd.replace(/\/$/, "");
-      let changedExpanded = false;
-      for (const part of path
-        .slice(dir.length + 1)
-        .split("/")
-        .slice(0, -1)) {
-        if (disposed) return;
-        dir += "/" + part;
-        if (!store.getState().expanded.has(dir)) {
-          changedExpanded = true;
-          store.setState((s) => ({ expanded: new Set(s.expanded).add(dir) }));
-        }
-        await ensureLoaded(dir);
-      }
-      if (changedExpanded) void syncWatch();
-    },
-    async search(query: string) {
-      const version = ++queryVersion;
-      void service.cancelSearch(token).catch(() => {});
-      store.setState({
-        query,
-        hits: [],
-        searching: !!query.trim(),
-        searchFailed: false,
-      });
-      if (!query.trim() || disposed) return;
-      try {
-        const hits = await service.search(cwd, query, token);
-        if (!disposed && version === queryVersion)
-          store.setState({
-            hits: hits.filter((hit) => !hit.isDir),
-            searching: false,
-          });
-      } catch {
-        if (!disposed && version === queryVersion)
-          store.setState({ searching: false, searchFailed: true });
-      }
-    },
-    async searchContent(query: string, caseSensitive = false) {
-      const version = ++contentVersion;
-      void service.cancelSearch(contentToken).catch(() => {});
-      store.setState({
-        contentQuery: query,
-        contentResult: null,
-        contentSearching: !!query.trim(),
-        contentSearchFailed: false,
-      });
-      if (!query.trim() || disposed || typeof service.searchContent !== "function")
-        return;
-      try {
-        const result = await service.searchContent(cwd, query, {
-          caseSensitive,
-          cancellationToken: contentToken,
-        });
-        if (!disposed && version === contentVersion) {
-          store.setState({
-            contentResult: result,
-            contentSearching: false,
-          });
-        }
-      } catch {
-        if (!disposed && version === contentVersion) {
-          store.setState({
-            contentSearching: false,
-            contentSearchFailed: true,
-          });
-        }
-      }
-    },
-    async createFile(path: string) {
-      const created = await service.createFile(cwd, path);
-      await load(parentDirOf(created));
-      return created;
-    },
-    async createDir(path: string) {
-      const created = await service.createDir(cwd, path);
-      const parent = parentDirOf(created);
-      store.setState((s) => ({ expanded: new Set(s.expanded).add(created) }));
-      await load(parent);
-      await load(created);
-      void syncWatch();
-      return created;
-    },
-    async rename(from: string, to: string) {
-      const moved = await service.rename(cwd, from, to);
-      const fromParent = parentDirOf(from);
-      const toParent = parentDirOf(moved);
-      await load(fromParent);
-      if (toParent !== fromParent) await load(toParent);
-      return moved;
-    },
-    async trash(path: string) {
-      await service.trash(cwd, path);
-      const parent = parentDirOf(path);
-      store.setState((s) => {
-        const expanded = new Set([...s.expanded].filter((d) => d !== path && !d.startsWith(path + "/")));
-        const dirs = new Map(s.dirs);
-        for (const key of [...dirs.keys()]) {
-          if (key === path || key.startsWith(path + "/")) dirs.delete(key);
-        }
-        return { expanded, dirs };
-      });
-      await load(parent);
-      void syncWatch();
-    },
-    async refreshAll() {
-      const targets = [cwd, ...store.getState().expanded];
-      await Promise.all(targets.map((dir) => load(dir)));
-    },
-    dispose() {
-      if (disposed) return;
-      disposed = true;
-      visible = false;
-      queryVersion++;
-      contentVersion++;
-      watchSeq++;
-      void stopWatch?.();
-      stopWatch = undefined;
-      void service.cancelSearch(token).catch(() => {});
-      void service.cancelSearch(contentToken).catch(() => {});
-      pending.clear();
-    },
-  };
-}
 
 function sameReviewTexts(
   a: ReviewContents["texts"],
@@ -1112,5 +861,4 @@ function createReview(services: WorkbenchServices, context: ReviewContext) {
     },
   };
 }
-export type FileTree = ReturnType<typeof createFileTree>;
 export type ReviewController = ReturnType<typeof createReview>;

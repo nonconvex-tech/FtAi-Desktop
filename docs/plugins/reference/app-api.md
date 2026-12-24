@@ -100,7 +100,7 @@ import { Button, SettingsPage, useWorkspace } from '@ftai/plugin-sdk/app'
 | ------------------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
 | `DropdownMenu`            | `open?`、`onOpenChange?(open)`                                           | 下拉菜单的外层容器                                                         |
 | `DropdownMenuTrigger`     | `asChild?`                                                               | 打开菜单的元素                                                             |
-| `DropdownMenuContent`     | `side?`、`align?`、`onCloseAutoFocus?`                                   | 菜单内容                                                                   |
+| `DropdownMenuContent`     | `side?`、`align?`、`onCloseAutoFocus?`                                   | 菜单内容。菜单项已经把焦点移到别处（如打开了输入框）时，收起后不会抢回触发处 |
 | `DropdownMenuItem`        | `disabled?`、`variant?`：`default`、`warning`、`destructive`、`onSelect?(event)` | 菜单项，`onSelect` 可以阻止默认的关闭。删除、移除用 `destructive`，需要留意的项用 `warning`，不要自己写颜色 |
 | `DropdownMenuLabel`       | `children`、`className?`                                                  | 菜单分组标题，键盘导航会跳过标题                                           |
 | `DropdownMenuRadioGroup`  | `value?`、`onValueChange?(value)`                                        | 一组单选项                                                                 |
@@ -109,7 +109,7 @@ import { Button, SettingsPage, useWorkspace } from '@ftai/plugin-sdk/app'
 | `DropdownMenuSeparator`   | `className?`                                                             | 分隔线                                                                     |
 | `ContextMenu`             | `onOpenChange?(open)`、`modal?`                                          | 右键菜单的外层容器。列表可以设置 `modal={false}`，允许直接右键换目标       |
 | `ContextMenuTrigger`      | `asChild?`、`disabled?`                                                  | 响应右键和键盘的区域                                                       |
-| `ContextMenuContent`      | `onCloseAutoFocus?`                                                      | 菜单内容                                                                   |
+| `ContextMenuContent`      | `onCloseAutoFocus?`                                                      | 菜单内容。菜单项已经把焦点移到别处（如打开了输入框）时，收起后不会抢回触发处 |
 | `ContextMenuItem`         | `disabled?`、`variant?`（同 `DropdownMenuItem`）、`onSelect?(event)` | 菜单项，图标放在文字之前                                                   |
 | `ContextMenuCheckboxItem` | `checked?`、`onCheckedChange?(checked)`、`disabled?`、`onSelect?(event)` | 勾选项。在 `onSelect` 中调用 `preventDefault()` 后菜单不关闭，可以连续勾选 |
 | `ContextMenuSeparator`    | 无                                                                       | 分隔线                                                                     |
