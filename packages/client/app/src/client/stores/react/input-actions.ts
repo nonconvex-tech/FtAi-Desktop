@@ -1,9 +1,7 @@
 import { createStore } from "zustand/vanilla";
 import { withReferenceComment } from "@/lib/chat-reference";
 import { withText, type InputDraft } from "@/lib/input-draft";
-import { serializeSkillEditorToken } from "@/lib/markdown-links";
 import { createReviewComment, reviewCommentsConflict, type ReviewCommentDraft } from "@/lib/review-comment";
-import { toChatSkill } from "@/lib/skill-presentation";
 import type { ChatReference, ChatSkill, ReviewComment, Skill } from "@/types";
 
 /** 一份草稿存在哪、怎么读写；`id` 是界面所在的会话。 */
@@ -50,16 +48,6 @@ export function createInputActions(target: InputTarget, t: (key: string) => stri
     onDraftChange: target.subscribe,
     annotation,
     setText,
-    /** 把选中的 Skill 放进正文的 `start` 到 `end`，返回光标该在的位置；放不进时为 null。 */
-    addSkill(id: string, source: Skill, start: number, end: number) {
-      const draft = target.read(id);
-      if (!draft || !source.enabled || !source.path) return null;
-      const skill = toChatSkill(source, t),
-        chip = `${serializeSkillEditorToken(skill.displayName, skill.path)} `,
-        text = draft.draft ?? "";
-      setText(id, text.slice(0, start) + chip + text.slice(end), [...(draft.draftSkills ?? []), skill]);
-      return start + chip.length;
-    },
     addReference(id: string, reference: ChatReference) {
       return changeReferences(id, (references) => [...references, reference]);
     },

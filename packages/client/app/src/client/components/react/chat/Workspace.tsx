@@ -111,7 +111,8 @@ const WorkspaceContent = memo(function WorkspaceContent({ application, sessionId
     }}
     onDrop={event => {
       setDragging(false)
-      if (event.defaultPrevented || !canDropFiles || !isExternalFileDrag(event.dataTransfer.types, chatImageDrag.peek())) return
+      // 从这里弹出的窗口经 React 冒泡上来的不归对话区
+      if (!event.currentTarget.contains(event.target as Node) || !canDropFiles || !isExternalFileDrag(event.dataTransfer.types, chatImageDrag.peek())) return
       event.preventDefault()
       void application.composer.addPaths(session.id, application.composer.pathsForFiles(event.dataTransfer.files)).then(notice => { if (notice) application.foundation.notices.showNotice('error', notice) }).catch(() => application.foundation.notices.showNotice('error', t('chat.attachments.addFailed')))
     }}>

@@ -1,16 +1,20 @@
-import { memo, useSyncExternalStore } from 'react'
+import { memo, useRef, useSyncExternalStore } from 'react'
 import { useStore } from 'zustand'
 import { NO_MESSAGES } from '@/stores/react/session-messages'
 import { IconPencil, IconArrowFork } from '@tabler/icons-react'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
+import { useSuggestions } from '@/composables/react/useSuggestions'
 import { getForkableAssistantMessageIds, showsMessageEdit } from '@/lib/chat-message-edit'
 import { hasInput } from '@/lib/input-draft'
+import { onRemoteDevice } from '@/lib/session-location'
+import { cn } from '@/lib/utils'
 import type { EditState } from '@/stores/react/thread-ops'
 import { Button } from '../ui/Button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
-import { MentionEditor } from './MentionEditor'
 import { DraftReferences } from './DraftChips'
+import { DraftEditor, type DraftEditorHandle } from './DraftEditor'
+import { PluginMenu } from './MentionMenu'
 
 interface MessageActionProps {
   sessionId: string
@@ -67,25 +71,43 @@ const MessageActionButton = memo(function MessageActionButton({ sessionId, messa
   </Tooltip>
 })
 
+const MENTION = ['mention'] as const, NO_MENU = [] as const
+
+/** 正在编辑的已发消息；没有在编辑时不显示。 */
+export function MessageEditCard({ edit: providedEdit, sessionId, cwd }: { edit?: EditState; sessionId: string; cwd?: string }) {
+  const app = useApplication()
+  const storeEdit = useStore(app.threads.store, () => app.threads.editFor(sessionId))
+  const edit = providedEdit ?? storeEdit
+  return edit && <EditCard edit={edit} sessionId={sessionId} cwd={cwd} />
+}
+
 /**
  * 编辑内容归独立草稿，历史附件只读、显示在卡片上方（由 Message 渲染）；接替失败后的重试仍使用同一目标。
  * 引用与审阅评论用输入框同一组芯片：可删除，编号批注经评论卡编辑。
- * 输入区用插件 mention 编辑器：回车换行，Mod+Enter 提交，Esc 取消（联想开着时这些键由编辑器自己消费）。
+ * 回车换行，Mod+Enter 提交，Esc 取消；联想开着时这些键先归菜单。
  */
-export function MessageEditCard({ edit: providedEdit, sessionId, cwd }: { edit?: EditState; sessionId: string; cwd?: string }) {
-  const app = useApplication(), { t } = useCoreMessages()
-  const storeEdit = useStore(app.threads.store, () => app.threads.editFor(sessionId))
-  const edit = providedEdit ?? storeEdit
-  const canSubmit = useSyncExternalStore(app.threads.onAvailabilityChange, () => app.threads.canSubmit(sessionId))
-  if (!edit) return null
-  const { draft } = edit, target = app.threads, payload = hasInput(draft) || !!edit.message.attachments?.length
-  return <section data-message-edit={edit.message.id} aria-label={t('chat.message.editMessage')} className="w-full rounded-surface border border-border bg-background">
-    {/* 内边距分在各行，输入区自带 px-3.5 pt-3 pb-1。 */}
-    <DraftReferences className="px-3.5" input={target} draft={draft} sessionId={sessionId} cwd={cwd} />
-    <MentionEditor value={draft.draft ?? ''} onChange={text => target.setText(sessionId, text)} disabled={edit.busy} autoFocus cwd={cwd} onKeyDown={event => {
-      if (event.key === 'Escape') { event.preventDefault(); if (!edit.busy) target.cancel(sessionId); return }
-      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); if (payload) void target.submitEditing(sessionId) }
-    }} />
-    <div className="flex min-h-8 items-center justify-end gap-2 px-3 pb-2 pt-0.5"><Button variant="ghost" size="sm" disabled={edit.busy} onClick={() => target.cancel(sessionId)}>{t('common.cancel')}</Button><Button size="sm" disabled={edit.busy || !payload || !canSubmit} onClick={() => { void target.submitEditing(sessionId) }}>{t(edit.busy ? 'chat.message.processing' : 'chat.message.send')}</Button></div>
+function EditCard({ edit, sessionId, cwd }: { edit: EditState; sessionId: string; cwd?: string }) {
+  const { threads, workspace } = useApplication(), { t } = useCoreMessages()
+  const canSubmit = useSyncExternalStore(threads.onAvailabilityChange, () => threads.canSubmit(sessionId))
+  const remote = useStore(workspace.store, state => onRemoteDevice(state.sessions.get(sessionId)))
+  const card = useRef<HTMLElement>(null), editor = useRef<DraftEditorHandle>(null)
+  // 这里只能提能力包，而远程设备上的对话用不了本机的能力包，不开菜单
+  const suggestions = useSuggestions(threads, sessionId, editor, remote ? NO_MENU : MENTION)
+  const { draft, busy } = edit, payload = hasInput(draft) || !!edit.message.attachments?.length
+  function keydown(event: KeyboardEvent) {
+    if (suggestions.keydown(event)) return true
+    if (event.key === 'Escape') { if (!busy) threads.cancel(sessionId); return true }
+    if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return false
+    if (payload) void threads.submitEditing(sessionId)
+    return true
+  }
+  return <section ref={card} data-message-edit={edit.message.id} aria-label={t('chat.message.editMessage')} className="w-full rounded-surface border border-border bg-background">
+    {/* 内边距分在各行，编辑区自带 px-3.5 pt-3 pb-1。 */}
+    <DraftReferences className="px-3.5" input={threads} draft={draft} sessionId={sessionId} cwd={cwd} />
+    <DraftEditor ref={editor} input={threads} sessionId={sessionId} label={t('chat.message.editMessage')} attributes={suggestions.attributes}
+      className={cn('max-h-60 min-h-14 [--draft-editor-inset:0.875rem]', busy && 'opacity-60')} disabled={busy} autoFocus="always" cwd={cwd}
+      onKeyDown={keydown} onCaret={suggestions.sync} />
+    {suggestions.trigger && <PluginMenu suggestions={suggestions} trigger={suggestions.trigger} anchor={card} />}
+    <div className="flex min-h-8 items-center justify-end gap-2 px-3 pb-2 pt-0.5"><Button variant="ghost" size="sm" disabled={busy} onClick={() => threads.cancel(sessionId)}>{t('common.cancel')}</Button><Button size="sm" disabled={busy || !payload || !canSubmit} onClick={() => { void threads.submitEditing(sessionId) }}>{t(busy ? 'chat.message.processing' : 'chat.message.send')}</Button></div>
   </section>
 }

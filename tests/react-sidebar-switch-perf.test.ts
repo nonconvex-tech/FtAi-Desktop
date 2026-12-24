@@ -14,6 +14,7 @@ import type { AutomationServices } from '@/stores/react/automations'
 import { hostSession } from './helpers/react-application'
 import { scheduledTask } from './helpers/react-automations'
 import { workbenchFixture } from './helpers/react-workbench'
+import './helpers/no-layout'
 
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
 vi.mock('@/lib/platform-info', () => ({ isMac: true, isWindows: false }))

@@ -11,6 +11,7 @@ import { ShellProvider } from '@/composables/react/useShell'
 import { TooltipProvider } from '@/components/react/ui/Tooltip'
 import { ChatFeatures } from '@/components/react/chat/context'
 import { applicationFixture } from './react-application'
+import './no-layout'
 
 /** 渲染产品组件，仅在服务边界换入可观测端口；每个用例独立拥有应用、注册表与 DOM 根。 */
 /** `shellServices`：传给壳层的服务（例如右栏偏好），不给时与产品默认相同。 */

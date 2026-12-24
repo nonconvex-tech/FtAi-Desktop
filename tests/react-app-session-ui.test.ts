@@ -12,6 +12,7 @@ import { ShellProvider } from '@/composables/react/useShell'
 import { TooltipProvider } from '@/components/react/ui/Tooltip'
 import { Workspace } from '@/components/react/chat/Workspace'
 import { applicationFixture, hostSession } from './helpers/react-application'
+import './helpers/no-layout'
 import { usePluginAttachFiles, usePluginSessionActivity } from '@/composables/react/usePluginSessionActivity'
 import type { ChatItem } from '@/types'
 
