@@ -64,6 +64,9 @@ mac:
   extraResources:
     - from: binaries/ftai-browser-host
       to: binaries/ftai-browser-host
+    # macOS 26 起用的白底图标，由 resources/icons/macos/build.sh 生成；旧系统用下面的 icon.icns
+    - from: resources/icons/macos/Assets.car
+      to: Assets.car
   # 明确把新增 Mach-O sidecar 纳入签名；签名与公证仍需真实安装包验收。
   binaries:
     - Contents/Resources/binaries/ftai-browser-host
@@ -90,9 +93,11 @@ mac:
   # extended attributes。DMG 能保留这些属性，但 Tauri 的 tar updater 不会；
   # 跳过资源级签名后，顶层 App 仍会按文件内容封印它们，Mach-O/Framework/Helper
   # 与无扩展名 sidecar 继续正常签名。
-  signIgnore: "\\.(?:asar|bin|dat|icns|nib|pak|png)$"
+  signIgnore: "\\.(?:asar|bin|car|dat|icns|nib|pak|png)$"
   notarize: true
   extendInfo:
+    # 对应 Assets.car 里的图标名；旧系统在其中找不到可用的位图，回落到 CFBundleIconFile（icon.icns）
+    CFBundleIconName: "Icon"
     # Electron 会用 CFBundleName 回退查找 "<CFBundleName> Helper.app"；它必须与
     # productName 及实际 Helper 目录名一致，不能使用带 Beta 的展示名。
     CFBundleName: "FtAi Desktop"
