@@ -18,7 +18,7 @@ import { defaultModel } from './models.ts'
 import { FEED_POLL_MS, Feeds, MessageFeeds } from './feeds.ts'
 import { HostError } from './sources/hosting.ts'
 import { ANY_HOST, GitFeed } from './sources/git-feed.ts'
-import { clipDescription, COMMAND_MAX, INBOX_FILE, INBOX_MAX_BYTES, inboxFeed, INBOX_PREFIX, readSourceConfig, runFetch, SOURCE_FILE, sourceFingerprint, STATE_FOLDER, SUB_FOLDER, subFolders, subSourceFeed, watchInbox, type SubSourceConfig } from './sources/inbox.ts'
+import { clipDescription, COMMAND_MAX, INBOX_MAX_BYTES, inboxFeed, INBOX_PREFIX, isWritableFile, readSourceConfig, runFetch, SOURCE_FILE, sourceFingerprint, STATE_FOLDER, SUB_FOLDER, subFolders, subSourceFeed, watchInbox, type SubSourceConfig } from './sources/inbox.ts'
 import { SOURCES_SKILL, sourceTools, type Confirmed, type InboxSourceInput, type InboxSourceResult, type SourceInfo, type SourceOptionInfo, type SourceTokenInput, type TrialResult } from './source-tools.ts'
 import { SourceTokens } from './source-tokens.ts'
 import { existsSync } from 'node:fs'
@@ -449,7 +449,7 @@ export class Superagent extends TypertRemoteService {
     for (const [name, content] of Object.entries(input.files ?? {})) {
       if (typeof content !== 'string') throw new Error(`content of ${name} must be a string`)
       files.push([name, content])
-      if (!INBOX_FILE.test(name) || name === SOURCE_FILE || name.includes('.jsonl') || name.split('/').includes('__pycache__') || ['done', STATE_FOLDER].includes(name.split('/')[0]!)) {
+      if (!isWritableFile(name)) {
         throw new Error(`bad file name ${name}: use a path inside the folder made of letters, digits, ., - and _, not ${SOURCE_FILE}, done/, ${STATE_FOLDER}/, __pycache__/ or *.jsonl`)
       }
     }

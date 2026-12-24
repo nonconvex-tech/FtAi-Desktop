@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { cleanToken, SourceTokens, sourceTokenRef } from '../src/source-tokens.ts'
-import { INBOX_FILE, inboxEvent, readSourceConfig, runFetch, sourceFingerprint, subFolders, subSourceFeed } from '../src/sources/inbox.ts'
+import { inboxEvent, isWritableFile, readSourceConfig, runFetch, sourceFingerprint, subFolders, subSourceFeed } from '../src/sources/inbox.ts'
 
 describe('收件箱', () => {
   it('必填 id 与 text，可选字段不合规时当没给，正文截到 2000 字', () => {
@@ -58,9 +58,13 @@ describe('收件箱子来源', () => {
     await expect(feed.poll({ ranAt: 0 }, signal, {})).rejects.toThrow()
   })
 
-  it('工具写的文件路径不能跳出文件夹或写隐藏文件', () => {
-    for (const ok of ['fetch.py', 'lib/util.py', 'state/seen.json']) expect(INBOX_FILE.test(ok)).toBe(true)
-    for (const bad of ['../x', 'a/../b', '.env', 'a/.hidden', '/abs', 'a//b', '']) expect(INBOX_FILE.test(bad)).toBe(false)
+  it('工具写的文件不能跳出文件夹、写隐藏文件或不算进指纹的内容，换大小写也不行', () => {
+    for (const ok of ['fetch.py', 'lib/util.py', 'lib/state/seen.json', 'State.py']) expect(isWritableFile(ok), ok).toBe(true)
+    for (const bad of ['../x', 'a/../b', '.env', 'a/.hidden', '/abs', 'a//b', '']) expect(isWritableFile(bad), bad).toBe(false)
+    for (const bad of ['source.json', 'a.jsonl', 'lib/a.jsonl.tmp', 'done/a.txt', 'state/seen.json', '__pycache__/a.pyc', 'lib/__pycache__/a.pyc']) {
+      expect(isWritableFile(bad), bad).toBe(false)
+      expect(isWritableFile(bad.toUpperCase()), bad.toUpperCase()).toBe(false)
+    }
   })
 })
 

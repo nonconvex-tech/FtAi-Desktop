@@ -98,7 +98,7 @@ export function inboxFeed(dir: string, warn: (line: string) => void, now: () => 
 export const SUB_FOLDER = /^[a-z0-9][a-z0-9_-]{0,57}$/
 export const SOURCE_FILE = 'source.json'
 /** 工具往子文件夹里写的文件路径：可带子目录，每段不以 `.` 开头（挡掉 `..` 与隐藏文件）。 */
-export const INBOX_FILE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}(\/[A-Za-z0-9_][A-Za-z0-9._-]{0,63}){0,3}$/
+const INBOX_FILE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}(\/[A-Za-z0-9_][A-Za-z0-9._-]{0,63}){0,3}$/
 /** 取消息命令的产品约束：一次最多跑多久、输出最多多大，间隔的取值范围（分钟，不给时 5）。 */
 export const SCRIPT_TIMEOUT_MS = 60_000
 export const SCRIPT_MAX_BYTES = INBOX_MAX_BYTES
@@ -152,6 +152,16 @@ export async function subFolders(dir: string): Promise<string[]> {
 export const STATE_FOLDER = 'state'
 /** 文件夹顶层不算进指纹的：配置（命令单独算）、读完的消息、脚本状态。 */
 const UNPINNED = new Set([SOURCE_FILE, 'done', STATE_FOLDER])
+
+/**
+ * 工具能不能往子文件夹里写这个文件：路径合规，且不是配置（由工具自己生成）或不算进 {@link sourceFingerprint} 的内容。
+ * 安全边界：能写进不算指纹的地方（如 `__pycache__`），就能绕过用户确认换掉要跑的内容。
+ * 按小写比较：macOS 与 Windows 默认不分大小写，写 `__PYCACHE__/` 会落进已有的 `__pycache__/`。
+ */
+export function isWritableFile(name: string): boolean {
+  const path = name.toLowerCase(), parts = path.split('/')
+  return INBOX_FILE.test(name) && !UNPINNED.has(parts[0]!) && !path.includes('.jsonl') && !parts.includes('__pycache__')
+}
 
 /**
  * 子来源要用户确认的内容的指纹：`source.json` 里的命令，加上文件夹里其余文件（递归）的内容。没有命令时为空串。
