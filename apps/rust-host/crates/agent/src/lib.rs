@@ -8,6 +8,7 @@ pub mod args;
 pub mod ask_user;
 pub mod assembly;
 pub mod attachments;
+pub(crate) mod call_ids;
 pub mod catalog;
 pub(crate) mod chunk_reply;
 pub(crate) mod commands;
