@@ -14,6 +14,7 @@ import { ChatFeatures } from '@/components/react/chat/context'
 import { TooltipProvider } from '@/components/react/ui/Tooltip'
 import { TabContent } from '@/components/react/panels/TabContent'
 import { applicationFixture, hostSession } from './helpers/react-application'
+import './helpers/no-layout'
 
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
 afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren() })

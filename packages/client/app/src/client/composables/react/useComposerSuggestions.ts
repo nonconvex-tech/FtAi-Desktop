@@ -1,5 +1,5 @@
 import { logger } from '@/lib/logger'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, type RefObject } from 'react'
 import { useStore } from 'zustand'
 import type { Session } from '@/types'
 import type { AppLocale } from '@/i18n/locale'
@@ -9,11 +9,11 @@ import type {
   DataSourceEnablement,
   DataSourceSummary,
 } from '@/services/data-sources.service'
-import type { ComposerEditor } from '@/lib/composer-editor'
 import {
   parseMarkdownEditorTokens,
   serializeDataMentionToken,
   serializeSessionMention,
+  serializeSkillEditorToken,
 } from '@/lib/markdown-links'
 import {
   serializeWorkspaceMention,
@@ -76,7 +76,7 @@ const EMPTY_SESSIONS: ReadonlyMap<string, Session> = new Map()
 export function useComposerSuggestions(
   session: Session,
   cwd: string,
-  editor: ComposerEditor,
+  editor: RefObject<{ replace(from: number, to: number, text: string): void }>,
   suppressed: boolean,
   showMcp: () => void,
   features: import('@/stores/react/feature-host').FeatureHost,
@@ -188,18 +188,14 @@ export function useComposerSuggestions(
     setContext(null)
     setSelected(0)
   }, [])
-  function sync() {
-    if (suppressed) {
+  /** 按光标前的文字决定开不开联想；`caret` 为 null（选着文字、组字中、失去焦点）时收起。 */
+  function sync(caret: number | null) {
+    if (suppressed || caret === null) {
       close()
       return
     }
-    const selection = editor.editorSelection(),
-      text = workspace.drafts.get(session.id).draft ?? ''
-    if (!selection || selection.start !== selection.end) {
-      close()
-      return
-    }
-    const before = text.slice(0, selection.start),
+    const text = workspace.drafts.get(session.id).draft ?? '',
+      before = text.slice(0, caret),
       slash = before
         .slice(before.lastIndexOf('\n') + 1)
         .match(/(?:^|\s|\))(\/[^\s]*)$/),
@@ -208,16 +204,16 @@ export function useComposerSuggestions(
     if (slash)
       next = {
         kind: 'slash',
-        start: selection.start - slash[1].length,
-        end: selection.end,
+        start: caret - slash[1].length,
+        end: caret,
         query: slash[1].slice(1),
         text,
       }
     else if (mention)
       next = {
         kind: 'mention',
-        start: selection.start - mention[1].length - 1,
-        end: selection.end,
+        start: caret - mention[1].length - 1,
+        end: caret,
         query: mention[1],
         text,
       }
@@ -246,16 +242,10 @@ export function useComposerSuggestions(
       close()
       return false
     }
-    composer.setText(
-      session.id,
-      current.text.slice(0, current.start) +
-        replacement +
-        current.text.slice(current.end),
-    )
+    editor.current?.replace(current.start, current.end, replacement)
     close()
-    editor.focusEditorAt(current.start + replacement.length)
     return true
-  }, [currentContext, session.id, close, composer, editor])
+  }, [currentContext, close, editor])
   const items = useMemo<SuggestionItem[]>(() => {
     if (!open || !context) return EMPTY_ITEMS
     const nextItems: SuggestionItem[] = []
@@ -386,18 +376,7 @@ export function useComposerSuggestions(
             description,
             scope: skill.scope,
             group: t('chat.composer.skills'),
-            apply: () => {
-              const current = currentContext()
-              if (!current) return close()
-              const caret = composer.addSkill(
-                session.id,
-                skill,
-                current.start,
-                current.end,
-              )
-              close()
-              if (caret !== null) editor.focusEditorAt(caret)
-            },
+            apply: () => replace(`${serializeSkillEditorToken(display, skill.path!)} `),
           })
         }
     } else {
@@ -547,7 +526,6 @@ export function useComposerSuggestions(
     workspace,
     foundation,
     isSessionVisible,
-    editor,
     t,
     locale,
   ])

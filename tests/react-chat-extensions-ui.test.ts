@@ -13,6 +13,7 @@ import { CoreMessagesProvider } from '@/composables/react/useCoreMessages'
 import { TooltipProvider } from '@/components/react/ui/Tooltip'
 import { Workspace } from '@/components/react/chat/Workspace'
 import { applicationFixture, hostSession, question } from './helpers/react-application'
+import './helpers/no-layout'
 
 vi.mock('@/services', () => ({ persistenceService: { get: vi.fn(), set: vi.fn() } }))
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
