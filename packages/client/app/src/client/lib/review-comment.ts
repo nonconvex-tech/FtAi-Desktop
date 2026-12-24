@@ -40,6 +40,8 @@ export interface ReviewComment {
 }
 
 export type ReviewCommentDraft = Omit<ReviewComment, "id" | "createdAt">
+/** 评论针对的那一段源码，还没写评论内容。 */
+export type ReviewCommentTarget = Omit<ReviewCommentDraft, "comment">
 
 let reviewCommentSeq = 0
 
@@ -185,6 +187,26 @@ export function normalizeReviewDiffSelection(
     visualStartIndex,
     visualEndIndex,
   }
+}
+
+/** 选中的 diff 行对应的行号范围；只有一端落在行上时按那一行算，选中的行都没有行号时为 null。 */
+export function diffSelectionLines(
+  rows: readonly ReviewDiffSelectionRow[],
+  startRowIndex: number | null,
+  endRowIndex: number | null,
+): { startLine: number; endLine: number } | null {
+  const start = startRowIndex ?? endRowIndex
+  const end = endRowIndex ?? startRowIndex
+  if (start === null || end === null) return null
+  let startLine = Infinity
+  let endLine = 0
+  for (const row of rows.slice(Math.min(start, end), Math.max(start, end) + 1)) {
+    const line = row.newLine ?? row.oldLine
+    if (!line) continue
+    startLine = Math.min(startLine, line)
+    endLine = Math.max(endLine, line)
+  }
+  return endLine ? { startLine, endLine } : null
 }
 
 /** 优先从完整目标侧源码截取 snapshot；缺少完整源码时，仅在 diff 覆盖了全部目标行时回退。 */

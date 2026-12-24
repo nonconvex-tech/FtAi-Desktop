@@ -1,6 +1,6 @@
 /**
  * 轻量代码编辑器（基于 CodeMirror 6）：对齐 Claude Desktop，无常驻底栏，支持页内 ⌘F 查找替换、⌃G 跳行、
- * 选区引用浮标与行内 ReviewCommentCard。只显示打开的文件（stores/react/open-files.ts）里的文本并上报输入，
+ * 选中后引用、提问与行内评论。只显示打开的文件（stores/react/open-files.ts）里的文本并上报输入，
  * 自动保存、冲突与未保存的改动都归那里，编辑器卸载不影响它们。
  * 不能编辑的文本（过大、非 UTF-8）也用它显示，只是只读：能选、能查找、能评论，不能改。
  */
@@ -78,12 +78,7 @@ import {
   IconChevronDown,
   IconChevronRight,
   IconClipboard,
-  IconClipboardCopy,
-  IconCopy,
   IconLineHeight,
-  IconMessageCircle,
-  IconMessagePlus,
-  IconQuote,
   IconReplace,
   IconScissors,
   IconSearch,
@@ -94,28 +89,18 @@ import type { ReviewComment } from "@/types";
 import { shownText, type OpenFile, type SaveProblem } from "@/stores/react/open-files";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
-import { useFileActions } from "@/composables/react/useFileActions";
-import { createFileLinesReference } from "@/lib/chat-reference";
-import type { HorizontalBounds, ViewportRect } from "@/lib/chat-quote-menu";
 import {
-  reviewCommentsConflict,
   reviewCommentsForFileView,
   stableTextIdentity,
-  type ReviewCommentDraft,
+  type ReviewCommentTarget,
 } from "@/lib/review-comment";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { Notice } from "../ui/Notice";
 import { SearchInput } from "../ui/SearchInput";
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuSeparator,
-  ContextMenuTrigger,
-} from "../ui/ContextMenu";
-import { ReviewCommentCard } from "./ReviewCommentCard";
-import { SelectionRightClickHint } from "./DiffContent";
+import { ContextMenuItem, ContextMenuSeparator } from "../ui/ContextMenu";
+import { CodeSelectionArea, type CodeSelection } from "./CodeSelectionArea";
+import { NewComment, SavedComment } from "./ReviewComments";
 
 interface EditorCursorInfo {
   line: number;
@@ -129,21 +114,8 @@ export interface CodeEditorHandle {
   cursor(): EditorCursorInfo | null;
 }
 
-/** 选区提示条的位置；`key` 随选区范围变，换一段就重新计时。 */
-interface SelectionHint {
-  key: string;
-  anchor: ViewportRect;
-  bounds: HorizontalBounds;
-}
-
 /** 选区所在的整行，引用与评论都按行。 */
-interface SelectedLines {
-  startLine: number;
-  endLine: number;
-  snapshot: string;
-}
-
-function selectedLines(state: EditorState): SelectedLines {
+function selectedLines(state: EditorState) {
   const { from, to } = state.selection.main,
     start = state.doc.lineAt(from),
     // 选到下一行行首时不算进那一行
@@ -151,7 +123,7 @@ function selectedLines(state: EditorState): SelectedLines {
   return {
     startLine: start.number,
     endLine: end.number,
-    snapshot: state.sliceDoc(start.from, end.to),
+    content: state.sliceDoc(start.from, end.to),
   };
 }
 
@@ -464,10 +436,8 @@ export const CodeEditor = memo(
   ) {
     const app = useApplication();
     const { t, n } = useCoreMessages();
-    const { copyPath } = useFileActions();
     const mountRef = useRef<HTMLDivElement>(null);
     const viewRef = useRef<EditorView | null>(null);
-    const mountedRef = useRef(true);
     const languageComp = useRef(new Compartment());
 
     const readOnly = useStore(file.store, (s) => s.text === null);
@@ -491,38 +461,24 @@ export const CodeEditor = memo(
     const [goToError, setGoToError] = useState(false);
     const goToInputRef = useRef<HTMLInputElement>(null);
 
-    // 选区浮标与行内评论
-    const [hint, setHint] = useState<SelectionHint | null>(null);
-    const [pendingComment, setPendingComment] = useState<
-      (SelectedLines & { sourceIdentity: string; contextIdentity: string }) | null
-    >(null);
-
-    // 供 CodeMirror WidgetType 渲染 React Portal 的稳定宿主容器
-    const commentHostsRef = useRef(new Map<string, HTMLDivElement>());
-    const [, setPortalTick] = useState(0);
-    const getCommentHost = useCallback((key: string) => {
-      let el = commentHostsRef.current.get(key);
-      if (!el) {
-        el = document.createElement("div");
-        el.className = "cm-comment-portal-host";
-        el.dataset.cmCommentHost = key;
-        commentHostsRef.current.set(key, el);
-        queueMicrotask(() => {
-          if (mountedRef.current) setPortalTick((v) => v + 1);
-        });
+    // 正在给哪一段写评论
+    const [writing, setWriting] = useState<ReviewCommentTarget | null>(null);
+    // 评论卡由 React 渲染进这些容器，编辑器把容器插到代码行之间；滚出视口时容器移走，卡片和写了一半的字还在
+    const commentHosts = useRef(new Map<string, HTMLDivElement>());
+    const commentHost = useCallback((key: string) => {
+      let host = commentHosts.current.get(key);
+      if (!host) {
+        host = document.createElement("div");
+        host.className = "cm-comment-portal-host";
+        commentHosts.current.set(key, host);
       }
-      return el;
+      return host;
     }, []);
 
     const draftComments = useStore(
       app.workspace.drafts.store,
       (s) => s.drafts.get(ownerId)?.draftReviewComments ?? EMPTY_COMMENTS,
     );
-    const sessionAvailable = useStore(app.workspace.store, (s) => {
-      const session = s.sessions.get(ownerId);
-      return !!session && !session.archived;
-    });
-
     // 评论按保存过的那份原文认领；换行与 BOM 保持文件里的写法，才能和「更改」面板对上
     const sourceIdentity = useMemo(
       () => stableTextIdentity(file.source(savedText)),
@@ -607,47 +563,51 @@ export const CodeEditor = memo(
       [openFind, openGoToLine, discardChanges],
     );
 
-    const showSelectionHint = useCallback(() => {
-      const view = viewRef.current;
-      const container = mountRef.current;
-      const selection = view?.state.selection.main;
-      // 锚定在选区起点字符位置，与 Diff 视图的弱提示条保持一致
-      const start = view && selection && !selection.empty && view.coordsAtPos(selection.from);
-      if (!start || !container || !visible || !sessionAvailable) return setHint(null);
-      const { left, right } = container.getBoundingClientRect();
-      setHint({
-        key: `${selection.from}-${selection.to}`,
-        anchor: { left: start.left, right: start.right, top: start.top, bottom: start.bottom },
-        bounds: { left, right },
-      });
-    }, [visible, sessionAvailable]);
-
-    // 右键那一刻的选区，菜单各项都针对它
-    const [context, setContext] = useState<(SelectedLines & { text: string }) | null>(null);
-    const skipContextAutoFocusRef = useRef(false);
-
-    // 右键时同步记录 CodeMirror 当前选区，并收起浮动提示，避免两套浮层重叠。
-    const captureContext = useCallback(() => {
-      setHint(null);
-      const state = viewRef.current?.state;
-      const selection = state?.selection.main;
-      setContext(
-        state && selection && !selection.empty
-          ? { text: state.sliceDoc(selection.from, selection.to), ...selectedLines(state) }
-          : null,
+    /** 评论针对此刻编辑器里的内容，可能还没保存。 */
+    const startComment = ({ startLine, endLine, content }: ReturnType<typeof selectedLines>) => {
+      const sourceIdentity = stableTextIdentity(
+        file.source(shownText(file.store.getState()) ?? ""),
       );
-    }, []);
+      setWriting({
+        origin: "file",
+        scopeId: "file",
+        path,
+        side: "right",
+        startLine,
+        endLine,
+        snapshot: content,
+        sourceIdentity,
+        contextIdentity: `${path}:${startLine}-${endLine}:${sourceIdentity}`,
+      });
+    };
 
-    const handleCutSelection = useCallback(() => {
+    const readSelection = (): CodeSelection | null => {
       const view = viewRef.current;
-      if (!view || !context) return;
-      void app.content.copy(context.text);
+      if (!view || view.state.selection.main.empty) return null;
+      const { from, to } = view.state.selection.main,
+        lines = selectedLines(view.state),
+        // 同一份内容的同一段只能有一条评论，已有的直接在卡片上改
+        commented =
+          !dirty &&
+          fileComments.some((c) => c.startLine === lines.startLine && c.endLine === lines.endLine);
+      return {
+        text: view.state.sliceDoc(from, to),
+        lines,
+        comment: commented ? undefined : () => startComment(lines),
+        anchor: view.coordsAtPos(from),
+      };
+    };
+
+    const handleCutSelection = () => {
+      const view = viewRef.current;
+      if (!view) return;
       const { from, to } = view.state.selection.main;
       if (to > from) {
+        void app.content.copy(view.state.sliceDoc(from, to));
         view.dispatch({ changes: { from, to, insert: "" } });
       }
       view.focus();
-    }, [app.content, context]);
+    };
 
     const handlePasteClipboard = useCallback(async () => {
       const view = viewRef.current;
@@ -675,11 +635,10 @@ export const CodeEditor = memo(
 
     // 挂载 CodeMirror 6 实例
     useEffect(() => {
-      mountedRef.current = true;
       const host = mountRef.current;
       if (!host) return;
 
-      const commentField = createCommentDecorationsField(getCommentHost);
+      const commentField = createCommentDecorationsField(commentHost);
       // 编辑器里现在的文本，用来分辨文件的变化是不是自己上报的
       let shown = shownText(file.store.getState()) ?? "";
       const state = EditorState.create({
@@ -747,11 +706,7 @@ export const CodeEditor = memo(
             ...historyKeymap,
           ]),
           EditorView.updateListener.of((update) => {
-            if (update.selectionSet && update.state.selection.main.empty) {
-              setHint(null);
-            }
             if (update.docChanged) {
-              setHint(null);
               shown = update.state.doc.toString();
               file.edit(shown);
             }
@@ -759,10 +714,6 @@ export const CodeEditor = memo(
           EditorView.domEventHandlers({
             blur: () => {
               file.saveIfPending();
-              return false;
-            },
-            scroll: () => {
-              setHint(null);
               return false;
             },
           }),
@@ -780,7 +731,6 @@ export const CodeEditor = memo(
 
       return () => {
         stopSync();
-        mountedRef.current = false;
         view.destroy();
         viewRef.current = null;
       };
@@ -834,64 +784,31 @@ export const CodeEditor = memo(
       setMatchStats({ current, total });
     }, [findOpen, findText, replaceText, dirty]);
 
-    // 同步行内 ReviewCommentCard 与正在新建的评论卡到 CodeMirror 块级装饰
-    const commentSlots = useMemo(() => {
-      const slots: InlineCommentSlot[] = [];
-      for (const c of fileComments) {
-        slots.push({ key: `saved:${c.id}`, line: c.endLine });
-      }
-      if (pendingComment && visible && sessionAvailable) {
-        slots.push({ key: `new:${pendingComment.contextIdentity}`, line: pendingComment.endLine });
-      }
-      return slots;
-    }, [fileComments, pendingComment, visible, sessionAvailable]);
-
+    // 每张评论卡挂在它结束行的下面
+    const commentCards = [
+      ...fileComments.map((comment) => ({
+        key: comment.id,
+        line: comment.endLine,
+        card: <SavedComment ownerId={ownerId} comment={comment} />,
+      })),
+      ...(writing
+        ? [
+            {
+              key: writing.contextIdentity,
+              line: writing.endLine,
+              card: (
+                <NewComment ownerId={ownerId} target={writing} onClose={() => setWriting(null)} />
+              ),
+            },
+          ]
+        : []),
+    ];
     useEffect(() => {
-      const view = viewRef.current;
-      if (!view) return;
-      view.dispatch({ effects: setCommentSlotsEffect.of(commentSlots) });
-    }, [commentSlots]);
-
-    const lineReference = ({ startLine, endLine, snapshot }: SelectedLines) =>
-      createFileLinesReference({ path, content: snapshot, startLine, endLine });
-
-    /** 评论针对此刻编辑器里的内容，可能还没保存。 */
-    const startComment = ({ startLine, endLine, snapshot }: SelectedLines) => {
-      const sourceIdentity = stableTextIdentity(
-        file.source(shownText(file.store.getState()) ?? ""),
-      );
-      setPendingComment({
-        startLine,
-        endLine,
-        snapshot,
-        sourceIdentity,
-        contextIdentity: `${path}:${startLine}-${endLine}:${sourceIdentity}`,
+      viewRef.current?.dispatch({
+        effects: setCommentSlotsEffect.of(commentCards.map(({ key, line }) => ({ key, line }))),
       });
-    };
-
-    const handleCreateComment = useCallback(
-      (target: NonNullable<typeof pendingComment>, commentText: string) => {
-        const draft: ReviewCommentDraft = {
-          path,
-          side: "right",
-          startLine: target.startLine,
-          endLine: target.endLine,
-          snapshot: target.snapshot,
-          sourceIdentity: target.sourceIdentity,
-          scopeId: "file",
-          origin: "file",
-          contextIdentity: target.contextIdentity,
-          comment: commentText,
-        };
-        const created =
-          !!app.composer.addReviewComment(ownerId, draft) ||
-          (app.workspace.drafts.get(ownerId).draftReviewComments ?? []).some((item) =>
-            reviewCommentsConflict(item, draft),
-          );
-        if (created) setPendingComment(null);
-      },
-      [app, ownerId, path],
-    );
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- 卡片只由这两项决定；换成只读或可编辑时编辑器重建，要重新插入
+    }, [fileComments, writing, readOnly]);
 
     const handleFindNext = () => {
       const view = viewRef.current;
@@ -1136,166 +1053,52 @@ export const CodeEditor = memo(
           </EditorFloatingBar>
         )}
 
-        {/* CodeMirror 6 画布（零常驻底栏，支持右键菜单） */}
-        <ContextMenu>
-          <ContextMenuTrigger asChild>
-            <div
-              ref={mountRef}
-              data-code-editor={path}
-              className="min-h-0 min-w-0 flex-1 overflow-hidden"
-              onContextMenu={captureContext}
-              onPointerUp={(e) => {
-                if (e.button === 0) showSelectionHint();
-              }}
-              onKeyUp={(e) => {
-                if (e.key === "Escape") setHint(null);
-                else showSelectionHint();
-              }}
-            />
-          </ContextMenuTrigger>
-          <ContextMenuContent
-            className="w-48"
-            onCloseAutoFocus={(event) => {
-              if (skipContextAutoFocusRef.current) {
-                event.preventDefault();
-                skipContextAutoFocusRef.current = false;
-              }
-            }}
-          >
-            {!readOnly && (
-              <ContextMenuItem disabled={!context} onSelect={handleCutSelection}>
-                <IconScissors />
-                {t("sidePanel.browser.contextMenu.cut")}
-              </ContextMenuItem>
-            )}
-            <ContextMenuItem
-              disabled={!context}
-              onSelect={() => context && void app.content.copy(context.text)}
-            >
-              <IconCopy />
-              {t("sidePanel.browser.contextMenu.copy")}
-            </ContextMenuItem>
-            {!readOnly && (
-              <ContextMenuItem onSelect={() => void handlePasteClipboard()}>
-                <IconClipboard />
-                {t("sidePanel.browser.contextMenu.paste")}
-              </ContextMenuItem>
-            )}
-            <ContextMenuItem onSelect={handleSelectAll}>
-              <IconSelectAll />
-              {t("sidePanel.browser.contextMenu.selectAll")}
-            </ContextMenuItem>
-            {context && sessionAvailable && (
-              <>
-                <ContextMenuSeparator />
-                <ContextMenuItem
-                  onSelect={() => {
-                    app.composer.addReference(ownerId, lineReference(context));
-                  }}
-                >
-                  <IconQuote />
-                  {t("sidePanel.file.quoteSelection")}
+        {/* CodeMirror 6 画布（零常驻底栏） */}
+        <CodeSelectionArea
+          area={mountRef}
+          data-code-editor={path}
+          className="min-h-0 min-w-0 flex-1 overflow-hidden"
+          ownerId={ownerId}
+          path={path}
+          hints={visible && !writing}
+          read={readSelection}
+          menu={({ selection, copy, actions, copyPath }) => (
+            <>
+              {!readOnly && (
+                <ContextMenuItem disabled={!selection} onSelect={handleCutSelection}>
+                  <IconScissors />
+                  {t("sidePanel.browser.contextMenu.cut")}
                 </ContextMenuItem>
-                {app.sideChats.parentAvailable(ownerId) && (
-                  <ContextMenuItem
-                    onSelect={() => {
-                      void app.sideChats.open(ownerId, [lineReference(context)]);
-                    }}
-                  >
-                    <IconMessageCircle />
-                    {t("chat.quote.askInSideChat")}
-                  </ContextMenuItem>
-                )}
-                <ContextMenuItem
-                  onSelect={() => {
-                    skipContextAutoFocusRef.current = true;
-                    startComment(context);
-                  }}
-                >
-                  <IconMessagePlus />
-                  {t("sidePanel.file.commentSelection")}
+              )}
+              {copy}
+              {!readOnly && (
+                <ContextMenuItem onSelect={() => void handlePasteClipboard()}>
+                  <IconClipboard />
+                  {t("sidePanel.browser.contextMenu.paste")}
                 </ContextMenuItem>
-              </>
-            )}
-            <ContextMenuSeparator />
-            <ContextMenuItem
-              onSelect={() => {
-                skipContextAutoFocusRef.current = true;
-                openFind();
-              }}
-            >
-              <IconSearch />
-              {t("sidePanel.file.findInFile")}
-            </ContextMenuItem>
-            <ContextMenuItem
-              onSelect={() => {
-                skipContextAutoFocusRef.current = true;
-                openGoToLine();
-              }}
-            >
-              <IconLineHeight />
-              {t("sidePanel.file.goToLine")}
-            </ContextMenuItem>
-            {readOnly && (
-              <ContextMenuItem onSelect={() => void copyPath(path)}>
-                <IconClipboardCopy />
-                {t("sidePanel.file.copyPath")}
+              )}
+              <ContextMenuItem onSelect={handleSelectAll}>
+                <IconSelectAll />
+                {t("sidePanel.browser.contextMenu.selectAll")}
               </ContextMenuItem>
-            )}
-          </ContextMenuContent>
-        </ContextMenu>
+              {actions && <ContextMenuSeparator />}
+              {actions}
+              <ContextMenuSeparator />
+              <ContextMenuItem onSelect={openFind}>
+                <IconSearch />
+                {t("sidePanel.file.findInFile")}
+              </ContextMenuItem>
+              <ContextMenuItem onSelect={openGoToLine}>
+                <IconLineHeight />
+                {t("sidePanel.file.goToLine")}
+              </ContextMenuItem>
+              {readOnly && copyPath}
+            </>
+          )}
+        />
 
-        {/* 选区弱悬浮提示：选中代码后短暂提示右键菜单入口，约 2.4 秒后自动淡出，不遮挡编辑 */}
-        {hint && visible && sessionAvailable && (
-          <SelectionRightClickHint
-            key={hint.key}
-            anchor={hint.anchor}
-            bounds={hint.bounds}
-            text={t("changes.diff.selectionRightClickHint")}
-            onDismiss={() => setHint(null)}
-          />
-        )}
-
-        {/* 行内评论卡片 Portal：与「更改」面板共享 draftReviewComments，双向同步 */}
-        {fileComments.map((comment) => {
-          const hostEl = commentHostsRef.current.get(`saved:${comment.id}`);
-          if (!hostEl) return null;
-          return createPortal(
-            <ReviewCommentCard
-              key={comment.id}
-              comment={comment}
-              side={comment.side}
-              startLine={comment.startLine}
-              endLine={comment.endLine}
-              onUpdate={(value) => !!app.composer.editReviewComment(ownerId, comment.id, value)}
-              onDelete={() => app.composer.removeReviewComment(ownerId, comment.id)}
-            />,
-            hostEl,
-            `portal-saved:${comment.id}`,
-          );
-        })}
-        {pendingComment &&
-          visible &&
-          sessionAvailable &&
-          (() => {
-            const hostEl = commentHostsRef.current.get(
-              `new:${pendingComment.contextIdentity}`,
-            );
-            if (!hostEl) return null;
-            return createPortal(
-              <ReviewCommentCard
-                key={`new:${pendingComment.contextIdentity}`}
-                creating
-                side="right"
-                startLine={pendingComment.startLine}
-                endLine={pendingComment.endLine}
-                onCreate={(value) => handleCreateComment(pendingComment, value)}
-                onCancel={() => setPendingComment(null)}
-              />,
-              hostEl,
-              `portal-new:${pendingComment.contextIdentity}`,
-            );
-          })()}
+        {/* 行内评论，与「更改」面板共享会话里的草稿评论，双向同步 */}
+        {commentCards.map(({ key, card }) => createPortal(card, commentHost(key), key))}
       </div>
     );
   }),

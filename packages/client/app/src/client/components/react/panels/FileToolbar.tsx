@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useStore } from "zustand";
 import {
   IconCopy,
@@ -69,9 +69,7 @@ export function FileOptionsMenu({
   onRefresh?(): void;
 }) {
   const { t } = useCoreMessages(),
-    { copyPath, reveal } = useFileActions(),
-    // 「跳转到行」会聚焦编辑器里的输入框，这时菜单收起不能把焦点抢回按钮
-    keepFocus = useRef(false);
+    { copyPath, reveal } = useFileActions();
   return (
     <DropdownMenu>
       <Tooltip>
@@ -84,24 +82,9 @@ export function FileOptionsMenu({
         </TooltipTrigger>
         <TooltipContent side="bottom">{t("sidePanel.file.options")}</TooltipContent>
       </Tooltip>
-      <DropdownMenuContent
-        align="end"
-        side="bottom"
-        sideOffset={4}
-        className="w-52"
-        onCloseAutoFocus={(event) => {
-          if (!keepFocus.current) return;
-          event.preventDefault();
-          keepFocus.current = false;
-        }}
-      >
+      <DropdownMenuContent align="end" side="bottom" sideOffset={4} className="w-52">
         {onGoToLine && (
-          <DropdownMenuItem
-            onSelect={() => {
-              keepFocus.current = true;
-              onGoToLine();
-            }}
-          >
+          <DropdownMenuItem onSelect={onGoToLine}>
             <IconLineHeight aria-hidden="true" />
             <span>{t("sidePanel.file.goToLine")}</span>
             <span className="ml-auto text-xs text-muted-foreground">⌃G</span>

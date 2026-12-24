@@ -321,12 +321,7 @@ function FileTreeView({
             )}
           </RowTooltipArea>
         </ContextMenuTrigger>
-        <ContextMenuContent
-          onCloseAutoFocus={(event) => {
-            // 焦点已经在输入框里：菜单收起时抢回去会触发失焦，输入框随即关掉
-            if (naming) event.preventDefault();
-          }}
-        >
+        <ContextMenuContent>
           {(!menuRow || menuRow.entry.isDir) && (
             <>
               <ContextMenuItem onSelect={() => create("newFile")}>

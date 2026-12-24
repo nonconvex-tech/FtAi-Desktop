@@ -280,7 +280,7 @@ function usePanelMotion(
 /** 跨会话后台纯静态面板作用域的 LRU 保活上限：防止切换数十个会话后后台 Fiber 与 DOM 无限累积。 */
 const BACKGROUND_STATIC_SCOPE_LRU_LIMIT = 4
 
-/** 含活跃浏览器、终端/插件功能标签、侧聊、MCP App 或未提交审阅编辑态的作用域始终保活，不参与静态 LRU 淘汰。 */
+/** 含活跃浏览器、终端/插件功能标签、侧聊、MCP App、正在写的行内评论或进行中审阅操作的作用域始终保活，不参与静态 LRU 淘汰。 */
 function isPinnedPanelScope(scope: PanelScopeState, workbench: ReactWorkbench | undefined): boolean {
   for (const tab of scope.side) {
     if (
@@ -291,7 +291,7 @@ function isPinnedPanelScope(scope: PanelScopeState, workbench: ReactWorkbench | 
     ) {
       return true
     }
-    if (tab.kind === 'review' && workbench?.hasReviewEditing(tab.ownerId)) {
+    if ((tab.kind === 'review' || tab.kind === 'file') && workbench?.hasReviewEditing(tab.ownerId)) {
       return true
     }
   }

@@ -13,36 +13,25 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import {
   IconChevronsDown,
   IconChevronsUp,
-  IconClipboardCopy,
-  IconCopy,
-  IconMessageCircle,
-  IconMessagePlus,
   IconPlus,
-  IconQuote,
   IconSelector,
 } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
-import { createFileLinesReference } from "@/lib/chat-reference";
+import { quoteRangeAnchorRect } from "@/lib/chat-quote-menu";
 import {
-  quoteMenuPosition,
-  quoteRangeAnchorRect,
-  type HorizontalBounds,
-  type ViewportRect,
-} from "@/lib/chat-quote-menu";
-import {
+  diffSelectionLines,
   stableTextIdentity,
   reviewCommentsConflict,
   reviewCommentsForReviewView,
   normalizeReviewDiffSelection,
   snapshotReviewDiffSelection,
   reviewCommentSideForDiffKind,
-  type ReviewCommentDraft,
+  type ReviewCommentTarget,
 } from "@/lib/review-comment";
 import {
   collapseUnchangedRows,
@@ -55,161 +44,19 @@ import type { SyntaxToken } from "@/lib/syntax-highlight";
 import type { ReviewComment } from "@/types";
 import { wordSegments, mergeSegments } from "@/composables/react/diff";
 import { Markdown } from "../chat/Markdown";
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuSeparator,
-  ContextMenuTrigger,
-} from "../ui/ContextMenu";
+import { ContextMenuSeparator } from "../ui/ContextMenu";
 import { Button } from "../ui/Button";
-import { ReviewCommentCard } from "./ReviewCommentCard";
+import { CodeSelectionArea, type CodeSelection } from "./CodeSelectionArea";
+import { NewComment, SavedComment } from "./ReviewComments";
 
-type RangeTarget = {
-  /** diff：新建卡片挂在这一行之后；选中高亮覆盖 visualStartIndex..afterIndex */
-  afterIndex?: number;
-  visualStartIndex?: number;
-  /** diff：拖动或点击的终点行，新建期间它的评论入口常显 */
-  endpointIndex?: number;
-  side: "left" | "right";
-  startLine: number;
-  endLine: number;
-  snapshot: string;
-  path: string;
-  sourceIdentity: string;
-  scopeId: string;
-  origin: "review";
-  contextIdentity: string;
-};
-
-/** 去掉只服务于界面的定位字段，得到写入会话的评论草稿。 */
-function reviewDraft(target: RangeTarget, comment: string): ReviewCommentDraft {
-  const {
-    afterIndex: _afterIndex,
-    visualStartIndex: _visualStartIndex,
-    endpointIndex: _endpointIndex,
-    ...context
-  } = target;
-  return { ...context, comment };
+/** 正在写的评论和它占的行：`from` 到 `to` 高亮，卡片挂在 `to` 下面，加号停在 `endpoint`（拖动或点击的终点）。 */
+interface Writing {
+  target: ReviewCommentTarget;
+  from: number;
+  to: number;
+  endpoint: number;
 }
 
-/** 新建评论：写入成功，或同一范围已有评论（重复提交）都收起编辑卡。 */
-function useCreateComment(ownerId: string) {
-  const app = useApplication();
-  return (target: RangeTarget, comment: string) => {
-    const draft = reviewDraft(target, comment);
-    return (
-      !!app.composer.addReviewComment(ownerId, draft) ||
-      (app.workspace.drafts.get(ownerId).draftReviewComments ?? []).some(
-        (item) => reviewCommentsConflict(item, draft),
-      )
-    );
-  };
-}
-
-/** 已有评论卡：编辑与删除写回来源会话。 */
-function SavedComment({
-  comment,
-  ownerId,
-}: {
-  comment: ReviewComment;
-  ownerId: string;
-}) {
-  const app = useApplication();
-  return (
-    <ReviewCommentCard
-      comment={comment}
-      side={comment.side}
-      startLine={comment.startLine}
-      endLine={comment.endLine}
-      onUpdate={(value) => !!app.composer.editReviewComment(ownerId, comment.id, value)}
-      onDelete={() => app.composer.removeReviewComment(ownerId, comment.id)}
-    />
-  );
-}
-
-/**
- * Diff 的选区右键菜单：复制选区、引用、侧边提问、评论与复制路径。
- * 选「评论」后焦点要留给新建评论框，所以关闭菜单时不把焦点还给触发元素。
- */
-function SelectionContextMenuContent({
-  ownerId,
-  path,
-  available,
-  copyText,
-  selection,
-  onComment,
-}: {
-  ownerId: string;
-  path: string;
-  available: boolean;
-  copyText: string;
-  selection: { content: string; startLine: number; endLine: number } | null;
-  onComment?: () => void;
-}) {
-  const { t } = useCoreMessages(),
-    app = useApplication(),
-    skipAutoFocus = useRef(false);
-  return (
-    <ContextMenuContent
-      className="w-48"
-      onCloseAutoFocus={(event) => {
-        if (skipAutoFocus.current) {
-          event.preventDefault();
-          skipAutoFocus.current = false;
-        }
-      }}
-    >
-      <ContextMenuItem
-        disabled={!copyText}
-        onSelect={() => {
-          if (copyText) void app.content.copy(copyText);
-        }}
-      >
-        <IconCopy />
-        {t("sidePanel.browser.contextMenu.copy")}
-      </ContextMenuItem>
-      {selection && available && (
-        <>
-          <ContextMenuItem
-            onSelect={() =>
-              app.composer.addReference(ownerId, createFileLinesReference({ path, ...selection }))
-            }
-          >
-            <IconQuote />
-            {t("sidePanel.file.quoteSelection")}
-          </ContextMenuItem>
-          {app.sideChats.parentAvailable(ownerId) && (
-            <ContextMenuItem
-              onSelect={() =>
-                void app.sideChats.open(ownerId, [createFileLinesReference({ path, ...selection })])
-              }
-            >
-              <IconMessageCircle />
-              {t("chat.quote.askInSideChat")}
-            </ContextMenuItem>
-          )}
-          {onComment && (
-            <ContextMenuItem
-              onSelect={() => {
-                skipAutoFocus.current = true;
-                onComment();
-              }}
-            >
-              <IconMessagePlus />
-              {t("sidePanel.file.commentSelection")}
-            </ContextMenuItem>
-          )}
-        </>
-      )}
-      <ContextMenuSeparator />
-      <ContextMenuItem onSelect={() => void app.content.copy(path)}>
-        <IconClipboardCopy />
-        {t("sidePanel.file.copyPath")}
-      </ContextMenuItem>
-    </ContextMenuContent>
-  );
-}
 function elementOf(node: Node) {
   return node instanceof Element ? node : node.parentElement;
 }
@@ -259,78 +106,6 @@ function useSyntax(path: string, lines: readonly string[], enabled: boolean) {
     };
   }, [path, lines, text, enabled]);
   return cached ?? (tokens?.text === text ? tokens.value : null);
-}
-
-const SELECTION_HINT_VISIBLE_MS = 2400;
-const SELECTION_HINT_FADE_OUT_MS = 200;
-
-/**
- * 代码与 Diff 选区弱悬浮提示：选中代码后在选区上方轻轻提示「点击右键可引用、提问或评论」，
- * 约 2.4 秒后自动淡出消失；全程 pointer-events-none 不挡编辑与右键，右键、滚动或取消选中时立即消失。
- */
-export function SelectionRightClickHint({
-  anchor,
-  bounds,
-  text,
-  onDismiss,
-}: {
-  anchor: ViewportRect;
-  bounds: HorizontalBounds;
-  text: string;
-  onDismiss(): void;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
-  const [leaving, setLeaving] = useState(false);
-  const onDismissRef = useRef(onDismiss);
-  onDismissRef.current = onDismiss;
-  useLayoutEffect(() => {
-    const rect = ref.current?.getBoundingClientRect();
-    if (rect) setSize({ width: rect.width, height: rect.height });
-  }, [text]);
-  useEffect(() => {
-    const fadeTimer = setTimeout(() => setLeaving(true), SELECTION_HINT_VISIBLE_MS);
-    const removeTimer = setTimeout(
-      () => onDismissRef.current(),
-      SELECTION_HINT_VISIBLE_MS + SELECTION_HINT_FADE_OUT_MS,
-    );
-    return () => {
-      clearTimeout(fadeTimer);
-      clearTimeout(removeTimer);
-    };
-  }, []);
-  const position = size
-    ? quoteMenuPosition({
-        anchor,
-        menu: size,
-        viewportWidth: window.innerWidth,
-        horizontalBounds: bounds,
-      })
-    : null;
-  return createPortal(
-    <div
-      ref={ref}
-      role="status"
-      aria-live="polite"
-      data-selection-right-click-hint
-      className={
-        "pointer-events-none fixed z-40 select-none rounded-md border border-border bg-popover px-2 py-1 text-xs text-muted-foreground backdrop-blur-xs transition-none [box-shadow:var(--popover-shadow)]" +
-        (leaving
-          ? " animate-out fade-out-0 fill-mode-forwards"
-          : position
-            ? " animate-in fade-in-0"
-            : "")
-      }
-      style={
-        position
-          ? { top: position.top, left: position.left }
-          : { visibility: "hidden", top: anchor.top, left: anchor.left }
-      }
-    >
-      {text}
-    </div>,
-    document.body,
-  );
 }
 
 // 行数过多时跳过语法着色，避免阻塞
@@ -441,13 +216,12 @@ const DiffRowItem = memo(function DiffRowItem({
   inRange,
   addLineLabel,
   rowComments,
-  creatingSelected,
+  writing,
   ownerId,
   searchQuery,
   onStartDrag,
   onKeyboardPick,
-  onCreateComment,
-  onCancelComment,
+  onCloseComment,
 }: {
   index: number;
   row: ParsedDiffLine;
@@ -458,13 +232,13 @@ const DiffRowItem = memo(function DiffRowItem({
   inRange: boolean;
   addLineLabel: string | null;
   rowComments: readonly ReviewComment[] | undefined;
-  creatingSelected: RangeTarget | null;
+  /** 新评论写在这一行下面时才有 */
+  writing: ReviewCommentTarget | null;
   ownerId: string;
   searchQuery: string;
   onStartDrag(event: ReactPointerEvent<HTMLElement>, index: number): void;
   onKeyboardPick(index: number): void;
-  onCreateComment(target: RangeTarget, value: string): void;
-  onCancelComment(): void;
+  onCloseComment(): void;
 }) {
   return (
     <div>
@@ -530,21 +304,14 @@ const DiffRowItem = memo(function DiffRowItem({
         </code>
       </div>
       {rowComments?.map((comment) => (
-        <SavedComment
-          key={comment.id}
-          comment={comment}
-          ownerId={ownerId}
-        />
+        <SavedComment key={comment.id} ownerId={ownerId} comment={comment} />
       ))}
-      {creatingSelected && (
-        <ReviewCommentCard
-          key={"new:" + creatingSelected.contextIdentity}
-          creating
-          side={creatingSelected.side}
-          startLine={creatingSelected.startLine}
-          endLine={creatingSelected.endLine}
-          onCreate={(value) => onCreateComment(creatingSelected, value)}
-          onCancel={onCancelComment}
+      {writing && (
+        <NewComment
+          key={writing.contextIdentity}
+          ownerId={ownerId}
+          target={writing}
+          onClose={onCloseComment}
         />
       )}
     </div>
@@ -566,13 +333,12 @@ const DiffRows = memo(function DiffRows({
   activeEnd,
   endpoint,
   hasDragRange,
-  activeSelected,
+  writing,
   searchQuery,
   onExpandFold,
   onStartDrag,
   onKeyboardPick,
-  onCreateComment,
-  onCancelComment,
+  onCloseComment,
 }: {
   rows: readonly ParsedDiffLine[];
   mergedRows: readonly (readonly { text: string; className: string; changed: boolean }[])[];
@@ -588,13 +354,12 @@ const DiffRows = memo(function DiffRows({
   activeEnd: number;
   endpoint: number | undefined;
   hasDragRange: boolean;
-  activeSelected: RangeTarget | null;
+  writing: Writing | null;
   searchQuery: string;
   onExpandFold(foldId: string): void;
   onStartDrag(event: ReactPointerEvent<HTMLElement>, index: number): void;
   onKeyboardPick(index: number): void;
-  onCreateComment(target: RangeTarget, value: string): void;
-  onCancelComment(): void;
+  onCloseComment(): void;
 }) {
   const { t, n } = useCoreMessages();
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
@@ -688,17 +453,12 @@ const DiffRows = memo(function DiffRows({
         inRange={inRange}
         addLineLabel={addLineLabel}
         rowComments={commentsByIndex.get(index)}
-        creatingSelected={
-          activeSelected && activeSelected.afterIndex === index
-            ? activeSelected
-            : null
-        }
+        writing={writing?.to === index ? writing.target : null}
         ownerId={ownerId}
         searchQuery={searchQuery}
         onStartDrag={onStartDrag}
         onKeyboardPick={onKeyboardPick}
-        onCreateComment={onCreateComment}
-        onCancelComment={onCancelComment}
+        onCloseComment={onCloseComment}
       />,
     );
   }
@@ -761,10 +521,9 @@ export const DiffContent = memo(function DiffContent({
     { t } = messages,
     locale = messages.locale(),
     [folds, setFolds] = useState<ReadonlySet<string>>(new Set()),
-    [selected, setSelected] = useState<RangeTarget | null>(null),
+    [writing, setWriting] = useState<Writing | null>(null),
     [imageFailed, setImageFailed] = useState(false),
-    root = useRef<HTMLDivElement>(null),
-    create = useCreateComment(ownerId);
+    root = useRef<HTMLDivElement>(null);
   // 两侧全文都在才按全文生成 diff 并折叠未改动段；缺一侧（二进制、超限）时用传入的局部 diff
   const complete = options.loadFullFiles && before !== null && after !== null;
   const { display, parsed } = useMemo(() => {
@@ -788,10 +547,6 @@ export const DiffContent = memo(function DiffContent({
       app.workspace.drafts.store,
       (s) => s.drafts.get(ownerId)?.draftReviewComments,
     ),
-    available = useStore(app.workspace.store, (s) => {
-      const session = s.sessions.get(ownerId);
-      return !!session && !session.archived;
-    }),
     comments = useMemo(
       () =>
         reviewCommentsForReviewView(all ?? [], {
@@ -862,7 +617,7 @@ export const DiffContent = memo(function DiffContent({
   }, [rows, comments]);
   useEffect(() => {
     setFolds(new Set());
-    setSelected(null);
+    setWriting(null);
   }, [display]);
   const image =
     versions?.new.mimeType?.startsWith("image/") && versions.new.base64
@@ -879,60 +634,46 @@ export const DiffContent = memo(function DiffContent({
       ),
     [rows],
   );
-  const latestPick = useRef<(a: number, b: number) => void>(() => {});
-  latestPick.current = (a: number, b: number) => {
+  /** 从第 a 行到第 b 行能不能写评论；跨过折叠段，或同一范围已有评论时不能。 */
+  const writingAt = (a: number, b: number): Writing | null => {
     const range = normalizeReviewDiffSelection(rows, a, b);
-    if (!range) return;
-    const snapshot = snapshotReviewDiffSelection(
-      rows,
-      range.side,
-      range.startLine,
-      range.endLine,
-      range.side === "left" ? before : after,
-    );
-    if (snapshot === undefined) return;
-    const target: RangeTarget = {
-      side: range.side,
-      startLine: range.startLine,
-      endLine: range.endLine,
-      snapshot,
-      path: range.side === "left" ? leftPath ?? path : path,
-      sourceIdentity: range.side === "left" ? leftIdentity : rightIdentity,
-      scopeId,
+    if (!range) return null;
+    const { side, startLine, endLine } = range,
+      left = side === "left",
+      snapshot = snapshotReviewDiffSelection(rows, side, startLine, endLine, left ? before : after);
+    if (snapshot === undefined) return null;
+    const target: ReviewCommentTarget = {
       origin: "review",
+      scopeId,
+      path: left ? leftPath ?? path : path,
+      side,
+      startLine,
+      endLine,
+      snapshot,
+      sourceIdentity: left ? leftIdentity : rightIdentity,
       contextIdentity: `${scopeId}:${a}:${b}`,
-      afterIndex: range.visualEndIndex,
-      visualStartIndex: range.visualStartIndex,
-      endpointIndex: b,
     };
-    // 已有单行仍可作为多行拖动起点；只有最终范围与已有评论完全相同才不新建
-    if ((all ?? []).some((item) => reviewCommentsConflict(item, reviewDraft(target, ""))))
-      return;
-    setSelected(target);
+    if (all?.some((item) => reviewCommentsConflict(item, target))) return null;
+    return { target, from: range.visualStartIndex, to: range.visualEndIndex, endpoint: b };
   };
-  const pick = useCallback((a: number, b: number) => latestPick.current(a, b), []);
+  const latestWritingAt = useRef(writingAt);
+  latestWritingAt.current = writingAt;
+  const pick = useCallback((a: number, b: number) => {
+    const next = latestWritingAt.current(a, b);
+    if (next) setWriting(next);
+  }, []);
   const drag = useDiffRange(root, visible, pick);
   const dragStartRef = useRef(drag.start);
   dragStartRef.current = drag.start;
-  useEffect(() => {
-    if (!visible) setSelected(null);
-  }, [visible]);
   const onExpandFold = useCallback((foldId: string) => {
     setFolds((current) => new Set([...current, foldId]));
   }, []);
   const onStartDrag = useCallback((e: ReactPointerEvent<HTMLElement>, index: number) => {
-    setSelected(null);
+    setWriting(null);
     dragStartRef.current(e, index);
   }, []);
-  const onKeyboardPick = useCallback((index: number) => {
-    latestPick.current(index, index);
-  }, []);
-  const createRef = useRef(create);
-  createRef.current = create;
-  const onCreateComment = useCallback((target: RangeTarget, value: string) => {
-    if (createRef.current(target, value)) setSelected(null);
-  }, []);
-  const onCancelComment = useCallback(() => setSelected(null), []);
+  const onKeyboardPick = useCallback((index: number) => pick(index, index), [pick]);
+  const onCloseComment = useCallback(() => setWriting(null), []);
   const showRichImage = !!(options.richPreview && image && !imageFailed);
   const showRichMarkdown =
     !showRichImage &&
@@ -948,10 +689,6 @@ export const DiffContent = memo(function DiffContent({
   const diffVisibleRef = useRef(visible);
   diffVisibleRef.current = visible;
   const diffMeasuredViewport = useRef(false);
-  useEffect(() => {
-    if (!selected || !app.workbench) return;
-    return app.workbench.markReviewEditing(ownerId);
-  }, [app.workbench, ownerId, selected]);
   useLayoutEffect(() => {
     if (!canVirtualizeRows) {
       diffMeasuredViewport.current = false;
@@ -998,146 +735,31 @@ export const DiffContent = memo(function DiffContent({
       observer?.disconnect();
     };
   }, [canVirtualizeRows, rows.length, visible, showingDiffRows]);
-  const [diffContext, setDiffContext] = useState<{
-    text: string;
-    startLine: number | null;
-    endLine: number | null;
-    commentRange: { start: number; end: number } | null;
-  }>({ text: "", startLine: null, endLine: null, commentRange: null });
-  const [diffHint, setDiffHint] = useState<{
-    key: string;
-    anchor: ViewportRect;
-    bounds: HorizontalBounds;
-    canComment: boolean;
-  } | null>(null);
-  // 解析当前 Diff 选区的文本、起止行号、可评论范围与视口定位，供右键菜单与弱悬浮提示共用。
-  const readDiffSelection = useCallback(() => {
-    const container = root.current;
-    const selection = window.getSelection();
-    if (
-      !container ||
-      !selection ||
-      selection.isCollapsed ||
-      !selection.rangeCount ||
-      (!container.contains(selection.anchorNode) && !container.contains(selection.focusNode))
-    ) {
-      return null;
-    }
+  const readSelection = (): CodeSelection | null => {
+    const host = root.current,
+      selection = window.getSelection();
+    if (!host || !selection?.rangeCount || selection.isCollapsed) return null;
+    if (!host.contains(selection.anchorNode) && !host.contains(selection.focusNode)) return null;
     const text = selection.toString();
     if (!text) return null;
-    const rowIndexOf = (node: Node | null): number | null => {
-      if (!node) return null;
-      const el = node instanceof Element ? node : node.parentElement;
-      const rowEl = el?.closest<HTMLElement>("[data-review-row]");
-      if (!rowEl || !container.contains(rowEl)) return null;
-      const parsedIndex = Number(rowEl.dataset.reviewRow);
-      return Number.isInteger(parsedIndex) && parsedIndex >= 0 && parsedIndex < rows.length
-        ? parsedIndex
-        : null;
+    const rowAt = (node: Node | null) => {
+      const row = node && elementOf(node)?.closest<HTMLElement>("[data-review-row]");
+      return row && host.contains(row) ? Number(row.dataset.reviewRow) : null;
     };
-    const anchorIdx = rowIndexOf(selection.anchorNode);
-    const focusIdx = rowIndexOf(selection.focusNode);
-    let startLine: number | null = null;
-    let endLine: number | null = null;
-    let commentRange: { start: number; end: number } | null = null;
-    if (anchorIdx !== null || focusIdx !== null) {
-      const fromIdx = Math.min(anchorIdx ?? focusIdx!, focusIdx ?? anchorIdx!);
-      const toIdx = Math.max(anchorIdx ?? focusIdx!, focusIdx ?? anchorIdx!);
-      for (let i = fromIdx; i <= toIdx; i += 1) {
-        const line = rows[i]?.newLine ?? rows[i]?.oldLine;
-        if (line && line > 0) {
-          startLine = startLine === null ? line : Math.min(startLine, line);
-          endLine = endLine === null ? line : Math.max(endLine, line);
-        }
-      }
-      if (
-        !options.sideBySide &&
-        anchorIdx !== null &&
-        focusIdx !== null &&
-        normalizeReviewDiffSelection(rows, anchorIdx, focusIdx) !== null
-      ) {
-        commentRange = { start: anchorIdx, end: focusIdx };
-      }
-    }
-    const range = selection.getRangeAt(0);
-    const containerRect = container.getBoundingClientRect();
-    const anchor = quoteRangeAnchorRect(
-      typeof range.getClientRects === "function" ? Array.from(range.getClientRects()) : [],
-      range.getBoundingClientRect(),
-    );
+    const start = rowAt(selection.anchorNode),
+      end = rowAt(selection.focusNode),
+      span = diffSelectionLines(rows, start, end),
+      // 双栏里一次选区会横跨两侧，对不上单侧的行，不提供评论
+      writable =
+        !options.sideBySide && start !== null && end !== null ? writingAt(start, end) : null,
+      range = selection.getRangeAt(0);
     return {
       text,
-      startLine,
-      endLine,
-      commentRange,
-      anchor,
-      bounds: { left: containerRect.left, right: containerRect.right },
+      lines: span && { ...span, content: text },
+      comment: writable ? () => setWriting(writable) : undefined,
+      anchor: quoteRangeAnchorRect([...range.getClientRects()], range.getBoundingClientRect()),
     };
-  }, [rows, options.sideBySide]);
-  // 在 contextmenu 同步捕获当前选区并收起弱悬浮提示，避免右键菜单弹出时重叠。
-  const captureDiffContext = useCallback(() => {
-    setDiffHint(null);
-    const info = readDiffSelection();
-    if (!info) {
-      setDiffContext({ text: "", startLine: null, endLine: null, commentRange: null });
-      return;
-    }
-    setDiffContext({
-      text: info.text,
-      startLine: info.startLine,
-      endLine: info.endLine,
-      commentRange: info.commentRange,
-    });
-  }, [readDiffSelection]);
-  const captureDiffHint = useCallback(() => {
-    if (!visible || !available || selected || drag.range) {
-      setDiffHint(null);
-      return;
-    }
-    const info = readDiffSelection();
-    if (!info || info.startLine === null || info.endLine === null) {
-      setDiffHint(null);
-      return;
-    }
-    setDiffHint({
-      key: `${path}:${info.startLine}-${info.endLine}:${info.text.length}`,
-      anchor: info.anchor,
-      bounds: info.bounds,
-      canComment: info.commentRange !== null,
-    });
-  }, [visible, available, selected, drag.range, readDiffSelection, path]);
-  useEffect(() => {
-    if (!visible || !available || selected || drag.range) setDiffHint(null);
-  }, [visible, available, selected, drag.range]);
-  // 选区清空、滚动外层容器或按 Esc 时立即收起弱悬浮提示，不残留旧位置。
-  useEffect(() => {
-    if (!diffHint) return;
-    const hideIfCleared = () => {
-      const container = root.current;
-      const selection = window.getSelection();
-      if (
-        !container ||
-        !selection ||
-        selection.isCollapsed ||
-        (!container.contains(selection.anchorNode) && !container.contains(selection.focusNode))
-      ) {
-        setDiffHint(null);
-      }
-    };
-    const hideOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setDiffHint(null);
-    };
-    const hideOnScroll = () => setDiffHint(null);
-    const scrollContainer = root.current ? findVerticalScrollContainer(root.current) : null;
-    document.addEventListener("selectionchange", hideIfCleared);
-    document.addEventListener("keydown", hideOnEscape);
-    scrollContainer?.addEventListener("scroll", hideOnScroll, { passive: true });
-    return () => {
-      document.removeEventListener("selectionchange", hideIfCleared);
-      document.removeEventListener("keydown", hideOnEscape);
-      scrollContainer?.removeEventListener("scroll", hideOnScroll);
-    };
-  }, [diffHint]);
+  };
   if (showRichImage && image)
     return (
       <div className="flex justify-center px-3 py-2">
@@ -1169,112 +791,71 @@ export const DiffContent = memo(function DiffContent({
   const endIndex = activeDiffWindow
     ? Math.max(startIndex, Math.min(activeDiffWindow.endIndex, rows.length))
     : rows.length;
-  // 拖动中取拖动范围，新建评论期间保持它的范围高亮；终点行的评论入口在这两种状态下常显。
-  // DiffRows 不接收 visible：切到其他视图隐藏审阅面板时，无选区/拖拽态的千行 diff 零重渲染。
-  const activeSelected = selected && visible && available ? selected : null;
-  const activeStart = drag.range
-    ? Math.min(drag.range.start, drag.range.end)
-    : activeSelected?.visualStartIndex !== undefined && activeSelected.afterIndex !== undefined
-      ? activeSelected.visualStartIndex
-      : -1;
-  const activeEnd = drag.range
-    ? Math.max(drag.range.start, drag.range.end)
-    : activeSelected?.afterIndex ?? -1;
-  const endpoint = drag.range ? drag.range.end : activeSelected?.endpointIndex;
+  // 拖动中高亮拖动范围，写评论期间高亮它针对的行；终点行的加号在这两种状态下常显。
+  // DiffRows 不接收 visible：切到其他视图隐藏审阅面板时，千行 diff 零重渲染。
+  const highlight = drag.range
+    ? {
+        from: Math.min(drag.range.start, drag.range.end),
+        to: Math.max(drag.range.start, drag.range.end),
+        endpoint: drag.range.end,
+      }
+    : writing;
   const normalizedQuery = searchQuery?.trim() ?? "";
   return (
-    <ContextMenu>
-      <ContextMenuTrigger asChild>
-        <div
-          ref={root}
-          onContextMenu={captureDiffContext}
-          onPointerUp={(event) => {
-            if (event.button === 0) captureDiffHint();
-          }}
-          onKeyUp={(event) => {
-            if (event.key !== "Escape") captureDiffHint();
-          }}
-          onScroll={() => setDiffHint(null)}
-          className="code-selection overflow-x-auto py-1 font-mono text-xs leading-[1.125rem]"
-        >
-          {options.sideBySide ? (
-            <SplitDiffRows
-              rows={rows}
-              mergedRows={mergedRows}
-              formattedLines={formattedLines}
-              digits={digits}
-              commentsByIndex={commentsByIndex}
-              wordWrap={options.wordWrap}
-              loadFullFiles={options.loadFullFiles}
-              ownerId={ownerId}
-              searchQuery={normalizedQuery}
-              onExpandFold={onExpandFold}
-            />
-          ) : (
-            <DiffRows
-              rows={rows}
-              mergedRows={mergedRows}
-              formattedLines={formattedLines}
-              commentsByIndex={commentsByIndex}
-              startIndex={startIndex}
-              endIndex={endIndex}
-              wordWrap={options.wordWrap}
-              loadFullFiles={options.loadFullFiles}
-              digits={digits}
-              ownerId={ownerId}
-              activeStart={activeStart}
-              activeEnd={activeEnd}
-              endpoint={endpoint}
-              hasDragRange={!!drag.range}
-              activeSelected={activeSelected}
-              searchQuery={normalizedQuery}
-              onExpandFold={onExpandFold}
-              onStartDrag={onStartDrag}
-              onKeyboardPick={onKeyboardPick}
-              onCreateComment={onCreateComment}
-              onCancelComment={onCancelComment}
-            />
-          )}
-        </div>
-      </ContextMenuTrigger>
-      <SelectionContextMenuContent
-        ownerId={ownerId}
-        path={path}
-        available={available}
-        copyText={diffContext.text}
-        selection={
-          diffContext.text && diffContext.startLine !== null && diffContext.endLine !== null
-            ? {
-                content: diffContext.text,
-                startLine: diffContext.startLine,
-                endLine: diffContext.endLine,
-              }
-            : null
-        }
-        onComment={
-          diffContext.commentRange
-            ? () =>
-                latestPick.current(
-                  diffContext.commentRange!.start,
-                  diffContext.commentRange!.end,
-                )
-            : undefined
-        }
-      />
-      {diffHint && visible && available && (
-        <SelectionRightClickHint
-          key={diffHint.key}
-          anchor={diffHint.anchor}
-          bounds={diffHint.bounds}
-          text={t(
-            diffHint.canComment
-              ? "changes.diff.selectionRightClickHint"
-              : "changes.diff.selectionRightClickHintNoComment",
-          )}
-          onDismiss={() => setDiffHint(null)}
+    <CodeSelectionArea
+      area={root}
+      className="code-selection overflow-x-auto py-1 font-mono text-xs leading-[1.125rem]"
+      ownerId={ownerId}
+      path={path}
+      hints={visible && !writing && !drag.range}
+      read={readSelection}
+      menu={({ copy, actions, copyPath }) => (
+        <>
+          {copy}
+          {actions}
+          <ContextMenuSeparator />
+          {copyPath}
+        </>
+      )}
+    >
+      {options.sideBySide ? (
+        <SplitDiffRows
+          rows={rows}
+          mergedRows={mergedRows}
+          formattedLines={formattedLines}
+          digits={digits}
+          commentsByIndex={commentsByIndex}
+          wordWrap={options.wordWrap}
+          loadFullFiles={options.loadFullFiles}
+          ownerId={ownerId}
+          searchQuery={normalizedQuery}
+          onExpandFold={onExpandFold}
+        />
+      ) : (
+        <DiffRows
+          rows={rows}
+          mergedRows={mergedRows}
+          formattedLines={formattedLines}
+          commentsByIndex={commentsByIndex}
+          startIndex={startIndex}
+          endIndex={endIndex}
+          wordWrap={options.wordWrap}
+          loadFullFiles={options.loadFullFiles}
+          digits={digits}
+          ownerId={ownerId}
+          activeStart={highlight?.from ?? -1}
+          activeEnd={highlight?.to ?? -1}
+          endpoint={highlight?.endpoint}
+          hasDragRange={!!drag.range}
+          writing={writing}
+          searchQuery={normalizedQuery}
+          onExpandFold={onExpandFold}
+          onStartDrag={onStartDrag}
+          onKeyboardPick={onKeyboardPick}
+          onCloseComment={onCloseComment}
         />
       )}
-    </ContextMenu>
+    </CodeSelectionArea>
   );
 });
 

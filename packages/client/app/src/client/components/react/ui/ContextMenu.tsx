@@ -3,6 +3,7 @@ import * as Primitive from "@radix-ui/react-context-menu";
 import { IconCheck, IconChevronRight } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
 import { EscapeLayer } from './EscapeLayer'
+import { focusMovedAway } from './menu-focus'
 import { stillWhileClosing } from './menu-item-pointer'
 import { usePortalContainer } from './PortalContainer'
 import { MENU_CONTENT, MENU_INDICATOR, MENU_INDICATOR_ITEM, MENU_ITEM, MENU_SEPARATOR, MENU_SUB_TRIGGER, type MenuItemVariant } from './menu-styles'
@@ -40,13 +41,17 @@ const CONTENT = `${MENU_CONTENT} max-h-[min(24rem,var(--radix-context-menu-conte
 export const ContextMenuContent = forwardRef<
   HTMLDivElement,
   ComponentPropsWithoutRef<typeof Primitive.Content>
->(function ContextMenuContent({ className, ...props }, ref) {
+>(function ContextMenuContent({ className, onCloseAutoFocus, ...props }, ref) {
   const container = usePortalContainer()
   return (
     <EscapeLayer>{revision => <Primitive.Portal container={container}>
       <Primitive.Content
         ref={ref}
         {...props}
+        onCloseAutoFocus={(event) => {
+          onCloseAutoFocus?.(event);
+          if (focusMovedAway(event)) event.preventDefault();
+        }}
         data-react-escape-layer=""
         data-react-escape-revision={revision}
         className={cn(CONTENT, className)}

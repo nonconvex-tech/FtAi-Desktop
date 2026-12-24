@@ -59,7 +59,9 @@ export function fileTreeRows(
   return rows;
 }
 
-const parentOf = (path: string) => path.slice(0, path.lastIndexOf("/")) || "/";
+/** 上级目录；根目录与盘符（`C:/`）保留结尾的斜杠。 */
+const parentOf = (path: string) =>
+  path.slice(0, path.lastIndexOf("/")).replace(/^(?:[a-z]:)?$/i, "$&/");
 const childOf = (dir: string, name: string) => `${dir.replace(/\/$/, "")}/${name}`;
 
 function sameListing(a: DirListing | undefined, b: DirListing) {
@@ -69,8 +71,9 @@ function sameListing(a: DirListing | undefined, b: DirListing) {
 }
 
 /**
- * 工作区文件树。能看到的目录（根目录与展开着的）各自监听、各自列出：收起、隐藏或被删掉就停止监听，
- * 重新看到时再列一次，那段时间里的变化没人通知。
+ * 工作区文件树。只在根目录挂一个监听、管整棵树，变化落在看得见的目录（根目录与展开着的）里时重新列那个目录。
+ * 不给每个目录各挂一个：Windows 上被监听的目录会锁住它的上级，外层文件夹在应用内外都改不了名。
+ * 收起或隐藏期间的变化不跟，重新看到时再列一次。
  */
 export function createFileTree(
   files: typeof workspaceFilesService,
@@ -82,12 +85,13 @@ export function createFileTree(
     expanded: new Set(),
     search: null,
   }));
-  const watching = new Map<string, () => void>(),
-    // `again`：列的途中又有变化，手里的结果可能已经过时，列完再列一次
-    listing = new Map<string, { again: boolean; done: Promise<void> }>(),
+  // `again`：列的途中又有变化，手里的结果可能已经过时，列完再列一次
+  const listing = new Map<string, { again: boolean; done: Promise<void> }>(),
     searchToken = "react-tree:" + crypto.randomUUID();
   let disposed = false,
-    visible = false,
+    /** 看得见的目录；树本身隐藏时为空。 */
+    shown: ReadonlySet<string> = new Set(),
+    stopWatching: (() => void) | undefined,
     searches = 0;
 
   function refresh(dir: string): Promise<void> {
@@ -113,34 +117,42 @@ export function createFileTree(
     })();
     return job.done;
   }
+  const refreshShown = () => Promise.all([...shown].map(refresh));
 
-  /** 让监听的目录与现在能看到的一致。 */
+  /** 展开、收起或列出新内容后，重新算哪些目录看得见，新看得见的列一次。 */
   function follow() {
-    const shown = new Set(visible ? [root] : []);
-    if (visible)
-      for (const row of fileTreeRows(store.getState(), root))
-        if (row.expanded) shown.add(row.entry.path);
-    for (const [dir, stop] of watching)
-      if (!shown.has(dir)) {
-        watching.delete(dir);
-        stop();
-      }
-    for (const dir of shown) if (!watching.has(dir)) watching.set(dir, watchDir(dir));
+    if (!stopWatching) return;
+    const before = shown;
+    shown = new Set([
+      root,
+      ...fileTreeRows(store.getState(), root)
+        .filter((row) => row.expanded)
+        .map((row) => row.entry.path),
+    ]);
+    for (const dir of shown) if (!before.has(dir)) void refresh(dir);
+  }
+
+  function onChange(paths: readonly string[]) {
+    // 换回树里的写法（Windows 上宿主报反斜杠）
+    const changed = new Set(paths.map((path) => remapWorktreeCwd(root, root, path)));
+    // 没有路径是断线重连后补发的，报根目录是系统丢了事件：都不知道具体变了哪里
+    if (!changed.size || changed.has(root)) return void refreshShown();
+    const parents = new Set([...changed].map(parentOf));
+    for (const dir of shown) if (changed.has(dir) || parents.has(dir)) void refresh(dir);
   }
 
   /** 监听就位可能要几秒（macOS 上取决于系统），所以先列一次尽快显示，就位后再补一次中间的变化。 */
-  function watchDir(dir: string) {
+  function watchRoot() {
     let stopped = false,
       release: StopFileWatch | undefined;
-    void refresh(dir);
-    void watcher.watch([{ path: dir }], () => void refresh(dir)).then(
+    void watcher.watch([{ path: root, recursive: true }], onChange).then(
       (stop) => {
         if (stopped) return stop();
         release = stop;
-        void refresh(dir);
+        void refreshShown();
       },
       (error) => {
-        if (!stopped) logger.warn("[react:tree] watch unavailable", { dir, error });
+        if (!stopped) logger.warn("[react:tree] watch unavailable", { root, error });
       },
     );
     return () => {
@@ -161,9 +173,15 @@ export function createFileTree(
     store,
     /** 树在界面上看得见时才读目录和监听。 */
     setVisible(next: boolean) {
-      if (disposed || visible === next) return;
-      visible = next;
-      follow();
+      if (disposed || next === !!stopWatching) return;
+      if (next) {
+        stopWatching = watchRoot();
+        follow();
+      } else {
+        stopWatching?.();
+        stopWatching = undefined;
+        shown = new Set();
+      }
     },
     toggle(dir: string) {
       setExpanded((expanded) => void (expanded.delete(dir) || expanded.add(dir)));
@@ -182,7 +200,7 @@ export function createFileTree(
         if (!store.getState().dirs.has(dir)) await listing.get(dir)?.done;
     },
     async refreshAll() {
-      await Promise.all([...watching.keys()].map(refresh));
+      await refreshShown();
     },
     async createFile(dir: string, name: string) {
       const path = await files.createFile(root, childOf(dir, name));
@@ -243,8 +261,7 @@ export function createFileTree(
       if (disposed) return;
       disposed = true;
       searches += 1;
-      for (const stop of watching.values()) stop();
-      watching.clear();
+      stopWatching?.();
       void files.cancelSearch(searchToken).catch(() => {});
     },
   };

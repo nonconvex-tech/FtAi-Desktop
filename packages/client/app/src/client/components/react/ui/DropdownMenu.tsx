@@ -3,6 +3,7 @@ import * as Primitive from '@radix-ui/react-dropdown-menu'
 import { IconCheck, IconChevronRight } from '@tabler/icons-react'
 import { cn } from '@/lib/utils'
 import { EscapeLayer } from './EscapeLayer'
+import { focusMovedAway } from './menu-focus'
 import { stillWhileClosing } from './menu-item-pointer'
 import { usePortalContainer } from './PortalContainer'
 import { MENU_CONTENT, MENU_INDICATOR, MENU_INDICATOR_ITEM, MENU_ITEM, MENU_LABEL, MENU_SEPARATOR, MENU_SUB_TRIGGER, type MenuItemVariant } from './menu-styles'
@@ -69,6 +70,7 @@ export const DropdownMenuContent = forwardRef<
         onCloseAutoFocus={(event) => {
           onCloseAutoFocus?.(event)
           const trigger = focus?.current.trigger
+          if (focusMovedAway(event, trigger)) event.preventDefault()
           if (event.defaultPrevented || focus?.current.input !== 'pointer' || !trigger) return
           // Radix 随后同步把焦点还给触发器；等它做完，鼠标操作的这次换成不显示焦点框的聚焦，焦点位置不变。
           queueMicrotask(() => {
