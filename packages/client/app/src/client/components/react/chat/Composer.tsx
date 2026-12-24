@@ -178,8 +178,11 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
     return workspace.drafts.store.subscribe(syncDraft)
   }, [editor, workspace, session.id])
   // 交互卡片收起后输入框卡片重新挂载，编辑区是新的空节点，要按当前草稿重画一次。
+  // 卡片弹出时可能正在组字，旧节点连同它的 compositionend 一起没了，不复位的话回车会一直被当成输入法按键。
   useLayoutEffect(() => {
-    if (!interacting) editor.renderEditor(workspace.drafts.get(session.id).draft ?? '')
+    if (interacting) return
+    composing.current = false
+    editor.renderEditor(workspace.drafts.get(session.id).draft ?? '')
   }, [editor, workspace, session.id, interacting])
   useEffect(() => {
     alive.current = true
