@@ -4,12 +4,12 @@ import { annotationTextFragments } from '@/lib/chat-annotation'
 import { resolveQuoteSelection, type QuoteSelection } from '@/lib/chat-quote-selection'
 import { quoteMenuPosition, quoteRangeAnchorRect, rectIntersectsViewport } from '@/lib/chat-quote-menu'
 import { createMessageReference } from '@/lib/chat-reference'
+import type { ChatReference } from '@/types'
 import { messagePosition } from '@/services/chat.service'
-import type { ReactThreadOps } from '@/stores/react/thread-ops'
 
 interface Capture extends QuoteSelection { range: Range }
 /** 捕获与位置分开：滚动只重算视口锚点，不清掉结构化引用；全部监听/高亮由这一列表拥有。 */
-export function useConversationQuote(host: RefObject<HTMLDivElement>, column: RefObject<HTMLDivElement>, menu: RefObject<HTMLDivElement>, workspace: ReactWorkspace, sessionId: string | null, edits?: Pick<ReactThreadOps, 'quoteReference'>, visible?: (id: string) => boolean) {
+export function useConversationQuote(host: RefObject<HTMLDivElement>, column: RefObject<HTMLDivElement>, menu: RefObject<HTMLDivElement>, workspace: ReactWorkspace, sessionId: string | null, add: (sessionId: string, reference: ChatReference) => boolean, visible?: (id: string) => boolean) {
   const id = 'react-quote-'+useId().replace(/[^a-zA-Z0-9_-]/g, ''), captured = useRef<Capture | null>(null)
   const [capture, setCapture] = useState<Capture | null>(null), [position, setPosition] = useState<{ left: number; top: number } | null>(null)
   const reposition = useRef(() => {}), clearRef = useRef(() => {})
@@ -78,9 +78,7 @@ export function useConversationQuote(host: RefObject<HTMLDivElement>, column: Re
     return reference
   }
   return { capture, position, takeReference, quote() {
-    const reference = takeReference(), session = workspace.getSession(sessionId)
-    if (!reference || !session || !sessionId) return false
-    const edited = edits?.quoteReference(sessionId, reference)
-    return (edited ?? workspace.updateLocal(sessionId, { draftReferences: [...(workspace.drafts.get(sessionId).draftReferences ?? []), reference] })) ? reference.id : false
+    const reference = takeReference()
+    return !!reference && !!sessionId && add(sessionId, reference) && reference.id
   } }
 }

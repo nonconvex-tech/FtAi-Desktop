@@ -9,14 +9,16 @@ import { editMessage } from './chat-messages'
 import type { createComposer } from './composer'
 import type { createChat } from './chat'
 import { createSendWorktree, type SendWorktreeService } from './send-worktree'
-import { modelPermission, resolveModelSelection, supportedEffort } from '@/lib/model-selection'
+import { createSubmitStatus, type AvailabilityHost } from './submit-status'
+import { modelPermission, supportedEffort } from '@/lib/model-selection'
 import { knownError, chatErrorOf, isDeviceNotConnected, isMessageBlocked, type ChatErrorInfo } from '@/lib/chat-error'
 import { resolveSessionWorkspace } from '@/lib/workspace'
 import { getInitProjectPrompt } from '@/prompts/init-project'
 import { genId } from '@/lib/utils'
 import { logger } from '@/lib/logger'
 import type { AppLocale } from '@/i18n/locale'
-import type { ChatGoal, Message, WorktreeCreationRequest } from '@/types'
+import type { ChatGoal, Message, Session, WorktreeCreationRequest } from '@/types'
+import type { ComposerSendRequest } from '@ftai/plugin-sdk/features'
 import type { NoticeOptions } from '@/types/notice'
 import type { ReactHostCommands } from './host-commands'
 
@@ -28,19 +30,26 @@ export interface SendingServices {
 export type GoalAction = 'edit' | 'pause' | 'resume' | 'clear'
 /** 还原卡的检查结果：检查中、可还原、无法检查或不可还原。 */
 export type RestoreStatus = 'checking' | 'restorable' | 'unavailable'
-interface SendingState { goalAction?: GoalAction; preparing: boolean; transferring: boolean; restoring: boolean; restorePrompted: boolean; restoreStatus: RestoreStatus; error: ChatErrorInfo | null }
-const empty = (): SendingState => ({ preparing: false, transferring: false, restoring: false, restorePrompted: false, restoreStatus: 'checking', error: null })
+interface SendingState { goalAction?: GoalAction; preparing: boolean; restoring: boolean; restorePrompted: boolean; restoreStatus: RestoreStatus; error: ChatErrorInfo | null }
+const empty = (): SendingState => ({ preparing: false, restoring: false, restorePrompted: false, restoreStatus: 'checking', error: null })
+/** 一次占用。`giveBack` 把拿走的内容放回输入框，内容交到宿主手里之后就没有了。 */
+interface Hold { cancelled: boolean; giveBack?: () => void }
 
-/** 所有写入入口共享会话门禁和同步占用；运行仍交给 chat，队列仍由宿主拥有。 */
+/**
+ * 所有写入入口共享会话门禁、同步占用和同一条发送流程；运行仍交给 chat，队列仍由宿主拥有。
+ * 按下发送的那一刻内容就离开输入框，之后写的都是下一条；交到宿主手里之前停止、被取消或出错，再放回去。
+ */
 export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof createChat>, composer: ReturnType<typeof createComposer>, services: SendingServices,
-  host: { ready(): boolean; clearCancelled(id: string): void; locale(): AppLocale; t(key: string, params?: Record<string, unknown>): string; notice?(type: 'success' | 'error', message: string, options?: NoticeOptions): void; visible?(id: string): boolean; hostCommands?: ReactHostCommands; onWorktreeCreated?(): void; beginUserTurn?(): (() => void) | undefined; deviceReady?(id: string): boolean }) {
+  host: AvailabilityHost & { clearCancelled(id: string): void; locale(): AppLocale; t(key: string, params?: Record<string, unknown>): string; notice?(type: 'success' | 'error', message: string, options?: NoticeOptions): void; visible?(id: string): boolean; hostCommands?: ReactHostCommands; onWorktreeCreated?(): void; beginUserTurn?(): (() => void) | undefined }) {
   const store = createStore<{ sessions: ReadonlyMap<string, SendingState> }>(() => ({ sessions: new Map() }))
   const gate = createSendGate(workspace)
-  const locks = new Map<string, { cancelled: boolean }>(), queueUpdates = new Set<string>()
+  const locks = new Map<string, Hold>(), queueUpdates = new Set<string>()
   // 每个会话最近一次还原检查的代际：重新检查、再次弹出还原卡或还原失败后，旧检查迟到的结果不再写回。
   const inspections = new Map<string, number>()
   const worktree = createSendWorktree(workspace, services.worktree, host.t, host.onWorktreeCreated)
   let disposed = false
+  const availability = createSubmitStatus(workspace, chat, composer, gate, store, { ...host, ready: () => !disposed && host.ready(), locked: id => locks.has(id) })
+  const { status, blocker, canStart, mode, reachable, hasSelectedModel, isOccupied } = availability
   function patch(id: string, value: Partial<SendingState>) {
     if (!disposed && workspace.getSession(id)) store.setState(state => ({ sessions: new Map(state.sessions).set(id, { ...(state.sessions.get(id) ?? empty()), ...value }) }))
   }
@@ -69,22 +78,48 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
       logger.warn('[react:send] worktree restore inspection failed', { sessionId: id, error })
     }
   }
-  /** 这次异步操作持有的会话仍可继续：未销毁、未取消、宿主就绪，且会话还在、未归档、未在交接工作树。 */
-  function stillActive(id: string, token: { cancelled: boolean }) {
+  /** 占住会话做一件事，同一会话同时只有一件。没做成就把拿走的内容放回输入框，错误显示在输入框上方。 */
+  async function occupy(id: string, phase: Pick<Partial<SendingState>, 'preparing' | 'restoring' | 'goalAction'>, work: (hold: Hold) => Promise<boolean>) {
+    const hold: Hold = { cancelled: false }
+    locks.set(id, hold)
+    patch(id, { ...phase, error: null })
+    try { return await work(hold) }
+    catch (error) {
+      patch(id, { error: chatErrorOf(error) })
+      logger.warn('[react:send] failed', { sessionId: id, ...phase, error })
+      return false
+    } finally { giveBack(hold); release(id, hold) }
+  }
+  function release(id: string, hold: Hold) {
+    if (locks.get(id) !== hold) return
+    locks.delete(id)
+    patch(id, { preparing: false, restoring: false, goalAction: undefined })
+  }
+  function giveBack(hold: Hold) {
+    const put = hold.giveBack
+    hold.giveBack = undefined
+    put?.()
+  }
+  /** 要退出应用了：还在等准备的都不发了，内容放回草稿，随最后一次落盘保存。 */
+  function recallPending() {
+    for (const hold of locks.values()) if (hold.giveBack) { hold.cancelled = true; giveBack(hold) }
+  }
+  function take(snapshot: ComposerSnapshot, hold: Hold, goal = false) {
+    const id = snapshot.sessionId
+    composer.take(snapshot)
+    if (goal) composer.setGoal(id, false)
+    hold.giveBack = () => { composer.putBack(id, snapshot.payload); if (goal) composer.setGoal(id, true) }
+  }
+  /** 正在交给宿主：这期间停止不放回，免得同一份既发了出去又留在框里；宿主明确没收下才放回。 */
+  async function handOver<T>(hold: Hold, send: () => Promise<T>) {
+    const put = hold.giveBack
+    hold.giveBack = undefined
+    try { return await send() } catch (error) { put?.(); throw error }
+  }
+  /** 占用期间会话仍可继续：没被停止，会话还在、没归档、没在交接工作树。 */
+  function stillActive(id: string, hold: Hold) {
     const session = workspace.getSession(id)
-    return !disposed && !token.cancelled && host.ready() && !!session && !session.archived && !session.worktree?.handoff
-  }
-  function allowed(id: string, retry = false) {
-    const session = workspace.getSession(id), state = chat.store.getState().sessions.get(id)
-    return !disposed && host.ready() && workspace.store.getState().ready && !!session && !session.archived
-      && (!session.projectId || !workspace.store.getState().blockedProjects.has(session.projectId))
-      && state?.history === 'loaded' && !state.stopping && !session.worktree?.handoff
-      && (retry || !session.worktreeCreationFailure) && !locks.has(id) && !gate.store.getState().sessions.has(id) && !workspace.store.getState().operatingSessionIds.has(id)
-      && host.deviceReady?.(id) !== false
-  }
-  function mode(id: string) {
-    const state = chat.store.getState().sessions.get(id)
-    return state?.running || state?.queue.running ? workspace.store.getState().queueModeEnabled ? 'queue' : 'steer' : 'send'
+    return !disposed && !hold.cancelled && host.ready() && !!session && !session.archived && !session.worktree?.handoff
   }
   function model(snapshot: ComposerSnapshot, explicit = true) {
     const { providers } = modelsOn(workspace.store.getState(), workspace.getSession(snapshot.sessionId)?.device, snapshot.sessionId).models
@@ -92,24 +127,6 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
     // 插件、自动化、MCP App 的代发和自动续轮不能借用用户在当前会话选择的订阅。
     if ((!explicit || snapshot.config.delegated) && provider?.subscription) return undefined
     return provider?.models.find(item => item.id === snapshot.config.model)
-  }
-  function hasSelectedModel(id: string, explicit = true) {
-    const state = workspace.store.getState(), session = workspace.getSession(id)
-    if (!session) return false
-    const scope = modelsOn(state, session.device, id)
-    const selection = resolveModelSelection(
-      scope.models.providers,
-      { providerName: session.selectedProviderName, model: session.selectedModel },
-      scope.selection,
-    )
-    return !!selection.model && (explicit || !scope.models.providers.find(provider => provider.name === selection.providerName)?.subscription)
-  }
-  /** 还原卡已揭示：还原或检查到目录已在之前不再发送（按钮与回车一致）。 */
-  function restoreBlocked(id: string) { return !!store.getState().sessions.get(id)?.restorePrompted }
-  function canSubmit(id: string) {
-    const goal = workspace.drafts.get(id).draftGoal
-    if (!allowed(id) || restoreBlocked(id) || !composer.hasPayload(id) || !hasSelectedModel(id, !goal)) return false
-    return !goal || (mode(id) === 'send' && composer.hasTextContent(id) && !workspace.getSession(id)?.ephemeralKind)
   }
   function request(snapshot: ComposerSnapshot): WorktreeCreationRequest {
     const { editorContent: _, ...input } = structuredClone(snapshot.payload)
@@ -124,16 +141,33 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
       sessionId: id, role: 'user', content: snapshot.payload.content.trim(), createdAt: Date.now(), status: 'done' }])
     return messageId
   }
-  async function run(snapshot: ComposerSnapshot, preserveDraft: boolean, active: () => boolean, prepared?: string, onSuccess?: () => void, onAttempt?: () => void, onAccepted?: () => void) {
-    const id = snapshot.sessionId
+  /** 工作树目录还在才能继续；已被自动清理时弹出还原卡。 */
+  async function worktreeReady(id: string) {
+    let ready = false
+    try { ready = await worktree.ready(id) } catch (error) { promptRestore(id); throw error }
+    if (ready) patch(id, { restorePrompted: false })
+    else promptRestore(id)
+    return ready
+  }
+  /** 发送前的等待：工作树要在，插件要放行。等完会话可能已经变了，再核对一次。 */
+  async function cleared(id: string, hold: Hold, kind: ComposerSendRequest['kind']) {
+    if (!await worktreeReady(id) || !stillActive(id, hold)) return false
+    const decision = await gate.pass(id, kind)
+    if (decision === 'failed') patch(id, { error: knownError('chat.composer.beforeSendFailed') })
+    return decision === 'proceed' && stillActive(id, hold)
+  }
+  async function run(snapshot: ComposerSnapshot, hold: Hold, { prepared, onSuccess, onAttempt }: { prepared?: string; onSuccess?: () => void; onAttempt?: () => void }) {
+    const id = snapshot.sessionId, active = () => stillActive(id, hold)
     if (!await workspace.promote(id) || !active()) return false
     await workspace.hostWritesSettled(id)
     if (!active()) return false
     // 配置等待之前已冻结选择；等待期间若模型目录推送撤下了该模型则拒绝，不能静默换模型发送。
     const selectedModel = model(snapshot)
-    if (!active() || !selectedModel || chat.store.getState().sessions.get(id)?.running) return false
+    if (!selectedModel || chat.store.getState().sessions.get(id)?.running) return false
     const session = workspace.getSession(id)!
     const clientUserMessageId = appendUser(snapshot, prepared), assistantId = genId('m-')
+    // 内容已经在对话里，之后的失败也显示在那里
+    hold.giveBack = undefined
     const assistant: Message = { id: assistantId, sessionId: id, role: 'assistant', content: '', reasoning: '', steps: [], items: [], blocks: [],
       createdAt: Date.now(), status: 'streaming', operation: 'turn', responseToClientUserMessageId: clientUserMessageId, stockCardSnapshotVersion: 1 }
     workspace.updateMessages(id, messages => [...messages, assistant])
@@ -147,33 +181,28 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
       cwd: cwd.isProjectWorkspace ? cwd.cwd : undefined,
       onAccepted: () => {
         accepted = true
-        if (!active()) return
-        if (!preserveDraft) {
-          const ids = new Set(snapshot.payload.reviewComments.map(comment => comment.id))
-          workspace.updateLocal(id, { draftReviewComments: workspace.drafts.get(id).draftReviewComments?.filter(comment => !ids.has(comment.id)) })
-        }
-        // 接受后即可继续排队；先释放同步占用再广播状态，避免订阅者重算门禁时仍看到旧锁。
-        locks.delete(id)
-        patch(id, { preparing: false })
-        onAccepted?.()
+        // 接受后即可继续排队，不等这一轮跑完
+        release(id, hold)
       } }
-    if (!preserveDraft) composer.clearTransferred(snapshot, false)
     onAttempt?.()
     /**
-     * 消息没有写进宿主的对话：远程会话的设备在收下之前没连上，或被插件拦下。撤下本机的气泡与助手占位，内容放回输入框，
-     * 错误显示在输入框上方（设备连上后不再显示，见 SendControls），由用户决定何时再发。写进对话之后的失败照常显示在对话里。
-     * 被拦下的放不回去时（代发的，或输入框里又写了别的）留着气泡、错误显示在对话里，不能让内容消失。
+     * 宿主没收下的消息。设备没连上、被插件拦下的，撤下本机的气泡与助手占位，内容放回输入框，错误显示在输入框上方（设备连上后
+     * 不再显示，见 SendControls），由用户决定何时再发。别的失败气泡留在对话里，但评论没有别处可找，单独放回。
+     * 代发的内容不进输入框：被拦下时留着气泡、错误显示在对话里，不能让内容消失。
      */
     async function* putBackWhenUnsent(stream: AsyncGenerator<ChatStreamEvent, void, void>) {
+      const { payload, config: { delegated } } = snapshot
       for await (const event of stream) {
-        if (event.type === 'error' && !accepted && (isDeviceNotConnected(event.error) || isMessageBlocked(event.error))) {
-          const returned = !preserveDraft && active() && composer.returnTransferred(snapshot)
-          if (returned || isDeviceNotConnected(event.error)) {
+        if (event.type === 'error' && !accepted) {
+          const offline = isDeviceNotConnected(event.error)
+          if (offline || (isMessageBlocked(event.error) && !delegated)) {
+            if (!delegated) composer.putBack(id, payload)
             workspace.updateMessages(id, messages => messages.filter(message => message.id !== assistantId && !(message.role === 'user' && message.clientUserMessageId === clientUserMessageId)))
             chat.forgetPayload(id, clientUserMessageId)
             patch(id, { error: event.error })
             return
           }
+          if (!delegated && payload.reviewComments.length) composer.putBack(id, { ...payload, editorContent: '', content: '', attachments: [], references: [], skills: [] })
         }
         yield event
       }
@@ -186,7 +215,7 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
     const source = gate.registry(), registration = source?.store.getState().registrations.find(({ feature }) => feature.slashCommands?.some(command => command.name.toLowerCase() === name.toLowerCase()))
     const command = registration?.feature.slashCommands?.find(command => command.name.toLowerCase() === name.toLowerCase()), session = workspace.getSession(id)
     if (!command || !registration || !source) return null
-    if (!session || session.archived || !host.ready() || commandsRunning.has(id) || locks.has(id) || gate.store.getState().sessions.has(id)) return false
+    if (!session || session.archived || !host.ready() || commandsRunning.has(id) || isOccupied(id)) return false
     const target = { sessionId: id, isNew: !!session.pending, isSideChat: session.ephemeralKind === 'sideChat' }, draft = workspace.drafts.get(id).draft ?? ''
     try { if ((!command.whileBusy && mode(id) !== 'send') || !command.available(target)) return false }
     catch (error) { logger.warn('[react:features] slash command availability failed', { id, name, error }); return false }
@@ -214,7 +243,7 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
     if (!commands || name === null) return null
     const featureNames = gate.registry()?.store.getState().registrations.flatMap(({ feature }) => feature.slashCommands?.map(command => command.name) ?? []) ?? []
     if (!hostCommandAllowed(name, featureNames) || !commands.store.getState().sessions.get(id)?.some(command => command.name === name)) return null
-    if (!allowed(id) || restoreBlocked(id) || commandsRunning.has(id) || mode(id) !== 'send') return false
+    if (!canStart(id) || commandsRunning.has(id)) return false
     commandsRunning.add(id)
     try {
       if (!await workspace.promote(id)) return false
@@ -254,117 +283,93 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
         if (hosted !== null) return hosted
       }
     }
+    if (!message && workspace.drafts.get(id).draftGoal) return startGoal(id)
     const snapshot = composer.capture(id, message), session = workspace.getSession(id)
-    if (!message && session && workspace.drafts.get(id).draftGoal) return startGoal(id)
-    if (!snapshot || !allowed(id) || restoreBlocked(id) || !model(snapshot)) return false
-    const token = { cancelled: false }, submitMode = mode(id), followUp = submitMode !== 'send'
-    locks.set(id, token)
-    patch(id, { preparing: !followUp, transferring: followUp, error: null })
-    const active = () => stillActive(id, token)
-    try {
-      try {
-        if (!await worktree.ready(id)) { promptRestore(id); return false }
-      } catch (error) { if (session?.worktree?.cleanupSnapshot) promptRestore(id); else patch(id, { restorePrompted: false }); throw error }
-      if (!active()) return false
-      patch(id, { restorePrompted: false })
-      const decision = await gate.pass(id, followUp ? 'followUp' : 'send')
-      if (decision !== 'proceed' || !active() || (mode(id) !== submitMode)) {
-        if (decision === 'failed') patch(id, { error: knownError('chat.composer.beforeSendFailed') })
-        return false
-      }
+    if (!snapshot || !session || blocker(id) || !model(snapshot)) return false
+    return occupy(id, { preparing: true }, async hold => {
+      if (!message) take(snapshot, hold)
+      const next = () => mode(id) === 'send' ? 'send' : 'followUp'
+      let kind: 'send' | 'followUp'
+      // 等插件放行期间这一轮可能刚好跑完，或又开始了一轮：换了去向就按新的再问一次插件，不把已经按下发送的内容晾着
+      do {
+        kind = next()
+        if (!await cleared(id, hold, kind)) return false
+      } while (next() !== kind)
       if (!message) host.clearCancelled(id)
-      if (followUp) {
-        const clientUserMessageId = genId('m-')
-        chat.rememberPayload(id, clientUserMessageId, snapshot.payload, onSuccess, message ? undefined : () => !disposed && composer.returnTransferred(snapshot))
-        try {
-          await workspace.hostWritesSettled(id)
-          // 追加请求不带模型，宿主沿用当前轮。等待写入期间改选模型或撤销订阅，不能按新通道消耗旧请求。
-          const current = workspace.getSession(id)
-          if (!active() || !model(snapshot) || current?.selectedProviderName !== session?.selectedProviderName || current?.selectedModel !== session?.selectedModel) {
-            chat.forgetPayload(id, clientUserMessageId)
-            return false
-          }
-          const { editorContent: _, ...payload } = structuredClone(snapshot.payload)
-          await services.chat.submitFollowUp({ sessionId: id, clientUserMessageId, ...payload, content: expand(snapshot.payload.content.trim()),
-            ...(snapshot.config.delegated ? { delegated: true } : {}) }, submitMode === 'steer' ? 'steer' : 'queue')
-          if (!disposed && !message) composer.clearTransferred(snapshot, true)
-          return !disposed
-        } catch (error) { chat.forgetPayload(id, clientUserMessageId); throw error }
-      }
+      if (kind === 'followUp') return followUp(snapshot, hold, session, onSuccess)
       let prepared: string | undefined
-      if (session?.worktreePlan && !session.worktree) {
+      if (session.worktreePlan && !session.worktree) {
         prepared = appendUser(snapshot)
-        // 正文已进用户气泡、失败时也随待重试的请求保存，设置工作树期间不再留在输入框里。
-        if (!message) composer.clearTransferred(snapshot, false)
-        const original = { ...request(snapshot), userMessageId: prepared }
-        if (!await worktree.create(id, { ...session.worktreePlan }, original, undefined, active)) return false
+        // 建工作树期间内容已经在用户气泡里，失败时随待重试的请求保存
+        hold.giveBack = undefined
+        if (!await worktree.create(id, { ...session.worktreePlan }, { ...request(snapshot), userMessageId: prepared }, undefined, () => stillActive(id, hold))) return false
       }
-      return await run(snapshot, !!message, active, prepared, onSuccess)
-    } catch (error) {
-      patch(id, { error: chatErrorOf(error) }); logger.warn('[react:send] submission failed', { sessionId: id, error }); return false
-    } finally {
-      if (locks.get(id) === token) { locks.delete(id); patch(id, { preparing: false, transferring: false }) }
-    }
+      return run(snapshot, hold, { prepared, onSuccess })
+    })
+  }
+  /** 运行中追加一条，按「跟进行为」排队或插话。 */
+  async function followUp(snapshot: ComposerSnapshot, hold: Hold, chosen: Session, onSuccess?: () => void) {
+    const { sessionId: id, payload, config: { delegated } } = snapshot, clientUserMessageId = genId('m-')
+    await workspace.hostWritesSettled(id)
+    // 追加请求不带模型，宿主沿用当前轮。等待写入期间改选模型或撤销订阅，不能按新通道消耗旧请求。
+    const current = workspace.getSession(id)
+    if (!stillActive(id, hold) || !model(snapshot) || current?.selectedProviderName !== chosen.selectedProviderName || current?.selectedModel !== chosen.selectedModel) return false
+    // 队列推送可能早于回包，先留下这份输入
+    chat.rememberPayload(id, clientUserMessageId, payload, onSuccess, delegated ? undefined : () => composer.putBack(id, payload))
+    const { editorContent: _, ...input } = structuredClone(payload)
+    try {
+      await handOver(hold, () => services.chat.submitFollowUp({ sessionId: id, clientUserMessageId, ...input, content: expand(payload.content.trim()),
+        ...(delegated ? { delegated } : {}) }, workspace.store.getState().queueModeEnabled ? 'queue' : 'steer'))
+    } catch (error) { chat.forgetPayload(id, clientUserMessageId); throw error }
+    return !disposed
   }
   async function startGoal(id: string) {
-    const snapshot = composer.capture(id), session = workspace.getSession(id)
-    if (!snapshot || !snapshot.payload.content.trim() || !session || !workspace.drafts.get(id).draftGoal || session.ephemeralKind || !allowed(id) || restoreBlocked(id) || !model(snapshot, false) || mode(id) !== 'send') return false
-    const token = { cancelled: false }, promptId = genId('m-')
-    locks.set(id, token); patch(id, { preparing: true, error: null })
-    const active = () => stillActive(id, token)
-    let accepted = false
-    try {
-      if (!await worktree.ready(id)) { promptRestore(id); return false }
-      if (!active()) return false
-      patch(id, { restorePrompted: false })
-      const decision = await gate.pass(id, 'goal')
-      if (decision !== 'proceed' || !active() || mode(id) !== 'send') {
-        if (decision === 'failed') patch(id, { error: knownError('chat.composer.beforeSendFailed') })
-        return false
-      }
+    const captured = composer.capture(id), session = workspace.getSession(id)
+    if (!captured || !session || status(id) !== 'goal') return false
+    // Goal 只要正文，附件与引用留在输入框里
+    const snapshot: ComposerSnapshot = { ...captured, payload: { ...captured.payload, attachments: [], references: [], reviewComments: [] } }
+    const objective = snapshot.payload.content.trim(), promptId = genId('m-')
+    return occupy(id, { preparing: true }, async hold => {
+      const active = () => stillActive(id, hold) && mode(id) === 'send'
+      take(snapshot, hold, true)
+      if (!await cleared(id, hold, 'goal') || !active()) return false
       host.clearCancelled(id)
-      if (session.worktreePlan && !session.worktree && !await worktree.create(id, { ...session.worktreePlan }, undefined, undefined, active)) return false
+      if (session.worktreePlan && !session.worktree && !await worktree.create(id, { ...session.worktreePlan }, undefined, undefined, () => stillActive(id, hold))) return false
       if (!await workspace.promote(id) || !active()) return false
       await workspace.hostWritesSettled(id)
-      if (!active() || !model(snapshot, false) || mode(id) !== 'send') return false
+      if (!active() || !model(snapshot, false)) return false
       const target = workspace.getSession(id)!, cwd = resolveSessionWorkspace(target, [...workspace.store.getState().projects])
       // 宿主可在 create 回包前开始运行，先放目标记录，随后所有轮次仍只由 chat 跟随。
-      workspace.updateMessages(id, messages => [...messages, { id: promptId, sessionId: id, role: 'system', content: snapshot.payload.content.trim(),
+      workspace.updateMessages(id, messages => [...messages, { id: promptId, sessionId: id, role: 'system', content: objective,
         systemNote: { kind: 'goalPrompt' }, createdAt: Date.now(), status: 'done' }])
-      const goal = await services.goal.create({ sessionId: id, projectId: target.projectId, objective: snapshot.payload.content.trim(),
-        providerName: snapshot.config.providerName, model: snapshot.config.model,
-        effort: supportedEffort(model(snapshot), snapshot.config.reasoningEffort === 'default' ? undefined : snapshot.config.reasoningEffort),
-        permissionMode: target.permissionMode ?? 'autoReview', cwd: cwd.isProjectWorkspace ? cwd.cwd : undefined })
-      accepted = true
-      // 记下宿主的 Goal id，之后重读历史认得出是同一条；创建期间历史可能已经读到它，这时留历史里的那条。
-      if (!disposed) {
-        workspace.updateMessages(id, messages => messages.some(message => message.backendItemId === goal.id)
+      try {
+        const goal = await handOver(hold, () => services.goal.create({ sessionId: id, projectId: target.projectId, objective,
+          providerName: snapshot.config.providerName, model: snapshot.config.model,
+          effort: supportedEffort(model(snapshot), snapshot.config.reasoningEffort === 'default' ? undefined : snapshot.config.reasoningEffort),
+          permissionMode: target.permissionMode ?? 'autoReview', cwd: cwd.isProjectWorkspace ? cwd.cwd : undefined }))
+        // 记下宿主的 Goal id，之后重读历史认得出是同一条；创建期间历史可能已经读到它，这时留历史里的那条。
+        if (!disposed) workspace.updateMessages(id, messages => messages.some(message => message.backendItemId === goal.id)
           ? messages.filter(message => message.id !== promptId)
           : editMessage(messages, promptId, message => { message.backendItemId = goal.id }))
-        composer.acceptGoal(snapshot)
-      }
+      } catch (error) {
+        if (!disposed) workspace.updateMessages(id, messages => messages.filter(message => message.id !== promptId))
+        throw error
+      } finally { if (!disposed) chat.followUnseen(id) }
       return !disposed
-    } catch (error) { patch(id, { error: chatErrorOf(error) }); logger.warn('[react:send] goal creation failed', { sessionId: id, error }); return false }
-    finally {
-      if (!accepted && !disposed) workspace.updateMessages(id, messages => messages.filter(message => message.id !== promptId))
-      if (locks.get(id) === token) { locks.delete(id); patch(id, { preparing: false }) }
-      if (!disposed) chat.followUnseen(id)
-    }
+    })
   }
   function canCompact(id: string) {
-    const session = workspace.getSession(id)
-    return allowed(id) && !!session && !session.pending && mode(id) === 'send' && hasSelectedModel(id)
+    return canStart(id) && !workspace.getSession(id)?.pending && hasSelectedModel(id)
   }
   async function compact(id: string, instructions?: string) {
     if (!canCompact(id)) return false
     const focus = instructions?.trim() || undefined
-    const token = { cancelled: false }; locks.set(id, token); patch(id, { preparing: true, error: null })
-    try {
-      if (!await worktree.ready(id)) { promptRestore(id); return false }
+    return occupy(id, { preparing: true }, async hold => {
+      if (!await worktreeReady(id)) return false
       await workspace.hostWritesSettled(id)
-      if (!stillActive(id, token) || mode(id) !== 'send' || !hasSelectedModel(id)) return false
+      if (!stillActive(id, hold) || mode(id) !== 'send' || !hasSelectedModel(id)) return false
       // 流开始后释放准备占用，让压缩期间的输入直接进入宿主队列，不另排前端任务。
-      locks.delete(id); patch(id, { preparing: false })
+      release(id, hold)
       let done = false
       const session = structuredClone(workspace.getSession(id)!)
       const consumed = await chat.consume(id, async function* (options) {
@@ -375,65 +380,53 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
         }
       }, { operation: 'compaction' })
       return consumed && done
-    } catch (error) { patch(id, { error: chatErrorOf(error) }); return false }
-    finally { if (locks.get(id) === token) { locks.delete(id); patch(id, { preparing: false }) } }
+    })
   }
   async function changeGoal(id: string, goal: ChatGoal, action: GoalAction, objective?: string) {
-    const session = workspace.getSession(id)
-    if (disposed || !host.ready() || !session || session.archived || (session.projectId && workspace.store.getState().blockedProjects.has(session.projectId)) || session.worktree?.handoff || locks.has(id) || workspace.store.getState().operatingSessionIds.has(id) || (action === 'edit' && !objective?.trim())) return false
+    const projectId = workspace.getSession(id)?.projectId
+    if (!reachable(id) || (projectId && workspace.store.getState().blockedProjects.has(projectId)) || locks.has(id) || (action === 'edit' && !objective?.trim())) return false
     if (action === 'resume' && !hasSelectedModel(id, false)) {
       patch(id, { error: knownError(hasSelectedModel(id) ? 'chat.composer.subscriptionGoalUnsupported' : 'chat.errors.modelUnavailable') })
       return false
     }
-    const token = { cancelled: false }; locks.set(id, token); patch(id, { goalAction: action, error: null })
-    try {
+    return occupy(id, { goalAction: action }, async () => {
       if (action === 'resume') host.clearCancelled(id)
       // 原样交出界面捕获的 id/revision；过期由宿主拒绝，绝不读新版本后悄悄重试。
       if (action === 'edit') await services.goal.edit(id, structuredClone(goal), objective!.trim())
       else await services.goal[action](id, structuredClone(goal))
       return !disposed
-    } catch (error) { patch(id, { error: chatErrorOf(error) }); logger.warn('[react:send] goal action failed', { sessionId: id, action, error }); return false }
-    finally { if (locks.get(id) === token) { locks.delete(id); patch(id, { goalAction: undefined }) } }
+    })
   }
   return {
-    store, gate, executeCommand, executeHostCommand, submit, canSubmit, mode, startGoal, canCompact, compact, changeGoal, inspectRestore,
-    isOccupied(id: string) { return locks.has(id) || gate.store.getState().sessions.has(id) },
+    ...availability,
+    store, gate, executeCommand, executeHostCommand, submit, canCompact, compact, changeGoal, inspectRestore,
     releaseSession(id: string) {
       gate.cancel(id)
-      const token = locks.get(id); if (token) token.cancelled = true; locks.delete(id); inspections.delete(id)
+      const hold = locks.get(id)
+      if (hold) { hold.cancelled = true; hold.giveBack = undefined }
+      locks.delete(id); inspections.delete(id)
       if (!disposed && store.getState().sessions.has(id)) store.setState(state => { const sessions = new Map(state.sessions); sessions.delete(id); return { sessions } })
     },
-    canStart(id: string) { return allowed(id) && mode(id) === 'send' },
-    async submitEdited(snapshot: ComposerSnapshot, onAttempt: () => void, onAccepted?: () => void, beforeSendPassed = false, onSuccess?: () => void) {
+    /** 编辑重发：内容来自编辑卡，插件在分叉之前已经放行过。 */
+    async submitEdited(snapshot: ComposerSnapshot, onAttempt: () => void, onSuccess?: () => void) {
       const id = snapshot.sessionId
-      // 历史消息编辑是独立输入，不读取/清理主草稿，也不将 Goal 草稿当成本次目标。
-      if (!allowed(id) || mode(id) !== 'send' || !model(snapshot)) return false
-      const token = { cancelled: false }; locks.set(id, token); patch(id, { preparing: true, error: null })
-      const active = () => stillActive(id, token)
-      try {
-        if (!await worktree.ready(id)) { promptRestore(id); return false }
-        if (!active()) return false
-        if (!beforeSendPassed) {
-          const decision = await gate.pass(id, 'send')
-          if (decision !== 'proceed' || !active() || mode(id) !== 'send') {
-            if (decision === 'failed') patch(id, { error: knownError('chat.composer.beforeSendFailed') })
-            return false
-          }
-        }
+      if (!canStart(id) || !model(snapshot)) return false
+      return occupy(id, { preparing: true }, async hold => {
+        if (!await worktreeReady(id) || !stillActive(id, hold)) return false
         host.clearCancelled(id)
-        return await run(structuredClone(snapshot), true, active, undefined, onSuccess, () => {
-          const session = workspace.getSession(id)
-          if (session && snapshot.payload.editorContent.trim()) workspace.updateLocal(id, { promptHistory: [snapshot.payload.editorContent.trim(), ...(workspace.drafts.get(id).promptHistory ?? [])].slice(0, 50) })
-          onAttempt()
-        }, onAccepted)
-      } catch (error) { patch(id, { error: chatErrorOf(error) }); return false }
-      finally { if (locks.get(id) === token) { locks.delete(id); patch(id, { preparing: false }) } }
+        return run(structuredClone(snapshot), hold, { onSuccess, onAttempt() { composer.remember(snapshot); onAttempt() } })
+      })
     },
-    stop(id: string) { if (gate.cancel(id)) return true; const token = locks.get(id); if (token) token.cancelled = true; return chat.stop(id) || !!token },
+    stop(id: string) {
+      if (gate.cancel(id)) return true
+      const hold = locks.get(id)
+      if (hold) { hold.cancelled = true; giveBack(hold) }
+      return chat.stop(id) || !!hold
+    },
     /** 撤下宿主队列里的一条，或把排队的一条改成插话（空闲时宿主直接把它作为新的一轮发出）。 */
     async updateQueue(id: string, itemId: string, action: 'remove' | 'steer') {
-      const state = chat.store.getState().sessions.get(id), session = workspace.getSession(id)
-      if (disposed || !host.ready() || !session || session.archived || session.worktree?.handoff || workspace.store.getState().operatingSessionIds.has(id) || (action === 'steer' && state?.stopping)) return false
+      const state = chat.store.getState().sessions.get(id)
+      if (!reachable(id) || (action === 'steer' && state?.stopping)) return false
       const item = state?.queue.items.find(item => item.id === itemId)
       // 转插话的队列推送可能早于操作回包。新气泡已可撤回，不应被排队行的旧操作挡住。
       const key = JSON.stringify([id, itemId, item?.steering])
@@ -452,23 +445,26 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
       finally { queueUpdates.delete(key) }
     },
     async restore(id: string) {
-      if (!allowed(id) || chat.store.getState().sessions.get(id)?.running) return false
-      const token = { cancelled: false }; locks.set(id, token); patch(id, { restoring: true, error: null })
-      try { const ok = await worktree.restore(id, () => stillActive(id, token)); if (ok) { patch(id, { restorePrompted: false }); host.notice?.('success', host.t('worktree.restoredNotice'), { page: true }) } return ok }
-      // 后端保留快照 ref；还原失败回到无法检查的卡片，由用户重试验证，不另弹错误卡。
-      catch (error) { nextInspection(id); patch(id, { restoreStatus: 'unavailable' }); logger.warn('[react:send] worktree restore failed', { sessionId: id, error }); return false }
-      finally { if (locks.get(id) === token) { locks.delete(id); patch(id, { restoring: false }) } }
+      if (blocker(id, 'worktreeRestore') || chat.store.getState().sessions.get(id)?.running) return false
+      return occupy(id, { restoring: true }, async hold => {
+        try {
+          const ok = await worktree.restore(id, () => stillActive(id, hold))
+          if (ok) { patch(id, { restorePrompted: false }); host.notice?.('success', host.t('worktree.restoredNotice'), { page: true }) }
+          return ok
+        } catch (error) {
+          // 后端保留快照 ref；还原失败回到无法检查的卡片，由用户重试验证，不另弹错误卡。
+          nextInspection(id); patch(id, { restoreStatus: 'unavailable' }); logger.warn('[react:send] worktree restore failed', { sessionId: id, error })
+          return false
+        }
+      })
     },
     async retryWorktree(id: string) {
-      const onSuccess = host.beginUserTurn?.()
-      const failure = workspace.getSession(id)?.worktreeCreationFailure
-      if (!failure || !allowed(id, true) || chat.store.getState().sessions.get(id)?.running) return false
-      const token = { cancelled: false }; locks.set(id, token); patch(id, { preparing: true, error: null })
-      const active = () => stillActive(id, token)
-      try {
+      const onSuccess = host.beginUserTurn?.(), failure = workspace.getSession(id)?.worktreeCreationFailure
+      if (!failure || blocker(id, 'worktreeFailed') || chat.store.getState().sessions.get(id)?.running) return false
+      return occupy(id, { preparing: true }, async hold => {
         worktree.restoreMessages(id)
         const original = workspace.getSession(id)!.worktreeCreationFailure!.request
-        if (!await worktree.create(id, failure.plan, original, failure, active)) return false
+        if (!await worktree.create(id, failure.plan, original, failure, () => stillActive(id, hold))) return false
         if (!original) return true
         const session = workspace.getSession(id)
         const provider = modelsOn(workspace.store.getState(), session?.device, id).models.providers.find(item => item.name === original.providerName)
@@ -476,11 +472,13 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
           attachments: original.attachments ?? [], references: original.references ?? [], reviewComments: original.reviewComments ?? [], skills: original.skills ?? [] },
           config: { providerName: original.providerName, model: original.model, permissionMode: modelPermission(provider, session?.permissionMode),
             ...(original.delegated ? { delegated: true } : {}), reasoningEffort: original.reasoningEffort } }
-        return await run(snapshot, false, active, original.userMessageId, onSuccess)
-      } catch (error) { patch(id, { error: chatErrorOf(error) }); return false }
-      finally { if (locks.get(id) === token) { locks.delete(id); patch(id, { preparing: false }) } }
+        return run(snapshot, hold, { prepared: original.userMessageId, onSuccess })
+      })
     },
     errorInfo(id: string): ChatErrorInfo | null { const runError = chat.store.getState().sessions.get(id)?.runError; return store.getState().sessions.get(id)?.error ?? (runError ? chatErrorOf(runError) : null) },
-    dispose() { gate.dispose(); disposed = true; for (const token of locks.values()) token.cancelled = true; locks.clear(); queueUpdates.clear(); inspections.clear(); store.setState({ sessions: new Map() }) },
+    recallPending,
+    dispose() {
+      recallPending()
+      gate.dispose(); disposed = true; locks.clear(); queueUpdates.clear(); inspections.clear(); store.setState({ sessions: new Map() }) },
   }
 }

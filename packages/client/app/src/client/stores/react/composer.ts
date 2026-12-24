@@ -15,14 +15,7 @@ import type {
 } from '@/services/data-sources.service'
 import type { ProviderService } from '@/services/provider.service'
 import type { PersistenceService } from '@/types/persistence'
-import type {
-  ChatReference,
-  ChatSkill,
-  SessionDraft,
-  Skill,
-  PermissionMode,
-  ChatReasoningEffort,
-} from '@/types'
+import type { Skill, PermissionMode, ChatReasoningEffort } from '@/types'
 import type { QueuedMessagePayload } from '@/lib/message-queue'
 import { mergeChatAttachments } from '@/lib/chat-attachment'
 import {
@@ -30,15 +23,17 @@ import {
   serializeSkillEditorToken,
   stripSkillEditorTokens,
 } from '@/lib/markdown-links'
-import { inlineSkillGestures } from '@/lib/skill-gestures'
-import { cloneChatReferences, withReferenceComment } from '@/lib/chat-reference'
 import {
-  createReviewComment,
-  reviewCommentsConflict,
-  type ReviewCommentDraft,
-} from '@/lib/review-comment'
+  hasInput,
+  hasText,
+  toPayload,
+  withPrompt,
+  withReturned,
+  withoutSent,
+  type InputDraft,
+} from '@/lib/input-draft'
 import { modelPermission, resolveModelSelection } from '@/lib/model-selection'
-import { skillDisplayName } from '@/lib/skill-presentation'
+import { createInputActions } from './input-actions'
 import {
   WORKSPACE_MENTION_LIMIT,
   workspaceMentionQuery,
@@ -90,59 +85,6 @@ interface SkillState {
   failed: boolean
 }
 
-function isWhitespaceCode(code: number): boolean {
-  if (code === 0x20 || (code >= 0x09 && code <= 0x0d)) return true
-  if (code < 0x80) return false
-  return (
-    code === 0x00a0 ||
-    code === 0x1680 ||
-    (code >= 0x2000 && code <= 0x200a) ||
-    code === 0x2028 ||
-    code === 0x2029 ||
-    code === 0x202f ||
-    code === 0x205f ||
-    code === 0x3000 ||
-    code === 0xfeff
-  )
-}
-
-function hasNonWhitespace(text: string): boolean {
-  for (let index = 0; index < text.length; index += 1) {
-    if (!isWhitespaceCode(text.charCodeAt(index))) return true
-  }
-  return false
-}
-
-/** 轻量判断草稿是否存在去掉 Skill chip 后的非空白正文；常见纯文本路径零正则、零拷贝。 */
-export function draftHasTextContent(draft: SessionDraft): boolean {
-  const editorContent = draft.draft ?? ''
-  if (!editorContent) return false
-  if (!editorContent.includes('](skill://')) return hasNonWhitespace(editorContent)
-  return stripSkillEditorTokens(editorContent).length > 0
-}
-
-/** 轻量判断草稿是否存在可提交内容（正文、附件、引用、审阅评论或 Skill）；零深拷贝，纯文本零正则。 */
-export function draftHasPayload(draft: SessionDraft): boolean {
-  if (
-    (draft.draftAttachments && draft.draftAttachments.length > 0) ||
-    (draft.draftReferences && draft.draftReferences.length > 0) ||
-    (draft.draftReviewComments && draft.draftReviewComments.length > 0)
-  )
-    return true
-  const editorContent = draft.draft ?? ''
-  if (!editorContent) return false
-  if (!editorContent.includes('](skill://')) return hasNonWhitespace(editorContent)
-  const skills = draft.draftSkills ?? []
-  if (
-    skills.length > 0 &&
-    parseSkillEditorTokens(editorContent).some((token) =>
-      skills.some((candidate) => candidate.path === token.skillPath),
-    )
-  )
-    return true
-  return stripSkillEditorTokens(editorContent).length > 0
-}
-
 /** 应用拥有目录订阅和草稿操作；界面卸载只撤销自己的搜索，不能清掉其他会话草稿。 */
 export function createComposer(
   workspace: ReactWorkspace,
@@ -165,12 +107,6 @@ export function createComposer(
     catalogErrors: { packs?: unknown; servers?: unknown; sources?: unknown; enablement?: unknown }
     skills: ReadonlyMap<string, SkillState>
     showContextUsage: boolean
-    annotationRequest: {
-      sessionId: string
-      referenceId: string
-      quick: boolean
-      token: number
-    } | null
   }>(() => ({
     packs: [],
     servers: [],
@@ -184,14 +120,12 @@ export function createComposer(
     catalogErrors: {},
     skills: new Map(),
     showContextUsage: false,
-    annotationRequest: null,
   }))
   let contextRevision = 0
   let contextWrites = Promise.resolve()
   let disposed = false,
     connected = false,
-    generation = 0,
-    annotationToken = 0
+    generation = 0
   let catalogLoad: Promise<void> | undefined,
     refreshAgain = false
   const stops: (() => void)[] = [],
@@ -230,12 +164,23 @@ export function createComposer(
     if (state.ignoredMcpFailures.has(key)) { const next = new Set(state.ignoredMcpFailures); next.delete(key); void persistIgnored(next) }
   }
 
+  /** 按会话记着翻历史翻到第几条、翻之前写的是什么：切走对话再回来，还能按 ↓ 找回原稿。 */
+  const recalls = new Map<string, { index: number; draft: InputDraft }>()
+  /** 正文变了（打字、发走、接回）就不再是翻出来的那条历史。 */
   function update(
     id: string,
     patch: Parameters<ReactWorkspace['updateLocal']>[1],
   ) {
-    return !disposed && workspace.updateLocal(id, patch)
+    if (disposed) return false
+    if ('draft' in patch && patch.draft !== workspace.drafts.get(id).draft) recalls.delete(id)
+    return workspace.updateLocal(id, patch)
   }
+  const input = createInputActions({
+    read: (id) => (!disposed && workspace.getSession(id) ? workspace.drafts.get(id) : null),
+    write: update,
+    subscribe: workspace.drafts.store.subscribe,
+    skills: (id) => store.getState().skills.get(id)?.items ?? [],
+  }, t)
   async function refresh() {
     if (disposed) return
     if (catalogLoad) {
@@ -338,40 +283,6 @@ export function createComposer(
       )
     void refresh()
   }
-  function toSkill(skill: Skill): ChatSkill {
-    return {
-      id: skill.path!,
-      name: skill.configName || skill.name,
-      displayName: skillDisplayName(skill, t),
-      path: skill.path!,
-      scope: skill.scope,
-      pluginId: skill.pluginId,
-    }
-  }
-  function setText(
-    id: string,
-    value: string,
-    skills = workspace.drafts.get(id).draftSkills ?? [],
-  ) {
-    const tokens = parseSkillEditorTokens(value)
-    const paths = new Set(tokens.map((token) => token.skillPath))
-    const kept = skills.filter((skill) => paths.has(skill.path))
-    const known = new Set(kept.map((skill) => skill.path))
-    // 粘贴或拖拽带入的 skill:// token：从当前会话已启用的 Skill 目录补齐结构化项，发送时可正常触发。
-    const available = store.getState().skills.get(id)?.items ?? []
-    for (const token of tokens) {
-      if (known.has(token.skillPath)) continue
-      const matched = available.find((item) => item.enabled && item.path === token.skillPath)
-      if (matched) {
-        kept.push(toSkill(matched))
-        known.add(token.skillPath)
-      }
-    }
-    return update(id, {
-      draft: value,
-      draftSkills: kept,
-    })
-  }
   function attachmentNotice(
     result: { directoryCount: number; unavailableCount: number },
     duplicateCount: number,
@@ -402,48 +313,22 @@ export function createComposer(
     update(id, { draftAttachments: merged.attachments })
     return attachmentNotice(result, merged.duplicateCount)
   }
-  function hasPayload(id: string): boolean {
-    const session = workspace.getSession(id),
-      state = workspace.store.getState()
-    if (disposed || !state.ready || !session) return false
-    return draftHasPayload(workspace.drafts.get(id))
+  function remember({ sessionId, payload }: ComposerSnapshot) {
+    return update(sessionId, {
+      promptHistory: withPrompt(workspace.drafts.get(sessionId).promptHistory, payload.editorContent),
+    })
   }
-  function hasTextContent(id: string): boolean {
-    const session = workspace.getSession(id),
-      state = workspace.store.getState()
-    if (disposed || !state.ready || !session) return false
-    return draftHasTextContent(workspace.drafts.get(id))
+  /** 可以拿去发送的草稿；本机状态还没读回来时没有。 */
+  function readyDraft(id: string) {
+    return workspace.store.getState().ready ? input.draft(id) : null
   }
   function capture(id: string, message?: { content: string }): ComposerSnapshot | null {
     const session = workspace.getSession(id),
-      state = workspace.store.getState()
-    if (disposed || !state.ready || !session) return null
-    const draft = workspace.drafts.get(id)
-    const editorContent = message?.content ?? draft.draft ?? '',
-      skills = message ? [] : draft.draftSkills ?? []
-    const payload: QueuedMessagePayload = {
-      editorContent,
-      // 按原位把行内 Skill chip 替换成 `/<name>` 手势，发给宿主和展示在气泡里保持同一位置。
-      content: inlineSkillGestures(editorContent, skills),
-      attachments: message ? [] : structuredClone(draft.draftAttachments ?? []),
-      references: message ? [] : cloneChatReferences(draft.draftReferences ?? []),
-      reviewComments: message ? [] : structuredClone(draft.draftReviewComments ?? []),
-      // 每次 token 出现均对应一次注入，按正文顺序保留重复 Skill。
-      skills: parseSkillEditorTokens(editorContent).flatMap((token) => {
-        const skill = skills.find(
-          (candidate) => candidate.path === token.skillPath,
-        )
-        return skill ? [{ ...skill }] : []
-      }),
-    }
-    if (
-      !payload.content.trim() &&
-      !payload.attachments.length &&
-      !payload.references.length &&
-      !payload.reviewComments.length &&
-      !payload.skills.length
-    )
-      return null
+      state = workspace.store.getState(),
+      draft = readyDraft(id)
+    if (!session || !draft) return null
+    const payload = toPayload(message ? { draft: message.content } : draft)
+    if (!payload) return null
     const scope = modelsOn(state, session.device, id)
     const selection = resolveModelSelection(
       scope.models.providers,
@@ -466,6 +351,7 @@ export function createComposer(
     }
   }
   return {
+    ...input,
     store,
     setShowContextUsage(enabled: boolean) {
       if (disposed) return Promise.resolve()
@@ -477,8 +363,9 @@ export function createComposer(
       return request
     },
     releaseSession(id: string) {
-      skillTokens.delete(id); migrated.delete(id)
-      if (!disposed) store.setState(state => { const skills = new Map(state.skills); skills.delete(id); return { skills, ...(state.annotationRequest?.sessionId === id ? { annotationRequest: null } : {}) } })
+      skillTokens.delete(id); migrated.delete(id); recalls.delete(id)
+      if (input.annotation.getState().request?.sessionId === id) input.closeAnnotation()
+      if (!disposed) store.setState(state => { const skills = new Map(state.skills); skills.delete(id); return { skills } })
     },
     refresh,
     startupFailures,
@@ -488,12 +375,10 @@ export function createComposer(
       return persistIgnored(new Set([...store.getState().ignoredMcpFailures, ...startupFailures().map(server => mcpKey(server.name, server.pack))]))
     },
     ensureConnected,
-    setText,
-    hasPayload,
-    hasTextContent,
+    hasPayload: (id: string) => hasInput(readyDraft(id) ?? {}),
+    hasTextContent: (id: string) => hasText(readyDraft(id) ?? {}),
     capture,
     addPaths,
-    toSkill,
     /** 按钮、快捷键和 App 代发都交给应用拥有的同一发送编排。 */
     requestSubmit(id: string, message?: { content: string }) {
       return submit?.(id, message) ?? false
@@ -642,195 +527,42 @@ export function createComposer(
         })
       )
     },
-    addReference(id: string, reference: ChatReference) {
-      const session = workspace.getSession(id)
-      return (
-        session &&
-        update(id, {
-          draftReferences: [...(workspace.drafts.get(session.id).draftReferences ?? []), reference],
-        })
-      )
-    },
-    removeReferences(id: string, referenceIds: readonly string[]) {
-      const session = workspace.getSession(id)
-      return (
-        session &&
-        update(id, {
-          draftReferences: (workspace.drafts.get(session.id).draftReferences ?? []).filter(
-            (item) => !referenceIds.includes(item.id),
-          ),
-        })
-      )
-    },
-    commentReference(id: string, referenceId: string, value: string) {
-      const session = workspace.getSession(id)
-      return (
-        session &&
-        update(id, {
-          draftReferences: (workspace.drafts.get(session.id).draftReferences ?? []).map((item) =>
-            item.id === referenceId ? withReferenceComment(item, value) : item,
-          ),
-        })
-      )
-    },
-    editAnnotation(sessionId: string, referenceId: string, quick = false) {
-      if (
-        !disposed &&
-        !!workspace.getSession(sessionId) &&
-        workspace.drafts.get(sessionId).draftReferences?.some((item) => item.id === referenceId)
-      )
-        store.setState({
-          annotationRequest: {
-            sessionId,
-            referenceId,
-            quick,
-            token: ++annotationToken,
-          },
-        })
-    },
-    expandAnnotation() {
-      const request = store.getState().annotationRequest
-      if (!disposed && request?.quick)
-        store.setState({ annotationRequest: { ...request, quick: false } })
-    },
-    closeAnnotation() {
-      if (!disposed) store.setState({ annotationRequest: null })
-    },
-    addReviewComment(id: string, draft: ReviewCommentDraft) {
-      const session = workspace.getSession(id),
-        comment = createReviewComment(draft)
-      if (
-        !session ||
-        !comment ||
-        (workspace.drafts.get(session.id).draftReviewComments ?? []).some((item) =>
-          reviewCommentsConflict(item, comment),
-        )
-      )
-        return null
-      return update(id, {
-        draftReviewComments: [...(workspace.drafts.get(session.id).draftReviewComments ?? []), comment],
-      })
-        ? comment
-        : null
-    },
-    editReviewComment(id: string, commentId: string, value: string) {
-      const session = workspace.getSession(id)
-      return (
-        session &&
-        value.trim() &&
-        update(id, {
-          draftReviewComments: (workspace.drafts.get(session.id).draftReviewComments ?? []).map(
-            (item) =>
-              item.id === commentId ? { ...item, comment: value } : item,
-          ),
-        })
-      )
-    },
-    removeReviewComment(id: string, commentId: string) {
-      const session = workspace.getSession(id)
-      return (
-        session &&
-        update(id, {
-          draftReviewComments: (workspace.drafts.get(session.id).draftReviewComments ?? []).filter(
-            (item) => item.id !== commentId,
-          ),
-        })
-      )
-    },
-    addSkill(id: string, source: Skill, start: number, end: number) {
-      const session = workspace.getSession(id)
-      if (!session || !source.enabled || !source.path) return null
-      const skill = toSkill(source),
-        replacement = `${serializeSkillEditorToken(skill.displayName, skill.path)} `,
-        text = workspace.drafts.get(session.id).draft ?? ''
-      setText(id, text.slice(0, start) + replacement + text.slice(end), [
-        ...(workspace.drafts.get(session.id).draftSkills ?? []),
-        skill,
-      ])
-      return start + replacement.length
-    },
-    restoreHistory(id: string, entry: string, available: readonly Skill[]) {
-      const skills: ChatSkill[] = [],
-        missing = new Set<string>()
-      for (const token of parseSkillEditorTokens(entry)) {
-        if (skills.some((skill) => skill.path === token.skillPath)) continue
-        const source = available.find(
-          (skill) => skill.path === token.skillPath && skill.enabled,
-        )
-        if (source) skills.push(toSkill(source))
-        else missing.add(token.skillPath)
+    /**
+     * 按 ↑↓ 翻输入历史，返回光标该在的位置；没有可翻的时为 null。
+     * 往上第一次翻时记下原稿，往下翻过最近一条就还原它。历史里已经不能用的 Skill 去掉芯片。
+     */
+    recall(id: string, direction: 'up' | 'down') {
+      const draft = input.draft(id),
+        history = workspace.drafts.get(id).promptHistory ?? [],
+        current = recalls.get(id)
+      if (!draft || (direction === 'up' ? !history.length : !current)) return null
+      const index = direction === 'up' ? Math.min((current?.index ?? -1) + 1, history.length - 1) : current!.index - 1,
+        origin = current?.draft ?? { draft: draft.draft, draftSkills: draft.draftSkills }
+      if (index < 0) {
+        input.setText(id, origin.draft ?? '', origin.draftSkills)
+        recalls.delete(id)
+      } else {
+        const usable = new Set((store.getState().skills.get(id)?.items ?? []).flatMap((skill) => skill.enabled && skill.path ? [skill.path] : [])),
+          gone = new Set(parseSkillEditorTokens(history[index]!).map((token) => token.skillPath).filter((path) => !usable.has(path)))
+        input.setText(id, gone.size ? stripSkillEditorTokens(history[index]!, gone) : history[index]!, [])
+        recalls.set(id, { index, draft: origin })
       }
-      const value = missing.size
-        ? stripSkillEditorTokens(entry, missing)
-        : entry
-      setText(id, value, skills)
-      return value.length
+      return (workspace.drafts.get(id).draft ?? '').length
     },
     setGoal(id: string, active: boolean) {
       return update(id, { draftGoal: active || undefined })
     },
-    /** 普通路径在调用运行前清正文；Review 评论等到 turn 接受后按 ID 清理。队列只在交接成功后调用。 */
-    clearTransferred(snapshot: ComposerSnapshot, queued: boolean) {
-      const session = workspace.getSession(snapshot.sessionId)
-      if (!session) return false
-      const removed = new Set(
-        snapshot.payload.reviewComments.map((item) => item.id),
-      )
-      const history = snapshot.payload.editorContent.trim()
-      const remaining = <T>(current: T[], transferred: T[]) => current.filter(item => !transferred.some(previous => JSON.stringify(previous) === JSON.stringify(item)))
-      return update(snapshot.sessionId, {
-        // 异步交接期间允许继续编辑/切会话，只清理仍与提交快照相同的字段。
-        ...(workspace.drafts.get(session.id).draft === snapshot.payload.editorContent ? { draft: '' } : {}),
-        draftAttachments: remaining(workspace.drafts.get(session.id).draftAttachments ?? [], snapshot.payload.attachments),
-        draftReferences: remaining(workspace.drafts.get(session.id).draftReferences ?? [], snapshot.payload.references),
-        ...(workspace.drafts.get(session.id).draft === snapshot.payload.editorContent ? { draftSkills: [] } : {}),
-        ...(queued
-          ? {
-              draftReviewComments: (workspace.drafts.get(session.id).draftReviewComments ?? []).filter(
-                (item) => !removed.has(item.id),
-              ),
-            }
-          : {}),
-        ...(history
-          ? {
-              promptHistory: [history, ...(workspace.drafts.get(session.id).promptHistory ?? [])].slice(
-                0,
-                50,
-              ),
-            }
-          : {}),
-      })
+    /** 发过的正文记进这个会话的输入历史。 */
+    remember,
+    /** 按下发送的那一刻把这份内容从输入框拿走，之后写的都是下一条；没发成用 `putBack` 接回来。 */
+    take(snapshot: ComposerSnapshot) {
+      const draft = input.draft(snapshot.sessionId)
+      return !!draft && update(snapshot.sessionId, withoutSent(draft, snapshot.payload)) && remember(snapshot)
     },
-    /**
-     * 发出去的内容没写进宿主的对话（远程会话的设备没连上、被插件拦下）：放回输入框，由用户决定何时再发。用户这期间已经接着
-     * 写了就不覆盖，免得丢掉新写的内容；返回有没有放回去。
-     */
-    returnTransferred(snapshot: ComposerSnapshot) {
-      const session = workspace.getSession(snapshot.sessionId)
-      if (!session || (workspace.drafts.get(session.id).draft ?? '') !== '') return false
-      // 首发的评论到宿主收下才清，这时还在草稿里；排队与插话的已经清掉，要放回来
-      const comments = workspace.drafts.get(session.id).draftReviewComments ?? []
-      return update(snapshot.sessionId, {
-        draftReviewComments: [...comments, ...structuredClone(snapshot.payload.reviewComments.filter((item) => !comments.some((other) => other.id === item.id)))],
-        draft: snapshot.payload.editorContent,
-        draftSkills: snapshot.payload.skills.map((skill) => ({ ...skill })),
-        draftAttachments: [...(workspace.drafts.get(session.id).draftAttachments ?? []), ...structuredClone(snapshot.payload.attachments)],
-        draftReferences: [...(workspace.drafts.get(session.id).draftReferences ?? []), ...cloneChatReferences(snapshot.payload.references)],
-      })
-    },
-    acceptGoal(snapshot: ComposerSnapshot) {
-      const session = workspace.getSession(snapshot.sessionId)
-      if (!session) return false
-      return update(snapshot.sessionId, {
-        draftGoal: undefined,
-        ...(workspace.drafts.get(session.id).draft === snapshot.payload.editorContent
-          ? { draft: '', draftSkills: [] }
-          : {}),
-        promptHistory: [
-          snapshot.payload.content.trim(),
-          ...(workspace.drafts.get(session.id).promptHistory ?? []),
-        ].slice(0, 50),
-      })
+    /** 没发成的、从队列撤回的内容接回输入框，不覆盖用户这期间新写的；会话不在了时返回 false。 */
+    putBack(id: string, payload: QueuedMessagePayload) {
+      const draft = input.draft(id)
+      return !!draft && update(id, withReturned(draft, payload))
     },
     createPathLookup() {
       let current: { token: string; searching: boolean } | null = null

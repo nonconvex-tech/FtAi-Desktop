@@ -1,24 +1,22 @@
 import { createStore } from 'zustand/vanilla'
 import type { ChatService, AttachmentService } from '@/services'
-import type { ChatReference, ChatSkill, Message, Skill } from '@/types'
-import { createMessageEditDraft, cloneRetainedEditAttachments, getForkableAssistantMessageIds, isLastUserMessage, showsMessageEdit, canReferenceMessageBeforeEdit, nextForkSessionTitle, type MessageEditDraft } from '@/lib/chat-message-edit'
-import { withReferenceComment } from '@/lib/chat-reference'
+import type { ChatReference, Message, Skill } from '@/types'
+import { createMessageEditDraft, cloneRetainedEditAttachments, getForkableAssistantMessageIds, isLastUserMessage, showsMessageEdit, canReferenceMessageBeforeEdit, nextForkSessionTitle } from '@/lib/chat-message-edit'
+import { toPayload, type InputDraft } from '@/lib/input-draft'
 import { createLifetime } from '@/lib/lifetime'
 import { logger } from '@/lib/logger'
-import { parseSkillEditorTokens } from '@/lib/markdown-links'
 import { appOnly } from '@/lib/session-app'
-import { inlineSkillGestures } from '@/lib/skill-gestures'
-import { skillDisplayName } from '@/lib/skill-presentation'
 import { modelPermission, resolveModelSelection } from '@/lib/model-selection'
 import { modelsOn, type ReactWorkspace } from './workspace'
 import type { ComposerSnapshot } from './composer'
+import { createInputActions } from './input-actions'
 import type { NoticeController } from './notices'
 
 export interface ThreadServices {
   chat: Pick<ChatService, 'forkSession' | 'fileAttachmentPath'>
   attachments: Pick<AttachmentService, 'inspectPaths'>
 }
-export interface EditState { sourceId: string; message: Message; draft: MessageEditDraft; targetId?: string; busy: boolean; error: unknown }
+export interface EditState { sourceId: string; message: Message; draft: InputDraft; targetId?: string; busy: boolean; error: unknown }
 interface ForkState { messageId: string; targetId?: string; busy: boolean; complete?: boolean }
 export function createThreadOps(workspace: ReactWorkspace, services: ThreadServices, notices: NoticeController, host: {
   ready(): boolean; busy(id: string): boolean; canStart(id: string): boolean
@@ -27,6 +25,8 @@ export function createThreadOps(workspace: ReactWorkspace, services: ThreadServi
   replace(oldId: string, newId: string, lease: () => void): Promise<boolean>
   send(snapshot: ComposerSnapshot, onAttempt: () => void): Promise<boolean>
   begin(): void
+  /** `ready`、`busy`、`canStart` 的结果可能变了。 */
+  onAvailabilityChange?(listener: () => void): () => void
   discardSide?(id: string): void
   skills?(id: string): readonly Skill[]
   t(key: string, params?: Record<string, unknown>): string
@@ -34,9 +34,8 @@ export function createThreadOps(workspace: ReactWorkspace, services: ThreadServi
   const lifetime = createLifetime(error => logger.warn('[react:threads] cleanup failed', error))
   const store = createStore<{
     edits: ReadonlyMap<string, EditState>; forks: ReadonlyMap<string, ForkState>
-    annotationRequest: { sessionId: string; referenceId: string; quick: boolean; token: number } | null
     focusRequest: { sessionId: string; token: number } | null
-  }>(() => ({ edits: new Map(), forks: new Map(), annotationRequest: null, focusRequest: null }))
+  }>(() => ({ edits: new Map(), forks: new Map(), focusRequest: null }))
   const targets = new Map<string, { messageId: string; targetId: string }>(), leases = new Set<() => void>()
   let token = 0
   const active = () => !lifetime.disposed && host.ready()
@@ -45,6 +44,17 @@ export function createThreadOps(workspace: ReactWorkspace, services: ThreadServi
     const edit = store.getState().edits.get(sourceId)
     if (!lifetime.disposed && edit) store.setState(state => ({ edits: new Map(state.edits).set(sourceId, { ...edit, ...update }) }))
   }
+  const input = createInputActions({
+    read: id => editFor(id)?.draft ?? null,
+    write(id, change) {
+      const edit = editFor(id)
+      if (!edit || edit.busy || lifetime.disposed) return false
+      patch(edit.sourceId, { draft: { ...edit.draft, ...structuredClone(change) } })
+      return true
+    },
+    subscribe: store.subscribe,
+    skills: id => host.skills?.(editFor(id)?.sourceId ?? id) ?? [],
+  }, host.t)
   function available(id: string) {
     const session = workspace.getSession(id)
     return active() && !!session && !session.pending && !session.archived && !appOnly(session) && !session.worktree?.handoff && !host.busy(id) && !workspace.store.getState().operatingSessionIds.has(id)
@@ -64,14 +74,11 @@ export function createThreadOps(workspace: ReactWorkspace, services: ThreadServi
     const messages = workspace.messages.get(id)
     return available(id) && !!session && !session.ephemeralKind && messages.some(m => m.id === messageId && !!m.turnId) && getForkableAssistantMessageIds(messages).has(messageId)
   }
-  function closeAnnotation() { if (!lifetime.disposed) store.setState({ annotationRequest: null }) }
   function end(sourceId: string) {
-    if (lifetime.disposed) return
-    store.setState(state => {
-      const edit = state.edits.get(sourceId), edits = new Map(state.edits); edits.delete(sourceId)
-      const request = state.annotationRequest
-      return { edits, ...(request && (request.sessionId === sourceId || request.sessionId === edit?.targetId) ? { annotationRequest: null } : {}) }
-    })
+    const edit = store.getState().edits.get(sourceId), annotating = input.annotation.getState().request?.sessionId
+    if (lifetime.disposed || !edit) return
+    if (annotating === sourceId || annotating === edit.targetId) input.closeAnnotation()
+    store.setState(state => { const edits = new Map(state.edits); edits.delete(sourceId); return { edits } })
   }
   lifetime.add(workspace.messages.store.subscribe(state => {
     for (const edit of store.getState().edits.values()) {
@@ -107,7 +114,7 @@ export function createThreadOps(workspace: ReactWorkspace, services: ThreadServi
     if (!host.canStart(submitId) || (!target && !canEdit(sourceId, edit.message.id))) return false
     const release = workspace.acquireOperation(sourceId)
     if (!release) return false
-    leases.add(release); patch(sourceId, { busy: true, error: null }); closeAnnotation()
+    leases.add(release); patch(sourceId, { busy: true, error: null }); input.closeAnnotation()
     // 模型取卡片所在的会话：用户看到并选的是它，接替半途失败后卡片可能已经跟着选择到了目标上。
     const draft = structuredClone(edit.draft), config = modelConfig(id)
     let attempted = false
@@ -118,13 +125,8 @@ export function createThreadOps(workspace: ReactWorkspace, services: ThreadServi
       if (decision === 'failed') throw new Error(host.t('chat.composer.beforeSendFailed'))
       if (decision === 'cancel' || !active() || host.busy(submitId) || workspace.getSession(submitId)?.archived) return false
       const original = workspace.messages.get(sourceId).find(m => m.id === edit.message.id) ?? edit.message
-      const attachments = cloneRetainedEditAttachments(original)
-      const content = inlineSkillGestures(draft.content, draft.skills)
-      const skills = parseSkillEditorTokens(draft.content).flatMap((item) => {
-        const matched = draft.skills.find((candidate) => candidate.path === item.skillPath)
-        return matched ? [{ ...matched }] : []
-      })
-      if (!content.trim() && !attachments.length && !draft.references.length && !draft.reviewComments.length && !skills.length) return false
+      const attachments = cloneRetainedEditAttachments(original), payload = toPayload({ ...draft, draftAttachments: attachments })
+      if (!payload) return false
       if (attachments.some(file => file.kind === 'image' && !file.path && file.hostAttachment)) throw new Error(host.t('chat.errors.editImageNotRetained'))
       const retained = await Promise.all(attachments.map(async file => {
         if (file.path || !file.hostAttachment) return file
@@ -146,7 +148,7 @@ export function createThreadOps(workspace: ReactWorkspace, services: ThreadServi
       }
       const newId = targets.get(sourceId)!.targetId
       if (!await host.replace(sourceId, newId, release) || !active()) return false
-      const snapshot: ComposerSnapshot = { sessionId: newId, config, payload: { editorContent: draft.content, content, attachments: retained, references: draft.references, reviewComments: draft.reviewComments, skills } }
+      const snapshot: ComposerSnapshot = { sessionId: newId, config, payload: { ...payload, attachments: retained } }
       const sent = await host.send(snapshot, () => {
         // 本次输入已落为新气泡；后续失败由运行事件呈现，不在原编辑器重试已发出的输入。
         attempted = true; targets.delete(sourceId); end(sourceId)
@@ -161,40 +163,25 @@ export function createThreadOps(workspace: ReactWorkspace, services: ThreadServi
     }
   }
   return {
-    store, canEdit, showsEdit, canFork, editFor, submitEditing,
+    ...input,
+    store, available, canEdit, showsEdit, canFork, editFor, submitEditing,
+    /** 能不能编辑、分叉、提交编辑变了。 */
+    onAvailabilityChange(listener: () => void) {
+      const stops = [store.subscribe(listener), host.onAvailabilityChange?.(listener)]
+      return () => stops.forEach(stop => stop?.())
+    },
     canSubmit(id: string) { const edit = editFor(id); return !!edit && host.canStart(submitOwner(edit)) },
     releaseSession(id: string) { const edit = editFor(id); if (edit) { targets.delete(edit.sourceId); end(edit.sourceId) } },
     beginEdit(id: string, messageId: string) {
       if (!canEdit(id, messageId)) return false
       const message = workspace.messages.get(id).find(m => m.id === messageId)!
-      host.begin()
-      store.setState(state => ({ edits: new Map(state.edits).set(id, { sourceId: id, message: structuredClone(message), draft: createMessageEditDraft(message, host.skills?.(id) ?? [], host.t), targetId: targets.get(id)?.targetId, busy: false, error: null }), annotationRequest: null }))
+      host.begin(); input.closeAnnotation()
+      store.setState(state => ({ edits: new Map(state.edits).set(id, { sourceId: id, message: structuredClone(message), draft: createMessageEditDraft(message, host.skills?.(id) ?? [], host.t), targetId: targets.get(id)?.targetId, busy: false, error: null }) }))
       return true
     },
-    update(id: string, update: Partial<MessageEditDraft>) {
-      const edit = editFor(id)
-      if (!edit || edit.busy) return
-      const nextDraft = { ...edit.draft, ...structuredClone(update) }
-      if (update.content !== undefined && update.skills === undefined) {
-        // 编辑区删除或粘贴行内 Skill chip 时同步草稿 skills，保持与主输入框一致。
-        const tokens = parseSkillEditorTokens(nextDraft.content)
-        const paths = new Set(tokens.map((item) => item.skillPath))
-        const kept: ChatSkill[] = nextDraft.skills.filter((skill) => paths.has(skill.path))
-        const known = new Set(kept.map((skill) => skill.path))
-        const available = host.skills?.(edit.sourceId) ?? []
-        for (const item of tokens) {
-          if (known.has(item.skillPath)) continue
-          const matched = available.find((skill) => skill.enabled && skill.path === item.skillPath)
-          if (matched && matched.path) {
-            kept.push({ id: matched.path, name: matched.configName || matched.name, displayName: skillDisplayName(matched, host.t), path: matched.path, scope: matched.scope, pluginId: matched.pluginId })
-            known.add(matched.path)
-          }
-        }
-        nextDraft.skills = kept
-      }
-      patch(edit.sourceId, { draft: nextDraft })
-    },
     cancel(id: string) { const edit = editFor(id); if (edit && !edit.busy) end(edit.sourceId) },
+    editAnnotation(id: string, referenceId: string, quick = false) { if (!editFor(id)?.busy) input.editAnnotation(id, referenceId, quick) },
+    /** 把引用加进正在编辑的草稿；没在编辑时为 null，编辑的那条之后的内容不能引用。 */
     quoteReference(id: string, reference: ChatReference): boolean | null {
       const edit = editFor(id)
       if (!edit) return null
@@ -203,14 +190,9 @@ export function createThreadOps(workspace: ReactWorkspace, services: ThreadServi
       const allowed = edit.targetId === id
         ? workspace.messages.get(id).some(message => message.id === sourceMessageId)
         : canReferenceMessageBeforeEdit(workspace.messages.get(edit.sourceId), edit.message.id, sourceMessageId)
-      if (!allowed) return false
-      patch(edit.sourceId, { draft: { ...edit.draft, references: [...edit.draft.references, structuredClone(reference)] } }); return true
+      return allowed && input.addReference(id, reference)
     },
-    removeReferences(id: string, ids: string[]) { const edit = editFor(id); if (edit && !edit.busy) patch(edit.sourceId, { draft: { ...edit.draft, references: edit.draft.references.filter(ref => !ids.includes(ref.id)) } }) },
-    commentReference(id: string, referenceId: string, comment: string) { const edit = editFor(id); if (edit && !edit.busy) patch(edit.sourceId, { draft: { ...edit.draft, references: edit.draft.references.map(ref => ref.id === referenceId ? withReferenceComment(ref, comment) : ref) } }) },
-    editAnnotation(sessionId: string, referenceId: string, quick = false) { const edit = editFor(sessionId); if (edit && !edit.busy && edit.draft.references.some(ref => ref.id === referenceId)) store.setState({ annotationRequest: { sessionId, referenceId, quick, token: ++token } }) },
-    expandAnnotation() { const request = store.getState().annotationRequest; if (request && !lifetime.disposed) store.setState({ annotationRequest: { ...request, quick: false } }) },
-    closeAnnotation, requestSubmit: submitEditing,
+    requestSubmit: submitEditing,
     requestFocus(sessionId: string) { if (!lifetime.disposed) store.setState({ focusRequest: { sessionId, token: ++token } }) },
     consumeFocus(value: number) { if (lifetime.disposed || store.getState().focusRequest?.token !== value) return false; store.setState({ focusRequest: null }); return true },
     async forkFromMessage(id: string, messageId: string) {
@@ -256,7 +238,7 @@ export function createThreadOps(workspace: ReactWorkspace, services: ThreadServi
       } catch (error) { failure(id, error); return false }
       finally { release(); leases.delete(release); if (!lifetime.disposed) store.setState(state => ({ forks: new Map(state.forks).set(id, { ...current, busy: false }) })) }
     },
-    dispose() { if (lifetime.disposed) return; lifetime.dispose(); for (const release of leases) release(); leases.clear(); targets.clear(); store.setState({ edits: new Map(), forks: new Map(), annotationRequest: null, focusRequest: null }) },
+    dispose() { if (lifetime.disposed) return; lifetime.dispose(); for (const release of leases) release(); leases.clear(); targets.clear(); input.closeAnnotation(); store.setState({ edits: new Map(), forks: new Map(), focusRequest: null }) },
   }
 }
 export type ReactThreadOps = ReturnType<typeof createThreadOps>

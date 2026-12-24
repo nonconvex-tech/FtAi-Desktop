@@ -44,8 +44,11 @@ it('只有最后一条用户消息可编辑；独立正文/引用草稿取消后
   f.app.workspace.updateLocal('a', { draft: 'main', draftGoal: true, draftReferences: [ref] })
   expect(f.threads.beginEdit('a', 'u1')).toBe(false)
   expect(f.threads.beginEdit('a', 'u2')).toBe(true)
-  f.threads.update('a', { content: 'edited' })
+  f.threads.setText('a', 'edited')
   expect(f.threads.quoteReference('a', ref)).toBe(true)
+  const quoted = f.threads.draft('a')!.draftReferences
+  f.threads.setText('a', 'edited')
+  expect(f.threads.draft('a')!.draftReferences).toBe(quoted)
   f.threads.commentReference('a', ref.id, 'edit comment')
   expect(f.threads.quoteReference('a', createMessageReference({ messageId: 'a2', role: 'assistant', content: 'later' }))).toBe(false)
   expect(f.threads.quoteReference('a', createMessageReference({ messageId: 'u2', role: 'user', content: 'self' }))).toBe(false)
@@ -59,7 +62,7 @@ it('只有最后一条用户消息可编辑；独立正文/引用草稿取消后
 it('编辑重发只在目标轮次前分叉一次，接替后经统一发送，不携带/清理主草稿或 Goal', async () => {
   const f = await fixture()
   f.app.workspace.updateLocal('a', { draft: 'main untouched', draftGoal: true })
-  f.threads.beginEdit('a', 'u2'); f.threads.update('a', { content: 'edited text' })
+  f.threads.beginEdit('a', 'u2'); f.threads.setText('a', 'edited text')
   const run = f.threads.submitEditing('a')
   expect(await f.threads.submitEditing('a')).toBe(false)
   expect(await run).toBe(true)
@@ -90,7 +93,7 @@ it('模型失效明确失败，等待期间切换不改变冻结的选择', asyn
   const f = await fixture(), wait = deferred<void>()
   f.services.session.setWebSearchEnabled.mockReturnValueOnce(wait.promise)
   const writing = f.app.workspace.setWebSearch('a', false)
-  f.threads.beginEdit('a', 'u2'); f.threads.update('a', { content: 'frozen' })
+  f.threads.beginEdit('a', 'u2'); f.threads.setText('a', 'frozen')
   const run = f.threads.submitEditing('a')
   f.events.sessions.emit({ ready: true, sessions: [hostSession('a', { model: { providerName: 'p', model: 'next' } })], sideChats: [] })
   wait.resolve(); await writing; expect(await run).toBe(true)
@@ -108,7 +111,7 @@ it('模型失效明确失败，等待期间切换不改变冻结的选择', asyn
 it('历史文件取宿主副本路径，附件只能来自权威原消息，附件-only 也可发送', async () => {
   const f = await fixture(), file: ChatAttachment = { id: 'file', kind: 'file', name: 'proof.txt', path: '', mimeType: 'text/plain', size: 4, createdAt: 1, hostAttachment: { sessionId: 'a', attachmentId: 'saved-file' } }
   f.app.workspace.updateMessages('a', messages => messages.map(m => m.id === 'u2' ? { ...m, attachments: [file] } : m))
-  f.threads.beginEdit('a', 'u2'); f.threads.update('a', { content: '' })
+  f.threads.beginEdit('a', 'u2'); f.threads.setText('a', '')
   expect(await f.threads.submitEditing('a')).toBe(true)
   expect(f.services.chat.fileAttachmentPath).toHaveBeenCalledExactlyOnceWith('saved-file', 'proof.txt')
   expect(f.services.chat.streamMessage.mock.calls[0]![0].attachments).toMatchObject([{ path: '/tmp/retained-file.txt', name: 'proof.txt' }])
@@ -127,9 +130,9 @@ it('宿主保存且无本机路径的图片、丢失的本机图片均在分叉�
 it('接替失败重试复用目标，新会话发送前被阻断时保留恢复编辑卡和主草稿', async () => {
   const f = await fixture()
   f.services.sessionOperations.schedules.transfer.mockRejectedValueOnce(new Error('task transfer'))
-  f.threads.beginEdit('a', 'u2'); f.threads.update('a', { content: 'retry text' })
+  f.threads.beginEdit('a', 'u2'); f.threads.setText('a', 'retry text')
   expect(await f.threads.submitEditing('a')).toBe(false)
-  expect(f.threads.editFor('new-1')?.draft.content).toBe('retry text')
+  expect(f.threads.editFor('new-1')?.draft.draft).toBe('retry text')
   expect(f.services.chat.streamMessage).not.toHaveBeenCalled()
   expect(await f.threads.submitEditing('a')).toBe(true)
   expect(f.services.chat.forkSession).toHaveBeenCalledTimes(1)
@@ -139,7 +142,7 @@ it('接替失败重试复用目标，新会话发送前被阻断时保留恢复�
 it('输入尝试已成为新气泡后即使运行失败也不恢复原编辑器或自动重发', async () => {
   const f = await fixture()
   f.services.chat.streamMessage.mockImplementationOnce(async function* () { yield { type: 'error', error: { kind: 'unknown', message: 'host failure' } }; })
-  f.threads.beginEdit('a', 'u2'); f.threads.update('a', { content: 'attempt once' })
+  f.threads.beginEdit('a', 'u2'); f.threads.setText('a', 'attempt once')
   expect(await f.threads.submitEditing('a')).toBe(true)
   expect(f.threads.editFor('new-1')).toBeUndefined()
   expect(await f.threads.submitEditing('a')).toBe(false)
@@ -175,7 +178,7 @@ it('从任意完成回答之后分叉，标题递增、空输入、原会话与�
 it('编辑期间到达新的用户消息会结束旧编辑，主草稿保留，其他会话草稿仍隔离', async () => {
   const f = await fixture()
   f.app.composer.setText('a', 'keep main'); f.threads.beginEdit('a', 'u2')
-  f.threads.update('a', { content: 'do not send stale edit' })
+  f.threads.setText('a', 'do not send stale edit')
   f.app.workspace.updateMessages('a', messages => [...messages, msg('u3', 'user', 3)])
   expect(f.threads.editFor('a')).toBeUndefined()
   expect(f.app.workspace.drafts.get('a').draft).toBe('keep main')
@@ -186,7 +189,7 @@ it('十轮创建和销毁编辑实例释放所有权、编辑状态和迟到工�
   for (let i = 0; i < 10; i++) {
     const f = await fixture(); f.threads.beginEdit('a', 'u2'); f.threads.editAnnotation('a', 'absent'); f.app.dispose()
     expect(f.threads.store.getState().edits.size).toBe(0)
-    expect(f.threads.store.getState().annotationRequest).toBeNull()
+    expect(f.threads.annotation.getState().request).toBeNull()
     expect(f.threads.store.getState().focusRequest).toBeNull()
     expect(f.app.workspace.store.getState().operatingSessionIds.size).toBe(0)
   }
@@ -230,10 +233,10 @@ it('销毁拒绝迟到分叉回包，不接替、发送、改选择或保留编�
 it('编辑重发在分叉之前过插件钩子，取消不归档源会话且编辑内容完整保留', async () => {
  const f = await fixture(), registry = createFeatureRegistry(), hook = vi.fn(async () => 'cancel' as const), detach = f.app.sending.gate.attach(registry)
  registry.register({ id: 'gate', name: () => '', description: () => '', composer: { beforeSend: hook } })
- f.threads.beginEdit('a', 'u2'); f.threads.update('a', { content: 'keep edited input' })
+ f.threads.beginEdit('a', 'u2'); f.threads.setText('a', 'keep edited input')
  expect(await f.threads.submitEditing('a')).toBe(false)
  expect(hook).toHaveBeenCalledOnce(); expect(f.services.chat.forkSession).not.toHaveBeenCalled(); expect(f.services.chat.streamMessage).not.toHaveBeenCalled()
- expect(f.threads.editFor('a')?.draft.content).toBe('keep edited input'); expect(f.app.workspace.getSession('a')?.archived).not.toBe(true)
+ expect(f.threads.editFor('a')?.draft.draft).toBe('keep edited input'); expect(f.app.workspace.getSession('a')?.archived).not.toBe(true)
  detach(); registry.dispose()
 })
 
@@ -274,7 +277,7 @@ it.each([['目录晚于分叉回包', true], ['目录早于分叉回包', false]
   f.services.chat.followSession.mockImplementation(async function* () { await new Promise(resolve => setTimeout(resolve, 0)) })
   if (late) catalogAfterForkReply(f)
   expect(f.threads.beginEdit('a', stopped.id)).toBe(true)
-  f.threads.update('a', { content: 'edited after stop' })
+  f.threads.setText('a', 'edited after stop')
   expect(await f.threads.submitEditing('a')).toBe(true)
   expect(f.services.chat.followSession).not.toHaveBeenCalled()
   expect(failureLog()).toBeUndefined()
@@ -299,7 +302,7 @@ async function resubmitOnce(f: Fixture) {
 
 it('接替完成但发送没发出：之后看目标能否发送，旧会话已归档不挡再次提交', async () => {
   const f = await fixture()
-  f.threads.beginEdit('a', 'u2'); f.threads.update('a', { content: 'keep me' })
+  f.threads.beginEdit('a', 'u2'); f.threads.setText('a', 'keep me')
   // 接替归档收尾时目录推送撤下该模型：接替已完成，输入还没发出。
   f.services.session.archive.mockImplementationOnce(async () => { f.events.models.emit({ providers: [], defaultSelection: { providerName: '', model: '' } }) })
   expect(await f.threads.submitEditing('a')).toBe(false)
@@ -312,7 +315,7 @@ it('失败提示的重试遇到旧会话还在跑：换成等它结束的提示�
   const f = await fixture(), hostRun = deferred<void>(), stopped = await sendThenStopBeforeFirstToken(f)
   f.services.chat.followSession.mockImplementationOnce(async function* () { await hostRun.promise })
   catalogAfterForkReply(f, () => f.events.running.emit('a'))
-  f.threads.beginEdit('a', stopped.id); f.threads.update('a', { content: 'keep me' })
+  f.threads.beginEdit('a', stopped.id); f.threads.setText('a', 'keep me')
   expect(await f.threads.submitEditing('a')).toBe(false)
   f.app.foundation.notices.runAction(f.app.foundation.notices.store.getState().notice!.id, 0)
   expect(f.app.foundation.notices.store.getState().notice?.message).toBe(f.app.foundation.messages.t('chatWorkspace.replacementSourceBusy'))

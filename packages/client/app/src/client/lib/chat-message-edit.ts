@@ -1,5 +1,6 @@
-import type { ChatAttachment, ChatReference, ChatSkill, Message, ReviewComment, Skill } from "@/types";
+import type { ChatAttachment, Message, Skill } from "@/types";
 import { cloneChatReferences } from "./chat-reference.ts";
+import type { InputDraft } from "./input-draft.ts";
 import { cloneReviewComments } from "./review-comment.ts";
 import { resolveMessageSkills, skillGesturesToEditorTokens } from "./skill-gestures.ts";
 
@@ -76,21 +77,14 @@ export function canReferenceMessageBeforeEdit(
   return editingIndex >= 0 && sourceIndex >= 0 && sourceIndex < editingIndex;
 }
 
-export interface MessageEditDraft {
-  content: string;
-  references: ChatReference[];
-  reviewComments: ReviewComment[];
-  skills: ChatSkill[];
-}
-
 /** 编辑器始终从已发送消息创建独立草稿，取消时无需回滚主消息或 composer；行内 Skill 还原为可编辑 chip。 */
 export function createMessageEditDraft(
   message: Message,
   availableSkills: readonly Skill[] = [],
   t: (key: string) => string = (key) => key,
-): MessageEditDraft {
+) {
   const resolved = resolveMessageSkills(message.skills, availableSkills, t);
-  const skills: ChatSkill[] = resolved
+  const draftSkills = resolved
     .filter((item) => Boolean(item.path))
     .map((item) => ({
       id: item.path,
@@ -101,20 +95,11 @@ export function createMessageEditDraft(
       pluginId: item.pluginId,
     }));
   return {
-    content: skillGesturesToEditorTokens(message.content, resolved),
-    references: cloneChatReferences(message.references ?? []),
-    reviewComments: cloneReviewComments(message.reviewComments ?? []),
-    skills,
-  };
-}
-
-export function hasMessageEditPayload(draft: MessageEditDraft): boolean {
-  return Boolean(
-    draft.content.trim()
-    || draft.references.length
-    || draft.reviewComments.length
-    || draft.skills.length,
-  );
+    draft: skillGesturesToEditorTokens(message.content, resolved),
+    draftReferences: cloneChatReferences(message.references ?? []),
+    draftReviewComments: cloneReviewComments(message.reviewComments ?? []),
+    draftSkills,
+  } satisfies InputDraft;
 }
 
 const forkable = new WeakMap<readonly Message[], ReadonlySet<string>>();

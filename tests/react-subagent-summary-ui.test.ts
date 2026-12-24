@@ -149,8 +149,10 @@ function makeHarness(options: {
     chat: { store: chatStore },
     sending: {
       store: createStore(() => ({ sessions: new Map() })),
-      gate: { store: createStore(() => ({ sessions: new Set<string>() })) },
-      canSubmit: () => true,
+      status: () => options.running ? 'running' : 'empty',
+      noModels: () => false,
+      onStatusChange: () => () => {},
+      onAvailabilityChange: () => () => {},
       stop: stopSessionSpy,
     },
     composer: { hasPayload: () => false, requestSubmit: vi.fn() },

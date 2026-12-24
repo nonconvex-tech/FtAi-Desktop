@@ -112,7 +112,7 @@ it('侧聊编辑重发改绑同一标签，主会话接替后来源作用域再�
   f.app.workspace.updateMessages(id, () => [{ id: 'side-user', sessionId: id, role: 'user', content: 'old side', createdAt: 1, status: 'done', turnId: chatTurnId(id, 1) }])
   f.app.composer.setText(id, 'preserve side draft')
   f.services.chat.forkSession.mockImplementationOnce(async () => { f.side.set('side-new', hostSession('side-new', { model: { providerName: 'p', model: 'm' } })); f.emit(); return 'side-new' })
-  expect(f.app.threads.beginEdit(id, 'side-user')).toBe(true); f.app.threads.update(id, { content: 'edited side' })
+  expect(f.app.threads.beginEdit(id, 'side-user')).toBe(true); f.app.threads.setText(id, 'edited side')
   expect(await f.app.threads.submitEditing(id)).toBe(true)
   expect(f.chats.selected('a')).toMatchObject({ id: tab.id, sessionId: 'side-new', sourceId: 'a' })
   expect(f.app.workspace.drafts.get('side-new').draft).toBe('preserve side draft')

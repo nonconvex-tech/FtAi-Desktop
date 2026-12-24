@@ -30,6 +30,8 @@ import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useComposerSuggestions } from '@/composables/react/useComposerSuggestions'
 import { useEscapeStop } from '@/composables/react/useEscapeStop'
+import { useSubmitStatus } from '@/composables/react/useSubmitStatus'
+import type { SubmitStatus } from '@/stores/react/submit-status'
 import {
   createComposerEditor,
   insertEditorLines,
@@ -56,7 +58,7 @@ import {
 } from '@/lib/composer-text-move'
 import { highlightMatches } from '@/lib/text-highlight'
 import { skillScopeKey } from '@/lib/skill-presentation'
-import type { ChatSkill, Session } from '@/types'
+import type { Session } from '@/types'
 import type { SuggestionItem } from '@/composables/react/useComposerSuggestions'
 import { ComposerCard } from './ComposerCard'
 import { ProjectPicker } from '../sidebar/ProjectPicker'
@@ -78,6 +80,13 @@ const COMMAND_ICONS: Record<string, typeof IconTool> = {
   goal: IconTarget,
   compact: IconArrowsDiagonalMinimize2,
   mcp: IconPlug,
+}
+/** 工作树挡着发送时，占位文字提示先恢复、还原，或等它设置好。 */
+const BLOCKED_PLACEHOLDERS: Partial<Record<SubmitStatus, string>> = {
+  worktreeRecovery: 'worktree.handoff.recoveryRequiredPlaceholder',
+  worktreeRestore: 'worktree.restoreRequiredPlaceholder',
+  worktreeFailed: 'worktree.setupPendingPlaceholder',
+  worktreeSetup: 'worktree.setupPendingPlaceholder',
 }
 const motionAllowed = () =>
   typeof window.matchMedia === 'function' &&
@@ -107,12 +116,7 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
     alive = useRef(true),
     composing = useRef(false),
     frames = useRef<number[]>([])
-  const history = useRef<{
-      index: number
-      text: string
-      skills: ChatSkill[]
-    } | null>(null),
-    textDrag = useRef<{ start: number; end: number } | null>(null)
+  const textDrag = useRef<{ start: number; end: number } | null>(null)
   const [menu, setMenu] = useState<ComposerMenu>(null),
     [mcp, setMcp] = useState(false),
     [drop, setDrop] = useState(false)
@@ -120,12 +124,7 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
   const interacting = useStore(application.interactions.store, (state) =>
     state.requests.some((item) => item.sessionId === session.id),
   )
-  const restorePrompted = useStore(application.sending.store, (state) =>
-    !!state.sessions.get(session.id)?.restorePrompted,
-  )
-  const settingUpWorktree = useStore(application.workspace.store, (state) =>
-    state.settingUpWorktreeIds.has(session.id),
-  )
+  const submitStatus = useSubmitStatus(session.id)
   // 输入框内资源链接的网址提示，以卡片为定位参照。
   const linkTooltip = useEditorLinkTooltip(card)
   // Esc 提示收起时先播完退场动画再卸载；减少动态效果时没有 animationend，直接卸载。
@@ -170,7 +169,6 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
   const changeMenu = useCallback((value: ComposerMenu) => {
     suggestions.close(); setMenu(value); setMcp(false)
   }, [suggestions.close])
-  const preparing = useStore(application.sending.gate.store, state => state.sessions.has(session.id))
   // contenteditable 由 DOM 适配直接同步，不把每次打字的正文变更接进 Composer 的 React 渲染周期。
   useLayoutEffect(() => {
     const syncDraft = () => editor.sync(workspace.drafts.get(session.id).draft ?? '')
@@ -178,8 +176,11 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
     return workspace.drafts.store.subscribe(syncDraft)
   }, [editor, workspace, session.id])
   // 交互卡片收起后输入框卡片重新挂载，编辑区是新的空节点，要按当前草稿重画一次。
+  // 卡片弹出时可能正在组字，旧节点连同它的 compositionend 一起没了，不复位的话回车会一直被当成输入法按键。
   useLayoutEffect(() => {
-    if (!interacting) editor.renderEditor(workspace.drafts.get(session.id).draft ?? '')
+    if (interacting) return
+    composing.current = false
+    editor.renderEditor(workspace.drafts.get(session.id).draft ?? '')
   }, [editor, workspace, session.id, interacting])
   useEffect(() => {
     alive.current = true
@@ -230,7 +231,6 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
   }, [composer, session.id, attachmentResult, errorNotice])
   function changed(value: string, caret?: number) {
     composer.setText(session.id, value)
-    history.current = null
     if (caret !== undefined) editor.focusEditorAt(caret)
   }
   function onInput() {
@@ -269,54 +269,11 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
     const value = workspace.drafts.get(session.id).draft ?? '',
       selection = editor.editorSelection()
     if (!selection || selection.start !== selection.end) return
-    const list = workspace.drafts.get(session.id).promptHistory ?? []
-    if (direction === 'up') {
-      if (
-        !list.length ||
-        !editor.isCaretAtVisualEdge('up', value, selection.start)
-      )
-        return
-      event.preventDefault()
-      if (!history.current)
-        history.current = {
-          index: 0,
-          text: value,
-          skills: structuredClone(
-            workspace.drafts.get(session.id).draftSkills ?? [],
-          ),
-        }
-      else
-        history.current.index = Math.min(
-          history.current.index + 1,
-          list.length - 1,
-        )
-      const caret = composer.restoreHistory(
-        session.id,
-        list[history.current.index],
-        composer.store.getState().skills.get(session.id)?.items ?? [],
-      )
-      editor.focusEditorAt(caret)
-    } else if (
-      history.current &&
-      editor.isCaretAtVisualEdge('down', value, selection.start)
-    ) {
-      event.preventDefault()
-      const navigation = history.current
-      if (navigation.index > 0) {
-        navigation.index--
-        editor.focusEditorAt(
-          composer.restoreHistory(
-            session.id,
-            list[navigation.index],
-            composer.store.getState().skills.get(session.id)?.items ?? [],
-          ),
-        )
-      } else {
-        composer.setText(session.id, navigation.text, navigation.skills)
-        history.current = null
-        editor.focusEditorAt(navigation.text.length)
-      }
-    }
+    if (!editor.isCaretAtVisualEdge(direction, value, selection.start)) return
+    const caret = composer.recall(session.id, direction)
+    if (caret === null) return
+    event.preventDefault()
+    editor.focusEditorAt(caret)
   }
   function keydown(event: KeyboardEvent<HTMLDivElement>) {
     const native = event.nativeEvent
@@ -503,14 +460,6 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
       )
     }
   }
-  // 工作树交接阻塞或待恢复时，占位文字提示先恢复再继续；工作树设置中或创建失败待重试时提示等待。
-  const placeholder = session.worktree?.handoff?.failure
-    ? 'worktree.handoff.recoveryRequiredPlaceholder'
-    : restorePrompted
-      ? 'worktree.restoreRequiredPlaceholder'
-      : settingUpWorktree || session.worktreeCreationFailure
-        ? 'worktree.setupPendingPlaceholder'
-        : 'chat.composer.inputPlaceholder'
   const query = suggestions.query,
     pathItems = suggestions.items.filter((item) => item.kind === 'path').length,
     dataItems = suggestions.items.filter((item) =>
@@ -641,8 +590,7 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
               <MemoDraftChips session={session} cwd={cwd ?? undefined} />
               <div
                 ref={element}
-                contentEditable={!preparing}
-                aria-readonly={preparing}
+                contentEditable
                 suppressContentEditableWarning
                 data-composer-editor
                 role="textbox"
@@ -656,7 +604,7 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
                     ? `${listId}-${suggestions.selected}`
                     : undefined
                 }
-                data-placeholder={t(placeholder)}
+                data-placeholder={t(BLOCKED_PLACEHOLDERS[submitStatus] ?? 'chat.composer.inputPlaceholder')}
                 className="plugin-composer-editor chat-input-typography relative block max-h-[25dvh] min-h-15 w-full overflow-y-auto overscroll-contain border-0 bg-transparent px-3 pb-1 pt-3 text-foreground focus:outline-none"
                 onInput={onInput}
                 onKeyDown={keydown}

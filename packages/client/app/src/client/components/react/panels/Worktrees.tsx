@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createStore } from "zustand/vanilla";
 import { useStore } from "zustand";
 import {
@@ -113,6 +113,9 @@ export function WorktreeHandoff({ sessionId }: { sessionId: string }) {
     projects = useStore(app.workspace.store, (s) => s.projects),
     runtime = useStore(app.chat.store, (s) => s.sessions.get(sessionId)),
     operation = useStore(worktrees?.store ?? empty),
+    sending = useSyncExternalStore(app.sending.onAvailabilityChange, () =>
+      app.sending.isOccupied(sessionId),
+    ),
     occupied = useStore(app.workspace.store, (s) =>
       s.operatingSessionIds.has(sessionId),
     ),
@@ -156,7 +159,7 @@ export function WorktreeHandoff({ sessionId }: { sessionId: string }) {
     busy =
       !!runtime?.running ||
       !!runtime?.queue.running ||
-      app.sending.isOccupied(sessionId) ||
+      sending ||
       occupied;
   function describe(error: unknown) {
     return error instanceof WorktreeError

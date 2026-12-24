@@ -7,6 +7,7 @@ import { createChat } from '@/stores/react/chat'
 import { createSending } from '@/stores/react/sending'
 import { chatTurnId, type ChatStreamEvent, type SessionQueue } from '@/services/chat.service'
 import { messageBlocked } from '@/lib/chat-error'
+import { createMessageReference } from '@/lib/chat-reference'
 import { applicationFixture, channel, deferred, hostSession } from './helpers/react-application'
 import { mergeHistory } from '@/stores/react/chat-messages'
 import type { ChatGoal, SessionWorktree } from '@/types'
@@ -341,6 +342,8 @@ it('worktree 只在首发创建，复制失败认领目录；重试只复制并�
   expect(f.services.chat.streamMessage.mock.calls[0]?.[0]).toMatchObject({ clientUserMessageId: messageId, cwd: '/repo/tree', content: 'task' })
   expect(f.workspace.messages.get(id).filter(message => message.role === 'user')).toHaveLength(1)
   expect(f.workspace.getSession(id)?.worktreeCreationFailure).toBeUndefined()
+  // 建工作树之前就记进了输入历史，续发时不再记一遍。
+  expect(f.workspace.drafts.get(id).promptHistory).toEqual(['task'])
 })
 
 it('真实 cwd 缺失时保留草稿并显式恢复；现有 worktree 仅补子目录，不覆盖旧快照', async () => {
@@ -434,7 +437,7 @@ it('迟到配置遇到应用销毁时不发送、不清草稿；原运行销毁�
   expect(f.services.chat.streamMessage).not.toHaveBeenCalled(); expect(f.workspace.drafts.get('a').draft).toBe('keep on close')
 })
 
-it('慢交接只清已提交的附件/引用，等待期间新增条目仍属于下一条输入', async () => {
+it('慢交接时附件已随这一条拿走，等待期间新增的属于下一条', async () => {
   const f = await fixture(), transfer = deferred<void>()
   f.queues.get('a')!.emit({ running: true, items: [] })
   const file = (id: string) => ({ id, name: id, path: '/tmp/' + id, kind: 'file' as const, createdAt: 1 })
@@ -442,25 +445,29 @@ it('慢交接只清已提交的附件/引用，等待期间新增条目仍属于
   f.services.chat.submitFollowUp.mockReturnValueOnce(transfer.promise)
   const send = f.composer.requestSubmit('a')
   await vi.waitFor(() => expect(f.services.chat.submitFollowUp).toHaveBeenCalled())
-  f.workspace.updateLocal('a', { draftAttachments: [file('old'), file('new')] })
+  expect(f.workspace.drafts.get('a').draftAttachments).toEqual([])
+  f.workspace.updateLocal('a', { draftAttachments: [file('new')] })
   transfer.resolve(); expect(await send).toBe(true)
   expect(f.workspace.drafts.get('a').draftAttachments?.map(item => item.id)).toEqual(['new'])
 })
 
-it('onAccepted 按捕获 ID 清评论，之后增加的评论及新草稿不受影响', async () => {
+it.each([true, false])('审阅评论随正文一起离开输入框；宿主没收下（%s 为收下）时放回来，之后加的评论不受影响', async taken => {
   const f = await fixture(), accepted = deferred<void>()
   f.composer.setText('a', 'with review')
   const review = { id: 'one', path: '/file', comment: 'old', origin: 'file' as const, side: 'right' as const, startLine: 1, endLine: 1, snapshot: 'line', sourceIdentity: 's', scopeId: 'f', contextIdentity: 'c', createdAt: 1 }
   f.workspace.updateLocal('a', { draftReviewComments: [review] })
   f.services.chat.streamMessage.mockImplementationOnce(async function* (request) {
-    await accepted.promise; await request.onAccepted?.({ turnId: 'a:1' }); yield { type: 'done', messageId: 'done' }
+    await accepted.promise
+    if (!taken) { yield { type: 'error', error: { kind: 'unknown', message: 'offline' } }; return }
+    await request.onAccepted?.({ turnId: 'a:1' }); yield { type: 'done', messageId: 'done' }
   })
   const send = f.composer.requestSubmit('a')
   await vi.waitFor(() => expect(f.services.chat.streamMessage).toHaveBeenCalled())
-  expect(f.workspace.drafts.get('a').draftReviewComments).toHaveLength(1)
-  f.composer.setText('a', 'new draft'); f.workspace.updateLocal('a', { draftReviewComments: [review, { ...review, id: 'two', comment: 'new' }] })
+  expect(f.workspace.drafts.get('a').draftReviewComments).toEqual([])
+  f.composer.setText('a', 'new draft'); f.workspace.updateLocal('a', { draftReviewComments: [{ ...review, id: 'two', comment: 'new' }] })
   accepted.resolve(); await send
-  expect(f.workspace.drafts.get('a').draftReviewComments?.map(item => item.id)).toEqual(['two'])
+  expect(f.workspace.drafts.get('a').draftReviewComments?.map(item => item.id)).toEqual(taken ? ['two'] : ['two', 'one'])
+  expect(f.workspace.messages.get('a')[0]).toMatchObject({ role: 'user', content: 'with review' })
   expect(f.workspace.drafts.get('a').draft).toBe('new draft')
 })
 
@@ -498,18 +505,19 @@ it('队列先报告宿主运行、running 通知尚未到达时，停止先接�
 })
 
 
-it('Goal 创建期间防重、冻结配置，宿主接受前不清草稿；迟到确认只清原正文并保留附件', async () => {
+it('Goal 创建期间防重、冻结配置；正文随 Goal 拿走、附件留下，等待期间写的不受影响', async () => {
   const f = await fixture(), create = deferred<ChatGoal>(), write = deferred<void>()
   f.services.session.setWebSearchEnabled.mockReturnValueOnce(write.promise)
   const writing = f.workspace.setWebSearch('a', false)
   f.composer.setText('a', 'objective'); f.composer.setGoal('a', true)
+  f.workspace.updateLocal('a', { draftAttachments: [{ id: 'file', kind: 'file', name: 'file', path: '/file', createdAt: 1 }] })
   f.services.goal.create.mockReturnValueOnce(create.promise)
   const started = f.composer.requestSubmit('a'); expect(await f.composer.requestSubmit('a')).toBe(false)
   await vi.waitFor(() => expect(f.services.session.setWebSearchEnabled).toHaveBeenCalled())
   const selecting = f.workspace.selectModel('a', { providerName: 'p', model: 'next' }); write.resolve(); await writing; await selecting
   await vi.waitFor(() => expect(f.services.goal.create).toHaveBeenCalledTimes(1))
   expect(f.workspace.messages.get('a')).toEqual([expect.objectContaining({ role: 'system', systemNote: { kind: 'goalPrompt' }, content: 'objective' })])
-  expect(f.workspace.drafts.get('a').draft).toBe('objective')
+  expect(f.workspace.drafts.get('a')).toMatchObject({ draft: '', draftAttachments: [{ id: 'file' }] })
   f.composer.setText('a', 'later'); f.workspace.selectSession('b'); create.resolve(chatGoal('goal-a')); expect(await started).toBe(true)
   expect(f.services.goal.create).toHaveBeenCalledWith(expect.objectContaining({ objective: 'objective', model: 'm', sessionId: 'a' }))
   expect(f.workspace.drafts.get('a').draft).toBe('later'); expect(f.workspace.drafts.get('a').draftGoal).toBeUndefined()
@@ -634,6 +642,91 @@ it.each(['send', 'followUp', 'goal', 'mcp'] as const)('%s 输入都经过插件�
  detach(); registry.dispose()
 })
 
+/** 挂一个由用例控制放行时机的插件检查。 */
+function heldGate(f: Awaited<ReturnType<typeof fixture>>) {
+  const registry = createFeatureRegistry(), detach = f.sending.gate.attach(registry), asked: { kind: string; settle: ReturnType<typeof deferred<'proceed' | 'cancel'>> }[] = []
+  registry.register({ id: 'gate', name: () => '', description: () => '', composer: { beforeSend: ({ kind }) => { const settle = deferred<'proceed' | 'cancel'>(); asked.push({ kind, settle }); return settle.promise } } })
+  disposers.push(() => { detach(); registry.dispose() })
+  return asked
+}
+
+it.each(['proceed', 'cancel', 'throw'] as const)('插件检查期间继续打字（%s）：发出的是按下发送时的那份，新打的字既不混进去也不丢', async decision => {
+  const f = await fixture(), asked = heldGate(f), file = { id: 'x', kind: 'file' as const, name: 'a.xlsx', path: '/a.xlsx', createdAt: 1 }
+  f.composer.setText('a', '第一句'); f.workspace.updateLocal('a', { draftAttachments: [file] })
+  const sending = f.composer.requestSubmit('a')
+  await vi.waitFor(() => expect(asked).toHaveLength(1))
+  expect(f.workspace.drafts.get('a')).toMatchObject({ draft: '', draftAttachments: [] })
+  expect(f.sending.status('a')).toBe('preparing')
+  f.composer.setText('a', '接着'); f.composer.setText('a', '接着写')
+  // 上一份还没放行，这时再按发送不会把两份搅在一起，写的内容原样留着
+  expect(await f.composer.requestSubmit('a')).toBe(false)
+  expect(f.workspace.drafts.get('a').draft).toBe('接着写')
+  if (decision === 'throw') asked[0]!.settle.reject(new Error('plugin')); else asked[0]!.settle.resolve(decision)
+  expect(await sending).toBe(decision === 'proceed')
+  const sent = f.services.chat.streamMessage.mock.calls.map(([input]) => [input.content, input.attachments?.map(item => item.id)])
+  if (decision === 'proceed') {
+    expect(sent).toEqual([['第一句', ['x']]])
+    expect(f.workspace.drafts.get('a')).toMatchObject({ draft: '接着写', draftAttachments: [] })
+  } else {
+    expect(sent).toEqual([])
+    expect(f.workspace.drafts.get('a')).toMatchObject({ draft: '接着写\n第一句', draftAttachments: [{ id: 'x' }] })
+    expect(!!f.sending.errorInfo('a')).toBe(decision === 'throw')
+  }
+  expect(f.sending.status('a')).toBe('send')
+})
+
+it('插件检查期间这一轮跑完了：按新一轮再问一次插件后发出，不会没有下文', async () => {
+  const f = await fixture(), asked = heldGate(f)
+  f.queues.get('a')!.emit({ running: true, items: [] }); f.composer.setText('a', '追问')
+  const sending = f.composer.requestSubmit('a')
+  await vi.waitFor(() => expect(asked).toHaveLength(1))
+  f.queues.get('a')!.emit({ running: false, items: [] }); asked[0]!.settle.resolve('proceed')
+  await vi.waitFor(() => expect(asked.map(item => item.kind)).toEqual(['followUp', 'send']))
+  asked[1]!.settle.resolve('proceed')
+  expect(await sending).toBe(true)
+  expect(f.services.chat.submitFollowUp).not.toHaveBeenCalled()
+  expect(f.services.chat.streamMessage.mock.calls.map(([input]) => input.content)).toEqual(['追问'])
+})
+
+it('等待期间停止或退出立即放回；正交给宿主时停止不放回，宿主拒收才放回', async () => {
+  const f = await fixture(), asked = heldGate(f), draft = (id = 'a') => f.workspace.drafts.get(id).draft
+  f.composer.setText('a', '停下'); const stopped = f.composer.requestSubmit('a')
+  await vi.waitFor(() => expect(asked).toHaveLength(1))
+  f.sending.stop('a'); expect(await stopped).toBe(false); expect(draft()).toBe('停下')
+
+  const transfer = deferred<void>()
+  f.queues.get('a')!.emit({ running: true, items: [] })
+  f.services.chat.submitFollowUp.mockReturnValueOnce(transfer.promise)
+  const queued = f.composer.requestSubmit('a')
+  await vi.waitFor(() => expect(asked).toHaveLength(2)); asked[1]!.settle.resolve('proceed')
+  await vi.waitFor(() => expect(f.services.chat.submitFollowUp).toHaveBeenCalled())
+  f.sending.stop('a'); expect(draft()).toBe('')
+  transfer.reject(new Error('refused')); expect(await queued).toBe(false); expect(draft()).toBe('停下')
+
+  f.composer.setText('b', '退出'); void f.composer.requestSubmit('b')
+  await vi.waitFor(() => expect(asked).toHaveLength(3)); expect(draft('b')).toBe('')
+  f.sending.dispose(); expect(draft('b')).toBe('退出')
+})
+
+it('发送状态说清按下会怎样，或先说哪个原因', async () => {
+  const f = await fixture(), status = () => f.sending.status('a'), changes = vi.fn()
+  const stop = f.sending.onStatusChange(changes)
+  expect(status()).toBe('empty')
+  f.composer.setText('a', 'hi'); expect(status()).toBe('send')
+  f.composer.setGoal('a', true); expect(status()).toBe('goal')
+  f.composer.setGoal('a', false)
+  f.queues.get('a')!.emit({ running: true, items: [] }); expect(status()).toBe('queue')
+  f.workspace.setQueueMode(false); expect(status()).toBe('steer')
+  f.composer.setText('a', ''); expect(status()).toBe('running')
+  f.queues.get('a')!.emit({ running: false, items: [] }); expect(status()).toBe('empty')
+  f.workspace.updateLocal('a', { worktreeCreationFailure: { phase: 'create', plan: { baseBranch: 'main' }, copiedPaths: [], noteMessageId: 'n', detail: '' } })
+  expect(status()).toBe('worktreeFailed')
+  f.deviceReady(false); expect(status()).toBe('offline')
+  f.deviceReady(true); f.workspace.updateLocal('a', { worktreeCreationFailure: undefined })
+  f.composer.setText('a', 'hi'); f.workspace.applyModels({ providers: [], defaultSelection: null as never }); expect(status()).toBe('noModel')
+  expect(changes).toHaveBeenCalled(); stop()
+})
+
 it('远程设备在宿主收下前没连上：撤下气泡、内容放回输入框、错误留在输入框上方；收下之后的失败照常留在对话里', async () => {
   const f = await fixture(); f.composer.setText('a', 'hello device')
   const gone = { type: 'known' as const, key: 'chat.error.message.deviceNotConnected', code: 'device-not-connected', title: 'chat.error.title.deviceNotConnected' }
@@ -653,7 +746,7 @@ it('远程设备在宿主收下前没连上：撤下气泡、内容放回输入�
   expect(f.workspace.messages.get('a').some(message => message.role === 'user' && message.content === 'hello device')).toBe(true)
 })
 
-it('消息被插件拦下：撤下气泡、内容与附件放回输入框、不再是运行中；输入框里已有新内容时留着气泡，错误显示在对话里', async () => {
+it('消息被插件拦下：撤下气泡、内容与附件放回输入框、不再是运行中；输入框里已有新内容时接在后面', async () => {
   const f = await fixture(), error = messageBlocked(), attachment = { id: 'x', kind: 'file' as const, name: 'a.xlsx', path: '/data/a.xlsx' }
   f.services.chat.streamMessage.mockImplementation(async function* (request) {
     yield { type: 'turn-started', turnId: chatTurnId(request.sessionId, 1), operation: 'turn' }
@@ -675,12 +768,27 @@ it('消息被插件拦下：撤下气泡、内容与附件放回输入框、不�
   const sending = f.composer.requestSubmit('a')
   await vi.waitFor(() => expect(f.workspace.drafts.get('a').draft).toBe(''))
   f.composer.setText('a', 'next thought'); later.resolve(); await sending
-  expect(f.workspace.drafts.get('a').draft).toBe('next thought')
-  expect(f.workspace.messages.get('a').map(message => message.role)).toEqual(['user', 'assistant'])
+  expect(f.workspace.drafts.get('a')).toMatchObject({ draft: 'next thought\nhello plugin', draftAttachments: [{ path: '/data/a.xlsx' }] })
+  expect(f.workspace.messages.get('a')).toEqual([])
+  expect(f.sending.errorInfo('a')).toEqual(error)
   expect(f.chat.store.getState().sessions.get('a')!.running).toBe(false)
 })
 
-it.each([false, true])('排队的消息轮到时被插件拦下：输入框为空就放回，已有新内容（%s）时补成气泡留在对话里', async typing => {
+it('远程设备没连上而输入框里已经写了新内容：文字、附件和引用都接回来，不会跟着气泡一起消失', async () => {
+  const f = await fixture(), later = deferred<void>(), attachment = { id: 'x', kind: 'file' as const, name: 'a.xlsx', path: '/data/a.xlsx' }
+  const gone = { type: 'known' as const, key: 'chat.error.message.deviceNotConnected', code: 'device-not-connected', title: 'chat.error.title.deviceNotConnected' }
+  const quote = createMessageReference({ messageId: 'm', role: 'assistant', content: 'quoted' })
+  f.services.chat.streamMessage.mockImplementationOnce(async function* () { await later.promise; yield { type: 'error', error: gone } satisfies ChatStreamEvent })
+  f.composer.setText('a', 'sent'); f.workspace.updateLocal('a', { draftAttachments: [attachment], draftReferences: [quote] })
+  const sending = f.composer.requestSubmit('a')
+  await vi.waitFor(() => expect(f.workspace.drafts.get('a').draft).toBe(''))
+  f.composer.setText('a', 'typing'); later.resolve(); await sending
+  expect(f.workspace.drafts.get('a')).toMatchObject({ draft: 'typing\nsent', draftAttachments: [{ id: 'x' }], draftReferences: [{ id: quote.id }] })
+  expect(f.workspace.messages.get('a')).toEqual([])
+  expect(f.sending.errorInfo('a')).toEqual(gone)
+})
+
+it.each([false, true])('排队的消息轮到时被插件拦下：放回输入框，已有新内容（%s）时接在后面', async typing => {
   const f = await fixture(), error = messageBlocked(), first = deferred<void>(), blocked = deferred<void>(), turn = (n: number) => chatTurnId('a', n)
   let queued = ''
   f.services.chat.submitFollowUp.mockImplementation(async request => { queued = request.clientUserMessageId })
@@ -703,15 +811,9 @@ it.each([false, true])('排队的消息轮到时被插件拦下：输入框为�
   if (typing) f.composer.setText('a', 'next thought')
   first.resolve(); blocked.resolve(); await sending
   const messages = f.workspace.messages.get('a').map(message => [message.role, message.content])
-  if (typing) {
-    expect(f.workspace.drafts.get('a').draft).toBe('next thought')
-    expect(messages).toEqual([['user', 'first'], ['assistant', 'answer'], ['user', 'queued one'], ['assistant', '']])
-    expect(f.sending.errorInfo('a')).toBeNull()
-  } else {
-    expect(f.workspace.drafts.get('a').draft).toBe('queued one')
-    expect(messages).toEqual([['user', 'first'], ['assistant', 'answer']])
-    expect(f.sending.errorInfo('a')).toEqual(error)
-  }
+  expect(f.workspace.drafts.get('a').draft).toBe(typing ? 'next thought\nqueued one' : 'queued one')
+  expect(messages).toEqual([['user', 'first'], ['assistant', 'answer']])
+  expect(f.sending.errorInfo('a')).toEqual(error)
   expect(f.chat.store.getState().sessions.get('a')!.running).toBe(false)
 })
 

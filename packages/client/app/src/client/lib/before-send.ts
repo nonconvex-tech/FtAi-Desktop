@@ -53,14 +53,3 @@ export async function runBeforeSendHooks(
   }
   return "proceed";
 }
-
-/**
- * 输入框主按钮此刻是什么：等待发送钩子放行时是 Stop（只取消这次等待）；运行中且输入框是空的是 Stop（停止这一轮）；
- * 其余是发送（运行中有内容时按设置排队或插话）。
- * @param state - 是否在等待放行、是否在运行、输入框里有没有内容。
- */
-export function composerPrimaryAction(state: { preparing: boolean; streaming: boolean; hasPayload: boolean }): "send" | "stop" | "cancelPreparing" {
-  if (state.preparing) return "cancelPreparing";
-  if (state.streaming && !state.hasPayload) return "stop";
-  return "send";
-}

@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createApplication } from '@/stores/react/application'
 import type { Skill } from '@/types'
 import { serializeSkillEditorToken } from '@/lib/markdown-links'
+import { toChatSkill } from '@/lib/skill-presentation'
 import { createMessageReference } from '@/lib/chat-reference'
 import {
   effectiveDataSelections,
@@ -169,21 +170,25 @@ it('Skill 按会话/cwd 丢弃旧请求，移除 token 同步清结构化 Skill�
   f.composer.setText('a', 'removed')
   expect(f.workspace.drafts.get('a').draftSkills).toEqual([])
 })
-it('历史恢复重建仍启用的 Skill，缺失 chip 剥除；提交按出现顺序保留重复注入', async () => {
+it('翻历史重建仍启用的 Skill，缺失 chip 剥除；提交按出现顺序保留重复注入', async () => {
   const f = await fixture(),
     first = skill('/one'),
     second = skill('/two')
   const text =
     serializeSkillEditorToken('One', '/one') +
     serializeSkillEditorToken('Missing', '/missing')
-  f.composer.restoreHistory('a', text, [first])
+  f.services.composer.chat.listSkills.mockResolvedValueOnce([first])
+  await f.composer.loadSkills('a', '/repo')
+  f.workspace.updateLocal('a', { promptHistory: [text] })
+  f.composer.recall('a', 'up')
   expect(f.workspace.drafts.get('a').draft).not.toContain('/missing')
+  expect(f.workspace.drafts.get('a').draftSkills?.map((item) => item.path)).toEqual(['/one'])
   f.composer.setText(
     'a',
     serializeSkillEditorToken('Two', '/two') +
       serializeSkillEditorToken('One', '/one') +
       serializeSkillEditorToken('Two', '/two'),
-    [f.composer.toSkill(first), f.composer.toSkill(second)],
+    [toChatSkill(first, (key) => key), toChatSkill(second, (key) => key)],
   )
   expect(
     f.composer.capture('a')?.payload.skills.map((item) => item.path),
@@ -199,6 +204,48 @@ it('历史恢复重建仍启用的 Skill，缺失 chip 剥除；提交按出现�
   f.composer.setText('a', pasted)
   expect(f.workspace.drafts.get('a').draftSkills?.map((item) => item.name)).toEqual(['finance-motion-video'])
   expect(f.composer.capture('a')?.payload.content).toBe('帮我用 /finance-motion-video 生成视频')
+})
+it('翻历史时切走对话再回来，仍能翻回没写完的原稿；接着改写就以改写的为准', async () => {
+  const f = await fixture(), draft = () => f.workspace.drafts.get('a').draft
+  f.workspace.updateLocal('a', { promptHistory: ['第二句', '第一句'] })
+  f.composer.setText('a', '没写完的')
+  expect(f.composer.recall('a', 'down')).toBeNull()
+  expect(f.composer.recall('a', 'up')).toBe(3)
+  expect(draft()).toBe('第二句')
+  f.workspace.selectSession('b')
+  expect(f.composer.recall('b', 'down')).toBeNull()
+  f.workspace.selectSession('a')
+  f.composer.recall('a', 'up')
+  f.composer.recall('a', 'up')
+  expect(draft()).toBe('第一句')
+  f.composer.recall('a', 'down')
+  f.composer.recall('a', 'down')
+  expect(draft()).toBe('没写完的')
+  expect(f.composer.recall('a', 'down')).toBeNull()
+
+  f.composer.recall('a', 'up')
+  f.composer.setText('a', '第二句，改过')
+  expect(f.composer.recall('a', 'down')).toBeNull()
+  expect(draft()).toBe('第二句，改过')
+
+  // 原稿碰巧和最近一条一样，翻回来之后也算翻完
+  f.composer.setText('a', '第二句')
+  f.composer.recall('a', 'up')
+  f.composer.recall('a', 'down')
+  expect(f.composer.recall('a', 'down')).toBeNull()
+})
+it('打字不换引用数组：只看引用的消息列表与批注不会被每次按键唤醒', async () => {
+  const f = await fixture(),
+    reference = createMessageReference({ messageId: 'm', role: 'assistant', content: 'quote' })
+  f.composer.addReference('a', reference)
+  const before = f.composer.draft('a')!.draftReferences
+  f.composer.setText('a', 'typing')
+  expect(f.composer.draft('a')!.draftReferences).toBe(before)
+  f.workspace.updateLocal('a', { promptHistory: ['earlier'] })
+  f.composer.recall('a', 'up')
+  f.composer.removeReferences('a', [reference.id])
+  f.composer.recall('a', 'down')
+  expect(f.composer.draft('a')!.draft).toBe('typing')
 })
 it('提交快照深拷贝引用锚点及附件，切模型/权限不改已捕获输入，真实提交门禁保持关闭', async () => {
   const f = await fixture(),
@@ -225,58 +272,22 @@ it('提交快照深拷贝引用锚点及附件，切模型/权限不改已捕获
   expect(await f.composer.requestSubmit('a')).toBe(false)
   expect(f.workspace.drafts.get('a').draft).toBe('later')
 })
-it('普通清理保留待接受的 Review 评论，队列成功按捕获 ID 清理，切会话不清新会话', async () => {
-  const f = await fixture(),
-    review = {
-      origin: 'file' as const,
-      path: '/a.ts',
-      side: 'right' as const,
-      startLine: 1,
-      endLine: 1,
-      comment: 'one',
-      snapshot: 'code',
-      sourceIdentity: 's',
-      scopeId: 'file:/a.ts',
-      contextIdentity: 'ctx',
-    }
-  const one = f.composer.addReviewComment('a', review)!
-  expect(f.composer.addReviewComment('a', review)).toBeNull()
+it('发送拿走整份内容，之后写的是下一条；切会话不动别的会话', async () => {
+  const f = await fixture(), comment = {
+    origin: 'file' as const, path: '/a.ts', side: 'right' as const, startLine: 1, endLine: 1, comment: 'one',
+    snapshot: 'code', sourceIdentity: 's', scopeId: 'file:/a.ts', contextIdentity: 'ctx',
+  }
+  expect(f.composer.addReviewComment('a', comment)).not.toBeNull()
+  expect(f.composer.addReviewComment('a', comment)).toBeNull()
   f.composer.setText('a', 'draft')
-  const snapshot = f.composer.capture('a')!
-  f.composer.clearTransferred(snapshot, false)
-  expect(f.workspace.drafts.get('a').draft).toBe('')
-  expect(
-    f.workspace.drafts.get('a').draftReviewComments?.map((item) => item.id),
-  ).toEqual([one.id])
-  const two = f.composer.addReviewComment('a', {
-    ...review,
-    startLine: 2,
-    endLine: 2,
-  })!
-  f.composer.clearTransferred(snapshot, true)
-  expect(
-    f.workspace.drafts.get('a').draftReviewComments?.map((item) => item.id),
-  ).toEqual([two.id])
   f.composer.setText('b', 'keep')
-  f.workspace.selectSession('b')
-  expect(f.composer.clearTransferred(snapshot, false)).toBe(true)
-  expect(f.workspace.drafts.get('b').draft).toBe('keep')
-})
-it('Goal 成功只清捕获的正文；等待中继续输入或切到 B 时保留后续内容', async () => {
-  const f = await fixture()
-  f.composer.setGoal('a', true)
-  f.composer.setText('a', 'objective')
   const snapshot = f.composer.capture('a')!
-  f.composer.setText('a', 'next objective')
-  f.composer.setText('b', 'B')
-  f.workspace.selectSession('b')
-  f.composer.acceptGoal(snapshot)
-  expect(f.workspace.drafts.get('a')).toMatchObject({
-    draft: 'next objective',
-    promptHistory: ['objective'],
-  })
-  expect(f.workspace.drafts.get('a').draftGoal).toBeUndefined()
-  expect(f.workspace.drafts.get('b').draft).toBe('B')
+  f.composer.take(snapshot)
+  expect(f.workspace.drafts.get('a')).toMatchObject({ draft: '', draftReviewComments: [], promptHistory: ['draft'] })
+  expect(f.workspace.drafts.get('b').draft).toBe('keep')
+  f.composer.setText('a', 'next')
+  f.composer.putBack('a', snapshot.payload)
+  expect(f.workspace.drafts.get('a')).toMatchObject({ draft: 'next\ndraft', draftReviewComments: [{ comment: 'one' }] })
 })
 it('独立的文件搜索取消 token 不互相影响，旧查询晚到不覆盖新候选', async () => {
   const f = await fixture(),
@@ -431,9 +442,9 @@ it('应用销毁中止自有文件搜索，迟到结果无效；快速评论升�
   })
   f.composer.addReference('a', reference)
   f.composer.editAnnotation('a', reference.id, true)
-  const token = f.composer.store.getState().annotationRequest!.token
+  const token = f.composer.annotation.getState().request!.token
   f.composer.expandAnnotation()
-  expect(f.composer.store.getState().annotationRequest).toMatchObject({
+  expect(f.composer.annotation.getState().request).toMatchObject({
     token,
     quick: false,
   })
