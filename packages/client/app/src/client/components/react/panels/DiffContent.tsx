@@ -501,7 +501,6 @@ export const DiffContent = memo(function DiffContent({
   scopeId,
   visible,
   options,
-  versions,
   searchQuery,
 }: {
   path: string;
@@ -513,7 +512,6 @@ export const DiffContent = memo(function DiffContent({
   scopeId: string;
   visible: boolean;
   options: import("@/lib/change-view-options").ChangeViewOptions;
-  versions?: import("@/services/git.service").GitFileVersions;
   searchQuery?: string;
 }) {
   const app = useApplication(),
@@ -522,7 +520,6 @@ export const DiffContent = memo(function DiffContent({
     locale = messages.locale(),
     [folds, setFolds] = useState<ReadonlySet<string>>(new Set()),
     [writing, setWriting] = useState<Writing | null>(null),
-    [imageFailed, setImageFailed] = useState(false),
     root = useRef<HTMLDivElement>(null);
   // 两侧全文都在才按全文生成 diff 并折叠未改动段；缺一侧（二进制、超限）时用传入的局部 diff
   const complete = options.loadFullFiles && before !== null && after !== null;
@@ -619,11 +616,6 @@ export const DiffContent = memo(function DiffContent({
     setFolds(new Set());
     setWriting(null);
   }, [display]);
-  const image =
-    versions?.new.mimeType?.startsWith("image/") && versions.new.base64
-      ? `data:${versions.new.mimeType};base64,${versions.new.base64}`
-      : null;
-  useEffect(() => setImageFailed(false), [image]);
   const digits = useMemo(
     () =>
       Math.max(
@@ -674,13 +666,11 @@ export const DiffContent = memo(function DiffContent({
   }, []);
   const onKeyboardPick = useCallback((index: number) => pick(index, index), [pick]);
   const onCloseComment = useCallback(() => setWriting(null), []);
-  const showRichImage = !!(options.richPreview && image && !imageFailed);
   const showRichMarkdown =
-    !showRichImage &&
     options.richPreview &&
     /\.(?:md|mdx|markdown)$/i.test(path) &&
     after !== null;
-  const showingDiffRows = !showRichImage && !showRichMarkdown && rows.length > 0;
+  const showingDiffRows = !showRichMarkdown && rows.length > 0;
   const canVirtualizeRows = showingDiffRows && rows.length > DIFF_VIRTUAL_THRESHOLD;
   const [diffWindow, setDiffWindow] = useState<{
     startIndex: number;
@@ -760,17 +750,6 @@ export const DiffContent = memo(function DiffContent({
       anchor: quoteRangeAnchorRect([...range.getClientRects()], range.getBoundingClientRect()),
     };
   };
-  if (showRichImage && image)
-    return (
-      <div className="flex justify-center px-3 py-2">
-        <img
-          src={image}
-          alt={t("changes.diff.previewAlt", { path })}
-          className="max-h-[28rem] max-w-full rounded-md object-contain"
-          onError={() => setImageFailed(true)}
-        />
-      </div>
-    );
   if (showRichMarkdown && after !== null)
     return (
       // 审阅里的 Markdown 预览正文压到 12px，与 diff 同一密度

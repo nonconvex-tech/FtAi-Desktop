@@ -1,13 +1,13 @@
 import { createStore } from "zustand/vanilla";
-import type { fileWatchService, StopFileWatch } from "@/services/file-watch.service";
 import type {
   WorkspaceContentSearchFile,
   WorkspaceDirEntry,
   workspaceFilesService,
   WorkspaceSearchHit,
 } from "@/services/workspace-files.service";
-import { logger } from "@/lib/logger";
+import { rerunnable } from "@/lib/rerun";
 import { isPathWithin, remapWorktreeCwd } from "@/lib/workspace";
+import { followFiles, type FileWatcher } from "./follow-files";
 
 /** 一个目录列出的条目；读不了时为 `failed`。 */
 export type DirListing = readonly WorkspaceDirEntry[] | "failed";
@@ -77,7 +77,7 @@ function sameListing(a: DirListing | undefined, b: DirListing) {
  */
 export function createFileTree(
   files: typeof workspaceFilesService,
-  watcher: Pick<typeof fileWatchService, "watch">,
+  watcher: FileWatcher,
   root: string,
 ) {
   const store = createStore<FileTreeState>(() => ({
@@ -85,8 +85,7 @@ export function createFileTree(
     expanded: new Set(),
     search: null,
   }));
-  // `again`：列的途中又有变化，手里的结果可能已经过时，列完再列一次
-  const listing = new Map<string, { again: boolean; done: Promise<void> }>(),
+  const listing = new Map<string, ReturnType<typeof rerunnable>>(),
     searchToken = "react-tree:" + crypto.randomUUID();
   let disposed = false,
     /** 看得见的目录；树本身隐藏时为空。 */
@@ -95,27 +94,20 @@ export function createFileTree(
     searches = 0;
 
   function refresh(dir: string): Promise<void> {
-    const running = listing.get(dir);
-    if (running) {
-      running.again = true;
-      return running.done;
-    }
-    const job = { again: true, done: Promise.resolve() };
-    listing.set(dir, job);
-    job.done = (async () => {
-      while (job.again && !disposed) {
-        job.again = false;
+    const list =
+      listing.get(dir) ??
+      rerunnable(async () => {
+        if (disposed) return;
         const result: DirListing = await files.listDir(root, dir).then(
           (entries) => entries.filter((entry) => !(entry.isDir && entry.name === ".git")),
           () => "failed" as const,
         );
-        if (disposed || sameListing(store.getState().dirs.get(dir), result)) continue;
+        if (disposed || sameListing(store.getState().dirs.get(dir), result)) return;
         store.setState((state) => ({ dirs: new Map(state.dirs).set(dir, result) }));
         follow();
-      }
-      listing.delete(dir);
-    })();
-    return job.done;
+      });
+    listing.set(dir, list);
+    return list.run();
   }
   const refreshShown = () => Promise.all([...shown].map(refresh));
 
@@ -141,26 +133,6 @@ export function createFileTree(
     for (const dir of shown) if (changed.has(dir) || parents.has(dir)) void refresh(dir);
   }
 
-  /** 监听就位可能要几秒（macOS 上取决于系统），所以先列一次尽快显示，就位后再补一次中间的变化。 */
-  function watchRoot() {
-    let stopped = false,
-      release: StopFileWatch | undefined;
-    void watcher.watch([{ path: root, recursive: true }], onChange).then(
-      (stop) => {
-        if (stopped) return stop();
-        release = stop;
-        void refreshShown();
-      },
-      (error) => {
-        if (!stopped) logger.warn("[react:tree] watch unavailable", { root, error });
-      },
-    );
-    return () => {
-      stopped = true;
-      release?.();
-    };
-  }
-
   function setExpanded(update: (expanded: Set<string>) => void) {
     if (disposed) return;
     const expanded = new Set(store.getState().expanded);
@@ -175,7 +147,7 @@ export function createFileTree(
     setVisible(next: boolean) {
       if (disposed || next === !!stopWatching) return;
       if (next) {
-        stopWatching = watchRoot();
+        stopWatching = followFiles(watcher, [{ path: root, recursive: true }], onChange);
         follow();
       } else {
         stopWatching?.();
@@ -197,7 +169,7 @@ export function createFileTree(
         parents.unshift(dir);
       setExpanded((expanded) => parents.forEach((dir) => expanded.add(dir)));
       for (const dir of [root, ...parents])
-        if (!store.getState().dirs.has(dir)) await listing.get(dir)?.done;
+        if (!store.getState().dirs.has(dir)) await listing.get(dir)?.pending();
     },
     async refreshAll() {
       await refreshShown();

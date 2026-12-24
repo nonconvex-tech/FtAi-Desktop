@@ -30,11 +30,7 @@ import {
 } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
 import type { PanelTab } from "@/stores/react/panels";
-import type {
-  ReviewController,
-  ReviewEntry,
-  ReviewContents,
-} from "@/stores/react/workbench";
+import type { Review, ReviewEntry, ReviewFile, ReviewState } from "@/stores/react/review";
 import { useApplication } from "@/composables/react/useApplication";
 import { useShell } from "@/composables/react/useShell";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
@@ -58,7 +54,6 @@ import {
   reviewStatusCode,
   reviewStatusTone,
 } from "@/lib/review-tree";
-import type { GitFileVersions } from "@/services/git.service";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { Notice } from "../ui/Notice";
@@ -98,38 +93,30 @@ import { LoadMoreSentinel } from "./LoadMoreSentinel";
 import { ReviewTree, StatusCode } from "./ReviewTree";
 import { ExpandChevron, TreeRow } from "./TreeRow";
 
-const EMPTY_STATS = new Map<string, { added: number; removed: number }>();
+const EMPTY_FILES: ReadonlyMap<string, ReviewFile> = new Map();
 
-const empty = createStore(() => ({
-  entries: [] as ReviewEntry[],
+const empty = createStore<ReviewState>(() => ({
+  entries: [],
   total: 0,
-  treeEntries: [] as ReviewEntry[],
-  treeNext: null as number | null,
-  treeLoading: false,
-  nextOffset: null as number | null,
+  complete: true,
+  files: EMPTY_FILES,
   loading: false,
   error: "",
-  notice: "",
+  availability: null,
   emptyReason: "",
   repoRoot: "",
-  availability: null as
-    | import("@/services/git.service").GitWorkspaceAvailability
-    | null,
-  references: null as
-    | import("@/services/git.service").GitComparisonOptions
-    | null,
-  contents: new Map<string, ReviewContents>(),
-  stats: EMPTY_STATS,
-  pending: new Set<string>(),
-  contentErrors: new Map<string, string>(),
-  busy: false,
   branch: "",
   resolvedReference: "",
+  references: null,
+  busy: false,
+  outcome: null,
 }));
 
 const EMPTY_DRAFT_COMMENTS: readonly never[] = [];
 // 顶栏「快速跳转」最多列出的文件数。
 const QUICK_JUMP_LIMIT = 12;
+/** 文件卡片滚到底再接着画的个数。 */
+const RENDER_STEP = 20;
 /** ChangeViewOptions 中可开关的布尔选项。 */
 type BooleanOption = {
   [K in keyof ChangeViewOptions]: ChangeViewOptions[K] extends boolean
@@ -251,7 +238,7 @@ export const ReviewPanel = memo(function ReviewPanel({
         branch: saved?.branch,
       };
     }),
-    [controller, setController] = useState<ReviewController | null>(null),
+    [controller, setController] = useState<Review | null>(null),
     [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set()),
     [viewed, setViewed] = useState<ReadonlySet<string>>(new Set()),
     [treeSelected, setTreeSelected] = useState<string>(),
@@ -264,6 +251,7 @@ export const ReviewPanel = memo(function ReviewPanel({
     ),
     [observerReady, setObserverReady] = useState(false),
     [forcedPath, setForcedPath] = useState<string | null>(null),
+    [shown, setShown] = useState(RENDER_STEP),
     [discard, setDiscard] = useState<ReviewEntry | null>(null),
     [referenceStatus, setReferenceStatus] = useState({
       loading: false,
@@ -314,8 +302,8 @@ export const ReviewPanel = memo(function ReviewPanel({
       showWhitespace: options.showWhitespace,
     });
     setController(value);
-    if (scope === "lastTurn") void value.refresh();
-    else if (visibleRef.current) void loadReferences(value);
+    setShown(RENDER_STEP);
+    if (scope !== "lastTurn" && visibleRef.current) void loadReferences(value);
     return () => value.dispose();
   }, [
     workbench,
@@ -329,10 +317,8 @@ export const ReviewPanel = memo(function ReviewPanel({
   ]);
   useEffect(() => {
     if (!controller) return;
-    void controller.setVisible(visible);
-    return () => {
-      void controller.setVisible(false);
-    };
+    controller.setVisible(visible);
+    return () => controller.setVisible(false);
   }, [controller, visible]);
   useEffect(() => {
     if (tab.turnId) setSelection((value) => ({ ...value, scope: "lastTurn" }));
@@ -347,17 +333,14 @@ export const ReviewPanel = memo(function ReviewPanel({
       useShallow((s) => ({
         entries: s.entries,
         total: s.total,
-        treeEntries: s.treeEntries,
-        treeNext: s.treeNext,
-        treeLoading: s.treeLoading,
-        nextOffset: s.nextOffset,
+        complete: s.complete,
+        files: lastTurn ? EMPTY_FILES : s.files,
         loading: s.loading,
         error: s.error,
-        notice: s.notice,
+        outcome: s.outcome,
         emptyReason: s.emptyReason,
         availability: s.availability,
         references: s.references,
-        stats: lastTurn ? EMPTY_STATS : s.stats,
         busy: s.busy,
         branch: s.branch,
         resolvedReference: s.resolvedReference,
@@ -412,13 +395,12 @@ export const ReviewPanel = memo(function ReviewPanel({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [visible, findOpen]);
 
-  const statsByPath = state.stats;
   const statsFor = useCallback(
     (entry: ReviewEntry) =>
       lastTurn
         ? { added: entry.added ?? 0, removed: entry.removed ?? 0 }
-        : statsByPath.get(entry.path) ?? { added: 0, removed: 0 },
-    [lastTurn, statsByPath],
+        : state.files.get(entry.path) ?? { added: 0, removed: 0 },
+    [lastTurn, state.files],
   );
   const stats = useMemo(
     () =>
@@ -437,8 +419,7 @@ export const ReviewPanel = memo(function ReviewPanel({
     let added = 0,
       modified = 0,
       deleted = 0;
-    const list = state.treeEntries.length ? state.treeEntries : entries;
-    for (const entry of list) {
+    for (const entry of entries) {
       const code = reviewStatusCode(entry.code);
       if (isAdditionCode(code)) added += 1;
       else if (code === "D") deleted += 1;
@@ -451,16 +432,16 @@ export const ReviewPanel = memo(function ReviewPanel({
         ["D", deleted],
       ] as const
     ).filter(([, value]) => value > 0);
-  }, [state.treeEntries, entries]);
+  }, [entries]);
 
   // 搜索过滤：输入关键词时保留路径或已加载 diff 内容命中的文件。
   const filteredEntries = useMemo(() => {
     const q = findQuery.trim().toLocaleLowerCase();
     if (!q) return entries;
-    const contents = controller?.store.getState().contents;
+    const files = controller?.store.getState().files;
     return entries.filter((entry) => {
       if (entry.path.toLocaleLowerCase().includes(q)) return true;
-      const diff = contents?.get(entry.path)?.diff;
+      const diff = files?.get(entry.path)?.contents?.diff;
       return diff ? diff.toLocaleLowerCase().includes(q) : true;
     });
   }, [entries, findQuery, controller]);
@@ -480,6 +461,12 @@ export const ReviewPanel = memo(function ReviewPanel({
     }
     return { primaryEntries: primary, auxiliaryEntries: auxiliary };
   }, [filteredEntries, options.separateGenerated]);
+  // 画到第几个只是界面的事，列表刷新不影响它
+  const ordered = useMemo(
+      () => (auxiliaryOpen ? [...primaryEntries, ...auxiliaryEntries] : primaryEntries),
+      [primaryEntries, auxiliaryEntries, auxiliaryOpen],
+    ),
+    rendered = useMemo(() => ordered.slice(0, shown), [ordered, shown]);
 
   const shouldMountEntry = useCallback(
     (path: string, index: number) =>
@@ -493,16 +480,6 @@ export const ReviewPanel = memo(function ReviewPanel({
   const turnKey =
     lastTurn && summary ? `${summary.sessionId}:${summary.seq}` : "";
   useEffect(() => setCollapsed(new Set()), [turnKey]);
-
-  useEffect(() => {
-    if (!controller || !visible) return;
-    for (let index = 0; index < entries.length; index += 1) {
-      const entry = entries[index]!;
-      if (!collapsed.has(entry.path) && shouldMountEntry(entry.path, index)) {
-        void controller.load(entry);
-      }
-    }
-  }, [controller, entries, collapsed, visible, shouldMountEntry]);
 
   useEffect(() => {
     if (!visible) return;
@@ -522,7 +499,7 @@ export const ReviewPanel = memo(function ReviewPanel({
         setObserverReady(true);
         setInViewportPaths((prev) => {
           let next: Set<string> | null = null;
-          const loadedContents = controller?.store.getState().contents;
+          const loaded = controller?.store.getState().files;
           for (const rec of records) {
             const el = rec.target as HTMLElement;
             const path = el.dataset.reviewPath;
@@ -535,7 +512,7 @@ export const ReviewPanel = memo(function ReviewPanel({
             } else if (prev.has(path)) {
               if (el.contains(document.activeElement)) continue;
               const body = el.querySelector<HTMLElement>("[data-review-body]");
-              if (body && body.offsetHeight > 0 && loadedContents?.has(path)) {
+              if (body && body.offsetHeight > 0 && loaded?.get(path)?.contents) {
                 cardHeightsRef.current.set(path, body.offsetHeight);
               }
               next ??= new Set(prev);
@@ -550,7 +527,7 @@ export const ReviewPanel = memo(function ReviewPanel({
     const cards = root.querySelectorAll<HTMLElement>("[data-review-path]");
     for (const card of cards) observer.observe(card);
     return () => observer.disconnect();
-  }, [visible, scope, entries, controller, state.availability?.available]);
+  }, [visible, scope, rendered, controller, state.availability?.available]);
 
   const focusRequest = useRef<{ path: string; fromTree: boolean } | null>(null),
     [focusSeq, setFocusSeq] = useState(0);
@@ -577,14 +554,15 @@ export const ReviewPanel = memo(function ReviewPanel({
         controller.absolute(entry.path) === request.path,
     );
     if (!target) {
-      if (state.nextOffset !== null) void controller.refresh(true);
+      if (!state.complete) void controller.more();
       else focusRequest.current = null;
       return;
     }
+    if (auxiliaryEntries.includes(target) && !auxiliaryOpen) return setAuxiliaryOpen(true);
+    const index = ordered.indexOf(target);
+    // 还没画到它：先画出来，下一轮再定位
+    if (index >= shown) return setShown(index + 1);
     focusRequest.current = null;
-    if (options.separateGenerated && isAuxiliaryChangePath(target.path)) {
-      setAuxiliaryOpen(true);
-    }
     setCollapsed((value) => {
       if (!request.fromTree && lastTurn)
         return new Set(
@@ -605,8 +583,11 @@ export const ReviewPanel = memo(function ReviewPanel({
     scope,
     summary,
     state.loading,
-    state.nextOffset,
-    options.separateGenerated,
+    state.complete,
+    auxiliaryEntries,
+    auxiliaryOpen,
+    ordered,
+    shown,
   ]);
 
   function alignToTop(path: string, behavior: ScrollBehavior) {
@@ -624,7 +605,7 @@ export const ReviewPanel = memo(function ReviewPanel({
   }
   async function reveal(entry: ReviewEntry, fromTree: boolean) {
     setForcedPath(entry.path);
-    if (fromTree && !lastTurn) await controller?.load(entry);
+    if (fromTree && !lastTurn) await controller?.load(entry.path);
     await new Promise((resolve) => requestAnimationFrame(resolve));
     if (!fromTree) {
       scrollEl.current
@@ -652,11 +633,11 @@ export const ReviewPanel = memo(function ReviewPanel({
   );
   const treeEntries = useMemo(
     () =>
-      state.treeEntries.map((entry) => ({
+      entries.map((entry) => ({
         path: absolutePath(entry.path),
         code: reviewStatusCode(entry.code),
       })),
-    [state.treeEntries, absolutePath],
+    [entries, absolutePath],
   );
 
   function changeScope(
@@ -673,6 +654,7 @@ export const ReviewPanel = memo(function ReviewPanel({
     setViewed(new Set());
     setTreeSelected(undefined);
     setForcedPath(null);
+    setShown(RENDER_STEP);
     setObserverReady(false);
     setInViewportPaths(new Set());
     cardHeightsRef.current.clear();
@@ -703,7 +685,7 @@ export const ReviewPanel = memo(function ReviewPanel({
   }
 
   function mutate(
-    action: Parameters<ReviewController["mutate"]>[0],
+    action: Parameters<Review["mutate"]>[0],
     entry?: ReviewEntry,
   ) {
     void controller?.mutate(action, entry);
@@ -857,10 +839,7 @@ export const ReviewPanel = memo(function ReviewPanel({
     focusRequest.current = { path, fromTree: true };
     setFocusSeq((value) => value + 1);
   }, []);
-  const onTreeLoadMore = useCallback(
-    () => controller?.loadTree(true),
-    [controller],
-  );
+  const onTreeLoadMore = useCallback(() => controller?.more(), [controller]);
 
   function fileSection(entry: ReviewEntry, index: number) {
     const expanded = !collapsed.has(entry.path),
@@ -1004,7 +983,7 @@ export const ReviewPanel = memo(function ReviewPanel({
           <div data-review-body className="min-h-0 overflow-hidden">
             {expanded ? (
               shouldMountBody ? (
-                <ReviewFile
+                <ReviewFileBody
                   entry={entry}
                   controller={controller}
                   ownerId={tab.ownerId}
@@ -1025,7 +1004,7 @@ export const ReviewPanel = memo(function ReviewPanel({
   function renderEntriesList() {
     return (
       <>
-        {primaryEntries.map(fileSection)}
+        {rendered.slice(0, primaryEntries.length).map(fileSection)}
         {auxiliaryEntries.length > 0 && (
           <div className="border-t border-border/50">
             <button
@@ -1041,10 +1020,25 @@ export const ReviewPanel = memo(function ReviewPanel({
               </span>
             </button>
             {auxiliaryOpen &&
-              auxiliaryEntries.map((entry, idx) =>
-                fileSection(entry, primaryEntries.length + idx),
-              )}
+              rendered
+                .slice(primaryEntries.length)
+                .map((entry, idx) => fileSection(entry, primaryEntries.length + idx))}
           </div>
+        )}
+        {(rendered.length < ordered.length || !state.complete) && (
+          <LoadMoreSentinel
+            // 画出或读到一批后仍在可视范围内时，重新观察才会接着来
+            key={`${rendered.length}/${entries.length}`}
+            root={scrollEl}
+            loading={rendered.length >= ordered.length}
+            label={t("changes.git.loading")}
+            canLoadMore={() => true}
+            onLoadMore={() =>
+              rendered.length < ordered.length
+                ? setShown(rendered.length + RENDER_STEP)
+                : controller?.more()
+            }
+          />
         )}
       </>
     );
@@ -1059,14 +1053,6 @@ export const ReviewPanel = memo(function ReviewPanel({
       {summary ? (
         <section className="pb-2">
           {renderEntriesList()}
-          {state.nextOffset !== null && (
-            <LoadMoreSentinel
-              root={scrollEl}
-              className="h-px w-full"
-              canLoadMore={() => state.nextOffset !== null && !state.loading}
-              onLoadMore={() => controller?.refresh(true)}
-            />
-          )}
         </section>
       ) : (
         <EmptyState
@@ -1084,8 +1070,12 @@ export const ReviewPanel = memo(function ReviewPanel({
       {state.error ? (
         <Notice tone="danger" title={state.error} className="mx-2 mt-2" />
       ) : (
-        state.notice && (
-          <Notice tone="success" title={state.notice} className="mx-2 mt-2" />
+        state.outcome && (
+          <Notice
+            tone={state.outcome.ok ? "success" : "danger"}
+            title={state.outcome.message}
+            className="mx-2 mt-2"
+          />
         )
       )}
       {state.loading && !state.availability ? (
@@ -1129,20 +1119,7 @@ export const ReviewPanel = memo(function ReviewPanel({
             className="min-h-0 flex-1 overflow-y-auto"
           >
             {filteredEntries.length ? (
-              <section>
-                {renderEntriesList()}
-                {state.nextOffset !== null && (
-                  <LoadMoreSentinel
-                    root={scrollEl}
-                    loading={state.loading}
-                    label={t("changes.git.loading")}
-                    canLoadMore={() =>
-                      state.nextOffset !== null && !state.loading
-                    }
-                    onLoadMore={() => controller?.refresh(true)}
-                  />
-                )}
-              </section>
+              <section>{renderEntriesList()}</section>
             ) : (
               <EmptyState
                 fill
@@ -1165,9 +1142,7 @@ export const ReviewPanel = memo(function ReviewPanel({
     </>
   );
 
-  const quickJumpList = (
-    state.treeEntries.length ? state.treeEntries : entries
-  ).slice(0, QUICK_JUMP_LIMIT);
+  const quickJumpList = entries.slice(0, QUICK_JUMP_LIMIT);
 
   const treeCwd = lastTurn ? summary?.cwd ?? current.cwd : current.cwd;
   const treeSlot = current.cwd ? (
@@ -1180,11 +1155,8 @@ export const ReviewPanel = memo(function ReviewPanel({
       groupByFolder={options.groupByFolder}
       separateGenerated={options.separateGenerated}
       entries={treeEntries}
-      hasMore={state.treeNext !== null}
-      loading={
-        !lastTurn &&
-        (state.treeLoading || (state.loading && !state.treeEntries.length))
-      }
+      hasMore={!state.complete}
+      loading={!lastTurn && state.loading}
       selectedPath={treeSelected}
       onCollapse={onTreeCollapse}
       onSelect={onTreeSelect}
@@ -1744,18 +1716,7 @@ function HoverAction({
   );
 }
 
-function versionPreview(versions?: GitFileVersions) {
-  const side = versions?.new.exists
-    ? versions.new
-    : versions?.old.exists
-      ? versions.old
-      : undefined;
-  return side?.base64 && side.mimeType
-    ? { base64: side.base64, mimeType: side.mimeType }
-    : undefined;
-}
-
-const ReviewFile = memo(function ReviewFile({
+const ReviewFileBody = memo(function ReviewFileBody({
   entry,
   controller,
   ownerId,
@@ -1764,27 +1725,22 @@ const ReviewFile = memo(function ReviewFile({
   searchQuery,
 }: {
   entry: ReviewEntry;
-  controller: ReviewController | null;
+  controller: Review | null;
   ownerId: string;
   visible: boolean;
   options: ChangeViewOptions;
   searchQuery: string;
 }) {
   const { t } = useCoreMessages(),
-    { contents, hasError, errorMessage } = useStore(
-      controller?.store ?? empty,
-      useShallow((s) => ({
-        contents: s.contents.get(entry.path),
-        hasError: s.contentErrors.has(entry.path),
-        errorMessage: s.contentErrors.get(entry.path),
-      })),
-    ),
+    file = useStore(controller?.store ?? empty, (s) => s.files.get(entry.path)),
+    contents = file?.contents,
     context = controller?.context,
     lastTurn = context?.scope === "lastTurn",
-    preview = contents?.preview ?? versionPreview(contents?.versions),
+    preview = contents?.preview,
     // 记录加载失败的预览内容：内容变化后自然不再视为失败。
     [failedPreview, setFailedPreview] = useState<string>(),
     previewFailed = !!preview && failedPreview === preview.base64;
+  useEffect(() => controller?.want(entry.path), [controller, entry.path]);
   const richPreview = options.richPreview && !previewFailed;
   const full = contents?.texts.kind === "text";
   const diffOptions = useMemo(
@@ -1795,7 +1751,7 @@ const ReviewFile = memo(function ReviewFile({
     }),
     [options, richPreview, full],
   );
-  if (hasError)
+  if (file?.error)
     return lastTurn ? (
       <p className="px-3 py-4 text-xs text-muted-foreground">
         {t("changes.diff.unavailable")}
@@ -1803,7 +1759,7 @@ const ReviewFile = memo(function ReviewFile({
     ) : (
       <Notice
         tone="danger"
-        title={errorMessage || t("changes.git.operationFailed")}
+        title={file.error}
         className="mx-2 my-1"
       />
     );
@@ -1851,7 +1807,6 @@ const ReviewFile = memo(function ReviewFile({
       scopeId={scopeId}
       visible={visible}
       options={diffOptions}
-      versions={contents.versions}
       searchQuery={searchQuery}
     />
   );
