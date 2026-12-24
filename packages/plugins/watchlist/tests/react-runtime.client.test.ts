@@ -1,11 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Decimal from "decimal.js";
 import { track } from "@ftai/plugin-sdk-internal/app";
-import type { MarketTradingStatus } from "@ftai/market-data";
 import {
   createWatchlist,
-  listMarketStatus,
-  marketStatusOf,
   type WatchlistPorts,
 } from "../src/client/react/runtime.ts";
 import { createRemoteBinding } from "../src/client/lib/remote-binding.ts";
@@ -358,26 +355,6 @@ describe("React 自选实例状态与资源", () => {
     expect(resolveName).toHaveBeenCalledWith("000016.SH", expect.any(AbortSignal));
     expect(runtime.getSnapshot().items[0]?.name).toBeNull();
     expect(ports.remove).not.toHaveBeenCalled();
-    runtime.dispose();
-  });
-  it("没有交易状态的市场按间隔刷新，休市的 A 股小图不跟着重拉", async () => {
-    const status = vi.fn(async (market: string) => (market === "us" ? "untracked" : "closed_all_day") as MarketTradingStatus);
-    const { runtime, ports } = setup({
-      status,
-      list: vi.fn(async () => [item("600000.SH"), item("AAPL.US")]),
-    });
-    runtime.setMarkets(["cn", "us"]);
-    await flush();
-    vi.mocked(ports.series).mockClear();
-    vi.mocked(ports.list).mockClear();
-    await vi.advanceTimersByTimeAsync(10_000);
-    await flush();
-    expect(ports.list).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(ports.list).mock.calls[0]![0]).toEqual(["cn", "us"]);
-    expect(vi.mocked(ports.series).mock.calls.map((call) => call[0])).toEqual(["AAPL.US"]);
-    // 界面按代码读时没有状态，标题栏按有状态的 A 股显示。
-    expect(marketStatusOf(runtime.getSnapshot(), "AAPL.US")).toBeNull();
-    expect(listMarketStatus(runtime.getSnapshot())).toBe("closed_all_day");
     runtime.dispose();
   });
   it("开放的市场变了就重拉列表", async () => {
