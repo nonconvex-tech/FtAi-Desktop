@@ -8,7 +8,8 @@ import { createSending } from '@/stores/react/sending'
 import { chatTurnId, type ChatStreamEvent, type SessionQueue } from '@/services/chat.service'
 import { messageBlocked } from '@/lib/chat-error'
 import { applicationFixture, channel, deferred, hostSession } from './helpers/react-application'
-import type { SessionWorktree } from '@/types'
+import { mergeHistory } from '@/stores/react/chat-messages'
+import type { ChatGoal, SessionWorktree } from '@/types'
 import type { AppLocale } from '@/i18n/locale'
 import { subscriptionFixture } from './helpers/subscription-provider'
 
@@ -17,6 +18,7 @@ const disposers: (() => void)[] = []
 afterEach(() => { disposers.splice(0).forEach(dispose => dispose()); vi.restoreAllMocks() })
 const models = { providers: [{ name: 'p', displayName: 'P', models: [{ id: 'm', name: 'M', reasoningEfforts: ['high' as const] }, { id: 'next', name: 'Next', reasoningEfforts: [] }] }], defaultSelection: { providerName: 'p', model: 'm' } }
 const created = { status: 'created' as const, worktreeId: 'tree', worktreePath: '/repo/tree', branch: 'task', baseBranch: 'main', projectPath: '/repo', copiedPaths: [], copyFailures: [] }
+const chatGoal = (id: string): ChatGoal => ({ id, revision: 1, objective: 'objective', phase: 'active', roundsStarted: 0, maxRounds: 1, armed: true })
 const tree: SessionWorktree = { id: 'tree', path: '/repo/tree', branch: 'task', baseBranch: 'main', projectPath: '/repo', createdAt: 1 }
 async function fixture() {
   const f = applicationFixture(), queues = new Map<string, ReturnType<typeof channel<[SessionQueue]>>>()
@@ -497,7 +499,7 @@ it('队列先报告宿主运行、running 通知尚未到达时，停止先接�
 
 
 it('Goal 创建期间防重、冻结配置，宿主接受前不清草稿；迟到确认只清原正文并保留附件', async () => {
-  const f = await fixture(), create = deferred<void>(), write = deferred<void>()
+  const f = await fixture(), create = deferred<ChatGoal>(), write = deferred<void>()
   f.services.session.setWebSearchEnabled.mockReturnValueOnce(write.promise)
   const writing = f.workspace.setWebSearch('a', false)
   f.composer.setText('a', 'objective'); f.composer.setGoal('a', true)
@@ -508,10 +510,30 @@ it('Goal 创建期间防重、冻结配置，宿主接受前不清草稿；迟�
   await vi.waitFor(() => expect(f.services.goal.create).toHaveBeenCalledTimes(1))
   expect(f.workspace.messages.get('a')).toEqual([expect.objectContaining({ role: 'system', systemNote: { kind: 'goalPrompt' }, content: 'objective' })])
   expect(f.workspace.drafts.get('a').draft).toBe('objective')
-  f.composer.setText('a', 'later'); f.workspace.selectSession('b'); create.resolve(); expect(await started).toBe(true)
+  f.composer.setText('a', 'later'); f.workspace.selectSession('b'); create.resolve(chatGoal('goal-a')); expect(await started).toBe(true)
   expect(f.services.goal.create).toHaveBeenCalledWith(expect.objectContaining({ objective: 'objective', model: 'm', sessionId: 'a' }))
   expect(f.workspace.drafts.get('a').draft).toBe('later'); expect(f.workspace.drafts.get('a').draftGoal).toBeUndefined()
   expect(f.services.chat.streamMessage).not.toHaveBeenCalled(); expect(f.clearCancelled).toHaveBeenCalledWith('a')
+})
+
+it('Goal 提示记下宿主的 Goal id，重读历史认得出是同一条；创建期间已读到历史时只留一条', async () => {
+  const f = await fixture(), prompt = { sessionId: 'a', role: 'system' as const, content: 'objective', systemNote: { kind: 'goalPrompt' as const }, createdAt: 1, status: 'done' as const, id: 'goal:1', backendItemId: 'goal-a' }
+  f.composer.setText('a', 'objective'); f.composer.setGoal('a', true)
+  f.services.goal.create.mockResolvedValueOnce(chatGoal('goal-a'))
+  expect(await f.composer.requestSubmit('a')).toBe(true)
+  const live = f.workspace.messages.get('a')
+  expect(live).toEqual([expect.objectContaining({ systemNote: { kind: 'goalPrompt' }, backendItemId: 'goal-a' })])
+  expect(mergeHistory([prompt], live)).toEqual(live)
+
+  const create = deferred<ChatGoal>()
+  f.workspace.updateMessages('a', () => [])
+  f.composer.setText('a', 'objective'); f.composer.setGoal('a', true)
+  f.services.goal.create.mockReturnValueOnce(create.promise)
+  const started = f.composer.requestSubmit('a')
+  await vi.waitFor(() => expect(f.services.goal.create).toHaveBeenCalledTimes(2))
+  f.workspace.updateMessages('a', current => mergeHistory([prompt], current))
+  create.resolve(chatGoal('goal-a')); expect(await started).toBe(true)
+  expect(f.workspace.messages.get('a')).toEqual([prompt])
 })
 
 it('Goal 创建失败撤下目标记录保留草稿，不重试；运行中拒绝 Goal 但 App 仍按普通跟进提交', async () => {

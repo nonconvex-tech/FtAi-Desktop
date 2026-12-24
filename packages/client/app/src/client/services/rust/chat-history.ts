@@ -19,7 +19,7 @@
  */
 import type { AskUserQuestionAnswer, ContentBlock, SessionEvent } from "./session-events";
 import type { ChatBlock, Message, TurnUsage } from "@/types";
-import { chatTurnId, referenceSourceMessage } from "@/services/chat.service";
+import { chatTurnId, compactionTurnId, referenceSourceMessage } from "@/services/chat.service";
 import { failureError } from "@/lib/chat-error";
 import { markMessageInterrupted } from "@/lib/chat-interruption";
 import { appendHandback, appendSubAgent, appendSubAgentNote, appendTerminalError, appendText, applyToolLifecycle, finalizeAssistantMessage, setReasoning } from "@/lib/chat-stream-blocks";
@@ -170,6 +170,8 @@ function compactionMessage(sessionId: string, event: SessionEvent<"compaction/en
     status: item.status === "failed" ? "error" : "done",
     ...(item.status === "failed" ? { error: compactionError(event) } : {}),
     operation: "compaction",
+    // 插件发起的压缩没有命令，实时也不单独显示，用压缩自己的 id
+    turnId: compactionTurnId(sessionId, event.data.sourceCommandId ?? event.data.compactionId),
   };
 }
 
@@ -400,6 +402,7 @@ export function messagesFromSessionEvents(sessionId: string, cwd: string, events
         if (change?.operation === "create" && change.goal !== undefined && turn === undefined) {
           messages.push({
             id: `goal:${String(event.seq)}`,
+            backendItemId: change.goal.id,
             sessionId,
             role: "system",
             content: change.goal.objective,

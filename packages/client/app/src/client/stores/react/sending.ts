@@ -5,6 +5,7 @@ import type { ChatService, ChatMessageRequest, ChatStreamEvent } from '@/service
 import type { GoalService } from '@/services/goal.service'
 import type { ComposerSnapshot } from './composer'
 import { modelsOn, type ReactWorkspace } from './workspace'
+import { editMessage } from './chat-messages'
 import type { createComposer } from './composer'
 import type { createChat } from './chat'
 import { createSendWorktree, type SendWorktreeService } from './send-worktree'
@@ -330,12 +331,18 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
       // 宿主可在 create 回包前开始运行，先放目标记录，随后所有轮次仍只由 chat 跟随。
       workspace.updateMessages(id, messages => [...messages, { id: promptId, sessionId: id, role: 'system', content: snapshot.payload.content.trim(),
         systemNote: { kind: 'goalPrompt' }, createdAt: Date.now(), status: 'done' }])
-      await services.goal.create({ sessionId: id, projectId: target.projectId, objective: snapshot.payload.content.trim(),
+      const goal = await services.goal.create({ sessionId: id, projectId: target.projectId, objective: snapshot.payload.content.trim(),
         providerName: snapshot.config.providerName, model: snapshot.config.model,
         effort: supportedEffort(model(snapshot), snapshot.config.reasoningEffort === 'default' ? undefined : snapshot.config.reasoningEffort),
         permissionMode: target.permissionMode ?? 'autoReview', cwd: cwd.isProjectWorkspace ? cwd.cwd : undefined })
       accepted = true
-      if (!disposed) composer.acceptGoal(snapshot)
+      // 记下宿主的 Goal id，之后重读历史认得出是同一条；创建期间历史可能已经读到它，这时留历史里的那条。
+      if (!disposed) {
+        workspace.updateMessages(id, messages => messages.some(message => message.backendItemId === goal.id)
+          ? messages.filter(message => message.id !== promptId)
+          : editMessage(messages, promptId, message => { message.backendItemId = goal.id }))
+        composer.acceptGoal(snapshot)
+      }
       return !disposed
     } catch (error) { patch(id, { error: chatErrorOf(error) }); logger.warn('[react:send] goal creation failed', { sessionId: id, error }); return false }
     finally {

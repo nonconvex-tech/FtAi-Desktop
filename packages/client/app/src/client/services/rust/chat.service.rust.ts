@@ -6,7 +6,7 @@
  * 记住与浏览器的授权范围经各自的服务交给宿主。
  */
 import type { InvocableSkill } from "@/types/host/skills";
-import { turnOfTurnId, type ChatApprovalRequest, type ChatInteractionRequest, type ChatMessageRequest, type ChatService, type ChatStreamEvent, type ChatStreamOptions } from "@/services/chat.service";
+import { compactionTurnId, turnOfTurnId, type ChatApprovalRequest, type ChatInteractionRequest, type ChatMessageRequest, type ChatService, type ChatStreamEvent, type ChatStreamOptions } from "@/services/chat.service";
 import type { ChatAttachment, Session } from "@/types";
 import { getEffectiveLocale, translate } from "@/i18n";
 import { getApprovalCardProvider } from "@/lib/approval-cards-registry";
@@ -365,7 +365,7 @@ async function* compactRun(sessionId: string, stream: RunStream, instructions?: 
     const event = item.event;
     if (event.type === "command/run" && event.data.name === "compact" && commandId === undefined) {
       commandId = event.data.commandId;
-      queue.push({ event: { type: "turn-started", turnId: `${sessionId}:compact:${commandId}`, operation: "compaction" } });
+      queue.push({ event: { type: "turn-started", turnId: compactionTurnId(sessionId, commandId), operation: "compaction" } });
     } else if (event.type === "compaction/start" && event.data.sourceCommandId === commandId && commandId !== undefined) {
       queue.push({ event: { type: "tool-lifecycle", event: { stage: "started", item: compactionItem(event) } } });
     } else if (event.type === "compaction/end" && event.data.sourceCommandId === commandId && commandId !== undefined) {
@@ -377,7 +377,7 @@ async function* compactRun(sessionId: string, stream: RunStream, instructions?: 
       else if (event.data.kind === "error") queue.push({ event: { type: "error", error: compactionError(event) } });
       // 没有可压缩的历史时命令也算成功，但没有压缩事件
       else if (!compacted) queue.push({ event: { type: "error", error: knownError("chat.compaction.nothingToCompact") } });
-      else queue.push({ event: { type: "done", messageId: `${sessionId}:compact:${commandId}` } });
+      else queue.push({ event: { type: "done", messageId: compactionTurnId(sessionId, commandId) } });
       queue.close();
     }
   }, follow.signal).catch((error: unknown) => {

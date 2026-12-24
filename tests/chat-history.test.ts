@@ -5,7 +5,7 @@ import type { SessionEvent } from "@/services/rust/session-events";
 import { createStockCardSnapshot } from "@/services/stock-quote.service";
 import type { Message } from "@/types";
 import { RunTranslator } from "@/services/rust/chat-events";
-import { chatTurnId } from "@/services/chat.service";
+import { chatTurnId, compactionTurnId } from "@/services/chat.service";
 import { messagesFromSessionEvents } from "@/services/rust/chat-history";
 import { mergeRestoredHistory } from "@/stores/session-history";
 import { appendText, applyToolLifecycle, setReasoning } from "@/lib/chat-stream-blocks";
@@ -466,5 +466,40 @@ describe("还原的历史与内存里的消息合并", () => {
   it("内存里没有消息时直接用还原的历史", () => {
     const history = [message("h-1", "t1")];
     expect(mergeRestoredHistory(history, [])).toBe(history);
+  });
+
+  it("反复重读历史，手动压缩与 Goal 提示都不重复、不换位置", () => {
+    const history = messagesFromSessionEvents(SESSION, "/w", [
+      event("goal/change", { kind: "goal/change", version: 1, operation: "create", goal: { id: "goal-a", objective: "把测试跑通" }, roundsStarted: 0 }),
+      turnStart(1),
+      user("一"),
+      assistant(1, [{ type: "text", text: "答一" }]),
+      turnEnd(1, { kind: "completed" }),
+      event("compaction/start", { compactionId: "k1", sourceCommandId: "cmd-1", turn: null }),
+      event("compaction/end", { compactionId: "k1", sourceCommandId: "cmd-1", turn: null }),
+      // 插件发起的压缩没有命令
+      event("compaction/end", { compactionId: "k2", turn: null }),
+      turnStart(2),
+      user("二"),
+      assistant(2, [{ type: "text", text: "答二" }]),
+      turnEnd(2, { kind: "completed" }),
+    ]);
+    const once = mergeRestoredHistory(structuredClone(history), history);
+    expect(mergeRestoredHistory(structuredClone(history), once)).toEqual(history);
+  });
+
+  it("实时压缩过的对话重读历史时，那次压缩只留内存里的一条", () => {
+    const history = messagesFromSessionEvents(SESSION, "/w", [
+      event("compaction/start", { compactionId: "k1", sourceCommandId: "cmd-1", turn: null }),
+      event("compaction/end", { compactionId: "k1", sourceCommandId: "cmd-1", turn: null }),
+    ]);
+    const live = message("m-live", compactionTurnId(SESSION, "cmd-1"));
+    expect(mergeRestoredHistory(history, [live])).toEqual([live]);
+  });
+
+  it("顺序以宿主为准：内存里没有的轮次按历史的位置插入，只在内存里的留在原来的两条之间", () => {
+    const history = [message("h-1", "t1"), message("h-2", "t2"), message("h-3", "t3"), message("h-4", "t4")];
+    const current = [message("m-1", "t1"), message("note"), message("m-3", "t3"), message("sending")];
+    expect(mergeRestoredHistory(history, current).map((item) => item.id)).toEqual(["m-1", "h-2", "note", "m-3", "h-4", "sending"]);
   });
 });
