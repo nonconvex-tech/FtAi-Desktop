@@ -392,7 +392,7 @@ function ReviewView({
       ownerId={tab.ownerId}
       visible={visible}
       options={options}
-      searchQuery={findOpen ? findQuery : ""}
+      searchQuery={findOpen ? findQuery.trim() : ""}
       auxiliaryOpen={auxiliaryOpen}
       onAuxiliaryOpenChange={setAuxiliaryOpen}
       onDiscard={setDiscard}
@@ -717,7 +717,8 @@ function ReviewView({
               className="w-56"
             >
               {optionItem("sideBySide", t("changes.options.sideBySide"))}
-              {optionItem("wordWrap", t("changes.options.wordWrap"))}
+              {/* 双栏始终换行，没有这一项可选 */}
+              {!options.sideBySide && optionItem("wordWrap", t("changes.options.wordWrap"))}
               {/* 菜单文案是「隐藏空白」，与选项值 showWhitespace 相反。 */}
               {optionItem(
                 "showWhitespace",

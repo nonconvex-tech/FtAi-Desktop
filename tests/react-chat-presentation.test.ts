@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { messageLayout, presentMessages, formatDuration, conversationTurns, turnPreview } from '@/composables/react/chat-presentation'
 import { markdownPlainText } from '@/lib/markdown-plain-text'
-import { wordSegments, mergeSegments } from '@/composables/react/diff'
+import { markHits, mergeSegments, wordSegments } from '@/composables/react/diff'
 import { parseUnifiedDiff, createFullFileDiff } from '@/lib/change-display'
 import type { ChatBlock, Message } from '@/types'
 const message = (id: string): Message => ({ id, sessionId: 'a', role: 'assistant', content: '', status: 'streaming', createdAt: 1 })
@@ -84,6 +84,15 @@ it('词级差异和语法 token 合并不丢原始字符或缩进，整行底色
     expect(merged.map(part => part.text).join('')).toBe(row.text)
     expect(merged.some(part => part.changed)).toBe(true); expect(merged[0]?.className).toBe('hljs-keyword')
   }
+})
+it('查找命中按整行找，不分大小写，可以跨过着色的分段，其余文字原样保留', () => {
+  const segments = [{ text: 'const Va', className: 'a' }, { text: 'lue = value', className: 'b' }]
+  expect(markHits(segments, 'value')).toEqual([
+    { text: 'const ', className: 'a', hit: false }, { text: 'Va', className: 'a', hit: true },
+    { text: 'lue', className: 'b', hit: true }, { text: ' = ', className: 'b', hit: false }, { text: 'value', className: 'b', hit: true },
+  ])
+  expect(markHits([{ text: 'aaaa' }], 'aa').map(({ text, hit }) => [text, hit])).toEqual([['aa', true], ['aa', true]])
+  expect(markHits(segments, '').every(({ hit }) => !hit)).toBe(true)
 })
 
 it('消息导航按用户气泡分轮，回复取下一条用户气泡前的最后一条助手消息；没变的轮沿用旧对象', () => {

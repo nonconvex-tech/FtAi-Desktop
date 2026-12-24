@@ -14,6 +14,7 @@ import { IconArrowBackUp, IconCheck, IconCopy, IconPencil } from "@tabler/icons-
 import { cn } from "@/lib/utils";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
+import { useNear } from "@/composables/react/useNear";
 import { useShell } from "@/composables/react/useShell";
 import { isAuxiliaryChangePath, type ChangeViewOptions } from "@/lib/change-view-options";
 import { displayFileName } from "@/lib/path-display";
@@ -21,12 +22,9 @@ import { isAdditionCode, reviewStatusCode, reviewStatusTone } from "@/lib/review
 import { reviewStat, type Review, type ReviewEntry } from "@/stores/react/review";
 import { Button } from "../ui/Button";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "../ui/HoverCard";
-import { LoadingRow } from "../ui/LoadingRow";
-import { Notice } from "../ui/Notice";
-import { Placeholder } from "../ui/Placeholder";
-import { DiffContent } from "./DiffContent";
 import { FileTypeIcon } from "./FileTypeIcon";
 import { LoadMoreSentinel } from "./LoadMoreSentinel";
+import { ReviewFileBody } from "./ReviewFileBody";
 import { ExpandChevron } from "./TreeRow";
 
 /** 文件卡片滚到底再接着画的个数。 */
@@ -198,7 +196,7 @@ export const ReviewFiles = memo(function ReviewFiles({
     />
   );
   return (
-    <div ref={scrollEl} data-review-scroll className="min-h-0 flex-1 overflow-y-auto">
+    <div ref={scrollEl} className="min-h-0 flex-1 overflow-y-auto">
       <section className={review.context.scope === "lastTurn" ? "pb-2" : undefined}>
         {rendered.slice(0, primary.length).map(card)}
         {auxiliary.length > 0 && (
@@ -267,30 +265,15 @@ const ReviewFileCard = memo(function ReviewFileCard({
     { t } = useCoreMessages(),
     card = useRef<HTMLDivElement>(null),
     body = useRef<HTMLDivElement>(null),
-    [near, setNear] = useState(false),
-    // 上次画出来的高度，滚远后占位用
-    [height, setHeight] = useState<number>(),
+    { near, height } = useNear(card, {
+      scroller,
+      visible,
+      measure: () =>
+        review.store.getState().files.get(entry.path)?.contents ? body.current!.offsetHeight : 0,
+    }),
     [copied, setCopied] = useState(false),
     copiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(copiedTimer.current), []);
-  useEffect(() => {
-    if (!visible) return;
-    const observer = new IntersectionObserver(
-      (records) => {
-        const { isIntersecting } = records[records.length - 1]!;
-        if (!isIntersecting) {
-          // 焦点还在里面（比如正在写评论），留着
-          if (card.current!.contains(document.activeElement)) return;
-          const drawn = review.store.getState().files.get(entry.path)?.contents;
-          if (drawn && body.current!.offsetHeight) setHeight(body.current!.offsetHeight);
-        }
-        setNear(isIntersecting);
-      },
-      { root: scroller.current, rootMargin: "600px 0px" },
-    );
-    observer.observe(card.current!);
-    return () => observer.disconnect();
-  }, [visible, review, entry.path, scroller]);
   useEffect(() => {
     if (pin && visible) return holdInView(scroller.current!, card.current!, pin.alone, onUnpin);
   }, [pin, visible, scroller, onUnpin]);
@@ -449,6 +432,7 @@ const ReviewFileCard = memo(function ReviewFileCard({
                 entry={entry}
                 review={review}
                 ownerId={ownerId}
+                scroller={scroller}
                 visible={visible}
                 options={options}
                 searchQuery={searchQuery}
@@ -492,93 +476,3 @@ function HoverAction({
     </Button>
   );
 }
-
-const ReviewFileBody = memo(function ReviewFileBody({
-  entry,
-  review,
-  ownerId,
-  visible,
-  options,
-  searchQuery,
-}: {
-  entry: ReviewEntry;
-  review: Review;
-  ownerId: string;
-  visible: boolean;
-  options: ChangeViewOptions;
-  searchQuery: string;
-}) {
-  const { t } = useCoreMessages(),
-    file = useStore(review.store, (s) => s.files.get(entry.path)),
-    contents = file?.contents,
-    preview = contents?.preview,
-    // 记录加载失败的预览内容：内容变化后自然不再视为失败。
-    [failedPreview, setFailedPreview] = useState<string>(),
-    previewFailed = !!preview && failedPreview === preview.base64;
-  useEffect(() => review.want(entry.path), [review, entry.path]);
-  const richPreview = options.richPreview && !previewFailed;
-  const full = contents?.texts.kind === "text";
-  const diffOptions = useMemo(
-    () => ({
-      ...options,
-      richPreview,
-      loadFullFiles: full && options.loadFullFiles,
-    }),
-    [options, richPreview, full],
-  );
-  if (file?.error)
-    return review.context.scope === "lastTurn" ? (
-      <p className="px-3 py-4 text-xs text-muted-foreground">
-        {t("changes.diff.unavailable")}
-      </p>
-    ) : (
-      <Notice
-        tone="danger"
-        title={file.error}
-        className="mx-2 my-1"
-      />
-    );
-  if (!contents)
-    return <LoadingRow label={t("changes.diff.loading")} />;
-  if (richPreview && preview?.mimeType.startsWith("image/"))
-    return (
-      <div className="flex justify-center px-3 py-2">
-        <img
-          src={`data:${preview.mimeType};base64,${preview.base64}`}
-          alt={t("changes.diff.previewAlt", { path: entry.path })}
-          className="max-h-112 max-w-full rounded-md object-contain"
-          onError={() => setFailedPreview(preview.base64)}
-        />
-      </div>
-    );
-  if (richPreview && preview?.mimeType === "application/pdf")
-    return (
-      <div className="px-3 py-2">
-        <object
-          data={`data:application/pdf;base64,${preview.base64}`}
-          type="application/pdf"
-          className="h-96 w-full rounded-md border border-border/50"
-          onError={() => setFailedPreview(preview.base64)}
-        >
-          <Placeholder plain>
-            {t("changes.diff.previewFailed")}
-          </Placeholder>
-        </object>
-      </div>
-    );
-  const fullTexts = contents.texts.kind === "text" ? contents.texts : null;
-  return (
-    <DiffContent
-      path={review.absolute(entry.path)}
-      leftPath={entry.oldPath ? review.absolute(entry.oldPath) : undefined}
-      before={fullTexts?.before ?? null}
-      after={fullTexts?.after ?? null}
-      diff={contents.diff}
-      ownerId={ownerId}
-      scopeId={review.commentScope()}
-      visible={visible}
-      options={diffOptions}
-      searchQuery={searchQuery}
-    />
-  );
-});

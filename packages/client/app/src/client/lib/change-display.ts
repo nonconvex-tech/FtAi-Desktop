@@ -159,6 +159,40 @@ export function collapseUnchangedRows(
   return collapsed;
 }
 
+/** 画出来的一行由几格组成；格子里是 `rows` 的下标，null 表示这一侧没有对应的行。 */
+export type DiffLineCells = readonly (number | null)[];
+
+/**
+ * 差异行怎么排。统一视图一行一格；双栏左旧右新两格，连续的删除与新增逐行对齐，未改动的行两侧都画。
+ * 折叠段与说明行在两种视图里都独占一行。
+ */
+export function layoutDiffLines(
+  rows: readonly ParsedDiffLine[],
+  sideBySide: boolean,
+): DiffLineCells[] {
+  if (!sideBySide) return rows.map((_, index) => [index]);
+  const lines: DiffLineCells[] = [];
+  let removed: number[] = [];
+  let added: number[] = [];
+  const flush = () => {
+    for (let index = 0; index < Math.max(removed.length, added.length); index += 1) {
+      lines.push([removed[index] ?? null, added[index] ?? null]);
+    }
+    removed = [];
+    added = [];
+  };
+  rows.forEach(({ kind }, index) => {
+    if (kind === "remove") removed.push(index);
+    else if (kind === "add") added.push(index);
+    else {
+      flush();
+      lines.push(kind === "context" ? [index, index] : [index]);
+    }
+  });
+  flush();
+  return lines;
+}
+
 /** 新文件的开始：diff 内容行总以 +、-、空格开头，这些前缀不会出现在 hunk 内的内容里。 */
 const FILE_START_PATTERN = /^(diff --git |Index: )/;
 /** 文件头行；只在 hunk 之外识别，hunk 内以 "-- " 或 "++ " 开头的内容行会写成 "--- " 或 "+++ "。 */
