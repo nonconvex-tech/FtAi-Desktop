@@ -156,17 +156,18 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
         patch(id, { preparing: false })
         onAccepted?.()
       } }
-    if (!preserveDraft) composer.clearTransferred(snapshot, false)
+    // 等工作树建好才发的，正文在建之前就已经从输入框拿走，见 submit
+    if (!preserveDraft && prepared === undefined) composer.clearTransferred(snapshot, false)
     onAttempt?.()
     /**
      * 消息没有写进宿主的对话：远程会话的设备在收下之前没连上，或被插件拦下。撤下本机的气泡与助手占位，内容放回输入框，
      * 错误显示在输入框上方（设备连上后不再显示，见 SendControls），由用户决定何时再发。写进对话之后的失败照常显示在对话里。
-     * 被拦下的放不回去时（代发的，或输入框里又写了别的）留着气泡、错误显示在对话里，不能让内容消失。
+     * 代发的内容不进输入框：被拦下时留着气泡、错误显示在对话里，不能让内容消失。
      */
     async function* putBackWhenUnsent(stream: AsyncGenerator<ChatStreamEvent, void, void>) {
       for await (const event of stream) {
         if (event.type === 'error' && !accepted && (isDeviceNotConnected(event.error) || isMessageBlocked(event.error))) {
-          const returned = !preserveDraft && active() && composer.returnTransferred(snapshot)
+          const returned = !preserveDraft && composer.putBack(id, snapshot.payload)
           if (returned || isDeviceNotConnected(event.error)) {
             workspace.updateMessages(id, messages => messages.filter(message => message.id !== assistantId && !(message.role === 'user' && message.clientUserMessageId === clientUserMessageId)))
             chat.forgetPayload(id, clientUserMessageId)
@@ -274,7 +275,7 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
       if (!message) host.clearCancelled(id)
       if (followUp) {
         const clientUserMessageId = genId('m-')
-        chat.rememberPayload(id, clientUserMessageId, snapshot.payload, onSuccess, message ? undefined : () => !disposed && composer.returnTransferred(snapshot))
+        chat.rememberPayload(id, clientUserMessageId, snapshot.payload, onSuccess, message ? undefined : () => composer.putBack(id, snapshot.payload))
         try {
           await workspace.hostWritesSettled(id)
           // 追加请求不带模型，宿主沿用当前轮。等待写入期间改选模型或撤销订阅，不能按新通道消耗旧请求。
@@ -414,11 +415,7 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
           }
         }
         host.clearCancelled(id)
-        return await run(structuredClone(snapshot), true, active, undefined, onSuccess, () => {
-          const session = workspace.getSession(id)
-          if (session && snapshot.payload.editorContent.trim()) workspace.updateLocal(id, { promptHistory: [snapshot.payload.editorContent.trim(), ...(workspace.drafts.get(id).promptHistory ?? [])].slice(0, 50) })
-          onAttempt()
-        }, onAccepted)
+        return await run(structuredClone(snapshot), true, active, undefined, onSuccess, () => { composer.remember(snapshot); onAttempt() }, onAccepted)
       } catch (error) { patch(id, { error: chatErrorOf(error) }); return false }
       finally { if (locks.get(id) === token) { locks.delete(id); patch(id, { preparing: false }) } }
     },

@@ -7,6 +7,7 @@ import { createChat } from '@/stores/react/chat'
 import { createSending } from '@/stores/react/sending'
 import { chatTurnId, type ChatStreamEvent, type SessionQueue } from '@/services/chat.service'
 import { messageBlocked } from '@/lib/chat-error'
+import { createMessageReference } from '@/lib/chat-reference'
 import { applicationFixture, channel, deferred, hostSession } from './helpers/react-application'
 import type { SessionWorktree } from '@/types'
 import type { AppLocale } from '@/i18n/locale'
@@ -339,6 +340,8 @@ it('worktree 只在首发创建，复制失败认领目录；重试只复制并�
   expect(f.services.chat.streamMessage.mock.calls[0]?.[0]).toMatchObject({ clientUserMessageId: messageId, cwd: '/repo/tree', content: 'task' })
   expect(f.workspace.messages.get(id).filter(message => message.role === 'user')).toHaveLength(1)
   expect(f.workspace.getSession(id)?.worktreeCreationFailure).toBeUndefined()
+  // 建工作树之前就记进了输入历史，续发时不再记一遍。
+  expect(f.workspace.drafts.get(id).promptHistory).toEqual(['task'])
 })
 
 it('真实 cwd 缺失时保留草稿并显式恢复；现有 worktree 仅补子目录，不覆盖旧快照', async () => {
@@ -631,7 +634,7 @@ it('远程设备在宿主收下前没连上：撤下气泡、内容放回输入�
   expect(f.workspace.messages.get('a').some(message => message.role === 'user' && message.content === 'hello device')).toBe(true)
 })
 
-it('消息被插件拦下：撤下气泡、内容与附件放回输入框、不再是运行中；输入框里已有新内容时留着气泡，错误显示在对话里', async () => {
+it('消息被插件拦下：撤下气泡、内容与附件放回输入框、不再是运行中；输入框里已有新内容时接在后面', async () => {
   const f = await fixture(), error = messageBlocked(), attachment = { id: 'x', kind: 'file' as const, name: 'a.xlsx', path: '/data/a.xlsx' }
   f.services.chat.streamMessage.mockImplementation(async function* (request) {
     yield { type: 'turn-started', turnId: chatTurnId(request.sessionId, 1), operation: 'turn' }
@@ -653,12 +656,27 @@ it('消息被插件拦下：撤下气泡、内容与附件放回输入框、不�
   const sending = f.composer.requestSubmit('a')
   await vi.waitFor(() => expect(f.workspace.drafts.get('a').draft).toBe(''))
   f.composer.setText('a', 'next thought'); later.resolve(); await sending
-  expect(f.workspace.drafts.get('a').draft).toBe('next thought')
-  expect(f.workspace.messages.get('a').map(message => message.role)).toEqual(['user', 'assistant'])
+  expect(f.workspace.drafts.get('a')).toMatchObject({ draft: 'next thought\nhello plugin', draftAttachments: [{ path: '/data/a.xlsx' }] })
+  expect(f.workspace.messages.get('a')).toEqual([])
+  expect(f.sending.errorInfo('a')).toEqual(error)
   expect(f.chat.store.getState().sessions.get('a')!.running).toBe(false)
 })
 
-it.each([false, true])('排队的消息轮到时被插件拦下：输入框为空就放回，已有新内容（%s）时补成气泡留在对话里', async typing => {
+it('远程设备没连上而输入框里已经写了新内容：文字、附件和引用都接回来，不会跟着气泡一起消失', async () => {
+  const f = await fixture(), later = deferred<void>(), attachment = { id: 'x', kind: 'file' as const, name: 'a.xlsx', path: '/data/a.xlsx' }
+  const gone = { type: 'known' as const, key: 'chat.error.message.deviceNotConnected', code: 'device-not-connected', title: 'chat.error.title.deviceNotConnected' }
+  const quote = createMessageReference({ messageId: 'm', role: 'assistant', content: 'quoted' })
+  f.services.chat.streamMessage.mockImplementationOnce(async function* () { await later.promise; yield { type: 'error', error: gone } satisfies ChatStreamEvent })
+  f.composer.setText('a', 'sent'); f.workspace.updateLocal('a', { draftAttachments: [attachment], draftReferences: [quote] })
+  const sending = f.composer.requestSubmit('a')
+  await vi.waitFor(() => expect(f.workspace.drafts.get('a').draft).toBe(''))
+  f.composer.setText('a', 'typing'); later.resolve(); await sending
+  expect(f.workspace.drafts.get('a')).toMatchObject({ draft: 'typing\nsent', draftAttachments: [{ id: 'x' }], draftReferences: [{ id: quote.id }] })
+  expect(f.workspace.messages.get('a')).toEqual([])
+  expect(f.sending.errorInfo('a')).toEqual(gone)
+})
+
+it.each([false, true])('排队的消息轮到时被插件拦下：放回输入框，已有新内容（%s）时接在后面', async typing => {
   const f = await fixture(), error = messageBlocked(), first = deferred<void>(), blocked = deferred<void>(), turn = (n: number) => chatTurnId('a', n)
   let queued = ''
   f.services.chat.submitFollowUp.mockImplementation(async request => { queued = request.clientUserMessageId })
@@ -681,15 +699,9 @@ it.each([false, true])('排队的消息轮到时被插件拦下：输入框为�
   if (typing) f.composer.setText('a', 'next thought')
   first.resolve(); blocked.resolve(); await sending
   const messages = f.workspace.messages.get('a').map(message => [message.role, message.content])
-  if (typing) {
-    expect(f.workspace.drafts.get('a').draft).toBe('next thought')
-    expect(messages).toEqual([['user', 'first'], ['assistant', 'answer'], ['user', 'queued one'], ['assistant', '']])
-    expect(f.sending.errorInfo('a')).toBeNull()
-  } else {
-    expect(f.workspace.drafts.get('a').draft).toBe('queued one')
-    expect(messages).toEqual([['user', 'first'], ['assistant', 'answer']])
-    expect(f.sending.errorInfo('a')).toEqual(error)
-  }
+  expect(f.workspace.drafts.get('a').draft).toBe(typing ? 'next thought\nqueued one' : 'queued one')
+  expect(messages).toEqual([['user', 'first'], ['assistant', 'answer']])
+  expect(f.sending.errorInfo('a')).toEqual(error)
   expect(f.chat.store.getState().sessions.get('a')!.running).toBe(false)
 })
 

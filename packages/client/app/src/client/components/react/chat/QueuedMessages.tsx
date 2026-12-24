@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import { IconClock } from '@tabler/icons-react'
 import type { Message as ChatMessage } from '@/types'
-import { cloneQueuedMessagePayload, type QueuedMessage } from '@/lib/message-queue'
+import type { QueuedMessage } from '@/lib/message-queue'
 import type { ReactApplication } from '@/stores/react/application'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
@@ -16,25 +16,12 @@ import { STATUS_ICON, STATUS_ROW } from './composer-status'
 const REVEAL = 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
 const EMPTY: readonly QueuedMessage[] = []
 
-/**
- * 撤回：从宿主队列撤下，把整份输入接回输入框并聚焦。输入框已有草稿时接在后面，不覆盖用户正在写的内容。
- * 宿主保存的附件副本（重启后才出现）不能再作为输入框附件发送，接回时去掉并提示重新添加。
- */
+/** 撤回：从宿主队列撤下，接回输入框并聚焦；宿主保存的附件副本接不回来，提示重新添加。 */
 async function withdraw(app: ReactApplication, t: ReturnType<typeof useCoreMessages>['t'], sessionId: string, item: QueuedMessage) {
   if (!(await app.sending.updateQueue(sessionId, item.id, 'remove'))) return
-  const payload = cloneQueuedMessagePayload(item.payload), draft = app.workspace.drafts.get(sessionId)
-  const attachments = payload.attachments.filter((attachment) => !attachment.hostAttachment)
-  // 载荷按正文里每次出现记 Skill，草稿只记一份。
-  const skills = [...(draft.draftSkills ?? []), ...payload.skills]
-  app.workspace.updateLocal(sessionId, {
-    draft: draft.draft?.trim() ? `${draft.draft}\n${payload.editorContent}` : payload.editorContent,
-    draftAttachments: [...(draft.draftAttachments ?? []), ...attachments],
-    draftReferences: [...(draft.draftReferences ?? []), ...payload.references],
-    draftReviewComments: [...(draft.draftReviewComments ?? []), ...payload.reviewComments],
-    draftSkills: skills.filter((skill, index) => skills.findIndex((other) => other.path === skill.path) === index),
-  })
+  app.composer.putBack(sessionId, item.payload)
   app.threads.requestFocus(sessionId)
-  if (attachments.length < payload.attachments.length)
+  if (item.payload.attachments.some((attachment) => attachment.hostAttachment))
     app.foundation.notices.showNotice('error', t('chat.composer.queue.attachmentsNotRestored'), { page: true })
 }
 

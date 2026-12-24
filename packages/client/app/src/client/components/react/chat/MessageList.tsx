@@ -1,6 +1,6 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { useStore } from 'zustand'
-import type { Message as ChatMessage } from '@/types'
+import type { ChatReference, Message as ChatMessage } from '@/types'
 import type { PresentedChatMessage } from '@/lib/chat-turn-presentation'
 import { getForkableAssistantMessageIds } from '@/lib/chat-message-edit'
 import { conversationContentKey } from '@/lib/conversation-scroll'
@@ -60,16 +60,14 @@ export const MessageList = memo(function MessageList({ sessionId, mainSessionId,
   const { jump, interrupt } = useConversationScroll(host, column, workspace, id, history === 'loaded', contentKey, followKey, lastUser?.id, !mainSessionId, paused)
   useMessageTarget(application, id, messages, history === 'loaded' && !paused)
   useQuoteReveal(host, jump, application.quoteSources, id)
-  // 只订阅编辑态是否存在与跨会话编辑卡片目标 id，不订阅整份 EditState：编辑框打字不再唤醒整个 MessageList。
-  const hasEdit = useStore(application.threads.store, state =>
-    !!id && (state.edits.has(id) || [...state.edits.values()].some(item => item.targetId === id)),
-  )
-  const detachedEditMessageId = useStore(application.threads.store, state => {
-    if (!id) return null
-    const found = state.edits.get(id) ?? [...state.edits.values()].find(item => item.targetId === id)
-    return found && found.targetId === id ? found.message.id : null
+  // 只订阅跨会话编辑卡片的目标 id，不订阅整份 EditState：编辑框打字不再唤醒整个 MessageList。
+  const detachedEditMessageId = useStore(application.threads.store, () => {
+    const edit = application.threads.editFor(id)
+    return edit && edit.targetId === id ? edit.message.id : null
   })
-  const quote = useConversationQuote(host, column, menu, workspace, id, application.threads, application.isSessionVisible)
+  const addQuote = (sessionId: string, reference: ChatReference) =>
+    application.threads.quoteReference(sessionId, reference) ?? application.composer.addReference(sessionId, reference)
+  const quote = useConversationQuote(host, column, menu, workspace, id, addQuote, application.isSessionVisible)
   // 「在侧聊中提问」只在主对话里、来源会话能开侧聊时提供；编辑消息时同样可用。
   const sideChat = useStore(workspace.store, () => !sessionId && !!id && application.sideChats.parentAvailable(id))
   const historicalCutoff = entries.length - RECENT_VISIBLE_COUNT
@@ -101,11 +99,11 @@ export const MessageList = memo(function MessageList({ sessionId, mainSessionId,
     <TurnRail entries={entries} host={host} column={column} bottomInset={bottomInset} onJump={jump} />
     {/* 选中文字浮层：按下不抢焦点、不清选区。材质按 UI 规范「文本选中浮层」用 popover-card。 */}
     {quote.capture && <div ref={menu} data-chat-quote-menu className="react-chat-quote-menu popover-card flex select-none items-center gap-0.5 rounded-lg p-0.5" style={{ left: quote.position?.left ?? 0, top: quote.position?.top ?? 0, visibility: quote.position ? 'visible' : 'hidden' }} role="toolbar" aria-label={t('chat.quote.menuLabel')} onPointerDown={event => event.preventDefault()}>
-      <Button variant="ghost" size="sm" onMouseDown={event => event.preventDefault()} onClick={() => { const referenceId = quote.quote(); if (referenceId && id) (hasEdit ? application.threads : application.composer).editAnnotation(id, referenceId, true) }}>{t('chat.quote.reply')}</Button>
+      <Button variant="ghost" size="sm" onMouseDown={event => event.preventDefault()} onClick={() => { const referenceId = quote.quote(); if (referenceId && id) (application.threads.editFor(id) ? application.threads : application.composer).editAnnotation(id, referenceId, true) }}>{t('chat.quote.reply')}</Button>
       {sideChat && <Button variant="ghost" size="sm" onMouseDown={event => event.preventDefault()} onClick={() => { const reference = quote.takeReference(); if (reference && id) void application.sideChats.addReferences(id, [reference]) }}>{t('chat.quote.askInSideChat')}</Button>}
     </div>}
     <div ref={setPortal} className="react-annotation-portal" data-chat-annotation-overlay-host />
-    <AnnotationEditor editing={hasEdit} host={host} column={column} portal={portal} sessionId={id} />
+    <AnnotationEditor host={host} column={column} portal={portal} sessionId={id} />
   </div>
 })
 

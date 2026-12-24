@@ -4,11 +4,11 @@ import {
   canReferenceMessageBeforeEdit,
   createMessageEditDraft,
   getForkableAssistantMessageIds,
-  hasMessageEditPayload,
   isLastUserMessage,
   nextForkSessionTitle,
 } from "@/lib/chat-message-edit.ts";
 import { createMessageReference, withReferenceComment } from "@/lib/chat-reference.ts";
+import { hasInput } from "@/lib/input-draft.ts";
 import type { Message } from "@/types/index.ts";
 
 function message(id: string, role: Message["role"]): Message {
@@ -94,11 +94,11 @@ test("编辑 references 使用独立草稿，删除和新增均不污染原消�
   })];
   const draft = createMessageEditDraft(original);
 
-  if (draft.references[0]?.origin.type === "message" && draft.references[0].origin.selection) {
-    draft.references[0].origin.selection.start = 0;
+  if (draft.draftReferences[0]?.origin.type === "message" && draft.draftReferences[0].origin.selection) {
+    draft.draftReferences[0].origin.selection.start = 0;
   }
-  if (draft.references[0]) {
-    draft.references[0] = withReferenceComment(draft.references[0], "编辑后的评论");
+  if (draft.draftReferences[0]) {
+    draft.draftReferences[0] = withReferenceComment(draft.draftReferences[0], "编辑后的评论");
   }
   expect(original.references?.[0]?.origin).toStrictEqual({
     type: "message",
@@ -106,8 +106,8 @@ test("编辑 references 使用独立草稿，删除和新增均不污染原消�
     role: "assistant",
     selection: { segmentId: "text:item-1:html:0", start: 1, end: 5 },
   });
-  draft.references.splice(0, 1);
-  draft.references.push(createMessageReference({
+  draft.draftReferences.splice(0, 1);
+  draft.draftReferences.push(createMessageReference({
     messageId: "user-1",
     role: "user",
     content: "新增历史引用",
@@ -117,20 +117,20 @@ test("编辑 references 使用独立草稿，删除和新增均不污染原消�
   expect(original.references?.[0]?.content).toBe("原始快照");
   expect(original.references?.[0]?.comment).toBe("原始评论");
   expect(mainComposerReferences.length).toBe(1);
-  expect(draft.references[0]?.content).toBe("新增历史引用");
+  expect(draft.draftReferences[0]?.content).toBe("新增历史引用");
 });
 
 test("编辑消息允许正文为空且只有引用", () => {
   const draft = createMessageEditDraft(message("user-1", "user"));
-  expect(hasMessageEditPayload(draft)).toBe(true);
-  draft.content = "";
-  expect(hasMessageEditPayload(draft)).toBe(false);
-  draft.references.push(createMessageReference({
+  expect(hasInput(draft)).toBe(true);
+  draft.draft = "";
+  expect(hasInput(draft)).toBe(false);
+  draft.draftReferences.push(createMessageReference({
     messageId: "assistant-0",
     role: "assistant",
     content: "仅引用",
   }));
-  expect(hasMessageEditPayload(draft)).toBe(true);
+  expect(hasInput(draft)).toBe(true);
 });
 
 test("编辑消息克隆独立评论草稿，正文为空且只有评论也允许重发", () => {
@@ -154,11 +154,11 @@ test("编辑消息克隆独立评论草稿，正文为空且只有评论也允�
   };
   const draft = createMessageEditDraft(original);
 
-  expect(hasMessageEditPayload(draft)).toBe(true);
-  draft.reviewComments[0]!.comment = "编辑后的评论";
+  expect(hasInput(draft)).toBe(true);
+  draft.draftReviewComments[0]!.comment = "编辑后的评论";
   expect(original.reviewComments[0]?.comment).toBe("请处理空值");
-  draft.reviewComments.splice(0, 1);
-  expect(hasMessageEditPayload(draft)).toBe(false);
+  draft.draftReviewComments.splice(0, 1);
+  expect(hasInput(draft)).toBe(false);
   expect(original.reviewComments.length).toBe(1);
 });
 
@@ -179,10 +179,10 @@ test("App 重启后的编辑重发草稿保留并可更新 comment、snapshot、
     references: [first, second],
   })) as Message;
   const draft = createMessageEditDraft(reloaded);
-  draft.references[0] = withReferenceComment(draft.references[0]!, "重启后修改的评论");
+  draft.draftReferences[0] = withReferenceComment(draft.draftReferences[0]!, "重启后修改的评论");
 
   expect(reloaded.references?.[0]?.comment).toBe("原评论");
-  expect(draft.references.map((reference) => ({
+  expect(draft.draftReferences.map((reference) => ({
     role: reference.origin.type === "message" ? reference.origin.role : null,
     content: reference.content,
     comment: reference.comment,

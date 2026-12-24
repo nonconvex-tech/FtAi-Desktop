@@ -1,17 +1,17 @@
-import { memo, useMemo } from 'react'
+import { memo } from 'react'
 import { useStore } from 'zustand'
 import { NO_MESSAGES } from '@/stores/react/session-messages'
 import { IconPencil, IconArrowFork } from '@tabler/icons-react'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { getForkableAssistantMessageIds, showsMessageEdit } from '@/lib/chat-message-edit'
-import { fileSelectionReferences, numberMessageAnnotations, otherNonMessageReferences } from '@/lib/chat-annotation'
+import { hasInput } from '@/lib/input-draft'
 import { appOnly } from '@/lib/session-app'
 import type { EditState } from '@/stores/react/thread-ops'
 import { Button } from '../ui/Button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import { MentionEditor } from './MentionEditor'
-import { FileSelectionReferenceChip, MessageAnnotationChip, ReferencePill, ReviewCommentChip } from './ReferenceChips'
+import { DraftReferences } from './DraftChips'
 
 interface MessageActionProps {
   sessionId: string
@@ -90,7 +90,7 @@ const MessageActionButton = memo(function MessageActionButton({ sessionId, messa
  */
 export function MessageEditCard({ edit: providedEdit, sessionId, cwd }: { edit?: EditState; sessionId: string; cwd?: string }) {
   const app = useApplication(), { t } = useCoreMessages()
-  const storeEdit = useStore(app.threads.store, state => state.edits.get(sessionId) ?? [...state.edits.values()].find(item => item.targetId === sessionId))
+  const storeEdit = useStore(app.threads.store, () => app.threads.editFor(sessionId))
   const edit = providedEdit ?? storeEdit
   const sourceId = edit?.sourceId ?? sessionId
   useStore(app.workspace.store, state => state.operatingSessionIds.has(sessionId))
@@ -102,23 +102,12 @@ export function MessageEditCard({ edit: providedEdit, sessionId, cwd }: { edit?:
   useStore(app.sending.store, state => state.sessions.get(sourceId))
   useStore(app.browserTools.store, state => state.executorReady)
   useStore(app.chat.store, state => state.followingEnabled)
-  const draftReferences = edit?.draft.references
-  const references = useMemo(() => {
-    const list = draftReferences ?? []
-    return { annotations: numberMessageAnnotations(list), files: fileSelectionReferences(list), others: otherNonMessageReferences(list) }
-  }, [draftReferences])
   if (!edit) return null
-  const { draft } = edit, target = app.threads, payload = !!(draft.content.trim() || edit.message.attachments?.length || draft.references.length || draft.reviewComments.length || draft.skills.length)
-  const remove = (ids: readonly string[]) => target.removeReferences(sessionId, [...ids])
+  const { draft } = edit, target = app.threads, payload = hasInput(draft) || !!edit.message.attachments?.length
   return <section data-message-edit={edit.message.id} aria-label={t('chat.message.editMessage')} className="w-full rounded-surface border border-border bg-background">
     {/* 内边距分在各行，输入区自带 px-3.5 pt-3 pb-1。 */}
-    {!!(draft.reviewComments.length || draft.references.length) && <div className="flex flex-wrap items-center gap-1.5 px-3.5 pt-2.5 pb-0.5">
-      {!!draft.reviewComments.length && <ReviewCommentChip comments={draft.reviewComments} cwd={cwd} sessionId={sessionId} onRemove={ids => target.update(sessionId, { reviewComments: draft.reviewComments.filter(item => !ids.includes(item.id)) })} />}
-      {!!references.annotations.length && <MessageAnnotationChip annotations={references.annotations} onRemove={remove} onEdit={id => target.editAnnotation(sessionId, id)} />}
-      {!!references.files.length && <FileSelectionReferenceChip references={references.files} onRemove={remove} />}
-      {references.others.map(reference => <ReferencePill key={reference.id} reference={reference} onRemove={id => remove([id])} />)}
-    </div>}
-    <MentionEditor value={draft.content} onChange={content => target.update(sessionId, { content })} disabled={edit.busy} autoFocus cwd={cwd} onKeyDown={event => {
+    <DraftReferences className="px-3.5" input={target} draft={draft} sessionId={sessionId} cwd={cwd} />
+    <MentionEditor value={draft.draft ?? ''} onChange={text => target.setText(sessionId, text)} disabled={edit.busy} autoFocus cwd={cwd} onKeyDown={event => {
       if (event.key === 'Escape') { event.preventDefault(); if (!edit.busy) target.cancel(sessionId); return }
       if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); if (payload) void target.submitEditing(sessionId) }
     }} />

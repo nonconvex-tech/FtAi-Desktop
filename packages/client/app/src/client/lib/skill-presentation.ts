@@ -50,6 +50,19 @@ export function skillDisplayDescription(skill: SkillPresentationSource, t: Trans
   return skill.shortDescription || skill.description || "";
 }
 
+/** 目录里的 Skill 变成草稿与消息上记的那份；只用于有本机路径的 Skill。 */
+export function toChatSkill(skill: Skill, t: Translate): ChatSkill {
+  const path = skill.path!;
+  return {
+    id: path,
+    name: skill.configName || skill.name,
+    displayName: skillDisplayName(skill, t),
+    path,
+    scope: skill.scope,
+    pluginId: skill.pluginId,
+  };
+}
+
 const SCOPE_KEYS = new Map([
   ["repo", "chat.composer.projectSkill"],
   ["plugin", "chat.composer.pluginSkill"],

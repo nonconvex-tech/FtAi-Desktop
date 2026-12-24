@@ -7,14 +7,13 @@ import {
   type RefObject,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { useStore } from 'zustand'
 import { IconArrowUp, IconCheck, IconTrash } from '@tabler/icons-react'
 import { cn } from '@/lib/utils'
 import { isMessageChatReference } from '@/lib/chat-annotation'
 import { annotationDockSide } from '@/lib/chat-quote-menu'
 import { normalizeReferenceComment } from '@/lib/chat-reference'
 import { hasModKey } from '@/lib/keybinding-utils'
-import { useApplication } from '@/composables/react/useApplication'
+import { useActiveInput } from '@/composables/react/useActiveInput'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { ShortcutHint } from '../common/ShortcutHint'
 import { InverseButton } from './InverseButton'
@@ -31,28 +30,14 @@ export function AnnotationEditor({
   column,
   portal,
   sessionId,
-  editing = false,
 }: {
   host: RefObject<HTMLDivElement>
   column: RefObject<HTMLDivElement>
   portal: HTMLDivElement | null
   sessionId: string | null
-  editing?: boolean
 }) {
-  const application = useApplication(), { workspace } = application, { t } = useCoreMessages()
-  const composer = editing ? application.threads : application.composer
-  const mainRequest = useStore(application.composer.store, state => state.annotationRequest)
-  const editRequest = useStore(application.threads.store, state => state.annotationRequest)
-  const mainReferences = useStore(workspace.drafts.store, state => sessionId ? state.drafts.get(sessionId)?.draftReferences : undefined)
-  // 仅订阅编辑草稿的 references 数组引用：编辑框打字只改 draft.content，不唤醒 AnnotationEditor。
-  const editReferences = useStore(application.threads.store, state => {
-    if (!sessionId) return undefined
-    const found = state.edits.get(sessionId) ?? [...state.edits.values()].find(item => item.targetId === sessionId)
-    return found?.draft.references
-  })
-  const request = editing ? editRequest : mainRequest, references = editing ? editReferences : mainReferences
-  const active = request?.sessionId === sessionId ? request : null,
-    reference = active ? references?.find((item) => item.id === active.referenceId) : undefined
+  const { input: actions, references, annotation: active } = useActiveInput(sessionId), { t } = useCoreMessages()
+  const reference = active ? references?.find((item) => item.id === active.referenceId) : undefined
   const hasSelectionAnnotations = useMemo(
     () => !!references?.some(item => isMessageChatReference(item) && !!item.origin.selection),
     [references],
@@ -94,8 +79,8 @@ export function AnnotationEditor({
     }
   }, [active?.token, host])
   useEffect(() => {
-    if (active && !reference) composer.closeAnnotation()
-  }, [active, reference, composer])
+    if (active && !reference) actions.closeAnnotation()
+  }, [active, reference, actions])
   useEffect(() => {
     if (!active || !reference) {
       setPosition(null)
@@ -127,10 +112,10 @@ export function AnnotationEditor({
       cancelAnimationFrame(frame)
     }
     // comment 保存不重置编辑中的临时输入；只有真正打开另一份请求才回填。
-  }, [active?.token, composer, host])
+  }, [active?.token, actions, host])
   useEffect(() => () => {
-    if (activeRef.current) composer.closeAnnotation()
-  }, [composer, sessionId])
+    if (activeRef.current) actions.closeAnnotation()
+  }, [actions, sessionId])
   const hasActive = !!active
   useLayoutEffect(() => {
     const element = host.current,
@@ -142,7 +127,7 @@ export function AnnotationEditor({
     }
     let frame = 0
     function close() {
-      composer.closeAnnotation()
+      actions.closeAnnotation()
     }
     function markerFrom(target: EventTarget | null) {
       return target instanceof Element
@@ -156,9 +141,9 @@ export function AnnotationEditor({
       event.stopPropagation()
       const id = marker.dataset.chatAnnotationMarker!
       if (activeRef.current?.referenceId === id) {
-        if (activeRef.current.quick) composer.expandAnnotation()
+        if (activeRef.current.quick) actions.expandAnnotation()
         else close()
-      } else composer.editAnnotation(sessionId, id)
+      } else actions.editAnnotation(sessionId, id)
     }
     function key(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
@@ -280,7 +265,7 @@ export function AnnotationEditor({
       window.removeEventListener('keyup', up)
       window.removeEventListener('blur', blur)
     }
-  }, [host, column, composer, sessionId, hasSelectionAnnotations, hasActive])
+  }, [host, column, actions, sessionId, hasSelectionAnnotations, hasActive])
   useLayoutEffect(() => {
     positionRef.current()
   }, [active?.token, active?.quick])
@@ -313,9 +298,9 @@ export function AnnotationEditor({
   function save(submit = false) {
     if (!active || !reference || !sessionId || (active.quick ? !draft.trim() : !changed))
       return
-    composer.commentReference(sessionId, reference.id, draft)
-    composer.closeAnnotation()
-    if (submit) composer.requestSubmit(sessionId)
+    actions.commentReference(sessionId, reference.id, draft)
+    actions.closeAnnotation()
+    if (submit) actions.requestSubmit(sessionId)
   }
   const quick = !!active?.quick,
     changed =
@@ -426,8 +411,8 @@ export function AnnotationEditor({
                     aria-label={t('chat.quote.deleteAnnotation')}
                     onClick={() => {
                       if (sessionId)
-                        composer.removeReferences(sessionId, [reference.id])
-                      composer.closeAnnotation()
+                        actions.removeReferences(sessionId, [reference.id])
+                      actions.closeAnnotation()
                     }}
                   >
                     <IconTrash />
@@ -436,7 +421,7 @@ export function AnnotationEditor({
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => composer.closeAnnotation()}
+                      onClick={() => actions.closeAnnotation()}
                     >
                       {t('common.cancel')}
                     </Button>

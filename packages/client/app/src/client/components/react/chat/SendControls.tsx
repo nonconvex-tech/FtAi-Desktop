@@ -9,7 +9,7 @@ import { composerSessionOf } from '@/lib/composer-session'
 import { logger } from '@/lib/logger'
 import { cn } from '@/lib/utils'
 import { orchestratorModelName, resolveModelSelection } from '@/lib/model-selection'
-import { draftHasPayload, draftHasTextContent } from '@/stores/react/composer'
+import { hasInput, hasText } from '@/lib/input-draft'
 import { modelsOn } from '@/stores/react/workspace'
 import { useSubscriptionProviders } from '@/lib/subscription-providers'
 import { useApplication } from '@/composables/react/useApplication'
@@ -53,10 +53,10 @@ export const SendControls = memo(function SendControls({ sessionId }: { sessionI
   const session = useStore(app.workspace.store, state => state.sessions.get(sessionId))
   // 仅订阅 goal 与非空布尔标志，避免每次打字因 SessionDraft 新引用触发重渲染（仅空↔非空或 goal 切换时渲染）。
   const goal = useStore(app.workspace.drafts.store, state => !!(state.drafts.get(sessionId) ?? NO_DRAFT).draftGoal)
-  const hasDraftPayload = useStore(app.workspace.drafts.store, state => draftHasPayload(state.drafts.get(sessionId) ?? NO_DRAFT))
+  const hasDraftPayload = useStore(app.workspace.drafts.store, state => hasInput(state.drafts.get(sessionId) ?? NO_DRAFT))
   useStore(app.workspace.drafts.store, state => {
     const draft = state.drafts.get(sessionId) ?? NO_DRAFT
-    return draft.draftGoal ? draftHasTextContent(draft) : false
+    return draft.draftGoal ? hasText(draft) : false
   })
   useStore(app.workspace.store, state => state.ready)
   const localModels = useStore(app.workspace.store, state => modelsOn(state, undefined, sessionId).models)

@@ -247,7 +247,7 @@ function DeleteButton({
           size="icon-xs"
           className={className}
           aria-label={label}
-          onClick={() => composer.removeReviewComment(ownerId, comment.id)}
+          onClick={() => composer.removeReviewComments(ownerId, [comment.id])}
         >
           <IconTrash />
         </Button>

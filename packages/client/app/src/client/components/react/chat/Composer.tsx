@@ -56,7 +56,7 @@ import {
 } from '@/lib/composer-text-move'
 import { highlightMatches } from '@/lib/text-highlight'
 import { skillScopeKey } from '@/lib/skill-presentation'
-import type { ChatSkill, Session } from '@/types'
+import type { Session } from '@/types'
 import type { SuggestionItem } from '@/composables/react/useComposerSuggestions'
 import { ComposerCard } from './ComposerCard'
 import { ProjectPicker } from '../sidebar/ProjectPicker'
@@ -107,12 +107,7 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
     alive = useRef(true),
     composing = useRef(false),
     frames = useRef<number[]>([])
-  const history = useRef<{
-      index: number
-      text: string
-      skills: ChatSkill[]
-    } | null>(null),
-    textDrag = useRef<{ start: number; end: number } | null>(null)
+  const textDrag = useRef<{ start: number; end: number } | null>(null)
   const [menu, setMenu] = useState<ComposerMenu>(null),
     [mcp, setMcp] = useState(false),
     [drop, setDrop] = useState(false)
@@ -233,7 +228,6 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
   }, [composer, session.id, attachmentResult, errorNotice])
   function changed(value: string, caret?: number) {
     composer.setText(session.id, value)
-    history.current = null
     if (caret !== undefined) editor.focusEditorAt(caret)
   }
   function onInput() {
@@ -272,54 +266,11 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
     const value = workspace.drafts.get(session.id).draft ?? '',
       selection = editor.editorSelection()
     if (!selection || selection.start !== selection.end) return
-    const list = workspace.drafts.get(session.id).promptHistory ?? []
-    if (direction === 'up') {
-      if (
-        !list.length ||
-        !editor.isCaretAtVisualEdge('up', value, selection.start)
-      )
-        return
-      event.preventDefault()
-      if (!history.current)
-        history.current = {
-          index: 0,
-          text: value,
-          skills: structuredClone(
-            workspace.drafts.get(session.id).draftSkills ?? [],
-          ),
-        }
-      else
-        history.current.index = Math.min(
-          history.current.index + 1,
-          list.length - 1,
-        )
-      const caret = composer.restoreHistory(
-        session.id,
-        list[history.current.index],
-        composer.store.getState().skills.get(session.id)?.items ?? [],
-      )
-      editor.focusEditorAt(caret)
-    } else if (
-      history.current &&
-      editor.isCaretAtVisualEdge('down', value, selection.start)
-    ) {
-      event.preventDefault()
-      const navigation = history.current
-      if (navigation.index > 0) {
-        navigation.index--
-        editor.focusEditorAt(
-          composer.restoreHistory(
-            session.id,
-            list[navigation.index],
-            composer.store.getState().skills.get(session.id)?.items ?? [],
-          ),
-        )
-      } else {
-        composer.setText(session.id, navigation.text, navigation.skills)
-        history.current = null
-        editor.focusEditorAt(navigation.text.length)
-      }
-    }
+    if (!editor.isCaretAtVisualEdge(direction, value, selection.start)) return
+    const caret = composer.recall(session.id, direction)
+    if (caret === null) return
+    event.preventDefault()
+    editor.focusEditorAt(caret)
   }
   function keydown(event: KeyboardEvent<HTMLDivElement>) {
     const native = event.nativeEvent

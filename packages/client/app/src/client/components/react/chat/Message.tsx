@@ -5,6 +5,7 @@ import type { ChatInterruptionSource, ChatRetryState } from '@/types'
 import type { StockCardSnapshot } from '@/types/stock-quote'
 import type { PresentedChatMessage } from '@/lib/chat-turn-presentation'
 import { messageLayout, answerText, DURATION_VISIBLE_MS, formatDuration, markdownAsText, isPromptMessage } from '@/composables/react/chat-presentation'
+import { useActiveInput } from '@/composables/react/useActiveInput'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { resolveSessionWorkspace } from '@/lib/workspace'
@@ -148,23 +149,13 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
   const compaction = layout.specials.filter(block => block.type === 'tool' && block.item.type === 'contextCompaction')
   const cards = layout.specials.filter(block => !compaction.includes(block))
   const forking = useStore(application.threads.store, state => !!state.forks.get(message.sessionId)?.busy)
-  const mainReferences = useStore(application.workspace.drafts.store, state => state.drafts.get(message.sessionId)?.draftReferences)
-  // 仅订阅本消息是否处于编辑态与编辑引用数组引用（打字只改 draft.content，references 数组引用不变），避免编辑框按键唤醒全部历史消息。
+  const { references, annotation } = useActiveInput(message.sessionId), activeAnnotation = annotation?.referenceId ?? null
   const editing = useStore(application.threads.store, state => {
     const current = state.edits.get(message.sessionId)
     return !!current && current.message.id === message.id && current.sourceId === message.sessionId
   })
-  const editReferences = useStore(application.threads.store, state => {
-    const current = state.edits.get(message.sessionId) ?? [...state.edits.values()].find(item => item.targetId === message.sessionId)
-    return current?.draft.references
-  })
-  const hasEdit = editReferences !== undefined
-  const references = hasEdit ? editReferences : mainReferences
   const annotations = useMemo(() => numberMessageAnnotations(references ?? []).filter(annotation => annotation.reference.origin.messageId === message.id), [references, message.id])
   const [element, setElement] = useState<HTMLElement | null>(null)
-  const mainActiveAnnotation = useStore(application.composer.store, state => state.annotationRequest?.sessionId === message.sessionId ? state.annotationRequest.referenceId : null)
-  const editActiveAnnotation = useStore(application.threads.store, state => state.annotationRequest?.sessionId === message.sessionId ? state.annotationRequest.referenceId : null)
-  const activeAnnotation = hasEdit ? editActiveAnnotation : mainActiveAnnotation
   const activeRef = useRef(activeAnnotation); activeRef.current = activeAnnotation
   const hasHighlighted = useRef(false)
   const reference = activeAnnotation ? references?.find(item => item.id === activeAnnotation) : undefined
