@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { cleanToken, SourceTokens, sourceTokenRef } from '../src/source-tokens.ts'
-import { INBOX_FILE, inboxEvent, readSourceConfig, runFetch, subFolders, subSourceFeed } from '../src/sources/inbox.ts'
+import { INBOX_FILE, inboxEvent, readSourceConfig, runFetch, sourceFingerprint, subFolders, subSourceFeed } from '../src/sources/inbox.ts'
 
 describe('收件箱', () => {
   it('必填 id 与 text，可选字段不合规时当没给，正文截到 2000 字', () => {
@@ -35,12 +35,12 @@ describe('收件箱子来源', () => {
     expect(await readSourceConfig(folder({ name: 3, intervalMinutes: 99999 }), 'b')).toMatchObject({ name: 'b', intervalMinutes: 1440 })
   })
 
-  it('命令按间隔跑，输出一行一条，改了命令下一次就按新的跑；文件照常读', async () => {
+  it('命令按间隔跑，输出一行一条；文件照常读', async () => {
     const dir = folder({ name: '构建', command: 'echo \'{"id":"1","text":"build failed"}\'; echo bad', intervalMinutes: 5 })
     writeFileSync(join(dir, 'a.jsonl'), '{"id":"2","text":"from file"}\n')
     let now = Date.now() + 10_000
     const warn = vi.fn()
-    const feed = subSourceFeed(dir, 'inbox-builds', '构建', { warn, now: () => now })
+    const feed = subSourceFeed(dir, 'inbox-builds', '构建', { warn, approved: () => sourceFingerprint(dir), now: () => now })
     const first = await feed.poll(null, signal, {})
     expect(first.events.map(event => event.id)).toEqual(['1', '2'])
     expect(first.cursor).toEqual({ ranAt: now })
@@ -48,14 +48,13 @@ describe('收件箱子来源', () => {
     // 没到间隔不跑
     now += 60_000
     expect(await feed.poll(first.cursor, signal, {})).toEqual({ events: [], cursor: first.cursor })
-    writeFileSync(join(dir, 'source.json'), JSON.stringify({ name: '构建', command: 'echo \'{"id":"3","text":"changed"}\'', intervalMinutes: 5 }))
     now += 5 * 60_000
-    expect((await feed.poll(first.cursor, signal, {})).events.map(event => event.id)).toEqual(['3'])
+    expect((await feed.poll(first.cursor, signal, {})).events.map(event => event.id)).toEqual(['1'])
   })
 
   it('命令失败时抛错，游标不动', async () => {
     const dir = folder({ command: 'exit 3' })
-    const feed = subSourceFeed(dir, 'inbox-x', 'x', { warn: vi.fn() })
+    const feed = subSourceFeed(dir, 'inbox-x', 'x', { warn: vi.fn(), approved: () => sourceFingerprint(dir) })
     await expect(feed.poll({ ranAt: 0 }, signal, {})).rejects.toThrow()
   })
 

@@ -250,8 +250,8 @@ export interface FeedChoice {
   label: string
 }
 
-/** 来源的问题：连续几轮读取失败。 */
-export type FeedError = 'failing'
+/** 来源的问题：连续几轮读取失败；自定义来源的命令或脚本改过，等用户确认后才继续读（`changed`）。 */
+export type FeedError = 'failing' | 'changed'
 
 /** 收件箱子来源的说明、文件夹与取消息的命令（没有时为 null）。页面只显示说明，其余给模型看。 */
 export interface InboxSourceView {
@@ -290,6 +290,8 @@ declare module '@ftai/plugin-sdk/host'
     'superagent/feed-choices': { feed: string; key: string }
     /** 收件箱子来源不在，或文件删不掉。 */
     'superagent/source-remove': { id: string }
+    /** 收件箱子来源不在，无法确认。 */
+    'superagent/source-approve': { id: string }
     /** 填的令牌不合规（空、过长或带换行）。 */
     'superagent/source-token': { reason: 'invalid' }
     /** 工单此刻不能做这个操作（状态变了）；`reason: 'paused'` 是来源全关着。 */

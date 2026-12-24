@@ -74,6 +74,7 @@ export function apply(ctx: Context) {
       defaultModels: () => unwrap(host.defaultModels()),
       saveSettings: settings => unwrap(host.saveSettings(settings)),
       removeSource: id => unwrap(host.removeSource(id)),
+      approveSource: id => unwrap(host.approveSource(id)),
       answerToken: (id, token) => unwrap(host.answerToken(id, token)),
       setMode: mode => unwrap(host.setMode(mode)),
       setGitToken: (gitHost, token) => unwrap(host.setGitToken(gitHost, token)),

@@ -20,6 +20,8 @@ export interface State {
   locale: UiLocale | null
   /** 托管地址 → 平台（探测过的；认不出的记 `unsupported`）。连不上的不记，下次再探。 */
   platforms: Record<string, Platform | 'unsupported'>
+  /** 收件箱子来源 id → 用户上次同意运行的命令加脚本的指纹（`sourceFingerprint`，没有命令记空串）。与这里不一致时不跑，见 `subSourceFeed`。 */
+  approvedCommands: Record<string, string>
   /** 来源 id → 用户打开它的时间（毫秒），首页日志的「开始关注」；关掉时删掉，升级前就开着的没有。 */
   feedsOnAt: Record<string, number>
   /**
@@ -45,7 +47,7 @@ const record = <T>(): RecordSchema<T> => ({
   safeParse: value => ({ success: typeof value === 'object' && value !== null }),
 })
 
-const INITIAL: State = { settings: DEFAULT_SETTINGS, cursors: {}, knownFeeds: {}, mainSessionId: null, locale: null, platforms: {}, feedsOnAt: {}, knownRepos: null, lastPollAt: null, lookbackOffer: false, revisitedAt: null, endedRecords: [] }
+const INITIAL: State = { settings: DEFAULT_SETTINGS, cursors: {}, knownFeeds: {}, mainSessionId: null, locale: null, platforms: {}, approvedCommands: {}, feedsOnAt: {}, knownRepos: null, lastPollAt: null, lookbackOffer: false, revisitedAt: null, endedRecords: [] }
 
 export const DOMAIN = defineDomain({
   name: 'superagent',

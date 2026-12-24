@@ -335,7 +335,15 @@ export function useSettingsEditor(runtime: Runtime, messages: MessageScope) {
       return false
     }
   }
-  return { host, snapshot, view: snapshot ? view : undefined, failed: failed || !!retryWatch, reload, save, remove }
+  /** 确认改过的自定义来源；结果随推来的状态更新。 */
+  async function approve(id: string): Promise<void> {
+    try {
+      await host?.approveSource(id)
+    } catch {
+      showNotice('error', t('settings.approveFailed'))
+    }
+  }
+  return { host, snapshot, view: snapshot ? view : undefined, failed: failed || !!retryWatch, reload, save, remove, approve }
 }
 export type SettingsEditor = ReturnType<typeof useSettingsEditor>
 
@@ -365,7 +373,7 @@ export function SettingsLoadState({ editor, label, messages }: { editor: Setting
 export function SourcesGroup({ editor, title = '', description, cards = false, messages }: { editor: SettingsEditor; title?: string; description?: string; cards?: boolean; messages: MessageScope }) {
   const m = useMessages(messages)
   const { t } = m
-  const { host, snapshot, view, save, remove } = editor
+  const { host, snapshot, view, save, remove, approve } = editor
   const startChat = useStartChat()
   const offers = useMessageFeedOffers()
   const { showNotice } = useShellNotice()
@@ -489,6 +497,7 @@ export function SourcesGroup({ editor, title = '', description, cards = false, m
   const openFeed = opened && opened.feed !== 'git' ? others.find(feed => feed.id === opened.feed) ?? null : null
   const openOption = openFeed?.options.find(option => option.key === opened?.key) ?? null
   const openInbox = openFeed?.inbox ?? null
+  const pendingApproval = !!openFeed && isOn(openFeed.id) && openFeed.error === 'changed'
   const openOffer = offers.find(offer => offer.id === openFeed?.id)
   const inboxName = openFeed ? localize(openFeed.name, m.locale()) : ''
   const choiceItems = Array.isArray(choices) ? (() => {
@@ -572,8 +581,10 @@ export function SourcesGroup({ editor, title = '', description, cards = false, m
         {isOn(openFeed.id) && openFeed.error && <Notice tone="warning" title={t(`settings.feedErrors.${openFeed.error}`)} />}
         <DialogFooter>
           <Button variant="destructive" className="me-auto" onClick={() => setRemoving('confirm')}>{t('settings.remove')}</Button>
-          <Button variant="outline" onClick={close}>{t('actions.close')}</Button>
-          <Button autoFocus onClick={() => { close(); chat(t('settings.editSourcePrompt', { name: inboxName })) }}>{t('settings.editInChat')}</Button>
+          {!pendingApproval && <Button variant="outline" onClick={close}>{t('actions.close')}</Button>}
+          {/* 改过待确认时主按钮是「继续使用」 */}
+          <Button {...pendingApproval ? { variant: 'outline' as const } : { autoFocus: true }} onClick={() => { close(); chat(t('settings.editSourcePrompt', { name: inboxName })) }}>{t('settings.editInChat')}</Button>
+          {pendingApproval && <Button autoFocus onClick={() => { close(); void approve(openFeed.id) }}>{t('settings.approve')}</Button>}
         </DialogFooter>
       </DialogContent>
     </Dialog>}

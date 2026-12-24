@@ -11,6 +11,8 @@ export interface HostPort {
   saveSettings(settings: Settings): Promise<Settings>
   /** 移除一个收件箱子来源，连同它的文件。 */
   removeSource(id: string): Promise<void>
+  /** 确认一个改过的收件箱子来源，按现在的内容继续读。 */
+  approveSource(id: string): Promise<void>
   /** 令牌弹框的回答，null 是用户关掉；失败时抛 {@link RemoteFailure}。 */
   answerToken(id: string, token: string | null): Promise<void>
   setMode(mode: Mode): Promise<void>
