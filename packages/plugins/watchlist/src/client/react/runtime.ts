@@ -295,12 +295,13 @@ export function listMarketStatus(
 
 /**
  * 小图拉取时数据能覆盖到的时段：交易日取 tradingMinuteOf 的分钟 K（两段之间记前一段收盘、收盘后记末段收盘），
- * 非交易日没有交易、按自然日记。代码不属于已登记市场时为 -1（不会有图要补拉）。
+ * 周末与交易状态为全天休市的日子（节假日）没有交易、按自然日记；状态没取到时只按工作日判断。
+ * 代码不属于已登记市场时为 -1（不会有图要补拉）。
  */
-function currentMinute(market: MarketDefinition | undefined, now = Date.now()): number {
+function currentMinute(market: MarketDefinition | undefined, status: MarketTradingStatus | undefined): number {
   if (!market) return -1;
-  const minute = tradingMinuteOf(market, now);
-  return market.weekdays.includes(marketClock(market, minute.dayStartMillis).weekday)
+  const minute = tradingMinuteOf(market, Date.now());
+  return status !== "closed_all_day" && market.weekdays.includes(marketClock(market, minute.dayStartMillis).weekday)
     ? minute.closeTimeMillis
     : minute.dayStartMillis;
 }
@@ -388,7 +389,10 @@ export function createWatchlist(ports: WatchlistPorts) {
   // 每行小图拉取时数据能覆盖到的时段（见 currentMinute，按该行所属市场）。小图跨离页缓存，非盘中轮询不重拉；
   // 离页或窗口隐藏期间错过了交易时段的行，靠它在下一轮轮询认出来补拉。
   const chartMinutes = new Map<string, number>();
-  const symbolMinute = (symbol: string) => currentMinute(parseMarketSymbol(symbol)?.market);
+  const symbolMinute = (symbol: string) => {
+    const market = parseMarketSymbol(symbol)?.market;
+    return currentMinute(market, market && state.marketStatuses[market.id]);
+  };
   // 补到的名称本次运行内沿用：列表接口一直不给名称的标的（如美股），否则每轮刷新都要逐只再问一次。
   const resolvedNames = new Map<string, string>();
   const listeners = new Set<() => void>();
@@ -1021,8 +1025,9 @@ export function createWatchlist(ports: WatchlistPorts) {
       } else if (
         // 休市的市场不重拉，只补停在更早时段的行（如周四看过、周五没进自选页，周末回来时的两日图）。
         // 首轮也做：回到自选页的后台加载只给新代码拉图，已缓存的行靠这里补。
-        // ponytail: 按工作日时钟判断、不认节假日，节假日里每过一个自然日多重拉一次可见行；要省时接交易日历。
-        chartMinutes.get(symbol) !== symbolMinute(symbol) &&
+        // 比先后而不是比相等：节假日首次拉图时交易状态可能还没取到，记下的是分钟，已晚于当天零点，不用再拉。
+        // ponytail: 不接交易日历，周末与节假日里每过一个自然日多重拉一次可见行；要省时再接。
+        (chartMinutes.get(symbol) ?? -Infinity) < symbolMinute(symbol) &&
         chartKeys.every((key) => row[key].status !== "loading")
       ) {
         void loadChart(symbol, undefined, true);
