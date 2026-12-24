@@ -1,7 +1,9 @@
 /**
- * 工单 worktree 的本地 git 操作：查用户这份仓库当前在哪个分支、开工前换起点，以及结束时判断分支上的提交应用了没有、收尾。都不联网。
+ * 工单 worktree 的本地 git 操作：查用户这份仓库当前在哪个分支、给子模块挂 worktree、开工前换起点，以及结束时判断分支上的提交应用了没有、收尾。都不联网。
  */
 import { execFile } from 'node:child_process'
+import { existsSync, mkdirSync, realpathSync } from 'node:fs'
+import { join, sep } from 'node:path'
 import { promisify } from 'node:util'
 
 const run = promisify(execFile)
@@ -31,6 +33,53 @@ async function resolveBranch(cwd: string, name: string): Promise<string | null> 
 
 export class SwitchBaseError extends Error {}
 
+/** `rev` 在仓库里认得出一个提交（本地有这个对象）。 */
+async function hasCommit(cwd: string, rev: string): Promise<boolean> {
+  return await git(cwd, ['rev-parse', '--verify', '--quiet', `${rev}^{commit}`]).then(() => true, () => false)
+}
+
+/** 仓库 `.gitmodules` 登记的子模块路径（相对仓库根）。只看这一层，子模块里再套的不管。 */
+async function submodulePaths(repo: string): Promise<string[]> {
+  if (!existsSync(join(repo, '.gitmodules'))) return []
+  const out = await git(repo, ['config', '-f', '.gitmodules', '--get-regexp', '^submodule\\..*\\.path$']).catch(() => '')
+  return out.split('\n').map(line => line.slice(line.indexOf(' ') + 1)).filter(Boolean)
+}
+
+/** 工单 worktree 里一个子模块的准备结果：`error` 为 null 时已挂好 worktree，否则是没挂上的原因（交给模型写进回复）。 */
+export interface SubmoduleSetup {
+  /** 相对工单 worktree 的路径。 */
+  path: string
+  error: string | null
+}
+
+/**
+ * 给工单 worktree 里的每个子模块挂上 worktree：取用户检出里同一个子模块仓库，在工单分支同名的分支上，从外层记录的子模块提交开始。
+ * 宿主建的 worktree 不初始化子模块（目录是空的）；交给模型自己补时，它会重新克隆一份（提交随 worktree 删掉而丢）或在用户的检出上
+ * 建分支。用用户仓库的 worktree 共用对象、不联网，分支也出现在用户仓库里，方便合并。
+ * 用户检出里没初始化这个子模块，或本地没有外层记录的提交时不补救（不 fetch、不克隆），记下原因。已挂好的跳过，可以重复调用。
+ */
+export async function addSubmoduleWorktrees(repo: string, worktree: string, branch: string): Promise<SubmoduleSetup[]> {
+  const result: SubmoduleSetup[] = []
+  for (const path of await submodulePaths(worktree)) {
+    const target = join(worktree, path)
+    const module = join(repo, path)
+    try {
+      if (!existsSync(join(target, '.git'))) {
+        if (!existsSync(join(module, '.git'))) throw new Error(`the submodule is not initialized in the user's checkout ${module}`)
+        const commit = await git(worktree, ['rev-parse', `HEAD:${path}`])
+        if (!await hasCommit(module, commit)) throw new Error(`commit ${commit} is not in the user's checkout ${module}; it needs a git fetch there`)
+        // 分支已在（上次挂过又被拆了）：接着用，不重置，免得丢掉上面的提交
+        const exists = await hasCommit(module, `refs/heads/${branch}`)
+        await git(module, ['worktree', 'add', ...exists ? [target, branch] : ['-b', branch, target, commit]])
+      }
+      result.push({ path, error: null })
+    } catch (error) {
+      result.push({ path, error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+  return result
+}
+
 /**
  * 开工前换起点：把工单分支重置到 `name` 指的分支上。只在 worktree 没有改动、HEAD 还是上次记下的起点（没有新提交）时做，
  * 不会丢东西；分支名不变。返回认出的起点与新的 HEAD。
@@ -42,8 +91,19 @@ export async function switchBase(worktree: { path: string; branch: string; head?
   if (worktree.head && head !== worktree.head) throw new SwitchBaseError('The ticket branch already has new commits. The base can only change before any work is done.')
   const base = await resolveBranch(path, name)
   if (!base) throw new SwitchBaseError(`No local branch or origin branch named ${name}. Run git fetch first if it only exists on the remote.`)
+  // 挂着 worktree 的子模块跟着换到新起点记录的提交。外层干净说明子模块也干净、停在原起点上（否则外层显示子模块有改动），
+  // 换过去不丢东西。先查齐再动，免得外层换了、子模块换不过去
+  const modules: [string, string][] = []
+  for (const sub of await submodulePaths(path)) {
+    const dir = join(path, sub)
+    const commit = await git(path, ['rev-parse', `${base}:${sub}`]).catch(() => null)
+    if (!commit || !existsSync(join(dir, '.git'))) continue
+    if (!await hasCommit(dir, commit)) throw new SwitchBaseError(`Submodule ${sub} on ${base} records commit ${commit}, which is not in the user's checkout of the submodule. Ask the user to fetch it there.`)
+    modules.push([dir, commit])
+  }
   // 不设上游：工单分支只在本地，不跟远程分支走
   await git(path, ['switch', '--no-track', '-C', branch, base])
+  for (const [dir, commit] of modules) await git(dir, ['switch', '--no-track', '-C', branch, commit])
   return { base, head: await git(path, ['rev-parse', 'HEAD']) }
 }
 
@@ -89,4 +149,78 @@ export async function pruneWorktrees(repo: string): Promise<void> {
 /** 只删 worktree、留下分支（分支上还有没应用的提交）。调用前已提交过，`--force` 只为跳过忽略的文件。 */
 export async function removeWorktreeKeepBranch(repo: string, path: string): Promise<void> {
   await git(repo, ['worktree', 'remove', '--force', path])
+}
+
+/** 工单 worktree 里的一份子模块检出。`linked`：是用户子模块仓库的 worktree（否则是旧版本里模型自己 `submodule update --init` 出的独立克隆）。 */
+interface SubmoduleCheckout {
+  module: string
+  dir: string
+  branch: string | null
+  linked: boolean
+}
+
+function isInside(path: string, root: string): boolean {
+  return path === root || path.startsWith(root + sep)
+}
+
+/**
+ * 工单 worktree 下的所有子模块检出：用户每个子模块仓库里路径落在工单 worktree 下的 worktree（插件挂的、模型自己挂的都算），
+ * 加上子模块目录里不是这类 worktree 的独立克隆。先让子模块仓库忘掉目录已不在的 worktree。工单 worktree 已不在时只做这一步。
+ */
+async function submoduleCheckouts(repo: string, worktree: string): Promise<SubmoduleCheckout[]> {
+  const root = existsSync(worktree) ? realpathSync(worktree) : null
+  const found: SubmoduleCheckout[] = []
+  for (const path of await submodulePaths(repo)) {
+    const module = join(repo, path)
+    if (!existsSync(join(module, '.git'))) continue
+    await git(module, ['worktree', 'prune'])
+    if (!root) continue
+    const linked = new Set<string>()
+    for (const block of (await git(module, ['worktree', 'list', '--porcelain'])).split('\n\n')) {
+      const lines = block.split('\n')
+      const dir = lines.find(line => line.startsWith('worktree '))?.slice('worktree '.length)
+      if (!dir || !existsSync(dir) || !isInside(realpathSync(dir), root)) continue
+      linked.add(realpathSync(dir))
+      const branch = lines.find(line => line.startsWith('branch refs/heads/'))?.slice('branch refs/heads/'.length) ?? null
+      found.push({ module, dir, branch, linked: true })
+    }
+    const dir = join(worktree, path)
+    if (existsSync(join(dir, '.git')) && !linked.has(realpathSync(dir))) found.push({ module, dir, branch: null, linked: false })
+  }
+  return found
+}
+
+/** 结束时先提交工单 worktree 下各子模块检出里没提交的改动（外层的 `git add -A` 只记子模块指针，记不下里面的改动）。 */
+export async function commitSubmodules(repo: string, worktree: string, message: string): Promise<void> {
+  for (const checkout of await submoduleCheckouts(repo, worktree)) {
+    if (await isDirty(checkout.dir)) await commitAll(checkout.dir, message)
+  }
+}
+
+/** 用户仓库里没被占用的分支名：`name`，被占了加 `-2`、`-3`…… */
+async function freeBranch(module: string, name: string): Promise<string> {
+  for (let n = 1; ; n++) {
+    const candidate = n === 1 ? name : `${name}-${String(n)}`
+    if (!await hasCommit(module, `refs/heads/${candidate}`)) return candidate
+  }
+}
+
+/**
+ * 收尾工单 worktree 下的子模块检出（在 `commitSubmodules` 与外层提交之后、删外层之前）：
+ * - HEAD 不在用户子模块仓库任何分支上的（分离 HEAD 上的提交、独立克隆里的提交）：取进用户仓库，存成工单分支名的分支，免得随目录删掉；
+ * - 用户子模块仓库的 worktree：拆掉。分支是工单分支且提交都已应用到其他分支时连分支删；别的分支（模型自己建的）一律留着，不替用户删；
+ *   拆完补回空目录，外层看到的是没初始化的子模块，而不是删了子模块（收尾中途失败、下次重试时外层不会把它当改动提交）；
+ * - 独立克隆：取完提交就不管，随外层 worktree 一起删。
+ */
+export async function removeSubmoduleWorktrees(repo: string, worktree: string, branch: string): Promise<void> {
+  for (const { module, dir, branch: checked, linked } of await submoduleCheckouts(repo, worktree)) {
+    // 挂在分支上的 worktree：提交留在那个分支上。其余看 HEAD 是否已在用户仓库某个分支里（独立克隆里的对象用户仓库可能没有，读不出也算不在）
+    const head = await git(dir, ['rev-parse', 'HEAD'])
+    const reached = (linked && checked !== null) || await git(module, ['rev-list', '-n', '1', head, '--not', '--branches']).then(out => out === '', () => false)
+    if (!reached) await git(module, ['fetch', '--no-tags', '-q', dir, `+HEAD:refs/heads/${await freeBranch(module, branch)}`])
+    if (!linked) continue
+    await git(module, ['worktree', 'remove', '--force', dir])
+    mkdirSync(dir, { recursive: true })
+    if (checked === branch && !await unmergedCommits(module, branch)) await git(module, ['branch', '-D', branch])
+  }
 }

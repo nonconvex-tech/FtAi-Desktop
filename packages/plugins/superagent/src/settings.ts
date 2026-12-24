@@ -3,7 +3,6 @@ import { RemoteError } from '@ftai/plugin-sdk/host'
 import type { ModelChoice, RepoChoice, Settings } from './types.ts'
 
 export const DEFAULT_SETTINGS: Settings = {
-  active: false,
   mode: 'observe',
   repos: [],
   feeds: {},
@@ -61,10 +60,8 @@ export function validateSettings(input: unknown): Settings {
     // 旧版本存过的 prepare 字段直接丢掉
     return { path: text(repo.path, `repos.${index}.path`, 4096) }
   })
-  // 只取认得的字段：旧版本存过的 rules、concurrency、gitlabPollMinutes（已不给用户改）随这一次保存丢掉
-  if (typeof value.active !== 'boolean') invalid('active')
+  // 只取认得的字段：旧版本存过的 rules、concurrency、gitlabPollMinutes（已不给用户改）与总开关 active 随这一次保存丢掉
   return {
-    active: value.active as boolean,
     mode,
     repos: repos.filter((repo, index) => repos.findIndex(other => other.path === repo.path) === index),
     feeds: feeds(value.feeds),
@@ -74,4 +71,10 @@ export function validateSettings(input: unknown): Settings {
   }
 }
 
-export { isFeedOn } from './feed-on.ts'
+/** 把还没有开关项的来源按给的顺序接在后面，关着；到 {@link MAX_FEEDS} 为止，已有的不动。 */
+export const withAdded = (switches: Record<string, boolean>, ids: string[]): Record<string, boolean> => {
+  const fresh = ids.filter(id => !Object.hasOwn(switches, id)).slice(0, Math.max(0, MAX_FEEDS - Object.keys(switches).length))
+  return { ...switches, ...Object.fromEntries(fresh.map(id => [id, false])) }
+}
+
+export { isFeedOn, isRunning } from './feed-on.ts'

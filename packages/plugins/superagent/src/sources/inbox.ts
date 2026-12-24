@@ -10,8 +10,8 @@
  * - 正文超过 2000 字截断，其余文字字段 200 字；超过 1 MB 的文件不读（留在原处，只记一次日志）；坏行跳过，只在日志里记文件与行号。
  * - 2 秒内改过的文件这一轮不读，免得读到写了一半的文件；目录有变化时等 2.5 秒再读一轮（`watchInbox`），另有每分钟一轮兜底。
  */
-import { exec } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { exec } from 'node:child_process'
 import { watch } from 'node:fs'
 import { mkdir, readdir, readFile, rename, stat, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -19,7 +19,7 @@ import { promisify } from 'node:util'
 import type { FeedEvent, MessageFeed } from '@ftai/plugin-sdk/host'
 import { INBOX_PREFIX } from '../feed-on.ts'
 
-/** 子来源的 id 前缀：注册的来源不能用（定义在 `feed-on.ts`，界面也要用）。 */
+/** 子来源的 id 前缀：注册的来源不能用（定义在 `feed-on.ts`）。 */
 export { INBOX_PREFIX }
 
 export const INBOX_MAX_BYTES = 1024 * 1024
@@ -98,21 +98,31 @@ export function inboxFeed(dir: string, warn: (line: string) => void, now: () => 
 export const SUB_FOLDER = /^[a-z0-9][a-z0-9_-]{0,57}$/
 export const SOURCE_FILE = 'source.json'
 /** 工具往子文件夹里写的文件路径：可带子目录，每段不以 `.` 开头（挡掉 `..` 与隐藏文件）。 */
-export const INBOX_FILE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}(\/[A-Za-z0-9_][A-Za-z0-9._-]{0,63}){0,3}$/
+const INBOX_FILE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}(\/[A-Za-z0-9_][A-Za-z0-9._-]{0,63}){0,3}$/
 /** 取消息命令的产品约束：一次最多跑多久、输出最多多大，间隔的取值范围（分钟，不给时 5）。 */
 export const SCRIPT_TIMEOUT_MS = 60_000
 export const SCRIPT_MAX_BYTES = INBOX_MAX_BYTES
 const INTERVAL_DEFAULT = 5
 const INTERVAL_MAX = 24 * 60
 const NAME_MAX = 64
-const COMMAND_MAX = 2000
+export const COMMAND_MAX = 2000
+/** 来源说明最长多少字（产品约束）：给用户看的一两句，写长了截断。 */
+const DESCRIPTION_MAX = 120
 
 /** 子来源的配置（`source.json`）。 */
 export interface SubSourceConfig {
   name: string
+  /** 给用户看的说明：读哪里、读什么；没写时为 null。 */
+  description: string | null
   /** 取消息的命令；只靠外部程序往文件夹里写时为 null。 */
   command: string | null
   intervalMinutes: number
+}
+
+/** 说明收成一段，最长 {@link DESCRIPTION_MAX} 字。 */
+export const clipDescription = (text: string): string => {
+  const line = text.trim().replace(/\s+/g, ' ')
+  return line.length > DESCRIPTION_MAX ? `${line.slice(0, DESCRIPTION_MAX - 1)}…` : line
 }
 
 /** 读子文件夹的 `source.json`；没有或写错时名字用文件夹名、没有命令，不合规的字段当没给。 */
@@ -123,9 +133,10 @@ export async function readSourceConfig(folder: string, fallbackName: string): Pr
     if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) value = parsed as Record<string, unknown>
   } catch { /* 没有或写错 */ }
   const name = typeof value.name === 'string' && value.name.trim() ? value.name.trim().slice(0, NAME_MAX) : fallbackName
+  const description = typeof value.description === 'string' && value.description.trim() ? clipDescription(value.description) : null
   const command = typeof value.command === 'string' && value.command.trim() && value.command.length <= COMMAND_MAX ? value.command.trim() : null
   const minutes = typeof value.intervalMinutes === 'number' && Number.isInteger(value.intervalMinutes) ? value.intervalMinutes : INTERVAL_DEFAULT
-  return { name, command, intervalMinutes: Math.min(Math.max(minutes, 1), INTERVAL_MAX) }
+  return { name, description, command, intervalMinutes: Math.min(Math.max(minutes, 1), INTERVAL_MAX) }
 }
 
 /** 收件箱下当作来源的子文件夹（不含 `done/`），按名字排。目录不在时为空，别的读取错误照样抛出（调用方据此不清理开关）。 */
@@ -141,6 +152,16 @@ export async function subFolders(dir: string): Promise<string[]> {
 export const STATE_FOLDER = 'state'
 /** 文件夹顶层不算进指纹的：配置（命令单独算）、读完的消息、脚本状态。 */
 const UNPINNED = new Set([SOURCE_FILE, 'done', STATE_FOLDER])
+
+/**
+ * 工具能不能往子文件夹里写这个文件：路径合规，且不是配置（由工具自己生成）或不算进 {@link sourceFingerprint} 的内容。
+ * 安全边界：能写进不算指纹的地方（如 `__pycache__`），就能绕过用户确认换掉要跑的内容。
+ * 按小写比较：macOS 与 Windows 默认不分大小写，写 `__PYCACHE__/` 会落进已有的 `__pycache__/`。
+ */
+export function isWritableFile(name: string): boolean {
+  const path = name.toLowerCase(), parts = path.split('/')
+  return INBOX_FILE.test(name) && !UNPINNED.has(parts[0]!) && !path.includes('.jsonl') && !parts.includes('__pycache__')
+}
 
 /**
  * 子来源要用户确认的内容的指纹：`source.json` 里的命令，加上文件夹里其余文件（递归）的内容。没有命令时为空串。
@@ -167,28 +188,55 @@ export async function sourceFingerprint(folder: string): Promise<string> {
   return hash.digest('hex')
 }
 
-/** 命令或脚本改过、还没被用户重新确认：不运行，设置页提示关掉再打开。 */
+/** 命令或脚本改过、还没被用户重新确认：不运行，对话里弹卡片或在来源弹窗里确认后继续。 */
 export class CommandNotApproved extends Error {
   constructor() {
-    super('the command or its script changed since the user turned this source on')
+    super('the command or its script changed since the user last agreed to run it')
     this.name = 'CommandNotApproved'
   }
 }
 
 const run = promisify(exec)
 
+/** 给脚本的环境变量：用户填的令牌，与试读的标记（有它时脚本不能记「读到哪了」）。写进 Skill 的约定。 */
+export const TOKEN_ENV = 'SOURCE_TOKEN'
+export const TRIAL_ENV = 'SOURCE_TRIAL'
+
+/**
+ * 跑一次取消息的命令，输出一行一条；坏行不算，行号列在 `bad`。失败（超时、输出过大、退出码非零）时抛错。
+ * 安全边界：输出与报错会给模型看、进日志，里面出现的令牌原文先遮掉；脚本有意变形后再输出的挡不住。
+ */
+export async function runFetch(folder: string, command: string, token: string | null, { signal, trial = false }: { signal?: AbortSignal | undefined; trial?: boolean } = {}): Promise<{ events: FeedEvent[]; bad: number[] }> {
+  const hide = (text: string) => token ? text.replaceAll(token, '***') : text
+  // 两个变量都按这一次的来，不沿用应用自己环境里的同名变量
+  const env = { ...process.env, [TOKEN_ENV]: token ?? undefined, [TRIAL_ENV]: trial ? '1' : undefined }
+  const { stdout } = await run(command, { cwd: folder, timeout: SCRIPT_TIMEOUT_MS, maxBuffer: SCRIPT_MAX_BYTES, ...signal ? { signal } : {}, windowsHide: true, encoding: 'utf8', env })
+    .catch((error: unknown) => { throw new Error(hide(error instanceof Error ? error.message : String(error))) })
+  const events: FeedEvent[] = [], bad: number[] = []
+  hide(stdout).split(/\r?\n/).forEach((raw, index) => {
+    if (!raw.trim()) return
+    let event: FeedEvent | null = null
+    try { event = inboxEvent(JSON.parse(raw)) } catch { /* 坏行 */ }
+    if (event) events.push(event)
+    else bad.push(index + 1)
+  })
+  return { events, bad }
+}
+
 /**
  * 子来源：先按间隔跑取消息的命令（有的话），再读文件夹里的 `*.jsonl`，两路的消息格式相同。
  *
  * - 游标是命令上次成功跑完的时间；没到间隔不跑。命令失败时抛错，游标不动，文件也留到下一轮再读（来源坏了时整条不读，设置页提示出错）。
- * - 安全边界：命令与文件夹里的脚本只在与用户打开开关时一致时才跑（`approved` 记的是 {@link sourceFingerprint}）。
- *   用户关掉再打开才算确认改过的内容，免得读了不可信消息的会话改写 `source.json` 或脚本就能在后台跑任意命令。
+ * - 安全边界：命令与文件夹里的脚本只在与用户上次同意时一致时才跑（`approved` 记的是 {@link sourceFingerprint}），改过就整条停下，
+ *   等用户本人确认。不到间隔也先比对，改完马上能提示。
  * - 命令在子文件夹里经系统 shell 跑，不读用户的 shell 配置；标准输出一行一条，超时、输出过大、退出码非零都算失败。
  */
 export function subSourceFeed(folder: string, id: string, name: string, deps: {
   warn(line: string): void
-  /** 用户打开开关时确认的指纹（{@link sourceFingerprint}）；没确认过时为 null。 */
-  approved(id: string): Promise<string | null>
+  /** 用户上次同意运行的指纹（{@link sourceFingerprint}）；没同意过时为 null。 */
+  approved(): Promise<string | null>
+  /** 用户给这个来源填的令牌；没填过时为 null。 */
+  token?: () => Promise<string | null>
   now?: () => number
 }): MessageFeed<{ ranAt: number } | null> {
   const now = deps.now ?? Date.now
@@ -201,16 +249,11 @@ export function subSourceFeed(folder: string, id: string, name: string, deps: {
       const config = await readSourceConfig(folder, name)
       const events: FeedEvent[] = []
       let next = cursor
+      if (config.command && await deps.approved() !== await sourceFingerprint(folder)) throw new CommandNotApproved()
       if (config.command && (!cursor || now() - cursor.ranAt >= config.intervalMinutes * 60_000)) {
-        if (await deps.approved(id) !== await sourceFingerprint(folder)) throw new CommandNotApproved()
-        const { stdout } = await run(config.command, { cwd: folder, timeout: SCRIPT_TIMEOUT_MS, maxBuffer: SCRIPT_MAX_BYTES, signal, windowsHide: true, encoding: 'utf8' })
-        stdout.split(/\r?\n/).forEach((raw, index) => {
-          if (!raw.trim()) return
-          let event: FeedEvent | null = null
-          try { event = inboxEvent(JSON.parse(raw)) } catch { /* 坏行 */ }
-          if (event) events.push(event)
-          else deps.warn(`superagent: ${id} command output line ${index + 1} is not a valid message, skipped`)
-        })
+        const read = await runFetch(folder, config.command, await deps.token?.() ?? null, { signal })
+        events.push(...read.events)
+        for (const line of read.bad) deps.warn(`superagent: ${id} command output line ${line} is not a valid message, skipped`)
         next = { ranAt: now() }
       }
       const read = await files.poll(null, signal, {})

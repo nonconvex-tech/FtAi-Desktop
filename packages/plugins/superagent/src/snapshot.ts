@@ -3,7 +3,8 @@ import { basename } from 'node:path'
 import { isLive } from './routing.ts'
 import { parseThread } from './sources/hosting.ts'
 import { state, type Store } from './store.ts'
-import type { FeedView, GitHostView, Snapshot, TicketView } from './types.ts'
+import type { FeedView, GitHostView, Snapshot, TicketView, TokenRequest } from './types.ts'
+import { isRunning } from './feed-on.ts'
 
 /** 已结束的工单在页面上最多带几个。 */
 const ENDED_SHOWN = 50
@@ -14,7 +15,7 @@ const startOfDay = (now: number) => { const day = new Date(now); day.setHours(0,
 /** 页面上起因正文最多带多少字：摘要里先折叠成几行，展开看全文；更长的去来源里看。 */
 export const ORIGIN_TEXT_MAX = 2000
 
-export function snapshot(store: Store, hosts: GitHostView[], feeds: FeedView[], now: number): Snapshot {
+export function snapshot(store: Store, hosts: GitHostView[], feeds: FeedView[], now: number, tokenRequests: TokenRequest[] = []): Snapshot {
   const triggers = store.table('triggers')
   const all = [...store.table('tickets').entries()].map(([, ticket]) => ticket).sort((a, b) => b.updatedAt - a.updatedAt)
   const shown = [...all.filter(isLive), ...all.filter(ticket => !isLive(ticket)).slice(0, ENDED_SHOWN)]
@@ -31,13 +32,18 @@ export function snapshot(store: Store, hosts: GitHostView[], feeds: FeedView[], 
     } : null
     return { ...ticket, origin: head ? { source: head.source, author: head.author, title: head.title, at: head.at, url: head.url, kind: head.kind, text: head.text.slice(0, ORIGIN_TEXT_MAX), git } : null }
   })
-  const { settings, lookbackOffer } = state(store)
-  // 首页统计：今天读到的消息（按事件时间）与新开的工单
+  const current = state(store), { settings, lookbackOffer } = current
+  // 首页日志：今天读到的消息（按事件时间）与新开的工单
   const today = startOfDay(now)
   let read = 0
-  for (const [, trigger] of triggers.entries()) if (trigger.at >= today) read++
+  let lastAt: number | null = null
+  for (const [, trigger] of triggers.entries()) {
+    if (trigger.at < today) continue
+    read++
+    lastAt = Math.max(lastAt ?? 0, trigger.at)
+  }
   const picked = all.filter(ticket => ticket.createdAt >= today).length
-  return { tickets,
-    setup: { repos: settings.repos.map(repo => basename(repo.path)), hosts, mode: settings.mode, feeds, active: settings.active, today: { read, picked }, lookback: lookbackOffer },
+  return { tickets, ...tokenRequests.length ? { tokenRequests } : {},
+    setup: { repos: settings.repos.map(repo => basename(repo.path)), hosts, mode: settings.mode, feeds, settings, running: isRunning(current), today: { read, lastAt, picked }, lookback: lookbackOffer },
   }
 }

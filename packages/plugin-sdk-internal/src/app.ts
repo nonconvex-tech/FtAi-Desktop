@@ -148,9 +148,9 @@ export declare const useNewChat: () => () => string | null
  * 托管会话的视图（`view.session`）主列里的对话：显示视图此刻托管的会话，与首页打开同一会话时完全同步（输入、运行状态、已读）；
  * 看得见就标已读；没有托管的会话时不画。只在声明了 `view.session` 的视图里用。
  * `header` 画在对话开头、第一条消息之前，`replyFooter` 画在最后一条回复的正文之后，`footer` 画在最后一条消息之后，都随对话滚动；`interruptedAction` 跟在最后一条消息的中断标记
- * （「已停止生成」等）后面。都只出现在视图托管的这条会话里。
+ * （「已停止生成」等）后面；`status` 是输入框上方状态卡里的一行，不随对话滚动，给了时代替这条会话的待办清单。都只出现在视图托管的这条会话里。
  */
-export declare const SessionChat: ComponentType<{ header?: ReactNode; replyFooter?: ReactNode; footer?: ReactNode; interruptedAction?: ReactNode }>
+export declare const SessionChat: ComponentType<{ header?: ReactNode; replyFooter?: ReactNode; footer?: ReactNode; interruptedAction?: ReactNode; status?: ReactNode }>
 
 /** 一条会话此刻的状态标（运行中、待输入、待审批、出错、未读），与首页侧栏这条会话的标记一致；空闲时不画。 */
 export declare const SessionStatusMark: ComponentType<{ sessionId: string }>
@@ -708,6 +708,27 @@ export declare const registerChatSourceProvider: (provider: ChatSourceProvider) 
 
 /** 订阅当前已注册的对话来源提供方列表。 */
 export declare const useChatSourceProviders: () => readonly ChatSourceProvider[]
+
+// ── 能提供消息来源的功能 ─────────────────────────────────────────────────────
+
+/** 功能开启后会经 `ctx.messageFeeds` 注册的来源。功能关着时宿主一半不加载，由常驻的界面一半登记，好让用户知道有它。 */
+export interface MessageFeedOffer {
+  /** 来源的 id，与 `MessageFeed.id` 一致：来源注册上之后以注册的为准。 */
+  readonly id: string
+  /** 提供它的功能的 id，用来打开功能页。 */
+  readonly feature: string
+  readonly name: { readonly 'zh-CN': string; readonly 'en-US': string }
+  /** 来源卡片上的图标，一般就是功能的图标；不给时用通用的插件图标。 */
+  readonly icon?: ComponentType<{ className?: string | undefined }> | undefined
+  /** 为 true 时始终列在来源里；否则用户从「添加来源」里选了才列。 */
+  readonly pinned?: boolean | undefined
+}
+
+/** 登记能提供的来源，返回撤销函数（随插件代际释放）。 */
+export declare const registerMessageFeedOffer: (offer: MessageFeedOffer) => () => void
+
+/** 订阅当前登记的、能提供的来源。 */
+export declare const useMessageFeedOffers: () => readonly MessageFeedOffer[]
 
 // ── 可选每轮回复下方产物卡扩展 ───────────────────────────────────────────────
 

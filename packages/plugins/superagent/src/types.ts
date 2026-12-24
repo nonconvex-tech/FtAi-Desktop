@@ -20,11 +20,10 @@ export interface RepoChoice {
 }
 
 export interface Settings {
-  /** 总开关：关着时不读任何来源（不花额度），模式与来源照样能先调好。新用户关着；旧数据没有这一项时按有没有打开过的来源推（见 `store.ts`）。 */
-  active: boolean
   mode: Mode
   repos: RepoChoice[]
-  /** 来源的开关：来源 id → 开着。没有这一项时 Git 与插件注册的来源算开着、收件箱的算关着（见 `isFeedOn`）；注册的来源撤销后这一项留着。 */
+  /** 来源的开关：来源 id → 开着。没有这一项时一律关着（见 `isFeedOn`）；一个都没开时主动助理不干活（`isRunning`）；注册的来源撤销后这一项留着。
+   * 有这一项就是添加了这个来源，各项的先后就是添加的先后：改开关要原地改，移除才删掉。 */
   feeds: Record<string, boolean>
   /** 来源声明的选项选了什么：来源 id → 选项 key → 勾中的 id。注册的来源撤销后照样留着。 */
   feedOptions: Record<string, Record<string, string[]>>
@@ -56,6 +55,8 @@ export interface GitHostView {
   platform: Platform | null
   account: string | null
   source: 'token' | 'cli' | null
+  /** 用自己存的令牌连着时，本机 gh / glab 有没有这个地址的登录（只看取不取得到令牌，不校验）：有的话删掉令牌就改回它。其余情况为 false。 */
+  cliLogin: boolean
   error: 'no-token' | 'unauthorized' | 'unsupported' | 'unreachable' | null
 }
 
@@ -136,8 +137,17 @@ export interface Ticket {
   endedAt: number | null
   triggerIds: string[]
   threads: string[]
-  /** 评估的判断：会做什么、为什么。只观察模式下建议卡片标题下那段打算就是它，用户只凭它和标题决定去做还是忽略。 */
+  /**
+   * 评估写的开场白：助理口吻的一两句，谁、在哪、什么事与打算。工单详情开头的卡片就是它；后续消息挂到建议上时评估重写它。
+   * 旧记录里是一句打算。
+   */
   judgment: string
+  /** 评估写的「我会这样做」，1–3 条；建议的详情列在开场白卡片下面。旧记录没有。 */
+  steps?: string[]
+  /** 执行模型最近一次交回状态时写的「处理结果」，2–4 条；等用户处理时显示在输入框上方，结束时存进结束记录。没给时为 null。 */
+  done?: string[] | null
+  /** 首页日志的一行：最近一次交回 `ready`、`done` 的时间与短句（没写时为 null，显示标题）。之后状态再变也留着。旧记录没有。 */
+  log?: { at: number; text: string | null }
   /** 评估选的仓库（勾选仓库的路径）；不涉及代码时为 null。 */
   repo: string | null
   sessionId: string | null
@@ -147,6 +157,24 @@ export interface Ticket {
   reportedAt: number | null
   /** 转来、还没交给会话的后续事件。 */
   inbox: string[]
+  /** 主动助理自己回头推进过几次（`Executor.revisit`）：时间，与有没有跟用户说。只给下次判断要不要再提。旧记录没有。 */
+  revisits?: { at: number; spoke: boolean }[]
+}
+
+/**
+ * 结束记录：工单按已结束保留期删除时另存的一行，只给评估与开工说明当前情（最近结束的相关工单），页面不显示、不能恢复。
+ * 不存对话与消息原文。
+ */
+export interface EndedRecord {
+  id: string
+  title: string
+  repo: string | null
+  threads: string[]
+  /** 起因（第一条事件）的来源；没有时为 null。 */
+  source: SourceKind | null
+  status: Extract<TicketStatus, 'done' | 'dropped' | 'dismissed'>
+  endedAt: number
+  done: string[] | null
 }
 
 /** 页面上的一个工单：带上起因（第一条事件）里卡片要显示的几项。 */
@@ -161,9 +189,22 @@ export interface TicketView extends Ticket {
 /** 用户在页面上对工单的操作：执行、忽略建议，右键的结束，已结束的恢复，与中断后的继续。工单的完成由执行模型在会话里报 `done`。 */
 export type TicketAction = 'accept' | 'dismiss' | 'terminate' | 'restore' | 'resume'
 
+/** 对话里替一个自定义来源要令牌：弹框的句子都是固定文案，模型只给几个短字段：令牌在那个服务里叫什么（`label`）、
+ * 获取页面（没给时为 null）；`rejected` 是上一次填的被服务拒绝了。不含令牌本身。 */
+export interface TokenRequest {
+  id: string
+  sessionId: string
+  name: string
+  label: string
+  url: string | null
+  rejected: boolean
+}
+
 /** 页面的状态：经 `watch` 推送。已结束的只带最近 50 个。 */
 export interface Snapshot {
   tickets: TicketView[]
+  /** 等用户填的来源令牌，在发起的对话里弹框；没有时不带。 */
+  tokenRequests?: TokenRequest[]
   setup: SetupView
 }
 
@@ -177,12 +218,14 @@ export interface SetupView {
   hosts: GitHostView[]
   /** 来源与开关：内置的、收件箱的子来源、此刻注册着的，与注册过、现在不在的（`available` 为否，提示先打开提供它的插件）。 */
   feeds: FeedView[]
+  /** 存着的整份设置，给开着的设置表单跟上别处的改动（后台勾上的仓库、对话里改的来源与选项）：表单整份保存，不跟上会用旧值盖掉。 */
+  settings: Settings
   mode: Mode
-  /** 总开关（{@link Settings.active}）。 */
-  active: boolean
-  /** 今天（本机时区）读到的消息条数与新开的工单数，给首页的统计。 */
-  today: { read: number; picked: number }
-  /** 要不要问用户回看最近 24 小时：打开总开关时已有 24 小时以上没读过来源；用户点了任一按钮后不再问。 */
+  /** 在干活：至少开着一个来源（`isRunning`）。 */
+  running: boolean
+  /** 今天（本机时区）读到的消息条数、其中最近一条的时间与新开的工单数，给首页的日志。 */
+  today: { read: number; lastAt: number | null; picked: number }
+  /** 要不要问用户回看最近 24 小时：打开第一个来源时（或开着来源启动时）已有 24 小时以上没读过来源；用户点了任一按钮后不再问。 */
   lookback: boolean
 }
 
@@ -207,11 +250,12 @@ export interface FeedChoice {
   label: string
 }
 
-/** 来源的问题：连续几轮读取失败，或取消息的命令改过、要用户关掉再打开确认。 */
-export type FeedError = 'failing' | 'command-changed'
+/** 来源的问题：连续几轮读取失败；自定义来源的命令或脚本改过，等用户确认后才继续读（`changed`）。 */
+export type FeedError = 'failing' | 'changed'
 
-/** 收件箱子来源的文件夹与取消息的命令（没有命令时为 null）。 */
+/** 收件箱子来源的说明、文件夹与取消息的命令（没有时为 null）。页面只显示说明，其余给模型看。 */
 export interface InboxSourceView {
+  description: string | null
   folder: string
   command: string | null
   intervalMinutes: number
@@ -223,6 +267,8 @@ export interface FeedView {
   name: string | Localized
   builtin: boolean
   enabled: boolean
+  /** 用户打开它的时间；没记过的没有。 */
+  enabledAt?: number
   /** 来源此刻在（注册着）；不在时设置页提示先打开 `provider`。 */
   available: boolean
   /** 提供它的插件的名字；没给时为 null。 */
@@ -242,7 +288,13 @@ declare module '@ftai/plugin-sdk/host'
     'superagent/git-token': { reason: 'unauthorized' | 'unsupported' | 'unreachable' }
     /** 来源或它的选项不在，或候选取不到。 */
     'superagent/feed-choices': { feed: string; key: string }
-    /** 工单此刻不能做这个操作（状态变了）；`reason: 'paused'` 是总开关关着。 */
+    /** 收件箱子来源不在，或文件删不掉。 */
+    'superagent/source-remove': { id: string }
+    /** 收件箱子来源不在，无法确认。 */
+    'superagent/source-approve': { id: string }
+    /** 填的令牌不合规（空、过长或带换行）。 */
+    'superagent/source-token': { reason: 'invalid' }
+    /** 工单此刻不能做这个操作（状态变了）；`reason: 'paused'` 是来源全关着。 */
     'superagent/action-failed': { action: string; reason?: 'paused' }
   }
 }

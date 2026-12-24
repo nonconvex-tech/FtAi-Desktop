@@ -23,6 +23,8 @@ export interface TsPluginItem {
   dataLabel?: Record<string, string>;
   /** 包里 `meta.enableNotice`：打开前要用户确认的几条说明。 */
   enableNotice?: Record<string, string[]>;
+  /** 包里 `meta.disableNotice`：停用确认框的正文；有它的功能用红色「停用」按钮。 */
+  disableNotice?: Record<string, string>;
   /** 插件声明的能力；契约早于 2.3.0、不用声明的不给。 */
   capabilities?: string[];
   /** 开发中的插件（宿主侧 apps/rust-host/crates/plugin-host/src/dev.rs）。 */
@@ -107,7 +109,7 @@ export function toManagedPlugin(item: TsPluginItem): ManagedPlugin | null {
 /** 「功能与插件」页一方功能组的一项：一方插件里带显示信息的才是功能插件，只做基础设施的不列出。 */
 export function toFeaturePlugin(item: TsPluginItem): FeaturePlugin | null {
   if (!item.firstParty || item.title === undefined) return null;
-  return { name: item.name, title: item.title, description: item.description ?? null, enableNotice: item.enableNotice ?? null, enabled: item.enabled };
+  return { name: item.name, title: item.title, description: item.description ?? null, enableNotice: item.enableNotice ?? null, disableNotice: item.disableNotice ?? null, enabled: item.enabled };
 }
 
 /** 宿主的失败换成插件页的：已知错误按错误码带出结构化参数，未知错误截断首行并保留原始诊断供「技术详情」查看。 */

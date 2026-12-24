@@ -5,20 +5,21 @@ import { describe, expect, it, vi } from 'vitest'
 import type { Context } from 'cordis'
 import { GitlabClient, glabConfigToken, glabToken, tokenRef } from '../src/sources/gitlab.ts'
 import type { Fetch } from '../src/sources/hosting.ts'
+import { Evaluator } from '../src/eval.ts'
 import { Feeds } from '../src/feeds.ts'
 import { GitFeed, type GitCursor } from '../src/sources/git-feed.ts'
 import { patchState, state, type Store } from '../src/store.ts'
 import { memoryStore } from './memory-store.ts'
 
-/** 总开关与来源开关都开着的存储（新用户总开关关着，关着时一个来源也不读）。 */
+/** 来源开关都开着的存储（来源默认全关，关着的不读）。 */
 function feedStore(): Store {
   const store = memoryStore()
   const value = store.global.get()
-  void store.global.set({ ...value, settings: { ...value.settings, active: true, feeds: { git: true, chat: true, mail: true } } })
+  void store.global.set({ ...value, settings: { ...value.settings, feeds: { git: true, chat: true, mail: true } } })
   return store
 }
 
-const json = (body: unknown, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body })
+const json = (body: unknown, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body, text: async () => typeof body === 'string' ? body : JSON.stringify(body) })
 const ctx = (credentials: Record<string, string> = {}) => ({
   logger: { warn: vi.fn(), info: vi.fn() },
   credentials: {
@@ -136,6 +137,17 @@ describe('轮询', () => {
     expect(gitlabCursor(store)).toEqual({ since: Date.parse('2026-11-17T05:00:00Z') })
   })
 
+  it('会话只能读用户自己仓库的托管地址，别的地址一个请求也不发', async () => {
+    const repo = mkdtempSync(join(tmpdir(), 'superagent-repo-'))
+    mkdirSync(join(repo, '.git'))
+    writeFileSync(join(repo, '.git', 'config'), '[remote "origin"]\n\turl = git@gitlab.com:ft/app.git\n')
+    const asked: string[] = []
+    const git = new GitFeed(ctx({ [tokenRef('gitlab.com')]: 't' }), feedStore(), url => { asked.push(new URL(url).host); return json({ id: 1, username: 'me', name: 'Me' }) })
+    expect(await git.clientForRepos('data.evil.example', [repo])).toBeNull()
+    expect(asked).toEqual([])
+    expect(await git.clientForRepos('gitlab.com', [repo])).not.toBeNull()
+  })
+
   it('令牌先用自己存的，没有时用 glab 的；校验失败的不缓存', async () => {
     const fetch = vi.fn<Fetch>(() => json({ id: 1, username: 'me', name: 'Me' }))
     const credentials = { [tokenRef('gitlab.com')]: 'stored' }
@@ -195,7 +207,7 @@ describe('来源调度', () => {
 })
 
 describe('来源开关', () => {
-  it('总开关关着时一个来源也不读；打开后没设过的注册来源算开着，收件箱算关着；关掉的来源不读', async () => {
+  it('没设过的来源（注册来源与收件箱）一律不读；打开的读，关掉的不读', async () => {
     const store = memoryStore()
     const feeds = new Feeds(ctx(), Promise.resolve(store), () => {})
     // 读一轮游标加一：看游标就知道读没读，不数调用次数
@@ -204,7 +216,7 @@ describe('来源开关', () => {
     feeds.add({ id: 'inbox-mail', name: 'Mail', threadIsTask: false, poll }, true)
     const read = async (...ids: string[]) => { await Promise.all(ids.map(id => feeds.poll(id))); return [state(store).cursors.chat, state(store).cursors['inbox-mail']] }
     expect(await read('chat', 'inbox-mail')).toEqual([undefined, undefined])
-    await patchState(store, current => ({ settings: { ...current.settings, active: true } }))
+    await patchState(store, current => ({ settings: { ...current.settings, feeds: { chat: true } } }))
     expect(await read('chat', 'inbox-mail')).toEqual([1, undefined])
     await patchState(store, current => ({ settings: { ...current.settings, feeds: { chat: false } } }))
     expect(await read('chat')).toEqual([1, undefined])
@@ -237,6 +249,43 @@ describe('关着的来源的工具', () => {
     off()
     expect([...feeds.blockedTools(store)]).toEqual(['chat_read'])
   })
+
+  it('Git 关着时评估会话里没有读它的工具，调用也拒绝；开着时才有', async () => {
+    const store = feedStore()
+    const feeds = new Feeds(ctx(), Promise.resolve(store), () => {})
+    const git = new GitFeed(ctx(), store)
+    feeds.add({ id: 'git', name: 'Git', threadIsTask: true, tools: git.tools, poll: async () => ({ events: [], cursor: null }) }, true)
+    feeds.add({ id: 'chat', name: 'Chat', threadIsTask: false, poll: async () => ({ events: [], cursor: null }) })
+    await feeds.poll('chat')
+    /** 开着这些来源时，评估会话里有没有读 Git 的工具（注册在会话上的不受白名单限制），关口拒不拒绝。 */
+    const assess = async (on: Record<string, boolean>) => {
+      await patchState(store, current => ({ settings: { ...current.settings, feeds: on } }))
+      await store.table('triggers').put('e', { id: 'e', source: 'chat', thread: 'chat:c', at: 1, author: 'a', title: '', text: 'x', url: null, kind: 'mention', priority: 'high', threadIsTask: false, status: 'pending', ticketId: null, rejectedBy: [], timeouts: 2 })
+      const seen = Promise.withResolvers<{ listed: boolean; refused: boolean }>()
+      const create = async ({ setup }: { setup(agent: unknown): void }) => {
+        const registered: string[] = []
+        setup({
+          tools: {
+            register: (tool: { name: string }) => { registered.push(tool.name) }, restrict() {},
+            guard: (check: (execution: { name: string }) => unknown) => seen.resolve({ listed: registered.includes('superagent_git_read'), refused: check({ name: 'superagent_git_read' }) !== undefined }),
+          },
+          systemPrompt: { section() {} },
+        })
+        return { agent: { id: 'm', followup: async () => {}, whenIdle: async () => {} }, dispose: async () => {} }
+      }
+      const home = { logger: { warn() {} }, agents: { create, resume: create }, permissionPresets: { set: async () => {} }, ftaiConfiguredModels: { get: async () => null } } as unknown as Context
+      const evaluator = new Evaluator(home, store, {
+        git: async () => null, feedTools: () => feeds.tools(state(store).settings), blockedTools: () => feeds.blockedTools(store),
+        hints: () => [], repos: async () => new Map(), projects: async () => new Map(), changed() {},
+      })
+      evaluator.kick()
+      const result = await seen.promise
+      await evaluator.dispose()
+      return result
+    }
+    expect(await assess({ git: false, chat: true })).toEqual({ listed: false, refused: true })
+    expect(await assess({ git: true, chat: true })).toEqual({ listed: true, refused: false })
+  })
 })
 
 describe('注册服务', () => {
@@ -259,8 +308,7 @@ describe('注册服务', () => {
     expect(feeds.list(store)).toEqual([{ id: 'mail', name: 'mail', builtin: false, enabled: true, available: false, provider: null, options: [], error: null, inbox: null }])
   })
 
-  it('连续失败 3 轮才提示出错，命令没确认当场提示；成功一轮清掉', async () => {
-    const { CommandNotApproved } = await import('../src/sources/inbox.ts')
+  it('连续失败 3 轮才提示出错；成功一轮清掉', async () => {
     const store = feedStore()
     const changes = vi.fn()
     const feeds = new Feeds(ctx(), Promise.resolve(store), () => {}, changes)
@@ -272,15 +320,13 @@ describe('注册服务', () => {
     expect(error()).toBeNull()
     await feeds.poll('mail')
     expect(error()).toBe('failing')
-    failure = new CommandNotApproved()
-    await feeds.poll('mail')
-    expect(error()).toBe('command-changed')
     failure = null
     await feeds.poll('mail')
     expect(error()).toBeNull()
     // 关着的来源不提示
-    failure = new CommandNotApproved()
-    await feeds.poll('mail')
+    failure = new Error('boom')
+    for (let round = 0; round < 3; round++) await feeds.poll('mail')
+    expect(error()).toBe('failing')
     await patchState(store, current => ({ settings: { ...current.settings, feeds: { mail: false } } }))
     expect(error()).toBeNull()
   })

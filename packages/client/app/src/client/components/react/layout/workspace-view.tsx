@@ -58,7 +58,7 @@ export const ChatWorkspace = memo(function ChatWorkspace({ active = true }: { ac
  * 托管会话的视图（已安排页、声明了 `view.session` 的功能页）主列里的对话：显示视图托管的会话，没有时不画。
  * 主列会话与面板、子 agent 等用的是同一个（panels 的 mainSessionId）；这里另传给 Workspace，只为不覆盖首页的当前会话。
  */
-export function HostedChat({ header, replyFooter, footer, interruptedAction }: HostedChatExtras = {}) {
+export function HostedChat({ header, replyFooter, footer, interruptedAction, status }: HostedChatExtras = {}) {
   const application = useApplication(), { features, active } = useHost()
   const id = useMainSessionId()
   // 看得见的会话就算读过，看着它跑完也一样；选中不走首页的 selectSession，这里补上。
@@ -71,7 +71,7 @@ export function HostedChat({ header, replyFooter, footer, interruptedAction }: H
   useEffect(() => {
     if (id && known) void application.chat.ensureHistory(id)
   }, [application, id, known])
-  return id ? <HostedChatExtrasProvider value={{ sessionId: id, header, replyFooter, footer, interruptedAction }}>
+  return id ? <HostedChatExtrasProvider value={{ sessionId: id, header, replyFooter, footer, interruptedAction, status }}>
     <Workspace application={application} features={features} active={active} mainSessionId={id} />
   </HostedChatExtrasProvider> : null
 }

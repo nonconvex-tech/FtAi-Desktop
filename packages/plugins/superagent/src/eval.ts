@@ -4,7 +4,7 @@
  * - 一次只跑一批，一批只含一个线程：本地准入之后挑一个线程（有高优先级事件的线程先，同档按最早事件的时间）、最多 30 个候选送进主会话，
  *   其余线程与跑着的时候新来的排进下一批（同一线程因此一次只评估一批）。
  * - 每批 120 秒：超时取消这一轮、候选重新排队；同一个事件连续 3 批没有去向记为未完成，只记日志，页面不提示。
- * - 主会话只有白名单里的工具（`tools.restrict`）：Git 的只读读取、记录去向，与开着的来源声明的工具；权限预设设为只读。
+ * - 主会话只有白名单里的工具（`tools.restrict`）：Git 的只读读取、记录去向、读记忆（不能写），与开着的来源声明的工具；权限预设设为只读。
  *   白名单防的是事件正文里的注入：只读权限拦不住「读本机文件 + 联网」把东西带出去。来源的工具变了时放手旧会话、续上同一个会话重设白名单；
  *   白名单在会话打开时定，这一批里用户关掉的来源由关口按调用时的开关拒绝，它的事件在记录去向时直接记为忽略。
  *   会话 id 记在存储里，重启后续上。
@@ -14,20 +14,22 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import type { Context } from 'cordis'
 import { createUserMessage, type OwnedAgent } from '@ftai/plugin-sdk/host'
 import { assessorPrompt, batchInput, type SourceHint } from './prompts.ts'
-import { admit, applyRoute, liveTickets } from './routing.ts'
+import { admit, applyRoute, liveTickets, recentEnded } from './routing.ts'
 import type { HostClient } from './sources/hosting.ts'
 import { patchState, state, type Store } from './store.ts'
 import { gitReadTool, routeTool, sourceOffGuard } from './tools.ts'
 import { agentOptions, modelOf } from './models.ts'
 import type { ModelChoice } from './types.ts'
+import { isRunning } from './feed-on.ts'
 
 export const EVAL_TIMEOUT_MS = 120_000
 export const MAX_TIMEOUTS = 3
 /** 主会话起不来（宿主报错）时隔多久再试。 */
 export const RETRY_MS = 60_000
 const BATCH_LIMIT = 30
-/** 主会话总有的工具：Git 的只读读取与记录去向；开着的来源声明的另外加上。 */
-const ASSESSOR_TOOLS = ['superagent_git_read', 'superagent_route']
+/** 主会话总有的工具；读来源的工具（含 Git 的）由开着的来源声明，另外加上。 */
+// 记忆只给读（账号记忆里用户说过要管、不要管的事）：事件正文不可信，不能让它写进记忆
+const ASSESSOR_TOOLS = ['superagent_route', 'memory_read']
 
 export interface EvaluatorDeps {
   git(host: string): Promise<HostClient | null>
@@ -62,7 +64,7 @@ export class Evaluator {
 
   /** 有新事件或去向可能变了：没在跑时开始跑，在跑时跑完再来一轮。 */
   kick(): void {
-    if (this.disposed || !state(this.store).settings.active) return
+    if (this.disposed || !isRunning(state(this.store))) return
     if (this.running) { this.again = true; return }
     this.running = true
     void this.loop().catch((error: unknown) => this.home.logger.warn(`superagent: assessment failed: ${String(error)}`)).finally(() => { this.running = false })
@@ -106,15 +108,18 @@ export class Evaluator {
     const triggers = this.store.table('triggers')
     const candidates = await admit(this.store, Date.now(), BATCH_LIMIT)
     this.deps.changed()
-    if (!candidates.length || !state(this.store).settings.active) return false
+    if (!candidates.length || !isRunning(state(this.store))) return false
     const batch = new Set(candidates.map(trigger => trigger.id))
     this.batch = batch
     for (const trigger of candidates) await triggers.put(trigger.id, { ...trigger, status: 'evaluating' })
-    const paused = () => this.batch !== batch || !state(this.store).settings.active || this.disposed
+    const paused = () => this.batch !== batch || !isRunning(state(this.store)) || this.disposed
     const assess = async () => {
       if (paused()) return
       const { agent } = await this.session()
-      const text = batchInput(candidates, liveTickets(this.store), await this.deps.repos(), await this.deps.projects())
+      // 前情：这一批（一个线程）同一线程或同一来源最近结束的工单
+      const { thread, source } = candidates[0]!
+      const ended = recentEnded(this.store, Date.now(), record => record.threads.includes(thread) || record.source === source)
+      const text = batchInput(candidates, liveTickets(this.store), await this.deps.repos(), await this.deps.projects(), ended)
       if (paused()) return
       await agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'superagent-batch' } }))
       const timer = new AbortController()
@@ -179,10 +184,12 @@ export class Evaluator {
         this.deps.changed()
         return results
       }))
-      agentCtx.tools.register(gitReadTool(this.deps.git))
+      // 白名单只收全局工具，注册在会话上的一直看得见：Git 开着（声明了这个工具）时才注册。来源的工具变了会重开会话
+      const gitRead = gitReadTool(this.deps.git)
+      if (feedTools.includes(gitRead.name)) agentCtx.tools.register(gitRead)
       agentCtx.tools.restrict({ allow: [...ASSESSOR_TOOLS, ...feedTools] })
       agentCtx.tools.guard(execution => sourceOffGuard(this.deps.blockedTools(), execution.name), { failClosed: true })
-      agentCtx.systemPrompt.section({ name: 'superagent-assessor', order: 900, text: () => assessorPrompt(this.deps.hints(), state(this.store).locale) })
+      agentCtx.systemPrompt.section({ name: 'superagent-assessor', order: 900, text: async () => assessorPrompt(this.deps.hints(), state(this.store).locale, await agentCtx.tools.get('memory_read') !== undefined) })
     }
     const id = state(this.store).mainSessionId
     if (id) {

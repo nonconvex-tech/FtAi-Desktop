@@ -1,13 +1,20 @@
 /**
- * 界面一半的运行时：持有宿主一半的调用端口，以及宿主推来的页面状态。功能关着时宿主一半不加载，`host` 为 null，
- * 页面与设置据此显示关着的样子。快照只在变化时换新引用，供 useSyncExternalStore 订阅。
+ * 界面一半的运行时：持有宿主一半的调用端口，以及宿主推来的页面状态。宿主一半还没就绪时 `host` 为 null，
+ * 页面与设置据此显示读取中的样子。快照只在变化时换新引用，供 useSyncExternalStore 订阅。
  */
+import type { MessageFeedOffer } from '@ftai/plugin-sdk-internal/app'
 import type { DefaultModels, FeedChoice, FeedView, GitHostView, Localized, Mode, Settings, SettingsView, SetupView, Snapshot, SourceKind, TicketAction, TicketStatus, TicketView } from '../../types.ts'
 
 export interface HostPort {
   settingsView(): Promise<SettingsView>
   defaultModels(): Promise<DefaultModels>
   saveSettings(settings: Settings): Promise<Settings>
+  /** 移除一个收件箱子来源，连同它的文件。 */
+  removeSource(id: string): Promise<void>
+  /** 确认一个改过的收件箱子来源，按现在的内容继续读。 */
+  approveSource(id: string): Promise<void>
+  /** 令牌弹框的回答，null 是用户关掉；失败时抛 {@link RemoteFailure}。 */
+  answerToken(id: string, token: string | null): Promise<void>
   setMode(mode: Mode): Promise<void>
   /** 失败时抛 {@link RemoteFailure}。 */
   setGitToken(host: string, token: string): Promise<GitHostView>
@@ -15,8 +22,6 @@ export interface HostPort {
   ticketAction(id: string, action: TicketAction): Promise<void>
   /** 回复选项点选并确认：当作用户发了这一条。 */
   ticketAnswer(id: string, index: number): Promise<void>
-  /** 首页右上角的总开关。 */
-  setActive(on: boolean): Promise<void>
   /** 首页回看卡片的两个按钮：`go` 时回读最近 24 小时。 */
   lookback(go: boolean): Promise<void>
   /** 来源一个选项的候选；失败时抛 {@link RemoteFailure}。 */
@@ -39,8 +44,8 @@ export interface Bindings {
   retryWatch: (() => void) | null
   /** 页面左栏选中的工单；主列显示它的会话（建议显示评估写的打算）。只在内存里，重启后不选。 */
   selected: string | null
-  /** 左栏底部「已结束」展开着；默认收起。 */
-  endedOpen: boolean
+  /** 列表收起的段；默认只收起「已完成」。只在内存里。 */
+  closed: Record<Section, boolean>
   /** 左栏的搜索词；只在内存里。 */
   search: string
 }
@@ -59,14 +64,69 @@ export const localize = (text: string | Localized, locale: string): string =>
 export const listedFeeds = (setup: SetupView | undefined): FeedView[] =>
   (setup?.feeds ?? []).filter(feed => feed.id !== 'git' && (feed.id !== 'inbox' || feed.enabled))
 
+/**
+ * 补上功能还没开启、因此从没注册过的来源（`offers`），画成与「提供它的插件关着」同一种行。已在清单里的不重复补；
+ * 状态还没到时不补，免得开着的来源先闪一下置灰。
+ */
+export const withOffers = (setup: SetupView | undefined, offers: readonly MessageFeedOffer[]): FeedView[] => {
+  const feeds = listedFeeds(setup)
+  if (!setup) return feeds
+  return [...feeds, ...offers.filter(offer => !feeds.some(feed => feed.id === offer.id)).map((offer): FeedView => ({
+    id: offer.id, name: offer.name, builtin: false, enabled: false, available: false, provider: offer.name, options: [], error: null, inbox: null,
+  }))]
+}
+
+/**
+ * 插件来源分成已添加的（列出来）与还能添加的（列在「添加来源」的菜单里）。添加与打开是两回事：设置里有它的开关项就是添加了，值才是开没开。
+ * 自定义来源接好就算添加；`pinned` 的始终列出、排在最前，其余按添加的先后（开关项的先后）排。提供它的插件不在、又没处可去开启的，不给添加。
+ */
+export function splitFeeds(feeds: readonly FeedView[], offers: readonly MessageFeedOffer[], switches: Record<string, boolean>): { added: FeedView[]; addable: FeedView[] } {
+  const offerOf = (feed: FeedView) => offers.find(offer => offer.id === feed.id)
+  const order = Object.keys(switches)
+  // 还没有开关项的（刚接好、宿主还没记下）排最后
+  const rank = (feed: FeedView) => offerOf(feed)?.pinned ? -1 : order.includes(feed.id) ? order.indexOf(feed.id) : order.length
+  const added = feeds.filter(feed => feed.inbox || feed.id === 'inbox' || feed.enabled || Object.hasOwn(switches, feed.id) || offerOf(feed)?.pinned)
+    .sort((a, b) => rank(a) - rank(b))
+  return { added, addable: feeds.filter(feed => !added.includes(feed) && (feed.available || offerOf(feed))) }
+}
+
 /** 翻译用的一半：`t` 与当前语言（`useMessages` 的结果就是）。 */
 export interface Messages { t(key: string, named?: Record<string, unknown>, plural?: number): string; locale(): string }
 
-/** 来源的显示名：没注册过的来源只剩 id。 */
+/** 来源的显示名：移除了的自定义来源统一写「自定义来源」，别的没注册过的只剩 id。 */
 export function sourceLabel(id: SourceKind, setup: SetupView | undefined, m: Messages): string {
   if (BUILTIN_SOURCES.includes(id)) return m.t(`filters.${id}`)
   const feed: FeedView | undefined = setup?.feeds.find(item => item.id === id)
-  return feed ? localize(feed.name, m.locale()) : id
+  if (feed) return localize(feed.name, m.locale())
+  // 前缀同宿主一半的 INBOX_PREFIX；界面不能引用宿主一半的运行时代码
+  return id.startsWith('inbox-') ? m.t('settings.customSource') : id
+}
+
+/** 首页日志的一行。 */
+export type LogEntry = { at: number } & (
+  | { kind: 'ticket'; id: string; text: string }
+  | { kind: 'read'; read: number; picked: number }
+  | { kind: 'started'; feed: FeedView }
+)
+/** 日志列多久以内的、最多几条（产品约束）。 */
+const LOG_KEEP_MS = 7 * 86_400_000
+const LOG_MAX = 20
+
+/**
+ * 首页日志，从新到旧：做好的与完成的事（旧记录没有短句时用标题与汇报、结束的时间）、今天看了多少条消息、开着的来源从什么时候开始关注。
+ * 建议、提问与卡住的不列，它们在左列里。
+ */
+export function activityLog(tickets: readonly TicketView[], setup: Pick<SetupView, 'today' | 'feeds'>, now: number): LogEntry[] {
+  const { read, lastAt, picked } = setup.today
+  const entries: LogEntry[] = [
+    ...tickets.flatMap((ticket): LogEntry[] => {
+      const at = ticket.log?.at ?? (ticket.status === 'ready' ? ticket.reportedAt : ticket.status === 'done' ? ticket.endedAt : null)
+      return at ? [{ kind: 'ticket', at, id: ticket.id, text: ticket.log?.text ?? ticket.title }] : []
+    }),
+    ...lastAt !== null ? [{ kind: 'read' as const, at: lastAt, read, picked }] : [],
+    ...setup.feeds.flatMap((feed): LogEntry[] => feed.enabled && feed.enabledAt ? [{ kind: 'started', at: feed.enabledAt, feed }] : []),
+  ]
+  return entries.filter(entry => now - entry.at <= LOG_KEEP_MS).sort((a, b) => b.at - a.at).slice(0, LOG_MAX)
 }
 
 /** 左栏搜索：标题、起因（人、会话名或 Issue / MR 标题）与评估写的打算，不分大小写。 */
@@ -77,16 +137,25 @@ export function visibleTickets(tickets: readonly TicketView[], search: string): 
 }
 
 /**
- * 左栏的单列表：不分组。没结束的按状态标排：等你回话的（「待输入」：要你回答、做好了、卡住了与建议）在前，它在做的（转圈）在后；
- * 同类按最近一次汇报（没有时按更新时间）从新到旧。已结束的另成一段（折叠在最底下），按结束时间从新到旧。
+ * 列表的三段，状态名只写在段标题上：新进展（建议，与要你回答、做好了、卡住了）、处理中（在做与排队）、已完成（已结束的三种）。
+ * 前两段按最近一次汇报（没有时按更新时间）从新到旧，已完成按结束时间从新到旧。
  */
-export function sidebarList(tickets: readonly TicketView[]): { open: TicketView[]; ended: TicketView[] } {
-  const rank = (ticket: TicketView) => groupOf(ticket.status) === 'running' ? 1 : 0
+export type Section = 'needsMe' | 'running' | 'ended'
+export const SECTIONS: readonly Section[] = ['needsMe', 'running', 'ended']
+export const sectionOf = (status: TicketStatus): Section | undefined => {
+  const group = groupOf(status)
+  return group === 'suggested' ? 'needsMe' : group
+}
+
+export function ticketSections(tickets: readonly TicketView[]): Record<Section, TicketView[]> {
   const recent = (ticket: TicketView) => ticket.reportedAt ?? ticket.updatedAt
-  const open = tickets.filter(ticket => groupOf(ticket.status) !== 'ended' && groupOf(ticket.status))
-    .sort((a, b) => rank(a) - rank(b) || recent(b) - recent(a))
-  const ended = tickets.filter(ticket => groupOf(ticket.status) === 'ended').sort((a, b) => (b.endedAt ?? b.updatedAt) - (a.endedAt ?? a.updatedAt))
-  return { open, ended }
+  const ended = (ticket: TicketView) => ticket.endedAt ?? ticket.updatedAt
+  const pick = (section: Section) => tickets.filter(ticket => sectionOf(ticket.status) === section)
+  return {
+    needsMe: pick('needsMe').sort((a, b) => recent(b) - recent(a)),
+    running: pick('running').sort((a, b) => recent(b) - recent(a)),
+    ended: pick('ended').sort((a, b) => ended(b) - ended(a)),
+  }
 }
 
 export type Runtime = ReturnType<typeof createRuntime>
@@ -112,7 +181,7 @@ export const RETRY_DELAYS: readonly number[] = [2_000, 5_000, 10_000]
 export function createRuntime(onChange: () => void = () => {}) {
   // 页面主列挂着的实例数：在页内再点导航栏图标时才回到默认页，从别处打开页面不动选中
   let viewing = 0
-  let bindings: Bindings = { host: null, snapshot: null, retryWatch: null, selected: null, endedOpen: false, search: '' }
+  let bindings: Bindings = { host: null, snapshot: null, retryWatch: null, selected: null, closed: { needsMe: false, running: false, ended: true }, search: '' }
   const listeners = new Set<() => void>()
   const publish = (next: Partial<Bindings>) => {
     bindings = { ...bindings, ...next }
@@ -121,7 +190,7 @@ export function createRuntime(onChange: () => void = () => {}) {
   }
   /**
    * 选中一个工单。页面左栏点行用它；通知与聊天标题栏的「← 主动助理」给 `reveal`：被搜索藏起来时清掉搜索词、
-   * 已结束的展开「已结束」，让它在左栏里看得见。
+   * 所在的段收着时展开，让它在列表里看得见。
    */
   function select(id: string | null, reveal = false) {
     const next: Partial<Bindings> = {}
@@ -129,7 +198,8 @@ export function createRuntime(onChange: () => void = () => {}) {
     const ticket = reveal && id ? bindings.snapshot?.tickets.find(item => item.id === id) : undefined
     if (ticket) {
       if (!visibleTickets([ticket], bindings.search).length) next.search = ''
-      if (groupOf(ticket.status) === 'ended' && !bindings.endedOpen) next.endedOpen = true
+      const section = sectionOf(ticket.status)
+      if (section && bindings.closed[section]) next.closed = { ...bindings.closed, [section]: false }
     }
     if (Object.keys(next).length) publish(next)
   }
@@ -179,7 +249,7 @@ export function createRuntime(onChange: () => void = () => {}) {
       const ticket = selectedTicket(bindings)
       return ticket?.status === 'queued' && ticket.awaitingBrief ? null : ticket?.sessionId ?? null
     },
-    toggleEnded() { publish({ endedOpen: !bindings.endedOpen }) },
+    toggleSection(section: Section) { publish({ closed: { ...bindings.closed, [section]: !bindings.closed[section] } }) },
     /** 主列挂上时调用，返回卸下时的清理。 */
     mountView() { viewing++; return () => { viewing-- } },
     /** 导航栏图标被点（`view.onOpen`）：已在页内时清掉选中，主列回到默认页。 */

@@ -2716,6 +2716,15 @@ services! {
         call "conversations" fn conversations() -> Vec<ArchivedConversation>;
     }
 
+    /// 本机个人聊天归档（只读），方法、类型与错误码都同 `ftaiMessageArchive`。一个服务名同时只能有一个提供方，个人聊天与工作聊天的
+    /// 归档可能同时在，所以各用一个名字。没有提供方时不可用。只给一方插件。
+    "ftaiPersonalMessageArchive" => FtaiPersonalMessageArchiveApi as FTAI_PERSONAL_MESSAGE_ARCHIVE_API, internal {
+        /// 同 `ftaiMessageArchive.messagesSince`。
+        call "messagesSince" fn messages_since(since: i64, groups: Vec<String>) -> ArchivedMessages;
+        /// 同 `ftaiMessageArchive.conversations`。
+        call "conversations" fn conversations() -> Vec<ArchivedConversation>;
+    }
+
     /// 能力包（0.12 写法里的 `ctx.ftaiPacks`）。只给一方插件。
     "ftaiPacks" => FtaiPacksApi as FTAI_PACKS_API, internal {
         /// 这个能力包开着（同 0.12 只看开关、不看装没装）。还没读过能力包时为否，第一次读完会发 `ftai-packs/changed`。

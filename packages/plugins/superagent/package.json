@@ -57,7 +57,8 @@
     },
     "capabilities": [
       "tools.intercept",
-      "permissions.set"
+      "permissions.set",
+      "sessions.history"
     ]
   },
   "peerDependencies": {

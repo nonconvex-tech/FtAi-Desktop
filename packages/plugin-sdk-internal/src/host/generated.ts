@@ -179,6 +179,16 @@ export interface InternalHostServices {
     /** 归档里的群（不含单聊），最近有消息的在前。错误码同 `messagesSince`。 */
     'conversations': { kind: 'call'; args: []; output: Array<ArchivedConversation> }
   }
+  /**
+   * 本机个人聊天归档（只读），方法、类型与错误码都同 `ftaiMessageArchive`。一个服务名同时只能有一个提供方，个人聊天与工作聊天的
+   * 归档可能同时在，所以各用一个名字。没有提供方时不可用。只给一方插件。
+   */
+  'ftaiPersonalMessageArchive': {
+    /** 同 `ftaiMessageArchive.messagesSince`。 */
+    'messagesSince': { kind: 'call'; args: [since: number, groups: Array<string>]; output: ArchivedMessages }
+    /** 同 `ftaiMessageArchive.conversations`。 */
+    'conversations': { kind: 'call'; args: []; output: Array<ArchivedConversation> }
+  }
   /** 能力包（0.12 写法里的 `ctx.ftaiPacks`）。只给一方插件。 */
   'ftaiPacks': {
     /** 这个能力包开着（同 0.12 只看开关、不看装没装）。还没读过能力包时为否，第一次读完会发 `ftai-packs/changed`。 */
@@ -195,6 +205,7 @@ export const INTERNAL_HOST_SERVICES = {
   'ftaiWorktrees': { wrapped: false, methods: { 'create': 'call', 'remove': 'call' } },
   'ftaiConfiguredModels': { wrapped: false, methods: { 'get': 'call' } },
   'ftaiMessageArchive': { wrapped: false, methods: { 'messagesSince': 'call', 'conversations': 'call' } },
+  'ftaiPersonalMessageArchive': { wrapped: false, methods: { 'messagesSince': 'call', 'conversations': 'call' } },
   'ftaiPacks': { wrapped: false, methods: { 'isEnabled': 'call' } },
 } as const satisfies {
   [Service in keyof InternalHostServices]: {
@@ -290,6 +301,17 @@ export interface FtaiMessageArchiveApi {
   conversations(signal?: AbortSignal): Promise<Array<ArchivedConversation>>
 }
 
+/**
+ * 本机个人聊天归档（只读），方法、类型与错误码都同 `ftaiMessageArchive`。一个服务名同时只能有一个提供方，个人聊天与工作聊天的
+ * 归档可能同时在，所以各用一个名字。没有提供方时不可用。只给一方插件。
+ */
+export interface FtaiPersonalMessageArchiveApi {
+  /** 同 `ftaiMessageArchive.messagesSince`。 */
+  messagesSince(since: number, groups: Array<string>, signal?: AbortSignal): Promise<ArchivedMessages>
+  /** 同 `ftaiMessageArchive.conversations`。 */
+  conversations(signal?: AbortSignal): Promise<Array<ArchivedConversation>>
+}
+
 /** 能力包（0.12 写法里的 `ctx.ftaiPacks`）。只给一方插件。 */
 export interface FtaiPacksApi {
   /** 这个能力包开着（同 0.12 只看开关、不看装没装）。还没读过能力包时为否，第一次读完会发 `ftai-packs/changed`。 */
@@ -315,6 +337,11 @@ declare module 'cordis' {
     ftaiConfiguredModels: FtaiConfiguredModelsApi
     /** 本机聊天归档（只读）。宿主只声明接口：由读本机聊天记录的插件在归档可读时提供，没有提供方时不可用。只给一方插件。 */
     ftaiMessageArchive: FtaiMessageArchiveApi
+    /**
+     * 本机个人聊天归档（只读），方法、类型与错误码都同 `ftaiMessageArchive`。一个服务名同时只能有一个提供方，个人聊天与工作聊天的
+     * 归档可能同时在，所以各用一个名字。没有提供方时不可用。只给一方插件。
+     */
+    ftaiPersonalMessageArchive: FtaiPersonalMessageArchiveApi
     /** 能力包（0.12 写法里的 `ctx.ftaiPacks`）。只给一方插件。 */
     ftaiPacks: FtaiPacksApi
   }

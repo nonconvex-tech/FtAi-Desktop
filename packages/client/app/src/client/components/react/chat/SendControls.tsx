@@ -24,6 +24,7 @@ import { activeSubAgentBatch } from '@/lib/chat-summary-items'
 import { ErrorCard } from './Blocks'
 import { QueuedMessageList } from './QueuedMessages'
 import { useChatFeatures } from './context'
+import { useHostedChatExtras } from './hosted-chat-extras'
 import { useOptionalShell } from '@/composables/react/useShell'
 import { useDeviceName, useRemoteDevice } from '@/composables/react/useRemoteDevice'
 import { DeviceProblem } from '../remote/DeviceStatus'
@@ -188,7 +189,9 @@ function SendStatusBody({ sessionId, hidden = false, onViewMcp }: { sessionId: s
   // 侧聊继承了主对话分叉那一刻的待办，宿主到侧聊自己的第一轮开始时才清空：还没有自己的轮次时先不显示，等宿主清空之后再跟随。
   const [inherited, setInherited] = useState(() => sideChat && !app.workspace.messages.get(sessionId).length)
   if (inherited && !state?.todos.length) setInherited(false)
-  const todos = inherited ? [] : state?.todos ?? []
+  // 托管视图给的状态行（如主动助理工单做好了什么与回复选项）代替待办清单：轮次结束后清单还留着全勾的一份，两行说的是同一件事
+  const hostedStatus = useHostedChatExtras(sessionId)?.status
+  const todos = inherited || hostedStatus ? [] : state?.todos ?? []
   if (hidden || interaction) return null
   // 还没发出第一条消息的新对话不提示 MCP 启动失败：新对话页上方不出现状态栏。
   const mcpVisible = !!session && session.pending !== true && failures.length > 0
@@ -196,7 +199,7 @@ function SendStatusBody({ sessionId, hidden = false, onViewMcp }: { sessionId: s
   const queued = (queue?.items ?? []).filter(item => !item.steering)
   return <div className="shrink-0 space-y-2" data-send-status>
     {error && <ErrorCard error={error} sessionId={sessionId} />}
-    {(remoteVisible || noModelsVisible || mcpVisible || !!rows.length || !!orchestratorModel || !!queued.length || !!batch.length || !!todos.length || !!goal) && <div className="relative z-0 -mb-4 mx-4 flex max-h-60 flex-col overflow-hidden rounded-2xl border border-border bg-card/95 pb-4">
+    {(remoteVisible || noModelsVisible || mcpVisible || !!rows.length || !!orchestratorModel || !!queued.length || !!batch.length || !!todos.length || !!hostedStatus || !!goal) && <div className="relative z-0 -mb-4 mx-4 flex max-h-60 flex-col overflow-hidden rounded-2xl border border-border bg-card/95 pb-4">
       {remoteVisible && session && <RemoteDeviceRow session={session} />}
       {noModelsVisible && <NoModelsRow subscription={canConnectSubscription} />}
       {mcpVisible && <McpStartupFailureRow names={failures.map(server => server.name)} onView={onViewMcp} />}
@@ -207,6 +210,7 @@ function SendStatusBody({ sessionId, hidden = false, onViewMcp }: { sessionId: s
         {!!queued.length && <QueuedMessageList sessionId={sessionId} items={queued} running={!!queue?.running || !!state?.running} />}
         {!!batch.length && <div className="flex min-h-0 flex-col"><SubAgentStatusRow key={sessionId} sessionId={sessionId} batch={batch} status={subAgents.status} idle={!state?.running && !queue?.running} cwd={session?.cwd ?? ''} archived={session?.archived} /></div>}
         {!!todos.length && <div className="flex min-h-0 flex-col"><TodoStatus key={sessionId} todos={todos} /></div>}
+        {!!hostedStatus && <div className="flex min-h-0 flex-col">{hostedStatus}</div>}
         {goal && <div className="shrink-0"><GoalStatus key={sessionId} sessionId={sessionId} /></div>}
       </div>
     </div>}

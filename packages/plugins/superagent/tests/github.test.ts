@@ -7,7 +7,7 @@ import { state } from '../src/store.ts'
 import { memoryStore } from './memory-store.ts'
 
 const reply = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
-  Promise.resolve({ ok: status < 400, status, json: async () => body, headers: { get: (name: string) => headers[name] ?? null } })
+  Promise.resolve({ ok: status < 400, status, json: async () => body, text: async () => typeof body === 'string' ? body : JSON.stringify(body), headers: { get: (name: string) => headers[name] ?? null } })
 const me = { id: 1, username: 'me', name: 'Me' }
 const since = Date.parse('2026-11-17T00:00:00Z')
 const at = (hour: number) => `2026-11-17T0${hour}:00:00Z`
@@ -64,7 +64,7 @@ describe('GitHub', () => {
     // 不到 X-Poll-Interval 不请求；到了带 If-Modified-Since，304 时没有事件、游标不动
     const count = headers.length
     now += 60_000
-    expect(await client.events(['ft/app'], me, since)).toEqual({ events: [], latest: null })
+    expect(await client.events(['ft/app'], me, since)).toEqual({ events: [], latest: null, skipped: true })
     expect(headers.length).toBe(count)
     now += 60_000
     expect(await client.events(['ft/app'], me, since)).toEqual({ events: [], latest: null })
@@ -182,6 +182,46 @@ describe('平台识别', () => {
     down = true
     expect(await feed.platformOf('new.example.com')).toBeNull()
     expect(state(store).platforms['new.example.com']).toBeUndefined()
+  })
+
+  it('回看：没连上、限流间隔内没去读时起点留着；读的时候不因没有新通知而跳过更早的', async () => {
+    let now = Date.parse(at(8)), online = false
+    const reads: { since: string | null; conditional: boolean }[] = []
+    const fetch: Fetch = (url, init) => {
+      const { pathname, searchParams } = new URL(url)
+      if (!online) return reply(null, 502)
+      if (pathname === '/user') return reply({ id: 1, login: 'me', name: 'Me' })
+      if (pathname === '/notifications' && searchParams.get('since')) {
+        const conditional = 'if-modified-since' in init.headers
+        reads.push({ since: searchParams.get('since'), conditional })
+        return conditional ? reply(null, 304) : reply([], 200, { 'last-modified': 'Tue, 17 Nov 2026 03:00:00 GMT' })
+      }
+      // 工单线程见到的时间比回看起点晚得多
+      if (pathname === '/repos/ft/app/issues/5') return reply({ number: 5, title: '缓存', state: 'open', html_url: 'https://github.com/ft/app/issues/5', body: '', updated_at: at(6), closed_at: null })
+      return reply([])
+    }
+    const store = memoryStore()
+    const credentials = { resolve: async () => ({ value: 't' }) }
+    const feed = new GitFeed({ credentials, logger: { warn() {} } } as unknown as Context, store, fetch, () => now)
+    feed.projectsByHost = async () => new Map([['github.com', ['ft/app']]])
+    // 客户端的限流间隔按真实时钟算
+    vi.useFakeTimers({ now, toFake: ['Date'] })
+    try {
+      const start = { since: since }
+      // 没连上：起点换成这个地址自己的，下一轮还从那里读
+      expect((await feed.poll({ '*': start })).cursor).toEqual({ 'github.com': start })
+      online = true
+      // 平时读过一次（之后带 If-Modified-Since），紧接着回看
+      const later = { 'github.com': { since: Date.parse(at(7)) } }
+      expect((await feed.poll(later)).cursor).toEqual(later)
+      await store.table('tickets').put('t1', { id: 't1', status: 'running', threads: ['git:github.com:ft/app#5'], updatedAt: 0 } as never)
+      const throttled = (await feed.poll({ '*': start })).cursor
+      expect(throttled).toEqual({ 'github.com': start })
+      expect(reads).toHaveLength(1)
+      vi.setSystemTime(now += 60_000)
+      await feed.poll(throttled)
+      expect(reads[1]).toEqual({ since: new Date(since).toISOString(), conditional: false })
+    } finally { vi.useRealTimers() }
   })
 
   it('服务端临时出错（502）时不记成不支持，恢复后再探认出 GitLab', async () => {

@@ -77,11 +77,14 @@ describe("「功能与插件」页的一方功能插件", () => {
   it("只列一方插件里带显示信息的，开关按包名", () => {
     const watchlist = item({ name: "@ftai/plugin-watchlist", firstParty: true, version: null, title: { en: "Watchlist", "zh-cn": "自选" }, description: { en: "Quotes" } });
     expect(toFeaturePlugin(watchlist)).toEqual({
-      name: "@ftai/plugin-watchlist", title: { en: "Watchlist", "zh-cn": "自选" }, description: { en: "Quotes" }, enableNotice: null, enabled: true,
+      name: "@ftai/plugin-watchlist", title: { en: "Watchlist", "zh-cn": "自选" }, description: { en: "Quotes" }, enableNotice: null, disableNotice: null, enabled: true,
     });
     // 包里的开启说明原样带过来，「功能与插件」页打开它之前弹出
     const notice = { en: ["Reads local messages."] };
     expect(toFeaturePlugin(item({ firstParty: true, title: { en: "X" }, enableNotice: notice }))?.enableNotice).toEqual(notice);
+    // 停用说明同样原样带过来：有它的功能停用前先确认
+    const off = { en: "Its entry goes away." };
+    expect(toFeaturePlugin(item({ firstParty: true, title: { en: "X" }, disableNotice: off }))?.disableNotice).toEqual(off);
     expect(toFeaturePlugin(item({ name: "@ftai/client-app", firstParty: true }))).toBeNull();
     expect(toFeaturePlugin(item({ title: { en: "Third" } }))).toBeNull();
     expect(toFeaturePlugin(item({ firstParty: true, title: { en: "X" } }))?.description).toBeNull();

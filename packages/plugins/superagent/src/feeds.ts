@@ -1,7 +1,7 @@
 /**
  * 消息来源的调度：内置的（Git、收件箱）与其他插件经 `ctx.messageFeeds` 注册的都是 `MessageFeed`，走同一条路。
  *
- * - 总开关（`settings.active`）关着时一个来源也不读。开着时每 60 秒（`FEED_POLL_MS`）给每个开着的来源（`isFeedOn`）跑一轮 `poll`；同一个来源同时只跑一轮，上一轮没完时跳过。
+ * - 来源没设过时一律关着（`isFeedOn`），用户看得到的来源一个都没开时（`isRunning`）一个也不读。每 60 秒（`FEED_POLL_MS`）给每个开着的来源（`isFeedOn`）跑一轮 `poll`；同一个来源同时只跑一轮，上一轮没完时跳过。
  *   加入时与用户打开开关时立刻跑一轮；关着的来源不调用，游标留着，打开后接着读（内置来源最多补 24 小时）。
  * - 游标按来源 id 存在全局槽的 `cursors` 里，原样交回下一轮；先写事件、再推游标，抛错时游标不动。来源撤销后游标留着，再注册时接着读。
  * - 别的插件经 `ctx.messageFeeds.register` 注册（{@link MessageFeeds}），与内置的同等对待，只是不能用内置来源的 id。
@@ -13,7 +13,7 @@
  */
 import { Service, type Context } from 'cordis'
 import type { FeedEvent, FeedOption, LocalizedText, MessageFeed, MessageFeedsService } from '@ftai/plugin-sdk/host'
-import { isFeedOn, MAX_FEED_OPTIONS } from './settings.ts'
+import { isFeedOn, isRunning, MAX_FEED_OPTIONS } from './settings.ts'
 import { CommandNotApproved, INBOX_PREFIX } from './sources/inbox.ts'
 import { patchState, state, type Store } from './store.ts'
 import type { FeedChoice, FeedError, FeedView, Localized, Settings, Trigger } from './types.ts'
@@ -54,7 +54,7 @@ interface Entry {
   abort: AbortController
   /** 连续失败的轮数，成功一轮清零。 */
   failures: number
-  /** 设置页显示的问题：连续失败 {@link FAILING_ROUNDS} 轮，或取消息的命令改过、等用户重新确认。 */
+  /** 设置页显示的问题：连续失败 {@link FAILING_ROUNDS} 轮。 */
   error: FeedError | null
 }
 
@@ -251,8 +251,9 @@ export class Feeds {
   private async round(id: string, entry: Entry): Promise<void> {
     try {
       const store = await this.store
-      const { settings, cursors } = state(store)
-      if (!settings.active || !isFeedOn(settings, id)) return
+      const current = state(store), { settings, cursors } = current
+      // 一个用户看得到的来源都没开时谁也不读（含设置页不列的收件箱根目录）
+      if (!isRunning(current) || !isFeedOn(settings, id)) return
       const previous = cursors[id] ?? null
       // 只交回这个来源声明了的选项：撤掉的选项留在设置里的旧值不给
       const chosen = settings.feedOptions[id] ?? {}
@@ -276,10 +277,11 @@ export class Feeds {
     }
   }
 
-  /** 记下这一轮的结果：命令没确认当场提示，其余失败连续 {@link FAILING_ROUNDS} 轮才提示；问题变了时通知设置页。 */
+  /** 记下这一轮的结果：失败连续 {@link FAILING_ROUNDS} 轮才提示，内容改过待确认的立刻提示、不算失败；问题变了时通知设置页。 */
   private settle(entry: Entry, error: unknown): void {
-    entry.failures = error === null ? 0 : entry.failures + 1
-    const next: FeedError | null = error instanceof CommandNotApproved ? 'command-changed' : entry.failures >= FAILING_ROUNDS ? 'failing' : null
+    const changed = error instanceof CommandNotApproved
+    entry.failures = error === null || changed ? 0 : entry.failures + 1
+    const next: FeedError | null = changed ? 'changed' : entry.failures >= FAILING_ROUNDS ? 'failing' : null
     if (next === entry.error) return
     entry.error = next
     this.onChange()

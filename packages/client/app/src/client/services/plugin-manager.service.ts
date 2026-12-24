@@ -141,6 +141,8 @@ export interface FeaturePlugin {
   description: Readonly<Record<string, string>> | null
   /** 打开前要用户确认的几条说明（包里的 `meta.enableNotice`），按小写语言 id；没有时打开不弹确认。 */
   enableNotice?: Readonly<Record<string, readonly string[]>> | null
+  /** 停用确认框的正文（包里的 `meta.disableNotice`），按小写语言 id；有它时停用是红色按钮并先确认，没有时是开关。 */
+  disableNotice?: Readonly<Record<string, string>> | null
   enabled: boolean
 }
 

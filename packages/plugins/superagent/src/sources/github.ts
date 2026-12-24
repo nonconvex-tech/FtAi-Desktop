@@ -8,7 +8,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type { FeedEvent } from '@ftai/plugin-sdk/host'
-import { hostEvent, HostError, parseThread, threadOf, type Fetch, type HostClient, type HostRead, type HostUser, type ThreadView } from './hosting.ts'
+import { FAILED_JOBS_MAX, hostEvent, HostError, logTail, logUnavailable, parseThread, threadOf, type Fetch, type HostClient, type HostRead, type HostUser, type PipelineView, type ThreadView } from './hosting.ts'
 
 /** 凭据的引用名：环境变量的写法，按托管地址各一个。 */
 export const tokenRef = (host: string) => `SUPERAGENT_GITHUB_${host.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`
@@ -66,6 +66,8 @@ export class GithubClient implements HostClient {
   private lastModified: string | null = null
   /** 上一次通知请求时的仓库集合（小写排序）：勾选仓库变化时清掉 `lastModified`，避免 304 跳过新增仓库的通知。 */
   private lastProjectsKey: string | null = null
+  /** 上一次通知请求从哪读起（毫秒）：这次更早（回看）时不带 `lastModified`，否则没有新通知就回 304，更早的读不到。 */
+  private lastSince = 0
   /** `X-Poll-Interval` 要求的下一次通知请求时间（毫秒）；不到就跳过这一轮。 */
   private nextPoll = 0
 
@@ -113,11 +115,11 @@ export class GithubClient implements HostClient {
    * ponytail: 只取第一页 50 条通知（新到旧），一轮新增超过 50 条时中间的会漏；1 分钟一轮碰不到
    */
   async events(projects: string[], me: HostUser, since: number, signal?: AbortSignal): Promise<HostRead> {
-    if (this.now() < this.nextPoll) return { events: [], latest: null }
+    if (this.now() < this.nextPoll) return { events: [], latest: null, skipped: true }
     const normalized = projects.map(project => project.toLowerCase())
     const projectSet = new Set(normalized)
     const projectsKey = [...projectSet].sort().join('\u0000')
-    const ifModifiedSince = this.lastProjectsKey === projectsKey ? this.lastModified : null
+    const ifModifiedSince = this.lastProjectsKey === projectsKey && since >= this.lastSince ? this.lastModified : null
     const response = await this.request(`/notifications?all=true&per_page=50&since=${encodeURIComponent(new Date(since).toISOString())}`, signal, ifModifiedSince ? { 'if-modified-since': ifModifiedSince } : {})
     this.nextPoll = this.now() + Math.max(60, Number(response.headers?.get('x-poll-interval')) || 60) * 1000
     if (response.status === 304) return { events: [], latest: null }
@@ -146,6 +148,7 @@ export class GithubClient implements HostClient {
     // 全部评论读完后再记 Last-Modified：中途拉评论失败时下一轮重试不会收到 304 而漏事件
     this.lastModified = nextModified
     this.lastProjectsKey = projectsKey
+    this.lastSince = since
     return { events: out, latest }
   }
 
@@ -186,7 +189,43 @@ export class GithubClient implements HostClient {
     const issue = await this.get<Issue>(`/repos/${project}/issues/${iid}`, signal)
     const comments = (await this.comments(project, mr, iid, 0, signal)).slice(-30)
     const state = issue.pull_request?.merged_at ? 'merged' : issue.state
-    return { title: issue.title, state, url: issue.html_url, description: issue.body ?? '', comments: comments.map(comment => ({ author: name(comment.author), at: comment.at, body: comment.body })) }
+    return {
+      title: issue.title, state, url: issue.html_url, description: issue.body ?? '', comments: comments.map(comment => ({ author: name(comment.author), at: comment.at, body: comment.body })),
+      ...mr ? { pipeline: await this.pipeline(project, iid, signal) } : {},
+    }
+  }
+
+  /**
+   * PR 头提交的 check runs 当作一次流水线：有失败的算 failed，还有没跑完的算 running，否则 success；没有 check run 时为 null。
+   * 失败的作业里，GitHub Actions 的读作业日志（check run 的 id 就是作业 id，接口跳转到存储地址下载），别的应用的取它报告的标题与摘要。
+   * 读不了时给原因而不是抛错（线程本身已经读到了）；细粒度令牌读日志要 Actions 读权限。
+   */
+  private async pipeline(repo: string, number: number, signal?: AbortSignal): Promise<PipelineView | { error: string } | null> {
+    type Run = { id: number; name: string; status: string; conclusion: string | null; html_url: string; app?: { slug?: string }; output?: { title?: string | null; summary?: string | null; text?: string | null } }
+    try {
+      const pull = await this.get<{ head: { sha: string }; html_url: string }>(`/repos/${repo}/pulls/${number}`, signal)
+      const { check_runs: runs } = await this.get<{ check_runs: Run[] }>(`/repos/${repo}/commits/${pull.head.sha}/check-runs?per_page=100`, signal)
+      if (!runs.length) return null
+      const failed = runs.filter(run => run.conclusion !== null && FAILED.includes(run.conclusion))
+      const status = failed.length ? 'failed' : runs.some(run => run.status !== 'completed') ? 'running' : 'success'
+      const failedJobs = []
+      for (const run of failed.slice(0, FAILED_JOBS_MAX)) {
+        const log = run.app?.slug === 'github-actions'
+          ? await this.request(`/repos/${repo}/actions/jobs/${run.id}/logs`, signal).then(async response => {
+            if (!response.ok) throw new HostError('unauthorized', `HTTP ${response.status}`)
+            return logTail(await response.text())
+          }).catch((error: unknown) => {
+            if (signal?.aborted) throw error
+            return logUnavailable(error, 'Actions read permission')
+          })
+          : logTail([run.output?.title, run.output?.summary, run.output?.text].filter(Boolean).join('\n'))
+        failedJobs.push({ name: run.name, url: run.html_url, log })
+      }
+      return { status, sha: pull.head.sha, url: `${pull.html_url}/checks`, failedJobs }
+    } catch (error) {
+      if (signal?.aborted) throw error
+      return { error: `cannot read checks with the configured token: ${error instanceof Error ? error.message : String(error)}` }
+    }
   }
 
   /**
@@ -217,3 +256,6 @@ const htmlUrl = (host: string, repo: string, pr: boolean, number: number) => `${
 function commentEvent(host: string, repo: string, pr: boolean, number: number, title: string, comment: Comment, kind: string): FeedEvent {
   return hostEvent({ id: `git:${host}:${comment.id}`, thread: threadOf(host, repo, pr, number), at: Date.parse(comment.at), author: name(comment.author), title, text: comment.body, url: comment.url, kind })
 }
+
+/** 算没通过的 check run 结论；`neutral`、`skipped`、`cancelled` 不算（取消多是被新推送顶掉）。 */
+const FAILED = ['failure', 'timed_out', 'startup_failure', 'action_required']
