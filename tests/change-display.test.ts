@@ -2,6 +2,7 @@ import { test, expect } from "vitest";
 import {
   collapseUnchangedRows,
   diffStats,
+  layoutDiffLines,
   MAX_DIFF_PARSE_CHARS,
   MAX_DIFF_PARSE_ROWS,
   parseUnifiedDiff,
@@ -157,4 +158,12 @@ test("行数超过 MAX_DIFF_PARSE_ROWS 时安全截断并追加熔断标记", ()
   const parsed = parseUnifiedDiff(manyLines);
   expect(parsed.length).toBe(MAX_DIFF_PARSE_ROWS + 1);
   expect(parsed[parsed.length - 1]).toStrictEqual({ kind: "meta", text: "", metaKind: "diffTooLarge" });
+});
+
+test("双栏把连续的删除与新增逐行对齐，未改动的行两侧都画，折叠段与说明独占一行", () => {
+  const rows = (["fold", "context", "remove", "remove", "add", "context", "add", "meta"] as const).map(
+    (kind): ParsedDiffLine => ({ kind, text: "" }),
+  );
+  expect(layoutDiffLines(rows, true)).toEqual([[0], [1, 1], [2, 4], [3, null], [5, 5], [null, 6], [7]]);
+  expect(layoutDiffLines(rows, false)).toEqual(rows.map((_, index) => [index]));
 });

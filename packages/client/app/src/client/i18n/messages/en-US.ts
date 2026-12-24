@@ -4403,6 +4403,7 @@ const enUS = {
       save: "Save",
       delete: "Delete comment",
       edit: "Edit comment",
+      codeChanged: "This code has changed",
     },
     diff: {
       noFinalNewline: "No newline at end of file",

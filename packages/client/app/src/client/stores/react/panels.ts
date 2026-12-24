@@ -3,6 +3,7 @@ import { createStore } from 'zustand/vanilla'
 import type { FeatureTab } from '@ftai/plugin-sdk/features'
 import type { PanelPreferencesService } from '@/services/panel-preferences.service'
 import { featureKey, isFeatureKey } from '@/lib/feature-ids'
+import { normalizeReviewSelection, type ReviewSelection } from '@/lib/change-scope'
 import { createLifetime } from '@/lib/lifetime'
 import { genId } from '@/lib/utils'
 import { logger } from '@/lib/logger'
@@ -29,7 +30,7 @@ import type { SaveProblem, UnsavedReason } from './open-files'
 export type PanelTab =
   | { id: string; kind: 'browser'; ownerId: string }
   | { id: string; kind: 'file'; ownerId: string; path: string; preview?: boolean; line?: number; revealSeq?: number }
-  | { id: string; kind: 'review'; ownerId: string; turnId?: string; path?: string; revealSeq?: number }
+  | { id: string; kind: 'review'; ownerId: string; path?: string; revealSeq?: number }
   | { id: string; kind: 'mcpApp'; key: string; ownerId: string }
   | { id: string; kind: 'sideChat'; sourceId: string }
   | {
@@ -49,6 +50,8 @@ export interface PanelScopeState {
   treeOpen: boolean
   /** 审阅面板右侧的改动过滤树开关；与文件目录树独立，默认收起，与文件目录树一致。 */
   reviewTreeOpen: boolean
+  /** 「更改」面板选的对比范围；没选过时为 null，用最近一次从菜单里选的。 */
+  review: ReviewSelection | null
 }
 /** 关标签前要用户决定的文件：手动保存的可以现在保存，保存没成功的只能放弃或回去处理。 */
 export interface FileClosePrompt {
@@ -77,7 +80,8 @@ const empty = (): PanelScopeState => ({
   open: false,
   treeOpen: false,
   // 变更文件树默认收起释放 Diff 阅读宽度，顶栏 HoverCard 提供即时快跳。
-  reviewTreeOpen: false
+  reviewTreeOpen: false,
+  review: null
 })
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
@@ -285,7 +289,9 @@ export function createPanels(
         tabs,
         activeIndex: Math.max(0, tabs.indexOf(selected)),
         fileTreeOpen: scope.treeOpen,
-        reviewTreeOpen: scope.reviewTreeOpen
+        reviewTreeOpen: scope.reviewTreeOpen,
+        // 从对话里打开的那一轮只在这次运行里有效
+        review: scope.review ? { ...scope.review, turnId: undefined } : undefined
       }
     }
     try {
@@ -583,7 +589,8 @@ export function createPanels(
     // 文件目录树与变更文件树默认均收起，仅显式记录为 true 时恢复展开。
     patchScope(key, {
       treeOpen: original.fileTreeOpen === true,
-      reviewTreeOpen: original.reviewTreeOpen === true
+      reviewTreeOpen: original.reviewTreeOpen === true,
+      review: normalizeReviewSelection(original.review)
     })
     withRevealSuppressed(() => {
       const source = Array.isArray(original.tabs) ? original.tabs : []
@@ -1093,7 +1100,9 @@ export function createPanels(
     // 每个作用域只保留一个审阅标签，切换文件或轮次时就地更新。
     const scope = store.getState().scopes.get(key) ?? empty(),
       old = scope.side.find(t => t.kind === 'review')
-    const tab: PanelTab = { id: old?.id ?? genId('review:'), kind: 'review', ownerId, turnId, path, revealSeq: (old?.kind === 'review' ? old.revealSeq ?? 0 : 0) + 1 }
+    const tab: PanelTab = { id: old?.id ?? genId('review:'), kind: 'review', ownerId, path, revealSeq: (old?.kind === 'review' ? old.revealSeq ?? 0 : 0) + 1 }
+    const selection = scope.review ?? { scope: app.workbench.store.getState().scope }
+    patchScope(key, { review: { ...selection, scope: turnId ? 'lastTurn' : selection.scope, turnId } })
     if (old) patchScope(key, { side: scope.side.map(t => t.id === tab.id ? tab : t) })
     else add(key, tab)
     activate(tab.id)
@@ -1313,8 +1322,7 @@ export function createPanels(
     pinFile(id: string) { const f = find(id); if (f?.tab.kind === 'file') patchScope(f.key, { side: f.scope.side.map(t => t.id === id ? { ...f.tab, preview: undefined } : t) }) },
     toggleTree: (key = store.getState().scopeKey) => toggleFlag(key, 'treeOpen'),
     toggleReviewTree: (key = store.getState().scopeKey) => toggleFlag(key, 'reviewTreeOpen'),
-    reviewState(key: string) { return raw.get(key)?.review },
-    setReviewState(key: string, review: unknown) { raw.set(key, { ...(raw.get(key) ?? {}), review }); schedulePersist() },
+    selectReview(key: string, review: ReviewSelection) { patchScope(key, { review }) },
     persist,
     dispose() {
       if (lifetime.disposed) return

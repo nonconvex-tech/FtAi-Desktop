@@ -1,3 +1,4 @@
+import { diffArrays } from "diff"
 import type { AppLocale } from "../i18n"
 import { getReviewCommentInstruction } from "../prompts/review-comment.ts"
 import { parseTypedTurnText, REVIEW_COMMENT_TEXT_TYPE, REVIEW_SNAPSHOT_TEXT_TYPE, stringifyTurnText } from "./chat-turn-text.ts"
@@ -100,7 +101,8 @@ export function reviewCommentSideForDiffKind(
   return undefined
 }
 
-function directLineForSide(
+/** 一行在某一侧的行号；这一侧没有这一行时为 undefined。 */
+export function directLineForSide(
   row: ReviewDiffSelectionRow,
   side: ReviewCommentSide,
 ): number | undefined {
@@ -209,6 +211,49 @@ export function diffSelectionLines(
   return endLine ? { startLine, endLine } : null
 }
 
+/**
+ * 文件从 `before` 变成 `after` 后，原来的几行现在在哪。这几行自己被改或被删时 `changed` 为 true，
+ * 位置取改动处。行尾的回车不算改动（Windows 上编辑器可能整份换掉换行符）。
+ */
+export function relocateLines(
+  before: string,
+  after: string,
+  startLine: number,
+  endLine: number,
+): { startLine: number; endLine: number; changed: boolean } {
+  if (before === after) return { startLine, endLine, changed: false }
+  const [from, to] = [before, after].map((text) => text.split(/\r?\n/)) as [string[], string[]]
+  const parts = diffArrays(from, to)
+  const relocate = (line: number) => {
+    // 走过的行数；相邻的删除与新增合成一处改动
+    let passed = 0
+    let moved = 0
+    for (let index = 0; index < parts.length; index += 1) {
+      let removed = 0
+      let added = 0
+      for (; parts[index]?.removed || parts[index]?.added; index += 1) {
+        if (parts[index]!.removed) removed += parts[index]!.count
+        else added += parts[index]!.count
+      }
+      if (line <= passed + removed) return moved + Math.max(1, Math.min(line - passed, added))
+      passed += removed
+      moved += added
+      const same = parts[index]?.count ?? 0
+      if (line <= passed + same) return moved + line - passed
+      passed += same
+      moved += same
+    }
+    return moved
+  }
+  const start = Math.min(relocate(startLine), to.length)
+  const end = Math.min(relocate(endLine), to.length)
+  return {
+    startLine: start,
+    endLine: end,
+    changed: from.slice(startLine - 1, endLine).join("\n") !== to.slice(start - 1, end).join("\n"),
+  }
+}
+
 /** 优先从完整目标侧源码截取 snapshot；缺少完整源码时，仅在 diff 覆盖了全部目标行时回退。 */
 export function snapshotReviewDiffSelection(
   rows: readonly ReviewDiffSelectionRow[],
@@ -280,8 +325,8 @@ export function reviewCommentsForFileView(
  * Review 的加号也必须消失，不能再造一条视觉上重叠的评论。
  */
 export function reviewCommentsConflict(
-  existing: ReviewComment,
-  candidate: Pick<ReviewComment, "origin" | "path" | "side" | "startLine" | "endLine" | "sourceIdentity" | "scopeId">,
+  existing: ReviewCommentTarget,
+  candidate: ReviewCommentTarget,
 ): boolean {
   if (
     normalizePath(existing.path) !== normalizePath(candidate.path)

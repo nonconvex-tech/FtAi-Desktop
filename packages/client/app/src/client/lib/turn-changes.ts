@@ -1,7 +1,20 @@
 import { structuredPatch } from "diff";
 import { bytesToBase64 } from "./base64";
 import type { WorkspaceFileContents, WorkspaceFileSide } from "@/types/host/workspace-changes";
-import type { TurnChangeSummary } from "@/types";
+import type { Message, TurnChangeSummary } from "@/types";
+
+/** 会话里一轮的改动记录：指定的那一轮，不指定时是最近有改动的一轮。 */
+export function findTurnChanges(
+  messages: readonly Message[] = [],
+  turnId?: string,
+): TurnChangeSummary | undefined {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const { role, turnChanges } = messages[index]!;
+    if (role === "assistant" && turnChanges?.files.length && (!turnId || turnChanges.turnId === turnId))
+      return turnChanges;
+  }
+  return undefined;
+}
 
 /** 一个文件两侧可显示的文本；`null` 是这一侧没有文件。任一侧超限或是二进制时只给类型。 */
 export type TurnFileTexts =

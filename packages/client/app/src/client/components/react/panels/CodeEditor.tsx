@@ -100,7 +100,7 @@ import { Notice } from "../ui/Notice";
 import { SearchInput } from "../ui/SearchInput";
 import { ContextMenuItem, ContextMenuSeparator } from "../ui/ContextMenu";
 import { CodeSelectionArea, type CodeSelection } from "./CodeSelectionArea";
-import { NewComment, SavedComment } from "./ReviewComments";
+import { CommentForm, EditableComment } from "./ReviewComments";
 
 interface EditorCursorInfo {
   line: number;
@@ -789,7 +789,7 @@ export const CodeEditor = memo(
       ...fileComments.map((comment) => ({
         key: comment.id,
         line: comment.endLine,
-        card: <SavedComment ownerId={ownerId} comment={comment} />,
+        card: <EditableComment ownerId={ownerId} comment={comment} />,
       })),
       ...(writing
         ? [
@@ -797,7 +797,7 @@ export const CodeEditor = memo(
               key: writing.contextIdentity,
               line: writing.endLine,
               card: (
-                <NewComment ownerId={ownerId} target={writing} onClose={() => setWriting(null)} />
+                <CommentForm ownerId={ownerId} target={writing} onClose={() => setWriting(null)} />
               ),
             },
           ]

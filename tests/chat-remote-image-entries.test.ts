@@ -1,13 +1,15 @@
 // @vitest-environment jsdom
-import { createElement as h } from 'react'
+import { createElement as h, createRef } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Message } from '@/components/react/chat/Message'
 import { FilePanel } from '@/components/react/panels/FilePanel'
-import { DiffContent } from '@/components/react/panels/DiffContent'
+import { ReviewFileBody } from '@/components/react/panels/ReviewFileBody'
 import { SkillDetail } from '@/components/react/capabilities/Details'
 import { normalizeChangeViewOptions } from '@/lib/change-view-options'
+import { createCommentDrafts } from '@/stores/react/comment-drafts'
+import { createReview } from '@/stores/react/review'
 import type { Message as ChatMessage } from '@/types'
-import { renderFixture } from './helpers/react-render'
+import { renderFixture, settleRender } from './helpers/react-render'
 import { applicationFixture, hostSession } from './helpers/react-application'
 import { capabilitiesFixture, testSkill } from './helpers/react-capabilities'
 import { workbenchFixture } from './helpers/react-workbench'
@@ -34,7 +36,12 @@ it('用户文件预览保留网络图，普通文件仍经生产 workbench 读�
   expect(f.el.querySelector(`img[src="${REMOTE}"]`)).not.toBeNull()
 })
 it('审阅的 Markdown 富预览保留用户文件网络图',async()=>{
-  const f=await fixture();await f.render(h(DiffContent,{path:'/Users/demo/work/readme.md',before:'',after:MARKDOWN,diff:'',ownerId:'a',scopeId:'proof',visible:true,options:normalizeChangeViewOptions(null)}));expect(f.el.querySelector(`img[src="${REMOTE}"]`)).not.toBeNull()
+  const f=await fixture(), side=(text:string)=>({exists:true,text,base64:null,mimeType:null,tooLarge:false})
+  const git={probe:async()=>({available:true,canInitialize:false,repoRoot:'/Users/demo/work',watchPaths:[],reason:null,reasonCode:null}),comparisonStatusPage:async()=>({repoRoot:'/Users/demo/work',branch:'main',reference:'HEAD',message:null,changes:[{path:'readme.md',oldPath:null,status:'M'}],total:1,nextOffset:null}),comparisonDiff:async()=>'',fileVersions:async()=>({old:side(''),new:side(MARKDOWN)})}
+  const review=createReview({git:git as never,changes:{} as never,watch:{watch:async()=>()=>{}} as never},{cwd:'/Users/demo/work',scope:'uncommitted'},createCommentDrafts().within(''),{showWhitespace:false})
+  review.setVisible(true);await settleRender()
+  await f.render(h(ReviewFileBody,{entry:review.store.getState().entries[0]!,review,ownerId:'a',scroller:createRef<HTMLElement>(),visible:true,options:normalizeChangeViewOptions(null),searchQuery:''}));await settleRender()
+  expect(f.el.querySelector(`img[src="${REMOTE}"]`)).not.toBeNull();review.setVisible(false)
 })
 it('历史消息相对图片按所属会话 cwd，不能读取前台另一个会话目录',async()=>{
   const f=await fixture();f.events.sessions.emit({ready:true,sessions:[hostSession('a',{cwd:'/Users/demo/history'}),hostSession('b',{cwd:'/Users/demo/current'})],sideChats:[]});f.app.workspace.selectSession('b')
