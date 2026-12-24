@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { Fragment, memo, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { useStore } from 'zustand'
 import type { ChatReference, Message as ChatMessage } from '@/types'
 import type { PresentedChatMessage } from '@/lib/chat-turn-presentation'
@@ -79,17 +79,20 @@ export const MessageList = memo(function MessageList({ sessionId, mainSessionId,
         {history === 'loading' && <p role="status" className="py-4 text-xs text-muted-foreground">{t('chatContent.historyLoading')}</p>}
         {history === 'error' && <Notice tone="danger" className="my-4" title={t('chatContent.historyFailed')} action={<Button size="sm" variant="ghost" onClick={() => { if (id) void application.chat.ensureHistory(id) }}>{t('common.retry')}</Button>} />}
         {history !== 'loading' && extras?.header}
-        {entries.map((entry, index) => (
-          <Message
-            key={entry.message.id}
-            entry={entry}
-            cwd={cwd}
-            last={index === entries.length - 1}
-            canEdit={entry.message.role === 'user' && entry.message.id === editableMessageId}
-            canFork={forkableMessageIds.has(entry.message.id)}
-            historical={index < historicalCutoff}
-          />
-        ))}
+        {/* 消息 id 只在一个对话里唯一：按对话分组，切换时整组重建，展开状态等不会带到另一个对话的同名消息上。 */}
+        <Fragment key={id}>
+          {entries.map((entry, index) => (
+            <Message
+              key={entry.message.id}
+              entry={entry}
+              cwd={cwd}
+              last={index === entries.length - 1}
+              canEdit={entry.message.role === 'user' && entry.message.id === editableMessageId}
+              canFork={forkableMessageIds.has(entry.message.id)}
+              historical={index < historicalCutoff}
+            />
+          ))}
+        </Fragment>
         {history !== 'loading' && extras?.footer}
         {id && <PendingSteers sessionId={id} cwd={cwd} />}
         {detachedEditMessageId && !messages.some(message => message.id === detachedEditMessageId) && <MessageEditCard sessionId={id!} />}

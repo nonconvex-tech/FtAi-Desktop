@@ -62,6 +62,7 @@ use crate::approval::{
 };
 use crate::assembly::{self, AssembleFailure, StepAssembly};
 use crate::attachments::ATTACHMENTS;
+use crate::call_ids::CallIds;
 use crate::chunk_reply::{ChunkReply, ErrorSlot};
 use crate::compaction;
 use crate::context::{self, Projection};
@@ -2110,6 +2111,7 @@ impl Turn<'_> {
         let mut failure_published = false;
         let failure_published_ref = &mut failure_published;
         let mut reply = Reply::default();
+        let mut call_ids = CallIds::new(&events);
         // 出网客户端每次请求现取（按设置页的代理）；代理插件不在时用宿主自建的
         let route = &selected.route;
         let reply_ref = &mut reply;
@@ -2119,6 +2121,7 @@ impl Turn<'_> {
             if let Some(mut stream) = intercepted {
                 let mut assembling = ChunkReply::new(errors);
                 while let Some(chunk) = stream.next().await {
+                    let chunk = call_ids.chunk(chunk);
                     let ended = assembling.push(reply_ref, &chunk);
                     live_ref.chunk(chunk).await;
                     if let Some(ended) = ended {
@@ -2148,7 +2151,7 @@ impl Turn<'_> {
                 .stream(&engine.routes, &http, &credentials, &request)
                 .await?;
             while let Some(event) = stream.next().await {
-                let event = event?;
+                let event = call_ids.event(event?);
                 let mut out = Vec::new();
                 chunks_ref.event(event.clone(), &mut out);
                 reply.apply(event);
