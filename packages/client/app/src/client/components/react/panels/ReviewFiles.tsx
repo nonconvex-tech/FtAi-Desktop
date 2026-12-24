@@ -1,4 +1,13 @@
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { IconArrowBackUp, IconCheck, IconCopy, IconPencil } from "@tabler/icons-react";
@@ -68,6 +77,41 @@ export function DiffStat({
   );
 }
 
+interface Pin {
+  path: string;
+  /** 从对话里点开的：至少露出半屏内容就不再滚；从列表点的对齐到顶部。 */
+  alone: boolean;
+}
+
+/**
+ * 跳到一个文件并停在那里，返回停止函数。跳过去之后，它上方的文件还会读到内容、改变高度，
+ * 所以布局每变一次就重新对齐，直到用户自己滚动。途经的文件没画过、不知道真实高度，因此直接跳，不做滚动动画。
+ */
+function holdInView(
+  scroller: HTMLElement,
+  card: HTMLElement,
+  alone: boolean,
+  onUserScroll: () => void,
+) {
+  const start = scroller.scrollTop,
+    // 开始观察时就会通知一次，第一次对齐也在这里
+    layout = new ResizeObserver(() => {
+      const { scrollTop, clientHeight } = scroller,
+        box = card.getBoundingClientRect(),
+        top = scrollTop + box.top - scroller.getBoundingClientRect().top,
+        enough = top + Math.min(box.height, clientHeight / 2) - clientHeight;
+      scroller.scrollTop = alone ? Math.min(top, Math.max(start, enough)) : top;
+    }),
+    controller = new AbortController();
+  layout.observe(scroller.firstElementChild!);
+  for (const type of ["wheel", "pointerdown", "keydown"])
+    scroller.addEventListener(type, onUserScroll, { signal: controller.signal, passive: true });
+  return () => {
+    layout.disconnect();
+    controller.abort();
+  };
+}
+
 /** 改动文件的连续列表：滚到附近才画差异，滚远了换成等高的占位。 */
 export const ReviewFiles = memo(function ReviewFiles({
   review,
@@ -93,11 +137,8 @@ export const ReviewFiles = memo(function ReviewFiles({
 }) {
   const { t, n } = useCoreMessages(),
     scrollEl = useRef<HTMLDivElement>(null),
-    cardHeightsRef = useRef(new Map<string, number>()),
-    [virtualized, setVirtualized] = useState(() => typeof IntersectionObserver !== "undefined"),
-    [inViewportPaths, setInViewportPaths] = useState<ReadonlySet<string>>(() => new Set()),
-    [observerReady, setObserverReady] = useState(false),
-    [forcedPath, setForcedPath] = useState<string | null>(null),
+    // 跳到并停住的文件，用户自己滚动后清空
+    [pinned, setPinned] = useState<Pin | null>(null),
     [shown, setShown] = useState(RENDER_STEP);
   const { target, loading, complete } = useStore(
     review.store,
@@ -119,54 +160,6 @@ export const ReviewFiles = memo(function ReviewFiles({
     rendered = useMemo(() => ordered.slice(0, shown), [ordered, shown]);
 
   useEffect(() => {
-    if (!visible) return;
-    if (typeof IntersectionObserver === "undefined") {
-      setVirtualized(false);
-      return;
-    }
-    const root = scrollEl.current;
-    if (!root) return;
-    if (root.clientHeight <= 0) {
-      setVirtualized(false);
-      return;
-    }
-    setVirtualized(true);
-    const observer = new IntersectionObserver(
-      (records) => {
-        setObserverReady(true);
-        setInViewportPaths((prev) => {
-          let next: Set<string> | null = null;
-          const loaded = review.store.getState().files;
-          for (const rec of records) {
-            const el = rec.target as HTMLElement;
-            const path = el.dataset.reviewPath;
-            if (!path) continue;
-            if (rec.isIntersecting) {
-              if (!prev.has(path)) {
-                next ??= new Set(prev);
-                next.add(path);
-              }
-            } else if (prev.has(path)) {
-              if (el.contains(document.activeElement)) continue;
-              const body = el.querySelector<HTMLElement>("[data-review-body]");
-              if (body && body.offsetHeight > 0 && loaded.get(path)?.contents) {
-                cardHeightsRef.current.set(path, body.offsetHeight);
-              }
-              next ??= new Set(prev);
-              next.delete(path);
-            }
-          }
-          return next ?? prev;
-        });
-      },
-      { root, rootMargin: "600px 0px" },
-    );
-    const cards = root.querySelectorAll<HTMLElement>("[data-review-path]");
-    for (const card of cards) observer.observe(card);
-    return () => observer.disconnect();
-  }, [visible, rendered, review]);
-
-  useEffect(() => {
     if (!target || !visible || loading) return;
     const { entries: all, collapsed } = review.store.getState(),
       entry = all.find(({ path }) => path === target.path || review.absolute(path) === target.path);
@@ -185,38 +178,11 @@ export const ReviewFiles = memo(function ReviewFiles({
         (path) => path !== entry.path,
       ),
     );
-    void reveal(entry.path, target.alone);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reveal 只用 ref 与 review
-  }, [target, visible, loading, complete, auxiliary, auxiliaryOpen, ordered, shown]);
+    setPinned({ path: entry.path, alone: target.alone });
+  }, [target, visible, loading, complete, review, auxiliary, auxiliaryOpen, onAuxiliaryOpenChange, ordered, shown]);
+  const unpin = useCallback(() => setPinned(null), []);
 
-  function alignToTop(path: string, behavior: ScrollBehavior) {
-    const container = scrollEl.current,
-      element = container?.querySelector<HTMLElement>(
-        `[data-review-path="${CSS.escape(path)}"]`,
-      );
-    if (!container || !element) return;
-    // 取消内层冗余段头后，文件卡片直接贴到滚动容器顶部（offset=0）
-    const offset =
-      element.getBoundingClientRect().top -
-      container.getBoundingClientRect().top;
-    if (Math.abs(offset) >= 2)
-      container.scrollTo?.({ top: container.scrollTop + offset, behavior });
-  }
-  async function reveal(path: string, alone: boolean) {
-    setForcedPath(path);
-    if (!alone && review.context.scope !== "lastTurn") await review.load(path);
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    if (alone) {
-      scrollEl.current
-        ?.querySelector<HTMLElement>(`[data-review-path="${CSS.escape(path)}"]`)
-        ?.scrollIntoView?.({ block: "nearest" });
-      return;
-    }
-    alignToTop(path, "smooth");
-    setTimeout(() => alignToTop(path, "auto"), 400);
-  }
-
-  const card = (entry: ReviewEntry, index: number) => (
+  const card = (entry: ReviewEntry) => (
     <ReviewFileCard
       key={entry.path}
       review={review}
@@ -225,13 +191,9 @@ export const ReviewFiles = memo(function ReviewFiles({
       visible={visible}
       options={options}
       searchQuery={searchQuery}
-      mounted={
-        !virtualized ||
-        (!observerReady && index < 2) ||
-        inViewportPaths.has(entry.path) ||
-        forcedPath === entry.path
-      }
-      height={cardHeightsRef.current.get(entry.path)}
+      scroller={scrollEl}
+      pin={pinned?.path === entry.path ? pinned : null}
+      onUnpin={unpin}
       onDiscard={onDiscard}
     />
   );
@@ -253,9 +215,7 @@ export const ReviewFiles = memo(function ReviewFiles({
                 {n(auxiliary.length)}
               </span>
             </button>
-            {rendered
-              .slice(primary.length)
-              .map((entry, index) => card(entry, primary.length + index))}
+            {rendered.slice(primary.length).map(card)}
           </div>
         )}
         {(rendered.length < ordered.length || !complete) && (
@@ -285,8 +245,9 @@ const ReviewFileCard = memo(function ReviewFileCard({
   visible,
   options,
   searchQuery,
-  mounted,
-  height,
+  scroller,
+  pin,
+  onUnpin,
   onDiscard,
 }: {
   review: Review;
@@ -295,18 +256,44 @@ const ReviewFileCard = memo(function ReviewFileCard({
   visible: boolean;
   options: ChangeViewOptions;
   searchQuery: string;
-  /** 在可视范围附近，画出差异；否则只占位。 */
-  mounted: boolean;
-  /** 上次画出来的高度，占位用。 */
-  height?: number;
+  scroller: RefObject<HTMLDivElement>;
+  /** 跳到这个文件并停住。 */
+  pin: Pin | null;
+  onUnpin(): void;
   onDiscard(entry: ReviewEntry): void;
 }) {
   const app = useApplication(),
     { panels } = useShell(),
     { t } = useCoreMessages(),
+    card = useRef<HTMLDivElement>(null),
+    body = useRef<HTMLDivElement>(null),
+    [near, setNear] = useState(false),
+    // 上次画出来的高度，滚远后占位用
+    [height, setHeight] = useState<number>(),
     [copied, setCopied] = useState(false),
     copiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(copiedTimer.current), []);
+  useEffect(() => {
+    if (!visible) return;
+    const observer = new IntersectionObserver(
+      (records) => {
+        const { isIntersecting } = records[records.length - 1]!;
+        if (!isIntersecting) {
+          // 焦点还在里面（比如正在写评论），留着
+          if (card.current!.contains(document.activeElement)) return;
+          const drawn = review.store.getState().files.get(entry.path)?.contents;
+          if (drawn && body.current!.offsetHeight) setHeight(body.current!.offsetHeight);
+        }
+        setNear(isIntersecting);
+      },
+      { root: scroller.current, rootMargin: "600px 0px" },
+    );
+    observer.observe(card.current!);
+    return () => observer.disconnect();
+  }, [visible, review, entry.path, scroller]);
+  useEffect(() => {
+    if (pin && visible) return holdInView(scroller.current!, card.current!, pin.alone, onUnpin);
+  }, [pin, visible, scroller, onUnpin]);
   const { expanded, isViewed, busy, added, removed } = useStore(
     review.store,
     useShallow((s) => ({
@@ -336,7 +323,7 @@ const ReviewFileCard = memo(function ReviewFileCard({
   }
 
   return (
-    <div data-review-path={entry.path}>
+    <div ref={card} data-review-path={entry.path}>
       <div className="group sticky top-0 z-10 flex h-8 min-w-0 items-center border-b border-border/40 bg-background hover:bg-muted/45">
         <button
           type="button"
@@ -455,9 +442,9 @@ const ReviewFileCard = memo(function ReviewFileCard({
             : "grid-rows-[0fr] opacity-0")
         }
       >
-        <div data-review-body className="min-h-0 overflow-hidden">
-          {expanded ? (
-            mounted ? (
+        <div ref={body} className="min-h-0 overflow-hidden">
+          {expanded &&
+            (near ? (
               <ReviewFileBody
                 entry={entry}
                 review={review}
@@ -467,13 +454,11 @@ const ReviewFileCard = memo(function ReviewFileCard({
                 searchQuery={searchQuery}
               />
             ) : (
-              <div style={{
-                  height:
-                    height ??
-                    Math.max(320, Math.min(2400, (stat.added + stat.removed) * 20 + 60)),
-                }} aria-hidden="true" />
-            )
-          ) : null}
+              <div
+                aria-hidden="true"
+                style={{ height: height ?? Math.max(320, Math.min(2400, (added + removed) * 20 + 60)) }}
+              />
+            ))}
         </div>
       </div>
     </div>

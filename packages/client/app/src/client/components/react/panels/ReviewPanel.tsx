@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import {
@@ -123,29 +123,24 @@ export const ReviewPanel = memo(function ReviewPanel({
     ),
     key = JSON.stringify([cwd, scope, reference, summary?.sessionId, summary?.seq]);
 
-  // 换好之前仍用旧的那个，工具栏与开着的菜单不重建；布局副作用里换，中间状态不会画出来
-  const [held, setHeld] = useState<{ key: string; review: Review } | null>(null),
-    review = held?.review;
-  useLayoutEffect(() => {
-    const next = workbench.review({ cwd, scope, reference, summary });
-    setHeld({ key, review: next });
-    return () => next.dispose();
+  const review = useMemo(
+    () => workbench.review({ cwd, scope, reference, summary }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- key 就是这几项
-  }, [workbench, key]);
+    [workbench, key],
+  );
   useEffect(() => {
-    if (!review) return;
     review.setVisible(visible);
     return () => review.setVisible(false);
   }, [review, visible]);
-  useEffect(() => review?.setShowWhitespace(showWhitespace), [review, showWhitespace]);
+  useEffect(() => review.setShowWhitespace(showWhitespace), [review, showWhitespace]);
 
-  // 从对话里点开某个文件：等换到那一轮再定位，每次点开只定位一次
+  // 从对话里点开某个文件，每次点开只定位一次
   const revealed = useRef<number>();
   useEffect(() => {
-    if (held?.key !== key || revealed.current === tab.revealSeq) return;
+    if (revealed.current === tab.revealSeq) return;
     revealed.current = tab.revealSeq;
-    if (tab.path && scope === "lastTurn") held.review.reveal(tab.path, true);
-  }, [held, key, scope, tab.path, tab.revealSeq]);
+    if (tab.path && scope === "lastTurn") review.reveal(tab.path, true);
+  }, [review, scope, tab.path, tab.revealSeq]);
 
   const select = useCallback(
     (change: Partial<ReviewSelection> & Pick<ReviewSelection, "scope">) => {
@@ -154,7 +149,6 @@ export const ReviewPanel = memo(function ReviewPanel({
     },
     [panels, workbench, scopeKey, selection],
   );
-  if (!review) return null;
   return (
     <ReviewView
       tab={tab}

@@ -239,8 +239,7 @@ export function createReview(
   /** 手里的差异可能过时、要重读的文件。只有真的重读时才去掉，中途丢了哪次结果都还会再读。 */
   const stale = new Set<string>();
   const reading = new Map<string, Promise<void>>();
-  let disposed = false,
-    visible = false,
+  let visible = false,
     pages = 1,
     { showWhitespace } = options,
     stopWatching: (() => void) | undefined;
@@ -308,7 +307,6 @@ export function createReview(
       )
       .then((result) => {
         reading.delete(path);
-        if (disposed) return;
         if (entryOf(path)) keep(path, result);
         readWanted();
       });
@@ -343,7 +341,6 @@ export function createReview(
   const readList = rerunnable(async () => {
     try {
       const availability = await git.probe(context.cwd);
-      if (disposed) return;
       if (!sameAvailability(store.getState().availability, availability))
         store.setState({ availability });
       if (!availability.available) {
@@ -368,7 +365,6 @@ export function createReview(
           offset,
           LIST_PAGE_SIZE,
         );
-        if (disposed) return;
         for (const { path, oldPath, status } of page.changes)
           found.set(path, { path, oldPath, code: status });
         offset = page.nextOffset;
@@ -407,9 +403,9 @@ export function createReview(
       });
       readWanted();
     } catch (error) {
-      if (!disposed) store.setState({ error: errorText(error) });
+      store.setState({ error: errorText(error) });
     } finally {
-      if (!disposed) store.setState({ loading: false });
+      store.setState({ loading: false });
     }
   });
 
@@ -422,15 +418,9 @@ export function createReview(
 
   /** 重读列表，再核对受影响的文件。 */
   async function refresh(changed?: ReadonlySet<string>) {
-    if (disposed || turn) return;
+    if (turn) return;
     invalidate(changed);
     await readList.run();
-  }
-
-  function hide() {
-    visible = false;
-    stopWatching?.();
-    stopWatching = undefined;
   }
 
   return {
@@ -444,10 +434,6 @@ export function createReview(
       wanted.add(path);
       readWanted();
       return () => void wanted.delete(path);
-    },
-    /** 读到这个文件的差异后返回；已经读到的不重读。 */
-    async load(path: string) {
-      if (!store.getState().files.has(path)) await read(path);
     },
     /** 换「隐藏空白」选项：差异重读，读到之前仍显示旧的。 */
     setShowWhitespace(next: boolean) {
@@ -492,9 +478,13 @@ export function createReview(
     },
     /** 只在看得见时读差异、跟着磁盘变化；隐藏期间的变化在再次看见时补上。 */
     setVisible(next: boolean) {
-      if (disposed || next === visible) return;
-      if (!next) return hide();
-      visible = true;
+      if (next === visible) return;
+      visible = next;
+      if (!next) {
+        stopWatching?.();
+        stopWatching = undefined;
+        return;
+      }
       if (turn) readWanted();
       else void refresh();
     },
@@ -504,7 +494,7 @@ export function createReview(
         allowed =
           action === "initialize" ||
           (gitScope !== "commit" && !!entry && !isAdditionCode(entry.code));
-      if (disposed || !visible || turn || busy || loading || !allowed) return false;
+      if (!visible || turn || busy || loading || !allowed) return false;
       store.setState({ busy: true, outcome: null });
       const outcome = await (action === "initialize"
         ? git.initialize(context.cwd)
@@ -513,7 +503,6 @@ export function createReview(
         ({ message }) => ({ ok: true, message }),
         (error: unknown) => ({ ok: false, message: errorText(error) }),
       );
-      if (disposed) return false;
       store.setState({ busy: false, outcome });
       if (visible) await refresh();
       return outcome.ok;
@@ -555,10 +544,6 @@ export function createReview(
       return `${scope}:${scope === "uncommitted" ? "" : reference ?? store.getState().resolvedReference}`;
     },
     applyCommand: gitApplyCommand,
-    dispose() {
-      disposed = true;
-      hide();
-    },
   };
 }
 export type Review = ReturnType<typeof createReview>;

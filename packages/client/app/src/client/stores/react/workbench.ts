@@ -144,7 +144,7 @@ export function createWorkbench(
       return own(createFileTree(services.tree, services.watch, cwd));
     },
     review(context: ReviewContext) {
-      return own(createReview(services, context, store.getState().options));
+      return createReview(services, context, store.getState().options);
     },
     async document(path: string, signal: AbortSignal) {
       // 外部取消、工作台销毁、关闭预览任一发生都终止打开与后续监听。

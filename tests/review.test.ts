@@ -334,17 +334,6 @@ it.each([
   expect(f.review.commentScope()).toBe(expected);
 });
 
-it("丢弃后不再写入状态", async () => {
-  const f = fixture(["a.ts"]);
-  const slow = (f.gates.list = gate());
-  f.review.setVisible(true);
-  await f.settled();
-  f.review.dispose();
-  slow.open();
-  await f.settled();
-  expect(f.review.store.getState().total).toBe(0);
-});
-
 it.each([
   ["工作区内的变化取相对路径", ["/repo/src/a.ts", "/repo/b.ts"], ["src/a.ts", "b.ts"]],
   ["Windows 的反斜杠", ["\\repo\\src\\a.ts"], ["src/a.ts"]],
