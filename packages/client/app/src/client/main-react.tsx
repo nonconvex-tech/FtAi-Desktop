@@ -186,9 +186,10 @@ export function createAppRenderer(platform: FeaturePlatform) {
       })
       lifetime.add(bindServiceMessages(application.foundation.messages))
       lifetime.add(() => application.dispose())
-      // 浏览器关闭事件无法等待异步 IPC；提前发出草稿的最后一份快照与文件编辑里还没自动保存的改动，正常卸载仍由各自的 store 收尾。
+      // 浏览器关闭事件无法等待异步 IPC；提前发出草稿（含按了发送但还在等准备的）的最后一份快照与文件编辑里还没自动保存的改动，正常卸载仍由各自的 store 收尾。
       const flushUnsaved = () => {
         application.workbench?.files.flush()
+        application.sending.recallPending()
         void application.workspace.flushLocal().catch(error => logger.warn('[react] draft flush failed', error))
       }
       window.addEventListener('beforeunload', flushUnsaved)

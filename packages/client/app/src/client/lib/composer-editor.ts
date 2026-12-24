@@ -258,9 +258,7 @@ export function createComposerEditor(
     return value === '\n' ? '' : value
   }
 
-  function renderEditor(value: string) {
-    const editor = getElement()
-    if (!editor) return
+  function contentOf(value: string) {
     const fragment = document.createDocumentFragment()
     for (const token of parseMarkdownEditorTokens(value)) {
       if (token.type === 'text') appendEditorText(fragment, token.value)
@@ -282,9 +280,25 @@ export function createComposerEditor(
         appendChip(fragment, createMarkdownEditorLink(token))
       }
     }
-    editor.replaceChildren(fragment)
+    return fragment
+  }
+
+  function renderEditor(value: string) {
+    const editor = getElement()
+    if (!editor) return
+    editor.replaceChildren(contentOf(value))
     syncEditorEmptyState(editor, value)
     lastEditorValue = value
+  }
+
+  /** 新值只是在末尾多了几行时补上那几行，不动已有内容；补完读出来对不上（末尾有占位换行）则返回 false。 */
+  function appendLines(value: string) {
+    const editor = getElement()
+    if (!editor || !lastEditorValue || !value.startsWith(`${lastEditorValue}\n`)) return false
+    editor.append(contentOf(value.slice(lastEditorValue.length)))
+    if (serializeEditor() !== value) return false
+    lastEditorValue = value
+    return true
   }
 
   /** 输入事件已从 DOM 读出新值：记下它，草稿回写时不再重绘打断光标。 */
@@ -363,8 +377,16 @@ export function createComposerEditor(
       const editor = getElement()
       return editor ? isCaretAtVisualEdge(editor, direction, value, offset) : true
     },
+    /**
+     * 正文在别处被改了（发走、没发成又接回来、翻历史）。没发成的总是接在末尾，只追加：重绘会打断输入法，没上屏的拼音会留成正文。
+     * 其余的重绘，用户正打着字时光标留在原处；原来是空的就放到末尾。
+     */
     sync(value: string) {
-      if (value !== lastEditorValue) renderEditor(value)
+      if (value === lastEditorValue || appendLines(value)) return
+      const typing = getElement() === document.activeElement,
+        caret = lastEditorValue ? editorSelection()?.start : value.length
+      renderEditor(value)
+      if (typing && caret !== undefined) setEditorSelection(Math.min(caret, value.length))
     },
   }
 }

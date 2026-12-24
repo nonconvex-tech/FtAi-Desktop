@@ -2,14 +2,12 @@ import { memo, useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 import { IconAlertTriangle, IconArrowUp, IconCpu, IconPlayerStopFilled, IconX } from '@tabler/icons-react'
 import type { Session } from '@/types'
-import { composerPrimaryAction } from '@/lib/before-send'
 import { composerVisibleGoal } from '@/lib/chat-goal'
 import { isDeviceNotConnected } from '@/lib/chat-error'
 import { composerSessionOf } from '@/lib/composer-session'
 import { logger } from '@/lib/logger'
 import { cn } from '@/lib/utils'
 import { orchestratorModelName, resolveModelSelection } from '@/lib/model-selection'
-import { hasInput, hasText } from '@/lib/input-draft'
 import { modelsOn } from '@/stores/react/workspace'
 import { useSubscriptionProviders } from '@/lib/subscription-providers'
 import { useApplication } from '@/composables/react/useApplication'
@@ -27,75 +25,39 @@ import { useChatFeatures } from './context'
 import { useHostedChatExtras } from './hosted-chat-extras'
 import { useOptionalShell } from '@/composables/react/useShell'
 import { useDeviceName, useRemoteDevice } from '@/composables/react/useRemoteDevice'
+import { useNoModels, useSubmitStatus } from '@/composables/react/useSubmitStatus'
+import type { SubmitStatus } from '@/stores/react/submit-status'
 import { DeviceProblem } from '../remote/DeviceStatus'
 import { STATUS_ICON, STATUS_ROW } from './composer-status'
-import { NO_DRAFT } from '@/stores/react/workspace'
 
-/** 发送按钮的提示与无障碍名称：工作树挡着发送时说明先做什么。 */
-function sendLabelKey(session: Session | undefined, goal: boolean, restorePrompted: boolean, settingUpWorktree: boolean) {
-  if (session?.worktree?.handoff?.failure) return 'worktree.handoff.recoveryRequiredToContinue'
-  if (restorePrompted) return 'worktree.restoreRequiredToContinue'
-  if (session?.worktreeCreationFailure) return 'worktree.retryRequiredToContinue'
-  if (settingUpWorktree) return 'worktree.setupPendingSend'
-  return goal ? 'chat.composer.sendAsGoal' : 'chat.composer.send'
+/** 工作树挡着发送时，按钮说明先做什么。 */
+const BLOCKED_LABELS: Partial<Record<SubmitStatus, string>> = {
+  worktreeRecovery: 'worktree.handoff.recoveryRequiredToContinue',
+  worktreeRestore: 'worktree.restoreRequiredToContinue',
+  worktreeFailed: 'worktree.retryRequiredToContinue',
+  worktreeSetup: 'worktree.setupPendingSend',
 }
 
-/**
- * 视图只投影同一门禁；同步防重和异步所有权都在应用状态层。
- * 主按钮：等待发送前准备（插件钩子、首轮转正、设置落盘与目录核验）时可取消这次准备，
- * 运行中且输入框为空时停止这一轮，其余是发送，同一时刻只有一个。
- */
+/** 输入框的主按钮：同一时刻只有一个，是发送、停止这一轮，还是取消发送前的准备，由发送状态决定。 */
 export const SendControls = memo(function SendControls({ sessionId }: { sessionId: string }) {
   const app = useApplication(), { t } = useCoreMessages()
-  useStore(app.store, state => state.phase)
-  useStore(app.browserTools.store, state => state.executorReady)
-  useStore(app.chat.store, state => state.followingEnabled)
-  const session = useStore(app.workspace.store, state => state.sessions.get(sessionId))
-  // 仅订阅 goal 与非空布尔标志，避免每次打字因 SessionDraft 新引用触发重渲染（仅空↔非空或 goal 切换时渲染）。
-  const goal = useStore(app.workspace.drafts.store, state => !!(state.drafts.get(sessionId) ?? NO_DRAFT).draftGoal)
-  const hasDraftPayload = useStore(app.workspace.drafts.store, state => hasInput(state.drafts.get(sessionId) ?? NO_DRAFT))
-  useStore(app.workspace.drafts.store, state => {
-    const draft = state.drafts.get(sessionId) ?? NO_DRAFT
-    return draft.draftGoal ? hasText(draft) : false
-  })
-  useStore(app.workspace.store, state => state.ready)
-  const localModels = useStore(app.workspace.store, state => modelsOn(state, undefined, sessionId).models)
-  const localModelsLoaded = useStore(app.identity, state => state.models !== null)
-  useStore(app.workspace.store, state => state.selection)
-  useStore(app.workspace.store, state => state.deviceModels)
-  useStore(app.workspace.store, state => state.queueModeEnabled)
-  useStore(app.workspace.store, state => {
-    const projectId = state.sessions.get(sessionId)?.projectId
-    return !!projectId && state.blockedProjects.has(projectId)
-  })
-  // 会话操作（交接、自动清理等）结束时只释放这把锁，不订阅它按钮会停在禁用。
-  useStore(app.workspace.store, state => state.operatingSessionIds.has(sessionId))
-  const settingUpWorktree = useStore(app.workspace.store, state => state.settingUpWorktreeIds.has(sessionId))
-  const device = useRemoteDevice(session), deviceName = useDeviceName(device)
-  const sending = useStore(app.sending.store, state => state.sessions.get(sessionId))
-  const restorePrompted = !!sending?.restorePrompted
-  const gatePreparing = useStore(app.sending.gate.store, state => state.sessions.has(sessionId))
-  const state = useStore(app.chat.store, state => state.sessions.get(sessionId))
-  const running = !!(state?.running || state?.queue.running), disabled = !app.sending.canSubmit(sessionId)
-  // 工作树创建/重试由专属禁用态说明；一旦进入流式运行则交给运行态（空草稿停止、有草稿排队）。
-  const preparing = gatePreparing || (!!sending?.preparing && !running && !settingUpWorktree)
-  const action = composerPrimaryAction({ preparing, streaming: running, hasPayload: hasDraftPayload && app.composer.hasPayload(sessionId) })
-  if (action !== 'send') {
-    const label = t(action === 'cancelPreparing' ? 'chat.composer.cancelPreparingSend' : 'chat.composer.stop')
+  const status = useSubmitStatus(sessionId), noModels = useNoModels(sessionId)
+  const goal = useStore(app.workspace.drafts.store, state => !!state.drafts.get(sessionId)?.draftGoal)
+  const device = useRemoteDevice(useStore(app.workspace.store, state => state.sessions.get(sessionId))), deviceName = useDeviceName(device)
+  if (status === 'preparing' || status === 'running' || status === 'stopping') {
+    const label = t(status === 'preparing' ? 'chat.composer.cancelPreparingSend' : 'chat.composer.stop')
     return <div className="flex items-center gap-1">
-      <Tooltip><TooltipTrigger asChild><InverseButton size="icon-sm" disabled={state?.stopping} aria-label={label} onClick={() => app.sending.stop(sessionId)}>
+      <Tooltip><TooltipTrigger asChild><InverseButton size="icon-sm" disabled={status === 'stopping'} aria-label={label} onClick={() => app.sending.stop(sessionId)}>
         <IconPlayerStopFilled />
       </InverseButton></TooltipTrigger><TooltipContent side="top">{label}</TooltipContent></Tooltip>
     </div>
   }
-  const noLocalModels = !device && localModelsLoaded && !localModels.providers.some(group => group.models.length > 0)
-  // 远程会话的设备没连上：发送按钮说明原因（发送门禁同样拦着，见 stores/react/sending.ts）
-  const label = device && device.status.kind !== 'ready'
+  const disabled = !app.sending.canSubmit(sessionId)
+  const label = status === 'offline' && device
     ? t('sidebar.remoteDevices.notConnected', { device: deviceName })
-    : t(sendLabelKey(session, goal, restorePrompted, settingUpWorktree))
-  const subscriptionGoal = goal && !session?.device && localModels.providers.some(provider => provider.subscription && provider.name === session?.selectedProviderName)
-  const tooltip = subscriptionGoal ? t('chat.composer.subscriptionGoalUnsupported')
-    : disabled && hasDraftPayload && noLocalModels ? t('chat.composer.configureModelToSend') : label
+    : t(BLOCKED_LABELS[status] ?? (goal ? 'chat.composer.sendAsGoal' : 'chat.composer.send'))
+  const tooltip = status === 'subscriptionGoal' ? t('chat.composer.subscriptionGoalUnsupported')
+    : status === 'noModel' && noModels ? t('chat.composer.configureModelToSend') : label
   return <div className="flex items-center gap-1">
     <Tooltip><TooltipTrigger asChild><span tabIndex={disabled ? 0 : undefined} className="inline-flex"><InverseButton size="icon-sm" disabled={disabled} aria-label={label} onClick={() => { void app.composer.requestSubmit(sessionId) }}><IconArrowUp stroke={2.5} /></InverseButton></span></TooltipTrigger><TooltipContent side="top">{tooltip}</TooltipContent></Tooltip>
   </div>
@@ -167,10 +129,8 @@ function SendStatusBody({ sessionId, hidden = false, onViewMcp }: { sessionId: s
   const rows = useComposerStatusRows(session)
   const device = useRemoteDevice(session)
   const remoteVisible = !!device && device.status.kind !== 'ready'
-  const localModelsLoaded = useStore(app.identity, state => state.models !== null)
-  const localModels = useStore(app.workspace.store, state => modelsOn(state, undefined, sessionId).models)
   // 本机会话没有任何可用模型（例如跳过登录尚未配置 API Key 或删光自定义模型）：在输入框顶部给出一步直达配置/登录的提示行。
-  const noModelsVisible = !session?.device && localModelsLoaded && !localModels.providers.some(group => group.models.length > 0)
+  const noModelsVisible = useNoModels(sessionId)
   const scheduled = useStore(app.workspace.store, workspace => workspace.scheduledSessionIds.has(sessionId))
   const canConnectSubscription = useSubscriptionProviders().length > 0 && !scheduled && !session?.app
   // 「设备没连上、内容已放回输入框」在设备连上后就过时了，不再显示（下一次发送会清掉它）
@@ -274,7 +234,7 @@ export function WorktreeRestoreCard({ sessionId }: { sessionId: string }) {
         <span className="ml-2 text-muted-foreground">{t(unavailable ? 'worktree.restoreUnavailableDescription' : 'worktree.restoreCardDescription')}</span>
       </div>
       {status === 'restorable'
-        ? <InverseButton size="xs" className="shrink-0" disabled={sending.preparing || restoring || sending.transferring} onClick={() => { void app.sending.restore(sessionId) }}>
+        ? <InverseButton size="xs" className="shrink-0" disabled={sending.preparing || restoring} onClick={() => { void app.sending.restore(sessionId) }}>
           {restoring && <Spinner />}
           {t(restoring ? 'worktree.restoring' : 'worktree.restoreWorktree')}
         </InverseButton>

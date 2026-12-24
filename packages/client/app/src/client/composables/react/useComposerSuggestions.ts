@@ -295,7 +295,8 @@ export function useComposerSuggestions(
             if (replace('')) showMcp()
           },
         },
-        ...(projectWorkspace
+        // 只有整份草稿就是它时才列：夹在一句话里选它，发出去的是原样的「/init」而不是初始化说明
+        ...(projectWorkspace && context.text.trim() === `/${context.query}`
           ? [{
               name: 'init',
               title: 'chat.composer.initTitle',

@@ -30,6 +30,8 @@ import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useComposerSuggestions } from '@/composables/react/useComposerSuggestions'
 import { useEscapeStop } from '@/composables/react/useEscapeStop'
+import { useSubmitStatus } from '@/composables/react/useSubmitStatus'
+import type { SubmitStatus } from '@/stores/react/submit-status'
 import {
   createComposerEditor,
   insertEditorLines,
@@ -79,6 +81,13 @@ const COMMAND_ICONS: Record<string, typeof IconTool> = {
   compact: IconArrowsDiagonalMinimize2,
   mcp: IconPlug,
 }
+/** 工作树挡着发送时，占位文字提示先恢复、还原，或等它设置好。 */
+const BLOCKED_PLACEHOLDERS: Partial<Record<SubmitStatus, string>> = {
+  worktreeRecovery: 'worktree.handoff.recoveryRequiredPlaceholder',
+  worktreeRestore: 'worktree.restoreRequiredPlaceholder',
+  worktreeFailed: 'worktree.setupPendingPlaceholder',
+  worktreeSetup: 'worktree.setupPendingPlaceholder',
+}
 const motionAllowed = () =>
   typeof window.matchMedia === 'function' &&
   !window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -115,12 +124,7 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
   const interacting = useStore(application.interactions.store, (state) =>
     state.requests.some((item) => item.sessionId === session.id),
   )
-  const restorePrompted = useStore(application.sending.store, (state) =>
-    !!state.sessions.get(session.id)?.restorePrompted,
-  )
-  const settingUpWorktree = useStore(application.workspace.store, (state) =>
-    state.settingUpWorktreeIds.has(session.id),
-  )
+  const submitStatus = useSubmitStatus(session.id)
   // 输入框内资源链接的网址提示，以卡片为定位参照。
   const linkTooltip = useEditorLinkTooltip(card)
   // Esc 提示收起时先播完退场动画再卸载；减少动态效果时没有 animationend，直接卸载。
@@ -165,7 +169,6 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
   const changeMenu = useCallback((value: ComposerMenu) => {
     suggestions.close(); setMenu(value); setMcp(false)
   }, [suggestions.close])
-  const preparing = useStore(application.sending.gate.store, state => state.sessions.has(session.id))
   // contenteditable 由 DOM 适配直接同步，不把每次打字的正文变更接进 Composer 的 React 渲染周期。
   useLayoutEffect(() => {
     const syncDraft = () => editor.sync(workspace.drafts.get(session.id).draft ?? '')
@@ -457,14 +460,6 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
       )
     }
   }
-  // 工作树交接阻塞或待恢复时，占位文字提示先恢复再继续；工作树设置中或创建失败待重试时提示等待。
-  const placeholder = session.worktree?.handoff?.failure
-    ? 'worktree.handoff.recoveryRequiredPlaceholder'
-    : restorePrompted
-      ? 'worktree.restoreRequiredPlaceholder'
-      : settingUpWorktree || session.worktreeCreationFailure
-        ? 'worktree.setupPendingPlaceholder'
-        : 'chat.composer.inputPlaceholder'
   const query = suggestions.query,
     pathItems = suggestions.items.filter((item) => item.kind === 'path').length,
     dataItems = suggestions.items.filter((item) =>
@@ -595,8 +590,7 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
               <MemoDraftChips session={session} cwd={cwd ?? undefined} />
               <div
                 ref={element}
-                contentEditable={!preparing}
-                aria-readonly={preparing}
+                contentEditable
                 suppressContentEditableWarning
                 data-composer-editor
                 role="textbox"
@@ -610,7 +604,7 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
                     ? `${listId}-${suggestions.selected}`
                     : undefined
                 }
-                data-placeholder={t(placeholder)}
+                data-placeholder={t(BLOCKED_PLACEHOLDERS[submitStatus] ?? 'chat.composer.inputPlaceholder')}
                 className="plugin-composer-editor chat-input-typography relative block max-h-[25dvh] min-h-15 w-full overflow-y-auto overscroll-contain border-0 bg-transparent px-3 pb-1 pt-3 text-foreground focus:outline-none"
                 onInput={onInput}
                 onKeyDown={keydown}

@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { composerPrimaryAction, runBeforeSendHooks, type BeforeSendHook } from "@/lib/before-send";
+import { runBeforeSendHooks, type BeforeSendHook } from "@/lib/before-send";
 
 /** 插件的发送钩子按注册顺序逐个等待；fail-closed：抛错或返回别的值按 failed 处理，中止时立即返回 cancel。 */
 const request = { session: { sessionId: "s1", isNew: true, isSideChat: false }, kind: "send" as const };
@@ -39,11 +39,4 @@ it("中止时立即返回 cancel，不等钩子；中止后钩子再出错也不
   fail(new Error("late"));
   await Promise.resolve();
   expect(onError).not.toHaveBeenCalled();
-});
-
-it("主按钮：等待放行时是取消等待，运行中且输入框是空的是停止，其余是发送", () => {
-  expect(composerPrimaryAction({ preparing: true, streaming: true, hasPayload: true })).toBe("cancelPreparing");
-  expect(composerPrimaryAction({ preparing: false, streaming: true, hasPayload: false })).toBe("stop");
-  expect(composerPrimaryAction({ preparing: false, streaming: true, hasPayload: true })).toBe("send");
-  expect(composerPrimaryAction({ preparing: false, streaming: false, hasPayload: false })).toBe("send");
 });

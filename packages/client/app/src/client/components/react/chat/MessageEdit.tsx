@@ -1,4 +1,4 @@
-import { memo } from 'react'
+import { memo, useSyncExternalStore } from 'react'
 import { useStore } from 'zustand'
 import { NO_MESSAGES } from '@/stores/react/session-messages'
 import { IconPencil, IconArrowFork } from '@tabler/icons-react'
@@ -6,7 +6,6 @@ import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { getForkableAssistantMessageIds, showsMessageEdit } from '@/lib/chat-message-edit'
 import { hasInput } from '@/lib/input-draft'
-import { appOnly } from '@/lib/session-app'
 import type { EditState } from '@/stores/react/thread-ops'
 import { Button } from '../ui/Button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
@@ -40,32 +39,17 @@ function FallbackMessageAction({ sessionId, messageId, kind, hasTurnId }: Omit<M
 
 const MessageActionButton = memo(function MessageActionButton({ sessionId, messageId, kind, hasTurnId }: Omit<MessageActionProps, 'shown'>) {
   const app = useApplication(), { t } = useCoreMessages()
-  const appReady = useStore(app.store, state => state.phase === 'ready')
   const eligible = useStore(app.workspace.store, state => {
     const session = state.sessions.get(sessionId)
     return !!session && (kind !== 'fork' || !session.ephemeralKind)
   })
-  const workspaceReady = useStore(app.workspace.store, state => {
-    const session = state.sessions.get(sessionId)
-    return !!session && !session.pending && !session.archived && !appOnly(session) && !session.worktree?.handoff && !state.operatingSessionIds.has(sessionId)
-  })
-  // 只订阅影响禁用态的布尔标记，取消整库订阅：编辑草稿按键、批注切换均不唤醒操作按钮。
+  // 每条回答都有一个分叉按钮：能不能分叉只看会话此刻闲不闲，这条有没有轮次由消息列表算好传入，不逐条扫消息。
+  const usable = useSyncExternalStore(app.threads.onAvailabilityChange, () => kind === 'edit' ? app.threads.canEdit(sessionId, messageId)
+    : hasTurnId === undefined ? app.threads.canFork(sessionId, messageId) : hasTurnId && app.threads.available(sessionId))
   const forking = useStore(app.threads.store, state => kind === 'fork' && !!state.forks.get(sessionId)?.busy)
-  const threadBusy = useStore(app.threads.store, state => !!state.edits.get(sessionId)?.busy || !!state.forks.get(sessionId)?.busy)
-  const editTargetId = useStore(app.threads.store, state => kind === 'edit' ? state.edits.get(sessionId)?.targetId : undefined)
-  const chatBusy = useStore(app.chat.store, state => {
-    const session = state.sessions.get(sessionId)
-    return !!session?.running || !!session?.queue.running || !!session?.stopping
-  })
-  const sendingBusy = useStore(app.sending.store, () => app.sending.isOccupied(sessionId))
   if (!eligible) return null
   const label = t('chat.message.'+(kind === 'edit' ? 'editMessage' : 'forkMessage')), Icon = kind === 'edit' ? IconPencil : IconArrowFork
-  const sessionAvailable = appReady && workspaceReady && !threadBusy && !chatBusy && !sendingBusy
-  // void editTargetId 仅用于追踪编辑分叉目标就绪变化
-  void editTargetId
-  const disabled = !sessionAvailable || (kind === 'fork' && hasTurnId !== undefined
-    ? !hasTurnId
-    : !(kind === 'edit' ? app.threads.canEdit(sessionId, messageId) : app.threads.canFork(sessionId, messageId)))
+  const disabled = !usable
   // 分叉进行中、会话被占用（不可编辑或分叉）与常态各用一条提示文案。
   const hint = forking ? t('chat.message.forking') : disabled ? t('chat.message.sessionBusy') : kind === 'edit' ? t('common.edit') : label
   // 禁用的按钮收不到指针事件，提示挂在外层 span 上，才能解释为什么不可用。
@@ -92,16 +76,7 @@ export function MessageEditCard({ edit: providedEdit, sessionId, cwd }: { edit?:
   const app = useApplication(), { t } = useCoreMessages()
   const storeEdit = useStore(app.threads.store, () => app.threads.editFor(sessionId))
   const edit = providedEdit ?? storeEdit
-  const sourceId = edit?.sourceId ?? sessionId
-  useStore(app.workspace.store, state => state.operatingSessionIds.has(sessionId))
-  useStore(app.chat.store, state => state.sessions.get(sessionId))
-  useStore(app.sending.store, state => state.sessions.get(sessionId))
-  // 接替完成前能否提交看旧会话，卡片可能已经在目标上，旧会话的变化也要刷新按钮。
-  useStore(app.workspace.store, state => state.operatingSessionIds.has(sourceId))
-  useStore(app.chat.store, state => state.sessions.get(sourceId))
-  useStore(app.sending.store, state => state.sessions.get(sourceId))
-  useStore(app.browserTools.store, state => state.executorReady)
-  useStore(app.chat.store, state => state.followingEnabled)
+  const canSubmit = useSyncExternalStore(app.threads.onAvailabilityChange, () => app.threads.canSubmit(sessionId))
   if (!edit) return null
   const { draft } = edit, target = app.threads, payload = hasInput(draft) || !!edit.message.attachments?.length
   return <section data-message-edit={edit.message.id} aria-label={t('chat.message.editMessage')} className="w-full rounded-surface border border-border bg-background">
@@ -111,6 +86,6 @@ export function MessageEditCard({ edit: providedEdit, sessionId, cwd }: { edit?:
       if (event.key === 'Escape') { event.preventDefault(); if (!edit.busy) target.cancel(sessionId); return }
       if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); if (payload) void target.submitEditing(sessionId) }
     }} />
-    <div className="flex min-h-8 items-center justify-end gap-2 px-3 pb-2 pt-0.5"><Button variant="ghost" size="sm" disabled={edit.busy} onClick={() => target.cancel(sessionId)}>{t('common.cancel')}</Button><Button size="sm" disabled={edit.busy || !payload || !target.canSubmit(sessionId)} onClick={() => { void target.submitEditing(sessionId) }}>{t(edit.busy ? 'chat.message.processing' : 'chat.message.send')}</Button></div>
+    <div className="flex min-h-8 items-center justify-end gap-2 px-3 pb-2 pt-0.5"><Button variant="ghost" size="sm" disabled={edit.busy} onClick={() => target.cancel(sessionId)}>{t('common.cancel')}</Button><Button size="sm" disabled={edit.busy || !payload || !canSubmit} onClick={() => { void target.submitEditing(sessionId) }}>{t(edit.busy ? 'chat.message.processing' : 'chat.message.send')}</Button></div>
   </section>
 }

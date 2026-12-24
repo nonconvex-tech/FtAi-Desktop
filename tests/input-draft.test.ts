@@ -34,8 +34,9 @@ it("接回时不重复加还在草稿里的条目，去掉宿主保存的附件�
   expect(draft.draftSkills?.map((item) => item.path)).toEqual(["/one"]);
 });
 
-it("输入历史最近的在前，空正文不记，最多留 50 条", () => {
+it("输入历史最近的在前，空正文与重复的上一条不记，最多留 50 条", () => {
   expect(withPrompt(["旧"], " 新 ")).toEqual(["新", "旧"]);
   expect(withPrompt(["旧"], " \n")).toEqual(["旧"]);
+  expect(withPrompt(["旧", "更旧"], "旧")).toEqual(["旧", "更旧"]);
   expect(withPrompt(Array.from({ length: 50 }, (_, index) => `${index}`), "新")).toHaveLength(50);
 });

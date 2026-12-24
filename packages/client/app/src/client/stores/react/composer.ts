@@ -29,7 +29,6 @@ import {
   toPayload,
   withPrompt,
   withReturned,
-  withoutComments,
   withoutSent,
   type InputDraft,
 } from '@/lib/input-draft'
@@ -555,31 +554,15 @@ export function createComposer(
     },
     /** 发过的正文记进这个会话的输入历史。 */
     remember,
-    /** 普通路径在调用运行前清正文；Review 评论等到 turn 接受后按 ID 清理。队列只在交接成功后调用。 */
-    clearTransferred(snapshot: ComposerSnapshot, queued: boolean) {
-      const { sessionId, payload } = snapshot,
-        draft = input.draft(sessionId)
-      if (!draft) return false
-      update(sessionId, {
-        ...withoutSent(draft, payload),
-        ...(queued ? withoutComments(draft, payload.reviewComments.map((item) => item.id)) : {}),
-      })
-      return remember(snapshot)
+    /** 按下发送的那一刻把这份内容从输入框拿走，之后写的都是下一条；没发成用 `putBack` 接回来。 */
+    take(snapshot: ComposerSnapshot) {
+      const draft = input.draft(snapshot.sessionId)
+      return !!draft && update(snapshot.sessionId, withoutSent(draft, snapshot.payload)) && remember(snapshot)
     },
     /** 没发成的、从队列撤回的内容接回输入框，不覆盖用户这期间新写的；会话不在了时返回 false。 */
     putBack(id: string, payload: QueuedMessagePayload) {
       const draft = input.draft(id)
       return !!draft && update(id, withReturned(draft, payload))
-    },
-    acceptGoal(snapshot: ComposerSnapshot) {
-      const { sessionId, payload } = snapshot,
-        draft = input.draft(sessionId)
-      if (!draft) return false
-      update(sessionId, {
-        draftGoal: undefined,
-        ...(draft.draft === payload.editorContent ? { draft: '', draftSkills: [] } : {}),
-      })
-      return remember(snapshot)
     },
     createPathLookup() {
       let current: { token: string; searching: boolean } | null = null

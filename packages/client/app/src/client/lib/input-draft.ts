@@ -75,21 +75,17 @@ export function toPayload(draft: InputDraft): QueuedMessagePayload | null {
   };
 }
 
-/** 发走之后草稿里剩下的：等应答期间又改过的正文、附件与引用留着，不当成已经发走。审阅评论何时清由调用方决定。 */
+/** 拿走这份内容之后草稿里剩下的：发送 Goal 只带走正文，附件与引用留着。 */
 export function withoutSent(draft: InputDraft, sent: QueuedMessagePayload): InputDraft {
-  const rest = <T>(items: readonly T[] = [], gone: readonly T[]) => {
-    const keys = new Set(gone.map((item) => JSON.stringify(item)));
-    return items.filter((item) => !keys.has(JSON.stringify(item)));
-  };
+  const rest = <T extends { id: string }>(items: readonly T[] = [], gone: readonly T[]) =>
+    items.filter((item) => !gone.some((other) => other.id === item.id));
   return {
-    ...((draft.draft ?? "") === sent.editorContent ? { draft: "", draftSkills: [] } : {}),
+    draft: "",
+    draftSkills: [],
     draftAttachments: rest(draft.draftAttachments, sent.attachments),
     draftReferences: rest(draft.draftReferences, sent.references),
+    draftReviewComments: rest(draft.draftReviewComments, sent.reviewComments),
   };
-}
-
-export function withoutComments(draft: InputDraft, ids: readonly string[]): InputDraft {
-  return { draftReviewComments: draft.draftReviewComments?.filter((item) => !ids.includes(item.id)) };
 }
 
 /**
@@ -111,8 +107,8 @@ export function withReturned(draft: InputDraft, returned: QueuedMessagePayload):
   };
 }
 
-/** 发过的正文记进输入历史，最近的在前。 */
+/** 发过的正文记进输入历史，最近的在前；和上一条一样时不重复记，取消后再发、连发同一句都只有一条。 */
 export function withPrompt(history: readonly string[] = [], text: string): string[] {
   const prompt = text.trim();
-  return (prompt ? [prompt, ...history] : [...history]).slice(0, PROMPT_HISTORY_LIMIT);
+  return (prompt && prompt !== history[0] ? [prompt, ...history] : [...history]).slice(0, PROMPT_HISTORY_LIMIT);
 }

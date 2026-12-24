@@ -1,6 +1,6 @@
 import { createStore } from "zustand/vanilla";
 import { withReferenceComment } from "@/lib/chat-reference";
-import { withoutComments, withText, type InputDraft } from "@/lib/input-draft";
+import { withText, type InputDraft } from "@/lib/input-draft";
 import { serializeSkillEditorToken } from "@/lib/markdown-links";
 import { createReviewComment, reviewCommentsConflict, type ReviewCommentDraft } from "@/lib/review-comment";
 import { toChatSkill } from "@/lib/skill-presentation";
@@ -89,7 +89,9 @@ export function createInputActions(target: InputTarget, t: (key: string) => stri
       );
     },
     removeReviewComments(id: string, ids: readonly string[]) {
-      return change(id, (draft) => withoutComments(draft, ids));
+      return change(id, ({ draftReviewComments = [] }) => ({
+        draftReviewComments: draftReviewComments.filter((item) => !ids.includes(item.id)),
+      }));
     },
     editAnnotation(sessionId: string, referenceId: string, quick = false) {
       if (target.read(sessionId)?.draftReferences?.some((item) => item.id === referenceId))

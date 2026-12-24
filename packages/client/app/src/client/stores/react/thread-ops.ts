@@ -25,6 +25,8 @@ export function createThreadOps(workspace: ReactWorkspace, services: ThreadServi
   replace(oldId: string, newId: string, lease: () => void): Promise<boolean>
   send(snapshot: ComposerSnapshot, onAttempt: () => void): Promise<boolean>
   begin(): void
+  /** `ready`、`busy`、`canStart` 的结果可能变了。 */
+  onAvailabilityChange?(listener: () => void): () => void
   discardSide?(id: string): void
   skills?(id: string): readonly Skill[]
   t(key: string, params?: Record<string, unknown>): string
@@ -162,7 +164,12 @@ export function createThreadOps(workspace: ReactWorkspace, services: ThreadServi
   }
   return {
     ...input,
-    store, canEdit, showsEdit, canFork, editFor, submitEditing,
+    store, available, canEdit, showsEdit, canFork, editFor, submitEditing,
+    /** 能不能编辑、分叉、提交编辑变了。 */
+    onAvailabilityChange(listener: () => void) {
+      const stops = [store.subscribe(listener), host.onAvailabilityChange?.(listener)]
+      return () => stops.forEach(stop => stop?.())
+    },
     canSubmit(id: string) { const edit = editFor(id); return !!edit && host.canStart(submitOwner(edit)) },
     releaseSession(id: string) { const edit = editFor(id); if (edit) { targets.delete(edit.sourceId); end(edit.sourceId) } },
     beginEdit(id: string, messageId: string) {

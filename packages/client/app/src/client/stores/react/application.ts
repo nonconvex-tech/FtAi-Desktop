@@ -356,6 +356,11 @@ export function createApplication(services: ApplicationServices) {
     notice: foundation.notices.showNotice, visible: id => isSessionVisible(id), hostCommands,
     onWorktreeCreated: () => services.tracking?.trackWorktreeCreateSuccess('chat'),
     beginUserTurn: activity.beginUserTurn,
+    modelsLoaded: () => identity.getState().models !== null,
+    subscribe(listener) {
+      const stops = [store.subscribe(listener), browserTools.store.subscribe(listener), identity.subscribe(listener), remoteDevices?.store.subscribe(listener)]
+      return () => stops.forEach(stop => stop?.())
+    },
   })
   // 在跑的对话：画中画据此记首次默认值、处理「隐藏全部在跑的对话」。侧聊不会成为当前对话，不算进来。
   let runningKey = ''
@@ -461,7 +466,7 @@ export function createApplication(services: ApplicationServices) {
   const threads = createThreadOps(workspace, { chat: services.chat, attachments: services.composer.attachments }, foundation.notices, {
     ready: appReady,
     busy: sessionBusy,
-    canStart: sending.canStart, history: id => chat.ensureHistory(id), replace: replacements.replace, beforeSend: id => sending.gate.pass(id, 'send'), send: (snapshot, onAttempt) => sending.submitEdited(snapshot, onAttempt, undefined, true, activity.beginUserTurn()),
+    canStart: sending.canStart, history: id => chat.ensureHistory(id), replace: replacements.replace, beforeSend: id => sending.gate.pass(id, 'send'), send: (snapshot, onAttempt) => sending.submitEdited(snapshot, onAttempt, activity.beginUserTurn()), onAvailabilityChange: sending.onAvailabilityChange,
     begin: () => composer.closeAnnotation(), discardSide: id => { void sideChats.discard(id) }, skills: id => composer.store.getState().skills.get(id)?.items ?? [], t: foundation.messages.t,
   })
   const quoteSources = createQuoteSources(workspace, () => foundation.notices.showNotice('error', foundation.messages.t('chat.quote.sourceMissing')))

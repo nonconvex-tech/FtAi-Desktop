@@ -272,58 +272,22 @@ it('提交快照深拷贝引用锚点及附件，切模型/权限不改已捕获
   expect(await f.composer.requestSubmit('a')).toBe(false)
   expect(f.workspace.drafts.get('a').draft).toBe('later')
 })
-it('普通清理保留待接受的 Review 评论，队列成功按捕获 ID 清理，切会话不清新会话', async () => {
-  const f = await fixture(),
-    review = {
-      origin: 'file' as const,
-      path: '/a.ts',
-      side: 'right' as const,
-      startLine: 1,
-      endLine: 1,
-      comment: 'one',
-      snapshot: 'code',
-      sourceIdentity: 's',
-      scopeId: 'file:/a.ts',
-      contextIdentity: 'ctx',
-    }
-  const one = f.composer.addReviewComment('a', review)!
-  expect(f.composer.addReviewComment('a', review)).toBeNull()
+it('发送拿走整份内容，之后写的是下一条；切会话不动别的会话', async () => {
+  const f = await fixture(), comment = {
+    origin: 'file' as const, path: '/a.ts', side: 'right' as const, startLine: 1, endLine: 1, comment: 'one',
+    snapshot: 'code', sourceIdentity: 's', scopeId: 'file:/a.ts', contextIdentity: 'ctx',
+  }
+  expect(f.composer.addReviewComment('a', comment)).not.toBeNull()
+  expect(f.composer.addReviewComment('a', comment)).toBeNull()
   f.composer.setText('a', 'draft')
-  const snapshot = f.composer.capture('a')!
-  f.composer.clearTransferred(snapshot, false)
-  expect(f.workspace.drafts.get('a').draft).toBe('')
-  expect(
-    f.workspace.drafts.get('a').draftReviewComments?.map((item) => item.id),
-  ).toEqual([one.id])
-  const two = f.composer.addReviewComment('a', {
-    ...review,
-    startLine: 2,
-    endLine: 2,
-  })!
-  f.composer.clearTransferred(snapshot, true)
-  expect(
-    f.workspace.drafts.get('a').draftReviewComments?.map((item) => item.id),
-  ).toEqual([two.id])
   f.composer.setText('b', 'keep')
-  f.workspace.selectSession('b')
-  expect(f.composer.clearTransferred(snapshot, false)).toBe(true)
-  expect(f.workspace.drafts.get('b').draft).toBe('keep')
-})
-it('Goal 成功只清捕获的正文；等待中继续输入或切到 B 时保留后续内容', async () => {
-  const f = await fixture()
-  f.composer.setGoal('a', true)
-  f.composer.setText('a', 'objective')
   const snapshot = f.composer.capture('a')!
-  f.composer.setText('a', 'next objective')
-  f.composer.setText('b', 'B')
-  f.workspace.selectSession('b')
-  f.composer.acceptGoal(snapshot)
-  expect(f.workspace.drafts.get('a')).toMatchObject({
-    draft: 'next objective',
-    promptHistory: ['objective'],
-  })
-  expect(f.workspace.drafts.get('a').draftGoal).toBeUndefined()
-  expect(f.workspace.drafts.get('b').draft).toBe('B')
+  f.composer.take(snapshot)
+  expect(f.workspace.drafts.get('a')).toMatchObject({ draft: '', draftReviewComments: [], promptHistory: ['draft'] })
+  expect(f.workspace.drafts.get('b').draft).toBe('keep')
+  f.composer.setText('a', 'next')
+  f.composer.putBack('a', snapshot.payload)
+  expect(f.workspace.drafts.get('a')).toMatchObject({ draft: 'next\ndraft', draftReviewComments: [{ comment: 'one' }] })
 })
 it('独立的文件搜索取消 token 不互相影响，旧查询晚到不覆盖新候选', async () => {
   const f = await fixture(),
