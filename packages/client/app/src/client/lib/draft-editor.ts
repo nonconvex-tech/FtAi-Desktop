@@ -1,3 +1,5 @@
+// Intl.Segmenter 的类型只有这里用
+/// <reference lib="es2022.intl" />
 import {
   cursorGroupLeft,
   cursorGroupRight,
@@ -7,6 +9,7 @@ import {
   history,
   historyKeymap,
   insertNewline,
+  redo,
   standardKeymap,
 } from '@codemirror/commands'
 import { EditorSelection, EditorState, Transaction, type Extension } from '@codemirror/state'
@@ -148,6 +151,8 @@ export const draftEditing: Extension = [
     { key: 'Mod-ArrowRight', mac: 'Alt-ArrowRight', run: chipAsWord(true, 'move'), shift: chipAsWord(true, 'extend') },
     { key: 'Mod-Backspace', mac: 'Alt-Backspace', run: chipAsWord(false, 'delete') },
     { key: 'Mod-Delete', mac: 'Alt-Delete', run: chipAsWord(true, 'delete') },
+    // CodeMirror 在 Windows 上只认 Ctrl+Y，浏览器原来两个都认
+    { key: 'Mod-Shift-z', run: redo, preventDefault: true },
     ...historyKeymap,
     ...standardKeymap.filter(binding => !BY_WORD.has(binding.run)),
   ]),

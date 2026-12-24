@@ -21,7 +21,7 @@ const STATE_CLASSES = {
 } as const
 const unsubscribed = () => () => {}
 
-/** 输入框上方的 `/mcp` 状态面板；按下不夺走编辑器焦点。 */
+/** `/mcp` 状态面板的内容，外框是 InputPopup。 */
 export function McpStatusPanel({ onClose }: { onClose(): void }) {
   const application = useApplication(),
     { composer, foundation } = application,
@@ -63,10 +63,7 @@ export function McpStatusPanel({ onClose }: { onClose(): void }) {
   }
   const centerAvailable = !!shell && !!capabilities
   return (
-    <div
-      className="react-mcp-status-panel glass-panel"
-      onMouseDown={(event) => event.preventDefault()}
-    >
+    <>
       <div className="react-mcp-status-header">
         <span className="text-sm font-medium text-foreground">MCP</span>
         <div className="flex items-center gap-1">
@@ -168,6 +165,6 @@ export function McpStatusPanel({ onClose }: { onClose(): void }) {
           )}
         </div>
       )}
-    </div>
+    </>
   )
 }

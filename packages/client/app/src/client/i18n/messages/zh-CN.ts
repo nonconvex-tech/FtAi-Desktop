@@ -3516,6 +3516,7 @@ const zhCN = {
       mentionPathsLoading: "正在查找文件与文件夹…",
       mentionPathsFailed: "无法读取工作目录，请检查目录是否可用后重试",
       mentionPathsEmpty: "没有匹配的文件或文件夹",
+      mentionSessionsEmpty: "没有匹配的对话",
       dataMenu: "数据",
       dataMenuWithCount: "数据 · {count}",
       dataMenuItemCount: "{count} 项",

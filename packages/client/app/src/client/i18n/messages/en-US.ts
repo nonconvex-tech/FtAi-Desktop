@@ -3528,6 +3528,7 @@ const enUS = {
       mentionPathsLoading: "Finding files and folders…",
       mentionPathsFailed: "Unable to read the working directory. Check that it is available and try again.",
       mentionPathsEmpty: "No matching files or folders",
+      mentionSessionsEmpty: "No matching chats",
       dataMenu: "Data",
       dataMenuWithCount: "Data · {count}",
       dataMenuItemCount: "{count} items",
