@@ -82,9 +82,11 @@ export function MessageEditCard({ edit: providedEdit, sessionId, cwd }: { edit?:
   return <section data-message-edit={edit.message.id} aria-label={t('chat.message.editMessage')} className="w-full rounded-surface border border-border bg-background">
     {/* 内边距分在各行，输入区自带 px-3.5 pt-3 pb-1。 */}
     <DraftReferences className="px-3.5" input={target} draft={draft} sessionId={sessionId} cwd={cwd} />
-    <MentionEditor value={draft.draft ?? ''} onChange={text => target.setText(sessionId, text)} disabled={edit.busy} autoFocus cwd={cwd} onKeyDown={event => {
-      if (event.key === 'Escape') { event.preventDefault(); if (!edit.busy) target.cancel(sessionId); return }
-      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); if (payload) void target.submitEditing(sessionId) }
+    <MentionEditor sessionId={sessionId} disabled={edit.busy} cwd={cwd} onKeyDown={event => {
+      if (event.key === 'Escape') { if (!edit.busy) target.cancel(sessionId); return true }
+      if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return false
+      if (payload) void target.submitEditing(sessionId)
+      return true
     }} />
     <div className="flex min-h-8 items-center justify-end gap-2 px-3 pb-2 pt-0.5"><Button variant="ghost" size="sm" disabled={edit.busy} onClick={() => target.cancel(sessionId)}>{t('common.cancel')}</Button><Button size="sm" disabled={edit.busy || !payload || !canSubmit} onClick={() => { void target.submitEditing(sessionId) }}>{t(edit.busy ? 'chat.message.processing' : 'chat.message.send')}</Button></div>
   </section>

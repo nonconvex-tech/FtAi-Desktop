@@ -12,7 +12,7 @@ function resourceLinkAt(target: EventTarget | null): HTMLElement | null {
 }
 
 /**
- * contenteditable 编辑区里资源链接的网址提示（主输入框与编辑卡共用）：悬停与聚焦各记一份，任一仍在链接上就继续显示。
+ * 正文编辑区里资源链接的网址提示：悬停与聚焦各记一份，任一仍在链接上就继续显示。
  * @param container - 提示的定位参照，须是 `position: relative` 的编辑区外层。
  */
 export function useEditorLinkTooltip(container: RefObject<HTMLElement | null>) {

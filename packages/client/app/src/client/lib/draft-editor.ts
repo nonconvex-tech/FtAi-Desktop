@@ -11,15 +11,7 @@ import {
 } from '@codemirror/commands'
 import { EditorSelection, EditorState, Transaction, type Extension } from '@codemirror/state'
 import { Decoration, EditorView, keymap, ViewPlugin, WidgetType, type Command, type DecorationSet, type ViewUpdate } from '@codemirror/view'
-import {
-  createMarkdownEditorDataMention,
-  createMarkdownEditorLink,
-  createMarkdownEditorMention,
-  createMarkdownEditorSessionMention,
-  createMarkdownEditorSkill,
-  parseMarkdownEditorTokens,
-  type MarkdownEditorToken,
-} from '@/lib/markdown-links'
+import { markdownLinkIconHtml, parseMarkdownEditorTokens, skillChipIconHtml, type MarkdownEditorToken } from '@/lib/markdown-links'
 
 /*
  * 正文编辑区用 CodeMirror 的纯文本模型：文档就是草稿的 Markdown 原文，提及、Skill 与链接只是把那段原文画成芯片。
@@ -28,14 +20,27 @@ import {
 
 type ChipToken = Exclude<MarkdownEditorToken, { type: 'text' }>
 
+/** 提及（插件、数据、会话）是 `@名字`，前缀已经说明身份，不加图标；Skill 与链接带图标。 */
 function chipElement(token: ChipToken): HTMLElement {
-  switch (token.type) {
-    case 'plugin': return createMarkdownEditorMention(token.label, token.pluginId, token.serialized)
-    case 'dataMention': return createMarkdownEditorDataMention(token.label, token.serialized)
-    case 'sessionMention': return createMarkdownEditorSessionMention(token.label, token.serialized)
-    case 'skill': return createMarkdownEditorSkill(token.label, token.skillPath, token.serialized)
-    case 'link': return createMarkdownEditorLink(token)
+  const element = document.createElement(token.type === 'link' ? 'a' : 'span')
+  if (token.type === 'link') {
+    element.setAttribute('href', '#')
+    element.className = 'markdown-resource-link soft-ring focus-visible:soft-ring-active'
+    element.dataset.resourceHref = token.href
+    element.innerHTML = markdownLinkIconHtml(token.href)
+    element.append(token.label)
+  } else if (token.type === 'skill') {
+    element.className = 'skill-composer-chip'
+    element.innerHTML = skillChipIconHtml()
+    const label = document.createElement('span')
+    label.className = 'skill-composer-chip-label'
+    label.textContent = token.label
+    element.append(label)
+  } else {
+    element.className = 'plugin-mention-chip'
+    element.textContent = `@${token.label}`
   }
+  return element
 }
 
 class Chip extends WidgetType {

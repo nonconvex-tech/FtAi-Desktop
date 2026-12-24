@@ -7,7 +7,7 @@ import { cloneReviewComments } from "./review-comment.ts";
  * 宿主取出它开始运行时补上用户气泡，都用这一份，比按宿主记录还原的完整（本地附件路径、Skill 与引用来源）。
  */
 export interface QueuedMessagePayload extends ChatUserInput {
-  /** 保留 contenteditable 的原始序列化值，编辑拉回时才能还原 Skill chip 的准确位置。 */
+  /** 输入框里的草稿原文，编辑拉回时才能还原 Skill chip 的准确位置。 */
   editorContent: string;
 }
 

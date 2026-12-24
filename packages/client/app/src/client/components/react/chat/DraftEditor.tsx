@@ -29,6 +29,8 @@ interface DraftEditorProps {
   /** 写在可编辑元素上的属性，例如联想浮层的无障碍状态。 */
   attributes?: Record<string, string>
   className?: string
+  /** 正在提交，暂时不能改。 */
+  disabled?: boolean
   /** 出现时要不要拿焦点；`unclaimed` 只在焦点没落在别处时拿。 */
   autoFocus?: 'always' | 'unclaimed'
   /** 点开相对路径链接时的基准目录。 */
@@ -45,8 +47,8 @@ interface DraftEditorProps {
 const NOT_TYPING = new Set(['ArrowUp', 'ArrowDown', 'Escape', 'Enter', 'Tab'])
 const settings = new Compartment()
 
-function settingsOf({ label, placeholder: hint, attributes }: DraftEditorProps) {
-  return [hint ? placeholder(hint) : [], EditorView.contentAttributes.of({ 'aria-label': label, ...attributes })]
+function settingsOf({ label, placeholder: hint, attributes, disabled = false }: DraftEditorProps) {
+  return [hint ? placeholder(hint) : [], EditorState.readOnly.of(disabled), EditorView.editable.of(!disabled), EditorView.contentAttributes.of({ 'aria-label': label, ...attributes })]
 }
 
 /**
@@ -72,7 +74,8 @@ export const DraftEditor = forwardRef<DraftEditorHandle, DraftEditorProps>(funct
     const behavior = [
       Prec.highest(EditorView.domEventHandlers({
         keydown: event => !event.isComposing && event.keyCode !== 229 && !!latest.current.onKeyDown?.(event),
-        paste: event => !!latest.current.onPaste?.(event),
+        // 剪贴板里没有文字（例如只有图片）时什么都不做，免得把选中的文字清掉
+        paste: event => !!latest.current.onPaste?.(event) || !event.clipboardData?.getData('text/plain'),
         // 文字由编辑区自己移动或插入；图片与文件归外层，不让编辑区把文件内容读进正文
         drop: event => !!event.dataTransfer && resolveComposerDrop(event.dataTransfer, chatImageDrag.peek(), { acceptImageAttachments: false }).kind !== 'text',
       })),
@@ -107,10 +110,10 @@ export const DraftEditor = forwardRef<DraftEditorHandle, DraftEditorProps>(funct
     }
   }, [input, sessionId])
 
-  const { label, placeholder: hint } = props, attributes = JSON.stringify(props.attributes)
+  const { label, placeholder: hint, disabled } = props, attributes = JSON.stringify(props.attributes)
   useLayoutEffect(() => {
     view.current?.dispatch({ effects: settings.reconfigure(settingsOf(latest.current)) })
-  }, [label, hint, attributes])
+  }, [label, hint, attributes, disabled])
 
   useImperativeHandle(ref, () => ({
     focus(at) {

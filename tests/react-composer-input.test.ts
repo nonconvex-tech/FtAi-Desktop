@@ -4,6 +4,7 @@ import { act, createElement as h } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { EditorView } from '@codemirror/view'
 import { Composer } from '@/components/react/chat/Composer'
+import { MessageEditCard } from '@/components/react/chat/MessageEdit'
 import { renderFixture, settleRender } from './helpers/react-render'
 import { approval, deferred, hostSession } from './helpers/react-application'
 
@@ -62,4 +63,26 @@ it('Skill 随芯片进出草稿：放进芯片就带上，撤销去掉，重做�
   expect(f.app.workspace.drafts.get('a')).toMatchObject({ draft: '', draftSkills: [] })
   await act(async () => { redo(f.view) })
   expect(f.app.workspace.drafts.get('a').draftSkills?.map((item) => item.path)).toEqual(['/skills/pdf'])
+})
+
+it('编辑已发消息时只改这条消息的草稿，主输入框不动；剪切带芯片的文字再贴回来，芯片还在', async () => {
+  const f = await composer(), chip = '[@文档](plugin://documents@builtin)'
+  f.app.composer.setText('a', '主框草稿')
+  f.app.workspace.updateMessages('a', () => [
+    { id: 'u', sessionId: 'a', role: 'user', content: `看 ${chip}`, createdAt: 1, status: 'done', turnId: 'a:1' },
+    { id: 'm', sessionId: 'a', role: 'assistant', content: '好', createdAt: 2, status: 'done', turnId: 'a:1' },
+  ])
+  f.app.threads.beginEdit('a', 'u')
+  await f.render(h(MessageEditCard, { sessionId: 'a' })); await settleRender()
+  const editor = f.el.querySelector<HTMLElement>('[data-message-edit] [contenteditable]')!, view = EditorView.findFromDOM(editor)!
+  expect(document.activeElement).toBe(editor)
+  const board = new Map<string, string>(), clipboardData = { files: [], clearData: () => board.clear(), setData: (type: string, text: string) => { board.set(type, text) }, getData: (type: string) => board.get(type) ?? '' }
+  const fire = (type: string) => act(async () => { editor.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), { clipboardData })) })
+  await act(async () => { getSelection()!.selectAllChildren(editor); view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } }) })
+  await fire('cut')
+  expect([board.get('text/plain'), f.app.threads.draft('a')?.draft]).toEqual([`看 ${chip}`, ''])
+  await fire('paste')
+  expect(f.app.threads.draft('a')?.draft).toBe(`看 ${chip}`)
+  expect(editor.querySelector('.plugin-mention-chip')?.textContent).toBe('@文档')
+  expect(f.draft()).toBe('主框草稿')
 })

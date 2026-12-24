@@ -78,7 +78,7 @@
 }
 
 /* 行内 Skill/插件提及 chip 的视觉见 markdown.css 的共用芯片规则；这里只补输入态专有的不可选中。 */
-:is(.draft-editor, .react-mention-editor) :is(.skill-composer-chip, .plugin-mention-chip) {
+.draft-editor :is(.skill-composer-chip, .plugin-mention-chip) {
   user-select: none;
 }
 
