@@ -23,6 +23,7 @@ import {
 import { rerunnable } from "@/lib/rerun";
 import { isAdditionCode } from "@/lib/review-tree";
 import { logger } from "@/lib/logger";
+import type { RangeDrafts } from "./comment-drafts";
 import { followFiles, type FileWatcher } from "./follow-files";
 
 export interface ReviewServices {
@@ -209,6 +210,8 @@ function versionPreview({ old, new: current }: GitFileVersions): ReviewContents[
 export function createReview(
   services: ReviewServices,
   context: ReviewContext,
+  /** 在这个范围里没写完的评论。 */
+  drafts: RangeDrafts,
   options: { showWhitespace: boolean },
 ) {
   const { git, changes } = services,
@@ -244,6 +247,11 @@ export function createReview(
     { showWhitespace } = options,
     stopWatching: (() => void) | undefined;
 
+  const absolute = (path: string) =>
+    displayExternalFilePath(
+      path,
+      turn ? context.summary?.cwd : store.getState().repoRoot || context.cwd,
+    );
   const entryOf = (path: string) => store.getState().entries.find((entry) => entry.path === path);
 
   async function readContents(entry: ReviewEntry): Promise<ReviewContents> {
@@ -371,13 +379,18 @@ export function createReview(
         read += 1;
       } while (offset !== null && read < pages);
       const state = store.getState(),
-        next = [...found.values()],
-        known = new Map(state.entries.map((entry) => [entry.path, entry]));
+        next = [...found.values()];
+      // 已提交或还原的文件，还有评论没写完的先留在原来的位置
+      state.entries.forEach((entry, index) => {
+        if (!found.has(entry.path) && drafts.holds(absolute(entry.path))) next.splice(index, 0, entry);
+      });
+      const known = new Map(state.entries.map((entry) => [entry.path, entry]));
       for (const entry of next) {
         const before = known.get(entry.path);
         if (before && !sameEntry(before, entry)) stale.add(entry.path);
       }
-      const listed = (path: string) => found.has(path),
+      const paths = new Set(next.map(({ path }) => path)),
+        listed = (path: string) => paths.has(path),
         gone = [...state.files.keys()].filter((path) => !listed(path));
       for (const path of gone) stale.delete(path);
       store.setState({
@@ -393,7 +406,7 @@ export function createReview(
         viewed: [...state.viewed].every(listed)
           ? state.viewed
           : new Set([...state.viewed].filter(listed)),
-        total: page.total,
+        total: page.total + next.length - found.size,
         complete: offset === null,
         repoRoot: page.repoRoot,
         branch: page.branch,
@@ -428,7 +441,10 @@ export function createReview(
     id: ++reviews,
     store,
     context,
+    drafts,
     refresh: () => refresh(),
+    /** 写完或取消了评论：之前为它留着的文件现在可以从列表里去掉了。 */
+    release: () => refresh(new Set()),
     /** 界面要显示这个文件的差异；不再显示时调用返回的函数。 */
     want(path: string) {
       wanted.add(path);
@@ -524,12 +540,7 @@ export function createReview(
       );
       return patches.join("");
     },
-    absolute(path: string) {
-      return displayExternalFilePath(
-        path,
-        turn ? context.summary?.cwd : store.getState().repoRoot || context.cwd,
-      );
-    },
+    absolute,
     /** 界面显示的路径：工作目录内为相对路径。 */
     display(path: string) {
       const cwd = turn ? context.summary?.cwd ?? "" : context.cwd;

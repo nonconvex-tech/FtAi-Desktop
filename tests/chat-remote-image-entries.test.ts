@@ -6,6 +6,7 @@ import { FilePanel } from '@/components/react/panels/FilePanel'
 import { ReviewFileBody } from '@/components/react/panels/ReviewFileBody'
 import { SkillDetail } from '@/components/react/capabilities/Details'
 import { normalizeChangeViewOptions } from '@/lib/change-view-options'
+import { createCommentDrafts } from '@/stores/react/comment-drafts'
 import { createReview } from '@/stores/react/review'
 import type { Message as ChatMessage } from '@/types'
 import { renderFixture, settleRender } from './helpers/react-render'
@@ -37,7 +38,7 @@ it('用户文件预览保留网络图，普通文件仍经生产 workbench 读�
 it('审阅的 Markdown 富预览保留用户文件网络图',async()=>{
   const f=await fixture(), side=(text:string)=>({exists:true,text,base64:null,mimeType:null,tooLarge:false})
   const git={probe:async()=>({available:true,canInitialize:false,repoRoot:'/Users/demo/work',watchPaths:[],reason:null,reasonCode:null}),comparisonStatusPage:async()=>({repoRoot:'/Users/demo/work',branch:'main',reference:'HEAD',message:null,changes:[{path:'readme.md',oldPath:null,status:'M'}],total:1,nextOffset:null}),comparisonDiff:async()=>'',fileVersions:async()=>({old:side(''),new:side(MARKDOWN)})}
-  const review=createReview({git:git as never,changes:{} as never,watch:{watch:async()=>()=>{}} as never},{cwd:'/Users/demo/work',scope:'uncommitted'},{showWhitespace:false})
+  const review=createReview({git:git as never,changes:{} as never,watch:{watch:async()=>()=>{}} as never},{cwd:'/Users/demo/work',scope:'uncommitted'},createCommentDrafts().within(''),{showWhitespace:false})
   review.setVisible(true);await settleRender()
   await f.render(h(ReviewFileBody,{entry:review.store.getState().entries[0]!,review,ownerId:'a',scroller:createRef<HTMLElement>(),visible:true,options:normalizeChangeViewOptions(null),searchQuery:''}));await settleRender()
   expect(f.el.querySelector(`img[src="${REMOTE}"]`)).not.toBeNull();review.setVisible(false)

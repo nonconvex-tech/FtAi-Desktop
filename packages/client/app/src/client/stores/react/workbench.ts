@@ -19,6 +19,7 @@ import {
 } from "@/lib/change-view-options";
 import { logger } from "@/lib/logger";
 import { createLifetime } from "@/lib/lifetime";
+import type { RangeDrafts } from "./comment-drafts";
 import { createFileTree } from "./file-tree";
 import { createOpenFiles } from "./open-files";
 import { createReview, type ReviewContext } from "./review";
@@ -143,8 +144,8 @@ export function createWorkbench(
     tree(cwd: string) {
       return own(createFileTree(services.tree, services.watch, cwd));
     },
-    review(context: ReviewContext) {
-      return createReview(services, context, store.getState().options);
+    review(context: ReviewContext, drafts: RangeDrafts) {
+      return createReview(services, context, drafts, store.getState().options);
     },
     async document(path: string, signal: AbortSignal) {
       // 外部取消、工作台销毁、关闭预览任一发生都终止打开与后续监听。

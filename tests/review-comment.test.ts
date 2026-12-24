@@ -5,6 +5,7 @@ import {
   diffSelectionLines,
   reviewCommentsFromTurnPayload,
   normalizeReviewDiffSelection,
+  relocateLines,
   reviewCommentSideForDiffKind,
   reviewCommentsConflict,
   reviewCommentsForFileView,
@@ -251,4 +252,26 @@ test("diff 选区的行号范围：优先新文件行号，跳过折叠段与说
   expect(diffSelectionLines(rows, 1, null)).toStrictEqual({ startLine: 9, endLine: 9 })
   expect(diffSelectionLines(rows, 4, 4)).toBeNull()
   expect(diffSelectionLines(rows, null, null)).toBeNull()
+})
+
+test("文件变了以后找回评论的那几行；自己被改或被删时标出来，位置取改动处", () => {
+  const lines = (...items: (string | number)[]) => items.join("\n") + "\n"
+  const before = lines(1, 2, 3, 4, 5, 6)
+  const moved = (after: string, start: number, end = start) => {
+    const { startLine, endLine, changed } = relocateLines(before, after, start, end)
+    return [startLine, endLine, changed]
+  }
+  // 上方增删、末尾追加，跟着走
+  expect(moved(lines("新", "新", 1, 2, 3, 4, 5, 6), 3, 4)).toEqual([5, 6, false])
+  expect(moved(lines(2, 3, 4, 5, 6), 3)).toEqual([2, 2, false])
+  expect(moved(lines(1, 2, 3, 4, 5, 6, "新"), 6)).toEqual([6, 6, false])
+  // 自己被改：停在改后的行；中间插了一行也算改动
+  expect(moved(lines(1, 2, "改", 4, 5, 6), 3)).toEqual([3, 3, true])
+  expect(moved(lines(1, 2, 3, "插", 4, 5, 6), 3, 4)).toEqual([3, 5, true])
+  expect(moved(lines("新", 1, 2, "甲", "乙", 5, 6), 3, 4)).toEqual([4, 5, true])
+  // 被删：停在原处之后的那一行；末尾的不越界
+  expect(moved(lines(1, 2, 5, 6), 3, 4)).toEqual([3, 3, true])
+  expect(moved("1\n2", 5, 6)).toEqual([2, 2, true])
+  // 只换了换行符不算改动
+  expect(moved(["新", 1, 2, 3, 4, 5, 6, ""].join("\r\n"), 3)).toEqual([4, 4, false])
 })

@@ -1,5 +1,6 @@
-import { memo, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { memo, useMemo, useRef, useState, type RefObject } from "react";
 import { useStore } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 import { mergeSegments, wordSegments } from "@/composables/react/diff";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
@@ -15,35 +16,28 @@ import type { ChangeViewOptions } from "@/lib/change-view-options";
 import { quoteRangeAnchorRect } from "@/lib/chat-quote-menu";
 import {
   diffSelectionLines,
+  directLineForSide,
   normalizeReviewDiffSelection,
+  relocateLines,
   reviewCommentSideForDiffKind,
   reviewCommentsConflict,
   reviewCommentsForReviewView,
   snapshotReviewDiffSelection,
   stableTextIdentity,
+  type ReviewCommentSide,
   type ReviewCommentTarget,
 } from "@/lib/review-comment";
 import { cn } from "@/lib/utils";
+import type { RangeDrafts } from "@/stores/react/comment-drafts";
 import type { ReviewComment } from "@/types";
 import { ContextMenuSeparator } from "../ui/ContextMenu";
 import { CodeSelectionArea, type CodeSelection } from "./CodeSelectionArea";
 import { DiffLine, DiffLines } from "./DiffLines";
-import { NewComment, SavedComment } from "./ReviewComments";
+import { CommentForm, SavedComment } from "./ReviewComments";
 
-/** 正在写的评论和它占的行：`from` 到 `to` 高亮，卡片挂在 `to` 下面，加号停在 `endpoint`（拖动或点击的终点）。 */
-interface Writing {
-  target: ReviewCommentTarget;
-  from: number;
-  to: number;
-  endpoint: number;
-}
-
-/** 评论挂在它结束行之后；左侧评论按旧文件行号，右侧按新文件行号。 */
-function commentEndsAt(comment: ReviewComment, row: ParsedDiffLine) {
-  return (
-    !!reviewCommentSideForDiffKind(row.kind) &&
-    comment.endLine === (comment.side === "left" ? row.oldLine : row.newLine)
-  );
+/** 一行代码在某一侧的行号；折叠段与说明行没有。 */
+function lineOn(row: ParsedDiffLine, side: ReviewCommentSide) {
+  return reviewCommentSideForDiffKind(row.kind) && directLineForSide(row, side);
 }
 
 /** 选区一端所在的差异行；不在行上（如落在评论卡片里）时为 null。 */
@@ -62,6 +56,7 @@ export const DiffContent = memo(function DiffContent({
   diff,
   ownerId,
   scopeId,
+  drafts,
   scroller,
   visible,
   options,
@@ -75,6 +70,8 @@ export const DiffContent = memo(function DiffContent({
   diff: string;
   ownerId: string;
   scopeId: string;
+  /** 没写完的评论。 */
+  drafts: RangeDrafts;
   /** 纵向滚动的列表，差异自己只有横向滚动。 */
   scroller: RefObject<HTMLElement>;
   visible: boolean;
@@ -88,12 +85,7 @@ export const DiffContent = memo(function DiffContent({
     wordWrap = sideBySide || options.wordWrap,
     root = useRef<HTMLDivElement>(null),
     [folds, setFolds] = useState<ReadonlySet<string>>(new Set()),
-    [writing, setWriting] = useState<Writing | null>(null),
     { display, parsed } = useParsedDiff({ path, before, after, diff }, options);
-  useEffect(() => {
-    setFolds(new Set());
-    setWriting(null);
-  }, [display]);
 
   const leftIdentity = useMemo(() => stableTextIdentity(before ?? ""), [before]),
     rightIdentity = useMemo(() => stableTextIdentity(after ?? ""), [after]),
@@ -112,18 +104,48 @@ export const DiffContent = memo(function DiffContent({
         }),
       [all, path, leftPath, scopeId, leftIdentity, rightIdentity],
     ),
-    // 用户点开过的折叠段，以及里面挂着评论的折叠段，都展开
-    rows = useMemo(
-      () =>
-        parsed.flatMap((row) =>
-          row.foldedRows &&
-          (folds.has(row.foldId!) ||
-            row.foldedRows.some((folded) => comments.some((item) => commentEndsAt(item, folded))))
-            ? row.foldedRows
-            : [row],
-        ),
-      [parsed, folds, comments],
+    own = useStore(
+      drafts.store,
+      useShallow((state) =>
+        state.drafts.filter((draft) => draft.range === drafts.range && draft.path === path),
+      ),
     ),
+    // 草稿现在对着哪几行：由开始写时的全文与现在的算出来，文件怎么变都跟着
+    writing = useMemo(
+      () =>
+        own.map((draft) => {
+          const { side, startLine, endLine } = draft.target,
+            left = side === "left",
+            now = left ? before : after;
+          if (draft.source === null || now === null)
+            return { draft, target: draft.target, changed: draft.source !== now };
+          const { changed, ...lines } = relocateLines(draft.source, now, startLine, endLine);
+          return {
+            draft,
+            changed,
+            target: {
+              ...draft.target,
+              ...lines,
+              scopeId,
+              sourceIdentity: left ? leftIdentity : rightIdentity,
+            },
+          };
+        }),
+      [own, before, after, scopeId, leftIdentity, rightIdentity],
+    ),
+    // 用户点开过的折叠段，以及里面挂着评论的折叠段，都展开
+    rows = useMemo(() => {
+      const anchors = [...comments, ...writing.map(({ target }) => target)];
+      return parsed.flatMap((row) =>
+        row.foldedRows &&
+        (folds.has(row.foldId!) ||
+          row.foldedRows.some((folded) =>
+            anchors.some(({ side, endLine }) => lineOn(folded, side) === endLine),
+          ))
+          ? row.foldedRows
+          : [row],
+      );
+    }, [parsed, folds, comments, writing]),
     lines = useMemo(() => layoutDiffLines(rows, sideBySide), [rows, sideBySide]),
     syntax = useDiffSyntax(path, rows),
     words = useMemo(
@@ -135,8 +157,8 @@ export const DiffContent = memo(function DiffContent({
       return { width: `calc(${Math.max(4, String(last).length)}ch + 1.5rem)` };
     }, [rows]);
 
-  /** 从第 a 行到第 b 行能不能写评论；跨过折叠段，或同一范围已有评论时不能。 */
-  function writingAt(a: number, b: number): Writing | null {
+  /** 从第 a 行到第 b 行能不能写评论；跨过折叠段，或同一范围已经有评论时不能。 */
+  function targetAt(a: number, b: number): ReviewCommentTarget | null {
     const range = normalizeReviewDiffSelection(rows, a, b);
     if (!range) return null;
     const { side, startLine, endLine } = range,
@@ -144,33 +166,47 @@ export const DiffContent = memo(function DiffContent({
       snapshot = snapshotReviewDiffSelection(rows, side, startLine, endLine, left ? before : after);
     if (snapshot === undefined) return null;
     const target: ReviewCommentTarget = {
-      origin: "review",
-      scopeId,
-      path: left ? leftPath : path,
-      side,
-      startLine,
-      endLine,
-      snapshot,
-      sourceIdentity: left ? leftIdentity : rightIdentity,
-      contextIdentity: `${scopeId}:${a}:${b}`,
-    };
-    if (all?.some((item) => reviewCommentsConflict(item, target))) return null;
-    return { target, from: range.visualStartIndex, to: range.visualEndIndex, endpoint: b };
+        origin: "review",
+        scopeId,
+        path: left ? leftPath : path,
+        side,
+        startLine,
+        endLine,
+        snapshot,
+        sourceIdentity: left ? leftIdentity : rightIdentity,
+        contextIdentity: `${scopeId}:${a}:${b}`,
+      },
+      taken = [...(all ?? []), ...writing.map((item) => item.target)];
+    return taken.some((item) => reviewCommentsConflict(item, target)) ? null : target;
+  }
+  function write(target: ReviewCommentTarget, comment?: ReviewComment) {
+    drafts.open({ path, target, comment, source: target.side === "left" ? before : after });
   }
   function pick(a: number, b: number) {
-    const next = writingAt(a, b);
-    if (next) setWriting(next);
+    const target = targetAt(a, b);
+    if (target) write(target);
   }
   const drag = useDiffRange({ root, scroller, visible, onPick: pick }),
-    // 拖动中高亮拖过的行，写评论期间高亮它针对的行
-    highlight = drag.range
-      ? {
-          from: Math.min(drag.range.start, drag.range.end),
-          to: Math.max(drag.range.start, drag.range.end),
-          endpoint: drag.range.end,
-          dragging: true,
-        }
-      : writing;
+    // 卡片挂在评论的最后一行下面；那一行不在差异里时（只读到局部差异），挂在它前面最近的一行
+    placed = writing.map(({ draft, target, changed }) => {
+      let from = -1,
+        row = 0;
+      rows.forEach((item, index) => {
+        const line = lineOn(item, target.side);
+        if (line === undefined) return;
+        if (from < 0 && line >= target.startLine) from = index;
+        if (line <= target.endLine) row = index;
+      });
+      return { draft, target, changed, from, row };
+    }),
+    // 高亮拖过的行，以及新写的评论针对的行
+    highlights = placed
+      .filter(({ draft }) => !draft.comment)
+      .map(({ from, row }) => ({ from, to: row, endpoint: row }));
+  if (drag.range) {
+    const { start, end } = drag.range;
+    highlights.push({ from: Math.min(start, end), to: Math.max(start, end), endpoint: end });
+  }
 
   function readSelection(): CodeSelection | null {
     const host = root.current,
@@ -186,19 +222,34 @@ export const DiffContent = memo(function DiffContent({
       end = ends[1]?.row ?? null,
       span = diffSelectionLines(rows, start, end),
       // 双栏里一次选区会横跨两侧，对不上单侧的行，不提供评论
-      writable = !sideBySide && start !== null && end !== null ? writingAt(start, end) : null,
+      target = !sideBySide && start !== null && end !== null ? targetAt(start, end) : null,
       range = selection.getRangeAt(0);
     return {
       text,
       lines: span && { ...span, content: text },
-      comment: writable ? () => setWriting(writable) : undefined,
+      comment: target ? () => write(target) : undefined,
       anchor: quoteRangeAnchorRect([...range.getClientRects()], range.getBoundingClientRect()),
     };
   }
 
+  const form = ({ draft, target, changed }: (typeof writing)[number]) => (
+    <CommentForm
+      key={draft.id}
+      ownerId={ownerId}
+      target={target}
+      comment={draft.comment}
+      codeChanged={changed}
+      memory={draft.memory}
+      onWrite={(text) => drafts.write(draft, text)}
+      onClose={() => drafts.close(draft)}
+    />
+  );
   if (!rows.length)
     return (
-      <p className="px-3 py-4 text-xs text-muted-foreground">{t("changes.diff.empty")}</p>
+      <>
+        <p className="px-3 py-4 text-xs text-muted-foreground">{t("changes.diff.empty")}</p>
+        {writing.map(form)}
+      </>
     );
   const segments = (index: number) => {
       // 空行也要有一个字符，否则没有高度
@@ -208,9 +259,11 @@ export const DiffContent = memo(function DiffContent({
         syntax?.[index] ?? [{ text, className: "" }],
       );
     },
-    commentsBelow = (cells: DiffLineCells) =>
-      comments.filter((comment) =>
-        cells.some((index) => index !== null && commentEndsAt(comment, rows[index]!)),
+    // 正在修改的评论由编辑框代替
+    saved = comments.filter(({ id }) => !own.some(({ comment }) => comment?.id === id)),
+    savedBelow = (cells: DiffLineCells) =>
+      saved.filter(({ side, endLine }) =>
+        cells.some((index) => index !== null && lineOn(rows[index]!, side) === endLine),
       );
   return (
     <CodeSelectionArea
@@ -218,7 +271,7 @@ export const DiffContent = memo(function DiffContent({
       className="code-selection overflow-x-auto py-1 font-mono text-xs leading-[1.125rem]"
       ownerId={ownerId}
       path={path}
-      hints={visible && !writing && !drag.range}
+      hints={visible && !own.length && !drag.range}
       read={readSelection}
       menu={({ copy, actions, copyPath }) => (
         <>
@@ -242,25 +295,21 @@ export const DiffContent = memo(function DiffContent({
                 gutter={gutter}
                 wordWrap={wordWrap}
                 searchQuery={searchQuery}
-                highlight={highlight}
+                highlights={highlights}
+                dragging={!!drag.range}
                 onExpandFold={(foldId) => setFolds((current) => new Set(current).add(foldId))}
-                onStartDrag={(event, index) => {
-                  setWriting(null);
-                  drag.start(event, index);
-                }}
+                onStartDrag={drag.start}
                 onKeyboardPick={(index) => pick(index, index)}
               />
-              {commentsBelow(cells).map((comment) => (
-                <SavedComment key={comment.id} ownerId={ownerId} comment={comment} />
-              ))}
-              {writing && cells.includes(writing.to) && (
-                <NewComment
-                  key={writing.target.contextIdentity}
+              {savedBelow(cells).map((comment) => (
+                <SavedComment
+                  key={comment.id}
                   ownerId={ownerId}
-                  target={writing.target}
-                  onClose={() => setWriting(null)}
+                  comment={comment}
+                  onEdit={() => write(comment, comment)}
                 />
-              )}
+              ))}
+              {placed.filter(({ row }) => cells.includes(row)).map(form)}
             </>
           )}
         </DiffLines>

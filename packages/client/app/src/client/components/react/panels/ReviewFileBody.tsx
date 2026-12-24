@@ -89,6 +89,7 @@ export const ReviewFileBody = memo(function ReviewFileBody({
       diff={contents.diff}
       ownerId={ownerId}
       scopeId={review.commentScope()}
+      drafts={review.drafts}
       scroller={scroller}
       visible={visible}
       options={options}

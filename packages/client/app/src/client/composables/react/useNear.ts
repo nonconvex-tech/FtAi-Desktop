@@ -25,9 +25,11 @@ export function useNear(
   useEffect(() => {
     if (!visible) return
     const observer = new IntersectionObserver(records => {
+      // 卸载时引用先清空，停止观察要晚一拍，中间还可能来一次通知
+      if (!target.current) return
       const { isIntersecting } = records[records.length - 1]!
       if (!isIntersecting) {
-        if (inUse(target.current!)) return
+        if (inUse(target.current)) return
         const drawn = latest.current()
         if (drawn) setHeight(drawn)
       }

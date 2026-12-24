@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { changedInRepository, createReview, type ReviewContext } from "@/stores/react/review";
+import { createCommentDrafts } from "@/stores/react/comment-drafts";
 import { rerunnable } from "@/lib/rerun";
 import { deferred } from "./helpers/react-application";
 
@@ -52,13 +53,15 @@ function fixture(names: string[], context: Partial<ReviewContext> = {}) {
     },
   };
   const changes = { contents: vi.fn(), preview: vi.fn() };
+  const drafts = createCommentDrafts().within("范围");
   const review = createReview(
     { git, changes, watch } as never,
     { cwd: "/repo", scope: "uncommitted", ...context },
+    drafts,
     { showWhitespace: false },
   );
   return {
-    review, disk, gates, git, changes, listeners,
+    review, drafts, disk, gates, git, changes, listeners,
     fail(message: string) { failure = message; },
     write(path: string, text: string) {
       disk.set(path, text);
@@ -365,4 +368,26 @@ it("同一件事同时只做一次，途中又要求时做完再做一次", asyn
   await Promise.all([first, again]);
   expect(log).toEqual(["读 1", "得 1", "读 2", "得 2"]);
   expect(job.pending()).toBeUndefined();
+});
+
+it("有评论没写完的文件已提交或还原时先留在原来的位置，写完后去掉；没动过笔的不留", async () => {
+  const f = fixture(["src/a.ts", "src/b.ts", "src/c.ts"]);
+  f.review.setVisible(true);
+  await f.settled();
+  const draft = (path: string) => {
+    f.drafts.open({ path, source: "v1", target: { side: "right", startLine: 1, endLine: 1 } as never });
+    return f.drafts.store.getState().drafts.at(-1)!;
+  };
+  const written = draft("/repo/src/b.ts");
+  f.drafts.write(written, "写到一半");
+  draft("/repo/src/c.ts");
+  f.disk.delete("src/b.ts");
+  f.disk.delete("src/c.ts");
+  f.write("src/a.ts", "v2");
+  await f.settled();
+  expect(f.paths()).toEqual(["src/a.ts", "src/b.ts"]);
+  expect(f.review.store.getState().total).toBe(2);
+  f.drafts.close(written);
+  await f.review.release();
+  expect(f.paths()).toEqual(["src/a.ts"]);
 });

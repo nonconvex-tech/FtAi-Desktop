@@ -17,6 +17,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
+import { createCommentDrafts } from "@/stores/react/comment-drafts";
 import type { PanelTab } from "@/stores/react/panels";
 import { reviewStat, type Review, type ReviewEntry } from "@/stores/react/review";
 import { useApplication } from "@/composables/react/useApplication";
@@ -110,21 +111,32 @@ export const ReviewPanel = memo(function ReviewPanel({
         return { cwd: resolved.cwd, project: resolved.isProjectWorkspace && !!resolved.cwd };
       }),
     ),
-    saved = useStore(panels.store, (s) => s.scopes.get(scopeKey)?.review),
+    chosen = useStore(panels.store, (s) => s.scopes.get(scopeKey)?.review),
     lastScope = useStore(workbench.store, (s) => s.scope),
     showWhitespace = useStore(workbench.store, (s) => s.options.showWhitespace),
-    selection = useMemo(() => saved ?? { scope: lastScope }, [saved, lastScope]),
+    selection = useMemo(() => chosen ?? { scope: lastScope }, [chosen, lastScope]),
     bases = useComparisonOptions(cwd, project && visible),
     { scope, reference } = reviewRange(selection, project, bases.value),
+    [commentDrafts] = useState(createCommentDrafts),
+    // 自动跟着的那一轮有评论没写完：来了新一轮也先不换，写完或取消后再换
+    writingTurn = useStore(
+      commentDrafts.store,
+      ({ drafts, written }) =>
+        drafts.find(({ id, latestTurn }) => latestTurn && written.has(id))?.latestTurn,
+    ),
     summary = useStore(app.workspace.messages.store, (s) =>
       scope === "lastTurn"
-        ? findTurnChanges(s.messages.get(tab.ownerId), selection.turnId)
+        ? findTurnChanges(s.messages.get(tab.ownerId), selection.turnId ?? writingTurn)
         : undefined,
     ),
     key = JSON.stringify([cwd, scope, reference, summary?.sessionId, summary?.seq]);
 
   const review = useMemo(
-    () => workbench.review({ cwd, scope, reference, summary }),
+    () =>
+      workbench.review(
+        { cwd, scope, reference, summary },
+        commentDrafts.within(key, selection.turnId ? undefined : summary?.turnId),
+      ),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- key 就是这几项
     [workbench, key],
   );
@@ -133,6 +145,24 @@ export const ReviewPanel = memo(function ReviewPanel({
     return () => review.setVisible(false);
   }, [review, visible]);
   useEffect(() => review.setShowWhitespace(showWhitespace), [review, showWhitespace]);
+
+  // 写了一半的评论只在这个面板里：切去别的会话时面板要保留
+  const unfinished = useStore(commentDrafts.store, (s) => s.written.size > 0);
+  useEffect(() => {
+    if (unfinished) return workbench.markReviewEditing(tab.ownerId);
+  }, [workbench, tab.ownerId, unfinished]);
+  useEffect(
+    () =>
+      commentDrafts.store.subscribe(({ drafts }, before) => {
+        if (drafts.length < before.drafts.length) void review.release();
+      }),
+    [commentDrafts, review],
+  );
+  const saved = useStore(
+    app.workspace.drafts.store,
+    (s) => s.drafts.get(tab.ownerId)?.draftReviewComments ?? EMPTY_DRAFT_COMMENTS,
+  );
+  useEffect(() => commentDrafts.prune(saved), [commentDrafts, saved]);
 
   // 从对话里点开某个文件，每次点开只定位一次
   const revealed = useRef<number>();

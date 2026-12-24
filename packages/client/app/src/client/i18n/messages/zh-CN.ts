@@ -4383,6 +4383,7 @@ const zhCN = {
       save: "保存",
       delete: "删除评论",
       edit: "编辑评论",
+      codeChanged: "这段代码已改动",
     },
     diff: {
       noFinalNewline: "文件末尾没有换行符",

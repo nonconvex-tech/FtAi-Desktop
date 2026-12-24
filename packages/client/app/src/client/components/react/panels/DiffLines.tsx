@@ -72,9 +72,17 @@ interface CellProps extends CodeStyle {
   segments: ReturnType<typeof mergeSegments>;
 }
 
+export interface LineRange {
+  from: number;
+  to: number;
+  endpoint: number;
+}
+
 interface LineCommenting {
-  /** 拖选中或正在写评论的行；加号停在 `endpoint`，拖动时别的行悬停也不出加号。 */
-  highlight: { from: number; to: number; endpoint: number; dragging?: boolean } | null;
+  /** 拖选中或正在写评论的行；加号停在 `endpoint`。 */
+  highlights: readonly LineRange[];
+  /** 拖选中，别的行悬停也不出加号。 */
+  dragging: boolean;
   onStartDrag(event: ReactPointerEvent, index: number): void;
   onKeyboardPick(index: number): void;
 }
@@ -85,7 +93,8 @@ export function DiffLine({
   rows,
   segments,
   onExpandFold,
-  highlight,
+  highlights,
+  dragging,
   onStartDrag,
   onKeyboardPick,
   ...style
@@ -118,7 +127,7 @@ export function DiffLine({
     row = rows[index]!;
   if (row.kind === "fold") return <FoldLine row={row} onExpand={onExpandFold} />;
   if (row.kind === "meta") return <MetaLine row={row} />;
-  return <UnifiedCell {...cell(index)} {...{ highlight, onStartDrag, onKeyboardPick }} />;
+  return <UnifiedCell {...cell(index)} {...{ highlights, dragging, onStartDrag, onKeyboardPick }} />;
 }
 
 /** 删除行显示旧文件的行号，其余显示当前文件的。 */
@@ -162,19 +171,20 @@ function UnifiedCell({
   row,
   index,
   gutter,
-  highlight,
+  highlights,
+  dragging,
   onStartDrag,
   onKeyboardPick,
   ...code
 }: CellProps & LineCommenting) {
   const { t } = useCoreMessages(),
     tone = toneOf(row),
-    selected = !!highlight && index >= highlight.from && index <= highlight.to;
+    selected = highlights.some(({ from, to }) => index >= from && index <= to);
   return (
     <div
       data-review-row={index}
       className={cn(
-        "group/line flex items-baseline",
+        "flex items-baseline",
         cellWidth(code.wordWrap),
         // 底色二选一：普通类优先级高于工具类，两者同挂会盖掉选中色
         selected ? "bg-primary/15" : tone?.background,
@@ -195,8 +205,9 @@ function UnifiedCell({
           size="icon-xs"
           className={cn(
             "absolute right-2 -top-[3px] z-10 touch-none",
-            highlight?.endpoint !== index && "invisible",
-            !highlight?.dragging && "group-hover/line:visible",
+            !highlights.some(({ endpoint }) => endpoint === index) && "invisible",
+            // 不用 group-hover：它只在主输入是鼠标时生效，触屏上点了行也出不来
+            !dragging && "[[data-review-row]:hover_&]:visible",
           )}
           aria-label={t("changes.reviewComment.addLine", {
             side: row.kind === "remove" ? "L" : "R",
