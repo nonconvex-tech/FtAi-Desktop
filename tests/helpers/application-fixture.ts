@@ -75,7 +75,7 @@ export function createApplicationFixture(spy: typeof vi.fn) {
       worktree: { snapshotState: spy<ApplicationServices['sessionOperations']['worktree']['snapshotState']>(), snapshot: spy<ApplicationServices['sessionOperations']['worktree']['snapshot']>(), remove: spy<ApplicationServices['sessionOperations']['worktree']['remove']>(async () => {}) },
       releaseChromeGroup: spy(),
     },
-    goal: { get: spy<GoalService['get']>(async () => null), watch: spy<GoalService['watch']>(() => () => {}), onChanged: spy<GoalService['onChanged']>(() => () => {}), create: spy<GoalService['create']>(async () => {}), edit: spy<GoalService['edit']>(async () => {}), pause: spy<GoalService['pause']>(async () => {}), resume: spy<GoalService['resume']>(async () => {}), clear: spy<GoalService['clear']>(async () => {}) },
+    goal: { get: spy<GoalService['get']>(async () => null), watch: spy<GoalService['watch']>(() => () => {}), onChanged: spy<GoalService['onChanged']>(() => () => {}), create: spy<GoalService['create']>(async request => ({ id: 'goal', revision: 1, objective: request.objective, phase: 'active', roundsStarted: 0, maxRounds: 1, armed: true })), edit: spy<GoalService['edit']>(async () => {}), pause: spy<GoalService['pause']>(async () => {}), resume: spy<GoalService['resume']>(async () => {}), clear: spy<GoalService['clear']>(async () => {}) },
     subAgent: { watchStatus: spy<SubAgentService['watchStatus']>(() => () => {}), watchSession: spy<SubAgentService['watchSession']>(() => () => {}) },
     sending: { worktree: {
       create: spy(), retryCopy: spy(), conversationCwdState: spy(), snapshotState: spy(), ensureConversationCwd: spy(), restore: spy(),

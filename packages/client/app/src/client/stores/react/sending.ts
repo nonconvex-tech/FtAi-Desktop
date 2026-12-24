@@ -5,6 +5,7 @@ import type { ChatService, ChatMessageRequest, ChatStreamEvent } from '@/service
 import type { GoalService } from '@/services/goal.service'
 import type { ComposerSnapshot } from './composer'
 import { modelsOn, type ReactWorkspace } from './workspace'
+import { editMessage } from './chat-messages'
 import type { createComposer } from './composer'
 import type { createChat } from './chat'
 import { createSendWorktree, type SendWorktreeService } from './send-worktree'
@@ -110,10 +111,10 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
     hold.giveBack = () => { composer.putBack(id, snapshot.payload); if (goal) composer.setGoal(id, true) }
   }
   /** 正在交给宿主：这期间停止不放回，免得同一份既发了出去又留在框里；宿主明确没收下才放回。 */
-  async function handOver(hold: Hold, send: () => Promise<unknown>) {
+  async function handOver<T>(hold: Hold, send: () => Promise<T>) {
     const put = hold.giveBack
     hold.giveBack = undefined
-    try { await send() } catch (error) { put?.(); throw error }
+    try { return await send() } catch (error) { put?.(); throw error }
   }
   /** 占用期间会话仍可继续：没被停止，会话还在、没归档、没在交接工作树。 */
   function stillActive(id: string, hold: Hold) {
@@ -342,10 +343,14 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
       workspace.updateMessages(id, messages => [...messages, { id: promptId, sessionId: id, role: 'system', content: objective,
         systemNote: { kind: 'goalPrompt' }, createdAt: Date.now(), status: 'done' }])
       try {
-        await handOver(hold, () => services.goal.create({ sessionId: id, projectId: target.projectId, objective,
+        const goal = await handOver(hold, () => services.goal.create({ sessionId: id, projectId: target.projectId, objective,
           providerName: snapshot.config.providerName, model: snapshot.config.model,
           effort: supportedEffort(model(snapshot), snapshot.config.reasoningEffort === 'default' ? undefined : snapshot.config.reasoningEffort),
           permissionMode: target.permissionMode ?? 'autoReview', cwd: cwd.isProjectWorkspace ? cwd.cwd : undefined }))
+        // 记下宿主的 Goal id，之后重读历史认得出是同一条；创建期间历史可能已经读到它，这时留历史里的那条。
+        if (!disposed) workspace.updateMessages(id, messages => messages.some(message => message.backendItemId === goal.id)
+          ? messages.filter(message => message.id !== promptId)
+          : editMessage(messages, promptId, message => { message.backendItemId = goal.id }))
       } catch (error) {
         if (!disposed) workspace.updateMessages(id, messages => messages.filter(message => message.id !== promptId))
         throw error

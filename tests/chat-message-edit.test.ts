@@ -209,6 +209,12 @@ test("未完成的助手回答不可分叉", () => {
   expect([...getForkableAssistantMessageIds([streaming])]).toStrictEqual([]);
 });
 
+test("手动压缩不是一轮回答，不可分叉", () => {
+  const compaction = { ...message("compaction", "assistant"), turnId: "session-1:compact:cmd", operation: "compaction" as const };
+
+  expect([...getForkableAssistantMessageIds([message("assistant-1", "assistant"), compaction])]).toStrictEqual(["assistant-1"]);
+});
+
 test("分叉会话标题按同名组递增编号", () => {
   expect(nextForkSessionTitle("修复登录问题", ["修复登录问题"])).toBe("修复登录问题（1）");
   expect(nextForkSessionTitle("修复登录问题", [

@@ -242,6 +242,11 @@ export function chatTurnId(sessionId: string, turn: number): string {
   return `${sessionId}:${String(turn)}`
 }
 
+/** 一次手动压缩（`/compact`）的 turn id。实时的压缩流与历史还原给出同一个，重读历史时才能认出是同一次。 */
+export function compactionTurnId(sessionId: string, commandId: string): string {
+  return `${sessionId}:compact:${commandId}`
+}
+
 /** turn id 里的轮次序号（见 chatTurnId）；压缩等不是这种格式的为 undefined。 */
 export function turnOfTurnId(turnId: string): number | undefined {
   const turn = Number(turnId.slice(turnId.lastIndexOf(":") + 1))

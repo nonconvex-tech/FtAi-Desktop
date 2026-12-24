@@ -553,7 +553,7 @@ export interface Message {
    * 历史合并必须用该字段保留本地原始正文和结构化引用。
    */
   clientUserMessageId?: string
-  /** 宿主记录里对应的用户消息 id。 */
+  /** 宿主记录里对应的 id：用户消息的条目 id，Goal 提示的 Goal id。 */
   backendItemId?: string
   sessionId: string
   role: MessageRole

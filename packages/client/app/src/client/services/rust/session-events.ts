@@ -121,7 +121,7 @@ export interface AskUserQuestionAnswer {
 export interface GoalChange {
   operation: "create" | "edit" | "pause" | "resume" | "complete" | "block" | "clear";
   /** 变化之后的 Goal；清除时没有。 */
-  goal?: { objective: string };
+  goal?: { id: string; objective: string };
   roundsStarted?: number;
 }
 
