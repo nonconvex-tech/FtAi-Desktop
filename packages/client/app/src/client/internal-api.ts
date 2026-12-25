@@ -31,6 +31,7 @@ export {
 } from '@/composables/react/usePluginSessionActivity'
 export { InternalUserMark } from '@/components/react/settings/AccountSettings'
 export { FeatureOffCard } from '@/components/react/ui/FeaturePage'
+export { Facts, Fact } from '@/components/react/ui/Facts'
 export { RowFrame } from '@/components/react/ui/RowFrame'
 export { ServerSetupPanel } from '@/components/react/sidebar/AddServerDialog'
 export { ChromeExtensionSection as ChromeExtensionGroup } from '@/components/react/settings/BrowserExtensionSettings'

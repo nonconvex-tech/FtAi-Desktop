@@ -4,6 +4,7 @@ import { IconLogin2, IconLogout, IconRefresh } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useShell } from "@/composables/react/useShell";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
+import { useManagedAccountQuota } from "@/composables/react/useManagedAccountQuota";
 import { useInternalSsoAccountSection } from "@/lib/internal-sso-registry";
 import { settingsDetailOf } from "@/lib/shell-place";
 import { localizeVerdict } from "@/services/network-proxy.service";
@@ -57,6 +58,7 @@ export function AccountSettings() {
     { t } = messages,
     shell = useShell(),
     detail = useStore(shell.store, settingsDetailOf),
+    managedQuota = useManagedAccountQuota(),
     [recordsRevision, setRecordsRevision] = useState(0);
   const userId = account?.user?.id,
     companyId = account?.user?.activeCompanyId;
@@ -83,13 +85,14 @@ export function AccountSettings() {
   const openRecords = () => shell.setSettingsDetail(ACCOUNT_DETAILS.records);
   if (user && detail === ACCOUNT_DETAILS.records) {
     // 换用户或公司时整块重建，上一个主体的记录不会留在页面上。
-    const key = `${userId}:${companyId}`;
+    const key = `${userId}:${companyId}`,
+      Records = managedQuota?.RecordsView ?? CreditRecords;
     return (
       <SettingsPage
         back
         onBack={() => shell.setSettingsDetail(null)}
-        title={t("settings.usageRecords.title")}
-        description={t("settings.usageRecords.description")}
+        title={managedQuota?.recordsTitle() ?? t("settings.usageRecords.title")}
+        description={managedQuota?.recordsDescription() ?? t("settings.usageRecords.description")}
         action={
           <Button variant="outline" onClick={() => setRecordsRevision((revision) => revision + 1)}>
             <IconRefresh />
@@ -97,7 +100,7 @@ export function AccountSettings() {
           </Button>
         }
       >
-        <CreditRecords key={key} revision={recordsRevision} />
+        <Records key={key} revision={recordsRevision} />
       </SettingsPage>
     );
   }
@@ -158,7 +161,12 @@ export function AccountSettings() {
           }
         />
       </SettingsGroup>
-      {user && <QuotaGroup onOpenRecords={openRecords} />}
+      {user &&
+        (managedQuota ? (
+          <managedQuota.QuotaCard key={`${userId}:${companyId}`} onOpenRecords={openRecords} />
+        ) : (
+          <QuotaGroup onOpenRecords={openRecords} />
+        ))}
       {/* 企业 SSO 区块由可选的内部 SSO 插件注册提供；开源默认构建不注册，自动隐藏。 */}
       {account?.internal && SsoAccountSection && (
         <SsoAccountSection
