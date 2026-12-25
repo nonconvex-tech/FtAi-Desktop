@@ -165,7 +165,7 @@ description: 插件前端的功能定义 FeatureDefinition：所有挂载点的�
 | `minWidth?`        | `number`                                                                                         | 这个标签处于活动状态时右侧栏的最小宽度（px），不影响用户调整的宽度偏好                  |
 | `persist?`         | `{ save(data: D): Record<string, unknown>, restore(saved: Record<string, unknown>): D \| null }` | 跨重启保存。`restore` 返回 `null` 表示丢弃这一项。默认只保存在内存中                    |
 | `dispose?`         | `(tab) => void`                                                                                  | 标签销毁时回收资源（关闭标签、所属会话被删除）。插件停用时不会调用                      |
-| `focus?`           | `(tab) => void`                                                                                  | 所在面板展开时调用，例如把键盘焦点交给终端                                              |
+| `focus?`           | `(tab) => void`                                                                                  | 标签显示出来时调用，例如把键盘焦点交给终端。前一个标签被关闭、由它接替，而用户正在对话里输入时不调用 |
 
 打开和修改标签使用 [`useSidePanel()`](./app-api.md#标签操作-usesidepanel)。从 2.1.0 起，`openFeatureTab()` 可以直接传入标签数据，这时不经过 `create`。只从其他位置（例如对话摘要卡片）打开、指向具体内容的标签，可以让 `create.available` 返回 `false`，不进入新建入口。
 

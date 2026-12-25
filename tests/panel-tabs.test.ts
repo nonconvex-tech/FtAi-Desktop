@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest'
+import { openDialogs } from '@/lib/open-dialogs'
 import { panelFeature, panelsFixture } from './helpers/react-panels'
 
 const cleanup: (() => void)[] = []
@@ -54,7 +55,7 @@ it('唤起终端复用当前会话的标签，收起或完整视图下仍可切�
   panels.toggleFullView()
   panels.showMainView()
   focus()
-  expect(panels.store.getState()).toMatchObject({ fullView: true, mainViewActive: false })
+  expect(panels.view()).toMatchObject({ full: true, main: false, tabs: true })
   expect(panels.current().sideActive).toBe(second)
   expect(panels.current().side.map(tab => tab.kind)).toEqual(['feature:terminal', 'browser', 'feature:terminal'])
   app.workspace.selectSession('b')
@@ -103,4 +104,69 @@ it('排序后关闭再恢复，仍以同一会话中在场的右邻居定位', a
   const side = panels.current().side
   expect(side).toMatchObject([{ id: review.id }, { kind: 'file', path: '/repo/a.ts' }, { id: b.id }])
   expect(panels.current().sideActive).toBe(side[1].id)
+})
+
+it('关闭标签只换当前标签：不离开主视图，也不算用户去看接替的标签', async () => {
+  const { panels } = await panelsFixture(cleanup)
+  for (const name of ['a', 'b', 'c', 'd']) panels.openFile(`/repo/${name}.ts`)
+  const [a, b, c, d] = panels.current().side, { focusRevision } = panels.store.getState()
+  panels.close([a.id])
+  expect(panels.view()).toMatchObject({ active: d.id, tabs: true })
+  expect(panels.takeSuccession(d.id)).toBe(false)
+  panels.close([d.id])
+  expect(panels.view().active).toBe(c.id)
+  // 只有接替的那一次要让出焦点，之后再显示照常
+  expect([panels.takeSuccession(c.id), panels.takeSuccession(c.id)]).toEqual([true, false])
+  panels.toggleFullView()
+  panels.showMainView()
+  panels.close([c.id])
+  expect(panels.view()).toEqual({ open: true, full: true, main: true, tabs: false, active: b.id })
+  expect(panels.store.getState().focusRevision).toBe(focusRevision)
+  panels.close([b.id])
+  expect(panels.view()).toEqual({ open: false, full: false, main: true, tabs: false, active: null })
+})
+
+it('看不见标签时，关闭其他标签与 ⌘W 都不动它们', async () => {
+  const f = await panelsFixture(cleanup), { panels, shell, closeWindow } = f
+  for (const name of ['a', 'b', 'c']) panels.openFile(`/repo/${name}.ts`)
+  panels.toggleSide()
+  panels.shortcut('close-other-tabs')
+  expect(panels.current().side).toHaveLength(3)
+  panels.toggleFullView()
+  panels.showMainView()
+  panels.shortcut('close-other-tabs')
+  shell.closeTab()
+  expect(panels.current().side).toHaveLength(3)
+  expect(closeWindow).not.toHaveBeenCalled()
+  panels.toggleFullView()
+  panels.shortcut('close-other-tabs')
+  expect(panels.current().side).toMatchObject([{ path: '/repo/c.ts' }])
+  // 没有看得见的标签时 ⌘W 才关窗口
+  panels.toggleSide()
+  shell.closeTab()
+  expect(closeWindow).toHaveBeenCalledOnce()
+})
+
+it('对话框开着时 ⌘W 不关背后的标签', async () => {
+  const { panels, shell, closeWindow } = await panelsFixture(cleanup)
+  panels.openFile('/repo/a.ts')
+  const release = openDialogs.register()
+  shell.closeTab()
+  release()
+  expect(panels.current().side).toHaveLength(1)
+  shell.closeTab()
+  expect(panels.current().side).toHaveLength(0)
+  expect(closeWindow).not.toHaveBeenCalled()
+})
+
+it('重新打开关掉的标签：已经开着的跳过，接着恢复再前一个', async () => {
+  const { panels } = await panelsFixture(cleanup)
+  for (const name of ['a', 'b', 'c']) panels.openFile(`/repo/${name}.ts`)
+  const [a, b] = panels.current().side
+  panels.close([a.id])
+  panels.close([b.id])
+  panels.openFile('/repo/b.ts')
+  expect(panels.reopen()).toBe(true)
+  expect(panels.find(panels.view().active!)?.tab).toMatchObject({ path: '/repo/a.ts' })
+  expect(panels.reopen()).toBe(false)
 })

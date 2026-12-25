@@ -11,6 +11,7 @@ import type { BrowserExternalService } from '@/services/browser-external.service
 import type { BrowserCallFrame, BrowserToolBridge } from '@/services/browser-tool-bridge.service'
 import { BROWSER_BLANK_URL, buildBrowserGuestWebPreferences, isAllowedBrowserUrl, isAllowedBrowserTabUrl } from '@shared/browser/browser-navigation'
 import { parseBrowserGuestEvent } from '@shared/browser/browser-guest-events'
+import type { TabShortcut } from '@shared/tab-shortcuts'
 import { browserContextMenuLabels, browserDialogLabels } from '@/lib/browser/browser-labels'
 import { browserEntryPlacement, intersectsViewport, VISIBLE_SIZE_SETTLE_MS, type BrowserEntryPlacement } from '@/lib/browser/browser-entry-placement'
 import { removeGuestContainer } from '@/lib/browser/browser-guest-lifecycle'
@@ -273,7 +274,7 @@ export function createBrowser(services: BrowserServices, host: {
   const hosts = new Map<string, HTMLElement>()
   let layoutManaged = false, interactionBlocked = false
   let attached: (() => void) | undefined, connected = false
-  let shortcut: ((action: string, tabId: string) => void) | undefined
+  let shortcut: ((action: TabShortcut | 'reload', tabId: string) => void) | undefined
   const ui = new Map<string, (action: string) => void>()
   const modalTabs = new Set<string>()
   /**
@@ -1499,7 +1500,7 @@ export function createBrowser(services: BrowserServices, host: {
       try { if (!query) guest.frame.stopFindInPage('clearSelection'); else { const requestId = guest.frame.findInPage(query, { findNext: !advance || previous?.query !== query, forward }); const find = store.getState().tabs.get(id)?.find; if (find) patch(id, { find: { ...find, requestId: Math.max(requestId, find.requestId) } }) } } catch {}
     },
     openUserTab(sessionId: string, url = BROWSER_BLANK_URL, snapshot?: Partial<BrowserTab>) { return openTab(sessionId, undefined, url, true, snapshot) },
-    attachShortcuts(handler: (action: string, tabId: string) => void) { shortcut = handler; return () => { if (shortcut === handler) shortcut = undefined } },
+    attachShortcuts(handler: NonNullable<typeof shortcut>) { shortcut = handler; return () => { if (shortcut === handler) shortcut = undefined } },
     /** 双面板只登记每个标签的落点；Guest 始终留在原资源层，不能 reparent。 */
     registerHost(id: string, element: HTMLElement) {
       hosts.set(id, element); syncGeometry()
@@ -1564,7 +1565,7 @@ export function createBrowser(services: BrowserServices, host: {
         const tab = [...store.getState().tabs.values()].find(tab => tab.webContentsId === event.guestWebContentsId)
         if (!tab || !guests.has(tab.id)) return
         if (event.type === 'agent-capture-surface') patch(tab.id, { captureSurface: event.size ?? undefined })
-        else if (event.type === 'shortcut') { if (['focus-address', 'find', 'find-next', 'find-previous', 'escape', 'back', 'forward', 'reload-ignoring-cache', 'stop'].includes(event.action)) ui.get(tab.id)?.(event.action); else shortcut?.(event.action, tab.id) }
+        else if (event.type === 'shortcut') { if (['focus-address', 'find', 'find-next', 'find-previous', 'escape', 'back', 'forward', 'reload-ignoring-cache', 'stop'].includes(event.action)) ui.get(tab.id)?.(event.action); else shortcut?.(event.action as TabShortcut | 'reload', tab.id) }
         else if (event.type === 'page-unresponsive') { patch(tab.id, { failure: { code: 'renderer', description: 'renderer_unresponsive' } }); removeGuest(tab.id) }
         else if (event.type === 'open-url') openTab(tab.sessionId, tab.turnId, event.url, event.activate, { openerId: tab.id, openedBy: tab.openedBy, userSiteOrigin: tab.openedBy === 'agent' ? undefined : siteOriginOf(event.url) ?? undefined })
         else if (event.type === 'agent-pointer' && tab.turnId) { pointView(tab, event.x, event.y, event.phase === 'click'); const cursor = guests.get(tab.id)?.cursor; if (cursor) { cursor.style.transform = `translate(${event.x}px,${event.y}px)`; cursor.classList.remove('is-idle'); cursor.classList.add('is-active'); if (event.phase === 'click') { cursor.classList.remove('is-click'); void cursor.offsetWidth; cursor.classList.add('is-click') }; const guest = guests.get(tab.id)!; clearTimeout(guest.idleTimer); guest.idleTimer = setTimeout(() => { if (store.getState().tabs.get(tab.id)?.turnId && cursor.classList.contains('is-active')) cursor.classList.replace('is-active', 'is-idle') }, AGENT_CURSOR_STYLE.idleAfterMs) } }

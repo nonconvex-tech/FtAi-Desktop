@@ -19,7 +19,7 @@ import {
   resolveChangePanelDrag,
   resolveWorkspaceColumnLayout
 } from '@/lib/app-layout'
-import type { PanelScopeState, PanelTab } from '@/stores/react/panels'
+import { panelView, type PanelScopeState, type PanelTab } from '@/stores/react/panels'
 import type { ReactWorkbench } from '@/stores/react/workbench'
 import { matchTabShortcutEvent } from '@shared/tab-shortcuts'
 import { isMac } from '@/lib/platform-info'
@@ -40,8 +40,8 @@ function activeMinWidth(scope: PanelScopeState | undefined) {
 
 export function panelColumns(shell: ReturnType<typeof useShell>) {
   const s = shell.panels.store.getState(),
-    scope = shell.panels.current()
-  return resolveWorkspaceColumnLayout(s.width, s.available && scope.open, s.ratio, s.fullView, activeMinWidth(scope))
+    { open, full } = panelView(s)
+  return resolveWorkspaceColumnLayout(s.width, open, s.ratio, full, activeMinWidth(shell.panels.current()))
 }
 /** 顶栏与内容消费同一列宽。macOS 左边导航的占位只从主列扣除。 */
 export const SplitToolbar = memo(function SplitToolbar({ view, children }: { view: WorkspaceView; children: ReactNode }) {
@@ -50,24 +50,22 @@ export const SplitToolbar = memo(function SplitToolbar({ view, children }: { vie
     state = useStore(
       shell.panels.store,
       useShallow((s) => {
-        const scope = s.scopeKey ? s.scopes.get(s.scopeKey) : undefined
-        const open = s.available && (scope?.open ?? false)
+        const { open, full } = panelView(s)
         return {
           scopeKey: s.scopeKey,
           open,
-          fullView: open && s.fullView,
+          full,
           width: open ? s.width : 0,
           ratio: open ? s.ratio : 0,
-          minWidth: open ? activeMinWidth(scope) : undefined
+          minWidth: open ? activeMinWidth(shell.panels.current()) : undefined
         }
       })
     ),
-    columns = resolveWorkspaceColumnLayout(state.width, state.open, state.ratio, state.fullView, state.minWidth),
+    columns = resolveWorkspaceColumnLayout(state.width, state.open, state.ratio, state.full, state.minWidth),
     grid = useRef<HTMLDivElement>(null),
     last = useRef<{ scopeKey: string | null; open: boolean; full: boolean; panel: number } | null>(null),
     motion = useRef<Animation | null>(null)
-  const open = state.open,
-    full = state.fullView,
+  const { open, full } = state,
     // 顶栏左侧整条交给功能的页签条（如自选）时，主顶栏按页签条排版
     toolbarTabs = !!view.toolbar && 'tabs' in view.toolbar
   // 右栏开合时两份顶栏的分界随下方分栏一起伸缩；切换作用域或进出完整视图时直接到位。
@@ -314,17 +312,14 @@ export function PanelWorkspace({
     state = useStore(
       panels.store,
       useShallow((s) => {
-        const currentScope = s.scopeKey ? s.scopes.get(s.scopeKey) : undefined
-        const sideOpen = s.available && (currentScope?.open ?? false)
+        const view = panelView(s)
         return {
+          ...view,
           scopes: s.scopes,
           scopeKey: s.scopeKey,
-          available: s.available,
-          fullView: s.fullView,
-          mainViewActive: s.mainViewActive,
           // 右栏关闭时不订阅宽度，避免左栏动画期高频 panels.setSize 引发无效重渲染。
-          ratio: sideOpen ? s.ratio : 0,
-          width: sideOpen ? s.width : 0,
+          ratio: view.open ? s.ratio : 0,
+          width: view.open ? s.width : 0,
           resizing: s.resizing,
           dragging: !!s.dragging,
           closePrompt: s.closePrompt
@@ -337,13 +332,12 @@ export function PanelWorkspace({
     recentScopes = useRef<string[]>([]),
     [skip, setSkip] = useState(false)
   const columns = panelColumns(shell),
-    open = state.available && scope.open,
-    full = open && state.fullView,
+    { open, full } = state,
     side = { left: columns.chatWidth, width: columns.changePanelWidth }
   // 完整视图里显示标签内容时主列只设 visibility，
   // 保留原宽度排版与滚动位置，切回时不重排；设置打开时整个工作区已由 AppShell 移出可视区。
-  const mainCovered = full && !state.mainViewActive,
-    contentVisible = !hidden && open && !(full && state.mainViewActive)
+  const mainCovered = !state.main,
+    contentVisible = !hidden && state.tabs
   const leaving = usePanelMotion(
     root,
     main,
@@ -416,17 +410,8 @@ export function PanelWorkspace({
         document.querySelector('[role="dialog"][data-state="open"]')
       )
         return
-      const shortcut = matchTabShortcutEvent(event, isMac)
-      if (!shortcut || (shortcut === 'new-tab' && panels.browserOnly())) return
-      event.preventDefault()
-      const s = panels.store.getState(),
-        p = panels.current()
-      if (shortcut === 'new-tab') panels.openBrowser(p.sideActive ?? undefined)
-      else if (shortcut === 'reopen-closed-tab') panels.reopen()
-      else if (shortcut === 'close-other-tabs') {
-        if (!(s.fullView && s.mainViewActive))
-          panels.close(p.side.filter((t) => t.id !== p.sideActive).map((t) => t.id))
-      } else panels.adjacent(shortcut === 'previous-tab' ? -1 : 1)
+      const action = matchTabShortcutEvent(event, isMac)
+      if (action && panels.shortcut(action)) event.preventDefault()
     }
     window.addEventListener('keydown', handle)
     return () => window.removeEventListener('keydown', handle)
@@ -594,20 +579,20 @@ const ResizeHandle = memo(function ResizeHandle() {
     state = useStore(
       panels.store,
       useShallow((s) => {
-        const currentScope = s.scopeKey ? s.scopes.get(s.scopeKey) : undefined
+        const { open, full } = panelView(s)
         return {
+          open,
+          full,
           width: s.width,
           height: s.height,
           left: s.left,
           top: s.top,
           ratio: s.ratio,
-          fullView: s.fullView,
-          open: s.available && (currentScope?.open ?? false),
-          minWidth: activeMinWidth(currentScope)
+          minWidth: activeMinWidth(panels.current())
         }
       })
     ),
-    columns = resolveWorkspaceColumnLayout(state.width, state.open, state.ratio, state.fullView, state.minWidth),
+    columns = resolveWorkspaceColumnLayout(state.width, state.open, state.ratio, state.full, state.minWidth),
     drag = useRef<{
       id: number
       start: number
@@ -627,7 +612,7 @@ const ResizeHandle = memo(function ResizeHandle() {
     app.browserRuntime.blockInteraction(false)
     panels.setResizing(false)
     // 照 Codex：松手时不足 160（收起了）或在完整视图里，不写偏好；其余写下拖动中实时更新的比例。
-    if (d.last >= CHANGE_PANEL_SNAP_WIDTH && !panels.store.getState().fullView)
+    if (d.last >= CHANGE_PANEL_SNAP_WIDTH && !panels.view().full)
       panels.setRatio(panels.store.getState().ratio)
   }
   useEffect(
