@@ -113,6 +113,10 @@ export class Superagent extends TypertRemoteService {
       git: async host => this.git.clientForRepos(host, (await this.localRepos(store)).keys()),
       hints: () => this.feeds.hints(state(store).settings),
       blockedTools: () => this.feeds.blockedTools(store),
+      repos: () => this.localRepos(store),
+      projects: () => this.localProjects(),
+      // 宿主不给数据目录的根，从插件自己的数据目录（<根>/plugin-data/<插件>）往上推
+      appData: dirname(dirname(ctx.localInstall.dataDir)),
       reassess: () => { void this.evaluator.then(evaluator => evaluator.kick(), () => {}) },
       changed: () => this.changed(),
     }))

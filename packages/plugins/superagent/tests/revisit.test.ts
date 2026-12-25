@@ -50,7 +50,7 @@ function host(turn: (tools: Map<string, Tool>, guard: Guard) => Promise<void> | 
   } as unknown as Context
   return { home, sent, retitled, emit: (name: string, event: unknown) => listeners.get(name)?.(event), opened: () => opened }
 }
-const deps = { git: async () => null, hints: () => [], blockedTools: () => new Set<string>(), reassess() {}, changed() {} }
+const deps = { git: async () => null, hints: () => [], blockedTools: () => new Map<string, string>(), repos: async () => new Map<string, string>(), projects: async () => new Map<string, string>(), appData: '/data/host', reassess() {}, changed() {} }
 
 describe('会话里的往来', () => {
   it('只有用户自己发的算用户的话，助理每轮只取最后的回复', () => {

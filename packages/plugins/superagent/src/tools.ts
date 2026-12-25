@@ -1,5 +1,6 @@
 /** 主会话与工单会话的专用工具。只注册在对应会话的 `agent.ctx` 上，别的会话看不到。 */
 import { defineTool, type ToolDefinition } from '@ftai/plugin-sdk/host'
+import { time } from './prompts.ts'
 import { parseThread, type HostClient } from './sources/hosting.ts'
 import type { RouteDecision, RouteResult } from './routing.ts'
 import type { ReportState } from './types.ts'
@@ -49,7 +50,9 @@ export function gitReadTool(clientFor: (host: string) => Promise<HostClient | nu
       if (!thread) throw new Error('thread must look like git:<host>:<project>#<number> or git:<host>:<project>!<number>')
       const client = await clientFor(thread.host)
       if (!client) throw new Error(`cannot read ${thread.host}: it hosts none of the user's repositories, or has no working token`)
-      return client.thread(thread.project, thread.mr, thread.iid, exec.signal)
+      const view = await client.thread(thread.project, thread.mr, thread.iid, exec.signal)
+      // 平台给的评论时间多是 UTC：换成本机时区，与事件的时间一致
+      return { ...view, comments: view.comments.map(comment => ({ ...comment, at: time(Date.parse(comment.at)) })) }
     },
   })
 }
@@ -175,10 +178,33 @@ function extractStrings(value: unknown, out: string[] = []): string[] {
   return out
 }
 
-/** 两个会话共用的关口：关着的来源声明的工具（`Feeds.blockedTools`）一律拒绝。拒绝说明是模型可见文本。 */
-export const sourceOffGuard = (blocked: ReadonlySet<string>, toolName: string): string | undefined => blocked.has(toolName)
-  ? 'This message source is turned off in the proactive assistant settings. Do not read it; work with what you have.'
+/** 两个会话共用的关口：关着的来源声明的工具（`Feeds.blockedTools`）一律拒绝，说清是哪个来源。拒绝说明是模型可见文本。 */
+export const sourceOffGuard = (blocked: ReadonlyMap<string, string>, toolName: string): string | undefined => blocked.has(toolName)
+  ? `${toolName} reads the message source "${blocked.get(toolName)!}", which the user turned off in the proactive assistant. Do not read that source another way. Other sources are not affected: this says nothing about whether the source of an event is on. If the task cannot be settled without it, say that you could not read "${blocked.get(toolName)!}".`
   : undefined
+
+/** 应用数据目录里放对话与各插件数据的几项：工单会话不能读，里面是别的对话的原文。worktree、附件、Skill 照常可读。 */
+const PRIVATE_DATA = 'sessions|storages|plugin-data|workspace-changes|search-index\\.sqlite'
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/**
+ * 工单会话的读取范围：不读应用自己的数据（别的对话、插件存储）。别处能不能读同普通对话；什么时候才值得到处找由提示词约束。文件工具只看路径参数，
+ * 免得写代码时正文里出现这些路径被误拦；命令看全文。`appData` 是宿主数据目录，另挡默认安装的 `~/.ftai`。拒绝说明是模型可见文本。
+ * ponytail: 按路径的写法认，不解析命令：先 cd 再用相对路径、拼出来的路径挡不住，要真正隔离得靠沙箱的读权限。
+ */
+export function readScopeGuard(args: unknown, toolName: string, appData: string, home: string): string | undefined {
+  const record = args && typeof args === 'object' ? args as Record<string, unknown> : {}
+  const file = NON_OUTBOUND_TOOLS.has(toolName)
+  const slashes = (text: string) => text.replace(/\\/g, '/').replace(/\/+$/, '')
+  const base = slashes(home)
+  const texts = (file ? [record.path, record.file_path, toolName === 'glob' ? record.pattern : null].filter(item => typeof item === 'string') : extractStrings(args))
+    .map(text => text.replace(/\\/g, '/').replace(/(^|[\s'"=:(])~(?=\/|[\s'"]|$)/g, (_, before: string) => before + base).replace(/\$HOME\b|\$\{HOME\}/g, () => base)
+      // 宿主给命令的环境变量，模型会拿来找应用的数据目录
+      .replace(/\$FTAI_HOST_HOME\b|\$\{FTAI_HOST_HOME\}/g, () => slashes(appData)).replace(/\$FTAI_HOME\b|\$\{FTAI_HOME\}/g, () => `${base}/.ftai`))
+  const roots = [...new Set([slashes(appData), `${base}/.ftai/harness`, `${base}/.ftai`])].map(escapeRegExp).join('|')
+  const own = new RegExp(`(?:${roots})(?:/(?:${PRIVATE_DATA})(?=[/\\s'"*;|)&]|$)|/?(?=[\\s'"*;|)&]|$)|/\\*)`, 'i')
+  return texts.some(text => own.test(text)) ? 'This is FtAi\'s own data, including the user\'s other conversations. It is not a source for this ticket: do not look for the answer there. If the message, its source and the listed repositories and projects do not have it, ask the user.' : undefined
+}
 
 export function outboundGuard(args: unknown, toolName?: string): string | undefined {
   // 配置来源的工具是全局的，工单会话读的是不可信消息，不能让它们开关来源或新建来源（在下面对 superagent_ 的放行之前拒绝）

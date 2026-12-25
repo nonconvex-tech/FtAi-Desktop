@@ -61,7 +61,7 @@ export interface EvaluatorDeps {
   /** 开着的来源声明的工具（排好序）。 */
   feedTools(): string[]
   /** 关着的来源声明的工具：调用时拒绝（白名单在会话打开时定，这一批里用户关掉的来源靠它拦）。 */
-  blockedTools(): Set<string>
+  blockedTools(): ReadonlyMap<string, string>
   /** 开着的来源怎么读上下文。 */
   hints(): SourceHint[]
   /**

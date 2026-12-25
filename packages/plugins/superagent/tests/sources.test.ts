@@ -247,7 +247,7 @@ describe('关着的来源的工具', () => {
     await feeds.poll('chat')
     await patchState(store, current => ({ settings: { ...current.settings, feeds: { chat: false, mail: true } } }))
     off()
-    expect([...feeds.blockedTools(store)]).toEqual(['chat_read'])
+    expect([...feeds.blockedTools(store).keys()]).toEqual(['chat_read'])
   })
 
   it('Git 关着时评估会话里没有读它的工具，调用也拒绝；开着时才有', async () => {
@@ -344,7 +344,7 @@ describe('注册服务', () => {
     expect(poll).toHaveBeenLastCalledWith(null, expect.any(AbortSignal), { groups: ['g1'] })
     const { settings } = state(store)
     expect(feeds.tools(settings)).toEqual(['chat_read', 'chat_search'])
-    expect([...feeds.blockedTools(store)]).toEqual(['off_read'])
+    expect([...feeds.blockedTools(store).keys()]).toEqual(['off_read'])
     expect(feeds.hints(settings)).toEqual([{ id: 'chat', hint: 'Use chat_read.' }])
     expect(feeds.list(store).find(feed => feed.id === 'chat')).toMatchObject({ provider: { 'en-US': 'Chat app' }, options: [{ key: 'groups', title, chosen: 1 }] })
     expect(await feeds.choices('chat', 'groups', new AbortController().signal)).toEqual([{ id: 'g1', label: '项目群' }, { id: 'g2', label: '闲聊群' }])

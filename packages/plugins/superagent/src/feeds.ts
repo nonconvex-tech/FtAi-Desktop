@@ -201,14 +201,14 @@ export class Feeds {
   /**
    * 关着的来源声明的工具：两个会话都按调用时的开关拒绝它们。这些工具多由别的插件全局注册（如聊天类插件的工具），
    * 不拦的话没勾选的来源照样被读。注册过、此刻不在的来源（提供它的插件关了，工具可能还在）按 `knownFeeds` 记下的工具算；
-   * 开着的来源也声明了的不算。
+   * 开着的来源也声明了的不算。值是关着的那个来源的名字：拒绝时要说清是哪一个，免得模型以为别的来源也读不了。
    */
-  blockedTools(store: Store): Set<string> {
+  blockedTools(store: Store): Map<string, string> {
     const { settings, knownFeeds } = state(store)
     const open = new Set(this.tools(settings))
-    const present = [...this.entries.values()].filter(entry => !isFeedOn(settings, entry.feed.id)).flatMap(entry => entry.info.tools)
-    const absent = Object.entries(knownFeeds).filter(([id]) => !this.entries.has(id) && !isFeedOn(settings, id)).flatMap(([, known]) => known.tools ?? [])
-    return new Set([...present, ...absent].filter(tool => !open.has(tool)))
+    const present = [...this.entries.values()].filter(entry => !isFeedOn(settings, entry.feed.id)).map(entry => ({ name: entry.info.name, tools: entry.info.tools }))
+    const absent = Object.entries(knownFeeds).filter(([id]) => !this.entries.has(id) && !isFeedOn(settings, id)).map(([, known]) => ({ name: known.name, tools: known.tools ?? [] }))
+    return new Map([...present, ...absent].flatMap(({ name, tools }) => tools.filter(tool => !open.has(tool)).map(tool => [tool, typeof name === 'string' ? name : name['en-US']] as const)))
   }
 
   /** 开着的来源怎么读上下文（两个会话的提示词）。 */

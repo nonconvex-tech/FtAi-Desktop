@@ -11,6 +11,7 @@
  * - 用户在侧栏删掉工单的会话就是删掉这个工单：worktree 照结束时的办法收尾，再删记录（`forgetSessions`）。
  */
 import { existsSync } from 'node:fs'
+import { homedir } from 'node:os'
 import type { Context } from 'cordis'
 import { createUserMessage, type OwnedAgent } from '@ftai/plugin-sdk/host'
 import type {} from '@ftai/plugin-sdk-internal/host'
@@ -22,7 +23,7 @@ import { state, type Store } from './store.ts'
 import { addSubmoduleWorktrees, commitAll, commitSubmodules, currentBranch, isDirty, pruneWorktrees, removeSubmoduleWorktrees, removeWorktreeKeepBranch, switchBase, unmergedCommits, type SubmoduleSetup } from './git.ts'
 import { retryDelay } from './eval.ts'
 import { canRevisit, storyLines } from './revisit.ts'
-import { doneItems, gitReadTool, handbackTool, logLine, outboundGuard, replyOptions, reportTool, sourceOffGuard, switchBaseTool, type ReportInput } from './tools.ts'
+import { doneItems, gitReadTool, handbackTool, logLine, outboundGuard, readScopeGuard, replyOptions, reportTool, sourceOffGuard, switchBaseTool, type ReportInput } from './tools.ts'
 import type { Ticket, TicketStatus, Trigger } from './types.ts'
 import { isRunning } from './feed-on.ts'
 
@@ -33,8 +34,13 @@ export interface ExecutorDeps {
   git(host: string): Promise<HostClient | null>
   /** 开着的来源怎么读上下文。 */
   hints(): SourceHint[]
-  /** 关着的来源声明的工具：调用时拒绝。 */
-  blockedTools(): Set<string>
+  /** 用户应用里的仓库与不是仓库的项目（路径 → 名字）：没有仓库的工单只在这些里面找。 */
+  repos(): Promise<Map<string, string>>
+  projects(): Promise<Map<string, string>>
+  /** 宿主的数据目录：工单会话不能读里面的对话与插件数据。 */
+  appData: string
+  /** 关着的来源声明的工具（→ 来源的名字）：调用时拒绝。 */
+  blockedTools(): ReadonlyMap<string, string>
   /** 退回的事件要重新评估。 */
   reassess(): void
   changed(): void
@@ -196,7 +202,8 @@ export class Executor {
       // 前情：同一仓库或同一线程最近结束的工单
       const { repo, threads } = ticket
       const ended = recentEnded(this.store, Date.now(), record => (!!repo && record.repo === repo) || record.threads.some(thread => threads.includes(thread)), ticket.id)
-      text = ticketBrief(ticket, events, ticket.worktree, ticket.repo ? await currentBranch(ticket.repo) : null, worktreeError, submodules, ended, siblingTickets(this.store, id, events.map(event => event.id)))
+      text = ticketBrief(ticket, events, ticket.worktree, ticket.repo ? await currentBranch(ticket.repo) : null, worktreeError, submodules, ended, siblingTickets(this.store, id, events.map(event => event.id)),
+        repo ? undefined : { repos: await this.deps.repos(), projects: await this.deps.projects() })
     } else {
       const events = ticket.inbox.map(item => triggers.get(item)).filter((item): item is Trigger => item !== undefined)
       if (!events.length) {
@@ -283,7 +290,7 @@ export class Executor {
       // 没有仓库的工单没有 worktree，也就没有起点可换
       if (ticket.worktree) agentCtx.tools.register(switchBaseTool(base => this.switchBase(id, base)))
       // 先拦关着的来源的工具：它们多由别的插件全局注册、不受工单会话限制，按调用时的开关判断，用户中途关掉也立刻生效
-      agentCtx.tools.guard(execution => sourceOffGuard(this.deps.blockedTools(), execution.name) ?? outboundGuard(execution.arguments, execution.name), { failClosed: true })
+      agentCtx.tools.guard(execution => sourceOffGuard(this.deps.blockedTools(), execution.name) ?? outboundGuard(execution.arguments, execution.name) ?? readScopeGuard(execution.arguments, execution.name, this.deps.appData, homedir()), { failClosed: true })
       agentCtx.systemPrompt.section({ name: 'superagent-ticket', order: 900, text: () => workerPrompt(this.deps.hints()) })
     }
     if (ticket.sessionId) {

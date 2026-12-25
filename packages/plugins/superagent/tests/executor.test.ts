@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { type Store } from '../src/store.ts'
-import { logLine, outboundGuard, replyOptions } from '../src/tools.ts'
+import { logLine, outboundGuard, readScopeGuard, replyOptions } from '../src/tools.ts'
 import { interruptedOnStart } from '../src/executor.ts'
 import type { Ticket, Trigger } from '../src/types.ts'
 import { memoryStore } from './memory-store.ts'
@@ -42,6 +42,25 @@ describe('对外写入的关口', () => {
     // 工单会话不能开关、新建来源；工单自己的工具照常
     for (const tool of ['superagent_sources', 'superagent_source_enable', 'superagent_source_disable', 'superagent_inbox_source', 'superagent_source_options', 'superagent_source_set_option']) expect(outboundGuard({ id: 'git' }, tool), tool).toBeTruthy()
     expect(outboundGuard({ state: 'done' }, 'superagent_report')).toBeUndefined()
+  })
+})
+
+describe('读取范围的关口', () => {
+  const blocked = (args: unknown, tool = 'bash') => Boolean(readScopeGuard(args, tool, '/Users/me/.ftai/harness', '/Users/me'))
+
+  it('不读应用自己的数据；项目、worktree、附件与电脑上别的地方照常', () => {
+    for (const command of ['ls -la /Users/me/.ftai/harness/sessions', 'cat ~/.ftai/harness/storages/a.json', 'ls "$HOME/.ftai"', 'ls ~/.ftai/harness/ | head', 'grep -r 退款 ~/.ftai/harness/*/x', 'cd ${HOME}/.ftai && ls', 'ls -la "$FTAI_HOST_HOME"', 'grep -rl 退款 "$FTAI_HOST_HOME" | head', 'cat "${FTAI_HOST_HOME}/plugin-data/x/a.json"']) expect(blocked({ command }), command).toBe(true)
+    for (const command of ['ls ~/.ftai/harness/worktrees/a/b', 'git -C /Users/me/.ftai/harness/worktrees/a status', 'cat ~/.ftai/harness/attachments/a.png', 'ls ~/.ftai-other', 'find . -name x', 'find ~/code/app -name x',
+      'find ~ -name "*.md"', 'mdfind 退款', 'ls "$FTAI_HOST_HOME/worktrees/a"', 'ls ~', 'rg "a / b" src', 'grep -rn sessions src/']) expect(blocked({ command }), command).toBe(false)
+    expect(blocked({ path: '/Users/me/.ftai/harness/sessions/a.jsonl' }, 'read')).toBe(true)
+    expect(blocked({ path: '~', pattern: '**/*.md' }, 'glob')).toBe(false)
+    expect(blocked({ path: '/Users/me/code', pattern: 'x' }, 'grep')).toBe(false)
+    // 写文件时正文里出现这些路径不算
+    expect(blocked({ path: 'README.md', content: 'see ~/.ftai/harness/sessions' }, 'write')).toBe(false)
+  })
+
+  it('Windows 的写法同样认得', () => {
+    expect(readScopeGuard({ command: 'type C:\\Users\\me\\.ftai\\harness\\sessions\\a' }, 'bash', 'C:\\Users\\me\\.ftai\\harness', 'C:\\Users\\me')).toBeTruthy()
   })
 })
 
