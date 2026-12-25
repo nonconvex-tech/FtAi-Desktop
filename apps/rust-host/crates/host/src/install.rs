@@ -10,7 +10,7 @@
 //! - `FTAI_DESKTOP_USER_DATA`：桌面端的 userData（旧版偏好、设备标识；Windows 上日志也在里面）；
 //! - `FTAI_DESKTOP_LOG_DIR`：应用日志目录；
 //! - `FTAI_PLUGIN_RUNTIME`、`FTAI_NODE_EXECUTABLE`：TS 插件运行时与以 Node 方式运行它的可执行文件；
-//! - `FTAI_APP_EXECUTABLE`、`FTAI_KEYRING_HELPER`：以 Node 方式运行钥匙串小助手的主程序与小助手脚本；
+//! - `FTAI_APP_EXECUTABLE`、`FTAI_KEYRING_HELPER`：以 Node 方式运行钥匙串小助手的主程序与小助手脚本（Windows 上没有小助手，不用）；
 //! - `FTAI_IMPORTER`：`1` 打开、`0` 关掉旧版数据导入，没给时只有打包版导入；
 //! - `FTAI_SENTRY_ENABLED`：`1` 打开、`0` 关掉 Sentry，没给时只有发给用户的构建（打包版、命令行安装包）上报（同主进程）。
 
@@ -82,7 +82,7 @@ pub struct Install {
     /// Chrome 扩展的强制开关（能力键 `@ftai/browser-extension`）：None 时跟随管理端开关，`Some(true)` / `Some(false)` 固定开 / 关
     /// （开发与走查用的 `FTAI_BROWSER_EXTENSION=1` / `=0`）。
     pub browser_extension: Option<bool>,
-    /// 应用主程序，以 Node 方式运行钥匙串小助手。
+    /// 应用主程序，以 Node 方式运行钥匙串小助手（Windows 上没有小助手，下面两项也没有）。
     pub app_executable: Option<PathBuf>,
     /// 钥匙串小助手脚本与它加载的 `@napi-rs/keyring` 原生模块。
     pub keyring_helper: Option<PathBuf>,
@@ -111,7 +111,7 @@ impl Install {
     pub fn load() -> anyhow::Result<Install> {
         let exe = std::env::current_exe()?;
         // 经符号链接起的宿主按真实位置找
-        let exe = exe.canonicalize().unwrap_or(exe);
+        let exe = dunce::canonicalize(&exe).unwrap_or(exe);
         let dir = exe
             .parent()
             .ok_or_else(|| anyhow::anyhow!("the host executable has no parent directory"))?;

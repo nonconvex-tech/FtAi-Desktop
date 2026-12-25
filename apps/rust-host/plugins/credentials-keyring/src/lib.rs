@@ -2,8 +2,8 @@
 //! 接口与 0.12 的 `CredentialProvider` 一致，提供方有两个，对应组合包原来的两行：
 //!
 //! - `credentials-keyring`（[`keyring`]）：打包版。值在系统钥匙串里，条目地址照 0.12 的 TS 插件，新旧版本读写同一条目。
-//!   钥匙串条目只信任创建它的应用，所以 Rust 宿主不直接读写，经代办读写（服务 [`HOST_KEYRING`]，由宿主可执行文件
-//!   以应用主程序运行的钥匙串小助手实现，docs/architecture.md「进程模型」）。
+//!   读写经宿主可执行文件提供的服务 [`HOST_KEYRING`]：macOS 的钥匙串条目只信任创建它的应用，由应用主程序运行的钥匙串小助手
+//!   代办；Windows 上宿主自己读写凭据管理器（docs/architecture.md「进程模型」）。
 //! - `credentials-file`（[`file`]）：开发版与走查（`FTAI_DEV_FILE_CREDENTIALS=1`）。值在 `$FTAI_HOST_HOME/.credentials.yaml`，
 //!   格式与 0.12 的 credentials-local 相同，写入与 0.12 宿主经同一把文件锁互斥。
 //!
@@ -30,7 +30,7 @@ pub use types::{
 /// 凭据服务。名字沿用 0.12 的 `ctx.credentials`。
 pub const CREDENTIALS: ServiceKey<dyn CredentialProvider> = ServiceKey::new("credentials");
 
-/// 代办的钥匙串（只有取、写、删三个原子操作）。由宿主可执行文件提供；测试里换成内存替身。
+/// 系统钥匙串（只有取、写、删三个原子操作）。由宿主可执行文件提供；测试里换成内存替身。
 pub const HOST_KEYRING: ServiceKey<dyn keyring::HostKeyring> = ServiceKey::new("hostKeyring");
 
 /// TS 插件凭据空间所在的存储：与 [`CREDENTIALS`] 同一种后端，另一份存储（开发版是另一个文件，打包版是钥匙串里另一个

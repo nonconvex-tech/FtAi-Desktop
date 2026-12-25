@@ -1,5 +1,5 @@
-//! 打包版的凭据（`credentials-keyring`，组合那一行见 lib.rs 的 `credentials`）：钥匙串经钥匙串小助手代办（[`HelperKeyring`]），
-//! 不经桌面端主进程，谁拉起宿主都一样。
+//! 打包版的凭据（`credentials-keyring`，组合那一行见 lib.rs 的 `credentials`）：macOS 与 Linux 上钥匙串经钥匙串小助手代办
+//! （[`HelperKeyring`]），不经桌面端主进程，谁拉起宿主都一样。Windows 上宿主自己读写，见 windows_keyring.rs。
 //!
 //! 小助手是应用主程序以 Node 方式运行的 `ftai-keyring-helper.cjs`（为什么是它见那个文件的说明）。有请求时拉起，空闲
 //! [`IDLE`] 后关掉它的 stdin 让它退出，不常驻占内存。请求经它的 stdin、应答经 stdout，每行一条 JSON，按 id 配对。

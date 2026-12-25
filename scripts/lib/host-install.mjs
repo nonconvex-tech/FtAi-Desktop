@@ -75,6 +75,15 @@ function computerUse(platform, app) {
 }
 
 /**
+ * 钥匙串小助手与它加载的原生模块（apps/rust-host/crates/host/keyring-helper.cjs）。Windows 上没有这两项：宿主自己读写凭据管理器
+ * （apps/rust-host/crates/host/src/windows_keyring.rs）。
+ */
+function keyringHelper(platform) {
+  if (platform === "win32") return {};
+  return { keyringModule: "ftai-keyring.node", keyringHelper: "ftai-keyring-helper.cjs" };
+}
+
+/**
  * 仓库 binaries/ 里的开发版说明。
  * @param {string} root - 仓库根目录。
  * @param {string} electron - 开发用的 Electron 可执行文件（`require("electron")`）。
@@ -96,8 +105,7 @@ export function devInstall(root, electron, platform = process.platform, exists =
       skills: at(join(root, "apps", "rust-host", "builtin", "skills")),
       packs: at(join(root, "apps", "rust-host", "builtin", "packs")),
       officecli: exe("officecli", platform),
-      keyringModule: "ftai-keyring.node",
-      keyringHelper: "ftai-keyring-helper.cjs",
+      ...keyringHelper(platform),
       ...computerUse(platform, computerUseDev(platform, exists)),
     },
   };
@@ -123,8 +131,7 @@ export function packagedInstall({ platform, executable, version }) {
       skills: join("..", "builtin", "skills"),
       packs: join("..", "builtin", "packs"),
       officecli: exe("officecli", platform),
-      keyringModule: "ftai-keyring.node",
-      keyringHelper: "ftai-keyring-helper.cjs",
+      ...keyringHelper(platform),
       // 打包时一定打进了同一个 binaries 目录（electron-builder.yml 的 extraResources）。
       ...computerUse(platform, platform === "win32" ? "ftai-computer-use.exe" : "FtAi Computer Use.app"),
     },
