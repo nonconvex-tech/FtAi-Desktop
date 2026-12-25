@@ -24,6 +24,7 @@ import type { ReactNavigation } from './navigation'
 import { createPanelClosing, sameFile } from './panel-closing'
 import { createPanelKinds } from './panel-kinds'
 import { createPanelSnapshots } from './panel-snapshots'
+import { createPanelSplit } from './panel-split'
 import { emptyScope, panelView, type PanelScopes, type PanelScopeState, type PanelTab } from './panel-state'
 
 /** 右栏宽度比例的含义照 Codex：在最窄与最宽之间的位置，0 = 最窄、1 = 最宽。 */
@@ -78,6 +79,7 @@ export function createPanels(
     /** 正在拖右栏手柄：拖动中右栏收起或进完整视图时手柄也要留着，才能拖回来（照 Codex）。 */
     resizing: false
   }))
+  const split = createPanelSplit(store, app.browserRuntime.syncGeometry)
   const kinds = createPanelKinds(app, features),
     { scopeFor } = kinds
   const snapshots = createPanelSnapshots(kinds, saved, preferences, {
@@ -645,18 +647,10 @@ export function createPanels(
     const key = store.getState().scopeKey
     if (!key) return false
     return withRevealSuppressed(() => {
-      for (let item = closing.takeClosed(key); item; item = closing.takeClosed(key)) {
-        const tab = kinds.of(item.tab.kind)?.restore?.(item.tab, key, scopeAt(key).side, false)
-        // 已经重新打开过的（文件、单例）恢复不出标签，接着恢复再前一个
-        if (!tab) continue
-        detach([tab.id])
-        add(key, tab)
-        // 成组关闭后数组已经缩短，先找仍在场的右邻居；直接用旧下标会把后重开的标签插错位置。
-        const { side } = current(),
-          before = item.rightIds.find(id => side.some(other => other.id === id)) ?? side[item.index]?.id
-        return before === tab.id ? activate(tab.id) : move(tab.id, before)
-      }
-      return false
+      const item = closing.reopen(key)
+      if (!item) return false
+      add(key, item.tab)
+      return move(item.tab.id, item.before)
     })
   }
   function adjacent(offset: -1 | 1) {
@@ -691,6 +685,8 @@ export function createPanels(
     close: (ids: readonly string[]) => closing.close(ids),
     /** 关标签前的询问。 */
     closing,
+    /** 主列与右栏的分界线。 */
+    split,
     move,
     openBrowser,
     mainSessionId,
@@ -823,6 +819,7 @@ export function createPanels(
       snapshots.write()
       lifetime.dispose()
       closing.cancel()
+      split.dispose()
       app.browserRuntime.blockInteraction(false)
       store.setState({ scopes: new Map(), dragging: null, available: false })
     }

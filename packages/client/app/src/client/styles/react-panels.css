@@ -1,18 +1,13 @@
 
-/* F3.3 主列与标签内容的列宽来自同一份计算。 */
-.react-panel-header-grid { display: grid; grid-template-columns: minmax(0, 1fr); }
-/* 标签窗格在右：主列按正文实际列宽（整数像素）减去顶栏相对正文的左缩进，标签顶栏的左缘才与下方面板的左边框对齐；不足一像素的余量留给标签顶栏。 */
-.react-panel-header-grid[data-panel-open="true"][data-layout="right"] { grid-template-columns: max(0px, calc(var(--react-header-main-width) - var(--react-header-inset))) minmax(0, 1fr); }
-.react-panel-header-grid > [hidden] { display: none; }
 /* 标签顶栏左缘与下方右栏的分界线接成一条；主顶栏标题前仍是短发丝线。
    macOS 窗口栏里画满整个窗口栏高度；其他平台的页内顶栏直接用左边框。 */
-.react-panel-header-grid[data-panel-open="true"][data-layout="right"] > .react-panel-tabs-toolbar[data-size="window"]::before {
+.react-panel-tabs-toolbar[data-size="window"][data-divided="true"]::before {
   top: calc(var(--app-shell-window-control-size) / 2 - var(--app-shell-window-control-center));
   bottom: calc(var(--app-shell-window-control-center) + var(--app-shell-window-control-size) / 2 - var(--app-shell-titlebar-height));
   width: var(--panel-divider-width);
   background: var(--panel-divider);
 }
-.react-panel-header-grid[data-panel-open="true"][data-layout="right"] > .react-panel-tabs-toolbar[data-size="page"][data-divided="true"] {
+.react-panel-tabs-toolbar[data-size="page"][data-divided="true"] {
   border-left: var(--panel-divider-width) solid var(--panel-divider);
 }
 .react-panel-workspace [hidden] { display: none; }

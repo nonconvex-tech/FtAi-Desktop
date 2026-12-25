@@ -1,64 +1,49 @@
-import { isUnread } from '@/lib/sidebar-sessions'
-import { createElement, memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { IconAlertTriangle, IconMessageCirclePlus, IconPlayerPlay, IconPlayerStopFilled, IconRefresh } from '@tabler/icons-react'
+import { createElement, memo, useLayoutEffect, useRef } from 'react'
 import { useStore } from 'zustand'
 import { useApplication } from '@/composables/react/useApplication'
 import { useShell } from '@/composables/react/useShell'
 import { logger } from '@/lib/logger'
-import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { featureTabValue, type PanelTab } from '@/stores/react/panel-state'
-import type { ReactPanels } from '@/stores/react/panels'
 import { BrowserContent } from './BrowserContent'
-import { presentMessages } from '@/composables/react/chat-presentation'
-import { Message } from '../chat/Message'
-import { MessageList } from '../chat/MessageList'
-import { FeatureChatOverlay } from '../chat/FeatureComposer'
-import { Composer } from '../chat/Composer'
 import { FilePanel } from './FilePanel'
 import { ReviewPanel } from './ReviewPanel'
-import { Button } from '../ui/Button'
-import { EmptyState } from '../ui/EmptyState'
-import { LoadingRow } from '../ui/LoadingRow'
-import { Notice } from '../ui/Notice'
-import { Spinner } from '../ui/Spinner'
-import { StatusDot } from '../ui/StatusDot'
-import { Toolbar, ToolbarActions, ToolbarContent } from '../ui/Toolbar'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
-
-/**
- * 标签显示出来时能不能拿走焦点。关掉当前标签由它接替、而用户正在主列里输入时不拿，
- * 否则接着打的字会落进终端或侧聊；其余情况（点它、展开右栏、切会话）照常。
- */
-function mayTakeFocus(panels: ReactPanels, id: string) {
-  return !panels.takeSuccession(id) || !document.getElementById('panel-main-view')?.contains(document.activeElement)
-}
+import { SideChatPanel } from './SideChatPanel'
+import { SubAgentPanel } from './SubAgentPanel'
+import { mayTakeFocus } from './tab-focus'
 
 /** 固定树位置的内容宿主：面板开合与切换完整视图只改外壳几何，不换 portal 容器或 key；memo 隔离避免外壳尺寸变动重渲染内部重内容。 */
 export const TabContent = memo(function TabContent({ tab, visible }: { tab: PanelTab; visible: boolean }) {
-  const { panels } = useShell()
-  // 只有当前可见的功能标签需要响应 focusRevision，避免隐藏标签或核心标签被无关聚焦事件唤醒。
-  const focusRevision = useStore(panels.store, (state) =>
-    visible && 'registration' in tab ? state.focusRevision : 0
-  )
+  if ('registration' in tab) return <FeatureContent tab={tab} visible={visible} />
+  switch (tab.kind) {
+    case 'file':
+      return <FilePanel tab={tab} visible={visible} />
+    case 'review':
+      return <ReviewPanel tab={tab} visible={visible} />
+    case 'browser':
+      return <BrowserContent id={tab.id} visible={visible} />
+    case 'mcpApp':
+      return <McpContent appKey={tab.key} visible={visible} />
+    case 'sideChat':
+      return <SideChatPanel id={tab.id} visible={visible} />
+    case 'subAgent':
+      return <SubAgentPanel tab={tab} visible={visible} />
+  }
+})
+function FeatureContent({ tab, visible }: { tab: Extract<PanelTab, { registration: unknown }>; visible: boolean }) {
+  const { panels } = useShell(),
+    spec = tab.registration.feature.sidePanelTab!,
+    // 只有看得见的才响应聚焦请求，避免隐藏标签被无关的聚焦唤醒。
+    focusRevision = useStore(panels.store, (state) => (visible ? state.focusRevision : 0))
   useLayoutEffect(() => {
-    if (visible && 'registration' in tab && mayTakeFocus(panels, tab.id)) {
-      try {
-        tab.registration.feature.sidePanelTab?.focus?.(featureTabValue(tab))
-      } catch (error) {
-        logger.warn('[react:panels] feature focus failed', { kind: tab.kind, error })
-      }
+    if (!visible || !mayTakeFocus(panels, tab.id)) return
+    try {
+      spec.focus?.(featureTabValue(tab))
+    } catch (error) {
+      logger.warn('[react:panels] feature focus failed', { kind: tab.kind, error })
     }
   }, [tab.id, visible, focusRevision])
-  if (tab.kind === 'file') return <FilePanel tab={tab} visible={visible} />
-  if (tab.kind === 'review') return <ReviewPanel tab={tab} visible={visible} />
-  if (tab.kind === 'browser') return <BrowserContent id={tab.id} visible={visible} />
-  if (tab.kind === 'mcpApp') return <McpContent appKey={tab.key} visible={visible} />
-  if (tab.kind === 'sideChat') return <SideChatContent id={tab.id} visible={visible} />
-  if (tab.kind === 'subAgent') return <SubAgentContent tab={tab} visible={visible} />
-  if ('registration' in tab)
-    return createElement(tab.registration.feature.sidePanelTab!.component, { tab: featureTabValue(tab) })
-  return null
-})
+  return createElement(spec.component, { tab: featureTabValue(tab) })
+}
 function McpContent({ appKey, visible }: { appKey: string; visible: boolean }) {
   const { mcpApps } = useApplication(),
     host = useRef<HTMLDivElement>(null)
@@ -67,268 +52,4 @@ function McpContent({ appKey, visible }: { appKey: string; visible: boolean }) {
     if (visible && host.current && entry) return mcpApps.registerHost(appKey, 'fullscreen', host.current)
   }, [mcpApps, appKey, entry?.instanceId, visible])
   return <div ref={host} data-mcp-app-panel-host={entry?.item.id} className="relative min-h-0 flex-1" />
-}
-function SideChatContent({ id, visible }: { id: string; visible: boolean }) {
-  const app = useApplication(),
-    { panels } = useShell(),
-    { t } = useCoreMessages(),
-    body = useRef<HTMLDivElement>(null),
-    composer = useRef<HTMLDivElement>(null),
-    [composerHeight, setComposerHeight] = useState(112)
-  const tab = useStore(app.sideChats.store, (s) => s.tabs.get(id)),
-    session = useStore(app.workspace.store, (s) => s.sessions.get(tab?.sessionId ?? '')),
-    empty = useStore(app.workspace.messages.store, (s) => !s.messages.get(tab?.sessionId ?? '')?.length)
-  const focused = useStore(app.chatNavigation.store, (s) => s.focusedSessionId)
-  const notice = useStore(app.foundation.notices.store, state => !!state.notice)
-  useLayoutEffect(() => {
-    if (visible && tab?.status === 'ready' && mayTakeFocus(panels, id))
-      body.current
-        ?.querySelector<HTMLElement>('[contenteditable="true"]')
-        ?.focus({ preventScroll: true })
-  }, [visible, tab?.status, session?.id])
-  useLayoutEffect(() => {
-    // 侧聊标签看得见时，它结束的一轮就算读过
-    if (visible && session && isUnread(session.readState)) app.workspace.markRead(session.id)
-  }, [app, visible, session?.id, session?.readState])
-  useLayoutEffect(() => {
-    // 输入框悬浮在底部，消息末尾与空态按实测高度避让；标签隐藏时零高度不覆盖最后一次有效测量。
-    // 侧聊在创建中就会先拿到 sessionId，输入框要等 status 变为 ready 才挂载；只依赖 sessionId 会错过节点，composerHeight 停在初始值，滚动到底时消息会压到待办状态卡下面。
-    const node = composer.current
-    if (!node) return
-    const measure = () => { if (node.offsetHeight > 0) setComposerHeight(node.offsetHeight) }
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [session?.id, tab?.status])
-  // 与主聊天同一静止偏移：输入框离底 4px，消息区多留同样的距离。
-  const inset = composerHeight + 4
-  return (
-    <section
-      ref={body}
-      data-side-chat-panel
-      data-chat-pane
-      data-chat-session={session?.id}
-      data-side-chat-session={session?.id}
-      className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-clip"
-      // 侧聊列宽两侧各留 0.5rem，消息与输入框共用
-      style={{ '--chat-column-width': 'calc(100% - 1rem)' } as CSSProperties}
-    >
-      {tab?.status === 'creating' ? (
-        <LoadingRow fill label={t('sidePanel.sideChat.preparing')} />
-      ) : tab?.status === 'error' ? (
-        <EmptyState
-          fill
-          tone="destructive"
-          icon={<IconAlertTriangle />}
-          title={t('sidePanel.sideChat.failedTitle')}
-          description={
-            <>
-              {t('sidePanel.sideChat.failedDescription')}
-              {!!errorText(tab.error) && (
-                <span className="mt-1 block break-words text-xs text-destructive">{errorText(tab.error)}</span>
-              )}
-            </>
-          }
-          action={
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                void app.sideChats.retry(id)
-              }}
-            >
-              {t('sidePanel.sideChat.retry')}
-            </Button>
-          }
-        />
-      ) : session ? (
-        <>
-          <FeatureChatOverlay sessionId={session.id} blocked={!visible || notice} />
-          <div
-            className="relative flex min-h-0 flex-1 flex-col"
-            style={{ '--chat-composer-height': `${composerHeight}px` } as CSSProperties}
-          >
-            <div className="flex min-h-0 flex-1 flex-col pb-2">
-              <MessageList sessionId={session.id} bottomInset={inset} />
-            </div>
-            {/* 空侧聊的引导覆盖在消息区中央，不挡输入框 */}
-            {empty && (
-              <div className="pointer-events-none absolute inset-x-0 top-0 z-10" style={{ bottom: inset }}>
-                <EmptyState
-                  fill
-                  icon={<IconMessageCirclePlus />}
-                  title={t('sidePanel.sideChat.readyTitle')}
-                  description={t('sidePanel.sideChat.readyDescription')}
-                />
-              </div>
-            )}
-            <div ref={composer} className="absolute inset-x-0 bottom-1 z-20">
-              <Composer
-                session={session}
-                globalKeyboardNavigation={visible && focused === session.id}
-              />
-            </div>
-          </div>
-        </>
-      ) : null}
-    </section>
-  )
-}
-/** 侧聊创建失败的原因：取 Error 的 message，其余按字符串显示。 */
-function errorText(error: unknown) {
-  if (error === undefined || error === null) return ''
-  return error instanceof Error ? error.message : String(error)
-}
-function SubAgentContent({
-  tab,
-  visible
-}: {
-  tab: Extract<PanelTab, { kind: 'subAgent' }>
-  visible: boolean
-}) {
-  const app = useApplication(),
-    { t } = useCoreMessages(),
-    host = useRef<HTMLDivElement>(null),
-    stick = useRef(true)
-  const panel = useStore(app.subAgents.store, (s) => s.panels.get(tab.sessionId)),
-    status = useStore(app.subAgents.store, (s) => s.statuses.get(tab.sessionId) ?? 'running'),
-    busy = useStore(app.subAgents.store, (s) => s.busyKeys.has(`agent:${tab.sessionId}`)),
-    parentArchived = useStore(app.workspace.store, (s) => !!s.sessions.get(tab.parentId)?.archived)
-  const statusLabel = (value: string) => t('sidePanel.subAgent.status.' + value)
-  const dotTone = status === 'running' ? 'success' : status === 'failed' ? 'danger' : 'neutral'
-  const canStop = !parentArchived && status === 'running'
-  const canResume = !parentArchived && (status === 'failed' || status === 'stopped')
-  const entries = useMemo(() => presentMessages(panel?.messages ?? []), [panel?.messages])
-  // 首次打开时内容还没开始读取，与读取中同样显示加载态
-  const loading = !panel || panel.loading,
-    loaded = !!panel?.loaded,
-    label = tab.label || t('sidePanel.tabs.subAgent')
-  useLayoutEffect(() => {
-    if (visible) app.subAgents.open(tab)
-  }, [app, tab.sessionId, tab.parentId, tab.cwd, visible])
-  useLayoutEffect(() => {
-    if (visible && host.current && stick.current) host.current.scrollTop = host.current.scrollHeight
-  }, [visible, panel?.messages])
-  const handleStop = () => {
-    void app.subAgents.stop(tab.parentId, tab.sessionId).catch(() => {
-      app.foundation.notices.showNotice('error', t('chat.subAgent.actions.stopFailed'))
-    })
-  }
-  const handleResume = () => {
-    void app.subAgents.resume(tab.parentId, [tab.sessionId]).then(outcomes => {
-      const failed = outcomes.find(item => item.status === 'failed')
-      if (failed) app.foundation.notices.showNotice('error', failed.error || t('chat.subAgent.actions.resumeError'))
-    }).catch(() => {
-      app.foundation.notices.showNotice('error', t('chat.subAgent.actions.resumeError'))
-    })
-  }
-  return (
-    <section data-sub-agent-panel={tab.sessionId} className="flex min-h-0 flex-1 flex-col">
-      <Toolbar as="header" size="panel">
-        <ToolbarContent>
-          <StatusDot tone={dotTone} />
-          <span className="truncate text-xs text-muted-foreground" title={label}>
-            {label}
-          </span>
-          <span role="status" className={status === 'failed' ? 'shrink-0 text-xs text-destructive' : 'shrink-0 text-xs text-muted-foreground'}>
-            · {statusLabel(status)}
-          </span>
-        </ToolbarContent>
-        <ToolbarActions>
-          {canStop && (
-            <Button
-              variant="ghost"
-              size="xs"
-              className="shrink-0 gap-1"
-              data-subagent-panel-stop
-              disabled={busy}
-              onClick={handleStop}
-            >
-              {busy ? <Spinner /> : <IconPlayerStopFilled className="size-3" />}
-              <span>{t('chat.subAgent.actions.stop')}</span>
-            </Button>
-          )}
-          {canResume && (
-            <Button
-              variant="ghost"
-              size="xs"
-              className="shrink-0 gap-1"
-              data-subagent-panel-resume
-              disabled={busy}
-              onClick={handleResume}
-            >
-              {busy ? <Spinner /> : <IconPlayerPlay className="size-3" />}
-              <span>{t('chat.subAgent.actions.resume')}</span>
-            </Button>
-          )}
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={t('sidePanel.subAgent.refresh')}
-                disabled={loading}
-                onClick={() => app.subAgents.retry()}
-              >
-                <IconRefresh className={loading ? 'animate-spin' : ''} />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom">{t('sidePanel.subAgent.refresh')}</TooltipContent>
-          </Tooltip>
-        </ToolbarActions>
-      </Toolbar>
-      {loading && !loaded ? (
-        <LoadingRow fill label={t('sidePanel.subAgent.loading')} />
-      ) : panel?.failed && !loaded ? (
-        <EmptyState
-          fill
-          tone="destructive"
-          icon={<IconAlertTriangle />}
-          title={t('sidePanel.subAgent.loadFailed')}
-          action={
-            <Button size="sm" variant="outline" onClick={() => app.subAgents.retry()}>
-              {t('common.retry')}
-            </Button>
-          }
-        />
-      ) : (
-        <div
-          ref={host}
-          className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
-          onScroll={() => {
-            const n = host.current
-            if (n) stick.current = n.scrollHeight - n.scrollTop - n.clientHeight < 48
-          }}
-        >
-          {panel?.failed && (
-            <Notice
-              tone="danger"
-              className="m-2"
-              title={t('sidePanel.subAgent.refreshFailed')}
-              action={
-                <Button size="xs" variant="ghost" onClick={() => app.subAgents.retry()}>
-                  {t('common.retry')}
-                </Button>
-              }
-            />
-          )}
-          {entries.length ? (
-            // 消息间距交给消息组件自身（与主聊天一致）
-            <div className="min-w-0 px-4 pb-4">
-              {entries.map((entry) => (
-                <Message key={entry.message.id} entry={entry} cwd={tab.cwd} embedded />
-              ))}
-            </div>
-          ) : (
-            <EmptyState
-              fill
-              title={t('sidePanel.subAgent.emptyTitle')}
-              description={t('sidePanel.subAgent.emptyDescription')}
-            />
-          )}
-        </div>
-      )}
-    </section>
-  )
 }

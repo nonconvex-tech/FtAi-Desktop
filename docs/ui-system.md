@@ -120,7 +120,7 @@
 | 一方插件功能页 | `packages/plugins/remote-control/src/client/react/`、`packages/client/app/src/client/components/react/ui/FeaturePage.tsx` | `02 / 02b` |
 | 单侧栏与全宽顶栏壳层 | `packages/client/app/src/client/components/react/AppShell.tsx`、`sidebar/Sidebar.tsx` | `03 · 侧栏与主对话` |
 | 对话流卡片、表格、审批/提问与摘要浮卡 | `packages/client/app/src/client/components/react/chat/Outputs.tsx`、`StockCard.tsx`、`AgentInteractionCard.tsx`、`styles/react-chat.css`、`styles/markdown.css` | `03b · 对话流内容区` |
-| 右侧标签栏、PDF 阅读台、浏览器与 Review | `packages/client/app/src/client/components/react/panels/TabsBar.tsx`、`DocumentPreview.tsx`、`BrowserAddress.tsx`、`ReviewPanel.tsx`、`ReviewTree.tsx` | `03c · 右侧工作区` |
+| 右侧标签栏、PDF 阅读台、浏览器与 Review | `packages/client/app/src/client/components/react/panels/TabsBar.tsx`、`TabFrame.tsx`、`DocumentPreview.tsx`、`BrowserAddress.tsx`、`ReviewPanel.tsx`、`ReviewTree.tsx` | `03c · 右侧工作区` |
 | 高密度金融表、五档盘口与行业热力 | `packages/plugins/watchlist/src/client/watchlist.css`、`react/View.tsx`、`react/Quote.tsx`、`react/Market.tsx` | `04 · 金融自选视图` |
 
 ---
@@ -129,7 +129,7 @@
 
 1. **弹层触发器严禁几何缩放**：带 `aria-haspopup` 的触发器（菜单/下拉/Popover）按下禁止 `scale` / `translate`，否则 Radix / Floating UI 追踪实时边界矩形会让弹出层逐帧抖动；只做底色反馈。
 2. **侧栏底栏（`railFooter`）提示一律向上弹出**：底部图标按钮（设备、更新、设置）统一使用 `<TooltipContent side="top">`，禁止 `side="right"` 遮挡右侧按钮或主画布。
-3. **标签栏布局与选中态全平台一致**：工作区分栏时，主视图在左，标签面板固定在右，支持调整宽度和切换到完整视图。标签只能在同一标签栏内拖动排序。顶栏与画布同为主画布底色，窗口栏、页面内工具栏与右侧面板的选中和悬停都用 `--tab-strip-selected` / `--tab-strip-hover` 透明轻遮罩，不做浮起白卡、描边或投影；未选中标签用三级灰字，悬停不变字色（对齐 Codex）。
+3. **标签栏布局与选中态全平台一致**：工作区分栏时，主视图在左，标签面板固定在右，支持调整宽度和切换到完整视图。左右两栏开合时，内容都按展开后的宽度排好版整块滑动，不逐帧重排；右栏的收放按钮固定在最右，不随动画移动。标签只能在同一标签栏内拖动排序。顶栏与画布同为主画布底色，窗口栏、页面内工具栏与右侧面板的选中和悬停都用 `--tab-strip-selected` / `--tab-strip-hover` 透明轻遮罩，不做浮起白卡、描边或投影；未选中标签用三级灰字，悬停不变字色（对齐 Codex）。
 4. **文档预览页码浮层不常驻**：多页 PDF/Office 保持连续纵向滚动，页码仅在滚动时短暂浮出纯数字 `当前 / 总页数`（`pointer-events: none`），停滚 `1000ms` 后平滑淡出。
 5. **自定义单词型字号必须同步 `tailwind-merge`**：在 `@theme inline` 中新增单词型 `--text-*`（如 `--text-chat`）时，必须同步登记到 `packages/client/app/src/client/lib/utils.ts` 的 `extendTailwindMerge`，否则 `cn()` 会将其误判为文字颜色并静默吞掉。
 6. **高密度表格固定列防穿透**：含 `position: sticky` 固定列的表格，表头、选中行与悬停行必须使用**不透明**纯中性色（不可用半透明 `rgb(... / 6%)`），否则横向滚动时正文文字会从固定列背后透出。

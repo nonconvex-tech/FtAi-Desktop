@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -25,6 +26,7 @@ import {
 } from "@shared/local-media";
 import type { PanelTab } from "@/stores/react/panel-state";
 import { shownText, type OpenFile } from "@/stores/react/open-files";
+import type { ReadingPosition } from "@/stores/react/workbench";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { useFileActions } from "@/composables/react/useFileActions";
@@ -45,6 +47,7 @@ import { DocumentPreview } from "./DocumentPreview";
 import { FileFallbackActions } from "./FileFallbackActions";
 import { FileInfo } from "./FileInfo";
 import { FileOptionsMenu, FileToolbar } from "./FileToolbar";
+import { keepScroll } from "./keep-scroll";
 import { AudioPreview, ImagePreview, VideoPreview, formatFileSize } from "./MediaPreview";
 
 type FileTab = Extract<PanelTab, { kind: "file" }>;
@@ -109,12 +112,21 @@ function OpenedFile({
     { copyText } = useFileActions(),
     editor = useRef<CodeEditorHandle>(null),
     [refresh, setRefresh] = useState(0),
-    [source, setSource] = useState(false),
+    reading = useApplication().workbench!.reading(tab.id, path),
+    [source, showSource] = useState(reading.source),
     csv = isCsvPreviewPath(path);
+  const setSource = useCallback(
+    (source: boolean) => {
+      if (reading.source !== source) reading.scroll = undefined;
+      reading.source = source;
+      showSource(source);
+    },
+    [reading],
+  );
   // 表格行与源码行不一一对应，带行号打开 CSV（搜索结果、行号链接）时直接进源码定位。
   useEffect(() => {
-    if (csv && tab.line !== undefined) setSource(true);
-  }, [csv, tab.line, tab.revealSeq]);
+    if (csv && tab.line !== undefined && reading.revealed !== tab.revealSeq) setSource(true);
+  }, [csv, reading, tab.line, tab.revealSeq, setSource]);
   // 只取会改变工具栏与内容类型的字段：打字时正文一直在变，不该让整块重绘
   const { snapshot, manualSave, saving, problem, editable, dirty } = useStore(
     file.store,
@@ -203,7 +215,7 @@ function OpenedFile({
                     aria-pressed={source}
                     // 受保护文件或保存没成功的修改要先保存或取消，才能切到预览
                     disabled={editing && dirty && (manualSave || problem !== null)}
-                    onClick={() => setSource((value) => !value)}
+                    onClick={() => setSource(!source)}
                   >
                     <toggle.Icon aria-hidden="true" />
                     <span>{t(toggle.text)}</span>
@@ -250,6 +262,7 @@ function OpenedFile({
           visible={visible}
           refresh={refresh}
           preview={previewing ? preview : null}
+          reading={reading}
           editor={editor}
           onShowSource={() => setSource(true)}
         />
@@ -265,6 +278,7 @@ function FileContent({
   visible,
   refresh,
   preview,
+  reading,
   editor,
   onShowSource,
 }: {
@@ -275,6 +289,7 @@ function FileContent({
   refresh: number;
   /** 正在显示的预览；为空时显示源码。 */
   preview: keyof typeof PREVIEWS | null;
+  reading: ReadingPosition;
   editor: RefObject<CodeEditorHandle>;
   onShowSource(): void;
 }) {
@@ -293,7 +308,7 @@ function FileContent({
 
   // 文档预览排在过大/二进制之前：几十 MB 的 PDF 不走通用读取，否则永远到不了预览。
   if (isDocumentPreviewPath(path))
-    return <DocumentPreview key={refresh} path={path} visible={visible} />;
+    return <DocumentPreview key={refresh} path={path} visible={visible} reading={reading} />;
   if (loading && !snapshot) return <LoadingRow fill label={t("sidePanel.file.loading")} />;
   if (error)
     return (
@@ -354,6 +369,7 @@ function FileContent({
         path={path}
         format={preview}
         visible={visible}
+        reading={reading}
         onShowSource={onShowSource}
       />
     );
@@ -376,6 +392,7 @@ function FileContent({
           visible={visible}
           line={tab.line}
           revealSeq={tab.revealSeq}
+          reading={reading}
         />
       </>
     );
@@ -396,19 +413,31 @@ function TextPreview({
   path,
   format,
   visible,
+  reading,
   onShowSource,
 }: {
   file: OpenFile;
   path: string;
   format: keyof typeof PREVIEWS;
   visible: boolean;
+  reading: ReadingPosition;
   onShowSource(): void;
 }) {
-  const text = useStore(file.store, (s) => s.text ?? s.snapshot?.text ?? "");
+  const text = useStore(file.store, (s) => s.text ?? s.snapshot?.text ?? ""),
+    scroller = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => (scroller.current ? keepScroll(scroller.current, reading) : undefined), [reading]);
   if (format === "csv")
-    return <CsvPreview path={path} text={text} visible={visible} onShowSource={onShowSource} />;
+    return (
+      <CsvPreview
+        path={path}
+        text={text}
+        visible={visible}
+        reading={reading}
+        onShowSource={onShowSource}
+      />
+    );
   return (
-    <div className="min-h-0 min-w-0 flex-1 overflow-auto">
+    <div ref={scroller} className="min-h-0 min-w-0 flex-1 overflow-auto">
       <div className="px-4 py-3">
         {/* 文件内容里的 stock-card 围栏按代码块显示，不渲染行情卡片 */}
         <Markdown

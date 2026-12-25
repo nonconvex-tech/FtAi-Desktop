@@ -48,7 +48,8 @@ import { SidebarSectionTitle } from './sidebar/SidebarSectionTitle'
 import { McpAppLayer } from './chat/McpApps'
 import { BrowserLayer } from './chat/Browser'
 import { OrphanWorktrees } from './panels/Worktrees'
-import { PanelWorkspace, SplitToolbar } from './panels/PanelWorkspace'
+import { PanelWorkspace } from './panels/PanelWorkspace'
+import { SplitToolbar } from './panels/SplitToolbar'
 
 /** 常驻挂载但不可见、不可交互的保活容器：布局与滚动位置保留，返回时不重排。 */
 const KEEPALIVE_HIDDEN = 'pointer-events-none invisible absolute inset-0'
@@ -282,7 +283,7 @@ export function AppShell({ application, features, shell }: { application: ReactA
         {/* 设置只接管展示：工作区保活隐藏而不是 display:none，隐藏内容同时退出键盘导航。 */}
         <div {...(settingsOpen ? { inert: '' } : {})} className={`react-shell-workspace flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${settingsOpen ? KEEPALIVE_HIDDEN : ''}`}>
           <ImportBanner/><FtshareMigrationBanner/><FeatureSlot host={features} kind="banner" />
-          <PanelWorkspace view={workspaceView} hidden={settingsOpen}>{phase === 'starting' ? <p role="status" className="p-6 text-sm text-muted-foreground">{t('shell.starting')}</p> : <>
+          <PanelWorkspace hidden={settingsOpen}>{phase === 'starting' ? <p role="status" className="p-6 text-sm text-muted-foreground">{t('shell.starting')}</p> : <>
             {/* 主对话常驻挂载：切到定时任务、插件等一级视图时隐藏并跳过渲染，返回首页直接复用现有 DOM 与滚动状态。 */}
             <div
               className={`flex min-h-0 min-w-0 flex-col overflow-hidden ${workspaceView.key === 'chat' ? 'flex-1' : KEEPALIVE_HIDDEN}`}
