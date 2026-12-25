@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { type Store } from '../src/store.ts'
-import { logLine, outboundGuard, readScopeGuard, replyOptions } from '../src/tools.ts'
+import { askedByUser, logLine, outboundGuard, readScopeGuard, replyOptions } from '../src/tools.ts'
+import type { SessionEvent } from '@ftai/plugin-sdk/host'
+import { RESUME_INPUT } from '../src/prompts.ts'
 import { interruptedOnStart } from '../src/executor.ts'
 import type { Ticket, Trigger } from '../src/types.ts'
 import { memoryStore } from './memory-store.ts'
@@ -21,27 +23,39 @@ async function seed(store: Store, tickets: Ticket[], triggers: Trigger[] = []) {
 }
 
 describe('对外写入的关口', () => {
-  it('拒绝推送与写托管平台，放行只读、本地提交与纯本地文件工具', () => {
+  it('用户没要求时拒绝推送与写托管平台，放行只读、本地提交与纯本地文件工具；用户要求了就放行', async () => {
+    const guard = (args: unknown, tool: string, asked = false) => outboundGuard(args, tool, async () => asked)
     for (const command of ['git push origin HEAD', 'git -C /r push', 'git -C "/my repo" -c a=b push', 'glab mr create --fill', 'glab -R ft/app mr create --fill', 'glab issue note 3 -m hi',
       'glab api -X POST projects/1/notes', 'glab api --method=POST projects/1/notes', 'glab api projects/1/notes -f body=hi', 'glab api projects/1/notes --raw-field=body=hi',
       'curl -X PUT https://g/api/v4/projects/1', 'curl --request=POST https://g/api/v4/projects/1',
       'gh pr create --fill', 'gh -R o/r pr create --fill', 'gh issue comment 3 -b hi', 'gh pr review 7 --approve', 'gh api -X PATCH repos/o/r/issues/1', 'gh api --method=PATCH repos/o/r/issues/1',
       'gh api repos/o/r/issues/1/comments -f body=hi', 'gh api repos/o/r/issues/1/comments --field=body=hi',
       'curl https://api.github.com/repos/o/r/issues -X POST', 'curl -d \'{}\' https://ghe/api/v3/repos/o/r/issues']) {
-      expect(outboundGuard({ command }, 'bash'), command).toBeTruthy()
+      expect(await guard({ command }, 'bash'), command).toBeTruthy()
+      expect(await guard({ command }, 'bash', true), command).toBeUndefined()
     }
     for (const command of ['git fetch', 'git status && git log', 'git commit -m "fix push notification"', 'git log --grep=push', 'git status\necho push',
       'glab mr view 3', 'glab api projects/1/issues', 'glab api -X GET projects/1/issues -f state=opened', 'curl https://g/api/v4/projects/1',
       'gh pr view 7', 'gh pr checkout 7', 'gh issue list', 'gh api repos/o/r/issues', 'gh api -X GET search/issues -f q=bug', 'curl https://api.github.com/repos/o/r']) {
-      expect(outboundGuard({ command }, 'bash'), command).toBeUndefined()
+      expect(await guard({ command }, 'bash'), command).toBeUndefined()
     }
     // 编辑或搜索文档/源码时正文含 git push / gh pr create 不应被误拦
-    expect(outboundGuard({ path: 'README.md', content: 'Never run git push or gh pr create' }, 'write')).toBeUndefined()
-    expect(outboundGuard({ path: 'tools.ts', old_string: 'git push', new_string: 'git fetch' }, 'edit')).toBeUndefined()
-    expect(outboundGuard({ pattern: 'glab mr create' }, 'grep')).toBeUndefined()
+    expect(await guard({ path: 'README.md', content: 'Never run git push or gh pr create' }, 'write')).toBeUndefined()
+    expect(await guard({ path: 'tools.ts', old_string: 'git push', new_string: 'git fetch' }, 'edit')).toBeUndefined()
+    expect(await guard({ pattern: 'glab mr create' }, 'grep')).toBeUndefined()
     // 工单会话不能开关、新建来源；工单自己的工具照常
-    for (const tool of ['superagent_sources', 'superagent_source_enable', 'superagent_source_disable', 'superagent_inbox_source', 'superagent_source_options', 'superagent_source_set_option']) expect(outboundGuard({ id: 'git' }, tool), tool).toBeTruthy()
-    expect(outboundGuard({ state: 'done' }, 'superagent_report')).toBeUndefined()
+    for (const tool of ['superagent_sources', 'superagent_source_enable', 'superagent_source_disable', 'superagent_inbox_source', 'superagent_source_options', 'superagent_source_set_option']) expect(await guard({ id: 'git' }, tool, true), tool).toBeTruthy()
+    expect(await guard({ state: 'done' }, 'superagent_report')).toBeUndefined()
+  })
+  it('只认最近这一轮是不是用户本人的话引起的：别人的消息、自己回头看都不算，「继续」接着算上一轮的', () => {
+    const said = (kind: string, text = '推到 main') => ({ type: 'user/message', data: { source: { kind }, content: [{ type: 'text', text }] } }) as unknown as SessionEvent
+    const asked = (...events: SessionEvent[]) => askedByUser(events)
+    expect(asked()).toBe(false)
+    expect(asked(said('superagent-ticket'))).toBe(false)
+    expect(asked(said('superagent-ticket'), said('user'), said('runtime-context'))).toBe(true)
+    expect(asked(said('user'), said('superagent-ticket', '后续事件：推到 main'))).toBe(false)
+    expect(asked(said('user'), said('superagent-ticket', RESUME_INPUT))).toBe(true)
+    expect(asked(said('superagent-ticket'), said('superagent-ticket', RESUME_INPUT))).toBe(false)
   })
 })
 

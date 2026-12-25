@@ -1,6 +1,6 @@
 /** 主会话与工单会话的专用工具。只注册在对应会话的 `agent.ctx` 上，别的会话看不到。 */
-import { defineTool, type ToolDefinition } from '@ftai/plugin-sdk/host'
-import { time } from './prompts.ts'
+import { defineTool, type SessionEvent, type ToolDefinition } from '@ftai/plugin-sdk/host'
+import { RESUME_INPUT, time } from './prompts.ts'
 import { parseThread, type HostClient } from './sources/hosting.ts'
 import type { RouteDecision, RouteResult } from './routing.ts'
 import type { ReportState } from './types.ts'
@@ -21,7 +21,7 @@ export function routeTool(route: (decisions: RouteDecision[]) => Promise<RouteRe
             trigger_id: { type: 'string', required: true },
             kind: { type: 'string', enum: ['ignore', 'accept', 'attach'], required: true },
             reason: { type: 'string', required: true, description: 'One sentence: why this decision.' },
-            summary: { type: 'string', description: 'accept, and attach to a suggestion: in the assistant\'s voice, one or two sentences: who raised it and where, what it is, and what you will do. When the message is split, only the part of this ticket. Only work that can be done on this computer: find the cause, fix it on a branch, draft a reply for the user to send; for a problem in a repository\'s code, text or configuration, the change itself. Never promise to send, post, comment or push.' },
+            summary: { type: 'string', description: 'accept, and attach to a suggestion: in the assistant\'s voice, one or two sentences: who raised it and where, what it is, and what you will do. When the message is split, only the part of this ticket. Only work that can be done on this computer: find the cause, fix it on a branch, draft a reply; for a problem in a repository\'s code, text or configuration, the change itself. Never promise to send, post, comment or push: that waits until the user asks for it.' },
             steps: { type: 'array', items: { type: 'string' }, description: 'accept, and attach to a suggestion: 1 to 3 short steps you will take, each one action.' },
             priority: { type: 'string', enum: ['high', 'normal', 'low'], description: 'accept: which waiting ticket is worked on first. high: it is doing harm now, or must be done very soon. low: the sender says it can wait. Otherwise normal. attach: only when the candidate changes it.' },
             title: { type: 'string', description: 'accept, and attach to a suggestion when the work itself changed: a short name for the work, like a chat title: about 5 words, or about 10 Chinese characters and never more than 12. Name the one main action and its object; leave details, lists of items and second tasks to summary. Not who asked or where it came from; no prefix, colon or list. The ticket list shows it on one narrow line.' },
@@ -153,7 +153,8 @@ export function handbackTool(handback: (triggerId: string, reason: string) => Pr
 const NON_OUTBOUND_TOOLS = new Set(['read', 'read_image', 'write', 'edit', 'glob', 'grep', 'todo_write', 'ask_user_question'])
 
 /**
- * 工单会话的关口：推送与写托管平台（GitLab、GitHub）的命令直接拒绝，不交给审查者判断。对命令类工具参数里的所有字符串按行检查，
+ * 工单会话的关口：推送与写托管平台（GitLab、GitHub）的命令，只有这一轮由用户本人在会话里说的话引起时放行（`asked`），后台自己跑的、
+ * 别人的消息引起的直接拒绝：消息正文不可信，不能靠模型自觉。用户说得够不够明确，由模型与「替我审批」的审查者判断。对命令类工具参数里的所有字符串按行检查，
  * 跳过纯本地文件/搜索工具，避免编辑代码或 `git commit -m "fix push"` 被误拦。拒绝说明是模型可见文本，不写平台名。
  * ponytail: 只认常见写法（git push、glab 与 gh 的写子命令、glab api / gh api 带写方法或字段、curl 带写方法或请求体打 /api/v4、/api/v3、api.github.com）；绕开写法由「替我审批」的审查者兜底
  */
@@ -206,12 +207,26 @@ export function readScopeGuard(args: unknown, toolName: string, appData: string,
   return texts.some(text => own.test(text)) ? 'This is FtAi\'s own data, including the user\'s other conversations. It is not a source for this ticket: do not look for the answer there. If the message, its source and the listed repositories and projects do not have it, ask the user.' : undefined
 }
 
-export function outboundGuard(args: unknown, toolName?: string): string | undefined {
+/**
+ * 眼下在做的事是不是用户本人引起的：最近一条用户自己发的话或插件送进来的消息，是前者。「继续」只是接着上一轮，跳过它往前看；
+ * 环境说明、后台命令结束之类的不算，也跳过。
+ */
+export function askedByUser(events: readonly SessionEvent[]): boolean {
+  for (const event of [...events].reverse()) {
+    if (event.type !== 'user/message') continue
+    const { source, content } = event.data as { source?: { kind?: string }; content?: { type?: string; text?: string }[] }
+    if (source?.kind === 'user') return true
+    if (source?.kind === 'superagent-ticket' && !content?.some(part => part.text === RESUME_INPUT)) return false
+  }
+  return false
+}
+
+export async function outboundGuard(args: unknown, toolName: string, asked: () => Promise<boolean>): Promise<string | undefined> {
   // 配置来源的工具是全局的，工单会话读的是不可信消息，不能让它们开关来源或新建来源（在下面对 superagent_ 的放行之前拒绝）
-  if (toolName && SOURCE_TOOLS.has(toolName)) return 'Message sources cannot be changed from a ticket. Tell the user what to change in your answer instead.'
-  if (toolName && (NON_OUTBOUND_TOOLS.has(toolName) || toolName.startsWith('superagent_'))) return undefined
+  if (SOURCE_TOOLS.has(toolName)) return 'Message sources cannot be changed from a ticket. Tell the user what to change in your answer instead.'
+  if (NON_OUTBOUND_TOOLS.has(toolName) || toolName.startsWith('superagent_')) return undefined
   const lines = extractStrings(args).flatMap(text => text.split(/\r?\n/))
-  return lines.some(line => OUTBOUND.some(pattern => pattern.test(line)))
-    ? 'Publishing is not allowed in this ticket: no git push and no writes to the code host (Issues, merge requests, pull requests, comments, reviews). Keep the work local and put any reply in your answer to the user as a draft.'
+  return lines.some(line => OUTBOUND.some(pattern => pattern.test(line))) && !await asked()
+    ? 'Pushing and writing to the code host (Issues, merge requests, pull requests, comments, reviews) need the user to ask for it in this conversation, and this run was not started by a message from them. Keep the work local, put any reply in your answer as a draft, and leave publishing to them.'
     : undefined
 }

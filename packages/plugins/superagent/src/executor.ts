@@ -23,7 +23,7 @@ import { state, type Store } from './store.ts'
 import { addSubmoduleWorktrees, commitAll, commitSubmodules, currentBranch, isDirty, pruneWorktrees, removeSubmoduleWorktrees, removeWorktreeKeepBranch, switchBase, unmergedCommits, type SubmoduleSetup } from './git.ts'
 import { retryDelay } from './eval.ts'
 import { canRevisit, storyLines } from './revisit.ts'
-import { doneItems, gitReadTool, handbackTool, logLine, outboundGuard, readScopeGuard, replyOptions, reportTool, sourceOffGuard, switchBaseTool, type ReportInput } from './tools.ts'
+import { askedByUser, doneItems, gitReadTool, handbackTool, logLine, outboundGuard, readScopeGuard, replyOptions, reportTool, sourceOffGuard, switchBaseTool, type ReportInput } from './tools.ts'
 import type { Ticket, TicketStatus, Trigger } from './types.ts'
 import { isRunning } from './feed-on.ts'
 
@@ -290,7 +290,7 @@ export class Executor {
       // 没有仓库的工单没有 worktree，也就没有起点可换
       if (ticket.worktree) agentCtx.tools.register(switchBaseTool(base => this.switchBase(id, base)))
       // 先拦关着的来源的工具：它们多由别的插件全局注册、不受工单会话限制，按调用时的开关判断，用户中途关掉也立刻生效
-      agentCtx.tools.guard(execution => sourceOffGuard(this.deps.blockedTools(), execution.name) ?? outboundGuard(execution.arguments, execution.name) ?? readScopeGuard(execution.arguments, execution.name, this.deps.appData, homedir()), { failClosed: true })
+      agentCtx.tools.guard(async execution => sourceOffGuard(this.deps.blockedTools(), execution.name) ?? await outboundGuard(execution.arguments, execution.name, () => this.askedByUser(id)) ?? readScopeGuard(execution.arguments, execution.name, this.deps.appData, homedir()), { failClosed: true })
       agentCtx.systemPrompt.section({ name: 'superagent-ticket', order: 900, text: () => workerPrompt(this.deps.hints()) })
     }
     if (ticket.sessionId) {
@@ -306,6 +306,11 @@ export class Executor {
     await this.update(id, { sessionId: owned.agent.id, awaitingBrief: true })
     await this.home.permissionPresets.set(owned.agent.id, TICKET_PRESET).catch((error: unknown) => this.home.logger.warn(`superagent: ticket preset failed: ${String(error)}`))
     return owned
+  }
+
+  private async askedByUser(id: string): Promise<boolean> {
+    const owned = await this.agents.get(id)
+    return !!owned && askedByUser(await owned.agent.session.readEvents())
   }
 
   /**
