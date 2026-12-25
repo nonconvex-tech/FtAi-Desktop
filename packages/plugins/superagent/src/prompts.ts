@@ -168,8 +168,25 @@ function siblingLines(siblings: readonly Ticket[]): string[] {
   return siblings.length ? ['', '## Other tickets from the same messages', 'The same messages also ask for other work, which these tickets handle. Do only this ticket\'s part.', ...siblings.map(ticket => `- ${ticket.title}`)] : []
 }
 
-/** 工单会话的第一条消息。`siblings`：从同一条消息拆出的其他工单。`worktreeError`：建 worktree 失败的报错。`submodules`：工单 worktree 里各子模块挂没挂上 worktree。`places`：没有仓库的工单可以找资料的地方。 */
-export function ticketBrief(ticket: Ticket, triggers: Trigger[], worktree: Ticket['worktree'], userBranch: string | null, worktreeError: string | null = null, submodules: SubmoduleSetup[] = [], ended: readonly EndedRecord[] = [], siblings: readonly Ticket[] = [], places?: { repos: Map<string, string>; projects: Map<string, string> }): string {
+/** 开工时才知道的情况，见 {@link ticketBrief}。 */
+export interface BriefContext {
+  /** 用户这份仓库当前在哪个分支；分离 HEAD、读不到或没有仓库时为 null。 */
+  userBranch: string | null
+  /** 建 worktree 失败的报错。 */
+  worktreeError: string | null
+  /** 工单 worktree 里各子模块挂没挂上 worktree。 */
+  submodules: SubmoduleSetup[]
+  /** 前情：同一仓库或同一线程最近结束的工单。 */
+  ended: readonly EndedRecord[]
+  /** 从同一条消息拆出的其他工单。 */
+  siblings: readonly Ticket[]
+  /** 没有仓库的工单可以找资料的地方；有仓库的不给。 */
+  places: { repos: Map<string, string>; projects: Map<string, string> } | null
+}
+
+/** 工单会话的第一条消息。 */
+export function ticketBrief(ticket: Ticket, triggers: Trigger[], { userBranch, worktreeError, submodules, ended, siblings, places }: BriefContext): string {
+  const { worktree } = ticket
   // 建 worktree 失败时会话开在用户的仓库目录里：只请模型说明原因、报卡住了，不在用户的检出里干活
   const setup = worktreeError
     ? [`Creating the worktree for this ticket failed: ${worktreeError}`,

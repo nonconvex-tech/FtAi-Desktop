@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { type Store } from '../src/store.ts'
-import { askedByUser, logLine, outboundGuard, quotesUser, readScopeGuard, replyOptions, userTurn } from '../src/tools.ts'
+import { logLine, outboundGuard, quotesUser, readScopeGuard, replyOptions, userTurn } from '../src/tools.ts'
 import type { SessionEvent } from '@ftai/plugin-sdk/host'
 import { RESUME_INPUT } from '../src/prompts.ts'
-import { expired, interruptedOnStart, keepUntil } from '../src/executor.ts'
+import { expired, keepUntil } from '../src/branches.ts'
+import { interruptedOnStart } from '../src/executor.ts'
 import type { Ticket, Trigger } from '../src/types.ts'
 import { memoryStore } from './memory-store.ts'
 import { snapshot } from '../src/snapshot.ts'
@@ -49,7 +50,7 @@ describe('对外写入的关口', () => {
   })
   it('只认最近这一轮是不是用户本人的话引起的：别人的消息、自己回头看都不算，「继续」接着算上一轮的', () => {
     const said = (kind: string, text = '推到 main') => ({ type: 'user/message', data: { source: { kind }, content: [{ type: 'text', text }] } }) as unknown as SessionEvent
-    const asked = (...events: SessionEvent[]) => askedByUser(events)
+    const asked = (...events: SessionEvent[]) => userTurn(events) !== null
     expect(asked()).toBe(false)
     expect(asked(said('superagent-ticket'))).toBe(false)
     expect(asked(said('superagent-ticket'), said('user'), said('runtime-context'))).toBe(true)

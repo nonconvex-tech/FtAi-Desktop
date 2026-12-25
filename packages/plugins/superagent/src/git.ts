@@ -53,6 +53,11 @@ async function submodulePaths(repo: string): Promise<string[]> {
   return out.split('\n').map(line => line.slice(line.indexOf(' ') + 1)).filter(Boolean)
 }
 
+/** 已初始化的子模块：路径（相对仓库根）与目录。没初始化的目录里 git 会认到外层仓库，跳过。 */
+async function initializedSubmodules(repo: string): Promise<{ path: string; dir: string }[]> {
+  return (await submodulePaths(repo)).map(path => ({ path, dir: join(repo, path) })).filter(({ dir }) => existsSync(join(dir, '.git')))
+}
+
 /** 工单 worktree 里一个子模块的准备结果：`error` 为 null 时已挂好 worktree，否则是没挂上的原因（交给模型写进回复）。 */
 export interface SubmoduleSetup {
   /** 相对工单 worktree 的路径。 */
@@ -151,8 +156,7 @@ export async function unmergedCommits(repo: string, branch: string, base?: strin
  * 合进子模块就算，外层还没更新指针也算。不联网，远程按上次拉取时的样子。
  */
 export async function landedAt(repo: string, commit: string, except?: string): Promise<number | null> {
-  // 没初始化的子模块目录里 git 会认到外层仓库，跳过
-  const modules = (await submodulePaths(repo)).map(path => join(repo, path)).filter(dir => existsSync(join(dir, '.git')))
+  const modules = (await initializedSubmodules(repo)).map(({ dir }) => dir)
   for (const dir of [repo, ...modules]) {
     const at = await landedIn(dir, commit, except)
     if (at !== null) return at
@@ -186,7 +190,7 @@ const USER_BRANCHES = ['--exclude=superagent/*', '--branches']
  * ponytail: 提交时间早于 `since` 而之后才拉下来的认不出来，没提交的改动不看
  */
 export async function newCommits(repo: string, since: number, seen: readonly string[], limit: number): Promise<{ commits: LocalCommit[]; tips: string[] }> {
-  const modules = (await submodulePaths(repo)).map(path => join(repo, path)).filter(dir => existsSync(join(dir, '.git')))
+  const modules = (await initializedSubmodules(repo)).map(({ dir }) => dir)
   const commits: LocalCommit[] = [], tips: string[] = []
   for (const dir of [repo, ...modules]) {
     tips.push(...(await git(dir, ['rev-parse', ...USER_BRANCHES])).split('\n').filter(Boolean))
@@ -211,9 +215,8 @@ export async function commitDiff(dir: string, hash: string, max: number): Promis
 /** 工单结束后还在的分支：外层仓库与各子模块仓库里和工单分支同名的，`base` 是它在那个仓库里的起点（不知道时为 null）。 */
 export async function ticketBranches(repo: string, branch: string, head: string | null): Promise<{ repo: string; base: string | null }[]> {
   const found = await hasBranch(repo, branch) ? [{ repo, base: head }] : []
-  for (const path of await submodulePaths(repo)) {
-    const module = join(repo, path)
-    if (!existsSync(join(module, '.git')) || !await hasBranch(module, branch)) continue
+  for (const { path, dir: module } of await initializedSubmodules(repo)) {
+    if (!await hasBranch(module, branch)) continue
     found.push({ repo: module, base: head && await git(repo, ['rev-parse', `${head}:${path}`]).catch(() => null) })
   }
   return found
@@ -264,9 +267,7 @@ function isInside(path: string, root: string): boolean {
 async function submoduleCheckouts(repo: string, worktree: string): Promise<SubmoduleCheckout[]> {
   const root = existsSync(worktree) ? realpathSync(worktree) : null
   const found: SubmoduleCheckout[] = []
-  for (const path of await submodulePaths(repo)) {
-    const module = join(repo, path)
-    if (!existsSync(join(module, '.git'))) continue
+  for (const { path, dir: module } of await initializedSubmodules(repo)) {
     await git(module, ['worktree', 'prune'])
     if (!root) continue
     const linked = new Set<string>()

@@ -39,13 +39,13 @@ function host(turn: (tools: Map<string, Tool>, guard: Guard) => Promise<void> | 
     setup({ tools: { register: (tool: Tool) => tools.set(tool.name, tool), restrict() {}, guard: (next: Guard) => { guard = next } }, systemPrompt: { section() {} } })
     return { agent: { id, status: Promise.resolve('idle'), session: { readEvents: async () => logs[id] ?? [] }, followup: async (message: unknown) => { sent.push(JSON.stringify(message)); await turn(tools, guard) }, whenIdle: async () => {}, cancel: async () => {} }, dispose: async () => {} }
   }
-  const listeners = new Map<string, (event: unknown) => void>(), retitled: unknown[][] = []
+  const listeners = new Map<string, (event: unknown) => void>(), titles: Record<string, string> = {}
   const home = {
-    sessionLog: { retitle: async (...args: unknown[]) => { retitled.push(args); return true } },
+    sessionLog: { retitle: async (id: string, from: string, to: string) => { if ((titles[id] ?? 'T') === from) titles[id] = to; return titles[id] === to } },
     on: (name: string, listener: (event: unknown) => void) => { listeners.set(name, listener) }, logger: { warn() {} }, agents: { create: open, resume: open }, permissionPresets: { set: async () => {} }, ftaiConfiguredModels: { get: async () => null },
     sessionQuery: { readSession: async (id: string) => ({ events: logs[id] ?? [] }) }, workspaceRegistry: { archiveSession: async () => {}, unarchiveSession: async () => {} }, workingDirectory: { get: async () => '/no/such/worktree', set: async (_id: string, path: string) => { moved.push(path) } },
   } as unknown as Context
-  return { home, sent, moved, retitled, emit: (name: string, event: unknown) => listeners.get(name)?.(event), opened: () => opened }
+  return { home, sent, moved, titles, emit: (name: string, event: unknown) => listeners.get(name)?.(event), opened: () => opened }
 }
 const deps = { git: async () => null, hints: () => [], blockedTools: () => new Map<string, string>(), repos: async () => new Map<string, string>(), projects: async () => new Map<string, string>(), appData: '/data/host', reassess() {}, changed() {} }
 
@@ -232,9 +232,9 @@ describe('用户在会话里对话', () => {
 
   it('要做的事变了：事项与会话一起换标题', async () => {
     const store = await seed([ticket('a')])
-    const { home, retitled } = host(tools => tools.get('superagent_report')!.execute({ state: 'ready', title: '导出改用 Excel' }).then(() => {}))
+    const { home, titles } = host(tools => tools.get('superagent_report')!.execute({ state: 'ready', title: '导出改用 Excel' }).then(() => {}))
     await new Executor(home, store, deps).revisit('a', '')
     expect(store.table('tickets').get('a')!.title).toBe('导出改用 Excel')
-    expect(retitled).toEqual([['s-a', 'T', '导出改用 Excel']])
+    expect(titles).toEqual({ 's-a': '导出改用 Excel' })
   })
 })

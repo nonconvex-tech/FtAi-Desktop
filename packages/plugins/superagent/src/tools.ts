@@ -239,12 +239,9 @@ export function readScopeGuard(args: unknown, toolName: string, appData: string,
 }
 
 /**
- * 眼下在做的事是不是用户本人引起的：最近一条用户自己发的话或插件送进来的消息，是前者。「继续」只是接着上一轮，跳过它往前看；
- * 环境说明、后台命令结束之类的不算，也跳过。
+ * 引起眼下这件事的那一轮里用户本人发的话（一轮里可能插话，不止一条）；不是用户引起的为 null。
+ * 最近一条是用户自己发的话还是插件送进来的消息，是前者才算用户引起的。「继续」只是接着上一轮，跳过它往前看；环境说明、后台命令结束之类的不算，也跳过。
  */
-export const askedByUser = (events: readonly SessionEvent[]): boolean => userTurn(events) !== null
-
-/** 引起眼下这件事的那一轮里用户本人发的话（一轮里可能插话，不止一条）；不是用户引起的为 null，判断同 {@link askedByUser}。 */
 export function userTurn(events: readonly SessionEvent[]): string[] | null {
   let said: string[] | null = null
   for (const event of [...events].reverse()) {

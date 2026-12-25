@@ -539,7 +539,7 @@ export class Superagent extends TypertRemoteService {
       ;(await this.evaluator).tick()
     }
     if (await purgeEnded(store, Date.now())) this.changed()
-    await (await this.executor).sweepBranches(Date.now())
+    await (await this.executor).branches.sweep(Date.now())
   }
 
   /**
