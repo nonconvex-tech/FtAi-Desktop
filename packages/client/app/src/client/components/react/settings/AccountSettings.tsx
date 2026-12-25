@@ -1,20 +1,25 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useStore } from "zustand";
-import { IconLogin2, IconLogout } from "@tabler/icons-react";
+import { IconLogin2, IconLogout, IconRefresh } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useShell } from "@/composables/react/useShell";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { useInternalSsoAccountSection } from "@/lib/internal-sso-registry";
+import { settingsDetailOf } from "@/lib/shell-place";
 import { localizeVerdict } from "@/services/network-proxy.service";
 import { FTAI_ACCOUNT_MANAGEMENT_URL } from "@/services/external-link.service";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
+import { CreditRecords } from "./CreditRecords";
 import { QuotaGroup } from "./QuotaGroup";
 import { Button } from "../ui/Button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 import internalMark from "@/assets/company-mark.svg";
 import internalMarkWhite from "@/assets/company-mark-white.svg";
+
+/** 账户页的二级视图。 */
+export const ACCOUNT_DETAILS = { records: "usage-records" } as const;
 
 /**
  * 内部用户标记，就是公司标识（矢量，与授权内部服务屏的图示同一份）。brand 为彩色原版（默认）；onPrimary 为白色版，
@@ -50,12 +55,18 @@ export function AccountSettings() {
     account = useStore(app.identity, (state) => state.account),
     messages = useCoreMessages(),
     { t } = messages,
-    shell = useShell();
+    shell = useShell(),
+    detail = useStore(shell.store, settingsDetailOf),
+    [recordsRevision, setRecordsRevision] = useState(0);
   const userId = account?.user?.id,
     companyId = account?.user?.activeCompanyId;
   useEffect(() => {
     void personal.loadAccount();
   }, [personal, userId, companyId]);
+  // 登出后没有记录可看，退回账户页。
+  useEffect(() => {
+    if (detail && !userId) shell.setSettingsDetail(null);
+  }, [detail, userId, shell]);
   // 读不到状态或名单时按未连接、空名单呈现，「未知」只在数据源页区分。
   const user = account?.user,
     sso = state.sso ?? { connected: false },
@@ -69,6 +80,27 @@ export function AccountSettings() {
         },
       ]),
     );
+  const openRecords = () => shell.setSettingsDetail(ACCOUNT_DETAILS.records);
+  if (user && detail === ACCOUNT_DETAILS.records) {
+    // 换用户或公司时整块重建，上一个主体的记录不会留在页面上。
+    const key = `${userId}:${companyId}`;
+    return (
+      <SettingsPage
+        back
+        onBack={() => shell.setSettingsDetail(null)}
+        title={t("settings.usageRecords.title")}
+        description={t("settings.usageRecords.description")}
+        action={
+          <Button variant="outline" onClick={() => setRecordsRevision((revision) => revision + 1)}>
+            <IconRefresh />
+            {t("settings.usageRecords.refresh")}
+          </Button>
+        }
+      >
+        <CreditRecords key={key} revision={recordsRevision} />
+      </SettingsPage>
+    );
+  }
   return (
     <SettingsPage
       title={t("settings.account.title")}
@@ -126,7 +158,7 @@ export function AccountSettings() {
           }
         />
       </SettingsGroup>
-      {user && <QuotaGroup />}
+      {user && <QuotaGroup onOpenRecords={openRecords} />}
       {/* 企业 SSO 区块由可选的内部 SSO 插件注册提供；开源默认构建不注册，自动隐藏。 */}
       {account?.internal && SsoAccountSection && (
         <SsoAccountSection

@@ -1,6 +1,6 @@
 import { test, expect, vi } from "vitest";
 import { AiQuotaError, parseAiQuotaUsage } from "@/services/ai-quota-usage.ts";
-import { fetchAiQuotaUsage } from "@/services/ai-quota.service.ts";
+import { fetchAiQuotaUsage, fetchCreditRecords } from "@/services/ai-quota.service.ts";
 
 /** 套餐与额度由 Rust 宿主的 ftai-account 取，这里桩掉宿主协议的请求。 */
 const rustRequest = vi.hoisted(() => vi.fn());
@@ -143,6 +143,16 @@ test("响应整体形状不符时判为不可用", () => {
   assertUnavailable(null, "空响应");
   assertUnavailable([usageFixture()], "数组响应");
   assertUnavailable({ account_kind: "individual" }, "缺少 window 与 summary");
+});
+
+test("额度记录按查询条件向宿主要，失败与额度同样归类", async () => {
+  const query = { page: 1, pageSize: 20, start: "2026-11-25T16:00:00.000Z", end: "2026-12-25T06:00:00.000Z" };
+  rustRequest.mockResolvedValueOnce({ list: [], total: 0 });
+  await expect(fetchCreditRecords(query)).resolves.toEqual({ records: [], total: 0 });
+  expect(rustRequest.mock.calls.at(-1)?.slice(0, 2)).toEqual(["ftaiAccount.creditRecords", query]);
+
+  rustRequest.mockRejectedValueOnce(new RustHostError("ftai-account/signed-out", "", {}));
+  await expect(fetchCreditRecords(query)).rejects.toMatchObject({ code: "unauthorized" });
 });
 
 test("宿主的失败归成两类：未登录或令牌被拒为 unauthorized，其余为 unavailable", async () => {

@@ -41,6 +41,7 @@ export async function settingsFixture() {
       requestCount: 3,
       exhausted: false,
     })),
+    creditRecords: vi.fn(async () => ({ records: [], total: 0 })),
     plans: vi.fn(async () => ({ companies: {} })),
     sso: {
       status: vi.fn(async () => ({ connected: false })),

@@ -35,6 +35,7 @@ function fixture({ version }: { version?: Promise<string> } = {}) {
     quota: vi.fn(async () => {
       throw new Error("offline");
     }),
+    creditRecords: vi.fn(async () => ({ records: [], total: 0 })),
     plans: vi.fn(async () => ({ companies: {} })),
     sso: {
       status: vi.fn(async () => ({ connected: true })),

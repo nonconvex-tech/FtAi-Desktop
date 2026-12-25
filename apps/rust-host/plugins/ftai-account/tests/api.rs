@@ -13,7 +13,9 @@ use ftai_plugin_ftai_account::ftai_api::{
 };
 use ftai_plugin_ftai_account::http::Clients;
 use ftai_plugin_ftai_account::models::spec;
-use ftai_plugin_ftai_account::types::{FtaiCompany, FtaiSession, FtaiUser};
+use ftai_plugin_ftai_account::types::{
+    CreditDirection, CreditRecordsQuery, CreditSource, FtaiCompany, FtaiSession, FtaiUser,
+};
 use serde_json::{Map, Value, json};
 
 fn user(id: &str) -> FtaiUser {
@@ -339,6 +341,59 @@ mod ftai_api {
         let error = api.quota("token").await.unwrap_err();
         assert_eq!(error.code, "ftai-account/rejected");
         assert_eq!(error.details, Some(json!({ "message": "busy" })));
+    }
+
+    #[tokio::test]
+    async fn credit_records_send_the_filters_and_only_treat_401_as_signed_out() {
+        let page = json!({ "list": [], "total": 0 });
+        let sent = page.clone();
+        let server = Server::start(move |_| Reply::json(200, sent.clone())).await;
+        let api = FtaiApi::new(server.url.clone(), Clients::direct());
+        let query = CreditRecordsQuery {
+            direction: None,
+            source: None,
+            page: 1,
+            page_size: 20,
+            start: "2026-11-26T00:00:00+08:00".into(),
+            end: "2026-12-25T06:00:00Z".into(),
+        };
+        assert_eq!(api.credit_records("token", &query).await.unwrap(), page);
+        api.credit_records(
+            "token",
+            &CreditRecordsQuery {
+                direction: Some(CreditDirection::Expense),
+                source: Some(CreditSource::ApiKey),
+                page: 2,
+                ..query.clone()
+            },
+        )
+        .await
+        .unwrap();
+        let targets: Vec<String> = server
+            .taken()
+            .into_iter()
+            .map(|request| request.target)
+            .collect();
+        // 时区里的「+」不转义会被服务端读成空格
+        assert_eq!(
+            targets,
+            [
+                "/api/v1/usage/credits/records?p=1&page_size=20&start=2026-11-26T00%3A00%3A00%2B08%3A00&end=2026-12-25T06%3A00%3A00Z",
+                "/api/v1/usage/credits/records?p=2&page_size=20&start=2026-11-26T00%3A00%3A00%2B08%3A00&end=2026-12-25T06%3A00%3A00Z&direction=expense&source=api_key",
+            ]
+        );
+        for (status, code) in [
+            (401, "ftai-account/signed-out"),
+            (403, "ftai-account/rejected"),
+            (400, "ftai-account/rejected"),
+        ] {
+            server.respond(move |_| Reply::text(status, ""));
+            assert_eq!(
+                api.credit_records("token", &query).await.unwrap_err().code,
+                code,
+                "HTTP {status}"
+            );
+        }
     }
 
     #[tokio::test]

@@ -9,6 +9,7 @@ import { resolveDataSourceDisplay } from "@/services/data-sources.service";
 import { COMPUTER_USE_SETTINGS_ID } from "@/stores/react/settings-pages";
 import { Crumb } from "../ui/Crumb";
 import { ToolbarPath } from "../ui/Toolbar";
+import { ACCOUNT_DETAILS } from "./AccountSettings";
 import { localizedText, useFeaturePlugin } from "./FeatureDetail";
 import { PERSONALIZATION_DETAILS } from "./PersonalizationSettings";
 
@@ -37,6 +38,8 @@ export function SettingsBreadcrumbs({ label, parent }: { label: string; parent?:
   /** 子视图的名字；认不出的不显示，不把它说成别的页面。 */
   function detailLabel(id: string, detail: string): string | null {
     switch (id) {
+      case "account":
+        return detail === ACCOUNT_DETAILS.records ? t("settings.usageRecords.title") : null;
       case "general":
         return detail === "licenses" ? t("settings.licenses.title") : null;
       case "personalization":

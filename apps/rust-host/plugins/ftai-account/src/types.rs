@@ -44,6 +44,44 @@ pub struct FtaiConnection {
 /// 埋点事件的属性：只有标量（净化由界面做）。
 pub type TrackingProperties = Map<String, Value>;
 
+/// 额度记录的方向。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum CreditDirection {
+    Income,
+    Expense,
+}
+
+/// 消耗额度的渠道。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum CreditSource {
+    Platform,
+    Desktop,
+    ApiKey,
+}
+
+/// 查一页额度记录。时间范围必填：服务端的缺省范围随当前时间移动，翻页时会错位。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CreditRecordsQuery {
+    /// 缺省为两个方向都要。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub direction: Option<CreditDirection>,
+    /// 缺省为全部渠道；服务端不接受它与 `Income` 同时给。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source: Option<CreditSource>,
+    /// 从 1 开始。
+    pub page: u32,
+    pub page_size: u32,
+    /// 起点（含），RFC 3339。
+    pub start: String,
+    /// 终点（不含），RFC 3339。
+    pub end: String,
+}
+
 /// 推给界面的登录会话：不含令牌，令牌只留在宿主里。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct AccountSession {

@@ -4,7 +4,7 @@ import { onDeepLinkUrls, takePendingDeepLinks, showDeepLinkOnboardingRequired } 
 import { getInternalSso } from '@/lib/internal-sso-registry'
 import { autoMemoryService } from '@/services/auto-memory.service'
 import { personalizationService } from '@/services/personalization.service'
-import { fetchAiQuotaUsage } from '@/services/ai-quota.service'
+import { fetchAiQuotaUsage, fetchCreditRecords } from '@/services/ai-quota.service'
 import { fetchLoginSubjectSubscriptions } from '@/services/account-subscription.service'
 import { settingsPreferencesService } from '@/services/settings-preferences.service'
 import { importService } from '@/services/import.service'
@@ -136,7 +136,7 @@ export function createAppRenderer(platform: FeaturePlatform) {
           removePluginData: (name) => pluginManagerService.removePluginData(name),
           market: () => pluginManagerService.market(),
         },
-        personalSettings: { auth: authService, memory: autoMemoryService, quota: fetchAiQuotaUsage, plans: fetchLoginSubjectSubscriptions, version: () => appService.getVersion(), openExternal: openInSystemBrowser, probe: url => networkProxyService.probe(url), getSso: getInternalSso },
+        personalSettings: { auth: authService, memory: autoMemoryService, quota: fetchAiQuotaUsage, creditRecords: fetchCreditRecords, plans: fetchLoginSubjectSubscriptions, version: () => appService.getVersion(), openExternal: openInSystemBrowser, probe: url => networkProxyService.probe(url), getSso: getInternalSso },
         automations: { schedules: scheduleService, session: sessionService, tracking: trackingService },
         capabilityLinks: {
           onUrls: onDeepLinkUrls,

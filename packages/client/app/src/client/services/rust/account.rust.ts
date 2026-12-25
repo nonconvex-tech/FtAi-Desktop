@@ -4,6 +4,7 @@
  */
 import type {
   AccountState,
+  CreditRecordsQuery,
   FtaiUser,
   JsonValue,
   SignInStart,
@@ -33,6 +34,7 @@ export const ftaiAccount = {
   /** 重拉模型清单；结果经 `models.watch` 推回，拉取失败记在账号状态的 `modelsFailure` 上。 */
   refreshModels: (manual: boolean): Promise<void> => request("ftaiAccount.refreshModels", { manual }),
   quota: (signal?: AbortSignal): Promise<JsonValue> => request("ftaiAccount.quota", null, signal),
+  creditRecords: (query: CreditRecordsQuery, signal?: AbortSignal): Promise<JsonValue> => request("ftaiAccount.creditRecords", query, signal),
   subjectPlans: (signal?: AbortSignal): Promise<JsonValue> => request("ftaiAccount.subjectPlans", null, signal),
   /** 仅可参与的桌面端首次未选择时返回 null，不能把 false 当作待询问。 */
   activityEnabled: (): Promise<boolean | null> => request("ftaiAccount.activityEnabled"),
