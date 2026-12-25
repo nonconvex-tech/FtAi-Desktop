@@ -67,10 +67,10 @@ const LEFTOVER_COMMIT = 'superagent: uncommitted work when the ticket ended'
 
 /**
  * 启动时发现上次退出时还在跑的工单：记为中断。没自动续过、有会话、开着来源时自动续一次（不记汇报时间）；
- * 否则交给用户（记汇报时间，按卡住了处理），页面给「继续」。
+ * 否则（含恢复过的）交给用户（记汇报时间，按卡住了处理），页面给「继续」。
  */
 export function interruptedOnStart(ticket: Ticket, active: boolean, now: number): { auto: boolean; patch: Partial<Ticket> } {
-  const auto = !ticket.autoResumed && !!ticket.sessionId && active
+  const auto = !ticket.autoResumed && !ticket.restored && !!ticket.sessionId && active
   return { auto, patch: { status: 'blocked', interrupted: true, ...auto ? { autoResumed: true } : { reportedAt: now } } }
 }
 
@@ -315,7 +315,7 @@ export class Executor {
       if (ticket.worktree) agentCtx.tools.register(switchBaseTool(base => this.switchBase(id, base)))
       // 先拦关着的来源的工具：它们多由别的插件全局注册、不受工单会话限制，按调用时的开关判断，用户中途关掉也立刻生效
       agentCtx.tools.guard(async execution => sourceOffGuard(this.deps.blockedTools(), execution.name) ?? await outboundGuard(execution.arguments, execution.name, () => this.askedByUser(id)) ?? readScopeGuard(execution.arguments, execution.name, this.deps.appData, homedir()), { failClosed: true })
-      agentCtx.systemPrompt.section({ name: 'superagent-ticket', order: 900, text: () => workerPrompt(this.deps.hints()) })
+      agentCtx.systemPrompt.section({ name: 'superagent-ticket', order: 900, text: () => workerPrompt(this.deps.hints(), this.tickets.get(id)?.restored ? `superagent/${id}` : null) })
     }
     if (ticket.sessionId) {
       // 续上不传模型：会话建好后模型归它自己管（用户在输入框里换的一直有效），设置页的执行模型只定新会话的初始模型
@@ -343,9 +343,14 @@ export class Executor {
   /**
    * 把会话的目录对到工单的 worktree（建在项目里的会话起点是项目目录；每轮与续上时都再对一次，用户可能换过）。
    * worktree 被删了时这里失败、工单进卡住了：不让会话退回用户自己的仓库目录里干活。
+   * 恢复过的工单，原来的 worktree 结束时拆了，换回用户的项目目录：宿主不替托管 worktree 退回，不换的话这个会话每一轮都报错。
+   * 目录还在时不动，那是用户自己换的。
    */
   private async enterWorktree(ticket: Ticket, owned: OwnedAgent): Promise<void> {
-    if (!ticket.worktree) return
+    if (!ticket.worktree) {
+      if (ticket.restored && ticket.repo && !existsSync(await this.home.workingDirectory.get(owned.agent.id))) await this.home.workingDirectory.set(owned.agent.id, ticket.repo)
+      return
+    }
     if (!existsSync(ticket.worktree.path)) throw new MissingWorktree(ticket.worktree.path)
     await this.home.workingDirectory.set(owned.agent.id, ticket.worktree.path)
   }
@@ -651,14 +656,17 @@ export class Executor {
 
   /**
    * 恢复已结束的工单：回到等用户（有会话的回到「要你回答」、会话取消归档；没会话的建议回到建议），不自动开工，用户在会话里回复或点「执行」才接着做。
-   * 结束时删掉的 worktree 不恢复：工单分支还在时由执行模型按需要重新切出来。
+   * 有会话的之后当普通对话（`restored`）：不重建 worktree，会话回到用户的项目目录；那里是用户自己的检出，所以只由用户的话推动，
+   * 结束前没交付的消息也不再交付。
    */
   async restore(id: string): Promise<void> {
-    const ticket = await this.transition(id, ENDED, current => ({ status: current.sessionId ? 'waiting' : 'suggested', endedAt: null, discard: false }))
+    const ticket = await this.transition(id, ENDED, current => ({ status: current.sessionId ? 'waiting' : 'suggested', endedAt: null, discard: false, ...current.sessionId ? { restored: true, inbox: [] } : {} }))
     this.finishing.delete(id)
+    this.stalled.delete(id)
     if (ticket.sessionId) {
       await this.home.workspaceRegistry.unarchiveSession(ticket.sessionId).catch((error: unknown) => this.home.logger.warn(`superagent: unarchive ticket ${id} failed: ${String(error)}`))
-      void this.reattach(id)
+      // 等目录换好再返回：用户恢复后马上说话，会在已经没了的目录里开始
+      await this.reattach(id)
     }
   }
 

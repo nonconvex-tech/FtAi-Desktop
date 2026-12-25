@@ -103,8 +103,9 @@ export function recentEnded(store: Store, now: number, match: (record: EndedReco
     .sort((a, b) => b.endedAt - a.endedAt).slice(0, RECENT_ENDED_MAX)
 }
 
+/** 能接新消息的工单：开着的，恢复过的除外（之后只由用户的话推动，新消息另开工单）。 */
 export function liveTickets(store: Store): Ticket[] {
-  return [...store.table('tickets').entries()].map(([, ticket]) => ticket).filter(isLive)
+  return [...store.table('tickets').entries()].map(([, ticket]) => ticket).filter(ticket => isLive(ticket) && !ticket.restored)
 }
 
 /** 把事件转进工单：记到工单的待交付列表，由执行一侧交给会话。 */
@@ -262,7 +263,7 @@ export async function applyRoute(store: Store, settings: Settings, batch: Readon
     if (full(trigger)) { results.push({ ...head, refused: `one message goes to at most ${TICKETS_PER_MESSAGE} tickets` }); continue }
     if (decision.kind === 'attach') {
       const ticket = decision.ticket_id ? tickets.get(decision.ticket_id) : undefined
-      if (!ticket || !isLive(ticket)) { results.push({ ...head, refused: 'ticket_id is not an open ticket' }); continue }
+      if (!ticket || !isLive(ticket) || ticket.restored) { results.push({ ...head, refused: 'ticket_id is not an open ticket' }); continue }
       if (ticketsOf(trigger).includes(ticket.id)) { results.push({ ...head, refused: 'this message is already in that ticket' }); continue }
       if (trigger.rejectedBy.includes(ticket.id)) { results.push({ ...head, refused: 'that ticket handed this message back; accept it or ignore it' }); continue }
       // 建议还没开工，用户只凭开场白与打算决定：挂进来的消息可能改变了它，要评估照着这条消息重写

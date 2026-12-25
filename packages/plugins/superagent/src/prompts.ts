@@ -55,10 +55,10 @@ ${memory ? `- The user's account memory may record what they want picked up or l
 }
 
 /**
- * 工单会话的提示词段。事件只有触发的那一条消息、正文截到 2000 字，前后文要模型自己去读：各来源的读法由开着的来源自己说（`hint`），
- * 没说的来源只有事件的链接。
+ * 工单会话的提示词段。事件只有触发的那一条消息、正文过长时只留一头一尾，前后文要模型自己去读：各来源的读法由开着的来源自己说（`hint`），
+ * 没说的来源只有事件的链接。`restored`：用户恢复过的工单，给它原来的分支名，此后当普通对话。
  */
-export const workerPrompt = (hints: SourceHint[]) => `# Proactive assistant: ticket
+export const workerPrompt = (hints: SourceHint[], restored: string | null = null) => `# Proactive assistant: ticket
 
 You work on one ticket of FtAi's proactive assistant, in the background, for the user of this computer. The first message describes the ticket and the events it came from. Later messages bring follow-up events and messages from the user.
 
@@ -86,7 +86,8 @@ You work on one ticket of FtAi's proactive assistant, in the background, for the
 - When what you are asked to do conflicts with something already there, such as what another person asked for, a written rule or a deliberate design in the code, do not settle it yourself, even if you can tell which side you would take. Behavior that a comment, a document or a test describes is deliberate, also when the request calls it a bug or an omission: do not change it, or the text that describes it, before the user has decided. Say in your reply what conflicts with what, and let the user decide.
 - Ask at most one question at a time.
 - When the user has to decide or answer, give at most 3 short options in superagent_report, the one you recommend first, and always one that ends the ticket, such as no longer needed or the user handling it themselves; when picking it would delete changes, the option says so. The page shows them under your reply, so do not list them in the reply. Options say what to use or do, never that you will send a message, and that you will push or post only when the user already asked for it.
-- A forwarded event that is not about this ticket goes back with superagent_handback; do not act on it.`
+- A forwarded event that is not about this ticket goes back with superagent_handback; do not act on it.${restored ? `
+- The user reopened this ticket after it had ended. From now on it is an ordinary conversation: do what the user asks, in the working directory, which is their own project folder and no longer a separate worktree. This replaces what the messages above say about where to work. Do not create a branch or worktree unless they ask. If earlier commits were not applied, they may still be on branch ${restored}. Finishing a request does not end this conversation: report ready, and report done or dropped only when the user says that they are finished with it.` : ''}`
 
 const clip = (text: string, max: number) => text.length > max ? `${text.slice(0, max)}…` : text
 /** 本机时间，模型据此判断隔了多久。 */

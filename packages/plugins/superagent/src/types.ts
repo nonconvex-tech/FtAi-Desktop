@@ -171,6 +171,8 @@ export interface Ticket {
   sessionId: string | null
   /** 工单的 worktree。`base` 是起点（默认分支，或执行时模型换的），`head` 是起点那一刻的提交，用来判断开工了没有；旧记录没有这两项。 */
   worktree: { path: string; branch: string; base?: string; head?: string } | null
+  /** 结束后又被用户恢复过：之后当普通对话，只由用户的话推动，不再转来新消息、不自己回头推进，在用户的项目目录里干活。 */
+  restored?: boolean
   /** 用户看过提示、确认结束时连没应用的改动一起删。恢复时清掉。 */
   discard?: boolean
   /** 最近一次交回状态的时间（含插件自己记的失败、受阻）：列表按它排序。 */

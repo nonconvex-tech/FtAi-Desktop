@@ -140,7 +140,7 @@ describe('启动时上次还在跑的工单', () => {
   it('自动续一次；续过的、没有会话的、暂停时不自动续，交给用户并记汇报时间', () => {
     const running = ticket('t1', { status: 'running', sessionId: 's1' })
     expect(interruptedOnStart(running, true, 9)).toEqual({ auto: true, patch: { status: 'blocked', interrupted: true, autoResumed: true } })
-    for (const [item, active] of [[{ ...running, autoResumed: true }, true], [{ ...running, sessionId: null }, true], [running, false]] as const) {
+    for (const [item, active] of [[{ ...running, autoResumed: true }, true], [{ ...running, sessionId: null }, true], [{ ...running, restored: true }, true], [running, false]] as const) {
       expect(interruptedOnStart(item, active, 9)).toEqual({ auto: false, patch: { status: 'blocked', interrupted: true, reportedAt: 9 } })
     }
   })

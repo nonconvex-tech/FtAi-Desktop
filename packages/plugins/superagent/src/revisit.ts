@@ -36,7 +36,7 @@ const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Dat
 
 /** 能回头看的工单：在等用户、有会话。上一轮是被停下的（页面给「继续」）不算：那是用户停的，或已经自动续过。 */
 export const canRevisit = (ticket: Ticket) =>
-  (ticket.status === 'waiting' || ticket.status === 'ready' || ticket.status === 'blocked') && !!ticket.sessionId && !ticket.interrupted
+  (ticket.status === 'waiting' || ticket.status === 'ready' || ticket.status === 'blocked') && !!ticket.sessionId && !ticket.interrupted && !ticket.restored
 
 /** 这次能挑的：今天还没回去过，也没有连着几次白跑。没有新进展的回访不动 `updatedAt`，所以晚于它的那几次就是白跑的次数。 */
 export const dueRevisit = (ticket: Ticket, now: number) => canRevisit(ticket)

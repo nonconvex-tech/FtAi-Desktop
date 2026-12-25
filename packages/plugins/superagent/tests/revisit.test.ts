@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { SessionEvent } from '@ftai/plugin-sdk/host'
 import { Executor } from '../src/executor.ts'
 import { canRevisit, dueRevisit, Revisitor, storyLines } from '../src/revisit.ts'
+import { liveTickets } from '../src/routing.ts'
 import { patchState, state, type Store } from '../src/store.ts'
 import type { Ticket } from '../src/types.ts'
 import { memoryStore } from './memory-store.ts'
@@ -28,6 +29,7 @@ type Guard = (execution: { name: string; arguments: unknown }) => unknown
 /** 宿主里开会话的那几个服务：`turn` 是模型这一轮做的事。 */
 function host(turn: (tools: Map<string, Tool>, guard: Guard) => Promise<void> | void, logs: Record<string, SessionEvent[]> = {}) {
   let opened = 0
+  const moved: string[] = []
   const sent: string[] = []
   const open = async ({ resumeSessionId, setup }: { resumeSessionId?: string; setup(ctx: unknown): void }) => {
     opened++
@@ -41,9 +43,9 @@ function host(turn: (tools: Map<string, Tool>, guard: Guard) => Promise<void> | 
   const home = {
     sessionLog: { retitle: async (...args: unknown[]) => { retitled.push(args); return true } },
     on: (name: string, listener: (event: unknown) => void) => { listeners.set(name, listener) }, logger: { warn() {} }, agents: { create: open, resume: open }, permissionPresets: { set: async () => {} }, ftaiConfiguredModels: { get: async () => null },
-    sessionQuery: { readSession: async (id: string) => ({ events: logs[id] ?? [] }) }, workspaceRegistry: { archiveSession: async () => {} },
+    sessionQuery: { readSession: async (id: string) => ({ events: logs[id] ?? [] }) }, workspaceRegistry: { archiveSession: async () => {}, unarchiveSession: async () => {} }, workingDirectory: { get: async () => '/no/such/worktree', set: async (_id: string, path: string) => { moved.push(path) } },
   } as unknown as Context
-  return { home, sent, retitled, emit: (name: string, event: unknown) => listeners.get(name)?.(event), opened: () => opened }
+  return { home, sent, moved, retitled, emit: (name: string, event: unknown) => listeners.get(name)?.(event), opened: () => opened }
 }
 const deps = { git: async () => null, hints: () => [], blockedTools: () => new Map<string, string>(), repos: async () => new Map<string, string>(), projects: async () => new Map<string, string>(), appData: '/data/host', reassess() {}, changed() {} }
 
@@ -68,6 +70,7 @@ describe('哪些工单能回头看', () => {
     for (const status of ['suggested', 'queued', 'running', 'done', 'dropped', 'dismissed'] as const) expect(canRevisit(ticket('a', { status })), status).toBe(false)
     expect(canRevisit(ticket('a', { sessionId: null }))).toBe(false)
     expect(canRevisit(ticket('a', { interrupted: true }))).toBe(false)
+    expect(canRevisit(ticket('a', { restored: true }))).toBe(false)
   })
 })
 
@@ -196,6 +199,21 @@ describe('回到工单', () => {
     const store = await seed([ticket('a', { status: 'running' })]), { home, opened } = host(() => {})
     await new Executor(home, store, deps).revisit('a', '')
     expect(opened()).toBe(0)
+  })
+})
+
+describe('恢复已结束的工单', () => {
+  it('之后当普通对话：没交付的消息不再交付，也不再接新消息；没开过会话的建议照旧', async () => {
+    const store = await seed([ticket('a', { status: 'done', endedAt: 1, inbox: ['m'], repo: '/code/app' }), ticket('b', { status: 'dismissed', endedAt: 1, sessionId: null })]), { home, sent, moved } = host(() => {})
+    const executor = new Executor(home, store, deps)
+    await executor.restore('a')
+    await executor.restore('b')
+    expect(store.table('tickets').get('a')).toMatchObject({ status: 'waiting', restored: true, inbox: [] })
+    expect(store.table('tickets').get('b')).toMatchObject({ status: 'suggested' })
+    expect(liveTickets(store).map(item => item.id)).toEqual(['b'])
+    expect(sent).toEqual([])
+    // worktree 没了，回到用户的项目目录
+    expect(moved).toEqual(['/code/app'])
   })
 })
 
