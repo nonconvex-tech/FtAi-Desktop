@@ -68,6 +68,15 @@ export async function deleteTicket(store: Store, id: string): Promise<void> {
   await tickets.delete(id)
 }
 
+/** 关着的来源里排队的、等用户决定回看的消息一律作废：再打开时只看打开之后的，不补评。最后一个来源关掉时也一样。 */
+export async function dropClosed(store: Store): Promise<void> {
+  const triggers = store.table('triggers')
+  const { settings } = state(store)
+  for (const [id, trigger] of triggers.entries()) {
+    if ((trigger.status === 'pending' || trigger.status === 'held') && !isFeedOn(settings, trigger.source)) await triggers.put(id, { ...trigger, status: 'discarded' })
+  }
+}
+
 /** 结束记录保留多久（产品约定 90 天）。 */
 export const RECORD_KEEP_MS = 90 * 24 * 60 * 60 * 1000
 /** 前情最多附几件。 */
@@ -118,19 +127,14 @@ export async function attach(store: Store, trigger: Trigger, ticketId: string, n
  * 有高优先级事件的线程先评估，按其中最早一条高优先级事件的时间排；其余线程按最早一条事件的时间排。
  * 这样私聊、@我不会被群聊的积压挡住；主会话只有一个，一批一个线程，它看到的上下文也更清楚。
  * 不设每日上限：主会话一次只跑一批、积压的并进下一批，调用次数随时间而不随消息条数增长。
- * 来源已在设置里关掉的待评估事件（关之前读进来的）先记为无需处理：关掉的来源不再评估、不再转进工单，重新打开也不补评这些旧事件。
+ * 来源已在设置里关掉的待评估事件（关之前读进来的）先作废（{@link dropClosed}）。
  */
 export async function admit(store: Store, now: number, limit = Infinity): Promise<Trigger[]> {
   const triggers = store.table('triggers')
-  const { settings } = state(store)
+  await dropClosed(store)
   if (!isRunning(state(store))) return []
-  const pending: Trigger[] = []
-  for (const [, trigger] of triggers.entries()) {
-    if (trigger.status !== 'pending') continue
-    if (!isFeedOn(settings, trigger.source)) await triggers.put(trigger.id, { ...trigger, status: 'ignored' })
-    else if ((trigger.retryAt ?? 0) <= now) pending.push(trigger)
-  }
-  pending.sort((a, b) => a.at - b.at)
+  const pending = [...triggers.entries()].map(([, trigger]) => trigger).filter(trigger => trigger.status === 'pending' && (trigger.retryAt ?? 0) <= now)
+    .sort((a, b) => a.at - b.at)
   let tickets = liveTickets(store)
   // 线程 → 候选（按时间先后，pending 已排序）
   const threads = new Map<string, Trigger[]>()
@@ -242,15 +246,10 @@ export async function applyRoute(store: Store, settings: Settings, batch: Readon
     const trigger = open(decision.trigger_id)
     if (!decision.trigger_id) { results.push({ ...head, refused: 'trigger_id is missing' }); continue }
     if (!trigger) { results.push({ ...head, refused: 'not a candidate of this batch, or already ignored' }); continue }
-    // 来源全关（暂停）与单独关闭来源不同：保留未决事件，重新开启后再评估。
-    if (!isRunning({ settings, knownFeeds: state(store).knownFeeds }) || !isRunning(state(store))) {
-      results.push({ ...head, refused: 'paused' })
-      continue
-    }
-    // 评估这一批时用户关掉了它的来源：不再开工单、不再转进工单，直接记为忽略
-    if (!isFeedOn(settings, trigger.source)) {
-      if (trigger.status === 'evaluating') await triggers.put(trigger.id, { ...trigger, status: 'ignored' })
-      results.push({ ...head, refused: 'its source was turned off; it is ignored' })
+    // 评估这一批时用户关掉了它的来源（含关掉最后一个）：不再开工单、不再转进工单，直接作废
+    if (!isFeedOn(settings, trigger.source) || !isFeedOn(state(store).settings, trigger.source)) {
+      if (trigger.status === 'evaluating') await triggers.put(trigger.id, { ...trigger, status: 'discarded' })
+      results.push({ ...head, refused: 'its source was turned off; it is dropped' })
       continue
     }
     const reason = decision.reason?.trim() || ''
@@ -287,9 +286,9 @@ export async function applyRoute(store: Store, settings: Settings, batch: Readon
     const members = [trigger, ...[...new Set(decision.also_trigger_ids ?? [])].filter(id => id !== trigger.id).map(open)
       .filter((item): item is Trigger => item !== undefined && !full(item) && isFeedOn(settings, item.source))]
     const repo = decision.repo ?? await repoOfThread(repos, trigger.thread)
-    // 解析仓库会让出执行权，落单前再确认还开着来源。
-    if (!isRunning(state(store))) {
-      results.push({ ...head, refused: 'paused' })
+    // 解析仓库会让出执行权，落单前再确认来源还开着
+    if (!isFeedOn(state(store).settings, trigger.source)) {
+      results.push({ ...head, refused: 'its source was turned off; it is dropped' })
       continue
     }
     const id = newTicketId(now)

@@ -230,7 +230,7 @@ describe('来源开关', () => {
     feeds.add({ id: 'chat', name: 'Chat', threadIsTask: false, poll, since: at => at / 1000 })
     feeds.add({ id: 'mail', name: 'Mail', threadIsTask: false, poll: plain })
     await Promise.all([feeds.poll('chat'), feeds.poll('mail')])
-    await feeds.rewind(5000)
+    await feeds.rewind(5000, ['chat', 'mail'])
     await Promise.all([feeds.poll('chat'), feeds.poll('mail')])
     expect(poll).toHaveBeenLastCalledWith(5, expect.any(AbortSignal), {})
     expect(plain).toHaveBeenLastCalledWith(7, expect.any(AbortSignal), {})

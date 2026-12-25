@@ -4,7 +4,7 @@ import { isLive } from './routing.ts'
 import { parseThread } from './sources/hosting.ts'
 import { state, type Store } from './store.ts'
 import type { FeedView, GitHostView, Snapshot, TicketView, TokenRequest } from './types.ts'
-import { isRunning } from './feed-on.ts'
+import { CATCH_UP_MS, isRunning } from './feed-on.ts'
 
 /** 已结束的工单在页面上最多带几个。 */
 const ENDED_SHOWN = 50
@@ -32,7 +32,7 @@ export function snapshot(store: Store, hosts: GitHostView[], feeds: FeedView[], 
     } : null
     return { ...ticket, origin: head ? { source: head.source, author: head.author, title: head.title, at: head.at, url: head.url, kind: head.kind, text: head.text.slice(0, ORIGIN_TEXT_MAX), git } : null }
   })
-  const current = state(store), { settings, lookbackOffer } = current
+  const current = state(store), { settings, lookback } = current
   // 首页日志：今天评估过的消息（按事件时间；还在等、作废的不算）与新开的工单
   const today = startOfDay(now)
   let read = 0
@@ -44,6 +44,6 @@ export function snapshot(store: Store, hosts: GitHostView[], feeds: FeedView[], 
   }
   const picked = all.filter(ticket => ticket.createdAt >= today).length
   return { tickets, ...tokenRequests.length ? { tokenRequests } : {},
-    setup: { repos: settings.repos.map(repo => basename(repo.path)), hosts, mode: settings.mode, feeds, settings, running: isRunning(current), today: { read, lastAt, picked }, lookback: lookbackOffer },
+    setup: { repos: settings.repos.map(repo => basename(repo.path)), hosts, mode: settings.mode, feeds, settings, running: isRunning(current), today: { read, lastAt, picked }, lookback: !lookback ? null : lookback.feeds?.length || (lookback.heldBefore ?? 0) - lookback.since >= CATCH_UP_MS ? 'day' : 'closed' },
   }
 }

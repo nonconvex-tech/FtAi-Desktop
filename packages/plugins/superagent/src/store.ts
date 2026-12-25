@@ -29,10 +29,12 @@ export interface State {
    * null 是还没记过：没勾过仓库的（新用户）把现有的全勾上；勾过的（旧数据）只把现有的记下、不改他的选择。
    */
   knownRepos: string[] | null
-  /** 开着来源时最近一次读来源的时间（毫秒）；从没读过为 null。打开第一个来源时据它判断要不要问回看。 */
+  /** 来源 id → 只收这一刻之后的消息：打开来源时记下，关着期间的不补；回看、跳过时随之改。升级前就开着的没有，照旧全收。 */
+  readFrom: Record<string, number>
+  /** 开着来源时最近一次读来源的时间（毫秒）；从没读过为 null（第一次使用）。启动时据它算应用关了多久。 */
   lastPollAt: number | null
-  /** 首页要不要问回看最近 24 小时，见 `SetupView.lookback`。 */
-  lookbackOffer: boolean
+  /** 首页在问的回看，见 {@link Lookback}；没在问时为 null。 */
+  lookback: Lookback | null
   /** 上次回头看等着用户的工单的时间（`revisit.ts`，一天最多一次）；从没看过为 null。 */
   revisitedAt: number | null
   /**
@@ -41,13 +43,23 @@ export interface State {
   endedRecords: EndedRecord[]
 }
 
+/** 等用户决定的回看。两种可以同时有：第一次使用的卡片还没点，应用又关了一段时间。 */
+export interface Lookback {
+  /** 要回看的这一段从什么时候开始，决定卡片写「最近 24 小时」还是「应用关闭期间」。 */
+  since: number
+  /** 应用关闭后重新打开的时间：这之前发生的消息先存成 `held`，不评估。 */
+  heldBefore?: number
+  /** 第一次使用时打开的来源：回看时把它们的游标退回 24 小时前。 */
+  feeds?: string[]
+}
+
 // ponytail: 记录只校验是对象，不逐字段校验；字段变了再加版本与迁移
 const record = <T>(): RecordSchema<T> => ({
   parse: value => value as T,
   safeParse: value => ({ success: typeof value === 'object' && value !== null }),
 })
 
-const INITIAL: State = { settings: DEFAULT_SETTINGS, cursors: {}, knownFeeds: {}, mainSessionId: null, locale: null, platforms: {}, approvedCommands: {}, feedsOnAt: {}, knownRepos: null, lastPollAt: null, lookbackOffer: false, revisitedAt: null, endedRecords: [] }
+const INITIAL: State = { settings: DEFAULT_SETTINGS, cursors: {}, knownFeeds: {}, mainSessionId: null, locale: null, platforms: {}, approvedCommands: {}, feedsOnAt: {}, knownRepos: null, readFrom: {}, lastPollAt: null, lookback: null, revisitedAt: null, endedRecords: [] }
 
 export const DOMAIN = defineDomain({
   name: 'superagent',

@@ -22,7 +22,7 @@ export interface HostPort {
   ticketAction(id: string, action: TicketAction): Promise<void>
   /** 回复选项点选并确认：当作用户发了这一条。 */
   ticketAnswer(id: string, index: number): Promise<void>
-  /** 首页回看卡片的两个按钮：`go` 时回读最近 24 小时。 */
+  /** 首页回看卡片的两个按钮：`go` 时回看，否则跳过。 */
   lookback(go: boolean): Promise<void>
   /** 来源一个选项的候选；失败时抛 {@link RemoteFailure}。 */
   feedChoices(feed: string, key: string): Promise<FeedChoice[]>

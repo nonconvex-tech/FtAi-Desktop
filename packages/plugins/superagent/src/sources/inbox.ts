@@ -79,7 +79,8 @@ export function inboxFeed(dir: string, warn: (line: string) => void, now: () => 
           if (!raw.trim()) return
           let event: FeedEvent | null = null
           try { event = inboxEvent(JSON.parse(raw)) } catch { /* 坏行 */ }
-          if (event) events.push(event)
+          // 没写时间的按文件放进来的时间（移动也会更新 ctime）：来源关着、应用关着时放进来的才认得出
+          if (event) events.push({ at: info.ctimeMs, ...event })
           else warn(`superagent: inbox ${name}:${index + 1} is not a valid message, skipped`)
         })
         // 移入时间写进文件名：rename 不改修改时间，按它清理会把刚移入的旧文件当成过期的

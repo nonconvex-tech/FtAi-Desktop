@@ -21,7 +21,7 @@ import { patchState, state, type Store } from './store.ts'
 import { gitReadTool, routeTool, sourceOffGuard } from './tools.ts'
 import { agentOptions, modelOf } from './models.ts'
 import type { ModelChoice, Trigger } from './types.ts'
-import { CATCH_UP_MS, isRunning } from './feed-on.ts'
+import { CATCH_UP_MS, isFeedOn, isRunning } from './feed-on.ts'
 
 export const EVAL_TIMEOUT_MS = 120_000
 /** 模型正常答完却没给去向，最多问几次。 */
@@ -99,7 +99,7 @@ export class Evaluator {
     if ([...this.store.table('triggers').entries()].some(([, trigger]) => trigger.status === 'pending' && (trigger.retryAt ?? 0) <= now)) this.kick()
   }
 
-  /** 暂停时撤销本批的路由资格。迟到的结果不落单，未决事件留到重新开启，不计次。 */
+  /** 来源全关掉时撤销本批的路由资格：迟到的结果不落单。 */
   pause(): void {
     this.again = false
     if (!this.batch.size) return
@@ -172,12 +172,13 @@ export class Evaluator {
     }
     const interrupted = paused()
     this.batch = new Set()
+    const { settings } = state(this.store)
     const now = Date.now()
     for (const trigger of candidates) {
       const current = triggers.get(trigger.id)
       if (current?.status !== 'evaluating') continue
-      // 被打断的（应用退出、来源全关）不计次
-      const next: Trigger = interrupted ? { ...current, status: 'pending' } : unrouted(current, outcome, now)
+      // 被打断的（应用退出、来源全关又打开）不计次；来源关掉了的作废
+      const next: Trigger = !isFeedOn(settings, current.source) ? { ...current, status: 'discarded' } : interrupted ? { ...current, status: 'pending' } : unrouted(current, outcome, now)
       // 不写正文：日志只给排查用的 id 与线程，原消息去存储里按 id 查
       if (next.status !== 'pending') this.home.logger.warn(`superagent: trigger ${trigger.id} (${trigger.thread}) got no route (${outcome}); ${next.status}`)
       await triggers.put(trigger.id, next)

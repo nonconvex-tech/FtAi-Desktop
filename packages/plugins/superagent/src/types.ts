@@ -73,10 +73,11 @@ export interface DefaultModels { assess: ModelOption | null; execute: ModelOptio
 export type SourceKind = string
 
 /**
- * 事件（Trigger）的状态：`pending` 等评估；`evaluating` 在主会话里；`ignored` 评估为忽略（含模型看过却连续 3 批没给去向的），或来源在设置里关掉了（关之前读进来、还没评估的）；`routed` 开了工单或转给了工单；
- * `discarded` 没评估就作废（连续失败超过 24 小时），不算进「已读取」。
+ * 事件（Trigger）的状态：`pending` 等评估；`evaluating` 在主会话里；`ignored` 评估为忽略（含模型看过却连续 3 批没给去向的）；`routed` 开了工单或转给了工单；
+ * `held` 应用关着时发生的，等用户在首页选「回看」或「跳过」；`discarded` 没评估就作废（来源关掉了、用户跳过了，或连续失败超过 24 小时），
+ * 不算进「已读取」。
  */
-export type TriggerStatus = 'pending' | 'evaluating' | 'ignored' | 'routed' | 'discarded'
+export type TriggerStatus = 'pending' | 'evaluating' | 'ignored' | 'routed' | 'held' | 'discarded'
 
 /** 一条消息来源的事件：一条 GitLab To-Do、一条 Issue / MR 的新评论、收件箱的一行，或注册的来源给的一条。 */
 export interface Trigger {
@@ -242,8 +243,8 @@ export interface SetupView {
   running: boolean
   /** 今天（本机时区）评估过的消息条数、其中最近一条的时间与新开的工单数，给首页的日志。 */
   today: { read: number; lastAt: number | null; picked: number }
-  /** 要不要问用户回看最近 24 小时：打开第一个来源时（或开着来源启动时）已有 24 小时以上没读过来源；用户点了任一按钮后不再问。 */
-  lookback: boolean
+  /** 要不要问用户回看：`day` 是最近 24 小时（第一次使用，或关了 24 小时以上），`closed` 是应用关闭期间；null 不问。点了任一按钮后不再问。 */
+  lookback: 'day' | 'closed' | null
 }
 
 /** 设置页的文案：中英两份（同 SDK 的 `LocalizedText`）。 */

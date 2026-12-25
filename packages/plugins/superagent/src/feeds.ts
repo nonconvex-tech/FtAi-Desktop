@@ -2,7 +2,8 @@
  * 消息来源的调度：内置的（Git、收件箱）与其他插件经 `ctx.messageFeeds` 注册的都是 `MessageFeed`，走同一条路。
  *
  * - 来源没设过时一律关着（`isFeedOn`），用户看得到的来源一个都没开时（`isRunning`）一个也不读。每 60 秒（`FEED_POLL_MS`）给每个开着的来源（`isFeedOn`）跑一轮 `poll`；同一个来源同时只跑一轮，上一轮没完时跳过。
- *   加入时与用户打开开关时立刻跑一轮；关着的来源不调用，游标留着，打开后接着读（内置来源最多补 24 小时）。
+ *   加入时与用户打开开关时立刻跑一轮；关着的来源不调用。打开时游标清掉、从那一刻读起（`readFrom`），关着期间的消息不补。
+ * - 应用关了一段时间再打开、首页在问回看时，关闭期间发生的消息照常读进来，但存成 `held` 等用户决定（见 `Lookback`）。
  * - 游标按来源 id 存在全局槽的 `cursors` 里，原样交回下一轮；先写事件、再推游标，抛错时游标不动。来源撤销后游标留着，再注册时接着读。
  * - 别的插件经 `ctx.messageFeeds.register` 注册（{@link MessageFeeds}），与内置的同等对待，只是不能用内置来源的 id。
  *   注册过的记在 `knownFeeds`（含声明的工具）：提供它的插件关掉后设置页照样列出，提示先打开那个插件。
@@ -152,6 +153,11 @@ export class Feeds {
     this.onChange()
   }
 
+  /** 开着的来源里能从指定时间读起的（给了 `since`）。 */
+  rewindable(settings: Settings): string[] {
+    return this.enabled(settings).filter(entry => entry.feed.since).map(entry => entry.feed.id)
+  }
+
   has(id: string): boolean {
     return this.entries.has(id)
   }
@@ -216,18 +222,21 @@ export class Feeds {
   }
 
   /**
-   * 回看：开着、给了 `since` 的来源把游标换成从 `at` 读起，再各跑一轮。没给 `since` 的（收件箱）不动。
+   * 回看：`ids` 里开着、给了 `since` 的来源把游标换成从 `at` 读起，再各跑一轮。没给 `since` 的（收件箱）不动。
    * 先等在跑的一轮跑完，换完游标后的这一轮才会马上起；等的时候定时器又起的一轮发现游标被换过就不写回自己的（见 `round`）。
    */
-  async rewind(at: number): Promise<void> {
+  async rewind(at: number, ids: readonly string[]): Promise<void> {
     const store = await this.store
     const cursors: Record<string, unknown> = {}
     for (const [id, entry] of this.entries) {
-      if (!entry.feed.since || !isFeedOn(state(store).settings, id)) continue
+      if (!ids.includes(id) || !entry.feed.since || !isFeedOn(state(store).settings, id)) continue
       await entry.running
       try { cursors[id] = entry.feed.since(at) } catch (error) { this.home.logger.warn(`superagent: feed ${id} since failed: ${String(error)}`) }
     }
-    if (Object.keys(cursors).length) await patchState(store, current => ({ cursors: { ...current.cursors, ...cursors } }))
+    if (Object.keys(cursors).length) {
+      const from = Object.fromEntries(Object.keys(cursors).map(id => [id, at]))
+      await patchState(store, current => ({ cursors: { ...current.cursors, ...cursors }, readFrom: { ...current.readFrom, ...from } }))
+    }
     this.tick()
   }
 
@@ -284,11 +293,16 @@ export class Feeds {
     this.onChange()
   }
 
-  /** 写进存储里还没有的事件，交给 `onNew`。同一批里的重复（GitLab 两路读到同一条评论）也只算一次。 */
+  /**
+   * 写进存储里还没有的事件，交给 `onNew`。同一批里的重复（GitLab 两路读到同一条评论）也只算一次。
+   * 所有来源在这里按同一条规则取舍：读的时候来源关掉了的、发生在 `readFrom` 之前的不要；在问回看时，应用关闭期间的存成 `held`。
+   */
   private async ingest(store: Store, triggers: Trigger[]): Promise<void> {
     const table = store.table('triggers')
-    const fresh = [...new Map(triggers.map(trigger => [trigger.id, trigger])).values()].filter(trigger => table.get(trigger.id) === undefined)
-    for (const trigger of fresh) await table.put(trigger.id, trigger)
+    const { settings, readFrom, lookback } = state(store)
+    const fresh = [...new Map(triggers.map(trigger => [trigger.id, trigger])).values()]
+      .filter(trigger => isFeedOn(settings, trigger.source) && trigger.at >= (readFrom[trigger.source] ?? 0) && table.get(trigger.id) === undefined)
+    for (const trigger of fresh) await table.put(trigger.id, trigger.at < (lookback?.heldBefore ?? 0) ? { ...trigger, status: 'held' } : trigger)
     if (fresh.length) this.onNew(fresh)
   }
 

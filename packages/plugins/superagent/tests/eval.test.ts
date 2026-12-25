@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { GIVE_UP_MS, unrouted } from '../src/eval.ts'
 import { batchInput } from '../src/prompts.ts'
-import { admit, applyRoute, byPriority, deleteTicket, ENDED_KEEP_MS, purgeEnded, RECENT_ENDED_MAX, recentEnded, RECORD_KEEP_MS, type RouteDecision, siblingTickets } from '../src/routing.ts'
+import { admit, applyRoute, byPriority, deleteTicket, dropClosed, ENDED_KEEP_MS, purgeEnded, siblingTickets, type RouteDecision, RECENT_ENDED_MAX, RECORD_KEEP_MS, recentEnded } from '../src/routing.ts'
 import { DEFAULT_SETTINGS } from '../src/settings.ts'
 import { patchState, state, type Store } from '../src/store.ts'
 import type { Ticket, Trigger } from '../src/types.ts'
@@ -19,7 +19,7 @@ const ticket = (id: string, extra: Partial<Ticket> = {}): Ticket => ({
   repo: null, sessionId: null, worktree: null, reportedAt: null, inbox: [], ...extra,
 })
 async function seed(store: Store, triggers: Trigger[], tickets: Ticket[] = []) {
-  // 事件的来源都打开：关掉的来源的事件准入时记为无需处理
+  // 事件的来源都打开：关掉的来源的事件准入时作废
   await patchState(store, current => ({
     settings: { ...current.settings, feeds: Object.fromEntries(triggers.map(item => [item.source, true])) },
     // 事件的来源当作插件注册过的来源，开着才算在干活
@@ -100,12 +100,12 @@ describe('本地准入', () => {
     expect((await admit(store, 0)).map(item => item.id)).toEqual(['g1', 'g2'])
   })
 
-  it('来源关掉后，之前读进来的待评估事件记为无需处理，不交评估也不转进工单', async () => {
+  it('来源关掉后，之前读进来的待评估事件作废，不交评估也不转进工单', async () => {
     const store = memoryStore()
     await seed(store, [trigger('w1', { at: 1 }), trigger('g1', { source: 'git', threadIsTask: true, thread: 'git:h:p#1', at: 2 })], [ticket('t1', { threads: ['git:h:p#1'] })])
     await patchState(store, current => ({ settings: { ...current.settings, feeds: { chat: false, git: true } } }))
     expect((await admit(store, 0)).map(item => item.id)).toEqual([])
-    expect(store.table('triggers').get('w1')!.status).toBe('ignored')
+    expect(store.table('triggers').get('w1')!.status).toBe('discarded')
     expect(store.table('triggers').get('g1')).toMatchObject({ status: 'routed', ticketIds: ['t1'] })
   })
 })
@@ -179,9 +179,9 @@ describe('记录去向', () => {
     expect(store.table('tickets').get(results[0]!.ticket_id!)).toMatchObject({ repo: '/unchecked' })
   })
 
-  it('来源全关（暂停）后不接收在途评估的开单与跟进，待评估消息保留到重新开启', async () => {
+  it('关掉最后一个来源：在途评估不再开单与跟进，排队的消息作废，再打开也不补评', async () => {
     const store = memoryStore()
-    await seed(store, [trigger('a', { status: 'evaluating' }), trigger('b', { status: 'evaluating' }), trigger('c')], [ticket('t1')])
+    await seed(store, [trigger('a', { status: 'evaluating' }), trigger('b', { status: 'evaluating' }), trigger('c'), trigger('h', { status: 'held' })], [ticket('t1')])
     await patchState(store, { settings: { ...ON, feeds: {} } })
     const results = await applyRoute(store, { ...ON, mode: 'auto' }, batch('a', 'b'), [
       { trigger_id: 'a', kind: 'accept', reason: '', title: 'A', uses: 'repo' },
@@ -189,9 +189,10 @@ describe('记录去向', () => {
     ], 5)
     expect(results.every(result => result.refused && !result.ticket_id)).toBe(true)
     expect(store.table('tickets').get('t1')!.inbox).toEqual([])
-    expect(await admit(store, 5)).toEqual([])
+    await dropClosed(store)
     await patchState(store, { settings: ON })
-    expect((await admit(store, 6)).map(item => item.id)).toEqual(['c'])
+    expect(await admit(store, 6)).toEqual([])
+    expect(['a', 'b', 'c', 'h'].map(id => store.table('triggers').get(id)!.status)).toEqual(Array(4).fill('discarded'))
   })
 
   it('执行先后：没给或认不出按普通；挂消息时给了才改；排队时先看它、同级先来后到', async () => {
@@ -270,16 +271,16 @@ describe('记录去向', () => {
     expect(store.table('triggers').get('a')!.status).toBe('evaluating')
   })
 
-  it('评估这一批时来源被关掉：不开工单、不转进工单，记为忽略', async () => {
+  it('评估这一批时来源被关掉：不开工单、不转进工单，直接作废', async () => {
     const store = memoryStore()
     await seed(store, [trigger('a', { status: 'evaluating' }), trigger('b', { status: 'evaluating', thread: 'chat:c2' })], [ticket('t1')])
-    // 还开着别的来源：只是单独关掉 chat，不是全关（全关是暂停，事件留着）
+    // 还开着别的来源：只是单独关掉 chat，不是全关
     const results = await applyRoute(store, { ...ON, feeds: { chat: false, git: true } }, batch('a', 'b'), [
       { trigger_id: 'a', kind: 'accept', reason: '', title: 'A', uses: 'repo' },
       { trigger_id: 'b', kind: 'attach', reason: '', ticket_id: 't1' },
     ], 5)
     expect(results.every(result => result.refused && !result.ticket_id)).toBe(true)
-    expect(['a', 'b'].map(id => store.table('triggers').get(id)!.status)).toEqual(['ignored', 'ignored'])
+    expect(['a', 'b'].map(id => store.table('triggers').get(id)!.status)).toEqual(['discarded', 'discarded'])
     expect(store.table('tickets').get('t1')!.inbox).toEqual([])
   })
 

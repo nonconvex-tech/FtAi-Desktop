@@ -332,7 +332,7 @@ function ActivityLog({ tickets, setup, runtime, messages }: { tickets: readonly 
 /**
  * 首页（没选工单时的主列）：标题、模式、来源卡片、回看卡片与日志，第一次打开与平常是同一套。标题只说有没有在留意，
  * 不写有几件事要处理：那些在左列里，首页不重复、不催。
- * 回看卡片只在开着来源、列表里没有没结束的事、并且宿主说该问（打开时已有 24 小时以上没读过来源）时出现，点哪个按钮都消失。
+ * 回看卡片在开着来源、宿主说该问（第一次使用，或应用关了一段时间）时出现，点哪个按钮都消失。
  */
 function Home({ runtime, host, messages }: { runtime: Runtime; host: HostPort; messages: MessageScope }) {
   const { t } = useMessages(messages)
@@ -341,7 +341,6 @@ function Home({ runtime, host, messages }: { runtime: Runtime; host: HostPort; m
   const { snapshot } = editor
   const setup = snapshot?.setup
   const call = (work: Promise<unknown>) => { work.catch(() => { showNotice('error', t('settings.saveFailed')) }) }
-  const pending = snapshot?.tickets.some(ticket => groupOf(ticket.status) !== 'ended')
   return <main className="h-full min-h-0 overflow-y-auto">
     <div className="mx-auto w-full max-w-2xl space-y-6 px-6 py-12">
       {/* 状态还没推来时不知道开没开来源，模式先空着、标题写功能名，来源位置画骨架（失败时给「重试」） */}
@@ -352,7 +351,7 @@ function Home({ runtime, host, messages }: { runtime: Runtime; host: HostPort; m
         <p className="min-w-0 flex-1 text-sm text-muted-foreground">{t(`home.modeHints.${setup.mode}`)}</p>
       </div>}
       <SourcesGroup editor={editor} cards messages={messages} />
-      {setup?.running && setup.lookback && !pending && <Notice tone="info" title={t('home.lookbackTitle')} action={<div className="flex gap-2">
+      {setup?.running && setup.lookback && <Notice tone="info" title={t(`home.lookbackTitle.${setup.lookback}`)} action={<div className="flex gap-2">
         <Button size="sm" onClick={() => call(host.lookback(true))}>{t('home.lookbackGo')}</Button>
         <Button size="sm" variant="outline" onClick={() => call(host.lookback(false))}>{t('home.lookbackSkip')}</Button>
       </div>} />}

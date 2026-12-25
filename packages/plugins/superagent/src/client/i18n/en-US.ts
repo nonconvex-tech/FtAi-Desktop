@@ -33,7 +33,7 @@ export default {
       observe: 'Lists items that need handling. Work starts after you click Run.',
       auto: 'Handles items on this computer automatically, then asks you to confirm.',
     },
-    lookbackTitle: 'Review messages from the last 24 hours?',
+    lookbackTitle: { day: 'Review messages from the last 24 hours?', closed: 'Review messages received while the app was closed?' },
     lookbackGo: 'Review',
     lookbackSkip: 'Skip',
   },

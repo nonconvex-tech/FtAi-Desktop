@@ -33,7 +33,7 @@ export default {
       observe: '列出需要处理的事项，点击「执行」后开始处理。',
       auto: '自动在本机处理事项，完成后由你确认。',
     },
-    lookbackTitle: '是否回看最近 24 小时的消息？',
+    lookbackTitle: { day: '是否回看最近 24 小时的消息？', closed: '是否回看应用关闭期间的消息？' },
     lookbackGo: '回看',
     lookbackSkip: '跳过',
   },
