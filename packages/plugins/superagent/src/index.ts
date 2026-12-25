@@ -538,10 +538,13 @@ export class Superagent extends TypertRemoteService {
     await this.saveSettings({ ...latest, feedOptions: { ...latest.feedOptions, [id]: { ...latest.feedOptions[id], [key]: unique } } })
   }
 
-  /** 开着来源时每轮记下读来源的时间，给「要不要问回看」用。 */
+  /** 开着来源时每轮记下读来源的时间，给「要不要问回看」用；没评估成的到了时间再试。 */
   private async heartbeat(): Promise<void> {
     const store = await this.store
-    if (isRunning(state(store))) await patchState(store, { lastPollAt: Date.now() })
+    if (isRunning(state(store))) {
+      await patchState(store, { lastPollAt: Date.now() })
+      ;(await this.evaluator).tick()
+    }
     if (await purgeEnded(store, Date.now())) this.changed()
   }
 

@@ -19,8 +19,6 @@ import { patchState, state, type Store } from './store.ts'
 import type { FeedChoice, FeedError, FeedView, Localized, Settings, Trigger } from './types.ts'
 
 export const FEED_POLL_MS = 60_000
-/** 睡眠后补跑最多往回读多久：内置来源的游标早于这之前时只从这里读起。 */
-export const CATCH_UP_MS = 24 * 3600_000
 const FEED_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/
 const TOOL_NAME = /^[a-zA-Z0-9_-]{1,64}$/
 /** 内置来源的 id：注册的来源不能用。 */
@@ -106,7 +104,6 @@ export function toTrigger(feed: Pick<MessageFeed, 'id' | 'threadIsTask'>, event:
     status: 'pending',
     ticketIds: [],
     rejectedBy: [],
-    timeouts: 0,
   }
 }
 

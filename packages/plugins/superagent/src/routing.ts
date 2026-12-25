@@ -49,6 +49,25 @@ export async function purgeEnded(store: Store, now: number): Promise<number> {
   return expired.length
 }
 
+/**
+ * 用户删掉了工单的会话：删掉工单，留一条结束记录作前情。归它的消息留着、改记为无需处理，不删：来源会重读最近的消息
+ * （如聊天归档每轮往回读 1 小时），删了会被当成新消息又开出一个工单。
+ */
+export async function deleteTicket(store: Store, id: string): Promise<void> {
+  const tickets = store.table('tickets'), triggers = store.table('triggers')
+  const ticket = tickets.get(id)
+  if (!ticket) return
+  const record = endedRecord(ticket, triggers.get(ticket.triggerIds[0] ?? '')?.source ?? null)
+  await patchState(store, current => ({ endedRecords: [...current.endedRecords, record] }))
+  for (const [key, trigger] of triggers.entries()) {
+    const owners = ticketsOf(trigger)
+    if (!owners.includes(id)) continue
+    const left = owners.filter(owner => owner !== id)
+    await triggers.put(key, { ...trigger, ticketIds: left, ticketId: null, status: left.length ? trigger.status : 'ignored' })
+  }
+  await tickets.delete(id)
+}
+
 /** 结束记录保留多久（产品约定 90 天）。 */
 export const RECORD_KEEP_MS = 90 * 24 * 60 * 60 * 1000
 /** 前情最多附几件。 */
@@ -94,6 +113,7 @@ export async function attach(store: Store, trigger: Trigger, ticketId: string, n
  * - 来源说线程就是任务（`threadIsTask`，如 GitLab 的同一 Issue 或 MR）的事件落在已开工工单的线程上时直接转过去；退回过它的工单不算。
  *   落在建议上的交给评估（由它挂回建议并重写），只有线程已结束（`ends`，如关闭或合并）时直接记为无需处理。
  *   线程上有几个工单时交给评估判断归哪个；线程已结束的例外，和每个工单都有关，全部转过去。
+ * - 没评估成、还没到再试时间（`retryAt`）的这次不取；失败过的线程排在没失败过的后面，免得一个总失败的线程挡住别的。
  * 这一步对全部待评估的事件都做；剩下的按线程分组，一批只交一个线程（最多 `limit` 个）：
  * 有高优先级事件的线程先评估，按其中最早一条高优先级事件的时间排；其余线程按最早一条事件的时间排。
  * 这样私聊、@我不会被群聊的积压挡住；主会话只有一个，一批一个线程，它看到的上下文也更清楚。
@@ -108,7 +128,7 @@ export async function admit(store: Store, now: number, limit = Infinity): Promis
   for (const [, trigger] of triggers.entries()) {
     if (trigger.status !== 'pending') continue
     if (!isFeedOn(settings, trigger.source)) await triggers.put(trigger.id, { ...trigger, status: 'ignored' })
-    else pending.push(trigger)
+    else if ((trigger.retryAt ?? 0) <= now) pending.push(trigger)
   }
   pending.sort((a, b) => a.at - b.at)
   let tickets = liveTickets(store)
@@ -133,14 +153,14 @@ export async function admit(store: Store, now: number, limit = Infinity): Promis
     }
     threads.set(trigger.thread, [...(threads.get(trigger.thread) ?? []), trigger])
   }
-  // 排序键：[没有高优先级, 时间]，高优先级线程用最早一条高优先级事件的时间
-  const key = (items: Trigger[]): [number, number] => {
+  // 排序键：[失败过, 没有高优先级, 时间]，高优先级线程用最早一条高优先级事件的时间
+  const key = (items: Trigger[]): [number, number, number] => {
     const high = items.find(item => item.priority === 'high')
-    return high ? [0, high.at] : [1, items[0]!.at]
+    return [items.some(item => item.failures) ? 1 : 0, high ? 0 : 1, (high ?? items[0]!).at]
   }
   const [picked] = [...threads.values()].sort((a, b) => {
     const [ka, kb] = [key(a), key(b)]
-    return ka[0] - kb[0] || ka[1] - kb[1]
+    return ka[0] - kb[0] || ka[1] - kb[1] || ka[2] - kb[2]
   })
   // 够一批了：剩下的留到下一批
   return (picked ?? []).slice(0, limit)

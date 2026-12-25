@@ -17,7 +17,7 @@ export const ORIGIN_TEXT_MAX = 2000
 
 export function snapshot(store: Store, hosts: GitHostView[], feeds: FeedView[], now: number, tokenRequests: TokenRequest[] = []): Snapshot {
   const triggers = store.table('triggers')
-  const all = [...store.table('tickets').entries()].map(([, ticket]) => ticket).sort((a, b) => b.updatedAt - a.updatedAt)
+  const all = [...store.table('tickets').entries()].map(([, ticket]) => ticket).filter(ticket => !ticket.deleted).sort((a, b) => b.updatedAt - a.updatedAt)
   const shown = [...all.filter(isLive), ...all.filter(ticket => !isLive(ticket)).slice(0, ENDED_SHOWN)]
   // 卡片只显示起因：只带第一条事件的这几项；正文给对话开头的摘要用，截到 ORIGIN_TEXT_MAX 字
   const tickets: TicketView[] = shown.map(ticket => {
@@ -33,12 +33,12 @@ export function snapshot(store: Store, hosts: GitHostView[], feeds: FeedView[], 
     return { ...ticket, origin: head ? { source: head.source, author: head.author, title: head.title, at: head.at, url: head.url, kind: head.kind, text: head.text.slice(0, ORIGIN_TEXT_MAX), git } : null }
   })
   const current = state(store), { settings, lookbackOffer } = current
-  // 首页日志：今天读到的消息（按事件时间）与新开的工单
+  // 首页日志：今天评估过的消息（按事件时间；还在等、作废的不算）与新开的工单
   const today = startOfDay(now)
   let read = 0
   let lastAt: number | null = null
   for (const [, trigger] of triggers.entries()) {
-    if (trigger.at < today) continue
+    if (trigger.at < today || (trigger.status !== 'ignored' && trigger.status !== 'routed')) continue
     read++
     lastAt = Math.max(lastAt ?? 0, trigger.at)
   }

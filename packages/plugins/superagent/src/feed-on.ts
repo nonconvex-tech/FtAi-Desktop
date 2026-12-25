@@ -3,6 +3,9 @@
  */
 import type { Settings } from './types.ts'
 
+/** 睡眠后补跑、回看最多往回读多久（产品约束）。 */
+export const CATCH_UP_MS = 24 * 3600_000
+
 /** 收件箱子来源的 id 前缀；界面一半的 `sourceLabel` 也按它认，改时一起改。 */
 export const INBOX_PREFIX = 'inbox-'
 

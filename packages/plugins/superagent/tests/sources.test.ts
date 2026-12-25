@@ -260,7 +260,7 @@ describe('关着的来源的工具', () => {
     /** 开着这些来源时，评估会话里有没有读 Git 的工具（注册在会话上的不受白名单限制），关口拒不拒绝。 */
     const assess = async (on: Record<string, boolean>) => {
       await patchState(store, current => ({ settings: { ...current.settings, feeds: on } }))
-      await store.table('triggers').put('e', { id: 'e', source: 'chat', thread: 'chat:c', at: 1, author: 'a', title: '', text: 'x', url: null, kind: 'mention', priority: 'high', threadIsTask: false, status: 'pending', ticketIds: [], rejectedBy: [], timeouts: 2 })
+      await store.table('triggers').put('e', { id: 'e', source: 'chat', thread: 'chat:c', at: 1, author: 'a', title: '', text: 'x', url: null, kind: 'mention', priority: 'high', threadIsTask: false, status: 'pending', ticketIds: [], rejectedBy: [], misses: 2 })
       const seen = Promise.withResolvers<{ listed: boolean; refused: boolean }>()
       const create = async ({ setup }: { setup(agent: unknown): void }) => {
         const registered: string[] = []

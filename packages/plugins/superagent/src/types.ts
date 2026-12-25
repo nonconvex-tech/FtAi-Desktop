@@ -73,10 +73,10 @@ export interface DefaultModels { assess: ModelOption | null; execute: ModelOptio
 export type SourceKind = string
 
 /**
- * 事件（Trigger）的状态：`pending` 等评估；`evaluating` 在主会话里；`ignored` 评估为忽略，或来源在设置里关掉了（关之前读进来、还没评估的）；`routed` 开了工单或转给了工单；
- * `unfinished` 连续 3 批没给去向，不再评估（只记日志，页面不提示）。
+ * 事件（Trigger）的状态：`pending` 等评估；`evaluating` 在主会话里；`ignored` 评估为忽略（含模型看过却连续 3 批没给去向的），或来源在设置里关掉了（关之前读进来、还没评估的）；`routed` 开了工单或转给了工单；
+ * `discarded` 没评估就作废（连续失败超过 24 小时），不算进「已读取」。
  */
-export type TriggerStatus = 'pending' | 'evaluating' | 'ignored' | 'routed' | 'unfinished'
+export type TriggerStatus = 'pending' | 'evaluating' | 'ignored' | 'routed' | 'discarded'
 
 /** 一条消息来源的事件：一条 GitLab To-Do、一条 Issue / MR 的新评论、收件箱的一行，或注册的来源给的一条。 */
 export interface Trigger {
@@ -109,8 +109,12 @@ export interface Trigger {
   rejectedBy: string[]
   /** 最近一次退回的理由，重新评估时给模型看。旧记录没有。 */
   handedBack?: string
-  /** 评估连续超时的次数。 */
-  timeouts: number
+  /** 模型正常答完却没给它去向的次数。 */
+  misses?: number
+  /** 评估没跑成（断网、报错、超时）的次数、第一次的时间与下次最早什么时候再试。 */
+  failures?: number
+  failedAt?: number
+  retryAt?: number
 }
 
 /**
@@ -130,6 +134,8 @@ export type TicketPriority = typeof TICKET_PRIORITIES[number]
 export type ReportState = 'ready' | 'question' | 'blocked' | 'dropped' | 'done'
 
 export interface Ticket {
+  /** 用户删掉了它的会话：页面不再列出，worktree 收尾后删掉记录（没收成的下次启动再试）。 */
+  deleted?: boolean
   /** 会话已建、工单说明还没发，区别于旧版有会话的继续操作。 */
   awaitingBrief?: boolean
   /** 上一轮没交回状态就结束了（应用退出、被停止，或模型没报就停了）：页面给「继续」。交回状态或用户再发消息时清掉。 */
@@ -234,7 +240,7 @@ export interface SetupView {
   mode: Mode
   /** 在干活：至少开着一个来源（`isRunning`）。 */
   running: boolean
-  /** 今天（本机时区）读到的消息条数、其中最近一条的时间与新开的工单数，给首页的日志。 */
+  /** 今天（本机时区）评估过的消息条数、其中最近一条的时间与新开的工单数，给首页的日志。 */
   today: { read: number; lastAt: number | null; picked: number }
   /** 要不要问用户回看最近 24 小时：打开第一个来源时（或开着来源启动时）已有 24 小时以上没读过来源；用户点了任一按钮后不再问。 */
   lookback: boolean

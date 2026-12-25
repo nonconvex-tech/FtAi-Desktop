@@ -9,7 +9,7 @@
  */
 import type { Context } from 'cordis'
 import type { FeedEvent, MessageFeed } from '@ftai/plugin-sdk/host'
-import { CATCH_UP_MS } from '../feeds.ts'
+import { CATCH_UP_MS } from '../feed-on.ts'
 import { GithubClient, ghToken, tokenRef as githubTokenRef } from './github.ts'
 import { GitlabClient, glabToken, tokenRef as gitlabTokenRef } from './gitlab.ts'
 import { HostError, parseThread, type Fetch, type HostClient, type HostUser, type Platform } from './hosting.ts'

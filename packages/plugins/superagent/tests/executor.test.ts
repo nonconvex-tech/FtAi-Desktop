@@ -8,7 +8,7 @@ import { snapshot } from '../src/snapshot.ts'
 
 const trigger = (id: string, extra: Partial<Trigger> = {}): Trigger => ({
   id, source: 'git', thread: 'git:h:p#1', at: 1, author: '李四', title: 'p #1', text: '登录报错', url: null, kind: 'assigned', priority: 'high', threadIsTask: true,
-  status: 'routed', ticketIds: ['t1'], rejectedBy: [], timeouts: 0, ...extra,
+  status: 'routed', ticketIds: ['t1'], rejectedBy: [], ...extra,
 })
 const ticket = (id: string, extra: Partial<Ticket> = {}): Ticket => ({
   id, title: '修复登录', status: 'queued', createdAt: 0, updatedAt: 0, endedAt: null, triggerIds: [], threads: [], judgment: '要修',

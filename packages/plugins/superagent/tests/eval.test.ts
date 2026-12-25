@@ -2,8 +2,9 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { GIVE_UP_MS, unrouted } from '../src/eval.ts'
 import { batchInput } from '../src/prompts.ts'
-import { admit, applyRoute, byPriority, ENDED_KEEP_MS, purgeEnded, RECENT_ENDED_MAX, recentEnded, RECORD_KEEP_MS, type RouteDecision, siblingTickets } from '../src/routing.ts'
+import { admit, applyRoute, byPriority, deleteTicket, ENDED_KEEP_MS, purgeEnded, RECENT_ENDED_MAX, recentEnded, RECORD_KEEP_MS, type RouteDecision, siblingTickets } from '../src/routing.ts'
 import { DEFAULT_SETTINGS } from '../src/settings.ts'
 import { patchState, state, type Store } from '../src/store.ts'
 import type { Ticket, Trigger } from '../src/types.ts'
@@ -11,7 +12,7 @@ import { memoryStore } from './memory-store.ts'
 
 const trigger = (id: string, extra: Partial<Trigger> = {}): Trigger => ({
   id, source: 'chat', thread: 'chat:c1', at: 1, author: 'a', title: 't', text: 'x', url: null, kind: 'mention', priority: 'high', threadIsTask: false,
-  status: 'pending', ticketIds: [], rejectedBy: [], timeouts: 0, ...extra,
+  status: 'pending', ticketIds: [], rejectedBy: [], ...extra,
 })
 const ticket = (id: string, extra: Partial<Ticket> = {}): Ticket => ({
   id, title: 'T', status: 'running', createdAt: 0, updatedAt: 0, endedAt: null, triggerIds: [], threads: [], judgment: '',
@@ -120,6 +121,40 @@ describe('同一线程有几个工单', () => {
     expect(store.table('triggers').get('s1')).toMatchObject({ status: 'routed', ticketIds: ['t1', 't2'] })
     expect(store.table('tickets').get('t1')).toMatchObject({ status: 'running', inbox: ['s1'] })
     expect(store.table('tickets').get('t2')!.status).toBe('dropped')
+  })
+})
+
+describe('没拿到去向的事件', () => {
+  it('没跑成的隔一会儿再试、排在没失败过的后面，连着 24 小时都不行才作废', async () => {
+    const store = memoryStore()
+    const failed = unrouted(trigger('a', { status: 'evaluating' }), 'error', 1000)
+    expect(failed).toMatchObject({ status: 'pending', failures: 1, failedAt: 1000 })
+    await seed(store, [failed, trigger('b', { thread: 'chat:c2', at: 9 })])
+    expect((await admit(store, failed.retryAt! - 1)).map(item => item.id)).toEqual(['b'])
+    expect((await admit(store, failed.retryAt!)).map(item => item.id)).toEqual(['b'])
+    await store.table('triggers').delete('b')
+    expect((await admit(store, failed.retryAt!)).map(item => item.id)).toEqual(['a'])
+    const day = 1000 + GIVE_UP_MS
+    expect(unrouted({ ...failed, retryAt: day }, 'error', day).status).toBe('discarded')
+    // 中间睡着了：醒来的第一次不作数
+    expect(unrouted(failed, 'error', day).status).toBe('pending')
+  })
+
+  it('模型看过却漏掉的最多问 3 次，之后当无需处理；断网不算这个次数', () => {
+    let item = unrouted(trigger('a'), 'error', 1)
+    for (const status of ['pending', 'pending', 'ignored']) { item = unrouted(item, 'answered', 2); expect(item.status).toBe(status) }
+  })
+})
+
+describe('删掉工单的会话', () => {
+  it('工单删掉，消息留着并记为无需处理（来源重读时不会再开）；还归别的工单的不动', async () => {
+    const store = memoryStore()
+    await seed(store, [trigger('a', { status: 'routed', ticketIds: ['t1'] }), trigger('b', { status: 'routed', ticketIds: ['t1', 't2'] })], [ticket('t1', { status: 'dismissed', endedAt: 1, triggerIds: ['a'] }), ticket('t2')])
+    await deleteTicket(store, 't1')
+    expect(store.table('tickets').get('t1')).toBeUndefined()
+    expect(store.table('triggers').get('a')).toMatchObject({ status: 'ignored', ticketIds: [] })
+    expect(store.table('triggers').get('b')).toMatchObject({ status: 'routed', ticketIds: ['t2'] })
+    expect(state(store).endedRecords.map(record => record.id)).toEqual(['t1'])
   })
 })
 
