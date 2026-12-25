@@ -110,7 +110,7 @@ export function reportTool(report: (input: ReportInput) => Promise<void>): ToolD
 export function revisitTool(pick: (ticketId: string, reason: string) => void): ToolDefinition {
   return defineTool({
     name: 'superagent_revisit',
-    description: 'Go back to one open ticket that is waiting for the user. Its own conversation then checks where the work stands, moves it forward and writes to the user only when there is something new. At most one ticket; do not call this when nothing is worth bringing up.',
+    description: 'Go back to one open ticket that is waiting for the user. Its own conversation then checks where the work stands, moves it forward and writes to the user only when there is something new. Call it once per ticket, for at most three tickets; do not call it when nothing is worth bringing up.',
     parameters: {
       ticket_id: { type: 'string', required: true, description: 'One of the open tickets listed.' },
       reason: { type: 'string', required: true, description: 'One sentence: why this ticket, and why now.' },

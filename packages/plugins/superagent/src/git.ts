@@ -3,7 +3,8 @@
  */
 import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
-import { join, sep } from 'node:path'
+import { stat } from 'node:fs/promises'
+import { join, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 
 const run = promisify(execFile)
@@ -11,6 +12,13 @@ const run = promisify(execFile)
 async function git(cwd: string, args: string[]): Promise<string> {
   const { stdout } = await run('git', ['-C', cwd, ...args], { maxBuffer: 1024 * 1024 })
   return stdout.trim()
+}
+
+/** 仓库当前提交上次变动的时间（提交、拉取、切换分支都算，看引用日志的修改时间）；读不出时为 0。 */
+export async function headMovedAt(repo: string): Promise<number> {
+  try {
+    return (await stat(resolve(repo, (await git(repo, ['rev-parse', '--git-path', 'logs/HEAD']))))).mtimeMs
+  } catch { return 0 }
 }
 
 /** 用户这份仓库当前检出的分支；分离 HEAD 或读不到时为 null。 */

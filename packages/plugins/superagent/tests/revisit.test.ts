@@ -1,8 +1,13 @@
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { Context } from 'cordis'
 import { describe, expect, it } from 'vitest'
 import type { SessionEvent } from '@ftai/plugin-sdk/host'
 import { Executor } from '../src/executor.ts'
-import { canRevisit, Revisitor, storyLines } from '../src/revisit.ts'
+import { headMovedAt } from '../src/git.ts'
+import { canRevisit, dueRevisit, Revisitor, storyLines } from '../src/revisit.ts'
 import { patchState, state, type Store } from '../src/store.ts'
 import type { Ticket } from '../src/types.ts'
 import { memoryStore } from './memory-store.ts'
@@ -71,18 +76,58 @@ describe('哪些工单能回头看', () => {
   })
 })
 
+describe('这次能不能再回去', () => {
+  const at = (hours: number, spoke = false) => ({ at: DAY + hours * 3600_000, spoke })
+  it('一天最多一次；连续两次没有新进展就不再回去，直到工单有变化', () => {
+    const now = DAY + 72 * 3600_000
+    expect(dueRevisit(ticket('a', { revisits: [at(0)] }), DAY + 5 * 3600_000)).toBe(false)
+    expect(dueRevisit(ticket('a', { revisits: [at(0)] }), now)).toBe(true)
+    expect(dueRevisit(ticket('a', { revisits: [at(0), at(24)] }), now)).toBe(false)
+    expect(dueRevisit(ticket('a', { revisits: [at(0), at(24)], updatedAt: DAY + 30 * 3600_000 }), now)).toBe(true)
+    expect(dueRevisit(ticket('a', { revisits: [at(0, true), at(24)] }), now)).toBe(true)
+  })
+})
+
+it('仓库当前提交动过的时间：提交过的读得出，不是仓库的为 0', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'superagent-head-'))
+  try {
+    expect(await headMovedAt(dir)).toBe(0)
+    execFileSync('git', ['init', '-q', dir])
+    execFileSync('git', ['-C', dir, '-c', 'user.name=a', '-c', 'user.email=a@b.c', 'commit', '-q', '--allow-empty', '-m', 'x'])
+    expect(await headMovedAt(dir)).toBeGreaterThan(Date.now() - 60_000)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
 describe('挑工单', () => {
   const pickFirst = async (tools: Map<string, Tool>) => { await tools.get('superagent_revisit')!.execute({ ticket_id: 'a', reason: '还没合' }) }
 
-  it('一天最多一次，挑中的交给执行；第二天再看', async () => {
-    const store = await seed([ticket('a')]), picked: string[] = []
+  it('隔 4 小时才再看，当天再看要有新动静；第二天照常看', async () => {
+    const store = await seed([ticket('a')]), picked: string[] = [], HOUR = 3600_000
     const { home, opened } = host(pickFirst)
     const revisitor = new Revisitor(home, store, { revisit: async id => { picked.push(id) }, full: async () => false })
     await revisitor.run(DAY)
-    await revisitor.run(DAY + 3600_000)
+    await store.table('tickets').put('b', ticket('b', { updatedAt: DAY + HOUR }))
+    await revisitor.run(DAY + 3 * HOUR)
     expect([opened(), picked]).toEqual([1, ['a']])
-    await revisitor.run(DAY + 86_400_000)
+    await revisitor.run(DAY + 4 * HOUR)
     expect(opened()).toBe(2)
+    await revisitor.run(DAY + 9 * HOUR)
+    expect(opened()).toBe(2)
+    await revisitor.run(DAY + 86_400_000)
+    expect(opened()).toBe(3)
+  })
+
+  it('同一天里仓库有新提交也算新动静，并告诉模型', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'superagent-moved-'))
+    try {
+      const store = await seed([ticket('a', { repo: dir })]), { home, sent } = host(() => {})
+      const now = Date.now()
+      await patchState(store, { revisitedAt: now - 4 * 3600_000 })
+      execFileSync('git', ['init', '-q', dir])
+      execFileSync('git', ['-C', dir, '-c', 'user.name=a', '-c', 'user.email=a@b.c', 'commit', '-q', '--allow-empty', '-m', 'x'])
+      await new Revisitor(home, store, { revisit: async () => {}, full: async () => false }).run(now)
+      expect(sent.join()).toContain('has moved to another commit')
+    } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
   it('没有等着用户的工单、来源全关时不开会话，也不算看过', async () => {
@@ -110,19 +155,19 @@ describe('挑工单', () => {
     expect(sent.join()).not.toContain('以后直接推 main')
   })
 
-  it('不能挑清单外的工单、不能挑两张，记忆只准写账号级', async () => {
-    const store = await seed([ticket('a'), ticket('b'), ticket('c', { status: 'suggested' })]), picked: string[] = []
+  it('不能挑清单外的工单、最多挑三张、按优先级依次回去，记忆只准写账号级', async () => {
+    const store = await seed([ticket('a', { priority: 'low' }), ticket('b'), ticket('c', { status: 'suggested' }), ticket('d', { priority: 'high' }), ticket('e')]), picked: string[] = []
     const { home } = host(async (tools, guard) => {
       const pick = (id: string) => tools.get('superagent_revisit')!.execute({ ticket_id: id, reason: '' })
       await expect(pick('c')).rejects.toThrow()
-      await pick('a')
-      await expect(pick('b')).rejects.toThrow()
+      for (const id of ['a', 'b', 'd']) await pick(id)
+      await expect(pick('e')).rejects.toThrow()
       expect(guard({ name: 'memory_write', arguments: {} })).toBeTruthy()
       expect(guard({ name: 'memory_write', arguments: { scope: 'project' } })).toBeTruthy()
       expect(guard({ name: 'memory_write', arguments: { scope: 'account' } })).toBeUndefined()
     })
     await new Revisitor(home, store, { revisit: async id => { picked.push(id) }, full: async () => false }).run(DAY)
-    expect(picked).toEqual(['a'])
+    expect(picked).toEqual(['d', 'b', 'a'])
   })
 })
 

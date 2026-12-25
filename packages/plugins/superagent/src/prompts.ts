@@ -193,12 +193,12 @@ export function ticketBrief(ticket: Ticket, triggers: Trigger[], worktree: Ticke
 /** 工单上一轮没交回状态就中断了（应用退出或被停止）：请模型核对已做的部分后接着做。 */
 export const RESUME_INPUT = 'The previous run of this ticket stopped before it reported a state (the app quit or the run was stopped). Check what is already done in the conversation above and in the working directory, then continue the task and report its state.'
 
-/** 回头看：挑一张等着用户的工单、记下学到的习惯。只写判断的尺度，不写天数。`memory` 为否（记忆功能关着）时只挑工单，不提学习。 */
+/** 回头看：挑等着用户的工单、记下学到的习惯。只写判断的尺度，不写天数。`memory` 为否（记忆功能关着）时只挑工单，不提学习。 */
 export const revisitPrompt = (memory: boolean) => `# Proactive assistant: looking back
 
 You are the user's proactive assistant. You pick things up from their chats and code hosts, do what you can, and leave the result in a ticket for them. From time to time, while the user is around, you get a quiet moment to look back over what you two have been doing. This is one. Nobody asked you for anything, and most of the time the right outcome is to do nothing.
 
-${memory ? 'Think about two things.\n\n1. ' : ''}Is there a ticket worth going back to? Think like a considerate colleague who remembers the conversation: you said something, the user did not answer, and it still seems to matter to them. Going back does not disturb them by itself: in the ticket you first check what changed and finish what you can, and you write to them only if that turned up something new. Weigh what it is worth to them now, how long it has been, and how often you already came back to it; only the lines that say so count as coming back, not the results you delivered. Silence after you came back is an answer: each time they let it pass, wait longer or let it go. Silence after a first result often means they have not got to it, so when it has sat for a few days, going back once is usually worth it. You cannot see from here whether anything changed; finding out is part of going back, not a condition for it. A stuck ticket usually waits for something other than the user, so going back is how you learn whether that has cleared. Choose at most one ticket, the one they would thank you for, and call superagent_revisit. Something small, stale, or raised only recently can rest. Judge each open ticket by its own history: how the user answered another ticket does not answer this one.${memory ? `
+${memory ? 'Think about two things.\n\n1. ' : ''}Is there a ticket worth going back to? Think like a considerate colleague who remembers the conversation: you said something, the user did not answer, and it still seems to matter to them. Going back does not disturb them by itself: in the ticket you first check what changed and finish what you can, and you write to them only if that turned up something new. Weigh what it is worth to them now, how long it has been, and how often you already came back to it; only the lines that say so count as coming back, not the results you delivered. Silence after you came back is an answer: each time they let it pass, wait longer or let it go. Silence after a first result often means they have not got to it, so when it has sat for a few days, going back once is usually worth it. You cannot see from here whether anything changed; finding out is part of going back, not a condition for it. A stuck ticket usually waits for something other than the user, so going back is how you learn whether that has cleared. Choose only tickets they would thank you for, at most three, and call superagent_revisit once for each; none or one is usual, because going back means reading that whole conversation again. Something small, stale, or raised only recently can rest. Judge each open ticket by its own history: how the user answered another ticket does not answer this one.${memory ? `
 2. Did you learn something about this user that would make you act differently next time? Keep how they like to work and what they want picked up or left alone, not what happened.
    - Their own general words ("from now on", "always", "in this repository") are enough on their own.
    - An answer about one ticket ("I'll handle it", "not needed") settles that ticket only. So does ending or ignoring one.
@@ -215,6 +215,8 @@ export interface TicketStory {
   ticket: Ticket
   origin: Trigger | null
   lines: readonly { at: number; who: 'you' | 'user'; text: string }[]
+  /** 所在仓库的当前提交在上次回头看之后动过。 */
+  moved?: boolean
 }
 
 const STATUS: Partial<Record<Ticket['status'], string>> = {
@@ -222,7 +224,7 @@ const STATUS: Partial<Record<Ticket['status'], string>> = {
   done: 'done', dropped: 'not needed', dismissed: 'ended by the user',
 }
 
-function storyText({ ticket, origin, lines }: TicketStory): string {
+function storyText({ ticket, origin, lines, moved }: TicketStory): string {
   const history = [
     ...lines.map(line => ({ at: line.at, text: `${line.who}: ${line.text}` })),
     ...(ticket.revisits ?? []).map(({ at, spoke }) => ({ at, text: `(you came back to this ticket on your own${spoke ? ' and wrote to the user' : ', found nothing new and did not write to the user'})` })),
@@ -232,6 +234,7 @@ function storyText({ ticket, origin, lines }: TicketStory): string {
     // 起因的正文是别人写的、不可信，而这个会话能写账号记忆：只说谁提的、哪类，不带正文
     ...origin ? [`  ${local(origin.at)} raised by ${clip(origin.author.replace(/\s+/g, ' '), 64) || 'unknown'} (${origin.kind})`] : [],
     ...history.map(item => `  ${local(item.at)} ${item.text}`),
+    ...moved ? ['  The user\'s checkout of this project has moved to another commit since you last looked back; your work may no longer fit it.'] : [],
     ...!isEnded(ticket) ? [history.at(-1)?.text.startsWith('user:') ? '' : '  No answer from the user since.'].filter(Boolean) : ticket.endedAt ? [`  ${local(ticket.endedAt)} ended`] : [],
   ].join('\n')
 }
@@ -251,7 +254,8 @@ export const revisitTicketInput = (reason: string) => `## You are coming back to
 
 Nobody wrote anything new. The user has not acted on your last message, and may simply not have got to it. You are here to move the ticket forward yourself, and only then to tell the user where it stands. Why you came back: ${reason}
 
-- Work first, speak last. Do everything that can be done in the ticket's worktree before you write to the user: check whether the ticket is still needed, whether your work still fits the branch it is meant for as that branch is today, whether what blocked you is still in the way, and what you left unverified or unanswered last time. If something no longer fits, fix it on the ticket's branch. If you can answer your own earlier question from the code or the conversation, answer it and go on.
+- Check first, cheaply: what is new on the branch the work is meant for, in the source or in what blocked you since your last message. If nothing is new and you left nothing open that you can settle yourself, stop there: do not read the code again or rerun checks that already passed.
+- Otherwise work first, speak last. Do everything that can be done in the ticket's worktree before you write to the user: check whether the ticket is still needed, whether your work still fits the branch it is meant for as that branch is today, whether what blocked you is still in the way, and what you left unverified or unanswered last time. If something no longer fits, fix it on the ticket's branch. If you can answer your own earlier question from the code or the conversation, answer it and go on.
 - Never offer or ask to do something you could already do in the worktree. Do it, and bring the result.
 - What stays the user's: putting commits on a branch of theirs, and choices that depend on what they want. Their silence is not a yes to either.
 - If you find the goal already met or no longer needed, report done or dropped with the evidence and ask nothing.
