@@ -41,6 +41,17 @@ function formatDeviceName(device: NamedDevice, twin: boolean, t: Translate): str
 }
 
 /**
+ * 改会话设置没成时的提示，默认说「未能保存」。`device` 是会话所在的远程设备：没连上时改设置送不过去，
+ * 统一说设备没响应、设置没生效。
+ */
+export function useSettingFailure(device?: string): (key?: string) => void {
+  const { foundation } = useApplication(), { t } = useCoreMessages(), remote = useRemoteDevice({ device }), name = useDeviceName(remote)
+  const offline = device !== undefined && remote?.status.kind !== 'ready'
+  return (key = 'shell.preferenceSaveFailed') =>
+    foundation.notices.showNotice('error', offline ? t('chat.composer.deviceNotResponding', { device: name }) : t(key))
+}
+
+/**
  * 远程会话里不支持的功能怎么说（lib/session-location.ts 的 {@link REMOTE_UNSUPPORTED}）：返回一个函数，
  * 本机会话里返回 null（功能照常可用），远程会话里返回「{设备} 上的对话暂不支持{功能}」。
  *

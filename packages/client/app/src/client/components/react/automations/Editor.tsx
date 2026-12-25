@@ -3,7 +3,7 @@ import { useStore } from "zustand";
 import { IconChevronDown } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
-import { isModelAvailable } from "@/lib/model-selection";
+import { EFFORT_LABELS, EFFORTS, isModelAvailable } from "@/lib/model-selection";
 import { MAX_INTERVAL_MINUTES, SCHEDULE_REPEATS, SCHEDULE_WEEKDAY_KEYS, systemTimeZone } from "@/lib/schedule-timing";
 import type { AutomationDraft } from "@/stores/react/automations";
 import type { ActiveChatReasoningEffort } from "@/types";
@@ -43,14 +43,6 @@ function NumberField({ label, value, min, max, onChange, onCommit }: { label: st
     }}
   />;
 }
-/** 推理档位固定列出四档；所选模型不支持的档位在保存时由 store 收敛。 */
-const EFFORTS = ["low", "medium", "high", "xhigh"] as const;
-const EFFORT_KEYS: Record<ActiveChatReasoningEffort, string> = {
-  low: "chat.composer.effortLow",
-  medium: "chat.composer.effortMedium",
-  high: "chat.composer.effortHigh",
-  xhigh: "chat.composer.effortXHigh",
-};
 function AutomationEditor() {
   const app = useApplication(), { t } = useCoreMessages(), automations = app.automations!;
   const { editor, busy, busyTasks, error } = useStore(automations.store);
@@ -281,7 +273,8 @@ function AutomationEditor() {
                 }} />
               </Row>
               <Row title={t("automations.fields.reasoningEffort")}>
-                <Select aria-label={t("automations.fields.reasoningEffort")} className={TRIGGER} value={d.session.reasoningEffort} options={EFFORTS.map(value => ({ value, label: t(EFFORT_KEYS[value]) }))} onValueChange={value => settings({ reasoningEffort: value as ActiveChatReasoningEffort })} />
+                {/* 固定列出四档；所选模型不支持的档位在保存时由 store 收敛。 */}
+                <Select aria-label={t("automations.fields.reasoningEffort")} className={TRIGGER} value={d.session.reasoningEffort} options={EFFORTS.map(value => ({ value, label: t(EFFORT_LABELS[value]) }))} onValueChange={value => settings({ reasoningEffort: value as ActiveChatReasoningEffort })} />
               </Row>
             </SettingsGroup>
             {modelUnavailable && <Notice tone="danger" title={t("automations.modelUnavailableHint")} className="mt-2" />}

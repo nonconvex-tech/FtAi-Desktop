@@ -4,6 +4,7 @@ import type { PersistenceService } from '@/types/persistence'
 import type { HostSession, SessionCatalog, SessionService } from '@/services/session.service'
 import type { ProjectCatalog } from '@/services/project.service'
 import type { ModelCatalogView } from '@/services/provider.service'
+import type { ProviderEntry, ProviderModel } from '@/types/provider'
 import { isModelAvailable, modelPermission, NO_MODEL, resolveModelSelection, selectedOrchestrator, supportedEffort, type ModelSelection } from '@/lib/model-selection'
 import { getSubscriptionProviders, subscriptionAvailable } from '@/lib/subscription-providers'
 import { isPermissionMode, isReasoningEffort } from '@/lib/session-validation'
@@ -77,6 +78,16 @@ export function modelsOn(state: WorkspaceState, device: string | undefined, sess
   if (device !== undefined) return state.deviceModels.get(device) ?? NO_MODELS
   const restricted = sessionId && (state.scheduledSessionIds.has(sessionId) || state.sessions.get(sessionId)?.app)
   return { models: restricted ? withoutSubscriptions(state.models) : state.models, selection: state.selection }
+}
+
+/** 会话此刻用的模型与所属服务商（选择规则见 {@link resolveModelSelection}）；没有可用的选择时两项都没有。 */
+export function sessionModelOf(state: WorkspaceState, id: string): { provider?: ProviderEntry; model?: ProviderModel } {
+  const session = state.sessions.get(id)
+  if (!session) return {}
+  const { models, selection } = modelsOn(state, session.device, id)
+  const choice = resolveModelSelection(models.providers, { providerName: session.selectedProviderName, model: session.selectedModel }, selection)
+  const provider = models.providers.find(item => item.name === choice.providerName)
+  return { provider, model: provider?.models.find(item => item.id === choice.model) }
 }
 
 // 选择器用目录引用订阅 Zustand。同一份目录的受限视图必须稳定，不能在每次 getSnapshot 时新建。

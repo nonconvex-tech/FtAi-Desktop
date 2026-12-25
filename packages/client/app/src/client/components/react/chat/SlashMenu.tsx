@@ -6,12 +6,11 @@ import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import type { Suggestion, Suggestions, SuggestionTrigger } from '@/composables/react/useSuggestions'
 import { logger } from '@/lib/logger'
 import { serializeSkillEditorToken } from '@/lib/markdown-links'
-import { resolveModelSelection, selectedOrchestrator } from '@/lib/model-selection'
 import { onRemoteDevice } from '@/lib/session-location'
 import { skillDisplayDescription, skillDisplayName, skillScopeKey } from '@/lib/skill-presentation'
 import { hostCommandAllowed } from '@/lib/slash-command'
 import { resolveSessionWorkspace } from '@/lib/workspace'
-import { modelsOn } from '@/stores/react/workspace'
+import { sessionModelOf } from '@/stores/react/workspace'
 import type { Session } from '@/types'
 import { Badge } from '../ui/Badge'
 import { useChatFeatures } from './context'
@@ -36,10 +35,7 @@ export function SlashMenu({ suggestions, trigger, anchor, session, cwd, showMcp 
   // /init 只对项目工作区有意义；cwd 与是否项目工作区出自同一次解析，不另凭 projectId 判断。
   const projectWorkspace = useStore(workspace.store, (state) => resolveSessionWorkspace(session, [...state.projects]).isProjectWorkspace)
   // 这个会话选着 Orchestrator 项（新对话还没记下选择时按全局的选择算）。
-  const orchestrator = useStore(workspace.store, (state) => {
-    const current = state.sessions.get(session.id), { models, selection } = modelsOn(state, current?.device)
-    return !!selectedOrchestrator(models.providers, resolveModelSelection(models.providers, { providerName: current?.selectedProviderName, model: current?.selectedModel }, selection))
-  })
+  const orchestrator = useStore(workspace.store, (state) => !!sessionModelOf(state, session.id).model?.orchestrator)
   // 本机的 Skill 在远程设备上不存在，不列出，免得用户以为用上了
   const skillsUsable = !busy && !onRemoteDevice(session)
   useEffect(() => {

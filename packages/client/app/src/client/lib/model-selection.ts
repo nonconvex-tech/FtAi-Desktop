@@ -1,5 +1,5 @@
 import type { ProviderEntry, ProviderModel } from "@/types/provider";
-import type { PermissionMode } from "@/types";
+import type { ActiveChatReasoningEffort, PermissionMode } from "@/types";
 import { isManagedProvider } from "./managed-providers";
 
 export interface ModelSelection {
@@ -44,6 +44,15 @@ export function resolveModelSelection(
   if (!provider || (!explicit && provider.subscription) || !provider.models.some(item => item.id === model)) return NO_MODEL;
   return { providerName, model };
 }
+
+/** 可选的推理强度，从低到高，与各自的文案键。 */
+export const EFFORTS: readonly ActiveChatReasoningEffort[] = ["low", "medium", "high", "xhigh"];
+export const EFFORT_LABELS: Record<ActiveChatReasoningEffort, string> = {
+  low: "chat.composer.effortLow",
+  medium: "chat.composer.effortMedium",
+  high: "chat.composer.effortHigh",
+  xhigh: "chat.composer.effortXHigh",
+};
 
 /** 发给宿主的推理强度：只在模型支持这一档时带上，没有可选档位的模型（第三方提供方多半如此）带了宿主会拒绝。 */
 export function supportedEffort<E extends string>(model: Pick<ProviderModel, "reasoningEfforts"> | undefined, effort: E | undefined): E | undefined {
