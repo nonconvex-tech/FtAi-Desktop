@@ -55,6 +55,8 @@ export default {
     pauseHint: 'All sources are off. Turn on any source to continue.',
     dismiss: 'Ignore',
     terminate: 'End',
+    discardTitle: 'End “{title}”?',
+    discardHint: 'This item has code changes that have not been merged. Ending it deletes them permanently.',
     restore: 'Restore',
     endedLine: '{reason} · {time}',
     endReasons: { done: 'Done', dropped: 'Nothing to do', dismissed: 'Ended by you' },

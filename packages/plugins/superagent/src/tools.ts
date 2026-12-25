@@ -62,6 +62,9 @@ export interface ReportInput {
   done?: string[]
   log?: string
   title?: string
+  discard?: boolean
+  fixed_by?: string
+  user_said?: string
 }
 
 /** 回复选项最多几条、每条最长多少字。 */
@@ -101,6 +104,9 @@ export function reportTool(report: (input: ReportInput) => Promise<void>): ToolD
       done: { type: 'array', items: { type: 'string' }, description: 'What you have done for the user so far on this ticket, 2 to 4 short results in the past tense, such as "Found the cause: …" or "Fixed it on branch …". The page shows them above the input box; leave out when you did nothing yet.' },
       log: { type: 'string', description: 'ready and done: one line for the activity log on the home page, in the language of the ticket title: what you did, in the past tense, about 10 words or 20 Chinese characters. No question, request or next step, and do not mention the user: write what was done, not who confirmed it.' },
       title: { type: 'string', description: 'The new ticket title, when a later message turned the work into something the current title no longer names; as short as the old one and in its language. Leave it out when the title still fits.' },
+      discard: { type: 'boolean', description: 'dropped only: true when the user, in this conversation, agreed to delete the changes that are not on another branch. Leave it out otherwise.' },
+      fixed_by: { type: 'string', description: 'done on a ticket with a repository, unless user_said applies: the hash of the commit that met the goal, in the repository or one of its submodules. It must be newer than the event the ticket came from and be on a branch other than this ticket\'s. Without such a commit, for example when the problem just does not occur here or checks pass on this computer, report ready instead.' },
+      user_said: { type: 'string', description: 'done on a ticket with a repository, without fixed_by: the user\'s own words from the message you are answering that say it is finished, that they accept the result or that they will finish it themselves, copied exactly. A question or a request to check again does not say so; then leave this out.' },
     },
     output: { schema: { type: 'json' }, render: (_args, value) => json(value) },
     execute: async args => {
@@ -211,14 +217,31 @@ export function readScopeGuard(args: unknown, toolName: string, appData: string,
  * 眼下在做的事是不是用户本人引起的：最近一条用户自己发的话或插件送进来的消息，是前者。「继续」只是接着上一轮，跳过它往前看；
  * 环境说明、后台命令结束之类的不算，也跳过。
  */
-export function askedByUser(events: readonly SessionEvent[]): boolean {
+export const askedByUser = (events: readonly SessionEvent[]): boolean => userTurn(events) !== null
+
+/** 引起眼下这件事的那一轮里用户本人发的话（一轮里可能插话，不止一条）；不是用户引起的为 null，判断同 {@link askedByUser}。 */
+export function userTurn(events: readonly SessionEvent[]): string[] | null {
+  let said: string[] | null = null
   for (const event of [...events].reverse()) {
+    // 到了更早的一轮：那时的话不算这一轮说的
+    if (event.type === 'turn/end' && said) break
     if (event.type !== 'user/message') continue
     const { source, content } = event.data as { source?: { kind?: string }; content?: { type?: string; text?: string }[] }
-    if (source?.kind === 'user') return true
-    if (source?.kind === 'superagent-ticket' && !content?.some(part => part.text === RESUME_INPUT)) return false
+    if (source?.kind === 'user') (said ??= []).push((content ?? []).map(part => part.text ?? '').join('\n'))
+    else if (source?.kind === 'superagent-ticket' && !content?.some(part => part.text === RESUME_INPUT)) break
   }
-  return false
+  return said
+}
+
+/**
+ * 模型引用的话是不是用户这一轮真说过：只核对出处，空白与两头的引号不计，意思对不对由模型判断。
+ * 不用「用户确认过」之类的勾选项：模型自报拦不住，要它找出原话才会回头看用户到底说了什么。
+ */
+export function quotesUser(quote: unknown, said: readonly string[] | null): boolean {
+  if (typeof quote !== 'string' || !said) return false
+  const flat = (text: string) => text.replace(/\s+/g, ' ').trim()
+  const words = flat(quote).replace(/^["'“‘「]+|["'”’」]+$/g, '').trim()
+  return words !== '' && said.some(text => flat(text).includes(words))
 }
 
 export async function outboundGuard(args: unknown, toolName: string, asked: () => Promise<boolean>): Promise<string | undefined> {

@@ -171,6 +171,8 @@ export interface Ticket {
   sessionId: string | null
   /** 工单的 worktree。`base` 是起点（默认分支，或执行时模型换的），`head` 是起点那一刻的提交，用来判断开工了没有；旧记录没有这两项。 */
   worktree: { path: string; branch: string; base?: string; head?: string } | null
+  /** 用户看过提示、确认结束时连没应用的改动一起删。恢复时清掉。 */
+  discard?: boolean
   /** 最近一次交回状态的时间（含插件自己记的失败、受阻）：列表按它排序。 */
   reportedAt: number | null
   /** 转来、还没交给会话的后续事件。 */
@@ -204,8 +206,8 @@ export interface TicketView extends Ticket {
   origin: (Pick<Trigger, 'source' | 'author' | 'title' | 'at' | 'url' | 'kind' | 'text'> & { git: { ref: string; target: 'issue' | 'mr' | 'pr'; kind: 'comment' | 'todo' | 'notification' } | null }) | null
 }
 
-/** 用户在页面上对工单的操作：执行、忽略建议，右键的结束，已结束的恢复，与中断后的继续。工单的完成由执行模型在会话里报 `done`。 */
-export type TicketAction = 'accept' | 'dismiss' | 'terminate' | 'restore' | 'resume'
+/** 用户在页面上对工单的操作：执行、忽略建议，右键的结束（有没应用的改动时先被拒绝，用户确认后用 `discard` 连改动一起删），已结束的恢复，与中断后的继续。工单的完成由执行模型在会话里报 `done`。 */
+export type TicketAction = 'accept' | 'dismiss' | 'terminate' | 'discard' | 'restore' | 'resume'
 
 /** 对话里替一个自定义来源要令牌：弹框的句子都是固定文案，模型只给几个短字段：令牌在那个服务里叫什么（`label`）、
  * 获取页面（没给时为 null）；`rejected` 是上一次填的被服务拒绝了。不含令牌本身。 */
@@ -315,6 +317,6 @@ declare module '@ftai/plugin-sdk/host'
     /** 填的令牌不合规（空、过长或带换行）。 */
     'superagent/source-token': { reason: 'invalid' }
     /** 工单此刻不能做这个操作（状态变了）；`reason: 'paused'` 是来源全关着。 */
-    'superagent/action-failed': { action: string; reason?: 'paused' }
+    'superagent/action-failed': { action: string; reason?: 'paused' | 'unapplied' }
   }
 }

@@ -1,12 +1,7 @@
-import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import type { Context } from 'cordis'
 import { describe, expect, it } from 'vitest'
 import type { SessionEvent } from '@ftai/plugin-sdk/host'
 import { Executor } from '../src/executor.ts'
-import { headMovedAt } from '../src/git.ts'
 import { canRevisit, dueRevisit, Revisitor, storyLines } from '../src/revisit.ts'
 import { patchState, state, type Store } from '../src/store.ts'
 import type { Ticket } from '../src/types.ts'
@@ -78,7 +73,7 @@ describe('哪些工单能回头看', () => {
 
 describe('这次能不能再回去', () => {
   const at = (hours: number, spoke = false) => ({ at: DAY + hours * 3600_000, spoke })
-  it('一天最多一次；连续两次没有新进展就不再回去，直到工单有变化', () => {
+  it('同一张一天最多一次；连续两次没有新进展就不再回去，直到工单有变化', () => {
     const now = DAY + 72 * 3600_000
     expect(dueRevisit(ticket('a', { revisits: [at(0)] }), DAY + 5 * 3600_000)).toBe(false)
     expect(dueRevisit(ticket('a', { revisits: [at(0)] }), now)).toBe(true)
@@ -86,16 +81,6 @@ describe('这次能不能再回去', () => {
     expect(dueRevisit(ticket('a', { revisits: [at(0), at(24)], updatedAt: DAY + 30 * 3600_000 }), now)).toBe(true)
     expect(dueRevisit(ticket('a', { revisits: [at(0, true), at(24)] }), now)).toBe(true)
   })
-})
-
-it('仓库当前提交动过的时间：提交过的读得出，不是仓库的为 0', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'superagent-head-'))
-  try {
-    expect(await headMovedAt(dir)).toBe(0)
-    execFileSync('git', ['init', '-q', dir])
-    execFileSync('git', ['-C', dir, '-c', 'user.name=a', '-c', 'user.email=a@b.c', 'commit', '-q', '--allow-empty', '-m', 'x'])
-    expect(await headMovedAt(dir)).toBeGreaterThan(Date.now() - 60_000)
-  } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
 describe('挑工单', () => {
@@ -115,19 +100,6 @@ describe('挑工单', () => {
     expect(opened()).toBe(2)
     await revisitor.run(DAY + 86_400_000)
     expect(opened()).toBe(3)
-  })
-
-  it('同一天里仓库有新提交也算新动静，并告诉模型', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'superagent-moved-'))
-    try {
-      const store = await seed([ticket('a', { repo: dir })]), { home, sent } = host(() => {})
-      const now = Date.now()
-      await patchState(store, { revisitedAt: now - 4 * 3600_000 })
-      execFileSync('git', ['init', '-q', dir])
-      execFileSync('git', ['-C', dir, '-c', 'user.name=a', '-c', 'user.email=a@b.c', 'commit', '-q', '--allow-empty', '-m', 'x'])
-      await new Revisitor(home, store, { revisit: async () => {}, full: async () => false }).run(now)
-      expect(sent.join()).toContain('has moved to another commit')
-    } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
   it('没有等着用户的工单、来源全关时不开会话，也不算看过', async () => {

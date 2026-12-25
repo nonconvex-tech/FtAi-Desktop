@@ -11,7 +11,7 @@ import type { Context } from 'cordis'
 import { Remote, RemoteError, TypertRemoteService, type ToolExecution } from '@ftai/plugin-sdk/host'
 import type {} from '@ftai/plugin-sdk-internal/host'
 import { Evaluator } from './eval.ts'
-import { Executor, Paused } from './executor.ts'
+import { Executor, Paused, Unapplied } from './executor.ts'
 import { Revisitor } from './revisit.ts'
 import { dropClosed, purgeEnded, ticketsOf } from './routing.ts'
 import { defaultModel } from './models.ts'
@@ -41,7 +41,7 @@ declare module 'cordis' {
 }
 
 /** 页面能发的工单操作：remote 传来的名字只认这几个，免得调到执行器的其他方法。 */
-const TICKET_ACTIONS: readonly TicketAction[] = ['accept', 'dismiss', 'terminate', 'restore', 'resume']
+const TICKET_ACTIONS: readonly TicketAction[] = ['accept', 'dismiss', 'terminate', 'discard', 'restore', 'resume']
 /** 来源选项给模型的候选上限：聊天类来源的群可能上千个，按名字过滤后再取。 */
 const OPTION_CHOICES_MAX = 200
 /** 试读给模型看前几条、每条正文多少字。 */
@@ -538,6 +538,7 @@ export class Superagent extends TypertRemoteService {
       ;(await this.evaluator).tick()
     }
     if (await purgeEnded(store, Date.now())) this.changed()
+    await (await this.executor).sweepBranches(Date.now())
   }
 
   /**
@@ -555,7 +556,7 @@ export class Superagent extends TypertRemoteService {
     void this.evaluator.then(evaluator => evaluator.kick(), () => {})
   }
 
-  /** 用户切回应用（窗口获得焦点）：不等结果，今天看过没有由 {@link Revisitor} 判断。 */
+  /** 用户切回应用（窗口获得焦点）：不等结果，到没到回头看的时间由 {@link Revisitor} 判断。 */
   @Remote
   async revisit(): Promise<void> {
     const revisitor = await this.revisitor
@@ -660,7 +661,7 @@ export class Superagent extends TypertRemoteService {
     try {
       await executor[action](id)
     } catch (error) {
-      throw new RemoteError('superagent/action-failed', String(error instanceof Error ? error.message : error), error instanceof Paused ? { action, reason: 'paused' } : { action })
+      throw new RemoteError('superagent/action-failed', String(error instanceof Error ? error.message : error), { action, ...error instanceof Paused ? { reason: 'paused' } : error instanceof Unapplied ? { reason: 'unapplied' } : {} })
     }
   }
 

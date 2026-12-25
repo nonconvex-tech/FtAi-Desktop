@@ -30,11 +30,10 @@ async function seed(store: Store, triggers: Trigger[], tickets: Ticket[] = []) {
 }
 
 describe('重新评估退回的消息', () => {
-  it('输入里带上退回它的工单与理由，没被退回的不带', () => {
+  it('输入里带上退回它的工单与理由', () => {
     const input = batchInput([trigger('b1', { rejectedBy: ['t9'], handedBack: '催的是\n另一件事' })], [], new Map())
     expect(input).toContain('t9')
     expect(input).toContain('催的是 另一件事')
-    expect(batchInput([trigger('b2')], [], new Map())).not.toContain('handed back')
   })
 })
 

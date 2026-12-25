@@ -8,7 +8,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type ReactNode } from 'react'
 import type { MessageScope } from '@ftai/plugin-sdk/features'
 import {
-  Button, ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Notice, SearchInput, SegmentedControl,
+  Button, ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Notice, SearchInput, SegmentedControl,
   StatusDot, Tooltip, TooltipContent, TooltipTrigger, useFeatureActions, useMessages, useShellNotice, useWindowFocus, useWorkspace,
 } from '@ftai/plugin-sdk/app'
 import { SessionChat, SessionStatusMark, SidebarRow, SidebarSectionButton } from '@ftai/plugin-sdk-internal/app'
@@ -21,22 +21,38 @@ const MODES: readonly Mode[] = ['observe', 'auto']
 /** 输入框上方状态卡里的一行，几何与字号照应用的状态行（28px、12px 字）。 */
 const STATUS_ROW = 'flex h-7 shrink-0 items-center gap-2 px-3'
 
-/** 工单的操作；行、详情的「⋯」、建议底部与结束分隔线共用。结束不再确认：结束了也能恢复，分支上没应用的提交照旧保留。 */
+/** 工单的操作；行、详情的「⋯」、建议底部与结束分隔线共用。有没合并的改动时宿主不直接结束，
+ * 弹确认说明会一并删除，确认后连改动一起结束。`dialog` 要画在菜单外面：菜单选完就卸载。 */
 function useTicketActions(ticket: TicketView, host: HostPort, messages: MessageScope) {
   const { t } = useMessages(messages)
   const { showNotice } = useShellNotice()
   const [busy, setBusy] = useState(false)
+  const [confirming, setConfirming] = useState(false)
   async function run(action: TicketAction) {
     setBusy(true)
     try {
       await host.ticketAction(ticket.id, action)
+      setConfirming(false)
     } catch (error) {
+      if (error instanceof RemoteFailure && error.details?.reason === 'unapplied') { setConfirming(true); return }
       showNotice('error', t(error instanceof RemoteFailure && error.details?.reason === 'paused' ? 'ticket.pauseHint' : 'ticket.actionFailed'))
     } finally {
       setBusy(false)
     }
   }
-  return { busy, run }
+  const dialog = <Dialog open={confirming} onOpenChange={open => { if (!open && !busy) setConfirming(false) }}>
+    <DialogContent size="sm">
+      <DialogHeader>
+        <DialogTitle>{t('ticket.discardTitle', { title: ticket.title })}</DialogTitle>
+        <DialogDescription>{t('ticket.discardHint')}</DialogDescription>
+      </DialogHeader>
+      <DialogFooter>
+        <Button variant="outline" disabled={busy} onClick={() => setConfirming(false)}>{t('actions.cancel')}</Button>
+        <Button variant="destructive" disabled={busy} onClick={() => { void run('discard') }}>{t('ticket.terminate')}</Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
+  return { busy, run, dialog }
 }
 
 /** 「来源 · 在哪 · 谁」：列表行的悬停提示；私聊的会话名就是对方，只写人。 */
@@ -54,7 +70,7 @@ function originLine(ticket: TicketView, setup: SetupView | undefined, m: ReturnT
 function TicketRow({ ticket, active, select, host, setup, messages }: { ticket: TicketView; active: boolean; select: () => void; host: HostPort; setup: SetupView; messages: MessageScope }) {
   const m = useMessages(messages)
   const { t } = m
-  const { busy, run } = useTicketActions(ticket, host, messages)
+  const { busy, run, dialog } = useTicketActions(ticket, host, messages)
   const button = <TooltipTrigger asChild>
     <SidebarRow active={active} overflow="none" onClick={select}>
       <span className="min-w-0 flex-1 truncate">{ticket.title}</span>
@@ -63,7 +79,7 @@ function TicketRow({ ticket, active, select, host, setup, messages }: { ticket: 
   </TooltipTrigger>
   const tip = <TooltipContent side="right" className="max-w-72">{originLine(ticket, setup, m) || ticket.title}</TooltipContent>
   if (groupOf(ticket.status) === 'ended') return <Tooltip>{button}{tip}</Tooltip>
-  return <Tooltip>
+  return <><Tooltip>
     <ContextMenu>
       <ContextMenuTrigger asChild>{button}</ContextMenuTrigger>
       <ContextMenuContent className="min-w-32">
@@ -71,7 +87,7 @@ function TicketRow({ ticket, active, select, host, setup, messages }: { ticket: 
       </ContextMenuContent>
     </ContextMenu>
     {tip}
-  </Tooltip>
+  </Tooltip>{dialog}</>
 }
 
 /** 一个图标按钮：带 tooltip 与可访问名称。 */
@@ -122,7 +138,7 @@ function TicketList({ runtime, state, messages }: { runtime: Runtime; state: Bin
 /** 详情的头部：标题，「⋯」里是结束（开着的）或恢复（已结束的），「✕」回到首页。 */
 function DetailHeader({ ticket, runtime, host, messages }: { ticket: TicketView; runtime: Runtime; host: HostPort; messages: MessageScope }) {
   const { t } = useMessages(messages)
-  const { busy, run } = useTicketActions(ticket, host, messages)
+  const { busy, run, dialog } = useTicketActions(ticket, host, messages)
   const ended = groupOf(ticket.status) === 'ended'
   return <div className="flex h-11 shrink-0 items-center gap-1 px-4">
     <h2 className="min-w-0 flex-1 truncate text-sm font-medium">{ticket.title}</h2>
@@ -137,6 +153,7 @@ function DetailHeader({ ticket, runtime, host, messages }: { ticket: TicketView;
       </DropdownMenuContent>
     </DropdownMenu>
     <IconButton label={t('ticket.back')} onClick={() => runtime.select(null)}><IconX /></IconButton>
+    {dialog}
   </div>
 }
 

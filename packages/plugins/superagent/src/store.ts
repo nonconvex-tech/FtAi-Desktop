@@ -35,12 +35,26 @@ export interface State {
   lastPollAt: number | null
   /** 首页在问的回看，见 {@link Lookback}；没在问时为 null。 */
   lookback: Lookback | null
-  /** 上次回头看等着用户的工单的时间（`revisit.ts`，一天最多一次）；从没看过为 null。 */
+  /** 上次回头看等着用户的工单的时间（`revisit.ts`，两次至少隔 4 小时）；从没看过为 null。 */
   revisitedAt: number | null
   /**
    * 结束记录（见 {@link EndedRecord}）：工单删除时存下，保留 90 天。量小（每件一行、不含对话），放在全局槽里，不另开表。
    */
   endedRecords: EndedRecord[]
+  /** 工单结束后先留着的分支（见 {@link KeptBranch}），每天复查。旧数据没有，那时留下的分支不动。 */
+  keptBranches?: KeptBranch[]
+}
+
+/** 结束的工单留下的分支：提交还没应用到别处。应用了就删；到了 `expiresAt` 没应用也删，null 是一直留到应用为止；
+ * 结束后有人在上面接着提交了（不再指向 `tip`）的不按期限删。 */
+export interface KeptBranch {
+  ticketId: string
+  repo: string
+  branch: string
+  base: string | null
+  /** 结束时分支指向的提交。 */
+  tip: string | null
+  expiresAt: number | null
 }
 
 /** 等用户决定的回看。两种可以同时有：第一次使用的卡片还没点，应用又关了一段时间。 */

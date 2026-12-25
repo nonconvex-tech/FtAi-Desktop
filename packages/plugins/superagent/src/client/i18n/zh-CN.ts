@@ -55,6 +55,8 @@ export default {
     pauseHint: '所有来源均已关闭，开启任一来源以继续。',
     dismiss: '忽略',
     terminate: '结束',
+    discardTitle: '结束「{title}」？',
+    discardHint: '此事项有尚未合并的代码改动，结束后将一并删除，无法恢复。',
     restore: '恢复',
     endedLine: '{reason} · {time}',
     endReasons: { done: '已完成', dropped: '无需处理', dismissed: '手动结束' },

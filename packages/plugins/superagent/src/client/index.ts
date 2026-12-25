@@ -62,7 +62,7 @@ export function apply(ctx: Context) {
     const tellLocale = () => { void host.setLocale(messages.locale()).catch(() => {}) }
     tellLocale()
     scope.effect(() => messages.subscribe(tellLocale), 'superagent: locale')
-    // 用户在用应用时才回头看等着他的工单：窗口获得焦点时告诉宿主，一天最多一次由宿主把关
+    // 用户在用应用时才回头看等着他的工单：窗口获得焦点时告诉宿主，隔多久看一次由宿主把关
     const revisit = () => { void host.revisit().catch(() => {}) }
     if (document.hasFocus()) revisit()
     scope.effect(() => {

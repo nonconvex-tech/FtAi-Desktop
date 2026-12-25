@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { type Store } from '../src/store.ts'
-import { askedByUser, logLine, outboundGuard, readScopeGuard, replyOptions } from '../src/tools.ts'
+import { askedByUser, logLine, outboundGuard, quotesUser, readScopeGuard, replyOptions, userTurn } from '../src/tools.ts'
 import type { SessionEvent } from '@ftai/plugin-sdk/host'
 import { RESUME_INPUT } from '../src/prompts.ts'
-import { interruptedOnStart } from '../src/executor.ts'
+import { expired, interruptedOnStart, keepUntil } from '../src/executor.ts'
 import type { Ticket, Trigger } from '../src/types.ts'
 import { memoryStore } from './memory-store.ts'
 import { snapshot } from '../src/snapshot.ts'
@@ -56,6 +56,44 @@ describe('对外写入的关口', () => {
     expect(asked(said('user'), said('superagent-ticket', '后续事件：推到 main'))).toBe(false)
     expect(asked(said('user'), said('superagent-ticket', RESUME_INPUT))).toBe(true)
     expect(asked(said('superagent-ticket'), said('superagent-ticket', RESUME_INPUT))).toBe(false)
+  })
+})
+
+describe('用户这一轮说的话', () => {
+  const line = (type: string, data: object = {}) => ({ type, data }) as unknown as SessionEvent
+  const said = (kind: string, text: string) => line('user/message', { source: { kind }, content: [{ type: 'text', text }] })
+  const end = line('turn/end')
+
+  it('只取最近一轮里用户本人的话，插话也算；更早一轮的、别人引起的不算；「继续」接着算上一轮的', () => {
+    expect(userTurn([said('user', '修好了'), end, said('user', '现在怎样了')])).toEqual(['现在怎样了'])
+    expect(userTurn([said('user', '看看'), said('user', '修好了')])).toEqual(['修好了', '看看'])
+    expect(userTurn([said('user', '修好了'), end, said('superagent-ticket', '后续事件')])).toBeNull()
+    expect(userTurn([said('user', '修好了'), end, said('superagent-ticket', RESUME_INPUT)])).toEqual(['修好了'])
+  })
+
+  it('引用的话要出自这一轮，不计空白与两头的引号；没引、引空的、没说过的不认', () => {
+    const turn = ['这件事已经\n修好了，结束吧']
+    for (const quote of ['已经 修好了', '「结束吧」', '"这件事已经 修好了，结束吧"']) expect(quotesUser(quote, turn), quote).toBe(true)
+    for (const quote of [undefined, '', ' ', '「」', '可以结束了']) expect(quotesUser(quote, turn), String(quote)).toBe(false)
+    expect(quotesUser('结束吧', null)).toBe(false)
+  })
+})
+
+describe('结束后留着的分支', () => {
+  const DAY = 86_400_000, ended = 10 * DAY
+
+  it('用户确认不要的马上到期，完成的不设期限，自己判断无需处理的 7 天', () => {
+    expect(keepUntil({ status: 'dropped', discard: true, endedAt: ended }, ended)).toBe(ended)
+    expect(keepUntil({ status: 'done', endedAt: ended }, ended)).toBeNull()
+    expect(keepUntil({ status: 'dropped', endedAt: ended }, ended + DAY)).toBe(ended + 7 * DAY)
+  })
+
+  it('到期才删；不设期限的、到期前有人接着提交了的不按期限删', () => {
+    const item = { tip: 'a', expiresAt: ended }
+    expect(expired(item, ended - 1, 'a')).toBe(false)
+    expect(expired(item, ended, 'a')).toBe(true)
+    expect(expired(item, ended, 'b')).toBe(false)
+    expect(expired({ tip: 'a', expiresAt: null }, ended, 'a')).toBe(false)
   })
 })
 
