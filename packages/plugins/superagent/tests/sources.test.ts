@@ -98,6 +98,32 @@ describe('轮询', () => {
     expect(gitlabCursor(store)).toEqual({ since: Date.parse('2026-11-17T10:00:30Z') })
   })
 
+  it('一个仓库临时出错：别的照常读，游标不动，好了之后补读', async () => {
+    const store = feedStore(), seen: string[] = []
+    let broken = true
+    const note = (id: number, at: string) => ({ id, body: '看下', system: false, created_at: at, author: { username: 'li', name: '李四' } })
+    const fetch: Fetch = (url) => {
+      const path = url.replace('https://gitlab.example.com/api/v4', '')
+      if (path === '/user') return json({ id: 9, username: 'me', name: 'Me' })
+      if (broken && path.includes('ft%2Fa/')) return Promise.reject(new Error('timeout'))
+      if (path.includes('/issues?')) return json([{ iid: 1, title: 'T', web_url: 'https://g/1', updated_at: '2026-11-17T10:05:00Z' }])
+      if (path.includes('/issues/1/notes')) return json([path.includes('ft%2Fa/') ? note(1, '2026-11-17T10:02:00Z') : note(2, '2026-11-17T10:05:00Z')])
+      return json([])
+    }
+    const poller = new GitFeed(ctx({ [tokenRef('gitlab.example.com')]: 't' }), store, fetch, () => clock)
+    poller.projectsByHost = async () => new Map([['gitlab.example.com', ['ft/a', 'ft/b']]])
+    const since = clock = Date.parse('2026-11-17T10:00:00Z')
+    await round(store, poller, seen)
+    clock = since + 6 * 60_000
+    await round(store, poller, seen)
+    expect(seen).toEqual(['git:gitlab.example.com:note:2'])
+    expect(gitlabCursor(store)).toEqual({ since })
+    broken = false
+    await round(store, poller, seen)
+    expect(seen).toContain('git:gitlab.example.com:note:1')
+    expect(gitlabCursor(store)).toEqual({ since: Date.parse('2026-11-17T10:05:00Z') })
+  })
+
   it('进行中工单的 GitLab 线程读别人的新评论；与「我发起的」重叠的只一个事件，已结束工单的不读', async () => {
     const store = feedStore()
     const seen: string[] = []

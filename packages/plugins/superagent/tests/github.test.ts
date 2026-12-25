@@ -220,7 +220,7 @@ describe('平台识别', () => {
       expect(reads).toHaveLength(1)
       vi.setSystemTime(now += 60_000)
       await feed.poll(throttled)
-      expect(reads[1]).toEqual({ since: new Date(since).toISOString(), conditional: false })
+      expect(reads[1]).toEqual({ since: new Date(since - 60_000).toISOString(), conditional: false })
     } finally { vi.useRealTimers() }
   })
 

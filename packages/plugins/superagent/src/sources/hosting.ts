@@ -72,6 +72,14 @@ export interface HostRead {
   latest: number | null
   /** 这一轮没去读（限流间隔内）：游标不能动，免得跳过还没读的。 */
   skipped?: true
+  /** 临时出错（超时、5xx、限流）没读成的项目：游标不能动，下一轮重读；已读到的按事件 id 去重。 */
+  failed?: string[]
+}
+
+/** 单个项目或线程没读成：被删、改路径（404）或无权限（403）的跳过，不拖垮同一地址的其余；其余是临时出错，返回 true，由调用方记进 `failed`。中止与令牌失效（401）照样抛出。 */
+export function isTransient(error: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted || (error instanceof HostError && error.code === 'unauthorized' && error.message === 'HTTP 401')) throw error
+  return !(error instanceof HostError) || error.code === 'unreachable'
 }
 
 /** 一个托管地址的只读客户端。插件里没有任何写托管平台的请求。 */

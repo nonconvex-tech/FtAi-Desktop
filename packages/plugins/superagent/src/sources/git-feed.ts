@@ -23,6 +23,9 @@ export type GitCursor = Record<string, { since: number }>
 /** 回看时游标里不分地址的那一项，见 {@link GitFeed.poll}。 */
 export const ANY_HOST = '*'
 
+/** 每轮往回多读这么久：同一轮的几路请求有先后，中间来的消息只靠上一轮的最新时间会漏。读重的按事件 id 去重。 */
+const OVERLAP_MS = 60_000
+
 /** 一个托管地址的令牌与账号：`source` 是令牌从哪来（自己存的或本机命令行工具的）；`cliLogin` 见 {@link GitHostView.cliLogin}。 */
 type HostAuth = { client: HostClient; user: HostUser; source: 'token' | 'cli'; cliLogin: boolean } | { error: HostError['code'] | 'no-token' }
 
@@ -114,7 +117,7 @@ export class GitFeed implements MessageFeed<GitCursor> {
       // 首次开启只设游标（本机时间），之前已有的不处理
       if (!current) { next[host] = { since: now }; continue }
       try {
-        const since = Math.max(current.since, now - CATCH_UP_MS)
+        const since = Math.max(current.since - OVERLAP_MS, now - CATCH_UP_MS)
         const mine = await auth.client.events(projects, auth.user, since, signal)
         // 进行中工单所在的线程：别人的 Issue 上不 @我 的后续评论只能这样读到；最近动过的工单先读（每轮有上限）。
         // 与上一路重叠的不排除，同一条评论按事件 id 去重；落在工单线程上的事件由评估前的准入直接转给工单
@@ -123,10 +126,14 @@ export class GitFeed implements MessageFeed<GitCursor> {
           .filter(thread => { const parsed = parseThread(thread); return parsed?.host === host && projectSet.has(parsed.project.toLowerCase()) })
         const ticketNotes = await auth.client.threadNotes([...new Set(threads)], auth.user, since, signal)
         events.push(...mine.events, ...ticketNotes.events)
+        // 临时出错会自己恢复，用户也处理不了：不在页面上提示，只记日志
+        const failed = new Set([...mine.failed ?? [], ...ticketNotes.failed ?? []])
+        if (failed.size) this.home.logger.warn(`superagent: git poll ${host} could not read ${[...failed].join(', ')}, will retry`)
         // 游标用托管平台给的时间（这一轮见到的最新），不用本机时间：本机时钟比服务器快时，中间那段会漏。没见到新的就不动；
-        // 通知这一轮没去读（限流间隔内）时也不动：工单那一路见到的时间可能更晚，推过去中间的通知就漏了
+        // 通知这一轮没去读（限流间隔内）时也不动：工单那一路见到的时间可能更晚，推过去中间的通知就漏了。
+        // 有仓库临时没读成时同样不动：游标是整个地址共用的，跟着别的仓库往前走会漏掉它这段时间的评论
         const latest = Math.max(mine.latest ?? 0, ticketNotes.latest ?? 0)
-        if (!mine.skipped && latest > current.since) next[host] = { since: latest }
+        if (!mine.skipped && !failed.size && latest > current.since) next[host] = { since: latest }
       } catch (error) {
         if (error instanceof HostError && error.code === 'unauthorized') this.auth.delete(host)
         this.home.logger.warn(`superagent: git poll ${host} failed: ${String(error)}`)

@@ -1,5 +1,6 @@
 /** 推给页面的状态：工单（带起因）与配置状态。 */
 import { basename } from 'node:path'
+import { excerpt } from './excerpt.ts'
 import { isLive } from './routing.ts'
 import { parseThread } from './sources/hosting.ts'
 import { state, type Store } from './store.ts'
@@ -12,14 +13,11 @@ const ENDED_SHOWN = 50
 /** 本机时区今天零点（毫秒）。 */
 const startOfDay = (now: number) => { const day = new Date(now); day.setHours(0, 0, 0, 0); return day.getTime() }
 
-/** 页面上起因正文最多带多少字：摘要里先折叠成几行，展开看全文；更长的去来源里看。 */
-export const ORIGIN_TEXT_MAX = 2000
-
 export function snapshot(store: Store, hosts: GitHostView[], feeds: FeedView[], now: number, tokenRequests: TokenRequest[] = [], caughtUp = false): Snapshot {
   const triggers = store.table('triggers')
   const all = [...store.table('tickets').entries()].map(([, ticket]) => ticket).filter(ticket => !ticket.deleted).sort((a, b) => b.updatedAt - a.updatedAt)
   const shown = [...all.filter(isLive), ...all.filter(ticket => !isLive(ticket)).slice(0, ENDED_SHOWN)]
-  // 卡片只显示起因：只带第一条事件的这几项；正文给对话开头的摘要用，截到 ORIGIN_TEXT_MAX 字
+  // 卡片只显示起因：只带第一条事件的这几项；正文给对话开头的摘要用，过长的留一头一尾（excerpt）
   const tickets: TicketView[] = shown.map(ticket => {
     const head = ticket.triggerIds.map(id => triggers.get(id)).find(item => item !== undefined)
     const thread = head?.source === 'git' ? parseThread(head.thread) : null
@@ -30,7 +28,7 @@ export function snapshot(store: Store, hosts: GitHostView[], feeds: FeedView[], 
       target: thread.mr ? github ? 'pr' as const : 'mr' as const : 'issue' as const,
       kind: /:(note|comment|review-comment|review):\d+$/.test(head.id) ? 'comment' as const : github ? 'notification' as const : 'todo' as const,
     } : null
-    return { ...ticket, origin: head ? { source: head.source, author: head.author, title: head.title, at: head.at, url: head.url, kind: head.kind, text: head.text.slice(0, ORIGIN_TEXT_MAX), git } : null }
+    return { ...ticket, origin: head ? { source: head.source, author: head.author, title: head.title, at: head.at, url: head.url, kind: head.kind, text: excerpt(head.text), git } : null }
   })
   const current = state(store), { settings, lookback, feedsOnAt, readFrom } = current
   // 首页日志：今天评估过的消息（还在等、作废的不算）与新开的工单。按事件时间；打开来源后回看读到的更早的消息（打开之前、

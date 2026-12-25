@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { FeedEvent } from '@ftai/plugin-sdk/host'
-import { FAILED_JOBS_MAX, hostEvent, HostError, logTail, logUnavailable, parseThread, threadOf, type Fetch, type HostClient, type HostRead, type HostUser, type PipelineView, type ThreadView } from './hosting.ts'
+import { FAILED_JOBS_MAX, hostEvent, HostError, isTransient, logTail, logUnavailable, parseThread, threadOf, type Fetch, type HostClient, type HostRead, type HostUser, type PipelineView, type ThreadView } from './hosting.ts'
 
 /** 凭据的引用名：环境变量的写法，按托管地址各一个。 */
 export const tokenRef = (host: string) => `SUPERAGENT_GITLAB_${host.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`
@@ -126,7 +126,7 @@ export class GitlabClient implements HostClient {
     const todos = await this.todos(new Set(projects), since, signal)
     const notes = await this.notes(projects, me, since, signal)
     const latest = Math.max(todos.latest ?? 0, notes.latest ?? 0)
-    return { events: [...todos.events, ...notes.events], latest: latest || null }
+    return { events: [...todos.events, ...notes.events], latest: latest || null, ...notes.failed ? { failed: notes.failed } : {} }
   }
 
   /** 一个 Issue 或 MR 的标题、描述、状态与最近 30 条非系统评论（时间先后）。 */
@@ -174,10 +174,10 @@ export class GitlabClient implements HostClient {
   /**
    * 我发起的、还开着的 Issue 与 MR 在 `since` 之后的新评论：不含系统备注、我自己的与 @我 的（@我 的已经在待办里）。
    * `latest` 取这些 Issue / MR 的 `updated_at`（服务器时间）里最新的：我自己的评论、推送也会让游标往前走，不必每轮重读。
-   * ponytail: 每个项目每轮最多 20 个 Issue 或 MR、每个取最新的 100 条评论；超出的会漏（只在睡醒补跑时可能碰到），要补再按项目记水位
+   * ponytail: 每个项目每轮最多 20 个 Issue 或 MR、每个取最新的 100 条评论；超出的会漏（只在睡醒补跑、或别的项目一直出错游标不动时可能碰到），要补再按项目记水位
    */
   async notes(projects: string[], me: HostUser, since: number, signal?: AbortSignal): Promise<HostRead> {
-    const out: FeedEvent[] = []
+    const out: FeedEvent[] = [], failed: string[] = []
     let latest: number | null = null
     for (const project of projects) {
       const encoded = encodeURIComponent(project)
@@ -194,11 +194,10 @@ export class GitlabClient implements HostClient {
           }
         }
       } catch (error) {
-        // 单个仓库被删、改路径（404）或无权限（403）跳过，不拖垮同一地址的其余仓库与 To-Do；401 令牌失效仍冒泡
-        if (signal?.aborted || (error instanceof HostError && error.code === 'unauthorized' && error.message === 'HTTP 401')) throw error
+        if (isTransient(error, signal)) failed.push(project)
       }
     }
-    return { events: out, latest }
+    return { events: out, latest, ...failed.length ? { failed } : {} }
   }
 
   /**
@@ -211,7 +210,7 @@ export class GitlabClient implements HostClient {
    * ponytail: 每轮最多 20 个线程（调用方按优先顺序给）、每个取最新的 100 条评论；超出的线程这一轮不读，游标照走，其间的评论会漏；要补再按线程记水位
    */
   async threadNotes(threads: string[], me: HostUser, since: number, signal?: AbortSignal): Promise<HostRead> {
-    const out: FeedEvent[] = []
+    const out: FeedEvent[] = [], failed: string[] = []
     let latest: number | null = null
     const mine = threads.map(parseThread).filter(thread => thread?.host === this.host).slice(0, 20)
     for (const { project, mr, iid } of mine as NonNullable<ReturnType<typeof parseThread>>[]) {
@@ -230,11 +229,10 @@ export class GitlabClient implements HostClient {
         for (const note of mentions) out.push(noteEvent(this.host, project, mr, item, note, 'state'))
         for (const event of states) out.push(stateEvent(this.host, project, mr, item, event))
       } catch (error) {
-        // 单个线程被删（404）或无权访问（403）跳过，不拖垮同一托管地址的其余工单与 To-Do；401 令牌失效仍冒泡
-        if (signal?.aborted || (error instanceof HostError && error.code === 'unauthorized' && error.message === 'HTTP 401')) throw error
+        if (isTransient(error, signal)) failed.push(project)
       }
     }
-    return { events: out, latest }
+    return { events: out, latest, ...failed.length ? { failed } : {} }
   }
 }
 

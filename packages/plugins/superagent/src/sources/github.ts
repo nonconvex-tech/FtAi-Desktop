@@ -8,7 +8,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type { FeedEvent } from '@ftai/plugin-sdk/host'
-import { FAILED_JOBS_MAX, hostEvent, HostError, logTail, logUnavailable, parseThread, threadOf, type Fetch, type HostClient, type HostRead, type HostUser, type PipelineView, type ThreadView } from './hosting.ts'
+import { FAILED_JOBS_MAX, hostEvent, HostError, isTransient, logTail, logUnavailable, parseThread, threadOf, type Fetch, type HostClient, type HostRead, type HostUser, type PipelineView, type ThreadView } from './hosting.ts'
 
 /** 凭据的引用名：环境变量的写法，按托管地址各一个。 */
 export const tokenRef = (host: string) => `SUPERAGENT_GITHUB_${host.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`
@@ -158,7 +158,7 @@ export class GithubClient implements HostClient {
    * ponytail: 每轮最多 20 个线程（调用方按优先顺序给）、每种评论取 100 条；不记「重新打开」与「被提交提到」，要补再读 issue events
    */
   async threadNotes(threads: string[], me: HostUser, since: number, signal?: AbortSignal): Promise<HostRead> {
-    const out: FeedEvent[] = []
+    const out: FeedEvent[] = [], failed: string[] = []
     let latest: number | null = null
     const mine = threads.map(parseThread).filter(thread => thread?.host === this.host).slice(0, 20)
     for (const { project, mr, iid } of mine as NonNullable<ReturnType<typeof parseThread>>[]) {
@@ -177,11 +177,10 @@ export class GithubClient implements HostClient {
           out.push(hostEvent({ id: `git:${this.host}:state:${project}#${iid}:${Date.parse(ended)}`, thread: threadOf(this.host, project, mr, iid), at: Date.parse(ended), author: name(issue.closed_by), title, text: merged ? 'merged' : 'closed', url: issue.html_url, kind: 'state', ends: true }))
         }
       } catch (error) {
-        // 单个线程被删（404）或无权访问（403）跳过，不拖垮同一托管地址的其余工单与通知；401 令牌失效仍冒泡
-        if (signal?.aborted || (error instanceof HostError && error.code === 'unauthorized' && error.message === 'HTTP 401')) throw error
+        if (isTransient(error, signal)) failed.push(project)
       }
     }
-    return { events: out, latest }
+    return { events: out, latest, ...failed.length ? { failed } : {} }
   }
 
   /** 一个 Issue 或 PR 的标题、描述、状态与最近 30 条评论（PR 含代码行评论与 review，时间先后）。 */
