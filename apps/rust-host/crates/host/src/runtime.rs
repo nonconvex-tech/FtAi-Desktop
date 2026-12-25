@@ -11,7 +11,8 @@ use std::sync::Arc;
 use ftai_agent::remote::EngineConfig;
 use ftai_llm::routes::{LLM, ModelRoutes};
 
-use crate::credentials;
+#[cfg(not(windows))]
+use crate::credentials::HelperKeyring;
 use crate::daemon::{self, Claim, Executable, Found, Hold, Registry, Stopped};
 use crate::importer;
 use crate::launch;
@@ -20,6 +21,8 @@ use crate::log;
 use crate::server;
 use crate::shell_env;
 use crate::tier;
+#[cfg(windows)]
+use crate::windows_keyring::WindowsKeyring;
 use crate::{HostExtensions, Paths};
 use ftai_framework::{App, PLUGINS};
 use ftai_remote::{REMOTE, Remote};
@@ -292,10 +295,14 @@ async fn run(
             }
         });
     }
+    // macOS 的钥匙串条目只信任创建它的应用，要经小助手代办；Windows 的凭据管理器没有这个限制，宿主自己读写
+    #[cfg(not(windows))]
+    let keyring = HelperKeyring::new(&paths.install);
+    #[cfg(windows)]
+    let keyring = WindowsKeyring::new()?;
     app.context().provide(
         ftai_plugin_credentials_keyring::HOST_KEYRING,
-        Arc::new(credentials::HelperKeyring::new(&paths.install))
-            as Arc<dyn ftai_plugin_credentials_keyring::keyring::HostKeyring>,
+        Arc::new(keyring) as Arc<dyn ftai_plugin_credentials_keyring::keyring::HostKeyring>,
     )?;
 
     // 对外端口在组合之前定下：TS 插件进程拉起时就要知道它（插件的 `ctx.webServer.port`），插件路由经它转发

@@ -1,10 +1,12 @@
 /**
  * Rust 宿主的钥匙串小助手（apps/rust-host/crates/host/keyring-helper.cjs）：三种操作的应答形状、失败装进应答而不抛错。
- * 原生模块换成内存替身；条目地址规则在 Rust 侧，这里只验证原样转交。另验证主进程对宿主消息与生命周期通道帧的解析。
+ * 原生模块换成内存替身；条目地址规则在 Rust 侧，这里只验证原样转交。另验证哪些平台的安装说明带着它，以及主进程对宿主消息与
+ * 生命周期通道帧的解析。
  */
 import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 import { lifecycleUrl, parseRustHostEvent } from "../apps/electron/main/host/rust-host-connection";
+import { devInstall, packagedInstall } from "../scripts/lib/host-install.mjs";
 
 interface Entry {
   getPassword(): Promise<string | null>;
@@ -55,6 +57,18 @@ describe("钥匙串小助手的应答", () => {
     expect(await answer(request("get"), entry)).toEqual({ id: 7, value: "secret" });
     expect(await answer(request("delete"), entry)).toEqual({ id: 7, deleted: true });
     expect(await answer(request("delete"), entry)).toEqual({ id: 7, deleted: false });
+  });
+});
+
+describe("安装说明里的钥匙串小助手", () => {
+  // Windows 上宿主自己读写凭据管理器，包里没有这两个文件
+  it.each([["darwin", true], ["linux", true], ["win32", false]] as const)("%s：%s", (platform, present) => {
+    const packaged = packagedInstall({ platform, executable: "FtAi Desktop", version: "1.2.3" });
+    const dev = devInstall(process.cwd(), "electron", platform, () => false);
+    for (const { paths } of [packaged, dev]) {
+      expect("keyringHelper" in paths).toBe(present);
+      expect("keyringModule" in paths).toBe(present);
+    }
   });
 });
 

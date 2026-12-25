@@ -11,8 +11,8 @@
 //! - TS 插件的凭据空间（[`PLUGIN_CREDENTIALS`]）是另一个 service（FtAi 的 service 加 [`PLUGIN_SPACE_SUFFIX`]）与另一份索引
 //!   （`plugin-credentials-index.json`），只存记录；0.12 不读这个 service。
 //!
-//! 钥匙串本身由宿主可执行文件提供的代办读写（[`HostKeyring`]）：条目只信任创建它的应用，打包版由应用主程序以 Node 方式运行的小助手
-//! 读写，与 0.12 的宿主是同一个签名身份。
+//! 钥匙串本身由宿主可执行文件提供的 [`HostKeyring`] 读写。macOS 的条目只信任创建它的应用，由应用主程序以 Node 方式运行的小助手代办，
+//! 与 0.12 的宿主是同一个签名身份；Windows 的凭据管理器没有这个限制，宿主自己读写。
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Component, Path, PathBuf};
@@ -52,7 +52,7 @@ pub struct KeyringEntry {
     pub account: String,
 }
 
-/// 代办的钥匙串。条目不存在时 `get` 返回 None；读不出（钥匙串锁着、小助手起不来）时报错，不当作没有。
+/// 宿主提供的钥匙串。条目不存在时 `get` 返回 None；读不出（钥匙串锁着、小助手起不来）时报错，不当作没有。
 pub trait HostKeyring: Send + Sync {
     fn get(&self, entry: KeyringEntry) -> BoxFuture<'static, anyhow::Result<Option<String>>>;
     fn set(&self, entry: KeyringEntry, value: String) -> BoxFuture<'static, anyhow::Result<()>>;

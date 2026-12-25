@@ -2,6 +2,7 @@
 //! 数据目录可由环境变量指定，应用其余部分的位置、版本与构建开关来自本机的安装
 //! （[`install`]），见各项的说明。
 
+#[cfg(not(windows))]
 mod credentials;
 mod daemon;
 pub mod extensions;
@@ -14,6 +15,8 @@ mod runtime;
 mod server;
 mod shell_env;
 mod tier;
+#[cfg(windows)]
+mod windows_keyring;
 
 pub use extensions::HostExtensions;
 pub use runtime::run_cli;
@@ -846,10 +849,10 @@ pub fn composition_with_extensions(
     Ok(rows)
 }
 
-/// 组合里的凭据一行（对应 0.12 组合包的凭据两行）：打包版用 `credentials-keyring`，钥匙串经
-/// 钥匙串小助手代办（keyring_helper.rs）；开发版与走查设 `FTAI_DEV_FILE_CREDENTIALS=1`，用 FTAI_HOST_HOME 下的文件凭据
-/// `credentials-file`。这个变量由开发脚本给出，宿主不会从用户的 rc 文件里带进来（shell_env.rs）。命令行安装包装在没有桌面
-/// 会话的机器上，没有钥匙串可用，同样用文件凭据。
+/// 组合里的凭据一行（对应 0.12 组合包的凭据两行）：打包版用 `credentials-keyring`，钥匙串在 macOS 与 Linux 上经钥匙串小助手
+/// 代办（credentials.rs），在 Windows 上由宿主自己读写（windows_keyring.rs）；开发版与走查设 `FTAI_DEV_FILE_CREDENTIALS=1`，用
+/// FTAI_HOST_HOME 下的文件凭据 `credentials-file`。这个变量由开发脚本给出，宿主不会从用户的 rc 文件里带进来（shell_env.rs）。
+/// 命令行安装包装在没有桌面会话的机器上，没有钥匙串可用，同样用文件凭据。
 fn credentials(paths: &Paths, extensions: &HostExtensions) -> (&'static str, Value) {
     let home = &paths.data_home;
     if paths.install.channel == Some(Channel::Cli)

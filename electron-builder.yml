@@ -33,6 +33,7 @@ extraResources:
       - "ftai"
       - "ftai.exe"
       # Rust 宿主的钥匙串小助手与它加载的原生模块（@napi-rs/keyring，apps/rust-host/crates/host/keyring-helper.cjs）。
+      # Windows 上没有这两个文件：宿主自己读写凭据管理器（scripts/package/prepare-rust-host.mjs）。
       # 宿主的安装说明 ftai-rust-host.json 由 afterPack 另写，仓库里开发版的那份不收
       - "ftai-keyring-helper.cjs"
       # 电脑操控小程序（scripts/package/prepare-computer-use.mjs 组装）：位置记在宿主的安装说明里，宿主按它拉起。
