@@ -101,9 +101,14 @@ export interface Trigger {
   /** 线程已结束（Issue 关闭、MR 合并）。 */
   ends?: boolean
   status: TriggerStatus
-  ticketId: string | null
+  /** 归它的工单：一条消息可以开（或转给）几个工单。读它用 `ticketsOf`：旧记录只有 `ticketId`。 */
+  ticketIds: string[]
+  /** 旧版本的记录：只有一个工单。 */
+  ticketId?: string | null
   /** 退回过它的工单：不再转给它们。 */
   rejectedBy: string[]
+  /** 最近一次退回的理由，重新评估时给模型看。旧记录没有。 */
+  handedBack?: string
   /** 评估连续超时的次数。 */
   timeouts: number
 }
@@ -116,6 +121,10 @@ export interface Trigger {
  * 旧版本的 `failed`、`stopped` 在启动时改成 `blocked`（`Executor.resumeAll`）。
  */
 export type TicketStatus = 'suggested' | 'queued' | 'running' | 'waiting' | 'ready' | 'blocked' | 'done' | 'dropped' | 'dismissed'
+
+/** 工单的执行先后，从先到后。 */
+export const TICKET_PRIORITIES = ['high', 'normal', 'low'] as const
+export type TicketPriority = typeof TICKET_PRIORITIES[number]
 
 /** 工单会话交回的状态（`superagent_report`）。结论、草稿、问题由执行模型写在会话的回复里，插件只按它改工单状态。 */
 export type ReportState = 'ready' | 'question' | 'blocked' | 'dropped' | 'done'
@@ -148,6 +157,8 @@ export interface Ticket {
   done?: string[] | null
   /** 首页日志的一行：最近一次交回 `ready`、`done` 的时间与短句（没写时为 null，显示标题）。之后状态再变也留着。旧记录没有。 */
   log?: { at: number; text: string | null }
+  /** 评估给的执行先后：排队的先看它，同级按先来后到；不打断在做的，页面不显示。没给的与旧记录按 `normal`。与事件的 `priority`（先评估哪条）无关。 */
+  priority?: TicketPriority
   /** 评估选的仓库（勾选仓库的路径）；不涉及代码时为 null。 */
   repo: string | null
   sessionId: string | null

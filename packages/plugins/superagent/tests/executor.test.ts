@@ -8,7 +8,7 @@ import { snapshot } from '../src/snapshot.ts'
 
 const trigger = (id: string, extra: Partial<Trigger> = {}): Trigger => ({
   id, source: 'git', thread: 'git:h:p#1', at: 1, author: '李四', title: 'p #1', text: '登录报错', url: null, kind: 'assigned', priority: 'high', threadIsTask: true,
-  status: 'routed', ticketId: 't1', rejectedBy: [], timeouts: 0, ...extra,
+  status: 'routed', ticketIds: ['t1'], rejectedBy: [], timeouts: 0, ...extra,
 })
 const ticket = (id: string, extra: Partial<Ticket> = {}): Ticket => ({
   id, title: '修复登录', status: 'queued', createdAt: 0, updatedAt: 0, endedAt: null, triggerIds: [], threads: [], judgment: '要修',
@@ -48,7 +48,7 @@ describe('对外写入的关口', () => {
 describe('页面状态里的工单起因', () => {
   it('只带起因那一条的来源、作者、标题、时间、链接、类型与正文，GitLab 带上 Issue / MR 的引用', async () => {
     const store = memoryStore()
-    await seed(store, [ticket('t1', { triggerIds: ['a'], inbox: [] })], [trigger('a', { ticketId: 't1', at: 1 }), trigger('b', { ticketId: 't1', at: 2 })])
+    await seed(store, [ticket('t1', { triggerIds: ['a'], inbox: [] })], [trigger('a', { ticketIds: ['t1'], at: 1 }), trigger('b', { ticketIds: ['t1'], at: 2 })])
     const view = snapshot(store, [], [], Date.now()).tickets.find(item => item.id === 't1')!
     expect(view.origin).toEqual({ source: 'git', author: '李四', title: 'p #1', at: 1, url: null, kind: 'assigned', text: '登录报错', git: { ref: 'p#1', target: 'issue', kind: 'todo' } })
   })
@@ -56,7 +56,7 @@ describe('页面状态里的工单起因', () => {
   it('GitHub 的 PR 引用写 #，评论之外的事件算通知', async () => {
     const store = memoryStore()
     await seed(store, [ticket('t1', { triggerIds: ['git:gh:review:3'] }), ticket('t2', { triggerIds: ['git:gh:notification:n1:5'] })], [
-      trigger('git:gh:review:3', { ticketId: 't1', thread: 'git:gh:o/r!7' }), trigger('git:gh:notification:n1:5', { ticketId: 't2', thread: 'git:gh:o/r!7' }),
+      trigger('git:gh:review:3', { ticketIds: ['t1'], thread: 'git:gh:o/r!7' }), trigger('git:gh:notification:n1:5', { ticketIds: ['t2'], thread: 'git:gh:o/r!7' }),
     ])
     const hosts = [{ host: 'gh', platform: 'github' as const, account: 'me', source: 'token' as const, cliLogin: false, error: null }]
     const { tickets } = snapshot(store, hosts, [], Date.now())

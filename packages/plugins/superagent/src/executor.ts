@@ -15,7 +15,7 @@ import { createUserMessage, type OwnedAgent } from '@ftai/plugin-sdk/host'
 import type {} from '@ftai/plugin-sdk-internal/host'
 import { followupInput, RESUME_INPUT, revisitTicketInput, ticketBrief, workerPrompt, type SourceHint } from './prompts.ts'
 import { agentOptions as toOptions, modelOf } from './models.ts'
-import { ENDED, isLive, recentEnded } from './routing.ts'
+import { byPriority, ENDED, isLive, recentEnded, siblingTickets, ticketsOf } from './routing.ts'
 import type { HostClient } from './sources/hosting.ts'
 import { state, type Store } from './store.ts'
 import { addSubmoduleWorktrees, commitAll, commitSubmodules, currentBranch, isDirty, pruneWorktrees, removeSubmoduleWorktrees, removeWorktreeKeepBranch, switchBase, unmergedCommits, type SubmoduleSetup } from './git.ts'
@@ -111,7 +111,7 @@ export class Executor {
   /** 执行位置都占满了：新工单的 N 个，加留给后续事件与回头看的 1 个。 */
   get full(): boolean { return this.active.size >= this.limit + 1 }
 
-  /** 按记录排下一批：先给有后续事件的工单，再开新工单。 */
+  /** 按记录排下一批：先给有后续事件的工单，再按执行先后开新工单。 */
   pump(): void {
     if (this.disposed || !isRunning(state(this.store))) return
     const tickets = [...this.tickets.entries()].map(([, ticket]) => ticket).sort((a, b) => a.createdAt - b.createdAt)
@@ -122,7 +122,7 @@ export class Executor {
     }
     // 新工单最多占 N 个，总数不超过 N + 1：预留的那 1 个只有后续事件能用
     const fresh = () => [...this.active.values()].filter(followup => !followup).length
-    for (const ticket of tickets) {
+    for (const ticket of [...tickets].sort(byPriority)) {
       if (fresh() >= this.limit || this.full) return
       if (ticket.status === 'queued' && (!ticket.sessionId || ticket.awaitingBrief) && !this.active.has(ticket.id) && !this.delayed.has(ticket.id)) this.run(ticket.id, false)
     }
@@ -177,7 +177,7 @@ export class Executor {
       // 前情：同一仓库或同一线程最近结束的工单
       const { repo, threads } = ticket
       const ended = recentEnded(this.store, Date.now(), record => (!!repo && record.repo === repo) || record.threads.some(thread => threads.includes(thread)), ticket.id)
-      text = ticketBrief(ticket, events, ticket.worktree, ticket.repo ? await currentBranch(ticket.repo) : null, worktreeError, submodules, ended)
+      text = ticketBrief(ticket, events, ticket.worktree, ticket.repo ? await currentBranch(ticket.repo) : null, worktreeError, submodules, ended, siblingTickets(this.store, id, events.map(event => event.id)))
     } else {
       const events = ticket.inbox.map(item => triggers.get(item)).filter((item): item is Trigger => item !== undefined)
       if (!events.length) {
@@ -186,7 +186,7 @@ export class Executor {
         await this.update(id, current => ({ inbox: current.inbox.filter(item => !missing.includes(item)) }))
         return
       }
-      text = followupInput(events)
+      text = followupInput(events, siblingTickets(this.store, id, events.map(event => event.id)))
     }
     if (this.disposed || !isRunning(state(this.store)) || !isLive(this.tickets.get(id)!)) return
     const delivered = ticket.inbox
@@ -314,10 +314,15 @@ export class Executor {
     // 「处理结果」每次交回都换成这一次的；没给的不清掉上一次的（追问的回合常只答问题），结束时存进结束记录
     const done = doneItems(input.done)
     const at = Date.now()
+    // 要做的事变了：事项与会话一起换标题。会话标题用户改过时宿主不换；换不成不影响交回状态
+    const title = logLine(input.title)
+    if (title && title !== ticket.title && ticket.sessionId) {
+      await this.home.sessionLog.retitle(ticket.sessionId, ticket.title, title).catch((error: unknown) => this.home.logger.warn(`superagent: retitle ticket ${id} failed: ${String(error)}`))
+    }
     // 首页日志只记做好的与完成的；这次没写短句时沿用上一次的
     const logged = status === 'ready' || status === 'done'
     await this.update(id, current => ({
-      status, reportedAt: at, interrupted: false, autoResumed: false, options, ...done ? { done } : {},
+      status, reportedAt: at, interrupted: false, autoResumed: false, options, ...done ? { done } : {}, ...title ? { title } : {},
       ...logged ? { log: { at, text: logLine(input.log) ?? current.log?.text ?? null } } : {},
     }))
   }
@@ -328,10 +333,12 @@ export class Executor {
     const trigger = triggers.get(triggerId)
     const ticket = this.tickets.get(id)
     // 工单自己的起因不能退回，只能退回转来的
-    if (!trigger || trigger.ticketId !== id || !ticket || ticket.triggerIds.includes(triggerId)) return false
-    await triggers.put(triggerId, { ...trigger, status: 'pending', ticketId: null, rejectedBy: [...trigger.rejectedBy, id] })
+    if (!trigger || !ticketsOf(trigger).includes(id) || !ticket || ticket.triggerIds.includes(triggerId)) return false
+    // 同时给了别的工单的，由它们接着处理，不重新评估
+    const left = ticketsOf(trigger).filter(owner => owner !== id)
+    await triggers.put(triggerId, { ...trigger, status: left.length ? 'routed' : 'pending', ticketIds: left, ticketId: null, rejectedBy: [...trigger.rejectedBy, id], handedBack: reason })
     await this.update(id, current => ({ inbox: current.inbox.filter(item => item !== triggerId) }))
-    this.deps.reassess()
+    if (!left.length) this.deps.reassess()
     return true
   }
 

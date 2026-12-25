@@ -104,7 +104,7 @@ export function toTrigger(feed: Pick<MessageFeed, 'id' | 'threadIsTask'>, event:
     threadIsTask: feed.threadIsTask === true,
     ...event.ends === true ? { ends: true } : {},
     status: 'pending',
-    ticketId: null,
+    ticketIds: [],
     rejectedBy: [],
     timeouts: 0,
   }

@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { admit, applyRoute, ENDED_KEEP_MS, purgeEnded, RECENT_ENDED_MAX, RECORD_KEEP_MS, recentEnded } from '../src/routing.ts'
+import { batchInput } from '../src/prompts.ts'
+import { admit, applyRoute, byPriority, ENDED_KEEP_MS, purgeEnded, RECENT_ENDED_MAX, recentEnded, RECORD_KEEP_MS, type RouteDecision, siblingTickets } from '../src/routing.ts'
 import { DEFAULT_SETTINGS } from '../src/settings.ts'
 import { patchState, state, type Store } from '../src/store.ts'
 import type { Ticket, Trigger } from '../src/types.ts'
@@ -10,7 +11,7 @@ import { memoryStore } from './memory-store.ts'
 
 const trigger = (id: string, extra: Partial<Trigger> = {}): Trigger => ({
   id, source: 'chat', thread: 'chat:c1', at: 1, author: 'a', title: 't', text: 'x', url: null, kind: 'mention', priority: 'high', threadIsTask: false,
-  status: 'pending', ticketId: null, rejectedBy: [], timeouts: 0, ...extra,
+  status: 'pending', ticketIds: [], rejectedBy: [], timeouts: 0, ...extra,
 })
 const ticket = (id: string, extra: Partial<Ticket> = {}): Ticket => ({
   id, title: 'T', status: 'running', createdAt: 0, updatedAt: 0, endedAt: null, triggerIds: [], threads: [], judgment: '',
@@ -27,6 +28,15 @@ async function seed(store: Store, triggers: Trigger[], tickets: Ticket[] = []) {
   for (const item of tickets) await store.table('tickets').put(item.id, item)
 }
 
+describe('重新评估退回的消息', () => {
+  it('输入里带上退回它的工单与理由，没被退回的不带', () => {
+    const input = batchInput([trigger('b1', { rejectedBy: ['t9'], handedBack: '催的是\n另一件事' })], [], new Map())
+    expect(input).toContain('t9')
+    expect(input).toContain('催的是 另一件事')
+    expect(batchInput([trigger('b2')], [], new Map())).not.toContain('handed back')
+  })
+})
+
 describe('本地准入', () => {
   it('同一 Issue 或 MR 上的 GitLab 事件直接转给工单；退回过的与聊天来源的不转', async () => {
     const store = memoryStore()
@@ -38,7 +48,7 @@ describe('本地准入', () => {
     const out = await admit(store, 0)
     // 一批一个线程：聊天 c1 留到下一批
     expect(out.map(item => item.id)).toEqual(['g2'])
-    expect(store.table('triggers').get('g1')).toMatchObject({ status: 'routed', ticketId: 't1' })
+    expect(store.table('triggers').get('g1')).toMatchObject({ status: 'routed', ticketIds: ['t1'] })
     expect(store.table('tickets').get('t1')!.inbox).toEqual(['g1'])
   })
 
@@ -95,7 +105,21 @@ describe('本地准入', () => {
     await patchState(store, current => ({ settings: { ...current.settings, feeds: { chat: false, git: true } } }))
     expect((await admit(store, 0)).map(item => item.id)).toEqual([])
     expect(store.table('triggers').get('w1')!.status).toBe('ignored')
-    expect(store.table('triggers').get('g1')).toMatchObject({ status: 'routed', ticketId: 't1' })
+    expect(store.table('triggers').get('g1')).toMatchObject({ status: 'routed', ticketIds: ['t1'] })
+  })
+})
+
+describe('同一线程有几个工单', () => {
+  it('后续讨论交给评估判断归哪个；线程结束时每个都转到，建议直接记为无需处理', async () => {
+    const store = memoryStore()
+    const git = (id: string, extra: Partial<Trigger> = {}) => trigger(id, { source: 'git', threadIsTask: true, thread: 'git:h:p#1', ...extra })
+    await seed(store, [git('n1')], [ticket('t1', { threads: ['git:h:p#1'] }), ticket('t2', { status: 'suggested', threads: ['git:h:p#1'] })])
+    expect((await admit(store, 5)).map(item => item.id)).toEqual(['n1'])
+    await store.table('triggers').put('s1', git('s1', { ends: true, at: 2 }))
+    await admit(store, 6)
+    expect(store.table('triggers').get('s1')).toMatchObject({ status: 'routed', ticketIds: ['t1', 't2'] })
+    expect(store.table('tickets').get('t1')).toMatchObject({ status: 'running', inbox: ['s1'] })
+    expect(store.table('tickets').get('t2')!.status).toBe('dropped')
   })
 })
 
@@ -135,6 +159,52 @@ describe('记录去向', () => {
     expect((await admit(store, 6)).map(item => item.id)).toEqual(['c'])
   })
 
+  it('执行先后：没给或认不出按普通；挂消息时给了才改；排队时先看它、同级先来后到', async () => {
+    const store = memoryStore()
+    await seed(store, ['a', 'b', 'c'].map(id => trigger(id, { status: 'evaluating' })), [ticket('t1', { status: 'queued' })])
+    const accept = (id: string, priority?: string) => ({ trigger_id: id, kind: 'accept' as const, reason: '', title: id, uses: 'x', ...priority ? { priority } : {} })
+    await applyRoute(store, { ...ON, mode: 'auto' }, batch('a', 'b', 'c'), [accept('a', 'high'), accept('b', 'urgent!!'), { trigger_id: 'c', kind: 'attach', reason: '', ticket_id: 't1', priority: 'low' }], 5)
+    const by = (title: string) => [...store.table('tickets').entries()].map(([, item]) => item).find(item => item.title === title)!
+    expect([by('a').priority, by('b').priority, store.table('tickets').get('t1')!.priority]).toEqual(['high', 'normal', 'low'])
+    const queue = [ticket('old', { createdAt: 1 }), ticket('low', { createdAt: 0, priority: 'low' }), ticket('late', { createdAt: 3, priority: 'high' }), ticket('new', { createdAt: 2, priority: 'normal' })]
+    expect(queue.sort(byPriority).map(item => item.id)).toEqual(['late', 'old', 'new', 'low'])
+  })
+
+  it('一条消息可以拆成几个工单，也可以一部分并入已有工单；合计最多 3 个', async () => {
+    const store = memoryStore()
+    await seed(store, [trigger('a', { status: 'evaluating' })], [ticket('t1')])
+    const accept = (title: string) => ({ trigger_id: 'a', kind: 'accept' as const, reason: '', title, uses: 'repo' })
+    const results = await applyRoute(store, ON, batch('a'), [accept('A'), { trigger_id: 'a', kind: 'attach', reason: '', ticket_id: 't1' }, accept('B'), accept('C')], 5)
+    expect(results.map(result => !result.refused)).toEqual([true, true, true, false])
+    const ids = store.table('triggers').get('a')!.ticketIds
+    expect(ids).toEqual(results.slice(0, 3).map(result => result.ticket_id))
+    expect(siblingTickets(store, ids[0]!, ['a']).map(item => item.id)).toEqual(ids.slice(1))
+  })
+
+  it('漏填 trigger_id：批里只有一条消息时当成它，多条时拒绝并说明', async () => {
+    const store = memoryStore()
+    await seed(store, [trigger('a', { status: 'evaluating' }), trigger('b', { status: 'evaluating' })], [ticket('t1')])
+    const attach = { kind: 'attach', reason: '', ticket_id: 't1' } as unknown as RouteDecision
+    const [refused] = await applyRoute(store, ON, batch('a', 'b'), [attach], 5)
+    expect(refused).toMatchObject({ trigger_id: '', refused: expect.any(String) })
+    expect((await applyRoute(store, ON, batch('a'), [attach], 6))[0]).toEqual({ trigger_id: 'a', kind: 'attach', ticket_id: 't1' })
+  })
+
+  it('被拒的那项可以重发；整份重发不会开出同名的第二个；忽略不能和别的去向并存', async () => {
+    const store = memoryStore()
+    await seed(store, [trigger('a', { status: 'evaluating' }), trigger('b', { status: 'evaluating' })])
+    const accept = (title: string, uses = 'repo') => ({ trigger_id: 'a', kind: 'accept' as const, reason: '', title, uses })
+    const ignore = { trigger_id: 'a', kind: 'ignore' as const, reason: '' }
+    const first = await applyRoute(store, ON, batch('a'), [ignore, accept('A'), accept('B', '')], 5)
+    expect(first.map(result => !result.refused)).toEqual([false, true, false])
+    const again = await applyRoute(store, ON, batch('a'), [accept('A'), accept('B'), ignore], 6)
+    expect(again.map(result => !result.refused)).toEqual([false, true, false])
+    expect(store.table('tickets').size).toBe(2)
+    // 忽略了的不能再开
+    const [, late] = await applyRoute(store, ON, batch('b'), [{ ...ignore, trigger_id: 'b' }], 7).then(async done => [...done, ...await applyRoute(store, ON, batch('b'), [{ ...accept('X'), trigger_id: 'b' }], 8)])
+    expect(late!.refused).toBeTruthy()
+  })
+
   it('自动模式开新工单即排队', async () => {
     const store = memoryStore()
     await seed(store, [trigger('a', { status: 'evaluating' })])
@@ -145,7 +215,7 @@ describe('记录去向', () => {
   it('结束超过 7 天的工单连同事件（含后来转进来的）删掉，没到期的和进行中的留着', async () => {
     const store = memoryStore()
     const now = ENDED_KEEP_MS * 2
-    await seed(store, [trigger('a', { status: 'routed', ticketId: 'old' }), trigger('c', { status: 'routed', ticketId: 'old' }), trigger('b', { status: 'routed', ticketId: 'recent' })], [
+    await seed(store, [trigger('a', { status: 'routed', ticketIds: ['old'] }), trigger('c', { status: 'routed', ticketIds: ['old'] }), trigger('b', { status: 'routed', ticketIds: ['recent'] })], [
       ticket('old', { status: 'done', endedAt: now - ENDED_KEEP_MS - 1, triggerIds: ['a'] }),
       ticket('recent', { status: 'dismissed', endedAt: now - ENDED_KEEP_MS + 1, triggerIds: ['b'] }),
       ticket('live', { status: 'waiting', updatedAt: 0 }),

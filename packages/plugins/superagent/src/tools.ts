@@ -10,7 +10,7 @@ const json = (value: unknown) => [{ type: 'text' as const, text: JSON.stringify(
 export function routeTool(route: (decisions: RouteDecision[]) => Promise<RouteResult[]>): ToolDefinition {
   return defineTool({
     name: 'superagent_route',
-    description: 'Record where each candidate of the current batch goes, one decision per trigger_id, all in one call. kind ignore needs only a reason. kind attach adds the candidate to an open ticket (ticket_id); for a suggestion, also give its rewritten summary and steps. kind accept opens a new ticket: give title, summary, steps, uses, repo when the work involves code in a listed repository, and also_trigger_ids for other candidates about the same work. Each decision is answered on its own; a refused one leaves the others recorded, so fix and resend only the refused ones. The user decides on a new ticket from its title, summary and steps alone, before any work starts.',
+    description: 'Record where each candidate of the current batch goes, all in one call. Usually one decision per trigger_id; a message that holds several separate jobs gets one decision for each, at most 3, with the same trigger_id. kind ignore needs only a reason and stands alone for its message. kind attach adds the candidate to an open ticket (ticket_id); for a suggestion, also give its rewritten summary and steps. kind accept opens a new ticket: give title, summary, steps, uses, repo when the work involves code in a listed repository, and also_trigger_ids for other candidates about the same work, and priority. Each decision is answered on its own; a refused one leaves the others recorded, so fix and resend only the refused ones. The user decides on a new ticket from its title, summary and steps alone, before any work starts.',
     parameters: {
       decisions: {
         type: 'array', required: true,
@@ -20,9 +20,10 @@ export function routeTool(route: (decisions: RouteDecision[]) => Promise<RouteRe
             trigger_id: { type: 'string', required: true },
             kind: { type: 'string', enum: ['ignore', 'accept', 'attach'], required: true },
             reason: { type: 'string', required: true, description: 'One sentence: why this decision.' },
-            summary: { type: 'string', description: 'accept, and attach to a suggestion: in the assistant\'s voice, one or two sentences: who raised it and where, what it is, and what you will do. Only work that can be done on this computer: find the cause, fix it on a branch, draft a reply for the user to send; for a problem in a repository\'s code, text or configuration, the change itself. Never promise to send, post, comment or push.' },
+            summary: { type: 'string', description: 'accept, and attach to a suggestion: in the assistant\'s voice, one or two sentences: who raised it and where, what it is, and what you will do. When the message is split, only the part of this ticket. Only work that can be done on this computer: find the cause, fix it on a branch, draft a reply for the user to send; for a problem in a repository\'s code, text or configuration, the change itself. Never promise to send, post, comment or push.' },
             steps: { type: 'array', items: { type: 'string' }, description: 'accept, and attach to a suggestion: 1 to 3 short steps you will take, each one action.' },
-            title: { type: 'string', description: 'accept: a short name for the work, like a chat title: about 5 words, or about 10 Chinese characters and never more than 12. Name the one main action and its object; leave details, lists of items and second tasks to summary. Not who asked or where it came from; no prefix, colon or list. The ticket list shows it on one narrow line.' },
+            priority: { type: 'string', enum: ['high', 'normal', 'low'], description: 'accept: which waiting ticket is worked on first. high: it is doing harm now, or must be done very soon. low: the sender says it can wait. Otherwise normal. attach: only when the candidate changes it.' },
+            title: { type: 'string', description: 'accept, and attach to a suggestion when the work itself changed: a short name for the work, like a chat title: about 5 words, or about 10 Chinese characters and never more than 12. Name the one main action and its object; leave details, lists of items and second tasks to summary. Not who asked or where it came from; no prefix, colon or list. The ticket list shows it on one narrow line.' },
             repo: { type: 'string', description: 'accept: the path of a listed repository, when the work involves its code.' },
             uses: { type: 'string', description: 'accept: what on this computer the work is done with, in a few words: a listed repository or project, or what the source itself provides. If nothing, ignore the candidate instead.' },
             also_trigger_ids: { type: 'array', items: { type: 'string' }, description: 'accept: other candidates of this batch about the same work.' },
@@ -57,6 +58,7 @@ export interface ReportInput {
   options?: string[]
   done?: string[]
   log?: string
+  title?: string
 }
 
 /** 回复选项最多几条、每条最长多少字。 */
@@ -95,6 +97,7 @@ export function reportTool(report: (input: ReportInput) => Promise<void>): ToolD
       options: { type: 'array', items: { type: 'string' }, description: 'ready, question and blocked: up to 3 short replies the user can pick, the one you recommend first, one that ends the ticket last. The page shows them under your reply and sends the picked one as the user\'s message; do not also list them in the reply.' },
       done: { type: 'array', items: { type: 'string' }, description: 'What you have done for the user so far on this ticket, 2 to 4 short results in the past tense, such as "Found the cause: …" or "Fixed it on branch …". The page shows them above the input box; leave out when you did nothing yet.' },
       log: { type: 'string', description: 'ready and done: one line for the activity log on the home page, in the language of the ticket title: what you did, in the past tense, about 10 words or 20 Chinese characters. No question, request or next step, and do not mention the user: write what was done, not who confirmed it.' },
+      title: { type: 'string', description: 'The new ticket title, when a later message turned the work into something the current title no longer names; as short as the old one and in its language. Leave it out when the title still fits.' },
     },
     output: { schema: { type: 'json' }, render: (_args, value) => json(value) },
     execute: async args => {

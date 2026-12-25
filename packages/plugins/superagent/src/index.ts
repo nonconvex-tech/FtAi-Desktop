@@ -13,7 +13,7 @@ import type {} from '@ftai/plugin-sdk-internal/host'
 import { Evaluator } from './eval.ts'
 import { Executor, Paused } from './executor.ts'
 import { Revisitor } from './revisit.ts'
-import { liveTickets, purgeEnded } from './routing.ts'
+import { liveTickets, purgeEnded, ticketsOf } from './routing.ts'
 import { defaultModel } from './models.ts'
 import { FEED_POLL_MS, Feeds, MessageFeeds } from './feeds.ts'
 import { HostError } from './sources/hosting.ts'
@@ -65,7 +65,7 @@ const switched = (current: State, settings: Settings, prints: ReadonlyMap<string
 }
 
 export class Superagent extends TypertRemoteService {
-  static inject = ['storageDomain', 'workspaceRegistry', 'llm', 'credentials', 'agents', 'workingDirectory', 'permissionPresets', 'ftaiWorktrees', 'ftaiConfiguredModels', 'localInstall', 'sessionQuery', 'userQuestions']
+  static inject = ['storageDomain', 'workspaceRegistry', 'llm', 'credentials', 'agents', 'workingDirectory', 'permissionPresets', 'ftaiWorktrees', 'ftaiConfiguredModels', 'localInstall', 'sessionLog', 'sessionQuery', 'userQuestions']
 
   /**
    * 本插件自己的上下文。不能用 `this.ctx`：界面经 remote 调进来时 cordis 让方法里的 `this.ctx` 指向调用方，
@@ -103,7 +103,7 @@ export class Superagent extends TypertRemoteService {
     void this.store.then(async store => {
       const before = Date.now() - 30 * 86_400_000
       for (const [id, trigger] of store.table('triggers').entries()) {
-        if (trigger.at < before && !trigger.ticketId && trigger.status !== 'pending') await store.table('triggers').delete(id)
+        if (trigger.at < before && !ticketsOf(trigger).length && trigger.status !== 'pending') await store.table('triggers').delete(id)
       }
     }).catch(() => {})
     this.git = new GitFeed(ctx, this.store)
