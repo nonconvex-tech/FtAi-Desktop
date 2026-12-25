@@ -82,18 +82,8 @@ export function selectedOrchestrator(
   return provider?.models.find((model) => model.id === selection.model)?.orchestrator;
 }
 
-/**
- * Orchestrator 会话这一阶段实际在跑的模型的名字。执行模型可以是目录里不列出的，这时回退到 id；选的不是 Orchestrator 项
- * 或目录里没有它时为 undefined。
- */
-export function orchestratorModelName(
-  providers: readonly ProviderEntry[],
-  selection: ModelSelection,
-  phase: "planning" | "executing",
-): string | undefined {
-  const pair = selectedOrchestrator(providers, selection);
-  if (!pair) return undefined;
+/** Orchestrator 会话这一阶段实际在跑的模型的名字。执行模型可以是目录里不列出的，这时用它的 id。 */
+export function orchestratorModelName(provider: ProviderEntry, pair: NonNullable<ProviderModel["orchestrator"]>, phase: "planning" | "executing"): string {
   const id = phase === "executing" ? pair.executor : pair.planner;
-  const provider = findProvider(providers, selection.providerName);
-  return provider?.models.find((model) => model.id === id)?.name ?? id;
+  return provider.models.find((model) => model.id === id)?.name ?? id;
 }

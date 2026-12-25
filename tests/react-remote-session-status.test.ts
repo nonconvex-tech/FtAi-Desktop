@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, createElement as h } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { SendControls, SendStatus } from '@/components/react/chat/SendControls'
+import { SendControls } from '@/components/react/chat/SendControls'
+import { SendStatus } from '@/components/react/chat/SendStatus'
 import type { RemoteDevice, RemoteDeviceState } from '@/services/remote-devices.service'
 import type { RemoteDevicesServices } from '@/stores/react/remote-devices'
 import { applicationFixture, hostSession } from './helpers/react-application'

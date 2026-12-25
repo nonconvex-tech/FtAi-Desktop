@@ -31,7 +31,8 @@ import { DraftEditor, type DraftEditorHandle } from './DraftEditor'
 import { InputPopup } from './InputPopup'
 import { MentionMenu } from './MentionMenu'
 import { SlashMenu } from './SlashMenu'
-import { SendStatus, WorktreeRestoreCard } from './SendControls'
+import { SendStatus } from './SendStatus'
+import { WorktreeRestoreCard } from './WorktreeRestoreCard'
 import { InteractionOverlay } from './InteractionOverlay'
 import { McpStatusPanel } from './McpStatusPanel'
 
@@ -212,7 +213,10 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
           </>
         )}
         {/* 状态条（含无模型提示等，mx-4）叠在项目栏（0.8125rem）之上，项目栏紧贴输入框，保持自上而下的语义层级与阶梯宽度。 */}
-        <SendStatus sessionId={session.id} hidden={!!suggestions.trigger || mcp || adding} onViewMcp={openMcp} />
+        {/* 给菜单、MCP 面板和交互卡片让位时只是不显示：展开着的待办、写了一半的目标，回来时还在。 */}
+        <div className="shrink-0" hidden={interacting || !!suggestions.trigger || mcp || adding} data-send-status>
+          <SendStatus key={session.id} sessionId={session.id} onViewMcp={openMcp} />
+        </div>
         <ProjectPicker sessionId={session.id} />
         <div className="react-composer-occlusion">
           {interacting ? (

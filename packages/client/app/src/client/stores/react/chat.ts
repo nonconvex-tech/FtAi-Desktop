@@ -239,7 +239,12 @@ export function createChat(workspace: ReactWorkspace, service: ChatReadService, 
         patch(id, { queue: view, ...steeringView(id, view) })
         settleParked(id)
       }))
-      owner.add(service.watchTodos(id, todos => { if (!lifetime.disposed && !owner.disposed) patch(id, { todos: structuredClone(todos) }) }))
+      owner.add(service.watchTodos(id, todos => {
+        if (lifetime.disposed || owner.disposed) return
+        // 侧聊带着分叉那一刻主对话的待办，宿主到它自己的第一轮开始才清空；还没有自己的消息时收到的都不是它的
+        const inherited = workspace.getSession(id)?.ephemeralKind === 'sideChat' && !workspace.messages.get(id).length
+        patch(id, { todos: inherited ? [] : structuredClone(todos) })
+      }))
       owner.add(service.watchTurnOutputs(id, (turnId, output) => { if (!lifetime.disposed && !owner.disposed) receiveOutput(id, turnId, output) }))
     } catch (error) {
       watched.delete(id); owner.dispose()

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 import { NO_MESSAGES } from '@/stores/react/session-messages'
 import {
-  IconChevronDown,
   IconChevronRight,
   IconCircleCheck,
   IconCircleMinus,
@@ -14,9 +13,10 @@ import type { ChatBlock, ChatItem } from '@/types'
 import type { BackgroundState, SubAgentStatus } from '@/services/sub-agent.service'
 import { EMPTY_BACKGROUND } from '@/stores/react/sub-agents'
 import { toolDisplayTitle } from '@/lib/tool-display-title'
-import { orderSubAgents, sessionSubAgents, type SessionSubAgent } from '@/lib/chat-summary-items'
+import { activeSubAgentBatch, orderSubAgents, sessionSubAgents, type SessionSubAgent } from '@/lib/chat-summary-items'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
+import { useSessionValue } from '@/composables/react/useSession'
 import { useOptionalShell } from '@/composables/react/useShell'
 import { useMainSessionId } from '@/composables/react/useMainSessionId'
 import { cn } from '@/lib/utils'
@@ -24,7 +24,7 @@ import { IconButton } from '../ui/IconButton'
 import { Spinner } from '../ui/Spinner'
 import { StatusDot, type StatusDotTone } from '../ui/StatusDot'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
-import { STATUS_CHEVRON, STATUS_DETAIL, STATUS_META, STATUS_ROW, STATUS_ROW_BUTTON, STATUS_TITLE } from './composer-status'
+import { STATUS_CHEVRON, STATUS_ROW_BUTTON, StatusItem } from './StatusItem'
 import { TranscriptRow, TranscriptRowDetails, TranscriptRowHost, TranscriptRowIcon, TranscriptRowTitle } from './TranscriptRow'
 
 export interface SubAgentTarget { sessionId: string; label: string; cwd: string }
@@ -163,43 +163,28 @@ const GLYPH = {
  * - 主会话空闲时如实区分自动继续 vs 主会话已停止/额度暂停；
  * - 行尾提供轻量的「停止所有子 Agent」图标按钮（与主会话停止独立），不改动输入框主停止按钮。
  */
-export function SubAgentStatusRow({
-  sessionId,
-  batch,
-  status,
-  idle,
-  cwd,
-  archived = false,
-}: {
-  sessionId: string
-  batch: readonly SessionSubAgent[]
-  status(sessionId: string): SubAgentStatus
-  idle: boolean
-  cwd: string
-  archived?: boolean
-}) {
-  const app = useApplication(), { t, n } = useCoreMessages(), open = useOpenSubAgent(), [expanded, setExpanded] = useState(false)
+export function ActiveSubAgents({ sessionId }: { sessionId: string }) {
+  const { agents, known, status } = useSessionSubAgents(sessionId)
+  // 只认订阅回来的状态，打开旧对话时不会把已结束的先当成进行中闪一下
+  const batch = activeSubAgentBatch(agents, id => known(id) === 'running')
+  return batch.length ? <SubAgentBatch sessionId={sessionId} batch={batch} status={status} /> : null
+}
+
+function SubAgentBatch({ sessionId, batch, status }: { sessionId: string; batch: readonly SessionSubAgent[]; status(sessionId: string): SubAgentStatus }) {
+  const app = useApplication(), { t, n } = useCoreMessages(), open = useOpenSubAgent()
+  const cwd = useSessionValue(sessionId, session => session.cwd) ?? '', archived = useSessionValue(sessionId, session => session.archived)
   const background = useSessionBackground(sessionId, !archived)
+  const idle = useStore(app.chat.store, state => { const session = state.sessions.get(sessionId); return !session?.running && !session?.queue.running })
   const stoppingAll = useStore(app.subAgents.store, state => state.busyKeys.has(`stopAll:${sessionId}`))
   const name = (agent: SessionSubAgent) => agent.label || t('sidePanel.tabs.subAgent')
   const openAgent = (agent: SessionSubAgent) => open({ sessionId: agent.sessionId, label: name(agent), cwd })
   const openTitle = (agent: SessionSubAgent) => t('chat.subAgent.openSession', { name: name(agent) })
-  const idleMeta = !idle
-    ? null
-    : background.autoWakePaused === 'user'
-      ? t('chat.subAgent.batch.pausedByUser')
-      : background.autoWakePaused === 'quota'
-        ? t('chat.subAgent.batch.pausedByQuota')
-        : t('chat.subAgent.batch.continues')
-
-  const handleStopAll = () => {
-    void app.subAgents.stopAll(sessionId).catch(() => {
-      app.foundation.notices.showNotice('error', t('chat.subAgent.actions.stopFailed'))
-    })
-  }
-
-  const stopAllButton = !archived && (
-    <Tooltip>
+  const paused = background.autoWakePaused
+  const row = {
+    icon: <Spinner className="text-muted-foreground" />,
+    title: t('chat.subAgent.batch.title', {}, batch.length),
+    meta: idle && t('chat.subAgent.batch.'+(paused === 'user' ? 'pausedByUser' : paused === 'quota' ? 'pausedByQuota' : 'continues')),
+    actions: !archived && <Tooltip>
       <TooltipTrigger asChild>
         <IconButton
           size="sm"
@@ -207,42 +192,25 @@ export function SubAgentStatusRow({
           data-subagent-stop-all-bar
           aria-label={t('chat.subAgent.actions.stopAll')}
           disabled={stoppingAll}
-          onClick={handleStopAll}
+          onClick={() => {
+            void app.subAgents.stopAll(sessionId).catch(() => app.foundation.notices.showNotice('error', t('chat.subAgent.actions.stopFailed')))
+          }}
         >
           {stoppingAll ? <Spinner /> : <IconPlayerStopFilled className="size-3" />}
         </IconButton>
       </TooltipTrigger>
       <TooltipContent side="top">{t('chat.subAgent.actions.stopAll')}</TooltipContent>
-    </Tooltip>
-  )
-
-  const head = (detail: string) => <>
-    <Spinner className="text-muted-foreground" />
-    <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-      <span className={STATUS_TITLE}>{t('chat.subAgent.batch.title', {}, batch.length)}</span>
-      <span className={cn(STATUS_DETAIL, 'tabular-nums')}>{detail}</span>
-    </span>
-    {idleMeta && <span className={STATUS_META}>{idleMeta}</span>}
-  </>
-
+    </Tooltip>,
+  }
   if (batch.length === 1) {
     const agent = batch[0]!
-    return <div className="flex items-center">
-      <button type="button" className={cn(STATUS_ROW, STATUS_ROW_BUTTON, 'min-w-0 flex-1')} title={openTitle(agent)} onClick={() => openAgent(agent)}>
-        {head(name(agent))}<span className="sr-only">{t('chat.subAgent.status.running')}</span><IconChevronRight className={STATUS_CHEVRON} aria-hidden="true" />
-      </button>
-      {stopAllButton}
-    </div>
+    return <StatusItem {...row} tooltip={openTitle(agent)} onOpen={() => openAgent(agent)} detail={
+      <><span className="tabular-nums">{name(agent)}</span><span className="sr-only">{t('chat.subAgent.status.running')}</span></>
+    } />
   }
   const ended = batch.filter(agent => status(agent.sessionId) !== 'running').length
-  return <section className="flex min-h-0 flex-col">
-    <div className="flex items-center">
-      <button type="button" className={cn(STATUS_ROW, STATUS_ROW_BUTTON, 'min-w-0 flex-1')} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-        {head(t('chat.subAgent.batch.progress', { done: n(ended), total: n(batch.length) }))}<IconChevronDown className={cn(STATUS_CHEVRON, expanded && 'rotate-180')} aria-hidden="true" />
-      </button>
-      {stopAllButton}
-    </div>
-    {expanded && <ul className="min-h-0 overflow-y-auto overscroll-contain pb-1.5">{orderSubAgents(batch, id => status(id) === 'running').map(agent => {
+  return <StatusItem {...row} detail={<span className="tabular-nums">{t('chat.subAgent.batch.progress', { done: n(ended), total: n(batch.length) })}</span>} bodyClassName="pb-1.5">
+    <ul>{orderSubAgents(batch, id => status(id) === 'running').map(agent => {
       const state = status(agent.sessionId)
       return <li key={agent.sessionId} className="px-1.5">
         <button type="button" className={cn(STATUS_ROW_BUTTON, 'flex h-7 items-center gap-2 px-1.5 text-xs hover:bg-accent')} title={openTitle(agent)} onClick={() => openAgent(agent)}>
@@ -253,6 +221,6 @@ export function SubAgentStatusRow({
           <IconChevronRight className={STATUS_CHEVRON} aria-hidden="true" />
         </button>
       </li>
-    })}</ul>}
-  </section>
+    })}</ul>
+  </StatusItem>
 }

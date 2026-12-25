@@ -2,6 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { createApplication } from '@/stores/react/application'
 import { chatTurnId, type ChatMessageRequest } from '@/services/chat.service'
+import type { ChatTodo } from '@/types'
 import { createMessageReference } from '@/lib/chat-reference'
 import type { HostSession } from '@/services/session.service'
 import { applicationFixture, approval, deferred, hostSession } from './helpers/react-application'
@@ -202,4 +203,15 @@ it('销毁不归档已就绪侧聊，待创建的迟到侧聊归档；十轮不�
     expect(f.app.workspace.store.getState().operatingSessionIds.size).toBe(0)
     expect(f.events.sessions.handlers.size).toBe(0)
   }
+})
+
+it('还没有自己的消息时，收到的待办是从主对话带来的，不算它的；宿主清空后照常跟随', async () => {
+  const f = await fixture(), handlers = new Map<string, (todos: ChatTodo[]) => void>(), todos: ChatTodo[] = [{ content: '主对话的待办', status: 'inProgress' }]
+  f.services.chat.watchTodos.mockImplementation((id, handler) => { handlers.set(id, handler); handler(todos); return () => {} })
+  await f.chats.open('a')
+  const id = f.chats.selected('a')!.sessionId!, own = () => f.app.chat.store.getState().sessions.get(id)?.todos
+  expect(handlers.has(id)).toBe(true); expect(own()).toEqual([])
+  f.app.workspace.updateMessages(id, () => [{ id: 'u', sessionId: id, role: 'user', content: '问', status: 'done', createdAt: 1 }])
+  handlers.get(id)!([]); expect(own()).toEqual([])
+  handlers.get(id)!([{ content: '侧聊自己的', status: 'pending' }]); expect(own()).toHaveLength(1)
 })
