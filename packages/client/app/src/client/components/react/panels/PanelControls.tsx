@@ -4,6 +4,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { IconLayoutSidebarRight, IconArrowsDiagonal, IconArrowsDiagonalMinimize2 } from '@tabler/icons-react'
 import type { KeybindingId } from '@/lib/keybinding-utils'
 import { useShell } from '@/composables/react/useShell'
+import { panelView } from '@/stores/react/panel-state'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { IconButton } from '../ui/IconButton'
 import { Tooltip, TooltipTrigger, TooltipContent } from '../ui/Tooltip'
@@ -43,8 +44,8 @@ export const PanelControls = memo(function PanelControls() {
     state = useStore(
       panels.store,
       useShallow((s) => {
-        const scope = s.scopeKey ? s.scopes.get(s.scopeKey) : undefined
-        return { available: s.available, fullView: s.fullView, open: scope?.open ?? false }
+        const { open, full } = panelView(s)
+        return { available: s.available, open, full }
       })
     )
   if (!state.available) return null
@@ -52,12 +53,12 @@ export const PanelControls = memo(function PanelControls() {
   return (
     <>
       <PanelAction
-        label={t(state.fullView ? 'workspaceLayout.exitFullView' : 'workspaceLayout.enterFullView')}
+        label={t(state.full ? 'workspaceLayout.exitFullView' : 'workspaceLayout.enterFullView')}
         onClick={panels.toggleFullView}
         actionId="toggleFullView"
-        pressed={state.fullView}
+        pressed={state.full}
       >
-        {state.fullView ? <IconArrowsDiagonalMinimize2 /> : <IconArrowsDiagonal />}
+        {state.full ? <IconArrowsDiagonalMinimize2 /> : <IconArrowsDiagonal />}
       </PanelAction>
       <PanelAction
         label={sideLabel}

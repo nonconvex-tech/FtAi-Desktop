@@ -27,7 +27,7 @@ import { useShell } from '@/composables/react/useShell'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useFileActions } from '@/composables/react/useFileActions'
-import { featureTabValue, type PanelTab } from '@/stores/react/panels'
+import { featureTabValue, panelView, type PanelTab } from '@/stores/react/panel-state'
 import type { WorkspaceView } from '../layout/workspace-view'
 import { OpenInDefaultItem, OpenWithSubmenu } from './OpenWithMenu'
 import { FileTypeIcon } from './FileTypeIcon'
@@ -152,12 +152,10 @@ export const TabsBar = memo(function TabsBar({ mainTab }: { mainTab?: WorkspaceV
       useShallow((s) => {
         const current = s.scopeKey ? s.scopes.get(s.scopeKey) : undefined
         return {
+          ...panelView(s),
           scopeKey: s.scopeKey,
-          fullView: s.fullView,
-          mainViewActive: s.mainViewActive,
           dragging: !!s.dragging,
-          side: current?.side ?? EMPTY_TABS,
-          sideActive: current?.sideActive ?? null,
+          side: current?.side ?? EMPTY_TABS
         }
       })
     ),
@@ -170,7 +168,8 @@ export const TabsBar = memo(function TabsBar({ mainTab }: { mainTab?: WorkspaceV
     dragHover = useRef<{ id: string; since: number } | null>(null),
     positions = useRef(new Map<string, number>()),
     closeMotion = useRef(false),
-    animations = useRef(new Set<Animation>())
+    animations = useRef(new Set<Animation>()),
+    typing = useRef<HTMLElement | null>(null)
   useStore(app.browserRuntime.store, (s) => s.tabs)
   const projects = useStore(app.workspace.store, (s) => s.projects)
   useStore(app.mcpApps.store, (s) => s.entries)
@@ -195,9 +194,9 @@ export const TabsBar = memo(function TabsBar({ mainTab }: { mainTab?: WorkspaceV
   }).join('\0'))
   const homeDir = useStore(shell.sidebar.store, (s) => s.homeDir)
   const tabs = state.side,
-    selected = state.sideActive,
-    showMain = !!mainTab && state.fullView,
-    mainShown = showMain && state.mainViewActive
+    selected = state.active,
+    showMain = !!mainTab && state.full,
+    mainShown = showMain && !state.tabs
   const measure = () => {
     const n = track.current
     if (n) setFade(n.scrollWidth - n.clientWidth - n.scrollLeft > 1)
@@ -209,7 +208,7 @@ export const TabsBar = memo(function TabsBar({ mainTab }: { mainTab?: WorkspaceV
     const observer = new ResizeObserver(measure)
     observer.observe(n)
     return () => observer.disconnect()
-  }, [tabs.length, state.fullView])
+  }, [tabs.length, state.full])
   useLayoutEffect(() => {
     const frame = requestAnimationFrame(() => {
       track.current
@@ -274,6 +273,11 @@ export const TabsBar = memo(function TabsBar({ mainTab }: { mainTab?: WorkspaceV
     if (node) setLockedWidth(node.getBoundingClientRect().width)
     closeMotion.current = true
     panels.close([id])
+  }
+  // 点、拖标签时浏览器会把焦点给标签：正在主列里输入的先还回去，要拿焦点的内容（终端等）显示时再自己拿
+  function returnFocus() {
+    typing.current?.focus({ preventScroll: true })
+    typing.current = null
   }
   const activate = (id: string) => {
     panels.activate(id)
@@ -399,6 +403,12 @@ export const TabsBar = memo(function TabsBar({ mainTab }: { mainTab?: WorkspaceV
       ref={bar}
       className="flex min-w-0 flex-1 items-center gap-(--tab-strip-gap)"
       onMouseLeave={() => setLockedWidth(null)}
+      onMouseDownCapture={(e) => {
+        const focused = document.activeElement
+        typing.current = e.button === 0 && focused instanceof HTMLElement && focused.closest('#panel-main-view') ? focused : null
+      }}
+      onClickCapture={returnFocus}
+      onDragEnd={returnFocus}
       onDragOver={(e) => {
         if (!dragged()) return
         // preventDefault 即声明本处可放下；不声明则浏览器显示禁止光标
@@ -471,6 +481,10 @@ export const TabsBar = memo(function TabsBar({ mainTab }: { mainTab?: WorkspaceV
                     )}
                     onClick={() => panels.activate(tab.id)}
                     onDoubleClick={() => panels.pinFile(tab.id)}
+                    onMouseDown={(e) => {
+                      // 中键只关标签：不移走焦点，也不进入系统的自动滚动
+                      if (e.button === 1) e.preventDefault()
+                    }}
                     onAuxClick={(e) => {
                       if (e.button === 1) {
                         e.preventDefault()

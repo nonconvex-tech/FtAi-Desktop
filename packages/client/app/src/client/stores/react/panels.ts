@@ -1,90 +1,31 @@
 import { onRemoteDevice } from '@/lib/session-location'
 import { createStore } from 'zustand/vanilla'
-import type { FeatureTab } from '@ftai/plugin-sdk/features'
 import type { PanelPreferencesService } from '@/services/panel-preferences.service'
-import { featureKey, isFeatureKey } from '@/lib/feature-ids'
-import { normalizeReviewSelection, type ReviewSelection } from '@/lib/change-scope'
+import { featureKey } from '@/lib/feature-ids'
+import type { ReviewSelection } from '@/lib/change-scope'
 import { createLifetime } from '@/lib/lifetime'
 import { genId } from '@/lib/utils'
 import { logger } from '@/lib/logger'
 import { resolveFileReference } from '@/lib/local-file-reference'
-import { filePathKey } from '@/lib/path-display'
 import { resolveSessionWorkspace, isPathWithin, remapWorktreeCwd } from '@/lib/workspace'
-import { normalizeScopeKey, chatScopeKey, isChatScope, ownerOfScope } from '../side-panel-scope'
+import { chatScopeKey, isChatScope, ownerOfScope } from '../side-panel-scope'
 import { adjacentFullViewItem } from '@/lib/workspace-layout'
-import { normalizePanelSnapshot, supportsSidePanel } from '@/lib/panel-tabs'
+import { supportsSidePanel } from '@/lib/panel-tabs'
 import {
   changePanelRatioFromWidth,
   defaultChangePanelWidth
 } from '@/lib/app-layout'
-import { isAllowedBrowserTabUrl, BROWSER_BLANK_URL } from '@shared/browser/browser-navigation'
-import { normalizeSiteOrigin } from '@shared/browser/browser-site-origin'
-import { parseBrowserTabKeep } from '@/lib/browser/agent/browser-tab-lease'
+import { BROWSER_BLANK_URL } from '@shared/browser/browser-navigation'
+import type { TabShortcut } from '@shared/tab-shortcuts'
 import type { ReactApplication } from './application'
 import { shownSessionId } from './automations'
 import type { FeatureHost } from './feature-host'
-import type { FeatureRegistration } from './features'
 import type { ReactNavigation } from './navigation'
-import type { SaveProblem, UnsavedReason } from './open-files'
+import { createPanelClosing, sameFile } from './panel-closing'
+import { createPanelKinds } from './panel-kinds'
+import { createPanelSnapshots } from './panel-snapshots'
+import { emptyScope, panelView, type PanelScopes, type PanelScopeState, type PanelTab } from './panel-state'
 
-export type PanelTab =
-  | { id: string; kind: 'browser'; ownerId: string }
-  | { id: string; kind: 'file'; ownerId: string; path: string; preview?: boolean; line?: number; revealSeq?: number }
-  | { id: string; kind: 'review'; ownerId: string; path?: string; revealSeq?: number }
-  | { id: string; kind: 'mcpApp'; key: string; ownerId: string }
-  | { id: string; kind: 'sideChat'; sourceId: string }
-  | {
-      id: string
-      kind: 'subAgent'
-      sessionId: string
-      parentId: string
-      label: string
-      cwd: string
-    }
-  | (FeatureTab & { registration: FeatureRegistration })
-export interface PanelScopeState {
-  side: readonly PanelTab[]
-  sideActive: string | null
-  open: boolean
-  /** 文件预览标签右侧的工作区目录树开关；对齐 Codex 默认收起，避免单文件预览被目录树挤占。 */
-  treeOpen: boolean
-  /** 审阅面板右侧的改动过滤树开关；与文件目录树独立，默认收起，与文件目录树一致。 */
-  reviewTreeOpen: boolean
-  /** 「更改」面板选的对比范围；没选过时为 null，用最近一次从菜单里选的。 */
-  review: ReviewSelection | null
-}
-/** 关标签前要用户决定的文件：手动保存的可以现在保存，保存没成功的只能放弃或回去处理。 */
-export interface FileClosePrompt {
-  tabId: string
-  path: string
-  reason: 'manual' | SaveProblem['kind']
-}
-export type FileCloseAnswer = 'save' | 'discard' | 'cancel'
-/** SDK 只接收声明过的标签值，注册所有者与代际记录留在核心内部。 */
-export function featureTabValue(tab: FeatureTab): FeatureTab {
-  return { id: tab.id, kind: tab.kind, data: tab.data }
-}
-interface RawScope {
-  tabs?: unknown
-  activeIndex?: unknown
-  [key: string]: unknown
-}
-interface Closed {
-  tab: unknown
-  index: number
-  rightIds: string[]
-}
-const empty = (): PanelScopeState => ({
-  side: [],
-  sideActive: null,
-  open: false,
-  treeOpen: false,
-  // 变更文件树默认收起释放 Diff 阅读宽度，顶栏 HoverCard 提供即时快跳。
-  reviewTreeOpen: false,
-  review: null
-})
-const record = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === 'object' && !Array.isArray(value)
 /** 右栏宽度比例的含义照 Codex：在最窄与最宽之间的位置，0 = 最窄、1 = 最宽。 */
 const clampRatio = (n: number) => (Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0)
 /**
@@ -100,6 +41,7 @@ function legacyChangePanelWidth(ratio: number, workspaceWidth: number) {
 /**
  * 应用实例持有标签顺序与布局；只引用资源句柄，不接管 Guest、iframe、侧聊运行。
  * 所有作用域使用同一套移动/关闭规则，后台更新不能根据“当前会话”猜资源的归属。
+ * 每种标签与资源的关系在 panel-kinds，本机快照在 panel-snapshots，关闭前的询问在 panel-closing。
  */
 export function createPanels(
   app: ReactApplication,
@@ -108,15 +50,7 @@ export function createPanels(
   preferences?: PanelPreferencesService
 ) {
   const lifetime = createLifetime((error) => logger.error('[react:panels] cleanup failed', error))
-  let saved = preferences?.read()
-  const raw = new Map<string, RawScope>()
-  for (const [key, value] of Object.entries(saved?.scopes ?? {})) {
-    const normalized = normalizeScopeKey(key)
-    if (normalized && record(value)) raw.set(normalized, normalizePanelSnapshot(value))
-  }
-  const openScopes = new Set(
-    (saved?.openScopes ?? []).map(normalizeScopeKey).filter((key): key is string => !!key)
-  )
+  const saved = preferences?.read()
   // 右栏比例要等第一次量到工作区尺寸才定得下来（照 Codex 挂载时按当时的宽度算一次）：
   // 存过新含义的比例直接用；只存过旧版「占工作区的比例」时换成同样的像素宽度再转成新比例并写回；
   // 都没有时按默认宽度算，这次运行里固定下来、不写偏好，拖过才写。
@@ -125,7 +59,7 @@ export function createPanels(
     ? null
     : { legacy: saved?.ratio ?? Number.NaN }
   const store = createStore(() => ({
-    scopes: new Map<string, PanelScopeState>() as ReadonlyMap<string, PanelScopeState>,
+    scopes: new Map() as PanelScopes,
     scopeKey: null as string | null,
     /** 主列正在显示的会话，见 `mainSessionId()`；放进状态是为了让界面能订阅它的变化。 */
     mainSessionId: null as string | null,
@@ -133,35 +67,47 @@ export function createPanels(
     /** 本地文件、审阅和终端需要可用的本机会话目录，与右栏是否展开无关。 */
     localAvailable: false,
     ratio: clampRatio(savedPanelRatio),
-    fullView: false,
-    mainViewActive: false,
+    /** 完整视图里正在看标签还是主列；null 是两者并排。 */
+    fullView: null as 'tabs' | 'main' | null,
     dragging: null as { id: string; scopeKey: string } | null,
     focusRevision: 0,
-    closePrompt: [] as string[],
-    fileClosePrompt: null as FileClosePrompt | null,
-    skipSideChatConfirmation: saved?.skipSideChatConfirmation ?? false,
     width: 0,
     height: 0,
     left: 0,
     top: 0,
-    autoCollapsed: false,
     /** 正在拖右栏手柄：拖动中右栏收起或进完整视图时手柄也要留着，才能拖回来（照 Codex）。 */
     resizing: false
   }))
-  saved = undefined
-  const closed = new Map<string, Closed[]>(),
-    restored = new Set<string>(),
-    initializedFeatures = new Set<string>(),
-    restoredFeatureItems = new WeakMap<object, FeatureRegistration>(),
-    // 插件可晚于工作区注册。借助快照项对应的运行时 id 找回相邻位置，未恢复的选中项单独保留。
-    snapshotTabIds = new WeakMap<object, string>(),
-    deferredSelection = new Map<string, object>()
-  let answerFileClose: ((answer: FileCloseAnswer) => void) | undefined
+  const kinds = createPanelKinds(app, features),
+    { scopeFor } = kinds
+  const snapshots = createPanelSnapshots(kinds, saved, preferences, {
+    scopes: () => store.getState().scopes,
+    add: (key, tab) => add(key, tab),
+    patch: patchScope
+  })
+  const closing = createPanelClosing(
+    kinds,
+    app.workbench?.files,
+    { skip: saved?.skipSideChatConfirmation ?? false, remember: () => preferences?.writeSkipSideChatConfirmation(true) },
+    {
+      scopes: () => store.getState().scopes,
+      find,
+      remove,
+      show(id) {
+        if (find(id)?.key === store.getState().scopeKey) activate(id)
+      },
+      disposed: () => lifetime.disposed
+    }
+  )
+  const initializedFeatures = new Set<string>()
   let syncing = false,
     dirty = false,
     suppressReveal = false,
     persistQueued = false,
-    transferring = false
+    /** 大于 0 时先不与资源同步：会话正在接替，或一批资源正在释放。 */
+    paused = 0,
+    /** 关掉当前标签后刚接替它的标签，见 `takeSuccession`。 */
+    successor: string | null = null
   /** 屏蔽「展开并选中」：期间由资源订阅回来的登记不改面板选择；嵌套时恢复进入前的值。 */
   function withRevealSuppressed<T>(fn: () => T): T {
     const previous = suppressReveal
@@ -172,442 +118,114 @@ export function createPanels(
       suppressReveal = previous
     }
   }
-  const current = () =>
-    store.getState().scopeKey
-      ? store.getState().scopes.get(store.getState().scopeKey!) ?? empty()
-      : empty()
-  const find = (id: string) => {
+  function scopeAt(key: string): PanelScopeState {
+    return store.getState().scopes.get(key) ?? { ...emptyScope(), open: snapshots.wasOpen(key) }
+  }
+  const current = () => {
+    const key = store.getState().scopeKey
+    return key ? scopeAt(key) : emptyScope()
+  }
+  const view = () => panelView(store.getState())
+  function find(id: string) {
     for (const [key, scope] of store.getState().scopes) {
       const tab = scope.side.find((tab) => tab.id === id)
       if (tab) return { key, scope, tab }
     }
     return undefined
   }
-  function writeScope(key: string, value: PanelScopeState) {
+  function patchScope(key: string, patch: Partial<PanelScopeState>) {
     if (lifetime.disposed) return
-    store.setState({ scopes: new Map(store.getState().scopes).set(key, value) })
+    store.setState({ scopes: new Map(store.getState().scopes).set(key, { ...scopeAt(key), ...patch }) })
     schedulePersist()
   }
-  function patchScope(key: string, patch: Partial<PanelScopeState>) {
-    writeScope(key, { ...(store.getState().scopes.get(key) ?? empty()), ...patch })
+  /** 用户或 agent 开合右栏：窗口变宽不再替它决定；收起当前的右栏时退出完整视图。 */
+  function setOpen(key: string, open: boolean, sideActive = scopeAt(key).sideActive) {
+    patchScope(key, { open, sideActive, autoCollapsed: false })
+    if (!open && key === store.getState().scopeKey) store.setState({ fullView: null })
   }
   function schedulePersist() {
     if (persistQueued || !preferences || lifetime.disposed) return
     persistQueued = true
     queueMicrotask(() => {
       persistQueued = false
-      if (!lifetime.disposed) persist()
+      if (!lifetime.disposed) snapshots.write()
     })
   }
-  function serialize(tab: PanelTab): unknown | undefined {
-    if (tab.kind === 'file') return { kind: tab.kind, path: tab.path }
-    if (tab.kind === 'review') return { kind: tab.kind }
-    if (tab.kind === 'browser') {
-      const source = app.browserRuntime.store.getState().tabs.get(tab.id)
-      if (!source || source.url === BROWSER_BLANK_URL) return undefined
-      return (
-        {
-          kind: 'browser',
-          id: source.id,
-          url: source.url,
-          title: source.title,
-          faviconUrl: source.faviconUrl,
-          openedBy: source.openedBy === 'agent' ? 'agent' : undefined,
-          userSiteOrigin: source.openedBy !== 'agent' ? source.userSiteOrigin : undefined,
-          // agent 标签的「留下」标记与「显示过」随快照保存：重启后交付或用户看过的标签被用到，也不该在轮末被当作临时页关掉。
-          // 没有时不带这两个键
-          ...(source.openedBy === 'agent' && source.keep ? { keep: source.keep } : {}),
-          ...(source.openedBy === 'agent' && source.displayed ? { displayed: true } : {})
-        }
-      )
-    }
-    if (tab.kind === 'subAgent')
-      return { kind: tab.kind, sessionId: tab.sessionId, label: tab.label }
-    if ('registration' in tab) {
-      try {
-        return tab.registration.feature.sidePanelTab?.persist
-          ? { kind: tab.kind, data: tab.registration.feature.sidePanelTab.persist.save(tab.data) }
-          : undefined
-      } catch (error) {
-        logger.warn('[react:panels] feature snapshot failed', { kind: tab.kind, error })
-        return undefined
-      }
-    }
-    return undefined
-  }
-  /** 从快照中的下一个仍在场的标签定位插入点，不依赖已被过滤或关闭的标签数量。 */
-  function snapshotSlot(source: unknown[], index: number, tabs: readonly PanelTab[]) {
-    for (let i = index + 1; i < source.length; i++) {
-      const item = source[i]
-      if (!record(item)) continue
-      const id = snapshotTabIds.get(item)
-      if (!id) continue
-      const next = tabs.findIndex(tab => tab.id === id)
-      if (next >= 0) return next
-    }
-    return tabs.length
-  }
-  function persist() {
-    if (!preferences) return
-    const scopes: Record<string, unknown> = Object.fromEntries(raw)
-    const handled = new Set<string>(['browser', 'subAgent', ...(app.workbench ? ['file', 'review'] : [])])
-    for (const r of features.registry.store.getState().registrations) handled.add(featureKey(r.feature.id))
-    for (const [key, scope] of store.getState().scopes) {
-      // 后台资源可能早于会话就绪，不能用未恢复的空工作区覆盖已保存的标签。
-      if (!restored.has(key) && raw.has(key)) continue
-      const original = raw.get(key) ?? {}
-      const source = Array.isArray(original.tabs) ? original.tabs : []
-      // 没有工作台时的文件、审阅，尚未注册的插件标签等留在原位置，不能因启动早期的写回而丢失。
-      const deferred = new Map<string, unknown[]>()
-      const live = new Set(scope.side.map(tab => tab.id))
-      let waiting: unknown[] = []
-      for (const item of source) {
-        if (!record(item)) continue
-        if (!handled.has(String(item.kind))) waiting.push(item)
-        else if (waiting.length) {
-          // 以仍在场的右邻居作锚点，避免为每个未就绪的标签重扫快照。
-          const id = snapshotTabIds.get(item)
-          if (id && live.has(id)) {
-            deferred.set(id, waiting)
-            waiting = []
-          }
-        }
-      }
-      const tabs: unknown[] = []
-      let selected: unknown = deferredSelection.get(key)
-      for (const tab of scope.side) {
-        const before = deferred.get(tab.id)
-        if (before) tabs.push(...before)
-        const value = serialize(tab)
-        if (value === undefined) continue
-        if (tab.id === scope.sideActive) selected ??= value
-        tabs.push(value)
-      }
-      tabs.push(...waiting)
-      scopes[key] = {
-        ...original,
-        tabs,
-        activeIndex: Math.max(0, tabs.indexOf(selected)),
-        fileTreeOpen: scope.treeOpen,
-        reviewTreeOpen: scope.reviewTreeOpen,
-        // 从对话里打开的那一轮只在这次运行里有效
-        review: scope.review ? { ...scope.review, turnId: undefined } : undefined
-      }
-    }
-    try {
-      preferences.writeScopes(scopes)
-      preferences.writeOpenScopes([...openScopes])
-    } catch (error) {
-      logger.warn('[react:panels] preferences failed', error)
-    }
-  }
-  const parent = (ownerId: string) => app.sideChats.sourceOf(ownerId) ?? ownerId
-  const scopeFor = (ownerId: string) =>
-    isFeatureKey(ownerId) ? ownerId : chatScopeKey(parent(ownerId))
-  function add(
-    key: string,
-    tab: PanelTab,
-    reveal = false,
-    after?: string
-  ) {
+  /** 把标签放进作用域；已经在里面的只更新内容，在别的作用域里的搬过来，正开着看的搬过来仍然看它。 */
+  function add(key: string, tab: PanelTab, reveal = false, after?: string) {
     const existing = find(tab.id)
-    if (existing && existing.key !== key) {
-      removeNow([tab.id], false)
-      reveal = reveal || (existing.scope.sideActive === tab.id && existing.scope.open)
-    }
-    const scope = store.getState().scopes.get(key) ?? { ...empty(), open: openScopes.has(key) }
-    if (!existing || existing.key !== key) {
-      const tabs = [...scope.side],
-        index = after ? tabs.findIndex((t) => t.id === after) : -1
-      tabs.splice(index >= 0 ? index + 1 : tabs.length, 0, tab)
-      writeScope(key, { ...scope, side: tabs, sideActive: reveal ? tab.id : scope.sideActive ?? tab.id })
+    if (existing?.key === key) {
+      if ((Object.keys(tab) as (keyof PanelTab)[]).some((field) => tab[field] !== existing.tab[field]))
+        patchScope(key, { side: existing.scope.side.map((t) => (t.id === tab.id ? tab : t)) })
     } else {
-      const old = existing.tab
-      const changed =
-        old.kind === 'browser' && tab.kind === 'browser'
-          ? old.ownerId !== tab.ownerId
-          : old.kind === 'mcpApp' && tab.kind === 'mcpApp'
-            ? old.key !== tab.key || old.ownerId !== tab.ownerId
-            : old.kind === 'sideChat' && tab.kind === 'sideChat'
-              ? old.sourceId !== tab.sourceId
-              : old.kind === 'subAgent' && tab.kind === 'subAgent'
-                ? old.parentId !== tab.parentId || old.cwd !== tab.cwd || old.label !== tab.label
-                : false
-      if (changed)
-        patchScope(key, { side: scope.side.map((t) => t.id === tab.id ? tab : t) })
+      if (existing) {
+        detach([tab.id])
+        reveal ||= existing.scope.sideActive === tab.id && existing.scope.open
+      }
+      const { side, sideActive } = scopeAt(key),
+        index = after ? side.findIndex((t) => t.id === after) : -1
+      patchScope(key, {
+        side: index < 0 ? [...side, tab] : [...side.slice(0, index + 1), tab, ...side.slice(index + 1)],
+        sideActive: reveal ? tab.id : sideActive ?? tab.id
+      })
     }
     if (reveal && !suppressReveal) activate(tab.id)
   }
+  /** 去看这个标签：选中它、展开右栏、离开主视图，并把焦点交给它。只是换当前标签（关闭后的接替）不走这里。 */
   function activate(id: string) {
     const found = find(id)
     if (!found || lifetime.disposed) return false
-    const { key, tab } = found
-    // 用户已主动选过标签后，晚到的插件只补回位置，不抢选中态。
-    deferredSelection.delete(key)
-    patchScope(key, { sideActive: id, open: true })
-    openScopes.add(key)
-    store.setState((s) => ({ mainViewActive: false, autoCollapsed: false, focusRevision: s.focusRevision + 1 }))
-    // 资源 store 的激活只为原业务消费者提供当前项；统一面板监听有重入门禁。
-    if (tab.kind === 'browser') app.browserRuntime.select(id)
-    else if (tab.kind === 'mcpApp') app.mcpApps.setMode(tab.key, 'fullscreen')
-    else if (tab.kind === 'sideChat') app.sideChats.show(id)
-    else if (tab.kind === 'subAgent') app.subAgents.open(tab)
+    snapshots.keepSelection(found.key)
+    successor = null
+    setOpen(found.key, true, id)
+    store.setState((s) => ({ fullView: s.fullView && 'tabs', focusRevision: s.focusRevision + 1 }))
+    kinds.of(found.tab.kind)?.select?.(found.tab)
     return true
   }
-  function removeNow(ids: readonly string[], release = true) {
-    const selected = new Set(ids),
-      closing: PanelTab[] = []
-    const prompt = store.getState().closePrompt
-    if (prompt.some(id => selected.has(id))) store.setState({ closePrompt: prompt.filter(id => !selected.has(id)) })
+  /** 只从面板上拿掉标签、选好接替的，不动资源。返回拿掉的标签。 */
+  function detach(ids: readonly string[]) {
+    const gone = new Set(ids),
+      detached: PanelTab[] = []
+    closing.drop(gone)
     for (const [key, scope] of store.getState().scopes) {
-      const tabs = scope.side.filter((tab) => !selected.has(tab.id))
-      if (tabs.length === scope.side.length) continue
-      closing.push(...scope.side.filter((tab) => selected.has(tab.id)))
-      let sideActive = scope.sideActive
-      if (!sideActive || selected.has(sideActive)) {
+      const side = scope.side.filter((tab) => !gone.has(tab.id))
+      if (side.length === scope.side.length) continue
+      detached.push(...scope.side.filter((tab) => gone.has(tab.id)))
+      let { sideActive } = scope
+      if (!sideActive || gone.has(sideActive)) {
         const index = scope.side.findIndex((tab) => tab.id === sideActive)
-        sideActive = tabs[Math.min(Math.max(0, index), tabs.length - 1)]?.id ?? null
+        sideActive = side[Math.min(Math.max(0, index), side.length - 1)]?.id ?? null
       }
-      if (!tabs.length) openScopes.delete(key)
-      writeScope(key, { ...scope, side: tabs, sideActive, open: scope.open && tabs.length > 0 })
+      patchScope(key, { side, sideActive, ...(side.length ? {} : { open: false, autoCollapsed: false }) })
     }
-    if (!current().side.length) store.setState({ fullView: false, mainViewActive: false })
-    if (!release) return
-    // 接替的标签上面已经选好。释放资源时各运行时会自己挑接替者（关掉当前网页后浏览器运行时把剩下的某个网页记为当前），
-    // 经资源订阅回来不能再「展开并选中」它，否则会盖掉面板的选择，例如新标签页里打开审阅后又跳回网页标签。
+    if (!current().side.length) store.setState({ fullView: null })
+    return detached
+  }
+  /** 关掉标签并释放资源。关掉的正是当前标签时由相邻的接替。 */
+  function remove(ids: readonly string[]) {
+    const before = view().active,
+      detached = detach(ids)
+    // 释放资源时各运行时会自己挑接替者（关掉当前网页后浏览器运行时把剩下的某个网页记为当前），经资源订阅回来
+    // 不能再「展开并选中」它，否则会盖掉面板的选择，例如新标签页里打开审阅后又跳回网页标签。
     withRevealSuppressed(() => {
-      for (const tab of closing) {
-        if (tab.kind === 'browser') app.browserRuntime.closeTab(tab.id)
-        else if (tab.kind === 'mcpApp') app.mcpApps.setMode(tab.key, 'inline')
-        else if (tab.kind === 'sideChat') void app.sideChats.close(tab.id)
-        else if (tab.kind === 'subAgent') {
-          if (app.subAgents.store.getState().panel?.sessionId === tab.sessionId)
-            app.subAgents.close()
-          app.subAgents.forget(tab.sessionId)
-        } else if ('registration' in tab) {
-          try {
-            tab.registration.feature.sidePanelTab?.dispose?.(featureTabValue(tab))
-          } catch (error) {
-            logger.warn('[react:panels] feature dispose failed', error)
-          }
-        }
-      }
-    })
-  }
-  const sameFile = (a: string, b: string) => filePathKey(a) === filePathKey(b)
-  /**
-   * 这些标签关掉（或换成别的文件）后，第一个会丢掉改动的文件。别的标签还开着同一个文件时改动仍在那里，不算。
-   */
-  function unsavedFile(ids: readonly string[], ignored: readonly string[] = []) {
-    const leaving = new Set(ids), files: Extract<PanelTab, { kind: 'file' }>[] = [], staying: string[] = []
-    for (const scope of store.getState().scopes.values())
-      for (const tab of scope.side) {
-        if (tab.kind !== 'file' || !tab.path) continue
-        if (leaving.has(tab.id)) files.push(tab)
-        else staying.push(tab.path)
-      }
-    for (const tab of files) {
-      if ([...staying, ...ignored].some(path => sameFile(path, tab.path))) continue
-      const reason: UnsavedReason | null = app.workbench?.files.unsaved(tab.path) ?? null
-      if (reason) return { tabId: tab.id, path: tab.path, reason }
-    }
-    return undefined
-  }
-  /** 标签里的改动自己写不进磁盘，要用户决定；这时不能把标签换成别的文件。 */
-  function needsAnswer(id: string) {
-    const reason = unsavedFile([id])?.reason
-    return !!reason && reason !== 'pending'
-  }
-  function askFileClose(prompt: FileClosePrompt) {
-    answerFileClose?.('cancel')
-    store.setState({ fileClosePrompt: prompt })
-    return new Promise<FileCloseAnswer>(resolve => {
-      answerFileClose = answer => {
-        answerFileClose = undefined
-        store.setState({ fileClosePrompt: null })
-        resolve(answer)
-      }
-    })
-  }
-  /**
-   * 关标签前处理没保存的文件：能自动保存的写完，剩下的逐个问。返回 false 时一个标签都不关。
-   * 每一步之后都按最新状态重新判断：等待期间用户可能又输入，「保存」也可能遇到冲突而要换一种问法。
-   */
-  async function settleFiles(ids: readonly string[]) {
-    const files = app.workbench!.files, discarded: string[] = []
-    for (let item = unsavedFile(ids); item; item = unsavedFile(ids, discarded)) {
-      const { tabId, path, reason } = item
-      if (reason === 'pending') {
-        await files.settle(path)
-        continue
-      }
-      const answer = await askFileClose({ tabId, path, reason })
-      if (answer === 'save') await files.save(path)
-      else if (answer === 'discard') discarded.push(path)
-      else {
-        // 回到这个文件，让用户处理
-        if (find(tabId)?.key === store.getState().scopeKey) activate(tabId)
-        return false
-      }
-    }
-    discarded.forEach(files.forget)
-    return !lifetime.disposed
-  }
-  function close(ids: readonly string[], confirmed = false) {
-    const valid = ids.filter((id) => !!find(id))
-    if (
-      !confirmed &&
-      !store.getState().skipSideChatConfirmation &&
-      valid.some((id) => find(id)?.tab.kind === 'sideChat')
-    ) {
-      store.setState({ closePrompt: valid })
-      return
-    }
-    if (unsavedFile(valid)) {
-      store.setState({ closePrompt: [] })
-      void settleFiles(valid).then(ok => { if (ok) closeNow(valid.filter(id => !!find(id))) })
-    } else closeNow(valid)
-  }
-  function closeNow(valid: readonly string[]) {
-    for (const id of valid) {
-      const f = find(id)!,
-        item = serialize(f.tab)
-      if (item) {
-        const stack = closed.get(f.key) ?? []
-        const index = f.scope.side.findIndex((tab) => tab.id === id)
-        stack.push({ tab: item, index, rightIds: f.scope.side.slice(index + 1).map(tab => tab.id) })
-        closed.set(f.key, stack.slice(-20))
-      }
-    }
-    removeNow(valid)
-    store.setState({ closePrompt: [] })
-    const scope = current()
-    if (scope.sideActive && scope.open) activate(scope.sideActive)
-  }
-  function restoreItem(
-    key: string,
-    item: unknown,
-    fromSnapshot = false
-  ): PanelTab | undefined {
-    if (!record(item)) return
-    const ownerId = ownerOfScope(key)
-    if (app.workbench && isChatScope(key) && (item.kind === 'file' || item.kind === 'review')) {
-      const tabs = store.getState().scopes.get(key)?.side
-      if (item.kind === 'review') {
-        if (tabs?.some(tab => tab.kind === 'review')) return
-        return { id: genId('review:'), kind: 'review', ownerId }
-      }
-      if (typeof item.path === 'string' && (!item.path || resolveFileReference(item.path).kind === 'local')) {
-        if (tabs?.some(tab => tab.kind === 'file' && tab.path === item.path)) return
-        return { id: genId('file:'), kind: 'file', ownerId, path: item.path }
-      }
-    }
-    if (
-      item.kind === 'browser' &&
-      typeof item.url === 'string' &&
-      isAllowedBrowserTabUrl(item.url)
-    ) {
-      const id =
-        typeof item.id === 'string' &&
-        /^browser:[0-9a-z]{1,16}$/.test(item.id) &&
-        !app.browserRuntime.store.getState().tabs.has(item.id)
-          ? item.id
-          : genId('browser:')
-      const browser = app.browserRuntime.openUserTab(ownerId, item.url, {
-        id,
-        fromSnapshot,
-        title: typeof item.title === 'string' ? item.title.slice(0, 4096) : '',
-        faviconUrl: typeof item.faviconUrl === 'string' ? item.faviconUrl : null,
-        openedBy: item.openedBy === 'agent' ? 'agent' : 'user',
-        userSiteOrigin:
-          item.openedBy !== 'agent'
-            ? normalizeSiteOrigin(item.userSiteOrigin) ?? undefined
-            : undefined,
-        keep: item.openedBy === 'agent' ? parseBrowserTabKeep(item.keep) : undefined,
-        displayed: item.openedBy === 'agent' && item.displayed === true ? true : undefined
-      })
-      return browser ? { id: browser.id, kind: 'browser', ownerId } : undefined
-    }
-    if (
-      item.kind === 'subAgent' &&
-      typeof item.sessionId === 'string' &&
-      item.sessionId.trim() &&
-      isChatScope(key)
-    ) {
-      const sessionId = item.sessionId.trim(),
-        session = app.workspace.getSession(ownerId)
-      return {
-        id: 'sub-agent:' + sessionId,
-        kind: 'subAgent',
-        sessionId,
-        parentId: ownerId,
-        label: typeof item.label === 'string' && item.label.trim() ? item.label : sessionId,
-        cwd: resolveSessionWorkspace(session, [...app.workspace.store.getState().projects]).cwd
-      }
-    }
-    if (typeof item.kind === 'string' && isFeatureKey(item.kind) && record(item.data)) {
-      const registration = features.registry.store
-          .getState()
-          .registrations.find((r) => featureKey(r.feature.id) === item.kind),
-        spec = registration?.feature.sidePanelTab
-      if (
-        !registration ||
-        !spec?.persist ||
-        !supportsSidePanel(spec.surfaces) ||
-        restoredFeatureItems.get(item) === registration
-      )
-        return
-      if (spec.singleton && store.getState().scopes.get(key)?.side.some((tab) => tab.kind === item.kind)) return
+      // 全部释放完再同步：中途同步会把还没轮到释放的资源又登记成标签
+      paused++
       try {
-        const data = spec.persist.restore(
-          item.data,
-          isChatScope(key) ? { sessionId: ownerId } : undefined
-        )
-        restoredFeatureItems.set(item, registration)
-        if (data !== null)
-          return {
-            id: genId('feature-tab:'),
-            kind: item.kind as FeatureTab['kind'],
-            data,
-            registration
-          }
-      } catch (error) {
-        logger.warn('[react:panels] feature restore failed', { kind: item.kind, error })
+        for (const tab of detached) kinds.of(tab.kind)?.release?.(tab)
+      } finally {
+        paused--
+        sync()
       }
-    }
+      // 只换当前标签：看着主视图的继续看主视图，要不要交出焦点由界面定
+      const { active, open, tabs } = view(),
+        next = open && active && active !== before ? find(active)?.tab : undefined
+      if (!next) return
+      successor = tabs ? next.id : null
+      kinds.of(next.kind)?.select?.(next)
+    })
   }
   function toggleFlag(key: string | null, flag: 'treeOpen' | 'reviewTreeOpen') {
-    if (key) patchScope(key, { [flag]: !(store.getState().scopes.get(key)?.[flag] ?? false) })
-  }
-  function restoreScope(key: string) {
-    if (restored.has(key)) return
-    restored.add(key)
-    const original = raw.get(key)
-    if (!store.getState().scopes.has(key))
-      writeScope(key, { ...empty(), open: openScopes.has(key) })
-    if (!original) return
-    // 文件目录树与变更文件树默认均收起，仅显式记录为 true 时恢复展开。
-    patchScope(key, {
-      treeOpen: original.fileTreeOpen === true,
-      reviewTreeOpen: original.reviewTreeOpen === true,
-      review: normalizeReviewSelection(original.review)
-    })
-    withRevealSuppressed(() => {
-      const source = Array.isArray(original.tabs) ? original.tabs : []
-      const selected = source[typeof original.activeIndex === 'number' ? original.activeIndex : 0]
-      for (const item of source) {
-        const tab = restoreItem(key, item, true)
-        if (!tab) {
-          if (item === selected && record(item) && typeof item.kind === 'string' && isFeatureKey(item.kind) &&
-            !features.registry.store.getState().registrations.some(r => featureKey(r.feature.id) === item.kind))
-            deferredSelection.set(key, item)
-          continue
-        }
-        snapshotTabIds.set(item, tab.id)
-        add(key, tab)
-        if (item === selected) patchScope(key, { sideActive: tab.id })
-      }
-    })
+    if (key) patchScope(key, { [flag]: !scopeAt(key)[flag] })
   }
   /** 主列停在哪个功能的页面上；不是功能页时为 undefined。 */
   function pageFeature() {
@@ -625,15 +243,42 @@ export function createPanels(
   }
   /** 要打开的内容属于别的会话时切过去；托管会话的视图不切，否则会把首页换成那条会话并跳回首页，打开随之落空。 */
   function follow(ownerId: string) {
-    if (!hosted()) app.chatNavigation.openSession(parent(ownerId))
+    if (!hosted()) app.chatNavigation.openSession(app.sideChats.sourceOf(ownerId) ?? ownerId)
   }
   function mainSessionId() {
     const view = hosted()
     return view ? view.session : app.workspace.store.getState().currentSessionId
   }
+  /** 右栏此刻归谁、能不能用。 */
+  function place() {
+    const { page, settings } = navigation.store.getState(),
+      feature = pageFeature(), view = feature?.view,
+      hosting = hosted(), id = mainSessionId()
+    // 托管会话的视图此刻没有会话、又声明了 `sidePanel` 时，右栏按功能页自己的来（作用域 `feature:<id>`），
+    // 例如页面上的建议还没有会话，卡片上的链接仍能在右栏浏览器打开；有会话时右栏跟着会话。
+    const bySession = hosting ? !!hosting.session || !view?.sidePanel : page.kind === 'chat',
+      own = bySession ? undefined : view,
+      key = bySession ? (id ? chatScopeKey(id) : null) : feature && own?.sidePanel ? featureKey(feature.id) : null
+    // 远程设备上的会话没有右栏：文件、Git、本轮改动、终端、浏览器都是本机的（lib/session-location.ts）
+    const session = id ? app.workspace.getSession(id) : undefined, remote = onRemoteDevice(session)
+    return {
+      id, key, session,
+      /** 功能页自带的标签（`sidePanel: 'tab'`），第一次进入时放一个。 */
+      ownTab: key && own?.sidePanel === 'tab' ? feature : undefined,
+      local:
+        bySession && !remote && !!session && !session.archived &&
+        !!resolveSessionWorkspace(session, [...app.workspace.store.getState().projects]).cwd,
+      available:
+        !settings && !remote && !!key &&
+        // 只借用浏览器的页面有网页时才有右栏
+        (own?.sidePanel !== 'browser' || kinds.resources().some((item) => item.tab.kind === 'browser' && item.key === key)) &&
+        !(own?.sidePanelVisible && !own.sidePanelVisible())
+    }
+  }
+  /** 让面板与页面、会话和各资源对上。资源各有自己的 store，也会从面板之外打开、关闭、换会话。 */
   function sync() {
     if (lifetime.disposed) return
-    if (transferring || syncing) {
+    if (paused || syncing) {
       dirty = true
       return
     }
@@ -641,29 +286,12 @@ export function createPanels(
     try {
       do {
         dirty = false
-        const { page, settings } = navigation.store.getState(),
-          registry = features.registry.store.getState().registrations,
-          feature = pageFeature(), view = feature?.view
-        const hosting = hosted(), id = hosting ? hosting.session : app.workspace.store.getState().currentSessionId
+        const { id, key, session, ownTab } = place()
         if (id !== store.getState().mainSessionId) store.setState({ mainSessionId: id })
-        // 托管会话的视图此刻没有会话、又声明了 `sidePanel` 时，右栏按功能页自己的来（作用域 `feature:<id>`），
-        // 例如主动助理的建议还没有会话，卡片上的链接仍能在右栏浏览器打开；有会话时右栏跟着会话。
-        const host = hosting && (hosting.session || !view?.sidePanel) ? hosting : undefined
-        const key = host || page.kind === 'chat'
-          ? id ? chatScopeKey(id) : null
-          : feature && view?.sidePanel ? featureKey(feature.id) : null
         if (key !== store.getState().scopeKey) {
-          store.setState({
-            scopeKey: key,
-            fullView: false,
-            mainViewActive: false,
-            dragging: null,
-            autoCollapsed: false,
-            closePrompt: []
-          })
-          answerFileClose?.('cancel')
+          store.setState({ scopeKey: key, fullView: null, dragging: null })
+          closing.cancel()
         }
-        const session = id ? app.workspace.getSession(id) : undefined
         // 等应用整体 ready 再恢复面板作用域，避免启动阶段在 phase='starting' 时提前挂载需要宿主会话的插件标签；
         // 归档会话只读预览也不恢复活跃面板标签，取消归档后再正常恢复。
         if (
@@ -672,80 +300,24 @@ export function createPanels(
           app.store.getState().phase === 'ready' &&
           !(isChatScope(key) && session?.archived)
         )
-          restoreScope(key)
-        // 远程设备上的会话没有右栏：文件、Git、本轮改动、终端、浏览器都是本机的（lib/session-location.ts）
-        const remote = onRemoteDevice(session)
-        const local =
-          !remote &&
-          !!session &&
-          !session.archived &&
-          !!resolveSessionWorkspace(session, [...app.workspace.store.getState().projects]).cwd &&
-          (!!host || page.kind === 'chat')
-        const available =
-          !settings &&
-          !remote &&
-          !!key &&
-          (!!host || view?.sidePanel !== 'browser' ||
-            [...app.browserRuntime.store.getState().tabs.values()].some(
-              (tab) => scopeFor(tab.sessionId) === key
-            )) &&
-          !(!host && view?.sidePanelVisible && !view.sidePanelVisible())
+          withRevealSuppressed(() => snapshots.restore(key))
+        // 恢复之后再判断：只借用浏览器的页面，恢复出网页才有右栏
+        const { local, available } = place()
         if (available !== store.getState().available || local !== store.getState().localAvailable)
           store.setState({ available, localAvailable: local })
-        for (const tab of app.browserRuntime.store.getState().tabs.values()) {
-          const opener = tab.openerId ? find(tab.openerId) : undefined
-          add(scopeFor(tab.sessionId), { id: tab.id, kind: 'browser', ownerId: tab.sessionId }, false, opener?.tab.id)
-        }
-        for (const entry of app.mcpApps.store.getState().entries.values())
-          if (entry.mode === 'fullscreen' && entry.phase !== 'failed')
-            add(scopeFor(entry.sessionId), {
-              id: 'mcp:' + entry.instanceId,
-              kind: 'mcpApp',
-              key: entry.key,
-              ownerId: entry.sessionId
-            })
-        for (const tab of app.sideChats.store.getState().tabs.values())
-          add(chatScopeKey(tab.sourceId), { id: tab.id, kind: 'sideChat', sourceId: tab.sourceId })
-        const sub = app.subAgents.store.getState().panel
-        if (sub)
-          add(chatScopeKey(sub.parentId), {
-            id: 'sub-agent:' + sub.sessionId,
-            kind: 'subAgent',
-            parentId: sub.parentId,
-            sessionId: sub.sessionId,
-            label: sub.label,
-            cwd: sub.cwd
-          })
-        const stale: string[] = []
-        for (const [scopeKey, scope] of store.getState().scopes)
+        for (const { key, tab, after } of kinds.resources()) add(key, tab, false, after)
+        const gone: string[] = []
+        for (const [key, scope] of store.getState().scopes)
           for (const tab of scope.side) {
-            const wantedKey =
-              tab.kind === 'browser'
-                ? app.browserRuntime.store.getState().tabs.get(tab.id)?.sessionId
-                : tab.kind === 'mcpApp'
-                  ? app.mcpApps.store.getState().entries.get(tab.key)?.sessionId
-                  : tab.kind === 'sideChat'
-                    ? app.sideChats.store.getState().tabs.get(tab.id)?.sourceId
-                    : undefined
-            if (wantedKey && scopeFor(wantedKey) !== scopeKey) {
-              removeNow([tab.id], false)
-              add(scopeFor(wantedKey), tab)
-              continue
-            }
-            if (
-              (tab.kind === 'browser' && !app.browserRuntime.store.getState().tabs.has(tab.id)) ||
-              (tab.kind === 'sideChat' && !app.sideChats.store.getState().tabs.has(tab.id)) ||
-              (tab.kind === 'mcpApp' &&
-                app.mcpApps.store.getState().entries.get(tab.key)?.mode !== 'fullscreen')
-            )
-              stale.push(tab.id)
-            if ('registration' in tab && !registry.includes(tab.registration)) stale.push(tab.id)
+            const home = kinds.of(tab.kind)?.home?.(tab)
+            if (home === null) gone.push(tab.id)
+            else if (home && home !== key) add(home, tab)
           }
-        // 插件撤销由插件回收资源；核心只去掉标签，不调用已撤销定义的 dispose。
-        if (stale.length) removeNow(stale, false)
-        if (!host && feature && view?.sidePanel === 'tab' && key && !initializedFeatures.has(key)) {
+        // 资源已经没了，只去掉标签；插件撤销时也由它自己回收，不调用已撤销定义的 dispose。
+        if (gone.length) detach(gone)
+        if (ownTab && key && !initializedFeatures.has(key)) {
           initializedFeatures.add(key)
-          if (!raw.has(key)) openFeature(feature.id)
+          if (!snapshots.has(key)) openFeature(ownTab.id)
         }
       } while (dirty && !lifetime.disposed)
     } finally {
@@ -754,72 +326,40 @@ export function createPanels(
     schedulePersist()
   }
   lifetime.add(
-    app.attachPanelTransfer((oldId, newId) => {
-      transferring = true
+    app.attachPanelTransfer((from, to) => {
+      paused++
       return (completed) => {
         try {
-          if (!completed || lifetime.disposed) return
-          const oldKey = chatScopeKey(oldId),
-            newKey = chatScopeKey(newId),
-            previous = store.getState().scopes.get(oldKey)
-          if (!previous) return
-          const scopes = new Map(store.getState().scopes),
-            target = scopes.get(newKey) ?? empty()
-          const migrateTab = (tab: PanelTab): PanelTab => {
-            if ((tab.kind === 'file' || tab.kind === 'review') && tab.ownerId === oldId)
-              return { ...tab, ownerId: newId }
-            if ('registration' in tab && tab.registration.feature.sidePanelTab?.transferSession) {
-              try {
-                const next = tab.registration.feature.sidePanelTab.transferSession(
-                  tab.data,
-                  oldId,
-                  newId
-                )
-                if (next !== tab.data) return { ...tab, data: next }
-              } catch (error) {
-                logger.warn('[react:panels] feature transfer failed', { kind: tab.kind, error })
-              }
-            }
-            return tab
-          }
-          const previousIds = new Set(previous.side.map(tab => tab.id))
-          const side = [...previous.side.map(migrateTab), ...target.side.filter(tab => !previousIds.has(tab.id))]
+          const oldKey = chatScopeKey(from),
+            newKey = chatScopeKey(to),
+            scopes = new Map(store.getState().scopes),
+            previous = scopes.get(oldKey)
+          if (!completed || lifetime.disposed || !previous) return
+          const moved = new Set(previous.side.map((tab) => tab.id)),
+            side = previous.side.map((tab) => kinds.of(tab.kind)?.transfer?.(tab, from, to) ?? tab)
+          for (const tab of scopes.get(newKey)?.side ?? []) if (!moved.has(tab.id)) side.push(tab)
           scopes.set(newKey, { ...previous, side })
           scopes.delete(oldKey)
           store.setState({ scopes })
-          if (openScopes.delete(oldKey)) openScopes.add(newKey)
-          // 未迁移的原版标签快照也随主会话接替，不能留在即将归档的旧作用域。
-          const snapshot = raw.get(oldKey)
-          if (snapshot) {
-            const pending = deferredSelection.get(oldKey)
-            if (pending) deferredSelection.set(newKey, pending)
-            deferredSelection.delete(oldKey)
-            raw.set(newKey, snapshot)
-            raw.delete(oldKey)
-          }
-          restored.add(newKey)
-          // 接替提交与当前会话定位之间可能还有同步通知；旧作用域保持已消费，避免重建空快照。
-          restored.add(oldKey)
+          snapshots.transfer(oldKey, newKey)
         } finally {
-          transferring = false
+          paused--
           sync()
         }
       }
     })
   )
+  /** 这时资源的变化是面板自己引起的，或正随会话搬家，不代表谁要看它。 */
+  const ignoresResources = () => suppressReveal || syncing || paused > 0
   function revealResource(id: string | undefined) {
-    if (!id || suppressReveal || syncing) return
+    if (!id || ignoresResources()) return
     const f = find(id)
     if (!f) return
     // 后台 Agent 开页只登记；完整视图正看主会话时不能抢走输入焦点。
-    if (
-      f.key === store.getState().scopeKey &&
-      !(store.getState().fullView && store.getState().mainViewActive)
-    )
-      activate(id)
+    if (f.key === store.getState().scopeKey && store.getState().fullView !== 'main') activate(id)
     else {
-      deferredSelection.delete(f.key)
-      patchScope(f.key, { sideActive: id, open: true })
+      snapshots.keepSelection(f.key)
+      setOpen(f.key, true, id)
     }
   }
   /**
@@ -828,10 +368,10 @@ export function createPanels(
    * 焦点留在用户当前所在的位置（不走 activate：它会把焦点交给右栏、把用户从主视图切走）。
    */
   function followResource(id: string) {
-    if (suppressReveal || syncing) return
+    if (ignoresResources()) return
     const f = find(id)
     if (!f || f.scope.sideActive === id) return
-    deferredSelection.delete(f.key)
+    snapshots.keepSelection(f.key)
     patchScope(f.key, { sideActive: id })
   }
   lifetime.add(
@@ -872,15 +412,11 @@ export function createPanels(
   )
   // agent 要求收起标签（browser_show 的 visible: false，照 Codex）：只有这个标签正显示在它的面板里（面板开着、当前标签是它）
   // 才收起右栏；显示着别的标签或面板本来收着，什么都不变。按面板自己的状态判断，不看用户此刻停在哪个对话：
-  // 用户回到那个对话时，看到的也是 agent 要求的收起。收起与用户手动收起相同，清掉自动收起的记号，窗口变宽时不会自己再展开。
+  // 用户回到那个对话时，看到的也是 agent 要求的收起。收起与用户手动收起相同，窗口变宽时不会自己再展开。
   lifetime.add(
     app.browserRuntime.onHideRequest((id) => {
       const f = find(id)
-      if (!f?.scope.open || f.scope.sideActive !== id) return
-      patchScope(f.key, { open: false })
-      openScopes.delete(f.key)
-      if (f.key === store.getState().scopeKey)
-        store.setState({ fullView: false, mainViewActive: false, autoCollapsed: false })
+      if (f?.scope.open && f.scope.sideActive === id) setOpen(f.key, false)
     })
   )
   lifetime.add(
@@ -940,46 +476,20 @@ export function createPanels(
   lifetime.add(features.store.subscribe(sync))
   lifetime.add(
     features.registry.store.subscribe((state, before) => {
-      for (const r of before.registrations)
-        if (!state.registrations.includes(r)) {
-          const kind = featureKey(r.feature.id)
-          for (const value of raw.values()) {
-            if (Array.isArray(value.tabs))
-              value.tabs = value.tabs.filter((tab) => !record(tab) || tab.kind !== kind)
-          }
-          for (const [key, scope] of store.getState().scopes)
-            if (key === kind) {
-              for (const tab of scope.side)
-                if (tab.kind === 'browser') app.browserRuntime.closeTab(tab.id)
-              raw.delete(key)
-              deferredSelection.delete(key)
-              restored.delete(key)
-              const scopes = new Map(store.getState().scopes)
-              scopes.delete(key)
-              store.setState({ scopes })
-              openScopes.delete(key)
-            }
-        }
+      for (const { feature } of before.registrations.filter((r) => !state.registrations.includes(r))) {
+        const key = featureKey(feature.id), scopes = new Map(store.getState().scopes), page = scopes.get(key)
+        snapshots.forgetTabs(key)
+        // 它自己页面的右栏整个作废
+        if (!page) continue
+        for (const tab of page.side) if (tab.kind === 'browser') app.browserRuntime.closeTab(tab.id)
+        scopes.delete(key)
+        store.setState({ scopes })
+        snapshots.forgetScope(key)
+      }
       sync()
       // 只在注册集合变化时补回新插件的快照，避免 invalidate() 反复扫描所有会话。
-      if (state.registrations === before.registrations) return
-      const added = new Set(state.registrations.filter(r => !before.registrations.includes(r)).map(r => featureKey(r.feature.id)))
-      if (!added.size) return
-      for (const [key, original] of raw) {
-        if (!restored.has(key) || !Array.isArray(original.tabs)) continue
-        for (const [index, item] of original.tabs.entries()) {
-          if (!record(item) || typeof item.kind !== 'string' || !isFeatureKey(item.kind) || !added.has(item.kind)) continue
-          const selected = deferredSelection.get(key) === item
-          if (selected) deferredSelection.delete(key)
-          const tab = restoreItem(key, item, true)
-          const scope = store.getState().scopes.get(key)
-          if (!tab || !scope) continue
-          snapshotTabIds.set(item, tab.id)
-          const side = [...scope.side]
-          side.splice(snapshotSlot(original.tabs, index, side), 0, tab)
-          patchScope(key, { side, sideActive: selected ? tab.id : scope.sideActive ?? tab.id })
-        }
-      }
+      const added = state.registrations.filter((r) => !before.registrations.includes(r))
+      if (added.length) snapshots.restoreFeatures(new Set(added.map((r) => featureKey(r.feature.id))))
     })
   )
   function browserOnly() {
@@ -1024,7 +534,7 @@ export function createPanels(
       const tab = app.browserRuntime.openUserTab(ownerOfScope(key), url)
       if (!tab) return false
       // 资源订阅会同步登记默认位置，统一在此校正指定插入点。
-      removeNow([tab.id], false)
+      detach([tab.id])
       add(key, { id: tab.id, kind: 'browser', ownerId: tab.sessionId }, false, after)
       activate(tab.id)
       return true
@@ -1036,13 +546,13 @@ export function createPanels(
     const key = scopeFor(ownerId)
     if (key !== store.getState().scopeKey) follow(ownerId)
     if (key !== store.getState().scopeKey) return false
-    const scope = store.getState().scopes.get(key) ?? empty()
+    const scope = scopeAt(key)
     // 链接共用一个预览槽；文件树/菜单入口把槽固定。
     const same = scope.side.find(t => t.kind === 'file' && sameFile(t.path, path))
     if (same?.kind === 'file') path = same.path
     // 槽里的改动先写完再换；写不了的留在原标签，另开一个
-    const slot = same ?? scope.side.find(t => t.kind === 'file' && (preview ? t.preview && !needsAnswer(t.id) : t.path === ''))
-    if (!same && slot?.kind === 'file' && unsavedFile([slot.id])) {
+    const slot = same ?? scope.side.find(t => t.kind === 'file' && (preview ? t.preview && !closing.needsAnswer(t.id) : t.path === ''))
+    if (!same && slot?.kind === 'file' && closing.unsavedFile([slot.id])) {
       void app.workbench.files.settle(slot.path).then(() => openFile(path, ownerId, preview, line))
       return true
     }
@@ -1068,7 +578,7 @@ export function createPanels(
       return
     }
     // 原来的文件先写完再换；写不了的留在原标签，新文件另开一个
-    const unsaved = sameFile(currentTab.path, path) ? undefined : unsavedFile([id])
+    const unsaved = sameFile(currentTab.path, path) ? undefined : closing.unsavedFile([id])
     if (unsaved?.reason === 'pending') {
       void app.workbench!.files.settle(unsaved.path).then(() => updateFile(id, path, line))
       return
@@ -1098,7 +608,7 @@ export function createPanels(
     if (key !== store.getState().scopeKey) follow(ownerId)
     if (key !== store.getState().scopeKey) return false
     // 每个作用域只保留一个审阅标签，切换文件或轮次时就地更新。
-    const scope = store.getState().scopes.get(key) ?? empty(),
+    const scope = scopeAt(key),
       old = scope.side.find(t => t.kind === 'review')
     const tab: PanelTab = { id: old?.id ?? genId('review:'), kind: 'review', ownerId, path, revealSeq: (old?.kind === 'review' ? old.revealSeq ?? 0 : 0) + 1 }
     const selection = scope.review ?? { scope: app.workbench.store.getState().scope }
@@ -1120,29 +630,67 @@ export function createPanels(
     patchScope(f.key, { side })
     return activate(id)
   }
+  /** 展开或收起右栏，不新建标签。 */
+  function setSideOpen(open: boolean) {
+    const { available, scopeKey } = store.getState()
+    if (available && scopeKey && current().open !== open) setOpen(scopeKey, open)
+  }
   function toggleSide() {
     if (!store.getState().available) return
-    const key = store.getState().scopeKey!,
-      scope = current()
-    if (scope.open) {
-      patchScope(key, { open: false })
-      openScopes.delete(key)
-      store.setState({ fullView: false, mainViewActive: false, autoCollapsed: false })
-    } else if (!scope.side.length) openBrowser()
-    else {
-      patchScope(key, { open: true })
-      openScopes.add(key)
-      store.setState({ autoCollapsed: false })
-    }
+    const { open, side } = current()
+    if (!open && !side.length) openBrowser()
+    else setSideOpen(!open)
+  }
+  function reopen() {
+    const key = store.getState().scopeKey
+    if (!key) return false
+    return withRevealSuppressed(() => {
+      for (let item = closing.takeClosed(key); item; item = closing.takeClosed(key)) {
+        const tab = kinds.of(item.tab.kind)?.restore?.(item.tab, key, scopeAt(key).side, false)
+        // 已经重新打开过的（文件、单例）恢复不出标签，接着恢复再前一个
+        if (!tab) continue
+        detach([tab.id])
+        add(key, tab)
+        // 成组关闭后数组已经缩短，先找仍在场的右邻居；直接用旧下标会把后重开的标签插错位置。
+        const { side } = current(),
+          before = item.rightIds.find(id => side.some(other => other.id === id)) ?? side[item.index]?.id
+        return before === tab.id ? activate(tab.id) : move(tab.id, before)
+      }
+      return false
+    })
+  }
+  function adjacent(offset: -1 | 1) {
+    const { side, sideActive } = current(), ids = side.map((t) => t.id), { fullView } = store.getState()
+    if (fullView) {
+      const next = adjacentFullViewItem(ids, sideActive, fullView === 'main', offset)
+      if (next.kind === 'main') store.setState({ fullView: 'main' })
+      else activate(next.id)
+    } else if (ids.length)
+      activate(ids[(Math.max(0, ids.indexOf(sideActive ?? '')) + offset + ids.length) % ids.length]!)
+  }
+  /** 标签的固定快捷键，宿主界面与网页里按同一个键结果相同。`from` 是按键所在的网页标签。返回 false 是这个页面不认这个键。 */
+  function shortcut(action: TabShortcut, from = current().sideActive) {
+    if (action === 'new-tab') {
+      if (browserOnly()) return false
+      openBrowser(from ?? undefined)
+    } else if (action === 'reopen-closed-tab') reopen()
+    // 看不见标签时（右栏收着、完整视图里看着主列）不关：关掉什么用户看不到
+    else if (action === 'close-other-tabs') {
+      if (view().tabs) closing.close(current().side.flatMap((tab) => tab.id === from ? [] : [tab.id]))
+    } else adjacent(action === 'previous-tab' ? -1 : 1)
+    return true
   }
   if (app.automations) lifetime.add(app.automations.store.subscribe(sync))
   sync()
   return {
     store,
     current,
+    view,
     find,
     activate,
-    close,
+    close: (ids: readonly string[]) => closing.close(ids),
+    /** 关标签前的询问。 */
+    closing,
     move,
     openBrowser,
     mainSessionId,
@@ -1158,7 +706,7 @@ export function createPanels(
       const target = sideActive && sideActive !== id ? find(sideActive)?.tab : side.find(tab => !before.has(tab.id))
       if (!target || target.id === id) return
       if (!before.has(target.id)) move(target.id, id)
-      removeNow([id], true)
+      remove([id])
     },
     openFeature,
     /** 快速唤起只查当前会话。已选中时仍重新激活，把键盘焦点从聊天输入框交还给标签。 */
@@ -1170,25 +718,23 @@ export function createPanels(
       return tab ? activate(tab.id) : openFeature(id)
     },
     toggleSide,
+    setSideOpen,
+    reopen,
+    adjacent,
+    shortcut,
     browserOnly,
-    /** 拖动右栏手柄时的开合：与用户手动开合一样，清掉自动收起的记号；不新建标签。 */
-    setSideOpen(open: boolean) {
-      const key = store.getState().scopeKey
-      if (!store.getState().available || !key || current().open === open) return
-      if (open) {
-        patchScope(key, { open: true })
-        openScopes.add(key)
-        store.setState({ autoCollapsed: false })
-      } else {
-        patchScope(key, { open: false })
-        openScopes.delete(key)
-        store.setState({ fullView: false, mainViewActive: false, autoCollapsed: false })
-      }
+    /**
+     * 关掉当前标签后由 `id` 接替时返回一次 true：它不是用户要看的，正在主列里输入时不该把焦点拿走。
+     * 只问一次，之后收起再展开等照常交焦点。
+     */
+    takeSuccession(id: string) {
+      const succeeded = successor === id
+      if (succeeded) successor = null
+      return succeeded
     },
     /** 拖动右栏手柄时进出完整视图（照 Codex 拖过最宽吸附成全宽）。 */
-    setFullView(fullView: boolean) {
-      if (!store.getState().available || !current().open || store.getState().fullView === fullView) return
-      store.setState({ fullView, mainViewActive: false })
+    setFullView(full: boolean) {
+      if (view().open && view().full !== full) store.setState({ fullView: full ? 'tabs' : null })
     },
     setResizing(resizing: boolean) {
       if (store.getState().resizing !== resizing) store.setState({ resizing })
@@ -1199,10 +745,10 @@ export function createPanels(
         toggleSide()
         if (!current().open) return
       }
-      store.setState((s) => ({ fullView: !s.fullView, mainViewActive: false }))
+      store.setState((s) => ({ fullView: s.fullView ? null : 'tabs' }))
     },
     showMainView() {
-      if (store.getState().fullView) store.setState({ mainViewActive: true })
+      if (store.getState().fullView) store.setState({ fullView: 'main' })
     },
     setRatio(ratio: number, persist = true) {
       const value = clampRatio(ratio)
@@ -1227,12 +773,15 @@ export function createPanels(
       if (width !== s.width || height !== s.height || left !== s.left || top !== s.top)
         store.setState({ width, height, left, top })
     },
-    setAutoCollapsed(open: boolean, autoCollapsed: boolean) {
+    /** 窗口变窄越线：收起当前的右栏，记在这个会话上。 */
+    autoCollapse() {
       const key = store.getState().scopeKey
-      if (key && (current().open !== open || store.getState().autoCollapsed !== autoCollapsed)) {
-        patchScope(key, { open })
-        store.setState({ autoCollapsed })
-      }
+      if (key && current().open) patchScope(key, { open: false, autoCollapsed: true })
+    },
+    /** 窗口变宽越线：展开所有自动收起的，中途换过会话的也算。 */
+    autoRestore() {
+      for (const [key, scope] of store.getState().scopes)
+        if (scope.autoCollapsed) patchScope(key, { open: true, autoCollapsed: false })
     },
     beginDrag(id: string) {
       const f = find(id)
@@ -1244,60 +793,6 @@ export function createPanels(
     endDrag() {
       store.setState({ dragging: null })
       app.browserRuntime.blockInteraction(false)
-    },
-    cancelClose() {
-      store.setState({ closePrompt: [] })
-    },
-    confirmClose(skip: boolean) {
-      if (skip) {
-        store.setState({ skipSideChatConfirmation: true })
-        preferences?.writeSkipSideChatConfirmation(true)
-      }
-      close(store.getState().closePrompt, true)
-    },
-    adjacent(offset: -1 | 1) {
-      const { side: tabs, sideActive: id } = current()
-      if (store.getState().fullView) {
-        const next = adjacentFullViewItem(
-          tabs.map((t) => t.id),
-          id,
-          store.getState().mainViewActive,
-          offset
-        )
-        if (next.kind === 'main') store.setState({ mainViewActive: true })
-        else activate(next.id)
-      } else if (tabs.length)
-        activate(
-          tabs[
-            (Math.max(
-              0,
-              tabs.findIndex((t) => t.id === id)
-            ) +
-              offset +
-              tabs.length) %
-              tabs.length
-          ].id
-        )
-    },
-    reopen() {
-      const key = store.getState().scopeKey
-      if (!key) return false
-      const item = closed.get(key)?.pop()
-      if (!item) return false
-      let tab: PanelTab | undefined
-      withRevealSuppressed(() => {
-        tab = restoreItem(key, item.tab)
-        if (tab) {
-          removeNow([tab.id], false)
-          add(key, tab)
-          // 成组关闭后数组已经缩短，先找仍在场的右邻居；直接用旧下标会把后重开的标签插错位置。
-          const { side } = current()
-          const before = item.rightIds.find(id => side.some(tab => tab.id === id)) ?? side[item.index]?.id
-          if (before === tab.id) activate(tab.id)
-          else move(tab.id, before)
-        }
-      })
-      return !!tab
     },
     updateFeature<D>(featureId: string, tabId: string, update: (data: D) => D) {
       const f = find(tabId)
@@ -1317,25 +812,19 @@ export function createPanels(
         logger.warn('[react:panels] feature update failed', { featureId, tabId, error })
       }
     },
-    answerFileClose: (answer: FileCloseAnswer) => answerFileClose?.(answer),
     openFile, updateFile, renameFile, openReview,
     pinFile(id: string) { const f = find(id); if (f?.tab.kind === 'file') patchScope(f.key, { side: f.scope.side.map(t => t.id === id ? { ...f.tab, preview: undefined } : t) }) },
     toggleTree: (key = store.getState().scopeKey) => toggleFlag(key, 'treeOpen'),
     toggleReviewTree: (key = store.getState().scopeKey) => toggleFlag(key, 'reviewTreeOpen'),
     selectReview(key: string, review: ReviewSelection) { patchScope(key, { review }) },
-    persist,
+    persist: snapshots.write,
     dispose() {
       if (lifetime.disposed) return
-      persist()
+      snapshots.write()
       lifetime.dispose()
-      answerFileClose?.('cancel')
+      closing.cancel()
       app.browserRuntime.blockInteraction(false)
-      store.setState({
-        scopes: new Map(),
-        closePrompt: [],
-        dragging: null,
-        available: false
-      })
+      store.setState({ scopes: new Map(), dragging: null, available: false })
     }
   }
 }

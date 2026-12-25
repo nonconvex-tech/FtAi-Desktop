@@ -6,7 +6,8 @@ import { useApplication } from '@/composables/react/useApplication'
 import { useShell } from '@/composables/react/useShell'
 import { logger } from '@/lib/logger'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
-import { featureTabValue, type PanelTab } from '@/stores/react/panels'
+import { featureTabValue, type PanelTab } from '@/stores/react/panel-state'
+import type { ReactPanels } from '@/stores/react/panels'
 import { BrowserContent } from './BrowserContent'
 import { presentMessages } from '@/composables/react/chat-presentation'
 import { Message } from '../chat/Message'
@@ -24,6 +25,14 @@ import { StatusDot } from '../ui/StatusDot'
 import { Toolbar, ToolbarActions, ToolbarContent } from '../ui/Toolbar'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 
+/**
+ * 标签显示出来时能不能拿走焦点。关掉当前标签由它接替、而用户正在主列里输入时不拿，
+ * 否则接着打的字会落进终端或侧聊；其余情况（点它、展开右栏、切会话）照常。
+ */
+function mayTakeFocus(panels: ReactPanels, id: string) {
+  return !panels.takeSuccession(id) || !document.getElementById('panel-main-view')?.contains(document.activeElement)
+}
+
 /** 固定树位置的内容宿主：面板开合与切换完整视图只改外壳几何，不换 portal 容器或 key；memo 隔离避免外壳尺寸变动重渲染内部重内容。 */
 export const TabContent = memo(function TabContent({ tab, visible }: { tab: PanelTab; visible: boolean }) {
   const { panels } = useShell()
@@ -32,7 +41,7 @@ export const TabContent = memo(function TabContent({ tab, visible }: { tab: Pane
     visible && 'registration' in tab ? state.focusRevision : 0
   )
   useLayoutEffect(() => {
-    if (visible && 'registration' in tab) {
+    if (visible && 'registration' in tab && mayTakeFocus(panels, tab.id)) {
       try {
         tab.registration.feature.sidePanelTab?.focus?.(featureTabValue(tab))
       } catch (error) {
@@ -61,6 +70,7 @@ function McpContent({ appKey, visible }: { appKey: string; visible: boolean }) {
 }
 function SideChatContent({ id, visible }: { id: string; visible: boolean }) {
   const app = useApplication(),
+    { panels } = useShell(),
     { t } = useCoreMessages(),
     body = useRef<HTMLDivElement>(null),
     composer = useRef<HTMLDivElement>(null),
@@ -71,7 +81,7 @@ function SideChatContent({ id, visible }: { id: string; visible: boolean }) {
   const focused = useStore(app.chatNavigation.store, (s) => s.focusedSessionId)
   const notice = useStore(app.foundation.notices.store, state => !!state.notice)
   useLayoutEffect(() => {
-    if (visible && tab?.status === 'ready')
+    if (visible && tab?.status === 'ready' && mayTakeFocus(panels, id))
       body.current
         ?.querySelector<HTMLElement>('[contenteditable="true"]')
         ?.focus({ preventScroll: true })

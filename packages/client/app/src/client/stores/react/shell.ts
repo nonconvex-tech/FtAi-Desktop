@@ -66,32 +66,26 @@ export function createShell(application: ReactApplication, features: FeatureHost
       leftAuto: layout.autoManaged(),
       rightAvailable: state.available,
       // Codex 里承载对话的标签在完整视图下不随窗口收起；我们对应的是侧聊。
-      rightRetained: scope.open && state.fullView && active?.kind === 'sideChat',
+      rightRetained: panels.view().full && active?.kind === 'sideChat',
     })
     resizeMemory = decision.memory
     if (decision.leftOpen !== undefined) layout.setAutoOpen(decision.leftOpen)
-    // 收起时记成自动收起，之后越线变宽才恢复；用户手动开合右栏会清掉这个记号（见 panels）。
-    if (decision.rightPanel === 'collapse' && scope.open) panels.setAutoCollapsed(false, true)
-    else if (decision.rightPanel === 'restore' && state.autoCollapsed) panels.setAutoCollapsed(true, false)
+    if (decision.rightPanel === 'collapse') panels.autoCollapse()
+    else if (decision.rightPanel === 'restore') panels.autoRestore()
   }))
   lifetime.add(application.attachMainSession(() => panels.mainSessionId()))
   lifetime.add(panels.store.subscribe((next, previous) => { if (next.mainSessionId !== previous.mainSessionId) application.mainSessionChanged() }))
   lifetime.add(application.attachPanelVisibility(id => {
     const { page, settings } = place()
     if (settings || page.kind === 'capabilities' || (page.kind === 'feature' && !panels.hosting())) return false
-    const state = panels.store.getState(), scope = panels.current()
-    if (id === panels.mainSessionId()) return !scope.open || !state.fullView || state.mainViewActive
-    const tab = scope.side.find(tab => tab.kind === 'sideChat' && application.sideChats.store.getState().tabs.get(tab.id)?.sessionId === id)
-    return !!tab && scope.open && scope.sideActive === tab.id && !(state.fullView && state.mainViewActive)
+    const view = panels.view()
+    if (id === panels.mainSessionId()) return view.main
+    return view.tabs && !!view.active && application.sideChats.store.getState().tabs.get(view.active)?.sessionId === id
   }))
   lifetime.add(application.browserRuntime.attachShortcuts((action, tabId) => {
-    const found = panels.find(tabId), state = panels.store.getState(), scope = panels.current()
-    if (!found || !state.available || found.key !== state.scopeKey || !scope.open || (state.fullView && state.mainViewActive)) return
-    if (action === 'new-tab') panels.openBrowser(tabId)
-    else if (action === 'reopen-closed-tab') panels.reopen()
-    else if (action === 'previous-tab' || action === 'next-tab') panels.adjacent(action === 'previous-tab' ? -1 : 1)
-    else if (action === 'close-other-tabs') panels.close(scope.side.filter(tab => tab.id !== tabId).map(tab => tab.id))
-    else if (action === 'reload') application.browserRuntime.reload(tabId)
+    if (!panels.view().tabs || panels.find(tabId)?.key !== panels.store.getState().scopeKey) return
+    if (action === 'reload') application.browserRuntime.reload(tabId)
+    else panels.shortcut(action, tabId)
   }))
   let showingScheduledNotice = false
   function showScheduledNotice() {
@@ -116,12 +110,13 @@ export function createShell(application: ReactApplication, features: FeatureHost
   const homeSessionAvailable = () => chatAvailable() && isHomeShown(place())
   // 作用于主列会话（右栏面板、文件、审阅、侧边对话）：托管会话的页面（已安排页等）也可用，对象是那个页面的会话。
   const mainSessionAvailable = () => workspaceAvailable() && place().page.kind !== 'capabilities'
+  /** ⌘W：关当前标签，没有看得见的标签时关窗口。对话框开着、完整视图里看着主列时都不动作。 */
   function closeTab() {
-    if (!active() || application.store.getState().phase !== 'ready') return
-    if (workspaceAvailable() && panels.store.getState().available) {
-      const state = panels.store.getState(), scope = panels.current()
-      const id = scope.open && !(state.fullView && state.mainViewActive) ? scope.sideActive : null
-      if (id) { panels.close([id]); return }
+    if (!active() || application.store.getState().phase !== 'ready' || openDialogs.count() > 0) return
+    if (workspaceAvailable()) {
+      const view = panels.view()
+      if (view.tabs && view.active) { panels.close([view.active]); return }
+      if (view.full) return
     }
     void closeWindow().catch(error => logger.warn('[react:shell] window close failed', error))
   }

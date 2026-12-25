@@ -76,7 +76,8 @@ export function WindowNavigation({ application, shell, mac, showNewChat }: { app
 export function MainWindowTitlebar({ shell, children, style }: { shell: ReactShell; children: ReactNode; style?: CSSProperties }) {
   const chrome = useStore(shell.windowChrome.store)
   const start = useRef<{ x: number; y: number } | null>(null)
-  const dragEvent = (event: MouseEvent) => event.button === 0 && (event.target as HTMLElement).closest('.window-drag-region, .window-no-drag')?.classList.contains('window-drag-region')
+  // 与样式里的拖窗范围一致：两种退出拖窗的类都算（后者给标签条这类滚动容器用），漏认会挡住标签自己的拖拽与双击
+  const dragEvent = (event: MouseEvent) => event.button === 0 && (event.target as HTMLElement).closest('.window-drag-region, .window-no-drag, .window-no-drag-clip')?.classList.contains('window-drag-region')
   return <header className="main-window-titlebar app-shell-window-titlebar window-drag-region relative shrink-0 select-none text-sm text-muted-foreground" style={{ height: windowTitlebarGeometry(shell, chrome).height, ...style }}
     onMouseDown={event => {
       if (!dragEvent(event) || (event.detail !== 1 && event.detail !== 2)) return

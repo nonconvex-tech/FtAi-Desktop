@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import type { FileCloseAnswer } from '@/stores/react/panels'
+import type { FileCloseAnswer } from '@/stores/react/panel-closing'
 import type { WriteTextCheckedResult } from '@/types/host/files'
 import { workbenchFixture } from './helpers/react-workbench'
 import { panelsFixture } from './helpers/react-panels'
@@ -46,8 +46,8 @@ async function fixture(initial: Record<string, string>) {
     /** 等到弹出询问，核对原因并作答；所有写入都已结束后返回。 */
     async answer(reason: string, answer: FileCloseAnswer) {
       await settled()
-      expect(panels.store.getState().fileClosePrompt?.reason).toBe(reason)
-      panels.answerFileClose(answer)
+      expect(panels.closing.store.getState().file?.reason).toBe(reason)
+      panels.closing.answerFile(answer)
       await settled()
     }
   }
@@ -60,7 +60,7 @@ it('关标签：会自动保存的改动先写完再关，不询问', async () =
   a.file.edit('new')
   f.panels.close([a.id])
   await settled()
-  expect(f.panels.store.getState().fileClosePrompt).toBeNull()
+  expect(f.panels.closing.store.getState().file).toBeNull()
   expect(f.paths()).toEqual([])
   expect(f.disk.get('/repo/a')).toBe('new')
 })
@@ -113,7 +113,7 @@ it('两个会话开着同一个文件：关掉一个不询问，改动留给另�
   second.file.release()
   await settled()
   expect(f.paths()).toEqual([])
-  expect(f.panels.store.getState().fileClosePrompt).toBeNull()
+  expect(f.panels.closing.store.getState().file).toBeNull()
   f.app.workspace.selectSession('a')
   expect(first.file.store.getState().text).toBe('new')
   f.panels.close([first.id])
@@ -127,7 +127,7 @@ it('询问期间切到别的会话按取消处理，不改动那边的面板', a
   f.panels.close([a.id])
   f.app.workspace.selectSession('b')
   await settled()
-  expect(f.panels.store.getState().fileClosePrompt).toBeNull()
+  expect(f.panels.closing.store.getState().file).toBeNull()
   expect(f.panels.current().open).toBe(false)
   expect(f.panels.find(a.id)).toBeDefined()
 })

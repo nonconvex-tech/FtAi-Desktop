@@ -40,12 +40,8 @@ export function AgentViewOverlay({ view, area, sessionId, hidden: hiddenByHost =
   const shell = useOptionalShell()
   // 对话没露着（切到别的页面、设置盖着）时由 `hidden` 告知，不渲染：撤掉容器，核心随之停流，被控标签退回视口外；
   // 回到对话后重新挂容器、重新取流。右栏「完整视图」盖住对话时同样不渲染：主列这时只是 invisible 与 inert、没有卸载，
-  // 对话区照常有尺寸，不判断的话会在看不见的地方继续取流。判据与 PanelWorkspace 的 mainCovered 一致。
-  const mainCovered = useSyncExternalStore(shell?.panels.store.subscribe ?? noSubscription, () => {
-    if (!shell) return false
-    const panels = shell.panels.store.getState()
-    return panels.available && shell.panels.current().open && panels.fullView && !panels.mainViewActive
-  })
+  // 对话区照常有尺寸，不判断的话会在看不见的地方继续取流。
+  const mainCovered = useSyncExternalStore(shell?.panels.store.subscribe ?? noSubscription, () => !!shell && !shell.panels.view().main)
   const hidden = hiddenByHost || mainCovered
   const { geometry, measure } = useAreaGeometry(area, state.visible && !hidden, sessionId)
   // 卡片、收起、手势变化时重量一次：输入框与摘要卡的位置可能在没有尺寸变化时就变了（ResizeObserver 看不到）。
