@@ -24,7 +24,7 @@ export type SavedTab = Record<string, unknown>
 
 /**
  * 一种标签与它背后资源的全部关系。面板只管标签的位置与选中；加一种标签只在这里加一项。
- * 没有的能力不写：文件和更改没有资源，MCP App 与侧聊不跨重启保存。
+ * 没有的能力不写：文件和更改没有会从面板之外打开的资源，MCP App 与侧聊不跨重启保存。
  */
 interface PanelKind<T extends PanelTab> {
   /** 资源现在该有哪些标签。资源由各自的 store 持有，也会从面板之外打开。 */
@@ -164,6 +164,7 @@ export function createPanelKinds(app: ReactApplication, features: FeatureHost) {
   }
 
   const file: PanelKind<TabOf<'file'>> = {
+    release: (tab) => app.workbench?.forgetReading(tab.id),
     save: ({ kind, path }) => ({ kind, path }),
     restore({ path }, key, side) {
       if (typeof path !== 'string' || (path && resolveFileReference(path).kind !== 'local') || !isChatScope(key)) return

@@ -45,10 +45,9 @@ export const PanelControls = memo(function PanelControls() {
       panels.store,
       useShallow((s) => {
         const { open, full } = panelView(s)
-        return { available: s.available, open, full }
+        return { open, full }
       })
     )
-  if (!state.available) return null
   const sideLabel = t(state.open ? 'workspaceLayout.hideTabs' : 'workspaceLayout.showTabs')
   return (
     <>

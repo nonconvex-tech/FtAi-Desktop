@@ -87,6 +87,7 @@ import {
 } from "@tabler/icons-react";
 import type { ReviewComment } from "@/types";
 import { shownText, type OpenFile, type SaveProblem } from "@/stores/react/open-files";
+import type { ReadingPosition } from "@/stores/react/workbench";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import {
@@ -429,9 +430,10 @@ export const CodeEditor = memo(
       visible: boolean;
       line?: number;
       revealSeq?: number;
+      reading: ReadingPosition;
     }
   >(function CodeEditor(
-    { file, path, ownerId, visible, line, revealSeq },
+    { file, path, ownerId, visible, line, revealSeq, reading },
     ref,
   ) {
     const app = useApplication();
@@ -439,6 +441,8 @@ export const CodeEditor = memo(
     const mountRef = useRef<HTMLDivElement>(null);
     const viewRef = useRef<EditorView | null>(null);
     const languageComp = useRef(new Compartment());
+    /** 最近一次按行号跳到的 `revealSeq`；真的滚过去之后才记进阅读位置，编辑器中途重建时还能再跳。 */
+    const jumped = useRef<number>();
 
     const readOnly = useStore(file.store, (s) => s.text === null);
     const dirty = useStore(file.store, (s) => s.text !== s.savedText);
@@ -720,8 +724,18 @@ export const CodeEditor = memo(
         ],
       });
 
-      const view = new EditorView({ state, parent: host });
+      // 行高靠估算，按像素恢复会偏，用编辑器自己的滚动快照
+      const view = new EditorView({
+        state,
+        parent: host,
+        scrollTo: reading.scroll as StateEffect<unknown> | undefined,
+      });
       viewRef.current = view;
+      const keepPlace = () => {
+        reading.scroll = view.scrollSnapshot();
+        reading.revealed = jumped.current ?? reading.revealed;
+      };
+      view.scrollDOM.addEventListener("scroll", keepPlace, { passive: true });
       // 文本也会从别处变：刷新、放弃改动，或另一个标签在编辑同一个文件
       const stopSync = file.store.subscribe((state, prev) => {
         if (state.text === prev.text && state.snapshot === prev.snapshot) return;
@@ -731,17 +745,20 @@ export const CodeEditor = memo(
 
       return () => {
         stopSync();
+        view.scrollDOM.removeEventListener("scroll", keepPlace);
         view.destroy();
         viewRef.current = null;
       };
       // eslint-disable-next-line react-hooks/exhaustive-deps -- 换文件时由父组件 key 重建实例
     }, [file, path, readOnly]);
 
-    // 外部要求跳转到指定行（如从更改面板点「在文件中编辑」或全文搜索结果点入）
+    // 外部要求跳转到指定行（如从更改面板点「在文件中编辑」或全文搜索结果点入）；跳过一次就不再跳，切走再回来停在原处
     useEffect(() => {
-      if (!visible || !line || line < 1) return;
+      if (!visible || !line || line < 1 || reading.revealed === revealSeq) return;
+      jumped.current = revealSeq;
       jumpToLine(line, 1);
-    }, [visible, line, revealSeq, jumpToLine]);
+      // 编辑器重建（换成只读或可编辑）后还没滚过去的要重新跳
+    }, [visible, line, revealSeq, reading, jumpToLine, file, readOnly]);
 
     // 页内搜索同步到 CodeMirror SearchQuery（开启隐形 searchPanel 以激活 .cm-searchMatch 高亮）并统计命中总数
     useEffect(() => {

@@ -41,7 +41,7 @@ async function main() {
     const tabs = scope.side.filter(tab => tab.kind === 'browser')
     return <main className="flex h-screen min-h-0 flex-col bg-background text-foreground">
       <nav className="flex h-8 shrink-0 items-center gap-1 border-b border-border px-2"><TabsBar /><span data-e2e-tab-count>{tabs.length}</span></nav>
-      <PanelWorkspace view={{ key: "browser-proof", component: () => null, context: "chat", toolbar: null }} hidden={false}><div /></PanelWorkspace>
+      <PanelWorkspace hidden={false}><div /></PanelWorkspace>
       <BrowserLayer visible />
     </main>
   }

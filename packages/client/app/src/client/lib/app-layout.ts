@@ -108,14 +108,6 @@ export function resolveWindowResizeLayout(memory: WindowResizeMemory, input: Win
   return next;
 }
 
-export interface WorkspaceColumnLayout {
-  workspaceWidth: number;
-  chatWidth: number;
-  changePanelWidth: number;
-  changePanelMinWidth: number;
-  changePanelMaxWidth: number;
-}
-
 function clamp(value: number, min: number, max: number): number {
   const finiteValue = Number.isFinite(value) ? value : min;
   return Math.min(max, Math.max(min, finiteValue));
@@ -184,52 +176,11 @@ export function navigationSidebarWidthLimitFor(rootWidth: number): number {
 }
 
 /**
- * 父布局唯一的列宽计算入口。右栏宽度由比例按 `changePanelWidthFromRatio` 换算（照 Codex）。
- * fullView（完整视图）时标签窗格占满整个工作区，主视图与它叠在同一格、轮流显示（见 AppShell）；
- * min=max 使 useColResize 的守卫自动禁用拖拽，且不污染偏好比例。
- *
- * `minPanelWidth` 由调用方按当前活动标签给出（功能标签的 `minWidth`，Codex 没有这一项）。它只抬下限，
- * 不写偏好值，因此离开该标签后宽度自动回落到用户偏好；窗口窄到放不下时下限会被
- * `maxChangeWidth` 反向压低，声明了 minWidth 的标签仍要在更窄的宽度下可用。
+ * 右栏展开时的宽度，按比例换算（照 Codex）。`minWidth` 是当前功能标签声明的最小宽度（Codex 没有这一项）：只抬下限、不写偏好，
+ * 离开这个标签就回到用户的宽度；窗口放不下时被上限反向压低，宁可内容更挤。
  */
-export function resolveWorkspaceColumnLayout(
-  availableWidth: number,
-  changePanelOpen: boolean,
-  preferredRatio: number,
-  fullView = false,
-  minPanelWidth = CHANGE_PANEL_MIN_WIDTH,
-): WorkspaceColumnLayout {
-  const normalizedWidth = Number.isFinite(availableWidth)
-    ? Math.max(0, Math.floor(availableWidth))
-    : 0;
-  if (changePanelOpen && fullView) {
-    return {
-      workspaceWidth: normalizedWidth,
-      chatWidth: 0,
-      changePanelWidth: normalizedWidth,
-      changePanelMinWidth: normalizedWidth,
-      changePanelMaxWidth: normalizedWidth,
-    };
-  }
-  const range = changePanelWidthRange(normalizedWidth);
-  // 工作区比 320 还窄时右栏不超出工作区（Codex 在这里没有处理，这一条是防御，无依据）。
-  const maxChangeWidth = changePanelOpen ? Math.min(range.max, normalizedWidth) : 0;
-  // 下限被上限反向压低是刻意的：窗口窄到放不下这一档时宁可让内容更挤，
-  // 也不能让 min > max——那会让 useColResize 的守卫直接禁掉拖拽。
-  const minChangeWidth = changePanelOpen
-    ? Math.min(Math.max(range.min, minPanelWidth), maxChangeWidth)
-    : 0;
-  const renderedChangeWidth = changePanelOpen
-    ? clamp(changePanelWidthFromRatio(preferredRatio, normalizedWidth), minChangeWidth, maxChangeWidth)
-    : 0;
-
-  return {
-    workspaceWidth: normalizedWidth,
-    // 覆盖模式仍保留主列的实际宽度，让自选列表沿用原有的自动靠左行为；
-    // 详情面板仅通过绝对定位覆盖这块主列空间。
-    chatWidth: Math.max(0, normalizedWidth - renderedChangeWidth),
-    changePanelWidth: renderedChangeWidth,
-    changePanelMinWidth: minChangeWidth,
-    changePanelMaxWidth: maxChangeWidth,
-  };
+export function changePanelWidth(workspaceWidth: number, ratio: number, minWidth = CHANGE_PANEL_MIN_WIDTH): number {
+  // 工作区比 320 还窄时右栏不超出工作区（Codex 在这里没有处理，这一条是防御，无依据）
+  const max = Math.min(changePanelWidthRange(workspaceWidth).max, Math.max(0, workspaceWidth));
+  return clamp(changePanelWidthFromRatio(ratio, workspaceWidth), Math.min(Math.max(CHANGE_PANEL_MIN_WIDTH, minWidth), max), max);
 }

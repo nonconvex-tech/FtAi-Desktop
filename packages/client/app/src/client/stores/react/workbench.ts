@@ -39,6 +39,18 @@ export interface WorkbenchServices {
   preferences: WorkbenchPreferencesService;
 }
 
+/** 文件标签读到哪了。很久没看的会话会卸载右栏内容，回来重新挂载时从这里接着看。 */
+export interface ReadingPosition {
+  /** 标签换了文件就作废。 */
+  path: string;
+  /** 能预览的格式正在看源码。 */
+  source: boolean;
+  /** 滚动位置，由显示内容的组件写入和解释；切换预览与源码时清掉。 */
+  scroll?: unknown;
+  /** 已经处理过的那次「打开到某一行」（标签的 `revealSeq`），不再重复跳。 */
+  revealed?: number;
+}
+
 /** 文件与审阅的 IO 资源归应用实例；组件只持有可释放的句柄。 */
 export function createWorkbench(
   services: WorkbenchServices,
@@ -57,6 +69,7 @@ export function createWorkbench(
   }));
   // 记录正在写审阅评论的会话引用计数，供 PanelWorkspace LRU 保活判断（不触发 store 广播）。
   const editingReviews = new Map<string, number>();
+  const readings = new Map<string, ReadingPosition>();
   const files = createOpenFiles(services.files);
   lifetime.add(() => files.dispose());
   const resources = new Set<() => void>();
@@ -80,6 +93,13 @@ export function createWorkbench(
   return {
     store,
     files,
+    /** 这个标签读这个文件的位置，直接改它就是记下。 */
+    reading(tabId: string, path: string) {
+      let reading = readings.get(tabId);
+      if (reading?.path !== path) readings.set(tabId, (reading = { path, source: false }));
+      return reading;
+    },
+    forgetReading: (tabId: string) => void readings.delete(tabId),
     services: { launcher: services.launcher },
     selectOpenTarget(kind: 'file' | 'workspace', id: string) {
       if (lifetime.disposed) return

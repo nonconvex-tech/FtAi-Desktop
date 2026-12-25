@@ -1,5 +1,6 @@
 import type { FeatureTab } from '@ftai/plugin-sdk/features'
 import type { ReviewSelection } from '@/lib/change-scope'
+import { changePanelWidth } from '@/lib/app-layout'
 import type { FeatureRegistration } from './features'
 
 export type PanelTab =
@@ -61,12 +62,19 @@ export interface PanelView {
   /** 当前标签，看不见时也给。 */
   active: string | null
 }
-export function panelView(state: {
+/** 推导右栏显示与宽度要用的状态。 */
+export interface PanelLayoutState {
   scopes: PanelScopes
   scopeKey: string | null
   available: boolean
+  /** 完整视图里正在看标签还是主列；null 是两者并排。 */
   fullView: 'tabs' | 'main' | null
-}): PanelView {
+  /** 工作区宽度。 */
+  width: number
+  /** 右栏宽度的偏好，见 `changePanelWidth`。 */
+  ratio: number
+}
+export function panelView(state: Omit<PanelLayoutState, 'width' | 'ratio'>): PanelView {
   const scope = state.scopeKey ? state.scopes.get(state.scopeKey) : undefined,
     open = state.available && !!scope?.open
   return {
@@ -76,6 +84,13 @@ export function panelView(state: {
     tabs: open && state.fullView !== 'main',
     active: scope?.sideActive ?? null
   }
+}
+
+/** 右栏展开时的宽度，收着时也给。 */
+export function panelWidth(state: PanelLayoutState) {
+  const scope = state.scopeKey ? state.scopes.get(state.scopeKey) : undefined,
+    tab = scope?.side.find((tab) => tab.id === scope.sideActive)
+  return changePanelWidth(state.width, state.ratio, tab && 'registration' in tab ? tab.registration.feature.sidePanelTab?.minWidth : undefined)
 }
 
 /** SDK 只接收声明过的标签值，注册所有者与代际记录留在核心内部。 */

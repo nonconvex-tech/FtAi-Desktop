@@ -24,6 +24,7 @@ import type { ReactNavigation } from './navigation'
 import { createPanelClosing, sameFile } from './panel-closing'
 import { createPanelKinds } from './panel-kinds'
 import { createPanelSnapshots } from './panel-snapshots'
+import { createPanelSplit } from './panel-split'
 import { emptyScope, panelView, type PanelScopes, type PanelScopeState, type PanelTab } from './panel-state'
 
 /** 右栏宽度比例的含义照 Codex：在最窄与最宽之间的位置，0 = 最窄、1 = 最宽。 */
@@ -78,6 +79,7 @@ export function createPanels(
     /** 正在拖右栏手柄：拖动中右栏收起或进完整视图时手柄也要留着，才能拖回来（照 Codex）。 */
     resizing: false
   }))
+  const split = createPanelSplit(store, app.browserRuntime.syncGeometry)
   const kinds = createPanelKinds(app, features),
     { scopeFor } = kinds
   const snapshots = createPanelSnapshots(kinds, saved, preferences, {
@@ -683,6 +685,8 @@ export function createPanels(
     close: (ids: readonly string[]) => closing.close(ids),
     /** 关标签前的询问。 */
     closing,
+    /** 主列与右栏的分界线。 */
+    split,
     move,
     openBrowser,
     mainSessionId,
@@ -815,6 +819,7 @@ export function createPanels(
       snapshots.write()
       lifetime.dispose()
       closing.cancel()
+      split.dispose()
       app.browserRuntime.blockInteraction(false)
       store.setState({ scopes: new Map(), dragging: null, available: false })
     }
