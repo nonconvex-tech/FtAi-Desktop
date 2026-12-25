@@ -663,6 +663,7 @@ ctx.ftaiFeatures.register({
 
 - `sessionGroups` 把侧边栏项目下的会话收进可折叠的分组。
 - `sessionDriver` 用于支持能在桌面端之外驱动会话的客户端，例如手机远程控制。
+- `sessionMark`（2.6.0 起）给插件创建的会话在侧边栏行尾加一个图标，还可以在删除确认框中说明会一并删除的数据。
 - `externalApp`（2.2.0 起）声明这个功能是某个外部应用在桌面端的界面，与 `ftai app --profile` 启动的外部应用配合使用。
 - `alwaysOn` 和 `listed` 供随应用发布的功能使用，决定它们在「功能与插件」页中是否可以关闭、是否列出。第三方插件不要设置 `alwaysOn`；`listed` 返回 `false` 时，功能页也不会出现在「更多」菜单中。
 

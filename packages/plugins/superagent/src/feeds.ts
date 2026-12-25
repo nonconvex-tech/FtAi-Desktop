@@ -55,6 +55,8 @@ interface Entry {
   failures: number
   /** 设置页显示的问题：连续失败 {@link FAILING_ROUNDS} 轮。 */
   error: FeedError | null
+  /** 打开（或回看）之后读成过一轮；关着时清掉。 */
+  read: boolean
 }
 
 const clip = (text: string, max: number) => text.trim().slice(0, max)
@@ -128,7 +130,7 @@ export class Feeds {
     if (typeof feed?.id !== 'string' || !FEED_ID.test(feed.id)) throw new Error(`invalid feed id: ${String(feed?.id)}`)
     if (typeof feed.poll !== 'function') throw new Error(`feed ${feed.id} has no poll`)
     if (this.entries.has(feed.id)) throw new Error(`feed id already registered: ${feed.id}`)
-    const entry: Entry = { feed, info: normalize(feed), builtin, running: null, abort: new AbortController(), failures: 0, error: null }
+    const entry: Entry = { feed, info: normalize(feed), builtin, running: null, abort: new AbortController(), failures: 0, error: null, read: false }
     this.entries.set(feed.id, entry)
     if (!builtin) void this.remember(feed.id, entry.info)
     this.onChange()
@@ -156,6 +158,13 @@ export class Feeds {
   /** 开着的来源里能从指定时间读起的（给了 `since`）。 */
   rewindable(settings: Settings): string[] {
     return this.enabled(settings).filter(entry => entry.feed.since).map(entry => entry.feed.id)
+  }
+
+  /** 开着的来源是否都读过了：每个都读成过一轮或已经报错，且至少一个读得到。`unreadable` 是读成了也等于没读的（Git 一个仓库都没连上）。 */
+  caughtUp(settings: Settings, unreadable: readonly string[]): boolean {
+    const entries = this.enabled(settings).filter(entry => entry.feed.id !== 'inbox')
+    const readable = entries.filter(entry => !entry.error && !unreadable.includes(entry.feed.id))
+    return readable.length > 0 && readable.every(entry => entry.read)
   }
 
   has(id: string): boolean {
@@ -226,6 +235,8 @@ export class Feeds {
    * 先等在跑的一轮跑完，换完游标后的这一轮才会马上起；等的时候定时器又起的一轮发现游标被换过就不写回自己的（见 `round`）。
    */
   async rewind(at: number, ids: readonly string[]): Promise<void> {
+    const reread = () => { for (const id of ids) { const entry = this.entries.get(id); if (entry) entry.read = false } }
+    reread()
     const store = await this.store
     const cursors: Record<string, unknown> = {}
     for (const [id, entry] of this.entries) {
@@ -237,6 +248,8 @@ export class Feeds {
       const from = Object.fromEntries(Object.keys(cursors).map(id => [id, at]))
       await patchState(store, current => ({ cursors: { ...current.cursors, ...cursors }, readFrom: { ...current.readFrom, ...from } }))
     }
+    // 等的时候在跑的那一轮读完会记成读过，再清一次
+    reread()
     this.tick()
   }
 
@@ -259,7 +272,7 @@ export class Feeds {
       const store = await this.store
       const current = state(store), { settings, cursors } = current
       // 一个用户看得到的来源都没开时谁也不读（含设置页不列的收件箱根目录）
-      if (!isRunning(current) || !isFeedOn(settings, id)) return
+      if (!isRunning(current) || !isFeedOn(settings, id)) { entry.read = false; return }
       const previous = cursors[id] ?? null
       // 只交回这个来源声明了的选项：撤掉的选项留在设置里的旧值不给
       const chosen = settings.feedOptions[id] ?? {}
@@ -275,6 +288,7 @@ export class Feeds {
       if (JSON.stringify(cursor) !== JSON.stringify(previous)) {
         await patchState(store, current => JSON.stringify(current.cursors[id] ?? null) === JSON.stringify(previous) ? { cursors: { ...current.cursors, [id]: cursor } } : {})
       }
+      if (!entry.read) { entry.read = true; this.onChange() }
       this.settle(entry, null)
     } catch (error) {
       if (entry.abort.signal.aborted) return

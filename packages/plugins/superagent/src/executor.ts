@@ -58,8 +58,8 @@ const RETRY_MS = 60_000
 const LEFTOVER_COMMIT = 'superagent: uncommitted work when the ticket ended'
 
 /**
- * 启动时发现上次退出时还在跑的工单：记为中断。没自动续过、有会话、开着来源时自动续一次（不记汇报时间，不发通知）；
- * 否则交给用户（记汇报时间，按卡住了通知），页面给「继续」。
+ * 启动时发现上次退出时还在跑的工单：记为中断。没自动续过、有会话、开着来源时自动续一次（不记汇报时间）；
+ * 否则交给用户（记汇报时间，按卡住了处理），页面给「继续」。
  */
 export function interruptedOnStart(ticket: Ticket, active: boolean, now: number): { auto: boolean; patch: Partial<Ticket> } {
   const auto = !ticket.autoResumed && !!ticket.sessionId && active
@@ -535,7 +535,7 @@ export class Executor {
   }
 
   /**
-   * 主动助理自己回头推进一张等着用户的工单（`revisit.ts` 挑的）。期间不改工单状态：模型交回了结果才变（`report`，随之通知），
+   * 主动助理自己回头推进一张等着用户的工单（`revisit.ts` 挑的）。期间不改工单状态：模型交回了结果才变（`report`），
    * 没有新东西、失败、被停下或应用退出时工单原样不动。挑的这段时间里执行位置占满了也不动，今天不再试。用户在这期间说了话而没得到交代的，按平常的规则记为卡住了。
    */
   async revisit(id: string, reason: string): Promise<void> {
@@ -575,7 +575,7 @@ export class Executor {
 
   /**
    * 终止开着的工单：记为已终止，取消正在跑的一轮，放手并归档会话、收尾 worktree。执行器正驱动它时由那一轮跑完后收尾
-   * （`run` 的 finally），否则当场收尾。不记汇报时间：用户自己终止的不发通知。
+   * （`run` 的 finally），否则当场收尾。
    */
   async terminate(id: string): Promise<void> {
     await this.transition(id, ['suggested', 'queued', 'running', 'waiting', 'ready', 'blocked'], { status: 'dismissed' })

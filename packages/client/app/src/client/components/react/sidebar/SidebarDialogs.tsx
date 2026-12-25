@@ -234,6 +234,14 @@ export function SidebarDialogs({ app, shell }: { app: ReactApplication; shell: R
   const deletePending = useStore(app.sessionOperations.store, (state) =>
     deletePrompt ? state.pending.has(deletePrompt.sessionId) : false
   )
+  // 功能建的会话删掉会连带删掉功能自己的数据：确认框里写明。打开时取一次，删完淡出时会话已不归功能，说明不跟着跳没
+  const deleteNotices = (ids: readonly string[]) =>
+    shell.features.registry.store.getState().registrations.flatMap(({ feature: { sessionMark } }) =>
+      sessionMark?.deleteNotice && ids.some((id) => sessionMark.marks(id)) ? [sessionMark.deleteNotice()] : []
+    )
+  const [deleteNotice, setDeleteNotice] = useState<{ prompt: typeof deletePrompt; lines: string[] }>({ prompt: null, lines: [] })
+  if (deletePrompt && deletePrompt !== deleteNotice.prompt)
+    setDeleteNotice({ prompt: deletePrompt, lines: deleteNotices([deletePrompt.sessionId]) })
   const dialog = state.dialog
   // 关闭动画期间沿用最后一次的弹窗内容；每次打开新弹窗换一代，表单状态随之重置。
   const [view, setView] = useState({ dialog, generation: 0 })
@@ -327,6 +335,7 @@ export function SidebarDialogs({ app, shell }: { app: ReactApplication; shell: R
             title={t('sidebar.batch.deleteTitle', { count: n(shown.ids.length) }, shown.ids.length)}
             lines={[
               t('sidebar.batch.deleteDescription'),
+              ...deleteNotices(shown.ids),
               shown.taskCount > 0 && t('sidebar.batch.deleteTasks', { count: n(shown.taskCount) }, shown.taskCount),
               shown.worktreeCount > 0 &&
                 t('sidebar.batch.deleteWorktrees', { count: n(shown.worktreeCount) }, shown.worktreeCount),
@@ -421,6 +430,7 @@ export function SidebarDialogs({ app, shell }: { app: ReactApplication; shell: R
             )}
             lines={[
               t(shownDeletePrompt.running ? 'sidebar.deleteRunningChatDescription' : 'sidebar.deleteChatDescription'),
+              ...deleteNotice.lines,
               t('sidebar.deleteChatTarget', { title: shownDeletePrompt.title }),
               shownDeletePrompt.taskCount > 0 &&
                 t(

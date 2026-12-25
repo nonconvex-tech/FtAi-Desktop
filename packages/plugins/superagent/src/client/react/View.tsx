@@ -310,7 +310,7 @@ function LogRow({ entry, today, first, last, runtime, messages }: { entry: LogEn
   return <li className={row}>{body}<span className="min-w-0 truncate text-muted-foreground">{text}</span></li>
 }
 
-/** 首页下半的日志：做过什么，分「今天」「之前」；一条都没有时只写「暂无消息」。没有按钮，要用户处理的在左列里。 */
+/** 首页下半的日志：做过什么，分「今天」「之前」；一条都没有时只写「暂无消息」。眼下没有要处理的时，最上面写一行，没有时间：它是现在的状态，不是记录。没有按钮，要用户处理的在左列里。 */
 function ActivityLog({ tickets, setup, runtime, messages }: { tickets: readonly TicketView[]; setup: SetupView; runtime: Runtime; messages: MessageScope }) {
   const { t } = useMessages(messages)
   const entries = activityLog(tickets, setup, Date.now())
@@ -320,7 +320,8 @@ function ActivityLog({ tickets, setup, runtime, messages }: { tickets: readonly 
     { key: 'earlier', items: entries.filter(entry => entry.at < midnight) },
   ].filter(group => group.items.length)
   return <div className="space-y-5 pt-2">
-    {!groups.length && <section><h2 className="text-xs text-tertiary">{t('home.log.today')}</h2><p className="flex h-9 items-center text-sm text-muted-foreground">{t('home.log.empty')}</p></section>}
+    {setup.idle && <p className="flex h-9 items-center text-base text-muted-foreground">{t('home.log.idle')}</p>}
+    {!setup.idle && !groups.length && <section><h2 className="text-xs text-tertiary">{t('home.log.today')}</h2><p className="flex h-9 items-center text-sm text-muted-foreground">{t('home.log.empty')}</p></section>}
     {groups.map(({ key, items }) => <section key={key}>
       <h2 className="pb-1 text-xs text-tertiary">{t(`home.log.${key}`)}</h2>
       <ol>{items.map((entry, index) => <LogRow key={entry.kind === 'ticket' ? entry.id : entry.kind === 'started' ? `started:${entry.feed.id}` : 'read'}
@@ -383,27 +384,13 @@ export function createView(runtime: Runtime, messages: MessageScope) {
 }
 
 /**
- * 系统通知：挂在全局浮层里，页面没开也在。汇报时间比上一份状态新、且工单进了「待我处理」时通知一次；进展不通知。
- * 应用启动后的第一份状态只记下、不通知（之前的已经通知过或用户已经看过）。应用没开时不通知。点通知打开页面并选中这一件。
+ * 系统通知：挂在全局浮层里，页面没开也在。工单的进展一律不通知，只在列表里显示；只有添加来源、等用户填令牌时提醒。
  */
 export function createNotifier(runtime: Runtime, messages: MessageScope) {
   return function SuperagentNotifier() {
     const { t } = useMessages(messages)
     const actions = useFeatureActions(FEATURE_ID)
     const { snapshot } = useSyncExternalStore(runtime.subscribe, runtime.getSnapshot)
-    const seen = useRef<Map<string, number> | null>(null)
-    useEffect(() => {
-      if (!snapshot) return
-      const known = seen.current, next = new Map<string, number>()
-      for (const ticket of snapshot.tickets) {
-        const at = ticket.reportedAt ?? 0
-        next.set(ticket.id, at)
-        if (known && at > (known.get(ticket.id) ?? 0) && groupOf(ticket.status) === 'needsMe') {
-          void actions.notify({ title: t('notify.update'), body: ticket.title, onClick: () => { actions.openView(); runtime.select(ticket.id, true) } })
-        }
-      }
-      seen.current = next
-    }, [snapshot, actions, t])
     // 令牌弹框只在发起的对话里显示：用户此刻不在看那个对话时提醒一次，点开就到
     const { sessionId } = useWorkspace()
     const focused = useWindowFocus()

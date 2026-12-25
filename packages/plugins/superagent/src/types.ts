@@ -171,7 +171,7 @@ export interface Ticket {
   sessionId: string | null
   /** 工单的 worktree。`base` 是起点（默认分支，或执行时模型换的），`head` 是起点那一刻的提交，用来判断开工了没有；旧记录没有这两项。 */
   worktree: { path: string; branch: string; base?: string; head?: string } | null
-  /** 最近一次交回状态的时间（含插件自己记的失败、受阻）：页面按它判断要不要发通知。 */
+  /** 最近一次交回状态的时间（含插件自己记的失败、受阻）：列表按它排序。 */
   reportedAt: number | null
   /** 转来、还没交给会话的后续事件。 */
   inbox: string[]
@@ -243,6 +243,8 @@ export interface SetupView {
   running: boolean
   /** 今天（本机时区）评估过的消息条数、其中最近一条的时间与新开的工单数，给首页的日志。 */
   today: { read: number; lastAt: number | null; picked: number }
+  /** 眼下没有要处理的：开着的来源都读过一轮（至少一个读得到），没有消息在等判断，没有没结束的工单，也没在问回看。 */
+  idle: boolean
   /** 要不要问用户回看：`day` 是最近 24 小时（第一次使用，或关了 24 小时以上），`closed` 是应用关闭期间；null 不问。点了任一按钮后不再问。 */
   lookback: 'day' | 'closed' | null
 }

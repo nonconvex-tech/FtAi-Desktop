@@ -544,8 +544,10 @@ export class Superagent extends TypertRemoteService {
   async lookback(go: boolean): Promise<void> {
     const store = await this.store
     const { ids, at } = await answerLookback(store, go, Date.now())
+    // 先起回看再推状态：回看会把这些来源记成没读过，免得卡片一消失就闪一下「没有要处理的事项」
+    const rewound = ids.length ? this.feeds.rewind(at, ids) : null
     this.changed()
-    if (ids.length) await this.feeds.rewind(at, ids)
+    await rewound
     void this.evaluator.then(evaluator => evaluator.kick(), () => {})
   }
 
@@ -606,6 +608,13 @@ export class Superagent extends TypertRemoteService {
     return hosts
   }
 
+  /** 开着的来源是否都读过了；Git 没勾仓库、或勾的仓库所在地址都没连上时不算读得到。 */
+  private caughtUp(store: Store): boolean {
+    const { settings } = state(store)
+    const git = settings.repos.length > 0 && this.hosts.some(host => host.account)
+    return this.feeds.caughtUp(settings, git ? [] : ['git'])
+  }
+
   /** 记录变了：通知界面，按记录排执行（新工单、转来的事件、改了同时执行的数量）。 */
   private changed(): void {
     for (const listener of this.listeners) listener()
@@ -628,7 +637,7 @@ export class Superagent extends TypertRemoteService {
       while (!signal.aborted) {
         if (dirty) {
           dirty = false
-          yield snapshot(store, this.hosts, this.feedList(store), Date.now(), this.tokens.requests())
+          yield snapshot(store, this.hosts, this.feedList(store), Date.now(), this.tokens.requests(), this.caughtUp(store))
           continue
         }
         await new Promise<void>((resolve) => { wake = resolve })

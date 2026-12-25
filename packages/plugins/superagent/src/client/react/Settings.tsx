@@ -231,8 +231,9 @@ function HostPanel({ host, port, onDone, messages }: { host: GitHostView; port: 
     }
   }
   const submit = () => { if (!busy && token.trim()) void run(() => port.setGitToken(host.host, token)) }
-  const field = (label: string, action: string) => <div className="space-y-1">
-    <div className="text-xs text-muted-foreground">{label}</div>
+  /** `bare`：上面已有说明时不画标签，只留给读屏。 */
+  const field = (label: string, action: string, bare = false) => <div className="space-y-1">
+    {!bare && <div className="text-xs text-muted-foreground">{label}</div>}
     <div className="flex items-center gap-3">
       <Input type="password" autoComplete="off" value={token} placeholder={ui?.placeholder ?? ''} aria-label={label}
         onChange={event => setToken(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') submit() }} />
@@ -249,25 +250,16 @@ function HostPanel({ host, port, onDone, messages }: { host: GitHostView; port: 
       <p className="text-xs text-muted-foreground">{t('settings.useTokenHint', { cli: ui?.cli ?? '' })}</p>
       {field(t('settings.tokenLabel'), t('settings.useToken'))}
     </> : platform && ui ? <>
-      <p className="text-xs text-muted-foreground">{t(`settings.platforms.${platform}.reads`)}</p>
-      <ol className="space-y-4">
-        <Step index={1} title={t(`settings.platforms.${platform}.step1`)} hint={t(`settings.platforms.${platform}.step1Hint`)}>
-          <Button variant="outline" size="sm" onClick={() => { void openExternal(ui.tokenPage(host.host)) }}>
-            <IconExternalLink />{t(`settings.platforms.${platform}.openTokenPage`)}</Button>
-        </Step>
-        <Step index={2} title={t('settings.connectStep2')} hint={t('settings.connectStep2Hint')}>{field(t('settings.tokenLabel'), t('settings.connect'))}</Step>
-      </ol>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+        <span>{t(`settings.platforms.${platform}.hint`)}</span>
+        <button type="button" className="focus-ring inline-flex items-center gap-0.5 rounded-sm text-primary hover:underline" onClick={() => { void openExternal(ui.tokenPage(host.host)) }}>
+          {t('settings.createToken')}<IconExternalLink className="size-3" aria-hidden="true" />
+        </button>
+      </div>
+      {field(t('settings.tokenLabel'), t('settings.connect'), true)}
     </> : field(t('settings.tokenLabel'), t('settings.connect'))}
     {error && <Notice tone="danger" title={error} />}
   </div>
-}
-
-/** 引导步骤：序号、标题与说明，可带一段内容。 */
-function Step({ index, title, hint, children }: { index: number; title: string; hint: string; children?: ReactNode }) {
-  return <li className="flex gap-3">
-    <span className="grid size-6 shrink-0 place-items-center rounded-full border border-border text-xs">{index}</span>
-    <div className="min-w-0 flex-1 space-y-2"><div><div className="text-sm">{title}</div><div className="text-xs text-muted-foreground">{hint}</div></div>{children}</div>
-  </li>
 }
 
 const modelKey = (choice: ModelChoice | null) => choice ? `${choice.provider}\u0000${choice.model}` : ''
@@ -441,6 +433,10 @@ export function SourcesGroup({ editor, title = '', description, cards = false, m
   // Git：勾选的仓库里有一个读得到就照常写读什么；一个都读不到（地址都没连上）才换成橙色「还没连接」
   const chosenHosts = settings.repos.map(repo => candidates.get(repo.path)?.host).filter((item): item is string => Boolean(item))
   const gitUnreadable = chosenHosts.length > 0 && !chosenHosts.some(item => hostOf(item)?.account)
+  // 一个仓库都没勾：没有能勾的、还是没勾，写清楚；这不是出错，不用橙色
+  const noRepos = settings.repos.length === 0
+  const usableRepos = view.repos.some(repo => repo.host && repo.platform !== 'unsupported')
+  const gitNote = t(noRepos ? usableRepos ? 'settings.reposNone' : 'settings.reposEmpty' : gitUnreadable ? 'settings.gitNotConnected' : 'settings.gitSummary')
   const openRepos = () => {
     setOrder(chosenFirst([...new Set([...settings.repos.map(repo => repo.path), ...view.repos.map(repo => repo.path)])], settings.repos.map(repo => repo.path)))
     setOpened({ feed: 'git', key: 'repos' })
@@ -546,13 +542,13 @@ export function SourcesGroup({ editor, title = '', description, cards = false, m
     {cards ? <div className="@container"><div className={CARD_GRID}>
       {others.filter(pinned).map(feedCard)}
       <SourceCard icon={IconGitBranch} name={t('settings.git')} on={isOn('git')} action={toggle('git', t('settings.git'))} onOpen={openRepos}
-        warn={isOn('git') && gitUnreadable} note={t(gitUnreadable ? 'settings.gitNotConnected' : 'settings.gitSummary')} />
+        warn={isOn('git') && gitUnreadable} note={gitNote} />
       {others.filter(feed => !pinned(feed)).map(feedCard)}
       <SourceCard icon={IconPlus} name={t('settings.addSource')} on={false} note={t('settings.addSourceHint')} onOpen={() => {}} wrap={addMenu} />
     </div></div> : <SettingsGroup title={title} {...description ? { description } : {}} action={addButton}>
       {others.filter(pinned).map(feedRow)}
       <SettingsRow title={t('settings.git')} action={toggle('git', t('settings.git'))}>
-        <SummaryLink warn={gitUnreadable} label={t(gitUnreadable ? 'settings.gitNotConnected' : 'settings.gitSummary')} onClick={openRepos} />
+        <SummaryLink warn={gitUnreadable} label={gitNote} onClick={openRepos} />
       </SettingsRow>
       {others.filter(feed => !pinned(feed)).map(feedRow)}
     </SettingsGroup>}
@@ -603,7 +599,7 @@ export function SourcesGroup({ editor, title = '', description, cards = false, m
     </Dialog>}
 
     <ChoicesDialog open={opened?.feed === 'git'} title={t('settings.git')} description={t('settings.gitDescription')} items={repoItems}
-      chosen={settings.repos.map(repo => repo.path)} empty={t('settings.reposEmpty')} messages={messages} onClose={close}
+      chosen={settings.repos.map(repo => repo.path)} empty={t(view.repos.length ? 'settings.reposUnlinked' : 'settings.reposNoProject')} messages={messages} onClose={close}
       // 托管地址随勾选的仓库变：宿主保存后重校，新的连接状态随推来的状态到
       onToggle={path => save({ ...settings, repos: settings.repos.some(repo => repo.path === path) ? settings.repos.filter(repo => repo.path !== path) : [...settings.repos, { path }] })}
       renderList={groupedRepos} />

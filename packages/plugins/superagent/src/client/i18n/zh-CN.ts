@@ -22,6 +22,7 @@ export default {
     choose: '选择要关注的来源',
     watching: '正在关注新消息',
     log: {
+      idle: '暂时没有需要处理的事项',
       today: '今天',
       earlier: '更早',
       empty: '暂无消息',
@@ -39,6 +40,7 @@ export default {
   },
   sessions: {
     mark: '由主动助理创建',
+    deleteNotice: '对应的主动助理事项也会一并删除。',
   },
   ticket: {
     resume: '继续',
@@ -59,7 +61,6 @@ export default {
     actionFailed: '操作失败',
   },
   notify: {
-    update: '有新进展',
     token: '主动助理需要连接凭证',
   },
   token: {
@@ -132,25 +133,21 @@ export default {
     choicesEmpty: '暂无可选项',
     choicesFailed: '加载失败，请稍后重试',
     reposEmpty: '暂无可用仓库',
+    reposNone: '未选择仓库',
+    reposNoProject: '暂无项目。请先新建项目，并选择已关联 GitHub 或 GitLab 仓库的文件夹。',
+    reposUnlinked: '现有项目均未关联 GitHub 或 GitLab 仓库。请添加已关联仓库的项目。',
     connect: '连接',
     platforms: {
       gitlab: {
-        reads: '仅读取 To-Do、Issue 与 MR 的评论，不会在 GitLab 上发布内容。',
-        step1: '在 GitLab 创建只读令牌',
-        step1Hint: '名称与权限（read_api）已预填，点击「创建」后复制令牌。',
-        openTokenPage: '打开 GitLab 令牌页',
+        hint: '粘贴只读令牌，仅保存在本机。',
         unauthorized: '令牌无效或没有 read_api 权限。',
       },
       github: {
-        reads: '仅读取通知、Issue 与 PR 的评论，不会在 GitHub 上发布内容。',
-        step1: '在 GitHub 创建经典令牌',
-        step1Hint: '名称与权限（repo）已预填，点击「Generate token」后复制令牌。读取通知仅支持经典令牌；仅读取公开仓库时，勾选 notifications 即可。',
-        openTokenPage: '打开 GitHub 令牌页',
+        hint: '粘贴经典令牌，仅保存在本机，不会用于发布内容。',
         unauthorized: '令牌无效、不是经典令牌，或缺少 repo 或 notifications 权限。',
       },
     },
-    connectStep2: '粘贴令牌',
-    connectStep2Hint: '提交后立即校验，令牌保存在本机。',
+    createToken: '创建令牌',
     tokenLabel: '令牌',
     replaceToken: '更换令牌',
     replace: '更换',

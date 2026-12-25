@@ -22,6 +22,7 @@ export default {
     choose: 'Choose sources to watch',
     watching: 'Watching for new messages',
     log: {
+      idle: 'Nothing needs your attention right now',
       today: 'Today',
       earlier: 'Earlier',
       empty: 'No messages yet',
@@ -39,6 +40,7 @@ export default {
   },
   sessions: {
     mark: 'Created by the Proactive Assistant',
+    deleteNotice: 'The related Proactive Assistant item will also be deleted.',
   },
   ticket: {
     resume: 'Continue',
@@ -59,7 +61,6 @@ export default {
     actionFailed: 'Action failed',
   },
   notify: {
-    update: 'New update',
     token: 'The Proactive Assistant needs a credential to connect',
   },
   token: {
@@ -132,25 +133,21 @@ export default {
     choicesEmpty: 'No options available',
     choicesFailed: 'Could not load. Try again later',
     reposEmpty: 'No repositories available',
+    reposNone: 'No repository selected',
+    reposNoProject: 'No projects yet. Create a project and choose a folder linked to a GitHub or GitLab repository.',
+    reposUnlinked: 'None of your projects is linked to a GitHub or GitLab repository. Add a project that is.',
     connect: 'Connect',
     platforms: {
       gitlab: {
-        reads: 'It only reads To-Dos and comments on Issues and MRs, and never posts anything to GitLab.',
-        step1: 'Create a read-only token on GitLab',
-        step1Hint: 'The name and scope (read_api) are filled in. Click Create, then copy the token.',
-        openTokenPage: 'Open GitLab token page',
+        hint: 'Paste a read-only token. It is stored only on this computer.',
         unauthorized: 'The token is invalid or lacks read_api.',
       },
       github: {
-        reads: 'It only reads notifications and comments on Issues and PRs, and never posts anything to GitHub.',
-        step1: 'Create a classic token on GitHub',
-        step1Hint: 'The note and scope (repo) are filled in. Click Generate token, then copy it. Notifications need a classic token; for public repositories only, notifications alone is enough.',
-        openTokenPage: 'Open GitHub token page',
+        hint: 'Paste a classic token. It is stored only on this computer and never used to post anything.',
         unauthorized: 'The token is invalid, is not a classic token, or lacks repo or notifications.',
       },
     },
-    connectStep2: 'Paste the token',
-    connectStep2Hint: 'The token is verified on submission and stored on this computer.',
+    createToken: 'Create token',
     tokenLabel: 'Token',
     replaceToken: 'Replace token',
     replace: 'Replace',

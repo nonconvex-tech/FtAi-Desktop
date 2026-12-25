@@ -160,7 +160,7 @@ export function ticketSections(tickets: readonly TicketView[]): Record<Section, 
 
 export type Runtime = ReturnType<typeof createRuntime>
 
-/** 页面按「在等谁」分的组。每种状态归哪一组只在这里写一次，列表、侧栏排序与通知都按它。 */
+/** 页面按「在等谁」分的组。每种状态归哪一组只在这里写一次，列表与侧栏排序都按它。 */
 export type TicketGroup = 'needsMe' | 'running' | 'suggested' | 'ended'
 export const GROUP: Record<TicketStatus, TicketGroup> = {
   suggested: 'suggested',
@@ -189,7 +189,7 @@ export function createRuntime(onChange: () => void = () => {}) {
     onChange()
   }
   /**
-   * 选中一个工单。页面左栏点行用它；通知与聊天标题栏的「← 主动助理」给 `reveal`：被搜索藏起来时清掉搜索词、
+   * 选中一个工单。页面左栏点行用它；聊天标题栏的「← 主动助理」给 `reveal`：被搜索藏起来时清掉搜索词、
    * 所在的段收着时展开，让它在列表里看得见。
    */
   function select(id: string | null, reveal = false) {

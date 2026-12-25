@@ -3,7 +3,7 @@ import { activityLog, createRuntime, RETRY_DELAYS, sourceLabel, ticketSections, 
 import type { Snapshot, TicketView } from '../src/types.ts'
 
 const view = (id: string, status: TicketView['status']) => ({ id, status }) as TicketView
-const snapshot = (tickets: TicketView[]): Snapshot => ({ tickets, setup: { repos: [], hosts: [], feeds: [], settings: { mode: 'observe', repos: [], feeds: {}, feedOptions: {}, evalModel: null, execModel: null }, mode: 'observe', running: true, today: { read: 0, lastAt: null, picked: 0 }, lookback: null } })
+const snapshot = (tickets: TicketView[]): Snapshot => ({ tickets, setup: { repos: [], hosts: [], feeds: [], settings: { mode: 'observe', repos: [], feeds: {}, feedOptions: {}, evalModel: null, execModel: null }, mode: 'observe', running: true, today: { read: 0, lastAt: null, picked: 0 }, idle: false, lookback: null } })
 
 describe('界面运行时', () => {
   it('状态流失败先自动重试，都失败了才给手动重试；旧订阅不再覆盖新状态', () => {

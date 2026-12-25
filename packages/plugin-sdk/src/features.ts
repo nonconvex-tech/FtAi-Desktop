@@ -119,6 +119,8 @@ export interface FeatureSessionMark {
   marks(sessionId: string): boolean
   icon: FeatureIcon
   label(): string
+  /** 永久删除 `marks` 认领的会话会连带删掉功能自己的数据时，确认框里加的一句说明，已按当前语言。 */
+  deleteNotice?(): string
 }
 export interface FeatureSettingsPage {
   label(): string

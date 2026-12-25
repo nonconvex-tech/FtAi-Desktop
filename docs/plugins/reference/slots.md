@@ -37,6 +37,7 @@ description: 插件前端的功能定义 FeatureDefinition：所有挂载点的�
 | `chatHeader?`     | `ComponentType`                             | 聊天标题栏中、项目图标之前的组件，不接收 props                                            |
 | `sessionGroups?`  | [`FeatureSessionGroups`](#sessiongroups)    | 侧边栏项目下的会话分组                                                                    |
 | `sessionDriver?`  | [`FeatureSessionDriver`](#sessiondriver)    | 在桌面端之外驱动会话的客户端                                                              |
+| `sessionMark?`    | [`FeatureSessionMark`](#sessionmark)        | 侧边栏会话行的标记。2.6.0 起                                                              |
 | `externalApp?`    | [`FeatureExternalApp`](#externalapp)        | 声明这个功能是某个外部应用在桌面端的界面。2.2.0 起                                        |
 | `viewSource?`     | [`AgentViewSource`](#viewsource)            | 画中画的画面源。2.7.0 起                                                                  |
 | `trayMenu?`       | [`FeatureTrayMenu`](#traymenu)              | 菜单栏图标菜单里的一块。2.8.0 起                                                          |
@@ -270,6 +271,19 @@ description: 插件前端的功能定义 FeatureDefinition：所有挂载点的�
 `FeatureSessionDriver` 用于支持能在桌面端之外发起对话并答复模型提问的客户端，例如手机远程控制。它只有一个方法 `drives(sessionId)`，返回这个会话是否正由该客户端驱动。这类会话在桌面端只展示进展。
 
 模型发起提问而本机没有对应的流式消息时，应用根据 `drives()` 的结果决定如何处理：会话由外部客户端驱动时，把提问留给该客户端答复；否则返回空答案，以免本机的这一轮对话卡住。结果变化时要调用 `invalidate()`。
+
+## `sessionMark`
+
+`FeatureSessionMark` 给插件创建的会话加上标记（2.6.0 起），让用户在侧边栏中认出它们。
+
+| 字段               | 说明                                                                                                                                                                               |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `marks(sessionId)` | 返回这个会话是否由本插件认领                                                                                                                                                       |
+| `icon`             | 会话空闲时显示在行尾的图标。会话有运行中等状态时，让位给状态                                                                                                                       |
+| `label()`          | 悬停图标时显示的说明，切换语言后会重新调用                                                                                                                                         |
+| `deleteNotice?()`  | 永久删除认领的会话会连带删除插件自己的数据时，在确认框中追加的一句说明，返回当前语言的文字。批量删除时，选中的会话里有认领的就显示。只影响确认框，删除数据由插件自己完成。3.0.0 起 |
+
+`marks()` 的结果变化时要调用 `invalidate()`。
 
 ## `externalApp`
 
