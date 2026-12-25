@@ -14,7 +14,8 @@ export function memoryStore(): Store {
       get size() { return rows!.size },
       put: async (key: string, value: unknown) => { rows!.set(key, value) },
       delete: async (key: string) => rows!.delete(key),
-      update: async (key: string, fn: (value: unknown) => unknown) => { const next = fn(rows!.get(key)); rows!.set(key, next); return next },
+      // 同真的存储：排到这一步才读旧值
+      update: async (key: string, fn: (value: unknown) => unknown) => { await null; const next = fn(rows!.get(key)); rows!.set(key, next); return next },
     }
   }
   return {

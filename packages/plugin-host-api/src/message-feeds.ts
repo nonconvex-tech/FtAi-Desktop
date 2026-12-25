@@ -22,7 +22,10 @@ export interface FeedEvent {
   title?: string
   /** 原文链接，只认 http(s)。 */
   url?: string | null
-  /** 来源自己的分类，给模型看，如 `mention`、`direct`。 */
+  /**
+   * 来源自己的分类，给模型看，如 `mention`、`direct`。`own` 有专门的含义：这条是用户本人写的，里面说的算用户的决定，
+   * 模型可以据此直接结束对应的事项；只在确定作者是用户本人时才用。
+   */
   kind?: string
   /** `high` 先处理；默认 `high`。 */
   priority?: 'high' | 'low'
@@ -75,7 +78,7 @@ export interface MessageFeed<Cursor = unknown> {
   /** 给模型的一句话（英文）：这个来源的事件怎么读更多上下文，如用哪个工具、拿事件 id 的哪一段当参数。 */
   hint?: string
   /**
-   * 读 `cursor` 之后的新事件。`cursor` 为 null 表示第一次读：已有的消息要不要处理由来源自己定，一般只从现在读起。
+   * 读 `cursor` 之后的新事件。`cursor` 为 null 表示第一次读，或用户把来源关掉后又打开（关着期间的消息不补，早于打开时间的事件会被丢掉）：已有的消息要不要处理由来源自己定，一般只从现在读起。
    * 定时调用（约 1 分钟），上一轮没完时跳过；抛错时游标不动，下一轮再试。`options` 是用户在设置页选的值，按选项的 `key`。
    */
   poll(cursor: Cursor | null, signal: AbortSignal, options: Record<string, string[]>): Promise<FeedPoll<Cursor>>

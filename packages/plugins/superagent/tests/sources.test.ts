@@ -98,7 +98,33 @@ describe('轮询', () => {
     expect(gitlabCursor(store)).toEqual({ since: Date.parse('2026-11-17T10:00:30Z') })
   })
 
-  it('进行中工单的 GitLab 线程读别人的新评论；与「我发起的」重叠的只一个事件，已结束工单的不读', async () => {
+  it('一个仓库临时出错：别的照常读，游标不动，好了之后补读', async () => {
+    const store = feedStore(), seen: string[] = []
+    let broken = true
+    const note = (id: number, at: string) => ({ id, body: '看下', system: false, created_at: at, author: { username: 'li', name: '李四' } })
+    const fetch: Fetch = (url) => {
+      const path = url.replace('https://gitlab.example.com/api/v4', '')
+      if (path === '/user') return json({ id: 9, username: 'me', name: 'Me' })
+      if (broken && path.includes('ft%2Fa/')) return Promise.reject(new Error('timeout'))
+      if (path.includes('/issues?')) return json([{ iid: 1, title: 'T', web_url: 'https://g/1', updated_at: '2026-11-17T10:05:00Z' }])
+      if (path.includes('/issues/1/notes')) return json([path.includes('ft%2Fa/') ? note(1, '2026-11-17T10:02:00Z') : note(2, '2026-11-17T10:05:00Z')])
+      return json([])
+    }
+    const poller = new GitFeed(ctx({ [tokenRef('gitlab.example.com')]: 't' }), store, fetch, () => clock)
+    poller.projectsByHost = async () => new Map([['gitlab.example.com', ['ft/a', 'ft/b']]])
+    const since = clock = Date.parse('2026-11-17T10:00:00Z')
+    await round(store, poller, seen)
+    clock = since + 6 * 60_000
+    await round(store, poller, seen)
+    expect(seen).toEqual(['git:gitlab.example.com:note:2'])
+    expect(gitlabCursor(store)).toEqual({ since })
+    broken = false
+    await round(store, poller, seen)
+    expect(seen).toContain('git:gitlab.example.com:note:1')
+    expect(gitlabCursor(store)).toEqual({ since: Date.parse('2026-11-17T10:05:00Z') })
+  })
+
+  it('进行中工单的 GitLab 线程读新评论，自己的标为本人、助理代发的不读；与「我发起的」重叠的只一个事件，已结束工单的不读', async () => {
     const store = feedStore()
     const seen: string[] = []
     const calls: string[] = []
@@ -115,6 +141,7 @@ describe('轮询', () => {
       if (path.startsWith('/projects/ft%2Fapp/issues/5/notes')) return json([
         { id: 20, body: '补充一下', system: false, created_at: '2026-11-17T05:00:00Z', author: { username: 'li', name: '李四' } },
         { id: 21, body: '自己的', system: false, created_at: '2026-11-17T05:00:00Z', author: { username: 'me' } },
+        { id: 25, body: '助理代发的', system: false, created_at: '2026-11-17T01:00:30Z', author: { username: 'me' } },
         { id: 22, body: 'cc @me', system: false, created_at: '2026-11-17T05:00:00Z', author: { username: 'li' } },
         { id: 23, body: 'changed label', system: true, created_at: '2026-11-17T05:00:00Z', author: { username: 'li' } },
         { id: 24, body: '旧的', system: false, created_at: '2026-11-15T05:00:00Z', author: { username: 'li' } },
@@ -123,13 +150,14 @@ describe('轮询', () => {
     }
     const poller = new GitFeed(ctx({ [tokenRef('gitlab.example.com')]: 't' }), store, fetch, () => clock)
     poller.projectsByHost = async () => new Map([['gitlab.example.com', ['ft/app']]])
-    const ticket = (id: string, status: string, threads: string[]) => ({ id, status, threads, updatedAt: 0 }) as never
+    const ticket = (id: string, status: string, threads: string[]) => ({ id, status, threads, updatedAt: 0, publishedAt: Date.parse('2026-11-17T01:00:00Z') }) as never
     await store.table('tickets').put('t1', ticket('t1', 'running', ['git:gitlab.example.com:ft/app#5', 'git:gitlab.example.com:ft/app#3', 'git:gitlab.example.com:ft/other#1', 'chat:g']))
     await store.table('tickets').put('t2', ticket('t2', 'done', ['git:gitlab.example.com:ft/app#8']))
     await patchState(store, { cursors: { git: { 'gitlab.example.com': { since: Date.parse('2026-11-17T00:00:00Z') } } } })
     clock = Date.parse('2026-11-17T06:00:00Z')
     await round(store, poller, seen)
-    expect(seen.sort()).toEqual(['git:gitlab.example.com:note:10', 'git:gitlab.example.com:note:20'])
+    expect(seen.sort()).toEqual(['git:gitlab.example.com:note:10', 'git:gitlab.example.com:note:20', 'git:gitlab.example.com:note:21'])
+    expect(store.table('triggers').get('git:gitlab.example.com:note:21')).toMatchObject({ kind: 'own', priority: 'low' })
     const trigger = store.table('triggers').get('git:gitlab.example.com:note:20')
     expect(trigger).toMatchObject({ thread: 'git:gitlab.example.com:ft/app#5', title: 'ft/app #5 别人的', url: 'https://g/i/5#note_20', kind: 'note' })
     // 已结束工单与未勾选项目的线程不读；游标取三路里最新的服务器时间
@@ -230,7 +258,7 @@ describe('来源开关', () => {
     feeds.add({ id: 'chat', name: 'Chat', threadIsTask: false, poll, since: at => at / 1000 })
     feeds.add({ id: 'mail', name: 'Mail', threadIsTask: false, poll: plain })
     await Promise.all([feeds.poll('chat'), feeds.poll('mail')])
-    await feeds.rewind(5000)
+    await feeds.rewind(5000, ['chat', 'mail'])
     await Promise.all([feeds.poll('chat'), feeds.poll('mail')])
     expect(poll).toHaveBeenLastCalledWith(5, expect.any(AbortSignal), {})
     expect(plain).toHaveBeenLastCalledWith(7, expect.any(AbortSignal), {})
@@ -247,7 +275,7 @@ describe('关着的来源的工具', () => {
     await feeds.poll('chat')
     await patchState(store, current => ({ settings: { ...current.settings, feeds: { chat: false, mail: true } } }))
     off()
-    expect([...feeds.blockedTools(store)]).toEqual(['chat_read'])
+    expect([...feeds.blockedTools(store).keys()]).toEqual(['chat_read'])
   })
 
   it('Git 关着时评估会话里没有读它的工具，调用也拒绝；开着时才有', async () => {
@@ -260,7 +288,7 @@ describe('关着的来源的工具', () => {
     /** 开着这些来源时，评估会话里有没有读 Git 的工具（注册在会话上的不受白名单限制），关口拒不拒绝。 */
     const assess = async (on: Record<string, boolean>) => {
       await patchState(store, current => ({ settings: { ...current.settings, feeds: on } }))
-      await store.table('triggers').put('e', { id: 'e', source: 'chat', thread: 'chat:c', at: 1, author: 'a', title: '', text: 'x', url: null, kind: 'mention', priority: 'high', threadIsTask: false, status: 'pending', ticketId: null, rejectedBy: [], timeouts: 2 })
+      await store.table('triggers').put('e', { id: 'e', source: 'chat', thread: 'chat:c', at: 1, author: 'a', title: '', text: 'x', url: null, kind: 'mention', priority: 'high', threadIsTask: false, status: 'pending', ticketIds: [], rejectedBy: [], misses: 2 })
       const seen = Promise.withResolvers<{ listed: boolean; refused: boolean }>()
       const create = async ({ setup }: { setup(agent: unknown): void }) => {
         const registered: string[] = []
@@ -344,7 +372,7 @@ describe('注册服务', () => {
     expect(poll).toHaveBeenLastCalledWith(null, expect.any(AbortSignal), { groups: ['g1'] })
     const { settings } = state(store)
     expect(feeds.tools(settings)).toEqual(['chat_read', 'chat_search'])
-    expect([...feeds.blockedTools(store)]).toEqual(['off_read'])
+    expect([...feeds.blockedTools(store).keys()]).toEqual(['off_read'])
     expect(feeds.hints(settings)).toEqual([{ id: 'chat', hint: 'Use chat_read.' }])
     expect(feeds.list(store).find(feed => feed.id === 'chat')).toMatchObject({ provider: { 'en-US': 'Chat app' }, options: [{ key: 'groups', title, chosen: 1 }] })
     expect(await feeds.choices('chat', 'groups', new AbortController().signal)).toEqual([{ id: 'g1', label: '项目群' }, { id: 'g2', label: '闲聊群' }])

@@ -1953,6 +1953,8 @@ points! {
     waterfall "compaction/summary-error" => CompactionSummaryErrorPoint(CompactionSummaryError) -> bool;
     /// 能力包装上、卸下、开关或第一次读完：按 `ftaiPacks.isEnabled` 重新取。只给一方插件。
     observe #[internal] "ftai-packs/changed" => FtaiPacksChanged(()) -> ();
+    /// 会话被永久删除：参数是删掉的会话 id（含它派生的子 agent 会话），日志目录与工作区登记都已清理。没有答复，不能否决。只给一方插件。
+    observe #[internal] "session/deleted" => SessionDeletedPoint(Vec<String>) -> ();
     /// FtAi 的登录者变了（登录、换成另一位用户、退出）：参数是新的用户 id，退出时为 null。只给一方插件。
     observe #[internal] "ftai-account/user-changed" => FtaiUserChanged(Option<String>) -> ();
     /// FtAi 的登录主体变了（登录、退出、换人、换公司）：按 `currentUserId`、`currentUserInternal` 重新取。只给一方插件。
@@ -2120,7 +2122,7 @@ impl Event for SessionDisposed {
 /// 会话被永久删除：日志目录与内存态已清理，参数为被删除的会话 id 列表（含该会话及其派生子 agent 会话）。
 /// 监听者（workspace、workspace-changes、sessions 等）据此回收该会话的持久化登记与附属存储；失败只记日志，不影响本次删除结果。
 ///
-/// 只在 Rust 插件之间，不在扩展点表里。
+/// 只在 Rust 插件之间，不在扩展点表里；一方 TS 插件听的是表里的 [`SessionDeletedPoint`]，紧跟在它后面发。
 pub struct SessionDeleted;
 
 impl Event for SessionDeleted {
@@ -2651,10 +2653,13 @@ services! {
         call "tunnel" fn tunnel(url: String) -> Option<FtaiTunnel>;
     }
 
-    /// 导出会话日志（0.12 的 `session-log-export` 包）。只给一方插件。
+    /// 导出会话日志（0.12 的 `session-log-export` 包），与换掉自己起的会话标题。只给一方插件。
     "sessionLog" => SessionLogApi as SESSION_LOG_API, internal {
         /// 会话日志的规范 JSONL 正文（会话头与事件各一行，同 0.12 的会话导出），从磁盘现读；没有这个会话时为 null。
         call "read" fn read(session_id: String) -> Option<String>;
+        /// 会话此刻的标题还是 `expected` 时换成 `title`，返回换了没有：插件给自己建的会话换标题，用户改过的不覆盖。没有这个会话时
+        /// 为 false；`title` 规整后没有可见字符时报 `session/title-invalid`。
+        call "retitle" fn retitle(session_id: String, expected: String, title: String) -> bool;
     }
 
     /// 插件登记的 MCP 服务器（0.12 写法里的 `ctx.ftaiMcp.provideServer`），如经 FtAi 后端转发、要带登录身份的 MCP。

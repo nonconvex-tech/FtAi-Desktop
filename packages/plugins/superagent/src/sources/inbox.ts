@@ -5,9 +5,9 @@
  *   （{@link subSourceFeed}），名字与开关各自独立。子文件夹里的 `source.json` 给名字，可选给一条取消息的命令与间隔。
  *
  * - 一行一个 JSON 对象：必填 `id`、`text`，可选 `thread`、`author`、`title`、`url`（只认 http(s)）、`at`（毫秒或 ISO 时间）、
- *   `priority`（`high` / `low`，默认 `high`）。不给 `thread` 时每条自成一串；同一串的后续消息照常交给评估，不按规则直接转给工单。
+ *   `priority`（`high` / `low`，默认 `high`）、`own`（`true` 是用户本人写的，`kind` 记为 `own`）。不给 `thread` 时每条自成一串；同一串的后续消息照常交给评估，不按规则直接转给工单。
  * - 读完的文件移进 `done/`（文件名前加移入的时间），保留 7 天。按 `id` 去重：同一个文件再放一次不会重复处理。
- * - 正文超过 2000 字截断，其余文字字段 200 字；超过 1 MB 的文件不读（留在原处，只记一次日志）；坏行跳过，只在日志里记文件与行号。
+ * - 正文超过 2000 字留开头和结尾（{@link excerpt}），其余文字字段 200 字；超过 1 MB 的文件不读（留在原处，只记一次日志）；坏行跳过，只在日志里记文件与行号。
  * - 2 秒内改过的文件这一轮不读，免得读到写了一半的文件；目录有变化时等 2.5 秒再读一轮（`watchInbox`），另有每分钟一轮兜底。
  */
 import { createHash } from 'node:crypto'
@@ -18,12 +18,12 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type { FeedEvent, MessageFeed } from '@ftai/plugin-sdk/host'
 import { INBOX_PREFIX } from '../feed-on.ts'
+import { excerpt } from '../excerpt.ts'
 
 /** 子来源的 id 前缀：注册的来源不能用（定义在 `feed-on.ts`）。 */
 export { INBOX_PREFIX }
 
 export const INBOX_MAX_BYTES = 1024 * 1024
-const TEXT_MAX = 2000
 const FIELD_MAX = 200
 const URL_MAX = 2000
 /** 改过之后多久才读：写文件的一方一般在这之内写完。 */
@@ -42,11 +42,12 @@ export function inboxEvent(value: unknown): FeedEvent | null {
   const at = typeof line.at === 'number' ? line.at : typeof line.at === 'string' ? Date.parse(line.at) : Number.NaN
   return {
     id,
-    text: clip(line.text, TEXT_MAX),
+    text: excerpt(line.text),
     ...field('thread'), ...field('author'), ...field('title'),
     ...typeof line.url === 'string' && /^https?:\/\//i.test(line.url) && line.url.length <= URL_MAX ? { url: line.url } : {},
     ...Number.isFinite(at) ? { at } : {},
-    ...line.priority === 'low' ? { priority: 'low' as const } : {},
+    ...line.priority === 'low' || line.own === true ? { priority: 'low' as const } : {},
+    ...line.own === true ? { kind: 'own' } : {},
   }
 }
 
@@ -79,7 +80,8 @@ export function inboxFeed(dir: string, warn: (line: string) => void, now: () => 
           if (!raw.trim()) return
           let event: FeedEvent | null = null
           try { event = inboxEvent(JSON.parse(raw)) } catch { /* 坏行 */ }
-          if (event) events.push(event)
+          // 没写时间的按文件放进来的时间（移动也会更新 ctime）：来源关着、应用关着时放进来的才认得出
+          if (event) events.push({ at: info.ctimeMs, ...event })
           else warn(`superagent: inbox ${name}:${index + 1} is not a valid message, skipped`)
         })
         // 移入时间写进文件名：rename 不改修改时间，按它清理会把刚移入的旧文件当成过期的

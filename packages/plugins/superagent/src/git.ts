@@ -3,7 +3,8 @@
  */
 import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
-import { join, sep } from 'node:path'
+import { stat } from 'node:fs/promises'
+import { join, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 
 const run = promisify(execFile)
@@ -11,6 +12,13 @@ const run = promisify(execFile)
 async function git(cwd: string, args: string[]): Promise<string> {
   const { stdout } = await run('git', ['-C', cwd, ...args], { maxBuffer: 1024 * 1024 })
   return stdout.trim()
+}
+
+/** 仓库当前提交上次变动的时间（提交、拉取、切换分支都算，看引用日志的修改时间）；读不出时为 0。 */
+export async function headMovedAt(repo: string): Promise<number> {
+  try {
+    return (await stat(resolve(repo, (await git(repo, ['rev-parse', '--git-path', 'logs/HEAD']))))).mtimeMs
+  } catch { return 0 }
 }
 
 /** 用户这份仓库当前检出的分支；分离 HEAD 或读不到时为 null。 */
@@ -43,6 +51,11 @@ async function submodulePaths(repo: string): Promise<string[]> {
   if (!existsSync(join(repo, '.gitmodules'))) return []
   const out = await git(repo, ['config', '-f', '.gitmodules', '--get-regexp', '^submodule\\..*\\.path$']).catch(() => '')
   return out.split('\n').map(line => line.slice(line.indexOf(' ') + 1)).filter(Boolean)
+}
+
+/** 已初始化的子模块：路径（相对仓库根）与目录。没初始化的目录里 git 会认到外层仓库，跳过。 */
+async function initializedSubmodules(repo: string): Promise<{ path: string; dir: string }[]> {
+  return (await submodulePaths(repo)).map(path => ({ path, dir: join(repo, path) })).filter(({ dir }) => existsSync(join(dir, '.git')))
 }
 
 /** 工单 worktree 里一个子模块的准备结果：`error` 为 null 时已挂好 worktree，否则是没挂上的原因（交给模型写进回复）。 */
@@ -113,19 +126,22 @@ export async function isDirty(path: string): Promise<boolean> {
 }
 
 /**
- * 工单分支上还有多少提交没应用到其他本地分支：先用 `rev-list` 去掉已在别的分支里的（merge、快进），再按补丁去掉补丁相同的
- * （cherry-pick、rebase 产生的新提交）。不用 `branch -d` 的标准：它只认合进当前 HEAD 或上游，用户合进别的分支时会误判。
- * 补丁比较只看剩下的提交里最早的提交时间之后的提交：副本的提交时间不会早于原提交。不这样限定时，和工单分支岔开几千个提交的
- * 老分支每个都要算几千个补丁，用户的仓库里要一分多钟，页面上的「终止」要等这么久才弹确认。
- * ponytail: 用 --committer-date-is-author-date 之类改过提交时间的副本认不出来，按没应用算（只会多留一个分支）
+ * 工单分支上还有多少提交没应用到别处：只算起点 `base` 之后的（工单自己的），别的本地分支与远程跟踪分支都算「别处」，不联网，
+ * 远程按上次拉取时的样子。先用 `rev-list` 去掉已在别的分支里的（merge、快进），再按补丁去掉补丁相同的（cherry-pick、rebase 产生的新提交）。
+ * 不用 `branch -d` 的标准：它只认合进当前 HEAD 或上游，用户合进别的分支时会误判。
+ * 补丁比较只看剩下的提交里最早的提交时间之后的提交：副本的提交时间不会早于原提交，顶端比这还早的分支整个跳过。不这样限定时，和工单分支
+ * 岔开几千个提交的老分支每个都要算几千个补丁，用户的仓库里要一分多钟，页面上的「结束」要等这么久。
+ * ponytail: 用 --committer-date-is-author-date 之类改过提交时间的副本、多个提交压成一个的合并（squash）认不出来，按没应用算（只会多留分支）
  */
-export async function unmergedCommits(repo: string, branch: string): Promise<number> {
+export async function unmergedCommits(repo: string, branch: string, base?: string | null): Promise<number> {
   const ref = `refs/heads/${branch}`
+  const start = base && await hasCommit(repo, base) ? [base] : []
   // 配 --branches 的 --exclude 写不带 refs/heads/ 的分支名（git 的规定）；工单分支名里没有通配符
-  const left = new Set((await git(repo, ['rev-list', ref, '--not', `--exclude=${branch}`, '--branches'])).split('\n').filter(Boolean))
+  const left = new Set((await git(repo, ['rev-list', ref, '--not', ...start, `--exclude=${branch}`, '--branches', '--remotes'])).split('\n').filter(Boolean))
   if (!left.size) return 0
   const since = Math.min(...(await git(repo, ['log', '--no-walk', '--format=%ct', ...left])).split('\n').map(Number))
-  const others = (await git(repo, ['for-each-ref', '--format=%(refname)', 'refs/heads'])).split('\n').filter(name => name && name !== ref)
+  const others = (await git(repo, ['for-each-ref', '--format=%(committerdate:unix) %(refname)', 'refs/heads', 'refs/remotes'])).split('\n')
+    .map(line => line.split(' ') as [string, string]).filter(([at, name]) => name && name !== ref && Number(at) >= since).map(([, name]) => name)
   for (const other of others) {
     // 对 other 来说仍然没有对应副本的工单提交；不在里面的就是 other 上已有补丁相同的
     const rest = new Set((await git(repo, ['rev-list', '--right-only', '--cherry-pick', `--since=${since}`, `${other}...${ref}`])).split('\n').filter(Boolean))
@@ -133,6 +149,87 @@ export async function unmergedCommits(repo: string, branch: string): Promise<num
     if (!left.size) break
   }
   return left.size
+}
+
+/**
+ * 提交的时间（毫秒，只到秒）：仓库与它的子模块里都没有它，或它只在 `except` 这个分支（含推送后远程上同名的）上时为 null。
+ * 合进子模块就算，外层还没更新指针也算。不联网，远程按上次拉取时的样子。
+ */
+export async function landedAt(repo: string, commit: string, except?: string): Promise<number | null> {
+  const modules = (await initializedSubmodules(repo)).map(({ dir }) => dir)
+  for (const dir of [repo, ...modules]) {
+    const at = await landedIn(dir, commit, except)
+    if (at !== null) return at
+  }
+  return null
+}
+
+async function landedIn(repo: string, commit: string, except?: string): Promise<number | null> {
+  try {
+    const refs = (await git(repo, ['for-each-ref', '--format=%(refname)', '--contains', commit, 'refs/heads', 'refs/remotes'])).split('\n')
+    if (!refs.some(ref => ref && !(except && ref.endsWith(`/${except}`)))) return null
+    return Number(await git(repo, ['show', '-s', '--format=%ct', commit])) * 1000
+  } catch { return null }
+}
+
+export interface LocalCommit {
+  /** 提交所在的仓库：工单的仓库或它的子模块。 */
+  dir: string
+  hash: string
+  at: number
+  subject: string
+  files: string[]
+}
+
+/** 助理自己的分支不算用户的提交。 */
+const USER_BRANCHES = ['--exclude=superagent/*', '--branches']
+
+/**
+ * 仓库与已初始化的子模块里，用户的本地分支（含别的 worktree 检出的）上 `since` 之后的新提交，从新到旧最多 `limit` 个。
+ * `seen` 是上次看时各分支指向的提交，它们能到的都不再列；返回这次的 `tips` 给下次用。合并提交不列，它带进来的各个提交会列。
+ * ponytail: 提交时间早于 `since` 而之后才拉下来的认不出来，没提交的改动不看
+ */
+export async function newCommits(repo: string, since: number, seen: readonly string[], limit: number): Promise<{ commits: LocalCommit[]; tips: string[] }> {
+  const modules = (await initializedSubmodules(repo)).map(({ dir }) => dir)
+  const commits: LocalCommit[] = [], tips: string[] = []
+  for (const dir of [repo, ...modules]) {
+    tips.push(...(await git(dir, ['rev-parse', ...USER_BRANCHES])).split('\n').filter(Boolean))
+    // 上次的提交可能已被回收、或属于别的子模块：--ignore-missing 跳过不认得的
+    const out = await git(dir, ['-c', 'core.quotePath=false', 'log', '--ignore-missing', '--no-merges', `-n${limit}`, `--since=${Math.floor(since / 1000)}`, '--name-only', '--format=%x1e%H%x1f%ct%x1f%s', ...USER_BRANCHES, '--not', ...seen])
+    for (const entry of out.split('\x1e').slice(1)) {
+      const [head = '', ...files] = entry.split('\n').filter(Boolean)
+      const [hash = '', at = '', subject = ''] = head.split('\x1f')
+      commits.push({ dir, hash, at: Number(at) * 1000, subject, files })
+    }
+  }
+  return { commits: commits.sort((a, b) => b.at - a.at).slice(0, limit), tips }
+}
+
+/** 一个提交的说明与改动，最多 `max` 字；改动大到读不出来时只给文件清单。 */
+export async function commitDiff(dir: string, hash: string, max: number): Promise<string> {
+  const show = (...args: string[]) => git(dir, ['-c', 'core.quotePath=false', 'show', '--no-color', '--no-ext-diff', '--stat', ...args, hash])
+  const text = await show('--patch').catch(() => show())
+  return text.length > max ? `${text.slice(0, max)}\n[cut: ${text.length - max} more characters]` : text
+}
+
+/** 工单结束后还在的分支：外层仓库与各子模块仓库里和工单分支同名的，`base` 是它在那个仓库里的起点（不知道时为 null）。 */
+export async function ticketBranches(repo: string, branch: string, head: string | null): Promise<{ repo: string; base: string | null }[]> {
+  const found = await hasBranch(repo, branch) ? [{ repo, base: head }] : []
+  for (const { path, dir: module } of await initializedSubmodules(repo)) {
+    if (!await hasBranch(module, branch)) continue
+    found.push({ repo: module, base: head && await git(repo, ['rev-parse', `${head}:${path}`]).catch(() => null) })
+  }
+  return found
+}
+
+export const hasBranch = (repo: string, branch: string): Promise<boolean> => hasCommit(repo, `refs/heads/${branch}`)
+
+/** 分支此刻指向的提交；读不出时为 null。 */
+export const branchTip = (repo: string, branch: string): Promise<string | null> => git(repo, ['rev-parse', `refs/heads/${branch}`]).catch(() => null)
+
+/** 删掉工单分支，不管应用了没有。在别处检出着时 git 会拒绝。 */
+export async function deleteBranch(repo: string, branch: string): Promise<void> {
+  await git(repo, ['branch', '-D', branch])
 }
 
 /** 结束时把没提交的改动提交到工单分支上，免得删 worktree 时丢掉。跳过钩子：钩子失败不该挡住收尾。 */
@@ -146,8 +243,8 @@ export async function pruneWorktrees(repo: string): Promise<void> {
   await git(repo, ['worktree', 'prune'])
 }
 
-/** 只删 worktree、留下分支（分支上还有没应用的提交）。调用前已提交过，`--force` 只为跳过忽略的文件。 */
-export async function removeWorktreeKeepBranch(repo: string, path: string): Promise<void> {
+/** 只删 worktree，分支另按规则处理。改动要留的，调用前已提交过；`--force` 跳过忽略的文件与说好不要的改动。 */
+export async function removeWorktree(repo: string, path: string): Promise<void> {
   await git(repo, ['worktree', 'remove', '--force', path])
 }
 
@@ -170,9 +267,7 @@ function isInside(path: string, root: string): boolean {
 async function submoduleCheckouts(repo: string, worktree: string): Promise<SubmoduleCheckout[]> {
   const root = existsSync(worktree) ? realpathSync(worktree) : null
   const found: SubmoduleCheckout[] = []
-  for (const path of await submodulePaths(repo)) {
-    const module = join(repo, path)
-    if (!existsSync(join(module, '.git'))) continue
+  for (const { path, dir: module } of await initializedSubmodules(repo)) {
     await git(module, ['worktree', 'prune'])
     if (!root) continue
     const linked = new Set<string>()
@@ -208,19 +303,21 @@ async function freeBranch(module: string, name: string): Promise<string> {
 /**
  * 收尾工单 worktree 下的子模块检出（在 `commitSubmodules` 与外层提交之后、删外层之前）：
  * - HEAD 不在用户子模块仓库任何分支上的（分离 HEAD 上的提交、独立克隆里的提交）：取进用户仓库，存成工单分支名的分支，免得随目录删掉；
- * - 用户子模块仓库的 worktree：拆掉。分支是工单分支且提交都已应用到其他分支时连分支删；别的分支（模型自己建的）一律留着，不替用户删；
+ * - 用户子模块仓库的 worktree：拆掉。工单分支留给调用方按规则处理（`ticketBranches`），别的分支（模型自己建的）一律留着，不替用户删；
  *   拆完补回空目录，外层看到的是没初始化的子模块，而不是删了子模块（收尾中途失败、下次重试时外层不会把它当改动提交）；
  * - 独立克隆：取完提交就不管，随外层 worktree 一起删。
+ * `discard`：用户说了改动不要，不取提交。
  */
-export async function removeSubmoduleWorktrees(repo: string, worktree: string, branch: string): Promise<void> {
+export async function removeSubmoduleWorktrees(repo: string, worktree: string, branch: string, discard = false): Promise<void> {
   for (const { module, dir, branch: checked, linked } of await submoduleCheckouts(repo, worktree)) {
-    // 挂在分支上的 worktree：提交留在那个分支上。其余看 HEAD 是否已在用户仓库某个分支里（独立克隆里的对象用户仓库可能没有，读不出也算不在）
-    const head = await git(dir, ['rev-parse', 'HEAD'])
-    const reached = (linked && checked !== null) || await git(module, ['rev-list', '-n', '1', head, '--not', '--branches']).then(out => out === '', () => false)
-    if (!reached) await git(module, ['fetch', '--no-tags', '-q', dir, `+HEAD:refs/heads/${await freeBranch(module, branch)}`])
+    if (!discard) {
+      // 挂在分支上的 worktree：提交留在那个分支上。其余看 HEAD 是否已在用户仓库某个分支里（独立克隆里的对象用户仓库可能没有，读不出也算不在）
+      const head = await git(dir, ['rev-parse', 'HEAD'])
+      const reached = (linked && checked !== null) || await git(module, ['rev-list', '-n', '1', head, '--not', '--branches']).then(out => out === '', () => false)
+      if (!reached) await git(module, ['fetch', '--no-tags', '-q', dir, `+HEAD:refs/heads/${await freeBranch(module, branch)}`])
+    }
     if (!linked) continue
     await git(module, ['worktree', 'remove', '--force', dir])
     mkdirSync(dir, { recursive: true })
-    if (checked === branch && !await unmergedCommits(module, branch)) await git(module, ['branch', '-D', branch])
   }
 }

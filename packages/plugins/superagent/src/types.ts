@@ -73,10 +73,11 @@ export interface DefaultModels { assess: ModelOption | null; execute: ModelOptio
 export type SourceKind = string
 
 /**
- * 事件（Trigger）的状态：`pending` 等评估；`evaluating` 在主会话里；`ignored` 评估为忽略，或来源在设置里关掉了（关之前读进来、还没评估的）；`routed` 开了工单或转给了工单；
- * `unfinished` 连续 3 批没给去向，不再评估（只记日志，页面不提示）。
+ * 事件（Trigger）的状态：`pending` 等评估；`evaluating` 在主会话里；`ignored` 评估为忽略（含模型看过却连续 3 批没给去向的）；`routed` 开了工单或转给了工单；
+ * `held` 应用关着时发生的，等用户在首页选「回看」或「跳过」；`discarded` 没评估就作废（来源关掉了、用户跳过了，或连续失败超过 24 小时），
+ * 不算进「已读取」。
  */
-export type TriggerStatus = 'pending' | 'evaluating' | 'ignored' | 'routed' | 'unfinished'
+export type TriggerStatus = 'pending' | 'evaluating' | 'ignored' | 'routed' | 'held' | 'discarded'
 
 /** 一条消息来源的事件：一条 GitLab To-Do、一条 Issue / MR 的新评论、收件箱的一行，或注册的来源给的一条。 */
 export interface Trigger {
@@ -101,26 +102,41 @@ export interface Trigger {
   /** 线程已结束（Issue 关闭、MR 合并）。 */
   ends?: boolean
   status: TriggerStatus
-  ticketId: string | null
+  /** 归它的工单：一条消息可以开（或转给）几个工单。读它用 `ticketsOf`：旧记录只有 `ticketId`。 */
+  ticketIds: string[]
+  /** 旧版本的记录：只有一个工单。 */
+  ticketId?: string | null
   /** 退回过它的工单：不再转给它们。 */
   rejectedBy: string[]
-  /** 评估连续超时的次数。 */
-  timeouts: number
+  /** 最近一次退回的理由，重新评估时给模型看。旧记录没有。 */
+  handedBack?: string
+  /** 模型正常答完却没给它去向的次数。 */
+  misses?: number
+  /** 评估没跑成（断网、报错、超时）的次数、第一次的时间与下次最早什么时候再试。 */
+  failures?: number
+  failedAt?: number
+  retryAt?: number
 }
 
 /**
  * 工单状态。分组：建议 = `suggested`；进行中 = `queued`、`running`；待我处理 = `waiting`（要我回答）、`ready`、`blocked`（卡住了：
- * 受阻、出错）；已结束 = `done`（执行模型核实目标已达成，不论谁做的）、`dropped`（无需处理：核实目标已不需要、用户在会话里说不做了，或建议的 Issue / MR 已关闭或合并）、`dismissed`（已终止：
+ * 受阻、出错）；已结束 = `done`（执行模型核实目标已达成，不论谁做的）、`dropped`（无需处理：核实目标已不需要或用户说不做了；助理自己结束的建议不留工单，见 `retire`）、`dismissed`（已终止：
  * 忽略建议或页面上终止）。已结束的都归档，用户可以在页面上恢复（`Executor.restore`）。
  * 分组表宿主一半在 `routing.ts`（`ENDED`），界面一半在 `client/react/runtime.ts`（`GROUP`）。
  * 旧版本的 `failed`、`stopped` 在启动时改成 `blocked`（`Executor.resumeAll`）。
  */
 export type TicketStatus = 'suggested' | 'queued' | 'running' | 'waiting' | 'ready' | 'blocked' | 'done' | 'dropped' | 'dismissed'
 
+/** 工单的执行先后，从先到后。 */
+export const TICKET_PRIORITIES = ['high', 'normal', 'low'] as const
+export type TicketPriority = typeof TICKET_PRIORITIES[number]
+
 /** 工单会话交回的状态（`superagent_report`）。结论、草稿、问题由执行模型写在会话的回复里，插件只按它改工单状态。 */
 export type ReportState = 'ready' | 'question' | 'blocked' | 'dropped' | 'done'
 
 export interface Ticket {
+  /** 用户删掉了它的会话：页面不再列出，worktree 收尾后删掉记录（没收成的下次启动再试）。 */
+  deleted?: boolean
   /** 会话已建、工单说明还没发，区别于旧版有会话的继续操作。 */
   awaitingBrief?: boolean
   /** 上一轮没交回状态就结束了（应用退出、被停止，或模型没报就停了）：页面给「继续」。交回状态或用户再发消息时清掉。 */
@@ -148,12 +164,20 @@ export interface Ticket {
   done?: string[] | null
   /** 首页日志的一行：最近一次交回 `ready`、`done` 的时间与短句（没写时为 null，显示标题）。之后状态再变也留着。旧记录没有。 */
   log?: { at: number; text: string | null }
+  /** 评估给的执行先后：排队的先看它，同级按先来后到；不打断在做的，页面不显示。没给的与旧记录按 `normal`。与事件的 `priority`（先评估哪条）无关。 */
+  priority?: TicketPriority
   /** 评估选的仓库（勾选仓库的路径）；不涉及代码时为 null。 */
   repo: string | null
   sessionId: string | null
   /** 工单的 worktree。`base` 是起点（默认分支，或执行时模型换的），`head` 是起点那一刻的提交，用来判断开工了没有；旧记录没有这两项。 */
   worktree: { path: string; branch: string; base?: string; head?: string } | null
-  /** 最近一次交回状态的时间（含插件自己记的失败、受阻）：页面按它判断要不要发通知。 */
+  /** 上次按用户的要求推送或写托管平台的时间：读到本人的评论时据此认出是助理代发的。 */
+  publishedAt?: number
+  /** 结束后又被用户恢复过：之后当普通对话，只由用户的话推动，不再转来新消息、不自己回头推进，在用户的项目目录里干活。 */
+  restored?: boolean
+  /** 用户看过提示、确认结束时连没应用的改动一起删。恢复时清掉。 */
+  discard?: boolean
+  /** 最近一次交回状态的时间（含插件自己记的失败、受阻）：列表按它排序。 */
   reportedAt: number | null
   /** 转来、还没交给会话的后续事件。 */
   inbox: string[]
@@ -162,7 +186,7 @@ export interface Ticket {
 }
 
 /**
- * 结束记录：工单按已结束保留期删除时另存的一行，只给评估与开工说明当前情（最近结束的相关工单），页面不显示、不能恢复。
+ * 结束记录：工单按已结束保留期删除、或助理自己结束一条建议时另存的一行，只给评估与开工说明当前情（最近结束的相关工单），页面不显示、不能恢复。
  * 不存对话与消息原文。
  */
 export interface EndedRecord {
@@ -186,8 +210,8 @@ export interface TicketView extends Ticket {
   origin: (Pick<Trigger, 'source' | 'author' | 'title' | 'at' | 'url' | 'kind' | 'text'> & { git: { ref: string; target: 'issue' | 'mr' | 'pr'; kind: 'comment' | 'todo' | 'notification' } | null }) | null
 }
 
-/** 用户在页面上对工单的操作：执行、忽略建议，右键的结束，已结束的恢复，与中断后的继续。工单的完成由执行模型在会话里报 `done`。 */
-export type TicketAction = 'accept' | 'dismiss' | 'terminate' | 'restore' | 'resume'
+/** 用户在页面上对工单的操作：执行、忽略建议，右键的结束（有没应用的改动时先被拒绝，用户确认后用 `discard` 连改动一起删），已结束的恢复，与中断后的继续。工单的完成由执行模型在会话里报 `done`。 */
+export type TicketAction = 'accept' | 'dismiss' | 'terminate' | 'discard' | 'restore' | 'resume'
 
 /** 对话里替一个自定义来源要令牌：弹框的句子都是固定文案，模型只给几个短字段：令牌在那个服务里叫什么（`label`）、
  * 获取页面（没给时为 null）；`rejected` 是上一次填的被服务拒绝了。不含令牌本身。 */
@@ -223,10 +247,12 @@ export interface SetupView {
   mode: Mode
   /** 在干活：至少开着一个来源（`isRunning`）。 */
   running: boolean
-  /** 今天（本机时区）读到的消息条数、其中最近一条的时间与新开的工单数，给首页的日志。 */
+  /** 今天（本机时区）评估过的消息条数、其中最近一条的时间与新开的工单数，给首页的日志。 */
   today: { read: number; lastAt: number | null; picked: number }
-  /** 要不要问用户回看最近 24 小时：打开第一个来源时（或开着来源启动时）已有 24 小时以上没读过来源；用户点了任一按钮后不再问。 */
-  lookback: boolean
+  /** 眼下没有要处理的：开着的来源都读过一轮（至少一个读得到），没有消息在等判断，没有没结束的工单，也没在问回看。 */
+  idle: boolean
+  /** 要不要问用户回看：`day` 是最近 24 小时（第一次使用，或关了 24 小时以上），`closed` 是应用关闭期间；null 不问。点了任一按钮后不再问。 */
+  lookback: 'day' | 'closed' | null
 }
 
 /** 设置页的文案：中英两份（同 SDK 的 `LocalizedText`）。 */
@@ -295,6 +321,6 @@ declare module '@ftai/plugin-sdk/host'
     /** 填的令牌不合规（空、过长或带换行）。 */
     'superagent/source-token': { reason: 'invalid' }
     /** 工单此刻不能做这个操作（状态变了）；`reason: 'paused'` 是来源全关着。 */
-    'superagent/action-failed': { action: string; reason?: 'paused' }
+    'superagent/action-failed': { action: string; reason?: 'paused' | 'unapplied' }
   }
 }

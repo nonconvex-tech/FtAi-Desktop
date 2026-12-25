@@ -3,13 +3,13 @@
  * 各一份令牌与游标（`{ [地址]: { since } }`，毫秒）。
  *
  * - 一个地址第一次读（没有游标）：游标设为当前时间，之前已有的事件不处理。
- * - 睡眠后补跑：游标早于 24 小时前时只从 24 小时前读起；功能关掉再打开同样（游标留在存储里）。
+ * - 睡眠后补跑：游标早于 24 小时前时只从 24 小时前读起。来源关掉再打开时游标已清掉（见 `lookback.ts` 的 `switched`），从打开那一刻读起。
  * - 一个地址读失败时只跳过它，游标不动；令牌失效时下一轮重新解析（可能换成了本机命令行工具的）。
  * 调度（每 60 秒、同时只跑一轮）在 `feeds.ts`。
  */
 import type { Context } from 'cordis'
 import type { FeedEvent, MessageFeed } from '@ftai/plugin-sdk/host'
-import { CATCH_UP_MS } from '../feeds.ts'
+import { CATCH_UP_MS } from '../feed-on.ts'
 import { GithubClient, ghToken, tokenRef as githubTokenRef } from './github.ts'
 import { GitlabClient, glabToken, tokenRef as gitlabTokenRef } from './gitlab.ts'
 import { HostError, parseThread, type Fetch, type HostClient, type HostUser, type Platform } from './hosting.ts'
@@ -22,6 +22,12 @@ import type { GitHostView } from '../types.ts'
 export type GitCursor = Record<string, { since: number }>
 /** 回看时游标里不分地址的那一项，见 {@link GitFeed.poll}。 */
 export const ANY_HOST = '*'
+
+/** 每轮往回多读这么久：同一轮的几路请求有先后，中间来的消息只靠上一轮的最新时间会漏。读重的按事件 id 去重。 */
+const OVERLAP_MS = 60_000
+/** 助理按用户要求写托管平台时，放行前后这段时间里本人的评论算它代发的：审批要等一会儿，两边的时钟也有差。 */
+const PUBLISH_BEFORE_MS = 60_000
+const PUBLISH_AFTER_MS = 5 * 60_000
 
 /** 一个托管地址的令牌与账号：`source` 是令牌从哪来（自己存的或本机命令行工具的）；`cliLogin` 见 {@link GitHostView.cliLogin}。 */
 type HostAuth = { client: HostClient; user: HostUser; source: 'token' | 'cli'; cliLogin: boolean } | { error: HostError['code'] | 'no-token' }
@@ -114,19 +120,27 @@ export class GitFeed implements MessageFeed<GitCursor> {
       // 首次开启只设游标（本机时间），之前已有的不处理
       if (!current) { next[host] = { since: now }; continue }
       try {
-        const since = Math.max(current.since, now - CATCH_UP_MS)
+        const since = Math.max(current.since - OVERLAP_MS, now - CATCH_UP_MS)
         const mine = await auth.client.events(projects, auth.user, since, signal)
-        // 进行中工单所在的线程：别人的 Issue 上不 @我 的后续评论只能这样读到；最近动过的工单先读（每轮有上限）。
+        // 进行中工单所在的线程：别人的 Issue 上不 @我 的后续评论、用户自己写的评论只能这样读到；最近动过的工单先读（每轮有上限）。
         // 与上一路重叠的不排除，同一条评论按事件 id 去重；落在工单线程上的事件由评估前的准入直接转给工单
         const projectSet = new Set(projects.map(project => project.toLowerCase()))
-        const threads = liveTickets(store).sort((a, b) => b.updatedAt - a.updatedAt).flatMap(ticket => ticket.threads)
+        const live = liveTickets(store)
+        const threads = live.sort((a, b) => b.updatedAt - a.updatedAt).flatMap(ticket => ticket.threads)
           .filter(thread => { const parsed = parseThread(thread); return parsed?.host === host && projectSet.has(parsed.project.toLowerCase()) })
         const ticketNotes = await auth.client.threadNotes([...new Set(threads)], auth.user, since, signal)
-        events.push(...mine.events, ...ticketNotes.events)
+        // 助理代发的评论也是用户的账号：不当成用户说的话
+        const posted = (event: FeedEvent) => event.kind === 'own' && live.some(({ threads: on, publishedAt }) => publishedAt !== undefined
+          && on.includes(event.thread!) && event.at! >= publishedAt - PUBLISH_BEFORE_MS && event.at! <= publishedAt + PUBLISH_AFTER_MS)
+        events.push(...mine.events, ...ticketNotes.events.filter(event => !posted(event)))
+        // 临时出错会自己恢复，用户也处理不了：不在页面上提示，只记日志
+        const failed = new Set([...mine.failed ?? [], ...ticketNotes.failed ?? []])
+        if (failed.size) this.home.logger.warn(`superagent: git poll ${host} could not read ${[...failed].join(', ')}, will retry`)
         // 游标用托管平台给的时间（这一轮见到的最新），不用本机时间：本机时钟比服务器快时，中间那段会漏。没见到新的就不动；
-        // 通知这一轮没去读（限流间隔内）时也不动：工单那一路见到的时间可能更晚，推过去中间的通知就漏了
+        // 通知这一轮没去读（限流间隔内）时也不动：工单那一路见到的时间可能更晚，推过去中间的通知就漏了。
+        // 有仓库临时没读成时同样不动：游标是整个地址共用的，跟着别的仓库往前走会漏掉它这段时间的评论
         const latest = Math.max(mine.latest ?? 0, ticketNotes.latest ?? 0)
-        if (!mine.skipped && latest > current.since) next[host] = { since: latest }
+        if (!mine.skipped && !failed.size && latest > current.since) next[host] = { since: latest }
       } catch (error) {
         if (error instanceof HostError && error.code === 'unauthorized') this.auth.delete(host)
         this.home.logger.warn(`superagent: git poll ${host} failed: ${String(error)}`)

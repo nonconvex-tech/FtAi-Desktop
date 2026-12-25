@@ -897,7 +897,7 @@ impl FtaiPacksApi for Packs {
     }
 }
 
-/// 内部服务 `sessionLog`：从磁盘读出会话日志的正文。
+/// 内部服务 `sessionLog`：从磁盘读出会话日志的正文，换掉插件自己起的会话标题。
 pub(crate) struct SessionLog(pub(crate) Arc<Engine>);
 
 impl SessionLogApi for SessionLog {
@@ -910,6 +910,22 @@ impl SessionLogApi for SessionLog {
         // 长会话的日志有几十 MB，解压与拼接不占宿主的异步线程
         async move { tokio::task::spawn_blocking(move || engine.log_text(&session_id)).await? }
             .boxed()
+    }
+
+    fn retitle(
+        &self,
+        _caller: &Caller,
+        session_id: String,
+        expected: String,
+        title: String,
+    ) -> BoxFuture<'static, anyhow::Result<bool>> {
+        let engine = self.0.clone();
+        blocking(move || {
+            let Some(session) = engine.session(&session_id)? else {
+                return Ok(false);
+            };
+            Ok(engine.retitle(&session, &expected, &title)?)
+        })
     }
 }
 

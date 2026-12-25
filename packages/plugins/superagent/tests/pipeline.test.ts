@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { GithubClient } from '../src/sources/github.ts'
 import { GitlabClient } from '../src/sources/gitlab.ts'
+import { time } from '../src/prompts.ts'
+import { gitReadTool } from '../src/tools.ts'
 import { LOG_TAIL_CHARS, logTail, type Fetch } from '../src/sources/hosting.ts'
 
 const reply = (body: unknown, status = 200) =>
@@ -90,4 +92,11 @@ describe('GitHub PR 的检查', () => {
     expect((await new GithubClient('github.com', 't', make([{ id: 1, name: 'b', status: 'in_progress', conclusion: null, html_url: 'h' }])).thread('ft/app', true, 7)).pipeline).toMatchObject({ status: 'running', failedJobs: [] })
     expect((await new GithubClient('github.com', 't', make([])).thread('ft/app', true, 7)).pipeline).toBeNull()
   })
+})
+
+it('给模型的评论时间换成本机时区，同一时刻不因平台给的写法不同而不同', async () => {
+  const comments = ['2026-12-23T23:00:00Z', '2026-12-24T07:00:00+08:00'].map(at => ({ author: 'a', at, body: '' }))
+  const tool = gitReadTool(async () => ({ thread: async () => ({ title: '', state: '', url: '', description: '', comments }) }) as never)
+  const view = await tool.execute({ thread: 'git:h:p#1' } as never, {} as never) as { comments: { at: string }[] }
+  expect(view.comments.map(comment => comment.at)).toEqual(Array(2).fill(time(Date.UTC(2026, 11, 23, 23))))
 })
