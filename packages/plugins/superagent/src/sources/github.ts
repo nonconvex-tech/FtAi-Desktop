@@ -111,7 +111,7 @@ export class GithubClient implements HostClient {
   /**
    * 勾选仓库在 `since`（毫秒，服务器时间）之后的通知。Issue、PR 的通知按评论成事件（见 {@link comments}），一条评论一个，
    * `kind` 是通知原因；没有别人的新评论时，指派、请求 review 这类通知用通知本身成一个事件。CI 只看 `ci_activity`，其余类型（发布、讨论等）不读。
-   * 不跳过 @我 的评论：GitHub 没有单独的 @我 一路。`latest` 取通知的 `updated_at` 里最新的。
+   * 一条通知的评论没读成不影响其余（见 {@link isTransient}）。不跳过 @我 的评论：GitHub 没有单独的 @我 一路。`latest` 取通知的 `updated_at` 里最新的。
    * ponytail: 只取第一页 50 条通知（新到旧），一轮新增超过 50 条时中间的会漏；1 分钟一轮碰不到
    */
   async events(projects: string[], me: HostUser, since: number, signal?: AbortSignal): Promise<HostRead> {
@@ -126,7 +126,7 @@ export class GithubClient implements HostClient {
     const notifications = (await this.parse<Notification[]>(response)).filter(item => Date.parse(item.updated_at) > since)
     const nextModified = response.headers?.get('last-modified') ?? null
     const latest = notifications.length ? Math.max(...notifications.map(item => Date.parse(item.updated_at))) : null
-    const out: FeedEvent[] = []
+    const out: FeedEvent[] = [], failed: string[] = []
     for (const item of notifications.filter(item => projectSet.has(item.repository.full_name.toLowerCase()))) {
       const repo = item.repository.full_name
       if (item.subject.type === 'CheckSuite') {
@@ -137,7 +137,13 @@ export class GithubClient implements HostClient {
       const number = Number(/\/(?:issues|pulls)\/(\d+)$/.exec(item.subject.url ?? '')?.[1])
       if ((item.subject.type !== 'Issue' && item.subject.type !== 'PullRequest') || !number) continue
       const pr = item.subject.type === 'PullRequest'
-      const fresh = (await this.comments(repo, pr, number, since, signal)).filter(comment => comment.author?.login !== me.username)
+      let fresh: Comment[]
+      try {
+        fresh = (await this.comments(repo, pr, number, since, signal)).filter(comment => comment.author?.login !== me.username)
+      } catch (error) {
+        if (isTransient(error, signal)) failed.push(repo)
+        continue
+      }
       const title = `${repo} ${pr ? '!' : '#'}${number} ${item.subject.title}`
       for (const comment of fresh) out.push(commentEvent(this.host, repo, pr, number, title, comment, item.reason))
       if (!fresh.length && NOTIFICATION_ONLY.has(item.reason)) {
@@ -145,11 +151,11 @@ export class GithubClient implements HostClient {
         out.push(hostEvent({ id: `git:${this.host}:notification:${item.id}:${Date.parse(item.updated_at)}`, thread: threadOf(this.host, repo, pr, number), at: Date.parse(item.updated_at), author: '', title, text: item.reason, url: htmlUrl(this.host, repo, pr, number), kind: item.reason }))
       }
     }
-    // 全部评论读完后再记 Last-Modified：中途拉评论失败时下一轮重试不会收到 304 而漏事件
-    this.lastModified = nextModified
+    // 有评论临时没读成时不记 Last-Modified：下一轮重读才不会收到 304 而漏事件
+    this.lastModified = failed.length ? null : nextModified
     this.lastProjectsKey = projectsKey
     this.lastSince = since
-    return { events: out, latest }
+    return { events: out, latest, ...failed.length ? { failed } : {} }
   }
 
   /**

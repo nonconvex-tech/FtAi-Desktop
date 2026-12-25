@@ -123,8 +123,8 @@ describe('GitHub', () => {
       return reply([])
     }
     const client = new GithubClient('github.com', 't', fetch, () => now)
-    // 第一次拉评论 502 失败，不记 Last-Modified
-    await expect(client.events(['myorg/app'], me, since)).rejects.toMatchObject({ code: 'unreachable' })
+    // 第一次拉评论 502 失败：报给调用方（游标不动），不记 Last-Modified
+    expect(await client.events(['myorg/app'], me, since)).toMatchObject({ events: [], failed: ['MyOrg/App'] })
     failComments = false
     now += 60_000
     const retry = await client.events(['myorg/app'], me, since)
@@ -136,6 +136,25 @@ describe('GitHub', () => {
     now += 60_000
     await client.events(['myorg/app', 'myorg/other'], me, since)
     expect(ifModified).toEqual([null, null, 'Tue, 17 Nov 2026 02:00:00 GMT', null])
+  })
+
+  it('一条通知的评论读不到不影响其余：404/403 跳过，5xx 报失败，401 仍抛出', async () => {
+    let broken = 404
+    const note = (number: number) => ({ id: `n${number}`, reason: 'comment', updated_at: at(2), repository: { full_name: 'ft/app' }, subject: { title: 't', url: `https://api.github.com/repos/ft/app/issues/${number}`, type: 'Issue' } })
+    const fetch: Fetch = url => {
+      if (url.includes('/notifications')) return reply([note(1), note(2)])
+      if (url.includes('/issues/1/')) return reply({}, broken)
+      return reply([{ id: 22, user: { login: 'li' }, body: 'ok', html_url: 'https://h/22', created_at: at(2) }])
+    }
+    const read = () => new GithubClient('github.com', 't', fetch).events(['ft/app'], me, since)
+    for (const [status, failed] of [[404, undefined], [403, undefined], [502, ['ft/app']]] as const) {
+      broken = status
+      const result = await read()
+      expect(result.events.map(event => event.id)).toEqual(['git:github.com:comment:22'])
+      expect(result.failed).toEqual(failed)
+    }
+    broken = 401
+    await expect(read()).rejects.toMatchObject({ code: 'unauthorized' })
   })
 
   it('工单线程里单条 404/403 跳过，不影响其余线程；401 仍抛出', async () => {

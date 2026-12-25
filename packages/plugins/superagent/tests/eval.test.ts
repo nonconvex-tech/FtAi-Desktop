@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { GIVE_UP_MS, unrouted } from '../src/eval.ts'
 import { batchInput } from '../src/prompts.ts'
-import { admit, applyRoute, byPriority, deleteTicket, dropClosed, ENDED_KEEP_MS, purgeEnded, siblingTickets, type RouteDecision, RECENT_ENDED_MAX, RECORD_KEEP_MS, recentEnded } from '../src/routing.ts'
+import { admit, applyRoute, byPriority, deleteTicket, dropClosed, ENDED_KEEP_MS, handedBack, purgeEnded, siblingTickets, type RouteDecision, RECENT_ENDED_MAX, RECORD_KEEP_MS, recentEnded } from '../src/routing.ts'
 import { DEFAULT_SETTINGS } from '../src/settings.ts'
 import { patchState, state, type Store } from '../src/store.ts'
 import type { Ticket, Trigger } from '../src/types.ts'
@@ -138,6 +138,19 @@ describe('没拿到去向的事件', () => {
     expect(unrouted({ ...failed, retryAt: day }, 'error', day).status).toBe('discarded')
     // 中间睡着了：醒来的第一次不作数
     expect(unrouted(failed, 'error', day).status).toBe('pending')
+  })
+
+  it('被工单退回的重新计时：昨天失败过的，今天再失败几次仍会重试', () => {
+    const old = { ...unrouted(unrouted(trigger('a'), 'answered', 1), 'error', 1000), status: 'routed' as const, ticketIds: ['t1'] }
+    let item = handedBack(old, 't1', '无关')
+    expect(item).toMatchObject({ status: 'pending', ticketIds: [], rejectedBy: ['t1'], handedBack: '无关' })
+    expect(item).not.toHaveProperty('misses')
+    for (const later of [1, 2, 3]) {
+      item = unrouted(item, 'error', item.retryAt ?? 1000 + GIVE_UP_MS)
+      expect(item).toMatchObject({ status: 'pending', failures: later })
+    }
+    // 还归别的工单的不重新评估
+    expect(handedBack({ ...old, ticketIds: ['t1', 't2'] }, 't1', '')).toMatchObject({ status: 'routed', ticketIds: ['t2'] })
   })
 
   it('模型看过却漏掉的最多问 3 次，之后当无需处理；断网不算这个次数', () => {

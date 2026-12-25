@@ -17,7 +17,7 @@ import { createUserMessage, type OwnedAgent } from '@ftai/plugin-sdk/host'
 import type {} from '@ftai/plugin-sdk-internal/host'
 import { followupInput, RESUME_INPUT, revisitTicketInput, ticketBrief, workerPrompt, type SourceHint } from './prompts.ts'
 import { agentOptions as toOptions, modelOf } from './models.ts'
-import { byPriority, deleteTicket, ENDED, ENDED_KEEP_MS, isLive, recentEnded, siblingTickets, ticketsOf } from './routing.ts'
+import { byPriority, deleteTicket, ENDED, ENDED_KEEP_MS, handedBack, isLive, recentEnded, siblingTickets, ticketsOf } from './routing.ts'
 import type { HostClient } from './sources/hosting.ts'
 import { patchState, state, type KeptBranch, type Store } from './store.ts'
 import { addSubmoduleWorktrees, branchTip, commitAll, commitSubmodules, currentBranch, deleteBranch, hasBranch, isDirty, landedAt, pruneWorktrees, removeSubmoduleWorktrees, removeWorktree, switchBase, ticketBranches, unmergedCommits, type SubmoduleSetup } from './git.ts'
@@ -176,7 +176,8 @@ export class Executor {
   }
 
   /**
-   * 说明或后续事件没能送进会话（会话打不开、没登录、模型不可用）：工单状态不动、消息留着，隔一会儿再试，间隔逐渐拉长。
+   * 说明或后续事件没能送进会话（会话打不开）：工单状态不动、消息留着，隔一会儿再试，间隔逐渐拉长。
+   * 已经送进去、模型没跑成的（断网、没登录、额度用完）不走这里：由宿主自带的重试处理，仍不成的进卡住了。
    * 不能立刻重来（`pump` 会马上再挑中它，空转），也不改成待我处理：用户做不了什么。用户可以终止。
    */
   private defer(id: string, error: unknown): void {
@@ -428,11 +429,10 @@ export class Executor {
     const ticket = this.tickets.get(id)
     // 工单自己的起因不能退回，只能退回转来的
     if (!trigger || !ticketsOf(trigger).includes(id) || !ticket || ticket.triggerIds.includes(triggerId)) return false
-    // 同时给了别的工单的，由它们接着处理，不重新评估
-    const left = ticketsOf(trigger).filter(owner => owner !== id)
-    await triggers.put(triggerId, { ...trigger, status: left.length ? 'routed' : 'pending', ticketIds: left, ticketId: null, rejectedBy: [...trigger.rejectedBy, id], handedBack: reason })
+    const returned = handedBack(trigger, id, reason)
+    await triggers.put(triggerId, returned)
     await this.update(id, current => ({ inbox: current.inbox.filter(item => item !== triggerId) }))
-    if (!left.length) this.deps.reassess()
+    if (returned.status === 'pending') this.deps.reassess()
     return true
   }
 

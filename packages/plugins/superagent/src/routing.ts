@@ -16,6 +16,16 @@ export const isLive = (ticket: Ticket) => !ENDED.includes(ticket.status)
 /** 事件归哪些工单（旧记录只有一个 `ticketId`）。 */
 export const ticketsOf = (trigger: Pick<Trigger, 'ticketIds' | 'ticketId'>): string[] => trigger.ticketIds ?? (trigger.ticketId ? [trigger.ticketId] : [])
 
+/**
+ * 工单 `id` 退回这个事件之后的样子：同时给了别的工单的由它们接着处理，否则重新评估。
+ * 上一次评估的失败与漏答记录清掉：留着时 24 小时从那次失败算起，再断网一两次就作废了。
+ */
+export function handedBack(trigger: Trigger, id: string, reason: string): Trigger {
+  const { misses, failures, failedAt, retryAt, ...rest } = trigger
+  const left = ticketsOf(trigger).filter(owner => owner !== id)
+  return { ...rest, status: left.length ? 'routed' : 'pending', ticketIds: left, ticketId: null, rejectedBy: [...trigger.rejectedBy, id], handedBack: reason }
+}
+
 /** 从同一条消息拆出的其他工单（不论结没结束）：执行时只做自己那份。 */
 export function siblingTickets(store: Store, ticketId: string, triggerIds: readonly string[]): Ticket[] {
   const ids = new Set(triggerIds.flatMap(id => { const trigger = store.table('triggers').get(id); return trigger ? ticketsOf(trigger) : [] }))
