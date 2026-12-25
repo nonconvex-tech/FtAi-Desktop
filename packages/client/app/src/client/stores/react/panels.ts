@@ -645,18 +645,10 @@ export function createPanels(
     const key = store.getState().scopeKey
     if (!key) return false
     return withRevealSuppressed(() => {
-      for (let item = closing.takeClosed(key); item; item = closing.takeClosed(key)) {
-        const tab = kinds.of(item.tab.kind)?.restore?.(item.tab, key, scopeAt(key).side, false)
-        // 已经重新打开过的（文件、单例）恢复不出标签，接着恢复再前一个
-        if (!tab) continue
-        detach([tab.id])
-        add(key, tab)
-        // 成组关闭后数组已经缩短，先找仍在场的右邻居；直接用旧下标会把后重开的标签插错位置。
-        const { side } = current(),
-          before = item.rightIds.find(id => side.some(other => other.id === id)) ?? side[item.index]?.id
-        return before === tab.id ? activate(tab.id) : move(tab.id, before)
-      }
-      return false
+      const item = closing.reopen(key)
+      if (!item) return false
+      add(key, item.tab)
+      return move(item.tab.id, item.before)
     })
   }
   function adjacent(offset: -1 | 1) {

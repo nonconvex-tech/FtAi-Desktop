@@ -120,7 +120,7 @@
 | 一方插件功能页 | `packages/plugins/remote-control/src/client/react/`、`packages/client/app/src/client/components/react/ui/FeaturePage.tsx` | `02 / 02b` |
 | 单侧栏与全宽顶栏壳层 | `packages/client/app/src/client/components/react/AppShell.tsx`、`sidebar/Sidebar.tsx` | `03 · 侧栏与主对话` |
 | 对话流卡片、表格、审批/提问与摘要浮卡 | `packages/client/app/src/client/components/react/chat/Outputs.tsx`、`StockCard.tsx`、`AgentInteractionCard.tsx`、`styles/react-chat.css`、`styles/markdown.css` | `03b · 对话流内容区` |
-| 右侧标签栏、PDF 阅读台、浏览器与 Review | `packages/client/app/src/client/components/react/panels/TabsBar.tsx`、`DocumentPreview.tsx`、`BrowserAddress.tsx`、`ReviewPanel.tsx`、`ReviewTree.tsx` | `03c · 右侧工作区` |
+| 右侧标签栏、PDF 阅读台、浏览器与 Review | `packages/client/app/src/client/components/react/panels/TabsBar.tsx`、`TabFrame.tsx`、`DocumentPreview.tsx`、`BrowserAddress.tsx`、`ReviewPanel.tsx`、`ReviewTree.tsx` | `03c · 右侧工作区` |
 | 高密度金融表、五档盘口与行业热力 | `packages/plugins/watchlist/src/client/watchlist.css`、`react/View.tsx`、`react/Quote.tsx`、`react/Market.tsx` | `04 · 金融自选视图` |
 
 ---

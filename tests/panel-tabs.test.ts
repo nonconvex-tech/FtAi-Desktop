@@ -195,7 +195,7 @@ it('各种标签存下后再启动，内容、顺序、当前项和开合都不�
   panels.close(panels.current().side.map(tab => tab.id))
   expect(shape()).toMatchObject({ open: false, kinds: [] })
   for (let i = 0; i < kinds.length; i++) expect(panels.reopen()).toBe(true)
-  expect(shape().kinds.sort()).toEqual([...kinds].sort())
+  expect(shape().kinds).toEqual(kinds)
   expect(panels.reopen()).toBe(false)
 })
 

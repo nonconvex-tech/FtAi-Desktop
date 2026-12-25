@@ -43,6 +43,11 @@ export const emptyScope = (): PanelScopeState => ({
   review: null
 })
 
+const NO_TABS: readonly PanelTab[] = []
+/** 当前作用域的标签；没变时引用不变，可以直接订阅。 */
+export const currentTabs = (state: { scopes: PanelScopes; scopeKey: string | null }) =>
+  (state.scopeKey ? state.scopes.get(state.scopeKey)?.side : undefined) ?? NO_TABS
+
 /** 右栏此刻怎么显示。界面、快捷键、画中画与 MCP 都从这里判断，不各自拼。 */
 export interface PanelView {
   /** 右栏展开着。 */

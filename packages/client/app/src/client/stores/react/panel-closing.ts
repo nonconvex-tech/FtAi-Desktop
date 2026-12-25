@@ -14,6 +14,7 @@ interface FileClosePrompt {
 export type FileCloseAnswer = 'save' | 'discard' | 'cancel'
 /** 关掉的一个标签：原来的位置，和当时排在它右边的标签。 */
 interface ClosedTab {
+  id: string
   tab: SavedTab
   index: number
   rightIds: string[]
@@ -98,7 +99,7 @@ export function createPanelClosing(
       if (!saved) continue
       const side = panels.scopes().get(key)!.side.map((tab) => tab.id),
         index = side.indexOf(id)
-      closed.set(key, [...(closed.get(key) ?? []), { tab: saved, index, rightIds: side.slice(index + 1) }].slice(-CLOSED_LIMIT))
+      closed.set(key, [...(closed.get(key) ?? []), { id, tab: saved, index, rightIds: side.slice(index + 1) }].slice(-CLOSED_LIMIT))
     }
     panels.remove(ids)
   }
@@ -142,7 +143,21 @@ export function createPanelClosing(
       store.setState({ sideChats: [] })
       answer?.('cancel')
     },
-    /** 取出作用域里最近关掉的一个。 */
-    takeClosed: (key: string) => closed.get(key)?.pop()
+    /** 恢复最近关掉的一个；已经重新打开过的（文件、单例）恢复不出来，接着恢复再前一个。`before` 是它该排在哪个标签前面。 */
+    reopen(key: string) {
+      const stack = closed.get(key) ?? []
+      for (let item = stack.pop(); item; item = stack.pop()) {
+        const { id, rightIds, index } = item,
+          side = panels.scopes().get(key)?.side ?? [],
+          tab = kinds.of(item.tab.kind)?.restore?.(item.tab, key, side, false)
+        if (!tab) continue
+        // 恢复出来的标签换了 id：排在它左边、还没恢复的那些也要认得它
+        for (const other of stack) other.rightIds = other.rightIds.map((right) => (right === id ? tab.id : right))
+        // 成组关闭后数组已经缩短，先找仍在场的右邻居；直接用旧下标会把后重开的标签插错位置。
+        const others = side.filter((other) => other.id !== tab.id)
+        return { tab, before: rightIds.find((right) => others.some((other) => other.id === right)) ?? others[index]?.id }
+      }
+      return undefined
+    }
   }
 }

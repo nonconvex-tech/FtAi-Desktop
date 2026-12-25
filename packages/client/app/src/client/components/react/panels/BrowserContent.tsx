@@ -1,9 +1,8 @@
 import { BrowserControl } from "./BrowserControl";
 import { BrowserDownloads } from "./BrowserDownloads";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
-import { useShallow } from "zustand/react/shallow";
 import {
   IconArrowLeft,
   IconArrowRight,
@@ -17,6 +16,7 @@ import {
 import { useApplication } from "@/composables/react/useApplication";
 import { useShell } from "@/composables/react/useShell";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
+import { useSidePanelCreateActions } from "@/composables/react/useSidePanelCreateActions";
 import {
   resolveBrowserAddress,
   BROWSER_BLANK_URL,
@@ -38,7 +38,6 @@ import { Toolbar, ToolbarActions, ToolbarContent } from "../ui/Toolbar";
 import { Placeholder } from "../ui/Placeholder";
 import { EmptyState } from "../ui/EmptyState";
 import { ShortcutHint } from "../common/ShortcutHint";
-import { useSidePanelCreateActions } from "./TabsBar";
 
 /** 面板只持有地址编辑与查找状态；导航/Guest/工具执行仍由应用持有，标签重排不会重新挂载网页。 */
 export function BrowserContent({
@@ -53,12 +52,7 @@ export function BrowserContent({
     { t } = useCoreMessages(),
     runtime = app.browserRuntime,
     settings = app.browserSettings;
-  const tab = useStore(runtime.store, (s) => s.tabs.get(id)),
-    all = useStore(runtime.store, (s) => s.tabs),
-    panelState = useStore(
-      panels.store,
-      useShallow((s) => ({ scopeKey: s.scopeKey, scopes: s.scopes })),
-    );
+  const tab = useStore(runtime.store, (s) => s.tabs.get(id));
   const host = useRef<HTMLDivElement>(null),
     root = useRef<HTMLDivElement>(null),
     findInput = useRef<HTMLInputElement>(null),
@@ -67,23 +61,15 @@ export function BrowserContent({
   const [findOpen, setFindOpen] = useState(false),
     [query, setQuery] = useState(""),
     [hostRect, setHostRect] = useState({ top: 0, right: 0, width: 0 });
-  const tabs = useMemo<OmniboxTab[]>(
-    () =>
-      [...all.values()].flatMap((tab) => {
-        const location = panels.find(tab.id);
-        return tab.id !== id && location?.key === panelState.scopeKey
-          ? [
-              {
-                id: tab.id,
-                url: tab.url,
-                title: tab.title,
-                faviconUrl: tab.faviconUrl,
-              },
-            ]
-          : [];
-      }),
-    [all, panels, panelState.scopes, panelState.scopeKey, id],
-  );
+  /** 地址栏列候选时才取：同一个右栏里的其他网页。 */
+  const otherTabs = (): OmniboxTab[] => {
+    const key = panels.find(id)?.key;
+    return [...runtime.store.getState().tabs.values()].flatMap((tab) =>
+      tab.id !== id && panels.find(tab.id)?.key === key
+        ? [{ id: tab.id, url: tab.url, title: tab.title, faviconUrl: tab.faviconUrl }]
+        : [],
+    );
+  };
   const focusPage = () => runtime.focus(id);
   async function navigate(raw: string) {
     if (!settings || !tab) return;
@@ -276,7 +262,7 @@ export function BrowserContent({
           id={id}
           url={failed?.url || tab.url}
           visible={visible}
-          tabs={tabs}
+          tabs={otherTabs}
           handle={address}
           navigate={(raw) => void navigate(raw)}
           switchTab={(target) => {

@@ -33,7 +33,7 @@ const key = async (n: Element, key: string) => act(async () => { n.dispatchEvent
 it('地址栏 StrictMode 后仍可聚焦，鼠标悬停不改选择，方向键循环回填，Escape逐级退出', async () => {
   const f = await fixture(), handle = { current: null as BrowserAddressHandle | null }, navigate = vi.fn()
   f.guest.searchVisits.mockResolvedValue({ queries: ['hello world'], urls: [] } as never)
-  await f.render(h(BrowserAddress, { id: 'browser:test', url: 'about:blank', visible: true, tabs: [], handle, navigate, switchTab() {}, focusPage() {} }))
+  await f.render(h(BrowserAddress, { id: 'browser:test', url: 'about:blank', visible: true, tabs: () => [], handle, navigate, switchTab() {}, focusPage() {} }))
   await act(async () => handle.current!.focus(false)); expect(document.activeElement).toBe(f.el.querySelector('input'))
   const field = f.el.querySelector('input')!; await input(field, 'hel'); expect(field.getAttribute('aria-expanded')).toBe('true')
   const first = field.getAttribute('aria-activedescendant'); await key(field, 'ArrowDown'); expect(field.value).toBe('hello world'); const selected = field.getAttribute('aria-activedescendant'); expect(selected).not.toBe(first)
@@ -43,13 +43,13 @@ it('地址栏 StrictMode 后仍可聚焦，鼠标悬停不改选择，方向键�
 it('地址补全只选后缀，删除与粘贴不补全；组合确认 Enter 不导航', async () => {
   const f = await fixture(), handle = { current: null as BrowserAddressHandle | null }, navigate = vi.fn()
   f.guest.searchVisits.mockResolvedValue({ queries: [], urls: [{ url: 'https://example.com/', title: 'Example', visitCount: 30, typedCount: 20, lastVisitMs: Date.now(), frecency: 10000 }] } as never)
-  await f.render(h(BrowserAddress, { id: 'browser:test', url: 'about:blank', visible: true, tabs: [], handle, navigate, switchTab() {}, focusPage() {} }))
+  await f.render(h(BrowserAddress, { id: 'browser:test', url: 'about:blank', visible: true, tabs: () => [], handle, navigate, switchTab() {}, focusPage() {} }))
   await act(async () => handle.current!.focus(false)); const field = f.el.querySelector('input')!; await input(field, 'exa'); expect(field.value).toBe('example.com/'); expect(field.selectionStart).toBe(3)
   await key(field, 'Backspace'); expect(field.value).toBe('exa'); await input(field, 'exam', 'insertFromPaste'); expect(field.value).toBe('exam')
   await act(async () => { field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })); field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true })) }); expect(navigate).not.toHaveBeenCalled()
 })
 it('隐藏关闭候选与旧请求，原完整URL失焦后回紧凑地址', async () => {
-  const f = await fixture(), handle = { current: null as BrowserAddressHandle | null }, wait = deferred<any>(), props = { id: 'browser:test', url: 'https://example.com/path', tabs: [], handle, navigate() {}, switchTab() {}, focusPage() {} }
+  const f = await fixture(), handle = { current: null as BrowserAddressHandle | null }, wait = deferred<any>(), props = { id: 'browser:test', url: 'https://example.com/path', tabs: () => [], handle, navigate() {}, switchTab() {}, focusPage() {} }
   f.guest.searchVisits.mockReturnValue(wait.promise)
   await f.render(h(BrowserAddress, { ...props, visible: true })); await act(async () => handle.current!.focus()); const field = f.el.querySelector('input')!; expect(field.value).toBe(props.url); await input(field, 'find')
   await f.render(h(BrowserAddress, { ...props, visible: false })); await act(async () => wait.resolve({ queries: ['find'], urls: [] })); expect(document.querySelector('[data-browser-suggestions]')).toBeNull(); expect(field.value).toBe('example.com')
