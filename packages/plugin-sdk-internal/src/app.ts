@@ -116,6 +116,11 @@ export interface RowFrameProps extends HTMLAttributes<HTMLElement> {
 /** 卡片里一行的外框，高度与内边距同 `SettingsRow`。标题加控件的行用 `SettingsRow`，行首另有布局时用它。 */
 export declare const RowFrame: ComponentType<RowFrameProps>
 
+/** 卡片里并排的几格基本信息，窄窗口改为逐行；里面只放 {@link Fact}。 */
+export declare const Facts: ComponentType<{ children: ReactNode }>
+/** 一格基本信息：标签在上、值在下。值只有一行，放不下会截断，说明文字不要放在这里。 */
+export declare const Fact: ComponentType<{ label: string; children: ReactNode }>
+
 /** 这个功能的页标题旁该不该放 {@link InternalUserMark}：远程开关的受众只有内部用户，且当前是内部用户。 */
 export declare const useInternalFeatureMark: (featureId: string) => boolean
 
@@ -583,6 +588,23 @@ export interface ManagedModelRemoteShare {
   rejectedNotice(): string
 }
 
+/**
+ * 由托管模型通道接管设置 → 账户页的额度分组与使用记录：`isApplicable` 为真时替换应用自己的额度，应用不再读取它。
+ * 两个组件都按登录主体重建，换用户或公司时不必自己清空。
+ */
+export interface ManagedModelAccountQuota {
+  /** 使用记录页的标题，页头与面包屑共用（随当前界面语言返回）。 */
+  recordsTitle(): string
+  recordsDescription(): string
+  /** 账户页里的额度分组，自己画 `SettingsGroup`；`onOpenRecords` 打开使用记录页。 */
+  readonly QuotaCard: ComponentType<{ onOpenRecords(): void }>
+  /**
+   * 使用记录页的内容，只画分组：页头、返回与「刷新」由账户页给出。
+   * 点「刷新」时 `revision` 加一，保留当前筛选重新读取。
+   */
+  readonly RecordsView: ComponentType<{ revision: number }>
+}
+
 /** 旧版数据导入报告里的扩展原因分类。 */
 export type ManagedModelImportReason =
   | { readonly group: 'existing' | 'hidden' }
@@ -615,6 +637,8 @@ export interface ManagedModelExtension {
   readonly PostAuthGate?: ComponentType<ManagedModelPostAuthGateProps>
   /** 设置 → 模型页的入口行与状态详情页。 */
   readonly settings?: ManagedModelSettingsSection
+  /** 接管账户页的额度与使用记录；不提供时账户页照常显示应用自己的额度。 */
+  readonly accountQuota?: ManagedModelAccountQuota
   /** 添加远程 Linux 服务器时的凭据共享开关与结果文案。 */
   readonly remoteShare?: ManagedModelRemoteShare
   /** 旧版数据导入报告的原因归类与条目名称。 */

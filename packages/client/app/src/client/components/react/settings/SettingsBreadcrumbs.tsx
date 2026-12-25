@@ -2,6 +2,7 @@ import { useStore } from "zustand";
 import { useApplication } from "@/composables/react/useApplication";
 import { useShell } from "@/composables/react/useShell";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
+import { useManagedAccountQuota } from "@/composables/react/useManagedAccountQuota";
 import { useManagedModelExtension } from "@/lib/managed-provider-registry";
 import { parseNewProviderDetail } from "@/lib/provider-presets";
 import { isSubscriptionDetail, subscriptionDetail, useSubscriptionProviders } from "@/lib/subscription-providers";
@@ -9,6 +10,7 @@ import { resolveDataSourceDisplay } from "@/services/data-sources.service";
 import { COMPUTER_USE_SETTINGS_ID } from "@/stores/react/settings-pages";
 import { Crumb } from "../ui/Crumb";
 import { ToolbarPath } from "../ui/Toolbar";
+import { ACCOUNT_DETAILS } from "./AccountSettings";
 import { localizedText, useFeaturePlugin } from "./FeatureDetail";
 import { PERSONALIZATION_DETAILS } from "./PersonalizationSettings";
 
@@ -27,6 +29,7 @@ export function SettingsBreadcrumbs({ label, parent }: { label: string; parent?:
     { page, detail: opened } = useStore(shell.store, (place) => place.settings) ?? { page: "", detail: null },
     messages = useCoreMessages(),
     managedSettings = useManagedModelExtension()?.settings,
+    managedQuota = useManagedAccountQuota(),
     subscriptions = useSubscriptionProviders(),
     { t } = messages;
   // 插件列表与数据源都是异步读到的：订阅它们，晚到时末段标签才会补上。
@@ -37,6 +40,10 @@ export function SettingsBreadcrumbs({ label, parent }: { label: string; parent?:
   /** 子视图的名字；认不出的不显示，不把它说成别的页面。 */
   function detailLabel(id: string, detail: string): string | null {
     switch (id) {
+      case "account":
+        return detail === ACCOUNT_DETAILS.records
+          ? (managedQuota?.recordsTitle() ?? t("settings.usageRecords.title"))
+          : null;
       case "general":
         return detail === "licenses" ? t("settings.licenses.title") : null;
       case "personalization":

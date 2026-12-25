@@ -11,7 +11,7 @@ use crate::http::{
     Clients, REQUEST_TIMEOUT, invalid_request, invalid_response, login_headers, read_body,
     read_json, send, signed_out, unreachable,
 };
-use crate::types::TrackingProperties;
+use crate::types::{CreditDirection, CreditRecordsQuery, CreditSource, TrackingProperties};
 
 /// 模型网关的 OpenAI 兼容端点。
 pub const LLM_GATEWAY_PATH: &str = "/api/v1/llm";
@@ -29,6 +29,7 @@ const DESKTOP_DATA_SOURCE_MARKET_PATH: &str = "/api/v1/desktop/data-source-marke
 const DESKTOP_PACK_MARKET_PATH: &str = "/api/v1/desktop/pack-market";
 const WEB_SEARCH_PATH: &str = "/api/v1/llm/web_search";
 const AI_QUOTA_PATH: &str = "/api/v1/usage/ai-token";
+const CREDIT_RECORDS_PATH: &str = "/api/v1/usage/credits/records";
 const JOINED_COMPANIES_PATH: &str = "/api/v1/team/joined_companies";
 const FTSHARE_API_KEY_PATH: &str = "/api/v1/ft-api/key";
 const EVENT_PATH: &str = "/api/v1/event";
@@ -260,6 +261,31 @@ fn encode_uri_component(value: &str) -> String {
             }
         })
         .collect()
+}
+
+/// 额度记录请求的路径与查询串。
+fn credit_records_path(query: &CreditRecordsQuery) -> String {
+    let mut path = format!(
+        "{CREDIT_RECORDS_PATH}?p={}&page_size={}&start={}&end={}",
+        query.page,
+        query.page_size,
+        encode_uri_component(&query.start),
+        encode_uri_component(&query.end),
+    );
+    if let Some(direction) = query.direction {
+        path.push_str(match direction {
+            CreditDirection::Income => "&direction=income",
+            CreditDirection::Expense => "&direction=expense",
+        });
+    }
+    if let Some(source) = query.source {
+        path.push_str(match source {
+            CreditSource::Platform => "&source=platform",
+            CreditSource::Desktop => "&source=desktop",
+            CreditSource::ApiKey => "&source=api_key",
+        });
+    }
+    path
 }
 
 fn text(item: &Value, key: &str) -> String {
@@ -553,6 +579,25 @@ impl FtaiApi {
             .request(AI_QUOTA_PATH, Some(token), FtaiRequestInit::default())
             .await?;
         if matches!(response.status().as_u16(), 401 | 403) {
+            return Err(signed_out());
+        }
+        read_body(response).await
+    }
+
+    /// 当前登录主体的一页额度记录，原样返回（不包信封）。只有 401 按登录失效：参数不对或没有权限都不该让用户重新登录。
+    pub async fn credit_records(
+        &self,
+        token: &str,
+        query: &CreditRecordsQuery,
+    ) -> Result<Value, RemoteError> {
+        let response = self
+            .request(
+                &credit_records_path(query),
+                Some(token),
+                FtaiRequestInit::default(),
+            )
+            .await?;
+        if response.status().as_u16() == 401 {
             return Err(signed_out());
         }
         read_body(response).await

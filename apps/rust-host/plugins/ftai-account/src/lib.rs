@@ -48,9 +48,9 @@ use crate::models::{
     ORCHESTRATOR_CONFIG_KEY, configured_default_model, configured_orchestrators, route_models,
 };
 use crate::types::{
-    AccountState, DeviceEnrollment, DeviceEnrollmentStatus, DeviceSignInStart, FtaiConnection,
-    FtaiSession, FtaiUser, LegacyTokenImport, ModelsFailure, ModelsFailureCode, SignInPhase,
-    SignInStart, SignInState, TrackingProperties,
+    AccountState, CreditRecordsQuery, DeviceEnrollment, DeviceEnrollmentStatus, DeviceSignInStart,
+    FtaiConnection, FtaiSession, FtaiUser, LegacyTokenImport, ModelsFailure, ModelsFailureCode,
+    SignInPhase, SignInStart, SignInState, TrackingProperties,
 };
 
 /// 账号服务。名字沿用 0.12 的 `ctx.ftaiAccount`。
@@ -1355,6 +1355,13 @@ impl FtaiAccount {
         self.ftai_api.quota(&self.require_token()?).await
     }
 
+    /// 当前登录主体的一页额度记录，原样返回服务端的 JSON，由界面校验与展示。
+    pub async fn credit_records(&self, query: &CreditRecordsQuery) -> Result<Value, RemoteError> {
+        self.ftai_api
+            .credit_records(&self.require_token()?, query)
+            .await
+    }
+
     /// 个人与各公司主体的当前套餐，原样返回服务端的 JSON。
     pub async fn subject_plans(&self) -> Result<Value, RemoteError> {
         self.ftai_api.joined_companies(&self.require_token()?).await
@@ -1630,6 +1637,13 @@ fn register_remote(ctx: &Context, account: &Arc<FtaiAccount>) -> anyhow::Result<
         account,
         "ftaiAccount.quota",
         |account, _params: ()| { account.quota().await }
+    );
+    method!(
+        remote,
+        ctx,
+        account,
+        "ftaiAccount.creditRecords",
+        |account, params: CreditRecordsQuery| { account.credit_records(&params).await }
     );
     method!(
         remote,

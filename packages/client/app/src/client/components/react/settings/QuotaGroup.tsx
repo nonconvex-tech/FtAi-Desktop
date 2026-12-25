@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useStore } from "zustand";
-import { IconAlertCircle, IconRefresh } from "@tabler/icons-react";
+import { IconAlertCircle, IconListDetails, IconRefresh } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { cn } from "@/lib/utils";
@@ -12,7 +12,7 @@ import { Progress } from "../ui/Progress";
 import { Spinner } from "../ui/Spinner";
 
 /** 账户页的本周期额度分组；只在登录后渲染，未登录的引导由账户行负责。 */
-export function QuotaGroup() {
+export function QuotaGroup({ onOpenRecords }: { onOpenRecords(): void }) {
   const app = useApplication(),
     personal = app.personalSettings!,
     state = useStore(personal.store),
@@ -111,11 +111,17 @@ export function QuotaGroup() {
       {label}
     </Button>
   );
+  const recordsButton = (
+    <Button variant="outline" onClick={onOpenRecords}>
+      <IconListDetails />
+      {t("settings.usageRecords.title")}
+    </Button>
+  );
   return (
     <SettingsGroup
       title={t("settings.quota.current.title")}
-      // 有额度数据时把「刷新」收入卡片右上角与主指标同行，加载或错误态保留在分组头部。
-      action={!usage ? refreshButton(t("settings.quota.refresh")) : undefined}
+      // 有额度数据时把操作收入卡片右上角与主指标同行，加载或错误态保留在分组头部。
+      action={!usage && <>{recordsButton}{refreshButton(t("settings.quota.refresh"))}</>}
     >
       {/* 分支顺序：没有数据时的加载态优先，其次错误，最后数据；刷新时有数据就原地保留。 */}
       {state.quotaLoading && !usage ? (
@@ -156,7 +162,10 @@ export function QuotaGroup() {
                   </span>
                 </div>
               </div>
-              {refreshButton(t("settings.quota.refresh"))}
+              <div className="flex shrink-0 items-center gap-2">
+                {recordsButton}
+                {refreshButton(t("settings.quota.refresh"))}
+              </div>
             </div>
             <Progress
               role="meter"
