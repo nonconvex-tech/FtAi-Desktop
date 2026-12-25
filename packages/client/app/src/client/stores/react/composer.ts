@@ -154,8 +154,7 @@ export function createComposer(
     const next = new Set([...state.ignoredMcpFailures].filter(key => failed.has(key)))
     if (next.size !== state.ignoredMcpFailures.size) void persistIgnored(next)
   }
-  function startupFailures() {
-    const state = store.getState()
+  function startupFailures(state = store.getState()) {
     return state.mcpWarningsReady ? state.servers.filter(server => server.provider === undefined && server.state === 'failed' && !state.ignoredMcpFailures.has(mcpKey(server.name, server.pack))) : []
   }
   function remindMcpFailure(name: string, pack?: string) {

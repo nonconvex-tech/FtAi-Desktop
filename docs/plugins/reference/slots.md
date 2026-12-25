@@ -203,7 +203,7 @@ description: 插件前端的功能定义 FeatureDefinition：所有挂载点的�
 | 字段          | 类型                                                                                    | 说明                                                                                                          |
 | ------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | `toolbar?`    | `ComponentType<{ session: ComposerSession }>`                                           | 工具条组件。其中的文字加上 `composer-toolbar-detail` 类后，窗口变窄时会隐藏                                   |
-| `status?`     | `{ component: ComponentType<{ session: ComposerSession }>, visible(session): boolean }` | 状态行                                                                                                        |
+| `status?`     | `{ component: ComponentType<{ session: ComposerSession }>, visible(session): boolean }` | 输入框上方状态卡中的一行。`visible` 返回 `false` 时不显示，会话信息更新时应用会重新调用它                     |
 | `beforeSend?` | `(request: ComposerSendRequest, signal: AbortSignal) => Promise<'proceed' \| 'cancel'>` | 应用在发送前依次等待每个功能的钩子。钩子取消或失败时，草稿会保留；功能注销、会话归档或停止时，`signal` 被中止 |
 
 `ComposerSession` 是输入框所属的会话。右侧栏的侧聊也有自己的输入框，所以应用通过 props 和参数传入它，插件不要读取全局的当前会话。

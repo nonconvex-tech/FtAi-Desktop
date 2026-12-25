@@ -9,7 +9,7 @@ import { ShellProvider } from '@/composables/react/useShell'
 import { ChatFeatures } from '@/components/react/chat/context'
 import { ChatSummaryCard } from '@/components/react/chat/ChatSummary'
 import { SendControls } from '@/components/react/chat/SendControls'
-import { SubAgentStatusRow } from '@/components/react/chat/SubAgent'
+import { ActiveSubAgents } from '@/components/react/chat/SubAgent'
 import { TooltipProvider } from '@/components/react/ui/Tooltip'
 import { createSubAgents } from '@/stores/react/sub-agents'
 import type { ReactApplication } from '@/stores/react/application'
@@ -325,26 +325,19 @@ describe('Subagent 与后台命令现代 UI 隔离与交互', () => {
     expect(el.textContent).not.toContain('后台命令')
   })
 
-  it('SubAgentStatusRow：主会话停止后如实显示状态文案，且右侧提供一键停止所有子 Agent 图标按钮', async () => {
-    const session = { id: 'chat-bar', title: '测试', archived: false } as Session
+  it('子 Agent 状态行：主会话停止后如实显示状态文案，且右侧提供一键停止所有子 Agent 图标按钮', async () => {
+    const session = { id: 'chat-bar', title: '测试', cwd: '/repo', archived: false } as Session
     const harness = makeHarness({
       session,
+      messages: [{ id: 'm', sessionId: 'chat-bar', role: 'assistant', status: 'done', createdAt: 1, content: '', blocks: [{ type: 'subagent', sessionId: 'c1', label: '子任务 1' }] } as Message],
       background: { autoWakePaused: 'user', runningJobs: [] },
     })
-    const messages = makeMessagesScope()
 
     const el = await mount(
-      h(CoreMessagesProvider, { messages },
+      h(CoreMessagesProvider, { messages: makeMessagesScope() },
         h(ApplicationProvider, { application: harness.application },
           h(ShellProvider, { shell: harness.shell },
-            h(TooltipProvider, null,
-              h(SubAgentStatusRow, {
-                sessionId: 'chat-bar',
-                batch: [{ sessionId: 'c1', label: '子任务 1' }],
-                status: () => 'running',
-                idle: true,
-                cwd: '/repo',
-              })))))
+            h(TooltipProvider, null, h(ActiveSubAgents, { sessionId: 'chat-bar' })))))
     )
 
     expect(el.textContent).toContain('主会话已停止，结果将保留')

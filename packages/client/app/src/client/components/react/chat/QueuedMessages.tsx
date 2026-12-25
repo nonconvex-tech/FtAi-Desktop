@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useStore } from 'zustand'
+import { useShallow } from 'zustand/react/shallow'
 import { IconClock } from '@tabler/icons-react'
 import type { Message as ChatMessage } from '@/types'
 import type { QueuedMessage } from '@/lib/message-queue'
@@ -10,7 +11,7 @@ import { cn } from '@/lib/utils'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Message } from './Message'
-import { STATUS_ICON, STATUS_ROW } from './composer-status'
+import { STATUS_ICON, STATUS_ROW, STATUS_SECTION } from './StatusItem'
 
 /** 行尾操作平时不显示、仍占着位置，悬停这一行或行内有键盘焦点时出现；操作进行中一直显示。 */
 const REVEAL = 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
@@ -53,18 +54,20 @@ function useItemActions() {
  * - 停着（停止或重启后）「发送」：直接作为新的一轮发出。
  * - 「撤回」：文字回到输入框。
  */
-export function QueuedMessageList({ sessionId, items, running }: {
-  sessionId: string
-  /** 排队的消息（不含插话，插话画在对话末尾）。 */
-  items: readonly QueuedMessage[]
-  /** 宿主在运行（压缩也算）：排队的可以插话；不在运行时它们停着，可以直接发送。 */
-  running: boolean
-}) {
+export function QueuedMessages({ sessionId }: { sessionId: string }) {
   const app = useApplication(), { t } = useCoreMessages()
-  const stopping = useStore(app.chat.store, (state) => !!state.sessions.get(sessionId)?.stopping)
+  // 插话画在对话末尾（未读），不列在这里
+  const items = useStore(app.chat.store, useShallow((state) => state.sessions.get(sessionId)?.queue.items.filter((item) => !item.steering) ?? EMPTY)),
+    // 宿主在运行（压缩也算）：排队的可以插话；不在运行时它们停着，可以直接发送
+    running = useStore(app.chat.store, (state) => {
+      const session = state.sessions.get(sessionId)
+      return !!(session?.queue.running || session?.running)
+    }),
+    stopping = useStore(app.chat.store, (state) => !!state.sessions.get(sessionId)?.stopping)
   const { busy, run } = useItemActions()
+  if (!items.length) return null
   return (
-    <section className="flex min-h-0 flex-col overflow-hidden" role="region" aria-label={t('chat.composer.queue.listLabel')}>
+    <section className={STATUS_SECTION} role="region" aria-label={t('chat.composer.queue.listLabel')}>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain" role="list">
         {items.map((item) => {
           const disabled = busy.has(item.id)

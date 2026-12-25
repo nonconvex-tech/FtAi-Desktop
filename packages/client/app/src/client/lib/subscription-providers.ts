@@ -8,6 +8,8 @@ const registry = createStore<readonly SubscriptionProvider[]>(() => [])
 export const getSubscriptionProviders = registry.getState
 export const subscribeSubscriptionProviders = registry.subscribe
 export const useSubscriptionProviders = () => useStore(registry)
+/** 某家服务商的订阅扩展；它自己的状态变了不重绘，要跟着变的用 {@link useSubscriptionProviders}。 */
+export const useSubscriptionProvider = (provider: string | undefined) => useStore(registry, (items) => items.find((item) => item.provider === provider))
 
 export function registerSubscriptionProvider(extension: SubscriptionProvider): () => void {
   if (!extension.provider.trim() || registry.getState().some(item => item.provider === extension.provider)) {

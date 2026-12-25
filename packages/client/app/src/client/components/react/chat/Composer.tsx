@@ -4,7 +4,6 @@ import {
   memo,
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
   type DragEvent,
@@ -26,13 +25,14 @@ import type { Session } from '@/types'
 import { ComposerCard } from './ComposerCard'
 import { ProjectPicker } from '../sidebar/ProjectPicker'
 import { WorktreeRecovery } from '../panels/Worktrees'
-import { ComposerToolbar, type ComposerMenu, type ComposerToolbarSession } from './ComposerToolbar'
+import { ComposerToolbar } from './ComposerToolbar'
 import { DraftChips } from './DraftChips'
 import { DraftEditor, type DraftEditorHandle } from './DraftEditor'
 import { InputPopup } from './InputPopup'
 import { MentionMenu } from './MentionMenu'
 import { SlashMenu } from './SlashMenu'
-import { SendStatus, WorktreeRestoreCard } from './SendControls'
+import { SendStatus } from './SendStatus'
+import { WorktreeRestoreCard } from './WorktreeRestoreCard'
 import { InteractionOverlay } from './InteractionOverlay'
 import { McpStatusPanel } from './McpStatusPanel'
 
@@ -56,7 +56,6 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
     { workspace, composer, foundation, hostCommands } = application,
     { t } = useCoreMessages()
   const escStopArmed = useEscapeStop(application, session.id, globalKeyboardNavigation)
-  const draftGoal = useStore(workspace.drafts.store, (state) => state.drafts.get(session.id)?.draftGoal)
   const cwd = useStore(workspace.store, (state) => resolveSessionWorkspace(session, [...state.projects]).cwd)
   const focusToken = useStore(application.threads.store, (state) =>
     state.focusRequest?.sessionId === session.id ? state.focusRequest.token : null,
@@ -64,7 +63,7 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
   const editor = useRef<DraftEditorHandle>(null),
     shell = useRef<HTMLDivElement>(null),
     alive = useRef(true)
-  const [menu, setMenu] = useState<ComposerMenu>(null),
+  const [adding, setAdding] = useState(false),
     [mcp, setMcp] = useState(false),
     [drop, setDrop] = useState(false)
   // 有待审批或模型提问时交互卡片替换输入框卡片（二选一），浮层与 MCP 面板一并让位。
@@ -96,18 +95,9 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
   useEffect(() => {
     if (!remote) void composer.loadSkills(session.id, cwd)
   }, [composer, session.id, cwd, remote])
-  // 正文和 token 估算由各自的组件订阅，菜单只在实际工具栏数据变化时更新。
-  const toolbarSession = useMemo<ComposerToolbarSession>(() => ({
-    id: session.id, pending: session.pending, ephemeralKind: session.ephemeralKind,
-    selectedProviderName: session.selectedProviderName, selectedModel: session.selectedModel,
-    reasoningEffort: session.reasoningEffort, permissionMode: session.permissionMode,
-    webSearchEnabled: session.webSearchEnabled, dataSourceSelections: session.dataSourceSelections, draftGoal,
-    ...(session.device === undefined ? {} : { device: session.device }),
-    ...(session.agentPreset === undefined ? {} : { agentPreset: session.agentPreset }),
-  }), [session.id, session.pending, session.ephemeralKind, session.selectedProviderName, session.selectedModel, session.reasoningEffort, session.permissionMode, session.webSearchEnabled, session.dataSourceSelections, draftGoal, session.device, session.agentPreset])
-  const changeMenu = useCallback((value: ComposerMenu) => {
-    suggestions.close(); setMenu(value); setMcp(false)
-  }, [suggestions.close])
+  // 「+」菜单打开时状态卡让位；MCP 面板给任何一个菜单让位
+  const menuChanged = useCallback((open: boolean) => { if (open) setMcp(false) }, []),
+    addMenuChanged = useCallback((open: boolean) => { setAdding(open); menuChanged(open) }, [menuChanged])
   useEffect(() => {
     alive.current = true
     const end = () => setDrop(false)
@@ -223,7 +213,10 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
           </>
         )}
         {/* 状态条（含无模型提示等，mx-4）叠在项目栏（0.8125rem）之上，项目栏紧贴输入框，保持自上而下的语义层级与阶梯宽度。 */}
-        <SendStatus sessionId={session.id} hidden={!!suggestions.trigger || mcp || menu === 'add'} onViewMcp={openMcp} />
+        {/* 给菜单、MCP 面板和交互卡片让位时只是不显示：展开着的待办、写了一半的目标，回来时还在。 */}
+        <div className="shrink-0" hidden={interacting || !!suggestions.trigger || mcp || adding} data-send-status>
+          <SendStatus key={session.id} sessionId={session.id} onViewMcp={openMcp} />
+        </div>
         <ProjectPicker sessionId={session.id} />
         <div className="react-composer-occlusion">
           {interacting ? (
@@ -252,9 +245,9 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
                 cwd={cwd}
                 onKeyDown={keydown}
                 onPaste={paste}
-                onCaret={(caret) => suggestions.sync(menu || mcp ? null : caret)}
+                onCaret={(caret) => suggestions.sync(mcp ? null : caret)}
               />
-              <ComposerToolbar session={toolbarSession} menu={menu} setMenu={changeMenu} attach={chooseAttachments} />
+              <ComposerToolbar sessionId={session.id} attach={chooseAttachments} onAddMenu={addMenuChanged} onMenu={menuChanged} />
             </ComposerCard>
           )}
         </div>

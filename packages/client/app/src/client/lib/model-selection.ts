@@ -1,5 +1,5 @@
 import type { ProviderEntry, ProviderModel } from "@/types/provider";
-import type { PermissionMode } from "@/types";
+import type { ActiveChatReasoningEffort, PermissionMode } from "@/types";
 import { isManagedProvider } from "./managed-providers";
 
 export interface ModelSelection {
@@ -45,6 +45,15 @@ export function resolveModelSelection(
   return { providerName, model };
 }
 
+/** 可选的推理强度，从低到高，与各自的文案键。 */
+export const EFFORTS: readonly ActiveChatReasoningEffort[] = ["low", "medium", "high", "xhigh"];
+export const EFFORT_LABELS: Record<ActiveChatReasoningEffort, string> = {
+  low: "chat.composer.effortLow",
+  medium: "chat.composer.effortMedium",
+  high: "chat.composer.effortHigh",
+  xhigh: "chat.composer.effortXHigh",
+};
+
 /** 发给宿主的推理强度：只在模型支持这一档时带上，没有可选档位的模型（第三方提供方多半如此）带了宿主会拒绝。 */
 export function supportedEffort<E extends string>(model: Pick<ProviderModel, "reasoningEfforts"> | undefined, effort: E | undefined): E | undefined {
   return effort !== undefined && model?.reasoningEfforts.includes(effort) === true ? effort : undefined;
@@ -73,18 +82,8 @@ export function selectedOrchestrator(
   return provider?.models.find((model) => model.id === selection.model)?.orchestrator;
 }
 
-/**
- * Orchestrator 会话这一阶段实际在跑的模型的名字。执行模型可以是目录里不列出的，这时回退到 id；选的不是 Orchestrator 项
- * 或目录里没有它时为 undefined。
- */
-export function orchestratorModelName(
-  providers: readonly ProviderEntry[],
-  selection: ModelSelection,
-  phase: "planning" | "executing",
-): string | undefined {
-  const pair = selectedOrchestrator(providers, selection);
-  if (!pair) return undefined;
+/** Orchestrator 会话这一阶段实际在跑的模型的名字。执行模型可以是目录里不列出的，这时用它的 id。 */
+export function orchestratorModelName(provider: ProviderEntry, pair: NonNullable<ProviderModel["orchestrator"]>, phase: "planning" | "executing"): string {
   const id = phase === "executing" ? pair.executor : pair.planner;
-  const provider = findProvider(providers, selection.providerName);
-  return provider?.models.find((model) => model.id === id)?.name ?? id;
+  return provider.models.find((model) => model.id === id)?.name ?? id;
 }

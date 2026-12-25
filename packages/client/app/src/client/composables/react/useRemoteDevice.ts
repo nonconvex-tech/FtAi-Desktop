@@ -2,6 +2,7 @@ import type { RemoteDeviceState } from '@/services/remote-devices.service'
 import { REMOTE_UNSUPPORTED, remoteSupportsAttachments, type RemoteUnsupported } from '@/lib/session-location'
 import { useApplication } from './useApplication'
 import { useCoreMessages } from './useCoreMessages'
+import { useSessionValue } from './useSession'
 import { useRemoteDevicesState } from './useSessionStates'
 
 /** 远程会话所在的设备（随连接状态重渲染）；本机会话或设备已撤掉时为 undefined。 */
@@ -10,6 +11,9 @@ export function useRemoteDevice(session: { device?: string } | null | undefined)
   return useRemoteDevicesState(app, (state) =>
     session?.device === undefined ? undefined : state.devices.find((device) => device.serverId === session.device))
 }
+
+/** {@link useRemoteDevice}，按会话 id 取。 */
+export const useSessionDevice = (sessionId: string) => useRemoteDevice({ device: useSessionValue(sessionId, (session) => session.device) })
 
 /**
  * 设备显示的名字：没起名时用「未命名的设备」。和另一台设备重名时带上编号的末 4 位（「build-01 · a3f9」），
@@ -38,6 +42,17 @@ const isTwin = (device: NamedDevice, other: NamedDevice) => other.serverId !== d
 function formatDeviceName(device: NamedDevice, twin: boolean, t: Translate): string {
   const name = device.name || t('sidebar.remoteDevices.unnamed')
   return twin ? t('sidebar.remoteDevices.twinName', { device: name, id: device.serverId.slice(-4) }) : name
+}
+
+/**
+ * 改会话设置没成时的提示，默认说「未能保存」。`device` 是会话所在的远程设备：没连上时改设置送不过去，
+ * 统一说设备没响应、设置没生效。
+ */
+export function useSettingFailure(device?: string): (key?: string) => void {
+  const { foundation } = useApplication(), { t } = useCoreMessages(), remote = useRemoteDevice({ device }), name = useDeviceName(remote)
+  const offline = device !== undefined && remote?.status.kind !== 'ready'
+  return (key = 'shell.preferenceSaveFailed') =>
+    foundation.notices.showNotice('error', offline ? t('chat.composer.deviceNotResponding', { device: name }) : t(key))
 }
 
 /**

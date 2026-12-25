@@ -53,16 +53,8 @@ test("推理强度只在模型支持这一档时带上", () => {
 });
 
 test("Orchestrator 会话按阶段给出实际在跑的模型名；执行模型不在目录里时用它的 id", () => {
-  const providers = [{
-    name: "p", displayName: "P",
-    models: [
-      { id: "strong", name: "Strong", reasoningEfforts: [] },
-      { id: "orchestrator:default", name: "Orchestrator", reasoningEfforts: [], orchestrator: { planner: "strong", executor: "fast-hidden" } },
-    ],
-  }] as unknown as ProviderEntry[];
-  const selected = { providerName: "p", model: "orchestrator:default" };
-  expect(orchestratorModelName(providers, selected, "planning")).toBe("Strong");
-  expect(orchestratorModelName(providers, selected, "executing")).toBe("fast-hidden");
-  expect(orchestratorModelName(providers, { providerName: "p", model: "strong" }, "planning")).toBeUndefined();
-  expect(orchestratorModelName([], selected, "planning")).toBeUndefined();
+  const provider = { name: "p", displayName: "P", models: [{ id: "strong", name: "Strong", reasoningEfforts: [] }] } as unknown as ProviderEntry;
+  const pair = { planner: "strong", executor: "fast-hidden" };
+  expect(orchestratorModelName(provider, pair, "planning")).toBe("Strong");
+  expect(orchestratorModelName(provider, pair, "executing")).toBe("fast-hidden");
 });
