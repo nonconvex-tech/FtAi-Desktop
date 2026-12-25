@@ -68,6 +68,22 @@ export async function deleteTicket(store: Store, id: string): Promise<void> {
   await tickets.delete(id)
 }
 
+/**
+ * 助理自己结束一条没执行的建议：从页面上消失，只留一条结束记录（`reason` 是原因）给以后的评估作前情，不进「已完成」堆着。
+ * 用户刚点了执行的不动，返回 false。
+ */
+export async function retire(store: Store, id: string, now: number, reason?: string): Promise<boolean> {
+  const tickets = store.table('tickets')
+  if (!tickets.get(id)) return false
+  let suggested = false
+  await tickets.update(id, ticket => {
+    suggested = ticket.status === 'suggested'
+    return suggested ? { ...ticket, status: 'dropped', updatedAt: now, endedAt: now, ...reason ? { done: [reason] } : {} } : ticket
+  })
+  if (suggested) await deleteTicket(store, id)
+  return suggested
+}
+
 /** 关着的来源里排队的、等用户决定回看的消息一律作废：再打开时只看打开之后的，不补评。最后一个来源关掉时也一样。 */
 export async function dropClosed(store: Store): Promise<void> {
   const triggers = store.table('triggers')
@@ -121,7 +137,7 @@ export async function attach(store: Store, trigger: Trigger, ticketId: string, n
 /**
  * 待评估的事件过一遍不调模型的步骤，返回要交给主会话的一批（按时间先后）：
  * - 来源说线程就是任务（`threadIsTask`，如 GitLab 的同一 Issue 或 MR）的事件落在已开工工单的线程上时直接转过去；退回过它的工单不算。
- *   落在建议上的交给评估（由它挂回建议并重写），只有线程已结束（`ends`，如关闭或合并）时直接记为无需处理。
+ *   落在建议上的交给评估（由它挂回建议并重写），只有线程已结束（`ends`，如关闭或合并）时直接撤掉。
  *   线程上有几个工单时交给评估判断归哪个；线程已结束的例外，和每个工单都有关，全部转过去。
  * - 没评估成、还没到再试时间（`retryAt`）的这次不取；失败过的线程排在没失败过的后面，免得一个总失败的线程挡住别的。
  * 这一步对全部待评估的事件都做；剩下的按线程分组，一批只交一个线程（最多 `limit` 个）：
@@ -144,13 +160,13 @@ export async function admit(store: Store, now: number, limit = Infinity): Promis
     const onThread = trigger.threadIsTask ? tickets.filter(ticket => ticket.threads.includes(trigger.thread)) : []
     const owners = (onThread.length > 1 && !trigger.ends ? [] : onThread).filter(ticket => !trigger.rejectedBy.includes(ticket.id))
     // 落在建议上的后续消息先交给评估：评估把它挂回这条建议时一并重写开场白与打算（`applyRoute`）。
-    // 线程已结束（Issue / MR 关闭或合并）的除外：建议还没开会话，没有模型能去核实，原来的请求已经结束，直接记为无需处理（不发通知）
+    // 线程已结束（Issue / MR 关闭或合并）的除外：建议还没开会话，没有模型能去核实，原来的请求已经结束，直接撤掉（{@link retire}）
     if (owners.length && (owners[0]!.status !== 'suggested' || trigger.ends)) {
       for (const owner of owners) {
         await attach(store, trigger, owner.id, now)
         // 开了会话的工单由执行模型核实后自己交回。升级前存下、没有这两个字段的事件交给评估
         if (owner.status === 'suggested') {
-          await store.table('tickets').update(owner.id, ticket => ({ ...ticket, status: 'dropped', updatedAt: now, endedAt: now }))
+          await retire(store, owner.id, now, trigger.text)
           tickets = tickets.filter(ticket => ticket !== owner)
         }
       }
@@ -192,6 +208,8 @@ export interface RouteDecision {
   also_trigger_ids?: string[]
   /** attach：已有工单。 */
   ticket_id?: string
+  /** 挂到建议上的 attach：这条消息说明不用做了，直接结束这条建议。开了工的不认，由执行模型核实后自己交回。 */
+  close?: boolean
 }
 
 export type RouteResult = {
@@ -230,6 +248,8 @@ const newTicketId = (now: number) => `t${now.toString(36)}${Math.random().toStri
 export async function applyRoute(store: Store, settings: Settings, batch: ReadonlySet<string>, given: RouteDecision[], now: number, repos: readonly { path: string }[] = settings.repos): Promise<RouteResult[]> {
   const triggers = store.table('triggers'), tickets = store.table('tickets')
   const results: RouteResult[] = []
+  // 不用做了的建议：等这次的去向都记下再结束，同一条消息可能还有别的事
+  const closing = new Map<string, string>()
   // 模型拆分时会漏填 trigger_id：批里只有一条消息时就是它，否则按空的拒绝。结果里带 undefined 会让整次调用报错，模型看不出要改什么
   const only = batch.size === 1 ? [...batch][0]! : ''
   const decisions = given.map(item => ({ ...item, trigger_id: item.trigger_id || only }))
@@ -275,6 +295,7 @@ export async function applyRoute(store: Store, settings: Settings, batch: Readon
       if (suggestion || priority) {
         await tickets.update(ticket.id, current => ({ ...current, ...suggestion ? { judgment: suggestion } : {}, ...steps ? { steps } : {}, ...title ? { title } : {}, ...priority ? { priority } : {} }))
       }
+      if (suggestion && decision.close) closing.set(ticket.id, suggestion)
       results.push({ ...head, ticket_id: ticket.id })
       continue
     }
@@ -305,6 +326,14 @@ export async function applyRoute(store: Store, settings: Settings, batch: Readon
       await triggers.put(member.id, { ...member, status: 'routed', ticketIds: [...ticketsOf(member), id], ticketId: null })
     }
     results.push({ ...head, ticket_id: id })
+  }
+  for (const [id, reason] of closing) await retire(store, id, now, reason)
+  // 同一条消息里有被拒的去向时还要能重发：结束建议把它记成了无需处理，改回评估中
+  if (closing.size) {
+    for (const { trigger_id, refused } of results) {
+      const trigger = refused ? triggers.get(trigger_id) : undefined
+      if (trigger?.status === 'ignored' && decisions.some(item => item.trigger_id === trigger_id && closing.has(item.ticket_id ?? ''))) await triggers.put(trigger_id, { ...trigger, status: 'evaluating' })
+    }
   }
   return results
 }

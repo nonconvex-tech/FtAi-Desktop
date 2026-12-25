@@ -11,7 +11,7 @@ const json = (value: unknown) => [{ type: 'text' as const, text: JSON.stringify(
 export function routeTool(route: (decisions: RouteDecision[]) => Promise<RouteResult[]>): ToolDefinition {
   return defineTool({
     name: 'superagent_route',
-    description: 'Record where each candidate of the current batch goes, all in one call. Usually one decision per trigger_id; a message that holds several separate jobs gets one decision for each, at most 3, with the same trigger_id. kind ignore needs only a reason and stands alone for its message. kind attach adds the candidate to an open ticket (ticket_id); for a suggestion, also give its rewritten summary and steps. kind accept opens a new ticket: give title, summary, steps, uses, repo when the work involves code in a listed repository, and also_trigger_ids for other candidates about the same work, and priority. Each decision is answered on its own; a refused one leaves the others recorded, so fix and resend only the refused ones. The user decides on a new ticket from its title, summary and steps alone, before any work starts.',
+    description: 'Record where each candidate of the current batch goes, all in one call. Usually one decision per trigger_id; a message that holds several separate jobs gets one decision for each, at most 3, with the same trigger_id. kind ignore needs only a reason and stands alone for its message. kind attach adds the candidate to an open ticket (ticket_id); for a suggestion, also give its rewritten summary and steps, or set close when it is not needed any more. kind accept opens a new ticket: give title, summary, steps, uses, repo when the work involves code in a listed repository, and also_trigger_ids for other candidates about the same work, and priority. Each decision is answered on its own; a refused one leaves the others recorded, so fix and resend only the refused ones. The user decides on a new ticket from its title, summary and steps alone, before any work starts.',
     parameters: {
       decisions: {
         type: 'array', required: true,
@@ -29,6 +29,7 @@ export function routeTool(route: (decisions: RouteDecision[]) => Promise<RouteRe
             uses: { type: 'string', description: 'accept: what on this computer the work is done with, in a few words: a listed repository or project, or what the source itself provides. If nothing, ignore the candidate instead.' },
             also_trigger_ids: { type: 'array', items: { type: 'string' }, description: 'accept: other candidates of this batch about the same work.' },
             ticket_id: { type: 'string', description: 'attach: the open ticket.' },
+            close: { type: 'boolean', description: 'attach to a suggestion: true when the candidate means it is not needed any more. It then ends without asking the user; summary says why.' },
           },
         },
       },
@@ -97,7 +98,7 @@ export const logLine = (raw: unknown): string | null => shortList(typeof raw ===
 export function reportTool(report: (input: ReportInput) => Promise<void>): ToolDefinition {
   return defineTool({
     name: 'superagent_report',
-    description: 'Record this ticket\'s state. ready: your work waits for the user: a reply draft to send, a conclusion, or commits to apply. question: one concrete question to the user blocks you. blocked: something stops you, outside your reach or an error; say what in your reply. dropped: the goal no longer applies, checked, the user told you in this conversation to drop it, or there is nothing for the user or for you to do on this computer. done: the ticket\'s goal is met, checked against the code or the Issue, merge request or pull request, by you or anyone else; a draft or conclusion the user still has to act on is ready, not done. dropped and done end the ticket. Call it once at the end of the turn, then end the turn with your reply to the user. The user reads that reply; this tool records only the state.',
+    description: 'Record this ticket\'s state. ready: your work waits for the user: a reply draft to send, a conclusion, or commits to apply. question: one concrete question to the user blocks you. blocked: something stops you, outside your reach or an error; say what in your reply. dropped: the goal no longer applies, checked, the user told you to drop it, here or in an event of kind own, or there is nothing for the user or for you to do on this computer. done: the ticket\'s goal is met, checked against the code or the Issue, merge request or pull request, by you or anyone else; a draft or conclusion the user still has to act on is ready, not done. dropped and done end the ticket. Call it once at the end of the turn, then end the turn with your reply to the user. The user reads that reply; this tool records only the state.',
     parameters: {
       state: { type: 'string', enum: ['ready', 'question', 'blocked', 'dropped', 'done'], required: true },
       options: { type: 'array', items: { type: 'string' }, description: 'ready, question and blocked: up to 3 short replies the user can pick, the one you recommend first, one that ends the ticket last. The page shows them under your reply and sends the picked one as the user\'s message; do not also list them in the reply.' },
@@ -130,6 +131,30 @@ export function revisitTool(pick: (ticketId: string, reason: string) => void): T
       return { picked: args.ticket_id }
     },
   })
+}
+
+export function commitTools(read: (commit: string) => Promise<string>, solved: (ticketId: string, commit: string, reason: string) => void): ToolDefinition[] {
+  const commit = { type: 'string', required: true, description: 'The hash of one of the commits listed.' } as const
+  return [defineTool({
+    name: 'superagent_commit_read',
+    description: 'Read what one listed commit changed. At most three different commits, so read only those that could settle a ticket.',
+    parameters: { commit },
+    output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+    execute: async args => await read(args.commit),
+  }), defineTool({
+    name: 'superagent_solved',
+    description: 'Record that a commit you have read already does what a ticket asks for. A suggestion then ends; any other ticket is checked once more in its own conversation. Call it once per ticket, for at most three tickets; do not call it when you are not sure.',
+    parameters: {
+      ticket_id: { type: 'string', required: true, description: 'One of the tickets listed.' },
+      commit,
+      reason: { type: 'string', required: true, description: 'One sentence: how the change does what the ticket asks for.' },
+    },
+    output: { schema: { type: 'json' }, render: (_args, value) => json(value) },
+    execute: async args => {
+      solved(args.ticket_id, args.commit, args.reason)
+      return { recorded: args.ticket_id }
+    },
+  })]
 }
 
 export function switchBaseTool(switchBase: (base: string) => Promise<{ base: string; head: string }>): ToolDefinition {

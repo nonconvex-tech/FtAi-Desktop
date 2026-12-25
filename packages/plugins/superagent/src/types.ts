@@ -120,7 +120,7 @@ export interface Trigger {
 
 /**
  * 工单状态。分组：建议 = `suggested`；进行中 = `queued`、`running`；待我处理 = `waiting`（要我回答）、`ready`、`blocked`（卡住了：
- * 受阻、出错）；已结束 = `done`（执行模型核实目标已达成，不论谁做的）、`dropped`（无需处理：核实目标已不需要、用户在会话里说不做了，或建议的 Issue / MR 已关闭或合并）、`dismissed`（已终止：
+ * 受阻、出错）；已结束 = `done`（执行模型核实目标已达成，不论谁做的）、`dropped`（无需处理：核实目标已不需要或用户说不做了；助理自己结束的建议不留工单，见 `retire`）、`dismissed`（已终止：
  * 忽略建议或页面上终止）。已结束的都归档，用户可以在页面上恢复（`Executor.restore`）。
  * 分组表宿主一半在 `routing.ts`（`ENDED`），界面一半在 `client/react/runtime.ts`（`GROUP`）。
  * 旧版本的 `failed`、`stopped` 在启动时改成 `blocked`（`Executor.resumeAll`）。
@@ -171,6 +171,8 @@ export interface Ticket {
   sessionId: string | null
   /** 工单的 worktree。`base` 是起点（默认分支，或执行时模型换的），`head` 是起点那一刻的提交，用来判断开工了没有；旧记录没有这两项。 */
   worktree: { path: string; branch: string; base?: string; head?: string } | null
+  /** 上次按用户的要求推送或写托管平台的时间：读到本人的评论时据此认出是助理代发的。 */
+  publishedAt?: number
   /** 结束后又被用户恢复过：之后当普通对话，只由用户的话推动，不再转来新消息、不自己回头推进，在用户的项目目录里干活。 */
   restored?: boolean
   /** 用户看过提示、确认结束时连没应用的改动一起删。恢复时清掉。 */
@@ -184,7 +186,7 @@ export interface Ticket {
 }
 
 /**
- * 结束记录：工单按已结束保留期删除时另存的一行，只给评估与开工说明当前情（最近结束的相关工单），页面不显示、不能恢复。
+ * 结束记录：工单按已结束保留期删除、或助理自己结束一条建议时另存的一行，只给评估与开工说明当前情（最近结束的相关工单），页面不显示、不能恢复。
  * 不存对话与消息原文。
  */
 export interface EndedRecord {

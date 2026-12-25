@@ -123,6 +123,7 @@ export class Superagent extends TypertRemoteService {
     this.revisitor = this.store.then(store => new Revisitor(ctx, store, {
       revisit: async (id, reason) => (await this.executor).revisit(id, reason),
       full: async () => (await this.executor).full,
+      changed: () => this.changed(),
     }))
     // 启动时续上开着的工单、接着评估上次留下的候选
     void this.executor.then(executor => executor.resumeAll(), (error: unknown) => ctx.logger.warn(`superagent: resume failed: ${String(error)}`))

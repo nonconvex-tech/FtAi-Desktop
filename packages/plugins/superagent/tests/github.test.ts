@@ -71,7 +71,7 @@ describe('GitHub', () => {
     expect(headers.at(-1)!['if-modified-since']).toBe('Tue, 17 Nov 2026 03:00:00 GMT')
   })
 
-  it('工单线程：没更新的不读评论；合并标结束；自己的评论不成事件', async () => {
+  it('工单线程：没更新的不读评论；合并标结束；自己的评论标为本人', async () => {
     const calls: string[] = []
     const fetch: Fetch = url => {
       const path = url.replace('https://api.github.com', '')
@@ -87,10 +87,11 @@ describe('GitHub', () => {
     const client = new GithubClient('github.com', 't', fetch)
     const read = await client.threadNotes(['git:github.com:ft/app#5', 'git:github.com:ft/app!7', 'git:gitlab.com:ft/app#1'], me, since)
     expect(read.events.map(event => [event.id, event.kind, event.ends])).toEqual([
+      ['git:github.com:comment:1', 'own', undefined],
       ['git:github.com:comment:2', 'comment', undefined],
       [`git:github.com:state:ft/app#7:${Date.parse(at(4))}`, 'state', true],
     ])
-    expect(read.events[1]).toMatchObject({ text: 'merged', author: 'li' })
+    expect(read.events[2]).toMatchObject({ text: 'merged', author: 'li' })
     expect(read.latest).toBe(Date.parse(at(4)))
     expect(calls.filter(path => path.startsWith('/repos/ft/app/issues/5/'))).toEqual([])
   })

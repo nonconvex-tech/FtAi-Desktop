@@ -153,7 +153,7 @@ export class GithubClient implements HostClient {
   }
 
   /**
-   * 进行中工单关联的 Issue、PR（线程键）在 `since` 之后别人的新评论，与关闭、合并。先读 Issue 本身：`updated_at` 没过 `since` 的不再读评论。
+   * 进行中工单关联的 Issue、PR（线程键）在 `since` 之后的新评论（我自己写的 `kind` 是 `own`），与关闭、合并。先读 Issue 本身：`updated_at` 没过 `since` 的不再读评论。
    * 事件 id 与 {@link events} 相同，两路读到同一条评论时按 id 去重。不是这个地址的线程跳过。`latest` 取读到的 `updated_at` 里最新的。
    * ponytail: 每轮最多 20 个线程（调用方按优先顺序给）、每种评论取 100 条；不记「重新打开」与「被提交提到」，要补再读 issue events
    */
@@ -168,7 +168,7 @@ export class GithubClient implements HostClient {
         latest = Math.max(latest ?? 0, Date.parse(issue.updated_at))
         const title = `${project} ${mr ? '!' : '#'}${iid} ${issue.title}`
         for (const comment of await this.comments(project, mr, iid, since, signal)) {
-          if (comment.author?.login !== me.username) out.push(commentEvent(this.host, project, mr, iid, title, comment, 'comment'))
+          out.push(commentEvent(this.host, project, mr, iid, title, comment, comment.author?.login === me.username ? 'own' : 'comment'))
         }
         // 关闭与合并我自己操作的也留：工单是否已经做完由执行模型据此去核实
         const merged = issue.pull_request?.merged_at

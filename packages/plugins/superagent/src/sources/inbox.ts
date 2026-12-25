@@ -5,7 +5,7 @@
  *   （{@link subSourceFeed}），名字与开关各自独立。子文件夹里的 `source.json` 给名字，可选给一条取消息的命令与间隔。
  *
  * - 一行一个 JSON 对象：必填 `id`、`text`，可选 `thread`、`author`、`title`、`url`（只认 http(s)）、`at`（毫秒或 ISO 时间）、
- *   `priority`（`high` / `low`，默认 `high`）。不给 `thread` 时每条自成一串；同一串的后续消息照常交给评估，不按规则直接转给工单。
+ *   `priority`（`high` / `low`，默认 `high`）、`own`（`true` 是用户本人写的，`kind` 记为 `own`）。不给 `thread` 时每条自成一串；同一串的后续消息照常交给评估，不按规则直接转给工单。
  * - 读完的文件移进 `done/`（文件名前加移入的时间），保留 7 天。按 `id` 去重：同一个文件再放一次不会重复处理。
  * - 正文超过 2000 字留开头和结尾（{@link excerpt}），其余文字字段 200 字；超过 1 MB 的文件不读（留在原处，只记一次日志）；坏行跳过，只在日志里记文件与行号。
  * - 2 秒内改过的文件这一轮不读，免得读到写了一半的文件；目录有变化时等 2.5 秒再读一轮（`watchInbox`），另有每分钟一轮兜底。
@@ -46,7 +46,8 @@ export function inboxEvent(value: unknown): FeedEvent | null {
     ...field('thread'), ...field('author'), ...field('title'),
     ...typeof line.url === 'string' && /^https?:\/\//i.test(line.url) && line.url.length <= URL_MAX ? { url: line.url } : {},
     ...Number.isFinite(at) ? { at } : {},
-    ...line.priority === 'low' ? { priority: 'low' as const } : {},
+    ...line.priority === 'low' || line.own === true ? { priority: 'low' as const } : {},
+    ...line.own === true ? { kind: 'own' } : {},
   }
 }
 

@@ -25,6 +25,9 @@ export const ANY_HOST = '*'
 
 /** 每轮往回多读这么久：同一轮的几路请求有先后，中间来的消息只靠上一轮的最新时间会漏。读重的按事件 id 去重。 */
 const OVERLAP_MS = 60_000
+/** 助理按用户要求写托管平台时，放行前后这段时间里本人的评论算它代发的：审批要等一会儿，两边的时钟也有差。 */
+const PUBLISH_BEFORE_MS = 60_000
+const PUBLISH_AFTER_MS = 5 * 60_000
 
 /** 一个托管地址的令牌与账号：`source` 是令牌从哪来（自己存的或本机命令行工具的）；`cliLogin` 见 {@link GitHostView.cliLogin}。 */
 type HostAuth = { client: HostClient; user: HostUser; source: 'token' | 'cli'; cliLogin: boolean } | { error: HostError['code'] | 'no-token' }
@@ -119,13 +122,17 @@ export class GitFeed implements MessageFeed<GitCursor> {
       try {
         const since = Math.max(current.since - OVERLAP_MS, now - CATCH_UP_MS)
         const mine = await auth.client.events(projects, auth.user, since, signal)
-        // 进行中工单所在的线程：别人的 Issue 上不 @我 的后续评论只能这样读到；最近动过的工单先读（每轮有上限）。
+        // 进行中工单所在的线程：别人的 Issue 上不 @我 的后续评论、用户自己写的评论只能这样读到；最近动过的工单先读（每轮有上限）。
         // 与上一路重叠的不排除，同一条评论按事件 id 去重；落在工单线程上的事件由评估前的准入直接转给工单
         const projectSet = new Set(projects.map(project => project.toLowerCase()))
-        const threads = liveTickets(store).sort((a, b) => b.updatedAt - a.updatedAt).flatMap(ticket => ticket.threads)
+        const live = liveTickets(store)
+        const threads = live.sort((a, b) => b.updatedAt - a.updatedAt).flatMap(ticket => ticket.threads)
           .filter(thread => { const parsed = parseThread(thread); return parsed?.host === host && projectSet.has(parsed.project.toLowerCase()) })
         const ticketNotes = await auth.client.threadNotes([...new Set(threads)], auth.user, since, signal)
-        events.push(...mine.events, ...ticketNotes.events)
+        // 助理代发的评论也是用户的账号：不当成用户说的话
+        const posted = (event: FeedEvent) => event.kind === 'own' && live.some(({ threads: on, publishedAt }) => publishedAt !== undefined
+          && on.includes(event.thread!) && event.at! >= publishedAt - PUBLISH_BEFORE_MS && event.at! <= publishedAt + PUBLISH_AFTER_MS)
+        events.push(...mine.events, ...ticketNotes.events.filter(event => !posted(event)))
         // 临时出错会自己恢复，用户也处理不了：不在页面上提示，只记日志
         const failed = new Set([...mine.failed ?? [], ...ticketNotes.failed ?? []])
         if (failed.size) this.home.logger.warn(`superagent: git poll ${host} could not read ${[...failed].join(', ')}, will retry`)

@@ -52,7 +52,7 @@ describe('本地准入', () => {
     expect(store.table('tickets').get('t1')!.inbox).toEqual(['g1'])
   })
 
-  it('建议的 Issue / MR 关闭或合并时记为无需处理；开着会话的工单只转进去，重新打开不结束建议', async () => {
+  it('建议的 Issue / MR 关闭或合并时直接撤掉，只留结束记录；开着会话的工单只转进去，重新打开不结束建议', async () => {
     const store = memoryStore()
     const state = (id: string, thread: string, text: string) => trigger(id, { source: 'git', threadIsTask: true, thread, kind: 'state', text, ...text === 'reopened' ? {} : { ends: true } })
     await seed(store, [
@@ -68,7 +68,8 @@ describe('本地准入', () => {
     ])
     await admit(store, 5)
     const tickets = store.table('tickets')
-    expect(tickets.get('t1')).toMatchObject({ status: 'dropped', endedAt: 5, inbox: ['s1'] })
+    expect(tickets.get('t1')).toBeUndefined()
+    expect(recentEnded(store, 6, () => true)).toMatchObject([{ id: 't1', status: 'dropped', endedAt: 5, done: ['closed via merge request !3'] }])
     expect(tickets.get('t2')).toMatchObject({ status: 'ready', endedAt: null, inbox: ['s2'] })
     expect(tickets.get('t3')!.status).toBe('suggested')
     expect(tickets.get('t4')!.status).toBe('suggested')
@@ -110,16 +111,16 @@ describe('本地准入', () => {
 })
 
 describe('同一线程有几个工单', () => {
-  it('后续讨论交给评估判断归哪个；线程结束时每个都转到，建议直接记为无需处理', async () => {
+  it('后续讨论交给评估判断归哪个；线程结束时转进开了工的，建议直接撤掉', async () => {
     const store = memoryStore()
     const git = (id: string, extra: Partial<Trigger> = {}) => trigger(id, { source: 'git', threadIsTask: true, thread: 'git:h:p#1', ...extra })
     await seed(store, [git('n1')], [ticket('t1', { threads: ['git:h:p#1'] }), ticket('t2', { status: 'suggested', threads: ['git:h:p#1'] })])
     expect((await admit(store, 5)).map(item => item.id)).toEqual(['n1'])
     await store.table('triggers').put('s1', git('s1', { ends: true, at: 2 }))
     await admit(store, 6)
-    expect(store.table('triggers').get('s1')).toMatchObject({ status: 'routed', ticketIds: ['t1', 't2'] })
+    expect(store.table('triggers').get('s1')).toMatchObject({ status: 'routed', ticketIds: ['t1'] })
     expect(store.table('tickets').get('t1')).toMatchObject({ status: 'running', inbox: ['s1'] })
-    expect(store.table('tickets').get('t2')!.status).toBe('dropped')
+    expect(store.table('tickets').get('t2')).toBeUndefined()
   })
 })
 
@@ -281,6 +282,31 @@ describe('记录去向', () => {
     expect(results.every(result => result.refused && !result.ticket_id)).toBe(true)
     expect(['a', 'b'].map(id => store.table('triggers').get(id)!.status)).toEqual(['discarded', 'discarded'])
     expect(store.table('tickets').get('t1')!.inbox).toEqual([])
+  })
+
+  it('不用做了的建议直接撤掉，留结束记录，消息不再重来；开了工的不由评估结束，消息照常转进去', async () => {
+    const store = memoryStore()
+    await seed(store, [trigger('a', { status: 'evaluating' }), trigger('b', { status: 'evaluating' })], [ticket('s1', { status: 'suggested' }), ticket('t1', { status: 'ready' })])
+    await applyRoute(store, ON, batch('a', 'b'), [
+      { trigger_id: 'a', kind: 'attach', reason: 'r', ticket_id: 's1', summary: '用户已自己回复', close: true },
+      { trigger_id: 'b', kind: 'attach', reason: 'r', ticket_id: 't1', summary: 'x', close: true },
+    ], 6)
+    expect(store.table('tickets').get('s1')).toBeUndefined()
+    expect(store.table('triggers').get('a')!.status).toBe('ignored')
+    expect(recentEnded(store, 7, () => true)).toMatchObject([{ id: 's1', status: 'dropped', endedAt: 6, done: ['用户已自己回复'] }])
+    expect(store.table('tickets').get('t1')).toMatchObject({ status: 'ready', endedAt: null, inbox: ['b'] })
+  })
+
+  it('一条消息撤掉一条建议、又新开一件：新开的照常记下', async () => {
+    const store = memoryStore()
+    await seed(store, [trigger('a', { status: 'evaluating' })], [ticket('s1', { status: 'suggested' })])
+    await applyRoute(store, ON, batch('a'), [
+      { trigger_id: 'a', kind: 'attach', reason: 'r', ticket_id: 's1', summary: '不做了', close: true },
+      { trigger_id: 'a', kind: 'accept', reason: 'r', title: '改做 B', uses: 'message' },
+    ], 6)
+    const [opened] = [...store.table('tickets').entries()].map(([, item]) => item)
+    expect(opened).toMatchObject({ title: '改做 B' })
+    expect(store.table('triggers').get('a')).toMatchObject({ status: 'routed', ticketIds: [opened!.id] })
   })
 
   it('转进建议要连同重写的说明与步骤一起给，否则拒绝；开工单记下说明与 1–3 步', async () => {

@@ -7,17 +7,18 @@
  * - 没有等着用户的工单、用户也没在工单里说过话时不调模型。
  * - 评估读的是不可信的事件，不能写记忆；这里能写，所以每次新开会话，只给工单的经过与用户的原话（起因的正文不给），工具只有挑工单与读写记忆。
  *   记忆只准写账号级：评估看不到各仓库自己的记忆，项目的习惯写明是哪个项目。
+ * - 同时看用户自己有没有已经提交了解决办法（{@link Revisitor.settled}）：没执行的建议也看，也至少隔 4 小时，没有新提交时不调模型。
  * - 「回看」（`lookback`）是另一件事：补读最近 24 小时的来源。
  */
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Context } from 'cordis'
 import { createUserMessage, type SessionEvent } from '@ftai/plugin-sdk/host'
 import { agentOptions, modelOf } from './models.ts'
-import { revisitInput, revisitPrompt, type TicketStory } from './prompts.ts'
-import { headMovedAt } from './git.ts'
-import { byPriority, isLive } from './routing.ts'
-import { patchState, state, type Store } from './store.ts'
-import { revisitTool } from './tools.ts'
+import { COMMITS_PROMPT, commitsInput, revisitInput, revisitPrompt, type TicketStory } from './prompts.ts'
+import { commitDiff, headMovedAt, newCommits, type LocalCommit } from './git.ts'
+import { byPriority, isLive, retire } from './routing.ts'
+import { patchState, state, type State, type Store } from './store.ts'
+import { commitTools, revisitTool } from './tools.ts'
 import type { Ticket } from './types.ts'
 import { isRunning } from './feed-on.ts'
 
@@ -30,6 +31,10 @@ const QUIET_LIMIT = 2
 const ENDED_LIMIT = 20
 const LINES_LIMIT = 12
 const LINE_CHARS = 400
+/** 一次最多看几个新提交，一个提交的改动最多给模型多少字。 */
+const COMMIT_LIMIT = 20
+const DIFF_CHARS = 8000
+const COMMIT_TOOLS = ['superagent_commit_read', 'superagent_solved']
 const TOOLS = ['superagent_revisit', 'memory_read', 'memory_write']
 
 const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString()
@@ -78,6 +83,8 @@ export interface RevisitorDeps {
   revisit(ticketId: string, reason: string): Promise<void>
   /** 执行位置都占满了：这时不看，也不算看过，下次切回应用再看。 */
   full(): Promise<boolean>
+  /** 工单变了：推给页面。 */
+  changed(): void
 }
 
 export class Revisitor {
@@ -88,15 +95,17 @@ export class Revisitor {
 
   dispose(): void { this.stop.abort() }
 
-  /** 用户切回应用时调用；4 小时内看过、正在看、来源全关着、执行位置占满时什么也不做。 */
+  /** 用户切回应用时调用：先看新提交有没有解决开着的工单，再回头看。两件事各自 4 小时内看过的不再看；正在看、来源全关着、执行位置占满时什么也不做。 */
   async run(now = Date.now()): Promise<void> {
-    const { revisitedAt } = state(this.store)
-    if (this.running || this.stop.signal.aborted || !isRunning(state(this.store)) || (revisitedAt !== null && now - revisitedAt < INTERVAL_MS)) return
+    const { revisitedAt, commitCheck } = state(this.store)
+    const due = (at: number | null | undefined) => at == null || now - at >= INTERVAL_MS
+    if (this.running || this.stop.signal.aborted || !isRunning(state(this.store)) || (!due(revisitedAt) && !due(commitCheck?.at))) return
     this.running = true
     try {
       if (await this.deps.full()) return
       // 一张一张来：回头看只占 1 个执行位置
-      for (const { id, reason } of await this.look(now)) if (!this.stop.signal.aborted) await this.deps.revisit(id, reason)
+      if (due(commitCheck?.at)) for (const { id, reason } of await this.settled(now)) if (!this.stop.signal.aborted) await this.deps.revisit(id, reason)
+      if (due(revisitedAt)) for (const { id, reason } of await this.look(now)) if (!this.stop.signal.aborted) await this.deps.revisit(id, reason)
     } catch (error) {
       // 会话起不来（如没登录、模型清单还在加载）：没记下时间，下次切回来再试
       this.home.logger.warn(`superagent: revisit failed: ${String(error)}`)
@@ -140,35 +149,88 @@ export class Revisitor {
     if (!open.length && !ended.some(story => story.lines.some(line => line.who === 'user'))) return []
     const offered = new Set(open.map(story => story.ticket.id))
     const picked = new Map<string, string>()
+    const finished = await this.ask(agentCtx => {
+      agentCtx.tools.register(revisitTool((id, reason) => {
+        if (!offered.has(id)) throw new Error('ticket_id is not one of the open tickets listed')
+        if (!picked.has(id) && picked.size >= PICK_LIMIT) throw new Error(`at most ${PICK_LIMIT} tickets per look back`)
+        picked.set(id, reason)
+      }))
+      agentCtx.tools.restrict({ allow: TOOLS })
+      agentCtx.tools.guard(execution => execution.name === 'memory_write' && (execution.arguments as { scope?: string } | null)?.scope !== 'account'
+        ? 'Use scope account here; name the project in the memory when it is about one project.' : undefined, { failClosed: true })
+      agentCtx.systemPrompt.section({ name: 'superagent-revisit', order: 900, text: async () => revisitPrompt(await agentCtx.tools.get('memory_write') !== undefined) })
+    }, revisitInput(open, ended, now), { revisitedAt: now })
+    return finished ? due.flatMap(({ id }) => picked.has(id) ? [{ id, reason: picked.get(id)! }] : []) : []
+  }
+
+  /**
+   * 用户自己提交了的：没有新提交时不调模型；有时交给一个轻量会话，先凭标题与文件名粗看，对得上的才读那个提交的改动。
+   * 解决了的建议直接结束；开了工的返回给调用方，由它自己的会话核实那个提交后报完成。
+   */
+  private async settled(now: number): Promise<{ id: string; reason: string }[]> {
+    const open = [...this.store.table('tickets').entries()].map(([, ticket]) => ticket).filter(ticket => ticket.repo && (ticket.status === 'suggested' || canRevisit(ticket)))
+    const check = state(this.store).commitCheck
+    const tips = { ...check?.tips }, found = new Map<string, { repo: string; commit: LocalCommit }>()
+    for (const repo of new Set(open.map(ticket => ticket.repo!))) {
+      const since = Math.min(...open.filter(ticket => ticket.repo === repo).map(ticket => ticket.createdAt))
+      const result = await newCommits(repo, since, tips[repo] ?? [], COMMIT_LIMIT).catch((error: unknown) => { this.home.logger.warn(`superagent: read commits of ${repo} failed: ${String(error)}`); return null })
+      if (!result) continue
+      tips[repo] = result.tips
+      for (const commit of result.commits) found.set(commit.hash, { repo, commit })
+    }
+    const commits = [...found.values()].sort((a, b) => b.commit.at - a.commit.at).slice(0, COMMIT_LIMIT)
+    if (!commits.length) return []
+    const repos = new Set(commits.map(item => item.repo)), offered = new Map(open.filter(ticket => repos.has(ticket.repo!)).map(ticket => [ticket.id, ticket]))
+    const known = (hash: string) => {
+      const item = commits.find(({ commit }) => hash.length >= 7 && commit.hash.startsWith(hash))
+      if (!item) throw new Error('commit is not one of the commits listed')
+      return item
+    }
+    const read = new Set<string>(), solved = new Map<string, { commit: LocalCommit; reason: string }>()
+    const finished = await this.ask(agentCtx => {
+      for (const tool of commitTools(async hash => {
+        const { commit } = known(hash)
+        if (!read.has(commit.hash) && read.size >= PICK_LIMIT) throw new Error(`at most ${PICK_LIMIT} commits`)
+        read.add(commit.hash)
+        return await commitDiff(commit.dir, commit.hash, DIFF_CHARS)
+      }, (id, hash, reason) => {
+        const ticket = offered.get(id), { repo, commit } = known(hash)
+        if (!ticket || ticket.repo !== repo) throw new Error('ticket_id is not an open ticket of that repository')
+        if (!read.has(commit.hash)) throw new Error('read the commit first')
+        // 提交时间只到秒
+        if (commit.at + 1000 <= ticket.createdAt) throw new Error('that commit is older than the ticket')
+        if (!solved.has(id) && solved.size >= PICK_LIMIT) throw new Error(`at most ${PICK_LIMIT} tickets`)
+        solved.set(id, { commit, reason })
+      })) agentCtx.tools.register(tool)
+      agentCtx.tools.restrict({ allow: COMMIT_TOOLS })
+      agentCtx.systemPrompt.section({ name: 'superagent-commits', order: 900, text: () => COMMITS_PROMPT })
+    }, commitsInput([...offered.values()], commits.map(item => item.commit)), { commitCheck: { at: now, tips: check?.tips ?? {} } })
+    // 没看完的提交下次再看：这时才记下看到了哪里
+    if (!finished) return []
+    await patchState(this.store, { commitCheck: { at: now, tips } })
+    const started: { id: string; reason: string }[] = []
+    for (const [id, { commit, reason }] of solved) {
+      if (offered.get(id)!.status === 'suggested') await retire(this.store, id, now, `${commit.hash.slice(0, 8)} ${commit.subject}: ${reason}`)
+      else started.push({ id, reason: `commit ${commit.hash} in ${commit.dir}, which is not yours, seems to do this work already: ${reason} Check that commit first; if it does, report done with it as fixed_by.` })
+    }
+    this.deps.changed()
+    return started
+  }
+
+  /** 开一个不列出的只读会话问一次，返回跑没跑完。`mark` 在会话建好、开始问之前写：起不来的不算看过。 */
+  private async ask(setup: (agentCtx: Context) => void, text: string, mark: Partial<State>): Promise<boolean> {
     const options = agentOptions(await modelOf(this.home, state(this.store).settings.evalModel, 'assess'))
-    const { agent, dispose } = await this.home.agents.create({
-      listed: false,
-      ...options ? { agentOptions: options } : {},
-      setup: agentCtx => {
-        agentCtx.tools.register(revisitTool((id, reason) => {
-          if (!offered.has(id)) throw new Error('ticket_id is not one of the open tickets listed')
-          if (!picked.has(id) && picked.size >= PICK_LIMIT) throw new Error(`at most ${PICK_LIMIT} tickets per look back`)
-          picked.set(id, reason)
-        }))
-        agentCtx.tools.restrict({ allow: TOOLS })
-        agentCtx.tools.guard(execution => execution.name === 'memory_write' && (execution.arguments as { scope?: string } | null)?.scope !== 'account'
-          ? 'Use scope account here; name the project in the memory when it is about one project.' : undefined, { failClosed: true })
-        agentCtx.systemPrompt.section({ name: 'superagent-revisit', order: 900, text: async () => revisitPrompt(await agentCtx.tools.get('memory_write') !== undefined) })
-      },
-    })
+    const { agent, dispose } = await this.home.agents.create({ listed: false, ...options ? { agentOptions: options } : {}, setup })
     try {
       await this.home.permissionPresets.set(agent.id, 'read-only')
-      await patchState(this.store, { revisitedAt: now })
-      await agent.followup(createUserMessage({ content: [{ type: 'text', text: revisitInput(open, ended, now) }], source: { kind: 'superagent-revisit' } }))
+      await patchState(this.store, mark)
+      await agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'superagent-revisit' } }))
       const timer = new AbortController()
       const signal = AbortSignal.any([timer.signal, this.stop.signal])
       const finished = await Promise.race([agent.whenIdle().then(() => true), sleep(this.timeoutMs, false, { signal }).catch(() => false)])
       timer.abort()
-      if (!finished) {
-        await agent.cancel({ kind: 'hook', reason: 'superagent-timeout' }).catch(() => {})
-        return []
-      }
-      return due.flatMap(({ id }) => picked.has(id) ? [{ id, reason: picked.get(id)! }] : [])
+      if (!finished) await agent.cancel({ kind: 'hook', reason: 'superagent-timeout' }).catch(() => {})
+      return finished
     } finally {
       await dispose().catch(() => {})
     }

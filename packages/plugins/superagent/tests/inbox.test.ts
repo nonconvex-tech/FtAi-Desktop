@@ -21,6 +21,13 @@ it('摘过的正文再摘一次不变，刚过上限的不摘', () => {
   expect(excerpt('字'.repeat(2001))).toBe('字'.repeat(2001))
 })
 
+describe('收件箱里本人写的消息', () => {
+  it('own 为 true 才算本人，记为低优先级', () => {
+    expect(inboxEvent({ id: 'a', text: '我回了', own: true })).toMatchObject({ kind: 'own', priority: 'low' })
+    expect(inboxEvent({ id: 'a', text: '我回了', own: 'yes' })).not.toHaveProperty('kind')
+  })
+})
+
 describe('收件箱子来源', () => {
   const folder = (config?: unknown) => {
     const dir = mkdtempSync(join(tmpdir(), 'superagent-inbox-'))

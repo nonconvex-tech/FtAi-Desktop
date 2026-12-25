@@ -124,7 +124,7 @@ describe('轮询', () => {
     expect(gitlabCursor(store)).toEqual({ since: Date.parse('2026-11-17T10:05:00Z') })
   })
 
-  it('进行中工单的 GitLab 线程读别人的新评论；与「我发起的」重叠的只一个事件，已结束工单的不读', async () => {
+  it('进行中工单的 GitLab 线程读新评论，自己的标为本人、助理代发的不读；与「我发起的」重叠的只一个事件，已结束工单的不读', async () => {
     const store = feedStore()
     const seen: string[] = []
     const calls: string[] = []
@@ -141,6 +141,7 @@ describe('轮询', () => {
       if (path.startsWith('/projects/ft%2Fapp/issues/5/notes')) return json([
         { id: 20, body: '补充一下', system: false, created_at: '2026-11-17T05:00:00Z', author: { username: 'li', name: '李四' } },
         { id: 21, body: '自己的', system: false, created_at: '2026-11-17T05:00:00Z', author: { username: 'me' } },
+        { id: 25, body: '助理代发的', system: false, created_at: '2026-11-17T01:00:30Z', author: { username: 'me' } },
         { id: 22, body: 'cc @me', system: false, created_at: '2026-11-17T05:00:00Z', author: { username: 'li' } },
         { id: 23, body: 'changed label', system: true, created_at: '2026-11-17T05:00:00Z', author: { username: 'li' } },
         { id: 24, body: '旧的', system: false, created_at: '2026-11-15T05:00:00Z', author: { username: 'li' } },
@@ -149,13 +150,14 @@ describe('轮询', () => {
     }
     const poller = new GitFeed(ctx({ [tokenRef('gitlab.example.com')]: 't' }), store, fetch, () => clock)
     poller.projectsByHost = async () => new Map([['gitlab.example.com', ['ft/app']]])
-    const ticket = (id: string, status: string, threads: string[]) => ({ id, status, threads, updatedAt: 0 }) as never
+    const ticket = (id: string, status: string, threads: string[]) => ({ id, status, threads, updatedAt: 0, publishedAt: Date.parse('2026-11-17T01:00:00Z') }) as never
     await store.table('tickets').put('t1', ticket('t1', 'running', ['git:gitlab.example.com:ft/app#5', 'git:gitlab.example.com:ft/app#3', 'git:gitlab.example.com:ft/other#1', 'chat:g']))
     await store.table('tickets').put('t2', ticket('t2', 'done', ['git:gitlab.example.com:ft/app#8']))
     await patchState(store, { cursors: { git: { 'gitlab.example.com': { since: Date.parse('2026-11-17T00:00:00Z') } } } })
     clock = Date.parse('2026-11-17T06:00:00Z')
     await round(store, poller, seen)
-    expect(seen.sort()).toEqual(['git:gitlab.example.com:note:10', 'git:gitlab.example.com:note:20'])
+    expect(seen.sort()).toEqual(['git:gitlab.example.com:note:10', 'git:gitlab.example.com:note:20', 'git:gitlab.example.com:note:21'])
+    expect(store.table('triggers').get('git:gitlab.example.com:note:21')).toMatchObject({ kind: 'own', priority: 'low' })
     const trigger = store.table('triggers').get('git:gitlab.example.com:note:20')
     expect(trigger).toMatchObject({ thread: 'git:gitlab.example.com:ft/app#5', title: 'ft/app #5 别人的', url: 'https://g/i/5#note_20', kind: 'note' })
     // 已结束工单与未勾选项目的线程不读；游标取三路里最新的服务器时间

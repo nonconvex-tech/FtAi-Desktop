@@ -168,6 +168,46 @@ async function landedIn(repo: string, commit: string, except?: string): Promise<
   } catch { return null }
 }
 
+export interface LocalCommit {
+  /** 提交所在的仓库：工单的仓库或它的子模块。 */
+  dir: string
+  hash: string
+  at: number
+  subject: string
+  files: string[]
+}
+
+/** 助理自己的分支不算用户的提交。 */
+const USER_BRANCHES = ['--exclude=superagent/*', '--branches']
+
+/**
+ * 仓库与已初始化的子模块里，用户的本地分支（含别的 worktree 检出的）上 `since` 之后的新提交，从新到旧最多 `limit` 个。
+ * `seen` 是上次看时各分支指向的提交，它们能到的都不再列；返回这次的 `tips` 给下次用。合并提交不列，它带进来的各个提交会列。
+ * ponytail: 提交时间早于 `since` 而之后才拉下来的认不出来，没提交的改动不看
+ */
+export async function newCommits(repo: string, since: number, seen: readonly string[], limit: number): Promise<{ commits: LocalCommit[]; tips: string[] }> {
+  const modules = (await submodulePaths(repo)).map(path => join(repo, path)).filter(dir => existsSync(join(dir, '.git')))
+  const commits: LocalCommit[] = [], tips: string[] = []
+  for (const dir of [repo, ...modules]) {
+    tips.push(...(await git(dir, ['rev-parse', ...USER_BRANCHES])).split('\n').filter(Boolean))
+    // 上次的提交可能已被回收、或属于别的子模块：--ignore-missing 跳过不认得的
+    const out = await git(dir, ['-c', 'core.quotePath=false', 'log', '--ignore-missing', '--no-merges', `-n${limit}`, `--since=${Math.floor(since / 1000)}`, '--name-only', '--format=%x1e%H%x1f%ct%x1f%s', ...USER_BRANCHES, '--not', ...seen])
+    for (const entry of out.split('\x1e').slice(1)) {
+      const [head = '', ...files] = entry.split('\n').filter(Boolean)
+      const [hash = '', at = '', subject = ''] = head.split('\x1f')
+      commits.push({ dir, hash, at: Number(at) * 1000, subject, files })
+    }
+  }
+  return { commits: commits.sort((a, b) => b.at - a.at).slice(0, limit), tips }
+}
+
+/** 一个提交的说明与改动，最多 `max` 字；改动大到读不出来时只给文件清单。 */
+export async function commitDiff(dir: string, hash: string, max: number): Promise<string> {
+  const show = (...args: string[]) => git(dir, ['-c', 'core.quotePath=false', 'show', '--no-color', '--no-ext-diff', '--stat', ...args, hash])
+  const text = await show('--patch').catch(() => show())
+  return text.length > max ? `${text.slice(0, max)}\n[cut: ${text.length - max} more characters]` : text
+}
+
 /** 工单结束后还在的分支：外层仓库与各子模块仓库里和工单分支同名的，`base` 是它在那个仓库里的起点（不知道时为 null）。 */
 export async function ticketBranches(repo: string, branch: string, head: string | null): Promise<{ repo: string; base: string | null }[]> {
   const found = await hasBranch(repo, branch) ? [{ repo, base: head }] : []

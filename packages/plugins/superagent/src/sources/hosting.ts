@@ -105,5 +105,5 @@ export function parseThread(thread: string): { host: string; project: string; mr
 
 /** 托管平台的事件都是高优先级：评估时先于群聊这类低优先级来源的积压。 */
 export function hostEvent(fields: Required<Pick<FeedEvent, 'id' | 'thread' | 'at' | 'author' | 'title' | 'text' | 'url' | 'kind'>> & Pick<FeedEvent, 'ends'>): FeedEvent {
-  return { ...fields, priority: 'high' }
+  return { ...fields, priority: fields.kind === 'own' ? 'low' : 'high' }
 }

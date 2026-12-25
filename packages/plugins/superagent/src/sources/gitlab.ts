@@ -202,6 +202,7 @@ export class GitlabClient implements HostClient {
 
   /**
    * 进行中工单关联的 Issue / MR（线程键）在 `since` 之后的新评论，规则与 {@link notes} 相同。
+   * 我自己写的评论也读，`kind` 是 `own`：用户可能就在那里说了不用做、已经做了。
    * 工单常来自别人的 Issue（如指派给我），后续讨论不 @我 时没有待办，也不在「我发起的」里，只能按线程读。
    * 另外留下状态变化（关闭、合并、重新打开，读 `resource_state_events`）与「被提交或 MR 提到」的系统备注，我自己操作的也留：
    * 工单是否已经做完由执行模型据此去核实。每个线程因此每轮多一次请求。
@@ -219,13 +220,15 @@ export class GitlabClient implements HostClient {
         const notes = (await this.get<Note[]>(`${base}/notes?order_by=created_at&sort=desc&per_page=100`, signal)).filter(note => Date.parse(note.created_at) > since)
         for (const note of notes) latest = Math.max(latest ?? 0, Date.parse(note.created_at))
         const fresh = freshNotes(notes, me, since)
+        const own = notes.filter(note => !note.system && note.author?.username === me.username)
         const mentions = notes.filter(note => note.system && MENTION_NOTE.test(note.body))
         const states = (await this.get<StateEvent[]>(`${base}/resource_state_events?per_page=100`, signal)).filter(event => Date.parse(event.created_at) > since)
         for (const event of states) latest = Math.max(latest ?? 0, Date.parse(event.created_at))
         // 标题与链接只在有新事件时才去取，省掉大多数轮次的这次请求
-        if (!fresh.length && !mentions.length && !states.length) continue
+        if (!fresh.length && !own.length && !mentions.length && !states.length) continue
         const item = { ...await this.get<Item>(base, signal), iid }
         for (const note of fresh) out.push(noteEvent(this.host, project, mr, item, note))
+        for (const note of own) out.push(noteEvent(this.host, project, mr, item, note, 'own'))
         for (const note of mentions) out.push(noteEvent(this.host, project, mr, item, note, 'state'))
         for (const event of states) out.push(stateEvent(this.host, project, mr, item, event))
       } catch (error) {

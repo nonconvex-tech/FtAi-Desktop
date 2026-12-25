@@ -314,7 +314,7 @@ export class Executor {
       // 没有仓库的工单没有 worktree，也就没有起点可换
       if (ticket.worktree) agentCtx.tools.register(switchBaseTool(base => this.switchBase(id, base)))
       // 先拦关着的来源的工具：它们多由别的插件全局注册、不受工单会话限制，按调用时的开关判断，用户中途关掉也立刻生效
-      agentCtx.tools.guard(async execution => sourceOffGuard(this.deps.blockedTools(), execution.name) ?? await outboundGuard(execution.arguments, execution.name, () => this.askedByUser(id)) ?? readScopeGuard(execution.arguments, execution.name, this.deps.appData, homedir()), { failClosed: true })
+      agentCtx.tools.guard(async execution => sourceOffGuard(this.deps.blockedTools(), execution.name) ?? await outboundGuard(execution.arguments, execution.name, () => this.mayPublish(id)) ?? readScopeGuard(execution.arguments, execution.name, this.deps.appData, homedir()), { failClosed: true })
       agentCtx.systemPrompt.section({ name: 'superagent-ticket', order: 900, text: () => workerPrompt(this.deps.hints(), this.tickets.get(id)?.restored ? `superagent/${id}` : null) })
     }
     if (ticket.sessionId) {
@@ -339,6 +339,13 @@ export class Executor {
   }
 
   private async askedByUser(id: string): Promise<boolean> { return await this.userTurn(id) !== null }
+
+  /** 推送与写托管平台要用户本人这一轮要求；放行时记下时间（不动 `updatedAt`），代发的评论不会再被当成用户说的话读回来。 */
+  private async mayPublish(id: string): Promise<boolean> {
+    const asked = await this.askedByUser(id)
+    if (asked && this.tickets.get(id)) await this.tickets.update(id, ticket => ({ ...ticket, publishedAt: Date.now() }))
+    return asked
+  }
 
   /**
    * 把会话的目录对到工单的 worktree（建在项目里的会话起点是项目目录；每轮与续上时都再对一次，用户可能换过）。

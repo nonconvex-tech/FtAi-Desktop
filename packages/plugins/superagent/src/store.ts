@@ -37,6 +37,8 @@ export interface State {
   lookback: Lookback | null
   /** 上次回头看等着用户的工单的时间（`revisit.ts`，两次至少隔 4 小时）；从没看过为 null。 */
   revisitedAt: number | null
+  /** 上次看用户的新提交有没有解决开着的工单（`revisit.ts`）：时间，与各仓库（含子模块）那时本地分支指向的提交。 */
+  commitCheck?: { at: number; tips: Record<string, string[]> }
   /**
    * 结束记录（见 {@link EndedRecord}）：工单删除时存下，保留 90 天。量小（每件一行、不含对话），放在全局槽里，不另开表。
    */
