@@ -19,9 +19,9 @@ use ftai_ext::{
     AgentInboxChange, AgentInboxClaimed, AgentInboxClaimedPoint, AgentInboxDiscarded,
     AgentInboxInserted, AgentRef, AgentSource, AgentStatus, AgentStatusChange, AgentStatusPoint,
     ApiError, PreparedSession, SESSION_WORKSPACES, SessionActivityRequest, SessionCreated,
-    SessionCreatedPoint, SessionDeleted, SessionDisposed, SessionDisposedPoint, SessionEventNotice,
-    SessionEventPoint, SessionFlushPoint, SessionLifecycle, ToolExecution,
-    WorkspaceSessionActivity, WorkspaceSessionStop,
+    SessionCreatedPoint, SessionDeleted, SessionDeletedPoint, SessionDisposed,
+    SessionDisposedPoint, SessionEventNotice, SessionEventPoint, SessionFlushPoint,
+    SessionLifecycle, ToolExecution, WorkspaceSessionActivity, WorkspaceSessionStop,
 };
 use ftai_framework::Context;
 use ftai_llm::routes::ModelRoutes;
@@ -2413,7 +2413,8 @@ impl Engine {
         self.catalog.search.removed(target_ids.clone());
         // 删盘完成后再通知目录刷新，避免订阅者在删盘前从磁盘读回过期行；随后通知各插件清理登记与附属存储。
         self.catalog.changed();
-        self.ctx.emit::<SessionDeleted>(target_ids).await;
+        self.ctx.emit::<SessionDeleted>(target_ids.clone()).await;
+        self.ctx.emit::<SessionDeletedPoint>(target_ids).await;
         Ok(())
     }
 

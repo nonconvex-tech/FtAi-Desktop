@@ -498,6 +498,39 @@ impl Engine {
         ))?;
         Ok((title, event.seq))
     }
+
+    /// 标题还是 `expected` 时换成 `title`，返回换了没有。插件起的标题与用户改的都记成用户起的，只能按文字认出用户改过；
+    /// 核对与写入在同一次记录里，期间用户改名不会被盖掉。
+    pub fn retitle(
+        &self,
+        session: &LiveSession,
+        expected: &str,
+        title: &str,
+    ) -> Result<bool, RemoteError> {
+        let title = normalize(title, MAX_TITLE_BYTES);
+        if title.is_empty() {
+            return Err(RemoteError::new(
+                "session/title-invalid",
+                "session title must contain visible characters",
+            )
+            .with_details(json!({ "sessionId": session.id })));
+        }
+        let expected = normalize(expected, MAX_TITLE_BYTES);
+        self.open_for_writing(session)?;
+        let changed = session.record_with(|events| {
+            let same = latest_title(events).is_some_and(|(current, _)| current == expected);
+            let events = if same && title != expected {
+                vec![Event::new(
+                    "session/title",
+                    json!({ "title": title, "messageSeqs": [], "source": { "kind": "user" } }),
+                )]
+            } else {
+                Vec::new()
+            };
+            Ok::<_, anyhow::Error>((events, same))
+        })?;
+        Ok(changed)
+    }
 }
 
 /// 从模型的回复取标题：要正常结束、只有文字（0.12 的 titleFromResponse）。

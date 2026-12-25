@@ -456,6 +456,14 @@ async fn skips_user_operated_archived_expired_and_non_network_sessions() {
     send_prompt(&h.engine, "s-rename", "r-rename", "hi").await;
     let s_rename = h.engine.session("s-rename").unwrap().unwrap();
     h.engine.rename(&s_rename, "Custom Name").unwrap();
+    // 插件换自己起的标题：文字对得上才换
+    assert!(!h.engine.retitle(&s_rename, "Other", "New").unwrap());
+    assert!(
+        h.engine
+            .retitle(&s_rename, "Custom Name", "Renamed")
+            .unwrap()
+    );
+    assert!(!h.engine.retitle(&s_rename, "Custom Name", "Again").unwrap());
 
     // 4. 失败后归档的会话，不自动重试。
     h.engine.create("s-archived", None).await.unwrap();

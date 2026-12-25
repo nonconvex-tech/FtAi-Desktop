@@ -76,6 +76,7 @@ use crate::registry::{Assemble, Tool, ToolExecutor, ToolResult};
 use crate::sandbox::{self, fence};
 use crate::spill::{self, SPILL};
 use crate::tool_hooks;
+use crate::working_directory::DirectoryError;
 
 /// 界面发送时一起给出的会话设置。
 #[derive(Debug, Clone, Deserialize)]
@@ -924,8 +925,8 @@ impl Engine {
             // 否决时认领的输入已出队却不交给模型（同 0.12 的 preStep）；准备期间取消时放回队列，写进对话之后才算这一轮的
             match runner.pre_assemble(step + 1).await {
                 Some(Ok(())) => {}
-                Some(Err(message)) => {
-                    break Ending::failed_with("UNKNOWN", message);
+                Some(Err(error)) => {
+                    break Ending::failed_with(classify_directory_error(&error), error.to_string());
                 }
                 None => {
                     session.return_claimed(claimed, target == Target::NextTurn)?;
@@ -1572,11 +1573,11 @@ impl Turn<'_> {
     /// 取这一步的工具与组装之前（0.12 在 preStep 里认领输入之后、组装之前）：先确认工作目录还在（0.12 的 `working-directory` 在
     /// 组装的瀑布最前面做），不在而退不回去时这一轮失败；再经 `agent/pre-assemble` 等全部监听者返回，它们这时注册的
     /// 工具、读好的运行环境从这一步起生效。这一轮被取消时不再等，返回 None。
-    async fn pre_assemble(&mut self, step: u64) -> Option<Result<(), String>> {
+    async fn pre_assemble(&mut self, step: u64) -> Option<Result<(), DirectoryError>> {
         let ensured = self.engine.ensure_working_directory(self.session);
         match or_cancelled(&mut self.cancel, ensured).await? {
             Ok(cwd) => self.cwd = cwd,
-            Err(error) => return Some(Err(format!("{error:#}"))),
+            Err(error) => return Some(Err(error)),
         }
         let waiting = self.engine.ctx.emit::<PreAssemblePoint>(PreAssemble {
             agent: self.session.agent_ref(),
@@ -3392,6 +3393,16 @@ fn classify_turn_error(error: &anyhow::Error) -> &'static str {
     "UNKNOWN"
 }
 
+/// 确认工作目录失败的错误码：目录不在了归到路径不存在，界面据此说明原因；会话写不了的按底层 I/O 错误归类。
+fn classify_directory_error(error: &DirectoryError) -> &'static str {
+    match error {
+        DirectoryError::InvalidDirectory(_) => "PATH_NOT_FOUND",
+        DirectoryError::NotWritable(error) | DirectoryError::Unreadable(error) => {
+            classify_turn_error(error)
+        }
+    }
+}
+
 /// 插件停下这一轮（0.12 的 `agent.cancel({kind: 'hook', reason}, {keepInbox: true})`，如 Guardian 连续拒绝后的熔断）：
 /// `turn/end` 记 aborted，原因是 `{kind: hook, reason}`；待处理的输入留着。会话不在宿主上或没有在跑的一轮时什么都不做。
 pub fn cancel_for_hook(engine: &Engine, session_id: &str, reason: &str) -> anyhow::Result<()> {
@@ -3403,8 +3414,19 @@ pub fn cancel_for_hook(engine: &Engine, session_id: &str, reason: &str) -> anyho
 
 #[cfg(test)]
 mod turn_error_tests {
-    use super::classify_turn_error;
+    use super::{DirectoryError, classify_directory_error, classify_turn_error};
     use std::io;
+
+    #[test]
+    fn classifies_working_directory_errors() {
+        let gone = DirectoryError::InvalidDirectory("gone".into());
+        assert_eq!(classify_directory_error(&gone), "PATH_NOT_FOUND");
+        let full =
+            DirectoryError::NotWritable(anyhow::Error::new(io::Error::from_raw_os_error(28)));
+        assert_eq!(classify_directory_error(&full), "DISK_FULL");
+        let owned = DirectoryError::NotWritable(anyhow::anyhow!("owned elsewhere"));
+        assert_eq!(classify_directory_error(&owned), "UNKNOWN");
+    }
 
     #[test]
     fn classifies_local_environment_io_errors() {
