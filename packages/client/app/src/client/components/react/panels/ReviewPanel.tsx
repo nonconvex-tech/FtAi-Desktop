@@ -18,7 +18,7 @@ import {
 } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
 import { createCommentDrafts } from "@/stores/react/comment-drafts";
-import type { PanelTab } from "@/stores/react/panels";
+import type { PanelTab } from "@/stores/react/panel-state";
 import { reviewStat, type Review, type ReviewEntry } from "@/stores/react/review";
 import { useApplication } from "@/composables/react/useApplication";
 import { useShell } from "@/composables/react/useShell";

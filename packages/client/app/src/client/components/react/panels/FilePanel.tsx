@@ -1,7 +1,7 @@
 import { memo, useCallback, useState } from "react";
 import { useStore } from "zustand";
 import { IconFolderOpen, IconLayoutSidebar, IconLayoutSidebarRight } from "@tabler/icons-react";
-import type { PanelTab } from "@/stores/react/panels";
+import type { PanelTab } from "@/stores/react/panel-state";
 import { useActivated } from "@/composables/react/useActivated";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";

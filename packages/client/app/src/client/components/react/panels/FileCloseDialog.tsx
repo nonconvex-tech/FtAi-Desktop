@@ -11,9 +11,9 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } f
  * 再点只会失败或盖掉别处的修改，要覆盖得回到文件里看过提示再选。
  */
 export function FileCloseDialog() {
-  const { panels } = useShell(),
+  const { closing } = useShell().panels,
     { t } = useCoreMessages(),
-    prompt = useStore(panels.store, (s) => s.fileClosePrompt),
+    prompt = useStore(closing.store, (s) => s.file),
     // 收起动画期间继续显示刚才的内容
     last = useRef(prompt)
   if (prompt) last.current = prompt
@@ -21,21 +21,21 @@ export function FileCloseDialog() {
   if (!shown) return null
   const manual = shown.reason === 'manual'
   return (
-    <Dialog open={!!prompt} onOpenChange={(open) => { if (!open) panels.answerFileClose('cancel') }}>
+    <Dialog open={!!prompt} onOpenChange={(open) => { if (!open) closing.answerFile('cancel') }}>
       <DialogContent>
         <DialogTitle className="break-words">
           {t(manual ? 'sidePanel.file.close.saveTitle' : 'sidePanel.file.close.unsavedTitle', { name: displayFileName(shown.path) })}
         </DialogTitle>
         <DialogDescription>{t('sidePanel.file.close.' + shown.reason)}</DialogDescription>
         <DialogFooter>
-          <Button variant="ghost" onClick={() => panels.answerFileClose('cancel')}>
+          <Button variant="ghost" onClick={() => closing.answerFile('cancel')}>
             {t('common.cancel')}
           </Button>
-          <Button variant={manual ? 'outline' : 'destructive'} onClick={() => panels.answerFileClose('discard')}>
+          <Button variant={manual ? 'outline' : 'destructive'} onClick={() => closing.answerFile('discard')}>
             {t(manual ? 'sidePanel.file.close.dontSave' : 'sidePanel.file.close.closeWithoutSaving')}
           </Button>
           {manual && (
-            <Button onClick={() => panels.answerFileClose('save')}>{t('sidePanel.file.saveFile')}</Button>
+            <Button onClick={() => closing.answerFile('save')}>{t('sidePanel.file.saveFile')}</Button>
           )}
         </DialogFooter>
       </DialogContent>

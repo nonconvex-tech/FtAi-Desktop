@@ -19,18 +19,17 @@ import {
   resolveChangePanelDrag,
   resolveWorkspaceColumnLayout
 } from '@/lib/app-layout'
-import { panelView, type PanelScopeState, type PanelTab } from '@/stores/react/panels'
+import { panelView, type PanelScopeState, type PanelTab } from '@/stores/react/panel-state'
 import type { ReactWorkbench } from '@/stores/react/workbench'
 import { matchTabShortcutEvent } from '@shared/tab-shortcuts'
 import { isMac } from '@/lib/platform-info'
 import type { WorkspaceView } from '../layout/workspace-view'
 import { FileCloseDialog } from './FileCloseDialog'
+import { SideChatCloseDialog } from './SideChatCloseDialog'
 import { TabContent } from './TabContent'
 import { TabsBar } from './TabsBar'
 import { Toolbar, ToolbarActions, ToolbarContent } from '../ui/Toolbar'
 import { PanelControls } from './PanelControls'
-import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogFooter } from '../ui/Dialog'
-import { Button } from '../ui/Button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 
 function activeMinWidth(scope: PanelScopeState | undefined) {
@@ -308,7 +307,6 @@ export function PanelWorkspace({
   const shell = useShell(),
     app = useApplication(),
     { panels } = shell,
-    { t } = useCoreMessages(),
     state = useStore(
       panels.store,
       useShallow((s) => {
@@ -321,16 +319,14 @@ export function PanelWorkspace({
           ratio: view.open ? s.ratio : 0,
           width: view.open ? s.width : 0,
           resizing: s.resizing,
-          dragging: !!s.dragging,
-          closePrompt: s.closePrompt
+          dragging: !!s.dragging
         }
       })
     ),
     scope = panels.current(),
     root = useRef<HTMLDivElement>(null),
     main = useRef<HTMLDivElement>(null),
-    recentScopes = useRef<string[]>([]),
-    [skip, setSkip] = useState(false)
+    recentScopes = useRef<string[]>([])
   const columns = panelColumns(shell),
     { open, full } = state,
     side = { left: columns.chatWidth, width: columns.changePanelWidth }
@@ -501,38 +497,7 @@ export function PanelWorkspace({
       })}
       {/* 最窄等于最宽也能拖到收起或完整视图；拖动中把手保持挂载，才能继续拖回来。 */}
       {((contentVisible && !full) || state.resizing) && <ResizeHandle />}
-      <Dialog
-        open={state.closePrompt.length > 0}
-        onOpenChange={(open) => {
-          if (!open) {
-            panels.cancelClose()
-            setSkip(false)
-          }
-        }}
-      >
-        <DialogContent>
-          <DialogTitle>{t('sidePanel.sideChat.closeTitle')}</DialogTitle>
-          <DialogDescription>{t('sidePanel.sideChat.closeDescription')}</DialogDescription>
-          <label className="flex items-center gap-2 text-xs">
-            <input type="checkbox" checked={skip} onChange={(e) => setSkip(e.target.checked)} />
-            {t('sidePanel.sideChat.skipCloseConfirmation')}
-          </label>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => panels.cancelClose()}>
-              {t('common.cancel')}
-            </Button>
-            <Button
-              variant="destructive"
-              onClick={() => {
-                panels.confirmClose(skip)
-                setSkip(false)
-              }}
-            >
-              {t('sidePanel.sideChat.closeConfirm')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <SideChatCloseDialog />
       <FileCloseDialog />
     </div>
   )

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest'
 import { openDialogs } from '@/lib/open-dialogs'
+import { hostSession } from './helpers/react-application'
 import { panelFeature, panelsFixture } from './helpers/react-panels'
 
 const cleanup: (() => void)[] = []
@@ -169,4 +170,64 @@ it('重新打开关掉的标签：已经开着的跳过，接着恢复再前一�
   expect(panels.reopen()).toBe(true)
   expect(panels.find(panels.view().active!)?.tab).toMatchObject({ path: '/repo/a.ts' })
   expect(panels.reopen()).toBe(false)
+})
+
+it('各种标签存下后再启动，内容、顺序、当前项和开合都不变；关掉的能逐个重新打开', async () => {
+  const f = await panelsFixture(cleanup), { panels, app, prefs } = f
+  panelFeature(f, 'notes')
+  panels.openFile('/repo/a.ts')
+  panels.openReview()
+  panels.openBrowser(undefined, 'https://example.test/x')
+  app.subAgents.open({ sessionId: 'child', parentId: 'a', label: '调研', cwd: '/repo' })
+  panels.openFeature('notes', { text: 'hi' })
+  panels.activate(panels.current().side[1].id)
+  panels.toggleTree()
+  const shape = (current = panels.current()) => ({ open: current.open, tree: current.treeOpen, active: current.side.findIndex(tab => tab.id === current.sideActive), kinds: current.side.map(tab => tab.kind) })
+  const kinds = ['file', 'review', 'browser', 'subAgent', 'feature:notes']
+  expect(shape()).toEqual({ open: true, tree: true, active: 1, kinds })
+  panels.persist()
+  const next = await panelsFixture(cleanup, { scopes: prefs.writeScopes.mock.lastCall![0], openScopes: prefs.writeOpenScopes.mock.lastCall![0] })
+  panelFeature(next, 'notes')
+  expect(shape(next.panels.current())).toEqual({ open: true, tree: true, active: 1, kinds })
+  expect(next.panels.current().side).toMatchObject([{ path: '/repo/a.ts' }, {}, {}, { sessionId: 'child', label: '调研', cwd: '/repo' }, { data: { text: 'hi' } }])
+  expect([...next.app.browserRuntime.store.getState().tabs.values()]).toMatchObject([{ url: 'https://example.test/x' }])
+
+  panels.close(panels.current().side.map(tab => tab.id))
+  expect(shape()).toMatchObject({ open: false, kinds: [] })
+  for (let i = 0; i < kinds.length; i++) expect(panels.reopen()).toBe(true)
+  expect(shape().kinds.sort()).toEqual([...kinds].sort())
+  expect(panels.reopen()).toBe(false)
+})
+
+it('标签跟着背后的资源走：资源没了就去掉，关标签时释放资源', async () => {
+  const f = await panelsFixture(cleanup), { panels, app } = f
+  const plugin = panelFeature(f, 'notes')
+  panels.openBrowser(undefined, 'https://example.test/x')
+  panels.openBrowser(undefined, 'https://example.test/y')
+  panels.openFeature('notes', { text: '1' })
+  panels.openFeature('notes', { text: '2' })
+  const [x, y, first] = panels.current().side, browsers = () => [...app.browserRuntime.store.getState().tabs.keys()]
+  app.browserRuntime.closeTab(x.id)
+  expect(panels.find(x.id)).toBeUndefined()
+  panels.close([y.id, first.id])
+  expect(browsers()).toEqual([])
+  expect(plugin.dispose).toHaveBeenCalledExactlyOnceWith({ id: first.id, kind: 'feature:notes', data: { text: '1' } })
+  // 插件撤销由插件自己回收，不再调用它的 dispose
+  plugin.remove()
+  expect(panels.current().side).toEqual([])
+  expect(plugin.dispose).toHaveBeenCalledOnce()
+})
+
+it('编辑重发换了会话，标签原样跟过去，正看着的那个不变', async () => {
+  const f = await panelsFixture(cleanup), { panels, app } = f
+  f.events.sessions.emit({ ready: true, sessions: [hostSession('a', { cwd: '/repo' }), hostSession('next', { cwd: '/repo' })], sideChats: [] })
+  panels.openFile('/repo/a.ts')
+  panels.openReview()
+  panels.openBrowser(undefined, 'https://example.test/x')
+  panels.activate(panels.current().side[0].id)
+  const before = panels.current()
+  expect(await app.replacements.replace('a', 'next')).toBe(true)
+  expect(panels.store.getState().scopeKey).toBe('chat:next')
+  expect(panels.current()).toEqual({ ...before, side: before.side.map(tab => ({ ...tab, ownerId: 'next' })) })
+  expect(panels.store.getState().scopes.has('chat:a')).toBe(false)
 })

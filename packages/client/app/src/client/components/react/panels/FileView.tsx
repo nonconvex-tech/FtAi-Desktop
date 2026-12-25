@@ -23,7 +23,7 @@ import {
   classifyUnsupportedPreviewKind,
   type UnsupportedPreviewKind,
 } from "@shared/local-media";
-import type { PanelTab } from "@/stores/react/panels";
+import type { PanelTab } from "@/stores/react/panel-state";
 import { shownText, type OpenFile } from "@/stores/react/open-files";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
