@@ -92,51 +92,21 @@
 }
 
 :root {
-  /* 文档纸面不会跟随主题变暗，沿用 PDF/幻灯片的原白纸背景。 */
-  --document-paper-background: #fff;
   --dialog-overlay: rgb(0 0 0 / 25%);
-  /* 图片灯箱（UI-STYLE-GUIDE「附件缩略图与图片灯箱」）：对齐 Claude Code，两个主题都是深色遮罩，
-     说明文字画成浅色，所以不在 .dark 里另设；控件放在 dark 作用域里，直接用深色主题的 ghost 按钮。 */
-  --lightbox-backdrop: rgb(0 0 0 / 80%);
-  --lightbox-fg: rgb(255 255 255 / 78%);
-  --lightbox-image-radius: 0.5rem;
-  /* 轨迹缩略图的悬停预览卡：宽度固定，图按比例缩放、过高时限高居中。 */
-  --image-peek-width: 20rem;
-  --image-peek-max-height: 15rem;
   --radius: 0.75rem;
   --surface-radius: 1rem;
   --surface-inner-radius: 0.75rem;
-  /* 画中画（UI-STYLE-GUIDE「画中画（agentView）」）：几何两个主题通用；颜色消费已有语义 token，只有卡片描边与投影在 .dark 里另设一份（深色页底上黑色投影看不出）。 */
-  /* 吸附回角、调大小松手、叠放张数变化时的几何过渡时长（无依据）。叠放错开的距离由组件按停靠角算（agent-view-geometry.ts 的 AGENT_VIEW_STACK_STEP_*）。 */
-  --agent-view-snap-ms: 180ms;
-  --agent-view-capsule-height: 2rem;
-  --agent-view-capsule-icon: 1.25rem;
-  /* 卡片的描边与投影：浅色沿用浮层档；暗色分支见 .dark。 */
-  --agent-view-card-border: color-mix(in oklab, var(--border) 70%, transparent);
-  --agent-view-card-shadow: var(--popover-shadow);
   --app-shell-window-control-size: 32px;
   --app-shell-window-control-gap: 6px;
-  --panel-divider-width: 1px;
+  /* 标签条的尺寸，右栏标签与自选的个股页签共用；样式在 react-panels.css。 */
   --tab-strip-height: 28px;
-  /* 标签条对齐 Codex 右栏标签：宽 90–240px、相邻 2px；选中与悬停同一层轻遮罩，不做浮卡、描边与投影。
-     顶栏与画布同为主画布底色，窗口栏和页面内工具栏用同一套选中态。 */
-  --tab-strip-min-width: 90px;
   --tab-strip-max-width: 240px;
   --tab-strip-gap: 2px;
-  --tab-strip-content-gap: 8px;
-  --tab-strip-padding-start: 10px;
-  --tab-strip-padding-end: 7px;
-  --tab-strip-close-size: 20px;
-  /* 右侧工作区：文档阅读台托底、内置浏览器胶囊地址栏/工具卡与 Review 吸顶头 token */
-  --document-stage-bg: oklch(0.967 0 0);
+  /* 文档纸页描边、内置浏览器的胶囊地址栏与工具卡 */
   --document-paper-border: rgb(0 0 0 / 7%);
-  --document-paper-shadow: 0 1px 4px rgb(0 0 0 / 6%), 0 4px 16px rgb(0 0 0 / 4%);
   --browser-address-bg: rgb(0 0 0 / 4%);
   --browser-address-hover-bg: rgb(0 0 0 / 6.5%);
   --browser-tile-border: rgb(0 0 0 / 9%);
-  /* 壳层图标线宽，底部图标按钮与侧栏行共用：按 16px 图标算 1.6/24 约 1.07px，对齐 Codex 侧栏图标约 1px 的细线，
-     比全局 16px 图标（1.33px）轻一档，避免图标比 14px 正文更重。 */
-  --app-shell-icon-stroke: 1.6;
   /* 分组头（SidebarSectionTitle）：14px 标题配 21px 行高、上下各 2px（对齐 Codex 侧栏分区标题），比 30px 的导航行（SidebarRow）矮 5px。
      主侧栏与设置侧栏共用；粘顶分区头的滚动时间线也按这个值留位置。 */
   --app-shell-context-section-title-height: 25px;
@@ -156,13 +126,11 @@
   /* 窗口与侧栏共用的底色：macOS 上是铺在毛玻璃上的半透明色，不透明时改用 --sidebar（见下方 platform-non-macos）。 */
   --window-vibrancy-tint: color-mix(in oklch, oklch(0.982 0 0) 80%, transparent);
   /* 全局光影体系（低位偏移 + 对称柔化，阴影贴合轮廓不甩尾）：
-     surface-card（普通卡片）< 菜单/浮层 < 模态框。 */
-  --surface-card-shadow: 0 0 0 0.5px rgb(0 0 0 / 5%), 0 1px 2px rgb(0 0 0 / 8%), 0 3px 10px -2px rgb(0 0 0 / 10%);
+     surface-card（普通卡片，取值写在该类上）< 菜单/浮层 < 模态框。 */
   --popover-shadow: 0 0 0 0.5px rgb(0 0 0 / 7%), 0 2px 6px rgb(0 0 0 / 7%), 0 8px 24px -6px rgb(0 0 0 / 16%);
   --modal-shadow: 0 0 0 0.5px rgb(0 0 0 / 7%), 0 4px 12px rgb(0 0 0 / 9%), 0 16px 40px -8px rgb(0 0 0 / 22%);
   /* 新对话页输入框上方的项目栏底色：对齐 Codex 的同一位置（浅色实测 #f9f9f9）。 */
   --composer-project-bar-bg: oklch(0.982 0 0);
-  --elevation-composer: 0 0 0 1px rgb(0 0 0 / 4%), 0 2px 8px 0 rgb(0 0 0 / 4%), 0 4px 40px 4px rgb(0 0 0 / 2.5%);
   /* 消息流与对话气泡相关 Token（参考 Codex 设计系统标定） */
   --chat-font-size: 0.875rem;
   --chat-line-height: 1.625;
@@ -172,16 +140,11 @@
   --chat-code-font-size: 0.75rem;
   --chat-code-line-height: max(1.5em, 1.25rem);
   --inline-code-font-family: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
-  /* 参考 Codex 的行内代码：半透明 hover 底色与正文色在 sRGB 中混合。 */
-  --inline-code-bg: color-mix(in srgb, color-mix(in oklab, var(--foreground) 5%, transparent) 60%, var(--foreground) 6%);
-  --thread-content-max-width: 48rem;
-  --user-chat-width: 70%;
   --user-message-bg: color-mix(in oklab, var(--foreground) 5%, transparent);
   --code-block-bg: oklch(0.985 0 0);
   --code-block-border: rgb(0 0 0 / 8.5%);
   --code-block-header-border: rgb(0 0 0 / 5.5%);
   --table-block-bg: #ffffff;
-  --table-block-header-bg: oklch(0.985 0 0);
   --table-row-hover-bg: rgb(0 0 0 / 2%);
   /* 聊天区回复底部功能卡（产物卡、本轮改动卡、报告卡等）统一浅/深色表面与轮廓 token */
   --chat-output-radius: 0.875rem;
@@ -189,10 +152,9 @@
   --chat-output-divider: rgb(0 0 0 / 6%);
   --chat-output-icon-bg: rgb(0 0 0 / 4.5%);
   --chat-output-artifact-icon-bg: color-mix(in oklch, var(--primary) 10%, transparent);
-  /* 对话右上角摘要浮卡：纯白/深石墨浮层配合 1px 微轮廓与 6% 分区发丝线 */
+  /* 对话右上角摘要浮卡 */
   --chat-summary-radius: 0.875rem;
   --chat-summary-bg: #ffffff;
-  --chat-summary-shadow: 0 0 0 1px rgb(0 0 0 / 7%), 0 4px 16px rgb(0 0 0 / 5%);
   --chat-summary-divider: rgb(0 0 0 / 6%);
   /* 设置页、功能页与能力中心的表面色。几何写在组件里。
      卡片底色就是 --card，靠清晰克制的外框（9.5%）与更轻的内分隔线（6%）建立秩序。 */
@@ -208,34 +170,18 @@
   /* 卡片里可点的行与条目的悬停底色。 */
   --settings-row-hover-surface: rgb(0 0 0 / 3%);
 
-  /* 只读用量指标的进度条（额度页）：4px 纤细现代进度条。 */
-  --progress-height: 0.25rem;
+  /* 只读用量指标的进度条轨道（额度页） */
   --progress-track: rgb(0 0 0 / 8%);
   /* 设置页内按钮/输入/键帽/快速填写胶囊边界与激活对比度 token，确保深浅双主题统一清晰。 */
   --settings-control-border: rgb(0 0 0 / 12%);
   --settings-control-border-hover: rgb(0 0 0 / 20%);
   --settings-active-accent-fg: var(--primary);
   --settings-active-accent-bg: color-mix(in oklch, var(--primary) 9%, transparent);
-  /* Transcript 活动记录：缩略图条的几何与失败色。 */
-  --transcript-thumb-width: 2.25rem;
-  --transcript-thumb-height: 1.375rem;
-  --transcript-thumb-radius: calc(var(--radius) - 0.375rem);
-  --transcript-thumbs-gap: 0.375rem;
+  /* Transcript 活动记录：缩略图描边与失败色。 */
   --transcript-thumb-border: color-mix(in oklab, var(--foreground) 12%, transparent);
   --transcript-thumb-hover-border: color-mix(in oklab, var(--foreground) 24%, transparent);
-  --transcript-thumb-badge-bg: rgb(0 0 0 / 58%);
-  --transcript-thumb-badge-fg: oklch(0.99 0 0);
   /* 轨迹失败状态前景：浅灰基底下泛微红，保持低侵入度与优雅质感 */
   --transcript-error-foreground: oklch(0.62 0.08 25);
-  /* Review diff 的增删底色：**明亮色相 + 低 alpha**，让底下的表面透上来，避免整块代码被实色压住。
-     两个要点缺一不可：alpha 要低（行底 ~14%、词级 ~32%，两档差出层次），底色必须自己够亮——
-     早先直接给 --success 加 alpha 之所以越调越暗，是因为它在浅色主题下 L 只有 0.508，
-     混进白底只会得到灰绿；这里改用 L 0.72~0.8 的纯绿/纯红打底，透明后仍是干净的浅绿浅红。
-     色相沿用 success/destructive 的绿与红，不另建调色板。 */
-  --review-diff-add-line: oklch(0.8 0.14 160 / 0.14);
-  --review-diff-add-word: oklch(0.8 0.14 160 / 0.32);
-  --review-diff-remove-line: oklch(0.72 0.16 22 / 0.13);
-  --review-diff-remove-word: oklch(0.72 0.16 22 / 0.3);
   /* 中性色（对齐 Codex App / Apple 纯净灰阶系统，纯中性无色偏，浅色采用 #1a1c1f 碳灰基底） */
   --background: oklch(1 0 0);
   --foreground: oklch(0.205 0 0);
@@ -255,7 +201,6 @@
   --text-secondary: color-mix(in oklab, var(--foreground) 70%, transparent);
   --text-tertiary: color-mix(in oklab, var(--foreground) 50%, transparent);
   --icon-tertiary: color-mix(in oklab, var(--foreground) 50%, transparent);
-  --icon-tertiary-opacity: 0.5;
   --accent: oklch(0.95 0 0);
   --accent-foreground: oklch(0.205 0 0);
   --destructive: oklch(0.637 0.237 26);
@@ -269,10 +214,6 @@
   --status-pending: oklch(0.769 0.188 70.08);
   --status-error: oklch(0.637 0.237 25.331);
   --status-idle: oklch(0.74 0 0);
-  /* 订阅等级徽标（对齐 Web 端 PlanLabel；暗色分支见 .dark） */
-  --plan-badge-plus-bg: #e8f2ff;
-  --plan-badge-plus-fg: #2354e6;
-  --plan-badge-dark-border: transparent;
   /* 行情配色对齐 KLineChart：涨跌红绿取它的 #F92855 / #2DC08E（顺序按 A 股红涨绿跌），文字与图形同色。
      浅色下 #2DC08E 做文字太浅（白底对比 2.3），同色相压暗到 3:1 左右，与主流行情软件浅色绿字同档。 */
   --market-up: #f92855;
@@ -353,14 +294,9 @@
   --dialog-overlay: rgb(0 0 0 / 45%);
   --border-subtle: oklch(1 0 0 / 6%);
   /* 暗色同形状但更深，另加 0.5px 顶部内高光模拟受光边缘 */
-  --surface-card-shadow: 0 0 0 0.5px rgb(0 0 0 / 30%), 0 1px 2px rgb(0 0 0 / 40%), 0 3px 10px -2px rgb(0 0 0 / 35%), inset 0 0.5px 0 rgb(255 255 255 / 5%);
   --popover-shadow: 0 0 0 0.5px rgb(0 0 0 / 45%), 0 2px 6px rgb(0 0 0 / 40%), 0 8px 24px -6px rgb(0 0 0 / 50%), inset 0 0.5px 0 rgb(255 255 255 / 7%);
   --modal-shadow: 0 0 0 0.5px rgb(0 0 0 / 50%), 0 4px 12px rgb(0 0 0 / 45%), 0 16px 40px -8px rgb(0 0 0 / 55%), inset 0 0.5px 0 rgb(255 255 255 / 7%);
   --settings-card-border: rgb(255 255 255 / 10%);
-  /* 画中画卡片：暗色页底（#181818）上黑色投影几乎看不出，浮在对话上的边界靠描边，提到 --border-heavy（16% 白），
-     投影取最重的模态档（验收时深色下看不出投影，11-13）。 */
-  --agent-view-card-border: var(--border-heavy);
-  --agent-view-card-shadow: var(--modal-shadow);
   /* 卡片内分隔线必须弱于卡片外描边，否则行缝比卡片边缘还抢眼。 */
   --settings-card-divider: rgb(255 255 255 / 6%);
   --settings-row-icon-bg: rgb(255 255 255 / 7%);
@@ -377,37 +313,25 @@
   --settings-active-accent-fg: oklch(0.79 0.12 257);
   --settings-active-accent-bg: color-mix(in oklch, var(--primary) 22%, transparent);
   --composer-project-bar-bg: oklch(0.21 0 0);
-  --elevation-composer: inset 0 0 1px 0 rgb(255 255 255 / 15%);
   /* 对话气泡暗色分支：与页底 (0.185) 保持微弱明度差，通透轻盈不泛白 */
   --user-message-bg: color-mix(in oklab, var(--foreground) 6%, transparent);
-  --inline-code-bg: color-mix(in srgb, rgb(255 255 255 / 8%) 60%, var(--foreground) 6%);
   --code-block-bg: oklch(0.215 0 0);
   --code-block-border: rgb(255 255 255 / 9%);
   --code-block-header-border: rgb(255 255 255 / 6.5%);
   --table-block-bg: oklch(0.205 0 0);
-  --table-block-header-bg: rgb(255 255 255 / 3%);
   --table-row-hover-bg: rgb(255 255 255 / 2.5%);
   --chat-output-border: rgb(255 255 255 / 10%);
   --chat-output-divider: rgb(255 255 255 / 6.5%);
   --chat-output-icon-bg: rgb(255 255 255 / 6.5%);
   --chat-output-artifact-icon-bg: color-mix(in oklch, var(--primary) 20%, transparent);
   --chat-summary-bg: oklch(0.228 0 0);
-  --chat-summary-shadow: 0 0 0 1px rgb(255 255 255 / 9%), 0 8px 24px rgb(0 0 0 / 36%);
   --chat-summary-divider: rgb(255 255 255 / 6.5%);
-  --document-stage-bg: oklch(0.155 0 0);
   --document-paper-border: rgb(255 255 255 / 8%);
-  --document-paper-shadow: 0 2px 10px rgb(0 0 0 / 45%);
   --browser-address-bg: rgb(255 255 255 / 6%);
   --browser-address-hover-bg: rgb(255 255 255 / 9%);
   --browser-tile-border: rgb(255 255 255 / 10%);
   /* 毛玻璃底色：深色下压沉到 oklch(0.08 0 0) 86%，确保高亮度桌面壁纸下外壳依然稳稳暗于 #121212 主画布 */
   --window-vibrancy-tint: color-mix(in oklch, oklch(0.08 0 0) 86%, transparent);
-  /* 深色主题同样是明亮色相 + 低 alpha：内容底 0.185，实色行底会把代码压成色块，
-     透明后由底色透上来更透气。深色下同样 alpha 看着更灰，因此彩度比浅色主题略高一点。 */
-  --review-diff-add-line: oklch(0.75 0.15 160 / 0.14);
-  --review-diff-add-word: oklch(0.75 0.15 160 / 0.3);
-  --review-diff-remove-line: oklch(0.7 0.17 22 / 0.15);
-  --review-diff-remove-word: oklch(0.7 0.17 22 / 0.32);
   /* 暗色整体背景（对齐 Codex App 的 #181818 深色底与 #dfdfdf 柔和文本） */
   --background: oklch(0.185 0 0);
   --foreground: oklch(0.89 0 0);
@@ -445,10 +369,6 @@
   --status-pending: oklch(0.828 0.169 84.429);
   --status-error: oklch(0.68 0.22 25);
   --status-idle: oklch(0.49 0 0);
-  /* 订阅等级徽标暗色分支：基础版提亮蓝字配半透明品牌蓝底，深底渐变档叠微弱亮边以分离石墨灰卡片 */
-  --plan-badge-plus-bg: rgb(35 84 230 / 24%);
-  --plan-badge-plus-fg: #8ab8ff;
-  --plan-badge-dark-border: rgb(255 255 255 / 12%);
   /* 深底上 KLineChart 原色的绿已足够清楚，不再压暗；涨色与调色板沿用浅色的取值。 */
   --market-down: #2dc08e;
   --market-overlay-6: #9fb0cc;
@@ -634,38 +554,6 @@ input[type="number"] {
 /* 文本选区与对话 annotation 激活态共用同一蓝底，避免创建引用前后颜色跳变。 */
 ::selection {
   background: color-mix(in oklch, var(--primary) 40%, transparent);
-}
-
-/* 输入与已发送正文共享字体和字重；编辑器保留独立行高，避免影响工具栏与提及菜单。 */
-.chat-input-typography {
-  font-family: var(--chat-font-family);
-  font-size: var(--chat-font-size);
-  font-weight: var(--font-ui-weight);
-  line-height: 1.5rem;
-}
-
-/* Markdown 链接在消息正文与富文本输入框中使用同一套可点击样式。 */
-.markdown-resource-link {
-  color: var(--primary);
-  cursor: pointer;
-  border-radius: 0.25rem;
-  font-weight: 500;
-  text-decoration: none;
-}
-
-.markdown-resource-link .markdown-link-icon {
-  display: inline-block;
-  width: 1em;
-  height: 1em;
-  margin-right: 0.3em;
-  vertical-align: -0.13em;
-  user-select: none;
-}
-
-/* 图片无法显示时退化成正文里的灰色小字占位，与链接同样不引入额外视觉层级。 */
-.markdown-image-unavailable {
-  font-size: var(--text-xs);
-  color: var(--muted-foreground);
 }
 
 /* 统一软渐变聚焦环：与 ChatInput 选中时一致的半透明软环 + 聚焦环渐显动画。
@@ -971,7 +859,11 @@ body.app-window-resizing.sidebar-layout-motion [data-sidebar="shell"] {
 
 .surface-card {
   border-width: 0;
-  box-shadow: var(--surface-card-shadow);
+  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 5%), 0 1px 2px rgb(0 0 0 / 8%), 0 3px 10px -2px rgb(0 0 0 / 10%);
+}
+
+.dark .surface-card {
+  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 30%), 0 1px 2px rgb(0 0 0 / 40%), 0 3px 10px -2px rgb(0 0 0 / 35%), inset 0 0.5px 0 rgb(255 255 255 / 5%);
 }
 
 /* 下拉菜单与浮层卡片材质：使用实心 popover 基础底色与 popover 档位投影，避免透出底层正文内容 */
@@ -1050,15 +942,6 @@ body.app-window-resizing.sidebar-layout-motion [data-sidebar="shell"] {
   }
 }
 
-.browser-suggestion[data-highlighted] {
-  background: var(--browser-suggestion-active-bg);
-  color: var(--foreground);
-}
-
-.browser-suggestion:not([data-highlighted]):hover {
-  background: var(--browser-suggestion-hover-bg);
-}
-
 /* macOS 菜单毛玻璃材质：半透明底色 + backdrop 模糊提饱和，用于下拉菜单/浮层。
    系统开启「降低透明度」辅助功能时退回不透明底色。 */
 .glass-panel {
@@ -1072,35 +955,6 @@ body.app-window-resizing.sidebar-layout-motion [data-sidebar="shell"] {
   background: color-mix(in oklch, oklch(0.46 0.006 255) 68%, transparent);
 }
 
-/* 文档预览页码浮显指示器（仅在滚动瞬间浮现纯页码，不带按钮、不拦截指针，停滚 1s 后淡出）。
-   与 .glass-panel 分开定义，因为它压的是强制填白的 PDF 页位图，浅/深分支需分别保证在白纸上的清晰对比度。 */
-.preview-pager {
-  background: rgb(245 245 245 / 82%);
-  border-color: rgb(0 0 0 / 10%);
-  color: oklch(0.205 0 0);
-  -webkit-backdrop-filter: blur(12px) saturate(140%);
-  backdrop-filter: blur(12px) saturate(140%);
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 180ms ease;
-}
-
-.preview-pager.is-visible {
-  opacity: 1;
-}
-
-.dark .preview-pager {
-  background: rgb(32 32 32 / 84%);
-  border-color: rgb(255 255 255 / 16%);
-  color: oklch(0.97 0 0);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .preview-pager {
-    transition: none;
-  }
-}
-
 /* 模态框专用投影：比菜单更深更柔（surface-card 的浅投影不足以撑起模态层级） */
 .modal-card {
   border-width: 0;
@@ -1112,16 +966,6 @@ body.app-window-resizing.sidebar-layout-motion [data-sidebar="shell"] {
     background: var(--popover);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
-  }
-
-  .preview-pager {
-    background: oklch(0.95 0.004 255);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-
-  .dark .preview-pager {
-    background: oklch(0.22 0.01 255);
   }
 
   :root {
@@ -1267,7 +1111,7 @@ body.app-window-resizing.sidebar-layout-motion [data-sidebar="shell"] {
 
 /* 进度条（Progress 组件）。填充比例与语义色由组件写进 --progress-value、--progress-color，颜色缺省为主色。 */
 .ui-progress {
-  height: var(--progress-height);
+  height: 0.25rem;
   overflow: hidden;
   border-radius: 9999px;
   background: var(--progress-track);
@@ -1313,7 +1157,7 @@ body.app-window-resizing.sidebar-layout-motion [data-sidebar="shell"] {
   }
 }
 
-/* 登录主体订阅等级徽标：按 plan_key 划分五档，与 Web 端 PlanLabel 视觉对齐。
+/* 登录主体订阅等级徽标：按 plan_key 划分五档，与 Web 端 PlanLabel 视觉对齐；深色主题下提亮蓝字，深底渐变档加一圈微弱亮边，与石墨灰卡片分开。
    尺寸走 text-xs 徽标档，不靠 transform: scale 缩放；不用 border: 1px solid transparent
    占位，避免 linear-gradient 按 padding-box 平铺进透明边框在边缘出现 1px 深色接缝，
    需要描边的档位改用 inset box-shadow，保证五档外框高度严格一致。 */
@@ -1338,8 +1182,13 @@ body.app-window-resizing.sidebar-layout-motion [data-sidebar="shell"] {
 }
 
 .plan-badge-plus {
-  background: var(--plan-badge-plus-bg);
-  color: var(--plan-badge-plus-fg);
+  background: #e8f2ff;
+  color: #2354e6;
+}
+
+.dark .plan-badge-plus {
+  background: rgb(35 84 230 / 24%);
+  color: #8ab8ff;
 }
 
 .plan-badge-pro {
@@ -1348,15 +1197,17 @@ body.app-window-resizing.sidebar-layout-motion [data-sidebar="shell"] {
 }
 
 .plan-badge-team {
-  box-shadow: inset 0 0 0 1px var(--plan-badge-dark-border);
   background: linear-gradient(75deg, #1a2034 49.43%, #2354e6 96.83%);
   color: #fff;
 }
 
 .plan-badge-enterprise {
-  box-shadow: inset 0 0 0 1px var(--plan-badge-dark-border);
   background: linear-gradient(27.7deg, #1a2034 49.43%, #c6bca4 96.83%);
   color: #fadaa3;
+}
+
+.dark :is(.plan-badge-team, .plan-badge-enterprise) {
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 12%);
 }
 
 /* 完全不画滚动条：窄浮层里 thumb 会压住行尾内容，且已有其他「还有更多」的暗示（如钉住的分节行） */
@@ -1382,409 +1233,6 @@ body.app-window-resizing.sidebar-layout-motion [data-sidebar="shell"] {
 .scrollbar-visible::-webkit-scrollbar-thumb {
   border-radius: 9999px;
   background: var(--border-heavy);
-}
-
-/* 流式「正在生成…」指示器：灰色文字 + 高光从左到右循环扫过（background-clip:text 让渐变透过文字） */
-.generating-indicator {
-  font-size: 0.875rem;
-  line-height: 1.5;
-  background: linear-gradient(
-    90deg,
-    var(--muted-foreground) 30%,
-    var(--foreground) 50%,
-    var(--muted-foreground) 70%
-  );
-  background-size: 200% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  color: transparent;
-  animation: generating-shimmer 1.5s linear infinite;
-}
-@keyframes generating-shimmer {
-  0% {
-    background-position: 100% 0;
-  }
-  100% {
-    background-position: -100% 0;
-  }
-}
-/* 尊重「减少动态」偏好：关闭扫光动画，文字保持静态灰色 */
-@media (prefers-reduced-motion: reduce) {
-  .generating-indicator {
-    animation: none;
-    background: none;
-    -webkit-text-fill-color: var(--muted-foreground);
-    color: var(--muted-foreground);
-  }
-}
-
-/* ============================================================
-   Transcript 活动记录
-   行、图标、箭头与展开区的外观在 components/react/chat/TranscriptRow.tsx；
-   展开区里的卡片在同目录的 TranscriptCard.tsx，这里只有缩略图条和展开区里的长文。
-   ============================================================ */
-/* 缩略图条上下各留半个间距，使相邻步骤行同时带缩略图时纵向也保持与横向一致的间隔。 */
-.transcript-thumbs {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: var(--transcript-thumbs-gap);
-  margin-left: auto;
-  padding-block: calc(var(--transcript-thumbs-gap) / 2);
-  padding-left: 0.5rem;
-}
-
-.transcript-thumb {
-  position: relative;
-  display: block;
-  width: var(--transcript-thumb-width);
-  height: var(--transcript-thumb-height);
-  flex-shrink: 0;
-  overflow: hidden;
-  border: 1px solid var(--transcript-thumb-border);
-  border-radius: var(--transcript-thumb-radius);
-  background: var(--code-block-bg);
-}
-
-.transcript-thumb:hover {
-  border-color: var(--transcript-thumb-hover-border);
-}
-
-.transcript-thumb-image {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: center;
-}
-
-.transcript-thumb-more {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--transcript-thumb-badge-bg);
-  color: var(--transcript-thumb-badge-fg);
-  font-size: var(--text-xs);
-  line-height: 1;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  pointer-events: none;
-}
-
-.transcript-detail-prose {
-  min-width: 0;
-  color: var(--muted-foreground);
-  font-size: var(--chat-font-size);
-  line-height: var(--chat-line-height);
-}
-
-.transcript-detail-prose.markdown-view {
-  font-size: var(--chat-font-size);
-  line-height: var(--chat-line-height);
-}
-
-.transcript-detail-prose.markdown-view :where(:first-child) {
-  margin-top: 0;
-}
-
-.transcript-detail-prose.markdown-view :where(:last-child) {
-  margin-bottom: 0;
-}
-
-/* Review diff（InlineDiff）的增删底色。行底与词级高亮分两档，色值来自
-   --review-diff-* token，明暗主题各自标定，组件里不写 alpha 混色。 */
-.review-diff-line-add {
-  background: var(--review-diff-add-line);
-}
-
-.review-diff-line-remove {
-  background: var(--review-diff-remove-line);
-}
-
-.review-diff-word-add {
-  background: var(--review-diff-add-word);
-}
-
-.review-diff-word-remove {
-  background: var(--review-diff-remove-word);
-}
-
-/* 代码与 Diff 视图选区高亮：与 CodeMirror 编辑器（CodeEditor）保持一致的柔和浅蓝，
-   避免全局 40% 主色叠加在语法高亮和 diff 增删底色上过于刺眼。 */
-.code-selection::selection,
-.code-selection *::selection {
-  background: color-mix(in oklab, var(--primary) 22%, transparent);
-}
-
-@keyframes transcript-row-pulse {
-  0%,
-  100% {
-    opacity: 0.68;
-  }
-  50% {
-    opacity: 1;
-  }
-}
-
-/* ============================================================
-   代码语法着色（highlight.js token）
-   GitHub 风格配色，明暗两套；只着色 token 不设背景，
-   与聊天 Markdown 代码块、侧栏文件查看器共用。
-   ============================================================ */
-.hljs-comment,
-.hljs-quote {
-  color: #6a737d;
-}
-
-.hljs-keyword,
-.hljs-selector-tag,
-.hljs-template-tag,
-.hljs-type,
-.hljs-doctag {
-  color: #d73a49;
-}
-
-.hljs-string,
-.hljs-regexp,
-.hljs-char.escape_ {
-  color: #032f62;
-}
-
-.hljs-number,
-.hljs-literal {
-  color: #005cc5;
-}
-
-.hljs-title,
-.hljs-title.function_,
-.hljs-title.class_,
-.hljs-title.class_.inherited__ {
-  color: #6f42c1;
-}
-
-.hljs-attr,
-.hljs-attribute,
-.hljs-variable,
-.hljs-template-variable,
-.hljs-property,
-.hljs-params {
-  color: #005cc5;
-}
-
-.hljs-built_in,
-.hljs-symbol {
-  color: #e36209;
-}
-
-.hljs-section,
-.hljs-name,
-.hljs-selector-id,
-.hljs-selector-class,
-.hljs-bullet {
-  color: #22863a;
-}
-
-.hljs-meta,
-.hljs-meta .hljs-keyword {
-  color: #005cc5;
-}
-
-.hljs-addition {
-  color: #22863a;
-  background: color-mix(in oklch, #22863a 12%, transparent);
-}
-
-.hljs-deletion {
-  color: #b31d28;
-  background: color-mix(in oklch, #b31d28 12%, transparent);
-}
-
-.hljs-emphasis {
-  font-style: italic;
-}
-
-.hljs-strong {
-  font-weight: 600;
-}
-
-.dark .hljs-comment,
-.dark .hljs-quote {
-  color: #8b949e;
-}
-
-.dark .hljs-keyword,
-.dark .hljs-selector-tag,
-.dark .hljs-template-tag,
-.dark .hljs-type,
-.dark .hljs-doctag {
-  color: #ff7b72;
-}
-
-.dark .hljs-string,
-.dark .hljs-regexp,
-.dark .hljs-char.escape_ {
-  color: #a5d6ff;
-}
-
-.dark .hljs-number,
-.dark .hljs-literal {
-  color: #79c0ff;
-}
-
-.dark .hljs-title,
-.dark .hljs-title.function_,
-.dark .hljs-title.class_,
-.dark .hljs-title.class_.inherited__ {
-  color: #d2a8ff;
-}
-
-.dark .hljs-attr,
-.dark .hljs-attribute,
-.dark .hljs-variable,
-.dark .hljs-template-variable,
-.dark .hljs-property,
-.dark .hljs-params {
-  color: #79c0ff;
-}
-
-.dark .hljs-built_in,
-.dark .hljs-symbol {
-  color: #ffa657;
-}
-
-.dark .hljs-section,
-.dark .hljs-name,
-.dark .hljs-selector-id,
-.dark .hljs-selector-class,
-.dark .hljs-bullet {
-  color: #7ee787;
-}
-
-.dark .hljs-meta,
-.dark .hljs-meta .hljs-keyword {
-  color: #79c0ff;
-}
-
-.dark .hljs-addition {
-  color: #7ee787;
-  background: color-mix(in oklch, #7ee787 14%, transparent);
-}
-
-.dark .hljs-deletion {
-  color: #ffa198;
-  background: color-mix(in oklch, #ffa198 14%, transparent);
-}
-
-/* 标签条的几何、状态和分隔线共用一套 token；连续点叉关闭时由标签栏在轨道上改写最小、最大宽度，把标签锁在原来的宽度。 */
-.tab-strip-track {
-  display: flex;
-  align-items: center;
-  flex: 1;
-  min-width: 0;
-  gap: var(--tab-strip-gap);
-  overflow-x: auto;
-  overflow-y: hidden;
-}
-.tab-strip-tab {
-  position: relative;
-  display: flex;
-  align-items: center;
-  flex: 1;
-  height: var(--tab-strip-height);
-  min-width: var(--tab-strip-min-width);
-  max-width: var(--tab-strip-max-width);
-  gap: var(--tab-strip-content-gap);
-  padding-inline: var(--tab-strip-padding-start) var(--tab-strip-padding-end);
-  border-radius: var(--radius-sm);
-  font-size: var(--text-sm);
-  line-height: var(--text-sm--line-height);
-  color: var(--text-tertiary);
-  cursor: pointer;
-  user-select: none;
-}
-/* 未选中的标签悬停只铺底色、字色不变；选中标签用正文色，字重与其他标签相同。 */
-.tab-strip-tab:hover {
-  background: var(--sidebar-row-fill-strong);
-}
-.tab-strip-tab[aria-selected="true"] {
-  color: var(--foreground);
-  background: var(--sidebar-row-fill-strong);
-}
-.tab-strip-close {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: var(--tab-strip-close-size);
-  height: var(--tab-strip-close-size);
-  border-radius: var(--radius-sm);
-  color: var(--text-tertiary);
-}
-.tab-strip-close:hover {
-  color: var(--foreground);
-  background: var(--sidebar-row-fill-strong);
-}
-
-.tab-strip-track.is-right-faded {
-  -webkit-mask-image: linear-gradient(
-    to right,
-    black 0,
-    black calc(100% - var(--tab-strip-height)),
-    transparent 100%
-  );
-  mask-image: linear-gradient(
-    to right,
-    black 0,
-    black calc(100% - var(--tab-strip-height)),
-    transparent 100%
-  );
-  -webkit-mask-repeat: no-repeat;
-  mask-repeat: no-repeat;
-}
-
-/* 标签间分割线：伪元素画在左侧间隙中央，不占布局、随标签一起参与让位动画 */
-.tab-strip-tab::before {
-  content: "";
-  position: absolute;
-  left: calc((var(--tab-strip-gap) + 1px) / -2);
-  top: 50%;
-  height: 12px;
-  width: 1px;
-  transform: translateY(-50%);
-  background: var(--border);
-}
-
-/* 浏览器风格：首个标签无线；激活/hover 标签有背景色块，其两侧的线一并隐藏 */
-.tab-strip-tab:first-child::before,
-.tab-strip-tab:hover::before,
-.tab-strip-tab[aria-selected="true"]::before,
-.tab-strip-tab:hover + .tab-strip-tab::before,
-.tab-strip-tab[aria-selected="true"] + .tab-strip-tab::before {
-  opacity: 0;
-}
-
-/* 拖拽插入指示线（VS Code 同款反馈）：画在标签左/右缘的间隙中央，::before 已被分割线占用 */
-.tab-strip-tab.drop-target-left::after,
-.tab-strip-tab.drop-target-right::after {
-  content: "";
-  position: absolute;
-  top: 3px;
-  bottom: 3px;
-  width: 2px;
-  border-radius: 1px;
-  background: var(--primary);
-  pointer-events: none;
-}
-
-.tab-strip-tab.drop-target-left::after {
-  left: -3px;
-}
-
-.tab-strip-tab.drop-target-right::after {
-  right: -3px;
 }
 
 /* 侧栏名称共用同一份渐隐和单向滚动规则。 */

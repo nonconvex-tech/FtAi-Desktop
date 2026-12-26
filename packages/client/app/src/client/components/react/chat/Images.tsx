@@ -169,7 +169,7 @@ export function MessageImage({ source, path, attachment, name, thumbnail = false
     {peek ? <HoverCard open={peeking && !open} onOpenChange={value => setPeeking(value && hovering.current)} openDelay={PEEK_OPEN_DELAY} closeDelay={0}>
       <HoverCardTrigger asChild><ContextMenuTrigger asChild>{triggerButton}</ContextMenuTrigger></HoverCardTrigger>
       {/* 预览只给看，不接指针：划到相邻缩略图时不会被卡片挡住，也不会因移进卡片而停留。 */}
-      <HoverCardContent side="top" align="end" className="image-peek pointer-events-none w-(--image-peek-width) p-0">
+      <HoverCardContent side="top" align="end" className="image-peek pointer-events-none w-80 p-0">
         <img src={url} alt="" draggable={false} className="image-peek-image" />
         <p className="image-peek-caption">{captionAt(index)}</p>
       </HoverCardContent>
@@ -180,7 +180,7 @@ export function MessageImage({ source, path, attachment, name, thumbnail = false
     {trigger}
     {/* 覆盖整个内容区的全屏灯箱（对齐 Claude Code：深色遮罩、圆角图片、底栏说明与页码）：适配显示、缩放、
         放大后拖拽平移、多图翻页；点击图片与控件以外的空白遮罩关闭。 */}
-    <DialogContent hideClose aria-describedby={undefined} overlayClassName="bg-(--lightbox-backdrop)" className="react-image-lightbox left-0 top-0 h-screen w-screen max-w-none max-h-none! translate-x-0 translate-y-0 gap-0 rounded-none! bg-transparent p-0 shadow-none" onKeyDown={event => {
+    <DialogContent hideClose aria-describedby={undefined} overlayClassName="bg-black/80" className="react-image-lightbox left-0 top-0 h-screen w-screen max-w-none max-h-none! translate-x-0 translate-y-0 gap-0 rounded-none! bg-transparent p-0 shadow-none" onKeyDown={event => {
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
       event.preventDefault(); show(activeIndex + (event.key === 'ArrowLeft' ? -1 : 1))
     }} onPointerDown={event => {

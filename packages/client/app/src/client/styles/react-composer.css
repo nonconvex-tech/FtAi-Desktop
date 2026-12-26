@@ -1,6 +1,23 @@
 /* 输入框消费共用 token；框架只负责 DOM 事件和菜单原语。 */
 .react-composer { z-index: 20; }
 
+/* 输入框、审批卡与提问卡共用的外壳（ComposerCard）的投影。 */
+.composer-card {
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 4%), 0 2px 8px 0 rgb(0 0 0 / 4%), 0 4px 40px 4px rgb(0 0 0 / 2.5%);
+}
+
+.dark .composer-card {
+  box-shadow: inset 0 0 1px 0 rgb(255 255 255 / 15%);
+}
+
+/* 输入与已发送正文共享字体和字重；编辑器保留独立行高，避免影响工具栏与提及菜单。 */
+.chat-input-typography {
+  font-family: var(--chat-font-family);
+  font-size: var(--chat-font-size);
+  font-weight: var(--font-ui-weight);
+  line-height: 1.5rem;
+}
+
 /* 联想菜单、MCP 面板贴着内层外壳弹出，外层 py-3 的留白不计入间距。 */
 .react-composer-shell {
   position: relative;
