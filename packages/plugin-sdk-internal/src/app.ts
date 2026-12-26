@@ -1,6 +1,6 @@
 /** 只供一方插件的内部 React 接口；不发布，不向第三方模板开放。 */
 import type { Context } from 'cordis'
-import type { ComponentPropsWithoutRef, ComponentType, ForwardRefExoticComponent, HTMLAttributes, ReactNode, RefAttributes } from 'react'
+import type { ComponentPropsWithoutRef, ComponentType, ForwardRefExoticComponent, HTMLAttributes, ReactElement, ReactNode, RefAttributes } from 'react'
 
 // ── 新对话的默认权限 ────────────────────────────────────────────────────────
 
@@ -116,10 +116,104 @@ export interface RowFrameProps extends HTMLAttributes<HTMLElement> {
 /** 卡片里一行的外框，高度与内边距同 `SettingsRow`。标题加控件的行用 `SettingsRow`，行首另有布局时用它。 */
 export declare const RowFrame: ComponentType<RowFrameProps>
 
-/** 卡片里并排的几格基本信息，窄窗口改为逐行；里面只放 {@link Fact}。 */
+/** 卡片里并排的几格基本信息，各格等宽，窄窗口改为逐行；里面只放 {@link Fact}。 */
 export declare const Facts: ComponentType<{ children: ReactNode }>
-/** 一格基本信息：标签在上、值在下。值只有一行，放不下会截断，说明文字不要放在这里。 */
-export declare const Fact: ComponentType<{ label: string; children: ReactNode }>
+/** 一格基本信息：标签在上、值在下。值只有一行，放不下会截断，说明文字不要放在这里；`hint` 是标签后的补充，如统计口径。 */
+export declare const Fact: ComponentType<{ label: string; hint?: string; children: ReactNode }>
+
+/** 时间范围的快捷档位，自然日按北京时间划分，一周从周一开始。 */
+export type DateRangePreset = 'today' | 'last7Days' | 'thisWeek' | 'last30Days' | 'thisMonth'
+/** 快捷档位，或北京时间的自定义起止（两端都含，写法同日期输入框）。 */
+export type DateRange = DateRangePreset | { start: string; end: string }
+/** 换算成查询用的毫秒时间戳：起点含、终点不含，终点不晚于 `now`。 */
+export declare const resolveDateRange: (range: DateRange, now: number) => { start: number; end: number }
+/** 时间范围选择：快捷档位加自定义起止。`precision` 默认到天。 */
+export declare const DateRangePicker: ComponentType<{
+  value: DateRange
+  onValueChange(value: DateRange): void
+  presets: readonly DateRangePreset[]
+  precision?: 'day' | 'second'
+  className?: string
+}>
+
+/** 下拉单选。`md` 高 32px，与按钮、输入框同档。 */
+export declare const Select: ComponentType<Omit<ComponentPropsWithoutRef<'button'>, 'value' | 'defaultValue' | 'onChange' | 'children'> & {
+  options: { value: string; label: string }[]
+  value?: string
+  /** 选中与当前值不同的选项时回调新值。 */
+  onValueChange?(value: string): void
+  /** 当前值不在选项里时显示。 */
+  placeholder?: string
+  size?: 'sm' | 'md'
+}>
+/** 表单字段：标签、控件与说明。children 为函数时收到控件要用的 id；`compact` 用于展开区里的次级字段。 */
+export declare const Field: ComponentType<{
+  label: string
+  hint?: string
+  compact?: boolean
+  className?: string
+  children: ReactNode | ((id: string) => ReactNode)
+}>
+
+/** 详情里的一组键值，两列排布；里面只放 {@link DetailItem}。 */
+export declare const DetailList: ComponentType<{ title: string; children: ReactNode }>
+/** 一项键值，没有值时整项不显示。`wide` 占满一行；`copy` 给出时带复制按钮，复制的是它。 */
+export declare const DetailItem: ComponentType<{ label: string; wide?: boolean; copy?: string | undefined; children: ReactNode }>
+export declare const CopyButton: ComponentType<{ text: string }>
+
+export interface RecordListProps {
+  /** 筛选栏，排在列表上方。 */
+  filters: ReactNode
+  /** 列表顶部的统计，放 {@link Facts}；不适用时不给。 */
+  stats?: ReactNode
+  /** 中间几列与金额列的列名；不给时不画表头。 */
+  columns?: { cells: readonly string[]; amount: string } | undefined
+  /** 每条一个 {@link RecordRow}；null 表示第一页还没读到。 */
+  rows: readonly ReactNode[] | null
+  empty: string
+  /** 第一页读取失败时整块显示的内容。 */
+  problem?: ReactNode
+  /** 接着往下读时的失败原因，已读到的保留。 */
+  moreProblem?: string | undefined
+  hasMore: boolean
+  loading: boolean
+  onLoadMore(): void
+}
+/** 使用记录页的列表：筛选栏、统计、表头、各行与「加载更多」，与 Credits 使用记录同一套版式。 */
+export declare const RecordList: ComponentType<RecordListProps>
+
+export interface RecordRowProps {
+  title: string
+  /** 标题后的状态标记。 */
+  badge?: ReactNode
+  /** 标题后的次要文字，放不下时先截它。 */
+  subject?: string | null
+  /** 第二行的几项说明，空的不显示。 */
+  facts: readonly (string | null | undefined | false)[]
+  /** 与表头对应的中间几列，没有时给 null；`inline` 是窄窗口写进第二行时的完整说法。 */
+  cells?: readonly ({ value: string; note?: string | null; inline: string } | null)[]
+  /** `text` 是列表上的写法，`full` 悬停时显示；收入用绿色。 */
+  amount?: { text: string; full: string; income: boolean } | null
+  onOpen(): void
+}
+/** 一条记录，整行点开详情。 */
+export declare const RecordRow: ComponentType<RecordRowProps>
+
+export interface RecordDetail {
+  title: string
+  badge?: ReactNode
+  time: Date
+  /** 完整精度的金额；不涉及金额时不给。 */
+  amount?: { text: string; income: boolean } | null
+  /** 分组的键值，放 {@link DetailList}。 */
+  children: ReactNode
+}
+/** 单条记录的详情弹窗，`record` 为 null 时关闭。 */
+export declare const RecordDialog: <T>(props: {
+  record: T | null
+  detail(record: T): RecordDetail
+  onClose(): void
+}) => ReactElement
 
 /** 这个功能的页标题旁该不该放 {@link InternalUserMark}：远程开关的受众只有内部用户，且当前是内部用户。 */
 export declare const useInternalFeatureMark: (featureId: string) => boolean
