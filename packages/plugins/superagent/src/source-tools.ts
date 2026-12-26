@@ -203,7 +203,7 @@ If the request does not say which case applies, ask. Then follow that section.
 5. Read once as a trial and show the user the first few messages. With a token, use superagent_source_try. Without one, run the command yourself with ${TRIAL_ENV}=1 set.
 6. Call superagent_source_enable. It asks the user whether to turn the source on, so do not ask in text or with another tool.
 
-Message format, used by files and by the command output alike: one JSON object per line. Required: id (unique within the source; a repeated id is read once) and text. Optional: thread (messages with the same thread are one matter), author, title, url (http or https), at (milliseconds or ISO time), priority (high or low).
+Message format, used by files and by the command output alike: one JSON object per line. Required: id (unique within the source; a repeated id is read once) and text. Optional: thread (messages with the same thread are one matter), author, title, url (http or https), at (milliseconds or ISO time), priority (high or low), own (true for a message the user wrote themselves). When the service has the user's own replies, include them with own set, in the thread they answer: that is how the assistant learns that the user already handled something.
 
 - Files: write \`*.jsonl\` into the folder. Files read are moved to \`done/\`. Write to a temporary name ending in \`.jsonl.tmp\` first and rename it to \`.jsonl\` when complete.
 - Command: runs in the folder through the system shell, without the user's shell profile, so use absolute paths for interpreters. Put the script in the folder and use only the standard library. It must finish within 60 seconds and print at most 1 MB of messages to stdout. A failed run is retried a minute later. Keep the script's own state (what it has already read) under \`${STATE_FOLDER}/\` in the folder.
@@ -227,6 +227,6 @@ To remove a source, use superagent_source_remove. Do not delete its folder yours
 Only for a plugin whose source code is in the current workspace. Never edit an installed plugin.
 
 1. In the plugin's host entry, inject \`messageFeeds\` and register a feed: \`ctx.inject(['messageFeeds'], scope => { scope.effect(() => scope.messageFeeds.register(feed)) })\`. The plugin contract must be ^2.6.0.
-2. The feed has id, name, threadIsTask and poll(cursor, signal, options). poll returns \`{ events, cursor }\` with the messages after the cursor; a null cursor means the first read, which usually starts from now. Events use the message format above. Optional: options (multi-select choices shown in settings), tools (read-only tools for reading context), provider, hint.
+2. The feed has id, name, threadIsTask and poll(cursor, signal, options). poll returns \`{ events, cursor }\` with the messages after the cursor; a null cursor means the first read, which usually starts from now. Events use the message format above, except that the user's own messages have kind set to "own" instead of own set to true. Optional: options (multi-select choices shown in settings), tools (read-only tools for reading context), provider, hint.
 3. Build the plugin. Then tell the user to raise its version, publish it to their npm registry and reinstall it on the Plugins page. After that the source appears in the list and can be turned on.`,
 }

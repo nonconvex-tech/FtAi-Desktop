@@ -2,7 +2,8 @@
  * 消息来源的调度：内置的（Git、收件箱）与其他插件经 `ctx.messageFeeds` 注册的都是 `MessageFeed`，走同一条路。
  *
  * - 来源没设过时一律关着（`isFeedOn`），用户看得到的来源一个都没开时（`isRunning`）一个也不读。每 60 秒（`FEED_POLL_MS`）给每个开着的来源（`isFeedOn`）跑一轮 `poll`；同一个来源同时只跑一轮，上一轮没完时跳过。
- *   加入时与用户打开开关时立刻跑一轮；关着的来源不调用，游标留着，打开后接着读（内置来源最多补 24 小时）。
+ *   加入时与用户打开开关时立刻跑一轮；关着的来源不调用。打开时游标清掉、从那一刻读起（`readFrom`），关着期间的消息不补。
+ * - 应用关了一段时间再打开、首页在问回看时，关闭期间发生的消息照常读进来，但存成 `held` 等用户决定（见 `Lookback`）。
  * - 游标按来源 id 存在全局槽的 `cursors` 里，原样交回下一轮；先写事件、再推游标，抛错时游标不动。来源撤销后游标留着，再注册时接着读。
  * - 别的插件经 `ctx.messageFeeds.register` 注册（{@link MessageFeeds}），与内置的同等对待，只是不能用内置来源的 id。
  *   注册过的记在 `knownFeeds`（含声明的工具）：提供它的插件关掉后设置页照样列出，提示先打开那个插件。
@@ -19,8 +20,6 @@ import { patchState, state, type Store } from './store.ts'
 import type { FeedChoice, FeedError, FeedView, Localized, Settings, Trigger } from './types.ts'
 
 export const FEED_POLL_MS = 60_000
-/** 睡眠后补跑最多往回读多久：内置来源的游标早于这之前时只从这里读起。 */
-export const CATCH_UP_MS = 24 * 3600_000
 const FEED_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/
 const TOOL_NAME = /^[a-zA-Z0-9_-]{1,64}$/
 /** 内置来源的 id：注册的来源不能用。 */
@@ -56,6 +55,8 @@ interface Entry {
   failures: number
   /** 设置页显示的问题：连续失败 {@link FAILING_ROUNDS} 轮。 */
   error: FeedError | null
+  /** 打开（或回看）之后读成过一轮；关着时清掉。 */
+  read: boolean
 }
 
 const clip = (text: string, max: number) => text.trim().slice(0, max)
@@ -104,9 +105,8 @@ export function toTrigger(feed: Pick<MessageFeed, 'id' | 'threadIsTask'>, event:
     threadIsTask: feed.threadIsTask === true,
     ...event.ends === true ? { ends: true } : {},
     status: 'pending',
-    ticketId: null,
+    ticketIds: [],
     rejectedBy: [],
-    timeouts: 0,
   }
 }
 
@@ -130,7 +130,7 @@ export class Feeds {
     if (typeof feed?.id !== 'string' || !FEED_ID.test(feed.id)) throw new Error(`invalid feed id: ${String(feed?.id)}`)
     if (typeof feed.poll !== 'function') throw new Error(`feed ${feed.id} has no poll`)
     if (this.entries.has(feed.id)) throw new Error(`feed id already registered: ${feed.id}`)
-    const entry: Entry = { feed, info: normalize(feed), builtin, running: null, abort: new AbortController(), failures: 0, error: null }
+    const entry: Entry = { feed, info: normalize(feed), builtin, running: null, abort: new AbortController(), failures: 0, error: null, read: false }
     this.entries.set(feed.id, entry)
     if (!builtin) void this.remember(feed.id, entry.info)
     this.onChange()
@@ -153,6 +153,18 @@ export class Feeds {
       return { knownFeeds: { ...current.knownFeeds, [id]: known } }
     })
     this.onChange()
+  }
+
+  /** 开着的来源里能从指定时间读起的（给了 `since`）。 */
+  rewindable(settings: Settings): string[] {
+    return this.enabled(settings).filter(entry => entry.feed.since).map(entry => entry.feed.id)
+  }
+
+  /** 开着的来源是否都读过了：每个都读成过一轮或已经报错，且至少一个读得到。`unreadable` 是读成了也等于没读的（Git 一个仓库都没连上）。 */
+  caughtUp(settings: Settings, unreadable: readonly string[]): boolean {
+    const entries = this.enabled(settings).filter(entry => entry.feed.id !== 'inbox')
+    const readable = entries.filter(entry => !entry.error && !unreadable.includes(entry.feed.id))
+    return readable.length > 0 && readable.every(entry => entry.read)
   }
 
   has(id: string): boolean {
@@ -189,14 +201,14 @@ export class Feeds {
   /**
    * 关着的来源声明的工具：两个会话都按调用时的开关拒绝它们。这些工具多由别的插件全局注册（如聊天类插件的工具），
    * 不拦的话没勾选的来源照样被读。注册过、此刻不在的来源（提供它的插件关了，工具可能还在）按 `knownFeeds` 记下的工具算；
-   * 开着的来源也声明了的不算。
+   * 开着的来源也声明了的不算。值是关着的那个来源的名字：拒绝时要说清是哪一个，免得模型以为别的来源也读不了。
    */
-  blockedTools(store: Store): Set<string> {
+  blockedTools(store: Store): Map<string, string> {
     const { settings, knownFeeds } = state(store)
     const open = new Set(this.tools(settings))
-    const present = [...this.entries.values()].filter(entry => !isFeedOn(settings, entry.feed.id)).flatMap(entry => entry.info.tools)
-    const absent = Object.entries(knownFeeds).filter(([id]) => !this.entries.has(id) && !isFeedOn(settings, id)).flatMap(([, known]) => known.tools ?? [])
-    return new Set([...present, ...absent].filter(tool => !open.has(tool)))
+    const present = [...this.entries.values()].filter(entry => !isFeedOn(settings, entry.feed.id)).map(entry => ({ name: entry.info.name, tools: entry.info.tools }))
+    const absent = Object.entries(knownFeeds).filter(([id]) => !this.entries.has(id) && !isFeedOn(settings, id)).map(([, known]) => ({ name: known.name, tools: known.tools ?? [] }))
+    return new Map([...present, ...absent].flatMap(({ name, tools }) => tools.filter(tool => !open.has(tool)).map(tool => [tool, typeof name === 'string' ? name : name['en-US']] as const)))
   }
 
   /** 开着的来源怎么读上下文（两个会话的提示词）。 */
@@ -219,18 +231,25 @@ export class Feeds {
   }
 
   /**
-   * 回看：开着、给了 `since` 的来源把游标换成从 `at` 读起，再各跑一轮。没给 `since` 的（收件箱）不动。
+   * 回看：`ids` 里开着、给了 `since` 的来源把游标换成从 `at` 读起，再各跑一轮。没给 `since` 的（收件箱）不动。
    * 先等在跑的一轮跑完，换完游标后的这一轮才会马上起；等的时候定时器又起的一轮发现游标被换过就不写回自己的（见 `round`）。
    */
-  async rewind(at: number): Promise<void> {
+  async rewind(at: number, ids: readonly string[]): Promise<void> {
+    const reread = () => { for (const id of ids) { const entry = this.entries.get(id); if (entry) entry.read = false } }
+    reread()
     const store = await this.store
     const cursors: Record<string, unknown> = {}
     for (const [id, entry] of this.entries) {
-      if (!entry.feed.since || !isFeedOn(state(store).settings, id)) continue
+      if (!ids.includes(id) || !entry.feed.since || !isFeedOn(state(store).settings, id)) continue
       await entry.running
       try { cursors[id] = entry.feed.since(at) } catch (error) { this.home.logger.warn(`superagent: feed ${id} since failed: ${String(error)}`) }
     }
-    if (Object.keys(cursors).length) await patchState(store, current => ({ cursors: { ...current.cursors, ...cursors } }))
+    if (Object.keys(cursors).length) {
+      const from = Object.fromEntries(Object.keys(cursors).map(id => [id, at]))
+      await patchState(store, current => ({ cursors: { ...current.cursors, ...cursors }, readFrom: { ...current.readFrom, ...from } }))
+    }
+    // 等的时候在跑的那一轮读完会记成读过，再清一次
+    reread()
     this.tick()
   }
 
@@ -253,7 +272,7 @@ export class Feeds {
       const store = await this.store
       const current = state(store), { settings, cursors } = current
       // 一个用户看得到的来源都没开时谁也不读（含设置页不列的收件箱根目录）
-      if (!isRunning(current) || !isFeedOn(settings, id)) return
+      if (!isRunning(current) || !isFeedOn(settings, id)) { entry.read = false; return }
       const previous = cursors[id] ?? null
       // 只交回这个来源声明了的选项：撤掉的选项留在设置里的旧值不给
       const chosen = settings.feedOptions[id] ?? {}
@@ -269,6 +288,7 @@ export class Feeds {
       if (JSON.stringify(cursor) !== JSON.stringify(previous)) {
         await patchState(store, current => JSON.stringify(current.cursors[id] ?? null) === JSON.stringify(previous) ? { cursors: { ...current.cursors, [id]: cursor } } : {})
       }
+      if (!entry.read) { entry.read = true; this.onChange() }
       this.settle(entry, null)
     } catch (error) {
       if (entry.abort.signal.aborted) return
@@ -287,11 +307,16 @@ export class Feeds {
     this.onChange()
   }
 
-  /** 写进存储里还没有的事件，交给 `onNew`。同一批里的重复（GitLab 两路读到同一条评论）也只算一次。 */
+  /**
+   * 写进存储里还没有的事件，交给 `onNew`。同一批里的重复（GitLab 两路读到同一条评论）也只算一次。
+   * 所有来源在这里按同一条规则取舍：读的时候来源关掉了的、发生在 `readFrom` 之前的不要；在问回看时，应用关闭期间的存成 `held`。
+   */
   private async ingest(store: Store, triggers: Trigger[]): Promise<void> {
     const table = store.table('triggers')
-    const fresh = [...new Map(triggers.map(trigger => [trigger.id, trigger])).values()].filter(trigger => table.get(trigger.id) === undefined)
-    for (const trigger of fresh) await table.put(trigger.id, trigger)
+    const { settings, readFrom, lookback } = state(store)
+    const fresh = [...new Map(triggers.map(trigger => [trigger.id, trigger])).values()]
+      .filter(trigger => isFeedOn(settings, trigger.source) && trigger.at >= (readFrom[trigger.source] ?? 0) && table.get(trigger.id) === undefined)
+    for (const trigger of fresh) await table.put(trigger.id, trigger.at < (lookback?.heldBefore ?? 0) ? { ...trigger, status: 'held' } : trigger)
     if (fresh.length) this.onNew(fresh)
   }
 

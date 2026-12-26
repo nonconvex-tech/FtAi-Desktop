@@ -19,6 +19,7 @@ export function createSessionMark(runtime: Runtime, messages: MessageScope): Fea
     marks: sessionId => !!ticketOf(runtime, sessionId),
     icon: IconRadar,
     label: () => messages.t('sessions.mark'),
+    deleteNotice: () => messages.t('sessions.deleteNotice'),
   }
 }
 

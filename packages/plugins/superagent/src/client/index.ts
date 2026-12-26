@@ -43,7 +43,7 @@ export function apply(ctx: Context) {
       session: () => runtime.session(),
       // 选中的工单还没有会话（建议）时用页面自己的右栏浏览器：卡片上的原消息、MR 链接在应用里打开，几张建议共用
       sidePanel: 'browser',
-      // 同一入口再点一次回到默认页；先 openView 再选中的调用方（通知、聊天标题栏）不受影响
+      // 同一入口再点一次回到默认页；先 openView 再选中的调用方（聊天标题栏）不受影响
       onOpen: () => { runtime.reopen() },
       rail: { label: () => messages.t('page.title'), icon: IconRadar, activeIcon: IconRadarFilled, order: 40 },
       toolbar: { title: () => messages.t('page.title') },
@@ -62,7 +62,7 @@ export function apply(ctx: Context) {
     const tellLocale = () => { void host.setLocale(messages.locale()).catch(() => {}) }
     tellLocale()
     scope.effect(() => messages.subscribe(tellLocale), 'superagent: locale')
-    // 用户在用应用时才回头看等着他的工单：窗口获得焦点时告诉宿主，一天最多一次由宿主把关
+    // 用户在用应用时才回头看等着他的工单：窗口获得焦点时告诉宿主，隔多久看一次由宿主把关
     const revisit = () => { void host.revisit().catch(() => {}) }
     if (document.hasFocus()) revisit()
     scope.effect(() => {

@@ -289,6 +289,7 @@ const GLOBAL_POINTS: &[&str] = &[
     "llm/adapters-updated",
     "schedule/changed",
     "ftai-packs/changed",
+    "session/deleted",
     "ftai-account/user-changed",
     "ftai-account/subject-changed",
     "skills/change",

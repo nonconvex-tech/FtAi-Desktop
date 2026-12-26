@@ -11,9 +11,9 @@ import type { Context } from 'cordis'
 import { Remote, RemoteError, TypertRemoteService, type ToolExecution } from '@ftai/plugin-sdk/host'
 import type {} from '@ftai/plugin-sdk-internal/host'
 import { Evaluator } from './eval.ts'
-import { Executor, Paused } from './executor.ts'
+import { Executor, Paused, Unapplied } from './executor.ts'
 import { Revisitor } from './revisit.ts'
-import { liveTickets, purgeEnded } from './routing.ts'
+import { dropClosed, purgeEnded, ticketsOf } from './routing.ts'
 import { defaultModel } from './models.ts'
 import { FEED_POLL_MS, Feeds, MessageFeeds } from './feeds.ts'
 import { HostError } from './sources/hosting.ts'
@@ -26,10 +26,11 @@ import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { repoRemote } from './repos.ts'
 import { validateSettings, withAdded } from './settings.ts'
-import { DOMAIN, patchState, state, type State, type Store } from './store.ts'
+import { DOMAIN, patchState, state, type Store } from './store.ts'
 import { snapshot } from './snapshot.ts'
+import { answerLookback, holdClosed, switched } from './lookback.ts'
 import { UI_LOCALES, type DefaultModels, type FeedChoice, type FeedView, type Localized, type Mode, type GitHostView, type ModelChoice, type ModelOption, type RepoCandidate, type Settings, type SettingsView, type Snapshot, type TicketAction, type Trigger, type UiLocale } from './types.ts'
-import { feedTimes, isFeedOn, isRunning } from './feed-on.ts'
+import { CATCH_UP_MS, isFeedOn, isRunning } from './feed-on.ts'
 
 export type * from './types.ts'
 
@@ -40,9 +41,7 @@ declare module 'cordis' {
 }
 
 /** 页面能发的工单操作：remote 传来的名字只认这几个，免得调到执行器的其他方法。 */
-const TICKET_ACTIONS: readonly TicketAction[] = ['accept', 'dismiss', 'terminate', 'restore', 'resume']
-/** 回看多久、多久没读过来源才问回看（产品约束）。 */
-const LOOKBACK_MS = 24 * 3600_000
+const TICKET_ACTIONS: readonly TicketAction[] = ['accept', 'dismiss', 'terminate', 'discard', 'restore', 'resume']
 /** 来源选项给模型的候选上限：聊天类来源的群可能上千个，按名字过滤后再取。 */
 const OPTION_CHOICES_MAX = 200
 /** 试读给模型看前几条、每条正文多少字。 */
@@ -51,21 +50,8 @@ const TRIAL_TEXT_MAX = 500
 /** 令牌弹框上令牌名称最多多少字。 */
 const TOKEN_NAME_MAX = 40
 
-/**
- * 换上新的设置，同时记下各来源打开的时间，以及用户同意运行的指纹：子来源从关到开时记 `prints` 里的，关掉时删掉。
- * 之后命令或脚本改了就与记下的不一致，不再运行，直到用户确认（见 `subSourceFeed`）。
- */
-const switched = (current: State, settings: Settings, prints: ReadonlyMap<string, string>): Partial<State> => {
-  const approvedCommands = { ...current.approvedCommands }
-  for (const [id, print] of prints) {
-    if (!isFeedOn(settings, id)) delete approvedCommands[id]
-    else if (!isFeedOn(current.settings, id)) approvedCommands[id] = print
-  }
-  return { settings, approvedCommands, feedsOnAt: feedTimes(current, settings, Date.now()) }
-}
-
 export class Superagent extends TypertRemoteService {
-  static inject = ['storageDomain', 'workspaceRegistry', 'llm', 'credentials', 'agents', 'workingDirectory', 'permissionPresets', 'ftaiWorktrees', 'ftaiConfiguredModels', 'localInstall', 'sessionQuery', 'userQuestions']
+  static inject = ['storageDomain', 'workspaceRegistry', 'llm', 'credentials', 'agents', 'workingDirectory', 'permissionPresets', 'ftaiWorktrees', 'ftaiConfiguredModels', 'localInstall', 'sessionLog', 'sessionQuery', 'userQuestions']
 
   /**
    * 本插件自己的上下文。不能用 `this.ctx`：界面经 remote 调进来时 cordis 让方法里的 `this.ctx` 指向调用方，
@@ -96,14 +82,18 @@ export class Superagent extends TypertRemoteService {
   constructor(ctx: Context) {
     super(ctx, 'ftaiSuperagent')
     this.home = ctx
-    this.store = ctx.storageDomain.open(DOMAIN)
+    // 先定下关闭期间的消息要不要等用户决定，再开始读来源：来源、评估都等这个 store
+    this.store = ctx.storageDomain.open(DOMAIN).then(async store => {
+      await holdClosed(store, Date.now()).catch((error: unknown) => ctx.logger.warn(`superagent: check closed time failed: ${String(error)}`))
+      return store
+    })
     // 打开失败只记日志；remote 调用照样拒绝，界面显示失败
     this.store.catch((error: unknown) => ctx.logger.warn(`superagent: open storage failed: ${String(error)}`))
     // ponytail: 启动时删掉 30 天前、没进工单的事件；量大了再按时间分表
     void this.store.then(async store => {
       const before = Date.now() - 30 * 86_400_000
       for (const [id, trigger] of store.table('triggers').entries()) {
-        if (trigger.at < before && !trigger.ticketId && trigger.status !== 'pending') await store.table('triggers').delete(id)
+        if (trigger.at < before && !ticketsOf(trigger).length && trigger.status !== 'pending') await store.table('triggers').delete(id)
       }
     }).catch(() => {})
     this.git = new GitFeed(ctx, this.store)
@@ -123,12 +113,17 @@ export class Superagent extends TypertRemoteService {
       git: async host => this.git.clientForRepos(host, (await this.localRepos(store)).keys()),
       hints: () => this.feeds.hints(state(store).settings),
       blockedTools: () => this.feeds.blockedTools(store),
+      repos: () => this.localRepos(store),
+      projects: () => this.localProjects(),
+      // 宿主不给数据目录的根，从插件自己的数据目录（<根>/plugin-data/<插件>）往上推
+      appData: dirname(dirname(ctx.localInstall.dataDir)),
       reassess: () => { void this.evaluator.then(evaluator => evaluator.kick(), () => {}) },
       changed: () => this.changed(),
     }))
     this.revisitor = this.store.then(store => new Revisitor(ctx, store, {
       revisit: async (id, reason) => (await this.executor).revisit(id, reason),
       full: async () => (await this.executor).full,
+      changed: () => this.changed(),
     }))
     // 启动时续上开着的工单、接着评估上次留下的候选
     void this.executor.then(executor => executor.resumeAll(), (error: unknown) => ctx.logger.warn(`superagent: resume failed: ${String(error)}`))
@@ -145,8 +140,6 @@ export class Superagent extends TypertRemoteService {
       const timer = setInterval(() => { this.feeds.tick(); void this.heartbeat() }, FEED_POLL_MS)
       return () => clearInterval(timer)
     }, 'superagent: feed poll')
-    // 启动时开着来源：上次读来源已是 24 小时以前（应用很久没开）时问一句回看
-    void this.store.then(store => this.offerLookback(store)).catch(() => {})
     // Git：检查中发现令牌失效会丢掉缓存的连接，每轮之后重算连接状态（第一轮也给页面一份初始状态）
     const git = this.git
     ctx.effect(() => this.feeds.add({
@@ -241,10 +234,10 @@ export class Superagent extends TypertRemoteService {
       for (const id of Object.keys(current.settings.feeds)) {
         if (id.startsWith(INBOX_PREFIX) && !seen.has(id)) await this.tokens.forget(id).catch((error: unknown) => warn(`superagent: forget token of ${id} failed: ${String(error)}`))
       }
-      if (stale(current.settings.feeds) || stale(current.cursors) || stale(current.feedsOnAt) || stale(current.approvedCommands)) {
+      if (stale(current.settings.feeds) || stale(current.cursors) || stale(current.readFrom) || stale(current.feedsOnAt) || stale(current.approvedCommands)) {
         await patchState(store, latest => {
           const keep = <T>(record: Record<string, T>) => Object.fromEntries(Object.entries(record).filter(([id]) => !id.startsWith(INBOX_PREFIX) || seen.has(id)))
-          return { settings: { ...latest.settings, feeds: keep(latest.settings.feeds) }, cursors: keep(latest.cursors), feedsOnAt: keep(latest.feedsOnAt), approvedCommands: keep(latest.approvedCommands) }
+          return { settings: { ...latest.settings, feeds: keep(latest.settings.feeds) }, cursors: keep(latest.cursors), readFrom: keep(latest.readFrom), feedsOnAt: keep(latest.feedsOnAt), approvedCommands: keep(latest.approvedCommands) }
         })
         changed = true
       }
@@ -538,37 +531,33 @@ export class Superagent extends TypertRemoteService {
     await this.saveSettings({ ...latest, feedOptions: { ...latest.feedOptions, [id]: { ...latest.feedOptions[id], [key]: unique } } })
   }
 
-  /** 开着来源时每轮记下读来源的时间，给「要不要问回看」用。 */
+  /** 开着来源时每轮记下读来源的时间，给「应用关了多久」用；没评估成的到了时间再试。 */
   private async heartbeat(): Promise<void> {
     const store = await this.store
-    if (isRunning(state(store))) await patchState(store, { lastPollAt: Date.now() })
+    if (isRunning(state(store))) {
+      await patchState(store, { lastPollAt: Date.now() })
+      ;(await this.evaluator).tick()
+    }
     if (await purgeEnded(store, Date.now())) this.changed()
+    await (await this.executor).branches.sweep(Date.now())
   }
 
   /**
-   * 开着来源、上次读来源已是 {@link LOOKBACK_MS} 以前（或从没读过）、列表里没有没结束的事时，首页问一句要不要回看。
-   * 三条都按这一刻算：有没结束的事时不问，之后那些事结束了也不再冒出来。
-   */
-  private async offerLookback(store: Store): Promise<void> {
-    const { lastPollAt } = state(store)
-    if (!isRunning(state(store)) || (lastPollAt !== null && Date.now() - lastPollAt < LOOKBACK_MS)) return
-    if (liveTickets(store).length) return
-    await patchState(store, { lookbackOffer: true, lastPollAt: Date.now() })
-    this.changed()
-  }
-
-  /**
-   * 首页回看卡片的两个按钮：都让卡片消失；`go` 时开着的来源从 24 小时前读起（来源要给了 `since`），读过的按 id 去重。
+   * 首页回看卡片的两个按钮，都让卡片消失。`go`：应用关闭期间读进来、先存着的消息交给评估；第一次使用时打开的来源从 24 小时前读起（按 id 去重）。
+   * 跳过：存着的作废，之后才读到的关闭期间的消息也不收。
    */
   @Remote
   async lookback(go: boolean): Promise<void> {
     const store = await this.store
-    await patchState(store, { lookbackOffer: false })
+    const { ids, at } = await answerLookback(store, go, Date.now())
+    // 先起回看再推状态：回看会把这些来源记成没读过，免得卡片一消失就闪一下「没有要处理的事项」
+    const rewound = ids.length ? this.feeds.rewind(at, ids) : null
     this.changed()
-    if (go && isRunning(state(store))) await this.feeds.rewind(Date.now() - LOOKBACK_MS)
+    await rewound
+    void this.evaluator.then(evaluator => evaluator.kick(), () => {})
   }
 
-  /** 用户切回应用（窗口获得焦点）：不等结果，今天看过没有由 {@link Revisitor} 判断。 */
+  /** 用户切回应用（窗口获得焦点）：不等结果，到没到回头看的时间由 {@link Revisitor} 判断。 */
   @Remote
   async revisit(): Promise<void> {
     const revisitor = await this.revisitor
@@ -576,20 +565,17 @@ export class Superagent extends TypertRemoteService {
   }
 
   /**
-   * 开着的来源从无到有、从有到无：取代原来的总开关。关掉最后一个来源等于暂停（取消本轮评估，排队的留着）；
-   * 打开第一个来源时接着评估暂停前留下的候选，并按 {@link offerLookback} 决定要不要问回看。读一轮由调用方触发。
+   * 改了来源开关之后：关掉的来源排队的消息作废，开着的来源从有到无时取消本轮评估；第一次使用（从没读过来源）时问要不要回看最近 24 小时，
+   * 打开的来源都不能从指定时间读起时（收件箱）不问。读一轮由调用方触发。
    */
   private async runningChanged(store: Store, was: boolean): Promise<void> {
     const now = isRunning(state(store))
-    if (now === was) return
-    const evaluator = await this.evaluator
-    if (!now) {
-      evaluator.pause()
-      return
-    }
-    // 即使这次没有读到新消息，也要继续评估暂停前留下的候选。
-    evaluator.kick()
-    await this.offerLookback(store)
+    if (was && !now) (await this.evaluator).pause()
+    await dropClosed(store)
+    if (was || !now || state(store).lastPollAt !== null) return
+    const feeds = this.feeds.rewindable(state(store).settings), at = Date.now()
+    await patchState(store, { lastPollAt: at, ...feeds.length ? { lookback: { since: at - CATCH_UP_MS, feeds } } : {} })
+    this.changed()
   }
 
   /**
@@ -628,6 +614,13 @@ export class Superagent extends TypertRemoteService {
     return hosts
   }
 
+  /** 开着的来源是否都读过了；Git 没勾仓库、或勾的仓库所在地址都没连上时不算读得到。 */
+  private caughtUp(store: Store): boolean {
+    const { settings } = state(store)
+    const git = settings.repos.length > 0 && this.hosts.some(host => host.account)
+    return this.feeds.caughtUp(settings, git ? [] : ['git'])
+  }
+
   /** 记录变了：通知界面，按记录排执行（新工单、转来的事件、改了同时执行的数量）。 */
   private changed(): void {
     for (const listener of this.listeners) listener()
@@ -650,7 +643,7 @@ export class Superagent extends TypertRemoteService {
       while (!signal.aborted) {
         if (dirty) {
           dirty = false
-          yield snapshot(store, this.hosts, this.feedList(store), Date.now(), this.tokens.requests())
+          yield snapshot(store, this.hosts, this.feedList(store), Date.now(), this.tokens.requests(), this.caughtUp(store))
           continue
         }
         await new Promise<void>((resolve) => { wake = resolve })
@@ -669,7 +662,7 @@ export class Superagent extends TypertRemoteService {
     try {
       await executor[action](id)
     } catch (error) {
-      throw new RemoteError('superagent/action-failed', String(error instanceof Error ? error.message : error), error instanceof Paused ? { action, reason: 'paused' } : { action })
+      throw new RemoteError('superagent/action-failed', String(error instanceof Error ? error.message : error), { action, ...error instanceof Paused ? { reason: 'paused' } : error instanceof Unapplied ? { reason: 'unapplied' } : {} })
     }
   }
 
@@ -734,8 +727,6 @@ export class Superagent extends TypertRemoteService {
     await this.runningChanged(store, was)
     // 刚打开的来源立刻读一轮（关着的跳过）
     this.feeds.tick()
-    // 刚关掉的来源：积压的待评估事件立刻记为忽略，不等下一条新事件
-    void this.evaluator.then(evaluator => evaluator.kick(), () => {})
     // 勾选的仓库变了，用到的地址随之变
     void this.refreshHosts().catch(() => {})
     return settings

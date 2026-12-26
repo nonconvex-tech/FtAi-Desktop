@@ -2,15 +2,29 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import { excerpt } from '../src/excerpt.ts'
 import { cleanToken, SourceTokens, sourceTokenRef } from '../src/source-tokens.ts'
 import { inboxEvent, isWritableFile, readSourceConfig, runFetch, sourceFingerprint, subFolders, subSourceFeed } from '../src/sources/inbox.ts'
 
 describe('收件箱', () => {
-  it('必填 id 与 text，可选字段不合规时当没给，正文截到 2000 字', () => {
+  it('必填 id 与 text，可选字段不合规时当没给，过长的正文留一头一尾', () => {
     expect(inboxEvent({ id: ' 1 ', text: 'hi', thread: 't', author: 'a', url: 'ftp://x', at: '2026-11-24T00:00:00Z', priority: 'urgent' }))
       .toEqual({ id: '1', text: 'hi', thread: 't', author: 'a', at: Date.parse('2026-11-24T00:00:00Z') })
-    expect(inboxEvent({ id: '2', text: 'x'.repeat(2500), url: 'https://x/y', at: 5, priority: 'low' })).toMatchObject({ text: `${'x'.repeat(2000)}…`, url: 'https://x/y', at: 5, priority: 'low' })
+    expect(inboxEvent({ id: '2', text: `开头${'x'.repeat(2500)}请周五前回复`, url: 'https://x/y', at: 5, priority: 'low' })).toMatchObject({ text: expect.stringMatching(/^开头x+\n\[… 508 …\]\nx+请周五前回复$/), url: 'https://x/y', at: 5, priority: 'low' })
     for (const bad of [null, [], { id: '1' }, { text: 'hi' }, { id: 1, text: 'hi' }, { id: '1', text: '  ' }]) expect(inboxEvent(bad)).toBeNull()
+  })
+})
+
+it('摘过的正文再摘一次不变，刚过上限的不摘', () => {
+  const once = excerpt('字'.repeat(5_000_000))
+  expect(excerpt(once)).toBe(once)
+  expect(excerpt('字'.repeat(2001))).toBe('字'.repeat(2001))
+})
+
+describe('收件箱里本人写的消息', () => {
+  it('own 为 true 才算本人，记为低优先级', () => {
+    expect(inboxEvent({ id: 'a', text: '我回了', own: true })).toMatchObject({ kind: 'own', priority: 'low' })
+    expect(inboxEvent({ id: 'a', text: '我回了', own: 'yes' })).not.toHaveProperty('kind')
   })
 })
 

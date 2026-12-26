@@ -8,7 +8,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type { FeedEvent } from '@ftai/plugin-sdk/host'
-import { FAILED_JOBS_MAX, hostEvent, HostError, logTail, logUnavailable, parseThread, threadOf, type Fetch, type HostClient, type HostRead, type HostUser, type PipelineView, type ThreadView } from './hosting.ts'
+import { FAILED_JOBS_MAX, hostEvent, HostError, isTransient, logTail, logUnavailable, parseThread, threadOf, type Fetch, type HostClient, type HostRead, type HostUser, type PipelineView, type ThreadView } from './hosting.ts'
 
 /** 凭据的引用名：环境变量的写法，按托管地址各一个。 */
 export const tokenRef = (host: string) => `SUPERAGENT_GITHUB_${host.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`
@@ -111,7 +111,7 @@ export class GithubClient implements HostClient {
   /**
    * 勾选仓库在 `since`（毫秒，服务器时间）之后的通知。Issue、PR 的通知按评论成事件（见 {@link comments}），一条评论一个，
    * `kind` 是通知原因；没有别人的新评论时，指派、请求 review 这类通知用通知本身成一个事件。CI 只看 `ci_activity`，其余类型（发布、讨论等）不读。
-   * 不跳过 @我 的评论：GitHub 没有单独的 @我 一路。`latest` 取通知的 `updated_at` 里最新的。
+   * 一条通知的评论没读成不影响其余（见 {@link isTransient}）。不跳过 @我 的评论：GitHub 没有单独的 @我 一路。`latest` 取通知的 `updated_at` 里最新的。
    * ponytail: 只取第一页 50 条通知（新到旧），一轮新增超过 50 条时中间的会漏；1 分钟一轮碰不到
    */
   async events(projects: string[], me: HostUser, since: number, signal?: AbortSignal): Promise<HostRead> {
@@ -126,7 +126,7 @@ export class GithubClient implements HostClient {
     const notifications = (await this.parse<Notification[]>(response)).filter(item => Date.parse(item.updated_at) > since)
     const nextModified = response.headers?.get('last-modified') ?? null
     const latest = notifications.length ? Math.max(...notifications.map(item => Date.parse(item.updated_at))) : null
-    const out: FeedEvent[] = []
+    const out: FeedEvent[] = [], failed: string[] = []
     for (const item of notifications.filter(item => projectSet.has(item.repository.full_name.toLowerCase()))) {
       const repo = item.repository.full_name
       if (item.subject.type === 'CheckSuite') {
@@ -137,7 +137,13 @@ export class GithubClient implements HostClient {
       const number = Number(/\/(?:issues|pulls)\/(\d+)$/.exec(item.subject.url ?? '')?.[1])
       if ((item.subject.type !== 'Issue' && item.subject.type !== 'PullRequest') || !number) continue
       const pr = item.subject.type === 'PullRequest'
-      const fresh = (await this.comments(repo, pr, number, since, signal)).filter(comment => comment.author?.login !== me.username)
+      let fresh: Comment[]
+      try {
+        fresh = (await this.comments(repo, pr, number, since, signal)).filter(comment => comment.author?.login !== me.username)
+      } catch (error) {
+        if (isTransient(error, signal)) failed.push(repo)
+        continue
+      }
       const title = `${repo} ${pr ? '!' : '#'}${number} ${item.subject.title}`
       for (const comment of fresh) out.push(commentEvent(this.host, repo, pr, number, title, comment, item.reason))
       if (!fresh.length && NOTIFICATION_ONLY.has(item.reason)) {
@@ -145,20 +151,20 @@ export class GithubClient implements HostClient {
         out.push(hostEvent({ id: `git:${this.host}:notification:${item.id}:${Date.parse(item.updated_at)}`, thread: threadOf(this.host, repo, pr, number), at: Date.parse(item.updated_at), author: '', title, text: item.reason, url: htmlUrl(this.host, repo, pr, number), kind: item.reason }))
       }
     }
-    // 全部评论读完后再记 Last-Modified：中途拉评论失败时下一轮重试不会收到 304 而漏事件
-    this.lastModified = nextModified
+    // 有评论临时没读成时不记 Last-Modified：下一轮重读才不会收到 304 而漏事件
+    this.lastModified = failed.length ? null : nextModified
     this.lastProjectsKey = projectsKey
     this.lastSince = since
-    return { events: out, latest }
+    return { events: out, latest, ...failed.length ? { failed } : {} }
   }
 
   /**
-   * 进行中工单关联的 Issue、PR（线程键）在 `since` 之后别人的新评论，与关闭、合并。先读 Issue 本身：`updated_at` 没过 `since` 的不再读评论。
+   * 进行中工单关联的 Issue、PR（线程键）在 `since` 之后的新评论（我自己写的 `kind` 是 `own`），与关闭、合并。先读 Issue 本身：`updated_at` 没过 `since` 的不再读评论。
    * 事件 id 与 {@link events} 相同，两路读到同一条评论时按 id 去重。不是这个地址的线程跳过。`latest` 取读到的 `updated_at` 里最新的。
    * ponytail: 每轮最多 20 个线程（调用方按优先顺序给）、每种评论取 100 条；不记「重新打开」与「被提交提到」，要补再读 issue events
    */
   async threadNotes(threads: string[], me: HostUser, since: number, signal?: AbortSignal): Promise<HostRead> {
-    const out: FeedEvent[] = []
+    const out: FeedEvent[] = [], failed: string[] = []
     let latest: number | null = null
     const mine = threads.map(parseThread).filter(thread => thread?.host === this.host).slice(0, 20)
     for (const { project, mr, iid } of mine as NonNullable<ReturnType<typeof parseThread>>[]) {
@@ -168,7 +174,7 @@ export class GithubClient implements HostClient {
         latest = Math.max(latest ?? 0, Date.parse(issue.updated_at))
         const title = `${project} ${mr ? '!' : '#'}${iid} ${issue.title}`
         for (const comment of await this.comments(project, mr, iid, since, signal)) {
-          if (comment.author?.login !== me.username) out.push(commentEvent(this.host, project, mr, iid, title, comment, 'comment'))
+          out.push(commentEvent(this.host, project, mr, iid, title, comment, comment.author?.login === me.username ? 'own' : 'comment'))
         }
         // 关闭与合并我自己操作的也留：工单是否已经做完由执行模型据此去核实
         const merged = issue.pull_request?.merged_at
@@ -177,11 +183,10 @@ export class GithubClient implements HostClient {
           out.push(hostEvent({ id: `git:${this.host}:state:${project}#${iid}:${Date.parse(ended)}`, thread: threadOf(this.host, project, mr, iid), at: Date.parse(ended), author: name(issue.closed_by), title, text: merged ? 'merged' : 'closed', url: issue.html_url, kind: 'state', ends: true }))
         }
       } catch (error) {
-        // 单个线程被删（404）或无权访问（403）跳过，不拖垮同一托管地址的其余工单与通知；401 令牌失效仍冒泡
-        if (signal?.aborted || (error instanceof HostError && error.code === 'unauthorized' && error.message === 'HTTP 401')) throw error
+        if (isTransient(error, signal)) failed.push(project)
       }
     }
-    return { events: out, latest }
+    return { events: out, latest, ...failed.length ? { failed } : {} }
   }
 
   /** 一个 Issue 或 PR 的标题、描述、状态与最近 30 条评论（PR 含代码行评论与 review，时间先后）。 */

@@ -4,7 +4,7 @@
     "description": "Watches new messages from Git and other sources, finds items that need you, and helps handle them on this computer.",
     "enableNotice": [
       "Reads only the sources you turn on, and passes only filtered messages to the model.",
-      "Never posts to any source or pushes branches. Code changes stay on this computer.",
+      "Never pushes code or posts to code hosts unless you explicitly ask. Code changes stay on this computer by default.",
       "Starts in Observe mode: only lists suggestions, and starts work after you click Run."
     ],
     "disableNotice": "This hides the navigation entry and stops reading sources. Existing items and settings are kept and return when you turn it on again."

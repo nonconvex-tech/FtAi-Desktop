@@ -84,6 +84,8 @@ export type ArchivedConversation = { id: string, name: string, };
 export interface InternalHostPoints {
   /** 能力包装上、卸下、开关或第一次读完：按 `ftaiPacks.isEnabled` 重新取。只给一方插件。 */
   'ftai-packs/changed': { kind: 'observe'; input: null; output: void }
+  /** 会话被永久删除：参数是删掉的会话 id（含它派生的子 agent 会话），日志目录与工作区登记都已清理。没有答复，不能否决。只给一方插件。 */
+  'session/deleted': { kind: 'observe'; input: Array<string>; output: void }
   /** FtAi 的登录者变了（登录、换成另一位用户、退出）：参数是新的用户 id，退出时为 null。只给一方插件。 */
   'ftai-account/user-changed': { kind: 'observe'; input: string | null; output: void }
   /** FtAi 的登录主体变了（登录、退出、换人、换公司）：按 `currentUserId`、`currentUserInternal` 重新取。只给一方插件。 */
@@ -93,6 +95,7 @@ export interface InternalHostPoints {
 /** 扩展点名 → 交互方式与 SDK 是否另包一层，运行时按它把监听转发给宿主。 */
 export const INTERNAL_HOST_POINTS = {
   'ftai-packs/changed': { kind: 'observe', wrapped: false },
+  'session/deleted': { kind: 'observe', wrapped: false },
   'ftai-account/user-changed': { kind: 'observe', wrapped: false },
   'ftai-account/subject-changed': { kind: 'observe', wrapped: false },
 } as const satisfies { [Point in keyof InternalHostPoints]: { kind: InternalHostPoints[Point]['kind']; wrapped: boolean } }
@@ -118,10 +121,15 @@ export interface InternalHostServices {
     /** 到 `url`（`ws:`、`wss:`、`http:`、`https:`）按当前设置该走代理时给出本机隧道代理的票，直连时为 null（插件自己连）。 */
     'tunnel': { kind: 'call'; args: [url: string]; output: FtaiTunnel | null }
   }
-  /** 导出会话日志（0.12 的 `session-log-export` 包）。只给一方插件。 */
+  /** 导出会话日志（0.12 的 `session-log-export` 包），与换掉自己起的会话标题。只给一方插件。 */
   'sessionLog': {
     /** 会话日志的规范 JSONL 正文（会话头与事件各一行，同 0.12 的会话导出），从磁盘现读；没有这个会话时为 null。 */
     'read': { kind: 'call'; args: [sessionId: string]; output: string | null }
+    /**
+     * 会话此刻的标题还是 `expected` 时换成 `title`，返回换了没有：插件给自己建的会话换标题，用户改过的不覆盖。没有这个会话时
+     * 为 false；`title` 规整后没有可见字符时报 `session/title-invalid`。
+     */
+    'retitle': { kind: 'call'; args: [sessionId: string, expected: string, title: string]; output: boolean }
   }
   /**
    * 插件登记的 MCP 服务器（0.12 写法里的 `ctx.ftaiMcp.provideServer`），如经 FtAi 后端转发、要带登录身份的 MCP。
@@ -200,7 +208,7 @@ export interface InternalHostServices {
 export const INTERNAL_HOST_SERVICES = {
   'ftaiAccount': { wrapped: false, methods: { 'currentUserId': 'call', 'currentUserInternal': 'call', 'request': 'call', 'ocrModel': 'call' } },
   'ftaiNetwork': { wrapped: false, methods: { 'tunnel': 'call' } },
-  'sessionLog': { wrapped: false, methods: { 'read': 'call' } },
+  'sessionLog': { wrapped: false, methods: { 'read': 'call', 'retitle': 'call' } },
   'ftaiMcp': { wrapped: false, methods: { 'provideServer': 'register', 'provideFtaiServer': 'register', 'callProvidedTool': 'call' } },
   'ftaiWorktrees': { wrapped: false, methods: { 'create': 'call', 'remove': 'call' } },
   'ftaiConfiguredModels': { wrapped: false, methods: { 'get': 'call' } },
@@ -235,10 +243,15 @@ export interface FtaiNetworkApi {
   tunnel(url: string, signal?: AbortSignal): Promise<FtaiTunnel | null>
 }
 
-/** 导出会话日志（0.12 的 `session-log-export` 包）。只给一方插件。 */
+/** 导出会话日志（0.12 的 `session-log-export` 包），与换掉自己起的会话标题。只给一方插件。 */
 export interface SessionLogApi {
   /** 会话日志的规范 JSONL 正文（会话头与事件各一行，同 0.12 的会话导出），从磁盘现读；没有这个会话时为 null。 */
   read(sessionId: string, signal?: AbortSignal): Promise<string | null>
+  /**
+   * 会话此刻的标题还是 `expected` 时换成 `title`，返回换了没有：插件给自己建的会话换标题，用户改过的不覆盖。没有这个会话时
+   * 为 false；`title` 规整后没有可见字符时报 `session/title-invalid`。
+   */
+  retitle(sessionId: string, expected: string, title: string, signal?: AbortSignal): Promise<boolean>
 }
 
 /**
@@ -324,7 +337,7 @@ declare module 'cordis' {
     ftaiAccount: FtaiAccountApi
     /** 出网代理（0.12 写法里的 `ctx.ftaiNetwork`）：插件进程里自己握手的连接按设置页的代理出网。只给一方插件。 */
     ftaiNetwork: FtaiNetworkApi
-    /** 导出会话日志（0.12 的 `session-log-export` 包）。只给一方插件。 */
+    /** 导出会话日志（0.12 的 `session-log-export` 包），与换掉自己起的会话标题。只给一方插件。 */
     sessionLog: SessionLogApi
     /**
      * 插件登记的 MCP 服务器（0.12 写法里的 `ctx.ftaiMcp.provideServer`），如经 FtAi 后端转发、要带登录身份的 MCP。
@@ -348,6 +361,8 @@ declare module 'cordis' {
   interface Events {
     /** 能力包装上、卸下、开关或第一次读完：按 `ftaiPacks.isEnabled` 重新取。只给一方插件。 */
     'ftai-packs/changed'(input: null): void
+    /** 会话被永久删除：参数是删掉的会话 id（含它派生的子 agent 会话），日志目录与工作区登记都已清理。没有答复，不能否决。只给一方插件。 */
+    'session/deleted'(input: Array<string>): void
     /** FtAi 的登录者变了（登录、换成另一位用户、退出）：参数是新的用户 id，退出时为 null。只给一方插件。 */
     'ftai-account/user-changed'(input: string | null): void
     /** FtAi 的登录主体变了（登录、退出、换人、换公司）：按 `currentUserId`、`currentUserInternal` 重新取。只给一方插件。 */

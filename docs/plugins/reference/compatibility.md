@@ -149,7 +149,7 @@ FtAi 在两个时机进行核对。安装时，版本不满足就拒绝安装，
 - `Input` 默认高度从 40px 改为 32px；`DialogContent` 默认宽度从 512px 改为 448px。
 - 菜单的单选项、勾选项一律在右侧显示对勾。
 
-新增的接口：`Checkbox`、`Badge`、`StatusDot`、`Spinner`、`Notice`、`EmptyState`、`Progress`、`Skeleton`、`cn`、`DropdownMenuCheckboxItem`；`Switch`、`Input` 的 `size`，`DialogContent` 的 `size`，菜单项的 `variant`（`warning`、`destructive`）。
+新增的接口：`Checkbox`、`Badge`、`StatusDot`、`Spinner`、`Notice`、`EmptyState`、`Progress`、`Skeleton`、`cn`、`DropdownMenuCheckboxItem`；`Switch`、`Input` 的 `size`，`DialogContent` 的 `size`，菜单项的 `variant`（`warning`、`destructive`）；`sessionMark` 的 `deleteNotice`，见[挂载点](./slots.md#sessionmark)。
 
 ## 插件前端的运行时
 
