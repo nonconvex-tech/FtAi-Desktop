@@ -25,6 +25,7 @@ use futures::future::{BoxFuture, try_join_all};
 use serde::de::DeserializeOwned;
 
 use crate::assembly::{self, AssembleFailure, StepAssembly};
+use crate::peer_capabilities::LocalizedText;
 
 pub const TOOLS: ServiceKey<ToolRegistry> = ServiceKey::new("tools");
 
@@ -74,6 +75,11 @@ pub trait ToolExecutor: Send + Sync {
         _exec: &ToolExecution,
         _result: &ToolResult,
     ) -> Option<BoxFuture<'static, anyhow::Result<Option<Vec<ToolContent>>>>> {
+        None
+    }
+
+    /// 给用户看的工具名，审批卡用它代替模型看到的函数名。函数名本身就认得出的工具不用给。
+    fn display_title(&self) -> Option<LocalizedText> {
         None
     }
 
@@ -498,6 +504,10 @@ impl ToolExecutor for Scoped {
         result: &ToolResult,
     ) -> Option<BoxFuture<'static, anyhow::Result<Option<Vec<ToolContent>>>>> {
         self.inner.finalize(exec, result)
+    }
+
+    fn display_title(&self) -> Option<LocalizedText> {
+        self.inner.display_title()
     }
 
     fn present_call(

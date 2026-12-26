@@ -29,7 +29,7 @@ use futures::stream::{SplitSink, SplitStream};
 use futures::{SinkExt, Stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
@@ -46,6 +46,8 @@ use crate::e2e::{
 use crate::envelope::REASSEMBLED_MAX_BYTES;
 use crate::hub::HOST_KEEPALIVE;
 use crate::join::{JOIN_TTL, JoinCode, JoinKey, Side, proof};
+use crate::peer::provider::{Link, PeerProvider};
+use crate::peer::wire;
 use crate::relay::{Failure, Io, dial};
 use crate::rpc::HostInfo;
 use crate::service::{Account, network_client, network_tunnel};
@@ -250,6 +252,10 @@ pub struct Controller {
     timing: JoinTiming,
     /// 空闲保活间隔（毫秒），默认 240 秒，测试里可调短。
     keepalive_ms: AtomicU64,
+    /// 把本机能力共享给连着的被控端（[`crate::peer`]）。
+    peer: Arc<PeerProvider>,
+    /// 登录的账号变了：连着的按新账号核对，不是同一个就断开。
+    account_changes: watch::Sender<u64>,
     weak: Weak<Controller>,
 }
 
@@ -297,6 +303,7 @@ impl Controller {
         identity: DesktopIdentity,
         credentials: Arc<dyn CredentialProvider>,
         timing: JoinTiming,
+        peer: Arc<PeerProvider>,
     ) -> anyhow::Result<Arc<Controller>> {
         let direct = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -313,8 +320,16 @@ impl Controller {
             join: Mutex::default(),
             timing,
             keepalive_ms: AtomicU64::new(KEEPALIVE_INTERVAL.as_millis() as u64),
+            peer,
+            account_changes: watch::Sender::new(0),
             weak: weak.clone(),
         }))
+    }
+
+    /// 换人或退出：以上一个账号连着的都断开。界面按退避重连，那时用的是新账号。
+    pub fn user_changed(&self) {
+        self.account_changes.send_modify(|version| *version += 1);
+        self.peer.user_changed();
     }
 
     /// 调整空闲保活间隔（测试里调短验证跨过 `CLIENT_IDLE_MS` 不断开）。
@@ -388,7 +403,8 @@ impl Controller {
         let http = network_client(&self.ctx, &self.direct);
         api::delete_server(&http, &connection, server_id)
             .await
-            .map_err(|failure| error("request-failed", failure.message))
+            .map_err(|failure| error("request-failed", failure.message))?;
+        self.peer.forget(server_id)
     }
 
     /// 开始添加一台新机器：生成添加码并以这台电脑的登录身份向账号服务登记，顶掉上一次没做完的添加。
@@ -680,15 +696,22 @@ impl Controller {
         join: Option<(Arc<Join>, bool)>,
         events: &mpsc::UnboundedSender<Result<ConnectEvent, RemoteError>>,
     ) -> Result<(), RemoteError> {
+        // 先订阅再取账号：两步之间换了账号也看得到
+        let mut account_changes = self.account_changes.subscribe();
         let connection = self.connection()?;
         let socket = self.open(&connection, server_id).await?;
         let pairing_key = join.as_ref().map(|(join, _)| join.code.pairing_key());
-        let (mut channel, joined) = self.handshake(socket, pairing_key, events).await?;
-        channel.send_sealed(&json!({
-            "id": INITIALIZE_ID,
-            "method": "initialize",
-            "params": { "clientInfo": { "name": "FtAi Desktop", "version": self.identity.app_version } },
-        })).await?;
+        let (mut channel, joined, host_key) = self.handshake(socket, pairing_key, events).await?;
+        channel
+            .send_sealed(&json!({
+                "id": INITIALIZE_ID,
+                "method": "initialize",
+                "params": {
+                    "clientInfo": { "name": "FtAi Desktop", "version": self.identity.app_version },
+                    "capabilities": wire::declared(),
+                },
+            }))
+            .await?;
         // 被控端的证明也对上了，才是用户添加的那台机器：这时才经 `join/complete` 交接附加凭据（不共享也要通知其尽早收尾）。
         // 添加码到此用掉
         if let (Some((join, share_credential)), true) = (&join, joined) {
@@ -712,6 +735,10 @@ impl Controller {
         // 就绪后登记，这一次连接结束（任何一条返回路径）时随之摘掉
         let mut _registered: Option<Registered> = None;
         let mut host_info: Option<HostInfo> = None;
+        // 被控端应答了 `initialize` 之后才有：那时知道它认不认得跨端工具
+        let mut link: Option<Link> = None;
+        // 在等被控端应答解绑；连接提前断开时随之丢掉，等的一方据此继续
+        let mut unpairing: Option<tokio::sync::oneshot::Sender<()>> = None;
         let keepalive_interval = Duration::from_millis(self.keepalive_ms.load(Ordering::Relaxed));
         let keepalive = tokio::time::sleep(keepalive_interval);
         tokio::pin!(keepalive);
@@ -723,7 +750,18 @@ impl Controller {
                         if message["id"] == INITIALIZE_ID && message.get("method").is_none() {
                             if let Some(result) = message.get("result") {
                                 host_info = parse_host_info(result);
+                                link = Some(self.peer.connect(
+                                    &connection.user_id,
+                                    server_id,
+                                    &encode_key(&host_key),
+                                    wire::declares_in(&result["capabilities"]),
+                                ));
                             }
+                        } else if message["id"] == UNPAIR_ID && message.get("method").is_none() {
+                            if let Some(done) = unpairing.take() {
+                                let _ = done.send(());
+                            }
+                            return Ok(());
                         } else if message["id"] == HOST_OPEN_ID && message.get("method").is_none() {
                             let methods: Vec<HostMethod> = match message.get("result") {
                                 Some(result) => serde_json::from_value(result["methods"].clone())
@@ -751,6 +789,10 @@ impl Controller {
                             if events.send(Ok(ConnectEvent::Frame { frame })).is_err() {
                                 return Ok(());
                             }
+                        } else if let Some(replies) = link.as_mut().and_then(|link| link.receive(&message)) {
+                            for reply in replies {
+                                channel.send_sealed(&reply).await?;
+                            }
                         }
                         // 其余（initialize 的应答、手机用的通知）用不上
                     }
@@ -761,16 +803,16 @@ impl Controller {
                         // 有业务上行帧即已刷新被控端 `stream.active_at`，重置空闲保活计时。
                         keepalive.as_mut().reset(tokio::time::Instant::now() + keepalive_interval);
                     }
+                    // 等到应答再断开：被控端按连接认是谁在解绑，先断开它就认不出，解绑会落空
                     Outgoing::Unpair(done) => {
-                        let _ = channel
+                        channel
                             .send_sealed(&json!({
                                 "id": UNPAIR_ID,
                                 "method": "remoteControl/device/unpair",
                                 "params": {},
                             }))
-                            .await;
-                        let _ = done.send(());
-                        return Ok(());
+                            .await?;
+                        unpairing = Some(done);
                     }
                 },
                 () = &mut keepalive, if _registered.is_some() => {
@@ -779,6 +821,17 @@ impl Controller {
                     channel.send_sealed(&json!({ "method": HOST_KEEPALIVE, "params": {} })).await?;
                     keepalive.as_mut().reset(tokio::time::Instant::now() + keepalive_interval);
                 }
+                messages = next_of(&mut link) => {
+                    for message in messages {
+                        channel.send_sealed(&message).await?;
+                    }
+                    keepalive.as_mut().reset(tokio::time::Instant::now() + keepalive_interval);
+                }
+                Ok(()) = account_changes.changed() => {
+                    if self.connection().ok().map(|current| current.user_id).as_deref() != Some(&connection.user_id) {
+                        return Err(error("disconnected", "the signed-in account changed"));
+                    }
+                }
                 () = events.closed() => return Ok(()),
             }
         }
@@ -786,12 +839,13 @@ impl Controller {
 
     /// 控制端一侧的握手，见 [`crate::e2e`] 的模块说明。被控端要配对时推验证码，等到就绪或被拒。`pairing_key` 是添加码
     /// 派生的配对密钥（[`crate::join`]）：带着它时在 reveal 里出示证明，返回的布尔值是被控端在 ready 里的证明对不对得上。
+    /// 一并返回被控端的长期公钥：握手把它绑进了会话密钥，能走到就绪就说明对方持有它的私钥。
     async fn handshake(
         &self,
         socket: Socket,
         pairing_key: Option<Key>,
         events: &mpsc::UnboundedSender<Result<ConnectEvent, RemoteError>>,
-    ) -> Result<(Channel, bool), RemoteError> {
+    ) -> Result<(Channel, bool, Key), RemoteError> {
         let failed = |_| error("handshake-failed", "no randomness");
         let key = self.key().await?;
         let eph = random_secret().map_err(failed)?;
@@ -877,7 +931,7 @@ impl Controller {
                                 same_bytes(&shown, &proof(&pairing_key, &keys.binding, Side::Host))
                             })
                         });
-                        return Ok((channel, joined));
+                        return Ok((channel, joined, transcript.desktop_static));
                     }
                     Incoming::Sealed(_) => {}
                 },
@@ -888,6 +942,14 @@ impl Controller {
                 }
             }
         }
+    }
+}
+
+/// 跨端工具要发的消息；还没有 [`Link`] 时一直等着。
+async fn next_of(link: &mut Option<Link>) -> Vec<Value> {
+    match link {
+        Some(link) => link.next().await,
+        None => std::future::pending().await,
     }
 }
 

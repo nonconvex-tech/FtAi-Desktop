@@ -13,8 +13,9 @@ import { DENIAL_LIMIT_REASON as GUARDIAN_DENIAL_LIMIT } from "@/types/host/guard
 import type { McpAppResultMeta } from "@/types/host/mcp";
 import type { FtshareAuthMode, FtshareLimitKind, FtshareLimitNotice } from "@/types/host/data-sources";
 import type { ChatRequestUsage, ChatStreamEvent, DroppedMessage } from "@/services/chat.service";
-import type { ChatGoal, ChatItem, ChatTodo, JsonValue, ToolInputStreamState, TurnUsage } from "@/types";
+import type { ChatGoal, ChatItem, ChatTodo, JsonValue, LocalizedText, ToolInputStreamState, TurnUsage } from "@/types";
 import { failureError, messageBlocked, type ChatErrorInfo } from "@/lib/chat-error";
+import { isLocalizedText } from "@/lib/localized-text";
 import { logger } from "@/lib/logger";
 import { browserScreenshotAttachmentUrl } from "@/lib/chat-browser-activity";
 import { dataToolKindOfName, isSubAgentToolName } from "@/lib/chat-task";
@@ -120,7 +121,7 @@ export interface ToolCallRecord {
 
 /** 插件工具给的卡片视图里界面用的部分：标题与展开时看到的结果。其余的卡片（diff、search 等）按通用卡片显示，同 0.12 不支持这些卡片的界面。 */
 export interface ToolCardView {
-  title?: string;
+  title?: string | LocalizedText;
   output?: string;
 }
 
@@ -132,12 +133,14 @@ export function toolViewOf(event: SessionEvent): { callId: string; view: ToolCar
   if (event.type !== "plugin:tool-view/call" && event.type !== "plugin:tool-view/result") return undefined;
   const data = event.data;
   if (typeof data.callId !== "string" || typeof data.view !== "object" || data.view === null) return undefined;
-  const view = data.view as { title?: unknown; card?: unknown; content?: unknown; output?: unknown };
+  const view = data.view as { title?: unknown; displayTitle?: unknown; card?: unknown; content?: unknown; output?: unknown };
+  // 工具给了中英两份标题时用它，显示时才按界面语言取；历史里的卡片也跟着切换语言
+  const title = isLocalizedText(view.displayTitle) ? view.displayTitle : typeof view.title === "string" ? view.title : undefined;
   const output = view.card === "terminal" ? view.output : Array.isArray(view.content) && view.card === "generic" ? textOf(view.content as ContentBlock[], "text") : undefined;
   return {
     callId: data.callId,
     view: {
-      ...typeof view.title === "string" ? { title: view.title } : {},
+      ...title === undefined ? {} : { title },
       ...typeof output === "string" ? { output } : {},
     },
   };

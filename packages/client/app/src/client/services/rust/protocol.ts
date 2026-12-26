@@ -5,6 +5,7 @@
 import type { ApprovalOutcome as DecidedOutcome, AskUserQuestionItem, SessionEvent } from "./session-events";
 import type { ModelCatalogView } from "@/services/provider.service";
 import type { HostSession } from "@/services/session.service";
+import type { LocalizedText } from "@/types";
 
 /**
  * 目录里的一个会话：`HostSession` 的会话部分，加上分叉出它的会话（没有时为 null）与是否还没开始过一轮。项目、归档与
@@ -71,7 +72,7 @@ export type FollowItem =
 
 /** `interactions.watch` 的推送：宿主请用户审批一次工具调用、回答模型的提问，或撤回（轮次取消、已在别处答复）。 */
 export type InteractionItem =
-  | { type: "approval"; id: string; sessionId: string; toolName: string; callId?: string; arguments?: string; reason?: string; displayReason?: Record<string, string>; suggestedBy?: string; explicitUserConsent?: boolean }
+  | { type: "approval"; id: string; sessionId: string; toolName: string; callId?: string; arguments?: string; reason?: string; displayReason?: Record<string, string>; displayTitle?: LocalizedText; suggestedBy?: string; explicitUserConsent?: boolean }
   | { type: "question"; id: string; sessionId: string; callId: string; questions: AskUserQuestionItem[]; standalone?: boolean }
   | { type: "resolved"; id: string };
 

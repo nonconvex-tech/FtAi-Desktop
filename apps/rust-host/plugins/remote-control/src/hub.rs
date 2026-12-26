@@ -29,7 +29,8 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-use tokio::sync::{Notify, mpsc};
+use futures::future::BoxFuture;
+use tokio::sync::{Notify, mpsc, oneshot};
 
 use ftai_agent::interactions::{Answer, InteractionItem, Outcome, Question};
 use serde::Serialize;
@@ -46,10 +47,13 @@ use crate::interactions::{
     PhoneRequest, approval_outcome_of, approval_request_of, question_answer_of, question_request_of,
 };
 use crate::pairing::PairingOutcome;
+use crate::peer::consumer::{Disconnected, PeerChannel, PeerConsumer};
+use crate::peer::wire;
 use crate::rpc::{
     Desktop, PostDispatch, RPC_INTERNAL_ERROR, RPC_INVALID_REQUEST, RPC_METHOD_NOT_FOUND, RpcError,
     dispatch_rpc,
 };
+use crate::service::now_millis;
 use crate::translate::{SessionNotifier, ToolCall};
 
 /// 此刻正连在本机上的一条控制端连接（手机小程序或另一台桌面端）。
@@ -75,19 +79,13 @@ pub struct ActiveConnection {
     pub active_session_count: u32,
 }
 
-fn now_millis() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis() as u64)
-}
-
 /// 一个打开了的客户端的 JSON-RPC 连接。
 #[derive(Default)]
 struct Connection {
     /// 这条连接看着的会话（`thread/start`、`thread/resume` 过的）。
     watching: HashSet<String>,
-    /// 发给这台手机、还在等答复的请求：请求 id → 核心的审批或提问 id。
-    pending: HashMap<u64, String>,
+    /// 发给对方、还在等答复的请求。审批、提问与跨端工具的调用共用一套请求 id。
+    pending: HashMap<u64, Waiting>,
     next_request: u64,
     /// 虚拟的宿主协议连接：代号与它的发送队列（`host/open` 开出）。
     host: Option<(u64, mpsc::UnboundedSender<String>)>,
@@ -99,6 +97,14 @@ struct Connection {
     /// 建立连接与最近活跃的墙钟毫秒时间戳。
     connected_at: u64,
     last_active_at: u64,
+}
+
+/// 一个还在等对方答复的请求。
+enum Waiting {
+    /// 核心的审批或提问 id。
+    Interaction(String),
+    /// 跨端工具的一次调用：把应答交给它；连接关掉时随连接丢掉，调用方据此知道断了。
+    PeerCall(oneshot::Sender<Value>),
 }
 
 /// 控制端订阅会话事件流的方法：订阅着就算打开着这个会话。
@@ -163,6 +169,8 @@ struct State {
     asked: HashMap<String, Asked>,
     /// 虚拟宿主协议连接的上一个代号。
     host_generation: u64,
+    /// 控制端共享来的工具；只在锁里通知它，免得同步与断开、解除配对交错。
+    peer: Option<Arc<PeerConsumer>>,
 }
 
 pub struct Hub<D: Desktop> {
@@ -238,11 +246,27 @@ impl State {
                     .push((conn, id.clone(), method.to_owned(), params));
             } else if method == HOST_FRAME {
                 self.host_frame(conn, &message, after);
+            } else if method == wire::SYNC {
+                self.peer_sync(conn, message);
             }
             return;
         }
         if let Some(request) = message.get("id").and_then(Value::as_u64) {
             self.settle(conn, request, &message, after);
+        }
+    }
+
+    /// 控制端此刻共享的能力。对方的身份取握手验证过的，不信消息里自报的。
+    fn peer_sync(&self, conn: ConnId, mut message: JsonRpcMessage) {
+        let (Some(consumer), Some(peer)) = (&self.peer, self.clients.peer_of(conn)) else {
+            return;
+        };
+        let params = message.remove("params").unwrap_or_default();
+        match serde_json::from_value::<wire::Sync>(params) {
+            Ok(sync) => consumer.sync(&peer, conn, sync.capabilities),
+            Err(error) => {
+                tracing::warn!("remote-control: ignored malformed shared capabilities: {error}")
+            }
         }
     }
 
@@ -292,12 +316,17 @@ impl State {
 
     /// 手机答复了桌面端的请求。
     fn settle(&mut self, conn: ConnId, request: u64, message: &JsonRpcMessage, after: &mut After) {
-        let Some(id) = self
+        let id = match self
             .connections
             .get_mut(&conn)
             .and_then(|connection| connection.pending.remove(&request))
-        else {
-            return;
+        {
+            Some(Waiting::Interaction(id)) => id,
+            Some(Waiting::PeerCall(reply)) => {
+                let _ = reply.send(Value::Object(message.clone()));
+                return;
+            }
+            None => return,
         };
         let Some(asked) = self.asked.get_mut(&id) else {
             return;
@@ -341,6 +370,9 @@ impl State {
         let Some(connection) = self.connections.remove(&conn) else {
             return;
         };
+        if let Some(consumer) = &self.peer {
+            consumer.offline(conn);
+        }
         // 活跃连接列表减少，通知界面刷新状态快照，并唤醒可能停在背压等待里的转发任务。
         after.watched_changed = true;
         after.notify_unacked = true;
@@ -356,10 +388,21 @@ impl State {
             }
             after.watched_changed = true;
         }
-        for (request, id) in connection.pending {
-            if let Some(asked) = self.asked.get_mut(&id) {
+        for (request, waiting) in connection.pending {
+            if let Waiting::Interaction(id) = waiting
+                && let Some(asked) = self.asked.get_mut(&id)
+            {
                 asked.phones.retain(|phone| *phone != (conn, request));
             }
+        }
+    }
+
+    /// 控制端主动解绑之后关掉它的流，也不再留着它共享来的工具。
+    fn close_after_unpair(&mut self, caller: ConnId, public_key: Option<&str>, after: &mut After) {
+        let events = self.clients.close_after_unpair(caller, public_key);
+        self.apply(events, after);
+        if let (Some(consumer), Some(public_key)) = (&self.peer, public_key) {
+            consumer.forget(public_key);
         }
     }
 
@@ -376,7 +419,9 @@ impl State {
         };
         connection.next_request += 1;
         let request_id = connection.next_request;
-        connection.pending.insert(request_id, id.to_owned());
+        connection
+            .pending
+            .insert(request_id, Waiting::Interaction(id.to_owned()));
         let Some(asked) = self.asked.get_mut(id) else {
             return;
         };
@@ -427,6 +472,7 @@ impl<D: Desktop> Hub<D> {
         security: Option<Arc<dyn StreamSecurity>>,
         sink: impl Fn(&ServerEnvelope) + Send + 'static,
     ) -> Arc<Hub<D>> {
+        let peer = desktop.peer_tools();
         Arc::new(Hub {
             desktop,
             security: security.clone(),
@@ -438,6 +484,7 @@ impl<D: Desktop> Hub<D> {
                 watched: HashMap::new(),
                 asked: HashMap::new(),
                 host_generation: 0,
+                peer,
             }),
             unacked_notify: Arc::new(Notify::new()),
         })
@@ -537,20 +584,19 @@ impl<D: Desktop> Hub<D> {
             unreachable!()
         };
         self.with_state(|state, after| {
-            if state.connections.contains_key(&conn) {
+            let connected = state.connections.contains_key(&conn);
+            if connected {
                 state.send(conn, reply, after);
-                match post {
-                    Some(PostDispatch::WatchSession(session_id)) => {
-                        self.watch_locked(state, after, conn, &session_id);
-                    }
-                    Some(PostDispatch::CloseUnpaired(public_key)) => {
-                        let events = state
-                            .clients
-                            .close_after_unpair(conn, public_key.as_deref());
-                        state.apply(events, after);
-                    }
-                    None => {}
+            }
+            match post {
+                Some(PostDispatch::WatchSession(session_id)) if connected => {
+                    self.watch_locked(state, after, conn, &session_id);
                 }
+                // 对方可能发完解绑就断开：连接不在了也要照样收尾
+                Some(PostDispatch::CloseUnpaired(public_key)) => {
+                    state.close_after_unpair(conn, public_key.as_deref(), after);
+                }
+                _ => {}
             }
         });
     }
@@ -587,6 +633,9 @@ impl<D: Desktop> Hub<D> {
         self.with_state(|state, after| {
             let events = state.clients.disconnect_device(public_key);
             state.apply(events, after);
+            if let Some(consumer) = &state.peer {
+                consumer.forget(public_key);
+            }
         });
     }
 
@@ -603,10 +652,7 @@ impl<D: Desktop> Hub<D> {
 
     /// 控制端主动解绑后关闭连接（供 `rpc::dispatch` 单测入口使用）。
     pub fn close_after_unpair(self: &Arc<Self>, caller: ConnId, public_key: Option<&str>) {
-        self.with_state(|state, after| {
-            let events = state.clients.close_after_unpair(caller, public_key);
-            state.apply(events, after);
-        });
+        self.with_state(|state, after| state.close_after_unpair(caller, public_key, after));
     }
 
     /// 控制端主动删除这台被控端：解除该连接所属长期公钥的配对登记，返回该公钥供发完回包后断流。
@@ -682,8 +728,11 @@ impl<D: Desktop> Hub<D> {
     /// 断开已就绪、却不在已配对名单里的设备（本机改成了要配对，见 [`RemoteClients::close_unpaired`]）。`is_paired` 在锁里调用。
     pub fn close_unpaired(self: &Arc<Self>, is_paired: impl Fn(&str) -> bool) {
         self.with_state(|state, after| {
-            let events = state.clients.close_unpaired(is_paired);
+            let events = state.clients.close_unpaired(&is_paired);
             state.apply(events, after);
+            if let Some(consumer) = &state.peer {
+                consumer.retain(&is_paired);
+            }
         });
     }
 
@@ -697,6 +746,9 @@ impl<D: Desktop> Hub<D> {
         self.with_state(|state, after| {
             let events = state.clients.close_all();
             state.apply(events, after);
+            if let Some(consumer) = &state.peer {
+                consumer.clear();
+            }
         });
     }
 
@@ -1043,6 +1095,69 @@ impl<D: Desktop> Hub<D> {
     }
 }
 
+/// 调用方不再等一次跨端调用（轮次取消、超时）：不再等应答，并告诉控制端停下。
+struct CancelPeerCall<D: Desktop> {
+    hub: std::sync::Weak<Hub<D>>,
+    conn: ConnId,
+    request: u64,
+}
+
+impl<D: Desktop> Drop for CancelPeerCall<D> {
+    fn drop(&mut self) {
+        let Some(hub) = self.hub.upgrade() else {
+            return;
+        };
+        hub.with_state(|state, after| {
+            // 已经有了应答，或连接已经关掉时没有登记，不用说
+            let waiting = state
+                .connections
+                .get_mut(&self.conn)
+                .is_some_and(|connection| connection.pending.remove(&self.request).is_some());
+            if waiting {
+                let params = json!({ "id": self.request });
+                state.send(self.conn, notification(wire::CANCEL, params), after);
+            }
+        });
+    }
+}
+
+impl<D: Desktop> PeerChannel for Hub<D> {
+    fn call(
+        self: Arc<Self>,
+        conn: ConnId,
+        call: wire::Call,
+    ) -> BoxFuture<'static, Result<Value, Disconnected>> {
+        let hub = Arc::downgrade(&self);
+        // 发出与登记放进 future 里：没被轮询过就丢掉的调用不会留下登记
+        Box::pin(async move {
+            let (reply, waiting) = oneshot::channel();
+            let mut sent = None;
+            self.with_state(|state, after| {
+                let Some(connection) = state.connections.get_mut(&conn) else {
+                    return;
+                };
+                connection.next_request += 1;
+                let request = connection.next_request;
+                connection.pending.insert(request, Waiting::PeerCall(reply));
+                sent = Some(request);
+                let Value::Object(message) =
+                    json!({ "id": request, "method": wire::CALL, "params": call })
+                else {
+                    unreachable!()
+                };
+                state.send(conn, message, after);
+            });
+            drop(self);
+            let _cancel = CancelPeerCall {
+                hub,
+                conn,
+                request: sent.ok_or(Disconnected)?,
+            };
+            waiting.await.map_err(|_| Disconnected)
+        })
+    }
+}
+
 fn interaction_entry<'a>(
     item: &'a InteractionItem,
     turn_id: &str,
@@ -1057,6 +1172,7 @@ fn interaction_entry<'a>(
             arguments,
             reason,
             display_reason,
+            display_title,
             // 手机上的审批卡不变：插件的建议与授权只在桌面端（docs/plugins/capabilities.md）；显式确认始终由用户本人作答
             suggested_by: _,
             explicit_user_consent: _,
@@ -1065,6 +1181,7 @@ fn interaction_entry<'a>(
             let call = ToolCall {
                 name: tool_name.clone(),
                 args: arguments.clone().unwrap_or_default(),
+                title: display_title.as_ref().map(|title| title.zh.clone()),
             };
             // 申请方带了中文说明时用它（提权的申请带中英两份），否则用原文，同界面
             let reason = display_reason

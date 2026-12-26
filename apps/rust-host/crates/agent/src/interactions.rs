@@ -45,6 +45,9 @@ pub enum InteractionItem {
         /// 给界面的多语言说明（0.12 的 displayReason，`{en, zh}`），不落盘。
         #[serde(skip_serializing_if = "Option::is_none")]
         display_reason: Option<serde_json::Value>,
+        /// 给用户看的工具名（中英两份），不落盘；没有时界面显示 `toolName`。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        display_title: Option<crate::peer_capabilities::LocalizedText>,
         /// 想代答、但没有「代答审批」授权的插件（包名）：卡上写明它建议批准，桌面端可以在卡上给它授权
         /// （docs/plugins/capabilities.md）。
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -225,6 +228,7 @@ impl Interactions {
             arguments: request.arguments.clone(),
             reason: request.reason.clone(),
             display_reason: request.display_reason.clone(),
+            display_title: request.display_title.clone(),
             suggested_by,
             explicit_user_consent: request.explicit_user_consent,
         };

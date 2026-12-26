@@ -32,6 +32,7 @@ use ftai_plugin_sessions::side_chat::SideChats;
 use ftai_plugin_workspace::registry::{WorkspaceRegistry, realpath_normalize};
 use futures::future::BoxFuture;
 
+use crate::peer::consumer::PeerConsumer;
 use crate::rpc::{
     Desktop, DesktopIndex, HostInfo, IndexProject, IndexSession, ModelChoice, PermissionMode,
     RPC_INVALID_PARAMS, RPC_INVALID_REQUEST, RemoteModel, RemoteModelDefault, RemoteModelProvider,
@@ -297,6 +298,7 @@ pub struct EngineDesktop {
     os: String,
     arch: String,
     unattended: bool,
+    peer_tools: Option<Arc<PeerConsumer>>,
 }
 
 impl EngineDesktop {
@@ -321,12 +323,19 @@ impl EngineDesktop {
             os: std::env::consts::OS.to_owned(),
             arch: std::env::consts::ARCH.to_owned(),
             unattended: false,
+            peer_tools: None,
         }
     }
 
     /// 标记无人值守模式（命令行安装的后台宿主），随 `initialize` 响应的 `hostInfo` 告知控制端。
     pub fn with_unattended(mut self, unattended: bool) -> EngineDesktop {
         self.unattended = unattended;
+        self
+    }
+
+    /// 控制端共享来的工具登记在 `peer_tools`。
+    pub fn with_peer_tools(mut self, peer_tools: Arc<PeerConsumer>) -> EngineDesktop {
+        self.peer_tools = Some(peer_tools);
         self
     }
 
@@ -532,6 +541,10 @@ impl Desktop for EngineDesktop {
             local_ip: crate::api::detect_local_ip(),
             unattended: self.unattended,
         })
+    }
+
+    fn peer_tools(&self) -> Option<Arc<PeerConsumer>> {
+        self.peer_tools.clone()
     }
 
     async fn start_thread(

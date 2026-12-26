@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createRemoteControl, type ControlPort } from '../packages/plugins/remote-control/src/client/react/runtime'
 import { createPairingDialog } from '../packages/plugins/remote-control/src/client/react/PairingDialog'
+import { createPeerSharing } from '../packages/plugins/remote-control/src/client/react/peer-sharing'
 import { createRailEntry } from '../packages/plugins/remote-control/src/client/react/RailEntry'
 import { createDevicesPage } from '../packages/plugins/remote-control/src/client/react/DevicesPage'
 import { createSettings } from '../packages/plugins/remote-control/src/client/react/Settings'
@@ -153,7 +154,7 @@ async function fixture({ page = false, settings = false } = {}) {
   const scope = makeScope()
   const Pairing = createPairingDialog(runtime, scope)
   const Rail = createRailEntry(runtime, scope)
-  const Page = createDevicesPage(runtime, scope)
+  const Page = createDevicesPage(runtime, createPeerSharing(vi.fn()), scope)
   const Settings = createSettings(runtime, scope)
   function Probe() {
     const armed = useEscapeStop(a, 's', true)

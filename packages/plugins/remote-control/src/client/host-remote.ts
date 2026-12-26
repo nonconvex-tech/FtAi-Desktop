@@ -1,6 +1,6 @@
 /** Rust 核心命名空间的调用端口；两框架共用生成载荷与同一应用桥。 */
 import type { RemoteResult, RemoteStream } from '@ftai/plugin-sdk/remote'
-import type { PermissionMode, RemoteControlState, RemotePairingAnswer, RemotePairingMode } from './host-types.ts'
+import type { PermissionMode, RemoteControlState, RemotePairingAnswer, RemotePairingMode, RemotePeerTools } from './host-types.ts'
 
 export interface RemoteControlRemote {
   watch(signal?: AbortSignal): RemoteStream<RemoteControlState>
@@ -18,4 +18,8 @@ export interface RemoteControlRemote {
   /** 主动断开某条活跃连接（不撤销永久配对）。 */
   disconnectConnection(connectionId: number): Promise<RemoteResult<boolean>>
   entryCode(): Promise<RemoteResult<string>>
+  /** 共享给被控设备的本机能力：能力清单、各设备的授权与最近的调用。 */
+  watchPeerTools(signal?: AbortSignal): RemoteStream<RemotePeerTools>
+  /** 打开要对方正连着；关闭随时可以，正在执行的调用当场停下。 */
+  setPeerShare(serverId: string, capabilityId: string, enabled: boolean): Promise<RemoteResult<void>>
 }

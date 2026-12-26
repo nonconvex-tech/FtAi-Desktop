@@ -259,6 +259,7 @@ fn tools_are_classified_as_commands_file_changes_web_searches_mcp_tools_or_other
     let tool = |name: &str, args: Value| ToolCall {
         name: name.into(),
         args: args.to_string(),
+        title: None,
     };
     let done = |output: &str, failed: bool| ToolOutcome {
         output: output.into(),

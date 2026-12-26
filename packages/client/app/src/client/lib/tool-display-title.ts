@@ -1,4 +1,5 @@
 import type { ChatItem } from "@/types";
+import { localizedTextOf } from "./localized-text";
 import { isSubAgentToolCall } from "./chat-task";
 
 /** 普通对象（非 null、非数组）才返回，否则 null。 */
@@ -25,7 +26,7 @@ export function toolDisplayTitle(item: ChatItem): string | null {
   // 委派子 agent 的调用以委派时的描述为标题（失败的调用才显示成工具行，成功的由胶囊代替）
   if (isSubAgentToolCall(item)) return normalizeTitle(args?.description);
   // 插件工具自己给的卡片标题（presentCall、presentResult）
-  const presented = item.type === "toolCall" ? normalizeTitle(item.displayTitle) : null;
+  const presented = item.type === "toolCall" && item.displayTitle !== undefined ? normalizeTitle(localizedTextOf(item.displayTitle)) : null;
   if (presented) return presented;
   const title = normalizeTitle(args?.display_title);
   if (title) return title;

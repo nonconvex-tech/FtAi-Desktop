@@ -16,6 +16,7 @@ import { useApprovalCardProviders } from '@/lib/approval-cards-registry'
 import { useApplication } from '@/composables/react/useApplication'
 import { useInteractionStatus } from '@/composables/react/useInteractionStatus'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
+import { localizedTextOf } from '@/lib/localized-text'
 import { cn } from '@/lib/utils'
 import { Button, type ButtonProps } from '../ui/Button'
 import {
@@ -193,7 +194,7 @@ export function ApprovalCard({
                   name: request.mcpTool.title,
                   server: request.mcpTool.server,
                 })
-              : t('chat.approval.useTool', { name: request.toolName })
+              : t('chat.approval.useTool', { name: request.displayTitle ? localizedTextOf(request.displayTitle, locale()) : request.toolName })
   function decide(choice: ApprovalChoice) {
     if (choice.id === PLUGIN_ANSWER && suggested && pluginTrust && primary) {
       void pluginTrust.grant(suggested, 'approval.answer')

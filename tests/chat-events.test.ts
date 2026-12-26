@@ -68,6 +68,20 @@ it("工具卡片的视图：失败的调用仍显示原因，不认识的卡片�
   expect(restored).toMatchObject({ item: { displayTitle: "Edited", output: "Error: boom", error: { message: "Error: boom" }, status: "failed" } });
 });
 
+it("工具卡片的视图：有中英两份标题时留着两份，形状不对时退回单语标题", () => {
+  const view = (displayTitle: unknown) => {
+    const events = [
+      turnStart(1, 1),
+      { type: "tool/call", seq: 2, time: 100, data: { turn: 1, step: 1, callId: "c", name: "plugin_tool", arguments: "{}" } },
+      { type: "plugin:tool-view/call", seq: 3, time: 101, ignorable: true, data: { callId: "c", view: { card: "generic", title: "Search", displayTitle } } },
+    ];
+    const history = messagesFromSessionEvents(SESSION, "/w", events as unknown as SessionEvent[]);
+    return history.flatMap(message => message.blocks ?? []).find(block => block.type === "tool");
+  };
+  expect(view({ en: "Search", zh: "搜索" })).toMatchObject({ item: { displayTitle: { en: "Search", zh: "搜索" } } });
+  expect(view({ zh: "搜索" })).toMatchObject({ item: { displayTitle: "Search" } });
+});
+
 it("工具结果（surfaceOp 为 append）照常完成工具卡片，模型历史表层替换的 tool/result 不覆盖它，实时流与历史回放一致", () => {
   const events = [
     turnStart(1, 1),
