@@ -82,6 +82,20 @@ pub struct CreditRecordsQuery {
     pub end: String,
 }
 
+/// 查一段时间内的额度消耗合计。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CreditOverviewQuery {
+    /// 缺省为全部渠道。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source: Option<CreditSource>,
+    /// 起点（含），RFC 3339。
+    pub start: String,
+    /// 终点（不含），RFC 3339。
+    pub end: String,
+}
+
 /// 推给界面的登录会话：不含令牌，令牌只留在宿主里。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct AccountSession {

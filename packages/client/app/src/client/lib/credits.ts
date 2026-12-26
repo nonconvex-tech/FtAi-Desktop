@@ -14,3 +14,16 @@ export function formatSignedCredits(credits: Decimal, locale: string): string {
     ? `${sign}<${new Intl.NumberFormat(locale).format(0.01)}`
     : sign + formatCredits(amount, locale);
 }
+
+/** 完整精度的额度，详情里用。以字符串交给 Intl：转成 number 会丢掉末尾几位；运行时支持，只是所用的类型库还没收录这种参数。 */
+export function formatExactCredits(credits: Decimal, locale: string): string {
+  return new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 20 }).format(
+    credits.toFixed() as unknown as number,
+  );
+}
+
+/** 完整精度、带收支方向的额度，悬停与详情里用。 */
+export function formatFullCredits(credits: Decimal, locale: string): string {
+  const sign = credits.isZero() ? "" : credits.isNegative() ? "−" : "+";
+  return sign + formatExactCredits(credits.abs(), locale);
+}

@@ -37,12 +37,15 @@ export interface CreditExpense extends CreditRecordBase {
   model: string | null;
   source: CreditSource | null;
   apiKeyName: string | null;
-  /** 产生这次消耗的定时任务或对话的名字。 */
-  subject: string | null;
+  /** 产生这次消耗的定时任务或对话。 */
+  subject: { kind: "schedule" | "chat"; name: string } | null;
+  requestId: string | null;
   inputTokens: number | null;
   /** 已包含在 `inputTokens` 里。 */
   cachedInputTokens: number | null;
   outputTokens: number | null;
+  /** 从各类额度里各扣了多少；服务端没给时为空。 */
+  deductions: { group: CreditGroup; credits: Decimal }[];
 }
 
 export interface CreditIncome extends CreditRecordBase {
@@ -84,6 +87,22 @@ const text = (value: unknown) => (typeof value === "string" && value.trim() ? va
 const count = (value: unknown) => (typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null);
 const known = <T extends string>(values: readonly T[], value: unknown) => values.find((item) => item === value) ?? null;
 
+function subject(value: Record<string, unknown>): CreditExpense["subject"] {
+  const schedule = text(value.schedule_name),
+    chat = text(value.chat_title);
+  if (schedule) return { kind: "schedule", name: schedule };
+  return chat ? { kind: "chat", name: chat } : null;
+}
+
+/** 认不出的分组略去：明细只作说明，合计以这一笔的金额为准。 */
+function deductions(value: unknown): CreditExpense["deductions"] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    const group = isRecord(item) ? known(CREDIT_GROUPS, item.credit_group) : null;
+    return group ? [{ group, credits: credits(item.credits) }] : [];
+  });
+}
+
 function parseRecord(value: unknown): CreditRecord {
   if (!isRecord(value) || typeof value.id !== "string" || !value.id) throw new AiQuotaError("unavailable");
   const base = { id: value.id, occurredAt: date(value.occurred_at), credits: credits(value.credits) };
@@ -95,10 +114,12 @@ function parseRecord(value: unknown): CreditRecord {
         model: text(value.model),
         source: known(CREDIT_SOURCES, value.source),
         apiKeyName: isRecord(value.api_key) ? text(value.api_key.name) : null,
-        subject: text(value.schedule_name) ?? text(value.chat_title),
+        subject: subject(value),
+        requestId: text(value.request_id),
         inputTokens: count(value.input_tokens),
         cachedInputTokens: count(value.cached_input_tokens),
         outputTokens: count(value.output_tokens),
+        deductions: deductions(value.deduction_breakdown),
       };
     case "income":
       return {
@@ -119,4 +140,17 @@ export function parseCreditRecords(payload: unknown): CreditRecordsPage {
   const total = count(payload.total);
   if (total === null) throw new AiQuotaError("unavailable");
   return { records: payload.list.map(parseRecord), total };
+}
+
+/** 一段时间内的消耗合计。 */
+export interface CreditOverview {
+  credits: Decimal;
+  requests: number;
+}
+
+export function parseCreditOverview(payload: unknown): CreditOverview {
+  const summary = isRecord(payload) && isRecord(payload.summary) ? payload.summary : null,
+    requests = summary && count(summary.requests);
+  if (!summary || requests === null) throw new AiQuotaError("unavailable");
+  return { credits: credits(summary.credits), requests };
 }
