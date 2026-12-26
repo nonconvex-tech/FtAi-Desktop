@@ -91,8 +91,8 @@ it("StrictMode与切文档取消旧打开；迟到文档和当前文档都恰好
   f.mocks.documents.open.mockImplementation((path: string) =>
     path === "/a.pdf" ? a.promise : b.promise,
   );
-  await f.render(h(DocumentPreview, { path: "/a.pdf", visible: true }));
-  await f.render(h(DocumentPreview, { path: "/b.pdf", visible: true }));
+  await f.render(h(DocumentPreview, { path: "/a.pdf", visible: true, reading: { path: "/a.pdf", source: false } }));
+  await f.render(h(DocumentPreview, { path: "/b.pdf", visible: true, reading: { path: "/b.pdf", source: false } }));
   await act(async () => {
     a.resolve({
       kind: "pdf",

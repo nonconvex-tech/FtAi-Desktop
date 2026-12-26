@@ -1806,7 +1806,7 @@ body.app-window-resizing.sidebar-layout-motion [data-sidebar="shell"] {
   background: color-mix(in oklch, #ffa198 14%, transparent);
 }
 
-/* 标签条的几何、状态和分隔线共用一套 token；拖拽与连续关闭的行内宽度仍由原组件控制。 */
+/* 标签条的几何、状态和分隔线共用一套 token；连续点叉关闭时由标签栏在轨道上改写最小、最大宽度，把标签锁在原来的宽度。 */
 .tab-strip-track {
   display: flex;
   align-items: center;

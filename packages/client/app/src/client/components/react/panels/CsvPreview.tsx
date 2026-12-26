@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -23,10 +24,12 @@ import {
   type CsvParseResult,
 } from "@/lib/csv";
 import { cn } from "@/lib/utils";
+import type { ReadingPosition } from "@/stores/react/workbench";
 import { Button } from "../ui/Button";
 import { LoadingRow } from "../ui/LoadingRow";
 import { EmptyState } from "../ui/EmptyState";
 import { Notice } from "../ui/Notice";
+import { keepScroll } from "./keep-scroll";
 
 /** 固定行高让虚拟滚动只需按滚动位移换算可见行，不必逐行测量。 */
 const ROW_HEIGHT = 32;
@@ -72,11 +75,13 @@ export function CsvPreview({
   path,
   text,
   visible,
+  reading,
   onShowSource,
 }: {
   path: string;
   text: string;
   visible: boolean;
+  reading: ReadingPosition;
   onShowSource?: () => void;
 }) {
   const app = useApplication(),
@@ -154,8 +159,13 @@ export function CsvPreview({
   const totalWidth =
     ROW_NUMBER_WIDTH + columnWidths.reduce((sum, width) => sum + width, 0);
 
+  // 异步重新解析会重建滚动容器，每次都从记下的位置接着
+  useLayoutEffect(() => {
+    if (state.status === "ready" && scrollRef.current) return keepScroll(scrollRef.current, reading);
+  }, [state.status, reading]);
+
   // 容器可见高度决定虚拟窗口；隐藏标签不测量，回到可见时重新量。
-  // 异步重新解析会卸载并重建滚动容器，新容器从顶部开始，滚动位置也在这里与 DOM 对齐。
+  // 滚动容器重建后，虚拟窗口也在这里与它的位置对齐。
   useEffect(() => {
     if (state.status !== "ready" || !visible) return;
     const node = scrollRef.current;

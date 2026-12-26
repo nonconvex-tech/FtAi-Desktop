@@ -566,22 +566,6 @@ export function createBrowser(services: BrowserServices, host: {
     for (const id of ids) { const tab = tabs.get(id); if (tab && !tab.displayed) tabs.set(id, { ...tab, displayed: true }) }
     store.setState({ tabs })
   }
-  /**
-   * 面板开合过渡期间宿主逐帧位移或缩放；纯位移不触发 ResizeObserver，
-   * 过渡时长内按帧（rAF）连续同步 webview 落点。重复调用只延长截止时间。
-   */
-  let followFrame: number | undefined, followUntil = 0
-  function followLayout(ms: number) {
-    followUntil = Math.max(followUntil, performance.now() + ms)
-    if (followFrame !== undefined || lifetime.disposed) return
-    const run = () => {
-      followFrame = undefined
-      if (lifetime.disposed) return
-      syncGeometry()
-      if (performance.now() < followUntil) followFrame = requestAnimationFrame(run)
-    }
-    followFrame = requestAnimationFrame(run)
-  }
   /** 页面跳转只有用户页且不在 Agent 控制/回声窗口内才生成授权站点；UI 的明确操作不受回声过滤。 */
   function markUserNavigation(id: string, page = false) {
     const tab = store.getState().tabs.get(id)
@@ -1475,7 +1459,7 @@ export function createBrowser(services: BrowserServices, host: {
   lifetime.add(() => cancelSyncGeometry())
   function canMoveSession(oldId: string, newId: string) { return !lifetime.disposed && !executions.has(oldId) && !executions.has(newId) }
   return {
-    store, closeTab, showPanel, syncGeometry, scheduleSyncGeometry, followLayout, viewSource, chromeViewSource,
+    store, closeTab, showPanel, syncGeometry, scheduleSyncGeometry, viewSource, chromeViewSource,
     attachUI(id: string, handler: (action: string) => void) { ui.set(id, handler); return () => { if (ui.get(id) === handler) ui.delete(id) } },
     blockTab(id: string, blocked: boolean) { if (blocked) modalTabs.add(id); else modalTabs.delete(id); syncGeometry() },
     flushNavigation() { for (const guest of guests.values()) guest.flushNavigation() },
@@ -1596,7 +1580,6 @@ export function createBrowser(services: BrowserServices, host: {
       chromeWatchers.clear(); chromeSignatures.clear()
       viewTabs.clear(); viewWatchers.clear(); viewSignatures.clear(); shownListeners.clear(); lastVisible.clear(); pendingShows.clear(); awaitingShow.clear(); hideListeners.clear()
       for (const pending of pendingVisible.values()) clearTimeout(pending.timer); pendingVisible.clear()
-      if (followFrame !== undefined) cancelAnimationFrame(followFrame)
       for (const tab of store.getState().tabs.values()) removeGuest(tab.id)
       for (const item of recovery.values()) clearTimeout(item.timer); recovery.clear();
       waiters.clear(); executions.clear(); hosts.clear(); ui.clear(); modalTabs.clear(); pendingCreates.clear(); anchor = layer = null; partition = undefined

@@ -7,10 +7,12 @@ import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { logger } from "@/lib/logger";
 import { cn } from "@/lib/utils";
+import type { ReadingPosition } from "@/stores/react/workbench";
 import { Spinner } from "../ui/Spinner";
 import { FileFallbackActions } from "./FileFallbackActions";
 import { LoadingRow } from "../ui/LoadingRow";
 import { EmptyState } from "../ui/EmptyState";
+import { keepScroll } from "./keep-scroll";
 
 /** 滚动文档时短暂浮现纯页码指示器的停留时长（毫秒），避免常驻遮挡纸页右上角文字。 */
 const PAGE_HUD_HIDE_MS = 1000;
@@ -21,9 +23,11 @@ const PAGE_GUTTER = 16;
 export function DocumentPreview({
   path,
   visible,
+  reading,
 }: {
   path: string;
   visible: boolean;
+  reading: ReadingPosition;
 }) {
   const app = useApplication(),
     { t, n } = useCoreMessages(),
@@ -246,6 +250,9 @@ export function DocumentPreview({
       viewport.disconnect();
     };
   }, [preview]);
+  useLayoutEffect(() => {
+    if (preview?.renderable && host.current) return keepScroll(host.current, reading);
+  }, [preview, reading]);
   useEffect(() => {
     if (!visible) return;
     failed.current.clear();

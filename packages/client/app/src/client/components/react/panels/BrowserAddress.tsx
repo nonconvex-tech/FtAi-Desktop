@@ -82,13 +82,14 @@ export function BrowserAddress({
   id: string;
   url: string;
   visible: boolean;
-  tabs: OmniboxTab[];
+  /** 可以切过去的其他标签。 */
+  tabs(): OmniboxTab[];
   handle: { current: BrowserAddressHandle | null };
   navigate(value: string): void;
   switchTab(id: string): void;
   focusPage(): void;
 }) {
-  const { browserSettings } = useApplication(),
+  const { browserSettings, browserRuntime } = useApplication(),
     messages = useCoreMessages(),
     { t } = messages;
   const settings = browserSettings!,
@@ -142,7 +143,7 @@ export function BrowserAddress({
     () =>
       createBrowserOmnibox(settings.services.guest, {
         tabId: id,
-        tabs: () => current.current.tabs,
+        tabs: () => current.current.tabs(),
         engine: () => current.current.preferences.engine,
         locale: () => current.current.messages.locale(),
         online: () => current.current.preferences.online,
@@ -255,7 +256,7 @@ export function BrowserAddress({
     model.select(item.id);
     const text = autofill
       ? e.autofill!
-      : omniboxFillText(item, s.raw, current.current.tabs);
+      : omniboxFillText(item, s.raw, current.current.tabs());
     e.rowFilled = !autofill && text !== s.raw;
     write(text, autofill ? s.raw.length : text.length);
     list.current
@@ -478,8 +479,12 @@ export function BrowserAddress({
     }
   }, [preferences.engine, preferences.online, messages.locale()]);
   useEffect(() => {
-    if (e.open) model.rebuild();
-  }, [tabs]);
+    if (!open) return;
+    // 候选列着的时候才跟随别的标签
+    return browserRuntime.store.subscribe((state, before) => {
+      if (state.tabs !== before.tabs) model.rebuild();
+    });
+  }, [open, browserRuntime, model]);
   useEffect(() => {
     if (!open || !visible) return;
     const place = () => {

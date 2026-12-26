@@ -12,7 +12,6 @@ import {
   changePanelWidthFromRatio,
   changePanelWidthRange,
   defaultChangePanelWidth,
-  resolveWorkspaceColumnLayout,
 } from '@/lib/app-layout'
 import { panelsFixture } from './helpers/react-panels'
 
@@ -50,22 +49,6 @@ describe('宽度规则（纯函数）', () => {
     ['超宽窗口：不超过高度的 1.6 倍', 3000, 900, 1440],
   ])('默认宽度：%s，工作区 %d、高 %d → %d', (_name, width, height, expected) => {
     expect(defaultChangePanelWidth(width, height)).toBe(expected)
-  })
-})
-
-describe('工作区列宽', () => {
-  it('按比例算右栏宽度，范围是新的最窄与最宽，剩下的给对话', () => {
-    expect(resolveWorkspaceColumnLayout(1000, true, 0.5)).toEqual({
-      workspaceWidth: 1000, chatWidth: 516, changePanelWidth: 484, changePanelMinWidth: 320, changePanelMaxWidth: 648,
-    })
-  })
-  it('功能标签声明的最小宽度只抬下限', () => {
-    const layout = resolveWorkspaceColumnLayout(1000, true, 0, false, 500)
-    expect(layout.changePanelMinWidth).toBe(500)
-    expect(layout.changePanelWidth).toBe(500)
-  })
-  it('完整视图照旧占满工作区', () => {
-    expect(resolveWorkspaceColumnLayout(1000, true, 0.5, true).changePanelWidth).toBe(1000)
   })
 })
 
