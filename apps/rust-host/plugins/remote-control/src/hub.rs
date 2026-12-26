@@ -537,20 +537,22 @@ impl<D: Desktop> Hub<D> {
             unreachable!()
         };
         self.with_state(|state, after| {
-            if state.connections.contains_key(&conn) {
+            let connected = state.connections.contains_key(&conn);
+            if connected {
                 state.send(conn, reply, after);
-                match post {
-                    Some(PostDispatch::WatchSession(session_id)) => {
-                        self.watch_locked(state, after, conn, &session_id);
-                    }
-                    Some(PostDispatch::CloseUnpaired(public_key)) => {
-                        let events = state
-                            .clients
-                            .close_after_unpair(conn, public_key.as_deref());
-                        state.apply(events, after);
-                    }
-                    None => {}
+            }
+            match post {
+                Some(PostDispatch::WatchSession(session_id)) if connected => {
+                    self.watch_locked(state, after, conn, &session_id);
                 }
+                // 对方可能发完解绑就断开：连接不在了也要照样收尾
+                Some(PostDispatch::CloseUnpaired(public_key)) => {
+                    let events = state
+                        .clients
+                        .close_after_unpair(conn, public_key.as_deref());
+                    state.apply(events, after);
+                }
+                _ => {}
             }
         });
     }

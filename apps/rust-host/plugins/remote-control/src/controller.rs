@@ -711,6 +711,8 @@ impl Controller {
         let (to_device, mut outgoing) = mpsc::unbounded_channel::<Outgoing>();
         // 就绪后登记，这一次连接结束（任何一条返回路径）时随之摘掉
         let mut _registered: Option<Registered> = None;
+        // 在等被控端应答解绑；连接提前断开时随之丢掉，等的一方据此继续
+        let mut unpairing: Option<tokio::sync::oneshot::Sender<()>> = None;
         let mut host_info: Option<HostInfo> = None;
         let keepalive_interval = Duration::from_millis(self.keepalive_ms.load(Ordering::Relaxed));
         let keepalive = tokio::time::sleep(keepalive_interval);
@@ -724,6 +726,11 @@ impl Controller {
                             if let Some(result) = message.get("result") {
                                 host_info = parse_host_info(result);
                             }
+                        } else if message["id"] == UNPAIR_ID && message.get("method").is_none() {
+                            if let Some(done) = unpairing.take() {
+                                let _ = done.send(());
+                            }
+                            return Ok(());
                         } else if message["id"] == HOST_OPEN_ID && message.get("method").is_none() {
                             let methods: Vec<HostMethod> = match message.get("result") {
                                 Some(result) => serde_json::from_value(result["methods"].clone())
@@ -761,16 +768,16 @@ impl Controller {
                         // 有业务上行帧即已刷新被控端 `stream.active_at`，重置空闲保活计时。
                         keepalive.as_mut().reset(tokio::time::Instant::now() + keepalive_interval);
                     }
+                    // 等到应答再断开：被控端按连接认是谁在解绑，先断开它就认不出，解绑会落空
                     Outgoing::Unpair(done) => {
-                        let _ = channel
+                        channel
                             .send_sealed(&json!({
                                 "id": UNPAIR_ID,
                                 "method": "remoteControl/device/unpair",
                                 "params": {},
                             }))
-                            .await;
-                        let _ = done.send(());
-                        return Ok(());
+                            .await?;
+                        unpairing = Some(done);
                     }
                 },
                 () = &mut keepalive, if _registered.is_some() => {
