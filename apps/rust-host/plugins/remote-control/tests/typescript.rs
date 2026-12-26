@@ -6,6 +6,7 @@ use ftai_plugin_remote_control::controller::{
 };
 use ftai_plugin_remote_control::hub::ActiveConnection;
 use ftai_plugin_remote_control::pairing::PairingAnswer;
+use ftai_plugin_remote_control::peer::provider::PeerToolsState;
 use ftai_plugin_remote_control::rpc::{HostInfo, PermissionMode};
 use ftai_plugin_remote_control::service::{LocalDeviceInfo, RemoteControlState};
 use ftai_plugin_remote_control::switch::PairingMode;
@@ -21,7 +22,8 @@ fn generated_typescript_is_current() {
             .add::<ActiveConnection>()
             .add::<PermissionMode>()
             .add::<PairingMode>()
-            .add::<PairingAnswer>(),
+            .add::<PairingAnswer>()
+            .add::<PeerToolsState>(),
     );
 }
 

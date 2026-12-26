@@ -18,6 +18,9 @@
 //! - 用添加码接入新机器（[`join`]）：桌面端一侧是 `startJoin`（生成添加码并登记）、`watchJoin {joinId}`（流：跟到新机器
 //!   上线），之后 `connect` 带上 `joinId` 与 `shareCredential`（是否把本机附加凭据共享给它）；新机器一侧是 `join {joinCode}`（命令行的 `ftai setup --join`：
 //!   发起挂在那次添加上的设备登录并备好自动配对），进展在 `watch` 状态的 `join` 里。错误码多一个 `join-code-invalid`。
+//! - 跨端工具（[`peer`]）：当控制端时把本机插件的能力共享给连着的被控端，当被控端时把它们登记成本机会话能用的工具。界面用
+//!   `watchPeerTools`（流：本机能力、各设备的共享情况、最近的调用）、`setPeerShare {serverId, capabilityId, enabled}` 与
+//!   `forgetPeer {serverId}`（移除设备时把授权一起删掉）。
 //! - 界面一半随插件运行时分发（宿主入口的 `bundled_ts_plugins`）；连接条件见 [`service`]。
 
 pub mod api;
@@ -31,6 +34,7 @@ pub mod hub;
 pub mod interactions;
 pub mod join;
 pub mod pairing;
+pub mod peer;
 pub mod relay;
 pub mod rpc;
 pub mod service;
@@ -43,6 +47,7 @@ use std::time::Duration;
 
 use ftai_agent::attachments::{ATTACHMENTS, AttachmentStore};
 use ftai_agent::engine::Engine;
+use ftai_agent::peer_capabilities::PEER_CAPABILITIES;
 use ftai_agent::remote::ENGINE;
 use ftai_ext::{
     AssistantStream, AssistantStreamPoint, SessionEventNotice, SessionEventPoint, StreamFrame,
@@ -63,6 +68,9 @@ use crate::controller::{Controller, Joining};
 use crate::desktop::EngineDesktop;
 use crate::hub::Hub;
 use crate::join::Invitation;
+use crate::peer::consumer::{PeerChannel, PeerConsumer};
+use crate::peer::provider::PeerProvider;
+use crate::peer::shares::PeerShares;
 use crate::relay::{Relay, RelayTiming};
 use crate::rpc::{Desktop, PermissionMode};
 use crate::service::{
@@ -121,6 +129,20 @@ struct ConnectParams {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct DeleteDeviceParams {
+    server_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PeerShareParams {
+    server_id: String,
+    capability_id: String,
+    enabled: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ForgetPeerParams {
     server_id: String,
 }
 
@@ -450,6 +472,56 @@ fn register_controller(
     Ok(())
 }
 
+/// 共享本机能力用的方法（见模块说明）。
+fn register_peer(ctx: &Context, provider: &Arc<PeerProvider>) -> anyhow::Result<()> {
+    let remote = ctx
+        .get(REMOTE)
+        .ok_or_else(|| anyhow::anyhow!("remote is not provided"))?;
+    let gone = || RemoteError::internal("the remote control service is gone");
+    let weak = Arc::downgrade(provider);
+    remote.stream(ctx, "ftaiRemoteControl.watchPeerTools", move |(): ()| {
+        let mut changes = match weak.upgrade() {
+            Some(provider) => provider.subscribe(),
+            None => watch::Sender::new(0).subscribe(),
+        };
+        // 头一份不等变化
+        changes.mark_changed();
+        futures::stream::unfold(
+            (weak.clone(), changes),
+            |(provider, mut changes)| async move {
+                changes.changed().await.ok()?;
+                let state = provider.upgrade()?.state();
+                Some((Ok::<_, RemoteError>(state), (provider, changes)))
+            },
+        )
+    })?;
+    let weak = Arc::downgrade(provider);
+    remote.call(
+        ctx,
+        "ftaiRemoteControl.setPeerShare",
+        move |params: PeerShareParams| {
+            let provider = weak.upgrade();
+            async move {
+                provider.ok_or_else(gone)?.set_share(
+                    &params.server_id,
+                    &params.capability_id,
+                    params.enabled,
+                )
+            }
+        },
+    )?;
+    let weak = Arc::downgrade(provider);
+    remote.call(
+        ctx,
+        "ftaiRemoteControl.forgetPeer",
+        move |params: ForgetPeerParams| {
+            let provider = weak.upgrade();
+            async move { provider.ok_or_else(gone)?.forget(&params.server_id) }
+        },
+    )?;
+    Ok(())
+}
+
 fn service_changes(service: &Weak<RemoteControl>) -> watch::Receiver<u64> {
     match service.upgrade() {
         Some(service) => service.shared.subscribe(),
@@ -504,12 +576,19 @@ pub fn connect_core<D: Desktop>(
     ));
 }
 
-/// 换人或退出：断开所有手机端，按新账号重新登记。
-fn register_user_changed(ctx: &Context, service: &Arc<RemoteControl>) {
-    let weak = Arc::downgrade(service);
+/// 换人或退出：断开所有手机端，按新账号重新登记；以上一个账号连着的被控端也断开。
+fn register_user_changed(
+    ctx: &Context,
+    service: &Arc<RemoteControl>,
+    controller: &Arc<Controller>,
+) {
+    let (weak, controller) = (Arc::downgrade(service), Arc::downgrade(controller));
     ctx.on::<UserChanged, _, _>(move |_user: Option<String>| {
         if let Some(service) = weak.upgrade() {
             service.user_changed();
+        }
+        if let Some(controller) = controller.upgrade() {
+            controller.user_changed();
         }
         async {}
     });
@@ -593,13 +672,22 @@ pub fn plugin() -> PluginSpec {
         let shared = Shared::new(domain, PairingStore::open(&storages)?);
         let account = Arc::downgrade(&account) as Weak<dyn Account>;
         let pairing = pairing_registry(&storages, account.clone(), shared.clone())?;
+        let capabilities = ctx
+            .get(PEER_CAPABILITIES)
+            .ok_or_else(|| anyhow::anyhow!("peer capabilities is not provided"))?;
+        let provider =
+            PeerProvider::new(capabilities, PeerShares::open(&storages)?, account.clone());
+        ctx.spawn(provider.follow_capabilities());
         let controller = Controller::new(
             ctx.clone(),
             account.clone(),
             identity.clone(),
             credentials.clone(),
             controller::JoinTiming::default(),
+            provider.clone(),
         )?;
+        let consumer = PeerConsumer::new(ctx.clone(), engine.registry().clone());
+        consumer.guard_calls(&engine);
         // 启动时就读出桌面端身份：读不出时不起插件，免得第一次握手拿新身份覆盖掉它
         let invitation = Arc::new(Invitation::default());
         let security = PhoneSecurity::load(
@@ -621,12 +709,14 @@ pub fn plugin() -> PluginSpec {
                 shared.clone(),
                 app_version,
             )
-            .with_unattended(config.unattended),
+            .with_unattended(config.unattended)
+            .with_peer_tools(consumer.clone()),
         );
         let relay = Relay::new(RelayTiming::default());
         let sink = relay.clone();
         let security: Arc<dyn StreamSecurity> = Arc::new(security);
         let hub = Hub::new(desktop, Some(security), move |envelope| sink.send(envelope));
+        consumer.connect(Arc::downgrade(&(hub.clone() as Arc<dyn PeerChannel>)));
         let service = RemoteControl::new(
             ctx.clone(),
             shared.clone(),
@@ -641,7 +731,8 @@ pub fn plugin() -> PluginSpec {
         ctx.provide(FTAI_REMOTE_CONTROL, service.clone())?;
         register_remote(&ctx, &service)?;
         register_controller(&ctx, &controller, &store)?;
-        register_user_changed(&ctx, &service);
+        register_peer(&ctx, &provider)?;
+        register_user_changed(&ctx, &service, &controller);
         connect_core(&ctx, &hub, &engine, shared.subscribe());
         let sweeping = Arc::downgrade(&hub);
         ctx.spawn(async move {
@@ -675,6 +766,7 @@ pub fn plugin() -> PluginSpec {
     })
     .inject(&[
         ENGINE.name(),
+        PEER_CAPABILITIES.name(),
         ATTACHMENTS.name(),
         REMOTE.name(),
         WORKSPACE_REGISTRY.name(),

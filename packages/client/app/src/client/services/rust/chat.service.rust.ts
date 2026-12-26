@@ -182,6 +182,7 @@ async function showApproval(item: Extract<InteractionItem, { type: "approval" }>
     ...(item.arguments === undefined ? {} : { arguments: item.arguments }),
     ...(command === undefined ? {} : { command }),
     ...(reason === undefined ? {} : { reason }),
+    ...(item.displayTitle === undefined ? {} : { displayTitle: item.displayTitle }),
     ...(item.explicitUserConsent === true ? { explicitUserConsent: true } : {}),
     ...(commandPrefix === undefined ? {} : { commandPrefix }),
     ...(mcpTool === undefined ? {} : { mcpTool }),

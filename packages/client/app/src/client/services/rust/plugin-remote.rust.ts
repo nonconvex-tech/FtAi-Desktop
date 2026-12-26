@@ -108,6 +108,9 @@ const CORE_NAMESPACES: Record<string, CoreNamespace> = {
       setPermissionMode: call((mode: string) => ({ mode })),
       refreshAccess: call(() => null),
       entryCode: call(() => null),
+      // 共享本机能力：流先推一份现状（能力、各设备的授权与最近的调用），之后每次变化推一份
+      watchPeerTools: stream(() => null),
+      setPeerShare: call((serverId: string, capabilityId: string, enabled: boolean) => ({ serverId, capabilityId, enabled })),
       // code 为 null 表示拒绝；验证码由宿主比对
       respondPairing: call((requestId: string, code: string | null) => ({ requestId, code })),
       revokeDevice: call((deviceId: string) => ({ deviceId })),

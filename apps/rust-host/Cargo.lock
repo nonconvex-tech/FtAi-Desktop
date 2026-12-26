@@ -1685,6 +1685,7 @@ dependencies = [
  "ftai-agent",
  "ftai-ext",
  "ftai-framework",
+ "ftai-llm",
  "ftai-plugin-credentials-keyring",
  "ftai-plugin-ftai-account",
  "ftai-plugin-network",

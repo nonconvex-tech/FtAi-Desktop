@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { applyLocale } from "@/i18n";
 import type { ChatItem } from "@/types";
 import { formatMcpToolName, parseMcpToolName, toolDisplayTitle, toolDisplayScript } from "@/lib/tool-display-title";
 import { collapseBrowserToolBlocks } from "@/lib/chat-browser-activity";
@@ -27,6 +28,15 @@ describe("工具调用展示标题", () => {
     expect(toolDisplayTitle(command("  列出\n 工作区文件 "))).toBe("列出 工作区文件");
     // 导入的旧会话把命令原文填进了说明
     for (const value of [undefined, " \n ", "ls -la"]) expect(toolDisplayTitle(command(value))).toBeNull();
+  });
+
+  it("工具给了中英两份标题时按当前语言取，切换语言后同一条目跟着变", () => {
+    const item: ChatItem = { type: "toolCall", id: "c", tool: "peer__abc123__notes_search", arguments: {}, status: "completed",
+      output: "", error: null, durationMs: null, displayTitle: { en: "Notes: search", zh: "笔记：搜索" } };
+    applyLocale("en-US");
+    expect(toolDisplayTitle(item)).toBe("Notes: search");
+    applyLocale("zh-CN");
+    expect(toolDisplayTitle(item)).toBe("笔记：搜索");
   });
 
   it("仅已知 REPL 兼容 title，脚本不压缩、不截断", () => {

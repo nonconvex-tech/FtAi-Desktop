@@ -451,6 +451,10 @@ pub fn plugin(config: EngineConfig) -> PluginSpec {
                 }
             });
             ctx.provide(TOOLS, engine.registry().clone())?;
+            ctx.provide(
+                crate::peer_capabilities::PEER_CAPABILITIES,
+                Arc::new(crate::peer_capabilities::PeerCapabilities::default()),
+            )?;
             register(&ctx, engine.clone())?;
             // 给 TS 插件的审批、权限预设、沙箱与 shell
             ctx.provide(

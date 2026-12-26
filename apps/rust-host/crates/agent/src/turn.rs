@@ -2763,6 +2763,9 @@ impl Turn<'_> {
                 arguments: Some(exec.arguments.clone()),
                 reason,
                 display_reason,
+                display_title: self
+                    .executor_of(name)
+                    .and_then(|executor| executor.display_title()),
                 approved_by,
                 suggested_by,
                 explicit_user_consent: false,

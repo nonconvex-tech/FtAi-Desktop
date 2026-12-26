@@ -651,6 +651,9 @@ export interface AgentStep {
 export type MessagePhase = "commentary" | "final_answer"
 
 /** 宿主日志里的 JSON 值（工具参数等）。 */
+/** 宿主给的中英两份文字，显示时按界面语言取（lib/localized-text.ts）。 */
+export interface LocalizedText { en: string; zh: string }
+
 export type JsonValue = number | string | boolean | JsonValue[] | { [key: string]: JsonValue | undefined } | null
 
 /** 工具卡片的状态。 */
@@ -770,8 +773,8 @@ export type ChatItem =
       createdSessionId?: string
       /** 委派（`subagent`、`subagent_fork`）建出的子 agent 会话，轨迹里的委派行据此打开它；见 chat-events 的 subAgentSessionOf。 */
       subAgentSessionId?: string
-      /** 插件工具给的卡片标题（工具定义的 `presentCall`、`presentResult`）。 */
-      displayTitle?: string
+      /** 插件工具给的卡片标题（工具定义的 `presentCall`、`presentResult`）；有中英两份的显示时按界面语言取。 */
+      displayTitle?: string | LocalizedText
       /** 内置 FTShare 数据源的 `data_query` 被网关以限额、短时限流或套餐受限拒绝（宿主插件 data-sources 写在结果的 meta 里，模型看不到）；轨迹行据此标出状态，回答下方据此显示提示卡。 */
       ftshareLimit?: FtshareLimitNotice
       /** 工具写在 `tool/result.meta` 里给界面的内容，模型看不到，格式归工具所有。 */

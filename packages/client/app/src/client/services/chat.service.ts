@@ -1,4 +1,4 @@
-import type { ActiveChatReasoningEffort, AgentStep, AgentStepStatus, ApprovalDecision, ApprovalKind, ChatAttachment, ChatErrorInfo, ChatReference, ChatSkill, ChatTodo, ChatUserInput, Message, MessagePhase, PermissionMode, ReviewComment, Session, Skill, ToolLifecycleEvent, TurnOutput, TurnUsage, UserInputQuestion } from "@/types"
+import type { ActiveChatReasoningEffort, AgentStep, AgentStepStatus, ApprovalDecision, ApprovalKind, ChatAttachment, ChatErrorInfo, ChatReference, ChatSkill, ChatTodo, ChatUserInput, LocalizedText, Message, MessagePhase, PermissionMode, ReviewComment, Session, Skill, ToolLifecycleEvent, TurnOutput, TurnUsage, UserInputQuestion } from "@/types"
 import type { MessagePosition } from "@/lib/chat-reference"
 import type { StockCardSnapshot } from "@/types/stock-quote"
 import type { BrowserPermissionCard, BrowserPermissionGrant } from "@/types/browser-permission"
@@ -192,6 +192,8 @@ export type ChatApprovalRequest = {
   command?: string
   /** 申请方给的理由（如越出沙箱的说明）。 */
   reason?: string
+  /** 工具自己给用户看的名字；没有时卡片显示 `toolName`。 */
+  displayTitle?: LocalizedText
   /** 需要用户本人明确确认的敏感授权：即便在「完全访问」模式下也不得由界面自动放行。 */
   explicitUserConsent?: boolean
   /** 命令审批可选的「始终允许以"…"开头的命令」的前缀；没有时卡片不显示这一项。 */

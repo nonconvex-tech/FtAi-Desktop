@@ -19,6 +19,7 @@
 import { persistenceServiceElectron as persistence } from "@/services/impl/persistence.service.electron";
 import { RemoteJoinError, type RemoteJoinErrorCode } from "@/services/remote-devices.service";
 import type { RemoteConnectEvent, RemoteDevice, RemoteHostInfo, RemoteJoinEvent, RemoteJoinKey, RemoteJoinStart } from "@/types/host/remote-control";
+import { logger } from "@/lib/logger";
 import { deviceError } from "@/lib/remote-device-status";
 import { forgetDevice } from "./placement";
 import { RustHostError, abortReason, pause, rustRequest, rustStream, useRemoteTransport } from "./rust-client";
@@ -496,6 +497,10 @@ export const remoteDeviceService = {
     if (!removed) return;
     await links.get(serverId)?.unpair();
     disconnect(serverId);
+    // 共享给它的本机能力一并收回：设备不在列表里之后用户看不到、也改不了这份授权
+    await rustRequest("ftaiRemoteControl.forgetPeer", { serverId }).catch((error: unknown) => {
+      logger.warn("failed to forget what was shared with a removed device", error);
+    });
     publish();
   },
 

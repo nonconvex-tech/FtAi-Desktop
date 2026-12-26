@@ -210,9 +210,7 @@ pub(crate) async fn approve(
                 "en": format!("Allow this operation with {mode} permissions: {justification}"),
                 "zh": format!("允许本次操作使用 {mode} 权限：{justification}"),
             })),
-            approved_by: None,
-            suggested_by: None,
-            explicit_user_consent: false,
+            ..ApprovalRequest::default()
         })
         .await
         .map_err(|error| format!("{error:#}"))?;

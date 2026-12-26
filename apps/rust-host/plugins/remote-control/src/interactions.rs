@@ -33,6 +33,17 @@ fn format_tool_approval_detail(call: &ToolCall) -> Option<String> {
         let trimmed = call.args.trim();
         return (!trimmed.is_empty() && trimmed != "{}").then(|| trimmed.to_owned());
     }
+    // 工具自己给了标题的（跨端工具）字段名不在下面的表里：全部列出，免得只露出一部分参数、用户以为就这些
+    if call.title.is_some() {
+        let lines: Vec<String> = args
+            .iter()
+            .map(|(key, value)| match value.as_str() {
+                Some(text) => format!("{key}：{text}"),
+                None => format!("{key}：{value}"),
+            })
+            .collect();
+        return Some(lines.join("\n"));
+    }
     let mut lines = Vec::new();
     for (key, label) in [
         ("url", "地址"),
@@ -65,7 +76,10 @@ fn tool_approval_meta(call: &ToolCall) -> (&'static str, String) {
     if let Some((server, tool)) = mcp_tool_of(&call.name) {
         return ("mcp", format!("{server} · {tool}"));
     }
-    ("tool", call.name.clone())
+    (
+        "tool",
+        call.title.clone().unwrap_or_else(|| call.name.clone()),
+    )
 }
 
 /// 审批在手机端的请求：命令与写文件走专用形状，其余需要授权的工具走通用 `item/tool/requestApproval`。

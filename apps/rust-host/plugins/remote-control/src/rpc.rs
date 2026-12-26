@@ -20,6 +20,8 @@ use ts_rs::TS;
 
 use crate::clients::ConnId;
 use crate::hub::Hub;
+use crate::peer::consumer::PeerConsumer;
+use crate::peer::wire;
 use crate::translate::{StreamAttempt, Turn};
 
 pub const RPC_INVALID_REQUEST: i64 = -32600;
@@ -257,6 +259,10 @@ pub trait Desktop: Send + Sync + 'static {
     fn watched_changed(&self);
     /// 起一个随插件撤销的任务（手机端的每个请求一个）。
     fn spawn(&self, task: BoxFuture<'static, ()>);
+    /// 控制端共享来的工具登记在这里；没有时不向控制端声明支持。
+    fn peer_tools(&self) -> Option<Arc<PeerConsumer>> {
+        None
+    }
     /// 宿主协议的方法表（虚拟连接用）；没有时 `host/open` 回「方法不存在」。
     fn host_protocol(&self) -> Option<Arc<ftai_remote::Remote>> {
         None
@@ -439,10 +445,17 @@ pub(crate) async fn dispatch_rpc<D: Desktop>(
                 hub.set_client_info(conn, name, version);
             }
             let user_agent = format!("FtAi Desktop/{}", desktop.app_version());
-            match desktop.host_info() {
-                Some(host_info) => json!({ "userAgent": user_agent, "hostInfo": host_info }),
-                None => json!({ "userAgent": user_agent }),
+            let mut reply = json!({ "userAgent": user_agent });
+            if let Some(host_info) = desktop.host_info() {
+                reply["hostInfo"] = json!(host_info);
             }
+            // 对方声明了才回：小程序与旧版桌面端收到的应答不变
+            if desktop.peer_tools().is_some()
+                && params.get("capabilities").is_some_and(wire::declares_in)
+            {
+                reply["capabilities"] = wire::declared();
+            }
+            reply
         }
         "thread/start" => {
             // 手机传来的 provider 配置与登录令牌不交给宿主：用桌面自己的登录与模型路由

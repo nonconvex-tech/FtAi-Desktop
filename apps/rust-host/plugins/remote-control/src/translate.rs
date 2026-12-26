@@ -22,12 +22,15 @@ const MCP_PREFIX: &str = "mcp__";
 const CODE_MODE_TOOLS: [&str; 2] = ["exec", "run_code"];
 const CODE_MODE_SUB_CALL: &str = "plugin:code-mode/sub-call";
 const CODE_MODE_SUB_RESULT: &str = "plugin:code-mode/sub-result";
+const CALL_VIEW: &str = "plugin:tool-view/call";
 
 /// 一次工具调用：工具名与模型给出的参数原文。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolCall {
     pub name: String,
     pub args: String,
+    /// 给用户看的工具名（中文），工具自己给了才有：跨端工具的函数名用户认不出。
+    pub title: Option<String>,
 }
 
 /// 工具调用的结果。
@@ -597,6 +600,8 @@ pub(crate) fn tool_item_with_meta(
             .filter(|s| !s.is_empty())
     {
         item["title"] = json!(desc);
+    } else if let Some(title) = &call.title {
+        item["title"] = json!(title);
     }
     Some(item)
 }
@@ -646,7 +651,16 @@ fn call_of(data: &Value) -> ToolCall {
     ToolCall {
         name: data["name"].as_str().unwrap_or_default().to_owned(),
         args: data["arguments"].as_str().unwrap_or_default().to_owned(),
+        title: None,
     }
+}
+
+/// 工具在待定视图里给的多语言标题：调用 id 与中文标题。视图紧跟在 `tool/call` 之后落盘。
+fn call_title_of(data: &Value) -> Option<(&str, &str)> {
+    Some((
+        data["callId"].as_str()?,
+        data["view"]["displayTitle"]["zh"].as_str()?,
+    ))
 }
 
 /// 一轮的结局：出错为失败；被停止、中断或被拦下为已中断；其余（含输出到上限）为完成。
@@ -803,6 +817,16 @@ pub fn turns_from_events_with_streaming(
                         call_positions.insert(call_id.to_owned(), (index, pos));
                     }
                     calls.insert(call_id.to_owned(), call);
+                }
+            }
+            CALL_VIEW => {
+                if let Some((call_id, title)) = call_title_of(data) {
+                    if let Some(call) = calls.get_mut(call_id) {
+                        call.title = Some(title.to_owned());
+                    }
+                    if let Some((turn, item)) = call_positions.get(call_id) {
+                        turns[*turn].items[*item]["title"] = json!(title);
+                    }
                 }
             }
             "tool/result" => {
@@ -1264,6 +1288,13 @@ impl SessionNotifier {
             "tool/call" | CODE_MODE_SUB_CALL => {
                 if let Some(call_id) = data["callId"].as_str() {
                     self.calls.insert(call_id.to_owned(), call_of(data));
+                }
+            }
+            CALL_VIEW => {
+                if let Some((call_id, title)) = call_title_of(data)
+                    && let Some(call) = self.calls.get_mut(call_id)
+                {
+                    call.title = Some(title.to_owned());
                 }
             }
             "tool/result" => {

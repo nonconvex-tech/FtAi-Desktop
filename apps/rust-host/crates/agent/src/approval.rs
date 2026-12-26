@@ -31,6 +31,7 @@ use serde_json::{Value, json};
 
 use crate::engine::{Engine, LiveSession};
 use crate::interactions::Outcome;
+use crate::peer_capabilities::LocalizedText;
 use crate::permissions::{ApprovalPolicy, Permissions, SandboxMode};
 use crate::sandbox::Escalation;
 use ftai_session::Event;
@@ -47,6 +48,8 @@ pub struct ApprovalRequest {
     pub reason: Option<String>,
     /// 给界面的多语言说明（`{en, zh}`，界面按语言取），不落盘。
     pub display_reason: Option<Value>,
+    /// 给用户看的工具名（[`crate::registry::ToolExecutor::display_title`]），不落盘；没有时卡片显示函数名。
+    pub display_title: Option<LocalizedText>,
     /// 插件已经在 `tools/pre-execute` 里用 `allow` 代答：不经 `approval/request` 与卡片，记为这个插件作答。审批策略 never
     /// 照样拒绝（「替我审批」的会话不走到这里，交审查者）。
     pub approved_by: Option<String>,
@@ -433,9 +436,7 @@ impl ftai_ext::ApprovalApi for Service {
                     arguments: Some(exec.arguments),
                     reason,
                     display_reason: display_reason.filter(ftai_ext::valid_display_reason),
-                    approved_by: None,
-                    suggested_by: None,
-                    explicit_user_consent: false,
+                    ..ApprovalRequest::default()
                 })
                 .await?;
             Ok(decision.outcome)

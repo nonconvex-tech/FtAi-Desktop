@@ -52,6 +52,7 @@ import {
   IconQrcode,
   IconRefresh,
   IconServer,
+  IconShare2,
   IconShieldCheck,
   IconTrash,
 } from '@tabler/icons-react'
@@ -59,14 +60,11 @@ import type { RemoteActiveConnection, RemoteControlConnection, RemotePairingRequ
 import { CONNECTION_TONE, useRemoteControl } from './binding.ts'
 import { ConfirmDialog, PairingSwitch } from './ConfirmDialog.tsx'
 import { ApproveButton, PairingCodeInput, SecondsRemaining, usePairingForm } from './PairingDialog.tsx'
+import { deviceOf, textOf, type PeerSharing } from './peer-sharing.ts'
+import { usePeerSharing } from './PeerSharing.tsx'
 import type { ControlError, RemoteControlRuntime } from './runtime.ts'
+import { friendlyName } from './device-name.ts'
 import { sinceLabel } from './time.ts'
-
-/** 去掉 macOS Bonjour 的 `.local` 后缀，呈现更易读的设备名。 */
-function friendlyName(raw: string, fallback: string) {
-  const cleaned = raw.trim().replace(/\.local$/i, '')
-  return cleaned || fallback
-}
 
 /** 配对验证码三位一组显示，与侧栏、小程序保持一致。 */
 function formatCode(code: string) {
@@ -535,7 +533,7 @@ function Subhead({ children }: { children: ReactNode }) {
  * 2. 远程设备（控制端）：单行状态与主操作 + `···` 菜单，失败原因/待处理数/6 位配对码即时显露；
  * 3. 同账号可发现设备与页内保活的「添加设备 / 接入 Linux 服务器」子视图。
  */
-export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageScope) {
+export function createDevicesPage(runtime: RemoteControlRuntime, sharing: PeerSharing, scope: MessageScope) {
   return function RemoteControlDevicesPage() {
     const messages = useMessages(scope)
     const { t, d, n } = messages
@@ -1048,6 +1046,7 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
                       <RemoteDeviceRow
                         key={device.id}
                         device={device}
+                        sharing={sharing}
                         scope={scope}
                         onReveal={() => connected.reveal(device.id)}
                         onNewChat={() => connected.newChat(device.id)}
@@ -1105,6 +1104,7 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
 
 function RemoteDeviceRow({
   device,
+  sharing,
   scope,
   onReveal,
   onNewChat,
@@ -1113,6 +1113,7 @@ function RemoteDeviceRow({
   onRemove,
 }: {
   device: ConnectedDevice
+  sharing: PeerSharing
   scope: MessageScope
   onReveal(): void
   onNewChat(): void
@@ -1128,6 +1129,13 @@ function RemoteDeviceRow({
   const connectedSince = device.connectedAt ? sinceLabel(messages, device.connectedAt) : null
   const statusText = t(REMOTE_STATUS[status.kind].label)
   const pendingText = device.pending > 0 ? t('connected.pending', { count: n(device.pending) }, device.pending) : null
+
+  // 本机没有可共享的能力时（没装提供能力的插件）整项不出现
+  const { tools } = usePeerSharing(sharing)
+  const peer = tools?.capabilities.length ? deviceOf(tools, device.id) : null
+  const sharedNames = peer && tools
+    ? tools.capabilities.filter((capability) => peer.shared.includes(capability.id)).map((capability) => textOf(capability.label, messages.locale()))
+    : []
 
   const detailRows: DetailRow[] = []
   if (system) detailRows.push({ label: t('detail.system'), value: system })
@@ -1149,6 +1157,9 @@ function RemoteDeviceRow({
         sessions: t('connected.sessionCount', { count: n(device.sessionCount) }, device.sessionCount),
       }),
     })
+  }
+  if (sharedNames.length > 0) {
+    detailRows.push({ label: t('detail.shared'), value: new Intl.ListFormat(messages.locale(), { type: 'conjunction' }).format(sharedNames) })
   }
   if (pendingText) detailRows.push({ label: t('detail.pending'), value: pendingText })
   if (status.kind === 'failed') detailRows.push({ label: t('detail.status'), value: status.reason })
@@ -1172,7 +1183,12 @@ function RemoteDeviceRow({
           <DeviceDetailHoverCard
             name={name}
             icon={systemIcon(device.os, device.unattended)}
-            sub={failure}
+            sub={failure || (peer?.identityChanged && (
+              <div className="mt-0.5 flex items-center gap-1.5 text-xs text-warning">
+                <IconAlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+                <span className="min-w-0 truncate">{t('sharing.identityChanged')}</span>
+              </div>
+            ))}
             badge={<Badge tone={REMOTE_STATUS[status.kind].tone}>{statusText}</Badge>}
             rows={detailRows}
           />
@@ -1203,6 +1219,12 @@ function RemoteDeviceRow({
                   <IconFolderPlus aria-hidden="true" />
                   {t('connected.addProject')}
                 </DropdownMenuItem>
+                {peer && (
+                  <DropdownMenuItem onClick={() => sharing.open(device.id)}>
+                    <IconShare2 aria-hidden="true" />
+                    {t('sharing.action')}
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuItem onClick={onRetry}>
                   <IconRefresh aria-hidden="true" />
                   {t('connected.reconnect')}

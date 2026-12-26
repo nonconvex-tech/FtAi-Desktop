@@ -53,4 +53,6 @@ zstd = "0.13"
 
 [dev-dependencies]
 axum = "0.8"
+# tests/peer.rs 起真的 Agent 核心，核对权限预设怎么管跨端工具
+ftai-llm = { path = "../../crates/llm" }
 tokio = { workspace = true, features = ["test-util"] }

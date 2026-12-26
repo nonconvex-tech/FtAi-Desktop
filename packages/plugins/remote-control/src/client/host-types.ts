@@ -146,3 +146,54 @@ export type RemotePairingMode = "required" | "none";
  * 本机对配对请求的答复结果（`ftaiRemoteControl.respondPairing` 的返回）。
  */
 export type RemotePairingAnswer = "approved" | "rejected" | "mismatch" | "locked" | "gone";
+
+/**
+ * `ftaiRemoteControl.watchPeerTools` 的推送。
+ */
+export type RemotePeerTools = { capabilities: Array<RemotePeerCapability>, devices: Array<RemotePeerDevice>, 
+/**
+ * 新的在前。
+ */
+calls: Array<RemotePeerCall>, };
+
+/**
+ * 给用户看的名字，中英两份，界面按当前语言取。
+ */
+export type LocalizedText = { en: string, zh: string, };
+
+/**
+ * 一次调用的记录，不含结果。
+ */
+export type RemotePeerCall = { id: number, serverId: string, capabilityId: string, label: LocalizedText, title: LocalizedText, 
+/**
+ * 截短的参数。
+ */
+summary: string, status: RemotePeerCallStatus, startedAt: number, finishedAt: number | null, };
+
+export type RemotePeerCallStatus = "running" | "succeeded" | "failed" | "cancelled" | "denied";
+
+/**
+ * 本机声明的一项能力，界面据此列出共享开关。
+ */
+export type RemotePeerCapability = { id: string, label: LocalizedText, 
+/**
+ * 此刻能不能用；不能用时授权照样记着，能用了自动恢复。
+ */
+available: boolean, };
+
+/**
+ * 一台被控端的共享情况：此刻连着的，与以前打开过共享的。
+ */
+export type RemotePeerDevice = { serverId: string, connected: boolean, 
+/**
+ * 对方认得跨端工具；没连着时不知道，为 false。
+ */
+supported: boolean, 
+/**
+ * 对方的身份与打开共享时不同：共享已停用，要重新打开。
+ */
+identityChanged: boolean, 
+/**
+ * 用户打开了共享的能力。
+ */
+shared: Array<string>, };
