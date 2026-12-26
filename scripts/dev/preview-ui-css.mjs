@@ -51,7 +51,7 @@ function extractCompiledAppCss() {
   for (const match of bundle.matchAll(/"(?:\\.|[^"\\]){2000,}"/g)) {
     try {
       const str = JSON.parse(match[0]);
-      if (str.includes("--background") && (str.includes("--settings-card-bg") || str.includes("--market-up"))) {
+      if (str.includes("--background") && str.includes("--market-up")) {
         collected += "\n" + str;
       }
     } catch {

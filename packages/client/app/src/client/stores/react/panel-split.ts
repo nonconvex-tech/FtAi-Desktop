@@ -97,7 +97,7 @@ function motionClock() {
     // 构建会把 240ms 压成 .24s，Web Animations 要求毫秒
     clock = new Animation(new KeyframeEffect(null, null, {
       duration: parseFloat(duration) * (duration.endsWith('ms') ? 1 : 1000),
-      easing: style.getPropertyValue('--sidebar-layout-motion-ease').trim()
+      easing: style.getPropertyValue('--app-motion-ease').trim()
     }))
   clock.play()
   return clock

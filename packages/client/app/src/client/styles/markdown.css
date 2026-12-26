@@ -3,7 +3,7 @@
   --markdown-space: calc(var(--chat-font-size) / 4);
   font-family: var(--chat-font-family);
   font-size: var(--chat-font-size);
-  font-weight: var(--chat-font-weight);
+  font-weight: var(--font-ui-weight);
   line-height: var(--chat-line-height);
   color: var(--foreground);
   /* 长标识符（如超长 inline code、URL、哈希）必须可断行，否则会撑宽容器产生横向滚动 */

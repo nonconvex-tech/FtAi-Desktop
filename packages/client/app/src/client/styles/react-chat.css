@@ -23,7 +23,7 @@
 .chat-summary-row-swap:has(.chat-summary-row-swap-action :focus-visible) .chat-summary-row-swap-action { opacity: 1; pointer-events: auto; }
 /* 聊天区回复底部功能卡（产物卡、本轮改动卡、报告卡、限额/定时任务/会话卡）：
    浅色纯白配 9.5% 发丝框，深色抬升至 #1f1f1f 配 10% 描边，避免深色下沉入 #121212 主画布。 */
-.chat-output-card { overflow: hidden; border-radius: var(--chat-output-radius); border: 1px solid var(--chat-output-border); background: var(--chat-output-bg); color: var(--foreground); }
+.chat-output-card { overflow: hidden; border-radius: var(--chat-output-radius); border: 1px solid var(--chat-output-border); background: var(--card); color: var(--foreground); }
 .chat-output-row { display: flex; align-items: center; gap: 0.75rem; padding: 0.6875rem 0.875rem; }
 .chat-output-icon { display: flex; width: 2.125rem; height: 2.125rem; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 0.625rem; background: var(--chat-output-icon-bg); color: var(--foreground); }
 .chat-output-icon.is-artifact { background: var(--chat-output-artifact-icon-bg); color: var(--settings-active-accent-fg); }
@@ -78,7 +78,7 @@
 .lightbox-image { border-radius: var(--lightbox-image-radius); }
 /* 轨迹缩略图的悬停预览：图铺满卡片宽度，下面一行说明；透明图与竖图露出缩略图同色的底。 */
 .image-peek { overflow: hidden; }
-.image-peek-image { display: block; width: 100%; max-height: var(--image-peek-max-height); object-fit: contain; background: var(--transcript-thumb-surface); }
+.image-peek-image { display: block; width: 100%; max-height: var(--image-peek-max-height); object-fit: contain; background: var(--code-block-bg); }
 .image-peek-caption { overflow: hidden; padding: 0.5rem 0.75rem; font-size: var(--text-sm); line-height: var(--text-sm--line-height); text-overflow: ellipsis; white-space: nowrap; }
 
 /* 新对话舞台常驻挂载，与消息列表互相淡入淡出；空态下品牌标题与输入框在视口中居中成组，发出首条消息后输入框平滑落底。 */

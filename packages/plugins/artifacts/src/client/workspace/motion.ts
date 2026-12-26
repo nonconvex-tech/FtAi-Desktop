@@ -6,7 +6,7 @@
  * - 系统开了「减少动态效果」时不播放。
  * 两翼沿用应用侧栏收放的时长与曲线，画布上的小浮层用提示气泡的 150ms。
  */
-const PANEL = 'animate-in fade-in-0 duration-[var(--sidebar-layout-motion-duration)] ease-[var(--sidebar-layout-motion-ease)] motion-reduce:animate-none'
+const PANEL = 'animate-in fade-in-0 duration-[var(--sidebar-layout-motion-duration)] ease-[var(--app-motion-ease)] motion-reduce:animate-none'
 const FLOAT = 'animate-in fade-in-0 duration-150 ease-out motion-reduce:animate-none'
 
 export const MOTION = {

@@ -15,7 +15,7 @@
 .agent-view-resize:is([data-corner="bottom-left"], [data-corner="top-right"]), .agent-view:is([data-resize-corner="bottom-left"], [data-resize-corner="top-right"]) { --resize-cursor: nesw-resize; }
 .agent-view.is-dragging[data-gesture="resize"], .agent-view.is-dragging[data-gesture="resize"] * { cursor: var(--resize-cursor); }
 .agent-view-card {
-  position: absolute; overflow: hidden; border-radius: var(--agent-view-radius);
+  position: absolute; overflow: hidden; border-radius: var(--surface-inner-radius);
   background: var(--muted); border: 1px solid var(--agent-view-card-border); box-shadow: var(--agent-view-card-shadow);
 }
 /* 每张卡片按自己的宽高比定大小（组件给宽高），贴着停靠的角对齐：停在右边的角时右沿对齐、停在下边的角时下沿对齐（照 Codex）。 */

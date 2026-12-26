@@ -154,7 +154,7 @@
   max-height: min(20rem, var(--radix-tooltip-content-available-height, 20rem));
   border-radius: var(--radius-lg);
   border: 1px solid var(--settings-card-border);
-  background: var(--settings-card-bg);
+  background: var(--card);
   padding: 0.5rem 0.75rem;
   color: var(--foreground);
   line-height: 1.25rem;
@@ -255,7 +255,7 @@
   position: absolute;
   inset: 2px;
   border-radius: inherit;
-  background: var(--chat-input-card-bg);
+  background: var(--card);
   content: "";
 }
 

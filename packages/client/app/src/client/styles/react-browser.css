@@ -59,7 +59,7 @@ body[data-scroll-locked] .react-browser-surface webview { pointer-events: none !
 .browser-new-tool-card {
   border-radius: 0.75rem;
   border: 1px solid var(--browser-tile-border);
-  background: var(--browser-tile-bg);
+  background: var(--card);
 }
 .browser-new-tool-card:hover {
   background: var(--sidebar-row-fill);
@@ -68,7 +68,7 @@ body[data-scroll-locked] .react-browser-surface webview { pointer-events: none !
   overflow: hidden;
   border-radius: 0.75rem;
   border: 1px solid var(--browser-tile-border);
-  background: var(--browser-tile-bg);
+  background: var(--card);
 }
 .browser-services-card > li + li {
   border-top: 1px solid var(--border-subtle);

@@ -5,10 +5,10 @@
   top: calc(var(--app-shell-window-control-size) / 2 - var(--app-shell-window-control-center));
   bottom: calc(var(--app-shell-window-control-center) + var(--app-shell-window-control-size) / 2 - var(--app-shell-titlebar-height));
   width: var(--panel-divider-width);
-  background: var(--panel-divider);
+  background: var(--border);
 }
 .react-panel-tabs-toolbar[data-size="page"][data-divided="true"] {
-  border-left: var(--panel-divider-width) solid var(--panel-divider);
+  border-left: var(--panel-divider-width) solid var(--border);
 }
 .react-panel-workspace [hidden] { display: none; }
 /* 隐藏标签体用 content-visibility: hidden 替代 display: none，保留 Blink 已计算样式、content-visibility: auto 子树锁定态与滚动位置；
@@ -28,7 +28,7 @@
 }
 .react-panel-body { z-index: 1; }
 .react-panel-side-target { z-index: 2; pointer-events: none; }
-.react-panel-side-target[data-divided="true"] { border-left: var(--panel-divider-width) solid var(--panel-divider); }
+.react-panel-side-target[data-divided="true"] { border-left: var(--panel-divider-width) solid var(--border); }
 /* 工作区把手只叠交互高亮，线宽与分界线一致。 */
 .change-sidebar-resize-handle[data-variant="workspace"] .col-resize-accent { width: var(--panel-divider-width); }
 .react-panel-resize-handle:hover .col-resize-accent,
