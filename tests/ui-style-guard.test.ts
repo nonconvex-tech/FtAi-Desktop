@@ -1,7 +1,9 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import postcss, { type Root } from "postcss";
 import { describe, expect, inject, it } from "vitest";
+import { DESIGN_TOKENS } from "../packages/plugin-sdk/src/tokens.ts";
 import { firstPartyPluginDirs } from "../scripts/lib/plugin-runtime.mjs";
 
 declare module "vitest" {
@@ -26,12 +28,16 @@ declare module "vitest" {
  * 8. 禁止新增 2px 粗竖线分隔（`border-l-2` / `border-r-2`）；
  * 9. 禁止新增旧版方角分段容器（`rounded-md bg-muted/60 p-0.5`）；
  * 10. 侧栏底栏（`railFooter`）图标按钮提示方向必须向上，禁止 `TooltipContent side="right"`；
- * 11. 核心视觉域 `:root` 字面量颜色 token 必须成对提供 `.dark` 覆盖，防止暗黑融底；
+ * 11. `:root` 里写了颜色字面量的变量必须在 `.dark` 里另给取值，防止暗黑融底；两个主题同色的登记在 `SHARED_COLOR_TOKENS`；
  * 12. 禁止 `cursor-pointer` / `cursor-not-allowed`：原生应用一律箭头光标，写了也会被全局规则压住而不生效；
  * 13. 聚焦环（`focus-ring` / `soft-ring`）不得与 `outline-none` 写在同一个 class 串里：后者排在后面，会把聚焦环关掉；
  * 14. 禁止 `text-2xs` / `text-3xs`：字号最小一档是 `text-xs`，未定义的档位不生成样式，会悄悄继承父级字号；
  * 15. 禁止再写已撤掉的 `settings-card`、`settings-row`、`feature-*`、`page-toolbar` 等类名：样式表里已没有它们，写了不生成样式，
- *     改用 SurfaceCard、SettingsRow、RowFrame、Toolbar 与 Feature* 组件。
+ *     改用 SurfaceCard、SettingsRow、RowFrame、Toolbar 与 Feature* 组件；
+ * 16. 应用的 `:root` 变量必须有人用（经 `@theme` 映射成的类名、脚本里拼出来的名字也算）；
+ * 17. 只有一个文件在用的变量不放 `:root`，取值写在使用它的规则里；确有理由的登记在 `SINGLE_USE_TOKENS`；
+ * 18. 不写只转手另一个变量的变量，使用处直接用那个变量；
+ * 19. 应用样式表里的自定义类必须有组件在用。
  *
  * 历史存量登记在 `LEGACY_*` 白名单，只许缩减、不许新增；清零后应从清单中移除。
  */
@@ -45,7 +51,7 @@ const ASSEMBLY_LEGACY = inject("uiStyleLegacy");
 
 /** 下游发行版登记的存量换成与扫描结果同一种写法：相对本仓库根目录。 */
 function assemblyLegacy(files: string[] | undefined): string[] {
-  return (files ?? []).map((file) => relative(ROOT, file).replaceAll("\\", "/"));
+  return (files ?? []).map(relativePath);
 }
 
 const SETTINGS_PRIMITIVES = new Set([
@@ -68,33 +74,107 @@ const LEGACY_PALETTE_SCALE = new Set([
 /** 旧版方角分段条历史存量（已清零；新增一律走 SegmentedControl 原语） */
 const LEGACY_SQUARE_SEGMENTED = new Set<string>([]);
 
-/** 核心视觉域要求明暗成对定义的 CSS token 前缀（只校验 :root 内写了字面量色值的条目） */
-const PAIRED_THEME_TOKEN_PREFIXES = [
-  "--settings-card-",
-  "--settings-segmented-",
-  "--settings-control-",
-  "--chat-output-",
-  "--chat-summary-",
-  "--tab-strip-window-",
-  "--browser-address-",
-  "--document-preview-",
-  "--watchlist-",
+/** 深浅两个主题同色的变量：行情调色板压在图表画布上，两种底色下都看得清。 */
+const SHARED_COLOR_TOKENS = [
+  "--market-up",
+  "--market-line-1",
+  "--market-line-2",
+  "--market-line-3",
+  "--market-line-4",
+  "--market-line-5",
+  "--market-line-6",
+  "--market-line-7",
+  "--market-overlay-4",
+  "--market-event-foreground",
+  "--market-intraday-line",
+  "--market-crosshair-label-foreground",
+  "--tv-up",
+  "--tv-down",
+  "--tv-line",
 ];
+
+/** 成套的行情配色，按序号或语义取色，换色板时只改一处：允许只有一处使用，也允许互相引用。 */
+const PALETTE_TOKEN_PREFIXES = ["--market-", "--tv-"];
+
+/** 只有一个文件在用、仍要放在 `:root` 的变量与理由。 */
+const SINGLE_USE_TOKENS: Record<string, string> = {
+  "--window-vibrancy-tint": "随平台与透明度设置改写",
+  "--chat-code-line-height": "与 --chat-code-font-size 成对，一起定义对话代码的字号档位",
+  "--icon-tertiary": "与 --text-tertiary 成对的三级图标色，插件的图标也用它",
+  "--status-error": "状态灯四色成套",
+  "--status-idle": "状态灯四色成套",
+};
+
+/** 单处使用的历史存量：都与某个通用变量取值相近，逐项并入后清空，不许新增。 */
+const LEGACY_SINGLE_USE_TOKENS = [
+  "--browser-suggestion-hover-bg",
+  "--browser-tile-border",
+  "--chat-output-artifact-icon-bg",
+  "--chat-output-border",
+  "--chat-output-divider",
+  "--chat-output-icon-bg",
+  "--chat-output-radius",
+  "--chat-summary-bg",
+  "--chat-summary-divider",
+  "--chat-summary-radius",
+  "--composer-project-bar-bg",
+  "--document-paper-border",
+  "--effort-slider-thumb-shadow",
+  "--progress-track",
+  "--settings-active-accent-bg",
+  "--settings-segmented-track-bg",
+  "--sidebar-border",
+  "--table-block-bg",
+  "--table-row-hover-bg",
+  "--transcript-thumb-border",
+  "--transcript-thumb-hover-border",
+];
+
+/** 由第三方库生成、源码里不会写出来的类：代码着色（highlight.js 及其子作用域）与公式（KaTeX）。 */
+const GENERATED_CLASS = /^(?:hljs|katex)(?:-|$)|^(?:function|class|inherited|escape)_+$/;
+
 const LITERAL_COLOR_VALUE = /#[0-9a-fA-F]{3,8}\b|\b(?:rgb|rgba|oklch|oklab|hsl|hsla)\s*\(/;
 
-function walkTsFiles(dir: string): string[] {
+function walkFiles(dir: string, include: (name: string) => boolean): string[] {
   if (!existsSync(dir)) return [];
   const results: string[] = [];
   for (const entry of readdirSync(dir)) {
     const full = join(dir, entry);
-    const stat = statSync(full);
-    if (stat.isDirectory()) {
-      results.push(...walkTsFiles(full));
-    } else if (/\.(ts|tsx)$/.test(entry) && !/\.test\.(ts|tsx)$/.test(entry)) {
-      results.push(full);
-    }
+    if (statSync(full).isDirectory()) results.push(...walkFiles(full, include));
+    else if (include(entry)) results.push(full);
   }
   return results.sort();
+}
+
+function walkTsFiles(dir: string): string[] {
+  return walkFiles(dir, (name) => /\.(ts|tsx)$/.test(name) && !/\.test\.(ts|tsx)$/.test(name));
+}
+
+function walkCssFiles(dir: string): string[] {
+  return walkFiles(dir, (name) => name.endsWith(".css"));
+}
+
+function relativePath(file: string): string {
+  return relative(ROOT, file).replaceAll("\\", "/");
+}
+
+/** 去掉整行注释的源码，避免注释里提到的名字被当成使用处。 */
+function readCode(file: string): string {
+  return readFileSync(file, "utf8").split(/\r?\n/).filter((line) => !isCommentLine(line)).join("\n");
+}
+
+/** 样式表顶层 `:root` 或 `.dark` 规则定义的变量与取值；媒体查询与平台选择器里的改写不算定义。 */
+function declaredTokens(css: Root, selector: ":root" | ".dark"): Map<string, string> {
+  const tokens = new Map<string, string>();
+  for (const node of css.nodes) {
+    if (node.type !== "rule" || !node.selectors.includes(selector)) continue;
+    node.walkDecls(/^--/, (declaration) => void tokens.set(declaration.prop, declaration.value));
+  }
+  return tokens;
+}
+
+function referencedTokens(value: string): string[] {
+  return [...value.matchAll(/var\(\s*(--[\w-]+)/g)].map((match) => match[1]!);
 }
 
 function collectUiFiles(): string[] {
@@ -109,7 +189,7 @@ function isCommentLine(line: string): boolean {
 function scanPattern(files: string[], pattern: RegExp): Map<string, string[]> {
   const hitsByFile = new Map<string, string[]>();
   for (const file of files) {
-    const rel = relative(ROOT, file).replaceAll("\\", "/");
+    const rel = relativePath(file);
     const lines = readFileSync(file, "utf8").split(/\r?\n/);
     const hits: string[] = [];
     for (let i = 0; i < lines.length; i++) {
@@ -264,35 +344,106 @@ describe("UI 风格规范静态守卫", () => {
     const hits = scanPattern(railFooterEntries, /<TooltipContent\b[^>]*\bside=["']right["']/g);
     expect([...hits.values()].flat(), "侧栏底栏按钮的 Tooltip 必须向上弹出（side=\"top\"）").toEqual([]);
   });
+});
 
-  it("核心视觉域 :root 字面量颜色 token 必须成对提供 .dark 覆盖", () => {
-    const cssFiles = [
-      join(APP_CLIENT_DIR, "styles/index.css"),
-      join(ROOT, "packages/plugins/watchlist/src/client/watchlist.css"),
-    ].filter((file) => existsSync(file));
+describe("全局样式变量与样式类", () => {
+  const parse = (file: string) => [relativePath(file), postcss.parse(readFileSync(file, "utf8"))] as const;
+  const appStyles = walkCssFiles(APP_CLIENT_DIR).map(parse);
+  const pluginStyles = PLUGIN_CLIENT_DIRS.flatMap(walkCssFiles).map(parse);
+  const sources = [APP_CLIENT_DIR, ...PLUGIN_CLIENT_DIRS].flatMap(walkTsFiles).map((file) => [relativePath(file), readCode(file)] as const);
 
+  const light = new Map(appStyles.flatMap(([, css]) => [...declaredTokens(css, ":root")]));
+  const dark = new Map(appStyles.flatMap(([, css]) => [...declaredTokens(css, ".dark")]));
+  /** 公开给插件的变量是契约，应用自己用不用都要留着，不受下面「有没有人用、有几处在用」的约束。 */
+  const publicTokens = new Set<string>(DESIGN_TOKENS.map((token) => token.name));
+  const isPalette = (token: string) => PALETTE_TOKEN_PREFIXES.some((prefix) => token.startsWith(prefix));
+
+  /** 每个变量被哪些文件用到。脚本里拼出来的名字（`--market-line-${n}`）记成以 `-` 结尾的前缀。 */
+  const usersByName = new Map<string, Set<string>>();
+  const addUser = (token: string, file: string) => usersByName.set(token, (usersByName.get(token) ?? new Set()).add(file));
+  for (const [file, css] of [...appStyles, ...pluginStyles]) {
+    css.walkDecls((declaration) => {
+      const parent = declaration.parent;
+      if (parent?.type !== "atrule" || !("name" in parent) || parent.name !== "theme") {
+        for (const token of referencedTokens(declaration.value)) addUser(token, file);
+        return;
+      }
+      // `@theme` 只是把变量映射成类名（--color-foo → bg-foo、text-foo），真正的使用处是写了这些类的组件。
+      const name = declaration.prop.replace(/^--(?:text-color|[a-z]+)-/, "").replace(/--line-height$/, "");
+      const utility = new RegExp(`[a-z]-${name}(?![\\w-])`);
+      for (const [source, code] of sources) {
+        if (utility.test(code)) for (const token of referencedTokens(declaration.value)) addUser(token, source);
+      }
+    });
+  }
+  for (const [file, code] of sources) for (const match of code.matchAll(/--[a-z][\w-]*/g)) addUser(match[0], file);
+
+  function usersOf(token: string): Set<string> {
+    const files = new Set(usersByName.get(token));
+    for (const [name, users] of usersByName) {
+      if (name.endsWith("-") && token.startsWith(name)) for (const file of users) files.add(file);
+    }
+    return files;
+  }
+
+  it("应用的 :root 变量都有人用", () => {
+    expect(light.size).toBeGreaterThan(0);
+    const unused = [...light.keys()].filter((token) => !publicTokens.has(token) && usersOf(token).size === 0);
+    expect(unused, "没人用的变量直接删掉，连同 .dark 与 @theme 里的同名项").toEqual([]);
+  });
+
+  it("只有一个文件在用的变量不放 :root", () => {
+    const singleUse = [...light.keys()].filter((token) => !publicTokens.has(token) && !isPalette(token) && usersOf(token).size === 1);
+    const unexpected = singleUse
+      .filter((token) => !(token in SINGLE_USE_TOKENS) && !LEGACY_SINGLE_USE_TOKENS.includes(token))
+      .map((token) => `${token} ← ${[...usersOf(token)][0]}`);
+    expect(unexpected, "把取值写进使用它的规则，深色值写在旁边的 .dark 规则里").toEqual([]);
+
+    expect(Object.keys(SINGLE_USE_TOKENS).filter((token) => !light.has(token)), "已删除的变量请从 SINGLE_USE_TOKENS 移除").toEqual([]);
+    expect(LEGACY_SINGLE_USE_TOKENS.filter((token) => !singleUse.includes(token)), "已清理的变量请从 LEGACY_SINGLE_USE_TOKENS 移除").toEqual([]);
+  });
+
+  it("没有只转手另一个变量的变量", () => {
+    const forwarding = [...light].filter(([token, value]) => {
+      const inDark = dark.get(token) ?? value;
+      return !isPalette(token) && inDark === value && /^var\(\s*--[\w-]+\s*\)$/.test(value);
+    });
+    expect(forwarding.map(([token, value]) => `${token}: ${value}`), "使用处直接用被转手的那个变量").toEqual([]);
+  });
+
+  it("应用样式表里的类都有组件在用", () => {
+    const words = new Set(sources.flatMap(([, code]) => code.match(/[A-Za-z][\w-]*/g) ?? []));
+    // 拼出来的类名：`plan-badge-${variant}`、'drop-target-' + side
+    const prefixes = new Set(sources.flatMap(([, code]) =>
+      [...code.matchAll(/([A-Za-z][\w-]*[-_])(?:\$\{|["'`]\s*\+)/g)].map((match) => match[1]!)));
+    const isUsed = (name: string) => words.has(name) || GENERATED_CLASS.test(name) || [...prefixes].some((prefix) => name.startsWith(prefix));
+
+    const unused = new Set<string>();
+    for (const [file, css] of appStyles) {
+      css.walkRules((rule) => {
+        for (const match of rule.selector.matchAll(/\.([A-Za-z][\w-]*)/g)) if (!isUsed(match[1]!)) unused.add(`${file}: .${match[1]}`);
+      });
+      css.walkAtRules("utility", (rule) => {
+        if (!isUsed(rule.params)) unused.add(`${file}: @utility ${rule.params}`);
+      });
+    }
+    expect([...unused], "没有组件写的类直接删掉").toEqual([]);
+  });
+
+  it(":root 里写了颜色字面量的变量必须在 .dark 里另给取值", () => {
     const missing: string[] = [];
     let checkedCount = 0;
-
-    for (const file of cssFiles) {
-      const rel = relative(ROOT, file).replaceAll("\\", "/");
-      const css = readFileSync(file, "utf8");
-      const rootBlocks = [...css.matchAll(/^:root\s*\{([\s\S]*?)^\}/gm)].map((m) => m[1]!).join("\n");
-      const darkBlocks = [...css.matchAll(/^\.dark\s*\{([\s\S]*?)^\}/gm)].map((m) => m[1]!).join("\n");
-      const darkTokens = new Set([...darkBlocks.matchAll(/^\s*(--[a-z0-9-]+)\s*:/gm)].map((m) => m[1]!));
-
-      for (const match of rootBlocks.matchAll(/^\s*(--[a-z0-9-]+)\s*:\s*([^;]+);/gm)) {
-        const [, token, value] = match;
-        if (!token || !value) continue;
-        if (!PAIRED_THEME_TOKEN_PREFIXES.some((prefix) => token.startsWith(prefix))) continue;
-        // 仅校验写死字面量色值的 token；引用 var(--...) 派生的 token 会自动随主题切换。
+    for (const [file, css] of [...appStyles, ...pluginStyles]) {
+      const darkTokens = declaredTokens(css, ".dark");
+      for (const [token, value] of declaredTokens(css, ":root")) {
+        // 引用 var(--...) 派生的变量会自动随主题切换，只校验写死的色值。
         if (!LITERAL_COLOR_VALUE.test(value)) continue;
         checkedCount += 1;
-        if (!darkTokens.has(token)) missing.push(`${rel}: ${token}`);
+        if (!darkTokens.has(token) && !SHARED_COLOR_TOKENS.includes(token)) missing.push(`${file}: ${token}`);
       }
     }
-
     expect(checkedCount).toBeGreaterThan(0);
     expect(missing, "请在对应 CSS 文件的 .dark 块中补充同名暗色 token，防止深色模式融底或对比度失效").toEqual([]);
+    expect(SHARED_COLOR_TOKENS.filter((token) => !light.has(token) || dark.has(token)), "已删除或已分明暗的变量请从 SHARED_COLOR_TOKENS 移除").toEqual([]);
   });
 });
