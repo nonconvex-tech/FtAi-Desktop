@@ -80,7 +80,7 @@ export function TreeColumn({
     <div
       ref={column}
       className={cn(
-        "shrink-0 overflow-hidden transition-[width] duration-[var(--sidebar-layout-motion-duration)] ease-[var(--sidebar-layout-motion-ease)] motion-reduce:transition-none",
+        "shrink-0 overflow-hidden transition-[width] duration-[var(--sidebar-layout-motion-duration)] ease-[var(--app-motion-ease)] motion-reduce:transition-none",
         className,
       )}
       style={{ width: shown ? width : 0 }}

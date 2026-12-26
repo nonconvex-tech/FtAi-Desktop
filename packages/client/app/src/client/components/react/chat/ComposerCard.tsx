@@ -12,7 +12,7 @@ export const ComposerCard = forwardRef<HTMLDivElement, ComponentPropsWithoutRef<
       ref={ref}
       {...props}
       className={cn(
-        'relative z-1 overflow-clip rounded-3xl bg-(--chat-input-card-bg) shadow-(--elevation-composer) data-[image-drop-active=true]:outline data-[image-drop-active=true]:-outline-offset-1 data-[image-drop-active=true]:outline-[color-mix(in_oklch,var(--primary)_40%,transparent)]',
+        'composer-card relative z-1 overflow-clip rounded-3xl bg-card data-[image-drop-active=true]:outline data-[image-drop-active=true]:-outline-offset-1 data-[image-drop-active=true]:outline-[color-mix(in_oklch,var(--primary)_40%,transparent)]',
         className,
       )}
     />

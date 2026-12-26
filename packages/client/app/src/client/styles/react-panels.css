@@ -4,11 +4,11 @@
 .react-panel-tabs-toolbar[data-size="window"][data-divided="true"]::before {
   top: calc(var(--app-shell-window-control-size) / 2 - var(--app-shell-window-control-center));
   bottom: calc(var(--app-shell-window-control-center) + var(--app-shell-window-control-size) / 2 - var(--app-shell-titlebar-height));
-  width: var(--panel-divider-width);
-  background: var(--panel-divider);
+  width: 1px;
+  background: var(--border);
 }
 .react-panel-tabs-toolbar[data-size="page"][data-divided="true"] {
-  border-left: var(--panel-divider-width) solid var(--panel-divider);
+  border-left: 1px solid var(--border);
 }
 .react-panel-workspace [hidden] { display: none; }
 /* 隐藏标签体用 content-visibility: hidden 替代 display: none，保留 Blink 已计算样式、content-visibility: auto 子树锁定态与滚动位置；
@@ -28,19 +28,185 @@
 }
 .react-panel-body { z-index: 1; }
 .react-panel-side-target { z-index: 2; pointer-events: none; }
-.react-panel-side-target[data-divided="true"] { border-left: var(--panel-divider-width) solid var(--panel-divider); }
+.react-panel-side-target[data-divided="true"] { border-left: 1px solid var(--border); }
 /* 工作区把手只叠交互高亮，线宽与分界线一致。 */
-.change-sidebar-resize-handle[data-variant="workspace"] .col-resize-accent { width: var(--panel-divider-width); }
+.change-sidebar-resize-handle[data-variant="workspace"] .col-resize-accent { width: 1px; }
 .react-panel-resize-handle:hover .col-resize-accent,
 .react-panel-resize-handle[data-dragging="true"] .col-resize-accent { opacity: 0.3; }
 /* 拖动标签排序时，防止常驻 iframe 抢走拖动与释放事件。 */
 body.panel-tab-dragging .react-mcp-surface { pointer-events: none !important; }
 
 /* 文档阅读台托底与白纸页：浅色铺极轻中性托底、深色压沉，让纯白 PDF/Office 纸页自然浮起。 */
-.document-preview-stage { background: var(--document-stage-bg); }
+.document-preview-stage { background: oklch(0.967 0 0); }
+.dark .document-preview-stage { background: oklch(0.155 0 0); }
+/* 纸面不随主题变暗，沿用 PDF、幻灯片原本的白纸。 */
 .document-preview-page {
-  background: var(--document-paper-background);
+  background: #fff;
   border-radius: 0.375rem;
   border: 1px solid var(--document-paper-border);
-  box-shadow: var(--document-paper-shadow);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 6%), 0 4px 16px rgb(0 0 0 / 4%);
+}
+.dark .document-preview-page { box-shadow: 0 2px 10px rgb(0 0 0 / 45%); }
+
+/* 文档预览页码浮显指示器（仅在滚动瞬间浮现纯页码，不带按钮、不拦截指针，停滚 1s 后淡出）。
+   与 .glass-panel 分开定义，因为它压的是强制填白的 PDF 页位图，浅/深分支需分别保证在白纸上的清晰对比度。 */
+.preview-pager {
+  background: rgb(245 245 245 / 82%);
+  border-color: rgb(0 0 0 / 10%);
+  color: oklch(0.205 0 0);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  backdrop-filter: blur(12px) saturate(140%);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+
+.preview-pager.is-visible {
+  opacity: 1;
+}
+
+.dark .preview-pager {
+  background: rgb(32 32 32 / 84%);
+  border-color: rgb(255 255 255 / 16%);
+  color: oklch(0.97 0 0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .preview-pager {
+    transition: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .preview-pager {
+    background: oklch(0.95 0.004 255);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .dark .preview-pager {
+    background: oklch(0.22 0.01 255);
+  }
+}
+
+/* 审阅差异的增删底色，行底与词级高亮分两档。用明亮色相配低 alpha，让底下的表面透上来，整块代码不会被实色压住：
+   alpha 要低，底色自己要够亮——直接给 --success 加 alpha 会越调越暗，混进白底只得到灰绿。
+   深色下同样的 alpha 看着更灰，彩度略高一点。 */
+.review-diff-line-add { background: oklch(0.8 0.14 160 / 0.14); }
+.review-diff-word-add { background: oklch(0.8 0.14 160 / 0.32); }
+.review-diff-line-remove { background: oklch(0.72 0.16 22 / 0.13); }
+.review-diff-word-remove { background: oklch(0.72 0.16 22 / 0.3); }
+.dark .review-diff-line-add { background: oklch(0.75 0.15 160 / 0.14); }
+.dark .review-diff-word-add { background: oklch(0.75 0.15 160 / 0.3); }
+.dark .review-diff-line-remove { background: oklch(0.7 0.17 22 / 0.15); }
+.dark .review-diff-word-remove { background: oklch(0.7 0.17 22 / 0.32); }
+
+/* 标签条（右栏标签与自选的个股页签共用），对齐 Codex 右栏标签：宽 90–240px、相邻 2px；选中与悬停同一层轻遮罩，不做浮卡、描边与投影。
+   连续点叉关闭时由标签栏在轨道上改写最小、最大宽度，把标签锁在原来的宽度。 */
+.tab-strip-track {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: var(--tab-strip-gap);
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.tab-strip-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1;
+  height: var(--tab-strip-height);
+  min-width: var(--tab-strip-min-width, 90px);
+  max-width: var(--tab-strip-max-width);
+  gap: 8px;
+  padding-inline: 10px 7px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  color: var(--text-tertiary);
+  cursor: pointer;
+  user-select: none;
+}
+/* 未选中的标签悬停只铺底色、字色不变；选中标签用正文色，字重与其他标签相同。 */
+.tab-strip-tab:hover {
+  background: var(--sidebar-row-fill-strong);
+}
+.tab-strip-tab[aria-selected="true"] {
+  color: var(--foreground);
+  background: var(--sidebar-row-fill-strong);
+}
+.tab-strip-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-sm);
+  color: var(--text-tertiary);
+}
+.tab-strip-close:hover {
+  color: var(--foreground);
+  background: var(--sidebar-row-fill-strong);
+}
+
+.tab-strip-track.is-right-faded {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    black 0,
+    black calc(100% - var(--tab-strip-height)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    black 0,
+    black calc(100% - var(--tab-strip-height)),
+    transparent 100%
+  );
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+
+/* 标签间分割线：伪元素画在左侧间隙中央，不占布局、随标签一起参与让位动画 */
+.tab-strip-tab::before {
+  content: "";
+  position: absolute;
+  left: calc((var(--tab-strip-gap) + 1px) / -2);
+  top: 50%;
+  height: 12px;
+  width: 1px;
+  transform: translateY(-50%);
+  background: var(--border);
+}
+
+/* 浏览器风格：首个标签无线；激活/hover 标签有背景色块，其两侧的线一并隐藏 */
+.tab-strip-tab:first-child::before,
+.tab-strip-tab:hover::before,
+.tab-strip-tab[aria-selected="true"]::before,
+.tab-strip-tab:hover + .tab-strip-tab::before,
+.tab-strip-tab[aria-selected="true"] + .tab-strip-tab::before {
+  opacity: 0;
+}
+
+/* 拖拽插入指示线（VS Code 同款反馈）：画在标签左/右缘的间隙中央，::before 已被分割线占用 */
+.tab-strip-tab.drop-target-left::after,
+.tab-strip-tab.drop-target-right::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--primary);
+  pointer-events: none;
+}
+
+.tab-strip-tab.drop-target-left::after {
+  left: -3px;
+}
+
+.tab-strip-tab.drop-target-right::after {
+  right: -3px;
 }

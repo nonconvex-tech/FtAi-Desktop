@@ -166,7 +166,7 @@ export interface FeatureTilesProps {
 
 /** 并排的三块：能直接做的事，或这个功能的几种用法。 */
 export function FeatureTiles({ items }: FeatureTilesProps) {
-  const tile = 'flex flex-col items-start gap-2.5 rounded-xl border border-(--settings-card-border) bg-(--settings-card-bg) px-4 py-3.75 text-left'
+  const tile = 'flex flex-col items-start gap-2.5 rounded-xl border border-(--settings-card-border) bg-card px-4 py-3.75 text-left'
   return <div className="grid gap-2.5 sm:grid-cols-3">
     {items.map(({ key, icon: TileIcon, title, description, onClick }) => {
       const body = <>

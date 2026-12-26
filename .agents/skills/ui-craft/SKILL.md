@@ -32,7 +32,7 @@ description: FtAi Desktop 前端视觉开发指南。新增界面、修改 CSS �
 
 提交前逐条排查：
 - [ ] **无红线违规**：未新增 `text-[Npx]`、Tailwind 调色板色阶（`red-500`/`emerald-700` 等）、硬聚焦环（`focus-visible:ring-2` / `ring-offset-*`）或 `lucide-react`；
-- [ ] **明暗成对**：新增颜色 token 同时写了 `:root` 与 `.dark` 分支，未在组件散落 `dark:` 类；深色卡片/浮层明显高于 `#121212` 画布，深色蓝标/主色具备足够对比度（可复用 `--settings-active-accent-fg`）；
+- [ ] **明暗成对**：先用已有变量；多处共用才新增 token 并同时写 `:root` 与 `.dark` 分支，只有一处用的取值写进样式规则并配一条 `.dark .foo`；未在组件散落 `dark:` 类；深色卡片/浮层明显高于 `#121212` 画布，深色蓝标/主色具备足够对比度（可复用 `--settings-active-accent-fg`）；
 - [ ] **弹层与微交互稳定**：带 `aria-haspopup` 的触发器无 `scale`/`translate` 动画；普通 hover 变色不加 `transition-colors`；侧栏底栏（`railFooter`）Tooltip 统一 `side="top"`；
 - [ ] **跨平台兼容**：窗口顶栏浮起选中标签仅限 `[data-size="window"]`，`[data-size="page"]` 与底栏保持透明轻遮罩；
 - [ ] **国际化**：所有可见文案、`title`、`aria-label` 走中英双份 i18n，普通 `@`/`{`/`}`/`|` 按 Intlify 规则转义为 `{'@'}` 等。

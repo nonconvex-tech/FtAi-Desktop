@@ -71,7 +71,7 @@
 ## UI 风格规范
 
 - 应用和一方插件的界面与 CSS 分为壳层导航、配置内容、密集工作区终端三个视觉域。沿用对应的 Golden Examples 和组合原语，禁止跨域混用。
-- 全局 token 在 `packages/client/app/src/client/styles/index.css` 的浅色与 `.dark` 中成对维护，组件不散落 `dark:` 类。整窗样板在 `apps/design-system`。交付前必须真实核验浅色和深色两套界面。
+- 多处共用的 token 在 `packages/client/app/src/client/styles/index.css` 的浅色与 `.dark` 中成对维护，只有一处用的取值写在对应的样式规则里，组件不散落 `dark:` 类。整窗样板在 `apps/design-system`。交付前必须真实核验浅色和深色两套界面。
 
 ### 设置页约束
 

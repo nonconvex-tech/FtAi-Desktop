@@ -23,6 +23,24 @@
 | 光标 | 全局一律箭头，输入控件为文本光标；拖拽、调整宽度等专用光标用 `cursor-col-resize` 等工具类 | `cursor-pointer`、`cursor-not-allowed`；`cursor: … !important` |
 | 阴影 | 弹层用 `shadow-popover` | 手写多层 box-shadow |
 
+### 变量与样式放在哪
+
+样式在 `packages/client/app/src/client/styles/`。`index.css` 只放全局变量、`@theme` 映射、基础样式和几个模块共用的类（`ui-*`、`surface-card`、`popover-card` 等）；只属于一块界面的样式放对应的专题文件：
+
+| 文件 | 内容 |
+|---|---|
+| `markdown.css` | Markdown 正文、链接与提及、代码着色、代码选区 |
+| `react-chat.css` | 对话、产出卡、活动记录与缩略图、图片灯箱 |
+| `react-composer.css` | 输入框、候选列表、推理强度滑杆 |
+| `react-panels.css` | 右侧面板、标签条、文档预览、审阅差异底色 |
+| `react-browser.css`、`react-agent-view.css`、`react-intro.css`、`react-mcp-apps.css` | 内置浏览器、画中画、新对话页、MCP App |
+
+1. **先用已有的通用变量。** 底色、描边、分隔线、填充、圆角、投影都先从[令牌](#令牌)表和 `index.css` 里找，不为某个组件另起一个同值或近似的变量。
+2. **`:root` 只放多处共用的取值。** 只有一个文件在用的取值直接写进使用它的规则；深浅不同时，在旁边写一条 `.dark .foo { … }`，组件里仍不写 `dark:`。
+3. **不写只转手的变量。** `--a: var(--b)` 这种变量没有自己的取值，使用处直接用 `--b`。
+4. **颜色变量明暗成对。** `:root` 里写了色值，`.dark` 里就要另给一份；引用其他变量算出来的随主题自动变化，不用重写；只有要在局部 `dark` 作用域（如图片灯箱）里取深色值时才重写，因为 `var()` 在声明处就求值了。
+5. **不用就删。** 变量、`@theme` 映射和样式类没有使用者时一并删掉。公开给插件的变量（`@ftai/plugin-sdk/tokens`）是契约，改名或删除按插件契约处理。
+
 ### 基础组件
 
 应用内从 `@/components/react/ui/*` 引用，插件从 `@ftai/plugin-sdk/app` 引用。
@@ -129,8 +147,8 @@
 
 1. **弹层触发器严禁几何缩放**：带 `aria-haspopup` 的触发器（菜单/下拉/Popover）按下禁止 `scale` / `translate`，否则 Radix / Floating UI 追踪实时边界矩形会让弹出层逐帧抖动；只做底色反馈。
 2. **侧栏底栏（`railFooter`）提示一律向上弹出**：底部图标按钮（设备、更新、设置）统一使用 `<TooltipContent side="top">`，禁止 `side="right"` 遮挡右侧按钮或主画布。
-3. **标签栏布局与选中态全平台一致**：工作区分栏时，主视图在左，标签面板固定在右，支持调整宽度和切换到完整视图。左右两栏开合时，内容都按展开后的宽度排好版整块滑动，不逐帧重排；右栏的收放按钮固定在最右，不随动画移动。标签只能在同一标签栏内拖动排序。顶栏与画布同为主画布底色，窗口栏、页面内工具栏与右侧面板的选中和悬停都用 `--tab-strip-selected` / `--tab-strip-hover` 透明轻遮罩，不做浮起白卡、描边或投影；未选中标签用三级灰字，悬停不变字色（对齐 Codex）。
+3. **标签栏布局与选中态全平台一致**：工作区分栏时，主视图在左，标签面板固定在右，支持调整宽度和切换到完整视图。左右两栏开合时，内容都按展开后的宽度排好版整块滑动，不逐帧重排；右栏的收放按钮固定在最右，不随动画移动。标签只能在同一标签栏内拖动排序。顶栏与画布同为主画布底色，窗口栏、页面内工具栏与右侧面板的选中和悬停都用 `--sidebar-row-fill-strong` 透明轻遮罩，不做浮起白卡、描边或投影；未选中标签用三级灰字，悬停不变字色（对齐 Codex）。
 4. **文档预览页码浮层不常驻**：多页 PDF/Office 保持连续纵向滚动，页码仅在滚动时短暂浮出纯数字 `当前 / 总页数`（`pointer-events: none`），停滚 `1000ms` 后平滑淡出。
 5. **自定义单词型字号必须同步 `tailwind-merge`**：在 `@theme inline` 中新增单词型 `--text-*`（如 `--text-chat`）时，必须同步登记到 `packages/client/app/src/client/lib/utils.ts` 的 `extendTailwindMerge`，否则 `cn()` 会将其误判为文字颜色并静默吞掉。
 6. **高密度表格固定列防穿透**：含 `position: sticky` 固定列的表格，表头、选中行与悬停行必须使用**不透明**纯中性色（不可用半透明 `rgb(... / 6%)`），否则横向滚动时正文文字会从固定列背后透出。
-7. **Token 与样式自动守卫**：所有全局 token 定义在 `packages/client/app/src/client/styles/index.css`，基础红线由 `tests/ui-style-guard.test.ts` 在 `pnpm test` 阶段自动拦截；颜色 token 必须同时提供浅色与 `.dark` 分支，不在组件里散落 `dark:` 类。
+7. **Token 与样式自动守卫**：基础红线与[变量的放置规则](#变量与样式放在哪)由 `tests/ui-style-guard.test.ts` 在 `pnpm test` 阶段自动拦截。单处使用却要留在 `:root` 的变量、两个主题同色的变量，在该文件里登记并写明理由；存量名单只许缩减。

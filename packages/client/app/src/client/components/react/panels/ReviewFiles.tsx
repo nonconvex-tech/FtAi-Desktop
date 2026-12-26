@@ -419,7 +419,7 @@ const ReviewFileCard = memo(function ReviewFileCard({
       </div>
       <div
         className={
-          "grid transition-[grid-template-rows,opacity] duration-[var(--sidebar-layout-motion-duration)] ease-[var(--sidebar-layout-motion-ease)] motion-reduce:transition-none " +
+          "grid transition-[grid-template-rows,opacity] duration-[var(--sidebar-layout-motion-duration)] ease-[var(--app-motion-ease)] motion-reduce:transition-none " +
           (expanded
             ? "grid-rows-[1fr] opacity-100"
             : "grid-rows-[0fr] opacity-0")

@@ -1,11 +1,12 @@
 /*
  * 画中画（agentView）：贴在对话区里的只读小窗，规格见 UI-STYLE-GUIDE「画中画（agentView）」。
- * 定位层铺满对话区但不接指针，只有小窗本身接；几何 token 在 index.css 的 --agent-view-* 组。
+ * 定位层铺满对话区但不接指针，只有小窗本身接；颜色用通用 token，只有卡片的描边与投影分明暗。
  */
 .agent-view-layer { position: absolute; inset: 0; z-index: 30; pointer-events: none; overflow: hidden; }
 .agent-view { position: absolute; pointer-events: auto; touch-action: none; }
-/* 吸附回角、调大小松手、叠放张数变化是几何变化，允许过渡；跟手拖动或调大小时由 is-dragging 关掉，免得落后于指针。 */
-.agent-view.is-settling { transition: left var(--agent-view-snap-ms) ease, top var(--agent-view-snap-ms) ease, width var(--agent-view-snap-ms) ease, height var(--agent-view-snap-ms) ease; }
+/* 吸附回角、调大小松手、叠放张数变化是几何变化，允许过渡；跟手拖动或调大小时由 is-dragging 关掉，免得落后于指针。
+   时长无依据；叠放错开的距离由组件按停靠角算（agent-view-geometry.ts 的 AGENT_VIEW_STACK_STEP_*）。 */
+.agent-view.is-settling { transition: 180ms ease; transition-property: left, top, width, height; }
 .agent-view.is-dragging { transition: none; }
 /* 全局指针统一成 default（index.css base 层），拖拽、调整大小这类专用指针直接写，不需要 !important。 */
 .agent-view.is-dragging[data-gesture="drag"], .agent-view.is-dragging[data-gesture="drag"] * { cursor: grabbing; }
@@ -15,9 +16,11 @@
 .agent-view-resize:is([data-corner="bottom-left"], [data-corner="top-right"]), .agent-view:is([data-resize-corner="bottom-left"], [data-resize-corner="top-right"]) { --resize-cursor: nesw-resize; }
 .agent-view.is-dragging[data-gesture="resize"], .agent-view.is-dragging[data-gesture="resize"] * { cursor: var(--resize-cursor); }
 .agent-view-card {
-  position: absolute; overflow: hidden; border-radius: var(--agent-view-radius);
-  background: var(--muted); border: 1px solid var(--agent-view-card-border); box-shadow: var(--agent-view-card-shadow);
+  position: absolute; overflow: hidden; border-radius: var(--surface-inner-radius);
+  background: var(--muted); border: 1px solid color-mix(in oklab, var(--border) 70%, transparent); box-shadow: var(--popover-shadow);
 }
+/* 深色页底上黑色投影几乎看不出，浮在对话上的边界靠更重的描边，投影取最重的模态档。 */
+.dark .agent-view-card { border-color: var(--border-heavy); box-shadow: var(--modal-shadow); }
 /* 每张卡片按自己的宽高比定大小（组件给宽高），贴着停靠的角对齐：停在右边的角时右沿对齐、停在下边的角时下沿对齐（照 Codex）。 */
 .agent-view[data-corner$="right"] > .agent-view-card { right: 0; }
 .agent-view[data-corner$="left"] > .agent-view-card { left: 0; }
@@ -44,8 +47,8 @@
 .agent-view-resize[data-corner="top-left"] { left: 0; top: 0; }
 .agent-view-resize[data-corner="bottom-left"] { left: 0; bottom: 0; }
 .agent-view-resize[data-corner="top-right"] { right: 0; top: 0; }
-.agent-view-capsule { position: absolute; pointer-events: auto; height: var(--agent-view-capsule-height); }
-.agent-view-capsule-icon { width: var(--agent-view-capsule-icon); height: var(--agent-view-capsule-icon); }
+.agent-view-capsule { position: absolute; pointer-events: auto; height: 2rem; }
+.agent-view-capsule-icon { width: 1.25rem; height: 1.25rem; }
 @media (prefers-reduced-motion: reduce) {
   .agent-view.is-settling { transition: none; }
 }
