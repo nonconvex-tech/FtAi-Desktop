@@ -4,6 +4,7 @@
  */
 import type {
   AccountState,
+  CreditOverviewQuery,
   CreditRecordsQuery,
   FtaiUser,
   JsonValue,
@@ -35,6 +36,7 @@ export const ftaiAccount = {
   refreshModels: (manual: boolean): Promise<void> => request("ftaiAccount.refreshModels", { manual }),
   quota: (signal?: AbortSignal): Promise<JsonValue> => request("ftaiAccount.quota", null, signal),
   creditRecords: (query: CreditRecordsQuery, signal?: AbortSignal): Promise<JsonValue> => request("ftaiAccount.creditRecords", query, signal),
+  creditOverview: (query: CreditOverviewQuery, signal?: AbortSignal): Promise<JsonValue> => request("ftaiAccount.creditOverview", query, signal),
   subjectPlans: (signal?: AbortSignal): Promise<JsonValue> => request("ftaiAccount.subjectPlans", null, signal),
   /** 仅可参与的桌面端首次未选择时返回 null，不能把 false 当作待询问。 */
   activityEnabled: (): Promise<boolean | null> => request("ftaiAccount.activityEnabled"),

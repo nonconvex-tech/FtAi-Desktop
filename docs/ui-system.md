@@ -40,7 +40,9 @@
 | `LoadingRow` | 读取中：转圈加一行灰字；整块面板用 `fill` 撑满并居中 |
 | `Toolbar` + `ToolbarContent` + `ToolbarActions` | 顶栏与面板工具条，`size` 为 `window` / `page`（主页面顶栏，由外壳按平台决定）、`panel`（右侧面板，38px）、`address`（内置浏览器，32px）；主页面顶栏左侧的标题、路径或标签放进 `ToolbarPath` |
 | `Field` | 表单字段：标签、控件、说明，标签自动关联控件 |
-| `Facts` + `Fact` | 卡片里并排的几格基本信息，标签在上、值在下 |
+| `Facts` + `Fact` | 卡片里并排的几格基本信息，标签在上、值在下；口径要说明时用 `hint` 跟在标签后 |
+| `DetailList` + `DetailItem` | 弹窗里的键值详情，宽窗两列；长标识与说明用 `wide` 占一行，要复制的传 `copy`。没有值的项自动不显示 |
+| `DateRangePicker` | 时间范围：快捷档加自定义起止，`precision` 为 `day` / `second`，按北京时间计算，最长 366 天 |
 | `Progress` | 进度条，`value` 取 0–1，不给表示进行中但总量未知；用量类指标传 `role="meter"` |
 | `Checkbox` | 唯一的复选框，支持 `'indeterminate'` |
 | `Badge` | 所有小标签、状态胶囊、计数；`tone` 为 neutral / info / success / warning / danger |
@@ -100,6 +102,7 @@
 | 设置页整页 / 分组 / 设置行 | `SettingsPage` + `SettingsGroup` + `SettingsRow`；行内单选用 `SegmentedControl` 的 `role="radiogroup"`，要用户处理的行传 `attention`，行首另有布局的行（如设备行）用 `RowFrame` | 手写 `h2.text-2xl`、`max-w-4xl`、`rounded-surface border bg-card`、`border-t border-border/60` |
 | 插件功能页（说明、统计、步骤、亮点） | `@ftai/plugin-sdk/app` 的 `FeaturePage`、`FeatureIntro`、`FeatureStats`、`FeatureTiles`、`FeatureSteps`、`FeatureStatus`；一方插件自己接管关闭页时用 `@ftai/plugin-sdk-internal/app` 的 `FeatureOffCard` | 自造页面头部、白卡内套灰框、把主按钮孤立换行落左下角 |
 | 域 B 表面卡片与对话底部产出卡 | `SurfaceCard`（`variant="section"` 16px 分组卡、`"inset"` 12px 弹窗列表，两者自动在直接子项之间画 6% 发丝线，不成行的内容先包一层；`"form"` 表单卡；`"output"` 14px 对话产出卡；应用与 `@ftai/plugin-sdk/app` 均有导出） | 旧版 `surface-card rounded-surface bg-card` 或 `bg-background`（深色融底）、手写零散卡片边框 |
+| 设置里的流水记录（用量、账单） | `RecordList` + `RecordRow`：筛选、统计、列表、加载更多与各种空态由它统一；单条详情用 `RecordDialog`，内容用 `DetailList` 分组 | 手写 `<table>`、逐页自造筛选栏与加载更多 |
 | 能力中心主列表与二级详情页 | `CardItem`（单列放进 `SurfaceCard`，双列放进 `CardGrid`）、`Placeholder`；详情页用 `DetailHeader`、`InfoGrid` + `Info`、`DocumentCard`；筛选与搜索用 `FilterPills`、`SearchInput` | 裸露键值对、半透明灰底 README 卡、方角状态标签堆叠 |
 | 右侧面板的树与文件清单 | `panels/TreeRow`：行用 `TreeRow`（层级 `depth`、选中 `selected`、代码命中行 `dense`），行首用 `FolderMark` / `FileMark`，名字用 `FileName`；悬停浅一档、选中深一档，与侧栏一致 | 逐处手写行高、缩进与选中底色 |
 | 搜索框 / 工具栏检索框 | `SearchInput`（应用与 `@ftai/plugin-sdk/app` 均有导出：`variant="pill"` 域 C 全胶囊软凹槽 / `variant="surface"` 域 B 柔和圆角实体面，内置图标与清空按钮、转发 ref） | 手写 `relative` + 绝对定位 `IconSearch` + 方角线框 `rounded-md` 输入框 |

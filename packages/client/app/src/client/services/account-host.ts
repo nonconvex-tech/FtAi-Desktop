@@ -4,7 +4,7 @@
  */
 import { ftaiAccount } from "./rust/account.rust";
 
-type AccountHost = Pick<typeof ftaiAccount, "quota" | "creditRecords" | "subjectPlans" | "track">;
+type AccountHost = Pick<typeof ftaiAccount, "quota" | "creditRecords" | "creditOverview" | "subjectPlans" | "track">;
 
 export const accountHost: AccountHost = ftaiAccount;
 

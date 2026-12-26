@@ -51,6 +51,28 @@ export type SignInState = { id: string, phase: SignInPhase, };
 export type SignInPhase = "waiting" | "verifying" | "succeeded" | "failed" | "keyring-failed" | "unreachable" | "cancelled" | "expired";
 
 /**
+ * 查一段时间内的额度消耗合计。
+ */
+export type CreditOverviewQuery = { 
+/**
+ * 缺省为全部渠道。
+ */
+source?: CreditSource, 
+/**
+ * 起点（含），RFC 3339。
+ */
+start: string, 
+/**
+ * 终点（不含），RFC 3339。
+ */
+end: string, };
+
+/**
+ * 消耗额度的渠道。
+ */
+export type CreditSource = "platform" | "desktop" | "api_key";
+
+/**
  * 查一页额度记录。时间范围必填：服务端的缺省范围随当前时间移动，翻页时会错位。
  */
 export type CreditRecordsQuery = { 
@@ -79,11 +101,6 @@ end: string, };
  * 额度记录的方向。
  */
 export type CreditDirection = "income" | "expense";
-
-/**
- * 消耗额度的渠道。
- */
-export type CreditSource = "platform" | "desktop" | "api_key";
 
 /**
  * 发起浏览器登录的结果：界面在系统浏览器里打开 `loginUrl`，进展经 `watch` 推送。

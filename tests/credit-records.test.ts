@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import Decimal from "decimal.js";
-import { formatSignedCredits } from "@/lib/credits";
+import { formatFullCredits, formatSignedCredits } from "@/lib/credits";
 import { AiQuotaError } from "@/services/ai-quota-usage";
-import { parseCreditRecords, type CreditRecord } from "@/services/credit-records";
-import { createCreditRecords, recentCreditRange } from "@/stores/react/credit-records";
+import { parseCreditOverview, parseCreditRecords, type CreditRecord } from "@/services/credit-records";
+import { createCreditRecords } from "@/stores/react/credit-records";
 
 const expense = {
   id: "desktop:1",
@@ -18,6 +18,12 @@ const expense = {
   output_tokens: 56,
   chat_title: null,
   schedule_name: null,
+  request_id: "req-1",
+  deduction_breakdown: [
+    { credit_group: "package", credits: "10" },
+    { credit_group: "vip", credits: "0.345" },
+    { credit_group: "addon", credits: "2" },
+  ],
   income_type: null,
   credit_group: null,
   available_credits: null,
@@ -48,9 +54,15 @@ describe("解析额度记录", () => {
       source: "desktop",
       apiKeyName: null,
       subject: null,
+      requestId: "req-1",
       inputTokens: 1200,
       cachedInputTokens: 1000,
       outputTokens: 56,
+      // 认不出的分组略去
+      deductions: [
+        { group: "package", credits: new Decimal(10) },
+        { group: "addon", credits: new Decimal(2) },
+      ],
     });
     expect(parseOne(income)).toEqual({
       id: "income:1",
@@ -65,8 +77,12 @@ describe("解析额度记录", () => {
   });
 
   it("定时任务名优先于对话标题，空白的不算", () => {
-    expect(parseOne({ ...expense, chat_title: "周报", schedule_name: "每日早报" })).toMatchObject({ subject: "每日早报" });
-    expect(parseOne({ ...expense, chat_title: "周报", schedule_name: "  " })).toMatchObject({ subject: "周报" });
+    expect(parseOne({ ...expense, chat_title: "周报", schedule_name: "每日早报" })).toMatchObject({
+      subject: { kind: "schedule", name: "每日早报" },
+    });
+    expect(parseOne({ ...expense, chat_title: "周报", schedule_name: "  " })).toMatchObject({
+      subject: { kind: "chat", name: "周报" },
+    });
   });
 
   it("不认识的渠道、类型与分组留空，不影响其余记录", () => {
@@ -82,6 +98,7 @@ describe("解析额度记录", () => {
     ["有效期不合法", { ...income, expires_at: "never" }],
     ["方向不认识", { ...expense, direction: "refund" }],
     ["没有 id", { ...expense, id: "" }],
+    ["扣费明细的金额不是数", { ...expense, deduction_breakdown: [{ credit_group: "package", credits: "abc" }] }],
   ])("%s时整页不可用", (_, record) => {
     expect(() => parseOne(record)).toThrow(new AiQuotaError("unavailable"));
   });
@@ -91,12 +108,16 @@ describe("解析额度记录", () => {
   });
 });
 
-it("范围是 30 个北京时间自然日，跨日按北京时间算", () => {
-  expect(recentCreditRange(Date.parse("2026-12-25T15:59:59Z"))).toEqual({
-    start: "2026-11-25T16:00:00.000Z",
-    end: "2026-12-25T15:59:59.000Z",
+describe("解析消耗合计", () => {
+  it("取合计的金额与次数", () => {
+    expect(parseCreditOverview({ summary: { credits: "3000.5", requests: 3 }, series: [] })).toEqual({
+      credits: new Decimal("3000.5"),
+      requests: 3,
+    });
   });
-  expect(recentCreditRange(Date.parse("2026-12-25T16:00:00Z")).start).toBe("2026-11-26T16:00:00.000Z");
+  it.each([null, {}, { summary: { credits: 3, requests: 3 } }, { summary: { credits: "3", requests: "3" } }])("形状不符时不可用：%j", (payload) => {
+    expect(() => parseCreditOverview(payload)).toThrow(new AiQuotaError("unavailable"));
+  });
 });
 
 it("带方向的金额：两位小数，很小的消耗不显示成零", () => {
@@ -104,7 +125,15 @@ it("带方向的金额：两位小数，很小的消耗不显示成零", () => {
   expect(["-1234.5", "4000", "-0.003", "-0.01", "0"].map(format)).toEqual(["−1,234.50", "+4,000.00", "−<0.01", "−0.01", "0.00"]);
 });
 
+it("完整精度的金额保留全部小数与方向", () => {
+  const format = (value: string) => formatFullCredits(new Decimal(value), "en-US");
+  expect(["-0.000000012", "4000", "-12345.678901234567", "0"].map(format)).toEqual(["−0.000000012", "+4,000.00", "−12,345.678901234567", "0.00"]);
+});
+
 describe("使用记录的读取", () => {
+  /** 只关心列表时的读取器，合计读什么都行。 */
+  const listReader = (page: unknown, overview: unknown = vi.fn(async () => ({ credits: new Decimal(0), requests: 0 }))) =>
+    createCreditRecords({ page, overview } as Parameters<typeof createCreditRecords>[0]);
   const records = (...ids: string[]): CreditRecord[] => ids.map((id) => ({ ...(parseOne(expense) as CreditRecord), id }));
   const ids = (reader: ReturnType<typeof createCreditRecords>) => reader.store.getState().records?.map((record) => record.id);
   function deferred<T>() {
@@ -120,7 +149,7 @@ describe("使用记录的读取", () => {
     const load = vi.fn();
     load.mockResolvedValueOnce({ records: records("a", "b"), total: 21 });
     load.mockResolvedValueOnce({ records: records("b", "c"), total: 21 });
-    const reader = createCreditRecords(load);
+    const reader = listReader(load);
     await reader.reload();
     expect(reader.store.getState()).toMatchObject({ hasMore: true, loading: false });
     await reader.loadMore();
@@ -134,7 +163,7 @@ describe("使用记录的读取", () => {
     const load = vi.fn();
     load.mockResolvedValueOnce({ records: records("a"), total: 100 });
     load.mockResolvedValueOnce({ records: [], total: 100 });
-    const reader = createCreditRecords(load);
+    const reader = listReader(load);
     await reader.reload();
     expect(reader.store.getState().hasMore).toBe(true);
     await reader.loadMore();
@@ -144,11 +173,11 @@ describe("使用记录的读取", () => {
 
   it("渠道只在看消耗时带上，切回来仍是原来选的", async () => {
     const load = vi.fn(async () => ({ records: [], total: 0 }));
-    const reader = createCreditRecords(load as never);
-    await reader.setSource("api_key");
-    await reader.setDirection("income");
-    await reader.setDirection("all");
-    await reader.setDirection("expense");
+    const reader = listReader(load);
+    await reader.setFilter({ source: "api_key" });
+    await reader.setFilter({ direction: "income" });
+    await reader.setFilter({ direction: "all" });
+    await reader.setFilter({ direction: "expense" });
     const sent = (load.mock.calls as unknown as [Record<string, unknown>][]).map(([{ direction, source }]) => ({ direction, source }));
     expect(sent).toEqual([
       { direction: "expense", source: "api_key" },
@@ -163,9 +192,9 @@ describe("使用记录的读取", () => {
       load = vi.fn();
     load.mockReturnValueOnce(slow.promise);
     load.mockResolvedValueOnce({ records: records("new"), total: 1 });
-    const reader = createCreditRecords(load),
+    const reader = listReader(load),
       first = reader.reload();
-    await reader.setDirection("income");
+    await reader.setFilter({ direction: "income" });
     slow.resolve({ records: records("old"), total: 1 });
     await first;
     expect(ids(reader)).toEqual(["new"]);
@@ -176,7 +205,7 @@ describe("使用记录的读取", () => {
     load.mockResolvedValueOnce({ records: records("a"), total: 21 });
     load.mockRejectedValueOnce(new AiQuotaError("unauthorized"));
     load.mockResolvedValueOnce({ records: records("b"), total: 21 });
-    const reader = createCreditRecords(load);
+    const reader = listReader(load);
     await reader.reload();
     await reader.loadMore();
     expect(reader.store.getState()).toMatchObject({ error: "unauthorized", loading: false, hasMore: true });
@@ -189,11 +218,37 @@ describe("使用记录的读取", () => {
 
   it("离开页面后，迟到的响应与失败都不写进来", async () => {
     const pending = deferred<unknown>(),
-      reader = createCreditRecords(vi.fn(() => pending.promise) as never),
+      reader = listReader(vi.fn(() => pending.promise)),
       reading = reader.reload();
     reader.dispose();
     pending.reject(new Error("aborted"));
     await reading;
     expect(reader.store.getState()).toMatchObject({ records: null, error: null });
+  });
+
+  it("合计与列表用同一段时间和渠道；只看到账时不查也不显示", async () => {
+    const page = vi.fn(async () => ({ records: [], total: 0 })),
+      overview = vi.fn(async () => ({ credits: new Decimal(5), requests: 2 })),
+      reader = listReader(page, overview);
+    await reader.setFilter({ source: "desktop", range: "today" });
+    const [[listed]] = page.mock.calls as unknown as [[Record<string, unknown>]];
+    expect(overview).toHaveBeenCalledWith({ source: "desktop", start: listed.start, end: listed.end }, expect.anything());
+    expect(reader.store.getState().overview).toEqual({ credits: new Decimal(5), requests: 2 });
+
+    await reader.setFilter({ direction: "income" });
+    expect(overview).toHaveBeenCalledTimes(1);
+    expect(reader.store.getState().overview).toBeNull();
+  });
+
+  it("合计读不到时列表照常", async () => {
+    const reader = listReader(
+      vi.fn(async () => ({ records: records("a"), total: 1 })),
+      vi.fn(async () => {
+        throw new AiQuotaError("unavailable");
+      }),
+    );
+    await reader.reload();
+    expect(reader.store.getState()).toMatchObject({ overview: "failed", error: null });
+    expect(ids(reader)).toEqual(["a"]);
   });
 });

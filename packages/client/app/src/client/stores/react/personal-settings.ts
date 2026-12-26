@@ -5,7 +5,7 @@ import {
   type autoMemoryService,
 } from "@/services/auto-memory.service";
 import { AiQuotaError, type AiQuotaUsage } from "@/services/ai-quota-usage";
-import type { fetchAiQuotaUsage, fetchCreditRecords } from "@/services/ai-quota.service";
+import type { fetchAiQuotaUsage, fetchCreditOverview, fetchCreditRecords } from "@/services/ai-quota.service";
 import type {
   InternalSsoAdapter,
   InternalSsoStatus,
@@ -25,7 +25,7 @@ export interface PersonalSettingsServices {
     Partial<Pick<typeof autoMemoryService, "isAutoConsolidateEnabled" | "setAutoConsolidateEnabled">>;
   quota: typeof fetchAiQuotaUsage;
   /** 使用记录按页面生命周期读取，由 `credit-records.ts` 的读取器调用，不进这里的 store。 */
-  creditRecords: typeof fetchCreditRecords;
+  creditRecords: { page: typeof fetchCreditRecords; overview: typeof fetchCreditOverview };
   plans(signal?: AbortSignal): Promise<LoginSubjectSubscriptions>;
   /** 静态注入的可选 SSO 适配器（单测常用）；运行时优先走动态解析 `getSso`。 */
   sso?: InternalSsoAdapter;

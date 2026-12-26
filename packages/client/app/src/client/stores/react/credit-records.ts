@@ -1,62 +1,55 @@
 import { createStore } from "zustand/vanilla";
+import { resolveDateRange, type DateRange } from "@/lib/date-range";
 import { AiQuotaError, type AiQuotaErrorCode } from "@/services/ai-quota-usage";
-import type { fetchCreditRecords } from "@/services/ai-quota.service";
-import type { CreditRecord } from "@/services/credit-records";
+import type { CreditOverview, CreditRecord } from "@/services/credit-records";
 import type { CreditDirection, CreditSource } from "@/types/host/ftai-account";
+import type { PersonalSettingsServices } from "./personal-settings";
 
-/** 使用记录显示最近多少天，含今天。 */
-export const CREDIT_RECORDS_DAYS = 30;
 const PAGE_SIZE = 20;
-const DAY_MS = 86_400_000;
-/** 服务端账本按北京时间划分自然日，那里没有夏令时。 */
-const LEDGER_OFFSET_MS = 8 * 3_600_000;
 
 export type CreditDirectionFilter = CreditDirection | "all";
 export type CreditSourceFilter = CreditSource | "all";
 
-/** 最近 {@link CREDIT_RECORDS_DAYS} 个北京时间自然日，到此刻为止。 */
-export function recentCreditRange(now: number): { start: string; end: string } {
-  const today = Math.floor((now + LEDGER_OFFSET_MS) / DAY_MS) * DAY_MS - LEDGER_OFFSET_MS;
-  return {
-    start: new Date(today - (CREDIT_RECORDS_DAYS - 1) * DAY_MS).toISOString(),
-    end: new Date(now).toISOString(),
-  };
+export interface CreditRecordsFilter {
+  range: DateRange;
+  direction: CreditDirectionFilter;
+  /** 只在看消耗时生效：到账不属于任何渠道。 */
+  source: CreditSourceFilter;
 }
 
 /**
  * 使用记录页的读取器：每次打开页面、每个登录主体各建一个，离开时 `dispose`，迟到的响应随之作废。
  * 时间范围在读第一页时定下，后面各页沿用：翻页期间新产生的记录不会把后面的内容往后挤。
  */
-export function createCreditRecords(load: typeof fetchCreditRecords) {
+export function createCreditRecords(services: PersonalSettingsServices["creditRecords"]) {
   const store = createStore(() => ({
+    range: "last30Days" as DateRange,
     direction: "expense" as CreditDirectionFilter,
-    /** 只在看消耗时生效：到账不属于任何渠道。 */
     source: "all" as CreditSourceFilter,
     /** null 表示第一页还没读到。 */
     records: null as CreditRecord[] | null,
     hasMore: false,
     loading: false,
     error: null as AiQuotaErrorCode | null,
+    /** 消耗合计：`failed` 时列表照常；只看到账时没有。 */
+    overview: "loading" as CreditOverview | "loading" | "failed" | null,
   }));
   let request: AbortController | undefined,
-    range: ReturnType<typeof recentCreditRange>,
+    span: { start: string; end: string },
     loaded = 0;
 
+  /** 看消耗时选的渠道；其他情况不按渠道筛。 */
+  function sourceParam() {
+    const { direction, source } = store.getState();
+    return direction === "expense" && source !== "all" ? { source } : {};
+  }
   async function read(page: number) {
-    request?.abort();
-    const current = new AbortController(),
-      { direction, source } = store.getState();
-    request = current;
+    const current = request!,
+      { direction } = store.getState();
     store.setState({ loading: true, error: null });
     try {
-      const result = await load(
-        {
-          ...(direction !== "all" && { direction }),
-          ...(direction === "expense" && source !== "all" && { source }),
-          page,
-          pageSize: PAGE_SIZE,
-          ...range,
-        },
+      const result = await services.page(
+        { ...(direction !== "all" && { direction }), ...sourceParam(), page, pageSize: PAGE_SIZE, ...span },
         current.signal,
       );
       if (request !== current) return;
@@ -78,10 +71,20 @@ export function createCreditRecords(load: typeof fetchCreditRecords) {
       });
     }
   }
-  function reload() {
-    range = recentCreditRange(Date.now());
-    store.setState({ records: null, hasMore: false });
-    return read(1);
+  async function readOverview() {
+    const current = request!;
+    const overview = await services.overview({ ...sourceParam(), ...span }, current.signal).catch(() => "failed" as const);
+    if (request === current) store.setState({ overview });
+  }
+  async function reload() {
+    request?.abort();
+    request = new AbortController();
+    const { range, direction } = store.getState(),
+      { start, end } = resolveDateRange(range, Date.now()),
+      income = direction === "income";
+    span = { start: new Date(start).toISOString(), end: new Date(end).toISOString() };
+    store.setState({ records: null, hasMore: false, overview: income ? null : "loading" });
+    await Promise.all([read(1), !income && readOverview()]);
   }
   return {
     store,
@@ -90,12 +93,9 @@ export function createCreditRecords(load: typeof fetchCreditRecords) {
       const { records, hasMore, loading } = store.getState();
       if (records && hasMore && !loading) await read(loaded + 1);
     },
-    setDirection(direction: CreditDirectionFilter) {
-      store.setState({ direction });
-      return reload();
-    },
-    setSource(source: CreditSourceFilter) {
-      store.setState({ source });
+    /** 换筛选条件，按新条件从第一页重读。 */
+    setFilter(filter: Partial<CreditRecordsFilter>) {
+      store.setState(filter);
       return reload();
     },
     dispose() {

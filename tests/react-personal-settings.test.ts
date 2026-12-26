@@ -1,3 +1,4 @@
+import Decimal from "decimal.js";
 import { expect, it, vi } from "vitest";
 import {
   createPersonalSettings,
@@ -35,7 +36,10 @@ function fixture({ version }: { version?: Promise<string> } = {}) {
     quota: vi.fn(async () => {
       throw new Error("offline");
     }),
-    creditRecords: vi.fn(async () => ({ records: [], total: 0 })),
+    creditRecords: {
+      page: vi.fn(async () => ({ records: [], total: 0 })),
+      overview: vi.fn(async () => ({ credits: new Decimal(0), requests: 0 })),
+    },
     plans: vi.fn(async () => ({ companies: {} })),
     sso: {
       status: vi.fn(async () => ({ connected: true })),

@@ -6,9 +6,9 @@
  */
 import { AiQuotaError, parseAiQuotaUsage, type AiQuotaUsage } from "@/services/ai-quota-usage";
 import { accountHost } from "@/services/account-host";
-import { parseCreditRecords, type CreditRecordsPage } from "@/services/credit-records";
+import { parseCreditOverview, parseCreditRecords, type CreditOverview, type CreditRecordsPage } from "@/services/credit-records";
 import { AccountRemoteError } from "@/services/auth.service";
-import type { CreditRecordsQuery } from "@/types/host/ftai-account";
+import type { CreditOverviewQuery, CreditRecordsQuery } from "@/types/host/ftai-account";
 
 /** 调用方主动取消要原样抛出，否则页面会把「切走页面」显示成查询失败。 */
 async function read<T>(request: Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -32,4 +32,9 @@ export async function fetchAiQuotaUsage(signal?: AbortSignal): Promise<AiQuotaUs
 /** 读取当前登录用户的一页额度记录，按时间倒序。 */
 export async function fetchCreditRecords(query: CreditRecordsQuery, signal?: AbortSignal): Promise<CreditRecordsPage> {
   return parseCreditRecords(await read(accountHost.creditRecords(query, signal), signal));
+}
+
+/** 读取当前登录用户一段时间内的消耗合计。 */
+export async function fetchCreditOverview(query: CreditOverviewQuery, signal?: AbortSignal): Promise<CreditOverview> {
+  return parseCreditOverview(await read(accountHost.creditOverview(query, signal), signal));
 }

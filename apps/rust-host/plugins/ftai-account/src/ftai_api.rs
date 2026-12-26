@@ -11,7 +11,9 @@ use crate::http::{
     Clients, REQUEST_TIMEOUT, invalid_request, invalid_response, login_headers, read_body,
     read_json, send, signed_out, unreachable,
 };
-use crate::types::{CreditDirection, CreditRecordsQuery, CreditSource, TrackingProperties};
+use crate::types::{
+    CreditDirection, CreditOverviewQuery, CreditRecordsQuery, CreditSource, TrackingProperties,
+};
 
 /// 模型网关的 OpenAI 兼容端点。
 pub const LLM_GATEWAY_PATH: &str = "/api/v1/llm";
@@ -30,6 +32,7 @@ const DESKTOP_PACK_MARKET_PATH: &str = "/api/v1/desktop/pack-market";
 const WEB_SEARCH_PATH: &str = "/api/v1/llm/web_search";
 const AI_QUOTA_PATH: &str = "/api/v1/usage/ai-token";
 const CREDIT_RECORDS_PATH: &str = "/api/v1/usage/credits/records";
+const CREDIT_OVERVIEW_PATH: &str = "/api/v1/usage/credits/overview";
 const JOINED_COMPANIES_PATH: &str = "/api/v1/team/joined_companies";
 const FTSHARE_API_KEY_PATH: &str = "/api/v1/ft-api/key";
 const EVENT_PATH: &str = "/api/v1/event";
@@ -278,14 +281,27 @@ fn credit_records_path(query: &CreditRecordsQuery) -> String {
             CreditDirection::Expense => "&direction=expense",
         });
     }
-    if let Some(source) = query.source {
-        path.push_str(match source {
-            CreditSource::Platform => "&source=platform",
-            CreditSource::Desktop => "&source=desktop",
-            CreditSource::ApiKey => "&source=api_key",
-        });
-    }
+    path.push_str(credit_source_param(query.source));
     path
+}
+
+/// 界面只用合计，不用时间序列。按周分桶能查的跨度最长（366 天），与记录相同；按天只能查 92 天。
+fn credit_overview_path(query: &CreditOverviewQuery) -> String {
+    format!(
+        "{CREDIT_OVERVIEW_PATH}?granularity=week&start={}&end={}{}",
+        encode_uri_component(&query.start),
+        encode_uri_component(&query.end),
+        credit_source_param(query.source),
+    )
+}
+
+fn credit_source_param(source: Option<CreditSource>) -> &'static str {
+    match source {
+        None => "",
+        Some(CreditSource::Platform) => "&source=platform",
+        Some(CreditSource::Desktop) => "&source=desktop",
+        Some(CreditSource::ApiKey) => "&source=api_key",
+    }
 }
 
 fn text(item: &Value, key: &str) -> String {
@@ -590,12 +606,21 @@ impl FtaiApi {
         token: &str,
         query: &CreditRecordsQuery,
     ) -> Result<Value, RemoteError> {
+        self.credits(&credit_records_path(query), token).await
+    }
+
+    /// 一段时间内的额度消耗合计，原样返回。
+    pub async fn credit_overview(
+        &self,
+        token: &str,
+        query: &CreditOverviewQuery,
+    ) -> Result<Value, RemoteError> {
+        self.credits(&credit_overview_path(query), token).await
+    }
+
+    async fn credits(&self, path: &str, token: &str) -> Result<Value, RemoteError> {
         let response = self
-            .request(
-                &credit_records_path(query),
-                Some(token),
-                FtaiRequestInit::default(),
-            )
+            .request(path, Some(token), FtaiRequestInit::default())
             .await?;
         if response.status().as_u16() == 401 {
             return Err(signed_out());

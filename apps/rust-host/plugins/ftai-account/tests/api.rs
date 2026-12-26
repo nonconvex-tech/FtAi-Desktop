@@ -14,7 +14,8 @@ use ftai_plugin_ftai_account::ftai_api::{
 use ftai_plugin_ftai_account::http::Clients;
 use ftai_plugin_ftai_account::models::spec;
 use ftai_plugin_ftai_account::types::{
-    CreditDirection, CreditRecordsQuery, CreditSource, FtaiCompany, FtaiSession, FtaiUser,
+    CreditDirection, CreditOverviewQuery, CreditRecordsQuery, CreditSource, FtaiCompany,
+    FtaiSession, FtaiUser,
 };
 use serde_json::{Map, Value, json};
 
@@ -394,6 +395,41 @@ mod ftai_api {
                 "HTTP {status}"
             );
         }
+    }
+
+    /// 合计按周分桶查：按天分桶服务端只给查 92 天，记录能查 366 天。
+    #[tokio::test]
+    async fn credit_overview_covers_the_same_span_as_the_records() {
+        let server =
+            Server::start(|_| Reply::json(200, json!({ "summary": { "credits": "3" } }))).await;
+        let api = FtaiApi::new(server.url.clone(), Clients::direct());
+        let query = CreditOverviewQuery {
+            source: None,
+            start: "2026-01-01T00:00:00Z".into(),
+            end: "2026-12-25T06:00:00Z".into(),
+        };
+        api.credit_overview("token", &query).await.unwrap();
+        api.credit_overview(
+            "token",
+            &CreditOverviewQuery {
+                source: Some(CreditSource::Desktop),
+                ..query
+            },
+        )
+        .await
+        .unwrap();
+        let targets: Vec<String> = server
+            .taken()
+            .into_iter()
+            .map(|request| request.target)
+            .collect();
+        assert_eq!(
+            targets,
+            [
+                "/api/v1/usage/credits/overview?granularity=week&start=2026-01-01T00%3A00%3A00Z&end=2026-12-25T06%3A00%3A00Z",
+                "/api/v1/usage/credits/overview?granularity=week&start=2026-01-01T00%3A00%3A00Z&end=2026-12-25T06%3A00%3A00Z&source=desktop",
+            ]
+        );
     }
 
     #[tokio::test]
