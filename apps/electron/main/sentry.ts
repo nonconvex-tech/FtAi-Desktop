@@ -1,6 +1,8 @@
 import { app } from "electron";
-import { captureMessage, init } from "@sentry/electron/main";
+import { captureException, captureMessage, init } from "@sentry/electron/main";
+import { redactEvent, type ErrorCategory } from "@shared/errors";
 import { getDeviceId } from "./device-id";
+import { setFailureSink } from "./failure-boundary";
 
 /** 宿主故障诊断附在事件上的上限（取末尾：未捕获异常在最后）。 */
 const MAX_HOST_DIAGNOSTIC_CHARS = 16 * 1024;
@@ -54,6 +56,14 @@ export function initMainSentry(): void {
     // 设备标识同时是灰度分桶的输入，带上它才能按 rollout 看崩溃分布。
     // 渲染进程要单独设一次，否则渲染层的异常关联不到同一台机器。
     initialScope: { user: { id: getDeviceId() } },
+    // 离开本机前最后一道：说明与报错里可能带着用户目录、网址参数和令牌
+    beforeSend: redactEvent,
+  });
+  setFailureSink((error, failure) => {
+    captureException(error, {
+      tags: { operation: failure.diagnostic.operation, category: failure.category, code: failure.code },
+      extra: { diagnostic: JSON.stringify(failure.diagnostic) },
+    });
   });
 }
 
@@ -63,11 +73,11 @@ export interface ReportHostFailureOptions {
 }
 
 /** 宿主启动失败或运行中退出（对应旧版 Rust 服务的 panic 上报）；诊断是宿主自报的错误或 stderr 末尾。 */
-export function reportHostFailure(message: string, diagnostic: string, options?: ReportHostFailureOptions): void {
+export function reportHostFailure(category: ErrorCategory, message: string, diagnostic: string, options?: ReportHostFailureOptions): void {
   if (!isCrashReportingEnabled()) return;
   captureMessage(`host failed: ${message}`, {
     level: "fatal",
-    tags: { process: "host", ...options?.tags },
+    tags: { process: "host", category, ...options?.tags },
     ...(options?.fingerprint ? { fingerprint: options.fingerprint } : {}),
     extra: { diagnostic: diagnostic.slice(-MAX_HOST_DIAGNOSTIC_CHARS) },
   });

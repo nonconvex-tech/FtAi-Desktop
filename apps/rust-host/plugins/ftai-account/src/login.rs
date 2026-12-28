@@ -124,24 +124,24 @@ fn complete_page_html(locale: Locale, verdict: Option<TokenVerdict>) -> String {
     };
     let (heading, body) = match (locale, verdict) {
         (Locale::ZhCn, TokenVerdict::KeyringFailed) => (
-            "无法访问系统钥匙串",
-            "登录凭据保存失败。请在系统钥匙串权限中允许访问后重试。",
+            "登录凭据没有保存成功",
+            "登录凭据没能保存到这台电脑。请返回 FtAi Desktop 重试，或重新打开应用后再登录。",
         ),
         (Locale::ZhCn, TokenVerdict::Unreachable) => (
-            "账号服务不可达",
-            "校验登录时网络不可达，请检查网络连接或代理设置后重试。",
+            "没能完成校验",
+            "没有从账号服务拿到有效的应答，登录未完成。请返回 FtAi Desktop 重试。",
         ),
         (Locale::ZhCn, _) => (
             "凭据校验未通过",
             "本次回调携带的登录凭据无效或已过期，请重新从应用发起登录。",
         ),
         (Locale::EnUs, TokenVerdict::KeyringFailed) => (
-            "Keychain access blocked",
-            "Could not save credentials to the system keychain. Allow access in Keychain Access and try again.",
+            "Credentials not saved",
+            "The sign-in credentials could not be saved on this computer. Return to FtAi Desktop and try again, or reopen the app and sign in again.",
         ),
         (Locale::EnUs, TokenVerdict::Unreachable) => (
-            "Service unreachable",
-            "Could not reach the account service to verify sign-in. Check your network or proxy settings.",
+            "Could not verify sign-in",
+            "The account service did not give a valid response, so sign-in did not complete. Return to FtAi Desktop and try again.",
         ),
         (Locale::EnUs, _) => (
             "Verification failed",

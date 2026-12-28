@@ -2,13 +2,14 @@
  * 主进程实现 IPC 契约的唯一方式（契约定义见 packages/shared/ipc）。
  *
  * handler 只返回业务数据，`handle` 统一包成 `{ ok: true, data }`，异常从不穿过 IPC：
- * - 预期失败抛 IpcError，按错误码回给渲染进程，不记日志；
+ * - 预期失败抛 IpcError，按错误码回给渲染进程，不记日志；分了类的（@shared/errors）按类别上报；
  * - 其余异常同样规整成错误码返回，并保留 Electron 原本对 handler 抛错打印的
- *   `Error occurred in handler for ...`，意外故障照旧进日志与 Sentry。
+ *   `Error occurred in handler for ...`，意外故障进日志与 Sentry。
  */
 import { ipcMain, type IpcMainInvokeEvent, type WebContents } from "electron";
 import type { EventContract, InvokeContract } from "@shared/ipc/contract";
 import { IpcError, normalizeIpcError, type IpcResult } from "@shared/ipc/result";
+import { atBoundary } from "../failure-boundary.js";
 
 export function handle<Req, Res>(
   contract: InvokeContract<Req, Res>,
@@ -19,7 +20,10 @@ export function handle<Req, Res>(
       return { ok: true, data: await handler(payload, event) };
     } catch (error) {
       if (!(error instanceof IpcError)) console.error(`Error occurred in handler for '${contract.channel}':`, error);
-      return { ok: false, error: normalizeIpcError(error) };
+      const failure = atBoundary(contract.channel, error);
+      const payload = normalizeIpcError(error);
+      // 没料到的异常不改 details：旧的错误码写法把参数放在那里
+      return { ok: false, error: failure && error instanceof IpcError ? { ...payload, details: failure } : payload };
     }
   });
 }

@@ -32,6 +32,7 @@ import { registerHostIpc } from "./ipc/host.ipc";
 import { getPreferencesStore } from "./ipc/preferences.ipc";
 import { resolveAppIconPath } from "./icon-utils";
 import { initMainSentry } from "./sentry";
+import { atBoundary } from "./failure-boundary";
 import { guardConsoleStreams } from "./console-streams";
 import { appendMainProcessLog } from "./ipc/logger.ipc";
 
@@ -361,6 +362,7 @@ if (!gotTheLock) {
       getPreferencesStore().recordFirstVersion(app.getVersion());
     } catch (error) {
       console.warn("[Preferences] record_first_version_failed", error);
+      atBoundary("preferences", error);
     }
 
     // 注册 ftai:// 协议处理

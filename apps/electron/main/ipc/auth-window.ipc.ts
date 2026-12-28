@@ -8,26 +8,35 @@
  * 窗口用默认会话，两项授权共用 SSO 的登录 cookie，后一项不必再扫码。
  */
 import { BrowserWindow } from "electron";
+import { classifiedError, type ErrorCategory } from "@shared/errors";
 import { authWindowIpc } from "@shared/ipc/auth-window";
-import { IpcError } from "@shared/ipc/result";
 import { handle } from "./handle";
 
 /** 比服务端授权 state 的 10 分钟有效期略短，留出换凭据的时间。 */
 const AUTHORIZE_TIMEOUT_MS = 9 * 60 * 1000;
 
+type AuthWindowFailure = "auth_window_cancelled" | "auth_window_timeout" | "auth_window_failed";
+
+const FAILURE_CATEGORY: Record<AuthWindowFailure, ErrorCategory> = {
+  auth_window_cancelled: "user_cancelled",
+  auth_window_timeout: "timeout",
+  // 授权页打不开：网络、证书、对方服务都有可能，这里分不出来
+  auth_window_failed: "unknown",
+};
+
 interface PendingAuthorization {
   window: BrowserWindow;
   /** 以错误码结束等待（取消、超时、开窗失败）。 */
-  fail: (code: string) => void;
+  fail: (code: AuthWindowFailure) => void;
 }
 
 let pending: PendingAuthorization | null = null;
 
-function cancelPending(code = "auth_window_cancelled"): void {
+function cancelPending(): void {
   const current = pending;
   pending = null;
   if (!current) return;
-  current.fail(code);
+  current.fail("auth_window_cancelled");
   if (!current.window.isDestroyed()) current.window.destroy();
 }
 
@@ -54,7 +63,7 @@ function authorize({ authorizeUrl, callbackPrefix, title }: { authorizeUrl: stri
       if (pending?.window === window) pending = null;
       finish();
     };
-    const fail = (code: string) => settle(() => reject(new IpcError(code)));
+    const fail = (code: AuthWindowFailure) => settle(() => reject(classifiedError(code, FAILURE_CATEGORY[code], ["retry"])));
     const timer = setTimeout(() => {
       fail("auth_window_timeout");
       if (!window.isDestroyed()) window.destroy();

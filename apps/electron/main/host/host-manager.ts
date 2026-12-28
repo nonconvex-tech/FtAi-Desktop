@@ -8,12 +8,13 @@
 
 import { join, resolve } from "node:path";
 import { app, dialog, protocol } from "electron";
+import type { ErrorCategory } from "@shared/errors";
 import { resolveBinaryPath } from "../binaries";
 import { appendHostLogs } from "../ipc/logger.ipc";
 import { reportHostFailure } from "../sentry";
 import { bootFailurePageUrl, failurePageUrl, occupiedDialogCopy, spawnBlockedFailurePageUrl } from "./failure-page";
 import { readLegacyUserToken } from "./legacy-user-token";
-import { formatHostExitCode, RustHostConnection, type HostFailure } from "./rust-host-connection";
+import { formatHostExitCode, RustHostConnection, type HostFailure, type HostFailureKind } from "./rust-host-connection";
 import { APP_SCHEME, forwardWebRequest, isRustClientPath, isWebDocumentPath, rustPluginWebHost, rustWebHost, serveWebDocument } from "./web-app";
 import type { HostIdleResult } from "../updater/stealth-scheduler";
 
@@ -25,6 +26,15 @@ const STABLE_AFTER_MS = 60_000;
 const MAX_SPAWN_RETRIES = 2;
 /** Windows 收到 query-session-end 后暂停重连的兜底恢复时间：若用户取消关机且应用继续存活，自动恢复连接。 */
 const SESSION_END_FALLBACK_MS = 20_000;
+
+const FAILURE_CATEGORY: Record<HostFailureKind, ErrorCategory> = {
+  // 可执行文件拉不起来：被安全软件拦下、缺失或损坏
+  spawn: "os_unavailable",
+  exit: "engine",
+  protocol: "incompatible",
+  lifecycle: "engine",
+  fatal: "engine",
+};
 
 function failureCodeKey(failure: HostFailure): string {
   if (typeof failure.code === "number") return formatHostExitCode(failure.code);
@@ -132,7 +142,7 @@ export class HostManager {
         const failureKey = `${kind}:${codeKey || failure.message}`;
         if (failure.fatal !== false && this.reportedFailureKey !== failureKey) {
           this.reportedFailureKey = failureKey;
-          reportHostFailure(failure.message, failure.diagnostic, {
+          reportHostFailure(failure.kind ? FAILURE_CATEGORY[failure.kind] : "unknown", failure.message, failure.diagnostic, {
             tags: {
               ...failure.tags,
               host_phase: this.everReady ? "reconnect" : "initial",

@@ -1,3 +1,4 @@
+import type { ErrorCategory } from "../errors/types";
 import { defineEvent, defineInvoke, type IpcContractGroup } from "./contract";
 
 /** 用户在设置里选择的更新通道；`unset` 表示跟随身份。 */
@@ -47,7 +48,7 @@ export type UpdaterEvent =
   | { type: "not-available"; version: string }
   | { type: "progress"; progress: UpdaterDownloadProgress }
   | { type: "downloaded"; version: string }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string; category: ErrorCategory; code: string };
 
 /** 当前网络是否按量计费/热点，决定是否静默下载更新包。 */
 export interface NetworkCostStatus {

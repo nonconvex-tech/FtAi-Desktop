@@ -348,8 +348,8 @@ const enUS = {
     browserWaiting: "Waiting for your browser…",
     openFailed: "Could not open your browser. Please try again.",
     signInFailed: "Sign-in did not complete. Please try again.",
-    signInKeyringFailed: "Could not save sign-in credentials to the system keychain. Allow access in Keychain Access and try again.",
-    signInTimedOut: "The network did not respond in time, so sign-in did not complete. Please try again.",
+    signInKeyringFailed: "The sign-in credentials could not be saved on this computer, so sign-in did not complete. Try again, or reopen FtAi and sign in again.",
+    signInTimedOut: "Could not reach the account service, so sign-in did not complete. Please try again.",
   },
   selectSubject: {
     title: "Choose a login subject",
@@ -1096,7 +1096,7 @@ const enUS = {
       integrityMismatch: "Data source package failed the integrity check; installation was cancelled",
       marketUnavailable: "The data source market is unavailable right now. Try again later.",
       notInMarket: "The market has no installable version of this data source",
-      credentialsStoreFailed: "Failed to save credentials. Check keychain access and retry.",
+      credentialsStoreFailed: "The credentials could not be saved on this computer. Try again, or reopen FtAi and try again.",
     },
     ftshareMigration: {
       label: "Built-in FTShare data source migration notice",
@@ -1787,7 +1787,7 @@ const enUS = {
           disconnected: "Enterprise SSO identity key removed",
         },
         errors: {
-          keyringFailed: "Could not access the system keychain. Check permissions in Keychain Access.",
+          keyringFailed: "The key stored on this computer could not be read or saved. Try again, or reopen FtAi and try again.",
           invalidOrigin: "Invalid address. Enter a full service address, e.g. https://internal.example.com",
         },
       },

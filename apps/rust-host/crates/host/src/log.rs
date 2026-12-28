@@ -314,6 +314,8 @@ fn init_sentry(install: &Install) -> Option<ClientInitGuard> {
     options.transport = Some(Arc::new(move |options: &ClientOptions| {
         Arc::new(HttpTransport::start(options, http.clone())) as Arc<dyn Transport>
     }));
+    // 离开本机前最后一道：说明与报错里可能带着用户目录、网址参数和令牌
+    options.before_send = Some(Arc::new(|event| Some(without_personal_information(event))));
     let guard = sentry::init(options);
     let device = install.user_data.as_deref().and_then(read_device_id);
     sentry::configure_scope(|scope| {
@@ -326,6 +328,24 @@ fn init_sentry(install: &Install) -> Option<ClientInitGuard> {
         }
     });
     Some(guard)
+}
+
+fn without_personal_information(
+    mut event: sentry::protocol::Event<'static>,
+) -> sentry::protocol::Event<'static> {
+    let clean = |text: &mut Option<String>| {
+        if let Some(text) = text {
+            *text = ftai_remote::redact(text);
+        }
+    };
+    clean(&mut event.message);
+    if let Some(entry) = &mut event.logentry {
+        entry.message = ftai_remote::redact(&entry.message);
+    }
+    for exception in &mut event.exception {
+        clean(&mut exception.value);
+    }
+    event
 }
 
 /// 主进程存在 userData 下的本机安装标识（UUID v4 的规范形式）；没有或不像时为 None。

@@ -45,13 +45,16 @@ export class IpcError<C extends string = string, P = Record<string, unknown>> ex
   readonly code: C;
   readonly params?: P;
   readonly details?: unknown;
+  /** 底层抛的错误，只在本进程里用，不随载荷过 IPC。 */
+  readonly cause?: unknown;
 
-  constructor(code: C, options?: { message?: string; params?: P; details?: unknown }) {
+  constructor(code: C, options?: { message?: string; params?: P; details?: unknown; cause?: unknown }) {
     super(options?.message || code);
     this.name = "IpcError";
     this.code = code;
     this.params = options?.params;
     this.details = options?.details;
+    this.cause = options?.cause;
   }
 
   static fromPayload<C extends string, P>(payload: IpcErrorPayload<C, P>): IpcError<C, P> {

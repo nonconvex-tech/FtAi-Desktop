@@ -342,8 +342,8 @@ const zhCN = {
     browserWaiting: "等待浏览器登录…",
     openFailed: "无法打开浏览器，请重试",
     signInFailed: "登录未完成，请重试",
-    signInKeyringFailed: "无法访问系统钥匙串，登录凭据保存失败。请在钥匙串访问中允许权限后重试。",
-    signInTimedOut: "网络响应超时，登录未完成，请重试",
+    signInKeyringFailed: "登录凭据没能保存到这台电脑，登录未完成。请重试，或重新打开 FtAi 后再登录。",
+    signInTimedOut: "没能连上账号服务，登录未完成，请重试",
   },
   selectSubject: {
     title: "请选择登录主体",
@@ -1091,7 +1091,7 @@ const zhCN = {
       integrityMismatch: "数据源包完整性校验失败，已取消安装",
       marketUnavailable: "数据源市场暂时无法访问，请稍后重试",
       notInMarket: "市场中没有这个数据源可安装的版本",
-      credentialsStoreFailed: "凭证保存失败，请检查系统钥匙串访问权限后重试",
+      credentialsStoreFailed: "凭证没能保存到这台电脑。请重试，或重新打开 FtAi 后再试。",
     },
     ftshareMigration: {
       label: "FTShare 内置数据源迁移提示",
@@ -1782,7 +1782,7 @@ const zhCN = {
           disconnected: "企业 SSO 身份密钥已删除",
         },
         errors: {
-          keyringFailed: "无法访问系统钥匙串，请在钥匙串访问中确认权限。",
+          keyringFailed: "没能读写这台电脑上保存的密钥。请重试，或重新打开 FtAi 后再试。",
           invalidOrigin: "地址无效。请填写完整的服务地址，例如 https://internal.example.com",
         },
       },

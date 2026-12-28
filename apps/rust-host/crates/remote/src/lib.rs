@@ -19,10 +19,13 @@
 //! 默认不放开；方法若包含分级数据或能力，另按传输层给的 [`Caller::current`] 限制。放开的全部方法由宿主的
 //! 测试与仓库里的清单比对（crates/host/tests/controller_methods.rs）。
 
+mod failure;
+
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
 
+use ftai_atomic_write::ReadOnly;
 use ftai_framework::{Context, Disposal, ServiceKey};
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
@@ -33,6 +36,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::{mpsc, watch};
 use tokio::task::AbortHandle;
+
+pub use failure::{AppError, Diagnostic, ErrorCategory, Reporting, UserAction, redact};
 
 pub const REMOTE: ServiceKey<Remote> = ServiceKey::new("remote");
 
@@ -77,10 +82,19 @@ impl std::error::Error for RemoteError {}
 impl From<anyhow::Error> for RemoteError {
     /// 包在 anyhow 里的 RemoteError（如建会话时 `agent/created` 的监听者给的）原样取回，其余是内部错误。
     fn from(error: anyhow::Error) -> RemoteError {
-        match error.downcast::<RemoteError>() {
-            Ok(error) => error,
-            Err(error) => RemoteError::internal(format!("{error:#}")),
+        let error = match error.downcast::<RemoteError>() {
+            Ok(error) => return error,
+            Err(error) => error,
+        };
+        if error.is::<ReadOnly>() {
+            return RemoteError::new(ReadOnly::CODE, "a file on disk cannot be changed now")
+                .classified(
+                    ErrorCategory::Storage,
+                    &[UserAction::Retry, UserAction::ExportDiagnostics],
+                )
+                .caused_by(format!("{error:#}"));
         }
+        RemoteError::internal(format!("{error:#}"))
     }
 }
 
@@ -487,9 +501,7 @@ async fn run(
     match outcome {
         Ok(result) => emit(Outgoing::Result { id, result }),
         Err(error) => {
-            if error.code == "internal" {
-                tracing::error!(method, "{}", error.message);
-            }
+            let error = error.at_boundary(method);
             emit(Outgoing::Error { id, error })
         }
     }

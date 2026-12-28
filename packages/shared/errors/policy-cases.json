@@ -1,0 +1,14 @@
+{
+  "user_cancelled": { "reporting": "never", "mayDegrade": true },
+  "offline": { "reporting": "never", "mayDegrade": true },
+  "timeout": { "reporting": "lifeline_or_sampled", "mayDegrade": true },
+  "tls_untrusted": { "reporting": "always", "mayDegrade": true },
+  "server": { "reporting": "lifeline_or_sampled", "mayDegrade": true },
+  "auth_rejected": { "reporting": "never", "mayDegrade": false },
+  "os_unavailable": { "reporting": "always", "mayDegrade": true },
+  "storage": { "reporting": "always", "mayDegrade": true },
+  "security_violation": { "reporting": "always", "mayDegrade": false },
+  "incompatible": { "reporting": "always", "mayDegrade": true },
+  "engine": { "reporting": "always", "mayDegrade": true },
+  "unknown": { "reporting": "always", "mayDegrade": true }
+}

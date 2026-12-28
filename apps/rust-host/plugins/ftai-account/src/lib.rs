@@ -28,7 +28,7 @@ use ftai_framework::{Context, PLUGINS, PluginSpec, ServiceKey};
 use ftai_llm::routes::LLM;
 use ftai_plugin_credentials_keyring::{CREDENTIALS, CredentialProvider, CredentialRef};
 use ftai_plugin_network::FTAI_NETWORK;
-use ftai_remote::{REMOTE, RemoteError};
+use ftai_remote::{ErrorCategory, REMOTE, RemoteError, UserAction};
 use futures::future::BoxFuture;
 use futures::{FutureExt, StreamExt};
 use parking_lot::Mutex;
@@ -745,7 +745,8 @@ impl FtaiAccount {
             None => Err(RemoteError::new(
                 "ftai-account/unsupported",
                 "no credential extension is registered",
-            )),
+            )
+            .classified(ErrorCategory::Incompatible, &[])),
         }
     }
 
@@ -825,10 +826,7 @@ impl FtaiAccount {
                         self.set_session(None).await?;
                     }
                     Err(error) => {
-                        tracing::info!(
-                            "ftai-account: could not verify the saved token; starting signed out ({})",
-                            error.message
-                        );
+                        let error = error.at_boundary("ftaiAccount.restoreSession");
                         self.set_session(None).await?;
                         self.state.lock().unverified = Some(failure_of(&error).code);
                     }
@@ -1005,13 +1003,9 @@ impl FtaiAccount {
         } else {
             ftai_result
         };
-        let failure = fetched.err().map(|error| {
-            tracing::info!(
-                "ftai-account: could not load the model list ({})",
-                error.message
-            );
-            failure_of(&error)
-        });
+        let failure = fetched
+            .err()
+            .map(|error| failure_of(&error.at_boundary("ftaiAccount.loadModels")));
         // 拉取期间身份又变了：结果属于上一个身份，丢弃，由那次变化触发的拉取发布
         if self.state.lock().session != session {
             return;
@@ -1233,13 +1227,9 @@ impl FtaiAccount {
                 Ok(None) => TokenVerdict::Rejected,
                 Ok(Some(verified)) => match self.adopt(verified).await {
                     Ok(()) => TokenVerdict::Accepted,
-                    Err(error) if error.code == "ftai-account/keyring-failed" => {
-                        TokenVerdict::KeyringFailed
-                    }
-                    Err(_) => TokenVerdict::Rejected,
+                    Err(error) => sign_in_verdict(error),
                 },
-                Err(error) if error.code == "ftai-account/unreachable" => TokenVerdict::Unreachable,
-                Err(_) => TokenVerdict::Rejected,
+                Err(error) => sign_in_verdict(error),
             }
         };
         if verdict == TokenVerdict::Accepted {
@@ -1498,10 +1488,29 @@ async fn poll_device_sign_in(
     }
 }
 
-/// 钥匙串操作失败转成稳定错误码：界面据此提示用户检查系统钥匙串权限，也不按 `internal` 误报 Sentry。
-fn keyring_error(error: anyhow::Error) -> RemoteError {
-    tracing::warn!("ftai-account: keyring operation failed: {error:#}");
-    RemoteError::new("ftai-account/keyring-failed", format!("{error:#}"))
+/// 登录校验失败时给用户看哪种结论。浏览器回调不经协议分发，这里就是它的边界。只有服务端明确不认令牌才说令牌无效；
+/// 服务端出错、断网时令牌可能是好的。
+fn sign_in_verdict(error: RemoteError) -> TokenVerdict {
+    let error = error.at_boundary("ftaiAccount.signIn");
+    match error.category() {
+        Some(ErrorCategory::AuthRejected) | None => TokenVerdict::Rejected,
+        Some(ErrorCategory::OsUnavailable | ErrorCategory::Storage) => TokenVerdict::KeyringFailed,
+        Some(_) => TokenVerdict::Unreachable,
+    }
+}
+
+/// 凭据存取失败转成稳定错误码，账号的扩展也用它。凭据索引不能改写的已有自己的码，原样交出去。
+pub fn keyring_error(error: anyhow::Error) -> RemoteError {
+    let error = RemoteError::from(error);
+    if error.category().is_some() {
+        return error;
+    }
+    RemoteError::new("ftai-account/keyring-failed", "credential storage failed")
+        .classified(
+            ErrorCategory::OsUnavailable,
+            &[UserAction::Retry, UserAction::RestartApp],
+        )
+        .caused_by(error.message)
 }
 
 macro_rules! method {
