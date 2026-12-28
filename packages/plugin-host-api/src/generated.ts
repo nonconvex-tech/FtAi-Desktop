@@ -884,6 +884,18 @@ export type ApprovalPolicy = "ask" | "never";
 
 export type ApprovalOutcome = "allowed-once" | "rejected" | "cancelled" | "unavailable";
 
+export type MessageFeedDeclaration = { id: string, 
+/**
+ * 能给出从某个时间读起的游标。
+ */
+rewindable: boolean, 
+/**
+ * 名字、选项、工具与提示等说明。
+ */
+info: unknown, };
+
+export type MessageFeedCall = { "type": "poll", cursor: unknown, options: { [key in string]: Array<string> }, } | { "type": "since", at: number, } | { "type": "choices", key: string, };
+
 export type Workspace = { id: string, path: string, title: string, sessionIds: Array<string>, createdAt: string, updatedAt: string, };
 
 export type GoalCreateRequest = { objective: string, 
@@ -1828,6 +1840,17 @@ export interface HostServices {
     'request': { kind: 'call'; args: [execution: string, reason: string | null, displayReason: JsonValue | null]; output: ApprovalOutcome }
   }
   /**
+   * 消息来源（SDK 的 `ctx.messageFeeds`）：插件把自己掌握的消息交给收来源的插件（主动助理）。没有插件收时不可用。外部应用的
+   * 进程里不提供。
+   */
+  'messageFeeds': {
+    /**
+     * 登记一个来源，随这项注册撤销。id 不合法、已被占用、留给收来源的插件时报 `message-feeds/invalid-id`、
+     * `message-feeds/duplicate`、`message-feeds/reserved`。
+     */
+    'register': { kind: 'register'; args: [feed: MessageFeedDeclaration]; output: void; callback: { input: MessageFeedCall; output: JsonValue } }
+  }
+  /**
    * 会话的工作目录（0.12 的 `ctx.workingDirectory`），与界面切换目录同一条路径。可以操作任意会话。错误码同界面：会话不存在或写不了
    * 时 `ftai-sessions/not-live`，目录不对时 `ftai-sessions/invalid-directory`。
    */
@@ -2174,6 +2197,7 @@ export const HOST_SERVICES = {
   'attachments': { wrapped: true, methods: { 'imageLimits': 'call', 'validateImage': 'call', 'saveImages': 'call', 'saveImage': 'call', 'readImage': 'call', 'imageHostPath': 'call', 'readImageRequest': 'call', 'saveFile': 'call', 'uploadFile': 'stream', 'appendFile': 'call', 'finishFile': 'call', 'readFileChunk': 'call', 'fileHostPath': 'call' } },
   'llm': { wrapped: true, methods: { 'registerRoute': 'register', 'registerAdapter': 'register', 'replaceAdapterRoutes': 'call', 'listProviders': 'call', 'listModels': 'call', 'registerConfigurableProviders': 'register', 'replaceConfigurableProviders': 'call', 'listConfigurableProviders': 'call', 'registerModelDiscovery': 'register', 'discoverModels': 'call', 'providerRetryPolicy': 'call', 'imageRequestPricing': 'call', 'fileRequestText': 'call', 'resolveCallConfig': 'call', 'bindCall': 'call', 'configureBoundCall': 'call', 'streamPrepared': 'stream', 'resolveModelInfo': 'call', 'stream': 'stream' } },
   'approval': { wrapped: true, methods: { 'config': 'call', 'overrideOf': 'call', 'setPolicy': 'call', 'request': 'call' } },
+  'messageFeeds': { wrapped: true, methods: { 'register': 'register' } },
   'workingDirectory': { wrapped: false, methods: { 'get': 'call', 'ensure': 'call', 'set': 'call', 'defaultDirectory': 'call' } },
   'workspaceRegistry': { wrapped: true, methods: { 'create': 'call', 'get': 'call', 'list': 'call', 'delete': 'call', 'insertBefore': 'call', 'archiveSession': 'call', 'unarchiveSession': 'call', 'pinSession': 'call', 'unpinSession': 'call', 'resolveByPath': 'call', 'archivedSessionIds': 'call', 'pinnedSessionIds': 'call' } },
   'goals': { wrapped: true, methods: { 'get': 'call', 'create': 'call', 'edit': 'call', 'pause': 'call', 'resume': 'call', 'complete': 'call', 'block': 'call', 'clear': 'call', 'disarm': 'call' } },

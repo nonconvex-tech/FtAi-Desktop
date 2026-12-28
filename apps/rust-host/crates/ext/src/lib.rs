@@ -16,6 +16,7 @@ mod credentials;
 mod files;
 mod jobs;
 mod llm;
+mod message_feeds;
 pub mod npm;
 mod permissions;
 mod platform;
@@ -49,6 +50,7 @@ pub use files::*;
 pub use ftai_framework::{Event, Waterfall};
 pub use jobs::*;
 pub use llm::*;
+pub use message_feeds::*;
 pub use permissions::*;
 pub use platform::*;
 pub use presets::{AgentPresetDefinition, AgentPresetRoster, AgentPresetRow, BUILTIN_PRESET};
@@ -2728,6 +2730,26 @@ services! {
         call "messagesSince" fn messages_since(since: i64, groups: Vec<String>) -> ArchivedMessages;
         /// 同 `ftaiMessageArchive.conversations`。
         call "conversations" fn conversations() -> Vec<ArchivedConversation>;
+    }
+
+    /// 消息来源（SDK 的 `ctx.messageFeeds`）：插件把自己掌握的消息交给收来源的插件（主动助理）。没有插件收时不可用。外部应用的
+    /// 进程里不提供。
+    "messageFeeds" => MessageFeedsApi as MESSAGE_FEEDS_API, wrapped {
+        /// 登记一个来源，随这项注册撤销。id 不合法、已被占用、留给收来源的插件时报 `message-feeds/invalid-id`、
+        /// `message-feeds/duplicate`、`message-feeds/reserved`。
+        register "register" fn register(feed: MessageFeedDeclaration) => callback(MessageFeedCall) -> Value;
+    }
+
+    /// 收消息来源。只给一方插件。
+    "messageFeedRegistry" => MessageFeedRegistryApi as MESSAGE_FEED_REGISTRY_API, internal {
+        /// 开始收来源：`messageFeeds` 随这项注册提供、撤销，同时只能有一处在收。先收到一次当前的全部来源，之后每次增减再收到一次。
+        register "open" fn open(reserved: ReservedFeedIds) => callback(Vec<MessageFeedEntry>) -> ();
+        /// 让来源读一轮，结论是来源给的，形状不保证。来源已撤销时报 `message-feeds/gone`，5 分钟没有答复时报 `message-feeds/timeout`。
+        call "poll" fn poll(feed: u64, cursor: Value, options: BTreeMap<String, Vec<String>>) -> Value;
+        /// 从时间 `at`（毫秒）读起的游标，30 秒没有答复时报 `message-feeds/timeout`。
+        call "since" fn since(feed: u64, at: f64) -> Value;
+        /// 选项 `key` 的候选，超时同 `since`。
+        call "choices" fn choices(feed: u64, key: String) -> Value;
     }
 
     /// 能力包（0.12 写法里的 `ctx.ftaiPacks`）。只给一方插件。

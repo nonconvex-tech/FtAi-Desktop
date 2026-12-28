@@ -148,6 +148,7 @@ FtAi 在两个时机进行核对。安装时，版本不满足就拒绝安装，
 - 字号工具类只剩 `text-xs`（12px）、`text-sm`（13px）、`text-base`（14px）、`text-lg`（16px），`text-2xs`、`text-3xs`、`text-nav`、`text-composer` 已删除。
 - `Input` 默认高度从 40px 改为 32px；`DialogContent` 默认宽度从 512px 改为 448px。
 - 菜单的单选项、勾选项一律在右侧显示对勾。
+- `ctx.messageFeeds.register` 不再当场抛出 id 不可用的错误，改为由返回值的 `ready` 拒绝；`since` 可以返回 Promise，见[消息来源](./host-services.md#消息来源)。
 
 新增的接口：`Checkbox`、`Badge`、`StatusDot`、`Spinner`、`Notice`、`EmptyState`、`Progress`、`Skeleton`、`cn`、`DropdownMenuCheckboxItem`；`Switch`、`Input` 的 `size`，`DialogContent` 的 `size`，菜单项的 `variant`（`warning`、`destructive`）；`sessionMark` 的 `deleteNotice`，见[挂载点](./slots.md#sessionmark)。
 

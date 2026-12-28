@@ -1,5 +1,5 @@
 /**
- * 主动助理（服务 `ctx.ftaiSuperagent`，remote 命名空间 `ftaiSuperagent`；另提供 `ctx.messageFeeds`）：盯着 Git、收件箱与别的插件注册的消息来源，发现需要用户处理的事，
+ * 主动助理（服务 `ctx.ftaiSuperagent`，remote 命名空间 `ftaiSuperagent`；开着时才有 `ctx.messageFeeds`）：盯着 Git、收件箱与别的插件注册的消息来源，发现需要用户处理的事，
  * 先在本地做完能做的，再在桌面端汇报。另注册配置来源的工具与 Skill（`source-tools.ts`），用户在对话里接入、开关来源。产品约束
  *
  * - 一方功能、不常驻：用户在「功能与插件」停用后两半都不加载，入口、页面与设置一起消失，数据留着，重新启用后照旧。
@@ -15,7 +15,7 @@ import { Executor, Paused, Unapplied } from './executor.ts'
 import { Revisitor } from './revisit.ts'
 import { dropClosed, purgeEnded, ticketsOf } from './routing.ts'
 import { defaultModel } from './models.ts'
-import { FEED_POLL_MS, Feeds, MessageFeeds } from './feeds.ts'
+import { collectFeeds, FEED_POLL_MS, Feeds } from './feeds.ts'
 import { HostError } from './sources/hosting.ts'
 import { ANY_HOST, GitFeed } from './sources/git-feed.ts'
 import { clipDescription, COMMAND_MAX, INBOX_MAX_BYTES, inboxFeed, INBOX_PREFIX, isWritableFile, readSourceConfig, runFetch, SOURCE_FILE, sourceFingerprint, STATE_FOLDER, SUB_FOLDER, subFolders, subSourceFeed, watchInbox, type SubSourceConfig } from './sources/inbox.ts'
@@ -134,8 +134,8 @@ export class Superagent extends TypertRemoteService {
       void this.revisitor.then(revisitor => revisitor.dispose(), () => {})
       this.feeds.dispose()
     }, 'superagent: lifetime')
-    // 别的插件经 `ctx.messageFeeds` 注册来源
-    ctx.plugin(MessageFeeds, this.feeds)
+    // 别的插件经 `ctx.messageFeeds` 注册的来源
+    ctx.inject(['messageFeedRegistry'], scope => { collectFeeds(scope, this.feeds) })
     ctx.effect(() => {
       const timer = setInterval(() => { this.feeds.tick(); void this.heartbeat() }, FEED_POLL_MS)
       return () => clearInterval(timer)

@@ -82,8 +82,35 @@ description: 插件后端可以使用的宿主服务和扩展点、各自需要�
 | `settings`      | 插件自己的配置文档，加载时按导出的 `Config` 校验后作为 `apply` 的第二个参数                | `describe()`、`update()`、`replace()`、`configure()` |
 | `localInstall`  | 契约 2.2.0 起：插件的数据目录 `dataDir`、缓存目录 `cacheDir`，以及本机 `ftai` 的位置 `cli` | 只有属性                                             |
 | `loader`        | 停用和启用插件，与「插件」页面的开关走同一条路径                                           | `list()`、`setEnabled()`                             |
+| `messageFeeds`  | 契约 2.6.0 起：把插件掌握的消息交给主动助理，见[消息来源](#消息来源)                        | `register(feed)`                                     |
 
 外部应用用 `ftai app --profile <名称>` 启动的进程中，另有 `cmdlineArgs`（命令行参数）、`appExit(code)`（退出）和 `appReady`（等待启动完成）三项。在用户的桌面应用中，参数为空，`appExit` 只记录日志。
+
+### 消息来源 {#消息来源}
+
+`messageFeeds` 让插件把自己掌握的消息交给「主动助理」：它定时来读新消息，判断要不要替用户处理。用户在主动助理的设置里打开这个来源之后才会开始读。
+
+```ts
+export function apply(ctx: Context): void {
+  ctx.inject(['messageFeeds'], scope => {
+    const { ready } = scope.messageFeeds.register({
+      id: 'acme-mail',
+      name: { 'zh-CN': 'Acme 邮件', 'en-US': 'Acme Mail' },
+      threadIsTask: true,
+      async poll(cursor: number | null, signal) {
+        const mails = await readMails(cursor ?? Date.now(), signal)
+        return { events: mails.map(mail => ({ id: mail.id, text: mail.body })), cursor: Date.now() }
+      },
+    })
+    ready.catch(error => scope.logger.warn(`feed was refused: ${String(error)}`))
+  })
+}
+```
+
+- 主动助理没有开启时没有这个服务，要用 `ctx.inject` 等它；它重新开启时，回调会再执行一次。用 `ftai app --profile` 启动的外部应用进程中没有这个服务。
+- `id` 不合法、已被占用或留给内置来源（`git`、`inbox` 和 `inbox-` 开头）时，`ready` 以 `message-feeds/invalid-id`、`message-feeds/duplicate`、`message-feeds/reserved` 拒绝。
+- `poll` 大约每分钟调用一次，5 分钟没有结果算这一轮失败，下一轮再试。`since` 和选项的 `choices` 要在 30 秒内给出结果。
+- 游标和返回的事件要能序列化成 JSON。游标由主动助理保存，插件重启后接着上次的位置读。
 
 ### 不需要注入的能力
 
@@ -424,6 +451,7 @@ export async function fetchFtshare(
 | 接入一个模型服务               | [`ctx.llm.registerRoute()`](../host.md#接入模型服务)                              |
 | 保存插件自己的数据和配置       | `ctx.storageDomain`、`ctx.settings`、`ctx.localInstall.dataDir`                           |
 | 接收 OAuth 回调或 Webhook      | `ctx.webServer`，需要声明 `web.routes`                                                    |
+| 把消息交给主动助理处理         | [`ctx.messageFeeds.register()`](#消息来源)                                                |
 
 ## 命名规则
 

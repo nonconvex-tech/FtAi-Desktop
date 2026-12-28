@@ -2,7 +2,7 @@
 // UPDATE_GENERATED=1 cargo test --manifest-path apps/rust-host/Cargo.toml -p ftai-ext
 
 import type {} from 'cordis'
-import type { ToolExecution, AgentRef, ModelRef, PreToolDecision, ToolErrorInfo, ToolResultData, ImageRef, Dimensions, ImageMediaType, ToolContent, UserContent, UserFile, FileRef, LocalFileRef, UserMessage, UserRole, JsonValue, ToolFailure, ToolSettled, PostExecuteDecision, AgentCreated, AgentSource, AssistantStream, StreamFrame, StreamOutcome, SessionEventNotice, AgentDisposed, AgentStatusChange, AgentStatus, AgentFailure, AgentErrorInfo, AgentInboxChange, AgentInboxClaimed, PreStep, PreStepDecision, AgentRequest, AgentRequestDecision, LlmCallConfig, AgentRequestError, RequestFailure, ProviderErrorDetails, RequestErrorAction, SystemPromptAssemble, PromptAssembly, AssembledContext, AssembledSection, ToolSchema, AssembleDecision, LlmStreamRequest, AssistantContent, SystemContent, RequestMessage, LlmPurpose, TurnStopping, FsIntent, FsTarget, FsFailure, FsWriteIntent, FsObserved, FsObservation, SessionActivityRequest, SessionActivityItem, SessionActivity, GoalChanged, GoalChange, GoalRef, GoalView, GoalActivation, GoalBlockReason, GoalPhase, GoalActivationChanged, GoalActivationState, CompactionSummaryError, CompactionSummaryFailure, SubagentRunInfo, SubagentRunEndInfo, AskUserQuestionRequestEvent, AskUserQuestionOption, AskUserQuestionIntent, AskUserQuestionItem, AskUserQuestionWait, AskUserQuestionDecision, AskUserQuestionAnswerItem, ApprovalRequestEvent, ApprovalAnswer, ToolRegistration, ToolRequest, ToolReply, ToolFilter, ToolGroupSpec, ToolModeQuery, ToolExecutionMode, ToolExecuteInput, ToolExecuted, PromptSectionSpec, PromptScope, PromptContextSpec, ToolProviderResult, RemoteParam, RemoteMethod, RemoteInvocation, PreparedSession, SessionLifecycle, MessageProjectionCall, AgentPresetRoster, AgentPresetRow, AgentPresetDefinition, StoredSession, StoredRead, CreateAgent, AgentOptions, ResumeAgent, InboxTarget, AgentCancelCause, CancelOptions, InboxState, MaintenanceSignal, DefaultModelSelection, FsResolved, FsFileType, FsInfo, FsWritten, FsWriteOperation, FsPathInfo, FsPathType, FsTextChunk, FsDirEntry, FsEditRequest, FsEditOutcome, FsWatchFrame, ImageAttachmentLimits, ImageUpload, ImageRequestTarget, RequestImageVersion, FileUpload, FileUploadFrame, RouteDeclaration, ModelApi, ModelCompat, CompletionsCompat, MaxTokensField, ResponsesCompat, ResponsesInstructions, ResponsesTools, ModelSpec, Verbosity, RetryPolicyConfig, BackoffConfig, RetryMode, RouteModelOptions, LlmImageRequestPricing, RouteCredentials, LlmProviderInfo, InputModality, LlmModelContext, LlmModelInfo, LlmModelReasoningInfo, LlmReasoningEffortInfo, LlmConfigurableProvider, LlmModelDiscoveryRequest, LlmDiscoveredModel, ResolvedRetryPolicy, BoundCall, PreparedCallInfo, LlmCallAdapterDefaults, GenerateRequest, ApprovalConfig, ApprovalPolicy, ApprovalOutcome, Workspace, GoalCreateRequest, GoalEditRequest, CompactionRange, CompactionResult, CompactionTrigger, SubagentActivationRequest, SubagentDelivery, SubagentStartRequest, SubagentActivationFrame, SubagentResult, SubagentInterruptAuthority, SubagentCatalogEntry, SubagentDescendantEntry, JobDeclaration, JobControl, JobAppendOptions, JobChannel, JobOutcome, JobStatus, JobOutputInfo, JobView, JobRead, JobChunk, JobOutputRead, KillOutcome, JobEvent, JobSettleCause, AskUserQuestionAnswer, WebFetchRequest, WebFetchResult, WebFetchBody, WebSearchRequest, WebSearchResult, WebSearchSource, SkillInvocationPolicy, SkillResourceBase, SkillSummary, SkillCatalogSnapshot, SkillDefinition, SkillRegistration, CommandRegistration, CommandInputDescriptor, CommandRun, CommandResult, CommandDescriptor, CommandExecution, PermissionCatalog, PresetOption, SandboxMode, PresetSpec, SandboxPolicyRequest, SandboxExecutionPolicy, SandboxPolicy, ConfinedArgv, RunnerFailureRule, ShellCommandRequest, ShellExpiryPolicy, ShellCommandSpec, ShellFrame, ShellOutcome, ShellCollectedOutput, ShellFailure, ShellProcessRead, ShellProcessStatus, ShellSandboxInfo, FtshareAccessToken, ResolvedCredential, CredentialInfo, CredentialRecordInfo, CredentialRecordKind, CredentialRecordEntry, CredentialModifyFrame, CredentialUpdate, LoaderEntry } from '@ftai/plugin-host-api/generated'
+import type { ToolExecution, AgentRef, ModelRef, PreToolDecision, ToolErrorInfo, ToolResultData, ImageRef, Dimensions, ImageMediaType, ToolContent, UserContent, UserFile, FileRef, LocalFileRef, UserMessage, UserRole, JsonValue, ToolFailure, ToolSettled, PostExecuteDecision, AgentCreated, AgentSource, AssistantStream, StreamFrame, StreamOutcome, SessionEventNotice, AgentDisposed, AgentStatusChange, AgentStatus, AgentFailure, AgentErrorInfo, AgentInboxChange, AgentInboxClaimed, PreStep, PreStepDecision, AgentRequest, AgentRequestDecision, LlmCallConfig, AgentRequestError, RequestFailure, ProviderErrorDetails, RequestErrorAction, SystemPromptAssemble, PromptAssembly, AssembledContext, AssembledSection, ToolSchema, AssembleDecision, LlmStreamRequest, AssistantContent, SystemContent, RequestMessage, LlmPurpose, TurnStopping, FsIntent, FsTarget, FsFailure, FsWriteIntent, FsObserved, FsObservation, SessionActivityRequest, SessionActivityItem, SessionActivity, GoalChanged, GoalChange, GoalRef, GoalView, GoalActivation, GoalBlockReason, GoalPhase, GoalActivationChanged, GoalActivationState, CompactionSummaryError, CompactionSummaryFailure, SubagentRunInfo, SubagentRunEndInfo, AskUserQuestionRequestEvent, AskUserQuestionOption, AskUserQuestionIntent, AskUserQuestionItem, AskUserQuestionWait, AskUserQuestionDecision, AskUserQuestionAnswerItem, ApprovalRequestEvent, ApprovalAnswer, ToolRegistration, ToolRequest, ToolReply, ToolFilter, ToolGroupSpec, ToolModeQuery, ToolExecutionMode, ToolExecuteInput, ToolExecuted, PromptSectionSpec, PromptScope, PromptContextSpec, ToolProviderResult, RemoteParam, RemoteMethod, RemoteInvocation, PreparedSession, SessionLifecycle, MessageProjectionCall, AgentPresetRoster, AgentPresetRow, AgentPresetDefinition, StoredSession, StoredRead, CreateAgent, AgentOptions, ResumeAgent, InboxTarget, AgentCancelCause, CancelOptions, InboxState, MaintenanceSignal, DefaultModelSelection, FsResolved, FsFileType, FsInfo, FsWritten, FsWriteOperation, FsPathInfo, FsPathType, FsTextChunk, FsDirEntry, FsEditRequest, FsEditOutcome, FsWatchFrame, ImageAttachmentLimits, ImageUpload, ImageRequestTarget, RequestImageVersion, FileUpload, FileUploadFrame, RouteDeclaration, ModelApi, ModelCompat, CompletionsCompat, MaxTokensField, ResponsesCompat, ResponsesInstructions, ResponsesTools, ModelSpec, Verbosity, RetryPolicyConfig, BackoffConfig, RetryMode, RouteModelOptions, LlmImageRequestPricing, RouteCredentials, LlmProviderInfo, InputModality, LlmModelContext, LlmModelInfo, LlmModelReasoningInfo, LlmReasoningEffortInfo, LlmConfigurableProvider, LlmModelDiscoveryRequest, LlmDiscoveredModel, ResolvedRetryPolicy, BoundCall, PreparedCallInfo, LlmCallAdapterDefaults, GenerateRequest, ApprovalConfig, ApprovalPolicy, ApprovalOutcome, MessageFeedDeclaration, MessageFeedCall, Workspace, GoalCreateRequest, GoalEditRequest, CompactionRange, CompactionResult, CompactionTrigger, SubagentActivationRequest, SubagentDelivery, SubagentStartRequest, SubagentActivationFrame, SubagentResult, SubagentInterruptAuthority, SubagentCatalogEntry, SubagentDescendantEntry, JobDeclaration, JobControl, JobAppendOptions, JobChannel, JobOutcome, JobStatus, JobOutputInfo, JobView, JobRead, JobChunk, JobOutputRead, KillOutcome, JobEvent, JobSettleCause, AskUserQuestionAnswer, WebFetchRequest, WebFetchResult, WebFetchBody, WebSearchRequest, WebSearchResult, WebSearchSource, SkillInvocationPolicy, SkillResourceBase, SkillSummary, SkillCatalogSnapshot, SkillDefinition, SkillRegistration, CommandRegistration, CommandInputDescriptor, CommandRun, CommandResult, CommandDescriptor, CommandExecution, PermissionCatalog, PresetOption, SandboxMode, PresetSpec, SandboxPolicyRequest, SandboxExecutionPolicy, SandboxPolicy, ConfinedArgv, RunnerFailureRule, ShellCommandRequest, ShellExpiryPolicy, ShellCommandSpec, ShellFrame, ShellOutcome, ShellCollectedOutput, ShellFailure, ShellProcessRead, ShellProcessStatus, ShellSandboxInfo, FtshareAccessToken, ResolvedCredential, CredentialInfo, CredentialRecordInfo, CredentialRecordKind, CredentialRecordEntry, CredentialModifyFrame, CredentialUpdate, LoaderEntry } from '@ftai/plugin-host-api/generated'
 
 export type FtaiRequest = { 
 /**
@@ -79,6 +79,18 @@ addressed: boolean,
 own: boolean, };
 
 export type ArchivedConversation = { id: string, name: string, };
+
+export type ReservedFeedIds = { ids: Array<string>, prefixes: Array<string>, };
+
+export type MessageFeedEntry = { registration: number, id: string, 
+/**
+ * 能给出从某个时间读起的游标。
+ */
+rewindable: boolean, 
+/**
+ * 名字、选项、工具与提示等说明。
+ */
+info: unknown, };
 
 /** 宿主的扩展点：名字 → 交互方式、载荷与结论。 */
 export interface InternalHostPoints {
@@ -197,6 +209,17 @@ export interface InternalHostServices {
     /** 同 `ftaiMessageArchive.conversations`。 */
     'conversations': { kind: 'call'; args: []; output: Array<ArchivedConversation> }
   }
+  /** 收消息来源。只给一方插件。 */
+  'messageFeedRegistry': {
+    /** 开始收来源：`messageFeeds` 随这项注册提供、撤销，同时只能有一处在收。先收到一次当前的全部来源，之后每次增减再收到一次。 */
+    'open': { kind: 'register'; args: [reserved: ReservedFeedIds]; output: void; callback: { input: Array<MessageFeedEntry>; output: void } }
+    /** 让来源读一轮，结论是来源给的，形状不保证。来源已撤销时报 `message-feeds/gone`，5 分钟没有答复时报 `message-feeds/timeout`。 */
+    'poll': { kind: 'call'; args: [feed: number, cursor: JsonValue, options: { [key in string]: Array<string> }]; output: JsonValue }
+    /** 从时间 `at`（毫秒）读起的游标，30 秒没有答复时报 `message-feeds/timeout`。 */
+    'since': { kind: 'call'; args: [feed: number, at: number]; output: JsonValue }
+    /** 选项 `key` 的候选，超时同 `since`。 */
+    'choices': { kind: 'call'; args: [feed: number, key: string]; output: JsonValue }
+  }
   /** 能力包（0.12 写法里的 `ctx.ftaiPacks`）。只给一方插件。 */
   'ftaiPacks': {
     /** 这个能力包开着（同 0.12 只看开关、不看装没装）。还没读过能力包时为否，第一次读完会发 `ftai-packs/changed`。 */
@@ -214,6 +237,7 @@ export const INTERNAL_HOST_SERVICES = {
   'ftaiConfiguredModels': { wrapped: false, methods: { 'get': 'call' } },
   'ftaiMessageArchive': { wrapped: false, methods: { 'messagesSince': 'call', 'conversations': 'call' } },
   'ftaiPersonalMessageArchive': { wrapped: false, methods: { 'messagesSince': 'call', 'conversations': 'call' } },
+  'messageFeedRegistry': { wrapped: false, methods: { 'open': 'register', 'poll': 'call', 'since': 'call', 'choices': 'call' } },
   'ftaiPacks': { wrapped: false, methods: { 'isEnabled': 'call' } },
 } as const satisfies {
   [Service in keyof InternalHostServices]: {
@@ -325,6 +349,18 @@ export interface FtaiPersonalMessageArchiveApi {
   conversations(signal?: AbortSignal): Promise<Array<ArchivedConversation>>
 }
 
+/** 收消息来源。只给一方插件。 */
+export interface MessageFeedRegistryApi {
+  /** 开始收来源：`messageFeeds` 随这项注册提供、撤销，同时只能有一处在收。先收到一次当前的全部来源，之后每次增减再收到一次。 */
+  open(reserved: ReservedFeedIds, callback: (input: Array<MessageFeedEntry>) => void | Promise<void>): () => void
+  /** 让来源读一轮，结论是来源给的，形状不保证。来源已撤销时报 `message-feeds/gone`，5 分钟没有答复时报 `message-feeds/timeout`。 */
+  poll(feed: number, cursor: JsonValue, options: { [key in string]: Array<string> }, signal?: AbortSignal): Promise<JsonValue>
+  /** 从时间 `at`（毫秒）读起的游标，30 秒没有答复时报 `message-feeds/timeout`。 */
+  since(feed: number, at: number, signal?: AbortSignal): Promise<JsonValue>
+  /** 选项 `key` 的候选，超时同 `since`。 */
+  choices(feed: number, key: string, signal?: AbortSignal): Promise<JsonValue>
+}
+
 /** 能力包（0.12 写法里的 `ctx.ftaiPacks`）。只给一方插件。 */
 export interface FtaiPacksApi {
   /** 这个能力包开着（同 0.12 只看开关、不看装没装）。还没读过能力包时为否，第一次读完会发 `ftai-packs/changed`。 */
@@ -355,6 +391,8 @@ declare module 'cordis' {
      * 归档可能同时在，所以各用一个名字。没有提供方时不可用。只给一方插件。
      */
     ftaiPersonalMessageArchive: FtaiPersonalMessageArchiveApi
+    /** 收消息来源。只给一方插件。 */
+    messageFeedRegistry: MessageFeedRegistryApi
     /** 能力包（0.12 写法里的 `ctx.ftaiPacks`）。只给一方插件。 */
     ftaiPacks: FtaiPacksApi
   }

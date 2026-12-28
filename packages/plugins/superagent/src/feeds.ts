@@ -5,15 +5,17 @@
  *   加入时与用户打开开关时立刻跑一轮；关着的来源不调用。打开时游标清掉、从那一刻读起（`readFrom`），关着期间的消息不补。
  * - 应用关了一段时间再打开、首页在问回看时，关闭期间发生的消息照常读进来，但存成 `held` 等用户决定（见 `Lookback`）。
  * - 游标按来源 id 存在全局槽的 `cursors` 里，原样交回下一轮；先写事件、再推游标，抛错时游标不动。来源撤销后游标留着，再注册时接着读。
- * - 别的插件经 `ctx.messageFeeds.register` 注册（{@link MessageFeeds}），与内置的同等对待，只是不能用内置来源的 id。
+ * - 别的插件经 `ctx.messageFeeds.register` 注册到宿主，本插件从宿主的 `ctx.messageFeedRegistry` 收下（{@link collectFeeds}），与内置的同等
+ *   对待，只是不能用内置来源的 id。读一轮、取游标与候选都经宿主回到提供它的插件，那边可能在别的进程里。
  *   注册过的记在 `knownFeeds`（含声明的工具）：提供它的插件关掉后设置页照样列出，提示先打开那个插件。
  * - 来源声明的选项（设置页画、值存在 `feedOptions`）每轮随 `poll` 交回；声明的工具进评估会话的白名单，`hint` 进两个会话的提示词，
  *   都只算开着的来源；关着的来源（含注册过、此刻不在的）声明的工具在工单会话里调用时拒绝（{@link Feeds.blockedTools}），
  *   因为这些工具多由别的插件全局注册，来源撤了工具可能还在。注册的来源由别的插件写，字段按不可信处理：形状不对的丢掉，过长的截断。
  * - 事件归成 `Trigger`：id 与线程键加上 `<来源 id>:` 前缀（已带的不重复加），不同来源的不会撞；按 id 去重后写进存储，交给 `onNew`。
  */
-import { Service, type Context } from 'cordis'
-import type { FeedEvent, FeedOption, LocalizedText, MessageFeed, MessageFeedsService } from '@ftai/plugin-sdk/host'
+import type { Context } from 'cordis'
+import type { FeedEvent, FeedOption, FeedPoll, JsonValue, LocalizedText, MessageFeed } from '@ftai/plugin-sdk/host'
+import type { MessageFeedEntry, MessageFeedRegistryApi } from '@ftai/plugin-sdk-internal/host'
 import { isFeedOn, isRunning, MAX_FEED_OPTIONS } from './settings.ts'
 import { CommandNotApproved, INBOX_PREFIX } from './sources/inbox.ts'
 import { patchState, state, type Store } from './store.ts'
@@ -242,7 +244,7 @@ export class Feeds {
     for (const [id, entry] of this.entries) {
       if (!ids.includes(id) || !entry.feed.since || !isFeedOn(state(store).settings, id)) continue
       await entry.running
-      try { cursors[id] = entry.feed.since(at) } catch (error) { this.home.logger.warn(`superagent: feed ${id} since failed: ${String(error)}`) }
+      try { cursors[id] = await entry.feed.since(at) } catch (error) { this.home.logger.warn(`superagent: feed ${id} since failed: ${String(error)}`) }
     }
     if (Object.keys(cursors).length) {
       const from = Object.fromEntries(Object.keys(cursors).map(id => [id, at]))
@@ -326,20 +328,48 @@ export class Feeds {
   }
 }
 
+/** 宿主交来的登记换成来源：说明照抄（`Feeds.add` 会整理），调用经宿主回到提供它的插件。 */
+function remoteFeed({ registration, id, rewindable, info }: MessageFeedEntry, registry: MessageFeedRegistryApi): MessageFeed {
+  const { options, ...described } = info as Omit<MessageFeed, 'id' | 'poll' | 'since' | 'options'> & { options: Omit<FeedOption, 'choices'>[] }
+  return {
+    ...described,
+    id,
+    options: options.map(option => ({
+      ...option,
+      choices: signal => registry.choices(registration, option.key, signal) as ReturnType<FeedOption['choices']>,
+    })),
+    // 来源给的结论形状不保证，`toTrigger` 逐项核对
+    poll: async (cursor, signal, chosen) => await registry.poll(registration, cursor as JsonValue, chosen, signal) as unknown as FeedPoll<unknown>,
+    ...rewindable ? { since: (at: number) => registry.since(registration, at) } : {},
+  }
+}
+
 /**
- * 服务 `ctx.messageFeeds`（SDK 2.6 的 `MessageFeedsService`）：别的插件注册来源。随本插件提供、随本插件撤销，撤销时注册的来源一并撤掉，
- * 注册方的 `ctx.inject(['messageFeeds'], …)` 随之撤销、服务回来时重新注册。注册不等于开始读：用户在设置里打开后才读。
+ * 收别的插件注册的来源：开着的时候宿主才提供 `ctx.messageFeeds`，注册方的 `ctx.inject(['messageFeeds'], …)` 随之启停。注册不等于开始读：
+ * 用户在设置里打开后才读。
  */
-export class MessageFeeds extends Service implements MessageFeedsService {
-  private readonly registry: Feeds
-
-  constructor(ctx: Context, registry: Feeds) {
-    super(ctx, 'messageFeeds')
-    this.registry = registry
-  }
-
-  register(feed: MessageFeed): () => void {
-    if (BUILTIN_FEEDS.includes(feed?.id) || feed?.id?.startsWith(INBOX_PREFIX)) throw new Error(`feed id is reserved: ${feed.id}`)
-    return this.registry.add(feed)
-  }
+export function collectFeeds(ctx: Context, feeds: Feeds): void {
+  const registry = ctx.messageFeedRegistry
+  const collected = new Map<number, () => void>()
+  ctx.effect(() => () => {
+    for (const remove of collected.values()) remove()
+    collected.clear()
+  }, 'superagent: collected feeds')
+  registry.open({ ids: [...BUILTIN_FEEDS], prefixes: [INBOX_PREFIX] }, entries => {
+    const present = new Set(entries.map(entry => entry.registration))
+    // 先撤后加：同一个 id 撤销后马上重新注册的，这一份里只有新的
+    for (const [registration, remove] of collected) {
+      if (present.has(registration)) continue
+      collected.delete(registration)
+      remove()
+    }
+    for (const entry of entries) {
+      if (collected.has(entry.registration)) continue
+      try {
+        collected.set(entry.registration, feeds.add(remoteFeed(entry, registry)))
+      } catch (error) {
+        ctx.logger.warn(`superagent: feed ${entry.id} was not added: ${String(error)}`)
+      }
+    }
+  })
 }
