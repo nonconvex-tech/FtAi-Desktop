@@ -36,7 +36,7 @@
 - 只有凭据、调用方校验、窗口与系统 API 等需要主进程可信能力时才开具名 IPC 域。通道只在 `packages/shared/ipc/<域>.ts` 用 `defineInvoke`、`defineEvent`、`defineEventFamily` 声明一次，新增域在同目录 `index.ts` 登记。preload 只放行已登记通道。载荷类型在契约文件中定义，两端不写镜像类型。契约文件只用类型导入和 `define*` 调用。
 - 主进程只用 `apps/electron/main/ipc/handle.ts` 的 `handle` 注册、`emit` 推送事件。handler 返回业务数据，预期失败抛 `IpcError`，按错误码返回且不记日志。禁止直接用 `ipcMain.handle` 或 `webContents.send` 传字符串通道。
 - 渲染侧仅 `packages/client/app/src/client/lib/ipc.ts` 能访问 `window.electronAPI`，统一用其 `call`、`callResult`、`subscribe`。禁止字符串通道和接收通道名的通用包装。
-- Rust 宿主每个数据目录一个后台服务。桌面主进程和 `ftai` CLI 是客户端，退出只断开。主进程只管理宿主生命周期，不转发业务请求。宿主自行处理安装信息、环境、日志、Sentry 与钥匙串。主进程仅在 `--user-data-dir` 隔离时传 userData。实现位置见[宿主连接](.agents/guides/workspace.md#宿主连接)。
+- 每个数据目录同一时刻只有一个 Rust 宿主。桌面主进程以 `--managed` 直接起它，宿主跟着应用启动、退出。没有桌面端时由 `ftai` CLI 起成后台服务。主进程只监督宿主、显示生命线页，不转发业务请求。宿主自行处理安装信息、环境、日志、Sentry 与钥匙串。主进程仅在 `--user-data-dir` 隔离时传 userData。实现位置见[宿主连接](.agents/guides/workspace.md#宿主连接)。
 - 渲染进程由服务层直连宿主协议（令牌鉴权的 WebSocket JSON 帧）。仅 `services/rust/rust-client.ts` 持有连接，经 `hostIpc.rustEndpoint` 取地址。
 
 ## 渲染进程分层

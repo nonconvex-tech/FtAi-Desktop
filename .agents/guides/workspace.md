@@ -18,9 +18,9 @@
 
 ## 宿主连接
 
-`apps/rust-host/crates/host/src/daemon.rs` 管理每个数据目录的后台宿主。主进程启动可执行文件，连接已有或新起的服务。`apps/electron/main/host/rust-host-connection.ts` 与宿主 `lifecycle.rs` 只通过 stdout 的 `ready`、`fatal` 和宿主协议同端口的 `/lifecycle` 处理生命周期。桌面运行期间保持连接，可请求退出或在导入时取旧登录令牌。宿主 `install.rs` 从可执行文件旁的安装说明取位置和版本。
+`apps/rust-host/crates/host/src/daemon.rs` 保证每个数据目录同一时刻只有一个宿主。桌面主进程以 `--managed` 直接起它，经标准输入输出上的 JSON 帧管理起停，主进程侧是 `apps/electron/main/host/engine-process.ts` 与 `host-manager.ts`，宿主侧是 `broker.rs` 与 `lifecycle.rs`。两侧的帧要一起改，不兼容时提高 `SHELL_API_VERSION`。宿主起的长期进程都要在 `crates/process-guard` 登记，否则强杀后会残留。宿主 `install.rs` 从可执行文件旁的安装说明取位置和版本。
 
-`ftai` CLI 随桌面端安装在宿主旁，也可独立安装。它以相同方式连接宿主，只用生命周期和宿主协议。`ftai run` 在用户的后台服务上运行一次性任务，`ftai app` 为外部应用启动仅加载指定 profile 插件的进程。见 [Linux 与 CLI](../../docs/linux.md)。
+`ftai` CLI 随桌面端安装在宿主旁，也可独立安装。它按登记连接已在运行的宿主，没有时起一个后台服务，之后只用宿主协议。`ftai run` 在用户的后台服务上运行一次性任务，`ftai app` 为外部应用启动仅加载指定 profile 插件的进程。见 [Linux 与 CLI](../../docs/linux.md)。
 
 ## TypeScript 与构建
 
