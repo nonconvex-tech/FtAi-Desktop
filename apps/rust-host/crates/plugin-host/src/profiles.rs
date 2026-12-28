@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ftai_framework::Context;
-use ftai_plugin_packages::InstallError;
+use ftai_plugin_packages::{InstallError, RunPnpm};
 use ftai_remote::{Remote, RemoteError};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -38,8 +38,8 @@ const NOT_INSTALLED: &str = "profile/plugin-not-installed";
 pub(crate) struct Profiles {
     /// 数据目录：profile 在它的 `profiles/` 下。
     data_home: PathBuf,
-    /// 运行 pnpm 的可执行文件（同插件进程）。
-    node: String,
+    /// 跑随应用分发的 pnpm。
+    pnpm: RunPnpm,
     /// 用户插件目录的配置：换掉目录就是一个 profile 的。
     config: PackagesConfig,
     /// 一方插件的名字（[`Packages::is_bundled_name`]）。
@@ -61,13 +61,13 @@ fn valid_name(name: &str) -> bool {
 impl Profiles {
     pub(crate) fn new(
         data_home: &Path,
-        node: &str,
+        pnpm: RunPnpm,
         config: &PackagesConfig,
         reserved: HashSet<String>,
     ) -> Profiles {
         Profiles {
             data_home: data_home.to_owned(),
-            node: node.to_owned(),
+            pnpm,
             config: config.clone(),
             reserved,
             locks: Mutex::default(),
@@ -115,8 +115,9 @@ impl Profiles {
             profile_home: None,
             ..self.config.clone()
         };
-        let packages = Packages::profile(&self.node, &config, self.reserved.clone(), &registry)
-            .map_err(|error| RemoteError::new("internal", format!("{error:#}")))?;
+        let packages =
+            Packages::profile(self.pnpm.clone(), &config, self.reserved.clone(), &registry)
+                .map_err(|error| RemoteError::new("internal", format!("{error:#}")))?;
         Ok((packages, guard))
     }
 

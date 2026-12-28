@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use ftai_agent::remote::EngineConfig;
 use ftai_llm::routes::{LLM, ModelRoutes};
+use ftai_plugin_host::{RUNTIME_PROCESSES, RuntimeProcesses};
 
 use crate::broker::{self, Command, Commands};
 #[cfg(not(windows))]
@@ -440,8 +441,18 @@ async fn run(
     let lifecycle = Arc::new(Lifecycle::new(managed));
     // 分级在注册插件之前提供：没有客户端连着时，插件 apply 起来就是暂停的
     tier::keep(app.context(), lifecycle.clone())?;
+    // 对外端口在组合之前定下：插件进程起来时就要知道它（连宿主的地址，与插件的 `ctx.webServer.port`），插件路由也经它转发
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+    let port = listener.local_addr()?.port();
+    // 插件的进程由桌面端主进程起，没有桌面端时没有插件进程
+    let processes =
+        managed.then(|| Arc::new(RuntimeProcesses::new(port, Arc::new(broker::DesktopApp))));
+    if let Some(processes) = &processes {
+        app.context()
+            .provide(RUNTIME_PROCESSES, processes.clone())?;
+    }
     if let Some(commands) = commands {
-        tokio::spawn(obey(commands, lifecycle.clone()));
+        tokio::spawn(obey(commands, lifecycle.clone(), processes.clone()));
         tokio::spawn(async {
             loop {
                 tokio::time::sleep(ftai_process_guard::SWEEP_EVERY).await;
@@ -459,9 +470,6 @@ async fn run(
         Arc::new(keyring) as Arc<dyn ftai_plugin_credentials_keyring::keyring::HostKeyring>,
     )?;
 
-    // 对外端口在组合之前定下：TS 插件进程拉起时就要知道它（插件的 `ctx.webServer.port`），插件路由经它转发
-    let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
-    let port = listener.local_addr()?.port();
     let web = Arc::new(ftai_plugin_host::PluginWeb::new(port));
     app.context()
         .provide(ftai_plugin_host::PLUGIN_WEB, web.clone())?;
@@ -491,7 +499,10 @@ async fn run(
     // 远程结果写进来，没有时只有安装说明的强制开关能打开它
     crate::provide_capability_availability(app.context(), &paths)?;
     // 停用的「功能」行绑的核心插件一开始就不启用。没有 TS 插件进程就没有插件目录与「功能」行，核心插件全部启用
-    let mut ts_plugins = crate::ts_plugins_with_extensions(&paths, &extensions)?;
+    let mut ts_plugins = match managed {
+        true => crate::ts_plugins_with_extensions(&paths, &extensions)?,
+        false => None,
+    };
     let disabled_core = match &ts_plugins {
         _ if safe_mode => safe_mode::disabled_core(&composition),
         Some(_) => crate::disabled_core_plugins_with_extensions(&paths, &extensions)?,
@@ -507,7 +518,7 @@ async fn run(
     if let Some(config) = ts_plugins {
         composition.push(("ts-plugins", config));
     } else {
-        // 不带 TS 插件进程（不经主进程直接起的宿主）就没有界面插件：给出空图，页面不必等
+        // 不带 TS 插件进程（没有桌面端）就没有界面插件：给出空图，页面不必等
         client.publish(Default::default());
     }
     // 旧版数据导入：排在它要写的插件之后；读旧登录令牌的服务与它同开同关。旧令牌只有主进程读得到，后台服务不导
@@ -587,6 +598,7 @@ async fn run(
         remote,
         client,
         Some(web),
+        processes,
         lifecycle.clone(),
         idle_probe,
         registry.token.clone(),
@@ -654,11 +666,28 @@ async fn run(
     Ok(())
 }
 
-/// 照主进程的通知退出；主进程不在了时立即收尾退出。
-async fn obey(mut commands: Commands, lifecycle: Arc<Lifecycle>) {
+/// 照主进程的通知退出，转交插件进程的输出与退出；主进程不在了时立即收尾退出。
+async fn obey(
+    mut commands: Commands,
+    lifecycle: Arc<Lifecycle>,
+    processes: Option<Arc<RuntimeProcesses>>,
+) {
     while let Some(command) = commands.next().await {
-        if let Command::Shutdown { mode, deadline_ms } = command {
-            lifecycle.exit("the desktop app asked", mode.wait(deadline_ms));
+        match command {
+            Command::Shutdown { mode, deadline_ms } => {
+                lifecycle.exit("the desktop app asked", mode.wait(deadline_ms));
+            }
+            Command::RuntimeOutput { id, data } => {
+                if let Some(processes) = &processes {
+                    processes.output(id, &data);
+                }
+            }
+            Command::RuntimeExited { id, code } => {
+                if let Some(processes) = &processes {
+                    processes.exited(id, code);
+                }
+            }
+            Command::Welcome {} | Command::Refuse {} => {}
         }
     }
     lifecycle.exit("the desktop app is gone", Duration::ZERO);

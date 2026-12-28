@@ -4,17 +4,17 @@
  * （lifeline/lifeline.ts）决定显示什么。
  */
 
-import { join, resolve } from "node:path";
 import { app, protocol } from "electron";
 import type { ErrorCategory } from "@shared/errors";
 import type { SafeModeFeature } from "@shared/ipc/lifeline";
-import { resolveBinaryPath } from "../binaries";
 import { appendHostLogs } from "../ipc/logger.ipc";
 import { reportHostFailure } from "../sentry";
 import type { HostIdleResult } from "../updater/stealth-scheduler";
+import { BundleResolver } from "./bundle";
 import { EngineProcess, reapEngine, SHELL_API_VERSION, type EngineEvent, type EngineExit, type ShutdownMode } from "./engine-process";
 import { EngineStarts } from "./engine-starts";
 import { readLegacyUserToken } from "./legacy-user-token";
+import { parseRuntimeStart, RuntimeProcesses } from "./runtime-processes";
 import { APP_SCHEME, forwardWebRequest, isRustClientPath, isWebDocumentPath, rustPluginWebHost, rustWebHost, serveWebDocument } from "./web-app";
 
 /** 拉起到打招呼：可执行文件第一次运行时系统可能要先检查它。 */
@@ -65,16 +65,6 @@ export function formatExitCode(code: number | null): string {
 }
 
 /**
- * 页面启动壳（packages/client/shell）的 dist 目录：打包后在 Resources/host-runtime/client-shell（见 scripts/package/prepare-host-runtime.mjs），
- * 开发时优先读取下游发行版通过 `ELECTRON_DEV_CLIENT_SHELL_DIR` 传入的目录，缺省直接用当前仓 workspace 里的。
- */
-function shellDir(): string {
-  if (app.isPackaged) return join(process.resourcesPath, "host-runtime", "client-shell");
-  const override = process.env.ELECTRON_DEV_CLIENT_SHELL_DIR?.trim();
-  return override ? resolve(override) : resolve(__dirname, "../../packages/client/shell/dist");
-}
-
-/**
  * 引擎的环境就是主进程的：它按自己的安装位置找应用的其余部分、自己读登录 shell 的环境（crates/host 的 install.rs、
  * shell_env.rs）。只有一项它算不出来：以 `--user-data-dir` 隔离（开发版、走查）时的 userData。
  */
@@ -97,6 +87,8 @@ export interface HostManagerOptions {
 /** 一次启动，到引擎退出为止。 */
 interface Run {
   readonly engine: EngineProcess;
+  /** 替它起的插件进程。 */
+  readonly runtimes: RuntimeProcesses;
   readonly safeMode: boolean;
   timer: NodeJS.Timeout | undefined;
   /** 走到哪一步：打过招呼、就绪、启动成功。 */
@@ -108,8 +100,7 @@ interface Run {
 }
 
 export class HostManager {
-  private readonly binary = resolveBinaryPath("ftai-rust-host");
-  private readonly shellDir = shellDir();
+  private readonly bundle = BundleResolver.resolveActiveBundle();
   private readonly starts = new EngineStarts();
   private run: Run | undefined;
   /** 宿主协议的地址；未就绪时为 undefined。 */
@@ -138,20 +129,26 @@ export class HostManager {
     clearTimeout(this.restartTimer);
     const safeMode = this.starts.safeMode;
     this.options.onStatus({ kind: "starting" });
+    const runtimes = new RuntimeProcesses({
+      runtimeDir: this.bundle.firstPartyTsDir,
+      onOutput: (id, data) => { engine.runtimeOutput(id, data); },
+      onExit: (id, code) => { engine.runtimeExited(id, code); },
+    });
     const engine = new EngineProcess({
-      binary: this.binary,
+      binary: this.bundle.hostBinary,
       args: ["--managed", ...(safeMode ? ["--safe-mode"] : []), ...(takeover ? ["--takeover"] : [])],
       env: engineEnvironment(),
       onEvent: (event) => { this.receive(run, event); },
       onExit: (exit) => { this.exited(run, exit); },
       // 引擎装上日志之后自己写，这里只有它来不及记的
       onStderr: (line) => { appendHostLogs([{ ts: Date.now(), level: "warn", name: "stderr", message: line }]); },
-      answer: async (method) => {
+      answer: async (method, params) => {
+        if (method === "runtime.start") return runtimes.start(parseRuntimeStart(params));
         if (method === "legacy.userToken") return readLegacyUserToken();
         throw new Error(`unknown method ${method}`);
       },
     });
-    const run: Run = { engine, safeMode, timer: undefined, phase: "launched", declined: false, failure: undefined };
+    const run: Run = { engine, runtimes, safeMode, timer: undefined, phase: "launched", declined: false, failure: undefined };
     this.run = run;
     this.limit(run, HELLO_TIMEOUT_MS);
   }
@@ -216,6 +213,9 @@ export class HostManager {
       case "stopRequested":
         this.options.onStopRequested();
         return;
+      case "runtimeStop":
+        run.runtimes.stop(event.id);
+        return;
       case "fatal":
         run.failure = { message: event.message, diagnostic: event.diagnostic };
     }
@@ -250,8 +250,8 @@ export class HostManager {
     this.options.onEngine(null);
     // 引擎正常退出时自己收拾过了。被强行结束、崩溃的，它起的进程还在
     const clean = exit.code === 0;
-    const leftovers = clean || exit.spawnError ? Promise.resolve() : reapEngine(this.binary, engineEnvironment());
-    void leftovers.then(() => {
+    const reaped = clean || exit.spawnError ? Promise.resolve() : reapEngine(this.bundle.hostBinary, engineEnvironment());
+    void Promise.all([reaped, run.runtimes.windDown()]).then(() => {
       if (this.stopped) {
         this.stopped();
         return;
@@ -417,7 +417,7 @@ export class HostManager {
    */
   private async handleAppRequest(request: Request): Promise<Response> {
     const pathname = new URL(request.url).pathname;
-    if (isWebDocumentPath(pathname)) return serveWebDocument(request, this.shellDir);
+    if (isWebDocumentPath(pathname)) return serveWebDocument(request, this.bundle.uiDir);
     const endpoint = await this.rustHostEndpoint();
     return forwardWebRequest(request, isRustClientPath(pathname) ? rustWebHost(endpoint) : rustPluginWebHost(endpoint));
   }

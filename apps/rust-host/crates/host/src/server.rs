@@ -32,8 +32,13 @@ use axum::middleware::Next;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use ftai_plugin_host::{ClientPlugins, PluginWeb, is_loopback_host, split_authority};
+use axum::serve::ListenerExt;
+use ftai_plugin_host::runtime::{Link, split_frame};
+use ftai_plugin_host::{
+    ClientPlugins, PluginWeb, RuntimeProcesses, is_loopback_host, split_authority,
+};
 use ftai_remote::{Caller, Remote};
+use futures::stream::BoxStream;
 use futures::{SinkExt, StreamExt};
 use hyper_util::rt::TokioIo;
 use parking_lot::Mutex;
@@ -87,6 +92,8 @@ struct Shared {
     desktop: Option<Arc<str>>,
     /// 插件 HTTP 的去处；不带 TS 插件进程时为 None，插件路由一律 404。
     web: Option<Arc<PluginWeb>>,
+    /// 插件运行时进程；没有桌面端时没有，`/runtime` 答 404。
+    processes: Option<Arc<RuntimeProcesses>>,
     lifecycle: Arc<Lifecycle>,
     idle_probe: IdleProbe,
     /// 服务开始停止：不会自己结束的响应（`/client/events`、转发中的插件响应）据此收尾。
@@ -122,6 +129,7 @@ pub async fn serve(
     remote: Arc<Remote>,
     client: Arc<ClientPlugins>,
     web: Option<Arc<PluginWeb>>,
+    processes: Option<Arc<RuntimeProcesses>>,
     lifecycle: Arc<Lifecycle>,
     idle_probe: IdleProbe,
     token: String,
@@ -135,6 +143,7 @@ pub async fn serve(
         token: token.into(),
         desktop: desktop_ticket.map(Into::into),
         web,
+        processes,
         lifecycle,
         idle_probe,
         closing: closing.clone(),
@@ -142,6 +151,7 @@ pub async fn serve(
     };
     let app = Router::new()
         .route("/ws", get(upgrade))
+        .route("/runtime", get(upgrade_runtime))
         .route("/health", get(health))
         .route("/health/idle", get(health_idle))
         .route("/stop", post(request_stop))
@@ -154,12 +164,17 @@ pub async fn serve(
         .with_state(shared);
     // 优雅停止要等在途的响应结束：长连接的响应不随信号收尾的话，这里永远不返回，宿主退不出去，
     // 只能等主进程超时后被 SIGTERM 结束。升级后的 WebSocket 已脱离 HTTP 连接，不在等待之列
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async move {
-            shutdown.await;
-            closing.cancel();
-        })
-        .await?;
+    axum::serve(
+        listener.tap_io(|stream| {
+            let _ = stream.set_nodelay(true);
+        }),
+        app,
+    )
+    .with_graceful_shutdown(async move {
+        shutdown.await;
+        closing.cancel();
+    })
+    .await?;
     Ok(())
 }
 
@@ -203,6 +218,26 @@ async fn upgrade(
         false => Caller::Local,
     };
     Ok(upgrade.on_upgrade(move |socket| connection(socket, shared.remote, caller)))
+}
+
+/// 插件运行时进程连上来（`ftai_plugin_host::runtime`）：身份由第一帧的票据定，不看登记里的令牌。票据之外再挡一层：带 Origin 的
+/// 是网页，一律不收。帧的大小不设上限，插件协议的消息可以带整个会话的事件。
+async fn upgrade_runtime(
+    State(shared): State<Shared>,
+    headers: HeaderMap,
+    upgrade: WebSocketUpgrade,
+) -> Result<Response, StatusCode> {
+    let processes = shared.processes.ok_or(StatusCode::NOT_FOUND)?;
+    if headers.contains_key(header::ORIGIN) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    Ok(upgrade
+        .max_message_size(usize::MAX)
+        .max_frame_size(usize::MAX)
+        .on_upgrade(move |socket| async move {
+            let (incoming, outgoing) = frames(socket, split_frame);
+            processes.connect(Link { incoming, outgoing }).await;
+        }))
 }
 
 /// 应用页面的来源（apps/electron/main/host/web-app.ts 的 `APP_ORIGIN`）：渲染进程从这里直连宿主协议的 WebSocket。
@@ -547,27 +582,41 @@ async fn forward(
 }
 
 async fn connection(socket: WebSocket, remote: Arc<Remote>, caller: Caller) {
-    let (mut sink, mut stream) = socket.split();
+    let (incoming, outgoing) = frames(socket, |message| vec![message]);
+    ftai_remote::serve(remote, caller, incoming, outgoing).await;
+}
+
+/// 一条连接上收到的文本帧（对端关闭或出错时结束）与发出去的去处；去处全部丢掉时，发完已交出的再关闭连接。`split` 把一条消息拆成
+/// 对端收得下的几帧。
+fn frames(
+    socket: WebSocket,
+    split: fn(String) -> Vec<String>,
+) -> (BoxStream<'static, String>, mpsc::UnboundedSender<String>) {
+    let (mut sink, stream) = socket.split();
     let (outgoing, mut to_send) = mpsc::unbounded_channel::<String>();
-    let writer = tokio::spawn(async move {
-        while let Some(frame) = to_send.recv().await {
-            if sink.send(Message::Text(frame.into())).await.is_err() {
-                break;
+    tokio::spawn(async move {
+        while let Some(message) = to_send.recv().await {
+            for frame in split(message) {
+                if sink.send(Message::Text(frame.into())).await.is_err() {
+                    return;
+                }
             }
         }
+        let _ = sink.close().await;
     });
-    // 只收文本帧；关闭帧或出错时结束，serve_connection 随之中止这条连接上的全部调用
-    let incoming = futures::stream::poll_fn(move |cx| {
-        loop {
-            return match futures::ready!(stream.poll_next_unpin(cx)) {
-                Some(Ok(Message::Text(text))) => std::task::Poll::Ready(Some(text.to_string())),
-                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => std::task::Poll::Ready(None),
-                Some(Ok(_)) => continue,
-            };
-        }
-    });
-    ftai_remote::serve(remote, caller, Box::pin(incoming), outgoing).await;
-    writer.abort();
+    let incoming = stream
+        .take_while(|message| {
+            std::future::ready(
+                matches!(message, Ok(message) if !matches!(message, Message::Close(_))),
+            )
+        })
+        .filter_map(|message| {
+            std::future::ready(match message {
+                Ok(Message::Text(text)) => Some(text.to_string()),
+                _ => None,
+            })
+        });
+    (incoming.boxed(), outgoing)
 }
 
 #[cfg(test)]
@@ -622,6 +671,7 @@ mod tests {
             Arc::new(Remote::default()),
             client.clone(),
             None,
+            None,
             Arc::new(Lifecycle::new(true)),
             Arc::new(|| IdleSnapshot::from_counts(0, 0, 0, false)),
             TOKEN.into(),
@@ -670,6 +720,7 @@ mod tests {
             listener,
             Arc::new(Remote::default()),
             client,
+            None,
             None,
             Arc::new(Lifecycle::new(true)),
             Arc::new(|| IdleSnapshot::from_counts(1, 2, 0, true)),
@@ -744,6 +795,7 @@ mod tests {
             Arc::new(Remote::default()),
             client,
             None,
+            None,
             Arc::new(Lifecycle::new(true)),
             Arc::new(|| IdleSnapshot::from_counts(0, 0, 0, false)),
             TOKEN.into(),
@@ -815,6 +867,7 @@ mod tests {
             Arc::new(Remote::default()),
             client,
             Some(web.clone()),
+            None,
             Arc::new(Lifecycle::new(true)),
             Arc::new(|| IdleSnapshot::from_counts(0, 0, 0, false)),
             TOKEN.into(),

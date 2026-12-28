@@ -13,7 +13,7 @@
 | `packages/client/shell/` | 主进程入口页只引用启动壳 `@ftai/client-shell`。按宿主启动图在根上下文加载和激活界面插件，把 `#root` 交给 `uiRenderer`，开发时按依赖热替换 |
 | `packages/client/app/`、`packages/client/react/` | 0.14 起使用 React。`@ftai/client-app` 的 `src/client/` 是渲染进程。`@ftai/client-react` 提供唯一的 React/ReactDOM 18.3.1 运行时及 JSX 等五个模块，插件不得另带一份 |
 | `packages/shared/`、`packages/market-data/` | 前者供主进程、渲染进程和浏览器扩展共享契约与纯逻辑，不是 workspace 包。后者是行情卡片与自选共用的浏览器纯库 `@ftai/market-data` |
-| `packages/plugin-runtime/` | Rust 宿主以 Electron 的 Node 模式启动 `@ftai/plugin-runtime`，加载 TS 插件宿主侧。随应用分发的一方 TS 插件和应用的两行均为其依赖 |
+| `packages/plugin-runtime/` | 主进程替 Rust 宿主以 `utilityProcess` 启动 `@ftai/plugin-runtime`（入口 `main.ts`，安装插件的 pnpm 是 `pnpm.ts`），加载 TS 插件宿主侧。随应用分发的一方 TS 插件和应用的两行均为其依赖 |
 | `packages/plugin-sdk/`、`packages/plugin-host-api/`、`packages/plugin-sdk-internal/` | 分别提供插件开发接口、宿主服务契约和一方插件专用接口。包结构与 SDK 约束见[插件接入](plugins.md) |
 
 ## 宿主连接

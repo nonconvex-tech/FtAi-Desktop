@@ -2,7 +2,7 @@
 //!
 //! 插件注册的路由由 TS 插件进程里的一台 `node:http` 分派（packages/plugin-runtime/src/web-server.ts），它只听本机回环上的
 //! 随机端口。对外只有宿主协议的那个端口：宿主协议之外的路径由 `crates/host` 的服务转发到这里记下的去处（[`Upstream`]），
-//! 插件看到的 `ctx.webServer.port` 就是对外的端口（拉起插件进程时经 `FTAI_WEB_PORT` 交给它）。
+//! 插件看到的 `ctx.webServer.port` 就是对外的端口（随 `welcome` 交给用户插件的进程，crate::worker）。
 //!
 //! 插件进程起来、开始监听后报 `web.listening`（端口与暗号），进程退出时清空，转发在重启期间答 503。暗号是插件进程每次启动
 //! 随机生成的：内部端口在本机上谁都连得到，没有暗号的请求插件进程一律拒绝，绕不过宿主这一层的处理。

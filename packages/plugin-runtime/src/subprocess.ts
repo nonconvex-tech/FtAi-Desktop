@@ -30,8 +30,8 @@ const ALIVE_POLL_MS = 15
 
 /** 带凭据的名字不交给子进程（同 0.12、同宿主的 shell）。 */
 const SENSITIVE_ENV = /KEY|PASSWORD|SECRET|TOKEN/i
-/** 宿主自己的变量（`FTAI_*`、旧名 `DSH_*`）不漏给子进程；`ELECTRON_RUN_AS_NODE` 是拉起插件进程用的，漏下去子进程里的 Electron 应用就不是应用了。 */
-const HOST_ENV = /^(FTAI_|DSH_|ELECTRON_RUN_AS_NODE$)/i
+/** 宿主自己的变量（`FTAI_*`、旧名 `DSH_*`）不漏给子进程。 */
+const HOST_ENV = /^(FTAI_|DSH_)/i
 
 /** 清洗过的环境加上调用方给的。Windows 的变量名不分大小写，调用方的要顶掉同名的。 */
 function childEnv(extra?: Readonly<NodeJS.ProcessEnv>): NodeJS.ProcessEnv {

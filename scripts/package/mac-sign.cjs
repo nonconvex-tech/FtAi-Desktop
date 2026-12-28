@@ -2,8 +2,9 @@
  * electron-builder 的 mac.sign（electron-builder.yml）：照它默认的做法用 @electron/osx-sign 签整个 App，只给
  * `Helper (Plugin).app` 换一份 entitlements（resources/entitlements.mac.plugin.plist，关掉库校验）。
  *
- * 为什么单给它：TS 插件运行时由这个 Helper 以 Node 方式运行（Rust 宿主按安装说明里的 pluginNode 拉起，scripts/lib/host-install.mjs），用户装的第三方插件
- * 里按平台预编译的原生模块不是我们团队签的，开着 Hardened Runtime 的库校验加载不了；electron-builder 只分主程序与其余
+ * 为什么单给它：用户装的插件跑在主进程起的 `utilityProcess` 里（apps/electron/main/host/runtime-processes.ts），带着
+ * `allowLoadingUnsignedLibraries` 时 Electron 用的就是这个 Helper。它们按平台预编译的原生模块不是我们团队签的，开着 Hardened Runtime
+ * 的库校验加载不了。一方插件的进程用普通 Helper，照常校验。electron-builder 只分主程序与其余
  * （entitlementsInherit）两类，没法单配一个 Helper。主程序与其余 Helper 照旧。签完之后 electron-builder 照常公证。
  */
 const { join } = require("node:path");

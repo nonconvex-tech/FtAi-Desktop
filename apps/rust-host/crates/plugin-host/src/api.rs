@@ -443,10 +443,10 @@ impl SessionsApi for Sessions {
 
     fn enter(
         &self,
-        _caller: &Caller,
+        caller: &Caller,
         session: PreparedSession,
     ) -> BoxFuture<'static, anyhow::Result<()>> {
-        let entered = self.0.enter_session(&session);
+        let entered = self.0.enter_session(&session, caller.process);
         async move { entered }.boxed()
     }
 
@@ -468,10 +468,10 @@ impl SessionsApi for Sessions {
 
     fn release(
         &self,
-        _caller: &Caller,
+        caller: &Caller,
         session_id: String,
     ) -> BoxFuture<'static, anyhow::Result<()>> {
-        self.0.release_session(&session_id);
+        self.0.release_session(&session_id, caller.process);
         async { Ok(()) }.boxed()
     }
 
@@ -483,7 +483,7 @@ impl SessionsApi for Sessions {
         child_session_id: Option<String>,
     ) -> BoxFuture<'static, anyhow::Result<AgentRef>> {
         let engine = self.0.clone();
-        let app = caller.app.clone();
+        let (app, process) = (caller.app.clone(), caller.process);
         async move {
             if let Some(child) = &child_session_id {
                 // 校验 id 没人用；工作目录照抄来源，这里不校验
@@ -512,7 +512,7 @@ impl SessionsApi for Sessions {
                     engine.append_plugin_record(&session.id, APP_RECORD, app.record())?;
                 }
             }
-            engine.hold_session(&session.id);
+            engine.hold_session(&session.id, process);
             Ok(session.agent_ref())
         }
         .boxed()
@@ -1934,6 +1934,7 @@ mod tests {
                 first_party: false,
                 app: None,
                 capabilities: ftai_ext::Capabilities::ALL,
+                process: 1,
             },
             callback,
             stream: Arc::new(|_| futures::stream::empty().boxed()),
@@ -1968,6 +1969,7 @@ mod tests {
                 first_party: true,
                 app: None,
                 capabilities: ftai_ext::Capabilities::ALL,
+                process: 1,
             },
             callback,
             stream: Arc::new(|_| futures::stream::empty().boxed()),

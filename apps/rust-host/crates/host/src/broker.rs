@@ -20,6 +20,9 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use ftai_plugin_host::runtime::{RuntimeSpawner, Spawn};
+use futures::FutureExt;
+use futures::future::BoxFuture;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -29,7 +32,7 @@ use crate::safe_mode::Feature;
 
 /// 本通道与页面取宿主地址的约定，主进程只跟同一版的宿主一起工作（engine-process.ts 的 `SHELL_API_VERSION`）。改了消息的形状或
 /// 顺序就加一。
-pub const SHELL_API_VERSION: u32 = 1;
+pub const SHELL_API_VERSION: u32 = 2;
 /// 宿主协议（`crates/remote`）的版本。
 pub const ENGINE_PROTOCOL_VERSION: u32 = 1;
 /// 数据目录的格式版本。
@@ -77,6 +80,8 @@ pub enum Event<'a> {
     Started,
     /// 有人请宿主退出（`--stop`、确认改用另一份安装）。宿主跟着主进程，由主进程退出整个应用。
     StopRequested,
+    /// 立即强行结束一个插件运行时进程（`runtime.start` 起的）；已经退出的不用管。
+    RuntimeStop { id: u64 },
     /// 启动失败，宿主随即退出。
     Fatal {
         message: &'a str,
@@ -101,6 +106,16 @@ pub enum Command {
         /// `graceful` 时最多等在跑的轮次多久。
         #[serde(default)]
         deadline_ms: u64,
+    },
+    /// 一个插件运行时进程写到标准输出、标准错误的一段，base64。
+    RuntimeOutput {
+        id: u64,
+        data: String,
+    },
+    /// 一个插件运行时进程退出了，它的输出都已经转来。
+    RuntimeExited {
+        id: u64,
+        code: i32,
     },
 }
 
@@ -240,6 +255,27 @@ pub async fn request(method: &str, params: Value) -> anyhow::Result<Value> {
     }
 }
 
+/// 起插件运行时进程的一方：桌面端主进程。
+pub struct DesktopApp;
+
+impl RuntimeSpawner for DesktopApp {
+    fn start(&self, spawn: Spawn) -> BoxFuture<'static, anyhow::Result<u32>> {
+        async move {
+            let started = request("runtime.start", serde_json::to_value(&spawn)?).await?;
+            started
+                .get("pid")
+                .and_then(Value::as_u64)
+                .and_then(|pid| u32::try_from(pid).ok())
+                .ok_or_else(|| anyhow::anyhow!("runtime.start did not answer with a pid"))
+        }
+        .boxed()
+    }
+
+    fn stop(&self, id: u64) {
+        emit(&Event::RuntimeStop { id });
+    }
+}
+
 /// 读到结尾或读到不成形的帧为止。之后等应答的请求全部失败，[`Commands`] 随之读到结尾。
 fn read(input: File, commands: mpsc::UnboundedSender<Command>) {
     let mut input = BufReader::new(input);
@@ -342,6 +378,21 @@ mod tests {
                 mode: ShutdownMode::Abort,
                 deadline_ms: 0
             }
+        );
+        assert_eq!(
+            command(r#"{"event":"runtimeOutput","params":{"id":2,"data":"aGk="}}"#),
+            Command::RuntimeOutput {
+                id: 2,
+                data: "aGk=".into()
+            }
+        );
+        assert_eq!(
+            command(r#"{"event":"runtimeExited","params":{"id":2,"code":-1}}"#),
+            Command::RuntimeExited { id: 2, code: -1 }
+        );
+        assert_eq!(
+            serde_json::to_value(Event::RuntimeStop { id: 2 }).unwrap(),
+            json!({ "event": "runtimeStop", "params": { "id": 2 } })
         );
     }
 

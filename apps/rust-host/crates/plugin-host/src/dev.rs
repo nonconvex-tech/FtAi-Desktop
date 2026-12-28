@@ -33,6 +33,8 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use ftai_plugin_packages::RunPnpm;
+
 use crate::packages::{Managed, Packages, PackagesConfig, install_error, reserved_name_error};
 use crate::{LoadFailure, TsPlugin, TsPlugins};
 
@@ -93,7 +95,7 @@ impl DevPlugins {
     /// `config` 是用户插件目录的配置，换成数据目录下的 [`DIR`]；`reserved` 是一方插件的名字。
     pub(crate) fn new(
         data_home: &Path,
-        node: &str,
+        pnpm: RunPnpm,
         config: &PackagesConfig,
         reserved: HashSet<String>,
     ) -> anyhow::Result<DevPlugins> {
@@ -105,7 +107,7 @@ impl DevPlugins {
             ..config.clone()
         };
         Ok(DevPlugins {
-            packages: Packages::profile(node, &config, reserved, &registry)?,
+            packages: Packages::profile(pnpm, &config, reserved, &registry)?,
             consent: Consent::default(),
             listed: Mutex::default(),
             loaded: Mutex::default(),
@@ -530,14 +532,14 @@ async fn install(
         return failed(&error.message, &error.code);
     }
     dev.release();
-    let before = service.generation();
+    let before = service.third.generation();
     if let Err(error) = service.reload().await {
         // 新进程没起来，多半是这个插件让它激活不了：等隔离之后的下一代起来，再照实回报（隔离原因在失败里）
         tracing::warn!(
             plugin = name,
             "plugin process did not restart after installing a plugin under development: {error:#}"
         );
-        let _ = tokio::time::timeout(RECOVER_WAIT, service.activated(before + 2)).await;
+        let _ = tokio::time::timeout(RECOVER_WAIT, service.third.activated(before + 2)).await;
     }
     ToolResult::ok(report(service, name).to_string())
 }
@@ -579,7 +581,7 @@ async fn status(dev: &DevPlugins, managed: &Managed, args: &Value) -> ToolResult
         .collect();
     let result = json!({
         "plugins": plugins,
-        "recentLog": service.recent_log(STATUS_LOG_LINES),
+        "recentLog": service.third.recent_log(STATUS_LOG_LINES),
     });
     ToolResult::ok(result.to_string())
 }
@@ -690,7 +692,7 @@ pub(crate) fn register_tools(
     Ok(())
 }
 
-/// 插件进程 stderr 最近的行（[`TsPlugins::recent_log`]）留多少。
+/// 插件进程 stderr 最近的行（[`crate::worker::Worker::recent_log`]）留多少。
 pub(crate) const RECENT_LOG_CAPACITY: usize = 200;
 
 /// 记下一行插件进程的 stderr，超出容量时丢掉最早的。

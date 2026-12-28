@@ -1284,6 +1284,14 @@ pub fn new_session_id() -> String {
     format!("session-{}", uuid::Uuid::new_v4())
 }
 
+/// 插件拿着的一个 agent。
+pub(crate) struct HeldAgent {
+    /// 持有它的 agent（顶层为 None）：第一次拿着它时定下。
+    pub(crate) parent: Option<String>,
+    /// 拿着它的插件进程（`ftai_ext::Caller::process`），至少一个。
+    pub(crate) processes: HashSet<u64>,
+}
+
 /// 宿主上的会话与它们的依赖。
 pub struct Engine {
     /// Agent 核心插件的上下文：分发扩展点、起会话的后台任务。
@@ -1319,12 +1327,13 @@ pub struct Engine {
     command_seq: AtomicU64,
     /// 本进程里常驻的子 agent（0.12 的 `subagent` 的 SubagentManager.resident），见 crate::subagent。
     pub(crate) subagents: Mutex<crate::subagent::Residents>,
-    /// 插件经 `agents.create`、`resume` 拿着的 agent → 持有它的 agent（顶层为 None），见 crate::driving。拿着的不按空闲卸下。
-    pub(crate) plugin_agents: Mutex<HashMap<String, Option<String>>>,
-    /// 插件给拿着的 agent 的命令加的环境变量（`agents.create`、`resume` 的 `env`），随持有一起撤掉，见 [`Engine::command_env_of`]。
-    command_env: Mutex<HashMap<String, Arc<AgentCommandEnv>>>,
-    /// 插件经 `sessions.enter`、`fork` 拿着的会话：不按空闲卸下，见 [`Engine::release_session`]。
-    plugin_sessions: Mutex<HashSet<String>>,
+    /// 插件经 `agents.create`、`resume` 拿着的 agent，见 crate::driving。拿着的不按空闲卸下。
+    pub(crate) plugin_agents: Mutex<HashMap<String, HeldAgent>>,
+    /// 插件给拿着的 agent 的命令加的环境变量（`agents.create`、`resume` 的 `env`）与给它的插件进程，随那个进程的持有一起撤掉，
+    /// 见 [`Engine::command_env_of`]。
+    command_env: Mutex<HashMap<String, (u64, Arc<AgentCommandEnv>)>>,
+    /// 插件经 `sessions.enter`、`fork` 拿着的会话与拿着它的插件进程：不按空闲卸下，见 [`Engine::release_session`]。
+    plugin_sessions: Mutex<HashMap<String, HashSet<u64>>>,
     /// 插件登记的消息投影（crate::projection）。
     pub(crate) projections: Arc<MessageProjections>,
     /// Agent 预设：名册、默认预设与内存里每个会话用的预设（crate::presets）。
@@ -1410,7 +1419,7 @@ impl Engine {
             subagents: Mutex::new(crate::subagent::Residents::default()),
             plugin_agents: Mutex::new(HashMap::new()),
             command_env: Mutex::new(HashMap::new()),
-            plugin_sessions: Mutex::new(HashSet::new()),
+            plugin_sessions: Mutex::new(HashMap::new()),
             projections: Arc::default(),
             presets: Arc::new(crate::presets::Presets::new(data_home)),
             live: Mutex::new(HashMap::new()),
@@ -1632,34 +1641,35 @@ impl Engine {
         self.plugin_agents.lock().contains_key(id)
     }
 
-    /// 插件进程退出：持有者都没了，插件拿着的 agent 回到普通的空闲卸下，插件给它们的环境变量随之撤掉。
-    pub fn release_plugin_agents(&self) {
-        self.plugin_agents.lock().clear();
-        self.plugin_sessions.lock().clear();
-        self.command_env.lock().clear();
-    }
-
-    /// 放开一部分插件拿着的 agent 与会话（外部应用的应用进程退出时，它建的、续上的那些）：同 [`Engine::release_plugin_agents`]，
-    /// 别的进程拿着的不动。
-    pub fn release_plugin_agents_of(&self, ids: &[String]) {
-        let mut agents = self.plugin_agents.lock();
-        let mut sessions = self.plugin_sessions.lock();
-        let mut env = self.command_env.lock();
-        for id in ids {
-            agents.remove(id);
-            sessions.remove(id);
-            env.remove(id);
-        }
+    /// 一个插件进程（`ftai_ext::Caller::process`）退出：放开它拿着的 agent 与会话，撤掉它给的环境变量；没有别的进程拿着的
+    /// 回到普通的空闲卸下。
+    pub fn release_plugin_process(&self, process: u64) {
+        self.plugin_agents.lock().retain(|_, held| {
+            held.processes.remove(&process);
+            !held.processes.is_empty()
+        });
+        self.plugin_sessions.lock().retain(|_, processes| {
+            processes.remove(&process);
+            !processes.is_empty()
+        });
+        self.command_env
+            .lock()
+            .retain(|_, (owner, _)| *owner != process);
     }
 
     /// 插件给这个 agent 的命令加的环境变量（[`AgentCommandEnv`]）：换掉之前给的。
-    pub(crate) fn set_command_env(&self, id: &str, env: AgentCommandEnv) {
-        self.command_env.lock().insert(id.to_owned(), Arc::new(env));
+    pub(crate) fn set_command_env(&self, id: &str, process: u64, env: AgentCommandEnv) {
+        self.command_env
+            .lock()
+            .insert(id.to_owned(), (process, Arc::new(env)));
     }
 
-    /// 插件放手这个 agent：它给的环境变量撤掉。
-    pub(crate) fn clear_command_env(&self, id: &str) {
-        self.command_env.lock().remove(id);
+    /// 这个插件进程放手这个 agent：它给的环境变量撤掉。
+    pub(crate) fn clear_command_env(&self, id: &str, process: u64) {
+        let mut env = self.command_env.lock();
+        if env.get(id).is_some_and(|(owner, _)| *owner == process) {
+            env.remove(id);
+        }
     }
 
     /// 模型在这个会话里跑的命令要加的、插件给的环境变量：这个会话自己的，没有时沿 `parentSession` 往上找（子 agent 的命令
@@ -1669,7 +1679,7 @@ impl Engine {
         const ANCESTRY_LIMIT: usize = 32;
         let mut current = id.to_owned();
         for _ in 0..ANCESTRY_LIMIT {
-            if let Some(env) = self.command_env.lock().get(&current) {
+            if let Some((_, env)) = self.command_env.lock().get(&current) {
                 return Some(env.clone());
             }
             current = self.live(&current)?.header().parent_session?;
@@ -1704,14 +1714,14 @@ impl Engine {
         })
     }
 
-    /// 把校验过的会话放进内存（0.12 的 `sessions.enter`）：分发任务发 `session/created`。还没落盘，第一次写时才写下；不发
-    /// `agent/created`，第一次被驱动时以 startup 发。`prepare` 之后可能有别的会话占了这个 id，再核对一次。
-    pub fn enter_session(&self, prepared: &PreparedSession) -> anyhow::Result<()> {
+    /// 把校验过的会话放进内存（0.12 的 `sessions.enter`），由插件进程 `process` 拿着：分发任务发 `session/created`。还没落盘，
+    /// 第一次写时才写下；不发 `agent/created`，第一次被驱动时以 startup 发。`prepare` 之后可能有别的会话占了这个 id，再核对一次。
+    pub fn enter_session(&self, prepared: &PreparedSession, process: u64) -> anyhow::Result<()> {
         self.ensure_new_session(&prepared.id)?;
         let header = Header::new(&prepared.id, prepared.created_at, Some(&prepared.cwd));
         let session = self.insert(header, Vec::new(), true);
         session.state.lock().startup = true;
-        self.hold_session(&prepared.id);
+        self.hold_session(&prepared.id, process);
         Ok(())
     }
 
@@ -1724,14 +1734,27 @@ impl Engine {
         Ok(())
     }
 
-    /// 插件拿着这个会话：不按空闲卸下。
-    pub fn hold_session(&self, id: &str) {
-        self.plugin_sessions.lock().insert(id.to_owned());
+    /// 插件进程 `process` 拿着这个会话：不按空闲卸下。
+    pub fn hold_session(&self, id: &str, process: u64) {
+        self.plugin_sessions
+            .lock()
+            .entry(id.to_owned())
+            .or_default()
+            .insert(process);
     }
 
-    /// 放开插件拿着的会话：下一次核对时卸下，有人在用时那一次核对会留下它。
-    pub fn release_session(&self, id: &str) {
-        self.plugin_sessions.lock().remove(id);
+    /// 插件进程 `process` 放开它拿着的会话：没有别的进程拿着时下一次核对就卸下，有人在用时那一次核对会留下它。
+    pub fn release_session(&self, id: &str, process: u64) {
+        {
+            let mut sessions = self.plugin_sessions.lock();
+            if let Some(processes) = sessions.get_mut(id) {
+                processes.remove(&process);
+                if !processes.is_empty() {
+                    return;
+                }
+                sessions.remove(id);
+            }
+        }
         if let Some(session) = self.live(id) {
             session.expire_idle();
         }
@@ -2651,7 +2674,7 @@ impl Engine {
                 .is_some_and(|goals| goals.armed(id))
             || self.subagents.lock().holds(id)
             || self.plugin_agents.lock().contains_key(id)
-            || self.plugin_sessions.lock().contains(id)
+            || self.plugin_sessions.lock().contains_key(id)
     }
 
     /// 本进程里活着的顶层会话的运行状态：是否在运行、最后一个 `turn/start` 的 seq（没有时 -1）。界面据此发现不是它

@@ -21,6 +21,7 @@ const CALLER: fn() -> Caller = || Caller {
     first_party: false,
     app: None,
     capabilities: ftai_ext::Capabilities::ALL,
+    process: 1,
 };
 
 fn fetcher() -> Arc<HttpFetcher> {

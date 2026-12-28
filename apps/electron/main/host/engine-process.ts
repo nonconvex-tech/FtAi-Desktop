@@ -12,7 +12,7 @@ import { createInterface } from "node:readline";
 import type { SafeModeFeature } from "@shared/ipc/lifeline";
 
 /** 与引擎之间的约定的版本，只跟同一版的引擎一起工作（broker.rs 的 `SHELL_API_VERSION`）。 */
-export const SHELL_API_VERSION = 1;
+export const SHELL_API_VERSION = 2;
 
 /** 引擎发来的通知。 */
 export type EngineEvent =
@@ -29,6 +29,8 @@ export type EngineEvent =
   | { event: "started" }
   /** 有人请引擎退出（命令行的停止、另一份安装确认接管）：引擎跟着应用，由主进程退出整个应用。 */
   | { event: "stopRequested" }
+  /** 立即结束一个插件进程（runtime-processes.ts）。 */
+  | { event: "runtimeStop"; id: number }
   | { event: "fatal"; message: string; diagnostic: string };
 
 export type EngineFrame = { kind: "event"; event: EngineEvent } | { kind: "request"; id: number; method: string; params: unknown };
@@ -101,6 +103,8 @@ function readEvent(name: unknown, params: Record<string, unknown>): EngineEvent 
     case "started":
     case "stopRequested":
       return { event: name };
+    case "runtimeStop":
+      return typeof params.id === "number" ? { event: name, id: params.id } : undefined;
     case "fatal":
       return { event: name, message: text("message") ?? "", diagnostic: text("diagnostic") ?? "" };
     default:
@@ -150,6 +154,15 @@ export class EngineProcess {
   /** 请引擎收尾退出。`graceful` 先等在跑的对话最多 `deadlineMs`，`abort` 立即中止它们。 */
   shutdown(mode: ShutdownMode, deadlineMs = 0): void {
     this.send({ event: "shutdown", params: { mode, deadlineMs } });
+  }
+
+  /** 一个插件进程写出的一段。 */
+  runtimeOutput(id: number, data: Buffer): void {
+    this.send({ event: "runtimeOutput", params: { id, data: data.toString("base64") } });
+  }
+
+  runtimeExited(id: number, code: number): void {
+    this.send({ event: "runtimeExited", params: { id, code } });
   }
 
   /** 立即强行结束。它起的进程由 {@link reapEngine} 收拾。 */

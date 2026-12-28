@@ -11,7 +11,7 @@ const { join } = require("node:path");
 
 exports.default = async function afterPack(context) {
   const source = join(context.packager.projectDir, "dist-host-runtime");
-  if (!existsSync(join(source, "plugin-runtime", "lib", "runner.js"))) {
+  if (!existsSync(join(source, "plugin-runtime", "lib", "main.js"))) {
     throw new Error("after-pack: dist-host-runtime is missing; run `pnpm prepare:host-runtime` first");
   }
   const resources = context.electronPlatformName === "darwin"

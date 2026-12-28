@@ -405,9 +405,9 @@ pub fn provide_capability_availability(
     Ok(())
 }
 
-/// TS 插件进程：安装里有插件运行时目录（`@ftai/plugin-runtime`）与以 Node 方式运行它的可执行文件（应用自带的 Electron）
-/// 时启用，没有安装说明的宿主没有。runner、安装插件用的 pnpm 与 node 垫片在运行时目录里的固定位置；用户安装的插件
-/// 在数据目录的 `plugins/`，源与白名单同组合包的 package-policy 行（只认 npm 官方源，不核对白名单）。
+/// TS 插件进程：安装里有插件运行时目录（`@ftai/plugin-runtime`）时启用，没有安装说明的宿主没有。进程与安装插件用的 pnpm 都由
+/// 桌面端主进程按同一个目录起（crates/plugin-host 的 `runtime`）；用户安装的插件在数据目录的 `plugins/`，源与白名单同组合包的
+/// package-policy 行（只认 npm 官方源，不核对白名单）。
 /// `FTAI_PLUGIN_REGISTRY` 换掉这个源，是本地联调固定插件源的逃生口（走查在签名构建上装本机源里的样例插件），同更新源的
 /// `FTAI_UPDATE_FEED_URL`：打包版同样生效，宿主不让登录 shell 的 rc 里的 `FTAI_*` 带进来，只有启动时给出才算。
 pub fn ts_plugins(paths: &Paths) -> anyhow::Result<Option<Value>> {
@@ -419,8 +419,7 @@ pub fn ts_plugins_with_extensions(
     extensions: &HostExtensions,
 ) -> anyhow::Result<Option<Value>> {
     let data_home = &paths.data_home;
-    let (Some(runtime), Some(node)) = (&paths.install.plugin_runtime, &paths.install.plugin_node)
-    else {
+    let Some(runtime) = &paths.install.plugin_runtime else {
         return Ok(None);
     };
     // 开发用的源（本机 npm 源）：给了时以它为准；不给时用设置页选的插件下载源（默认 npmmirror，见 plugin-host 的 registry）
@@ -430,8 +429,6 @@ pub fn ts_plugins_with_extensions(
     Ok(Some(json!({
         // 开发版定时重算界面插件的启动图：界面一半重建后页面就地换上
         "watchClient": paths.install.dev(),
-        "node": node,
-        "runner": runtime.join("lib").join("runner.js"),
         "cli": paths.install.cli,
         "bundled": bundled_ts_plugins_with_extensions(paths, extensions)?
             .into_iter()
@@ -449,8 +446,6 @@ pub fn ts_plugins_with_extensions(
             .collect::<Vec<_>>(),
         "packages": {
             "dir": data_home.join("plugins"),
-            "pnpm": runtime.join("node_modules").join("pnpm").join("bin").join("pnpm.mjs"),
-            "shims": runtime.join("bin"),
             "registry": registry,
             "profileHome": data_home,
             "appRows": APP_ROWS,

@@ -9,7 +9,7 @@
 //! 下面几个环境变量照旧生效，给测试、开发工具与隔离的走查用；打包版的桌面端只在以 `--user-data-dir` 隔离时给出第一个：
 //! - `FTAI_DESKTOP_USER_DATA`：桌面端的 userData（旧版偏好、设备标识；Windows 上日志也在里面）；
 //! - `FTAI_DESKTOP_LOG_DIR`：应用日志目录；
-//! - `FTAI_PLUGIN_RUNTIME`、`FTAI_NODE_EXECUTABLE`：TS 插件运行时与以 Node 方式运行它的可执行文件；
+//! - `FTAI_PLUGIN_RUNTIME`：TS 插件运行时；
 //! - `FTAI_APP_EXECUTABLE`、`FTAI_KEYRING_HELPER`：以 Node 方式运行钥匙串小助手的主程序与小助手脚本（Windows 上没有小助手，不用）；
 //! - `FTAI_IMPORTER`：`1` 打开、`0` 关掉旧版数据导入，没给时只有打包版导入；
 //! - `FTAI_SENTRY_ENABLED`：`1` 打开、`0` 关掉 Sentry，没给时只有发给用户的构建（打包版、命令行安装包）上报（同主进程）。
@@ -57,7 +57,6 @@ struct InstallFile {
 #[serde(rename_all = "camelCase")]
 struct InstallPaths {
     app: Option<PathBuf>,
-    plugin_node: Option<PathBuf>,
     plugin_runtime: Option<PathBuf>,
     skills: Option<PathBuf>,
     packs: Option<PathBuf>,
@@ -87,9 +86,8 @@ pub struct Install {
     /// 钥匙串小助手脚本与它加载的 `@napi-rs/keyring` 原生模块。
     pub keyring_helper: Option<PathBuf>,
     pub keyring_module: Option<PathBuf>,
-    /// TS 插件运行时目录（`@ftai/plugin-runtime`）与以 Node 方式运行它的可执行文件。
+    /// TS 插件运行时目录（`@ftai/plugin-runtime`）。
     pub plugin_runtime: Option<PathBuf>,
-    pub plugin_node: Option<PathBuf>,
     /// 应用自带的 Skill 与能力包。
     pub skills_dir: Option<PathBuf>,
     pub packs_dir: Option<PathBuf>,
@@ -162,7 +160,6 @@ impl Install {
             keyring_helper: given("FTAI_KEYRING_HELPER").or_else(|| path(paths.keyring_helper)),
             keyring_module: path(paths.keyring_module),
             plugin_runtime: given("FTAI_PLUGIN_RUNTIME").or_else(|| path(paths.plugin_runtime)),
-            plugin_node: given("FTAI_NODE_EXECUTABLE").or_else(|| path(paths.plugin_node)),
             skills_dir: path(paths.skills),
             packs_dir: path(paths.packs),
             officecli: path(paths.officecli),
@@ -356,17 +353,17 @@ mod tests {
     #[test]
     fn the_environment_overrides_the_install_file() {
         let install = resolve(
-            r#"{ "channel": "dev", "productName": "FtAi Desktop", "paths": { "pluginNode": "node" } }"#,
+            r#"{ "channel": "dev", "productName": "FtAi Desktop", "paths": { "pluginRuntime": "runtime" } }"#,
             &[
                 ("HOME", "/Users/u"),
                 ("FTAI_DESKTOP_USER_DATA", "/tmp/walk/userData"),
-                ("FTAI_NODE_EXECUTABLE", "/usr/bin/node"),
+                ("FTAI_PLUGIN_RUNTIME", "/tmp/runtime"),
             ],
         );
         assert!(install.dev());
         assert_eq!(
-            install.plugin_node.as_deref(),
-            Some(Path::new("/usr/bin/node"))
+            install.plugin_runtime.as_deref(),
+            Some(Path::new("/tmp/runtime"))
         );
         assert_eq!(
             install.preferences_file().unwrap(),

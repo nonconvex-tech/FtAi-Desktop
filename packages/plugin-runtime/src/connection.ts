@@ -1,9 +1,9 @@
 /**
- * 插件协议的 TS 一端（Rust 一端见 apps/rust-host/crates/plugin-host/src/peer.rs）：stdin/stdout 上每行一条 JSON，双向都能发请求。
+ * 插件协议的 TS 一端（Rust 一端见 apps/rust-host/crates/plugin-host/src/peer.rs）：连接上每帧一条 JSON，双向都能发请求。
  * 请求 `{id, method, params}`，应答 `{id, result}` 或 `{id, error}`，通知没有 id。两端各自编号，凭有没有 method 区分请求与应答。
  * 发出的消息按调用顺序写出：钩子里做的注册一定先于这个钩子的答复到达宿主（宿主按到达顺序就地处理）。
  */
-import { createInterface } from 'node:readline'
+import type { HostChannel } from './host-link.js'
 
 /** 对端答复的失败：错误码、说明，以及错误码的参数 `details`（宿主有时才给，如 `llm/provider-unavailable` 的原因）。 */
 export class ProtocolError extends Error {
@@ -22,8 +22,11 @@ export class Connection {
   private readonly requests = new Map<string, RequestHandler>()
   private readonly notifications = new Map<string, NotifyHandler>()
 
-  constructor(input: NodeJS.ReadableStream, private readonly output: NodeJS.WritableStream) {
-    createInterface({ input, terminal: false }).on('line', (line) => { this.receive(line) })
+  constructor(private readonly channel: Pick<HostChannel, 'send' | 'onFrame'>) {}
+
+  /** 开始处理收到的消息。各个处理函数都登记好之后再调用：宿主在连上之后马上就发，早处理的通知会没人接。 */
+  start(): void {
+    this.channel.onFrame((frame) => { this.receive(frame) })
   }
 
   onRequest(method: string, handler: RequestHandler): void {
@@ -47,13 +50,13 @@ export class Connection {
   }
 
   private write(message: unknown): void {
-    this.output.write(`${JSON.stringify(message)}\n`)
+    this.channel.send(JSON.stringify(message))
   }
 
-  private receive(line: string): void {
+  private receive(frame: string): void {
     let message: { id?: number; method?: string; params?: unknown; result?: unknown; error?: { code: string; message: string; details?: unknown } }
     try {
-      message = JSON.parse(line) as typeof message
+      message = JSON.parse(frame) as typeof message
     } catch {
       return
     }

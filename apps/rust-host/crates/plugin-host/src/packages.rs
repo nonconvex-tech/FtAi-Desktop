@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use ftai_atomic_write::{Loaded, ReadOnly, Rejected, WriteOptions, load, write_file_atomic};
 use ftai_framework::Context;
-use ftai_plugin_packages::{InstallError, Installer, Pnpm, Rechecked, VerifiedInstallItem};
+use ftai_plugin_packages::{InstallError, Installer, Rechecked, RunPnpm, VerifiedInstallItem};
 use ftai_remote::{Remote, RemoteError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -389,10 +389,6 @@ const ADOPTED_FILE: &str = "legacy-toggles-adopted.json";
 pub struct PackagesConfig {
     /// 插件目录。
     pub dir: PathBuf,
-    /// 插件运行时里的 pnpm 入口脚本（`pnpm/bin/pnpm.mjs`）。
-    pub pnpm: PathBuf,
-    /// 插件运行时里 node 垫片所在的目录。
-    pub shims: PathBuf,
     /// 开发用的 npm 源（http(s) 地址，`FTAI_PLUGIN_REGISTRY`）：给了时以它为准；不给时用设置页选的下载源
     /// （[`crate::registry`]）。
     #[serde(default)]
@@ -409,12 +405,7 @@ pub struct PackagesConfig {
 }
 
 /// 按配置管理插件目录的安装器，用随应用分发的 pnpm，从 `registry` 安装。
-fn installer(node: &str, config: &PackagesConfig, registry: &str) -> anyhow::Result<Installer> {
-    let pnpm = Pnpm {
-        node: PathBuf::from(node),
-        entry: config.pnpm.clone(),
-        shims: config.shims.clone(),
-    };
+fn installer(pnpm: RunPnpm, config: &PackagesConfig, registry: &str) -> anyhow::Result<Installer> {
     Installer::new(
         config.dir.clone(),
         pnpm,
@@ -442,7 +433,7 @@ pub(crate) struct Packages {
 
 impl Packages {
     pub(crate) fn new(
-        node: &str,
+        pnpm: RunPnpm,
         config: &PackagesConfig,
         bundled: Vec<TsPlugin>,
         unresolved: Vec<LoadFailure>,
@@ -450,7 +441,7 @@ impl Packages {
         default_disabled: &[String],
     ) -> anyhow::Result<Packages> {
         let registry = crate::registry::effective(config.registry.as_deref(), &config.dir);
-        let installer = installer(node, config, &registry)?;
+        let installer = installer(pnpm, config, &registry)?;
         let reserved = bundled
             .iter()
             .map(|plugin| plugin.name.clone())
@@ -483,12 +474,12 @@ impl Packages {
     /// 一个 profile 的插件目录（[`crate::profiles`]）：没有随应用分发的插件，也没有 0.12 的开关可采纳；直接安装的插件
     /// 可以是本地包文件。`reserved` 是一方插件的名字，同名的同样不装、不加载。`registry` 是用户插件目录实际用的源。
     pub(crate) fn profile(
-        node: &str,
+        pnpm: RunPnpm,
         config: &PackagesConfig,
         reserved: HashSet<String>,
         registry: &str,
     ) -> anyhow::Result<Packages> {
-        let installer = installer(node, config, registry)?.allow_local_tarballs();
+        let installer = installer(pnpm, config, registry)?.allow_local_tarballs();
         Ok(Packages {
             installer,
             bundled: Vec::new(),
@@ -1307,14 +1298,20 @@ mod tests {
     ) -> Packages {
         let config: PackagesConfig = serde_json::from_value(serde_json::json!({
             "dir": home.join("plugins"),
-            "pnpm": "unused",
-            "shims": "unused",
             "registry": "https://registry.npmjs.org/",
             "profileHome": home,
             "appRows": ["@ftai/client-vue", "@ftai/client-app"],
         }))
         .unwrap();
-        Packages::new("node", &config, bundled, Vec::new(), legacy_rows, &[]).unwrap()
+        Packages::new(
+            crate::runtime::pnpm(None),
+            &config,
+            bundled,
+            Vec::new(),
+            legacy_rows,
+            &[],
+        )
+        .unwrap()
     }
 
     /// 开关文件坏了：原件留底，出厂默认停用的重新停用；读不了时不动它，也存不进新的开关。
