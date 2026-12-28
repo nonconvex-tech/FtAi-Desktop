@@ -86,7 +86,7 @@ export function TranscriptFlow({ children }: { children: ReactNode }) {
 
 /** 单条行的展开区：左侧一条细轨，内容退后半层。 */
 export function TranscriptRowDetails({ children }: { children: ReactNode }) {
-  return <div data-transcript-details="" className="ml-1 flex min-w-0 flex-col gap-1.5 border-l border-code-block-border py-1.5 pl-2.5 text-xs leading-5 text-muted-foreground">{children}</div>
+  return <div data-transcript-details="" className="ml-1 flex min-w-0 flex-col gap-1.5 border-l py-1.5 pl-2.5 text-xs leading-5 text-muted-foreground">{children}</div>
 }
 
 /** 一组步骤的展开区：各步骤行依次排列，不缩进。 */

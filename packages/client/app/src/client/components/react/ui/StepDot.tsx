@@ -2,7 +2,7 @@ import { IconCheck } from '@tabler/icons-react'
 import { cn } from '@/lib/utils'
 
 const STATES = {
-  pending: 'border border-(--settings-card-divider) bg-(--settings-row-icon-bg) text-muted-foreground',
+  pending: 'border border-border-subtle bg-(--settings-row-icon-bg) text-muted-foreground',
   active: 'bg-primary text-primary-foreground',
   done: 'border border-success/30 bg-success/10 text-success',
 }

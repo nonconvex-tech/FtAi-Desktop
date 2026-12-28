@@ -77,7 +77,7 @@ function Disclosure({ summary, children }: { summary: ReactNode; children: React
 function Raw({ label, text }: { label?: string; text: string }) {
   return <div className="space-y-1">
     {label && <p className="text-xs text-muted-foreground">{label}</p>}
-    <pre className="whitespace-pre-wrap break-all rounded-md border border-code-block-border bg-code-block px-2.5 py-2 font-mono text-xs leading-4">{text}</pre>
+    <pre className="whitespace-pre-wrap break-all rounded-md border bg-code-block px-2.5 py-2 font-mono text-xs leading-4">{text}</pre>
   </div>
 }
 

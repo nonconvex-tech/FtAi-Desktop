@@ -1,9 +1,9 @@
 import { forwardRef, type ComponentPropsWithoutRef } from 'react'
 import { cn } from '@/lib/utils'
 
-const FRAME = 'border border-(--settings-card-border) bg-card text-card-foreground'
+const FRAME = 'border bg-card text-card-foreground'
 // 分隔线由卡片画在相邻的直接子项之间，首项怎么增减都不会留下悬空的线。不成行的内容要先包一层，否则每段都会被划线。
-const DIVIDED = '*:not-first:border-t *:not-first:border-(--settings-card-divider)'
+const DIVIDED = '*:not-first:border-t *:not-first:border-border-subtle'
 
 const VARIANTS = {
   section: `${FRAME} ${DIVIDED} overflow-hidden rounded-xl`,

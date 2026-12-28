@@ -299,7 +299,7 @@ function InstructionsEditor({ model, onBack }: { model: ReactPersonalization; on
         className={
           tooLong
             ? "border-destructive/65"
-            : "focus-within:border-(--settings-control-border-hover)"
+            : "focus-within:border-(--input-hover)"
         }
       >
         <textarea

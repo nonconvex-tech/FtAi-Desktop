@@ -52,7 +52,7 @@ body[data-scroll-locked] .react-browser-surface webview { pointer-events: none !
 }
 .browser-address-input:focus {
   background: var(--background);
-  border-color: var(--settings-control-border-hover);
+  border-color: var(--input-hover);
 }
 
 /* 地址栏候选：键盘选中的比鼠标悬停的深。 */
@@ -68,7 +68,7 @@ body[data-scroll-locked] .react-browser-surface webview { pointer-events: none !
 /* 内置浏览器新标签页工具卡片与本机服务分组卡：对齐纯白/深石墨现代卡片语法。 */
 .browser-new-tool-card {
   border-radius: 0.75rem;
-  border: 1px solid var(--browser-tile-border);
+  border: 1px solid var(--border);
   background: var(--card);
 }
 .browser-new-tool-card:hover {
@@ -77,7 +77,7 @@ body[data-scroll-locked] .react-browser-surface webview { pointer-events: none !
 .browser-services-card {
   overflow: hidden;
   border-radius: 0.75rem;
-  border: 1px solid var(--browser-tile-border);
+  border: 1px solid var(--border);
   background: var(--card);
 }
 .browser-services-card > li + li {

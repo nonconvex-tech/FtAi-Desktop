@@ -108,26 +108,18 @@ const SINGLE_USE_TOKENS: Record<string, string> = {
 /** 单处使用的历史存量：都与某个通用变量取值相近，逐项并入后清空，不许新增。 */
 const LEGACY_SINGLE_USE_TOKENS = [
   "--browser-suggestion-hover-bg",
-  "--browser-tile-border",
   "--chat-output-artifact-icon-bg",
-  "--chat-output-border",
-  "--chat-output-divider",
   "--chat-output-icon-bg",
   "--chat-output-radius",
   "--chat-summary-bg",
-  "--chat-summary-divider",
   "--chat-summary-radius",
   "--composer-project-bar-bg",
-  "--document-paper-border",
   "--effort-slider-thumb-shadow",
   "--progress-track",
   "--settings-active-accent-bg",
   "--settings-segmented-track-bg",
-  "--sidebar-border",
   "--table-block-bg",
   "--table-row-hover-bg",
-  "--transcript-thumb-border",
-  "--transcript-thumb-hover-border",
 ];
 
 /** 由第三方库生成、源码里不会写出来的类：代码着色（highlight.js 及其子作用域）与公式（KaTeX）。 */

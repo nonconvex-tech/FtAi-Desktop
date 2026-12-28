@@ -25,7 +25,7 @@ export function Placeholder({
         "flex items-center justify-center gap-2 text-xs",
         plain
           ? "px-3 py-5 text-center"
-          : "min-h-24 rounded-xl border border-dashed border-(--settings-card-border) p-4",
+          : "min-h-24 rounded-xl border border-dashed p-4",
         tone === "destructive" ? "text-destructive" : "text-muted-foreground",
         className,
       )}

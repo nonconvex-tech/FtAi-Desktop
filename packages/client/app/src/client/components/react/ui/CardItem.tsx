@@ -195,7 +195,7 @@ function ItemPreview({
           </p>
         )}
         {cleanMeta.length > 0 && (
-          <div className="mt-2.5 flex flex-wrap gap-x-2.5 gap-y-1 border-t border-(--settings-card-divider) pt-2 text-xs tabular-nums text-muted-foreground">
+          <div className="mt-2.5 flex flex-wrap gap-x-2.5 gap-y-1 border-t border-border-subtle pt-2 text-xs tabular-nums text-muted-foreground">
             {cleanMeta.map((item, idx) => (
               <span key={`${item}:${idx}`} className="break-all">
                 {item}
@@ -227,7 +227,7 @@ export function CardGrid({
 }) {
   return (
     <SurfaceCard as="div" className={className}>
-      <List className="-mb-px grid *:border-b *:border-(--settings-card-divider) md:grid-cols-2 md:*:odd:border-r">
+      <List className="-mb-px grid *:border-b *:border-border-subtle md:grid-cols-2 md:*:odd:border-r">
         {children}
       </List>
     </SurfaceCard>

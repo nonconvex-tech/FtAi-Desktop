@@ -10,17 +10,17 @@ import { Button } from '../ui/Button'
 
 /** 凹槽卡片，里面依次放可选的 `TranscriptCardHeader` 和若干 `TranscriptCardSection`；`error` 描红边。 */
 export function TranscriptCard({ error = false, className, ...props }: ComponentPropsWithoutRef<'div'> & { error?: boolean }) {
-  return <div {...props} className={cn('text-selectable min-w-0 overflow-hidden rounded-lg border border-code-block-border bg-code-block', error && 'border-destructive/45', className)} />
+  return <div {...props} className={cn('text-selectable min-w-0 overflow-hidden rounded-lg border bg-code-block', error && 'border-destructive/45', className)} />
 }
 
 /** 卡片顶栏：左侧标题与状态，右侧操作。 */
 export function TranscriptCardHeader({ children }: { children: ReactNode }) {
-  return <div className="flex flex-wrap items-center justify-between gap-2 border-b border-code-block-header-border px-2.5 py-1.5 text-xs">{children}</div>
+  return <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle px-2.5 py-1.5 text-xs">{children}</div>
 }
 
 /** 卡片里的一段，相邻两段之间一条发丝线。内容可能很长时由 `className` 限高并在段内滚动。 */
 export function TranscriptCardSection({ className, children }: { className?: string; children: ReactNode }) {
-  return <section data-transcript-section="" className={cn('min-w-0 border-code-block-header-border px-2.5 py-2 [[data-transcript-section]+&]:border-t', className)}>{children}</section>
+  return <section data-transcript-section="" className={cn('min-w-0 border-border-subtle px-2.5 py-2 [[data-transcript-section]+&]:border-t', className)}>{children}</section>
 }
 
 /** 段落小标题（「参数」「结果」），不随内容一起选中。 */
@@ -56,4 +56,4 @@ export function TranscriptText({ tone, children, ...props }: ComponentPropsWitho
 }
 
 /** 工具返回的图片：按原比例显示，限高。 */
-export const TRANSCRIPT_IMAGE_CLASS = 'block h-auto max-h-80 w-auto max-w-full self-start rounded-sm border border-code-block-border'
+export const TRANSCRIPT_IMAGE_CLASS = 'block h-auto max-h-80 w-auto max-w-full self-start rounded-sm border'

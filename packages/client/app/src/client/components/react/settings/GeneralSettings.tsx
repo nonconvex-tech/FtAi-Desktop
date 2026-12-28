@@ -221,7 +221,7 @@ function LicensesDetail({ onBack }: { onBack: () => void }) {
     >
       <SettingsGroup variant="plain">
         <pre
-          className="rounded-2xl border border-(--code-block-border) bg-(--code-block-bg) p-4 font-mono text-xs whitespace-pre-wrap [overflow-wrap:anywhere]"
+          className="rounded-2xl border bg-(--code-block-bg) p-4 font-mono text-xs whitespace-pre-wrap [overflow-wrap:anywhere]"
           aria-label={t("settings.licenses.title")}
         >
           {chunks.slice(0, visibleCount).map((chunk, index) => (

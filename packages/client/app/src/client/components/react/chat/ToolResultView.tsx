@@ -110,7 +110,7 @@ export function ToolResultView({ parsed, rawText, dataToolResult = false, onOpen
       return renderCard(
         <span className="font-medium text-foreground">{t('chat.tool.structured.appsTitle')}</span>,
         <span className="font-mono text-xs text-muted-foreground">{countText}</span>,
-        <div className="max-h-72 overflow-y-auto divide-y divide-code-block-header-border">
+        <div className="max-h-72 overflow-y-auto divide-y divide-border-subtle">
           {parsed.emptyMessage && (
             <div className="px-2.5 py-2 text-xs text-muted-foreground">{parsed.emptyMessage}</div>
           )}
@@ -142,7 +142,7 @@ export function ToolResultView({ parsed, rawText, dataToolResult = false, onOpen
       return renderCard(
         <span className="font-medium text-foreground">{t('chat.tool.structured.windowsTitle')}</span>,
         <span className="font-mono text-xs text-muted-foreground">{countText}</span>,
-        <div className="max-h-72 overflow-y-auto divide-y divide-code-block-header-border">
+        <div className="max-h-72 overflow-y-auto divide-y divide-border-subtle">
           {parsed.windows.map(win => (
             <div key={win.windowId} className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1 text-xs">
               <div className="flex min-w-0 items-center gap-1.5">
@@ -233,13 +233,13 @@ export function ToolResultView({ parsed, rawText, dataToolResult = false, onOpen
           {statusPills.length > 0 && <div className="space-y-0.5">{statusPills}</div>}
           {parsed.changes && <ChangesSection changes={parsed.changes} />}
           {parsed.focusedElement && !focusedAlreadyListed && (
-            <div className="border-t border-code-block-header-border pt-1.5 space-y-1">
+            <div className="border-t border-border-subtle pt-1.5 space-y-1">
               <div className="text-xs font-medium text-muted-foreground">{t('chat.tool.structured.focusedLabel')}</div>
               <ElementRow element={parsed.focusedElement} />
             </div>
           )}
           {parsed.selectedText !== undefined && (
-            <div className="flex items-baseline gap-1.5 border-t border-code-block-header-border pt-1.5 text-xs">
+            <div className="flex items-baseline gap-1.5 border-t border-border-subtle pt-1.5 text-xs">
               <span className="shrink-0 text-muted-foreground">{t('chat.tool.structured.selectedTextLabel')}</span>
               <span className="min-w-0 truncate text-foreground" title={parsed.selectedText}>
                 {parsed.selectedText}
@@ -247,13 +247,13 @@ export function ToolResultView({ parsed, rawText, dataToolResult = false, onOpen
             </div>
           )}
           {parsed.notices.length > 0 && (
-            <TranscriptCode className="border-t border-code-block-header-border pt-1.5">{parsed.notices.join('\n')}</TranscriptCode>
+            <TranscriptCode className="border-t border-border-subtle pt-1.5">{parsed.notices.join('\n')}</TranscriptCode>
           )}
         </div>,
         (showFooterBar || parsed.trailingNote) && (
           <>
             {showFooterBar && (
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-code-block-header-border px-2.5 py-1.5 text-xs text-muted-foreground">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle px-2.5 py-1.5 text-xs text-muted-foreground">
                 <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5">
                   {parsed.focusStolen && <FocusStolenText info={parsed.focusStolen} />}
                   {parsed.stillChangingMs !== undefined && (
@@ -356,7 +356,7 @@ export function ToolResultView({ parsed, rawText, dataToolResult = false, onOpen
           )}
         </div>,
         parsed.truncated && (
-          <div className="border-t border-code-block-header-border px-2.5 py-1 text-xs text-warning">
+          <div className="border-t border-border-subtle px-2.5 py-1 text-xs text-warning">
             {t('chat.tool.structured.browserTruncated')}
           </div>
         ),
@@ -581,14 +581,14 @@ function ChangesSection({ changes }: { changes: ComputerStateChanges }) {
 
   if (total === 0) {
     return (
-      <div className="border-t border-code-block-header-border pt-1.5 text-xs text-muted-foreground">
+      <div className="border-t border-border-subtle pt-1.5 text-xs text-muted-foreground">
         {t('chat.tool.structured.noChanges')}
       </div>
     )
   }
 
   return (
-    <div className="border-t border-code-block-header-border pt-1.5 space-y-1">
+    <div className="border-t border-border-subtle pt-1.5 space-y-1">
       <Button
         variant="ghost"
         size="xs"
@@ -684,7 +684,7 @@ function ScreenshotMetaBadge({ screenshot }: { screenshot?: ComputerScreenshotIn
 
 function TrailingNote({ note }: { note: string }) {
   return (
-    <div className="border-t border-code-block-header-border px-2.5 py-1.5 whitespace-pre-wrap break-words text-xs text-warning">
+    <div className="border-t border-border-subtle px-2.5 py-1.5 whitespace-pre-wrap break-words text-xs text-warning">
       {note}
     </div>
   )

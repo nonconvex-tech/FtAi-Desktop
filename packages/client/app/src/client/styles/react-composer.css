@@ -170,7 +170,7 @@
   max-width: min(22rem, calc(100vw - 1.5rem));
   max-height: min(20rem, var(--radix-tooltip-content-available-height, 20rem));
   border-radius: var(--radius-lg);
-  border: 1px solid var(--settings-card-border);
+  border: 1px solid var(--border);
   background: var(--card);
   padding: 0.5rem 0.75rem;
   color: var(--foreground);

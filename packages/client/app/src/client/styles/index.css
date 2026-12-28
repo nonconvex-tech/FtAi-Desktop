@@ -81,8 +81,6 @@
   /* 消息流与对话气泡颜色 */
   --color-user-message: var(--user-message-bg);
   --color-code-block: var(--code-block-bg);
-  --color-code-block-border: var(--code-block-border);
-  --color-code-block-header-border: var(--code-block-header-border);
   --color-border-subtle: var(--border-subtle);
   /* 中国金融行情专用：红涨绿跌，不与操作成功/失败语义混用。 */
   --color-market-up: var(--market-up);
@@ -102,11 +100,9 @@
   --tab-strip-height: 28px;
   --tab-strip-max-width: 240px;
   --tab-strip-gap: 2px;
-  /* 文档纸页描边、内置浏览器的胶囊地址栏与工具卡 */
-  --document-paper-border: rgb(0 0 0 / 7%);
+  /* 内置浏览器的胶囊地址栏 */
   --browser-address-bg: rgb(0 0 0 / 4%);
   --browser-address-hover-bg: rgb(0 0 0 / 6.5%);
-  --browser-tile-border: rgb(0 0 0 / 9%);
   /* 分组头（SidebarSectionTitle）：14px 标题配 21px 行高、上下各 2px（对齐 Codex 侧栏分区标题），比 30px 的导航行（SidebarRow）矮 5px。
      主侧栏与设置侧栏共用；粘顶分区头的滚动时间线也按这个值留位置。 */
   --app-shell-context-section-title-height: 25px;
@@ -142,25 +138,18 @@
   --inline-code-font-family: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   --user-message-bg: color-mix(in oklab, var(--foreground) 5%, transparent);
   --code-block-bg: oklch(0.985 0 0);
-  --code-block-border: rgb(0 0 0 / 8.5%);
-  --code-block-header-border: rgb(0 0 0 / 5.5%);
   --table-block-bg: #ffffff;
   --table-row-hover-bg: rgb(0 0 0 / 2%);
-  /* 聊天区回复底部功能卡（产物卡、本轮改动卡、报告卡等）统一浅/深色表面与轮廓 token */
+  /* 聊天区回复底部功能卡（产物卡、本轮改动卡、报告卡等） */
   --chat-output-radius: 0.875rem;
-  --chat-output-border: rgb(0 0 0 / 9.5%);
-  --chat-output-divider: rgb(0 0 0 / 6%);
   --chat-output-icon-bg: rgb(0 0 0 / 4.5%);
   --chat-output-artifact-icon-bg: color-mix(in oklch, var(--primary) 10%, transparent);
   /* 对话右上角摘要浮卡 */
   --chat-summary-radius: 0.875rem;
   --chat-summary-bg: #ffffff;
-  --chat-summary-divider: rgb(0 0 0 / 6%);
   /* 设置页、功能页与能力中心的表面色。几何写在组件里。
-     卡片底色就是 --card，靠清晰克制的外框（9.5%）与更轻的内分隔线（6%）建立秩序。 */
+     卡片用 --card 底、--border 外框与更轻的 --border-subtle 内分隔线。 */
   --settings-content-padding-inline: clamp(1rem, 4vw, 2.5rem);
-  --settings-card-border: rgb(0 0 0 / 9.5%);
-  --settings-card-divider: rgb(0 0 0 / 6%);
   --settings-row-icon-bg: rgb(0 0 0 / 5%);
   /* 轨道与选中段分开成 token：浅色轨道略深半档以托起纯白胶囊滑块；暗色轨道压暗、滑块提亮。 */
   --settings-segmented-track-bg: rgb(0 0 0 / 5.5%);
@@ -172,14 +161,9 @@
 
   /* 只读用量指标的进度条轨道（额度页） */
   --progress-track: rgb(0 0 0 / 8%);
-  /* 设置页内按钮/输入/键帽/快速填写胶囊边界与激活对比度 token，确保深浅双主题统一清晰。 */
-  --settings-control-border: rgb(0 0 0 / 12%);
-  --settings-control-border-hover: rgb(0 0 0 / 20%);
+  /* 激活态的蓝字与蓝底 */
   --settings-active-accent-fg: var(--primary);
   --settings-active-accent-bg: color-mix(in oklch, var(--primary) 9%, transparent);
-  /* Transcript 活动记录：缩略图描边与失败色。 */
-  --transcript-thumb-border: color-mix(in oklab, var(--foreground) 12%, transparent);
-  --transcript-thumb-hover-border: color-mix(in oklab, var(--foreground) 24%, transparent);
   /* 轨迹失败状态前景：浅灰基底下泛微红，保持低侵入度与优雅质感 */
   --transcript-error-foreground: oklch(0.62 0.08 25);
   /* 中性色（对齐 Codex App / Apple 纯净灰阶系统，纯中性无色偏，浅色采用 #1a1c1f 碳灰基底） */
@@ -269,6 +253,7 @@
   --border: color-mix(in oklab, var(--foreground) 8%, transparent);
   --border-heavy: color-mix(in oklab, var(--foreground) 12%, transparent);
   --input: color-mix(in oklab, var(--foreground) 12%, transparent);
+  --input-hover: rgb(0 0 0 / 20%);
   /* 浅色下沿用原 --input 取值，观感不变；暗色单独收敛，见 .dark 分支。 */
   --switch-track: rgb(0 0 0 / 14%);
   /* 推理强度滑杆的白色滑块：0.5px 描边勾出边界，再加一圈轻投影，压在浅色轨道与 primary 填充上都看得清。 */
@@ -287,7 +272,6 @@
      嵌套元素还能自然叠加（行 hover + 行内按钮 hover）。 */
   --sidebar-row-fill: color-mix(in oklab, var(--foreground) 4.5%, transparent);
   --sidebar-row-fill-strong: color-mix(in oklab, var(--foreground) 7.5%, transparent);
-  --sidebar-border: color-mix(in oklab, var(--foreground) 8%, transparent);
 }
 
 .dark {
@@ -296,9 +280,7 @@
   /* 暗色同形状但更深，另加 0.5px 顶部内高光模拟受光边缘 */
   --popover-shadow: 0 0 0 0.5px rgb(0 0 0 / 45%), 0 2px 6px rgb(0 0 0 / 40%), 0 8px 24px -6px rgb(0 0 0 / 50%), inset 0 0.5px 0 rgb(255 255 255 / 7%);
   --modal-shadow: 0 0 0 0.5px rgb(0 0 0 / 50%), 0 4px 12px rgb(0 0 0 / 45%), 0 16px 40px -8px rgb(0 0 0 / 55%), inset 0 0.5px 0 rgb(255 255 255 / 7%);
-  --settings-card-border: rgb(255 255 255 / 10%);
   /* 卡片内分隔线必须弱于卡片外描边，否则行缝比卡片边缘还抢眼。 */
-  --settings-card-divider: rgb(255 255 255 / 6%);
   --settings-row-icon-bg: rgb(255 255 255 / 7%);
   --settings-row-hover-surface: rgb(255 255 255 / 4%);
   /* 轨道与选中段都采用暗色哑光对比：半透微亮轨道 + 提亮滑块，保证分明且克制。 */
@@ -307,8 +289,6 @@
   /* 暗色下浅投影不可见，选中段改为靠极细浅边与深阴影形成浮起感。 */
   --settings-segmented-thumb-shadow: 0 0 0 0.5px rgb(255 255 255 / 10%), 0 1px 2px rgb(0 0 0 / 45%);
   --progress-track: rgb(255 255 255 / 10%);
-  --settings-control-border: rgb(255 255 255 / 15%);
-  --settings-control-border-hover: rgb(255 255 255 / 24%);
   /* 深色下激活态蓝字提亮，解决标准 primary 贴深灰卡片发闷看不清的问题。 */
   --settings-active-accent-fg: oklch(0.79 0.12 257);
   --settings-active-accent-bg: color-mix(in oklch, var(--primary) 22%, transparent);
@@ -316,20 +296,13 @@
   /* 对话气泡暗色分支：与页底 (0.185) 保持微弱明度差，通透轻盈不泛白 */
   --user-message-bg: color-mix(in oklab, var(--foreground) 6%, transparent);
   --code-block-bg: oklch(0.215 0 0);
-  --code-block-border: rgb(255 255 255 / 9%);
-  --code-block-header-border: rgb(255 255 255 / 6.5%);
   --table-block-bg: oklch(0.205 0 0);
   --table-row-hover-bg: rgb(255 255 255 / 2.5%);
-  --chat-output-border: rgb(255 255 255 / 10%);
-  --chat-output-divider: rgb(255 255 255 / 6.5%);
   --chat-output-icon-bg: rgb(255 255 255 / 6.5%);
   --chat-output-artifact-icon-bg: color-mix(in oklch, var(--primary) 20%, transparent);
   --chat-summary-bg: oklch(0.228 0 0);
-  --chat-summary-divider: rgb(255 255 255 / 6.5%);
-  --document-paper-border: rgb(255 255 255 / 8%);
   --browser-address-bg: rgb(255 255 255 / 6%);
   --browser-address-hover-bg: rgb(255 255 255 / 9%);
-  --browser-tile-border: rgb(255 255 255 / 10%);
   /* 毛玻璃底色：深色下压沉到 oklch(0.08 0 0) 86%，确保高亮度桌面壁纸下外壳依然稳稳暗于 #121212 主画布 */
   --window-vibrancy-tint: color-mix(in oklch, oklch(0.08 0 0) 86%, transparent);
   /* 暗色整体背景（对齐 Codex App 的 #181818 深色底与 #dfdfdf 柔和文本） */
@@ -357,8 +330,6 @@
   --destructive: oklch(0.66 0.226 26);
   --destructive-foreground: oklch(1 0 0);
   --transcript-error-foreground: oklch(0.74 0.08 25);
-  --transcript-thumb-border: color-mix(in oklab, rgb(255 255 255) 14%, transparent);
-  --transcript-thumb-hover-border: color-mix(in oklab, rgb(255 255 255) 26%, transparent);
   /* 状态语义色暗色版：取 300 档，深底上保持同等对比 */
   --success: oklch(0.845 0.143 164.978);
   --warning: oklch(0.879 0.169 91.605);
@@ -393,6 +364,7 @@
   --border: oklch(1 0 0 / 8%);
   --border-heavy: oklch(1 0 0 / 16%);
   --input: oklch(1 0 0 / 15%);
+  --input-hover: rgb(255 255 255 / 24%);
   /* 关闭态轨道从 24% 降到 14%：24% 叠在设置卡片上实测 L=0.510，是整张卡片里最亮的
      元素，比标题文字之外的任何东西都抢眼。关闭态应当是收敛的，亮度留给打开态的
      primary 蓝。仍用白 scrim 而非固定色，才能同时贴合卡片与页底两种深浅。 */
@@ -406,7 +378,6 @@
   /* 暗色反向：用纯白 scrim 提亮（黑色 scrim 在已经很深的底色上几乎无变化） */
   --sidebar-row-fill: color-mix(in oklab, rgb(255 255 255) 6%, transparent);
   --sidebar-row-fill-strong: color-mix(in oklab, rgb(255 255 255) 10%, transparent);
-  --sidebar-border: oklch(1 0 0 / 7%);
 }
 
 /* Windows/Linux 不启用原生 vibrancy，用户也可以手动关闭半透明侧栏：这时窗口底直接用不透明的侧栏底色，其余取值不变。 */
@@ -601,7 +572,7 @@ body.sidebar-auto-peek [data-sidebar="shell"] {
   background: var(--sidebar);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
-  box-shadow: 12px 0 28px -18px rgb(0 0 0 / 35%), 0 0 0 0.5px var(--sidebar-border);
+  box-shadow: 12px 0 28px -18px rgb(0 0 0 / 35%), 0 0 0 0.5px var(--border);
 }
 
 body.sidebar-auto-peek [data-sidebar="shell"] [data-sidebar="sidebar"] {
@@ -1408,13 +1379,13 @@ body.change-sidebar-resizing *::after {
 }
 
 .ui-search-field[data-variant="pill"] .ui-search-input:focus {
-  border-color: var(--settings-control-border-hover);
+  border-color: var(--input-hover);
   background: var(--background);
 }
 
 .ui-search-field[data-variant="surface"] .ui-search-input {
   border-radius: 0.625rem;
-  border: 1px solid var(--settings-control-border);
+  border: 1px solid var(--input);
   background: var(--card);
 }
 
@@ -1423,7 +1394,7 @@ body.change-sidebar-resizing *::after {
 }
 
 .ui-search-field[data-variant="surface"] .ui-search-input:focus {
-  border-color: var(--settings-control-border-hover);
+  border-color: var(--input-hover);
   background: var(--card);
 }
 

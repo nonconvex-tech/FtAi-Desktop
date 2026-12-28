@@ -89,8 +89,8 @@
 
 1. **纯中性零色偏**：主壳层、主画布、卡片、表格选中态与分隔线均使用纯中性灰阶（不含偏蓝/偏紫/偏暖色偏）；仅在品牌强调（`--primary` / 深色提亮 `--settings-active-accent-fg`）、系统语义状态（成功/警告/危险）与领域语义（A 股红涨绿跌、Diff 增删）引入色彩。
 2. **明确明暗表面阶梯**：
-   - **浅色**：外壳/侧栏 `#f9f9f9` → 主画布 `#ffffff`（铺满侧栏以右的窗口，标题栏右段并入画布，不留边距、无圆角无投影，与侧栏之间只有一条 `--border-subtle` 细线）→ 卡片 `#ffffff`（`9.5%` 外框、`6%` 内发丝线）→ 凹槽/代码块 `#fafafa` 或 `4%` 轻遮罩。
-   - **深色**：外壳/侧栏 `#0a0a0a` → 主画布 `#121212`（同样铺满）→ 卡片/输入框/浮层 `#1f1f1f`（`10%` 白描边、`6%` 内发丝线）→ 分段选中 `#2d2d2d`。**外壳永远比画布暗，浮起卡片/输入框永远比 `#121212` 画布亮一阶**，禁止卡片直接落 `bg-background` 融底。
+   - **浅色**：外壳/侧栏 `#f9f9f9` → 主画布 `#ffffff`（铺满侧栏以右的窗口，标题栏右段并入画布，不留边距、无圆角无投影，与侧栏之间只有一条 `--border-subtle` 细线）→ 卡片 `#ffffff`（`8%` 外框、`4.8%` 内分隔线）→ 凹槽/代码块 `#fafafa` 或 `4%` 轻遮罩。
+   - **深色**：外壳/侧栏 `#0a0a0a` → 主画布 `#121212`（同样铺满）→ 卡片/输入框/浮层 `#1f1f1f`（`8%` 白描边、`6%` 内分隔线）→ 分段选中 `#2d2d2d`。**外壳永远比画布暗，浮起卡片/输入框永远比 `#121212` 画布亮一阶**，禁止卡片直接落 `bg-background` 融底。
 3. **统一全胶囊交互语言**：按钮（`Button`）、分段切换、筛选胶囊、拆分按钮、工具栏搜索/地址栏、同步状态触发器一律全胶囊（`9999px`）；卡片、浮层与凹槽使用柔和圆角（`10px / 12px / 14px / 16px`），告别 `0px` 生硬方角与 `2px` 粗重分隔线。
 4. **做减法、不盒中套盒**：禁止白卡内套灰底提示盒、禁止满屏堆叠无必要彩色徽标、禁止给 hover 变色加 `transition-colors`（自选涨跌幅列悬停热力除外）。
 
@@ -104,7 +104,7 @@
 |---|---|---|---|
 | **典型页面** | 单侧栏、全宽顶栏、标签栏、侧栏内嵌子列表、文件树、审阅变更树 | 设置页、能力中心（插件/能力包/技能/MCP）、功能页（`FeaturePage`）、对话底部产出卡、弹窗 | 自选主分栏、个股详情与五档盘口、市场行业热力、盯盘小窗、文档预览台、代码 Review、内置浏览器 |
 | **背景底色** | 浅 `#f9f9f9` / 深 `#0a0a0a`（毛玻璃底） | 浅 `#ffffff` / 深 `#181818`（设置与功能页）或 `#121212`（对话内） | 浅 `#ffffff` / 深 `#121212`（文档阅读台托底浅 `oklch(0.967 0 0)` / 深 `oklch(0.155 0 0)`） |
-| **容器形态** | **无框透明布局**；行态用纯黑/纯白 alpha scrim（`--sidebar-row-fill` / `-strong`） | **纯白/深石墨卡片**（`SurfaceCard`：分组卡 `16px`、弹窗列表 `12px`、对话产出卡 `14px`），外框 `9.5%`/`10%`，内发丝线 `6%` | **无外框发丝分栏**：`1px` 轻发丝线（`5.5%`–`7%`）、不透明纯中性选中/悬停行（兼容 `sticky` 列） |
+| **容器形态** | **无框透明布局**；行态用纯黑/纯白 alpha scrim（`--sidebar-row-fill` / `-strong`） | **纯白/深石墨卡片**（`SurfaceCard`：分组卡 `16px`、弹窗列表 `12px`、对话产出卡 `14px`），外框 `--border`，内分隔线 `--border-subtle` | **无外框发丝分栏**：`1px` 轻发丝线（`5.5%`–`7%`）、不透明纯中性选中/悬停行（兼容 `sticky` 列） |
 | **字号基准** | 侧栏行 `text-base`（14px）；顶栏标签 `text-sm`（13px） | 页标题 `22px`（`-0.02em`）、分组标题 `text-sm`、行标题 `text-sm` 中等字重、说明 `text-xs`、控件 `text-sm` | 列表/行情主数据 `text-sm` + `tabular-nums`；盘口/元信息 `text-xs` |
 | **典型禁区** | 严禁给侧栏行套白底卡片框；严禁在毛玻璃上用带色半透明底 | 严禁白卡内嵌灰盒子；严禁在设置页手写页头/卡片/逐行横线 | 严禁拉大行距套大卡片破坏看盘密度；严禁使用 `2px` 粗列竖线或冷蓝选中行 |
 
@@ -119,7 +119,7 @@
 | 通用全胶囊分段切换（筛选/周期/Tab） | `SegmentedControl`（应用 `components/react/ui/SegmentedControl` 与 `@ftai/plugin-sdk/app` 均有导出；`size="xs" \| "sm" \| "md"`、`role="group" \| "radiogroup" \| "tablist"`、`equalWidth`） | 手写 `rounded-md bg-muted/60 p-0.5` 方角分段或重复拼接轨道/滑块样式 |
 | 设置页整页 / 分组 / 设置行 | `SettingsPage` + `SettingsGroup` + `SettingsRow`；行内单选用 `SegmentedControl` 的 `role="radiogroup"`，要用户处理的行传 `attention`，行首另有布局的行（如设备行）用 `RowFrame` | 手写 `h2.text-2xl`、`max-w-4xl`、`rounded-surface border bg-card`、`border-t border-border/60` |
 | 插件功能页（说明、统计、步骤、亮点） | `@ftai/plugin-sdk/app` 的 `FeaturePage`、`FeatureIntro`、`FeatureStats`、`FeatureTiles`、`FeatureSteps`、`FeatureStatus`；一方插件自己接管关闭页时用 `@ftai/plugin-sdk-internal/app` 的 `FeatureOffCard` | 自造页面头部、白卡内套灰框、把主按钮孤立换行落左下角 |
-| 域 B 表面卡片与对话底部产出卡 | `SurfaceCard`（`variant="section"` 16px 分组卡、`"inset"` 12px 弹窗列表，两者自动在直接子项之间画 6% 发丝线，不成行的内容先包一层；`"form"` 表单卡；`"output"` 14px 对话产出卡；应用与 `@ftai/plugin-sdk/app` 均有导出） | 旧版 `surface-card rounded-surface bg-card` 或 `bg-background`（深色融底）、手写零散卡片边框 |
+| 域 B 表面卡片与对话底部产出卡 | `SurfaceCard`（`variant="section"` 16px 分组卡、`"inset"` 12px 弹窗列表，两者自动在直接子项之间画 `--border-subtle` 分隔线，不成行的内容先包一层；`"form"` 表单卡；`"output"` 14px 对话产出卡；应用与 `@ftai/plugin-sdk/app` 均有导出） | 旧版 `surface-card rounded-surface bg-card` 或 `bg-background`（深色融底）、手写零散卡片边框 |
 | 设置里的流水记录（用量、账单） | `RecordList` + `RecordRow`：筛选、统计、列表、加载更多与各种空态由它统一；单条详情用 `RecordDialog`，内容用 `DetailList` 分组 | 手写 `<table>`、逐页自造筛选栏与加载更多 |
 | 能力中心主列表与二级详情页 | `CardItem`（单列放进 `SurfaceCard`，双列放进 `CardGrid`）、`Placeholder`；详情页用 `DetailHeader`、`InfoGrid` + `Info`、`DocumentCard`；筛选与搜索用 `FilterPills`、`SearchInput` | 裸露键值对、半透明灰底 README 卡、方角状态标签堆叠 |
 | 右侧面板的树与文件清单 | `panels/TreeRow`：行用 `TreeRow`（层级 `depth`、选中 `selected`、代码命中行 `dense`），行首用 `FolderMark` / `FileMark`，名字用 `FileName`；悬停浅一档、选中深一档，与侧栏一致 | 逐处手写行高、缩进与选中底色 |
