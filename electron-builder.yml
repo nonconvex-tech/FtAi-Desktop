@@ -12,7 +12,7 @@ files:
   # sourcemap 只用于上传 Sentry；打进安装包等于分发源码。
   - "!**/*.map"
 
-# 页面启动壳、渲染进程与 Rust 宿主的 TS 插件运行时都在宿主运行时里（scripts/package/prepare-host-runtime.mjs 生成），由 afterPack 复制到
+# 页面的静态文件与 Rust 宿主的 TS 插件运行时都在宿主运行时里（scripts/package/prepare-host-runtime.mjs 生成），由 afterPack 复制到
 # Resources/host-runtime；
 # app.asar 只有已整体打包的主进程与 preload，不收任何 node_modules（见 scripts/package/before-build.cjs）。
 afterPack: scripts/package/after-pack.cjs

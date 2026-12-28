@@ -728,6 +728,12 @@ pub fn plugin() -> PluginSpec {
             .iter()
             .map(|plugin| plugin.name.clone())
             .chain(unresolved.iter().map(|failure| failure.name.clone()))
+            .chain(
+                config
+                    .packages
+                    .iter()
+                    .flat_map(|packages| packages.app_rows.clone()),
+            )
             .collect();
         let packages = match &config.packages {
             Some(packages) => Some(Arc::new(

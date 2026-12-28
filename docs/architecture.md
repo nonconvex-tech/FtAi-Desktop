@@ -173,11 +173,12 @@
 
 - **渲染进程**：采用 React 18.3.1（0.14 起彻底移除 Vue），遵循「基础 → 服务 → 状态 → 组合 → 视图」单向分层。插槽注册表位于 `stores/react/features.ts`，公开组件与接口经 `@ftai/plugin-sdk/app` 暴露。
 - **宿主协议**：宿主与界面之间通过 WebSocket JSON 帧通信（令牌鉴权），支持请求/应答与流式方法。核心插件的边界类型由 Rust 经 ts-rs 生成到 `packages/client/app/src/client/types/host/<插件>.ts`（运行 `UPDATE_GENERATED=1 cargo test --manifest-path apps/rust-host/Cargo.toml -p <crate> --test typescript` 同步）。
-- **界面插件启动图与 `/client/events` 通道**（`crates/plugin-host/src/client.rs`、`crates/host/src/server.rs`、`apps/electron/main/host/web-app.ts`、`packages/client/shell/src/rust-source.ts`）：
-  - 插件前端在 `package.json` 中声明 `ftai.client: { "entry": "./lib/client.js", "external": [...] }`，行 id 为包名，revision 取入口产物内容的 SHA-256 前 16 位（文件 mtime/size 不变时不重读，内容不变的重建不触发换代）。
-  - 宿主在 HTTP 端口提供两条带 `Authorization: Bearer` 鉴权的路由：`GET /client/events`（SSE，连接即推送完整启动图，之后清单/开关/revision 变化时推送新整图；开发版 `FTAI_DEV_BUILD=1` 每 500ms 轮询文件变更）与 `GET /client/<包名>/<文件>?rev=<rev>`（仅提供图内声明的入口与 `.map`，revision 不符返回 404）。
-  - 主进程经页面同源 `ftai-app://app/client/...` 转发至 Rust 宿主：自动附加令牌（剥离页面自带的 Authorization/Cookie）、宿主未就绪时等待、响应一律 `cache-control: no-store`，确保令牌不进入渲染进程且 source map 同源可读。
-  - 启动壳（`@ftai/client-shell`）订阅 `client/events` 对账加载与热替换，仅固定保留 `@ftai/client-react` 与 `@ftai/client-app` 两个共享行。一方插件激活失败算启动失败；第三方插件标记为可选，激活失败仅记日志不阻塞应用启动。
+- **随应用分发的界面是静态文件**（`scripts/lib/ui-bundle.mjs`、`apps/electron/main/host/web-app.ts`）：启动壳、应用自己的两行（`@ftai/client-react` 与 `@ftai/client-app`）和一方插件的界面一半在构建时放进同一个目录，每个插件单独一块，另有清单 `assets/plugins.json`。主进程从 `ftai-app://app/assets/` 直接提供，不经过宿主。有哪些一方插件取自 TS 插件运行时的依赖，下游发行版经 `FTAI_PLUGIN_RUNTIME_DIR` 换成自己的。开发版持续跟随各插件的产物，页面每秒重读清单，就地换上。
+- **启动图由宿主说**（`crates/plugin-host/src/client.rs`、`crates/host/src/server.rs`、`packages/client/shell/src/`）：宿主经 `GET /client/events`（SSE）给出启用了哪些一方插件（只有包名）、装了哪些第三方插件（带产物地址）。连上即推整图，清单、开关或产物变化时推新的整图。第三方插件的产物经 `GET /client/<包名>/<文件>?rev=<rev>` 取，revision 是入口产物内容的 SHA-256 前 16 位，不符返回 404。
+  - 两条路由都要 `Authorization: Bearer`。主进程经页面同源 `ftai-app://app/client/...` 转发并附加令牌，宿主未就绪时等待，令牌不进渲染进程。
+- **启动与隔离**（`@ftai/client-shell`）：先装应用自己的两行，再按启动图加载其余的行，都激活后挂载应用。之后按图对账，停用即撤销插件的实例、登记与样式。第三方插件与一方插件用的是同一份 React 与 `@ftai/plugin-sdk/app`。
+  - 应用自己的行加载不了算启动失败，由生命线页接手。一方插件坏了或 10 秒内等不到它要的服务，只少它一个，应用照常并上报；晚到的照样就地出现。第三方插件不等。
+  - 插件画在应用里的每一块单独包一层 `SlotErrorBoundary`（`components/react/SlotErrorBoundary.tsx`），渲染出错时只换掉那一块。
 
 ### 一方插件的订阅模型接口
 

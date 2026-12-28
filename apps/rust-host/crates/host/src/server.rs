@@ -651,7 +651,7 @@ mod tests {
             entry: None,
             config: serde_json::Value::Null,
             rows: Vec::new(),
-            first_party: true,
+            first_party: false,
             capabilities: None,
             disabled: false,
             version: None,
@@ -770,14 +770,14 @@ mod tests {
         // 宿主还没给出图时等着；给出后推来
         client.publish_plugins(&plugins);
         let first = String::from_utf8(events.chunk().await.unwrap().unwrap().to_vec()).unwrap();
-        let rev = client.graph().unwrap().rows[0].rev.clone();
+        let rev = client.graph().unwrap().rows[0].rev().unwrap().to_owned();
         assert!(first.starts_with("event: graph\n"), "{first}");
         assert!(first.contains(&format!("\"rev\":\"{rev}\"")), "{first}");
 
         std::fs::write(dir.path().join("lib/client.js"), "v2 longer").unwrap();
         client.publish_plugins(&plugins);
         let next = String::from_utf8(events.chunk().await.unwrap().unwrap().to_vec()).unwrap();
-        let changed = client.graph().unwrap().rows[0].rev.clone();
+        let changed = client.graph().unwrap().rows[0].rev().unwrap().to_owned();
         assert_ne!(changed, rev);
         assert!(next.contains(&format!("\"rev\":\"{changed}\"")), "{next}");
     }
@@ -1160,7 +1160,7 @@ mod tests {
     async fn files_are_served_at_the_current_revision_only() {
         let (base, client, _dir, plugins) = start().await;
         client.publish_plugins(&plugins);
-        let rev = client.graph().unwrap().rows[0].rev.clone();
+        let rev = client.graph().unwrap().rows[0].rev().unwrap().to_owned();
         let response = get(
             &format!("{base}/client/@x/p/client.js?rev={rev}"),
             Some(TOKEN),

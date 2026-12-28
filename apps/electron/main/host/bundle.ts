@@ -8,7 +8,7 @@ import { app } from "electron";
 import { resolveBinaryPath } from "../binaries";
 
 export interface ActiveBundle {
-  /** 页面的静态文件。 */
+  /** 页面的静态文件：启动壳、应用自己与一方插件的界面一半。 */
   uiDir: string;
   /** 宿主可执行文件。 */
   hostBinary: string;
@@ -23,13 +23,11 @@ export interface ActiveBundle {
 const INSTALL_FILE = "ftai-rust-host.json";
 
 /**
- * 页面启动壳（packages/client/shell）的 dist 目录：打包后在 Resources/host-runtime/client-shell（见 scripts/package/prepare-host-runtime.mjs），
- * 开发时优先读取下游发行版通过 `ELECTRON_DEV_CLIENT_SHELL_DIR` 传入的目录，缺省直接用当前仓 workspace 里的。
+ * 页面的静态文件（scripts/lib/ui-bundle.mjs 生成）：打包后在 Resources/host-runtime/ui，开发时是装配应用的仓库根目录下的 dist-ui，
+ * 与主进程的产物 dist-electron 并列。
  */
 function uiDir(): string {
-  if (app.isPackaged) return resolve(process.resourcesPath, "host-runtime", "client-shell");
-  const override = process.env.ELECTRON_DEV_CLIENT_SHELL_DIR?.trim();
-  return override ? resolve(override) : resolve(__dirname, "../../packages/client/shell/dist");
+  return app.isPackaged ? resolve(process.resourcesPath, "host-runtime", "ui") : resolve(__dirname, "../../dist-ui");
 }
 
 /** 读不出来时当作没有：说明坏了宿主自己会报（crates/host 的 install.rs），这里抛出去的话连生命线页都出不来。 */

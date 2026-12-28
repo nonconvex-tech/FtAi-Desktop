@@ -13,7 +13,7 @@
     "prepare": "git config core.hooksPath .githooks",
     "typecheck": "node scripts/dev/typecheck.mjs",
     "check:deps": "node scripts/dev/check-deps.mjs",
-    "build": "pnpm typecheck && node scripts/build/run-app-packages.mjs run build",
+    "build": "pnpm typecheck && node scripts/build/run-app-packages.mjs run build && node scripts/build/build-ui-bundle.mjs",
     "build:electron": "pnpm build && node scripts/build/build-electron.mjs",
     "build:electron:main": "node scripts/build/build-electron.mjs",
     "build:browser-extension": "node apps/browser-extension/build.mjs --channel dev",

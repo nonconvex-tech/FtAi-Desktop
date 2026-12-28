@@ -42,6 +42,7 @@ import { DeviceTag, HeadingButton, StatusMark, Tip } from './SidebarParts'
 import { sidebarRowVariants } from './SidebarRow'
 import { SidebarSectionButton, SidebarSectionTitle } from './SidebarSectionTitle'
 import { SidebarSortableItem, SidebarSortableList, type SidebarDragHandleProps } from './SidebarSortable'
+import { SlotErrorBoundary } from '../SlotErrorBoundary'
 
 /** 普通分区的标题、空状态与行尾操作。「置顶」没有内容时整个不出现，行尾也没有操作。 */
 const PLAIN_SECTIONS: Record<
@@ -507,7 +508,8 @@ function FeatureGroup({ shell, entry, row }: { shell: ReactShell; entry: GroupEn
           if (!event.defaultPrevented) shell.sidebar.setGroupOpen(key, !open)
         }}
       >
-        <Row groupId={groupId} open={open} />
+        {/* 组行坏了也要能展开里面的会话 */}
+        <SlotErrorBoundary feature={entry.source.feature} slot="sessionGroup" fallback={<span className="block truncate px-2 py-1.5 text-sm">{entry.source.feature.name()}</span>}><Row groupId={groupId} open={open} /></SlotErrorBoundary>
       </div>
       <Collapse open={open}>
         <div className={`flex flex-col gap-px pt-px ${SIDEBAR_NESTED_INDENT}`}>{entries.map(row)}</div>

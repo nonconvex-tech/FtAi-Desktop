@@ -51,5 +51,6 @@ if (location.protocol === "ftai-app:" && location.hostname === "app" && process.
   contextBridge.exposeInMainWorld("desktopBoot", {
     ready: () => invokeHost(hostIpc.booted.channel),
     failed: (message: string) => invokeHost(hostIpc.bootFailed.channel, message),
+    degraded: (message: string) => invokeHost(hostIpc.bootDegraded.channel, message),
   });
 }

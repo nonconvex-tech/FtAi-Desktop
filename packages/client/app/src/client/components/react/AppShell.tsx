@@ -24,6 +24,7 @@ import { coreSettingsAvailable, computerUseListed } from '@/stores/react/setting
 import { hasUnavailableActiveTask } from '@/stores/react/automations'
 import type { ReactShell } from '@/stores/react/shell'
 import { FeatureSlot } from './FeatureSlot'
+import { SlotErrorBoundary } from './SlotErrorBoundary'
 import { NoticeToast } from './NoticeToast'
 import { FeatureTipLayer } from './feature-tips/FeatureTipLayer'
 import { settingsDetailPages, settingsPages } from './settings/settings-pages'
@@ -270,7 +271,7 @@ export function AppShell({ application, features, shell }: { application: ReactA
               application={application}
               shell={shell}
               primaryNav={primaryNav}
-              contextPane={!settingsOpen && ContextPane ? <ContextPane /> : null}
+              contextPane={!settingsOpen && ContextPane ? <ViewPart view={workspaceView} slot="viewContext"><ContextPane /></ViewPart> : null}
               footer={sidebarFooter}
             />
           </div>
@@ -294,7 +295,7 @@ export function AppShell({ application, features, shell }: { application: ReactA
             >
               <ChatWorkspace active={workspaceView.key === 'chat'} />
             </div>
-            {workspaceView.key !== 'chat' && createElement(workspaceView.component, { key: workspaceView.key })}
+            {workspaceView.key !== 'chat' && <ViewPart key={workspaceView.key} view={workspaceView} slot="view" page>{createElement(workspaceView.component)}</ViewPart>}
           </>}</PanelWorkspace>
         </div>
         <McpAppLayer visible={!settingsOpen && authMain} />
@@ -312,11 +313,16 @@ export function AppShell({ application, features, shell }: { application: ReactA
   </WorkspaceViewHost></ShellProvider>
 }
 
+/** 视图里的一块：插件画的单独包一层，应用自己的照常交给整个应用的边界。 */
+function ViewPart({ view, slot, page, children }: { view: WorkspaceView; slot: string; page?: boolean; children: ReactNode }) {
+  return view.feature ? <SlotErrorBoundary feature={view.feature} slot={slot} page={page ?? false}>{children}</SlotErrorBoundary> : <>{children}</>
+}
+
 function WorkspaceToolbar({ view, settings, newChat }: { view: WorkspaceView; settings: { label: string; parent: { id: string; label: string } | undefined } | null; newChat: ReactNode }) {
   const toolbar = view.toolbar
   // 设置打开时顶栏只显示设置路径；新对话入口此时不显示。
   if (settings) return <Toolbar size={isMac ? 'window' : 'page'} divided={isMac}><ToolbarContent><SettingsBreadcrumbs label={settings.label} parent={settings.parent}/></ToolbarContent></Toolbar>
   // 纯展示标题保持拖窗（UI 规范「标题与标签的统一位置」），内部标记有悬浮说明，单独退出拖窗。
   return <SplitToolbar view={view}>{newChat}{toolbar && ('title' in toolbar ? <><ToolbarPath><span className="min-w-0 truncate font-medium text-foreground">{toolbar.title}</span>{toolbar.internal && <span className="window-no-drag inline-flex shrink-0"><InternalUserMark /></span>}</ToolbarPath>{view.sidePanel?.usage === 'session' && <HostedChatActions />}</>
-    : 'tabs' in toolbar ? <ToolbarPath>{createElement(toolbar.tabs)}</ToolbarPath> : createElement(toolbar.component))}</SplitToolbar>
+    : 'tabs' in toolbar ? <ToolbarPath><ViewPart key={view.key} view={view} slot="viewToolbar">{createElement(toolbar.tabs)}</ViewPart></ToolbarPath> : createElement(toolbar.component))}</SplitToolbar>
 }

@@ -2,17 +2,16 @@
 /**
  * Electron 开发环境：Rust 宿主、界面插件与主进程，一条命令拉起。
  *
- * - 页面挂在固定来源 ftai-app://app 上，入口页由主进程提供、插件产物由 Rust 宿主提供（见 apps/electron/main/host/），不经 Vite 开发服务器。
+ * - 页面挂在固定来源 ftai-app://app 上，入口页与随应用分发的界面由主进程提供（见 apps/electron/main/host/），不经 Vite 开发服务器。
  * - 宿主凭据存在 FTAI_HOST_HOME 下的文件里，不用系统钥匙串（FTAI_DEV_FILE_CREDENTIALS=1）；打包版始终用钥匙串。
  * - 数据目录与打包版分开：FTAI_HOST_HOME 默认 `~/.ftai/harness-dev`，Electron userData 默认是系统应用数据目录下的
  *   「FtAi Desktop Dev」，开发版与打包版可以同时运行、互不读写对方的会话与登录状态。显式给出 FTAI_HOST_HOME 或
  *   `--user-data-dir` 时以给出的为准。
- * - 前端（@ftai/client-app，源码在 packages/client/app/src/client/）以开发模式持续构建；产物一变，Rust 宿主经 `/client/events`
- *   通知页面，页面的启动壳（packages/client/shell）把它与引用它的插件界面一并换成新代码：页面不刷新，当前框架的应用重新挂载
- *   （内存里的状态重置，localStorage 里的保留）。插件的界面一半同样就地换上：在插件目录里 `vite build --watch`
- *   （docs/architecture.md 第 4 步）。
+ * - 前端（@ftai/client-app，源码在 packages/client/app/src/client/）以开发模式持续构建；产物一变，页面的静态文件 dist-ui/ 随之换上
+ *   （scripts/lib/ui-bundle.mjs），启动壳（packages/client/shell）把它与引用它的插件界面一并换成新代码：页面不刷新，应用重新挂载
+ *   （内存里的状态重置，localStorage 里的保留）。一方插件的界面一半同样就地换上：在插件目录里 `vite build --watch`。
  * - 共享 React/ReactDOM 同样构建为开发版，让 StrictMode 的重复 effect 与开发诊断实际生效。
- * - Rust 宿主、TS 插件与启动壳（apps/rust-host、packages/plugins/*、packages/client/vue、packages/client/react、packages/client/shell）只在启动时构建一次，
+ * - Rust 宿主、TS 插件与启动壳（apps/rust-host、packages/plugins/*、packages/client/react、packages/client/shell）只在启动时构建一次，
  *   改动后重跑本命令。宿主跟着 Electron 启动、退出；命令行 `ftai` 起的后台服务可能还占着这个数据目录，本命令启动时先停掉它
  *   （stopRunningHost）。
  * - 主进程、preload、生命线页变更后重启 Electron，宿主随之重启。
@@ -31,6 +30,7 @@ import { build as viteBuild } from "vite";
 import { prepareRustHost, rustHostBinary } from "../package/prepare-rust-host.mjs";
 import { copyMcpAppVendor } from "../build/copy-mcp-app-vendor.mjs";
 import { copyArtifactRuntime } from "../build/copy-artifact-runtime.mjs";
+import { watchUiBundle } from "../lib/ui-bundle.mjs";
 import { browserExtensionDefines } from "../lib/browser-extension-build.mjs";
 import { lifelineOptions, preloadOptions } from "../lib/electron-build.mjs";
 
@@ -144,7 +144,7 @@ function buildWorkspace() {
 
 /**
  * 以开发模式持续构建 client-app 的浏览器一半，首次构建完成后返回监听器。
- * 构建出错时保留上一份产物（宿主照旧提供），修好后的下一次构建会被宿主换上。
+ * 构建出错时保留上一份产物，修好后的下一次构建照样换上。
  */
 async function watchClientApp() {
   console.log("[DevRunner] 正在构建前端（client-app，开发模式）...");
@@ -241,6 +241,7 @@ async function startDev() {
     process.exit(1);
   }
   const clientWatcher = await watchClientApp();
+  const stopUiBundle = watchUiBundle(resolve(rootDir, "dist-ui"));
   // Rust 宿主（docs/architecture.md）；改动后重跑本命令
   prepareRustHost({ debug: true });
 
@@ -327,6 +328,7 @@ async function startDev() {
     await mainCtx.dispose();
     await preloadCtx.dispose();
     await lifelineCtx.dispose();
+    stopUiBundle();
     await clientWatcher.close();
     process.exit(0);
   };

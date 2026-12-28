@@ -26,6 +26,10 @@ export function registerHostIpc(hostManager: HostManager, lifeline: Lifeline, ge
     console.error("[Main] the web app did not start:", message);
     lifeline.pageChanged({ kind: "failed", detail: message });
   });
+  handle(hostIpc.bootDegraded, (message, event) => {
+    assertAppFrame(event, getMainWindow);
+    console.error("[Main] some bundled plugins did not load:", message);
+  });
   handle(hostIpc.safeMode, (_payload, event) => {
     assertAppFrame(event, getMainWindow);
     return hostManager.safeMode;

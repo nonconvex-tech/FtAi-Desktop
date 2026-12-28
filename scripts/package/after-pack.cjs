@@ -1,6 +1,6 @@
 /**
  * electron-builder afterPack：把宿主运行时（dist-host-runtime，由 scripts/package/prepare-host-runtime.mjs 生成）
- * 原样复制到应用的 Resources/host-runtime：主进程从这里取页面启动壳，Rust 宿主从这里起插件运行时；再写下 Rust 宿主的安装说明。
+ * 原样复制到应用的 Resources/host-runtime：主进程从这里取页面的静态文件，Rust 宿主从这里起插件运行时；再写下 Rust 宿主的安装说明。
  *
  * 不用 extraResources：electron-builder 会从中滤掉 node_modules，而宿主运行时就是一棵 node_modules。
  * afterPack 在签名之前执行，macOS 签名会覆盖这里复制进去的原生模块。

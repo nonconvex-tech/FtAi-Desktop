@@ -10,7 +10,7 @@
 | `apps/rust-host/` | 独立 Cargo 工作区。`ftai-rust-host` 自 0.13 起替代 0.12 的 dsh 宿主。`plugins/` 是静态编入的核心插件，`builtin/` 放内置 Skill 和能力包 |
 | `apps/rust-host/crates/` | `host` 负责入口和组合，`framework` 管插件框架，`ext` 定义扩展点，`remote` 管协议，`agent` 实现 Agent，`session` 管会话，`llm` 调模型，`plugin-host` 管 TS 插件进程，`cli` 提供 `ftai` |
 | `apps/browser-extension/` | Chrome 扩展 `@ftai/browser-extension` 通过 `apps/browser-host/` 的 macOS 原生消息宿主 `ftai-browser-host` 操作当前对话的标签页。两档扩展 ID 在 `channels.json`，宿主和主进程编译时都读取。`pnpm build:browser-extension` 输出到 `dist/<档位>`，版本按[扩展说明](../../apps/browser-extension/README.md)独立管理 |
-| `packages/client/shell/` | 主进程入口页只引用启动壳 `@ftai/client-shell`。按宿主启动图在根上下文加载和激活界面插件，把 `#root` 交给 `uiRenderer`，开发时按依赖热替换 |
+| `packages/client/shell/` | 主进程入口页只引用启动壳 `@ftai/client-shell`。先装应用自己，再按宿主启动图在根上下文加载和激活界面插件，把 `#root` 交给 `uiRenderer`，开发时按依赖热替换。随应用分发的界面由 `scripts/lib/ui-bundle.mjs` 汇成静态文件 `dist-ui/`，主进程直接提供 |
 | `packages/client/app/`、`packages/client/react/` | 0.14 起使用 React。`@ftai/client-app` 的 `src/client/` 是渲染进程。`@ftai/client-react` 提供唯一的 React/ReactDOM 18.3.1 运行时及 JSX 等五个模块，插件不得另带一份 |
 | `packages/shared/`、`packages/market-data/` | 前者供主进程、渲染进程和浏览器扩展共享契约与纯逻辑，不是 workspace 包。后者是行情卡片与自选共用的浏览器纯库 `@ftai/market-data` |
 | `packages/plugin-runtime/` | 主进程替 Rust 宿主以 `utilityProcess` 启动 `@ftai/plugin-runtime`（入口 `main.ts`，安装插件的 pnpm 是 `pnpm.ts`），加载 TS 插件宿主侧。随应用分发的一方 TS 插件和应用的两行均为其依赖 |

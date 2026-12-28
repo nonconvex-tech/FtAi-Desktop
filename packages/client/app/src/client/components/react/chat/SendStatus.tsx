@@ -23,6 +23,7 @@ import { QueuedMessages } from './QueuedMessages'
 import { OrchestratorStatus, TodoStatus } from './RunStatus'
 import { STATUS_DIVIDED, STATUS_ICON, STATUS_ROW } from './StatusItem'
 import { ActiveSubAgents } from './SubAgent'
+import { SlotErrorBoundary } from '../SlotErrorBoundary'
 
 /**
  * 输入框上方的状态区：发送错误在前，其后是唯一一张状态卡。卡里每一段自己取数据，没有要说的就什么都不画，
@@ -143,12 +144,12 @@ function PluginStatus({ sessionId }: { sessionId: string }) {
     return registry.store.getState().registrations.flatMap(({ feature, serial }) => {
       const status = feature.composer?.status
       try {
-        return status?.visible(target) ? [{ serial, Row: status.component, target }] : []
+        return status?.visible(target) ? [{ serial, feature, Row: status.component, target }] : []
       } catch (error) {
         logger.error('[features] composer status visible() failed; row hidden', { id: feature.id, error })
         return []
       }
     })
   }, [registry.store, session, revision])
-  return rows.map(({ serial, Row, target }) => <div key={serial} className={STATUS_DIVIDED}><Row session={target} /></div>)
+  return rows.map(({ serial, feature, Row, target }) => <SlotErrorBoundary key={serial} feature={feature} slot="composerStatus"><div className={STATUS_DIVIDED}><Row session={target} /></div></SlotErrorBoundary>)
 }

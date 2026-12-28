@@ -128,14 +128,13 @@ fn agents_home() -> anyhow::Result<PathBuf> {
     }
 }
 
-/// 应用自己的行（包名）：迁移期共享的 Vue、React 与应用本身（提供挂载界面的 uiRenderer），只有界面一半，排在随应用分发的插件的
-/// 最前面。插件的界面一半只能引用这些行（`ftai.client.external`），插件门禁据此拒绝引用别的行的插件
-/// （`plugin_client_unavailable`）：组合撤掉一行（如删掉 client-vue）时，引用它的已装插件在执行界面之前就被拒绝、插件页
-/// 提示升级，不等加载时缺模块。门禁只认这里写明的一组，不从清单里的其他字段推断。
+/// 应用自己的行（包名）：共享的 React 与应用本身，随应用分发、由页面的启动壳直接加载，不在插件清单里，也没有开关。插件的界面一半
+/// 只能引用这些行（`ftai.client.external`），插件门禁据此拒绝引用别的行的插件（`plugin_client_unavailable`）：组合撤掉一行时，
+/// 引用它的已装插件在执行界面之前就被拒绝、插件页提示升级，不等加载时缺模块。同名的包不装。
 pub const APP_ROWS: &[&str] = &["@ftai/client-react", "@ftai/client-app"];
 
-/// 随应用分发的一方 TS 插件：插件运行时（`@ftai/plugin-runtime`）的依赖，装在它的 `node_modules/` 下，界面一半也由本宿主
-/// 组合进启动图（docs/architecture.md 第 4 步）。应用自己的行（[`APP_ROWS`]）也在这里，排在最前面。
+/// 随应用分发的一方 TS 插件：插件运行时（`@ftai/plugin-runtime`）的依赖，装在它的 `node_modules/` 下。界面一半的产物是应用的
+/// 静态文件（scripts/lib/ui-bundle.mjs），这里的清单决定启用哪些。
 pub struct Bundled {
     /// 包名。
     pub name: &'static str,
@@ -144,7 +143,7 @@ pub struct Bundled {
     /// 后端是核心插件的功能：绑在这一行上的核心插件（组合名）。非常驻的行随「功能」页的开关一起停用、启用，插件自己不用
     /// 处理开关；常驻行（[`Bundled::resident`]）只在远程停用时停用，开关由核心插件自己跟随（[`ftai_ext::switch`]）。
     pub core: &'static [&'static str],
-    /// 不能关的行：应用的两行、必达通道（更新、公告）与内置功能（自选、问题反馈、终端、对话来源）。「功能」页不列，宿主也拒绝关，
+    /// 不能关的行：必达通道（更新、公告）与内置功能（自选、问题反馈、终端、对话来源）。「功能」页不列，宿主也拒绝关，
     /// 停用记录里有它们也不算。
     pub always_on: bool,
     /// 受远程开关管控的行：服务端说不可用时整行停用，「功能」页不列。只给「FtAi 功能」里的
@@ -195,14 +194,7 @@ pub fn bundled_ts_plugins_with_extensions(
         "logDir": install.log_dir,
         "auditFile": paths.ftai_home.join("audit").join("guardian-approvals.jsonl"),
     });
-    // 应用的行：其余插件的界面一半都引用它们，所以排在启动图的最前面；包里没有显示信息，「功能」页不列，也不能关
-    let mut rows: Vec<Bundled> = APP_ROWS
-        .iter()
-        .map(|name| Bundled {
-            always_on: true,
-            ..Bundled::new(name, None, Value::Null)
-        })
-        .collect();
+    let mut rows: Vec<Bundled> = Vec::new();
     // 内置功能：常开、「功能」页不列。0.12 与 0.14 里关掉过的用户升级后它们重新出现，所以也不沿用 0.12 的开关
     let built_in = |name, config| Bundled {
         always_on: true,
@@ -921,23 +913,7 @@ mod tests {
         assert_eq!(config, json!({ "home": paths.data_home }));
     }
 
-    /// 应用与唯一 React 共享运行时排在最前面、不能关：其余插件的界面一半都引用它们，「功能」页的开关也碰不到它们。
-    #[test]
-    fn the_application_rows_come_first_and_stay_on() {
-        let root = tempfile::tempdir().unwrap();
-        let bundled = bundled_ts_plugins(&paths(root.path())).unwrap();
-        let first: Vec<(&str, bool)> = bundled
-            .iter()
-            .take(2)
-            .map(|plugin| (plugin.name, plugin.always_on))
-            .collect();
-        assert_eq!(
-            first,
-            [("@ftai/client-react", true), ("@ftai/client-app", true)]
-        );
-    }
-
-    /// 随应用分发的插件（含应用的行自己）的界面一半只引用应用的行：组合撤掉一行（如删掉 client-vue）而漏改了引用它的一方
+    /// 随应用分发的插件的界面一半只引用应用的行：组合撤掉一行（如删掉 client-vue）而漏改了引用它的一方
     /// 插件时，这里当场失败，不等装进用户机器后被门禁拒绝。插件包按包名在仓库的 packages/client/ 与 packages/plugins/ 里找。
     #[test]
     fn bundled_client_halves_reference_only_the_application_rows() {

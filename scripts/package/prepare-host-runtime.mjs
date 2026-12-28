@@ -7,23 +7,24 @@
  *   （@ftai/client-react、@ftai/client-app），以及安装插件用的 pnpm。用 pnpm deploy 部署：版本全部取自仓库根目录的
  *   pnpm-lock.yaml，安装可复现，不另维护锁文件。workspace 包以副本注入（inject-workspace-packages），hoisted 布局让目录里除 .bin
  *   外没有符号链接，Windows 安装包也能原样带上。两项配置只在命令行上给，不改变 workspace 平时的开发布局。
- * - client-shell/：页面启动壳（packages/client/shell）的 dist，主进程提供给页面的入口脚本。
+ * - ui/：页面的静态文件，主进程直接提供给页面（scripts/lib/ui-bundle.mjs）。界面一半只在这里，plugin-runtime/ 里的那一份去掉。
  * - 原生模块的预编译包按平台选择，所以必须在目标平台上执行：Windows 包在 Windows 上打。
  * - 去掉 sourcemap：符号在构建时上传 Sentry，安装包不分发源码。
  * - 最后打印体积：依赖悄悄变大时能直接看出来。
  */
 
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildUiBundle } from "../lib/ui-bundle.mjs";
 import { pluginRuntime } from "../lib/plugin-runtime.mjs";
 
 const rootDir = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const runtimePackage = pluginRuntime().name;
 const outDir = join(rootDir, "dist-host-runtime");
 const pluginRuntimeDir = join(outDir, "plugin-runtime");
-const shellDir = join(outDir, "client-shell");
+const uiDir = join(outDir, "ui");
 
 /** deploy 留下的安装描述与状态文件，运行时用不到；后两个带时间戳，留着会让两次部署的结果不一致。 */
 const INSTALL_FILES = ["pnpm-lock.yaml", "pnpm-workspace.yaml", "node_modules/.modules.yaml", "node_modules/.pnpm-workspace-state-v1.json"];
@@ -44,7 +45,11 @@ if (result.status !== 0) {
 }
 for (const file of INSTALL_FILES) rmSync(join(pluginRuntimeDir, file), { force: true });
 
-cpSync(join(rootDir, "packages", "client", "shell", "dist"), shellDir, { recursive: true });
+// 界面一半由主进程提供，宿主与插件进程都不读：只留 package.json 里的声明，宿主据此知道哪些插件有界面
+for (const { id } of buildUiBundle(uiDir)) {
+  const packageDir = join(pluginRuntimeDir, "node_modules", id);
+  for (const file of ["client.js", "client.js.map", "client.packages.json"]) rmSync(join(packageDir, "lib", file), { force: true });
+}
 
 let bytes = 0;
 let maps = 0;
@@ -77,9 +82,8 @@ for (const entry of [
   join(pluginRuntimeDir, "lib", "main.js"),
   join(pluginRuntimeDir, "lib", "pnpm.js"),
   join(pluginRuntimeDir, "node_modules", "pnpm", "bin", "pnpm.mjs"),
-  join(pluginRuntimeDir, "node_modules", "@ftai", "client-app", "lib", "client.js"),
-  join(pluginRuntimeDir, "node_modules", "@ftai", "client-react", "lib", "client.js"),
-  join(shellDir, "assets", "shell.js"),
+  join(uiDir, "assets", "plugins.json"),
+  join(uiDir, "assets", "shell.js"),
 ]) {
   if (!existsSync(entry)) {
     console.error(`[host-runtime] 部署结果里没有 ${relative(outDir, entry)}，先执行 pnpm build`);

@@ -2,7 +2,7 @@
  * 插件前端的 Vite 构建预设。
  *
  * 产物契约（页面的启动壳 `packages/client/shell` 的模块系统）：`lib/client.js` 是一段 CJS 代码，外面包一层
- * `window.__ModuleLoader__.load({ id, factory })`。宿主按启动图把它下发给页面，页面的模块系统登记 factory，首次用到时才执行；
+ * `window.__ModuleLoader__.load({ id, factory })`。页面按启动图加载它，由模块系统登记 factory，首次用到时才执行；
  * factory 得到的 `require` 只能解析启动壳共享的模块（上游 `cordis`）、启动图里登记的包与这些包另外登记的模块名，
  * 其余依赖必须打进产物。
  *

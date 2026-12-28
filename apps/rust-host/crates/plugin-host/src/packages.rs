@@ -420,7 +420,7 @@ pub(crate) struct Packages {
     /// 随应用分发的插件，与其中解析不出来的。
     bundled: Vec<TsPlugin>,
     unresolved: Vec<LoadFailure>,
-    /// 一方插件的名字（随应用分发的，含解析不出来的）：插件目录里同名的包拿得到一方身份，不装、不加载。
+    /// 一方插件与应用自己的名字（含解析不出来的）：插件目录里同名的包拿得到一方身份，不装、不加载。
     reserved: HashSet<String>,
     /// 同一时间只做一项管理操作：两次装卸各自换插件进程会互相打断。
     pub(crate) busy: tokio::sync::Mutex<()>,
@@ -446,6 +446,7 @@ impl Packages {
             .iter()
             .map(|plugin| plugin.name.clone())
             .chain(unresolved.iter().map(|failure| failure.name.clone()))
+            .chain(config.app_rows.iter().cloned())
             .collect();
         let packages = Packages {
             installer,

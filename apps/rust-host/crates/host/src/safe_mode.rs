@@ -89,18 +89,14 @@ pub fn disabled_core(composition: &[(&'static str, Value)]) -> Vec<&'static str>
         .collect()
 }
 
-/// TS 插件的配置里只留应用自己的行与 [`KEPT_ROWS`]，不加载其余一方插件与用户装的插件，返回停用了哪些功能。
+/// TS 插件的配置里只留 [`KEPT_ROWS`]，不加载其余一方插件与用户装的插件，返回停用了哪些功能。
 pub fn trim(config: &mut Value, paths: &Paths, disabled_core: &[&str]) -> Vec<Feature> {
     let mut features = Vec::new();
     let mut bound = HashSet::new();
     if let Some(rows) = config.get_mut("bundled").and_then(Value::as_array_mut) {
         rows.retain(|row| {
             let dir = std::path::Path::new(row["dir"].as_str().unwrap_or_default());
-            if crate::APP_ROWS
-                .iter()
-                .chain(KEPT_ROWS)
-                .any(|name| dir.ends_with(name))
-            {
+            if KEPT_ROWS.iter().any(|name| dir.ends_with(name)) {
                 return true;
             }
             bound.extend(
@@ -200,7 +196,7 @@ mod tests {
         };
         let mut config = json!({
             "bundled": [
-                { "dir": package("@ftai/client-app", None), "core": [] },
+                { "dir": package("@ftai/plugin-update", None), "core": [] },
                 { "dir": package("@ftai/plugin-remote-control", Some("remote")), "core": ["remote-control"] },
                 { "dir": package("@ftai/plugin-market", None), "core": [] },
             ],

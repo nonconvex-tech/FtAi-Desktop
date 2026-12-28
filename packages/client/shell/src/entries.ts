@@ -11,14 +11,17 @@
  *
  * 不依赖具体的插件框架与页面：插件宿主与页面由调用方给出（入口里是 Cordis 与浏览器，测试里是 Node 里的假页面）。
  */
-import { optionalRows, type Graph, type GraphRow } from './graph.ts'
+import type { Graph, GraphRow } from './graph.ts'
 import type { ModuleSystem } from './modules.ts'
 
 /** 渲染器的服务名（`@ftai/client-app` 提供，0.14 换成 React 的）。 */
 export const RENDERER_SERVICE = 'uiRenderer'
 
-/** 一轮对账等行激活的时限：插件的界面一半要等它注入的服务（remote 命名空间、应用的功能注册）都挂上后才激活。 */
-const SETTLE_MS = 30_000
+/**
+ * 一轮对账等行激活的时限：插件的界面一半要等它注入的服务（remote 命名空间、应用的功能注册）都挂上后才激活。一方插件等得短：
+ * 它的后端起不来时应用不跟着等，晚到的照样就地出现。
+ */
+const SETTLE_MS = { core: 30_000, bundled: 10_000 } as const
 
 /** 一个激活了的插件。 */
 export interface Activation {
@@ -56,6 +59,7 @@ export interface Page {
 /** 一行没能加载或激活。 */
 export interface EntryFailure {
   readonly id: string
+  readonly role: GraphRow['role']
   readonly error: unknown
 }
 
@@ -75,8 +79,8 @@ export class Entries {
     readonly host: PluginHost
     readonly page: Page
     readonly mount: MountGate
-    /** 一轮对账等行激活的时限，默认 30 秒。 */
-    readonly settleMs?: number
+    /** 一轮对账等行激活的时限，默认见 {@link SETTLE_MS}。 */
+    readonly settleMs?: { readonly core: number; readonly bundled: number }
   }) {}
 
   /** 当前的图（对账完成的）。 */
@@ -91,7 +95,7 @@ export class Entries {
 
   /**
    * 对账到目标图：少了的行撤销并回收，多了的行加载并激活，产物版本变了的行与引用它们的行换代，再等这一轮的行都激活
-   * （可以缺的行不等，到时限为止）。等前一次对账结束再开始。
+   * （用户装的插件不等，到时限为止）。等前一次对账结束再开始。
    * @returns 这一次没能加载或激活的行，与到时仍在等服务的行；其余行照常。
    */
   sync(target: Graph): Promise<EntryFailure[]> {
@@ -110,6 +114,11 @@ export class Entries {
   private async apply(target: Graph): Promise<EntryFailure[]> {
     const { modules, page, mount } = this.options
     const failures: EntryFailure[] = []
+    // 撤下的行已经不在目标图里，按原来的角色算
+    const fail = (id: string, error: unknown): void => {
+      const role = (wanted.get(id) ?? this.entries.get(id)?.row)?.role ?? 'installed'
+      failures.push({ id, role, error })
+    }
     const wanted = new Map(target.rows.map(row => [row.id, row]))
     const removed = [...this.entries.keys()].filter(id => !wanted.has(id))
     const fetched = target.rows.filter(row => {
@@ -126,7 +135,7 @@ export class Entries {
         if (modules.registered(row.id) === before) throw new Error(`${row.url} did not register "${row.id}"`)
         arrived.add(row.id)
       } catch (error) {
-        failures.push({ id: row.id, error })
+        fail(row.id, error)
       }
     }))
 
@@ -143,7 +152,7 @@ export class Entries {
       try {
         await activation.dispose()
       } catch (error) {
-        failures.push({ id, error })
+        fail(id, error)
       }
     }
     for (const id of teardown) {
@@ -166,18 +175,20 @@ export class Entries {
     // 按顺序全部启动后再一起等：插件的 apply 可能在等排在后面的行提供的东西，逐个等会卡住
     const activate = this.order([...this.entries.keys()].filter(id => this.entries.get(id)?.activation === undefined))
     await Promise.all(activate.map(id => this.activate(id).catch((error: unknown) => {
-      failures.push({ id, error })
+      fail(id, error)
     })))
-    for (const id of await this.settle(optionalRows(target))) failures.push({ id, error: new Error('pending (waiting for services)') })
+    for (const id of await this.settle()) fail(id, new Error('pending (waiting for services)'))
     return failures
   }
 
-  /** 等还在等服务或正在启动的行（`optional` 里的不等）都激活，或到时限；返回到时仍在等的行。 */
-  private async settle(optional: ReadonlySet<string>): Promise<string[]> {
-    const waiting = (): string[] => this.pending().filter(id => !optional.has(id))
-    const deadline = Date.now() + (this.options.settleMs ?? SETTLE_MS)
-    while (waiting().length > 0 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50))
-    return waiting()
+  /** 等还在等服务或正在启动的行都激活，或到各自的时限；返回到时仍在等的行。 */
+  private async settle(): Promise<string[]> {
+    const limits = this.options.settleMs ?? SETTLE_MS
+    const started = Date.now()
+    const waiting = (role: 'core' | 'bundled'): string[] => this.pending().filter(id => this.entries.get(id)?.row.role === role)
+    const more = (role: 'core' | 'bundled'): boolean => Date.now() - started < limits[role] && waiting(role).length > 0
+    while (more('core') || more('bundled')) await new Promise(resolve => setTimeout(resolve, 50))
+    return [...waiting('core'), ...waiting('bundled')]
   }
 
   private async activate(id: string): Promise<void> {

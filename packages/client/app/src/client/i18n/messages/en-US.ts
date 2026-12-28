@@ -31,6 +31,7 @@ const enUS = {
     starting: "Preparing the app…",
     startupFailed: "The app could not start",
     startupFailedDescription: "Restart the app. If the problem persists, share the app logs for investigation.",
+    featureFailed: "{name} can't be displayed right now",
     preferenceSaveFailed: "Your preference could not be saved. Please try again.",
     noticeActionFailed: "The action could not be completed. Please try again.",
   },

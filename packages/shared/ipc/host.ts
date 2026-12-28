@@ -2,13 +2,15 @@ import { defineInvoke, type IpcContractGroup } from "./contract";
 
 /**
  * 宿主相关的两个调用。页面挂在主进程提供的固定来源（`ftai-app://app`）上，只接受来自主窗口顶层的调用。
- * `booted`、`bootFailed` 由 preload 以 `window.desktopBoot` 交给页面的启动壳（packages/client/shell），渲染进程的业务代码不用。
+ * `booted`、`bootFailed`、`bootDegraded` 由 preload 以 `window.desktopBoot` 交给页面的启动壳（packages/client/shell），渲染进程的业务代码不用。
  */
 export const hostIpc = {
   /** 界面插件都启动了，页面交给了应用。 */
   booted: defineInvoke<void, void>("ftai_host_booted"),
-  /** 页面的启动壳没能启动全部界面插件，载荷是错误说明。 */
+  /** 页面没能启动，载荷是错误说明。 */
   bootFailed: defineInvoke<string, void>("ftai_host_boot_failed"),
+  /** 应用照常，少了几个没能加载的一方插件，载荷是错误说明。只用来上报。 */
+  bootDegraded: defineInvoke<string, void>("ftai_host_boot_degraded"),
   /**
    * Rust 宿主协议的 WebSocket 地址（带一次性鉴权参数），未就绪时等到就绪。渲染进程里对接 Rust 宿主的服务实现（services/rust/）
    * 经它取地址。
