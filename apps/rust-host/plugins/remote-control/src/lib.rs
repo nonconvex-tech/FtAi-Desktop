@@ -53,7 +53,7 @@ use ftai_ext::{
     AssistantStream, AssistantStreamPoint, SessionEventNotice, SessionEventPoint, StreamFrame,
 };
 use ftai_framework::{Context, PluginSpec, ServiceKey};
-use ftai_plugin_credentials_keyring::CREDENTIALS;
+use ftai_plugin_credentials_keyring::{CREDENTIAL_STORE, CREDENTIALS, StoreState};
 use ftai_plugin_ftai_account::{FTAI_ACCOUNT, UserChanged};
 use ftai_plugin_sessions::FTAI_SESSIONS;
 use ftai_plugin_workspace::WORKSPACE_REGISTRY;
@@ -594,6 +594,31 @@ fn register_user_changed(
     });
 }
 
+/// 凭据存不下时断开并停在那里；又能用了先重读身份，再连。
+async fn follow_credentials(
+    mut states: watch::Receiver<StoreState>,
+    service: Weak<RemoteControl>,
+    phone: Arc<PhoneSecurity>,
+) {
+    let mut saved = true;
+    loop {
+        let now = *states.borrow_and_update() == StoreState::Saved;
+        if now != saved {
+            saved = now;
+            if saved {
+                phone.reload().await;
+            }
+            let Some(service) = service.upgrade() else {
+                return;
+            };
+            service.set_credentials_saved(saved);
+        }
+        if states.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
 /// 有会话被手机看着时订阅核心的审批与提问，转给集线器；没有时退订：核心在没人订阅时按没人应答处理，不因为这里订阅着
 /// 就一直等。
 async fn route_interactions<D: Desktop>(
@@ -714,7 +739,8 @@ pub fn plugin() -> PluginSpec {
         );
         let relay = Relay::new(RelayTiming::default());
         let sink = relay.clone();
-        let security: Arc<dyn StreamSecurity> = Arc::new(security);
+        let phone = Arc::new(security);
+        let security: Arc<dyn StreamSecurity> = phone.clone();
         let hub = Hub::new(desktop, Some(security), move |envelope| sink.send(envelope));
         consumer.connect(Arc::downgrade(&(hub.clone() as Arc<dyn PeerChannel>)));
         let service = RemoteControl::new(
@@ -754,6 +780,13 @@ pub fn plugin() -> PluginSpec {
                 }
                 async {}
             });
+        }
+        if let Some(store) = ctx.get(CREDENTIAL_STORE) {
+            ctx.spawn(follow_credentials(
+                store.subscribe(),
+                Arc::downgrade(&service),
+                phone,
+            ));
         }
         ctx.spawn(service.clone().connect_when_restored());
         let disposing = Arc::downgrade(&service);

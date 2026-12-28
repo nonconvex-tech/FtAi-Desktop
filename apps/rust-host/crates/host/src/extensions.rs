@@ -21,6 +21,8 @@ pub struct HostExtensions {
     pub storage_categories: Option<fn(&Paths) -> Vec<Value>>,
     /// 追加钥匙串旧条目映射（`credentials-keyring` 的 `legacyRefs`）。
     pub legacy_credential_refs: Option<fn(&Paths) -> Map<String, Value>>,
+    /// 追加丢了就无法再生成的凭据（`credentials-keyring` 的 `irreplaceable`，每项 `{ key, name: { en, zh }, path }`）。
+    pub irreplaceable_credentials: Option<fn(&Paths) -> Vec<Value>>,
     /// 宿主启动阶段的后台钩子（如异步清理历史明文数据）。
     pub on_startup: Option<fn(&Paths)>,
 }
@@ -34,6 +36,7 @@ impl HostExtensions {
             composition: None,
             storage_categories: None,
             legacy_credential_refs: None,
+            irreplaceable_credentials: None,
             on_startup: None,
         }
     }

@@ -12,7 +12,7 @@ import { createInterface } from "node:readline";
 import type { SafeModeFeature } from "@shared/ipc/lifeline";
 
 /** 与引擎之间的约定的版本，只跟同一版的引擎一起工作（broker.rs 的 `SHELL_API_VERSION`）。 */
-export const SHELL_API_VERSION = 2;
+export const SHELL_API_VERSION = 3;
 
 /** 引擎发来的通知。 */
 export type EngineEvent =
@@ -210,7 +210,7 @@ export class EngineProcess {
     } else {
       this.options.answer(frame.method, frame.params).then(
         (result) => { this.send({ id: frame.id, result: result ?? null }); },
-        (error: unknown) => { this.send({ id: frame.id, error: { message: error instanceof Error ? error.message : String(error) } }); },
+        (error: unknown) => { this.send({ id: frame.id, error: failureOf(error) }); },
       );
     }
   }
@@ -242,6 +242,12 @@ export function reapEngine(binary: string, env: NodeJS.ProcessEnv): Promise<void
     });
     child.once("exit", () => { resolve(); });
   });
+}
+
+/** 有错误码的带上，引擎据此分清情形。 */
+function failureOf(error: unknown): { message: string; code?: string } {
+  const message = error instanceof Error ? error.message : String(error);
+  return isRecord(error) && typeof error.code === "string" ? { message, code: error.code } : { message };
 }
 
 /** 说明里只带可执行文件的名字、在不在、多大：分得出被拦下与文件缺失、损坏，不带用户目录。 */

@@ -22,6 +22,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use ftai_framework::Context;
+use ftai_plugin_credentials_keyring::store::StoreUnusable;
 use ftai_plugin_credentials_keyring::{CredentialProvider, CredentialRef};
 use ftai_plugin_ftai_account::types::{DeviceEnrollmentStatus, FtaiConnection};
 use ftai_remote::RemoteError;
@@ -619,7 +620,12 @@ impl Controller {
             .credentials
             .resolve(&reference)
             .await
-            .map_err(RemoteError::from)?
+            .map_err(|failure| {
+                if failure.is::<StoreUnusable>() {
+                    return error("credentials-not-saved", failure.to_string());
+                }
+                RemoteError::from(failure)
+            })?
             .and_then(|stored| STANDARD.decode(&stored.value).ok())
             .and_then(|bytes| Key::try_from(bytes).ok());
         let found = match stored {

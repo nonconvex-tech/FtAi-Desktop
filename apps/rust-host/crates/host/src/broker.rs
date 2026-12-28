@@ -4,7 +4,7 @@
 //! ```text
 //! { "event": <名字>, "params": … }              通知
 //! { "id": 1, "method": <名字>, "params": … }    请求，对方以同一个 id 应答
-//! { "id": 1, "result": … } 或 { "id": 1, "error": { "message": … } }
+//! { "id": 1, "result": … } 或 { "id": 1, "error": { "message": …, "code": <稳定错误码，可以没有> } }
 //! ```
 //!
 //! 顺序：宿主先发 `hello` 报自己的版本，主进程核对后答 `welcome`，不能一起工作时答 `refuse`，宿主随即退出；之后宿主认领数据目录、
@@ -32,7 +32,7 @@ use crate::safe_mode::Feature;
 
 /// 本通道与页面取宿主地址的约定，主进程只跟同一版的宿主一起工作（engine-process.ts 的 `SHELL_API_VERSION`）。改了消息的形状或
 /// 顺序就加一。
-pub const SHELL_API_VERSION: u32 = 2;
+pub const SHELL_API_VERSION: u32 = 3;
 /// 宿主协议（`crates/remote`）的版本。
 pub const ENGINE_PROTOCOL_VERSION: u32 = 1;
 /// 数据目录的格式版本。
@@ -140,9 +140,26 @@ struct Reply {
 #[derive(Deserialize)]
 struct ReplyError {
     message: String,
+    #[serde(default)]
+    code: Option<String>,
 }
 
-type Waiter = oneshot::Sender<Result<Value, String>>;
+/// 主进程答复的失败，`code` 是它给的稳定错误码。
+#[derive(Debug)]
+pub struct RequestError {
+    pub code: Option<String>,
+    message: String,
+}
+
+impl std::fmt::Display for RequestError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for RequestError {}
+
+type Waiter = oneshot::Sender<Result<Value, ReplyError>>;
 
 struct Channel {
     out: Mutex<File>,
@@ -250,7 +267,10 @@ pub async fn request(method: &str, params: Value) -> anyhow::Result<Value> {
     write(&json!({ "id": id, "method": method, "params": params }));
     match answer.await {
         Ok(Ok(result)) => Ok(result),
-        Ok(Err(message)) => anyhow::bail!("{method}: {message}"),
+        Ok(Err(error)) => Err(anyhow::Error::new(RequestError {
+            message: format!("{method}: {}", error.message),
+            code: error.code,
+        })),
         Err(_) => anyhow::bail!("the desktop app is gone"),
     }
 }
@@ -296,7 +316,7 @@ fn read(input: File, commands: mpsc::UnboundedSender<Command>) {
                     .and_then(|channel| channel.pending.lock().as_mut()?.remove(&reply.id));
                 if let Some(waiter) = waiter {
                     let _ = waiter.send(match reply.error {
-                        Some(error) => Err(error.message),
+                        Some(error) => Err(error),
                         None => Ok(reply.result),
                     });
                 }
@@ -399,14 +419,21 @@ mod tests {
     #[test]
     fn replies_carry_a_result_or_an_error() {
         let reply = |text: &str| match parse(text.as_bytes()) {
-            Ok(Incoming::Reply(reply)) => (reply.id, reply.result, reply.error.map(|e| e.message)),
+            Ok(Incoming::Reply(reply)) => {
+                let error = reply.error.map(|error| (error.message, error.code));
+                (reply.id, reply.result, error)
+            }
             _ => panic!("not a reply: {text}"),
         };
         assert_eq!(reply(r#"{"id":3,"result":"x"}"#), (3, json!("x"), None));
         assert_eq!(reply(r#"{"id":4,"result":null}"#), (4, Value::Null, None));
         assert_eq!(
             reply(r#"{"id":5,"error":{"message":"denied"}}"#),
-            (5, Value::Null, Some("denied".to_owned()))
+            (5, Value::Null, Some(("denied".to_owned(), None)))
+        );
+        assert_eq!(
+            reply(r#"{"id":6,"error":{"message":"m","code":"credentials/locked"}}"#).2,
+            Some(("m".to_owned(), Some("credentials/locked".to_owned())))
         );
         assert!(parse(b"{}").is_err());
         assert!(parse(br#"{"event":"unknown"}"#).is_err());

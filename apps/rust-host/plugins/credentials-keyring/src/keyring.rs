@@ -1,4 +1,4 @@
-//! 系统钥匙串提供方（插件 `credentials-keyring`），条目地址逐项照 0.12 的 TS 插件 `@ftai/plugin-credentials-keyring`，
+//! 打包版的凭据提供方（插件 `credentials-keyring`），条目地址逐项照 0.12 的 TS 插件 `@ftai/plugin-credentials-keyring`，
 //! 0.12 与本宿主读写同一批条目，装回 0.12 照常可用：
 //!
 //! - 引用存为条目 `<service>` / `ref:<名字>`。`legacyRefs` 把某个引用直接映射到更早版本写下的条目（如企业 SSO 的
@@ -11,26 +11,31 @@
 //! - TS 插件的凭据空间（[`PLUGIN_CREDENTIALS`]）是另一个 service（FtAi 的 service 加 [`PLUGIN_SPACE_SUFFIX`]）与另一份索引
 //!   （`plugin-credentials-index.json`），只存记录；0.12 不读这个 service。
 //!
-//! 钥匙串本身由宿主可执行文件提供的 [`HostKeyring`] 读写。macOS 的条目只信任创建它的应用，由应用主程序以 Node 方式运行的小助手代办，
-//! 与 0.12 的宿主是同一个签名身份；Windows 的凭据管理器没有这个限制，宿主自己读写。
+//! 以上是 Windows 的存法：宿主自己读写凭据管理器。macOS 的条目只信任创建它的应用，0.17 起改存在桌面端主进程加密的文件里（宿主可执行
+//! 文件提供的 [`HostKeyring`] 经主进程代办），两份空间的 service 就叫 `shared` 与 `plugins`，不再有单独映射；上面那些位置只用来把
+//! 旧条目搬过来（[`crate::migrate`]，由宿主提供 [`LEGACY_KEYRING`] 时）。
+//!
+//! 存放处整个用不了时改用临时的凭据，见 [`crate::store`]。
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use ftai_atomic_write::{Rejected, WriteOptions, load, with_file_lock, write_file_atomic};
+use ftai_atomic_write::{Loaded, Rejected, WriteOptions, load, with_file_lock, write_file_atomic};
 use ftai_framework::{Context, PluginSpec};
 use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use crate::migrate::{LegacyLayout, Migration, PLUGIN_SPACE, SHARED_SPACE};
+use crate::store::{CREDENTIAL_STORE, CredentialStore, Irreplaceable, Protected};
 use crate::{
     CREDENTIALS, CredentialInfo, CredentialKey, CredentialProvider, CredentialRecord,
-    CredentialRecordEntry, CredentialRef, Environment, HOST_KEYRING, Mutate, PLUGIN_CREDENTIALS,
-    RecordKind, ResolvedCredential, Space, inherited, no_environment, notify_record,
-    notify_reference, process_environment,
+    CredentialRecordEntry, CredentialRef, Environment, HOST_KEYRING, LEGACY_KEYRING, Mutate,
+    PLUGIN_CREDENTIALS, RecordKind, ResolvedCredential, Space, inherited, no_environment,
+    notify_record, notify_reference, process_environment, remote,
 };
 
 const SERVICE_PREFIX: &str = "ftai-harness";
@@ -52,12 +57,57 @@ pub struct KeyringEntry {
     pub account: String,
 }
 
-/// 宿主提供的钥匙串。条目不存在时 `get` 返回 None；读不出（钥匙串锁着、小助手起不来）时报错，不当作没有。
+impl KeyringEntry {
+    pub(crate) fn record(service: &str, key: &CredentialKey) -> KeyringEntry {
+        KeyringEntry {
+            service: service.to_owned(),
+            account: format!("record:{key}"),
+        }
+    }
+
+    /// 在新的存放处里的键：`<空间>/<ref|record>:<名字>`。
+    pub fn key(&self) -> String {
+        format!("{}/{}", self.service, self.account)
+    }
+}
+
+/// 宿主提供的存放处。条目不存在时 `get` 返回 None；读不出时报错，不当作没有；整个用不了时报 [`crate::store::StoreUnusable`]。
 pub trait HostKeyring: Send + Sync {
     fn get(&self, entry: KeyringEntry) -> BoxFuture<'static, anyhow::Result<Option<String>>>;
     fn set(&self, entry: KeyringEntry, value: String) -> BoxFuture<'static, anyhow::Result<()>>;
     /// 返回是否真的删掉了一个条目。
     fn delete(&self, entry: KeyringEntry) -> BoxFuture<'static, anyhow::Result<bool>>;
+
+    /// 核对能不能用，启动时与用户要求重试时调用。默认读一个不存在的条目。
+    fn open(&self) -> BoxFuture<'static, anyhow::Result<()>> {
+        let probe = self.get(KeyringEntry {
+            service: format!("{SERVICE_PREFIX}:probe"),
+            account: "probe".to_owned(),
+        });
+        Box::pin(async move { probe.await.map(|_| ()) })
+    }
+
+    /// 一次写几条，要么都写下要么都没写。默认逐条写。
+    fn set_many(
+        &self,
+        entries: Vec<(KeyringEntry, String)>,
+    ) -> BoxFuture<'static, anyhow::Result<()>> {
+        let writes: Vec<_> = entries
+            .into_iter()
+            .map(|(entry, value)| self.set(entry, value))
+            .collect();
+        Box::pin(async move {
+            for write in writes {
+                write.await?;
+            }
+            Ok(())
+        })
+    }
+
+    /// 不要解不开的那份，从空的开始。只有会解不开的存放处才有。
+    fn start_over(&self) -> BoxFuture<'static, anyhow::Result<()>> {
+        Box::pin(async { anyhow::bail!("this credential store cannot start over") })
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -83,32 +133,94 @@ pub struct Config {
     /// 记录索引文件；默认 `$FTAI_HOST_HOME/credentials-index.json`。
     #[serde(default)]
     pub index_path: Option<PathBuf>,
+    /// 丢了就无法再生成的几条（[`Irreplaceable`]）。
+    #[serde(default)]
+    pub irreplaceable: Vec<Irreplaceable>,
+    /// 插件自己生成、别处的数据靠它的其余几条（[`Protected`]），写条目名。
+    #[serde(default)]
+    pub protected: Vec<String>,
+    /// `home` 是默认的数据目录：上面单独映射的旧条目同机的数据目录共用，搬完之后只有它可以清掉。
+    #[serde(default)]
+    pub owns_shared_entries: bool,
 }
 
-/// 插件：等宿主提供 [`HOST_KEYRING`] 后提供 [`CREDENTIALS`] 与 [`PLUGIN_CREDENTIALS`]。
+/// 插件：等宿主提供 [`HOST_KEYRING`] 后提供 [`CREDENTIALS`]、[`PLUGIN_CREDENTIALS`] 与 [`CREDENTIAL_STORE`]。宿主另外提供了
+/// [`LEGACY_KEYRING`] 时，条目换到新的位置，旧的搬过来。
 pub fn plugin() -> PluginSpec {
     PluginSpec::new(
         "credentials-keyring",
-        |ctx: Context, config: Config| async move {
-            let keyring = ctx
+        |ctx: Context, mut config: Config| async move {
+            let backend = ctx
                 .get(HOST_KEYRING)
                 .ok_or_else(|| anyhow::anyhow!("hostKeyring is not provided"))?;
-            let plugins = KeyringProvider::plugin_space(
+            let own = match config.service.take() {
+                Some(service) => service,
+                None => default_service(&config.home)?,
+            };
+            let index = config
+                .index_path
+                .clone()
+                .unwrap_or_else(|| config.home.join(INDEX_FILENAME));
+            let plugin_index = config.home.join(PLUGIN_SPACE_INDEX_FILENAME);
+            let (migration, service, plugin_service) = match ctx.get(LEGACY_KEYRING) {
+                None => {
+                    let plugins = format!("{own}{PLUGIN_SPACE_SUFFIX}");
+                    (None, own, plugins)
+                }
+                Some(legacy) => {
+                    let layout = LegacyLayout {
+                        service: own,
+                        refs: std::mem::take(&mut config.legacy_refs)
+                            .into_iter()
+                            .collect(),
+                        record_scopes: std::mem::take(&mut config.legacy_record_scopes)
+                            .into_iter()
+                            .map(|(scope, mapped)| (scope, mapped.service))
+                            .collect(),
+                        owns_shared: config.owns_shared_entries,
+                        indexes: [index, plugin_index],
+                    };
+                    let migration = Migration::new(&config.home, legacy, layout);
+                    (
+                        Some(migration),
+                        SHARED_SPACE.to_owned(),
+                        PLUGIN_SPACE.to_owned(),
+                    )
+                }
+            };
+            let store = CredentialStore::new(
                 ctx.clone(),
-                keyring.clone(),
+                backend,
+                migration,
+                &service,
+                Protected {
+                    irreplaceable: std::mem::take(&mut config.irreplaceable),
+                    accounts: std::mem::take(&mut config.protected),
+                },
+            );
+            let plugins = Arc::new(KeyringProvider::plugin_space(
+                ctx.clone(),
+                store.clone(),
                 &config.home,
-                config.service.clone(),
+                plugin_service,
+            ));
+            config.service = Some(service);
+            let shared = Arc::new(KeyringProvider::new(
+                ctx.clone(),
+                store.clone(),
+                config,
+                process_environment(),
+            )?);
+            // 核对与搬迁在后台做，读写等它做完；系统可能要请用户解锁，不挡宿主就绪
+            let starting = store.clone();
+            ctx.spawn(async move { starting.start().await });
+            remote::register(
+                &ctx,
+                Some((store.clone(), [shared.clone(), plugins.clone()])),
             )?;
-            let provider =
-                KeyringProvider::new(ctx.clone(), keyring, config, process_environment())?;
-            ctx.provide(
-                CREDENTIALS,
-                Arc::new(provider) as Arc<dyn CredentialProvider>,
-            )?;
-            ctx.provide(
-                PLUGIN_CREDENTIALS,
-                Arc::new(plugins) as Arc<dyn CredentialProvider>,
-            )
+            ctx.provide(CREDENTIAL_STORE, store)?;
+            ctx.provide(CREDENTIALS, shared as Arc<dyn CredentialProvider>)?;
+            ctx.provide(PLUGIN_CREDENTIALS, plugins as Arc<dyn CredentialProvider>)
         },
     )
     .inject(&[HOST_KEYRING.name()])
@@ -132,7 +244,7 @@ impl RecordIndex {
 
 pub struct KeyringProvider {
     ctx: Context,
-    keyring: Arc<dyn HostKeyring>,
+    store: Arc<CredentialStore>,
     service: String,
     legacy_refs: HashMap<String, KeyringEntry>,
     legacy_record_scopes: HashMap<String, String>,
@@ -147,7 +259,7 @@ impl KeyringProvider {
     /// 配置不合法（映射的键不是引用名、地址为空）时启动即失败。
     pub fn new(
         ctx: Context,
-        keyring: Arc<dyn HostKeyring>,
+        store: Arc<CredentialStore>,
         config: Config,
         environment: Environment,
     ) -> anyhow::Result<KeyringProvider> {
@@ -180,7 +292,7 @@ impl KeyringProvider {
             .unwrap_or_else(|| config.home.join(INDEX_FILENAME));
         Ok(KeyringProvider {
             ctx,
-            keyring,
+            store,
             service,
             legacy_refs,
             legacy_record_scopes,
@@ -191,29 +303,25 @@ impl KeyringProvider {
         })
     }
 
-    /// TS 插件的凭据空间：service 是 FtAi 的 service（`service` 不给时按 `home` 默认）加 [`PLUGIN_SPACE_SUFFIX`]，索引在 `home` 下的
-    /// `plugin-credentials-index.json`，没有旧版本的映射；写入后发 [`crate::PluginSpaceUpdated`]。
+    /// TS 插件的凭据空间：索引在 `home` 下的 `plugin-credentials-index.json`，没有旧版本的映射；写入后发
+    /// [`crate::PluginSpaceUpdated`]。
     pub fn plugin_space(
         ctx: Context,
-        keyring: Arc<dyn HostKeyring>,
+        store: Arc<CredentialStore>,
         home: &Path,
-        service: Option<String>,
-    ) -> anyhow::Result<KeyringProvider> {
-        let service = match service {
-            Some(service) => service,
-            None => default_service(home)?,
-        };
-        Ok(KeyringProvider {
+        service: String,
+    ) -> KeyringProvider {
+        KeyringProvider {
             ctx,
-            keyring,
-            service: format!("{service}{PLUGIN_SPACE_SUFFIX}"),
+            store,
+            service,
             legacy_refs: HashMap::new(),
             legacy_record_scopes: HashMap::new(),
             index_path: home.join(PLUGIN_SPACE_INDEX_FILENAME),
             environment: no_environment(),
             space: Space::Plugins,
             operations: tokio::sync::Mutex::new(()),
-        })
+        }
     }
 
     fn ref_address(&self, reference: &CredentialRef) -> KeyringEntry {
@@ -227,10 +335,7 @@ impl KeyringProvider {
     }
 
     fn record_address(&self, key: &CredentialKey) -> KeyringEntry {
-        KeyringEntry {
-            service: self.service.clone(),
-            account: format!("record:{key}"),
-        }
+        KeyringEntry::record(&self.service, key)
     }
 
     /// 映射到旧版本条目的记录地址；作用域没有映射、或 id 不是 `x<十六进制>` 时为 None（按新条目存）。
@@ -245,7 +350,7 @@ impl KeyringProvider {
     /// 读条目；不存在或为空时为 None（凭据服务的约定：空值等同于不存在）。
     async fn read_entry(&self, entry: KeyringEntry) -> anyhow::Result<Option<String>> {
         Ok(self
-            .keyring
+            .store
             .get(entry)
             .await?
             .filter(|value| !value.is_empty()))
@@ -287,6 +392,27 @@ impl KeyringProvider {
             },
         )?;
         Ok(true)
+    }
+
+    /// 存放处从空的开始之后，把已经没有的记录从索引里去掉。
+    pub(crate) async fn prune_index(&self) -> anyhow::Result<()> {
+        self.exclusive(async move || {
+            let mut kept = BTreeSet::new();
+            for key in self.read_index()?.records.into_keys() {
+                let entry = self.record_address(&CredentialKey::parse(&key)?);
+                if self.read_entry(entry).await?.is_some() {
+                    kept.insert(key);
+                }
+            }
+            self.update_index(|index| {
+                let before = index.records.len();
+                index.records.retain(|key, _| kept.contains(key));
+                index.records.len() != before
+            })
+            .await?;
+            Ok(())
+        })
+        .await
     }
 
     /// 进程内排队，再持索引文件锁执行，跨进程同样互斥。
@@ -364,7 +490,7 @@ impl CredentialProvider for KeyringProvider {
                 );
             }
             self.assert_unshadowed(reference, "set")?;
-            self.keyring
+            self.store
                 .set(self.ref_address(reference), value.to_owned())
                 .await?;
             notify_reference(&self.ctx, self.space, reference).await;
@@ -375,7 +501,7 @@ impl CredentialProvider for KeyringProvider {
     fn unset<'a>(&'a self, reference: &'a CredentialRef) -> BoxFuture<'a, anyhow::Result<()>> {
         Box::pin(async move {
             self.assert_unshadowed(reference, "unset")?;
-            if self.keyring.delete(self.ref_address(reference)).await? {
+            if self.store.delete(self.ref_address(reference)).await? {
                 notify_reference(&self.ctx, self.space, reference).await;
             }
             Ok(())
@@ -453,7 +579,7 @@ impl CredentialProvider for KeyringProvider {
                             text
                         }
                     };
-                    self.keyring
+                    self.store
                         .set(legacy.unwrap_or_else(|| self.record_address(key)), text)
                         .await?;
                     let kind = next.kind();
@@ -477,7 +603,7 @@ impl CredentialProvider for KeyringProvider {
             let changed = self
                 .exclusive(async move || {
                     let deleted = self
-                        .keyring
+                        .store
                         .delete(
                             self.legacy_record_address(key)
                                 .unwrap_or_else(|| self.record_address(key)),
@@ -558,6 +684,20 @@ fn create_private_dir(path: &Path) -> std::io::Result<()> {
 #[cfg(not(unix))]
 fn create_private_dir(path: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(path)
+}
+
+/// 一份记录索引里的键；读不出时当作没有，条目另从钥匙串列得出来。
+pub(crate) fn indexed_records(path: &Path) -> Vec<String> {
+    match load(path, parse_index) {
+        Loaded::Ok(index) => index.records.into_keys().collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// 旧版本的条目名编码成记录 id。
+pub(crate) fn encode_legacy_account(account: &str) -> String {
+    let hex: String = account.bytes().map(|byte| format!("{byte:02x}")).collect();
+    format!("x{hex}")
 }
 
 /// 记录 id `x<十六进制>` 解码成旧版本的条目名；不是这个形式时为 None。

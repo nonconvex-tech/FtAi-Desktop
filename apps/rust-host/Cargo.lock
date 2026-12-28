@@ -1233,6 +1233,7 @@ dependencies = [
  "libc",
  "parking_lot",
  "reqwest 0.12.28",
+ "security-framework",
  "sentry",
  "serde",
  "serde_json",
@@ -1417,7 +1418,9 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "ftai-atomic-write",
+ "ftai-ext",
  "ftai-framework",
+ "ftai-remote",
  "futures",
  "parking_lot",
  "serde",
@@ -1427,6 +1430,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+ "ts-rs",
 ]
 
 [[package]]

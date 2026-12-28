@@ -22,9 +22,11 @@ import { createCapabilities, type CapabilityServices } from './capabilities'
 import { createPluginManagement, type PluginManagementTracking } from './plugin-management'
 import type { PluginManagerService } from '@/services/plugin-manager.service'
 import { createCredentialAccess } from './credential-access'
+import { createCredentialStore } from './credential-store'
 import { createPluginTrust } from './plugin-trust'
 import { createAgentPresets } from './agent-presets'
 import type { CredentialAccessService } from '@/services/credential-access.service'
+import type { CredentialStoreService } from '@/services/credential-store.service'
 import type { PluginTrustService } from '@/services/plugin-trust.service'
 import type { AgentPresetsService } from '@/services/agent-presets.service'
 import { createFeatureAvailability, remotelyAvailable, remotelyUnavailable } from './feature-availability'
@@ -89,6 +91,7 @@ export interface ApplicationServices {
   capabilities?: CapabilityServices
   pluginManagement?: PluginManagerService
   credentialAccess?: CredentialAccessService
+  credentialStore?: CredentialStoreService
   pluginTrust?: PluginTrustService
   agentPresets?: AgentPresetsService
   featureAvailability?: FeatureAvailabilityService
@@ -293,6 +296,8 @@ export function createApplication(services: ApplicationServices) {
   const pluginManagement = services.pluginManagement ? createPluginManagement(services.pluginManagement, services.tracking) : undefined
   const credentialAccess = services.credentialAccess ? createCredentialAccess(services.credentialAccess, foundation.notices, foundation.messages.t) : undefined
   lifetime.add(() => credentialAccess?.dispose())
+  const credentialStore = services.credentialStore ? createCredentialStore(services.credentialStore, foundation.notices, foundation.messages.t) : undefined
+  lifetime.add(() => credentialStore?.dispose())
   const pluginTrust = services.pluginTrust ? createPluginTrust(services.pluginTrust, foundation.notices, foundation.messages.t) : undefined
   lifetime.add(() => pluginTrust?.dispose())
   const agentPresets = services.agentPresets ? createAgentPresets(services.agentPresets, foundation.notices, foundation.messages.t) : undefined
@@ -675,7 +680,7 @@ export function createApplication(services: ApplicationServices) {
       return sessions.ready
     })
     if (!lifetime.disposed) await sideChats.cleanupOrphans(orphanIds ?? [])
-    if (!lifetime.disposed) { automations?.connect(); capabilities?.connect(); pluginManagement?.connect(); credentialAccess?.connect(); pluginTrust?.connect(); agentPresets?.connect(); featureAvailability?.connect(); hostCommands.connect(); void capabilityLinks?.connect(); await worktrees?.initialize() }
+    if (!lifetime.disposed) { automations?.connect(); capabilities?.connect(); pluginManagement?.connect(); credentialAccess?.connect(); credentialStore?.connect(); pluginTrust?.connect(); agentPresets?.connect(); featureAvailability?.connect(); hostCommands.connect(); void capabilityLinks?.connect(); await worktrees?.initialize() }
     if (!lifetime.disposed) {
       interactions.routeQuestions()
       store.setState({ phase: 'ready' })
@@ -851,7 +856,7 @@ export function createApplication(services: ApplicationServices) {
     return () => { if (get() === value) { set(undefined); after?.() } }
   }
   return {
-    activity, remoteDevices, startServerSetup, serverSetup, autoArchive, accountFlow, worktreeSettings, importSettings, storageSettings, dataSourcesSettings, ftshareMigration, lifeline, modelsSettings, networkSettings, personalSettings, personalization, automations, capabilityLinks, capabilities, pluginManagement, credentialAccess, pluginTrust, agentPresets, featureAvailability, hostCommands, browserSettings, workbench, worktrees, store, identity, catalogs, interactions, browserTools, foundation, workspace, chat, content, composer, mcpApps, browserRuntime, agentView, sending, goals, stockCards, subAgents, sessionOperations, replacements, threads, quoteSources, sideChats, chatNavigation, sessionSearch, relatedSessionIds, browserPanelSession, mcpPanelSession, isSessionVisible, ready, fail,
+    activity, remoteDevices, startServerSetup, serverSetup, autoArchive, accountFlow, worktreeSettings, importSettings, storageSettings, dataSourcesSettings, ftshareMigration, lifeline, modelsSettings, networkSettings, personalSettings, personalization, automations, capabilityLinks, capabilities, pluginManagement, credentialAccess, credentialStore, pluginTrust, agentPresets, featureAvailability, hostCommands, browserSettings, workbench, worktrees, store, identity, catalogs, interactions, browserTools, foundation, workspace, chat, content, composer, mcpApps, browserRuntime, agentView, sending, goals, stockCards, subAgents, sessionOperations, replacements, threads, quoteSources, sideChats, chatNavigation, sessionSearch, relatedSessionIds, browserPanelSession, mcpPanelSession, isSessionVisible, ready, fail,
     attachPanelTransfer(handler: NonNullable<typeof panelTransfer>) { return attachHook(() => panelTransfer, value => { panelTransfer = value }, handler) },
     attachPanelVisibility(provider: (id: string) => boolean) { return attachHook(() => panelVisibility, value => { panelVisibility = value }, provider) },
     attachMainSession(provider: () => string | null) { return attachHook(() => mainSessionProvider, value => { mainSessionProvider = value }, provider, mainSessionChanged) },

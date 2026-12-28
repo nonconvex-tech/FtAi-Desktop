@@ -101,6 +101,7 @@ function isDesktopClient(conn: RemoteActiveConnection) {
 function qrMessageKey(connection: RemoteControlConnection, pairing: 'idle' | 'loading' | 'failed') {
   switch (connection) {
     case 'replaced': return 'qrReplaced'
+    case 'paused': return 'qrPaused'
     case 'errored': return 'qrErrored'
     case 'connected': return pairing === 'failed' ? 'qrFailed' : 'qrLoading'
     default: return 'qrWaiting'

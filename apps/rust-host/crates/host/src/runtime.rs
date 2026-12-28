@@ -18,7 +18,7 @@ use ftai_plugin_host::{RUNTIME_PROCESSES, RuntimeProcesses};
 
 use crate::broker::{self, Command, Commands};
 #[cfg(not(windows))]
-use crate::credentials::HelperKeyring;
+use crate::credentials::DesktopVault;
 use crate::daemon::{self, Claim, Executable, Found, Hold, ManagedClaim, Registry, Stopped};
 use crate::importer;
 use crate::launch;
@@ -460,14 +460,22 @@ async fn run(
             }
         });
     }
-    // macOS 的钥匙串条目只信任创建它的应用，要经小助手代办；Windows 的凭据管理器没有这个限制，宿主自己读写
+    // macOS 的钥匙串只信任创建条目的应用，凭据由主进程代办；Windows 的凭据管理器没有这个限制，宿主自己读写
     #[cfg(not(windows))]
-    let keyring = HelperKeyring::new(&paths.install);
+    let keyring = DesktopVault {
+        dir: paths.data_home.clone(),
+    };
     #[cfg(windows)]
     let keyring = WindowsKeyring::new()?;
     app.context().provide(
         ftai_plugin_credentials_keyring::HOST_KEYRING,
         Arc::new(keyring) as Arc<dyn ftai_plugin_credentials_keyring::keyring::HostKeyring>,
+    )?;
+    #[cfg(target_os = "macos")]
+    app.context().provide(
+        ftai_plugin_credentials_keyring::LEGACY_KEYRING,
+        Arc::new(crate::credentials::LegacyKeychain)
+            as Arc<dyn ftai_plugin_credentials_keyring::migrate::LegacyKeyring>,
     )?;
 
     let web = Arc::new(ftai_plugin_host::PluginWeb::new(port));
@@ -539,11 +547,19 @@ async fn run(
         .ok_or_else(|| anyhow::anyhow!("the plugin table is gone"))?;
     tokio::spawn({
         let remote = remote.clone();
+        let ctx = app.context().clone();
         async move {
             plugins.all_settled().await;
             remote.open();
             tracing::info!(methods = remote.method_count(), "plugins started");
             broker::emit(&broker::Event::Started);
+            // 安全模式不算正常启动
+            if let Some(store) = ctx
+                .get(ftai_plugin_credentials_keyring::CREDENTIAL_STORE)
+                .filter(|_| !safe_mode)
+            {
+                store.started_normally().await;
+            }
         }
     });
 

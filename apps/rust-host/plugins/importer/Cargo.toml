@@ -25,6 +25,7 @@ ftai-plugin-schedule = { path = "../schedule" }
 ftai-plugin-skills = { path = "../skills" }
 ftai-plugin-workspace = { path = "../workspace" }
 ftai-plugin-workspace-changes = { path = "../workspace-changes" }
+ftai-plugin-credentials-keyring = { path = "../credentials-keyring" }
 ftai-profile = { path = "../../crates/profile" }
 ftai-remote = { path = "../../crates/remote" }
 ftai-session = { path = "../../crates/session" }
@@ -54,7 +55,6 @@ zstd = "0.13"
 ftai-ext = { path = "../../crates/ext" }
 # examples/run_sample.rs 组合导入要写的插件（同宿主入口）
 ftai-llm = { path = "../../crates/llm" }
-ftai-plugin-credentials-keyring = { path = "../credentials-keyring" }
 ftai-plugin-network = { path = "../network" }
 ftai-plugin-sessions = { path = "../sessions" }
 tempfile = "3"

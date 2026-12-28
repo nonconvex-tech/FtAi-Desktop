@@ -141,6 +141,29 @@ const enUS = {
     message: "Safe mode: some features are off.",
     view: "View",
   },
+  credentialStore: {
+    locked: "Your saved sign-in information can't be read",
+    system: "The system can't save sign-in information right now",
+    temporary: "Your current sign-in ends when you quit the app",
+    lockedBanner:
+      "Your saved sign-in information can't be read. Your current sign-in ends when you quit the app, and remote control is paused.",
+    systemBanner:
+      "The system can't save sign-in information right now. Your current sign-in ends when you quit the app, and remote control is paused.",
+    resolve: "Resolve",
+    restored: "Your saved sign-in information is back",
+    stillUnavailable: "Saved sign-in information is still unavailable",
+    failed: "That didn't finish. Try again",
+    startOver: {
+      title: "Save sign-in information again?",
+      description:
+        "Previously saved account sign-ins, model keys, and data source credentials will no longer be used, and you'll need to sign in or enter them again. Your current sign-in will be saved.",
+      kept: "{name} is not affected",
+      lost: "{name} can no longer be opened",
+      unknown: "{name} may no longer open",
+      retry: "Try reading again",
+      confirm: "Save again",
+    },
+  },
   aboutDialog: {
     title: "About {app}",
     version: "Version {version}",
@@ -508,6 +531,7 @@ const enUS = {
         deviceNotFound: "This device is no longer registered under your account",
         unsupportedVersion: "Target device version is outdated. Upgrade and try again",
         hostUnsupported: "Target device version does not support desktop remote control. Upgrade and try again",
+        credentialsNotSaved: "Can't connect to other devices because this sign-in is not saved",
         signedOut: "This device is not signed in to FtAi",
         unavailable: "Remote control is unavailable on this device",
         connectFailed: "Unable to connect to the FtAi remote service. Check your network",

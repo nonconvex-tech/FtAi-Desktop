@@ -77,13 +77,15 @@ impl Paths {
 fn data_home() -> anyhow::Result<PathBuf> {
     match std::env::var_os("FTAI_HOST_HOME").filter(|home| !home.is_empty()) {
         Some(home) => Ok(PathBuf::from(home)),
-        None => {
-            let home = std::env::var_os("HOME")
-                .or_else(|| std::env::var_os("USERPROFILE"))
-                .ok_or_else(|| anyhow::anyhow!("cannot locate the home directory"))?;
-            Ok(PathBuf::from(home).join(".ftai").join("harness"))
-        }
+        None => default_data_home(),
     }
+}
+
+fn default_data_home() -> anyhow::Result<PathBuf> {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .ok_or_else(|| anyhow::anyhow!("cannot locate the home directory"))?;
+    Ok(PathBuf::from(home).join(".ftai").join("harness"))
 }
 
 /// 旧版与主进程共用的数据目录：启动时给出的 `FTAI_HOME`，没有时同主进程的默认值 `~/.ftai`。
@@ -846,8 +848,8 @@ pub fn composition_with_extensions(
     Ok(rows)
 }
 
-/// 组合里的凭据一行（对应 0.12 组合包的凭据两行）：打包版用 `credentials-keyring`，钥匙串在 macOS 与 Linux 上经钥匙串小助手
-/// 代办（credentials.rs），在 Windows 上由宿主自己读写（windows_keyring.rs）；开发版与走查设 `FTAI_DEV_FILE_CREDENTIALS=1`，用
+/// 组合里的凭据一行（对应 0.12 组合包的凭据两行）：打包版用 `credentials-keyring`，在 macOS 上由桌面端主进程代办
+/// （credentials.rs），在 Windows 上由宿主自己读写凭据管理器（windows_keyring.rs）；开发版与走查设 `FTAI_DEV_FILE_CREDENTIALS=1`，用
 /// FTAI_HOST_HOME 下的文件凭据 `credentials-file`。这个变量由开发脚本给出，宿主不会从用户的 rc 文件里带进来（shell_env.rs）。
 /// 命令行安装包装在没有桌面会话的机器上，没有钥匙串可用，同样用文件凭据。
 fn credentials(paths: &Paths, extensions: &HostExtensions) -> (&'static str, Value) {
@@ -873,12 +875,23 @@ fn credentials(paths: &Paths, extensions: &HostExtensions) -> (&'static str, Val
         "credentials-keyring",
         json!({
             "home": home,
-            // 旧版本写在钥匙串里的条目原样共用，新旧版本读写同一条目
+            // 旧版本单独放的条目：Windows 上原样共用，macOS 上搬过来
             "legacyRefs": legacy_refs,
             // 数据源凭据：旧版每个源一条「Ftai Data Source Credentials / 源 id」，记录 id 是源 id 的十六进制编码
             "legacyRecordScopes": {
                 "ftai-data-source": { "service": "Ftai Data Source Credentials" },
             },
+            "irreplaceable": extensions
+                .irreplaceable_credentials
+                .map(|list| list(paths))
+                .unwrap_or_default(),
+            // 远程控制的两把身份密钥；订阅登录记录的加密密钥
+            "protected": [
+                format!("ref:{}", ftai_plugin_remote_control::service::IDENTITY_KEY_REF),
+                format!("ref:{}", ftai_plugin_remote_control::controller::CONTROLLER_KEY_REF),
+                "record:chatgpt/vault",
+            ],
+            "ownsSharedEntries": default_data_home().is_ok_and(|default| default == *home),
         }),
     )
 }

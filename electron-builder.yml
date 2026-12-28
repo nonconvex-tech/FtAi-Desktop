@@ -32,10 +32,9 @@ extraResources:
       - "ftai-rust-host.exe"
       - "ftai"
       - "ftai.exe"
-      # Rust 宿主的钥匙串小助手与它加载的原生模块（@napi-rs/keyring，apps/rust-host/crates/host/keyring-helper.cjs）。
-      # Windows 上没有这两个文件：宿主自己读写凭据管理器（scripts/package/prepare-rust-host.mjs）。
+      # 主进程读旧版本钥匙串条目用的原生模块，只有 macOS 上有（scripts/package/prepare-rust-host.mjs）
+      - "ftai-keyring.node"
       # 宿主的安装说明 ftai-rust-host.json 由 afterPack 另写，仓库里开发版的那份不收
-      - "ftai-keyring-helper.cjs"
       # 电脑操控小程序（scripts/package/prepare-computer-use.mjs 组装）：位置记在宿主的安装说明里，宿主按它拉起。
       # 不写进 mac.binaries——@electron/osx-sign 会自己发现嵌套的 .app 并签名。
       # filter 只匹配文件，写目录名匹配不到任何东西，必须用通配把包里的文件逐个收进来。
@@ -43,7 +42,6 @@ extraResources:
       - "ftai-computer-use.exe"
       # Windows Chrome 原生消息宿主（macOS 无扩展名版本仍在 mac.extraResources 单独声明）
       - "ftai-browser-host.exe"
-      - "ftai-keyring.node"
   # 应用自带的 Skill 与能力包，随 Rust 宿主分发（位置记在宿主的安装说明里）
   - from: apps/rust-host/builtin
     to: builtin

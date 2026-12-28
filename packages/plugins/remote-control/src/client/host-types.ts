@@ -114,7 +114,7 @@ export type PermissionMode = "request" | "autoReview" | "full";
 /**
  * 到服务端的长连接状态（界面显示）。
  */
-export type RemoteControlConnection = "disabled" | "connecting" | "connected" | "errored" | "replaced";
+export type RemoteControlConnection = "disabled" | "connecting" | "connected" | "errored" | "replaced" | "paused";
 
 export type RemoteJoinState = { status: RemoteJoinStatus, 
 /**

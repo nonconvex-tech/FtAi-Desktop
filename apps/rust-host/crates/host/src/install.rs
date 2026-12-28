@@ -3,14 +3,13 @@
 //!
 //! 放置宿主可执行文件的脚本在它旁边写下 [`INSTALL_FILE`]：打包版由 `scripts/package/after-pack.cjs` 写进 `Resources/binaries/`，开发版由
 //! `scripts/package/prepare-rust-host.mjs` 写进仓库的 `binaries/`，命令行安装包由 `scripts/package/package-cli.mjs` 写在宿主旁。里面是构建时才知道的值（版本、服务端地址、浏览器扩展开关）与应用其余
-//! 部分相对这个文件的位置。没有这个文件的宿主（cargo 直接起的、测试起的）没有 TS 插件进程、内置 Skill 与钥匙串小助手，也不写
+//! 部分相对这个文件的位置。没有这个文件的宿主（cargo 直接起的、测试起的）没有 TS 插件进程与内置 Skill，也不写
 //! 日志文件、不报 Sentry。
 //!
 //! 下面几个环境变量照旧生效，给测试、开发工具与隔离的走查用；打包版的桌面端只在以 `--user-data-dir` 隔离时给出第一个：
 //! - `FTAI_DESKTOP_USER_DATA`：桌面端的 userData（旧版偏好、设备标识；Windows 上日志也在里面）；
 //! - `FTAI_DESKTOP_LOG_DIR`：应用日志目录；
 //! - `FTAI_PLUGIN_RUNTIME`：TS 插件运行时；
-//! - `FTAI_APP_EXECUTABLE`、`FTAI_KEYRING_HELPER`：以 Node 方式运行钥匙串小助手的主程序与小助手脚本（Windows 上没有小助手，不用）；
 //! - `FTAI_IMPORTER`：`1` 打开、`0` 关掉旧版数据导入，没给时只有打包版导入；
 //! - `FTAI_SENTRY_ENABLED`：`1` 打开、`0` 关掉 Sentry，没给时只有发给用户的构建（打包版、命令行安装包）上报（同主进程）。
 
@@ -61,8 +60,6 @@ struct InstallPaths {
     skills: Option<PathBuf>,
     packs: Option<PathBuf>,
     officecli: Option<PathBuf>,
-    keyring_module: Option<PathBuf>,
-    keyring_helper: Option<PathBuf>,
     computer_use: Option<PathBuf>,
 }
 
@@ -81,11 +78,8 @@ pub struct Install {
     /// Chrome 扩展的强制开关（能力键 `@ftai/browser-extension`）：None 时跟随管理端开关，`Some(true)` / `Some(false)` 固定开 / 关
     /// （开发与走查用的 `FTAI_BROWSER_EXTENSION=1` / `=0`）。
     pub browser_extension: Option<bool>,
-    /// 应用主程序，以 Node 方式运行钥匙串小助手（Windows 上没有小助手，下面两项也没有）。
+    /// 应用主程序：应用没开时命令行拉起它。命令行安装包没有。
     pub app_executable: Option<PathBuf>,
-    /// 钥匙串小助手脚本与它加载的 `@napi-rs/keyring` 原生模块。
-    pub keyring_helper: Option<PathBuf>,
-    pub keyring_module: Option<PathBuf>,
     /// TS 插件运行时目录（`@ftai/plugin-runtime`）。
     pub plugin_runtime: Option<PathBuf>,
     /// 应用自带的 Skill 与能力包。
@@ -156,9 +150,7 @@ impl Install {
             ftai_base_url: file.ftai_base_url,
             account_base_url: file.account_base_url,
             browser_extension: file.browser_extension,
-            app_executable: given("FTAI_APP_EXECUTABLE").or_else(|| path(paths.app)),
-            keyring_helper: given("FTAI_KEYRING_HELPER").or_else(|| path(paths.keyring_helper)),
-            keyring_module: path(paths.keyring_module),
+            app_executable: path(paths.app),
             plugin_runtime: given("FTAI_PLUGIN_RUNTIME").or_else(|| path(paths.plugin_runtime)),
             skills_dir: path(paths.skills),
             packs_dir: path(paths.packs),

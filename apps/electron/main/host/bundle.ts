@@ -12,6 +12,8 @@ export interface ActiveBundle {
   uiDir: string;
   /** 宿主可执行文件。 */
   hostBinary: string;
+  /** 读旧版本钥匙串条目的原生模块，只有 macOS 上有。 */
+  legacyKeyringModule: string;
   /** 插件运行时：一方插件的宿主一半在它的 `node_modules/` 里。 */
   firstPartyTsDir: string;
   bundleId: string;
@@ -47,6 +49,7 @@ export const BundleResolver = {
     return {
       uiDir: uiDir(),
       hostBinary,
+      legacyKeyringModule: resolve(dirname(hostBinary), "ftai-keyring.node"),
       firstPartyTsDir: resolve(dirname(hostBinary), paths?.pluginRuntime ?? "../host-runtime/plugin-runtime"),
       bundleId: `builtin@${version ?? "unknown"}`,
     };

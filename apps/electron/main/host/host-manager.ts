@@ -8,6 +8,7 @@ import { app, protocol } from "electron";
 import type { ErrorCategory } from "@shared/errors";
 import type { SafeModeFeature } from "@shared/ipc/lifeline";
 import { appendHostLogs } from "../ipc/logger.ipc";
+import { CredentialBroker } from "../credentials/service";
 import { reportHostFailure } from "../sentry";
 import type { HostIdleResult } from "../updater/stealth-scheduler";
 import { BundleResolver } from "./bundle";
@@ -101,6 +102,7 @@ interface Run {
 
 export class HostManager {
   private readonly bundle = BundleResolver.resolveActiveBundle();
+  private readonly credentials = new CredentialBroker(this.bundle.legacyKeyringModule);
   private readonly starts = new EngineStarts();
   private run: Run | undefined;
   /** 宿主协议的地址；未就绪时为 undefined。 */
@@ -145,7 +147,9 @@ export class HostManager {
       answer: async (method, params) => {
         if (method === "runtime.start") return runtimes.start(parseRuntimeStart(params));
         if (method === "legacy.userToken") return readLegacyUserToken();
-        throw new Error(`unknown method ${method}`);
+        const answered = this.credentials.answer(method, params);
+        if (answered === undefined) throw new Error(`unknown method ${method}`);
+        return answered;
       },
     });
     const run: Run = { engine, runtimes, safeMode, timer: undefined, phase: "launched", declined: false, failure: undefined };
