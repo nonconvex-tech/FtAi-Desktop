@@ -2703,6 +2703,42 @@ mod tests {
         (bridge, plugin)
     }
 
+    /// 应用退出后，其他会话的消息投影不应等待这个应用的下一代。
+    #[tokio::test(start_paused = true)]
+    async fn app_exit_preserves_other_session_projection() {
+        let app = App::new();
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let engine = Arc::new(Engine::new(
+            app.context().clone(),
+            home,
+            home,
+            home.to_owned(),
+            ftai_llm::http_client().unwrap(),
+            Default::default(),
+        ));
+        let other = engine.create("other", None).await.unwrap();
+        let service = TsPlugins::for_app(
+            vec![],
+            vec![],
+            engine.clone(),
+            engine.registry().clone(),
+            None,
+        );
+        let (bridge, mut plugin) = connect(&app);
+        *service.peer.lock().unwrap() = bridge.peer.get().cloned();
+        tokio::join!(service.exit(), async {
+            let req = plugin.read().await;
+            assert_eq!(req["method"], "exit");
+            plugin.send(json!({"id": req["id"], "result": null})).await;
+        });
+
+        engine
+            .append_plugin_record("other", "plugin:tool-view/call", json!({}))
+            .unwrap();
+        engine.project_messages(&other).await.unwrap();
+    }
+
     /// 应用进程只管自己的会话：它在 `session/event` 上的监听者只收到它的会话的事件；全宿主的扩展点照常收到。
     #[tokio::test]
     async fn an_app_process_hears_only_its_own_sessions() {
