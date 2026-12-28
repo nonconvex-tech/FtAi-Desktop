@@ -785,7 +785,10 @@ connection.onNotify('app.ready', () => { appReadiness.commit() })
 
 const pluginEvents = new PluginEvents()
 const credentialUpdates = new CredentialUpdates(host, pluginEvents, () => provided.has('credentials'))
-const subprocesses = new SubprocessRuntime()
+const subprocesses = new SubprocessRuntime({
+  started: (pid) => { connection.notify('subprocess.started', { pid }) },
+  ended: (pid) => { connection.notify('subprocess.ended', { pid }) },
+})
 subprocesses.installExitHook()
 root.plugin(subprocesses.service)
 

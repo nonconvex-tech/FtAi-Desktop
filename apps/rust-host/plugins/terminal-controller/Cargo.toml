@@ -16,6 +16,7 @@ ftai-ext = { path = "../../crates/ext" }
 ftai-framework = { path = "../../crates/framework" }
 # 会话归档时结束它的终端（workspace/session-stop）
 ftai-plugin-workspace = { path = "../workspace" }
+ftai-process-guard = { path = "../../crates/process-guard" }
 ftai-remote = { path = "../../crates/remote" }
 futures.workspace = true
 parking_lot.workspace = true

@@ -224,6 +224,9 @@ fn spawn_pty(spec: SpawnSpec) -> Result<ProcessHandle, String> {
         }
     }
     let mut child = pty.slave.spawn_command(command).map_err(describe)?;
+    let tracked = child
+        .process_id()
+        .map(|pid| ftai_process_guard::track(pid, ftai_process_guard::Scope::Session));
     // 只留子进程那一端：shell 退出后读主端才会结束
     drop(pty.slave);
     let mut reader = pty.master.try_clone_reader().map_err(describe)?;
@@ -269,6 +272,7 @@ fn spawn_pty(spec: SpawnSpec) -> Result<ProcessHandle, String> {
             .map(|status| status.exit_code() as i32)
             .map_err(|error| error.to_string());
         waiting.exited.store(true, Ordering::SeqCst);
+        drop(tracked);
         let _ = finished.send(outcome);
         // 子进程退出后释放伪终端主端：Windows ConPTY 必须调用 ClosePseudoConsole 才会向读线程
         // 发送 EOF（此时读线程仍在持续读取输出管道，不会因缓冲区满而死锁）；Unix 上 reader 持有

@@ -57,6 +57,7 @@ ftai-plugin-terminal-controller = { path = "../../plugins/terminal-controller" }
 ftai-plugin-visualize = { path = "../../plugins/visualize" }
 ftai-plugin-web = { path = "../../plugins/web" }
 ftai-plugin-web-search = { path = "../../plugins/web-search" }
+ftai-process-guard = { path = "../process-guard" }
 ftai-remote = { path = "../remote" }
 futures.workspace = true
 getrandom = "0.3"

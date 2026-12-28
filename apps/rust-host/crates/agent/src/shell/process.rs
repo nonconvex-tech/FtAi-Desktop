@@ -369,6 +369,9 @@ pub(crate) fn spawn(spec: &ShellSpec) -> Arc<ShellProcess> {
             );
         }
     };
+    let tracked = child
+        .id()
+        .map(|pid| ftai_process_guard::track(pid, ftai_process_guard::Scope::Group));
     if let (Some(input), Some(mut pipe)) = (spec.stdin.clone(), child.stdin.take()) {
         // 另起任务：命令不读 stdin 时写满管道会卡住；写完（或命令退出、管道断开）随任务结束关上
         tokio::spawn(async move {
@@ -427,6 +430,8 @@ pub(crate) fn spawn(spec: &ShellSpec) -> Arc<ShellProcess> {
     let watcher = process.clone();
     tokio::spawn(async move {
         let status = child.wait().await;
+        // 留在后台的孙进程仍登记着，宿主退出时一起结束
+        drop(tracked);
         // 直接子进程退出了：等输出管道关上，最多一个宽限期，之后不再收
         let [mut out, mut err] = readers;
         let drained = async {

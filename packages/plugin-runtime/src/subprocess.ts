@@ -195,6 +195,8 @@ function validateSpec(spec: SubprocessSpawnSpec): void {
 }
 
 interface ManagedProcess extends SubprocessHandle {
+  /** 没起来时为 undefined。 */
+  readonly pid: number | undefined
   /** 同步强杀：进程要退出了，不能等也不能起定时器。 */
   killNow(): void
 }
@@ -350,6 +352,7 @@ function startProcess(spec: SubprocessSpawnSpec): ManagedProcess {
   })
 
   return {
+    pid,
     stdin: spec.stdio.stdin === 'pipe' ? child.stdin ?? undefined : undefined,
     stdout: spec.stdio.stdout === 'pipe' ? child.stdout ?? undefined : undefined,
     stderr: spec.stdio.stderr === 'pipe' ? child.stderr ?? undefined : undefined,
@@ -375,12 +378,19 @@ function startProcess(spec: SubprocessSpawnSpec): ManagedProcess {
   }
 }
 
+/** 把起了的进程树报给宿主：本进程崩溃或被强行结束时跑不到自己的收尾，由宿主接着结束。 */
+export interface SubprocessRegistry {
+  started(pid: number): void
+  /** 整棵树都退出了。 */
+  ended(pid: number): void
+}
+
 export class SubprocessRuntime {
   /** 整组还没确认退出的进程：幸存的孙进程也要收得到最后的强杀。 */
   private readonly live = new Set<ManagedProcess>()
   readonly service: ServiceClass
 
-  constructor() {
+  constructor(private readonly registry: SubprocessRegistry) {
     this.service = this.serviceClass()
   }
 
@@ -410,7 +420,10 @@ export class SubprocessRuntime {
   }
 
   private serviceClass(): ServiceClass {
-    const live = this.live
+    const { live, registry } = this
+    const forget = (handle: ManagedProcess): void => {
+      if (live.delete(handle) && handle.pid !== undefined) registry.ended(handle.pid)
+    }
     return class Subprocess extends Service implements SubprocessService {
       constructor(ctx: Context) {
         super(ctx, 'subprocess')
@@ -459,16 +472,17 @@ export class SubprocessRuntime {
         const release = this.ctx.effect(() => {
           handle = startProcess(spec)
           live.add(handle)
+          if (handle.pid !== undefined) registry.started(handle.pid)
           return async () => {
             handle.terminate()
             await Promise.allSettled([handle.done, handle.waitForExit()])
-            live.delete(handle)
+            forget(handle)
           }
         }, `subprocess.spawn(${spec.argv[0] as string})`)
         // 整组都退出了才放手：扛着 SIGTERM 的孙进程还要能被升级成 SIGKILL
         const gone = (): void => {
           void handle.waitForExit().then(() => {
-            live.delete(handle)
+            forget(handle)
             void release()
           })
         }

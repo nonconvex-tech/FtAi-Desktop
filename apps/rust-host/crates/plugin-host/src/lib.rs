@@ -349,6 +349,12 @@ struct AppExit {
     code: i32,
 }
 
+/// `subprocess.started`、`subprocess.ended`：插件经 `ctx.subprocess` 起的进程树，与整棵树都退出了。
+#[derive(Deserialize)]
+struct Subprocess {
+    pid: u32,
+}
+
 /// `web.listening`：插件进程里那台 `node:http` 开始监听（见 [`web`]）。
 #[derive(Deserialize)]
 struct WebListening {
@@ -1358,6 +1364,9 @@ async fn run(
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true)
         .spawn()?;
+    if let Some(pid) = child.id() {
+        ftai_process_guard::adopt(pid);
+    }
     let stdin = child.stdin.take().expect("piped stdin");
     let stdout = child.stdout.take().expect("piped stdout");
     let activation_stderr: Option<(Arc<Mutex<String>>, Arc<AtomicBool>)> =
@@ -1411,6 +1420,7 @@ async fn run(
         served: Arc::default(),
         aborts: Arc::default(),
         stream_chains: Arc::default(),
+        subprocesses: Subprocesses::default(),
         hooks: service.hooks.clone(),
         failures: service.failures.clone(),
         app: app.map(|app| app.entry.clone()),
@@ -1589,6 +1599,8 @@ struct Bridge {
     aborts: Arc<Mutex<HashMap<u64, oneshot::Sender<()>>>>,
     /// 进行中的流式瀑布这一环（[`pull`]）：监听者的 `next()` 据此回到宿主的监听链。
     stream_chains: pull::StreamChains,
+    /// 插件经 `ctx.subprocess` 起的进程树。
+    subprocesses: Subprocesses,
     /// 这个进程注册着的工具拦截点（[`TsPlugins::hooks`]）。
     hooks: Arc<Mutex<HashMap<u64, HeldHooks>>>,
     /// 加载失败的插件（[`TsPlugins::failures`]）。
@@ -1607,6 +1619,18 @@ struct Bridge {
     trust: Option<Arc<trust::Trust>>,
     /// Agent 预设：做在预设上的注册与监听据此只对这个预设的会话生效。
     presets: Arc<ftai_agent::presets::Presets>,
+}
+
+/// 插件经 `ctx.subprocess` 起的进程树：各自成组，由插件进程负责结束。插件进程不在了（崩溃、被停掉）就没人管了，这里强行结束。
+#[derive(Default)]
+struct Subprocesses(Mutex<HashMap<u32, ftai_process_guard::Tracked>>);
+
+impl Drop for Subprocesses {
+    fn drop(&mut self) {
+        for (_, tracked) in self.0.get_mut().drain() {
+            tracked.kill();
+        }
+    }
 }
 
 /// 插件能不能替用户批准（代答审批，docs/plugins/capabilities.md）。
@@ -2120,6 +2144,17 @@ impl Bridge {
                 if let Some(cancel) = self.served.lock().remove(&stream) {
                     let _ = cancel.send(());
                 }
+                Ok(Value::Null)
+            }
+            "subprocess.started" => {
+                let Subprocess { pid } = params(value)?;
+                let tracked = ftai_process_guard::track(pid, ftai_process_guard::Scope::Group);
+                self.subprocesses.0.lock().insert(pid, tracked);
+                Ok(Value::Null)
+            }
+            "subprocess.ended" => {
+                let Subprocess { pid } = params(value)?;
+                self.subprocesses.0.lock().remove(&pid);
                 Ok(Value::Null)
             }
             "app.exit" => {
@@ -2681,6 +2716,7 @@ mod tests {
             stream_chains: Arc::default(),
             hooks: Arc::default(),
             failures: Arc::default(),
+            subprocesses: Subprocesses::default(),
             app: None,
             owned,
             methods: HashMap::from([(("demo".to_owned(), "count".to_owned()), MethodKind::Stream)]),
