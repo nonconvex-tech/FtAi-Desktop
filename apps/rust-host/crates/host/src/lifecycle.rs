@@ -73,6 +73,10 @@ impl Lifecycle {
         }
     }
 
+    pub fn managed(&self) -> bool {
+        self.managed
+    }
+
     /// 宿主退出，之前最多等在跑的轮次 `wait`。已经在退出时只会缩短：后来的一方更急就照它的，不会反过来延长。
     pub fn exit(&self, reason: &'static str, wait: Duration) {
         {
@@ -89,7 +93,7 @@ impl Lifecycle {
     /// 有人请宿主停：后台服务自己退出；桌面端起的跟着应用，请主进程退出整个应用。
     pub fn request_stop(&self) {
         if self.managed {
-            broker::emit(&broker::Event::StopRequested);
+            broker::emit(&broker::Event::StopRequested { restart: false });
         } else {
             self.exit("asked to stop", crate::daemon::TURN_WAIT);
         }

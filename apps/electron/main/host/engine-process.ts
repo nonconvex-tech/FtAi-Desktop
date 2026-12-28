@@ -27,8 +27,8 @@ export type EngineEvent =
   | { event: "ready"; endpoint: string; disabled: SafeModeFeature[] }
   /** 插件都启动完了。 */
   | { event: "started" }
-  /** 有人请引擎退出（命令行的停止、另一份安装确认接管）：引擎跟着应用，由主进程退出整个应用。 */
-  | { event: "stopRequested" }
+  /** 有人请引擎退出（命令行的停止、另一份安装确认接管）或重启：引擎跟着应用，由主进程退出整个应用，重启时再打开。 */
+  | { event: "stopRequested"; restart: boolean }
   /** 立即结束一个插件进程（runtime-processes.ts）。 */
   | { event: "runtimeStop"; id: number }
   | { event: "fatal"; message: string; diagnostic: string };
@@ -101,8 +101,9 @@ function readEvent(name: unknown, params: Record<string, unknown>): EngineEvent 
       return { event: name, endpoint: endpoint.toString(), disabled: readFeatures(params.disabled) };
     }
     case "started":
-    case "stopRequested":
       return { event: name };
+    case "stopRequested":
+      return { event: name, restart: params.restart === true };
     case "runtimeStop":
       return typeof params.id === "number" ? { event: name, id: params.id } : undefined;
     case "fatal":

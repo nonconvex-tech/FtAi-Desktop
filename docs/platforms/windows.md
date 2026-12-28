@@ -121,4 +121,4 @@ Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 
 ### 5. 凭据管理器写入失败
 
-若登录或保存密钥提示「无法访问系统钥匙串」，请检查 Windows「凭据管理器」服务状态及企业组策略限制，必要时注销并重新登录 Windows 账户后重试；多安装目录占用提示的处理方式见 [常见问题与故障排查](../reference/troubleshooting.md)。
+若提示「系统暂时无法保存登录信息」，请检查 Windows「凭据管理器」服务状态及企业组策略限制，必要时注销并重新登录 Windows 账户后重试；多安装目录占用提示的处理方式见 [常见问题与故障排查](../reference/troubleshooting.md)。

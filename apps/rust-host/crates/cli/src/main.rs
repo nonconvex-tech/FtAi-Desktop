@@ -38,6 +38,7 @@ mod app;
 mod autostart;
 mod cli;
 mod complete;
+mod desktop;
 mod doctor;
 mod flow;
 mod help;
@@ -102,7 +103,7 @@ async fn main() -> ExitCode {
             if let Some(given) = failure.lang_override {
                 lang = given;
             }
-            let text = Text::new(lang, style);
+            let text = text_of(lang, style);
             eprintln!("{}", failure.render(text));
             return ExitCode::from(run::BAD_ARGS);
         }
@@ -126,7 +127,7 @@ async fn main() -> ExitCode {
         }
     }
 
-    let text = Text::new(lang, style);
+    let text = text_of(lang, style);
     let done = match command {
         Command::Bare => bare(text, terminal).await,
         Command::Help {
@@ -218,13 +219,15 @@ async fn main() -> ExitCode {
             );
             return ExitCode::FAILURE;
         }
-        let reason = match error.downcast_ref::<CallError>() {
-            Some(error) => explain(text, error),
-            None => format!("{error:#}"),
-        };
+        let reason = failure_reason(text, &error);
         eprintln!("{}", text.failed(&reason));
         ExitCode::FAILURE
     })
+}
+
+/// 这份安装用的文案：桌面安装包里说的是应用，不是后台服务。
+fn text_of(lang: Lang, style: Style) -> Text {
+    Text::new(lang, style).of_desktop(desktop::current().is_some())
 }
 
 /// 走同目录宿主的一次性离线入口，由它在持锁期间写入选择。不能先探测再写，也不接管正在运行的服务。
@@ -261,13 +264,13 @@ async fn bare(text: Text, terminal: bool) -> anyhow::Result<ExitCode> {
             lines.push(match lang {
                 Lang::Zh => format!(
                     "{}  {} (PID {})",
-                    s.bold("后台服务"),
+                    s.bold(text.service()),
                     s.good("✓ 运行中"),
                     ep.pid
                 ),
                 Lang::En => format!(
                     "{}  {} (PID {})",
-                    s.bold("Service"),
+                    s.bold(text.service()),
                     s.good("✓ running"),
                     ep.pid
                 ),
@@ -313,8 +316,8 @@ async fn bare(text: Text, terminal: bool) -> anyhow::Result<ExitCode> {
         }
         Ok(None) => {
             lines.push(match lang {
-                Lang::Zh => format!("{}  {}", s.bold("后台服务"), s.warn("! 未运行")),
-                Lang::En => format!("{}  {}", s.bold("Service"), s.warn("! not running")),
+                Lang::Zh => format!("{}  {}", s.bold(text.service()), s.warn("! 未运行")),
+                Lang::En => format!("{}  {}", s.bold(text.service()), s.warn("! not running")),
             });
         }
         Err(err) => {
@@ -341,6 +344,17 @@ fn version() -> String {
         .unwrap_or_else(|| "dev".to_owned())
 }
 
+/// 命令没做成的原因，写给用户看。
+pub(crate) fn failure_reason(text: Text, error: &anyhow::Error) -> String {
+    if let Some(error) = error.downcast_ref::<CallError>() {
+        return explain(text, error);
+    }
+    match error.downcast_ref::<desktop::Unreached>() {
+        Some(unreached) => text.app_unreached(unreached),
+        None => format!("{error:#}"),
+    }
+}
+
 /// 调用失败的原因，写给用户看。
 pub(crate) fn explain(text: Text, error: &CallError) -> String {
     let CallError::Remote {
@@ -350,7 +364,7 @@ pub(crate) fn explain(text: Text, error: &CallError) -> String {
         details,
     } = error
     else {
-        return text.disconnected().to_owned();
+        return text.disconnected();
     };
     match code.as_str() {
         // 宿主等过了路由的第一次加载，还是没有：原因码见 plugins/ftai-account 的 `load_models`
@@ -366,7 +380,7 @@ pub(crate) fn explain(text: Text, error: &CallError) -> String {
         "ftai-remote-control/not-enrolled" => text.not_enrolled(),
         "unknown_method" => text.unavailable().to_owned(),
         // 提供这个方法的插件停了：后台服务正在退出（被新版本换掉、被别处请退出）
-        "unavailable" => text.host_restarted().to_owned(),
+        "unavailable" => text.host_restarted(),
         _ => format!("{code}: {message}"),
     }
 }
@@ -387,9 +401,14 @@ impl std::fmt::Display for Occupied {
 
 impl std::error::Error for Occupied {}
 
-/// 连上宿主（没在跑就拉起），不连生命周期通道。另一份安装的后台服务占着数据目录时是 [`Occupied`]。
-pub(crate) async fn connect() -> anyhow::Result<(host::Endpoint, Client)> {
-    match host::launch(false).await? {
+/// 连上宿主（没在跑就拉起，桌面安装包里是打开应用），不连生命周期通道。另一份安装占着数据目录时是 [`Occupied`]。
+pub(crate) async fn connect(text: Text) -> anyhow::Result<(host::Endpoint, Client)> {
+    let launched = match desktop::current() {
+        // 说在 stderr 上：stdout 可能接着管道（`ftai run`、`ftai app`）
+        Some(desktop) => desktop::connect(desktop, || eprintln!("{}", text.opening_app())).await?,
+        None => host::launch(false).await?,
+    };
+    match launched {
         host::Launched::Ready(endpoint) => {
             let client = Client::connect(&endpoint).await?;
             Ok((endpoint, client))
@@ -412,7 +431,11 @@ async fn connect_running() -> anyhow::Result<Option<(host::Endpoint, Client)>> {
 }
 
 /// `ftai setup` 连宿主：另一份安装的后台服务占着数据目录时问用户要不要改用这一份。
-async fn connect_for_setup<U: Ui>(ui: &mut U) -> anyhow::Result<Option<Client>> {
+async fn connect_for_setup<U: Ui>(text: Text, ui: &mut U) -> anyhow::Result<Option<Client>> {
+    // 桌面端的数据目录不在命令行里换手：另一份开着时说明是谁，由用户退出它
+    if desktop::current().is_some() {
+        return Ok(Some(connect(text).await?.1));
+    }
     let occupant = match host::launch(false).await? {
         host::Launched::Ready(endpoint) => return Ok(Some(Client::connect(&endpoint).await?)),
         host::Launched::Occupied(occupant) => occupant,
@@ -552,7 +575,7 @@ async fn setup(lang: Lang, text: Text, join: Option<&str>) -> anyhow::Result<Exi
         text.setup_needs_terminal()
     );
     let mut ui = AnyUi::open(lang, text, Screen::Setup);
-    let Some(client) = connect_for_setup(&mut ui).await? else {
+    let Some(client) = connect_for_setup(text, &mut ui).await? else {
         return Ok(ExitCode::FAILURE);
     };
     let result = flow::setup::setup(&mut ui, &client, join).await;
@@ -568,7 +591,7 @@ fn aborted_on_error<T>(ui: &mut AnyUi, result: anyhow::Result<T>) -> anyhow::Res
 }
 
 async fn login(lang: Lang, text: Text) -> anyhow::Result<ExitCode> {
-    let (_, client) = connect().await?;
+    let (_, client) = connect(text).await?;
     let mut ui = AnyUi::open(lang, text, Screen::Login);
     let result = login_steps(&mut ui, &client).await;
     aborted_on_error(&mut ui, result)
@@ -621,7 +644,7 @@ async fn confirmed(text: Text, yes: bool, question: &str, command: &str) -> Resu
 }
 
 async fn logout(text: Text, yes: bool) -> anyhow::Result<ExitCode> {
-    let (_, client) = connect().await?;
+    let (_, client) = connect(text).await?;
     // 没登录时没有要确认的
     let account = flow::pushed(&mut client.subscribe("ftaiAccount.watch", Value::Null)).await?;
     if let Some(name) = flow::signed_in_name(&account)
@@ -642,7 +665,7 @@ async fn status(text: Text) -> anyhow::Result<ExitCode> {
     let lang = text.lang();
     let Some((endpoint, client)) = connect_running().await? else {
         let mut rows: Vec<(String, Tone, String)> = vec![(
-            pick(lang, "后台服务", "Background service").into(),
+            text.service().into(),
             Tone::Bad,
             pick(lang, "未运行", "not running").into(),
         )];
@@ -652,16 +675,20 @@ async fn status(text: Text) -> anyhow::Result<ExitCode> {
             let (tone, detail) = format_autostart_compact(lang, &state);
             rows.push((pick(lang, "开机自启", "Autostart").into(), tone, detail));
         }
-        let actions = vec![
-            (
-                pick(lang, "启动后台服务", "Start the service").into(),
-                "ftai start".into(),
-            ),
-            (
+        let mut actions = vec![(
+            if text.desktop() {
+                pick(lang, "打开 FtAi Desktop", "Open FtAi Desktop").into()
+            } else {
+                pick(lang, "启动后台服务", "Start the service").into()
+            },
+            "ftai start".into(),
+        )];
+        if !text.desktop() {
+            actions.push((
                 pick(lang, "首次配置远程控制", "First-time setup").into(),
                 "ftai setup".into(),
-            ),
-        ];
+            ));
+        }
         say!("{}", render_status_card(text, &rows, &actions));
         return Ok(ExitCode::FAILURE);
     };
@@ -687,11 +714,7 @@ async fn status(text: Text) -> anyhow::Result<ExitCode> {
         (Lang::En, "idle") => (Tone::Good, format!("idle (PID {})", endpoint.pid)),
         (_, other) => (Tone::Good, format!("{other} (PID {})", endpoint.pid)),
     };
-    rows.push((
-        pick(lang, "后台服务", "Background service").into(),
-        svc_tone,
-        svc_detail,
-    ));
+    rows.push((text.service().into(), svc_tone, svc_detail));
 
     // 2. 当前账号与扩展状态行
     match flow::pushed(&mut client.subscribe("ftaiAccount.watch", Value::Null)).await {
@@ -802,6 +825,7 @@ async fn status(text: Text) -> anyhow::Result<ExitCode> {
                         )
                         .into(),
                     ),
+                    "paused" => (Tone::Warn, text.remote_paused().into()),
                     _ => (
                         Tone::Bad,
                         pick(lang, "未连接（将自动重试）", "disconnected (retrying)").into(),
@@ -989,14 +1013,14 @@ async fn turn_on(
     pairing: Option<&'static str>,
     autostart: bool,
 ) -> anyhow::Result<ExitCode> {
-    let (_, client) = connect().await?;
+    let (_, client) = connect(text).await?;
     let mut ui = AnyUi::open(lang, text, Screen::TurnOn);
     let result = remote::turn_on(&mut ui, &client, pairing, autostart).await;
     aborted_on_error(&mut ui, result)
 }
 
 async fn turn_off(text: Text, yes: bool) -> anyhow::Result<ExitCode> {
-    let (_, client) = connect().await?;
+    let (_, client) = connect(text).await?;
     if let Err(code) = confirmed(text, yes, &text.turn_off_question(), "ftai remote off").await {
         return Ok(code);
     }
@@ -1031,7 +1055,7 @@ async fn pair(lang: Lang, text: Text) -> anyhow::Result<ExitCode> {
         "{}",
         text.pair_needs_terminal()
     );
-    let (_, client) = connect().await?;
+    let (_, client) = connect(text).await?;
     let mut ui = AnyUi::open(lang, text, Screen::Pair);
     anyhow::ensure!(
         remote::pair(&mut ui, &client).await?,
@@ -1043,7 +1067,7 @@ async fn pair(lang: Lang, text: Text) -> anyhow::Result<ExitCode> {
 
 /// 已配对的设备：行内界面里是可以选中移除的列表，纯文本里逐行列出编号与设备名。
 async fn devices(lang: Lang, text: Text) -> anyhow::Result<ExitCode> {
-    let (_, client) = connect().await?;
+    let (_, client) = connect(text).await?;
     if tui::available(Screen::Devices) {
         let mut ui = AnyUi::open(lang, text, Screen::Devices);
         remote::manage_devices(&mut ui, &client, false).await?;
@@ -1066,7 +1090,7 @@ async fn pick_and_revoke(lang: Lang, text: Text) -> anyhow::Result<ExitCode> {
         eprintln!("{}", text.revoke_needs_id());
         return Ok(ExitCode::from(run::BAD_ARGS));
     }
-    let (_, client) = connect().await?;
+    let (_, client) = connect(text).await?;
     let mut ui = AnyUi::open(lang, text, Screen::Devices);
     remote::manage_devices(&mut ui, &client, true).await?;
     Ok(ExitCode::SUCCESS)
@@ -1074,7 +1098,7 @@ async fn pick_and_revoke(lang: Lang, text: Text) -> anyhow::Result<ExitCode> {
 
 /// 移除一台已配对的设备：编号不在已配对的设备里时报错、以 1 退出。
 async fn revoke(text: Text, id: &str, yes: bool) -> anyhow::Result<ExitCode> {
-    let (_, client) = connect().await?;
+    let (_, client) = connect(text).await?;
     let state = remote::state(&client).await?;
     let Some((_, name)) = flow::entries(&state["trustedDevices"], "deviceId")
         .into_iter()
@@ -1097,7 +1121,7 @@ async fn revoke(text: Text, id: &str, yes: bool) -> anyhow::Result<ExitCode> {
 
 /// 入口码是小程序码图片的 data URL，终端里显示不了，存成文件。
 async fn qr(text: Text, file: &Path) -> anyhow::Result<ExitCode> {
-    let (_, client) = connect().await?;
+    let (_, client) = connect(text).await?;
     let code = client
         .call("ftaiRemoteControl.entryCode", Value::Null)
         .await?;
@@ -1123,17 +1147,17 @@ async fn language(lang: Lang, style: Style, value: Option<&str>) -> anyhow::Resu
         None if tui::available(Screen::Language) => match choose_language(lang).await {
             Ok(Some(_)) => return Ok(ExitCode::SUCCESS),
             Ok(None) => {
-                say!("{}", Text::new(lang, style).language_current(lang));
+                say!("{}", text_of(lang, style).language_current(lang));
                 return Ok(ExitCode::SUCCESS);
             }
             Err(code) => return Ok(code),
         },
         None => {
-            say!("{}", Text::new(lang, style).language_current(lang));
+            say!("{}", text_of(lang, style).language_current(lang));
             return Ok(ExitCode::SUCCESS);
         }
     };
-    say!("{}", Text::new(chosen, style).language_saved(chosen));
+    say!("{}", text_of(chosen, style).language_saved(chosen));
     Ok(ExitCode::SUCCESS)
 }
 
@@ -1141,12 +1165,16 @@ async fn language(lang: Lang, style: Style, value: Option<&str>) -> anyhow::Resu
 
 /// 让后台服务一直在跑，直到 Ctrl-C 或 SIGTERM（systemd 停服务）。
 async fn serve(text: Text) -> anyhow::Result<ExitCode> {
+    if desktop::current().is_some() {
+        eprintln!("{}", text.serve_not_for_desktop());
+        return Ok(ExitCode::FAILURE);
+    }
     let mut interruption = interruption();
     loop {
         let lost = tokio::select! {
             () = interrupted(&mut interruption) => return Ok(ExitCode::SUCCESS),
             served = keep_host(text) => match served {
-                Ok(()) => text.disconnected().to_owned(),
+                Ok(()) => text.disconnected(),
                 Err(error) if error.is::<Occupied>() => {
                     if let Some(Occupied(occupant)) = error.downcast_ref::<Occupied>() {
                         eprintln!(
@@ -1175,7 +1203,7 @@ async fn serve(text: Text) -> anyhow::Result<ExitCode> {
 
 /// 拉起宿主（已在跑就连上），连着宿主协议直到它不在了。
 async fn keep_host(text: Text) -> anyhow::Result<()> {
-    let (endpoint, client) = connect().await?;
+    let (endpoint, client) = connect(text).await?;
     say!("{}", text.serving(endpoint.pid));
     let mut account = client.subscribe("ftaiAccount.watch", Value::Null);
     while let Some(state) = account.next().await {

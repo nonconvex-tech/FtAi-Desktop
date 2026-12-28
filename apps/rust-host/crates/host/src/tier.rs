@@ -7,6 +7,9 @@
 //! （`commandSandbox`：`ready`、`missing`、`unusable`、`unsupported`，见 `ftai_agent::sandbox::runner::Availability`），
 //! 命令行据此提示 Linux 上安装 bubblewrap。
 //!
+//! `host.restartApp` 请桌面端退出后重新打开（`ftai restart`），等在跑的对话的规则同退出。没有桌面端的后台服务没有这个方法，命令行
+//! 自己停了再起。
+//!
 //! `host.attend` 是流式方法：订阅着就拿着一份，先推一条 null 表示已经拿着，之后不再推；取消订阅或连接断开时放下。给命令行的
 //! `ftai run` 用：它在跑时宿主照常运行（定时任务、远程控制、MCP 等），同桌面端开着。
 
@@ -38,8 +41,15 @@ struct Status {
 pub fn keep(ctx: &Context, lifecycle: Arc<Lifecycle>) -> anyhow::Result<()> {
     let presence = Arc::new(Presence::new());
     ctx.provide(PRESENCE, presence.clone())?;
+    let managed = lifecycle.managed();
     if let Some(remote) = ctx.get(REMOTE) {
         let presence = presence.clone();
+        if managed {
+            remote.call(ctx, "host.restartApp", |(): ()| async {
+                crate::broker::emit(&crate::broker::Event::StopRequested { restart: true });
+                Ok::<_, RemoteError>(())
+            })?;
+        }
         remote.call(ctx, "host.status", move |_: serde_json::Value| {
             let tier = presence.tier();
             async move {

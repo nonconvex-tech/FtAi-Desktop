@@ -38,7 +38,10 @@ use tokio::net::TcpListener;
 /// 运行 Rust 宿主命令行入口；`extensions` 由二进制入口注入（默认为 [`HostExtensions::empty`]，下游发行版追加自己的插件）。
 pub fn run_cli(extensions: HostExtensions) {
     match mode().unwrap_or_else(|error| fail(&error)) {
-        Mode::Launch { takeover } => launch::launch(takeover),
+        Mode::Launch { takeover } => {
+            refuse_service_of_desktop();
+            launch::launch(takeover)
+        }
         Mode::CodeWorker => ftai_plugin_code_mode::worker::main(),
         Mode::Stop => stop(),
         Mode::Find => find(),
@@ -51,6 +54,7 @@ pub fn run_cli(extensions: HostExtensions) {
             }
         }
         Mode::Serve { takeover } => {
+            refuse_service_of_desktop();
             launch::detach_session();
             if let Some(claimed) = claim_service(takeover).unwrap_or_else(|error| fail(&error)) {
                 host(claimed, extensions);
@@ -146,6 +150,17 @@ fn host(claimed: Claimed, extensions: HostExtensions) {
     // 各插件都收过尾了，还在的是没人管的
     ftai_process_guard::finish();
     log::flush();
+}
+
+/// 桌面端安装里的宿主不起后台服务：它没有主进程，读不到凭据、起不了插件，还会占住应用要用的数据目录。命令行要宿主时打开应用
+/// （crates/cli 的 desktop.rs）。
+fn refuse_service_of_desktop() {
+    let install = crate::Install::load().unwrap_or_else(|error| fail(&error));
+    if install.is_desktop() {
+        fail(&anyhow::anyhow!(
+            "this host belongs to the desktop app and only runs inside it"
+        ));
+    }
 }
 
 /// 后台服务认领数据目录（daemon.rs）。本可执行文件起的宿主已经在跑时把它作为 ready 交给客户端，另一份安装的宿主占着时以

@@ -9,7 +9,7 @@ import type { HostManager } from "./host/host-manager";
 import { preferredLocale } from "./locale";
 
 const POLL_MS = 1_000;
-/** 有人从外面请应用退出（`ftai` 的停止命令、另一份安装接管）：没有人在跟前答，最多等在跑的对话这么久。 */
+/** 有人从外面请应用退出或重启（`ftai` 的停止、重启命令，另一份安装接管）：没有人在跟前答，最多等在跑的对话这么久。 */
 const REQUESTED_WAIT_MS = 60_000;
 
 const COPY = {
@@ -118,8 +118,9 @@ export class QuitFlow {
     this.decided = true;
   }
 
-  /** 有人从外面请应用退出：等在跑的对话一会儿再退。 */
-  async requested(): Promise<void> {
+  /** 有人从外面请应用退出或重启：等在跑的对话一会儿再退。 */
+  async requested(restart: boolean): Promise<void> {
+    this.relaunch ||= restart;
     await this.idle(AbortSignal.timeout(REQUESTED_WAIT_MS));
     this.quit();
   }

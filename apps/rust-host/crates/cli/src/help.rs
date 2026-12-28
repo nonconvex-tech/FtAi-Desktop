@@ -599,8 +599,8 @@ pub const COMMANDS: &[CommandHelp] = &[
         subcommands: &[],
         options: &[],
         notes: Some((
-            "服务已在运行时不会重复启动。Linux 上若已开启开机自启，会通过 systemd 用户服务启动。",
-            "No-op if already running. Uses the systemd user service on Linux when autostart is enabled.",
+            "服务已在运行时不会重复启动。Linux 上若已开启开机自启，会通过 systemd 用户服务启动。在 macOS / Windows 上打开 FtAi Desktop。",
+            "No-op if already running. Uses the systemd user service on Linux when autostart is enabled. On macOS/Windows, opens FtAi Desktop.",
         )),
         examples: &[Example {
             command: ("ftai start", "ftai start"),
@@ -617,8 +617,8 @@ pub const COMMANDS: &[CommandHelp] = &[
         subcommands: &[],
         options: &[],
         notes: Some((
-            "若有正在进行的对话，会等待当前轮次结束后优雅退出。如已开启开机自启，下次重启仍会自动启动。",
-            "Waits for active turns to finish before stopping. If autostart is enabled, it will still start on next boot.",
+            "若有正在进行的对话，会等待当前轮次结束后优雅退出。如已开启开机自启，下次重启仍会自动启动。在 macOS / Windows 上退出 FtAi Desktop。",
+            "Waits for active turns to finish before stopping. If autostart is enabled, it will still start on next boot. On macOS/Windows, quits FtAi Desktop.",
         )),
         examples: &[Example {
             command: ("ftai stop", "ftai stop"),
@@ -635,8 +635,8 @@ pub const COMMANDS: &[CommandHelp] = &[
         subcommands: &[],
         options: &[],
         notes: Some((
-            "安装命令沙箱或修改环境配置后，可运行此命令使改动生效。",
-            "Use after installing the command sandbox or changing environment settings.",
+            "安装命令沙箱或修改环境配置后，可运行此命令使改动生效。在 macOS / Windows 上重启 FtAi Desktop。",
+            "Use after installing the command sandbox or changing environment settings. On macOS/Windows, restarts FtAi Desktop.",
         )),
         examples: &[Example {
             command: ("ftai restart", "ftai restart"),
@@ -880,8 +880,8 @@ pub const COMMANDS: &[CommandHelp] = &[
         subcommands: &[],
         options: &[],
         notes: Some((
-            "此命令会阻塞当前终端并持续守护后台服务，普通用户请使用 ftai start / ftai restart。",
-            "Blocks the foreground to supervise the background service. For everyday use, prefer ftai start / ftai restart.",
+            "此命令会阻塞当前终端并持续守护后台服务，普通用户请使用 ftai start / ftai restart。仅适用于 Linux 命令行安装包。",
+            "Blocks the foreground to supervise the background service. For everyday use, prefer ftai start / ftai restart. For standalone Linux CLI installs only.",
         )),
         examples: &[],
     },

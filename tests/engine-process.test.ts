@@ -29,7 +29,8 @@ describe("引擎发来的帧", () => {
 
   it("不带参数的通知可以省略 params", () => {
     expect(event("started")).toEqual({ event: "started" });
-    expect(event("stopRequested")).toEqual({ event: "stopRequested" });
+    expect(event("stopRequested")).toEqual({ event: "stopRequested", restart: false });
+    expect(event("stopRequested", { restart: true })).toEqual({ event: "stopRequested", restart: true });
   });
 
   it("带 id 的是请求", () => {

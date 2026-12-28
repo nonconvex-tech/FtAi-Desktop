@@ -1816,7 +1816,7 @@ const enUS = {
       enterpriseSso: {
         credentialTitle: "Identity key",
         notices: {
-          connected: "Enterprise SSO identity key saved to the system keychain",
+          connected: "Enterprise SSO identity key encrypted and saved on this device",
           disconnected: "Enterprise SSO identity key removed",
         },
         errors: {
@@ -2213,9 +2213,9 @@ const enUS = {
           authorizeFailed: "Authorization failed: {message}",
         },
         title: "Credentials",
-        description: "Credentials are stored only in this device's system keychain and attached automatically when querying this source; they are never written to the package or logs.",
-        descriptionOptional: "This source can be queried without credentials under its free quota; once configured they are attached automatically. Credentials are stored only in this device's system keychain and never written to the package or logs.",
-        descriptionFtshareAccount: "When signed in to FtAi, queries automatically use your account's FTShare API key by default; enter a value below to override it, or clear it to fall back to your account key. Manually saved credentials are stored only in this device's system keychain and never written to the package or logs.",
+        description: "Credentials are encrypted and stored only on this device and attached automatically when querying this source; they are never written to the package or logs.",
+        descriptionOptional: "This source can be queried without credentials under its free quota; once configured they are attached automatically. Credentials are encrypted and stored only on this device and never written to the package or logs.",
+        descriptionFtshareAccount: "When signed in to FtAi, queries automatically use your account's FTShare API key by default; enter a value below to override it, or clear it to fall back to your account key. Manually saved credentials are encrypted and stored only on this device and never written to the package or logs.",
         tokenLabel: "API token",
         placeholderConfigured: "Configured — enter a new value to replace it",
         placeholderAccountKey: "Using your FtAi account key — enter a value to override",
@@ -2460,7 +2460,7 @@ const enUS = {
         invalidUrl: "Invalid proxy address or unsupported scheme",
         unsupportedScheme: "SOCKS proxies are not supported. Enter a proxy address starting with http:// or https://.",
         saveFailed: "Failed to save",
-        keyringFailed: "Cannot access the system keychain",
+        keyringFailed: "Can't read or save sign-in information",
         // Review Minor #2: the probed origin and the proxy address are two
         // different inputs; a dedicated error code gets its own copy instead
         // of pointing people at proxy settings to troubleshoot.

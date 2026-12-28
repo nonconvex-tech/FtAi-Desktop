@@ -78,8 +78,9 @@ pub enum Event<'a> {
     },
     /// 插件都启动完了。
     Started,
-    /// 有人请宿主退出（`--stop`、确认改用另一份安装）。宿主跟着主进程，由主进程退出整个应用。
-    StopRequested,
+    /// 有人请宿主退出（`--stop`、确认改用另一份安装）或重启（`ftai restart`）。宿主跟着主进程，由主进程退出整个应用，
+    /// 重启时退出后再打开。
+    StopRequested { restart: bool },
     /// 立即强行结束一个插件运行时进程（`runtime.start` 起的）；已经退出的不用管。
     RuntimeStop { id: u64 },
     /// 启动失败，宿主随即退出。
@@ -374,8 +375,8 @@ mod tests {
             json!({ "event": "ready", "params": { "url": "ws://x", "ticket": "t", "disabled": [] } })
         );
         assert_eq!(
-            serde_json::to_value(Event::StopRequested).unwrap(),
-            json!({ "event": "stopRequested" })
+            serde_json::to_value(Event::StopRequested { restart: true }).unwrap(),
+            json!({ "event": "stopRequested", "params": { "restart": true } })
         );
         let command = |text: &str| match parse(text.as_bytes()) {
             Ok(Incoming::Command(command)) => command,

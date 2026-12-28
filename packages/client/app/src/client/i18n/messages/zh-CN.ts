@@ -1808,7 +1808,7 @@ const zhCN = {
       enterpriseSso: {
         credentialTitle: "身份密钥",
         notices: {
-          connected: "企业 SSO 身份密钥已保存到系统钥匙串",
+          connected: "企业 SSO 身份密钥已加密保存在本机",
           disconnected: "企业 SSO 身份密钥已删除",
         },
         errors: {
@@ -2206,9 +2206,9 @@ const zhCN = {
           authorizeFailed: "授权失败：{message}",
         },
         title: "凭证",
-        description: "凭证只保存在本机系统钥匙串，查询该数据源时自动附加到请求；不会写入数据源包或日志。",
-        descriptionOptional: "该数据源可不填凭证按免费额度调用；配置后查询时自动附加到请求。凭证只保存在本机系统钥匙串，不会写入数据源包或日志。",
-        descriptionFtshareAccount: "已登录 FtAi 账号时默认自动使用你的 FTShare API Key；填写下方字段可覆盖为自定义 Key，清除后恢复跟随账号。手动填写的凭证只保存在本机系统钥匙串，不会写入数据源包或日志。",
+        description: "凭证加密后只保存在本机，查询该数据源时自动附加到请求；不会写入数据源包或日志。",
+        descriptionOptional: "该数据源可不填凭证按免费额度调用；配置后查询时自动附加到请求。凭证加密后只保存在本机，不会写入数据源包或日志。",
+        descriptionFtshareAccount: "已登录 FtAi 账号时默认自动使用你的 FTShare API Key；填写下方字段可覆盖为自定义 Key，清除后恢复跟随账号。手动填写的凭证加密后只保存在本机，不会写入数据源包或日志。",
         tokenLabel: "API Token",
         placeholderConfigured: "已配置，输入新值可替换",
         placeholderAccountKey: "自动使用 FtAi 账号的 Key，输入新值可覆盖",
@@ -2449,7 +2449,7 @@ const zhCN = {
         invalidUrl: "代理地址无效或协议不受支持",
         unsupportedScheme: "不支持 SOCKS 代理，请填写以 http:// 或 https:// 开头的代理地址。",
         saveFailed: "保存失败",
-        keyringFailed: "无法访问系统钥匙串",
+        keyringFailed: "无法读取或保存登录信息",
         // 评审 Minor #2：探测的目标 origin 与代理地址是两个不同的输入，
         // 独立错误码对应独立文案，别再把用户导向代理设置去排查。
         invalidOrigin: "要检查的地址无效",

@@ -21,7 +21,7 @@ description: 将其他 AI 工具的项目规则、技能、MCP 配置与模型�
 | **全局指令** | 自动读取共享文件 `~/.agents/AGENTS.md` | 否（只读不改） | [记忆、个性化与项目规则](../concepts/memory-and-rules.md) |
 | **Skills（技能）** | 自动扫描 `.agents/skills` 与 `~/.agents/skills`，或通过界面从本地文件夹、Git、URL 导入 | 否（复制到 `~/.ftai/skills/`） | [使用 Skills（技能）](../configuration/skills.md) |
 | **MCP 服务器** | 在「添加 MCP」页面切换到「粘贴 JSON」，直接粘贴 JSON 格式的 `mcpServers` 片段 | 否（另存到 FtAi 配置） | [连接 MCP 服务器](../configuration/mcp.md) |
-| **模型与 API Key** | 在「设置 → 模型」选用内置预设或兼容协议重新接入 | 否（密钥存系统钥匙串） | [模型与提供方配置](../configuration/providers.md) |
+| **模型与 API Key** | 在「设置 → 模型」选用内置预设或兼容协议重新接入 | 否（密钥加密保存在本机） | [模型与提供方配置](../configuration/providers.md) |
 | **外部工具历史会话** | 暂不支持直接导入其他工具的历史对话记录 | — | — |
 
 ### 1. 项目规则与全局指令（直接兼容）
@@ -48,7 +48,7 @@ FtAi Desktop 原生兼容上述标准的 Markdown 规则文件，无需重命名
 
 ### 4. 迁移模型提供方与 API Key
 
-前往 **「设置 → 模型」**，在「云端模型服务」中选用内置品牌预设（支持 OpenRouter、OpenAI、Anthropic、Google Gemini、DeepSeek、阿里云百炼、腾讯云、智谱 GLM、Kimi、MiniMax 及其对应的 Token Plan / Coding Plan 套餐），在「本地部署与自定义」中连接 Ollama、LM Studio 或通过「其他兼容服务」接入多协议网关。API Key 保存在操作系统钥匙串中，不会在界面明文回显；自定义请求头以明文保存，请勿写入 API Key。详见 [模型与提供方配置](../configuration/providers.md)。
+前往 **「设置 → 模型」**，在「云端模型服务」中选用内置品牌预设（支持 OpenRouter、OpenAI、Anthropic、Google Gemini、DeepSeek、阿里云百炼、腾讯云、智谱 GLM、Kimi、MiniMax 及其对应的 Token Plan / Coding Plan 套餐），在「本地部署与自定义」中连接 Ollama、LM Studio 或通过「其他兼容服务」接入多协议网关。API Key 加密后保存在本机，不会在界面明文回显；自定义请求头以明文保存，请勿写入 API Key。详见 [模型与提供方配置](../configuration/providers.md)。
 
 ### 5. 迁移后的核对与启用清单
 
@@ -87,7 +87,7 @@ FtAi Desktop 原生兼容上述标准的 Markdown 规则文件，无需重命名
 
 | 数据类别 | 迁移与共用说明 |
 | --- | --- |
-| **凭据** | 尝试迁移旧版 FtAi 登录令牌、数据源凭据（是否可用取决于服务端校验结果）以及仍有效且匹配服务的 MCP OAuth 令牌。原本明文保存的登录令牌、第三方 API Key 与 MCP OAuth 令牌导入后均改存操作系统钥匙串。 |
+| **凭据** | 尝试迁移旧版 FtAi 登录令牌、数据源凭据（是否可用取决于服务端校验结果）以及仍有效且匹配服务的 MCP OAuth 令牌。原本明文保存的登录令牌、第三方 API Key 与 MCP OAuth 令牌导入后均改为加密保存。 |
 | **模型服务与偏好设置** | 迁移自定义第三方模型服务及其 API Key、默认模型选择，以及已关闭的功能开关（反馈、自选行情、内置终端）。语言、快捷键、侧栏外观等界面偏好由新旧版本直接共用。 |
 | **记忆、能力包与技能** | 迁移旧版中已关闭的自动记忆、能力包与技能的停用状态。用户目录 `.ftai` 下的技能文件、记忆、规则、数据源包与网络代理设置由新版直接原地共用，无需搬迁。 |
 | **MCP 服务器** | 迁移用户配置的 MCP 服务器，并自动清理新版不再使用的旧字段。 |

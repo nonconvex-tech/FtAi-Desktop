@@ -105,7 +105,7 @@ FtAi Desktop 支持以下两种标准 MCP 传输协议（同一台服务器只�
 通过界面保存的 **「环境变量」**（`env`）与 **「标头」**（`http_headers`）的值**保存后不会再向界面明文回显**；再次编辑时，这些输入框会提示「已设置，留空则不修改」，切到 JSON 模式时对应值会显示为 `null`（留空或保持 `null` 即沿用已存值，填新值则覆盖）。连接地址展示时也会自动隐去 URL 中的用户名、密码与查询参数。
 
 > [!NOTE]
-> 上述 `env` 与 `http_headers` 的值仍保存在本机配置文件 `~/.ftai/harness/mcp.json` 中（并非存入系统钥匙串），仅在界面上不明文回显并依靠本机文件权限保护。对于敏感凭据，建议优先使用浏览器 OAuth 登录，或通过 `bearer_token_env_var`、`env_http_headers`、`env_vars` 引用宿主机环境变量。
+> 上述 `env` 与 `http_headers` 的值仍保存在本机配置文件 `~/.ftai/harness/mcp.json` 中（不经过凭据加密），仅在界面上不明文回显并依靠本机文件权限保护。对于敏感凭据，建议优先使用浏览器 OAuth 登录，或通过 `bearer_token_env_var`、`env_http_headers`、`env_vars` 引用宿主机环境变量。
 
 ## 管理、状态检查与工具审批
 

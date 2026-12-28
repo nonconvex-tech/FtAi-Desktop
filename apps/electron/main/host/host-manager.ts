@@ -82,7 +82,7 @@ export interface HostManagerOptions {
   /** 引擎的进程变了：本机网页服务据此认哪些进程是本应用起的；不在时为 null。 */
   onEngine: (pid: number | null) => void;
   /** 有人请引擎退出（`ftai` 的停止命令、另一份安装确认接管）：退出整个应用。 */
-  onStopRequested: () => void;
+  onStopRequested: (restart: boolean) => void;
 }
 
 /** 一次启动，到引擎退出为止。 */
@@ -215,7 +215,7 @@ export class HostManager {
         this.succeeded(run);
         return;
       case "stopRequested":
-        this.options.onStopRequested();
+        this.options.onStopRequested(event.restart);
         return;
       case "runtimeStop":
         run.runtimes.stop(event.id);

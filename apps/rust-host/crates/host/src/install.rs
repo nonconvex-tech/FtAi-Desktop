@@ -98,6 +98,11 @@ pub struct Install {
 }
 
 impl Install {
+    /// 桌面端的安装：宿主只跟着应用运行，不另起后台服务。
+    pub fn is_desktop(&self) -> bool {
+        matches!(self.channel, Some(Channel::Packaged | Channel::Dev))
+    }
+
     /// 读宿主可执行文件旁的安装说明，再叠上环境变量的覆盖。没有说明文件时只有环境变量给的那些；说明文件坏了时报错，宿主起不来，
     /// 免得带着一半的配置跑起来。
     pub fn load() -> anyhow::Result<Install> {

@@ -185,7 +185,7 @@ if (!gotTheLock) {
     },
     // 新标签页的「本机网页」只列引擎起的进程（含 agent 的命令、应用内终端与插件进程），见 browser-local-services.ts
     onEngine: (pid) => { getLocalServiceMonitor().setHostPid(pid); },
-    onStopRequested: () => { void quitFlow.requested(); },
+    onStopRequested: (restart) => { void quitFlow.requested(restart); },
   });
 
   quitFlow = new QuitFlow({
