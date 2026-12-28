@@ -1,5 +1,5 @@
 # Code Mode 工具并行编排插件（exec）：底层由 Rust 实现受保护的并发/独占调度、安全边界、超时与取消，
-# 上层在受限的 Node/Electron VM 沙箱里执行模型编写的 TypeScript 脚本并桥接回宿主的全部工具。
+# 上层在锁住的子进程（宿主自己以 `--code-worker` 运行，引擎是 QuickJS）里执行模型编写的 TypeScript 脚本并桥接回宿主的全部工具。
 [package]
 name = "ftai-plugin-code-mode"
 version.workspace = true
@@ -13,11 +13,34 @@ ftai-agent = { path = "../../crates/agent" }
 ftai-ext = { path = "../../crates/ext" }
 ftai-framework = { path = "../../crates/framework" }
 futures.workspace = true
+# 脚本里按时区格式化日期；子进程锁住之后读不到系统的时区文件，用内嵌时区库
+jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
 parking_lot.workspace = true
+# 脚本引擎 QuickJS-NG。带各平台预生成的绑定，编译只要 C 编译器
+rquickjs = { version = "0.15", features = ["loader"] }
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+# 去掉脚本里的 TypeScript 类型，与 Node 的 stripTypeScriptTypes 是同一个库
+swc_common = "28"
+swc_ts_fast_strip = "62"
 tokio.workspace = true
 tracing.workspace = true
+
+# 子进程给自己上的锁（src/worker/confine.rs）
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+seccompiler = "0.5"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Isolation",
+  "Win32_System_Console",
+  "Win32_System_Environment",
+  "Win32_System_JobObjects",
+  "Win32_System_Threading",
+] }
 
 [dev-dependencies]
 ftai-llm = { path = "../../crates/llm" }

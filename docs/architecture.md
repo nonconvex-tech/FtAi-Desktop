@@ -44,6 +44,19 @@
 - 进程崩溃时宿主撤销其全部注册，进行中的拦截类调用按规则收尾（默认 fail-open，声明 `failClosed: true` 的按拒绝处理），随后重启进程并重新激活插件；进行中的会话可继续。
 - **外部应用进程（`ftai app --profile <名>`，`crates/plugin-host/src/apps.rs`）**：外部应用每次连接时宿主另起独立插件进程，只加载 `profiles/<名>/plugins/` 中的插件，参数与 stdio 交给插件；不碰全宿主工具拦截点、消息投影与 Web 端口，崩溃不重启，连接断开即退出并撤销注册。其注册经 `Context::filtered` 按会话过滤，只作用于它建立、续上的会话及其子会话。
 
+### 脚本子进程
+
+- 模型的 `exec` 工具（`plugins/code-mode`）把脚本交给宿主自己以 `--code-worker` 起的子进程执行：一段脚本一个进程，跑完即结束，另备一个空闲进程减少等待。引擎是编进宿主的 QuickJS，不依赖 Electron 或 Node。
+- 脚本没有文件、网络与进程接口，要做的事都经标准输入输出请宿主调工具，照常过权限与审批。进程另由系统沙箱锁住（`src/worker/confine.rs`），锁不上就报错，不运行脚本：
+
+  | 平台 | 沙箱 | 锁住之后 |
+  |---|---|---|
+  | macOS | Seatbelt，拒绝一切 | 文件、网络、起进程都不行 |
+  | Linux | seccomp 白名单，不依赖 bwrap，容器里也能用 | 同上 |
+  | Windows | 不带能力的 AppContainer，加最多一个进程的作业 | 同上，但系统目录等对所有应用开放的位置可读 |
+
+- 内存上限 256 MB，到顶时脚本收到报错。没有 `Intl` 与 `Temporal`，`toLocaleString` 只覆盖常用的数字与日期写法（`src/worker/locale.js`）。
+
 ## 插件框架
 
 借鉴 Cordis 概念，只实现实际用到的部分：
