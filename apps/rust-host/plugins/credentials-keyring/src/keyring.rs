@@ -19,7 +19,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use ftai_atomic_write::{WriteOptions, with_file_lock, write_file_atomic};
+use ftai_atomic_write::{Rejected, WriteOptions, load, with_file_lock, write_file_atomic};
 use ftai_framework::{Context, PluginSpec};
 use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
@@ -261,15 +261,11 @@ impl KeyringProvider {
         Ok(())
     }
 
-    async fn read_index(&self) -> anyhow::Result<RecordIndex> {
-        let text = match std::fs::read_to_string(&self.index_path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(RecordIndex::empty());
-            }
-            Err(error) => return Err(error.into()),
-        };
-        parse_index(&text, &self.index_path)
+    /// 读索引。索引坏了时留底并从空的开始：条目还在钥匙串里，按键照样读得到，只是列不出来，下次写入时补回；读不了或由更新的版本写下时报错。
+    fn read_index(&self) -> anyhow::Result<RecordIndex> {
+        Ok(load(&self.index_path, parse_index)
+            .for_update()?
+            .unwrap_or_else(RecordIndex::empty))
     }
 
     /// 读—改—写索引；调用方已持有索引文件锁。`edit` 返回 false 表示没有变化，不落盘。
@@ -277,7 +273,7 @@ impl KeyringProvider {
         &self,
         edit: impl FnOnce(&mut RecordIndex) -> bool,
     ) -> anyhow::Result<bool> {
-        let mut index = self.read_index().await?;
+        let mut index = self.read_index()?;
         if !edit(&mut index) {
             return Ok(false);
         }
@@ -411,7 +407,7 @@ impl CredentialProvider for KeyringProvider {
 
     fn list_records(&self) -> BoxFuture<'_, anyhow::Result<Vec<CredentialRecordEntry>>> {
         Box::pin(async move {
-            let index = self.read_index().await?;
+            let index = self.read_index()?;
             index
                 .records
                 .into_iter()
@@ -433,6 +429,8 @@ impl CredentialProvider for KeyringProvider {
         Box::pin(async move {
             let (record, written) = self
                 .exclusive(async move || {
+                    // 索引不能改写时先停下：等写完钥匙串再发现，就留下一条列不出来的条目，还报了失败
+                    self.read_index()?;
                     // 在锁内重新读：另一个进程可能刚轮换过这条记录，变更函数必须基于最新值做决定
                     let current = self.read_record(key).await?;
                     let Some(next) = mutate(current.clone()).await? else {
@@ -582,29 +580,24 @@ pub fn decode_legacy_account(id: &str) -> Option<String> {
 }
 
 /// 解析索引；内容不合法时报错而不是当作空索引，免得下一次写入把已有记录从索引里抹掉。
-fn parse_index(text: &str, path: &Path) -> anyhow::Result<RecordIndex> {
-    let invalid = || {
-        anyhow::anyhow!(
-            "credentials-keyring: {} is not a version {INDEX_VERSION} record index",
-            path.display()
-        )
-    };
-    let value: Value = serde_json::from_str(text).map_err(|_| invalid())?;
-    if value.get("version") != Some(&Value::from(INDEX_VERSION)) {
-        return Err(invalid());
+fn parse_index(bytes: &[u8]) -> Result<RecordIndex, Rejected> {
+    let corrupt = |why: &str| Rejected::Corrupt(why.to_owned());
+    let value: Value =
+        serde_json::from_slice(bytes).map_err(|error| Rejected::Corrupt(error.to_string()))?;
+    match value.get("version").and_then(Value::as_u64) {
+        Some(INDEX_VERSION) => {}
+        Some(version) if version > INDEX_VERSION => return Err(Rejected::Newer(version)),
+        _ => return Err(corrupt("no known version")),
     }
-    let Some(records) = value.get("records").and_then(Value::as_object) else {
-        return Err(invalid());
-    };
+    let records = value
+        .get("records")
+        .and_then(Value::as_object)
+        .ok_or_else(|| corrupt("no records"))?;
     let mut index = RecordIndex::empty();
     for (key, kind) in records {
-        CredentialKey::parse(key)?;
-        let kind: RecordKind = serde_json::from_value(kind.clone()).map_err(|_| {
-            anyhow::anyhow!(
-                "credentials-keyring: record \"{key}\" in {} has unknown kind {kind}",
-                path.display()
-            )
-        })?;
+        CredentialKey::parse(key).map_err(|_| corrupt("a malformed record key"))?;
+        let kind: RecordKind = serde_json::from_value(kind.clone())
+            .map_err(|_| corrupt("a record of unknown kind"))?;
         index.records.insert(key.clone(), kind);
     }
     Ok(index)

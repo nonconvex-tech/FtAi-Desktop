@@ -2,6 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { app } from "electron";
 import { FIRST_VERSION_PREFERENCE_KEY } from "@shared/first-version";
+import type { IpcError } from "@shared/ipc/result";
+import { loadResilient, replaceFile } from "../resilient-file.js";
 
 export const PREFERENCES_FILE_NAME = "preferences.json";
 const PRIVATE_DIRECTORY_MODE = 0o700;
@@ -37,6 +39,12 @@ export function copyRenamedKeys(cache: Record<string, unknown>): boolean {
   return copied;
 }
 
+function parsePreferences(text: string): Record<string, unknown> {
+  const parsed: unknown = JSON.parse(text);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new TypeError("preferences must be an object");
+  return parsed as Record<string, unknown>;
+}
+
 /**
  * PreferencesStore
  * 基于 userData/preferences.json 的原子文件持久化与内存缓存管理
@@ -46,6 +54,8 @@ export class PreferencesStore {
   private cache: Record<string, unknown> | null = null;
   /** 本进程第一次读入前文件是否已在磁盘上；之后的写入会建出文件，所以只在第一次读入时取值。 */
   private existedBeforeLoad = false;
+  /** 文件在却读不了：这次运行只用默认值，改动只留在内存里，写盘一律报这个错。 */
+  private readOnly: IpcError | null = null;
 
   constructor(customUserDataDir?: string) {
     this.customUserDataDir = customUserDataDir;
@@ -69,28 +79,19 @@ export class PreferencesStore {
       return this.cache;
     }
 
-    const filePath = this.getFilePath();
-    this.existedBeforeLoad = fs.existsSync(filePath);
-    if (!this.existedBeforeLoad) {
-      this.cache = {};
-      return this.cache;
-    }
-
-    try {
-      const raw = fs.readFileSync(filePath, "utf-8");
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        this.cache = parsed as Record<string, unknown>;
-        // 立即落盘：只复制一次，之后旧版里再改旧键不会盖掉新版的值（同其他导入项「导入后以新版为准」）
-        if (copyRenamedKeys(this.cache)) this.persist();
-      } else {
-        this.cache = {};
+    const loaded = loadResilient(this.getFilePath(), parsePreferences);
+    this.existedBeforeLoad = loaded.state !== "missing";
+    this.cache = loaded.state === "ok" ? loaded.value : {};
+    if (loaded.state === "read-only") this.readOnly = loaded.error;
+    // 立即落盘：只复制一次，之后旧版里再改旧键不会盖掉新版的值（同其他导入项「导入后以新版为准」）
+    if (loaded.state === "ok" && copyRenamedKeys(this.cache)) {
+      try {
+        this.persist();
+      } catch (error) {
+        // 读到的偏好照常用，下次启动再复制一遍
+        console.warn("[PreferencesStore] renamed_keys_not_saved", error);
       }
-    } catch (error) {
-      console.error("[PreferencesStore] 读取 preferences.json 失败，重置为空缓存:", error);
-      this.cache = {};
     }
-
     return this.cache;
   }
 
@@ -98,35 +99,8 @@ export class PreferencesStore {
    * 原子落盘保存
    */
   private persist(): void {
-    const filePath = this.getFilePath();
-    const dir = path.dirname(filePath);
-    ensurePrivateDirectory(dir);
-
-    const nonce = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const tempPath = path.join(dir, `.preferences.${process.pid}.${nonce}.tmp`);
-    const raw = JSON.stringify(this.cache || {}, null, 2);
-
-    try {
-      const fd = fs.openSync(
-        tempPath,
-        fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC,
-        PRIVATE_FILE_MODE
-      );
-      fs.writeFileSync(fd, raw, "utf-8");
-      fs.fsyncSync(fd);
-      fs.closeSync(fd);
-
-      fs.renameSync(tempPath, filePath);
-    } catch (error) {
-      try {
-        if (fs.existsSync(tempPath)) {
-          fs.unlinkSync(tempPath);
-        }
-      } catch {
-        // 忽略临时文件删除异常
-      }
-      throw error;
-    }
+    if (this.readOnly) throw this.readOnly;
+    replaceFile(this.getFilePath(), JSON.stringify(this.cache || {}, null, 2), PRIVATE_FILE_MODE);
   }
 
   get<T>(key: string, fallback: T): T {

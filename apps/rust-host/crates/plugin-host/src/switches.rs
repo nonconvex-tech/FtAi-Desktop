@@ -17,7 +17,7 @@ use ftai_framework::ServiceKey;
 use parking_lot::Mutex;
 use tokio::sync::watch;
 
-use crate::packages::{DISABLED_FILE, read_disabled, write_disabled};
+use crate::packages::{DISABLED_FILE, disabled_for_update, read_disabled, write_disabled};
 
 /// 宿主提供的那一份（插件宿主据此读写 `disabled.json`、跟随别处改的开关）。
 pub const SWITCHES: ServiceKey<Switches> = ServiceKey::new("switches");
@@ -68,7 +68,7 @@ impl Switches {
     pub fn save(&self, name: &str, disabled: bool) -> anyhow::Result<()> {
         {
             let _guard = self.lock.lock();
-            let mut names = self.disabled();
+            let mut names = disabled_for_update(&self.file)?;
             let changed = if disabled {
                 names.insert(name.to_owned())
             } else {

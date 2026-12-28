@@ -362,6 +362,38 @@ mod records {
         assert_eq!(*seen.records.lock(), [key(), key()]);
     }
 
+    /// 索引坏了：原件留底，条目按键照样读得到，写入照常。由更新的版本写下的索引不动，也不往钥匙串里写。
+    #[tokio::test]
+    async fn a_damaged_index_starts_over_and_a_newer_one_is_left_untouched() {
+        let fixture = Fixture::new();
+        let credentials = fixture.provider(fixture.config()).unwrap();
+        let path = fixture.home.path().join("credentials-index.json");
+        let set = |key: CredentialKey| credentials_set(&credentials, key);
+        set(key()).await.unwrap();
+        std::fs::write(&path, "{").unwrap();
+        assert!(credentials.list_records().await.unwrap().is_empty());
+        assert!(credentials.read_record(&key()).await.unwrap().is_some());
+        let other = CredentialKey::new("mcp", "one").unwrap();
+        set(other.clone()).await.unwrap();
+        assert_eq!(credentials.list_records().await.unwrap()[0].key, other);
+
+        let newer = r#"{"version": 2, "records": {}}"#;
+        std::fs::write(&path, newer).unwrap();
+        let late = CredentialKey::new("mcp", "two").unwrap();
+        assert!(set(late.clone()).await.is_err());
+        assert!(credentials.read_record(&late).await.unwrap().is_none());
+        assert_eq!(fixture.index(), newer);
+    }
+
+    async fn credentials_set(
+        credentials: &KeyringProvider,
+        key: CredentialKey,
+    ) -> anyhow::Result<Option<CredentialRecord>> {
+        credentials
+            .modify_record(&key, replace_with(Some(api_key("k"))))
+            .await
+    }
+
     #[tokio::test]
     async fn mutate_sees_the_latest_value_and_none_leaves_it() {
         let fixture = Fixture::new();
