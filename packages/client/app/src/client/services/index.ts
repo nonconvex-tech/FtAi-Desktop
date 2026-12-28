@@ -123,3 +123,4 @@ export { appearanceService } from "./appearance.service";
 
 export { browserToolBridge } from './browser-tool-bridge.service'
 export { appMenuService } from './app-menu.service'
+export { lifelineService } from './lifeline.service'

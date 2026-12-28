@@ -1,6 +1,7 @@
 import { ActivityConsent } from './ActivityConsent'
 import { SettingsBreadcrumbs } from './settings/SettingsBreadcrumbs'
 import { ImportBanner } from './settings/ImportSettings'
+import { SafeModeBanner } from './SafeModeBanner'
 import { FtshareMigrationBanner } from './FtshareMigrationBanner'
 import { AccountMenu, AccountDialogs } from './settings/AccountMenu'
 import { InternalUserMark } from './settings/AccountSettings'
@@ -282,7 +283,7 @@ export function AppShell({ application, features, shell }: { application: ReactA
         {settingsOpen && <div className="flex min-h-0 flex-1 flex-col overflow-hidden overscroll-none px-(--settings-content-padding-inline) pt-7 pb-8 text-selectable" key={selectedPage.id + ":" + place.settings?.revision}>{selectedPage.content}</div>}
         {/* 设置只接管展示：工作区保活隐藏而不是 display:none，隐藏内容同时退出键盘导航。 */}
         <div {...(settingsOpen ? { inert: '' } : {})} className={`react-shell-workspace flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${settingsOpen ? KEEPALIVE_HIDDEN : ''}`}>
-          <ImportBanner/><FtshareMigrationBanner/><FeatureSlot host={features} kind="banner" />
+          <SafeModeBanner/><ImportBanner/><FtshareMigrationBanner/><FeatureSlot host={features} kind="banner" />
           <PanelWorkspace hidden={settingsOpen}>{phase === 'starting' ? <p role="status" className="p-6 text-sm text-muted-foreground">{t('shell.starting')}</p> : <>
             {/* 主对话常驻挂载：切到定时任务、插件等一级视图时隐藏并跳过渲染，返回首页直接复用现有 DOM 与滚动状态。 */}
             <div

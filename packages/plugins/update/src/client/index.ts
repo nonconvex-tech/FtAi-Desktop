@@ -48,7 +48,7 @@ export function apply(ctx: Context) {
       return { label: messages.t(key), tone: attention.tone }
     },
     setup: runtime.start,
-    commands: [{ id: 'check', label: () => messages.t('checkForUpdates'), run: () => { void runtime.checkForUpdates(true) }, appMenu: 'app' }],
+    commands: [{ id: 'check', label: () => messages.t('checkForUpdates'), run: () => { void runtime.checkForUpdates(true) } }],
     settings: { label: () => messages.t('settings.navLabel'), icon: IconRefreshDot, group: 'personal', order: 50, component: Settings },
   })
   ctx.effect(() => () => { unwatchAttention(); runtime.dispose() }, 'update: React state')

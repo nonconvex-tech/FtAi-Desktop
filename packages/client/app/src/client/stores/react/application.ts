@@ -4,6 +4,7 @@ import { getManagedModelExtension } from '@/lib/managed-provider-registry'
 import { subscribeSubscriptionProviders } from '@/lib/subscription-providers'
 import { createAccountFlow, type AccountFlowServices } from './account-flow'
 import { createActivity } from './activity'
+import type { LifelineService } from '@/services/lifeline.service'
 import type { ActivityService } from '@/services/account-host'
 import { createAutomations, type AutomationServices } from './automations'
 import { createPersonalSettings, type PersonalSettingsServices } from './personal-settings'
@@ -11,6 +12,7 @@ import { createPersonalization, type PersonalizationServices } from './personali
 import { createModelsSettings, type ModelsSettingsServices } from './models-settings'
 import { createNetworkSettings } from './network-settings'
 import { createDataSourcesSettings, type DataSourcesSettingsServices, type DataSourcesSettingsTracking } from './data-sources-settings'
+import { createLifeline } from './lifeline'
 import { createFtshareMigration } from './ftshare-migration'
 import { createWorktreeSettings } from './worktree-settings'
 import { createStorageSettings, type StorageSettingsServices } from './storage-settings'
@@ -106,6 +108,7 @@ export interface ApplicationServices {
   goal: GoalService
   subAgent: SubAgentService
   foundation: FoundationServices
+  lifeline?: LifelineService
   content: ContentServices
   composer: ComposerServices
   mcpApps: McpAppServices
@@ -276,6 +279,7 @@ export function createApplication(services: ApplicationServices) {
   )
   const dataSourcesSettings = services.dataSourcesSettings ? createDataSourcesSettings(services.dataSourcesSettings, composer, personalSettings, () => identity.getState().account, services.tracking) : undefined
   lifetime.add(() => dataSourcesSettings?.dispose())
+  const lifeline = services.lifeline ? createLifeline(services.lifeline) : undefined
   const ftshareMigration = services.capabilities ? createFtshareMigration({
     persistence: services.foundation.persistence,
     data: services.composer.data,
@@ -847,7 +851,7 @@ export function createApplication(services: ApplicationServices) {
     return () => { if (get() === value) { set(undefined); after?.() } }
   }
   return {
-    activity, remoteDevices, startServerSetup, serverSetup, autoArchive, accountFlow, worktreeSettings, importSettings, storageSettings, dataSourcesSettings, ftshareMigration, modelsSettings, networkSettings, personalSettings, personalization, automations, capabilityLinks, capabilities, pluginManagement, credentialAccess, pluginTrust, agentPresets, featureAvailability, hostCommands, browserSettings, workbench, worktrees, store, identity, catalogs, interactions, browserTools, foundation, workspace, chat, content, composer, mcpApps, browserRuntime, agentView, sending, goals, stockCards, subAgents, sessionOperations, replacements, threads, quoteSources, sideChats, chatNavigation, sessionSearch, relatedSessionIds, browserPanelSession, mcpPanelSession, isSessionVisible, ready, fail,
+    activity, remoteDevices, startServerSetup, serverSetup, autoArchive, accountFlow, worktreeSettings, importSettings, storageSettings, dataSourcesSettings, ftshareMigration, lifeline, modelsSettings, networkSettings, personalSettings, personalization, automations, capabilityLinks, capabilities, pluginManagement, credentialAccess, pluginTrust, agentPresets, featureAvailability, hostCommands, browserSettings, workbench, worktrees, store, identity, catalogs, interactions, browserTools, foundation, workspace, chat, content, composer, mcpApps, browserRuntime, agentView, sending, goals, stockCards, subAgents, sessionOperations, replacements, threads, quoteSources, sideChats, chatNavigation, sessionSearch, relatedSessionIds, browserPanelSession, mcpPanelSession, isSessionVisible, ready, fail,
     attachPanelTransfer(handler: NonNullable<typeof panelTransfer>) { return attachHook(() => panelTransfer, value => { panelTransfer = value }, handler) },
     attachPanelVisibility(provider: (id: string) => boolean) { return attachHook(() => panelVisibility, value => { panelVisibility = value }, provider) },
     attachMainSession(provider: () => string | null) { return attachHook(() => mainSessionProvider, value => { mainSessionProvider = value }, provider, mainSessionChanged) },

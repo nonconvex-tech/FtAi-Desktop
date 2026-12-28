@@ -2,21 +2,20 @@
 //!
 //! - 打包版默认组合（[`crate::install::Install::importer`]）：开发版的 `FTAI_HOME` 是开发者本机真实的 `~/.ftai`，默认不导，
 //!   要导时在启动环境里设 `FTAI_IMPORTER=1`。
-//! - 旧登录令牌只有桌面端主进程读得到，经生命周期通道代读（[`MainProcessLegacyDesktop`]），同 0.12 宿主的做法。
-use std::sync::Arc;
-
+//! - 旧登录令牌只有桌面端主进程读得到，经父子通道代读（[`MainProcessLegacyDesktop`]）。
 use ftai_plugin_importer::targets::LegacyDesktop;
 use futures::future::BoxFuture;
 use serde_json::{Value, json};
 
-use crate::lifecycle::Lifecycle;
-
-/// 主进程代读的旧版本机数据：每次读是生命周期通道上的一次请求。
-pub struct MainProcessLegacyDesktop(pub Arc<Lifecycle>);
+/// 主进程代读的旧版本机数据。
+pub struct MainProcessLegacyDesktop;
 
 impl LegacyDesktop for MainProcessLegacyDesktop {
     fn read_user_token(&self) -> BoxFuture<'_, anyhow::Result<Option<String>>> {
-        Box::pin(self.0.legacy_user_token())
+        Box::pin(async {
+            let token = crate::broker::request("legacy.userToken", Value::Null).await?;
+            Ok(serde_json::from_value(token)?)
+        })
     }
 }
 

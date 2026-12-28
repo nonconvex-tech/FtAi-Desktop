@@ -1,11 +1,9 @@
 /**
  * Rust 宿主的钥匙串小助手（apps/rust-host/crates/host/keyring-helper.cjs）：三种操作的应答形状、失败装进应答而不抛错。
- * 原生模块换成内存替身；条目地址规则在 Rust 侧，这里只验证原样转交。另验证哪些平台的安装说明带着它，以及主进程对宿主消息与
- * 生命周期通道帧的解析。
+ * 原生模块换成内存替身；条目地址规则在 Rust 侧，这里只验证原样转交。另验证哪些平台的安装说明带着它。
  */
 import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
-import { lifecycleUrl, parseRustHostEvent } from "../apps/electron/main/host/rust-host-connection";
 import { devInstall, packagedInstall } from "../scripts/lib/host-install.mjs";
 
 interface Entry {
@@ -69,26 +67,5 @@ describe("安装说明里的钥匙串小助手", () => {
       expect("keyringHelper" in paths).toBe(present);
       expect("keyringModule" in paths).toBe(present);
     }
-  });
-});
-
-describe("宿主发来的消息", () => {
-  it("stdout 上只认 ready、occupied 与 fatal，字段齐全才算合法", () => {
-    expect(parseRustHostEvent(JSON.stringify({ type: "ready", url: "ws://127.0.0.1:1/ws?token=t", pid: 42 }))).toEqual({ type: "ready", url: "ws://127.0.0.1:1/ws?token=t", pid: 42 });
-    expect(parseRustHostEvent(JSON.stringify({ type: "ready", url: "ws://127.0.0.1:1/ws?token=t" }))).toBeUndefined();
-    expect(parseRustHostEvent(JSON.stringify({ type: "fatal", message: "m", diagnostic: "d" }))).toEqual({ type: "fatal", message: "m", diagnostic: "d" });
-    expect(parseRustHostEvent(JSON.stringify({ type: "ready" }))).toBeUndefined();
-    // 另一份安装的宿主占着数据目录：带着是谁，版本可以没有
-    expect(parseRustHostEvent(JSON.stringify({ type: "occupied", pid: 7, executable: "/opt/ftai/ftai-rust-host", version: "0.14.12" })))
-      .toEqual({ type: "occupied", pid: 7, executable: "/opt/ftai/ftai-rust-host", version: "0.14.12" });
-    expect(parseRustHostEvent(JSON.stringify({ type: "occupied", pid: 7, executable: "/opt/ftai/ftai-rust-host", version: null })))
-      .toEqual({ type: "occupied", pid: 7, executable: "/opt/ftai/ftai-rust-host", version: null });
-    expect(parseRustHostEvent(JSON.stringify({ type: "occupied", pid: 7 }))).toBeUndefined();
-    expect(parseRustHostEvent(JSON.stringify({ type: "log", ts: 1, level: "info", name: "x", message: "y" }))).toBeUndefined();
-    expect(parseRustHostEvent("not json")).toBeUndefined();
-  });
-
-  it("生命周期通道与宿主协议同端口、同令牌", () => {
-    expect(lifecycleUrl("ws://127.0.0.1:4321/ws?token=abc")).toBe("ws://127.0.0.1:4321/lifecycle?token=abc");
   });
 });

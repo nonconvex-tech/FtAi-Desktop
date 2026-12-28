@@ -2,6 +2,7 @@
 //! 数据目录可由环境变量指定，应用其余部分的位置、版本与构建开关来自本机的安装
 //! （[`install`]），见各项的说明。
 
+mod broker;
 #[cfg(not(windows))]
 mod credentials;
 mod daemon;
@@ -12,6 +13,7 @@ mod launch;
 mod lifecycle;
 mod log;
 mod runtime;
+mod safe_mode;
 mod server;
 mod shell_env;
 mod tier;

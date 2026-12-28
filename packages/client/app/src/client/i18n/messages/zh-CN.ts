@@ -130,7 +130,14 @@ const zhCN = {
     zoomIn: "放大",
     zoomOut: "缩小",
     actualSize: "实际大小",
+    checkForUpdates: "检查更新",
+    exportDiagnostics: "导出诊断日志",
     about: "关于",
+  },
+  safeMode: {
+    label: "安全模式",
+    message: "安全模式：部分功能已停用。",
+    view: "查看",
   },
   aboutDialog: {
     title: "关于 {app}",

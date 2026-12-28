@@ -1,7 +1,7 @@
 /**
  * 网页应用的入口页：页面标题、图标与启动画面，加上启动壳（packages/client/shell，加载界面插件、把 #root 交给渲染器）的脚本。
  * 启动画面在 #root 里：应用挂载时清空 #root，启动画面随之消失，不需要另外通知。
- * 启动失败由启动壳经 preload 交给主进程显示故障页（见 failure-page.ts）。界面样式全部由应用与插件自己提供。
+ * 启动失败由启动壳经 preload 告诉主进程，显示生命线页（见 lifeline/lifeline.ts）。界面样式全部由应用与插件自己提供。
  */
 
 import { APP_DISPLAY_NAME } from "@shared/app-name";

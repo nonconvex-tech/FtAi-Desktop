@@ -1,45 +1,67 @@
 /**
- * Rust 宿主（docs/architecture.md）的生命周期：连上宿主（没有在跑的就拉起，见 rust-host-connection.ts），就绪后让窗口加载固定来源上的
- * 网页应用；宿主不在了时显示故障页并按退避重连。宿主是后台服务，应用退出时只断开，宿主留在后台。页面来源与转发见 web-app.ts。
- *
- * 另一份安装的宿主占着数据目录时（本机打的包与正式版共用数据目录、装了两份）不动它：问用户要不要改用现在打开的这一份，
- * 确认才接管，否则退出应用。有效的宿主不会被隐式替换（Rust 侧 `crates/host/src/daemon.rs`）。
+ * 监督 Rust 宿主（引擎）：应用启动时拉起，退出时一起停；中途崩溃时清理它留下的进程、按退避重启；连续两次启动不起来就用安全模式。
+ * 一个引擎进程怎么拉起、怎么通信见 engine-process.ts，页面来源与转发见 web-app.ts。状态变化经 `onStatus` 交给生命线页
+ * （lifeline/lifeline.ts）决定显示什么。
  */
 
 import { join, resolve } from "node:path";
-import { app, dialog, protocol } from "electron";
+import { app, protocol } from "electron";
 import type { ErrorCategory } from "@shared/errors";
+import type { SafeModeFeature } from "@shared/ipc/lifeline";
 import { resolveBinaryPath } from "../binaries";
 import { appendHostLogs } from "../ipc/logger.ipc";
 import { reportHostFailure } from "../sentry";
-import { bootFailurePageUrl, failurePageUrl, occupiedDialogCopy, spawnBlockedFailurePageUrl } from "./failure-page";
-import { readLegacyUserToken } from "./legacy-user-token";
-import { formatHostExitCode, RustHostConnection, type HostFailure, type HostFailureKind } from "./rust-host-connection";
-import { APP_SCHEME, forwardWebRequest, isRustClientPath, isWebDocumentPath, rustPluginWebHost, rustWebHost, serveWebDocument } from "./web-app";
 import type { HostIdleResult } from "../updater/stealth-scheduler";
+import { EngineProcess, reapEngine, SHELL_API_VERSION, type EngineEvent, type EngineExit, type ShutdownMode } from "./engine-process";
+import { EngineStarts } from "./engine-starts";
+import { readLegacyUserToken } from "./legacy-user-token";
+import { APP_SCHEME, forwardWebRequest, isRustClientPath, isWebDocumentPath, rustPluginWebHost, rustWebHost, serveWebDocument } from "./web-app";
 
-/** 重连退避：1、2、4…秒，最长 30 秒；连上之后稳定一分钟归零。 */
-const RECONNECT_BASE_MS = 1_000;
-const RECONNECT_MAX_MS = 30_000;
+/** 拉起到打招呼：可执行文件第一次运行时系统可能要先检查它。 */
+const HELLO_TIMEOUT_MS = 60_000;
+/** 打招呼到就绪：读登录 shell 的环境最多 10 秒，其余一般不到 1 秒。 */
+const READY_TIMEOUT_MS = 45_000;
+/** 等旧的后台服务退出：引擎自己最多等 90 秒（Rust 侧 `daemon::WAIT`），等到之后还要启动。 */
+const WAITING_TIMEOUT_MS = 95_000 + READY_TIMEOUT_MS;
+/** 就绪之后插件一直没启动完，运行满这么久也算启动成功：慢不等于会崩。 */
+const STARTED_AFTER_MS = 30_000;
+/** 重启的退避：1、2、4…秒，最长 30 秒；稳定运行一分钟后归零。 */
+const RESTART_BASE_MS = 1_000;
+const RESTART_MAX_MS = 30_000;
 const STABLE_AFTER_MS = 60_000;
-/** spawn 级失败（如 Windows 安全软件拦截 `spawn UNKNOWN`）最多自动重试次数，避免每 30 秒阻塞主线程。 */
+/** 一直启动不起来时自动重试几次，之后等用户决定。 */
+const MAX_FAILED_STARTS = 4;
+/** 可执行文件没能拉起时自动重试几次：Windows 上每次失败都会卡住主线程一会儿。 */
 const MAX_SPAWN_RETRIES = 2;
-/** Windows 收到 query-session-end 后暂停重连的兜底恢复时间：若用户取消关机且应用继续存活，自动恢复连接。 */
+/** 请引擎退出之后，除了等对话的时间，再给它多久收尾；超过就强行结束。 */
+const WIND_DOWN_MS = 10_000;
+/** Windows 收到 query-session-end 之后，用户取消了关机时多久恢复。 */
 const SESSION_END_FALLBACK_MS = 20_000;
 
-const FAILURE_CATEGORY: Record<HostFailureKind, ErrorCategory> = {
-  // 可执行文件拉不起来：被安全软件拦下、缺失或损坏
-  spawn: "os_unavailable",
-  exit: "engine",
-  protocol: "incompatible",
-  lifecycle: "engine",
-  fatal: "engine",
-};
+/** Windows 注销、关机时系统结束控制台进程的退出码（DBG_TERMINATE_PROCESS）。 */
+const WINDOWS_EXIT_LOGOFF = 0x40010004;
 
-function failureCodeKey(failure: HostFailure): string {
-  if (typeof failure.code === "number") return formatHostExitCode(failure.code);
-  if (typeof failure.code === "string" && failure.code.length > 0) return failure.code;
-  return "";
+/** 引擎此刻的状况，`detail` 是给人看的技术细节。 */
+export type HostStatus =
+  | { kind: "starting" }
+  /** 等升级之前留在后台的旧服务（或命令行起的后台服务）退出。 */
+  | { kind: "waiting" }
+  /** `safeMode` 是安全模式下停用的功能；正常启动时为 null。 */
+  | { kind: "ready"; safeMode: readonly SafeModeFeature[] | null }
+  | { kind: "occupied"; executable: string; version: string | null }
+  /** 旧服务一直没退出。 */
+  | { kind: "busy"; detail: string }
+  /** 引擎不在了，稍后自动重启。 */
+  | { kind: "restarting"; detail: string }
+  /** 不再自动重试。 */
+  | { kind: "failed"; detail: string }
+  /** 应用在运行中被换成了另一版，要重新打开。 */
+  | { kind: "outdated" };
+
+/** 退出码转成文字：Windows 的 NTSTATUS 写成十六进制，不同的崩溃在 Sentry 上不混成一组。 */
+export function formatExitCode(code: number | null): string {
+  if (code === null) return "none";
+  return code >= 0x10000 ? `0x${(code >>> 0).toString(16).toUpperCase()}` : String(code);
 }
 
 /**
@@ -47,171 +69,340 @@ function failureCodeKey(failure: HostFailure): string {
  * 开发时优先读取下游发行版通过 `ELECTRON_DEV_CLIENT_SHELL_DIR` 传入的目录，缺省直接用当前仓 workspace 里的。
  */
 function shellDir(): string {
-  if (app.isPackaged) {
-    return join(process.resourcesPath, "host-runtime", "client-shell");
-  }
+  if (app.isPackaged) return join(process.resourcesPath, "host-runtime", "client-shell");
   const override = process.env.ELECTRON_DEV_CLIENT_SHELL_DIR?.trim();
   return override ? resolve(override) : resolve(__dirname, "../../packages/client/shell/dist");
 }
 
 /**
- * 拉起宿主的环境：原样交出主进程继承来的环境。宿主按自己的安装位置找应用的其余部分、自己读登录 shell 的环境与补 locale
- * （apps/rust-host/crates/host/src/install.rs、shell_env.rs），谁拉起它都一样。只有一项是主进程知道而宿主算不出来的：以
- * `--user-data-dir` 隔离（开发版、走查）时的 userData，宿主从里面读旧版偏好与设备标识（Windows 上日志也在里面）；没有这个参数时
- * 宿主按应用名算出的就是主进程的那个目录，不必给。已有宿主在跑时用的是拉起它时的环境；环境里的 `FTAI_*` 不同时宿主会被替换
- * （daemon.rs 的构建标识）。
+ * 引擎的环境就是主进程的：它按自己的安装位置找应用的其余部分、自己读登录 shell 的环境（crates/host 的 install.rs、
+ * shell_env.rs）。只有一项它算不出来：以 `--user-data-dir` 隔离（开发版、走查）时的 userData。
  */
-function hostEnvironment(): NodeJS.ProcessEnv {
+function engineEnvironment(): NodeJS.ProcessEnv {
   return app.commandLine.hasSwitch("user-data-dir")
     ? { ...process.env, FTAI_DESKTOP_USER_DATA: app.getPath("userData") }
     : { ...process.env };
 }
 
+const NOT_IDLE: HostIdleResult = { idle: false, activeSessions: 0, activeTerminals: 0, pendingInteractions: 0, remoteControlConnected: false };
+
 export interface HostManagerOptions {
-  /** 连上了宿主（首次或故障重连后）：窗口加载网页应用。`hostPid` 是宿主进程，本机网页服务据此认进程归属。 */
-  onReady: (hostPid: number) => void;
-  /** 宿主故障或界面加载失败：窗口显示这个故障页（data URL）。宿主故障时随后自动重连。 */
-  onFailure: (pageUrl: string) => void;
-  /** 宿主断开（故障、退出、装更新前停掉）：之前按它认的进程归属失效，等重连后再给新的 pid。 */
-  onHostLost?: () => void;
+  onStatus: (status: HostStatus) => void;
+  /** 引擎的进程变了：本机网页服务据此认哪些进程是本应用起的；不在时为 null。 */
+  onEngine: (pid: number | null) => void;
+  /** 有人请引擎退出（`ftai` 的停止命令、另一份安装确认接管）：退出整个应用。 */
+  onStopRequested: () => void;
 }
 
-/**
- * 连上宿主后窗口加载网页应用，渲染进程里的服务经 `hostIpc.rustEndpoint` 连它；界面插件的启动图与产物经页面来源上的 `/client/`
- * 转发给它（docs/architecture.md 第 4 步）。故障时显示故障页、按退避重连（宿主不在了就重新拉起），连上后窗口重新加载
- * 网页应用，页面里的服务随之取到新地址。
- */
+/** 一次启动，到引擎退出为止。 */
+interface Run {
+  readonly engine: EngineProcess;
+  readonly safeMode: boolean;
+  timer: NodeJS.Timeout | undefined;
+  /** 走到哪一步：打过招呼、就绪、启动成功。 */
+  phase: "launched" | "greeted" | "ready" | "started";
+  /** 引擎说了为什么不启动（被占用、等不到旧服务退出）：退出不算故障。 */
+  declined: boolean;
+  /** 启动失败的说明，等它退出时一并处理。 */
+  failure: { message: string; diagnostic: string } | undefined;
+}
+
 export class HostManager {
-  private readonly host: RustHostConnection;
+  private readonly binary = resolveBinaryPath("ftai-rust-host");
+  private readonly shellDir = shellDir();
+  private readonly starts = new EngineStarts();
+  private run: Run | undefined;
   /** 宿主协议的地址；未就绪时为 undefined。 */
   private endpoint: string | undefined;
-  /** 等宿主就绪的调用（页面要的宿主地址、宿主不在时到达的页面请求），就绪时一并兑现。 */
+  /** 等引擎就绪的调用（页面要的地址、引擎不在时到达的页面请求），就绪时一并兑现。 */
   private waiters: ((url: string) => void)[] = [];
-  private reconnectAttempts = 0;
+  /** 连续退出了几次，决定运行中崩溃后的退避；稳定运行一分钟后归零。 */
+  private exits = 0;
+  /** 连续几次没能启动，决定这时的退避与要不要放弃；启动成功后归零。运行中崩溃的不算，否则会没试过安全模式就放弃。 */
+  private failedStarts = 0;
+  private restartTimer: NodeJS.Timeout | undefined;
   private stableTimer: NodeJS.Timeout | undefined;
-  private reconnectTimer: NodeJS.Timeout | undefined;
-  private sessionEndResumeTimer: NodeJS.Timeout | undefined;
+  private sessionEndTimer: NodeJS.Timeout | undefined;
   private stopping = false;
   private sessionEnding = false;
-  private everReady = false;
-  private retryExhausted = false;
-  /** 本轮连续故障中已上报 Sentry 的指纹键：同类退避重试不重复刷 fatal，连上就绪后清零。 */
-  private reportedFailureKey: string | undefined;
-  private readonly shellDir = shellDir();
+  /** 正在停：引擎退出时兑现。 */
+  private stopped: (() => void) | undefined;
+  /** 本轮连续故障中已上报的一种：退避重试时同一种不重复报。 */
+  private reported: string | undefined;
 
-  constructor(private readonly options: HostManagerOptions) {
-    this.host = new RustHostConnection({
-      binary: resolveBinaryPath("ftai-rust-host"),
-      onOccupied: (occupant) => {
-        if (this.stopping || this.sessionEnding) return;
-        console.warn(`[HostManager] the data directory is served by another installation (${occupant.executable}, pid ${String(occupant.pid)})`);
-        const copy = occupiedDialogCopy(app.getLocale(), occupant.executable, occupant.version);
-        void dialog
-          .showMessageBox({ type: "question", message: copy.message, detail: copy.detail, buttons: copy.buttons, defaultId: 0, cancelId: 1 })
-          .then(({ response }) => {
-            if (this.stopping || this.sessionEnding) return;
-            if (response === 0) this.host.connect(hostEnvironment(), true);
-            else app.quit();
-          })
-          .catch((error: unknown) => {
-            console.error("[HostManager] occupied dialog failed:", error);
-          });
+  constructor(private readonly options: HostManagerOptions) {}
+
+  /** 拉起引擎；已经在跑或应用正在退出时什么也不做。`takeover` 是用户确认了请另一份安装退出。 */
+  start(takeover = false): void {
+    if (this.stopping || this.sessionEnding || this.run) return;
+    clearTimeout(this.restartTimer);
+    const safeMode = this.starts.safeMode;
+    this.options.onStatus({ kind: "starting" });
+    const engine = new EngineProcess({
+      binary: this.binary,
+      args: ["--managed", ...(safeMode ? ["--safe-mode"] : []), ...(takeover ? ["--takeover"] : [])],
+      env: engineEnvironment(),
+      onEvent: (event) => { this.receive(run, event); },
+      onExit: (exit) => { this.exited(run, exit); },
+      // 引擎装上日志之后自己写，这里只有它来不及记的
+      onStderr: (line) => { appendHostLogs([{ ts: Date.now(), level: "warn", name: "stderr", message: line }]); },
+      answer: async (method) => {
+        if (method === "legacy.userToken") return readLegacyUserToken();
+        throw new Error(`unknown method ${method}`);
       },
-      onReady: (url, pid) => {
-        console.info(`[HostManager] connected to the rust host (pid ${String(pid)})`);
-        this.everReady = true;
-        this.retryExhausted = false;
-        this.reportedFailureKey = undefined;
-        this.endpoint = url;
-        for (const waiter of this.waiters.splice(0)) waiter(url);
-        clearTimeout(this.stableTimer);
-        this.stableTimer = setTimeout(() => { this.reconnectAttempts = 0; }, STABLE_AFTER_MS);
-        this.options.onReady(pid);
-      },
-      onFailure: (failure) => {
-        this.endpoint = undefined;
-        clearTimeout(this.stableTimer);
-        // 宿主不在了：它起的进程不再算本应用的（重连后按新 pid 重新认）
-        this.options.onHostLost?.();
-        if (this.stopping || this.sessionEnding) {
-          console.info(`[HostManager] ignoring host disconnect during shutdown/session-end: ${failure.message}`);
+    });
+    const run: Run = { engine, safeMode, timer: undefined, phase: "launched", declined: false, failure: undefined };
+    this.run = run;
+    this.limit(run, HELLO_TIMEOUT_MS);
+  }
+
+  /** 用户在启动不起来的页面上选择重试：从头计退避。 */
+  retry(): void {
+    this.exits = 0;
+    this.failedStarts = 0;
+    this.start();
+  }
+
+  /** 用户在安全模式下选择恢复正常启动。 */
+  async startNormally(): Promise<void> {
+    this.starts.reset();
+    await this.halt("graceful", 0);
+    this.retry();
+  }
+
+  private receive(run: Run, event: EngineEvent): void {
+    if (this.run !== run) return;
+    switch (event.event) {
+      case "hello":
+        if (event.shellApiVersion !== SHELL_API_VERSION || (app.isPackaged && event.appVersion !== app.getVersion())) {
+          console.warn(`[HostManager] the engine on disk is another version (${String(event.appVersion)}, api ${String(event.shellApiVersion)})`);
+          run.declined = true;
+          run.engine.refuse();
+          this.options.onStatus({ kind: "outdated" });
           return;
         }
-        const kind = failure.kind ?? "unknown";
-        const codeKey = failureCodeKey(failure);
-        const failureKey = `${kind}:${codeKey || failure.message}`;
-        if (failure.fatal !== false && this.reportedFailureKey !== failureKey) {
-          this.reportedFailureKey = failureKey;
-          reportHostFailure(failure.kind ? FAILURE_CATEGORY[failure.kind] : "unknown", failure.message, failure.diagnostic, {
-            tags: {
-              ...failure.tags,
-              host_phase: this.everReady ? "reconnect" : "initial",
-              ...(codeKey ? { host_exit_code: codeKey } : {}),
-            },
-            fingerprint: ["host-failed", kind, codeKey || failure.message],
-          });
-        }
-        if (failure.kind === "spawn" && this.reconnectAttempts >= MAX_SPAWN_RETRIES) {
-          this.retryExhausted = true;
-          console.error(`[HostManager] ${failure.message}; stopped automatic retries after ${String(this.reconnectAttempts + 1)} attempts`);
-          this.options.onFailure(spawnBlockedFailurePageUrl(app.getLocale(), failure.message, failure.diagnostic));
-          return;
-        }
-        const delay = Math.min(RECONNECT_BASE_MS * 2 ** this.reconnectAttempts, RECONNECT_MAX_MS);
-        this.reconnectAttempts += 1;
-        // 宿主进程仍存活（瞬态回环断连）或正在平滑替换可执行文件时，首次重连不闪故障页
-        if (failure.transient && this.reconnectAttempts === 1) {
-          console.warn(`[HostManager] ${failure.message}; reconnecting silently in ${String(delay)} ms`);
-        } else {
-          console.error(`[HostManager] ${failure.message}; reconnecting in ${String(delay)} ms`);
-          this.options.onFailure(failurePageUrl(app.getLocale(), failure.message, failure.diagnostic, Math.ceil(delay / 1000)));
-        }
-        this.reconnectTimer = setTimeout(() => { this.start(); }, delay);
-      },
-      // 宿主自己写日志；拉起到就绪之间的 stderr 只有它来不及记的（如 panic），记为 warn
-      onStderr: (line) => { appendHostLogs([{ ts: line.ts, level: "warn", name: "stderr", message: line.message }]); },
-      readLegacyUserToken,
+        run.phase = "greeted";
+        this.limit(run, READY_TIMEOUT_MS);
+        run.engine.welcome();
+        return;
+      case "waiting":
+        console.info(`[HostManager] waiting for the previous service to exit (pid ${String(event.pid)}, ${String(event.version)})`);
+        this.limit(run, WAITING_TIMEOUT_MS);
+        this.options.onStatus({ kind: "waiting" });
+        return;
+      case "occupied":
+        console.warn(`[HostManager] another installation uses the data directory (${event.executable}, pid ${String(event.pid)})`);
+        run.declined = true;
+        this.options.onStatus({ kind: "occupied", executable: event.executable, version: event.version });
+        return;
+      case "busy":
+        run.declined = true;
+        this.options.onStatus({ kind: "busy", detail: event.message });
+        return;
+      case "ready":
+        console.info(`[HostManager] the engine is ready (pid ${String(run.engine.pid)}${run.safeMode ? ", safe mode" : ""})`);
+        run.phase = "ready";
+        this.limit(run, STARTED_AFTER_MS);
+        this.stableTimer = setTimeout(() => { this.exits = 0; }, STABLE_AFTER_MS);
+        this.reported = undefined;
+        this.endpoint = event.endpoint;
+        for (const waiter of this.waiters.splice(0)) waiter(event.endpoint);
+        this.options.onEngine(run.engine.pid ?? null);
+        this.options.onStatus({ kind: "ready", safeMode: run.safeMode ? event.disabled : null });
+        return;
+      case "started":
+        this.succeeded(run);
+        return;
+      case "stopRequested":
+        this.options.onStopRequested();
+        return;
+      case "fatal":
+        run.failure = { message: event.message, diagnostic: event.diagnostic };
+    }
+  }
+
+  /** 这一步的时限。就绪之前到时算启动失败，强行结束；就绪之后到时算启动成功。 */
+  private limit(run: Run, ms: number): void {
+    clearTimeout(run.timer);
+    run.timer = setTimeout(() => {
+      if (run.phase === "ready") {
+        this.succeeded(run);
+        return;
+      }
+      run.failure = { message: `the engine did not start within ${String(ms / 1000)} s`, diagnostic: `phase=${run.phase}` };
+      run.engine.kill();
+    }, ms);
+  }
+
+  private succeeded(run: Run): void {
+    clearTimeout(run.timer);
+    run.phase = "started";
+    this.failedStarts = 0;
+    if (!run.safeMode) this.starts.reset();
+  }
+
+  private exited(run: Run, exit: EngineExit): void {
+    if (this.run !== run) return;
+    clearTimeout(run.timer);
+    clearTimeout(this.stableTimer);
+    this.run = undefined;
+    this.endpoint = undefined;
+    this.options.onEngine(null);
+    // 引擎正常退出时自己收拾过了。被强行结束、崩溃的，它起的进程还在
+    const clean = exit.code === 0;
+    const leftovers = clean || exit.spawnError ? Promise.resolve() : reapEngine(this.binary, engineEnvironment());
+    void leftovers.then(() => {
+      if (this.stopped) {
+        this.stopped();
+        return;
+      }
+      if (run.declined || this.stopping || this.sessionEnding) return;
+      this.failed(run, exit);
     });
   }
 
-  /** 宿主协议的地址，没连上时等到连上。 */
+  private failed(run: Run, exit: EngineExit): void {
+    const code = formatExitCode(exit.code);
+    const reason = run.failure?.message ?? exit.spawnError?.message ?? `the engine exited (code ${code}, signal ${exit.signal ?? "none"})`;
+    const detail = [reason, run.failure?.diagnostic, exit.spawnError?.diagnostic, exit.stderr].filter(Boolean).join("\n");
+    const starting = run.phase !== "started";
+    this.report(run, exit, code, reason, detail);
+    // 没能拉起来的不算：换成安全模式也拉不起来
+    if (starting && !exit.spawnError && !run.safeMode) this.starts.failed();
+
+    this.exits += 1;
+    if (starting) this.failedStarts += 1;
+    if (starting && this.failedStarts >= (exit.spawnError ? 1 + MAX_SPAWN_RETRIES : MAX_FAILED_STARTS)) {
+      console.error(`[HostManager] ${reason}; giving up after ${String(this.failedStarts)} attempts`);
+      this.options.onStatus({ kind: "failed", detail });
+      return;
+    }
+    const delay = Math.min(RESTART_BASE_MS * 2 ** ((starting ? this.failedStarts : this.exits) - 1), RESTART_MAX_MS);
+    console.error(`[HostManager] ${reason}; restarting in ${String(delay)} ms`);
+    this.options.onStatus({ kind: "restarting", detail });
+    this.restartTimer = setTimeout(() => { this.start(); }, delay);
+  }
+
+  private report(run: Run, exit: EngineExit, code: string, reason: string, detail: string): void {
+    // 正常退出（如有人直接给它发了 SIGTERM）与系统注销不是故障
+    if (!run.failure && (exit.code === 0 || exit.code === WINDOWS_EXIT_LOGOFF)) return;
+    const kind = exit.spawnError ? "spawn" : run.failure ? "fatal" : "exit";
+    const key = `${kind}:${exit.spawnError?.code ?? (run.failure ? reason : `${code}:${exit.signal ?? ""}`)}`;
+    if (this.reported === key) return;
+    this.reported = key;
+    const category: ErrorCategory = exit.spawnError ? "os_unavailable" : "engine";
+    reportHostFailure(category, reason, detail, {
+      tags: {
+        host_failure_kind: kind,
+        host_phase: run.phase,
+        host_safe_mode: String(run.safeMode),
+        ...(kind === "exit" ? { host_exit_code: code, host_exit_signal: exit.signal ?? "none" } : {}),
+        ...(exit.spawnError?.code ? { host_error_code: exit.spawnError.code } : {}),
+      },
+      fingerprint: ["host-failed", key],
+    });
+  }
+
+  /** 请引擎退出，等它（连同它起的进程）都不在了。`waitMs` 是最多等在跑的对话多久，之后还不退出就强行结束。 */
+  private async halt(mode: ShutdownMode, waitMs: number): Promise<void> {
+    clearTimeout(this.restartTimer);
+    const { run } = this;
+    if (!run) return;
+    clearTimeout(run.timer);
+    await new Promise<void>((resolve) => {
+      const kill = setTimeout(() => {
+        console.error("[HostManager] the engine did not exit in time; killing it");
+        run.engine.kill();
+      }, waitMs + WIND_DOWN_MS);
+      this.stopped = () => {
+        clearTimeout(kill);
+        this.stopped = undefined;
+        resolve();
+      };
+      run.engine.shutdown(mode, waitMs);
+    });
+  }
+
+  /** 应用退出或装更新前：停掉引擎，之后不再启动，直到 {@link resume}。 */
+  async stop(mode: ShutdownMode, waitMs = 0): Promise<void> {
+    this.stopping = true;
+    this.sessionEnding = false;
+    clearTimeout(this.sessionEndTimer);
+    await this.halt(mode, waitMs);
+  }
+
+  /** 装更新失败、应用接着运行：重新拉起。 */
+  resume(): void {
+    if (!this.stopping) return;
+    this.stopping = false;
+    this.retry();
+  }
+
+  /** 此刻的引擎是以安全模式启动的。 */
+  get safeMode(): boolean {
+    return this.run?.safeMode === true;
+  }
+
+  /** 引擎还在（包括正在启动、正在退出）。 */
+  get running(): boolean {
+    return this.run !== undefined;
+  }
+
+  /**
+   * Windows 收到 `query-session-end`（系统关机、注销的准备阶段）：系统会陆续结束各个进程，期间引擎退出不算故障、不重启。
+   * 用户取消了关机、应用继续运行时，过一会儿恢复。
+   */
+  suspendForSessionEnd(): void {
+    if (this.stopping) return;
+    this.sessionEnding = true;
+    clearTimeout(this.restartTimer);
+    clearTimeout(this.sessionEndTimer);
+    this.sessionEndTimer = setTimeout(() => {
+      if (this.stopping || !this.sessionEnding) return;
+      this.sessionEnding = false;
+      this.retry();
+    }, SESSION_END_FALLBACK_MS);
+  }
+
+  /** Windows 确认关机、注销：没有时间等，请引擎立即收尾；主进程一结束它也会自己退出。 */
+  endSession(): void {
+    this.stopping = true;
+    this.run?.engine.shutdown("abort");
+  }
+
+  /** 宿主协议的地址，没就绪时等到就绪。 */
   rustHostEndpoint(): Promise<string> {
     if (this.endpoint !== undefined) return Promise.resolve(this.endpoint);
     return new Promise((resolve) => { this.waiters.push(resolve); });
   }
 
   /**
-   * 查询 Rust 宿主是否处于完全空闲态（无活跃对话轮次、无存活终端、无待答审批/提问、无远程控制活跃连接）。
-   * 坚持 fail-closed：宿主未连上、超时或解析异常一律视作忙碌，绝不在不确定时冒险静默重启。
+   * 引擎有没有在做事（进行中的对话、终端、待答的审批与提问、远程控制连接）。引擎没就绪、超时或答得不对时为 undefined。
    */
-  async checkHostIdle(timeoutMs = 2_000): Promise<HostIdleResult> {
-    const busyFallback: HostIdleResult = {
-      idle: false,
-      activeSessions: 0,
-      activeTerminals: 0,
-      pendingInteractions: 0,
-      remoteControlConnected: false,
-    };
-    if (this.endpoint === undefined || this.stopping) return busyFallback;
+  async activity(timeoutMs = 2_000): Promise<HostIdleResult | undefined> {
+    if (this.endpoint === undefined) return undefined;
     const host = rustWebHost(this.endpoint);
     try {
-      const response = await fetch(`${host.origin}/health/idle`, {
-        headers: host.credentials,
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      if (!response.ok) return busyFallback;
+      const response = await fetch(`${host.origin}/health/idle`, { headers: host.credentials, signal: AbortSignal.timeout(timeoutMs) });
+      if (!response.ok) return undefined;
       const body = (await response.json()) as Record<string, unknown>;
-      if (typeof body?.idle !== "boolean") return busyFallback;
+      if (typeof body.idle !== "boolean") return undefined;
+      const count = (value: unknown): number => (typeof value === "number" ? value : 0);
       return {
         idle: body.idle,
-        activeSessions: typeof body.activeSessions === "number" ? body.activeSessions : 0,
-        activeTerminals: typeof body.activeTerminals === "number" ? body.activeTerminals : 0,
-        pendingInteractions: typeof body.pendingInteractions === "number" ? body.pendingInteractions : 0,
+        activeSessions: count(body.activeSessions),
+        activeTerminals: count(body.activeTerminals),
+        pendingInteractions: count(body.pendingInteractions),
         remoteControlConnected: body.remoteControlConnected === true,
       };
     } catch {
-      return busyFallback;
+      return undefined;
     }
+  }
+
+  /** 能不能趁空闲静默重启：不确定时一律当作在忙。 */
+  async checkHostIdle(): Promise<HostIdleResult> {
+    return (this.stopping ? undefined : await this.activity()) ?? NOT_IDLE;
   }
 
   /** 接管网页应用的来源；须在 app ready 之后调用。 */
@@ -220,90 +411,14 @@ export class HostManager {
   }
 
   /**
-   * 页面来源上的请求：入口页与启动壳的脚本由主进程提供，`/client/` 与插件的 HTTP 路由转发给宿主。宿主不在时（故障重连）
-   * 等重新连上再转发，不回错误状态：页面接收启动图变化的通道是 EventSource，按规范收到非 200 响应就永久关闭、不再重连。
-   * 页面离开时，转发带着的 request.signal 让请求随之取消。
+   * 页面来源上的请求：入口页与启动壳的脚本由主进程提供，`/client/` 与插件的 HTTP 路由转发给引擎。引擎不在时等它重启好再转发，
+   * 不回错误状态：页面接收启动图变化的通道是 EventSource，按规范收到非 200 响应就永久关闭、不再重连。页面离开时，转发带着的
+   * request.signal 让请求随之取消。
    */
   private async handleAppRequest(request: Request): Promise<Response> {
     const pathname = new URL(request.url).pathname;
-    if (isWebDocumentPath(pathname)) {
-      // 用户在失败页点「重试启动」导航回入口页时，重新启动连接尝试
-      if (this.retryExhausted && !this.stopping) {
-        this.retryExhausted = false;
-        this.reconnectAttempts = 0;
-        this.start();
-      }
-      return serveWebDocument(request, this.shellDir);
-    }
-    if (isRustClientPath(pathname)) return forwardWebRequest(request, rustWebHost(await this.rustHostEndpoint()));
-    return forwardWebRequest(request, rustPluginWebHost(await this.rustHostEndpoint()));
-  }
-
-  /**
-   * 页面的启动壳没能启动全部界面插件：显示界面加载失败页。宿主照常运行，不重启。
-   * 宿主已不在时不处理：宿主故障页已经显示，重连后自动换回网页应用。
-   */
-  bootFailed(message: string): void {
-    console.error("[HostManager] web app boot failed:", message);
-    if (this.endpoint === undefined) return;
-    this.options.onFailure(bootFailurePageUrl(app.getLocale(), message));
-  }
-
-  /** 连上宿主（没有在跑的就拉起）；已在连或应用正在退出时什么也不做。 */
-  start(): void {
-    if (this.stopping || this.sessionEnding) return;
-    this.host.connect(hostEnvironment());
-  }
-
-  /**
-   * Windows 收到 `query-session-end`（系统关机/注销/重启准备阶段）：
-   * 暂停自动重连并抑制 fatal 上报，防止在正在关闭的会话里反复重拉宿主触发 `0xC0000142`（MAIN-37）与 `1006`（MAIN-38）。
-   * 若用户取消关机、应用继续存活，超时后自动恢复连接。
-   */
-  suspendForSessionEnd(): void {
-    if (this.stopping) return;
-    this.sessionEnding = true;
-    clearTimeout(this.reconnectTimer);
-    clearTimeout(this.sessionEndResumeTimer);
-    this.sessionEndResumeTimer = setTimeout(() => {
-      if (this.stopping || !this.sessionEnding) return;
-      this.sessionEnding = false;
-      if (this.endpoint === undefined) {
-        this.reconnectAttempts = 0;
-        this.start();
-      }
-    }, SESSION_END_FALLBACK_MS);
-  }
-
-  /** 应用退出：断开宿主并取消待执行的重连，宿主留在后台。 */
-  disconnect(): void {
-    this.stopping = true;
-    this.sessionEnding = false;
-    clearTimeout(this.reconnectTimer);
-    clearTimeout(this.stableTimer);
-    clearTimeout(this.sessionEndResumeTimer);
-    this.host.disconnect();
-  }
-
-  /**
-   * 装更新前：先停宿主再装，免得旧版本的宿主用着被换掉的应用包。宿主等在跑的轮次
-   * 跑完再退出，期间界面照常；之后不再重连，装失败时由 {@link resume} 接回来。
-   */
-  async stopForUpdate(): Promise<void> {
-    this.stopping = true;
-    this.sessionEnding = false;
-    clearTimeout(this.reconnectTimer);
-    clearTimeout(this.stableTimer);
-    clearTimeout(this.sessionEndResumeTimer);
-    await this.host.stopHost(hostEnvironment());
-    this.host.disconnect();
-  }
-
-  /** 装更新失败、应用接着运行：重新连上宿主（已经停了就拉起新的）。不是在 {@link stopForUpdate} 之后时什么也不做。 */
-  resume(): void {
-    if (!this.stopping) return;
-    this.stopping = false;
-    this.reconnectAttempts = 0;
-    this.start();
+    if (isWebDocumentPath(pathname)) return serveWebDocument(request, this.shellDir);
+    const endpoint = await this.rustHostEndpoint();
+    return forwardWebRequest(request, isRustClientPath(pathname) ? rustWebHost(endpoint) : rustPluginWebHost(endpoint));
   }
 }

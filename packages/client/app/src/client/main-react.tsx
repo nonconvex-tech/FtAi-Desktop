@@ -47,6 +47,7 @@ import {
   sessionService,
   appearanceService,
   appMenuService,
+  lifelineService,
   notificationService,
   persistenceService,
   reportService,
@@ -176,6 +177,7 @@ export function createAppRenderer(platform: FeaturePlatform) {
         content: { files: fileViewerService, links: { resolve: resolveExternalResourceTarget, open: openExternalResource, reveal: revealInFolder }, changes: turnChangesService,
           web: { targets: listWebOpenTargets, open: openWebResourceWith, resolve: resolveBuiltInBrowserUrl }, documents: { targets: listDocumentOpenTargets, open: openDocumentWith },
           chat: chatService, report: reportService, tables: tableExportService, schedules: scheduleService, attachments: attachmentService },
+        lifeline: lifelineService,
         foundation: {
           appearance: appearanceService, persistence: persistenceService, menu: appMenuService,
           notifications: notificationService,

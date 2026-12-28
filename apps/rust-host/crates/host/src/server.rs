@@ -2,10 +2,9 @@
 //! 令牌每次启动随机生成，写进只给当前用户的登记（daemon.rs）、经 ready 消息交给客户端，再经 `hostIpc.rustEndpoint` 交给页面；
 //! 没有令牌的连接（如其他网页借浏览器连本机端口）一律拒绝。
 //!
-//! 客户端以同一个令牌连 `/lifecycle?token=<令牌>`：生命周期通道（lifecycle.rs），每帧一条 JSON。带 `Authorization: Bearer` 的
-//! `GET /health` 答宿主的 pid，给认领数据目录时的健康检查；`POST /stop` 明确要宿主退出（`--stop`、`--takeover`），一定照办；`POST /shutdown` 是告诉宿主它过期了，宿主核对过自己确实过期
+//! 带 `Authorization: Bearer` 的 `GET /health` 答宿主的 pid，给认领数据目录时的健康检查；`POST /stop` 明确要宿主退出（`--stop`、`--takeover`），一定照办；`POST /shutdown` 是告诉宿主它过期了，宿主核对过自己确实过期
 //! 才退出，否则答 409（daemon.rs 的模块说明）；给 `--stop` 与认领数据目录的一方
-//! （daemon.rs），不经生命周期通道，不算有客户端连上。
+//! （daemon.rs）。
 //!
 //! 同一端口上另有界面插件的启动图与产物（`ftai_plugin_host::client`），由主进程从页面来源 `ftai-app://app` 转发过来
 //! （apps/electron/main/host/web-app.ts），令牌放在 `Authorization: Bearer` 里，不进页面：
@@ -26,7 +25,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Body;
-use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade, close_code};
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
@@ -84,8 +83,8 @@ struct Shared {
     remote: Arc<Remote>,
     client: Arc<ClientPlugins>,
     token: Arc<str>,
-    /// 桌面票据只在对应主进程的生命周期连接存活时有效，不写入 daemon 登记或 ready 地址。
-    desktop: Arc<Mutex<HashMap<String, CancellationToken>>>,
+    /// 应用页面的票据，只经父子通道交给主进程（broker.rs），不写进登记；后台服务没有。
+    desktop: Option<Arc<str>>,
     /// 插件 HTTP 的去处；不带 TS 插件进程时为 None，插件路由一律 404。
     web: Option<Arc<PluginWeb>>,
     lifecycle: Arc<Lifecycle>,
@@ -126,6 +125,7 @@ pub async fn serve(
     lifecycle: Arc<Lifecycle>,
     idle_probe: IdleProbe,
     token: String,
+    desktop_ticket: Option<String>,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> anyhow::Result<()> {
     let closing = CancellationToken::new();
@@ -133,7 +133,7 @@ pub async fn serve(
         remote,
         client,
         token: token.into(),
-        desktop: Arc::default(),
+        desktop: desktop_ticket.map(Into::into),
         web,
         lifecycle,
         idle_probe,
@@ -142,7 +142,6 @@ pub async fn serve(
     };
     let app = Router::new()
         .route("/ws", get(upgrade))
-        .route("/lifecycle", get(lifecycle_upgrade))
         .route("/health", get(health))
         .route("/health/idle", get(health_idle))
         .route("/stop", post(request_stop))
@@ -164,23 +163,21 @@ pub async fn serve(
     Ok(())
 }
 
-/// 本机普通连接仍用 daemon 令牌；桌面还须既来自应用页面，又带有主进程从生命周期通道取得的短期票据。
-/// 单有 Origin（非浏览器可以伪造）或 JSON 里的来源声明都不能提升权限。过期地址拒绝握手，让页面重新取地址。
-fn desktop_connection(
-    tickets: &HashMap<String, CancellationToken>,
+/// 是不是应用自己的页面：本机普通连接只用登记里的令牌；页面还须既来自应用的来源，又带着主进程经父子通道拿到的票据。
+/// 单有 Origin（非浏览器可以伪造）或 JSON 里的来源声明都不能提升权限。票据对不上时拒绝握手，让页面重新取地址。
+fn from_desktop(
+    expected: Option<&str>,
     headers: &HeaderMap,
-    ticket: Option<&str>,
-) -> Result<Option<CancellationToken>, StatusCode> {
-    let Some(ticket) = ticket else {
-        return Ok(None);
+    given: Option<&str>,
+) -> Result<bool, StatusCode> {
+    let Some(given) = given else {
+        return Ok(false);
     };
-    if headers
+    let from_app = headers
         .get(header::ORIGIN)
-        .is_some_and(|origin| origin == APP_ORIGIN)
-    {
-        if let Some((_, closing)) = tickets.iter().find(|(key, _)| same_token(ticket, key)) {
-            return Ok(Some(closing.clone()));
-        }
+        .is_some_and(|origin| origin == APP_ORIGIN);
+    if from_app && expected.is_some_and(|expected| same_token(given, expected)) {
+        return Ok(true);
     }
     Err(StatusCode::FORBIDDEN)
 }
@@ -197,103 +194,15 @@ async fn upgrade(
     {
         return Err(StatusCode::FORBIDDEN);
     }
-    let desktop = desktop_connection(
-        &shared.desktop.lock(),
+    let caller = match from_desktop(
+        shared.desktop.as_deref(),
         &headers,
         query.get("desktopTicket").map(String::as_str),
-    )?;
-    Ok(upgrade.on_upgrade(move |socket| connection(socket, shared.remote, desktop)))
-}
-
-async fn lifecycle_upgrade(
-    State(shared): State<Shared>,
-    Query(query): Query<HashMap<String, String>>,
-    headers: HeaderMap,
-    upgrade: WebSocketUpgrade,
-) -> Result<Response, StatusCode> {
-    if !query
-        .get("token")
-        .is_some_and(|token| same_token(token, &shared.token))
-    {
-        return Err(StatusCode::FORBIDDEN);
-    }
-    // 主进程不带浏览器 Origin。普通生命周期连接（测试、其他入口）保持原协议。
-    let desktop = if query.contains_key("desktopHandshake") {
-        if headers.contains_key(header::ORIGIN) {
-            return Err(StatusCode::FORBIDDEN);
-        }
-        Some(random_token().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?)
-    } else {
-        None
+    )? {
+        true => Caller::Desktop,
+        false => Caller::Local,
     };
-    Ok(upgrade.on_upgrade(move |socket| lifecycle_connection(socket, shared, desktop)))
-}
-
-/// 一条生命周期通道：宿主要发的帧写出去，收到的文本帧交给 [`Lifecycle`]；宿主计划内退出时主动发 WS Close 1001 及原因，
-/// 让桌面端与异常 1006 断连区分开。
-async fn lifecycle_connection(mut socket: WebSocket, shared: Shared, ticket: Option<String>) {
-    let lifecycle = &shared.lifecycle;
-    let Some((id, mut frames)) = lifecycle.connect() else {
-        let reason = lifecycle.exit_reason().unwrap_or("host is exiting");
-        let _ = socket
-            .send(Message::Close(Some(CloseFrame {
-                code: close_code::AWAY,
-                reason: reason.into(),
-            })))
-            .await;
-        return;
-    };
-    if let Some(ticket) = &ticket {
-        shared
-            .desktop
-            .lock()
-            .insert(ticket.clone(), CancellationToken::new());
-        let frame = serde_json::json!({ "type": "desktop-ticket", "ticket": ticket });
-        if socket
-            .send(Message::Text(frame.to_string().into()))
-            .await
-            .is_err()
-        {
-            shared.desktop.lock().remove(ticket);
-            lifecycle.disconnect(id);
-            return;
-        }
-    }
-    let (mut sink, mut stream) = socket.split();
-    let exit_reason = loop {
-        tokio::select! {
-            frame = frames.recv() => {
-                let Some(frame) = frame else { break None; };
-                if sink.send(Message::Text(frame.into())).await.is_err() {
-                    break None;
-                }
-            }
-            incoming = stream.next() => {
-                match incoming {
-                    Some(Ok(Message::Text(text))) => lifecycle.receive(id, &text),
-                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break None,
-                    _ => {}
-                }
-            }
-            reason = lifecycle.wait_close_reason() => {
-                break Some(reason);
-            }
-        }
-    };
-    if let Some(ticket) = ticket
-        && let Some(closing) = shared.desktop.lock().remove(&ticket)
-    {
-        closing.cancel();
-    }
-    if let Some(reason) = exit_reason {
-        let _ = sink
-            .send(Message::Close(Some(CloseFrame {
-                code: close_code::AWAY,
-                reason: reason.into(),
-            })))
-            .await;
-    }
-    lifecycle.disconnect(id);
+    Ok(upgrade.on_upgrade(move |socket| connection(socket, shared.remote, caller)))
 }
 
 /// 应用页面的来源（apps/electron/main/host/web-app.ts 的 `APP_ORIGIN`）：渲染进程从这里直连宿主协议的 WebSocket。
@@ -383,7 +292,7 @@ async fn request_stop(State(shared): State<Shared>, headers: HeaderMap) -> Respo
     if !bearer_matches(&headers, &shared.token) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    shared.lifecycle.request_exit("asked to stop");
+    shared.lifecycle.request_stop();
     StatusCode::OK.into_response()
 }
 
@@ -401,7 +310,7 @@ async fn request_shutdown(State(shared): State<Shared>, headers: HeaderMap) -> R
     }
     shared
         .lifecycle
-        .request_exit("the host executable was replaced");
+        .exit("the host executable was replaced", crate::daemon::TURN_WAIT);
     StatusCode::OK.into_response()
 }
 
@@ -637,7 +546,7 @@ async fn forward(
     Ok(Response::from_parts(parts, Body::from_stream(body)))
 }
 
-async fn connection(socket: WebSocket, remote: Arc<Remote>, desktop: Option<CancellationToken>) {
+async fn connection(socket: WebSocket, remote: Arc<Remote>, caller: Caller) {
     let (mut sink, mut stream) = socket.split();
     let (outgoing, mut to_send) = mpsc::unbounded_channel::<String>();
     let writer = tokio::spawn(async move {
@@ -657,19 +566,6 @@ async fn connection(socket: WebSocket, remote: Arc<Remote>, desktop: Option<Canc
             };
         }
     });
-    // 令牌失效时让输入流结束，由 serve 收回全部在途调用（不能只 drop serve 的 future）。
-    let caller = if desktop.is_some() {
-        Caller::Desktop
-    } else {
-        Caller::Local
-    };
-    let incoming = incoming.take_until(async move {
-        if let Some(closing) = desktop {
-            closing.cancelled().await;
-        } else {
-            std::future::pending::<()>().await;
-        }
-    });
     ftai_remote::serve(remote, caller, Box::pin(incoming), outgoing).await;
     writer.abort();
 }
@@ -682,25 +578,16 @@ mod tests {
     const TOKEN: &str = "test-token";
 
     #[test]
-    fn desktop_requires_both_the_app_origin_and_a_live_ticket() {
-        let mut tickets = HashMap::new();
-        let channel = CancellationToken::new();
-        tickets.insert("live".to_owned(), channel.clone());
+    fn desktop_requires_both_the_app_origin_and_the_ticket() {
         let mut headers = HeaderMap::new();
-        assert!(desktop_connection(&tickets, &headers, Some("live")).is_err());
+        assert!(from_desktop(Some("live"), &headers, Some("live")).is_err());
         headers.insert(header::ORIGIN, HeaderValue::from_static(APP_ORIGIN));
-        assert!(
-            desktop_connection(&tickets, &headers, None)
-                .unwrap()
-                .is_none()
-        );
-        assert!(desktop_connection(&tickets, &headers, Some("forged")).is_err());
-        let page = desktop_connection(&tickets, &headers, Some("live"))
-            .unwrap()
-            .unwrap();
-        tickets.remove("live").unwrap().cancel();
-        assert!(page.is_cancelled());
-        assert!(desktop_connection(&tickets, &headers, Some("live")).is_err());
+        assert_eq!(from_desktop(Some("live"), &headers, Some("live")), Ok(true));
+        // 不带票据是本机的普通连接
+        assert_eq!(from_desktop(Some("live"), &headers, None), Ok(false));
+        assert!(from_desktop(Some("live"), &headers, Some("forged")).is_err());
+        // 后台服务没有票据
+        assert!(from_desktop(None, &headers, Some("live")).is_err());
     }
 
     /// 起一个只有界面插件 `p` 的服务，返回地址、启动图与产物所在的目录。
@@ -738,6 +625,7 @@ mod tests {
             Arc::new(Lifecycle::new(true)),
             Arc::new(|| IdleSnapshot::from_counts(0, 0, 0, false)),
             TOKEN.into(),
+            None,
             std::future::pending(),
         ));
         (base, client, dir, plugins)
@@ -786,6 +674,7 @@ mod tests {
             Arc::new(Lifecycle::new(true)),
             Arc::new(|| IdleSnapshot::from_counts(1, 2, 0, true)),
             TOKEN.into(),
+            None,
             std::future::pending(),
         ));
         let body: serde_json::Value = get(&format!("{base}/health/idle"), Some(TOKEN))
@@ -858,6 +747,7 @@ mod tests {
             Arc::new(Lifecycle::new(true)),
             Arc::new(|| IdleSnapshot::from_counts(0, 0, 0, false)),
             TOKEN.into(),
+            None,
             async {
                 let _ = stopped.await;
             },
@@ -928,6 +818,7 @@ mod tests {
             Arc::new(Lifecycle::new(true)),
             Arc::new(|| IdleSnapshot::from_counts(0, 0, 0, false)),
             TOKEN.into(),
+            None,
             std::future::pending(),
         ));
         (base, web)

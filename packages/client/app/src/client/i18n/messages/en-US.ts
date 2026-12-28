@@ -132,7 +132,14 @@ const enUS = {
     zoomIn: "Zoom In",
     zoomOut: "Zoom Out",
     actualSize: "Actual Size",
+    checkForUpdates: "Check for Updates",
+    exportDiagnostics: "Export Diagnostic Logs",
     about: "About",
+  },
+  safeMode: {
+    label: "Safe mode",
+    message: "Safe mode: some features are off.",
+    view: "View",
   },
   aboutDialog: {
     title: "About {app}",

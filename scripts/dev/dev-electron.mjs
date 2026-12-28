@@ -13,9 +13,9 @@
  *   （docs/architecture.md 第 4 步）。
  * - 共享 React/ReactDOM 同样构建为开发版，让 StrictMode 的重复 effect 与开发诊断实际生效。
  * - Rust 宿主、TS 插件与启动壳（apps/rust-host、packages/plugins/*、packages/client/vue、packages/client/react、packages/client/shell）只在启动时构建一次，
- *   改动后重跑本命令。宿主是后台服务，Electron 退出后还留在后台：本命令每次启动先停掉这个数据目录上的宿主（stopRunningHost），
- *   构建完再拉起新的。
- * - 主进程、preload 变更后重启 Electron，重启后连回同一个宿主。
+ *   改动后重跑本命令。宿主跟着 Electron 启动、退出；命令行 `ftai` 起的后台服务可能还占着这个数据目录，本命令启动时先停掉它
+ *   （stopRunningHost）。
+ * - 主进程、preload、生命线页变更后重启 Electron，宿主随之重启。
  *
  * 命令行上多给的参数原样交给 Electron，例如 `pnpm dev:electron --user-data-dir=<目录> --remote-debugging-port=0`（端口由系统选，见 AGENTS.md「e2e 与走查」）。
  */
@@ -32,6 +32,7 @@ import { prepareRustHost, rustHostBinary } from "../package/prepare-rust-host.mj
 import { copyMcpAppVendor } from "../build/copy-mcp-app-vendor.mjs";
 import { copyArtifactRuntime } from "../build/copy-artifact-runtime.mjs";
 import { browserExtensionDefines } from "../lib/browser-extension-build.mjs";
+import { lifelineOptions, preloadOptions } from "../lib/electron-build.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -70,9 +71,8 @@ let isShuttingDown = false;
 let initialBuildDone = false;
 
 /**
- * 停掉这个数据目录上还留在后台的宿主（上一次开发留下的）。可执行文件没变时，下次拉起连上的还是它
- * （apps/rust-host/crates/host/src/daemon.rs 的构建标识），重新构建的 TS 插件与插件运行时不会被加载；Windows 上运行中的
- * 可执行文件也换不掉。所以每次启动都先停，宿主与插件进程都从这一次的构建起。
+ * 停掉这个数据目录上还留在后台的宿主（命令行 `ftai` 起的后台服务，或上一次没退干净的）。Windows 上运行中的可执行文件换不掉，
+ * 构建之前就要先停。
  *
  * `--stop` 等在跑的轮次跑完（最多 60 秒）、宿主退出完才返回（最多 90 秒），没有宿主在跑时立即返回；停不掉时退出码非 0，
  * 这里抛错、不再往下启动（拉起新宿主同样会等到超时）。stdin 给空设备：后台服务之前编出的可执行文件不认 `--stop`，会照常起
@@ -244,20 +244,13 @@ async function startDev() {
   // Rust 宿主（docs/architecture.md）；改动后重跑本命令
   prepareRustHost({ debug: true });
 
-  // 2. 编译 Preload 模块并监听
-  const preloadCtx = await context({
-    entryPoints: [resolve(rootDir, "apps/electron/preload/index.ts")],
-    tsconfig: resolve(rootDir, "apps/electron/tsconfig.json"),
-    outfile: resolve(rootDir, "dist-electron/preload/index.cjs"),
-    bundle: true,
-    platform: "node",
-    format: "cjs",
-    target: "node22",
-    external: ["electron"],
-    sourcemap: true,
-  });
-  await preloadCtx.watch();
-  await preloadCtx.rebuild();
+  // 2. 编译 Preload 与生命线页并监听
+  const preloadCtx = await context(preloadOptions(resolve(rootDir, "dist-electron")));
+  const lifelineCtx = await context(lifelineOptions(resolve(rootDir, "dist-electron")));
+  for (const watching of [preloadCtx, lifelineCtx]) {
+    await watching.watch();
+    await watching.rebuild();
+  }
 
   // 3. 准备沙箱同源离线静态库与文档产物舞台运行时，编译 Main 模块并监听热重启
   copyMcpAppVendor();
@@ -333,6 +326,7 @@ async function startDev() {
     }
     await mainCtx.dispose();
     await preloadCtx.dispose();
+    await lifelineCtx.dispose();
     await clientWatcher.close();
     process.exit(0);
   };

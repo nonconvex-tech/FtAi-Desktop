@@ -1,6 +1,6 @@
 /**
  * 页面入口：按 Rust 宿主给出的启动图加载界面插件、在根上下文里激活，全部激活后把 `#root` 交给渲染器；之后跟随图的变化
- * （插件开关、装卸、开发时的重建）就地换代，页面不刷新。启动失败交给主进程显示故障页（apps/electron/main/host/failure-page.ts）。
+ * （插件开关、装卸、开发时的重建）就地换代，页面不刷新。启动结果告诉主进程，失败时由它显示生命线页（apps/electron/main/lifeline/lifeline.ts）。
  */
 import * as cordis from 'cordis'
 import { cordisHost, RendererMount } from './cordis.ts'
@@ -10,8 +10,9 @@ import { ModuleSystem } from './modules.ts'
 import { browserPage } from './page.ts'
 import { watchRustGraph } from './rust-source.ts'
 
-/** preload 暴露的启动接口（apps/electron/preload/index.ts）：启动失败时交给主进程显示故障页。 */
+/** preload 暴露的启动接口（apps/electron/preload/index.ts）。 */
 interface DesktopBoot {
+  ready(): Promise<void>
   failed(message: string): Promise<void>
 }
 
@@ -65,7 +66,7 @@ const container = document.getElementById('root')
 if (desktop === undefined || container === null) {
   throw new Error('shell: the page must be the desktop entry page with #root')
 }
-start(container).catch((error: unknown) => {
+start(container).then(() => desktop.ready()).catch((error: unknown) => {
   console.error(error)
   desktop.failed(error instanceof Error ? error.message : String(error)).catch(console.error)
 })

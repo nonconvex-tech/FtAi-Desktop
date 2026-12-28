@@ -22,8 +22,10 @@ export interface WindowManagerOptions {
   onFocusChange?: (focused: boolean) => void;
   /** 主窗口全屏状态变化通知（全屏期间禁止静默重启）。 */
   onFullScreenChange?: () => void;
-  /** 主窗口原来的页面已经不在：换成了新页面（含刷新）、渲染进程异常退出或窗口关闭。页面报过的状态随之作废。 */
-  onPageGone?: () => void;
+  /** 主窗口原来的页面已经不在：换成了新页面（含刷新）、渲染进程异常退出（`crashed`）或窗口关闭。页面报过的状态随之作废。 */
+  onPageGone?: (crashed: boolean) => void;
+  /** 页面没有响应用户的操作，或又恢复了响应。 */
+  onResponsiveChange?: (responsive: boolean) => void;
 }
 
 /** 校验保存的窗口坐标是否与当前可用显示器有足够交集，防止拔掉外接屏后窗口落到屏外。 */
@@ -40,8 +42,8 @@ function isBoundsVisibleOnAnyDisplay(bounds: WindowBoundsSnapshot): boolean {
 }
 
 /**
- * 主窗口。页面是挂在固定来源上的网页应用（界面插件由 Rust 宿主组合），宿主故障或界面加载失败时显示主进程给出的故障页。
- * 入口页由主进程提供、不依赖宿主，窗口一创建就加载它，宿主启动期间显示启动画面（见 host/entry-page.ts）。
+ * 主窗口。页面是挂在固定来源上的网页应用（界面插件由 Rust 宿主组合）。入口页由主进程提供、不依赖宿主，窗口一创建就加载它，宿主
+ * 启动期间显示启动画面（见 host/entry-page.ts）。宿主故障或界面打不开时，生命线页盖在它上面（见 lifeline/lifeline.ts）。
  */
 export class WindowManager {
   private mainWindow: BrowserWindow | null = null;
@@ -49,8 +51,12 @@ export class WindowManager {
   private isQuitting = false;
   /** macOS 原生全屏下触发关窗拦截后，等待退出全屏再隐藏的状态标志（防止直接 hide 遗留黑屏 Space）。 */
   private pendingHideAfterFullScreen = false;
-  /** 窗口当前的页面：网页应用或故障页。重建窗口时据此加载。 */
+  /** 窗口当前的页面。重建窗口时据此加载。 */
   private pageUrl = APP_URL;
+  /** 页面的进程没有响应。 */
+  private pageUnresponsive = false;
+  /** 正在结束没有响应的页面进程，好重新加载。 */
+  private reloading = false;
   /** 本次启动由 stealth-relaunch 指定的窗口恢复计划；仅在首次创建主窗口时消费一次。 */
   private startupPlan: StartupWindowPlan = { kind: "normal" };
   /** 静默恢复留在托盘时暂存的最大化标记，等用户首次点开窗口时补做最大化。 */
@@ -100,7 +106,7 @@ export class WindowManager {
     };
   }
 
-  /** 当前主窗口停留在网页应用内的 URL（故障页不保存）。 */
+  /** 当前主窗口停留在网页应用内的 URL。 */
   getCurrentPageUrl(): string | undefined {
     return this.pageUrl.startsWith(`${APP_ORIGIN}/`) ? this.pageUrl : undefined;
   }
@@ -270,13 +276,33 @@ export class WindowManager {
       if (/^(https?|mailto):/.test(url)) void shell.openExternal(url);
     });
 
-    // 故障页上的「重新加载」是页面自己发起的导航，不经 load；以实际完成的导航为准
     win.webContents.on("did-navigate", (_event, url) => {
       this.pageUrl = url;
-      this.options.onPageGone?.();
+      this.options.onPageGone?.(false);
     });
-    win.webContents.on("render-process-gone", () => { this.options.onPageGone?.(); });
-    void win.loadURL(this.pageUrl);
+    win.webContents.on("render-process-gone", (_event, { reason }) => {
+      this.pageUnresponsive = false;
+      if (this.reloading) {
+        this.reloading = false;
+        this.options.onPageGone?.(false);
+        // 等这一轮事件走完，旧进程的收尾不会再取消新的加载
+        setImmediate(() => { if (!win.isDestroyed()) this.loadPage(win); });
+        return;
+      }
+      console.error("[WindowManager] the page is gone:", reason);
+      this.options.onPageGone?.(reason !== "clean-exit");
+    });
+    win.on("unresponsive", () => {
+      // 开发者工具停在断点上不算
+      if (win.webContents.isDevToolsOpened()) return;
+      this.pageUnresponsive = true;
+      this.options.onResponsiveChange?.(false);
+    });
+    win.on("responsive", () => {
+      this.pageUnresponsive = false;
+      this.options.onResponsiveChange?.(true);
+    });
+    this.loadPage(win);
     if (process.env.ELECTRON_OPEN_DEVTOOLS === "true") {
       win.webContents.openDevTools({ mode: "detach" });
     }
@@ -323,32 +349,33 @@ export class WindowManager {
       this.pendingMaximizeOnShow = false;
       this.keptBehindOtherApps = false;
       this.mainWindow = null;
-      this.options.onPageGone?.();
+      this.pageUnresponsive = false;
+      this.reloading = false;
+      this.options.onPageGone?.(false);
     });
 
     return win;
   }
 
   /**
-   * 宿主就绪：窗口在故障页上时换回网页应用（故障重启后宿主端口会变，页面来源不变，整页加载以连上新宿主）。
-   * 已在网页应用上时不动：首次启动时入口页先于宿主加载，正等着宿主就绪；宿主每次就绪前若出过故障，窗口一定在故障页上。
+   * 重新加载网页应用。页面没有响应时加载不进去，先结束它的进程，进程没了再加载：同时做的话，加载会随旧进程一起取消。
+   * 页面正常时直接加载，卸载前的保存照常进行。
    */
-  loadApp(): void {
-    if (!this.pageUrl.startsWith(APP_URL)) this.load(APP_URL);
-  }
-
-  /**
-   * 显示故障页：宿主故障时，重启就绪后由 loadApp 换回网页应用；界面加载失败时由用户在页面上重新加载。
-   * @param pageUrl - 故障页的 data URL。
-   */
-  showFailure(pageUrl: string): void {
-    this.load(pageUrl);
-  }
-
-  private load(url: string): void {
-    this.pageUrl = url;
+  reloadApp(): void {
+    this.pageUrl = APP_URL;
     const win = this.getMainWindow();
-    if (win !== null) void win.loadURL(url);
+    if (win === null || this.reloading) return;
+    if (this.pageUnresponsive && !win.webContents.isCrashed()) {
+      this.reloading = true;
+      win.webContents.forcefullyCrashRenderer();
+    } else {
+      this.loadPage(win);
+    }
+  }
+
+  private loadPage(win: BrowserWindow): void {
+    // 加载被下一次加载或关窗取消时也会拒绝；加载不出来由生命线页说明
+    win.loadURL(this.pageUrl).catch((error: unknown) => { console.warn("[WindowManager] loading the page failed:", error); });
   }
 
   /**

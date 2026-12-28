@@ -1,0 +1,186 @@
+/**
+ * 生命线页的界面：照主进程给的状态整页重画，按钮把动作交回主进程（apps/electron/main/lifeline/lifeline.ts）。不依赖引擎、
+ * 应用的界面与任何框架，它们都坏了时这一页还要能用。
+ */
+import type { LifelineAction, LifelineScene, LifelineState, LifelineUpdate } from "@shared/ipc/lifeline";
+import { COPY, type LifelineCopy } from "./copy";
+
+/** preload 暴露的接口（apps/electron/preload/lifeline.ts）。 */
+interface LifelineBridge {
+  state(): Promise<LifelineState>;
+  onChange(listener: (state: LifelineState) => void): void;
+  act(action: LifelineAction): void;
+}
+
+const lifeline = (globalThis as unknown as { lifeline: LifelineBridge }).lifeline;
+
+interface Button {
+  label: string;
+  action: LifelineAction;
+  primary?: boolean;
+}
+
+interface View {
+  title: string;
+  body?: string;
+  /** 正在进行，用户等着就行。 */
+  busy?: boolean;
+  items?: readonly string[];
+  detail?: string;
+  buttons: readonly Button[];
+}
+
+/** 各种状态各自显示什么。「更新与诊断」两行在除对话框外的每一页下面都有，不在这里写。 */
+function viewOf(scene: LifelineScene, copy: LifelineCopy, locale: LifelineState["locale"]): View {
+  switch (scene.kind) {
+    case "starting":
+      return { ...copy.starting, busy: true, buttons: [] };
+    case "waiting":
+      return { ...copy.waiting, busy: true, buttons: [] };
+    case "busy":
+      return { ...copy.busy, detail: scene.detail, buttons: [{ label: copy.retry, action: "retry", primary: true }] };
+    case "occupied":
+      return {
+        title: copy.occupied.title,
+        body: copy.occupied.body(scene.installation),
+        buttons: [{ label: copy.takeOver, action: "takeOver", primary: true }, { label: copy.quit, action: "quit" }],
+      };
+    case "restarting":
+      return { ...copy.restarting, busy: true, detail: scene.detail, buttons: [] };
+    case "engineFailed":
+      return { ...copy.engineFailed, detail: scene.detail, buttons: [{ label: copy.retry, action: "retry", primary: true }] };
+    case "outdated":
+      return { ...copy.outdated, buttons: [{ label: copy.reopen, action: "restartApp", primary: true }] };
+    case "safeMode":
+      return {
+        ...copy.safeMode,
+        items: scene.disabled.map((feature) => (locale === "zh-CN" ? feature.zhCN : feature.enUS)),
+        buttons: [{ label: copy.enter, action: "dismiss", primary: true }, { label: copy.startNormally, action: "startNormally" }],
+      };
+    case "pageFailed":
+      return { ...copy.pageFailed, detail: scene.detail, buttons: [{ label: copy.reload, action: "reloadPage", primary: true }] };
+    case "pageCrashed":
+      return { ...copy.pageCrashed, buttons: [{ label: copy.reload, action: "reloadPage", primary: true }] };
+    case "unresponsive":
+      return {
+        ...copy.unresponsive,
+        buttons: [
+          { label: copy.keepWaiting, action: "keepWaiting", primary: true },
+          { label: copy.reload, action: "reloadPage" },
+          { label: copy.openTools, action: "openTools" },
+        ],
+      };
+    case "tools":
+      return { ...copy.tools, buttons: [{ label: copy.back, action: "dismiss" }] };
+  }
+}
+
+function updateRow(update: LifelineUpdate, version: string, { update: copy }: LifelineCopy): { text: string; button?: Button; failed?: boolean } {
+  switch (update.state) {
+    case "idle":
+      return { text: copy.current(version), button: { label: copy.check, action: "checkUpdate" } };
+    case "checking":
+      return { text: copy.checking };
+    case "latest":
+      return { text: copy.latest(version), button: { label: copy.check, action: "checkUpdate" } };
+    case "available":
+      return { text: copy.available(update.version), button: { label: copy.download, action: "downloadUpdate", primary: true } };
+    case "downloading":
+      return { text: copy.downloading(update.percent) };
+    case "ready":
+      return { text: copy.ready(update.version), button: { label: copy.install, action: "installUpdate", primary: true } };
+    case "installing":
+      return { text: copy.installing };
+    case "failed":
+      return { text: copy.failed, failed: true, button: { label: copy.check, action: "checkUpdate" } };
+  }
+}
+
+type Child = Node | string | false | undefined;
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, ...children: Child[]): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  node.append(...children.filter((child): child is Node | string => Boolean(child)));
+  return node;
+}
+
+function button({ label, action, primary }: Button): HTMLButtonElement {
+  const node = el("button", primary ? "primary" : "", label);
+  node.type = "button";
+  node.dataset.action = action;
+  node.addEventListener("click", () => { lifeline.act(action); });
+  return node;
+}
+
+function row(label: string, text: string, action: Child, failed = false): HTMLElement {
+  const status = el("p", failed ? "failed" : "", text);
+  status.setAttribute("role", "status");
+  return el("div", "row", el("div", "", el("h2", "", label), status), action);
+}
+
+const LOGO = document.getElementById("logo") as HTMLTemplateElement;
+
+function render(state: LifelineState): void {
+  const copy = COPY[state.locale];
+  const view = viewOf(state.scene, copy, state.locale);
+  const dialog = state.scene.kind === "unresponsive";
+  const update = updateRow(state.update, state.version, copy);
+  document.documentElement.lang = state.locale;
+  document.title = view.title;
+
+  const details = view.detail ? el("details", "", el("summary", "", copy.detail), el("pre", "", view.detail)) : undefined;
+  // 重画时保持展开
+  if (details && document.querySelector("details")?.open) details.open = true;
+  const heading = el("h1", "", view.title);
+  heading.id = "title";
+  const content = el(
+    "main",
+    dialog ? "dialog" : "page",
+    !dialog && LOGO.content.cloneNode(true),
+    heading,
+    view.body && el("p", "body", view.body),
+    view.items && view.items.length > 0 && el("p", "items", new Intl.ListFormat(state.locale).format(view.items)),
+    view.busy && el("div", "spinner"),
+    view.buttons.length > 0 && el("div", "buttons", ...view.buttons.map(button)),
+    details,
+    !dialog && el(
+      "section",
+      "card",
+      row(copy.update.label, update.text, update.button && button(update.button), update.failed),
+      row(
+        copy.diagnostics.label,
+        state.exporting ? copy.diagnostics.exporting : copy.diagnostics.body,
+        !state.exporting && button({ label: copy.diagnostics.export, action: "exportDiagnostics" }),
+      ),
+    ),
+  );
+  if (dialog) {
+    content.setAttribute("role", "alertdialog");
+    content.setAttribute("aria-labelledby", "title");
+  }
+  const active = document.activeElement as HTMLElement | null;
+  const focused = active?.dataset.action;
+  const focusVisible = active?.matches(":focus-visible") ?? false;
+  document.body.className = dialog ? "over" : "";
+  document.body.replaceChildren(content);
+  if (state.platform !== "darwin" && !dialog) document.body.append(windowControls(copy));
+  // 重画不丢键盘焦点；第一次给主操作，回车就能用，不画聚焦环
+  if (focused) document.querySelector<HTMLElement>(`[data-action="${focused}"]`)?.focus({ preventScroll: true, focusVisible } as FocusOptions);
+  else document.querySelector<HTMLElement>("button.primary")?.focus({ preventScroll: true, focusVisible: false } as FocusOptions);
+}
+
+/** Windows、Linux 上窗口没有系统标题栏，平时由应用的界面画这两个按钮。 */
+function windowControls(copy: LifelineCopy): HTMLElement {
+  const control = (label: string, action: LifelineAction, path: string): HTMLElement => {
+    const node = button({ label: "", action });
+    node.setAttribute("aria-label", label);
+    node.title = label;
+    node.innerHTML = `<svg width="10" height="10" viewBox="0 0 10 10" stroke="currentColor" fill="none"><path d="${path}"/></svg>`;
+    return node;
+  };
+  return el("div", "window-controls", control(copy.minimize, "minimizeWindow", "M0 5.5h10"), control(copy.close, "closeWindow", "M0 0l10 10M10 0L0 10"));
+}
+
+lifeline.onChange(render);
+void lifeline.state().then(render);
