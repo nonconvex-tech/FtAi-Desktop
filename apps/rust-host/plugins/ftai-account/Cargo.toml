@@ -11,6 +11,7 @@ publish.workspace = true
 anyhow.workspace = true
 base64 = "0.22"
 chrono = "0.4"
+ftai-atomic-write = { path = "../../crates/atomic-write" }
 ftai-ext = { path = "../../crates/ext" }
 ftai-framework = { path = "../../crates/framework" }
 ftai-llm = { path = "../../crates/llm" }
@@ -28,6 +29,7 @@ reqwest = { version = "0.12", default-features = false, features = ["multipart"]
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.10"
 tokio.workspace = true
 tracing.workspace = true
 ts-rs.workspace = true

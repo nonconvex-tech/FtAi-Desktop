@@ -148,6 +148,8 @@ pub struct ModelsFailure {
 #[serde(rename_all = "camelCase")]
 pub struct AccountState {
     pub session: Option<AccountSession>,
+    /// 登录者的资料是上次核对到的：这次还没能和账号服务核对，后台会接着试。
+    pub stale: bool,
     pub sign_in: Option<SignInState>,
     pub models_failure: Option<ModelsFailure>,
 }
@@ -230,7 +232,19 @@ pub struct FtaiSession {
     pub internal: bool,
 }
 
+/// 内部组织的 id（后端把 i64 序列化为字符串）。
+const INTERNAL_COMPANY_ID: &str = "0";
+
 impl FtaiSession {
+    pub fn new(token: String, user: FtaiUser) -> FtaiSession {
+        let internal = user.active_company_id.as_deref() == Some(INTERNAL_COMPANY_ID);
+        FtaiSession {
+            token,
+            user,
+            internal,
+        }
+    }
+
     /// 登录主体：用户 id 与当前公司（个人模式为 None）。
     pub fn subject(&self) -> (String, Option<String>) {
         (self.user.id.clone(), self.user.active_company_id.clone())

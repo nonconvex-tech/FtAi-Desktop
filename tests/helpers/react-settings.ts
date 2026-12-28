@@ -180,6 +180,7 @@ export async function settingsFixture() {
       availableCompanies: [{ id: "company", name: "Company" }],
     },
     internal: false,
+    stale: false,
     signIn: null,
     modelsFailure: null,
   });

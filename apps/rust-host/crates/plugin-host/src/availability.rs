@@ -2,7 +2,7 @@
 //! 版本与平台算好下发，管理端在配置中心改。
 //!
 //! - 拉取：账号恢复之后、登录主体变化时各拉一次，之后每 [`REFRESH_INTERVAL`] 一次，经账号插件发出；
-//! - 缓存：结果连同登录主体记在插件目录的 [`AVAILABILITY_FILE`]。拉取失败或离线时沿用；从没拉到过时按不可用。宿主组合核心
+//! - 缓存：结果连同登录主体记在插件目录的 [`AVAILABILITY_FILE`]。拉取失败或离线时沿用，服务端明确拒绝这个账号时不沿用；从没拉到过时按不可用。宿主组合核心
 //!   插件之前按缓存决定哪些行不启用（[`cached_unavailable`]），不会先连上服务端再断开；
 //! - 主体与缓存的不同（换了账号）时这几行先按不可用，拉到这个账号的结果为止；
 //! - 远程停用与用户在详情页里关掉（`disabled.json`）是两份记录：生效的停用是两者之并，远程恢复后回到用户自己的选择；
@@ -14,8 +14,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ftai_atomic_write::{WriteOptions, write_file_atomic};
+use ftai_atomic_write::{Loaded, Rejected, WriteOptions, load, write_file_atomic};
 use ftai_framework::Context;
+use ftai_plugin_ftai_account::http::may_use_last_known;
 use ftai_plugin_ftai_account::{FtaiAccount, SubjectChanged};
 use ftai_remote::{Remote, RemoteError};
 use serde::{Deserialize, Serialize};
@@ -63,10 +64,14 @@ struct Response {
     features: BTreeMap<String, Served>,
 }
 
-/// 读不到或读不懂时当作没有缓存（按不可用）。
+/// 读不到或读不懂时当作没有缓存（按不可用）；坏掉的文件留底。
 fn read_cache(dir: &Path) -> Option<Cached> {
-    let bytes = std::fs::read(dir.join(AVAILABILITY_FILE)).ok()?;
-    serde_json::from_slice(&bytes).ok()
+    let parse =
+        |bytes: &[u8]| serde_json::from_slice(bytes).map_err(|e| Rejected::Corrupt(e.to_string()));
+    match load(&dir.join(AVAILABILITY_FILE), parse) {
+        Loaded::Ok(cached) => Some(cached),
+        Loaded::Missing | Loaded::Recovered { .. } | Loaded::ReadOnly(_) => None,
+    }
 }
 
 fn write_cache(dir: &Path, cached: &Cached) -> anyhow::Result<()> {
@@ -198,11 +203,13 @@ impl TsPlugins {
             ))
             .await;
         }
-        let fetched = account
-            .desktop_features()
-            .await
-            .map_err(|error| anyhow::anyhow!("{}: {}", error.code, error.message))
-            .and_then(parse);
+        let fetched = match account.desktop_features().await {
+            // 服务端明确不给这个账号：不沿用上次的
+            Err(error) if !may_use_last_known(&error) => Ok(Availability::new()),
+            fetched => fetched
+                .map_err(|error| anyhow::anyhow!("{}: {}", error.code, error.message))
+                .and_then(parse),
+        };
         let mut features = match fetched {
             Ok(features) => restrict(gated.iter().map(String::as_str), &features),
             Err(error) => {

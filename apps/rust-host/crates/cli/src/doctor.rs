@@ -119,6 +119,16 @@ pub async fn run(text: Text, version: &str) -> anyhow::Result<ExitCode> {
         // 3. 账号与附加凭据
         match flow::pushed(&mut client.subscribe("ftaiAccount.watch", Value::Null)).await {
             Ok(acct) => match flow::signed_in_name(&acct) {
+                Some(name) if flow::sign_in_is_stale(&acct) => {
+                    rows.push(CheckRow {
+                        label: pick(lang, "当前账号", "Account"),
+                        tone: Tone::Warn,
+                        detail: match lang {
+                            Lang::Zh => format!("{name}（暂时无法连接账号服务）"),
+                            Lang::En => format!("{name} (account service unavailable)"),
+                        },
+                    });
+                }
                 Some(name) => {
                     rows.push(CheckRow {
                         label: pick(lang, "当前账号", "Account"),

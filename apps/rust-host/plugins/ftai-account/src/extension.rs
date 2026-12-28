@@ -120,6 +120,12 @@ pub trait AccountExtension: Send + Sync {
         Box::pin(async { Ok(()) })
     }
 
+    /// 启动时先发布上次拉到的模型清单（[`crate::FtaiAccount::last_known`]），不等网络。发布了返回 `true`，随后照常
+    /// [`AccountExtension::sync_models`]；没有可用的返回 `false`。只在接管 `session` 时调用。
+    fn restore_models(&self, _session: &FtaiSession, _configs: ModelConfigs) -> bool {
+        false
+    }
+
     /// 接管当前会话时，从配置中心的一项模型配置（同新会话默认模型的写法）里取本扩展路由的模型
     /// （`ftaiConfiguredModels.get`）；只认路由当前清单里有的模型，没有时为 `None`。
     fn configured_model(&self, _config: Option<&Value>) -> Option<ftai_ext::ModelRef> {

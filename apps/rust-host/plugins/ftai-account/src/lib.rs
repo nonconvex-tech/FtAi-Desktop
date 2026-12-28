@@ -18,6 +18,7 @@ pub mod ftai_api;
 pub mod http;
 pub mod login;
 pub mod models;
+mod snapshot;
 pub mod types;
 
 use std::path::PathBuf;
@@ -32,7 +33,8 @@ use ftai_remote::{ErrorCategory, REMOTE, RemoteError, UserAction};
 use futures::future::BoxFuture;
 use futures::{FutureExt, StreamExt};
 use parking_lot::Mutex;
-use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tokio::sync::{oneshot, watch};
 
@@ -48,6 +50,7 @@ use crate::models::{
     DEFAULT_MODEL_CONFIG_KEY, FTAI_FINANCE_ROUTE, FTAI_ROUTE, FtaiModelRoutes, GatewayAuth,
     ORCHESTRATOR_CONFIG_KEY, configured_default_model, configured_orchestrators, route_models,
 };
+use crate::snapshot::Snapshot;
 use crate::types::{
     AccountState, CreditOverviewQuery, CreditRecordsQuery, DeviceEnrollment,
     DeviceEnrollmentStatus, DeviceSignInStart, FtaiConnection, FtaiSession, FtaiUser,
@@ -76,10 +79,13 @@ pub use ftai_ext::FtaiUserChanged as UserChanged;
 /// 登录者即将变化：新身份对外可见之前按顺序逐个等待监听者（见 [`ftai_ext::FtaiUserChanging`]）。只给 Rust 插件。
 pub use ftai_ext::{FtaiUserChange, FtaiUserChanging as UserChanging};
 
-/// 内部组织上下文 id（后端把 i64 序列化为字符串）。
-const INTERNAL_COMPANY_ID: &str = "0";
 /// 界面打开模型选择器时会请求刷新清单，两次实际拉取至少间隔这么久。
 const MODELS_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
+/// 启动时等账号服务核对登录多久；记得上次的登录者时，过了就先照它进应用，后台接着核对。
+const RESTORE_GRACE: Duration = Duration::from_secs(3);
+/// 没核对上时隔多久再试，每次加倍，到上限为止。
+const VERIFY_RETRY_FIRST: Duration = Duration::from_secs(5);
+const VERIFY_RETRY_MAX: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -181,8 +187,16 @@ struct State {
     session: Option<FtaiSession>,
     sign_in: Option<SignInState>,
     models_failure: Option<ModelsFailure>,
-    /// 启动时没能校验保存的登录（连不上、被拒……）：这时没有会话，但不是没登录。换了会话（含退出登录）即清掉。
+    /// 没能校验保存的登录（连不上、服务端出错……）。有会话时，会话是照上次核对到的登录者恢复的；没有会话时也不是没登录。
+    /// 换了会话（含退出登录）即清掉。
     unverified: Option<ModelsFailureCode>,
+}
+
+impl State {
+    /// 会话照上次核对到的登录者恢复，这次还没核对上。
+    fn is_stale(&self) -> bool {
+        self.session.is_some() && self.unverified.is_some()
+    }
 }
 
 /// 原因码在 `llm` 服务里的写法（[`ftai_llm::routes::ModelRoutes::set_missing`]），同 [`ModelsFailureCode`] 的序列化。
@@ -276,6 +290,8 @@ pub struct FtaiAccount {
     tracking_enabled: bool,
     activity: activity::Activity,
     state: Mutex<State>,
+    /// 最近一次有效的登录者、清单与配置。
+    snapshot: Snapshot,
     /// 每次变化加一，`watch` 据此推送快照。
     changes: watch::Sender<u64>,
     /// 启动时的令牌校验与模型清单拉取完成后为 true；之前 `watch` 不推送，界面停在加载态。
@@ -362,6 +378,7 @@ impl FtaiAccount {
                     .filter(|_| default_tracking_enabled()),
             ),
             state: Mutex::new(State::default()),
+            snapshot: Snapshot::open(&config.home),
             changes: watch::Sender::new(0),
             restored: watch::Sender::new(false),
             identity: tokio::sync::Mutex::new(()),
@@ -787,6 +804,7 @@ impl FtaiAccount {
         let state = self.state.lock();
         AccountState {
             session: state.session.as_ref().map(FtaiSession::public),
+            stale: state.is_stale(),
             sign_in: state.sign_in.clone(),
             models_failure: state.models_failure.clone(),
         }
@@ -810,31 +828,152 @@ impl FtaiAccount {
             .map(|resolved| resolved.value))
     }
 
-    /// 用保存的令牌恢复登录，再拉模型清单。启动时做一次，`models.refresh` 再做（重读令牌、重新校验）。
+    /// 重读保存的令牌、重新核对登录者，再拉模型清单（`models.refresh`）。
     pub async fn reload(&self) -> Result<(), RemoteError> {
-        {
-            let _serial = self.identity.lock().await;
-            match self.resolve(&self.token_ref).await? {
-                None => self.set_session(None).await?,
-                Some(token) => match self.account_api.current_user(&token).await {
-                    Ok(Some(verified)) => self.adopt(verified).await?,
-                    Ok(None) => {
-                        self.credentials
-                            .unset(&self.token_ref)
-                            .await
-                            .map_err(keyring_error)?;
-                        self.set_session(None).await?;
-                    }
-                    Err(error) => {
-                        let error = error.at_boundary("ftaiAccount.restoreSession");
-                        self.set_session(None).await?;
-                        self.state.lock().unverified = Some(failure_of(&error).code);
-                    }
-                },
-            }
-        }
+        self.verify(None).await?;
         self.load_models(true).await;
         Ok(())
+    }
+
+    /// 启动时恢复登录与模型清单。有上次的清单时先发布它、不等网络，返回 true：随后还要拉一次最新的。
+    async fn restore(&self) -> Result<bool, RemoteError> {
+        self.verify(Some(RESTORE_GRACE)).await?;
+        let shown = self.publish_last_known();
+        if !shown {
+            self.load_models(true).await;
+        }
+        Ok(shown)
+    }
+
+    /// 核对保存的令牌是谁的。只有服务端明确不认令牌时才清掉登录；连不上、超时或服务端出错时令牌可能是好的，照上次核对到的登录者
+    /// 继续。`grace` 是记得上次的登录者时最多等多久。
+    async fn verify(&self, grace: Option<Duration>) -> Result<(), RemoteError> {
+        let token = self.resolve(&self.token_ref).await?;
+        // 请求不占身份队列：网络不通时用户照样能立即退出登录
+        let verified = match &token {
+            None => None,
+            Some(token) => {
+                let request = self.account_api.current_user(token);
+                let verified = match grace.filter(|_| self.last_user(token).is_some()) {
+                    None => Some(request.await),
+                    Some(grace) => tokio::time::timeout(grace, request).await.ok(),
+                };
+                Some(match verified {
+                    Some(verified) => verified.map_err(|error| {
+                        let error = error.at_boundary("ftaiAccount.restoreSession");
+                        let usable = http::may_use_last_known(&error);
+                        (failure_of(&error).code, usable)
+                    }),
+                    // 只是不再等，算不上失败：后台随即重试，真不通时由那一次上报
+                    None => Err((ModelsFailureCode::Unreachable, true)),
+                })
+            }
+        };
+        let _serial = self.identity.lock().await;
+        if self.resolve(&self.token_ref).await? != token {
+            // 等结果时换了身份，这份结果属于上一个
+            return Ok(());
+        }
+        let (Some(token), Some(verified)) = (token, verified) else {
+            self.snapshot.clear();
+            return self.set_session(None, None).await;
+        };
+        match verified {
+            Ok(Some(verified)) => self.adopt(verified).await,
+            Ok(None) => {
+                self.credentials
+                    .unset(&self.token_ref)
+                    .await
+                    .map_err(keyring_error)?;
+                self.snapshot.clear();
+                self.set_session(None, None).await
+            }
+            Err((reason, usable)) => {
+                let user = if usable { self.last_user(&token) } else { None };
+                let session = user.map(|user| FtaiSession::new(token, user));
+                if session.is_some() && session == self.current_session() {
+                    // 已经在用这个会话：只记下还没核对上，不当成换了身份去通知别的插件
+                    self.state.lock().unverified = Some(reason);
+                    self.changed();
+                    return Ok(());
+                }
+                self.set_session(session, Some(reason)).await
+            }
+        }
+    }
+
+    /// 这个令牌上次核对到的登录者。
+    fn last_user(&self, token: &str) -> Option<FtaiUser> {
+        let current = self
+            .current_session()
+            .filter(|session| session.token == token)
+            .map(|session| session.user);
+        current.or_else(|| self.snapshot.user(token))
+    }
+
+    fn unverified(&self) -> bool {
+        self.state.lock().unverified.is_some()
+    }
+
+    /// 没核对上的登录在后台接着核对，直到核对上、被否定或用户退出。
+    async fn keep_verifying(&self) {
+        let mut changes = self.changes.subscribe();
+        loop {
+            while !self.unverified() {
+                if changes.changed().await.is_err() {
+                    return;
+                }
+            }
+            let mut delay = VERIFY_RETRY_FIRST;
+            loop {
+                tokio::time::sleep(delay).await;
+                if !self.unverified() {
+                    break;
+                }
+                let checked = self.verify(None).await;
+                if let Err(error) = checked {
+                    tracing::info!(
+                        "ftai-account: could not verify the sign-in again ({})",
+                        error.message
+                    );
+                } else if !self.unverified() {
+                    self.load_models(true).await;
+                    break;
+                }
+                delay = (delay * 2).min(VERIFY_RETRY_MAX);
+            }
+        }
+    }
+
+    // ── 上次拉到的结果 ─────────────────────────────────────────────────────
+
+    /// `session` 的登录主体上次拉到的一项结果；没有、或换了形状读不懂时为 None。
+    pub fn last_known<T: DeserializeOwned>(&self, session: &FtaiSession, key: &str) -> Option<T> {
+        serde_json::from_value(self.snapshot.value(&session.token, key)?).ok()
+    }
+
+    /// 拉到了就记下来；没拉到、又可以用上次的顶上时（[`http::may_use_last_known`]）给上次的，否则给空的。同时返回这次的失败。
+    /// `key` 在账号内唯一，扩展用自己的路由名。
+    pub fn or_last_known<T: Default + Serialize + DeserializeOwned>(
+        &self,
+        session: &FtaiSession,
+        key: &str,
+        fetched: Result<T, RemoteError>,
+    ) -> (T, Option<RemoteError>) {
+        match fetched {
+            Ok(value) => {
+                if let Ok(value) = serde_json::to_value(&value) {
+                    self.snapshot.keep(&session.token, key, value);
+                }
+                (value, None)
+            }
+            Err(error) => {
+                let known = http::may_use_last_known(&error)
+                    .then(|| self.last_known(session, key))
+                    .flatten();
+                (known.unwrap_or_default(), Some(error))
+            }
+        }
     }
 
     /// 采用校验过的用户与令牌（令牌可能是服务端换发的新令牌，换了就存下）。
@@ -846,17 +985,18 @@ impl FtaiAccount {
                 .await
                 .map_err(keyring_error)?;
         }
-        let internal = verified.user.active_company_id.as_deref() == Some(INTERNAL_COMPANY_ID);
-        self.set_session(Some(FtaiSession {
-            token: verified.token,
-            user: verified.user,
-            internal,
-        }))
-        .await
+        self.snapshot
+            .keep_user(&verified.token, &verified.user, saved.as_deref());
+        self.set_session(Some(FtaiSession::new(verified.token, verified.user)), None)
+            .await
     }
 
-    /// 换上新的会话（None 为退出），通知可选扩展与其余插件。模型清单由调用方随后刷新。
-    async fn set_session(&self, session: Option<FtaiSession>) -> Result<(), RemoteError> {
+    /// 换上新的会话（None 为退出），通知可选扩展与其余插件。模型清单由调用方随后刷新。`unverified` 是没能核对的原因。
+    async fn set_session(
+        &self,
+        session: Option<FtaiSession>,
+        unverified: Option<ModelsFailureCode>,
+    ) -> Result<(), RemoteError> {
         let previous = self.current_user_id();
         let previous_subject = self.subject();
         let user_id = session.as_ref().map(|session| session.user.id.clone());
@@ -874,7 +1014,7 @@ impl FtaiAccount {
         {
             let mut state = self.state.lock();
             state.session = session.clone();
-            state.unverified = None;
+            state.unverified = unverified;
         }
         if user_id != previous
             && let Ok(mut cache) = self.ftshare_api_key.try_lock()
@@ -904,8 +1044,8 @@ impl FtaiAccount {
     }
 
     /// 按当前身份拉取模型清单：若已注册扩展且接管当前会话则交由扩展同步，否则拉取 FTAI 路由；未登录时撤下路由。
-    /// 失败时清空清单，与旧版本一致（模型选择器里没有可选的模型，不把用户踢回登录）。`force`：身份变化或用户手动刷新，不受刷新间隔限制。
-    /// 默认模型的配置与清单一起拉；拉不到时这一轮路由不给默认模型，由界面回落到第一个模型。
+    /// 拉不到时照用上次的清单与配置（[`FtaiAccount::or_last_known`]），原因记在 `models_failure`。`force`：身份变化或用户手动刷新，
+    /// 不受刷新间隔限制。默认模型的配置与清单一起拉。
     pub async fn load_models(&self, force: bool) {
         if !force {
             match self.models.try_lock() {
@@ -935,23 +1075,23 @@ impl FtaiAccount {
             let session = session.as_ref();
             async move {
                 let session = session?;
-                self.ftai_api
-                    .system_config(key, Some(&session.token))
-                    .await
-                    .unwrap_or_else(|error| {
-                        tracing::info!("ftai-account: could not load {key} ({})", error.message);
-                        None
-                    })
+                let fetched = self.ftai_api.system_config(key, Some(&session.token)).await;
+                let (value, failure) = self.or_last_known(session, key, fetched);
+                if let Some(error) = failure {
+                    tracing::info!("ftai-account: could not load {key} ({})", error.message);
+                }
+                value
             }
         };
         let mut ftai: Vec<ServerModel> = Vec::new();
         let ftai_fetch = async {
             match &session {
-                Some(session) if !handled_by_extension => self
-                    .ftai_api
-                    .list_ftai_models(&session.token)
-                    .await
-                    .map(|models| ftai = models),
+                Some(session) if !handled_by_extension => {
+                    let fetched = self.ftai_api.list_ftai_models(&session.token).await;
+                    let (models, failure) = self.or_last_known(session, FTAI_ROUTE, fetched);
+                    ftai = models;
+                    failure.map_or(Ok(()), Err)
+                }
                 _ => Ok(()),
             }
         };
@@ -960,14 +1100,14 @@ impl FtaiAccount {
             let Some(session) = &session else {
                 return;
             };
-            match self.ftai_api.list_finance_ai_models(&session.token).await {
-                Ok(models) => finance_ai = models,
-                Err(error) => {
-                    tracing::info!(
-                        "ftai-account: could not load {FTAI_FINANCE_ROUTE} models ({})",
-                        error.message
-                    );
-                }
+            let fetched = self.ftai_api.list_finance_ai_models(&session.token).await;
+            let (models, failure) = self.or_last_known(session, FTAI_FINANCE_ROUTE, fetched);
+            finance_ai = models;
+            if let Some(error) = failure {
+                tracing::info!(
+                    "ftai-account: could not load {FTAI_FINANCE_ROUTE} models ({})",
+                    error.message
+                );
             }
         };
         // 两项配置只拉一次，FTAI 清单、Finance AI 清单、扩展的清单与配置并行
@@ -994,10 +1134,6 @@ impl FtaiAccount {
         };
         let (ftai_result, (), ext_result, configs) =
             futures::join!(ftai_fetch, finance_ai_fetch, ext_sync, configs);
-        let ModelConfigs {
-            default_model: default_config,
-            orchestrators: orchestrator_config,
-        } = configs;
         let fetched = if handled_by_extension {
             ext_result
         } else {
@@ -1010,19 +1146,7 @@ impl FtaiAccount {
         if self.state.lock().session != session {
             return;
         }
-        let default_model = configured_default_model(default_config.as_ref(), FTAI_ROUTE);
-        if let Err(error) = self.routes.publish(FTAI_ROUTE, ftai, default_model) {
-            tracing::warn!("ftai-account: could not publish the {FTAI_ROUTE} route: {error:#}");
-        }
-        if let Err(error) = self.routes.publish(FTAI_FINANCE_ROUTE, finance_ai, None) {
-            tracing::warn!(
-                "ftai-account: could not publish the {FTAI_FINANCE_ROUTE} route: {error:#}"
-            );
-        }
-        self.routes.set_orchestrators(
-            FTAI_ROUTE,
-            configured_orchestrators(orchestrator_config.as_ref(), FTAI_ROUTE),
-        );
+        self.publish_routes(ftai, finance_ai, &configs);
         // 没有路由时的原因，要路由的调用据此报错（有路由时不看）
         let reason = match &session {
             None => unverified.map_or("signed-out", reason_code),
@@ -1035,6 +1159,60 @@ impl FtaiAccount {
         self.state.lock().models_failure = failure;
         *last = Some(Instant::now());
         self.changed();
+    }
+
+    fn publish_routes(
+        &self,
+        ftai: Vec<ServerModel>,
+        finance_ai: Vec<ServerModel>,
+        configs: &ModelConfigs,
+    ) {
+        let default_model = configured_default_model(configs.default_model.as_ref(), FTAI_ROUTE);
+        if let Err(error) = self.routes.publish(FTAI_ROUTE, ftai, default_model) {
+            tracing::warn!("ftai-account: could not publish the {FTAI_ROUTE} route: {error:#}");
+        }
+        if let Err(error) = self.routes.publish(FTAI_FINANCE_ROUTE, finance_ai, None) {
+            tracing::warn!(
+                "ftai-account: could not publish the {FTAI_FINANCE_ROUTE} route: {error:#}"
+            );
+        }
+        self.routes.set_orchestrators(
+            FTAI_ROUTE,
+            configured_orchestrators(configs.orchestrators.as_ref(), FTAI_ROUTE),
+        );
+    }
+
+    /// 发布当前登录主体上次拉到的清单，不等网络。没登录或没有可用的清单时返回 false。
+    fn publish_last_known(&self) -> bool {
+        let Some(session) = self.current_session() else {
+            return false;
+        };
+        let configs = ModelConfigs {
+            default_model: self.last_known(&session, DEFAULT_MODEL_CONFIG_KEY),
+            orchestrators: self.last_known(&session, ORCHESTRATOR_CONFIG_KEY),
+        };
+        let extension = self
+            .extension()
+            .filter(|extension| extension.handles_session(&session));
+        let (ftai, shown) = match extension {
+            Some(extension) => {
+                self.routes.explain(FTAI_ROUTE, "other-account");
+                let shown = extension.restore_models(&session, configs.clone());
+                (Vec::new(), shown)
+            }
+            None => {
+                let models: Vec<ServerModel> =
+                    self.last_known(&session, FTAI_ROUTE).unwrap_or_default();
+                let shown = !models.is_empty();
+                (models, shown)
+            }
+        };
+        if shown {
+            let finance_ai = self.last_known(&session, FTAI_FINANCE_ROUTE);
+            self.publish_routes(ftai, finance_ai.unwrap_or_default(), &configs);
+            self.changed();
+        }
+        shown
     }
 
     // ── 浏览器登录 ─────────────────────────────────────────────────────────
@@ -1288,7 +1466,7 @@ impl FtaiAccount {
         let token = self.require_token()?;
         let user_id = self.current_user_id();
         self.account_api.update_signature(&token, signature).await?;
-        {
+        let session = {
             let mut state = self.state.lock();
             let Some(session) = state
                 .session
@@ -1299,7 +1477,9 @@ impl FtaiAccount {
             };
             let trimmed = signature.trim();
             session.user.signature = (!trimmed.is_empty()).then(|| trimmed.to_owned());
-        }
+            session.clone()
+        };
+        self.snapshot.keep_user(&session.token, &session.user, None);
         self.changed();
         Ok(())
     }
@@ -1324,7 +1504,8 @@ impl FtaiAccount {
                 .unset(&self.token_ref)
                 .await
                 .map_err(keyring_error)?;
-            self.set_session(None).await?;
+            self.snapshot.clear();
+            self.set_session(None, None).await?;
         }
         self.load_models(true).await;
         Ok(())
@@ -1774,14 +1955,20 @@ pub fn plugin() -> PluginSpec {
             if let Some(plugins) = plugins {
                 plugins.all_settled().await;
             }
-            if let Err(error) = restoring.reload().await {
+            let shown = restoring.restore().await.unwrap_or_else(|error| {
                 tracing::warn!(
                     "ftai-account: could not restore the saved sign-in ({})",
                     error.message
                 );
-            }
+                false
+            });
             drop(loading);
             restoring.restored.send_replace(true);
+            // 先给的是上次的清单，换上最新的；登录还没核对上时等核对上再拉
+            if shown && !restoring.unverified() {
+                restoring.load_models(true).await;
+            }
+            restoring.keep_verifying().await;
         });
         // 停用时取消进行中的登录（关掉本机回调的监听，或停止设备登录的轮询）
         let disposed = Arc::downgrade(&account);

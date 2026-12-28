@@ -65,7 +65,7 @@ export function createApplicationFixture(spy: typeof vi.fn) {
     zoomOut: createChannel<[]>(spy, 'zoomOut', trace),
     zoomReset: createChannel<[]>(spy, 'zoomReset', trace),
     models: createChannel<[ModelCatalogView]>(spy, 'models', trace, [{ providers: [], defaultSelection: { providerName: '', model: '' } }]),
-    account: createChannel<[AccountSnapshot]>(spy, 'account', trace, [{ user: null, internal: false, signIn: null, modelsFailure: null }]),
+    account: createChannel<[AccountSnapshot]>(spy, 'account', trace, [{ user: null, internal: false, stale: false, signIn: null, modelsFailure: null }]),
     projects: createChannel<[ProjectCatalog]>(spy, 'projects', trace, [{ ready: true, projects: [] }]),
     sessions: createChannel<[SessionCatalog]>(spy, 'sessions', trace, [{ ready: true, sessions: [], sideChats: [] }]),
   }

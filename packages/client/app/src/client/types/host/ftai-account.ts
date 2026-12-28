@@ -4,7 +4,11 @@
 /**
  * 账号状态，经 `watch` 推给界面；每次变化推一份完整快照。
  */
-export type AccountState = { session: AccountSession | null, signIn: SignInState | null, modelsFailure: ModelsFailure | null, };
+export type AccountState = { session: AccountSession | null, 
+/**
+ * 登录者的资料是上次核对到的：这次还没能和账号服务核对，后台会接着试。
+ */
+stale: boolean, signIn: SignInState | null, modelsFailure: ModelsFailure | null, };
 
 /**
  * 推给界面的登录会话：不含令牌，令牌只留在宿主里。

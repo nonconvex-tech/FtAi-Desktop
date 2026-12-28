@@ -11,6 +11,7 @@ function fixture(user: AccountSnapshot["user"] = null, custom = false) {
   let snapshot: AccountSnapshot = {
     user,
     internal: false,
+    stale: false,
     signIn: null,
     modelsFailure: null,
   };

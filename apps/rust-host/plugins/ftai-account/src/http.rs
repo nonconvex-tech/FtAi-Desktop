@@ -81,6 +81,17 @@ pub fn failed_request(origin: &str, error: &reqwest::Error) -> RemoteError {
         .caused_by(causes.join(": "))
 }
 
+/// 能不能用上次的结果顶上。登录或安全校验被拒、服务端答 401 或 403 时不能：那是对当前账号的结论，不是暂时出错。其余状态码
+/// （包括网关一时找不到服务的 404）按出错处理。
+pub fn may_use_last_known(error: &RemoteError) -> bool {
+    let refused = error
+        .details
+        .as_ref()
+        .and_then(|details| details.pointer("/diagnostic/httpStatus")?.as_u64())
+        .is_some_and(|status| matches!(status, 401 | 403));
+    !refused && error.category().is_none_or(ErrorCategory::may_degrade)
+}
+
 /// TLS 握手的错误包在 `io::Error` 里，`source()` 会越过它，要另取。
 fn is_untrusted_certificate(error: &reqwest::Error) -> bool {
     let mut source = std::error::Error::source(error);
@@ -215,4 +226,25 @@ pub async fn read_body(response: reqwest::Response) -> Result<Value, RemoteError
 /// 读 JSON 响应并拆信封。
 pub async fn read_json(response: reqwest::Response) -> Result<Value, RemoteError> {
     unwrap(read_body(response).await?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_verdict_on_the_account_rules_out_the_last_result() {
+        let answered = |status| rejected("HTTP", String::new()).http_status(status);
+        for status in [401, 403] {
+            assert!(!may_use_last_known(&answered(status)), "{status}");
+        }
+        for status in [404, 408, 429, 500, 503] {
+            assert!(may_use_last_known(&answered(status)), "{status}");
+        }
+        let of = |category| unreachable("http://localhost").classified(category, &[]);
+        assert!(!may_use_last_known(&of(ErrorCategory::AuthRejected)));
+        assert!(!may_use_last_known(&of(ErrorCategory::SecurityViolation)));
+        assert!(may_use_last_known(&of(ErrorCategory::Offline)));
+        assert!(may_use_last_known(&of(ErrorCategory::Timeout)));
+    }
 }

@@ -1779,6 +1779,7 @@ const enUS = {
       signOut: "Sign out",
       rowTitle: "FtAi account",
       signedOutDescription: "Sign in through the FtAi account page.",
+      unreachable: "The account service is unavailable right now. This will update once it is back.",
       signIn: "Sign in to FtAi",
       enterpriseSso: {
         credentialTitle: "Identity key",
