@@ -117,9 +117,11 @@ export function AccountSettings() {
               : t("settings.account.signIn")
           }
           description={
-            user
-              ? user.email || t("settings.account.signedIn")
-              : t("settings.account.signedOutDescription")
+            account?.stale
+              ? t("settings.account.unreachable")
+              : user
+                ? user.email || t("settings.account.signedIn")
+                : t("settings.account.signedOutDescription")
           }
           action={
             <>

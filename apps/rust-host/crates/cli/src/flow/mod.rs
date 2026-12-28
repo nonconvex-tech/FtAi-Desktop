@@ -242,6 +242,11 @@ pub fn signed_in_name(account: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// 登录者是照上次核对到的显示的：这次还没能和账号服务核对。
+pub fn sign_in_is_stale(account: &Value) -> bool {
+    account["stale"] == true
+}
+
 /// 状态里一组条目的 (id, 设备名)。
 pub fn entries<'a>(list: &'a Value, id: &str) -> Vec<(&'a str, &'a str)> {
     list.as_array()

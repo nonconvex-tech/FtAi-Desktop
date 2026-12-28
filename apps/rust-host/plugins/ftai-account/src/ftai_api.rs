@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use ftai_llm::routes::{ModelDescription, ModelTag};
 use ftai_remote::RemoteError;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::http::{
@@ -111,7 +112,7 @@ pub struct WebSearchHit {
 }
 
 /// 服务端清单里的一个模型。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServerModel {
     pub id: String,
     pub name: String,

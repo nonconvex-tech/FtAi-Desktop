@@ -14,6 +14,7 @@ function fixture({ version }: { version?: Promise<string> } = {}) {
   let account: AccountSnapshot = {
     user: { id: "A", name: "A", email: "a@test" },
     internal: true,
+    stale: false,
     signIn: null,
     modelsFailure: null,
   };

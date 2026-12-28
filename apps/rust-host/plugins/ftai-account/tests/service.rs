@@ -88,7 +88,20 @@ impl Fixture {
     async fn new() -> Fixture {
         let users: Arc<Mutex<Vec<(&'static str, &'static str, bool)>>> = Arc::default();
         let server = Server::start(handler(users.clone())).await;
-        let dir = tempfile::tempdir().unwrap();
+        Fixture::on(tempfile::tempdir().unwrap(), server, users)
+    }
+
+    /// 关掉应用，在同一个数据目录上重开一个。
+    fn restarted(self) -> Fixture {
+        self.app.context().dispose();
+        Fixture::on(self.dir, self.server, self.users)
+    }
+
+    fn on(
+        dir: tempfile::TempDir,
+        server: Server,
+        users: Arc<Mutex<Vec<(&'static str, &'static str, bool)>>>,
+    ) -> Fixture {
         let app = App::new();
         app.context()
             .provide(REMOTE, Arc::new(Remote::default()))
@@ -283,6 +296,102 @@ mod missing_routes {
         fixture.start().await;
         assert_eq!(fixture.providers(), ["ftai"]);
         assert_eq!(fixture.routes.missing("ftai"), None);
+    }
+}
+
+/// 账号服务连不上或出错时照上次的结果继续。
+mod last_known {
+    use super::*;
+
+    /// 登录过一次、清单也拉到过，然后关掉。
+    async fn used_once() -> Fixture {
+        let fixture = Fixture::new().await;
+        fixture.users.lock().push(("t1", "u1", false));
+        fixture
+            .credentials
+            .set(&reference("FTAI_USER_TOKEN"), "t1")
+            .await
+            .unwrap();
+        let account = fixture.start().await;
+        assert!(!account.snapshot().stale);
+        drop(account);
+        fixture.restarted()
+    }
+
+    #[tokio::test]
+    async fn a_start_during_an_outage_keeps_the_sign_in_and_the_models() {
+        let fixture = used_once().await;
+        fixture.server.respond(|_| Reply::text(503, ""));
+        let account = fixture.start().await;
+        assert_eq!(account.current_user_id().as_deref(), Some("u1"));
+        assert!(account.snapshot().stale);
+        assert_eq!(fixture.providers(), ["ftai"]);
+        assert_eq!(
+            fixture.default_model(),
+            Some(("ftai".into(), "deepseek/deepseek-v4-flash".into()))
+        );
+        // 手动刷新没拉到也不清空，原因照样给界面
+        account.load_models(true).await;
+        assert_eq!(fixture.providers(), ["ftai"]);
+        assert!(account.snapshot().models_failure.is_some());
+
+        fixture.server.respond(handler(fixture.users.clone()));
+        account.reload().await.unwrap();
+        let state = account.snapshot();
+        assert!(!state.stale && state.models_failure.is_none());
+        // 一直是同一个人，别的插件没有收到换人
+        assert_eq!(*fixture.changes.lock(), [Some("u1".to_owned())]);
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_account_service_keeps_the_sign_in() {
+        let fixture = used_once().await;
+        let account = fixture.start_at(&common::dead_url().await).await;
+        assert_eq!(account.current_user_id().as_deref(), Some("u1"));
+        assert!(account.snapshot().stale);
+    }
+
+    /// 登录被服务端否定不是暂时出错：清掉登录，上次的结果也不再用。
+    #[tokio::test]
+    async fn a_token_rejected_after_an_outage_signs_out() {
+        let fixture = used_once().await;
+        fixture.server.respond(|_| Reply::text(503, ""));
+        let account = fixture.start().await;
+        fixture.users.lock().clear();
+        fixture.server.respond(handler(fixture.users.clone()));
+        account.reload().await.unwrap();
+        assert_eq!(account.current_user_id(), None);
+        assert_eq!(fixture.token().await, None);
+        assert!(fixture.providers().is_empty());
+        assert!(!fixture.dir.path().join("account-snapshot.json").exists());
+    }
+
+    /// 服务端明确拒绝给清单时不拿上次的顶上。
+    #[tokio::test]
+    async fn a_refused_model_list_is_not_replaced_by_the_last_one() {
+        let fixture = used_once().await;
+        let account = fixture.start().await;
+        let users = handler(fixture.users.clone());
+        fixture.server.respond(move |request| {
+            if request.target == "/api/v1/llm/models" {
+                Reply::text(403, "")
+            } else {
+                users(request)
+            }
+        });
+        account.load_models(true).await;
+        assert!(fixture.providers().is_empty());
+    }
+
+    #[tokio::test]
+    async fn signing_out_forgets_the_last_results() {
+        let fixture = used_once().await;
+        fixture.server.respond(|_| Reply::text(503, ""));
+        let account = fixture.start().await;
+        account.sign_out().await.unwrap();
+        assert_eq!(account.current_user_id(), None);
+        assert!(fixture.providers().is_empty());
+        assert!(!fixture.dir.path().join("account-snapshot.json").exists());
     }
 }
 

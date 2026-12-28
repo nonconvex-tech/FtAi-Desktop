@@ -15,10 +15,12 @@ export interface ModelsFailure {
 
 /** 宿主推送的账号状态，每次变化推一份完整快照。 */
 export interface AccountSnapshot {
-  /** 已登录用户；null 为未登录，或启动时保存的令牌没有通过校验（失效或服务不可达）。 */
+  /** 已登录用户；null 为未登录，或保存的令牌失效、从没核对过。 */
   user: User | null
   /** 当前主体是否为内部主体（如公司内部环境）。 */
   internal: boolean
+  /** 用户资料是上次核对到的：这次还没能和账号服务核对，宿主会接着试。 */
+  stale: boolean
   /** 最近一次浏览器登录；没有发起过时为 null。 */
   signIn: { id: string; phase: SignInPhase } | null
   modelsFailure: ModelsFailure | null
@@ -74,6 +76,7 @@ export function accountSnapshot(state: AccountState): AccountSnapshot {
   return {
     user: state.session?.user ?? null,
     internal: state.session?.internal ?? false,
+    stale: state.stale,
     signIn: state.signIn,
     modelsFailure: state.modelsFailure,
   }

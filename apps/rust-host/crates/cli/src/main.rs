@@ -696,6 +696,14 @@ async fn status(text: Text) -> anyhow::Result<ExitCode> {
     // 2. 当前账号与扩展状态行
     match flow::pushed(&mut client.subscribe("ftaiAccount.watch", Value::Null)).await {
         Ok(account) => match flow::signed_in_name(&account) {
+            Some(name) if flow::sign_in_is_stale(&account) => rows.push((
+                pick(lang, "当前账号", "Account").into(),
+                Tone::Warn,
+                match lang {
+                    Lang::Zh => format!("{}（暂时无法连接账号服务）", s.bold(&name)),
+                    Lang::En => format!("{} (account service unavailable)", s.bold(&name)),
+                },
+            )),
             Some(name) => rows.push((
                 pick(lang, "当前账号", "Account").into(),
                 Tone::Good,

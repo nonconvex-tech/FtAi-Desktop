@@ -1774,6 +1774,7 @@ const zhCN = {
       signOut: "退出登录",
       rowTitle: "FtAi 账户",
       signedOutDescription: "通过账户系统登录页完成 FtAi 登录。",
+      unreachable: "暂时无法连接账户服务，恢复后会自动更新。",
       signIn: "登录 FtAi",
       enterpriseSso: {
         credentialTitle: "身份密钥",
