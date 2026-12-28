@@ -605,7 +605,7 @@ impl RemoteControl {
         invitation: Arc<Invitation>,
         unattended: bool,
     ) -> anyhow::Result<Arc<RemoteControl>> {
-        let direct = reqwest::Client::builder()
+        let direct = ftai_tls::http_client()
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
         let attended = ftai_ext::presence::current(&ctx).attended();

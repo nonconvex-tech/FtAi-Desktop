@@ -2,7 +2,6 @@
 //! 照 0.12 的 `tunnel.ts`。隧道建好后调用方在上面做自己的 TLS 握手，代理只看得到加密后的字节。
 //! 凭据只进 CONNECT 请求的 `Proxy-Authorization` 头：手动设置的用户名密码，或环境变量地址里带的那一份。
 
-use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use base64::Engine;
@@ -38,24 +37,6 @@ fn authorization(entry: &ProxyEntry, proxy: &Url) -> Option<String> {
     Some(format!("Basic {token}"))
 }
 
-fn tls_connector() -> TlsConnector {
-    static CONFIG: OnceLock<Arc<tokio_rustls::rustls::ClientConfig>> = OnceLock::new();
-    let config = CONFIG.get_or_init(|| {
-        let roots = tokio_rustls::rustls::RootCertStore {
-            roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-        };
-        let config = tokio_rustls::rustls::ClientConfig::builder_with_provider(Arc::new(
-            tokio_rustls::rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .expect("ring supports the default protocol versions")
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-        Arc::new(config)
-    });
-    TlsConnector::from(config.clone())
-}
-
 /// 打通到 `target`（`host:port`，IPv6 带方括号）的隧道。代理不可达、超时或回了 200 以外的状态时报错。
 pub async fn open_tunnel(
     entry: &ProxyEntry,
@@ -80,7 +61,11 @@ async fn handshake(entry: &ProxyEntry, target: &str) -> anyhow::Result<Box<dyn T
     let tcp = TcpStream::connect((bare_host.as_str(), port)).await?;
     let mut stream: Box<dyn TunnelStream> = if https {
         let name = ServerName::try_from(bare_host.clone())?;
-        Box::new(tls_connector().connect(name, tcp).await?)
+        Box::new(
+            TlsConnector::from(ftai_tls::client_config())
+                .connect(name, tcp)
+                .await?,
+        )
     } else {
         Box::new(tcp)
     };

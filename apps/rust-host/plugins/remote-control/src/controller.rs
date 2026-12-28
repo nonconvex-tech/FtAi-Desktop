@@ -306,7 +306,7 @@ impl Controller {
         timing: JoinTiming,
         peer: Arc<PeerProvider>,
     ) -> anyhow::Result<Arc<Controller>> {
-        let direct = reqwest::Client::builder()
+        let direct = ftai_tls::http_client()
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
         Ok(Arc::new_cyclic(|weak| Controller {

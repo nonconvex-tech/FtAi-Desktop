@@ -12,7 +12,7 @@ anyhow.workspace = true
 ftai-framework = { path = "../../crates/framework" }
 ftai-plugin-ftai-account = { path = "../ftai-account" }
 ftai-remote = { path = "../../crates/remote" }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+reqwest = { version = "0.12", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 ts-rs.workspace = true

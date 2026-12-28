@@ -137,7 +137,7 @@ impl HttpFetcher {
 
     async fn request_once(&self, url: &Url) -> Result<reqwest::Response, WebError> {
         let host = url.host_str().unwrap_or_default();
-        let builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
+        let builder = ftai_tls::http_client().redirect(reqwest::redirect::Policy::none());
         let builder = match (self.route)(url) {
             // 由代理解析源站：没有本地地址可校验，也不钉住
             Some(proxy) if !is_non_public_ip_literal(host) => {

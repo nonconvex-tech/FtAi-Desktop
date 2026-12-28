@@ -10,12 +10,13 @@ publish.workspace = true
 anyhow.workspace = true
 ftai-ext = { path = "../ext" }
 ftai-framework = { path = "../framework" }
+ftai-tls = { path = "../tls" }
 futures.workspace = true
 parking_lot.workspace = true
 # 上下文溢出的措辞照 pi-ai 与 0.12 的 `llm` 的正则匹配
 regex = "1"
 # 不用 0.13 默认的 aws-lc-rs：Windows 上要 NASM 与 CMake；ring 不需要
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "stream", "json", "macos-system-configuration"] }
+reqwest = { version = "0.12", default-features = false, features = ["http2", "stream", "json", "macos-system-configuration"] }
 serde.workspace = true
 # 键序保持服务端给的：Responses 的推理项要按原样写回签名（同 JSON.stringify）
 serde_json = { workspace = true, features = ["preserve_order"] }

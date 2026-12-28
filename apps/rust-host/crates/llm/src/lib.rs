@@ -36,7 +36,7 @@ const USER_AGENT: &str = concat!("ftai-rust-host/", env!("CARGO_PKG_VERSION"));
 
 /// 宿主里所有出网请求共用的 HTTP 客户端：系统代理照环境变量与系统设置（手动代理由 network 插件接管）。
 pub fn http_client() -> anyhow::Result<reqwest::Client> {
-    Ok(reqwest::Client::builder()
+    Ok(ftai_tls::http_client()
         // 模型请求不跟随重定向（同 0.12 的 REST 请求）
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(std::time::Duration::from_secs(10))

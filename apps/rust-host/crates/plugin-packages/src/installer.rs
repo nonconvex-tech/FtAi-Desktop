@@ -83,6 +83,8 @@ impl Pnpm {
             .args(args)
             .current_dir(cwd)
             .env("ELECTRON_RUN_AS_NODE", "1")
+            // 与宿主一样认系统信任库里的证书（crates/tls），Node 默认只认自带的
+            .env("NODE_USE_SYSTEM_CA", "1")
             .env("FTAI_NODE_EXECUTABLE", &self.node)
             .env("PATH", path)
             .stdin(std::process::Stdio::null())
@@ -658,7 +660,7 @@ impl Installer {
             )?),
             allowlist_url,
             // 同 0.12 门禁：取白名单与 package.json 不走应用的出网代理（pnpm 自己的请求也不走）
-            http: reqwest::Client::new(),
+            http: ftai_tls::http_client().build()?,
             busy: tokio::sync::Mutex::new(()),
         })
     }

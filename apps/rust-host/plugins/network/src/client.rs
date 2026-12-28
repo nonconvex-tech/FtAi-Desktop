@@ -12,7 +12,7 @@ use crate::resolve::{ProxyPlan, route_for};
 
 /// 按代理配好的客户端构造器；调用方再按需加别的设置（如测试连接不跟随跳转）。
 pub fn client_builder(plan: &ProxyPlan) -> reqwest::ClientBuilder {
-    let builder = reqwest::Client::builder();
+    let builder = ftai_tls::http_client();
     if plan.entries.is_empty() {
         // 不加代理时 reqwest 默认会自己读环境变量与系统设置，与「关闭」「直连」的意思相反，显式关掉
         return builder.no_proxy();

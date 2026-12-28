@@ -15,6 +15,7 @@ ftai-plugin-credentials-keyring = { path = "../credentials-keyring" }
 ftai-plugin-network = { path = "../network" }
 ftai-profile = { path = "../../crates/profile" }
 ftai-remote = { path = "../../crates/remote" }
+ftai-tls = { path = "../../crates/tls" }
 futures.workspace = true
 getrandom = "0.3"
 # 设置之外改了 profile 补丁时重读（同 files 插件的版本）
