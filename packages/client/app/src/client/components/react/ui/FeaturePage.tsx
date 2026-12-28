@@ -37,7 +37,7 @@ export function FeatureBadge({ icon: Icon }: { icon: Icon }) {
 /** 名字首字的头像，给人、会话、团队和账户。「[运维]张三」这类前缀不算名字。 */
 export function FeatureMonogram({ name }: { name: string }) {
   const initial = Array.from(name.replace(/^[[【(（][^\]】)）]*[\]】)）]/, '').trim() || name)[0] ?? '#'
-  return <span aria-hidden="true" className="flex size-8.5 shrink-0 items-center justify-center rounded-full border border-(--settings-card-divider) bg-(--settings-row-icon-bg) text-sm font-medium text-muted-foreground">{initial}</span>
+  return <span aria-hidden="true" className="flex size-8.5 shrink-0 items-center justify-center rounded-full border border-border-subtle bg-fill text-sm font-medium text-muted-foreground">{initial}</span>
 }
 
 export interface FeatureIntroProps {
@@ -128,7 +128,7 @@ export interface FeatureStatsProps {
 /** 卡片里并排的关键数字，说明放数字下面。 */
 export function FeatureStats({ items }: FeatureStatsProps) {
   const cell = 'min-w-0 px-4.5 py-3.5 text-left'
-  return <div className="grid auto-cols-fr grid-flow-col *:border-(--settings-card-divider) *:not-first:border-l">
+  return <div className="grid auto-cols-fr grid-flow-col *:border-border-subtle *:not-first:border-l">
     {items.map(({ key, value, label, onClick }) => {
       const body = <>
         <span className="block truncate text-xl font-semibold tracking-tight tabular-nums">{value}</span>
@@ -166,7 +166,7 @@ export interface FeatureTilesProps {
 
 /** 并排的三块：能直接做的事，或这个功能的几种用法。 */
 export function FeatureTiles({ items }: FeatureTilesProps) {
-  const tile = 'flex flex-col items-start gap-2.5 rounded-xl border border-(--settings-card-border) bg-card px-4 py-3.75 text-left'
+  const tile = 'flex flex-col items-start gap-2.5 rounded-xl border bg-card px-4 py-3.75 text-left'
   return <div className="grid gap-2.5 sm:grid-cols-3">
     {items.map(({ key, icon: TileIcon, title, description, onClick }) => {
       const body = <>
@@ -177,7 +177,7 @@ export function FeatureTiles({ items }: FeatureTilesProps) {
         </span>
       </>
       return onClick
-        ? <button key={key} type="button" className={cn(tile, 'focus-ring hover:border-(--settings-control-border-hover) hover:bg-(--settings-row-hover-surface)')} onClick={onClick}>{body}</button>
+        ? <button key={key} type="button" className={cn(tile, 'focus-ring hover:border-(--input-hover) hover:bg-(--settings-row-hover-surface)')} onClick={onClick}>{body}</button>
         : <div key={key} className={tile}>{body}</div>
     })}
   </div>

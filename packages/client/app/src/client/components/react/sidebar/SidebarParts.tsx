@@ -74,7 +74,7 @@ export function RowActions({ open = false, className, ...props }: ComponentProps
 
 /**
  * 侧栏行内次级按钮（项目行「更多」「新对话」，会话行置顶/归档）：按 UI-STYLE-GUIDE 用 rounded-md 圆角方块，
- * hover 底消费 sidebar-row-fill-strong；原生 disabled 不淡化。尺寸由调用方给出。
+ * hover 底消费 fill-strong；原生 disabled 不淡化。尺寸由调用方给出。
  */
 export const RowButton = forwardRef<HTMLButtonElement, ComponentPropsWithoutRef<'button'>>(
   function RowButton({ className = '', ...props }, ref) {
@@ -83,7 +83,7 @@ export const RowButton = forwardRef<HTMLButtonElement, ComponentPropsWithoutRef<
         ref={ref}
         type="button"
         {...props}
-        className={`focus-ring flex items-center justify-center rounded-md hover:bg-sidebar-row-fill-strong hover:text-sidebar-accent-foreground ${className}`}
+        className={`focus-ring flex items-center justify-center rounded-md hover:bg-fill-strong hover:text-sidebar-accent-foreground ${className}`}
       />
     )
   }

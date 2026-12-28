@@ -124,7 +124,7 @@ export const SessionRow = memo(function SessionRow({
               // 右键菜单打开时 Radix 会把 data-state 放在触发器的外层，且菜单模态期间指针事件被禁用，
               // hover 会失效；这里按外层打开态保留与 hover 相同的灰底，当前会话仍由 data-active 的强档覆盖。
               !isActive &&
-                'group-data-[state=open]/menu-item:bg-sidebar-row-fill group-data-[state=open]/menu-item:text-sidebar-accent-foreground'
+                'group-data-[state=open]/menu-item:bg-fill group-data-[state=open]/menu-item:text-sidebar-accent-foreground'
             )}
             onClick={(event) => {
               if (event.shiftKey) {

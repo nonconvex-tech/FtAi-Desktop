@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils'
  * `data-user-bubble` 供消息导航条跳转后闪一下落点。
  */
 export function UserMessageBubble({ collapsed = false, footer, children }: { collapsed?: boolean; footer?: ReactNode; children: ReactNode }) {
-  return <div data-user-bubble="" className="rounded-3xl bg-user-message text-chat text-foreground">
+  return <div data-user-bubble="" className="rounded-3xl bg-fill text-chat text-foreground">
     <div className={cn('text-selectable px-4 py-2.5', collapsed && 'max-h-42 overflow-hidden [mask-image:linear-gradient(to_bottom,black_70%,transparent)]')}>{children}</div>
     {footer && <div className="-mt-1 flex px-2 pb-1.5">{footer}</div>}
   </div>

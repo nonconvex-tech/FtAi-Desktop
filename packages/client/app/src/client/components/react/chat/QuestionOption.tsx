@@ -12,7 +12,7 @@ interface RowState {
 // shrink-0：行在限高的滚动列里，默认的 flex-shrink 会把两行文字的行压到 min-height，文字溢出、行与行粘在一起。
 const row = ({ active, outlined }: RowState) => cn(
   'flex min-h-9 w-full min-w-0 shrink-0 items-center gap-2 rounded-lg border border-transparent px-2.5 py-2 text-left',
-  active ? 'bg-sidebar-row-fill-strong' : 'hover:bg-sidebar-row-fill',
+  active ? 'bg-fill-strong' : 'hover:bg-fill',
   outlined && 'border-border-heavy',
 )
 

@@ -188,7 +188,7 @@ function TaskRow({ task, automation, activeId, busy, ownsSharedStatus }: { task:
         行高是这份列表自己的密度：任务两行、至少 40px，运行记录 28px；其余外观同侧栏行。 */}
     <div className="group/menu-item relative">
       {task.newChatPerRun && <Tooltip><TooltipTrigger asChild><Button type="button" variant="ghost" size="icon-sm" className="absolute inset-y-0 start-0.5 z-10 my-auto" aria-label={t(expanded ? "automations.history.collapse" : "automations.history.expand")} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}><IconChevronRight className={expanded ? "rotate-90" : ""} /></Button></TooltipTrigger><TooltipContent>{t(expanded ? "automations.history.collapse" : "automations.history.expand")}</TooltipContent></Tooltip>}
-      <SidebarRow active={mainSelected} className={cn("h-auto min-h-10 py-1 pe-8 group-hover/menu-item:bg-sidebar-row-fill group-hover/menu-item:text-sidebar-accent-foreground data-[active=true]:group-hover/menu-item:bg-sidebar-row-fill-strong", task.newChatPerRun && "ps-7")} onClick={() => automation.select(task)}>
+      <SidebarRow active={mainSelected} className={cn("h-auto min-h-10 py-1 pe-8 group-hover/menu-item:bg-fill group-hover/menu-item:text-sidebar-accent-foreground data-[active=true]:group-hover/menu-item:bg-fill-strong", task.newChatPerRun && "ps-7")} onClick={() => automation.select(task)}>
         <span className="min-w-0 flex-1"><span className="block truncate font-medium">{task.title}</span><span className={cn("block truncate text-xs", modelUnavailable ? "text-destructive" : "text-muted-foreground")}>
           {/* 模型不可用时明确提示更换模型；否则按状态展示下次运行/暂停/结束。 */}
           {modelUnavailable ? t("automations.modelUnavailable")

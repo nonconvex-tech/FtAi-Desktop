@@ -95,7 +95,7 @@ function ActiveServerSetup({
 }
 
 /** 步骤里的命令、确认与配对信息框。 */
-const STEP_BOX = 'rounded-lg border border-(--settings-card-border) bg-(--code-block-bg) px-4 py-3'
+const STEP_BOX = 'rounded-lg border bg-(--code-block-bg) px-4 py-3'
 
 function ServerSteps({
   app,

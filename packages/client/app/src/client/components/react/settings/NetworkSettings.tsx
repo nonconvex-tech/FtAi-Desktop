@@ -184,7 +184,7 @@ export function NetworkSettings() {
                 )}
               </Field>
             </div>
-            <div className="flex items-center justify-between gap-3 border-t border-(--settings-card-divider) pt-3">
+            <div className="flex items-center justify-between gap-3 border-t border-border-subtle pt-3">
               <p className="text-xs text-muted-foreground">
                 {t("settings.network.saveManual.hint")}
               </p>
@@ -260,7 +260,7 @@ export function NetworkSettings() {
           {(state.testing || summary) && (
             <div
               role="status"
-              className="flex items-center gap-1.5 border-t border-(--settings-card-divider) pt-3 text-xs text-muted-foreground"
+              className="flex items-center gap-1.5 border-t border-border-subtle pt-3 text-xs text-muted-foreground"
             >
               {state.testing && <Spinner />}
               <span>

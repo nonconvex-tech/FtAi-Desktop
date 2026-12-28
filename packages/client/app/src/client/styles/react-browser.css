@@ -45,39 +45,39 @@ body[data-scroll-locked] .react-browser-surface webview { pointer-events: none !
 .browser-address-input {
   border-radius: 9999px;
   border: 1px solid transparent;
-  background: var(--browser-address-bg);
+  background: var(--fill);
 }
 .browser-address-input:hover:not(:focus) {
-  background: var(--browser-address-hover-bg);
+  background: var(--fill-strong);
 }
 .browser-address-input:focus {
   background: var(--background);
-  border-color: var(--settings-control-border-hover);
+  border-color: var(--input-hover);
 }
 
 /* 地址栏候选：键盘选中的比鼠标悬停的深。 */
 .browser-suggestion[data-highlighted] {
-  background: var(--browser-suggestion-active-bg);
+  background: var(--fill-strong);
   color: var(--foreground);
 }
 
 .browser-suggestion:not([data-highlighted]):hover {
-  background: var(--browser-suggestion-hover-bg);
+  background: var(--fill);
 }
 
 /* 内置浏览器新标签页工具卡片与本机服务分组卡：对齐纯白/深石墨现代卡片语法。 */
 .browser-new-tool-card {
   border-radius: 0.75rem;
-  border: 1px solid var(--browser-tile-border);
+  border: 1px solid var(--border);
   background: var(--card);
 }
 .browser-new-tool-card:hover {
-  background: var(--sidebar-row-fill);
+  background: var(--fill);
 }
 .browser-services-card {
   overflow: hidden;
   border-radius: 0.75rem;
-  border: 1px solid var(--browser-tile-border);
+  border: 1px solid var(--border);
   background: var(--card);
 }
 .browser-services-card > li + li {

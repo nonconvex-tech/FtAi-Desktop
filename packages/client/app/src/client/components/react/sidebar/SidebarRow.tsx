@@ -7,14 +7,14 @@ import { cn } from '@/lib/utils'
  * 主窗口侧栏里的一行的外观：高度 30px、圆角、图标 16px 与描边、悬停和选中两档底色只在这里定义。
  * 图标描边 1.6，16px 图标上约 1.07px，对齐 Codex 侧栏的细线，比全局的 1.33px 轻一档，不比 14px 正文重。
  *
- * 悬停用 `sidebar-row-fill`，选中（`data-[active=true]`）与按下用 `sidebar-row-fill-strong`。
+ * 悬停用 `fill`，选中（`data-[active=true]`）与按下用 `fill-strong`。
  * 这两个 token 是「纯黑/纯白 + alpha」的 scrim，不要换成带色 token 加透明度：侧栏坐在 macOS vibrancy 的半透明底上，
  * 带色 alpha 会把桌面壁纸混进来，深色壁纸下 hover 反而比底色更浅（详见 styles/index.css）。
  * `data-[active=true]:hover:` 与 `data-[state=open]:hover:` 必须一并声明：它们的选择器比裸 `hover:` 更具体，
  * 缺一个就会让选中行或菜单展开中的行 hover 时跳档。
  */
 export const sidebarRowVariants = cva(
-  `focus-ring flex w-full items-center gap-2 overflow-hidden rounded-md py-2 ${SIDEBAR_ROW_PADDING_X} text-left text-base leading-5 hover:bg-sidebar-row-fill hover:text-sidebar-accent-foreground active:bg-sidebar-row-fill-strong active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[active=true]:bg-sidebar-row-fill-strong data-[active=true]:text-sidebar-accent-foreground data-[active=true]:hover:bg-sidebar-row-fill-strong data-[state=open]:hover:bg-sidebar-row-fill data-[state=open]:hover:text-sidebar-accent-foreground [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:[stroke-width:1.6]`,
+  `focus-ring flex w-full items-center gap-2 overflow-hidden rounded-md py-2 ${SIDEBAR_ROW_PADDING_X} text-left text-base leading-5 hover:bg-fill hover:text-sidebar-accent-foreground active:bg-fill-strong active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[active=true]:bg-fill-strong data-[active=true]:text-sidebar-accent-foreground data-[active=true]:hover:bg-fill-strong data-[state=open]:hover:bg-fill data-[state=open]:hover:text-sidebar-accent-foreground [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:[stroke-width:1.6]`,
   {
     variants: {
       multiline: {

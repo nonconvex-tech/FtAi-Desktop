@@ -230,8 +230,8 @@ export function Pill({
       className={cn(
         "focus-ring inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm",
         selected
-          ? "bg-sidebar-row-fill-strong font-medium text-foreground"
-          : "text-muted-foreground hover:bg-sidebar-row-fill hover:text-foreground",
+          ? "bg-fill-strong font-medium text-foreground"
+          : "text-muted-foreground hover:bg-fill hover:text-foreground",
         className,
       )}
     >
@@ -384,7 +384,7 @@ export function VersionLabel({ version }: { version: string }) {
 }
 
 const COMMAND =
-  "inline-flex h-5 shrink-0 items-center rounded-full border border-(--settings-card-border) px-2 font-mono text-xs text-muted-foreground";
+  "inline-flex h-5 shrink-0 items-center rounded-full border px-2 font-mono text-xs text-muted-foreground";
 
 /** 技能的斜杠命令，描边胶囊：灰底徽标在行悬停时会融进底色。给了 onCopy 就能点，点它只复制，不打开所在的条目。 */
 export function SkillCommand({ name, onCopy }: { name: string; onCopy?(): void }) {
@@ -396,7 +396,7 @@ export function SkillCommand({ name, onCopy }: { name: string; onCopy?(): void }
       <TooltipTrigger asChild>
         <button
           type="button"
-          className={cn(COMMAND, "focus-ring hover:border-(--settings-control-border-hover) hover:text-foreground")}
+          className={cn(COMMAND, "focus-ring hover:border-(--input-hover) hover:text-foreground")}
           aria-label={label}
           onClick={(event) => {
             event.stopPropagation();

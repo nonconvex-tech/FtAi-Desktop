@@ -35,7 +35,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
       {...props}
       className={cn(
         'relative shrink-0 rounded-md',
-        'hover:bg-sidebar-row-fill active:bg-sidebar-row-fill-strong aria-pressed:bg-sidebar-row-fill-strong data-[state=open]:bg-sidebar-row-fill data-[state=open]:active:bg-sidebar-row-fill-strong aria-[current=page]:bg-sidebar-row-fill-strong',
+        'hover:bg-fill active:bg-fill-strong aria-pressed:bg-fill-strong data-[state=open]:bg-fill data-[state=open]:active:bg-fill-strong aria-[current=page]:bg-fill-strong',
         'text-icon-tertiary hover:text-foreground active:text-foreground aria-pressed:text-foreground data-[state=open]:text-foreground aria-[current=page]:text-foreground',
         '[&>svg]:text-foreground [&>svg]:opacity-50 hover:[&>svg]:opacity-100 active:[&>svg]:opacity-100 aria-pressed:[&>svg]:opacity-100 data-[state=open]:[&>svg]:opacity-100 aria-[current=page]:[&>svg]:opacity-100',
         className,

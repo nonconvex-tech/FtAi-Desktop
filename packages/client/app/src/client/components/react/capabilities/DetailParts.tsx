@@ -28,7 +28,7 @@ export function DetailHeader({
   tags?: readonly string[];
 }) {
   return (
-    <div className="sticky top-0 z-20 -mx-6 border-b border-(--settings-card-divider) bg-background/88 px-6 pt-3 pb-4 backdrop-blur-md lg:-mx-8 lg:px-8">
+    <div className="sticky top-0 z-20 -mx-6 border-b border-border-subtle bg-background/88 px-6 pt-3 pb-4 backdrop-blur-md lg:-mx-8 lg:px-8">
       <PageBack onClick={onBack}>{backLabel}</PageBack>
       <PageHeading
         {...heading}

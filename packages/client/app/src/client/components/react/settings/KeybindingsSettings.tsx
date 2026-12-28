@@ -178,7 +178,7 @@ export function KeybindingsSettings() {
                         "focus-ring inline-flex h-6.5 min-w-15 items-center justify-center rounded-full border px-2.5 font-mono text-xs font-medium",
                         recording === binding.id || custom
                           ? "border-primary/50 bg-(--settings-active-accent-bg) text-(--settings-active-accent-fg)"
-                          : "border-(--settings-control-border) bg-(--settings-row-icon-bg) text-foreground hover:border-(--settings-control-border-hover)",
+                          : "border-input bg-fill text-foreground hover:border-(--input-hover)",
                         recording === binding.id && "soft-ring-active",
                       )}
                       aria-label={binding.label()}

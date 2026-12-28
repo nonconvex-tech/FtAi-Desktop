@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import postcss, { type Root } from "postcss";
+import postcss, { type Root, type Rule } from "postcss";
 import { describe, expect, inject, it } from "vitest";
 import { DESIGN_TOKENS } from "../packages/plugin-sdk/src/tokens.ts";
 import { firstPartyPluginDirs } from "../scripts/lib/plugin-runtime.mjs";
@@ -101,34 +101,10 @@ const SINGLE_USE_TOKENS: Record<string, string> = {
   "--window-vibrancy-tint": "随平台与透明度设置改写",
   "--chat-code-line-height": "与 --chat-code-font-size 成对，一起定义对话代码的字号档位",
   "--icon-tertiary": "与 --text-tertiary 成对的三级图标色，插件的图标也用它",
+  "--settings-segmented-track-bg": "分段控件的轨道，与滑块的底色和投影成套",
   "--status-error": "状态灯四色成套",
   "--status-idle": "状态灯四色成套",
 };
-
-/** 单处使用的历史存量：都与某个通用变量取值相近，逐项并入后清空，不许新增。 */
-const LEGACY_SINGLE_USE_TOKENS = [
-  "--browser-suggestion-hover-bg",
-  "--browser-tile-border",
-  "--chat-output-artifact-icon-bg",
-  "--chat-output-border",
-  "--chat-output-divider",
-  "--chat-output-icon-bg",
-  "--chat-output-radius",
-  "--chat-summary-bg",
-  "--chat-summary-divider",
-  "--chat-summary-radius",
-  "--composer-project-bar-bg",
-  "--document-paper-border",
-  "--effort-slider-thumb-shadow",
-  "--progress-track",
-  "--settings-active-accent-bg",
-  "--settings-segmented-track-bg",
-  "--sidebar-border",
-  "--table-block-bg",
-  "--table-row-hover-bg",
-  "--transcript-thumb-border",
-  "--transcript-thumb-hover-border",
-];
 
 /** 由第三方库生成、源码里不会写出来的类：代码着色（highlight.js 及其子作用域）与公式（KaTeX）。 */
 const GENERATED_CLASS = /^(?:hljs|katex)(?:-|$)|^(?:function|class|inherited|escape)_+$/;
@@ -393,14 +369,12 @@ describe("全局样式变量与样式类", () => {
   });
 
   it("只有一个文件在用的变量不放 :root", () => {
-    const singleUse = [...light.keys()].filter((token) => !publicTokens.has(token) && !isPalette(token) && usersOf(token).size === 1);
-    const unexpected = singleUse
-      .filter((token) => !(token in SINGLE_USE_TOKENS) && !LEGACY_SINGLE_USE_TOKENS.includes(token))
+    const unexpected = [...light.keys()]
+      .filter((token) => !publicTokens.has(token) && !isPalette(token) && !(token in SINGLE_USE_TOKENS) && usersOf(token).size === 1)
       .map((token) => `${token} ← ${[...usersOf(token)][0]}`);
     expect(unexpected, "把取值写进使用它的规则，深色值写在旁边的 .dark 规则里").toEqual([]);
 
     expect(Object.keys(SINGLE_USE_TOKENS).filter((token) => !light.has(token)), "已删除的变量请从 SINGLE_USE_TOKENS 移除").toEqual([]);
-    expect(LEGACY_SINGLE_USE_TOKENS.filter((token) => !singleUse.includes(token)), "已清理的变量请从 LEGACY_SINGLE_USE_TOKENS 移除").toEqual([]);
   });
 
   it("没有只转手另一个变量的变量", () => {
@@ -428,6 +402,17 @@ describe("全局样式变量与样式类", () => {
       });
     }
     expect([...unused], "没有组件写的类直接删掉").toEqual([]);
+  });
+
+  it("样式表里不写手型与禁止光标，链接除外", () => {
+    const hits: string[] = [];
+    for (const [file, css] of appStyles) {
+      css.walkDecls("cursor", (declaration) => {
+        const selector = (declaration.parent as Rule).selector;
+        if (/^(?:pointer|not-allowed)\b/.test(declaration.value) && !/-link\b/.test(selector)) hits.push(`${file}: ${selector}`);
+      });
+    }
+    expect(hits).toEqual([]);
   });
 
   it(":root 里写了颜色字面量的变量必须在 .dark 里另给取值", () => {

@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 /** 卡片里并排的几格基本信息，标签在上、值在下，各格等宽；窄窗口改为逐行。放 {@link Fact}。 */
 export function Facts({ children }: { children: ReactNode }) {
   return (
-    <dl className="grid *:border-(--settings-card-divider) max-sm:*:not-first:border-t sm:auto-cols-fr sm:grid-flow-col sm:*:not-first:border-l">
+    <dl className="grid *:border-border-subtle max-sm:*:not-first:border-t sm:auto-cols-fr sm:grid-flow-col sm:*:not-first:border-l">
       {children}
     </dl>
   );
