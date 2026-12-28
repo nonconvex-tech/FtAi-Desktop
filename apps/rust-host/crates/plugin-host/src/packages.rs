@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ftai_atomic_write::{WriteOptions, write_file_atomic};
+use ftai_atomic_write::{Loaded, ReadOnly, Rejected, WriteOptions, load, write_file_atomic};
 use ftai_framework::Context;
 use ftai_plugin_packages::{InstallError, Installer, Pnpm, Rechecked, VerifiedInstallItem};
 use ftai_remote::{Remote, RemoteError};
@@ -221,11 +221,25 @@ pub fn disabled_rows_with_defaults(
     kept_on: &[String],
 ) -> HashSet<String> {
     let file = dir.join(DISABLED_FILE);
+    let marker = dir.join(ADOPTED_FILE);
+    match load(&file, parse_names) {
+        // 用户的开关还在里面，只是这会儿读不了：什么都不采纳、不改写
+        Loaded::ReadOnly(_) => return HashSet::new(),
+        // 开关全丢了，按第一次运行重来：不然采纳过的出厂默认停用的功能会全部变成开着
+        Loaded::Recovered { .. } => {
+            if let Err(error) = std::fs::remove_file(&marker)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!("resetting the adopted feature toggles failed: {error}");
+            }
+        }
+        Loaded::Missing | Loaded::Ok(_) => {}
+    }
     if let Some(home) = profile_home {
         adopt_legacy_toggles(&file, home, legacy_rows);
-        adopt_late_legacy_toggles(&file, &dir.join(ADOPTED_FILE), home, legacy_rows, late_rows);
+        adopt_late_legacy_toggles(&file, &marker, home, legacy_rows, late_rows);
     }
-    adopt_default_disabled(&file, &dir.join(ADOPTED_FILE), default_disabled, kept_on);
+    adopt_default_disabled(&file, &marker, default_disabled, kept_on);
     read_disabled(&file)
 }
 
@@ -338,14 +352,18 @@ fn adopt_late_legacy_toggles(
     }
 }
 
-/// 停用的插件名。文件不在或读不懂时都当作没有停用的（停用不是安全边界）。
+/// 停用的插件名，只用来看。文件不在、坏了或读不了时都当作没有停用的（停用不是安全边界）。
 pub(crate) fn read_disabled(file: &std::path::Path) -> HashSet<String> {
-    std::fs::read(file)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Vec<String>>(&bytes).ok())
-        .unwrap_or_default()
-        .into_iter()
-        .collect()
+    disabled_for_update(file).unwrap_or_default()
+}
+
+/// 停用的插件名，要在它上面改时用：读不了时报错，不拿空的去盖用户原来的开关。
+pub(crate) fn disabled_for_update(file: &std::path::Path) -> Result<HashSet<String>, ReadOnly> {
+    Ok(load(file, parse_names).for_update()?.unwrap_or_default())
+}
+
+fn parse_names(bytes: &[u8]) -> Result<HashSet<String>, Rejected> {
+    serde_json::from_slice(bytes).map_err(|error| Rejected::Corrupt(error.to_string()))
 }
 
 pub(crate) fn write_disabled(file: &std::path::Path, mut names: Vec<String>) -> anyhow::Result<()> {
@@ -535,12 +553,13 @@ impl Packages {
         if let Some(switches) = &self.switches {
             return switches.save(name, disabled);
         }
-        let mut names: Vec<String> = self.disabled().into_iter().collect();
-        names.retain(|existing| existing != name);
+        let mut names = disabled_for_update(&self.disabled_file())?;
         if disabled {
-            names.push(name.to_owned());
+            names.insert(name.to_owned());
+        } else {
+            names.remove(name);
         }
-        write_disabled(&self.disabled_file(), names)
+        write_disabled(&self.disabled_file(), names.into_iter().collect())
     }
 
     pub(crate) fn is_bundled_name(&self, name: &str) -> bool {
@@ -1296,6 +1315,25 @@ mod tests {
         }))
         .unwrap();
         Packages::new("node", &config, bundled, Vec::new(), legacy_rows, &[]).unwrap()
+    }
+
+    /// 开关文件坏了：原件留底，出厂默认停用的重新停用；读不了时不动它，也存不进新的开关。
+    #[test]
+    fn damaged_toggles_start_over_and_unreadable_ones_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(DISABLED_FILE);
+        let defaults = ["@ftai/off".to_owned()];
+        let rows = || disabled_rows_with_defaults(dir.path(), None, &[], &[], &defaults, &[]);
+        assert_eq!(rows(), HashSet::from(defaults.clone()));
+        std::fs::write(&file, "[\"@ftai/o").unwrap();
+        assert_eq!(rows(), HashSet::from(defaults.clone()));
+
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert!(rows().is_empty());
+        let switches = Switches::open(dir.path(), &[]);
+        let error = switches.save("@x/third", true).unwrap_err();
+        assert!(error.is::<ReadOnly>());
     }
 
     #[test]

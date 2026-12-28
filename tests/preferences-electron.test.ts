@@ -126,5 +126,33 @@ describe("PreferencesStore", () => {
 
     store.set("repaired", true);
     expect(store.get("repaired", false)).toBe(true);
+
+    // 原件留底，用户还能找回
+    const backups = fs.readdirSync(tempDir).filter((name) => name.startsWith("preferences.json.corrupt."));
+    expect(backups).toHaveLength(1);
+    expect(fs.readFileSync(path.join(tempDir, backups[0]!), "utf-8")).toBe("INVALID_JSON{{{");
+  });
+
+  it("文件在却读不了时只用默认值，写入报 storage/read_only，不去盖它", () => {
+    // 用目录代替读不了的文件，不依赖权限位
+    const filePath = path.join(tempDir, "preferences.json");
+    fs.mkdirSync(filePath);
+
+    const store = new PreferencesStore(tempDir);
+    expect(store.get("locale", "zh-CN")).toBe("zh-CN");
+    expect(() => store.set("locale", "en-US", true)).toThrow(expect.objectContaining({ code: "storage/read_only" }));
+    expect(store.get("locale", "zh-CN")).toBe("zh-CN");
+    expect(fs.readdirSync(tempDir)).toEqual(["preferences.json"]);
+  });
+
+  it("坏掉的原件只留最近三份", () => {
+    const filePath = path.join(tempDir, "preferences.json");
+    for (const time of [1, 2, 3, 4]) fs.writeFileSync(`${filePath}.corrupt.${time}.bak`, "");
+    fs.writeFileSync(filePath, "[]");
+    expect(new PreferencesStore(tempDir).keys()).toEqual([]);
+    const names = fs.readdirSync(tempDir);
+    expect(names).toHaveLength(3);
+    expect(names).toContain("preferences.json.corrupt.4.bak");
+    expect(names).not.toContain("preferences.json.corrupt.2.bak");
   });
 });

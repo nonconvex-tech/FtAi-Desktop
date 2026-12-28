@@ -5,6 +5,11 @@
 //!   完整的旧内容或新内容，不需要加锁。
 //! - [`with_file_lock`]：写者在操作期间持有 `<文件>.lock`（独占新建，内容是持有者的 `<pid>\n`）。锁里记的进程已经
 //!   不存在时由竞争者接管；其余情况一律等待，超时报错，不猜测锁是否还有主人。
+//! - [`load`]：读会被改写的小文件，坏掉的先留底再从空的开始，读不了的不许改写（recover.rs）。
+
+mod recover;
+
+pub use recover::{KEPT_BACKUPS, Loaded, ReadOnly, Rejected, load};
 
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
@@ -37,7 +42,9 @@ pub struct WriteOptions {
 ///
 /// 临时文件以独占新建打开：不会跟随有人预先放在临时路径上的符号链接，新文件带着 `mode` 经改名生效，
 /// 替换权限更宽的旧文件时不会有先写后改权限的窗口。Windows 上改名遇到被短暂占用的错误时有限次重试。
-/// 失败时删掉临时文件再报错。不做 fsync（同 0.12）。
+/// 失败时删掉临时文件再报错。
+///
+/// 改名之前先把内容刷到磁盘，之后再刷目录：否则断电后可能只留下改过的名字，内容是空的，新旧两份都没了。
 pub fn write_file_atomic(path: &Path, content: &[u8], options: WriteOptions) -> io::Result<()> {
     if let Some(parent) = path
         .parent()
@@ -49,8 +56,11 @@ pub fn write_file_atomic(path: &Path, content: &[u8], options: WriteOptions) -> 
     let written = (|| {
         let mut file = exclusive_create(&temp, options.mode)?;
         file.write_all(content)?;
+        file.sync_all()?;
         drop(file);
-        rename_atomic_temp(&temp, path)
+        rename_atomic_temp(&temp, path)?;
+        sync_parent(path);
+        Ok(())
     })();
     if written.is_err() {
         let _ = fs::remove_file(&temp);
@@ -158,6 +168,20 @@ fn exclusive_create(path: &Path, mode: u32) -> io::Result<fs::File> {
 fn exclusive_create(path: &Path, _mode: u32) -> io::Result<fs::File> {
     OpenOptions::new().write(true).create_new(true).open(path)
 }
+
+/// 把改名这件事刷到磁盘。此时新内容已经生效，有的文件系统不支持刷目录，失败不算写入失败。
+#[cfg(unix)]
+fn sync_parent(path: &Path) {
+    let parent = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    let _ = fs::File::open(parent).and_then(|dir| dir.sync_all());
+}
+
+/// Windows 不能刷目录；NTFS 的改名记在日志里，断电后不会只剩一半。
+#[cfg(not(unix))]
+fn sync_parent(_path: &Path) {}
 
 /// 改名覆盖目标；Windows 上被杀毒、索引等短暂占用时按 0.12 的节奏重试。
 fn rename_atomic_temp(temp: &Path, path: &Path) -> io::Result<()> {
