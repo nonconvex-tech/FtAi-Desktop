@@ -41,6 +41,7 @@ import {
   showMainWindow,
   track,
 } from "@ftai/plugin-sdk-internal/app";
+import { HOME_MARKET } from "@ftai/market-data";
 import {
   EnvironmentContext,
   useEnvironment,
@@ -61,12 +62,13 @@ import {
 } from "../lib/mini-keys.ts";
 import {
   marketBlockStatus,
-  MINI_MARKET_INDEX_SYMBOLS,
-  MINI_MARKET_INDUSTRY_SYMBOLS,
-  MINI_MARKET_THEME_SYMBOLS,
   topByChangeRate,
   type MarketBlockStatus,
 } from "../lib/market-overview.ts";
+import {
+  resolveMiniIndices,
+  type ResolvedMarketCatalog,
+} from "../lib/market-catalog.ts";
 import {
   createWatchlistFormat,
   getChangeRateClass,
@@ -80,11 +82,11 @@ import {
 import { SortHeader, sortCellClick } from "./SortHeader.tsx";
 import { sortWatchlistItems } from "../lib/watchlist-sort.ts";
 import {
-  MINI_INDEX_DEFAULT,
   replaceMiniIndex,
   searchMiniIndices,
 } from "../lib/mini-index-bar.ts";
-import { MARKET_INDEX_NAMES } from "../lib/market-index-names.ts";
+import { useMarketCatalog } from "./use-market-catalog.ts";
+import { Skeleton } from "./status.tsx";
 
 const ROW =
   "grid grid-cols-[minmax(0,1fr)_5rem_4.5rem] items-center gap-2 px-3";
@@ -539,19 +541,27 @@ function MiniQuotes({
   );
 }
 
+const EMPTY_INDEX_SYMBOLS: readonly string[] = [];
+
 /**
  * 底部的大盘指数条，只在「我的自选」标签下挂载（切走时不再登记这几只的行情）。
  * 3 只指数由用户选（runtime 的 miniIndices，存偏好）：单击一格在上方展开 {@link IndexPicker} 换掉这一格。
+ * 偏好里若存了已不在后端目录的指数（如被过滤的北交所），显示时整份换成目录默认值，不显示失效格。
  * 格子不进 Tab 循环，只用鼠标打开；面板里的键盘自己处理。
  */
 function IndexBar() {
   const messages = useMessages(),
     { t } = messages;
   const { runtime } = useEnvironment();
+  const catalog = useMarketCatalog();
   const openInMain = useOpenInMain();
-  const symbols = useRuntimeSelector((state) => state.miniIndices);
+  const stored = useRuntimeSelector((state) => state.miniIndices);
+  const symbols = useMemo(
+    () => (catalog ? resolveMiniIndices(stored, catalog) : EMPTY_INDEX_SYMBOLS),
+    [catalog, stored],
+  );
   const { formatClose, formatChangeRate } = createWatchlistFormat(messages);
-  const { infos } = useMarketQuotes(symbols);
+  const { infos } = useMarketQuotes(symbols, { market: HOME_MARKET.id });
   const [picking, setPicking] = useState<number | null>(null);
   // 面板里选中、恢复默认或 Esc 关闭后，焦点回到打开它的那一格，不掉到 body。
   // 点面板外与 Tab 关闭不还焦点：前者焦点该去用户点的地方，后者由小窗的 Tab 循环接管。
@@ -568,19 +578,28 @@ function IndexBar() {
     if (picking === null && slot !== null)
       bar.current?.querySelector<HTMLElement>(`[data-mini-index-slot="${slot}"]`)?.focus();
   }, [picking]);
+  if (!catalog) {
+    return (
+      <div className="border-t border-border-subtle px-2 py-1.5" aria-busy="true">
+        <Skeleton rows={2} />
+      </div>
+    );
+  }
   return (
     <div className="relative shrink-0">
       {picking !== null && (
         <IndexPicker
           // 面板开着时点另一格：按格子重新挂载，输入框重新取得焦点，上一格的查询词与高亮不带过来。
           key={picking}
+          catalog={catalog}
           current={symbols[picking]!}
           onPick={(symbol) => {
+            // 用清洗后的格子写回，旧偏好里的失效指数（如北交所）不会被带回来。
             runtime.setMiniIndices(replaceMiniIndex(symbols, picking, symbol));
             finish();
           }}
           onReset={() => {
-            runtime.setMiniIndices(MINI_INDEX_DEFAULT);
+            runtime.setMiniIndices(catalog.miniDefaults);
             finish();
           }}
           onClose={finish}
@@ -590,7 +609,7 @@ function IndexBar() {
         {symbols.map((symbol, slot) => {
           const info = infos[symbol];
           const rate = info?.change_rate?.toNumber() ?? null;
-          const name = info?.symbol_name ?? MARKET_INDEX_NAMES.get(symbol) ?? symbol;
+          const name = info?.symbol_name ?? catalog.indexNames.get(symbol) ?? symbol;
           return (
             <button
               key={symbol}
@@ -629,11 +648,13 @@ function IndexBar() {
  * 点面板外（含指数格以外的地方）关闭——点格子由格子自己切换，这里放过 data-mini-index-slot。
  */
 function IndexPicker({
+  catalog,
   current,
   onPick,
   onReset,
   onClose,
 }: {
+  catalog: ResolvedMarketCatalog;
   current: string;
   onPick(symbol: string): void;
   onReset(): void;
@@ -644,7 +665,7 @@ function IndexPicker({
   const id = useId();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
-  const options = useMemo(() => searchMiniIndices(query), [query]);
+  const options = useMemo(() => searchMiniIndices(query, catalog), [query, catalog]);
   const panel = useRef<HTMLDivElement>(null),
     input = useRef<HTMLInputElement>(null),
     list = useRef<HTMLDivElement>(null);
@@ -753,18 +774,13 @@ function IndexPicker({
   );
 }
 
-/** 小窗「市场行情」一次要的全部代码：只在这个标签挂载时登记，切回「我的自选」或关窗即撤销。 */
-const MINI_MARKET_SYMBOLS = [
-  ...MINI_MARKET_INDEX_SYMBOLS,
-  ...MINI_MARKET_INDUSTRY_SYMBOLS,
-  ...MINI_MARKET_THEME_SYMBOLS,
-];
+const EMPTY_MINI_MARKET_SYMBOLS: readonly string[] = [];
 const CELL =
   "flex min-w-0 flex-col items-center gap-0.5 rounded-md px-1 py-1.5 text-center tabular-nums";
 
 /**
  * 「市场行情」标签：沪深大盘、行业板块、主题指数三块，每块三列两行（参考 Wind 盯盘小窗，配色用自己的 token）。
- * 行情复用 useMarketQuotes（与市场页、底部指数条共用一路行情流）。
+ * 代码与名称都从后端目录取（旧后端回退静态目录）；行情复用 useMarketQuotes（与市场页、底部指数条共用一路行情流）。
  * 不显示板块的领涨股：上游成分股接口最多给 20 只、不能翻页，挑不出整个板块真正的领涨股。
  */
 function MiniMarket({
@@ -776,13 +792,31 @@ function MiniMarket({
 }) {
   const { t } = useMessages();
   const openInMain = useOpenInMain();
-  const { infos } = useMarketQuotes(MINI_MARKET_SYMBOLS);
-  const indices = marketBlockStatus(MINI_MARKET_INDEX_SYMBOLS, infos);
-  const industry = topByChangeRate(MINI_MARKET_INDUSTRY_SYMBOLS, infos);
-  const theme = topByChangeRate(MINI_MARKET_THEME_SYMBOLS, infos);
+  const catalog = useMarketCatalog();
+  const symbols = useMemo(
+    () =>
+      catalog
+        ? [...catalog.miniFeatured, ...catalog.miniIndustrySymbols, ...catalog.miniThemeSymbols]
+        : EMPTY_MINI_MARKET_SYMBOLS,
+    [catalog],
+  );
+  const { infos } = useMarketQuotes(symbols, { market: HOME_MARKET.id });
+  if (!catalog) {
+    return (
+      <div role="tabpanel" aria-label={t("miniWindow.market")} className="flex min-h-0 flex-1 flex-col">
+        <p className="px-3 py-6 text-center text-muted-foreground">
+          {t("miniWindow.marketLoading")}
+        </p>
+      </div>
+    );
+  }
+  const featured = catalog.miniFeatured;
+  const indices = marketBlockStatus(featured, infos);
+  const industry = topByChangeRate(catalog.miniIndustrySymbols, infos);
+  const theme = topByChangeRate(catalog.miniThemeSymbols, infos);
   // 三块的格子连成一张网格（见 gridMove）：没就绪的块不出格子，也不占位。
   const blocks = [
-    indices === "ready" ? [...MINI_MARKET_INDEX_SYMBOLS] : [],
+    indices === "ready" ? [...featured] : [],
     industry.status === "ready" ? industry.symbols : [],
     theme.status === "ready" ? theme.symbols : [],
   ];

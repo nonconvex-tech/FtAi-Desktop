@@ -215,6 +215,14 @@ describe("React 自选实例状态与资源", () => {
     await flush();
     expect(broken.runtime.getSnapshot().miniIndices).toEqual(["000001.SH", "399001.SZ", "399006.SZ"]);
     broken.runtime.dispose();
+    // 后端目录新增的指数不在本地静态名称表里，重启读回时也不能被丢掉。
+    const added = ["999999.SH", "000300.SH", "000688.SH"];
+    const fresh = setup({
+      preferences: { get: async (key: string, fallback: unknown) => (key === "miniIndices" ? added : fallback), set: vi.fn() },
+    });
+    await flush();
+    expect(fresh.runtime.getSnapshot().miniIndices).toEqual(added);
+    fresh.runtime.dispose();
   });
   it("详情 K 线的图表库默认 ECharts，从偏好读回、坏值忽略，切换后写回偏好", async () => {
     const set = vi.fn();

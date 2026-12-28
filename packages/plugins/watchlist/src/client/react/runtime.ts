@@ -34,7 +34,7 @@ import {
 import { DEFAULT_MA_INDICATORS } from "../lib/chart-selection.ts";
 import {
   MINI_INDEX_DEFAULT,
-  normalizeMiniIndices,
+  normalizeStoredMiniIndices,
 } from "../lib/mini-index-bar.ts";
 import {
   nextWatchlistSort,
@@ -1079,7 +1079,8 @@ export function createWatchlist(ports: WatchlistPorts) {
     if (miniSort && MINI_SORT_KEYS.includes(miniSort.key) && !miniSortTouched) publish({ miniSort });
   });
   void ports.preferences.get(MINI_INDICES_PREFERENCE, null).then((value) => {
-    const miniIndices = normalizeMiniIndices(value);
+    // 只做结构校验：后端目录新增的指数重启后仍保留，目录到达后由小窗按目录清洗失效项。
+    const miniIndices = normalizeStoredMiniIndices(value);
     if (miniIndices && !miniIndicesTouched) publish({ miniIndices });
   });
   void ports.preferences.get(DEPTH_MEASURE_PREFERENCE, null).then((value) => {

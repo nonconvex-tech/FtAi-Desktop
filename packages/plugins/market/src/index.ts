@@ -21,8 +21,9 @@ import type { FtaiResponse } from '@ftai/plugin-sdk-internal/host'
 import { z as zod } from 'zod'
 import { assignToGroups, groupSources } from './source-groups.ts'
 import {
-  candlesticksPath, detailPath, freshForMs, intradayPath, marketStatusPath, MAX_SYMBOL_LENGTH, parseRealtimeSources,
-  profilePath, readMarketJson, REALTIME_SOURCES_PATH, searchPath, securityListPath, securityPath,
+  candlesticksPath, detailPath, freshForMs, intradayPath, marketCatalogPath, marketIndicesPath, marketStatusPath,
+  MAX_SYMBOL_LENGTH, parseRealtimeSources, profilePath, readMarketJson, REALTIME_SOURCES_PATH, searchPath,
+  securityListPath, securityPath,
 } from './rest.ts'
 import { atPreviousClose, dropInvalidCandles, dropInvalidIntradayPoints, isValidSnapshot } from './last-valid.ts'
 import { snapshotProblem } from './snapshot.ts'
@@ -318,6 +319,41 @@ export class FtaiMarket extends TypertRemoteService {
   @Remote
   async marketStatus(market: string, signal: AbortSignal): Promise<JsonValue> {
     return this.get(marketStatusPath(market), signal)
+  }
+
+  /**
+   * 某个市场的目录：交易所、重点指数分组、行业与主题指数系列、全部指数（代码、名称、交易所）与小窗指数配置。
+   * 旧后端没有这个接口，回 404 由界面回退到本地静态目录。
+   */
+  @Remote
+  async marketCatalog(market: string, signal: AbortSignal): Promise<JsonValue> {
+    return this.get(marketCatalogPath(market), signal)
+  }
+
+  /**
+   * 某个市场的批量指数详情，字段与单个标的接口相同；不给 `symbols` 时返回该市场全部指数。
+   * 与 {@link security} 一样处理非交易时段的 `close=0` 占位快照：有效快照存备份，无效的用最近一份有效快照或按昨收补齐；
+   * 按标的代码分别存，互不影响。旧后端没有这个接口，回 404 由界面回退到逐只请求。
+   */
+  @Remote
+  async marketIndices(market: string, symbols: string[] | undefined, signal: AbortSignal): Promise<JsonValue> {
+    const value = await this.get(marketIndicesPath(market, symbols), signal)
+    if (!Array.isArray(value)) return value
+    return value.map((item) => this.normalizeSnapshot(item))
+  }
+
+  /** 把一份带 `close=0` 占位快照的行情换成最近一份有效快照或按昨收显示；按 `symbol` 字段记账。 */
+  private normalizeSnapshot(value: JsonValue): JsonValue {
+    const symbol = typeof value === 'object' && value !== null && !Array.isArray(value) && typeof value.symbol === 'string'
+      ? value.symbol
+      : undefined
+    if (isValidSnapshot(value)) {
+      if (symbol !== undefined) this.lastValid.set(symbol, value)
+      return value
+    }
+    // null 是「没有这个标的」，不是占位数据，不碰备份
+    if (value === null) return value
+    return (symbol === undefined ? undefined : this.lastValid.get(symbol)) ?? atPreviousClose(value)
   }
 
   /**

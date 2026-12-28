@@ -17,6 +17,7 @@ import {
   type MarketSyncKind,
 } from "../lib/market-sync-status.ts";
 import { isSignedInAccount, type Environment } from "./context.tsx";
+import { marketCatalogOwner } from "../lib/market-catalog.ts";
 import { HOME_MARKET } from "@ftai/market-data";
 import { listMarketStatus } from "./runtime.ts";
 import { shallowEqual, useStoreSelector } from "./store-selector.ts";
@@ -204,7 +205,18 @@ export function MarketSyncStatus({ env }: { env: Environment }) {
               size="sm"
               className="shrink-0"
               disabled={!state.connected || state.refreshing}
-              onClick={() => void env.runtime.refresh()}
+              onClick={() => {
+                const snapshot = env.runtime.getSnapshot();
+                env.marketCatalog.revalidate(
+                  marketCatalogOwner(
+                    snapshot.connected,
+                    snapshot.account,
+                    snapshot.generation,
+                  ),
+                  true,
+                );
+                void env.runtime.refresh();
+              }}
             >
               {state.refreshing ? <Spinner /> : <IconRefresh aria-hidden="true" />}
               {t("syncStatus.refresh")}
