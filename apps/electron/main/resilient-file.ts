@@ -6,7 +6,9 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { IpcError } from "@shared/ipc/result";
+import { classifiedError } from "@shared/errors";
+import type { IpcError } from "@shared/ipc/result";
+import { atBoundary } from "./failure-boundary.js";
 
 /** 每个文件留几份坏掉的原件。 */
 const KEPT_BACKUPS = 3;
@@ -22,7 +24,7 @@ export function loadResilient<T>(filePath: string, parse: (text: string) => T): 
   const readOnly = (cause: unknown): LoadedFile<T> => {
     const message = `${filePath} cannot be read, so it is left untouched: ${cause instanceof Error ? cause.message : String(cause)}`;
     console.error("[ResilientFile]", message);
-    return { state: "read-only", error: new IpcError("storage/read_only", { message }) };
+    return { state: "read-only", error: classifiedError("storage/read_only", "storage", ["retry", "export_diagnostics"], { message, cause }) };
   };
 
   let text: string;
@@ -42,7 +44,10 @@ export function loadResilient<T>(filePath: string, parse: (text: string) => T): 
       return isMissing(error) ? { state: "missing" } : readOnly(error);
     }
     // 只带错误类型：JSON 的报错会引用文件内容
-    console.error("[ResilientFile]", `${filePath} is damaged (${damage instanceof Error ? damage.name : "unknown"}); it was kept as ${backup} and starts over empty`);
+    const message = `${filePath} is damaged (${damage instanceof Error ? damage.name : "unknown"}); it was kept as ${backup} and starts over empty`;
+    console.error("[ResilientFile]", message);
+    // 用户无感地恢复了，没有别的出口会报这件事
+    atBoundary("resilient-file", classifiedError("storage/corrupt", "storage", [], { message }));
     dropOldBackups(filePath);
     return { state: "recovered", backup };
   }

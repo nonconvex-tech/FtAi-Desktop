@@ -1382,6 +1382,7 @@ dependencies = [
  "getrandom 0.3.4",
  "parking_lot",
  "reqwest 0.12.28",
+ "rustls",
  "serde",
  "serde_json",
  "tempfile",
@@ -2027,13 +2028,17 @@ name = "ftai-remote"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "ftai-atomic-write",
  "ftai-framework",
  "futures",
+ "getrandom 0.3.4",
  "parking_lot",
+ "regex",
  "serde",
  "serde_json",
  "tokio",
  "tracing",
+ "ts-rs",
 ]
 
 [[package]]

@@ -2,6 +2,7 @@
 // 升级 @sentry/electron 时要同步这个直接依赖，否则两边的 SDK 类型会对不上。
 import { makeFetchTransport } from "@sentry/browser";
 import { captureException, getClient, init, setUser } from "@sentry/electron/renderer";
+import { redactEvent } from "@shared/errors";
 import { appIpc } from "@shared/ipc/app";
 import { call, hasDesktopBridge } from "@/lib/ipc";
 import { setExceptionReporter } from "@/lib/logger";
@@ -48,6 +49,8 @@ export function initRendererSentry(): () => void {
     release: `ftai-desktop@${__APP_VERSION__}`,
     environment: import.meta.env.PROD ? "production" : "development",
     transport: makeFetchTransport,
+    // 离开本机前最后一道：说明与报错里可能带着用户目录、网址参数和令牌
+    beforeSend: redactEvent,
     // window error 与 unhandledrejection 统一由 logger 转发，这里关掉默认全局监听避免重复上报。
     integrations: (defaults) =>
       defaults.filter((integration) => integration.name !== "GlobalHandlers"),

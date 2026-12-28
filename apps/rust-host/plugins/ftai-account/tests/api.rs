@@ -17,6 +17,7 @@ use ftai_plugin_ftai_account::types::{
     CreditDirection, CreditOverviewQuery, CreditRecordsQuery, CreditSource, FtaiCompany,
     FtaiSession, FtaiUser,
 };
+use ftai_remote::ErrorCategory;
 use serde_json::{Map, Value, json};
 
 fn user(id: &str) -> FtaiUser {
@@ -110,13 +111,13 @@ mod account_api {
         });
         let error = api.current_user("t").await.unwrap_err();
         assert_eq!(error.code, "ftai-account/rejected");
-        assert_eq!(error.details, Some(json!({ "message": "服务繁忙" })));
+        assert_eq!(error.category(), Some(ErrorCategory::Server));
+        assert_eq!(error.details.unwrap()["message"], "服务繁忙");
 
         let dead = AccountApi::new(dead_url().await, Clients::direct());
-        assert_eq!(
-            dead.current_user("t").await.unwrap_err().code,
-            "ftai-account/unreachable"
-        );
+        let error = dead.current_user("t").await.unwrap_err();
+        assert_eq!(error.code, "ftai-account/unreachable");
+        assert_eq!(error.category(), Some(ErrorCategory::Offline));
     }
 
     #[tokio::test]
@@ -341,7 +342,8 @@ mod ftai_api {
         server.respond(|_| Reply::json(500, json!({ "msg": "busy" })));
         let error = api.quota("token").await.unwrap_err();
         assert_eq!(error.code, "ftai-account/rejected");
-        assert_eq!(error.details, Some(json!({ "message": "busy" })));
+        assert_eq!(error.category(), Some(ErrorCategory::Server));
+        assert_eq!(error.details.unwrap()["message"], "busy");
     }
 
     #[tokio::test]
@@ -522,7 +524,8 @@ mod ftai_api {
         });
         let error = api.web_search("token", "q", None).await.unwrap_err();
         assert_eq!(error.code, "ftai-account/rejected");
-        assert_eq!(error.details, Some(json!({ "message": "quota exceeded" })));
+        assert_eq!(error.category(), Some(ErrorCategory::Server));
+        assert_eq!(error.details.unwrap()["message"], "quota exceeded");
     }
 
     #[tokio::test]

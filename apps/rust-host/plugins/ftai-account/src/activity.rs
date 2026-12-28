@@ -2,7 +2,7 @@
 //! 界面只能报告两种主动操作；登录状态、日期和发行版均由宿主确定。
 
 use chrono::{DateTime, Datelike, TimeDelta, Utc};
-use ftai_remote::RemoteError;
+use ftai_remote::{ErrorCategory, RemoteError, UserAction};
 use ftai_storage::{Domain, DomainSpec, storages_dir};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -171,6 +171,7 @@ impl Activity {
                     "ftai-account/activity-storage",
                     "could not read activity preference",
                 )
+                .classified(ErrorCategory::Storage, &[UserAction::Retry])
             })
     }
 
@@ -180,6 +181,7 @@ impl Activity {
                 "ftai-account/activity-storage",
                 "could not save activity preference",
             )
+            .classified(ErrorCategory::Storage, &[UserAction::Retry])
         };
         let store = self.store.as_ref().ok_or_else(failed)?.lock();
         let previous = store.global().map_err(|_| failed())?.enabled;

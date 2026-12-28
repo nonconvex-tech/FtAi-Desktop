@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use ftai_remote::RemoteError;
+use ftai_remote::{ErrorCategory, RemoteError, UserAction};
 use serde_json::{Value, json};
 
 /// 请求超时，与旧版本一致。
@@ -46,15 +46,56 @@ pub fn login_headers(token: &str) -> Vec<(&'static str, String)> {
 }
 
 pub fn signed_out() -> RemoteError {
-    RemoteError::new("ftai-account/signed-out", "login token rejected").with_details(json!({}))
+    RemoteError::new("ftai-account/signed-out", "login token rejected")
+        .classified(ErrorCategory::AuthRejected, &[UserAction::SignIn])
 }
 
+/// 没拿到应答，也没有更具体的原因。有 HTTP 客户端给的错误时用 [`failed_request`]。
 pub fn unreachable(origin: &str) -> RemoteError {
     RemoteError::new(
         "ftai-account/unreachable",
         format!("request to {origin} failed"),
     )
-    .with_details(json!({}))
+    .classified(ErrorCategory::Unknown, &[UserAction::Retry])
+}
+
+/// 请求没有完成。错误码都是 `unreachable`，类别按真实原因分：断网、超时，还是证书没通过系统的检查。
+pub fn failed_request(origin: &str, error: &reqwest::Error) -> RemoteError {
+    let category = if is_untrusted_certificate(error) {
+        ErrorCategory::TlsUntrusted
+    } else if error.is_timeout() {
+        ErrorCategory::Timeout
+    } else if error.is_connect() {
+        ErrorCategory::Offline
+    } else {
+        ErrorCategory::Unknown
+    };
+    let mut causes = Vec::new();
+    let mut source: Option<&dyn std::error::Error> = Some(error);
+    while let Some(error) = source {
+        causes.push(error.to_string());
+        source = error.source();
+    }
+    unreachable(origin)
+        .classified(category, &[UserAction::Retry])
+        .caused_by(causes.join(": "))
+}
+
+/// TLS 握手的错误包在 `io::Error` 里，`source()` 会越过它，要另取。
+fn is_untrusted_certificate(error: &reqwest::Error) -> bool {
+    let mut source = std::error::Error::source(error);
+    while let Some(error) = source {
+        let inner = error
+            .downcast_ref::<std::io::Error>()
+            .and_then(std::io::Error::get_ref)
+            .and_then(|inner| inner.downcast_ref::<rustls::Error>())
+            .or_else(|| error.downcast_ref::<rustls::Error>());
+        if matches!(inner, Some(rustls::Error::InvalidCertificate(_))) {
+            return true;
+        }
+        source = error.source();
+    }
+    false
 }
 
 /// 设备登录带的添加登记账号服务不认：没登记过、过期了，或已经被别的设备用掉。
@@ -63,20 +104,29 @@ pub fn device_enrollment_invalid() -> RemoteError {
         "ftai-account/device-enrollment-invalid",
         "device enrollment is unknown, expired or already used",
     )
-    .with_details(json!({}))
+    .classified(ErrorCategory::Server, &[UserAction::Retry])
 }
 
 pub fn rejected(summary: impl Into<String>, message: String) -> RemoteError {
-    RemoteError::new("ftai-account/rejected", summary).with_details(json!({ "message": message }))
+    RemoteError::new("ftai-account/rejected", summary)
+        .with_details(json!({ "message": message }))
+        .classified(
+            ErrorCategory::Server,
+            &[UserAction::Retry, UserAction::SendFeedback],
+        )
 }
 
 /// 调用方给的请求本身不对（如 multipart 字段的媒体类型），没有发出去。
 pub fn invalid_request(summary: impl Into<String>) -> RemoteError {
-    RemoteError::new("ftai-account/invalid-request", summary).with_details(json!({}))
+    RemoteError::new("ftai-account/invalid-request", summary)
+        .classified(ErrorCategory::Engine, &[UserAction::SendFeedback])
 }
 
 pub fn invalid_response(summary: impl Into<String>) -> RemoteError {
-    RemoteError::new("ftai-account/invalid-response", summary).with_details(json!({}))
+    RemoteError::new("ftai-account/invalid-response", summary).classified(
+        ErrorCategory::Server,
+        &[UserAction::Retry, UserAction::SendFeedback],
+    )
 }
 
 /// 从错误响应里取服务端给出的原因；取不到时为空串。
@@ -119,7 +169,7 @@ pub fn unwrap(payload: Value) -> Result<Value, RemoteError> {
     Ok(record["data"].clone())
 }
 
-/// 发请求；网络错误与超时统一为 `unreachable`。
+/// 发请求；网络错误与超时的错误码都是 `unreachable`，类别按原因分。
 pub async fn send(
     request: reqwest::RequestBuilder,
     origin: &str,
@@ -129,21 +179,25 @@ pub async fn send(
         .timeout(timeout)
         .send()
         .await
-        .map_err(|_| unreachable(origin))
+        .map_err(|error| failed_request(origin, &error))
 }
 
 /// 读 JSON 响应，不拆信封。空响应为 null；非 2xx 按服务端拒绝处理，带上它给出的原因；网关页等非 JSON 内容按响应无效处理。
 pub async fn read_body(response: reqwest::Response) -> Result<Value, RemoteError> {
     let status = response.status();
     let origin = response.url().origin().ascii_serialization();
-    let text = response.text().await.map_err(|_| unreachable(&origin))?;
+    let text = response
+        .text()
+        .await
+        .map_err(|error| failed_request(&origin, &error))?;
     let payload = if text.is_empty() {
         Value::Null
     } else {
         match serde_json::from_str(&text) {
             Ok(payload) => payload,
             Err(_) if !status.is_success() => {
-                return Err(rejected(format!("HTTP {}", status.as_u16()), String::new()));
+                return Err(rejected(format!("HTTP {}", status.as_u16()), String::new())
+                    .http_status(status.as_u16()));
             }
             Err(_) => return Err(invalid_response("response is not JSON")),
         }
@@ -152,7 +206,8 @@ pub async fn read_body(response: reqwest::Response) -> Result<Value, RemoteError
         return Err(rejected(
             format!("HTTP {}", status.as_u16()),
             server_message(&payload),
-        ));
+        )
+        .http_status(status.as_u16()));
     }
     Ok(payload)
 }

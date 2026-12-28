@@ -1,0 +1,14 @@
+[
+  { "text": "open /Users/alice/Library/a.json: denied", "redacted": "open ~/Library/a.json: denied" },
+  { "text": "open /home/alice/.ftai/a.json", "redacted": "open ~/.ftai/a.json" },
+  { "text": "open C:\\Users\\Alice Smith\\AppData\\a.json", "redacted": "open ~\\AppData\\a.json" },
+  { "text": "GET https://bob:pw@example.com/v1/me?token=abc&x=1#frag failed", "redacted": "GET https://example.com/v1/me failed" },
+  { "text": "wss://example.com/relay?ticket=abc closed", "redacted": "wss://example.com/relay closed" },
+  { "text": "sent to alice.smith+1@mail.example.com", "redacted": "sent to [email]" },
+  { "text": "authorization: Bearer abc.def", "redacted": "authorization: [redacted]" },
+  { "text": "used bearer abc.def twice", "redacted": "used Bearer [redacted] twice" },
+  { "text": "{\"access_token\":\"abc\",\"expires_in\":60}", "redacted": "{\"access_token\":\"[redacted]\",\"expires_in\":60}" },
+  { "text": "key sk-abcdef123456 refused", "redacted": "key [redacted] refused" },
+  { "text": "jwt eyJhbGciOi.eyJzdWIi.c2ln expired", "redacted": "jwt [redacted] expired" },
+  { "text": "@acme/plugin@1.2.0 exited with 0xC0000142", "redacted": "@acme/plugin@1.2.0 exited with 0xC0000142" }
+]

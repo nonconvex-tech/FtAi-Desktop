@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use ts_rs::TS;
 
-use ftai_remote::RemoteError;
+use ftai_remote::{ErrorCategory, RemoteError};
 
 use crate::types::{FtaiSession, ModelsFailureCode};
 
@@ -177,7 +177,8 @@ pub trait AccountExtension: Send + Sync {
             Err(RemoteError::new(
                 "ftai-account/unsupported",
                 "no credential extension is registered",
-            ))
+            )
+            .classified(ErrorCategory::Incompatible, &[]))
         })
     }
 

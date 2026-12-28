@@ -8,8 +8,8 @@ use ftai_remote::RemoteError;
 use serde_json::{Value, json};
 
 use crate::http::{
-    Clients, REQUEST_TIMEOUT, device_enrollment_invalid, invalid_response, read_body, read_json,
-    rejected, send, signed_out, unreachable,
+    Clients, REQUEST_TIMEOUT, device_enrollment_invalid, failed_request, invalid_response,
+    read_body, read_json, rejected, send, signed_out,
 };
 use crate::types::{
     DeviceEnrollment, DeviceEnrollmentStatus, EnrolledDevice, FtaiCompany, FtaiUser,
@@ -303,7 +303,7 @@ impl AccountApi {
         let text = response
             .text()
             .await
-            .map_err(|_| unreachable(&self.base_url))?;
+            .map_err(|error| failed_request(&self.base_url, &error))?;
         let payload: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
         if !status.is_success() {
             // 失败照 RFC 6749 §5.2：`{ error, error_description }`
@@ -311,10 +311,10 @@ impl AccountApi {
             if error == "invalid_grant" {
                 return Ok(None);
             }
-            return Err(rejected(
-                format!("HTTP {}", status.as_u16()),
-                error.to_owned(),
-            ));
+            return Err(
+                rejected(format!("HTTP {}", status.as_u16()), error.to_owned())
+                    .http_status(status.as_u16()),
+            );
         }
         let token = payload["access_token"]
             .as_str()

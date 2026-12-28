@@ -10,6 +10,8 @@ import {
 } from "@shared/ipc/updater";
 import { emit } from "../ipc/handle";
 import { appendMainProcessLog } from "../ipc/logger.ipc";
+import { atBoundary } from "../failure-boundary.js";
+import { updaterFailure } from "./updater-failure";
 import { fetchUpdateDecision, type UpdateDecision } from "./update-policy";
 import {
   autoUpdater as defaultAutoUpdater,
@@ -267,6 +269,8 @@ export class UpdaterManager {
       this.currentStatus = !failedWhileQuittingForUpdate && this.downloadedVersion ? "downloaded" : "error";
       const message = error?.message || String(error);
       this.lastErrorMessage = message;
+      const failure = updaterFailure(error);
+      const category = atBoundary("updater", failure)?.category ?? "unknown";
       console.error("[UpdaterManager] 更新流程异常:", message);
       this.log(
         "error",
@@ -279,6 +283,8 @@ export class UpdaterManager {
       this.broadcast({
         type: "error",
         message,
+        category,
+        code: failure.code,
       });
       this.onStateChange?.();
     });
@@ -458,7 +464,7 @@ export class UpdaterManager {
           action: this.currentAction(),
         };
       }
-      throw error;
+      throw updaterFailure(error);
     }
   }
 
@@ -466,7 +472,11 @@ export class UpdaterManager {
    * 触发新版本下载
    */
   public async downloadUpdate(): Promise<string[]> {
-    return await this.autoUpdater.downloadUpdate();
+    try {
+      return await this.autoUpdater.downloadUpdate();
+    } catch (error) {
+      throw updaterFailure(error);
+    }
   }
 
   /**
