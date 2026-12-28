@@ -44,7 +44,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 use std::task::Poll;
 
 use base64::Engine as _;
@@ -66,6 +66,7 @@ use ftai_plugin_sessions::FTAI_SESSIONS;
 use ftai_remote::{REMOTE, RemoteError};
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tokio::sync::{mpsc, oneshot};
@@ -377,7 +378,7 @@ fn session_grants(events: &[Value], kind: Kind) -> Vec<String> {
 impl FtaiBrowser {
     /// 交给界面、还没交回的那次调用。
     fn pending_exec(&self, call_id: &str) -> Option<ToolExecution> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         state
             .pending
             .get(call_id)
@@ -387,7 +388,6 @@ impl FtaiBrowser {
     fn permissions(&self) -> Arc<BrowserPermissions> {
         self.permissions
             .lock()
-            .unwrap()
             .clone()
             .expect("permissions are set up with the service")
     }
@@ -452,7 +452,7 @@ impl FtaiBrowser {
         let turn = current_turn(&events_of(&self.engine, &session_id));
         let (settle, outcome) = oneshot::channel();
         {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             let Some(executor) = state.executors.last_mut() else {
                 return unavailable();
             };
@@ -490,7 +490,7 @@ impl FtaiBrowser {
 
     /// 结束一次调用：从登记里移走，返回它所在的流。
     fn finish(&self, call_id: &str) -> Option<Pending> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         state.card_grants.remove(call_id);
         let pending = state.pending.remove(call_id)?;
         if let Some(executor) = state
@@ -705,7 +705,7 @@ impl FtaiBrowser {
             || events_of(&self.engine, agent)
                 .iter()
                 .any(|event| event["type"] == "subagent/descriptor");
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         if let Some(scope) = state.hidden.remove(agent) {
             scope.dispose();
         }
@@ -725,7 +725,7 @@ impl FtaiBrowser {
     /// 一轮结束：本轮的权限记忆作废；用过浏览器的这一轮推一帧轮末，带上这一轮是不是正常做完。
     fn turn_ended(&self, session_id: &str, turn: u64, completed: bool) {
         self.permissions().end_turn(session_id);
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         if state.used_turns.get(session_id) != Some(&turn) {
             return;
         }
@@ -744,7 +744,7 @@ impl FtaiBrowser {
         let (frames, receiver) = mpsc::unbounded_channel();
         let _ = frames.send(BrowserServeFrame::Ready);
         let id = self.next_executor.fetch_add(1, Ordering::Relaxed);
-        self.state.lock().unwrap().executors.push(Executor {
+        self.state.lock().executors.push(Executor {
             id,
             frames,
             calls: HashSet::new(),
@@ -759,7 +759,7 @@ impl FtaiBrowser {
     /// 流断开：撤下这条流，它上面还没交回的调用按浏览器不可用结束。
     fn executor_closed(&self, id: u64) {
         let calls: Vec<String> = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             let Some(index) = state
                 .executors
                 .iter()
@@ -790,7 +790,7 @@ impl FtaiBrowser {
         ask: BrowserPermissionAsk,
     ) -> PermissionResult {
         let call = {
-            let state = self.state.lock().unwrap();
+            let state = self.state.lock();
             state.pending.get(call_id).map(|pending| PermissionCall {
                 session_id: pending.session_id.clone(),
                 turn: pending.turn,
@@ -805,7 +805,7 @@ impl FtaiBrowser {
 
     /// 卡上选的授权范围，在应答这张卡的审批之前交来。
     fn choose_grant(&self, call_id: &str, grant: BrowserPermissionGrant) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         if !state.pending.contains_key(call_id) {
             return;
         }
@@ -835,7 +835,7 @@ impl Drop for CancelOnDrop {
             return;
         };
         if let Some(pending) = service.finish(&self.call_id) {
-            let state = service.state.lock().unwrap();
+            let state = service.state.lock();
             if let Some(executor) = state
                 .executors
                 .iter()
@@ -1042,12 +1042,7 @@ impl PermissionDeps for Deps {
                 .map(|decision| decision.outcome);
             match outcome {
                 Ok(Outcome::AllowedOnce) => {
-                    let grant = service
-                        .state
-                        .lock()
-                        .unwrap()
-                        .card_grants
-                        .remove(&call.call_id);
+                    let grant = service.state.lock().card_grants.remove(&call.call_id);
                     CardAnswer::Accept(grant.unwrap_or(BrowserPermissionGrant::Once))
                 }
                 Ok(Outcome::Cancelled) => CardAnswer::Cancel,
@@ -1151,7 +1146,7 @@ pub fn plugin() -> PluginSpec {
             next_executor: AtomicU64::new(1),
             state: Mutex::default(),
         });
-        *service.permissions.lock().unwrap() = Some(BrowserPermissions::new(Arc::new(Deps {
+        *service.permissions.lock() = Some(BrowserPermissions::new(Arc::new(Deps {
             service: Arc::downgrade(&service),
         })));
 
@@ -1204,7 +1199,7 @@ pub fn plugin() -> PluginSpec {
 
         let releasing = service.clone();
         ctx.effect(move || {
-            for (_, scope) in releasing.state.lock().unwrap().hidden.drain() {
+            for (_, scope) in releasing.state.lock().hidden.drain() {
                 scope.dispose();
             }
         });

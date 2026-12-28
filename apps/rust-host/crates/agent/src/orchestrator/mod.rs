@@ -16,12 +16,13 @@ pub mod protocol;
 mod tools;
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 
 use ftai_ext::{PreStep, PreStepDecision, PreStepPoint, ToolExecution, ToolFilter};
 use ftai_framework::{Context, PluginSpec, ServiceKey};
 use ftai_session::Event;
 use futures::FutureExt;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -176,7 +177,7 @@ pub(crate) fn execution_stopped(session: &LiveSession) {
     // 先看队列再锁会话状态：读队列也要这把锁
     let steered = !session.inbox().next_step.is_empty();
     let report = {
-        let state = session.state.lock().unwrap();
+        let state = session.state.lock();
         let executing = pair(&state.events).is_some() && phase(&state.events) == Phase::Executing;
         (executing && !steered).then(|| last_words(&state.events))
     };
@@ -315,7 +316,7 @@ impl Orchestrator {
     /// 按日志里的选择对齐这个会话的组合：开着就套上，关了就撤掉。
     pub(crate) fn sync(&self, session: &str, events: &[Event]) {
         let enabled = pair(events).is_some();
-        let mut bound = self.bound.lock().unwrap();
+        let mut bound = self.bound.lock();
         match (enabled, bound.contains_key(session)) {
             (true, false) => {
                 if let Some(composition) = self.compose(session) {
@@ -328,7 +329,7 @@ impl Orchestrator {
     }
 
     fn unbind(&self, session: &str) {
-        self.release(&mut self.bound.lock().unwrap(), session);
+        self.release(&mut self.bound.lock(), session);
     }
 
     fn release(&self, bound: &mut HashMap<String, Context>, session: &str) {
@@ -376,7 +377,7 @@ impl Orchestrator {
                 let reason = weak
                     .upgrade()
                     .and_then(|engine| engine.live(&exec.agent.id))
-                    .and_then(|session| refusal(&session.state.lock().unwrap().events, &exec.name));
+                    .and_then(|session| refusal(&session.state.lock().events, &exec.name));
                 async move { Ok(reason) }.boxed()
             }),
             false,
@@ -433,7 +434,7 @@ impl Engine {
         pair: Option<&Pair>,
     ) -> anyhow::Result<bool> {
         // 没有变化时什么都不做，也不为此打开写句柄
-        let events = session.state.lock().unwrap().events.clone();
+        let events = session.state.lock().events.clone();
         if self::pair(&events).as_ref() == pair {
             return Ok(false);
         }
@@ -465,7 +466,7 @@ impl Engine {
         let mut event = Event::new(SELECTION_EVENT, json!({ "pair": pair }));
         event.ignorable = true;
         session.record_one(event)?;
-        let events = session.state.lock().unwrap().events.clone();
+        let events = session.state.lock().events.clone();
         loaded(self, &session.id, &events);
         Ok(true)
     }
@@ -485,7 +486,7 @@ pub fn plugin() -> PluginSpec {
         ctx.provide(ORCHESTRATOR, orchestrator.clone())?;
         // 这个插件起来之前就读进内存的会话补上
         for session in engine.live_sessions() {
-            let events = session.state.lock().unwrap().events.clone();
+            let events = session.state.lock().events.clone();
             orchestrator.sync(&session.id, &events);
         }
         let released = orchestrator.clone();
@@ -499,7 +500,7 @@ pub fn plugin() -> PluginSpec {
             let added = weak
                 .upgrade()
                 .and_then(|engine| engine.live(&input.agent.id))
-                .map(|session| step_messages(&session.state.lock().unwrap().events, &input))
+                .map(|session| step_messages(&session.state.lock().events, &input))
                 .unwrap_or_default();
             async move {
                 match next.run(input).await {

@@ -12,6 +12,7 @@ ftai-framework = { path = "../framework" }
 ftai-remote = { path = "../remote" }
 ftai-session = { path = "../session" }
 futures.workspace = true
+parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

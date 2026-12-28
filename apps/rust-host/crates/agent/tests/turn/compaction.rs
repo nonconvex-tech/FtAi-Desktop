@@ -70,7 +70,7 @@ async fn pressure_never_prunes_new_tool_result_before_model_reads_it() {
         "pressure path must not prune tool results"
     );
     // 紧接 tool/result 的主请求必须完整看到 MIDDLE_SECRET_42（未被裁掉中段）
-    let requests = gateway.requests.lock().unwrap();
+    let requests = gateway.requests.lock();
     let final_req = requests.last().unwrap()["messages"].to_string();
     assert!(
         final_req.contains("MIDDLE_SECRET_42"),
@@ -125,7 +125,7 @@ async fn manual_compact_passes_custom_focus_and_retains_last_two_human_turns() {
     let events = session.events_json();
     let cmd_run = find(&events, "command/run");
     assert_eq!(cmd_run["data"]["args"], focus);
-    let summary_req = gateway.requests.lock().unwrap()[3]["messages"].to_string();
+    let summary_req = gateway.requests.lock()[3]["messages"].to_string();
     assert!(summary_req.contains(focus));
 
     // 续跑一轮：验证模型收到摘要 + 最近两轮用户原话（不带 Turn 1）
@@ -135,7 +135,7 @@ async fn manual_compact_passes_custom_focus_and_retains_last_two_human_turns() {
         .unwrap();
     follow_until_idle(&mut follow).await;
 
-    let resumed = gateway.requests.lock().unwrap().last().unwrap()["messages"].to_string();
+    let resumed = gateway.requests.lock().last().unwrap()["messages"].to_string();
     assert!(resumed.contains("minimal-summary"));
     assert!(resumed.contains("TURN2_KEEP_RULE"));
     assert!(resumed.contains("TURN3_KEEP_RULE"));
@@ -229,7 +229,7 @@ async fn overflow_restores_workspace_instructions_on_same_step_retry() {
         .unwrap();
     follow_until_idle(&mut follow).await;
 
-    let retry_req = gateway.requests.lock().unwrap().last().unwrap()["messages"].to_string();
+    let retry_req = gateway.requests.lock().last().unwrap()["messages"].to_string();
     assert!(retry_req.contains("overflow-summary"));
     assert!(
         retry_req.contains("WORKSPACE_RULE_ALPHA"),
@@ -364,7 +364,7 @@ async fn summary_overflow_shrinks_range_once_and_succeeds() {
 
     let outcome = compaction::compact_now(&engine, id).await.unwrap();
     assert_eq!(outcome.kind, "success", "{}", outcome.text);
-    let requests = gateway.requests.lock().unwrap();
+    let requests = gateway.requests.lock();
     let first_summary_len = requests[3]["messages"].to_string().len();
     let second_summary_len = requests[4]["messages"].to_string().len();
     assert!(

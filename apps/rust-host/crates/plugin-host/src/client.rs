@@ -9,11 +9,12 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use ftai_framework::ServiceKey;
 use ftai_plugin_packages::{ClientHalf, client_half};
+use parking_lot::Mutex;
 use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -243,11 +244,11 @@ impl ClientPlugins {
     /// 产物的 revision：文件状态没变时用上次算的，变了才重读。
     fn revision_of(&self, entry: &Path) -> String {
         let Ok(metadata) = std::fs::metadata(entry) else {
-            self.stamps.lock().unwrap().remove(entry);
+            self.stamps.lock().remove(entry);
             return MISSING.to_owned();
         };
         let stamp = (metadata.modified().ok(), metadata.len());
-        if let Some((known, rev)) = self.stamps.lock().unwrap().get(entry)
+        if let Some((known, rev)) = self.stamps.lock().get(entry)
             && *known == stamp
         {
             return rev.clone();
@@ -258,7 +259,6 @@ impl ClientPlugins {
         };
         self.stamps
             .lock()
-            .unwrap()
             .insert(entry.to_path_buf(), (stamp, rev.clone()));
         rev
     }

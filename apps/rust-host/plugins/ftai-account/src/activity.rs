@@ -1,13 +1,12 @@
 //! 桌面端可选活跃统计。只有本机同意后才生成月标识，不使用账号、更新器或远控标识。
 //! 界面只能报告两种主动操作；登录状态、日期和发行版均由宿主确定。
 
-use std::path::Path;
-use std::sync::Mutex;
-
 use chrono::{DateTime, Datelike, TimeDelta, Utc};
 use ftai_remote::RemoteError;
 use ftai_storage::{Domain, DomainSpec, storages_dir};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 use tokio::sync::watch;
 
 use crate::{FtaiAccount, ftai_api::FtaiApi, node_platform, random_id};
@@ -159,7 +158,7 @@ impl Activity {
     pub fn enabled(&self) -> Result<Option<bool>, RemoteError> {
         self.store
             .as_ref()
-            .and_then(|s| s.lock().ok()?.global().ok())
+            .and_then(|s| s.lock().global().ok())
             .map(|p| {
                 if self.edition.is_some() {
                     p.enabled
@@ -182,12 +181,7 @@ impl Activity {
                 "could not save activity preference",
             )
         };
-        let store = self
-            .store
-            .as_ref()
-            .ok_or_else(failed)?
-            .lock()
-            .map_err(|_| failed())?;
+        let store = self.store.as_ref().ok_or_else(failed)?.lock();
         let previous = store.global().map_err(|_| failed())?.enabled;
         // 多个窗口同时询问时只接受第一次决定。迟到的同意不能推翻设置页或其他窗口的拒绝。
         if first_choice && let Some(choice) = previous {
@@ -226,7 +220,7 @@ impl Activity {
         let _serial = self.sending.lock().await;
         let date = date_at(Utc::now());
         let mut pref = {
-            let store = storage.lock().unwrap();
+            let store = storage.lock();
             let Ok(mut pref) = store.global() else {
                 return false;
             };
@@ -265,7 +259,7 @@ impl Activity {
         if !sent {
             return false;
         }
-        let store = storage.lock().unwrap();
+        let store = storage.lock();
         !changes.has_changed().unwrap_or(true) && store.set_global(&pref).is_ok()
     }
 }
@@ -276,7 +270,7 @@ impl FtaiAccount {
         let changes = self.activity.changed.subscribe();
         if self.activity.edition.is_none()
             || !matches!(self.activity.enabled(), Ok(Some(true)))
-            || self.state.lock().unwrap().session.is_none()
+            || self.state.lock().session.is_none()
         {
             return;
         }
@@ -297,7 +291,7 @@ impl FtaiAccount {
         };
         self.restored().await;
         let logged_in = {
-            let state = self.state.lock().unwrap();
+            let state = self.state.lock();
             // 保存的登录暂时校验失败不等于主动免登录。
             if state.unverified.is_some() {
                 return false;
@@ -453,7 +447,6 @@ mod tests {
                 .as_ref()
                 .unwrap()
                 .lock()
-                .unwrap()
                 .global()
                 .unwrap()
                 .month

@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 
 use anyhow::Context as _;
 use ftai_ext::{
@@ -23,6 +23,7 @@ use ftai_remote::RemoteError;
 use ftai_session::{Event, Header};
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::watch;
@@ -149,7 +150,7 @@ impl Presets {
 
     /// 名册：内置的在最前，其余按 `order`（没给的在后）、id。
     pub fn roster(&self) -> AgentPresetRoster {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         let default_id = Presets::default_of(&state);
         let mut registered: Vec<&Registered> = state.definitions.values().collect();
         registered.sort_by(|a, b| {
@@ -187,7 +188,7 @@ impl Presets {
 
     /// 新会话的预设：给了的要在名册里，不给时用默认的。
     pub(crate) fn for_new_session(&self, requested: Option<&str>) -> Result<String, RemoteError> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         match requested {
             Some(preset) if Presets::available(&state, preset) => Ok(preset.to_owned()),
             Some(preset) => Err(not_found(preset, Presets::ids(&state))),
@@ -198,7 +199,7 @@ impl Presets {
     /// 用户改默认预设（设置页）：要在名册里。写进 `agent-presets.json`。
     pub fn set_default(&self, preset: &str) -> Result<(), RemoteError> {
         {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             if !Presets::available(&state, preset) {
                 return Err(not_found(preset, Presets::ids(&state)));
             }
@@ -220,7 +221,7 @@ impl Presets {
 
     /// 这个会话此刻的预设；不在内存里时为 None（插件进程的过滤只问内存里的会话：注册只在它们身上生效）。
     pub fn preset_of(&self, session: &str) -> Option<String> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         state
             .sessions
             .get(session)
@@ -229,7 +230,7 @@ impl Presets {
 
     /// 这个会话在不在这个预设里（插件在预设上的注册据此只对这些会话生效）。
     pub fn admits(&self, preset: &str, session: &str) -> bool {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         state
             .sessions
             .get(session)
@@ -241,7 +242,7 @@ impl Presets {
         let preset = self
             .preset_of(&session.id)
             .unwrap_or_else(|| BUILTIN_PRESET.to_owned());
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         if Presets::available(&state, &preset) {
             return Ok(());
         }
@@ -262,7 +263,7 @@ impl Presets {
 
     /// 会话卸下或撤下：撤掉套上的组合。
     pub(crate) fn unbind(&self, session: &str) {
-        let removed = self.state.lock().unwrap().sessions.remove(session);
+        let removed = self.state.lock().sessions.remove(session);
         if let Some(composition) = removed.and_then(|bound| bound.composition) {
             composition.dispose();
         }
@@ -272,7 +273,7 @@ impl Presets {
     /// 注册表查按会话的过滤时会回来问 [`Presets::admits`]。
     fn rebind(&self, registry: &Arc<ToolRegistry>, session: &str, preset: String, top_level: bool) {
         let (previous, definition) = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             let previous = state
                 .sessions
                 .insert(
@@ -300,7 +301,7 @@ impl Presets {
             return;
         };
         let composition = compose(registry, &definition, &scope, session, top_level);
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         // 套的时候会话换了预设、预设撤销或换了一次注册：这一份作废
         let current = state
             .definitions
@@ -328,7 +329,7 @@ impl Presets {
             .preset_of(&session.id)
             .unwrap_or_else(|| BUILTIN_PRESET.to_owned());
         {
-            let state = self.state.lock().unwrap();
+            let state = self.state.lock();
             if !Presets::available(&state, preset) {
                 return Err(not_found(preset, Presets::ids(&state)));
             }
@@ -376,7 +377,7 @@ impl Presets {
             return Err(invalid(&id, "the persona must not be empty").into());
         }
         let generation = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             if Presets::available(&state, &id) {
                 return Err(invalid(&id, "the id is already taken").into());
             }
@@ -395,7 +396,7 @@ impl Presets {
         };
         // 内存里已经在用这个 id 的会话（插件停用后又启用）当场套上
         let waiting: Vec<(String, bool)> = {
-            let state = self.state.lock().unwrap();
+            let state = self.state.lock();
             state
                 .sessions
                 .iter()
@@ -418,7 +419,7 @@ impl Presets {
 
     fn unregister(&self, id: &str, generation: u64) {
         {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             if state
                 .definitions
                 .get(id)

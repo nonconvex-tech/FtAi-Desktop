@@ -9,10 +9,9 @@
 //! 快照没写完的事务按已回滚处理、回滚失败单独报出。仓库归属按共用的 git 目录判断（项目本身是 linked worktree
 //! 时也成立），git 列出的路径换成本机格式，结果里的源与目标路径沿用调用方的写法。
 
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-
 use ftai_remote::RemoteError;
+use parking_lot::Mutex;
+use std::path::{Path, PathBuf};
 
 use crate::parse::nul_separated;
 use crate::paths::{display, same_path};
@@ -495,11 +494,9 @@ impl WorktreeHandoff {
         }
     }
 
-    fn serial(&self) -> std::sync::MutexGuard<'_, ()> {
+    fn serial(&self) -> parking_lot::MutexGuard<'_, ()> {
         // 前一笔在持锁时 panic 不影响后面的：锁只用来排队，不保护数据
-        self.queue
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.queue.lock()
     }
 
     fn repository_root(&self, project_path: &str) -> Result<PathBuf, RemoteError> {

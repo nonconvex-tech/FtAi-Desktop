@@ -16,9 +16,10 @@ use std::collections::hash_map::Entry;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 
 use ftai_session::{Event, Header, SessionStore, Stamp};
+use parking_lot::Mutex;
 use serde::Serialize;
 use ts_rs::TS;
 
@@ -205,7 +206,7 @@ impl SessionSearch {
     /// 用只读连接查；索引还没建出或查询出错时为 None（只剩标题匹配），坏了的交给索引线程重建。
     fn read<T>(&self, run: impl FnOnce(&Reader) -> rusqlite::Result<T>) -> Option<T> {
         let path = self.path.get()?;
-        let mut slot = self.shared.reader.lock().unwrap();
+        let mut slot = self.shared.reader.lock();
         if slot.is_none() {
             *slot = Reader::open(path).ok();
         }

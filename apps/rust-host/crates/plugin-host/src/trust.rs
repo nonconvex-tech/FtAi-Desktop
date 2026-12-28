@@ -16,7 +16,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use ftai_agent::engine::Engine;
@@ -26,6 +26,7 @@ use ftai_ext::{Caller, Capability};
 use ftai_framework::Context;
 use ftai_remote::{Remote, RemoteError};
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::{oneshot, watch};
@@ -141,7 +142,7 @@ impl Trust {
         let revoking = trust.clone();
         ctx.effect(move || {
             revoking.engine.set_plugin_grants(None);
-            revoking.pending.lock().unwrap().clear();
+            revoking.pending.lock().clear();
             revoking.publish();
             revoking.apply(PluginTrust::default());
         });
@@ -149,12 +150,12 @@ impl Trust {
     }
 
     pub(crate) fn snapshot(&self) -> PluginTrust {
-        self.current.lock().unwrap().clone()
+        self.current.lock().clone()
     }
 
     /// 用户给过这个插件这项能力；按用户记的能力（[`per_user`]）要给 `user`，只认给这位用户的授权。
     pub(crate) fn granted(&self, plugin: &str, capability: Capability, user: Option<&str>) -> bool {
-        self.current.lock().unwrap().grants.iter().any(|grant| {
+        self.current.lock().grants.iter().any(|grant| {
             grant.plugin == plugin
                 && grant.capability == capability
                 && grant.user.as_deref() == user
@@ -243,7 +244,7 @@ impl Trust {
             capability,
             session_id,
         };
-        self.pending.lock().unwrap().push(Pending {
+        self.pending.lock().push(Pending {
             request,
             user,
             reply,
@@ -263,7 +264,7 @@ impl Trust {
     /// 用户答了一条请求；已经撤回（超时、调用方不等了）的什么也不做。
     fn answer(&self, id: &str, answer: GrantAnswer) -> Result<(), RemoteError> {
         let taken = {
-            let mut pending = self.pending.lock().unwrap();
+            let mut pending = self.pending.lock();
             pending
                 .iter()
                 .position(|pending| pending.request.id == id)
@@ -296,7 +297,7 @@ impl Trust {
 
     /// 从队列里取出与 `request` 同插件、同能力、记给同一用户的请求。
     fn take_covered(&self, request: &GrantRequest, user: Option<&str>) -> Vec<Pending> {
-        let mut pending = self.pending.lock().unwrap();
+        let mut pending = self.pending.lock();
         let (covered, rest) =
             std::mem::take(&mut *pending)
                 .into_iter()
@@ -313,7 +314,6 @@ impl Trust {
         let requests = self
             .pending
             .lock()
-            .unwrap()
             .iter()
             .map(|pending| pending.request.clone())
             .collect();
@@ -346,7 +346,7 @@ impl Trust {
     /// 改一份、写进文件，成功后换上；写不进去报 `save_failed`，设置不变。
     fn change(&self, edit: impl FnOnce(&mut PluginTrust)) -> Result<PluginTrust, RemoteError> {
         // 读改写在锁里做完，两个窗口同时改不会互相覆盖
-        let mut current = self.current.lock().unwrap();
+        let mut current = self.current.lock();
         let mut next = current.clone();
         edit(&mut next);
         if next != *current {
@@ -363,7 +363,7 @@ impl Trust {
 
     fn apply(&self, trust: PluginTrust) {
         self.hand_out(&trust);
-        *self.current.lock().unwrap() = trust;
+        *self.current.lock() = trust;
     }
 
     fn hand_out(&self, trust: &PluginTrust) {
@@ -388,7 +388,7 @@ struct Withdraw {
 impl Drop for Withdraw {
     fn drop(&mut self) {
         let removed = {
-            let mut pending = self.trust.pending.lock().unwrap();
+            let mut pending = self.trust.pending.lock();
             let before = pending.len();
             pending.retain(|pending| pending.request.id != self.id);
             pending.len() != before

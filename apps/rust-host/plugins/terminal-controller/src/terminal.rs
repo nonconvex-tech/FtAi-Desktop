@@ -3,11 +3,12 @@
 //! 进程的生命与跟随者、界面组件的生命无关：断开只是不再读。写入、改尺寸、输出与接上时的屏幕快照按同一个顺序排队，
 //! 快照与之后的输出前后衔接、不重不漏。最新接上的跟随者拿输入控制权，旧的变成只读。
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ftai_remote::RemoteError;
 use futures::FutureExt;
 use futures::future::{BoxFuture, Shared};
+use parking_lot::Mutex;
 use tokio::sync::mpsc;
 
 use crate::follower::TerminalFollower;
@@ -98,7 +99,7 @@ impl BrowserTerminal {
     }
 
     pub fn info(&self) -> WebTerminalInfo {
-        self.inner.state.lock().unwrap().info.clone()
+        self.inner.state.lock().info.clone()
     }
 
     /// 分配交到会话名下之后才开始监控：`closing` 在任何异步清理之前把 id 标为关闭，`closed` 删掉持有者的记录，
@@ -132,7 +133,7 @@ impl BrowserTerminal {
             }),
             failed,
         );
-        self.inner.state.lock().unwrap().retention = Some(retention);
+        self.inner.state.lock().retention = Some(retention);
     }
 
     /// 窗口持有这个已提交的终端（与屏幕订阅无关）。
@@ -143,7 +144,7 @@ impl BrowserTerminal {
         RemoteError,
     > {
         use futures::StreamExt;
-        let retention = self.inner.state.lock().unwrap().retention.clone();
+        let retention = self.inner.state.lock().retention.clone();
         match retention {
             Some(retention) => Ok(retention.retain()?.boxed()),
             None => Err(RemoteError::internal("Terminal has not been committed")),
@@ -169,7 +170,7 @@ impl BrowserTerminal {
                     Step::Start(inner, attachment) => {
                         let _ordered = inner.operations.lock().await;
                         let (snapshot, attached) = {
-                            let mut state = inner.state.lock().unwrap();
+                            let mut state = inner.state.lock();
                             let id = state.next_follower;
                             state.next_follower += 1;
                             state.controller = Some((attachment.clone(), id));
@@ -208,7 +209,7 @@ impl BrowserTerminal {
 
     /// 原样交给 shell 的输入（含 Tab 补全与控制字符）。
     pub async fn write(&self, attachment: &str, data: String) -> Result<(), RemoteError> {
-        let retention = self.inner.state.lock().unwrap().retention.clone();
+        let retention = self.inner.state.lock().retention.clone();
         if let Some(retention) = retention {
             retention.invalidate();
         }
@@ -230,7 +231,7 @@ impl BrowserTerminal {
             .resize(cols, rows)
             .await
             .map_err(RemoteError::internal)?;
-        let mut state = self.inner.state.lock().unwrap();
+        let mut state = self.inner.state.lock();
         state.screen.resize(cols, rows);
         state.info.cols = cols;
         state.info.rows = rows;
@@ -243,7 +244,7 @@ impl BrowserTerminal {
 
     /// 改显示名，推给所有接上的界面。
     pub fn rename(&self, title: String) {
-        let mut state = self.inner.state.lock().unwrap();
+        let mut state = self.inner.state.lock();
         state.info.title = title;
         let changed = TerminalFrame::State {
             info: state.info.clone(),
@@ -253,7 +254,7 @@ impl BrowserTerminal {
 
     /// 结束进程（整组）再放掉屏幕；失败可以重试。已提交的终端经回收方关（它在关之前就把 id 标为关闭）。
     pub async fn close(&self) -> Result<(), RemoteError> {
-        let retention = self.inner.state.lock().unwrap().retention.clone();
+        let retention = self.inner.state.lock().retention.clone();
         match retention {
             Some(retention) => retention.close().await,
             None => self.close_process().await,
@@ -262,7 +263,7 @@ impl BrowserTerminal {
 
     /// 停下无人值守的回收计时，等进程清理结束。
     pub async fn dispose(&self) -> Result<(), RemoteError> {
-        let retention = self.inner.state.lock().unwrap().retention.clone();
+        let retention = self.inner.state.lock().retention.clone();
         match retention {
             Some(retention) => retention.dispose().await,
             None => self.close_process().await,
@@ -270,7 +271,7 @@ impl BrowserTerminal {
     }
 
     fn close_process(&self) -> Closing {
-        let mut state = self.inner.state.lock().unwrap();
+        let mut state = self.inner.state.lock();
         if let Some(closing) = &state.closing {
             return closing.clone();
         }
@@ -278,7 +279,7 @@ impl BrowserTerminal {
         // 清理在单独的任务里跑完，等它的调用方走开也不停在半路
         let task = tokio::spawn(async move {
             if let Err(error) = inner.control.terminate().await {
-                inner.state.lock().unwrap().closing = None;
+                inner.state.lock().closing = None;
                 return Err(RemoteError::internal(error));
             }
             // 进程已经结束，PTY 的输出流正常会随之关闭；个别平台/环境下读取端可能不再推进。
@@ -289,7 +290,7 @@ impl BrowserTerminal {
             {
                 tracing::warn!("terminal output did not drain after the process exited");
             }
-            let mut state = inner.state.lock().unwrap();
+            let mut state = inner.state.lock();
             for (_, follower) in state.followers.drain(..) {
                 follower.finish();
             }
@@ -306,7 +307,7 @@ impl BrowserTerminal {
     }
 
     fn require_controller(&self, attachment: &str) -> Result<(), RemoteError> {
-        let state = self.inner.state.lock().unwrap();
+        let state = self.inner.state.lock();
         if state.closing.is_some() || state.info.state != TerminalState::Running {
             return Err(control_unavailable(
                 "not-running",
@@ -333,7 +334,7 @@ struct Attached {
 impl Drop for Attached {
     fn drop(&mut self) {
         self.follower.close();
-        let mut state = self.inner.state.lock().unwrap();
+        let mut state = self.inner.state.lock();
         state.followers.retain(|(id, _)| *id != self.id);
         if state
             .controller
@@ -377,7 +378,7 @@ async fn consume(
         Some(error) => Err(error),
         None => done.await,
     };
-    let mut state = inner.state.lock().unwrap();
+    let mut state = inner.state.lock();
     match outcome {
         Ok(code) => {
             state.info.state = TerminalState::Exited;
@@ -399,7 +400,7 @@ async fn emit(inner: &Arc<Inner>, data: String) {
         return;
     }
     let _ordered = inner.operations.lock().await;
-    let mut state = inner.state.lock().unwrap();
+    let mut state = inner.state.lock();
     state.screen.write(&data);
     state.sequence += 1;
     let frame = TerminalFrame::Output {

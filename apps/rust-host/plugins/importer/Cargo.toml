@@ -32,6 +32,7 @@ ftai-storage = { path = "../../crates/storage" }
 futures.workspace = true
 # 台账的单元结果里旧内容条数的键按插入顺序写出，与 0.12 的台账逐字相同
 indexmap = { version = "2", features = ["serde"] }
+parking_lot.workspace = true
 # 旧版的 goal 库（goals_1.sqlite）：拷到临时目录连同 WAL 一起读
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde.workspace = true

@@ -11,11 +11,12 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 
 use ftai_agent::peer_capabilities::{LocalizedText, PeerCapabilities, PeerCapability};
 use ftai_ext::{AgentRef, ToolExecution};
 use ftai_remote::RemoteError;
+use parking_lot::Mutex;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use tokio::sync::{Semaphore, watch};
@@ -190,7 +191,7 @@ impl PeerProvider {
 
     /// 换人或退出：上一个账号的调用记录不留给下一个。
     pub fn user_changed(&self) {
-        self.state.lock().unwrap().calls.clear();
+        self.state.lock().calls.clear();
         self.policy_changed();
     }
 
@@ -217,7 +218,7 @@ impl PeerProvider {
             .user_id()
             .map(|user| self.shares.of_user(&user))
             .unwrap_or_default();
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         let mut servers: Vec<&String> = state
             .connected
             .keys()
@@ -285,7 +286,7 @@ impl PeerProvider {
                 return Err(error("unknown-capability", "no such capability"));
             }
             let host_key = {
-                let state = self.state.lock().unwrap();
+                let state = self.state.lock();
                 let connected = state
                     .connected
                     .get(server_id)
@@ -314,7 +315,7 @@ impl PeerProvider {
                 .forget(&user, server_id)
                 .map_err(RemoteError::from)?;
         }
-        self.state.lock().unwrap().calls.remove(server_id);
+        self.state.lock().calls.remove(server_id);
         self.policy_changed();
         Ok(())
     }
@@ -328,7 +329,7 @@ impl PeerProvider {
         supported: bool,
     ) -> Link {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
-        self.state.lock().unwrap().connected.insert(
+        self.state.lock().connected.insert(
             server_id.to_owned(),
             Connected {
                 link: id,
@@ -388,7 +389,7 @@ impl PeerProvider {
             );
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let now = now_millis();
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         let calls = state.calls.entry(server_id.to_owned()).or_default();
         if calls.len() >= MAX_CALLS {
             calls.pop_front();
@@ -416,7 +417,6 @@ impl PeerProvider {
         if let Some(call) = self
             .state
             .lock()
-            .unwrap()
             .calls
             .get_mut(server_id)
             .and_then(|calls| calls.iter_mut().find(|call| call.id == record))
@@ -663,7 +663,7 @@ impl Drop for Link {
         for id in self.running.keys().copied().collect::<Vec<_>>() {
             self.stop(id, PeerCallStatus::Cancelled);
         }
-        let mut state = self.provider.state.lock().unwrap();
+        let mut state = self.provider.state.lock();
         // 同一台设备已经又连上时，登记是新连接的
         if state
             .connected

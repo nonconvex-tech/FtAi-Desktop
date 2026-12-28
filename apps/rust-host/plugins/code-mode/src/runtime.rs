@@ -20,13 +20,14 @@ use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Stdio;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ftai_agent::registry::ToolResult;
 use ftai_ext::{ImageRef, ToolContent, ToolExecutionMode};
 use futures::stream::FuturesUnordered;
 use futures::{FutureExt, StreamExt};
+use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -83,10 +84,7 @@ impl StandbyWorkerPool {
     /// 优先取出与 `node_bin` 匹配且仍在存活有效期内的预热进程；没有则现场拉起。
     pub fn take_or_spawn(&self, node_bin: &Path) -> std::io::Result<Child> {
         let candidate = {
-            let mut guard = self
-                .inner
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut guard = self.inner.lock();
             match guard.slot.take() {
                 Some(entry)
                     if entry.node_bin == node_bin
@@ -114,10 +112,7 @@ impl StandbyWorkerPool {
     /// 槽位为空时拉起 1 个新的待命进程，并挂一个超时自动回收任务。
     pub fn prewarm(&self, node_bin: PathBuf) {
         let should_spawn = {
-            let guard = self
-                .inner
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let guard = self.inner.lock();
             guard.slot.is_none()
         };
         if !should_spawn {
@@ -127,10 +122,7 @@ impl StandbyWorkerPool {
             return;
         };
         let generation = {
-            let mut guard = self
-                .inner
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut guard = self.inner.lock();
             if guard.slot.is_some() {
                 drop(child);
                 return;
@@ -151,9 +143,7 @@ impl StandbyWorkerPool {
             let Some(inner) = weak.upgrade() else {
                 return;
             };
-            let mut guard = inner
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut guard = inner.lock();
             if guard
                 .slot
                 .as_ref()
@@ -166,11 +156,7 @@ impl StandbyWorkerPool {
 
     /// 供测试检查当前是否持有待命进程。
     pub fn has_standby(&self) -> bool {
-        self.inner
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .slot
-            .is_some()
+        self.inner.lock().slot.is_some()
     }
 }
 

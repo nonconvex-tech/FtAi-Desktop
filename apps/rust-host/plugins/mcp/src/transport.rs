@@ -11,10 +11,11 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use http::{HeaderName, HeaderValue};
+use parking_lot::Mutex;
 use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
 use rmcp::transport::{StreamableHttpClientTransport, TokioChildProcess};
 use tokio::io::AsyncReadExt;
@@ -46,7 +47,7 @@ impl Default for StderrTail {
 
 impl StderrTail {
     pub fn text(&self) -> String {
-        self.text.lock().unwrap().trim().to_owned()
+        self.text.lock().trim().to_owned()
     }
 
     /// 先等 stderr 读到结尾（最多 `within`）再取末尾一段：起来就退出的服务器，握手先报「连接关闭」时它最后写的报错
@@ -58,7 +59,7 @@ impl StderrTail {
     }
 
     fn push(&self, chunk: &str) {
-        let mut tail = self.text.lock().unwrap();
+        let mut tail = self.text.lock();
         tail.push_str(chunk);
         let extra = tail.chars().count().saturating_sub(STDERR_TAIL_CHARS);
         if extra > 0 {

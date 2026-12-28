@@ -9,8 +9,10 @@
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::SystemTime;
+
+use parking_lot::Mutex;
 
 use crate::rules::{Platform, RuleSet, format_allow_rule, parse_rules};
 
@@ -48,13 +50,13 @@ impl RuleStore {
             let metadata = tokio::fs::metadata(self.dir.join(file)).await?;
             signature.push((file.clone(), metadata.modified().ok(), metadata.len()));
         }
-        if let Some((cached, rules)) = self.cache.lock().unwrap().as_ref()
+        if let Some((cached, rules)) = self.cache.lock().as_ref()
             && *cached == signature
         {
             return Ok(rules.clone());
         }
         let rules = Arc::new(self.load(&files).await?);
-        *self.cache.lock().unwrap() = Some((signature, rules.clone()));
+        *self.cache.lock() = Some((signature, rules.clone()));
         Ok(rules)
     }
 

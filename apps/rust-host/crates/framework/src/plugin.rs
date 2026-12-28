@@ -4,10 +4,11 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::sync::watch;
@@ -125,7 +126,7 @@ impl App {
     }
 
     pub fn register(&self, spec: PluginSpec) -> anyhow::Result<()> {
-        let mut plugins = self.table.plugins.lock().unwrap();
+        let mut plugins = self.table.plugins.lock();
         if plugins.contains_key(spec.name) {
             anyhow::bail!("plugin `{}` is already registered", spec.name);
         }
@@ -204,7 +205,7 @@ impl App {
 
     /// 撤销整棵作用域树。
     pub fn shutdown(&self) {
-        for slot in self.table.plugins.lock().unwrap().values_mut() {
+        for slot in self.table.plugins.lock().values_mut() {
             slot.scope = None;
             slot.status.send_replace(PluginStatus::Disabled);
         }
@@ -245,7 +246,7 @@ impl Plugins {
 
 impl Table {
     fn spec(&self, name: &str) -> anyhow::Result<Arc<PluginSpec>> {
-        let plugins = self.plugins.lock().unwrap();
+        let plugins = self.plugins.lock();
         let slot = plugins
             .get(name)
             .ok_or_else(|| anyhow::anyhow!("plugin `{name}` is not registered"))?;
@@ -254,7 +255,7 @@ impl Table {
 
     /// 只记下配置，不启用。
     fn remember(&self, name: &str, config: Value) -> anyhow::Result<()> {
-        let mut plugins = self.plugins.lock().unwrap();
+        let mut plugins = self.plugins.lock();
         let slot = plugins
             .get_mut(name)
             .ok_or_else(|| anyhow::anyhow!("plugin `{name}` is not registered"))?;
@@ -265,7 +266,7 @@ impl Table {
 
     fn set_enabled(&self, name: &str, enabled: bool) -> anyhow::Result<()> {
         let (config, active) = {
-            let plugins = self.plugins.lock().unwrap();
+            let plugins = self.plugins.lock();
             let slot = plugins
                 .get(name)
                 .ok_or_else(|| anyhow::anyhow!("plugin `{name}` is not registered"))?;
@@ -283,7 +284,7 @@ impl Table {
     }
 
     fn enable(&self, name: &str, config: Value) -> anyhow::Result<()> {
-        let mut plugins = self.plugins.lock().unwrap();
+        let mut plugins = self.plugins.lock();
         let slot = plugins
             .get_mut(name)
             .ok_or_else(|| anyhow::anyhow!("plugin `{name}` is not registered"))?;
@@ -333,7 +334,7 @@ impl Table {
 
     fn disable(&self, name: &str) -> anyhow::Result<()> {
         let (scope, status) = {
-            let mut plugins = self.plugins.lock().unwrap();
+            let mut plugins = self.plugins.lock();
             let slot = plugins
                 .get_mut(name)
                 .ok_or_else(|| anyhow::anyhow!("plugin `{name}` is not registered"))?;
@@ -351,7 +352,6 @@ impl Table {
     fn status(&self, name: &str) -> Option<PluginStatus> {
         self.plugins
             .lock()
-            .unwrap()
             .get(name)
             .map(|slot| slot.status.borrow().clone())
     }
@@ -368,7 +368,7 @@ impl Table {
 
     async fn settled(&self, name: &str) -> anyhow::Result<PluginStatus> {
         let (spec, mut receiver) = {
-            let plugins = self.plugins.lock().unwrap();
+            let plugins = self.plugins.lock();
             let slot = plugins
                 .get(name)
                 .ok_or_else(|| anyhow::anyhow!("plugin `{name}` is not registered"))?;
@@ -386,7 +386,6 @@ impl Table {
             let mut receivers: Vec<_> = self
                 .plugins
                 .lock()
-                .unwrap()
                 .values()
                 .map(|slot| (slot.spec.clone(), slot.status.subscribe()))
                 .collect();

@@ -8,12 +8,13 @@
 //!   闲置 10 分钟关掉；插件停用时全部关掉；建索引失败的不留，下次查询重建；索引不完整、监听挂不上各记一次警告。
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ftai_remote::RemoteError;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde_json::json;
 
 use crate::index::Hit;
@@ -166,7 +167,7 @@ impl SearchIndexes {
     pub fn close_idle(&self) {
         let now = (self.clock)();
         let idle: Vec<Entry> = {
-            let mut entries = self.entries.lock().unwrap();
+            let mut entries = self.entries.lock();
             let (idle, kept) = std::mem::take(&mut *entries)
                 .into_iter()
                 .partition(|entry| now.duration_since(entry.last_used) >= IDLE_CLOSE);
@@ -181,7 +182,7 @@ impl SearchIndexes {
     /// 关掉全部索引，之后的查询没有结果。
     pub fn dispose(&self) {
         self.disposed.store(true, Ordering::SeqCst);
-        let entries = std::mem::take(&mut *self.entries.lock().unwrap());
+        let entries = std::mem::take(&mut *self.entries.lock());
         for entry in entries {
             entry.index.close();
         }
@@ -192,7 +193,7 @@ impl SearchIndexes {
         key.sort();
         key.dedup();
         let now = (self.clock)();
-        let mut entries = self.entries.lock().unwrap();
+        let mut entries = self.entries.lock();
         if let Some(position) = entries.iter().position(|entry| entry.roots == key) {
             let mut entry = entries.remove(position);
             entry.last_used = now;
@@ -219,7 +220,7 @@ impl SearchIndexes {
 
     /// 关掉一份索引；同一组根可能已换上新的索引（旧的失败后重建），只移除自己。
     fn close(&self, key: &[String], index: &Arc<dyn SearchIndex>) {
-        let mut entries = self.entries.lock().unwrap();
+        let mut entries = self.entries.lock();
         if let Some(position) = entries
             .iter()
             .position(|entry| entry.roots == key && Arc::ptr_eq(&entry.index, index))
@@ -233,7 +234,7 @@ impl SearchIndexes {
     fn report(&self, key: &[String], index: &Arc<dyn SearchIndex>) {
         let mut warnings = Vec::new();
         {
-            let mut entries = self.entries.lock().unwrap();
+            let mut entries = self.entries.lock();
             let Some(entry) = entries
                 .iter_mut()
                 .find(|entry| entry.roots == key && Arc::ptr_eq(&entry.index, index))

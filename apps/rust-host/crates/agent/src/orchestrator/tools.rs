@@ -77,7 +77,7 @@ impl Handover {
             return ToolResult::error(&format!("{name}: the session is gone"));
         };
         let (current, handoffs) = {
-            let state = session.state.lock().unwrap();
+            let state = session.state.lock();
             (phase(&state.events), handoffs_since_user(&state.events))
         };
         if current != wanted {

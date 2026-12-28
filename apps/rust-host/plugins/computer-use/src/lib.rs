@@ -50,7 +50,7 @@ pub mod window_fate;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, OnceLock, Weak};
 
 use cu_protocol::{
     ActionReport, AppClickParams, AppDragParams, AppFindParams, AppFindResult, AppHoverParams,
@@ -75,6 +75,7 @@ use ftai_framework::{Context, PluginSpec};
 use ftai_remote::{REMOTE, RemoteError};
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -382,7 +383,6 @@ pub fn plugin() -> PluginSpec {
                 let text = service
                     .denials
                     .lock()
-                    .unwrap()
                     .remove(&settled.exec.call_id)
                     .map(|entry| entry.value);
                 let Some(text) = text else {
@@ -784,18 +784,13 @@ struct AppNames(Mutex<HashMap<String, String>>);
 
 impl AppNames {
     fn known(&self, bundle_id: &str) -> Option<String> {
-        self.0
-            .lock()
-            .unwrap()
-            .get(&bundle_id.to_ascii_lowercase())
-            .cloned()
+        self.0.lock().get(&bundle_id.to_ascii_lowercase()).cloned()
     }
 
     fn remember(&self, bundle_id: &str, name: &str) {
         if !name.is_empty() {
             self.0
                 .lock()
-                .unwrap()
                 .insert(bundle_id.to_ascii_lowercase(), name.to_string());
         }
     }
@@ -1024,7 +1019,6 @@ impl ComputerUse {
         if scale.is_finite() && scale > 0.0 {
             self.screenshot_scales
                 .lock()
-                .unwrap()
                 .insert((agent_id.to_owned(), window_id), scale);
         }
     }
@@ -1033,7 +1027,6 @@ impl ComputerUse {
     fn forget_scales(&self, session_id: &str) {
         self.screenshot_scales
             .lock()
-            .unwrap()
             .retain(|(agent_id, _), _| agent_id != session_id);
     }
 
@@ -1042,7 +1035,6 @@ impl ComputerUse {
     fn latest_scale(&self, agent_id: &str, window_id: u32) -> Option<f64> {
         self.screenshot_scales
             .lock()
-            .unwrap()
             .get(&(agent_id.to_owned(), window_id))
             .copied()
     }
@@ -2053,7 +2045,7 @@ impl ComputerUse {
                         );
                     }
                     // 审批卡上选的授权范围经 `chooseGrant` 回来；按调用 id 找回会话与目标应用。
-                    self.pending.lock().unwrap().insert(
+                    self.pending.lock().insert(
                         exec.call_id.clone(),
                         TurnEntry {
                             session_id: exec.agent.id.clone(),
@@ -2195,11 +2187,9 @@ impl ComputerUse {
     fn forget_pending(&self, session_id: &str) {
         self.pending
             .lock()
-            .unwrap()
             .retain(|_, entry| entry.session_id != session_id);
         self.denials
             .lock()
-            .unwrap()
             .retain(|_, entry| entry.session_id != session_id);
     }
 
@@ -2207,14 +2197,8 @@ impl ComputerUse {
     /// 备好的拒绝结果同样只属于登记它的那一轮；没被 post-execute 用掉的（调用被取消）随那一轮一起清。
     fn forget_turn(&self, session_id: &str, turn: u64) {
         let ended = |entry: &TurnEntry| entry.session_id == session_id && entry.turn <= turn;
-        self.pending
-            .lock()
-            .unwrap()
-            .retain(|_, entry| !ended(entry));
-        self.denials
-            .lock()
-            .unwrap()
-            .retain(|_, entry| !ended(entry));
+        self.pending.lock().retain(|_, entry| !ended(entry));
+        self.denials.lock().retain(|_, entry| !ended(entry));
     }
 
     /// 授权判定给出的拒绝：原因给模型看，错误名与错误码记在 `tool/result` 的 `error` 上；
@@ -2225,7 +2209,7 @@ impl ComputerUse {
         let text = failure_text(code, None, Some(&reason));
         // 前面几种拒绝在读会话事实之前就定了，这里自己读一次轮次。
         let turn = self.session_facts(&exec.agent.id).turn;
-        self.denials.lock().unwrap().insert(
+        self.denials.lock().insert(
             exec.call_id.clone(),
             TurnEntry {
                 session_id: exec.agent.id.clone(),
@@ -2248,7 +2232,7 @@ impl ComputerUse {
         bundle_id: &str,
         scope: GrantScope,
     ) -> Result<(), RemoteError> {
-        let pending = self.pending.lock().unwrap().remove(call_id);
+        let pending = self.pending.lock().remove(call_id);
         let Some(TurnEntry {
             session_id,
             value: granted_bundle,

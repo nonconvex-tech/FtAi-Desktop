@@ -6,12 +6,13 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 
 use ftai_ext::{ToolExecution, ToolSchema};
 use ftai_framework::{Context, PluginSpec};
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use super::{Channel, JOBS, JobChunk, JobEvent, JobRegistry, JobView, KillOutcome, SettleCause};
@@ -328,7 +329,7 @@ fn kill(
     let id = job_id(value)?;
     let outcome = jobs.kill(id, caller, value["reason"].as_str())?;
     if outcome == KillOutcome::Requested {
-        killed.lock().unwrap().insert(id.to_owned());
+        killed.lock().insert(id.to_owned());
     }
     let job = jobs.get(id, caller)?;
     let text = match outcome {
@@ -352,7 +353,7 @@ fn notify(
 ) {
     let (job, cause, awaited) = match event {
         JobEvent::Removed { job } => {
-            killed.lock().unwrap().remove(&job.id);
+            killed.lock().remove(&job.id);
             return;
         }
         JobEvent::Settled {
@@ -362,7 +363,7 @@ fn notify(
         } => (job, *cause, *awaited),
         _ => return,
     };
-    if killed.lock().unwrap().remove(&job.id) || awaited || cause == SettleCause::Teardown {
+    if killed.lock().remove(&job.id) || awaited || cause == SettleCause::Teardown {
         return;
     }
     let (Some(owner), Some(engine)) = (&job.owner, engine.upgrade()) else {

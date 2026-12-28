@@ -1,16 +1,15 @@
 //! 门禁的规则，用例照 0.12 的 `@ftai/plugin-package-policy`（tests/pnpmfile.test.ts）与 `@ftai/plugin-contract` 的测试翻过来，
 //! 只把「为 FtAi 开发的插件」的标记换成 SDK 2.0 的 `ftai.host` 或 `ftai.client`。
 
-use std::collections::HashMap;
-use std::sync::Mutex;
-
 use ftai_plugin_packages::{
     Allowed, ContractCheck, Direct, Lockfile, ManifestSource, Policy, Rejection, check_contract,
     contract_satisfied, recheck, unavailable_rows, verify,
 };
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 
 const REGISTRY: &str = "https://registry.npmjs.org/";
 /// 0.13 组合里应用的行（宿主组合清单的 `APP_ROWS`）。
@@ -171,7 +170,7 @@ impl Manifests {
     }
 
     fn requests(&self) -> Vec<String> {
-        self.requests.lock().unwrap().clone()
+        self.requests.lock().clone()
     }
 }
 
@@ -182,7 +181,7 @@ impl ManifestSource for Manifests {
             plugin.name,
             plugin.version.as_deref().unwrap_or_default()
         );
-        self.requests.lock().unwrap().push(key.clone());
+        self.requests.lock().push(key.clone());
         let found = self.known.get(&key).cloned();
         async move { found.ok_or_else(|| anyhow::anyhow!("HTTP 404")) }.boxed()
     }

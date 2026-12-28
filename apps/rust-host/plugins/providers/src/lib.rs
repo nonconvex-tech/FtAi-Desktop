@@ -18,7 +18,7 @@ pub mod profile;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use ftai_ext::{ModelApi, RouteCredentials};
@@ -32,6 +32,7 @@ use ftai_remote::{REMOTE, RemoteError};
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use notify::{EventKind, RecursiveMode, Watcher};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -250,7 +251,7 @@ impl Providers {
     /// 路由跳过并记日志（同 0.12 推迟校验时的做法：一条坏了不影响其余）。读不出配置时报错，已注册的路由留着。
     fn reload(&self) -> anyhow::Result<()> {
         let config = self.patch.config(ROW_ID)?;
-        let mut registered = self.registered.lock().unwrap();
+        let mut registered = self.registered.lock();
         if registered
             .as_ref()
             .is_some_and(|current| current.config == config)

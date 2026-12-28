@@ -4,10 +4,10 @@
 use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::UNIX_EPOCH;
 
 use ftai_remote::RemoteError;
+use parking_lot::{Mutex, MutexGuard};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -327,9 +327,7 @@ static WRITE_LOCKS: [Mutex<()>; 64] = [const { Mutex::new(()) }; 64];
 fn lock_writes(target: &Path) -> MutexGuard<'static, ()> {
     let real = std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
     let slot = BuildHasherDefault::<DefaultHasher>::default().hash_one(&real);
-    WRITE_LOCKS[slot as usize % WRITE_LOCKS.len()]
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
+    WRITE_LOCKS[slot as usize % WRITE_LOCKS.len()].lock()
 }
 
 /// 带 `expected_hash` 乐观并发校验的文本写入：磁盘内容变化或文件消失时拒绝覆盖并交由前端冲突横幅决策。

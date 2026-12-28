@@ -2,8 +2,8 @@
 #![allow(dead_code)]
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ftai_plugin_terminal_controller::controller::SessionDirectories;
@@ -14,6 +14,7 @@ use ftai_plugin_terminal_controller::process::{
 use ftai_remote::RemoteError;
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use tokio::sync::{mpsc, oneshot};
 
 type Hook = Box<dyn FnOnce(&FakeProcess) + Send>;
@@ -73,23 +74,23 @@ impl FakeProcess {
     }
 
     pub fn emit(&self, bytes: impl AsRef<[u8]>) {
-        if let Some(output) = &*self.output.lock().unwrap() {
+        if let Some(output) = &*self.output.lock() {
             let _ = output.send(Ok(bytes.as_ref().to_vec()));
         }
     }
 
     pub fn fail_output(&self, error: &str) {
-        if let Some(output) = self.output.lock().unwrap().take() {
+        if let Some(output) = self.output.lock().take() {
             let _ = output.send(Err(error.to_owned()));
         }
     }
 
     pub fn end(&self) {
-        self.output.lock().unwrap().take();
+        self.output.lock().take();
     }
 
     pub fn exit(&self, outcome: Result<i32, String>) {
-        if let Some(done) = self.done.lock().unwrap().take() {
+        if let Some(done) = self.done.lock().take() {
             let _ = done.send(outcome);
         }
     }
@@ -99,7 +100,7 @@ impl FakeProcess {
     }
 
     pub fn set_activity(&self, state: ActivityState, revision: u64) {
-        *self.activity.lock().unwrap() = Ok(Activity { state, revision });
+        *self.activity.lock() = Ok(Activity { state, revision });
     }
 }
 
@@ -109,13 +110,13 @@ impl ProcessControl for FakeControl {
     fn write(&self, data: String) -> BoxFuture<'static, Result<(), String>> {
         let process = self.0.clone();
         async move {
-            process.writes.lock().unwrap().push(data);
-            let gate = process.write_gate.lock().unwrap().take();
+            process.writes.lock().push(data);
+            let gate = process.write_gate.lock().take();
             if let Some((entered, release)) = gate {
                 let _ = entered.send(());
                 let _ = release.await;
             }
-            match process.write_failures.lock().unwrap().pop_front() {
+            match process.write_failures.lock().pop_front() {
                 Some(error) => Err(error),
                 None => Ok(()),
             }
@@ -126,8 +127,8 @@ impl ProcessControl for FakeControl {
     fn resize(&self, cols: u16, rows: u16) -> BoxFuture<'static, Result<(), String>> {
         let process = self.0.clone();
         async move {
-            process.resizes.lock().unwrap().push((cols, rows));
-            match process.resize_failures.lock().unwrap().pop_front() {
+            process.resizes.lock().push((cols, rows));
+            match process.resize_failures.lock().pop_front() {
                 Some(error) => Err(error),
                 None => Ok(()),
             }
@@ -139,14 +140,14 @@ impl ProcessControl for FakeControl {
         let process = self.0.clone();
         async move {
             process.terminations.fetch_add(1, Ordering::SeqCst);
-            let gate = process.terminate_gate.lock().unwrap().take();
+            let gate = process.terminate_gate.lock().take();
             if let Some(gate) = gate {
                 let _ = gate.await;
             }
-            if let Some(error) = process.terminate_failures.lock().unwrap().pop_front() {
+            if let Some(error) = process.terminate_failures.lock().pop_front() {
                 return Err(error);
             }
-            let hook = process.on_terminate.lock().unwrap().take();
+            let hook = process.on_terminate.lock().take();
             match hook {
                 Some(hook) => hook(&process),
                 None => {
@@ -163,11 +164,11 @@ impl ProcessControl for FakeControl {
         let process = self.0.clone();
         async move {
             process.inspections.fetch_add(1, Ordering::SeqCst);
-            let gate = process.activity_gate.lock().unwrap().take();
+            let gate = process.activity_gate.lock().take();
             if let Some(gate) = gate {
                 return gate.await.unwrap_or(Err("dropped".into()));
             }
-            process.activity.lock().unwrap().clone()
+            process.activity.lock().clone()
         }
         .boxed()
     }
@@ -208,7 +209,7 @@ impl FakeLauncher {
 
     /// 下一次起进程要给出的替身进程（没有就现在建一个）。
     pub fn next_process(&self) -> Arc<FakeProcess> {
-        let mut next = self.next.lock().unwrap();
+        let mut next = self.next.lock();
         if next.is_none() {
             *next = Some(FakeProcess::new());
         }
@@ -216,18 +217,18 @@ impl FakeLauncher {
     }
 
     pub fn process(&self, index: usize) -> Arc<FakeProcess> {
-        self.processes.lock().unwrap()[index].clone()
+        self.processes.lock()[index].clone()
     }
 
     pub fn spawned(&self) -> usize {
-        self.spawns.lock().unwrap().len()
+        self.spawns.lock().len()
     }
 
     /// 让下一次起进程卡住：返回「已进入」与「放行」。
     pub fn gate_spawn(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
         let (entered, entering) = oneshot::channel();
         let (release, released) = oneshot::channel();
-        *self.spawn_gate.lock().unwrap() = Some((entered, released));
+        *self.spawn_gate.lock() = Some((entered, released));
         (entering, release)
     }
 
@@ -235,32 +236,27 @@ impl FakeLauncher {
         &self,
         resolve: impl Fn(&str) -> Result<String, ResolveError> + Send + 'static,
     ) {
-        *self.resolve.lock().unwrap() = Box::new(resolve);
+        *self.resolve.lock() = Box::new(resolve);
     }
 }
 
 impl Launcher for FakeLauncher {
     fn environment(&self) -> BoxFuture<'static, Result<ShellEnvironment, String>> {
         self.environment_calls.fetch_add(1, Ordering::SeqCst);
-        futures::future::ready(self.environment.lock().unwrap().clone()).boxed()
+        futures::future::ready(self.environment.lock().clone()).boxed()
     }
 
     fn resolve_executable(&self, path: String) -> BoxFuture<'static, Result<String, ResolveError>> {
-        self.resolved.lock().unwrap().push(path.clone());
-        futures::future::ready((self.resolve.lock().unwrap())(&path)).boxed()
+        self.resolved.lock().push(path.clone());
+        futures::future::ready((self.resolve.lock())(&path)).boxed()
     }
 
     fn spawn(&self, spec: SpawnSpec) -> BoxFuture<'static, Result<ProcessHandle, String>> {
-        self.spawns.lock().unwrap().push(spec);
-        let gate = self.spawn_gate.lock().unwrap().take();
-        let hook = self.on_spawn.lock().unwrap().take();
-        let (process, handle) = self
-            .next
-            .lock()
-            .unwrap()
-            .take()
-            .unwrap_or_else(FakeProcess::new);
-        self.processes.lock().unwrap().push(process);
+        self.spawns.lock().push(spec);
+        let gate = self.spawn_gate.lock().take();
+        let hook = self.on_spawn.lock().take();
+        let (process, handle) = self.next.lock().take().unwrap_or_else(FakeProcess::new);
+        self.processes.lock().push(process);
         async move {
             if let Some((entered, release)) = gate {
                 let _ = entered.send(());
@@ -294,17 +290,12 @@ impl FakeDirectories {
 
 impl SessionDirectories for FakeDirectories {
     fn current(&self, _session_id: &str) -> String {
-        self.current.lock().unwrap().clone()
+        self.current.lock().clone()
     }
 
     fn ensure(&self, _session_id: &str) -> BoxFuture<'static, Result<String, RemoteError>> {
         self.ensured.fetch_add(1, Ordering::SeqCst);
-        let result = self
-            .ensure
-            .lock()
-            .unwrap()
-            .clone()
-            .map_err(RemoteError::internal);
+        let result = self.ensure.lock().clone().map_err(RemoteError::internal);
         futures::future::ready(result).boxed()
     }
 }

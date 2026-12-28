@@ -17,8 +17,8 @@ mod api;
 pub mod tools;
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ftai_ext::{
@@ -32,6 +32,7 @@ pub use ftai_ext::{
 use ftai_framework::{Context, PluginSpec, ServiceKey};
 use futures::future::BoxFuture;
 use indexmap::IndexMap;
+use parking_lot::Mutex;
 use tokio::sync::{mpsc, watch};
 
 pub const JOBS: ServiceKey<JobRegistry> = ServiceKey::new("jobs");
@@ -190,7 +191,7 @@ impl JobRegistry {
                 "invalid outputLimitBytes: expected a positive safe integer, got 0",
             ));
         }
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         let active = state
             .jobs
             .values()
@@ -223,7 +224,7 @@ impl JobRegistry {
         let sources = hooks.output;
         let job = Job::new(spec, quota, Arc::from(hooks.cancel), sources.len());
         let registered = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             state.jobs.insert(id.clone(), job);
             JobEvent::Registered {
                 job: view(&id, &state.jobs[&id]),
@@ -269,7 +270,7 @@ impl JobRegistry {
             0,
         );
         let settled = job.settled.subscribe();
-        self.state.lock().unwrap().staged.insert(id.clone(), job);
+        self.state.lock().staged.insert(id.clone(), job);
         Ok(Staged {
             id,
             cancels,
@@ -280,7 +281,7 @@ impl JobRegistry {
     /// 插件登记任务的第二步：从此可见，之前写下的输出与进度随之可见。
     fn commit(&self, id: &str, plugin: Option<&str>) -> Result<(), JobError> {
         let registered = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             producing(&mut state, id, plugin)?;
             let Some(mut job) = state.staged.remove(id) else {
                 return Err(JobError::new(
@@ -308,7 +309,7 @@ impl JobRegistry {
         options: JobAppendOptions,
     ) -> Result<(), JobError> {
         let output = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             let visible = state.jobs.contains_key(id);
             let job = producing(&mut state, id, plugin)?;
             if job.status.terminal() {
@@ -336,7 +337,7 @@ impl JobRegistry {
         line: String,
     ) -> Result<(), JobError> {
         let progress = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             let visible = state.jobs.contains_key(id);
             let job = producing(&mut state, id, plugin)?;
             if job.status.terminal() {
@@ -359,7 +360,7 @@ impl JobRegistry {
         plugin: Option<&str>,
         paths: Vec<Option<String>>,
     ) -> Result<(), JobError> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         producing(&mut state, id, plugin)?.spill_paths = paths;
         Ok(())
     }
@@ -375,14 +376,14 @@ impl JobRegistry {
                 ),
             ));
         }
-        producing(&mut self.state.lock().unwrap(), id, plugin)?;
+        producing(&mut self.state.lock(), id, plugin)?;
         self.settle(id, outcome);
         Ok(())
     }
 
     /// 生产方不在了（`jobs.start` 的流被丢掉）：还没 `commit` 的什么也不留；还在跑的任务按失败结束，不留僵尸。
     fn producer_gone(&self, id: &str) {
-        if self.state.lock().unwrap().staged.remove(id).is_some() {
+        if self.state.lock().staged.remove(id).is_some() {
             return;
         }
         self.settle(
@@ -407,7 +408,7 @@ impl JobRegistry {
             .collect();
         let mut outputs = Vec::new();
         {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             let Some(job) = state.jobs.get_mut(id) else {
                 return;
             };
@@ -429,7 +430,7 @@ impl JobRegistry {
 
     fn settle(&self, id: &str, outcome: JobOutcome) {
         let (settled, output) = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             let Some(job) = state.jobs.get_mut(id) else {
                 return;
             };
@@ -471,7 +472,6 @@ impl JobRegistry {
     pub(crate) fn has_running(&self, owner: &str) -> bool {
         self.state
             .lock()
-            .unwrap()
             .jobs
             .values()
             .any(|job| job.owner.as_deref() == Some(owner) && !job.status.terminal())
@@ -488,7 +488,6 @@ impl JobRegistry {
     pub(crate) fn is_user_killed(&self, id: &str) -> bool {
         self.state
             .lock()
-            .unwrap()
             .jobs
             .get(id)
             .is_some_and(|job| job.user_killed)
@@ -497,7 +496,7 @@ impl JobRegistry {
     /// 用户从界面主动停止归属 `owner` 的单条运行中后台任务：严格校验归属，不越权操作无主或他会话任务。
     pub(crate) fn kill_by_user(&self, id: &str, owner: &str) -> Result<KillOutcome, JobError> {
         let (cancel, stopping) = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             let job = expect(&mut state, id, Some(owner))?;
             if job.owner.as_deref() != Some(owner) {
                 return Err(JobError::new(
@@ -525,7 +524,7 @@ impl JobRegistry {
     /// 停止归属 `owner` 的全部非终态后台任务，锁外逐个通知与取消，返回触发停止的条数。
     pub(crate) fn kill_all_for_owner(&self, owner: &str, reason: &str, by_user: bool) -> usize {
         let targets: Vec<(Arc<dyn Fn(Option<&str>) + Send + Sync>, JobEvent)> = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             let mut list = Vec::new();
             for (id, job) in state.jobs.iter_mut() {
                 if job.owner.as_deref() != Some(owner) || job.status.terminal() {
@@ -554,7 +553,7 @@ impl JobRegistry {
 
     /// 这个会话看得到的任务（自己的，与不归属任何会话的）。
     pub fn list(&self, caller: Option<&str>) -> Vec<JobView> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         state
             .jobs
             .iter()
@@ -564,14 +563,14 @@ impl JobRegistry {
     }
 
     pub fn get(&self, id: &str, caller: Option<&str>) -> Result<JobView, JobError> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         let job = expect(&mut state, id, caller)?;
         Ok(view(id, job))
     }
 
     /// 消费式读（模型读输出）：给上次读到之后的，结束后第一次读带上结果，结束了的任务读完后环只留 16 KB。
     pub fn read(&self, id: &str, caller: Option<&str>) -> Result<JobRead, JobError> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         let job = expect(&mut state, id, caller)?;
         let (chunks, lossy) = job.ring.read_from(job.model_cursor);
         job.model_cursor = job.ring.total;
@@ -595,7 +594,7 @@ impl JobRegistry {
         from: u64,
         caller: Option<&str>,
     ) -> Result<JobOutputRead, JobError> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         let job = expect(&mut state, id, caller)?;
         let (chunks, lossy) = job.ring.read_from(from);
         Ok(JobOutputRead {
@@ -613,7 +612,7 @@ impl JobRegistry {
         reason: Option<&str>,
     ) -> Result<KillOutcome, JobError> {
         let (cancel, stopping) = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             let job = expect(&mut state, id, caller)?;
             if job.status.terminal() {
                 return Ok(KillOutcome::AlreadyFinished);
@@ -651,7 +650,7 @@ impl JobRegistry {
             ));
         }
         let mut settled = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             let job = expect(&mut state, id, caller)?;
             if job.status.terminal() {
                 return Ok(view(id, job));
@@ -672,7 +671,7 @@ impl JobRegistry {
     /// 移除一个已经结束的任务。
     pub fn remove(&self, id: &str, caller: Option<&str>) -> Result<(), JobError> {
         let event = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             let job = expect(&mut state, id, caller)?;
             if !job.status.terminal() {
                 return Err(JobError::new(
@@ -695,17 +694,13 @@ impl JobRegistry {
     /// 订阅任务的事件，返回取消订阅用的编号。监听者在提交之后同步调用，不在注册表的锁里。
     pub fn subscribe(&self, listener: impl Fn(&JobEvent) + Send + Sync + 'static) -> u64 {
         let id = self.next_listener.fetch_add(1, Ordering::Relaxed);
-        self.listeners
-            .lock()
-            .unwrap()
-            .push((id, Arc::new(listener)));
+        self.listeners.lock().push((id, Arc::new(listener)));
         id
     }
 
     pub fn unsubscribe(&self, id: u64) {
         self.listeners
             .lock()
-            .unwrap()
             .retain(|(listener, _)| *listener != id);
     }
 
@@ -713,7 +708,6 @@ impl JobRegistry {
         let listeners: Vec<Listener> = self
             .listeners
             .lock()
-            .unwrap()
             .iter()
             .map(|(_, listener)| listener.clone())
             .collect();
@@ -725,7 +719,7 @@ impl JobRegistry {
     /// 注册表撤销（宿主退出、插件停用）：停下所有还在跑的任务，记作撤销时停下（不再通知模型）。
     fn dispose_all(&self) {
         let stopping: Vec<_> = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             state
                 .jobs
                 .iter_mut()
@@ -796,7 +790,7 @@ struct Waiting<'a> {
 
 impl Drop for Waiting<'_> {
     fn drop(&mut self) {
-        let mut state = self.registry.state.lock().unwrap();
+        let mut state = self.registry.state.lock();
         if let Some(job) = state.jobs.get_mut(self.id)
             && !job.status.terminal()
         {
@@ -1131,7 +1125,7 @@ mod tests {
         let jobs = registry();
         let events = Arc::new(Mutex::new(Vec::new()));
         let seen = events.clone();
-        jobs.subscribe(move |event: &JobEvent| seen.lock().unwrap().push(event.clone()));
+        jobs.subscribe(move |event: &JobEvent| seen.lock().push(event.clone()));
         let staged = jobs.stage(spec("work", None), Some("p".into())).unwrap();
         jobs.append(
             &staged.id,
@@ -1147,14 +1141,14 @@ mod tests {
             jobs.get(&staged.id, None).unwrap_err().code,
             "job/not-found"
         );
-        assert!(events.lock().unwrap().is_empty());
+        assert!(events.lock().is_empty());
 
         jobs.commit(&staged.id, Some("p")).unwrap();
         let view = jobs.get(&staged.id, None).unwrap();
         assert_eq!(view.progress.as_deref(), Some("1/2"));
         assert_eq!(view.output.total, 5);
         assert!(matches!(
-            events.lock().unwrap().as_slice(),
+            events.lock().as_slice(),
             [JobEvent::Registered { .. }]
         ));
         assert_eq!(
@@ -1168,7 +1162,7 @@ mod tests {
             jobs.commit(&dropped.id, Some("p")).unwrap_err().code,
             "job/not-found"
         );
-        assert_eq!(events.lock().unwrap().len(), 1);
+        assert_eq!(events.lock().len(), 1);
     }
 
     /// 只有开始它的插件能写：别的插件不能替它结束或改它的输出，核心工具的任务插件也碰不到。

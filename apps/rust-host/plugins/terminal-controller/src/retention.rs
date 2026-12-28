@@ -5,12 +5,13 @@
 //! 计时用 tokio 的时钟，测试里可以暂停推进。
 
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use ftai_remote::RemoteError;
 use futures::FutureExt;
 use futures::future::{BoxFuture, Shared};
+use parking_lot::Mutex;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
@@ -100,7 +101,7 @@ impl TerminalRetention {
     > {
         let inner = self.inner.clone();
         let holder = {
-            let mut state = inner.state.lock().unwrap();
+            let mut state = inner.state.lock();
             if state.closing || state.disposed {
                 return Err(unavailable("Terminal is closing or unavailable"));
             }
@@ -120,7 +121,7 @@ impl TerminalRetention {
         impl Drop for Hold {
             fn drop(&mut self) {
                 let released = {
-                    let mut state = self.inner.state.lock().unwrap();
+                    let mut state = self.inner.state.lock();
                     let released = state.holders.remove(&self.holder);
                     if released {
                         state.epoch += 1;
@@ -148,7 +149,7 @@ impl TerminalRetention {
 
     /// 收到输入前作废进行中的空闲观察。
     pub fn invalidate(&self) {
-        let mut state = self.inner.state.lock().unwrap();
+        let mut state = self.inner.state.lock();
         state.epoch += 1;
         state.idle = None;
     }
@@ -163,7 +164,7 @@ impl TerminalRetention {
     /// 停下计时与持有流，等进行中的观察与最后的清理都结束；清理失败报给调用方。
     pub async fn dispose(&self) -> Result<(), RemoteError> {
         let observation = {
-            let mut state = self.inner.state.lock().unwrap();
+            let mut state = self.inner.state.lock();
             state.disposed = true;
             cancel_timer(&mut state);
             state.observation.clone()
@@ -183,7 +184,7 @@ fn cancel_timer(state: &mut State) {
 }
 
 fn close(inner: &Arc<Inner>) -> Cleanup {
-    let mut state = inner.state.lock().unwrap();
+    let mut state = inner.state.lock();
     if let Some(cleanup) = &state.cleanup {
         return cleanup.clone();
     }
@@ -197,7 +198,7 @@ fn close(inner: &Arc<Inner>) -> Cleanup {
     let task = tokio::spawn(async move {
         let result = (owner.terminate)().await;
         if result.is_err() {
-            owner.state.lock().unwrap().cleanup = None;
+            owner.state.lock().cleanup = None;
             schedule(&owner, owner.policy.cleanup_retry);
         }
         result
@@ -213,7 +214,7 @@ fn close(inner: &Arc<Inner>) -> Cleanup {
 }
 
 fn schedule(inner: &Arc<Inner>, delay: Duration) {
-    let mut state = inner.state.lock().unwrap();
+    let mut state = inner.state.lock();
     if state.disposed || state.timer.is_some() {
         return;
     }
@@ -225,7 +226,7 @@ fn schedule(inner: &Arc<Inner>, delay: Duration) {
     state.timer = Some(tokio::spawn(async move {
         tokio::time::sleep_until(due).await;
         let closing = {
-            let mut state = owner.state.lock().unwrap();
+            let mut state = owner.state.lock();
             state.timer = None;
             state.closing
         };
@@ -241,7 +242,7 @@ fn schedule(inner: &Arc<Inner>, delay: Duration) {
 }
 
 fn observe(inner: &Arc<Inner>) {
-    let mut state = inner.state.lock().unwrap();
+    let mut state = inner.state.lock();
     if state.observation.is_some() {
         state.rerun = true;
         return;
@@ -254,7 +255,7 @@ fn observe(inner: &Arc<Inner>) {
             revision: 0,
         });
         let expired = {
-            let mut state = owner.state.lock().unwrap();
+            let mut state = owner.state.lock();
             if state.disposed || state.closing || !state.holders.is_empty() || epoch != state.epoch
             {
                 false
@@ -288,7 +289,7 @@ fn observe(inner: &Arc<Inner>) {
             (owner.failed)(error);
         }
         let (closing, rerun) = {
-            let mut state = owner.state.lock().unwrap();
+            let mut state = owner.state.lock();
             state.observation = None;
             (state.closing, std::mem::take(&mut state.rerun))
         };

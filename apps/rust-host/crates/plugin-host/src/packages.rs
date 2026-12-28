@@ -734,7 +734,7 @@ fn list(service: &TsPlugins, packages: &Packages) -> Vec<PluginItem> {
         .collect();
     // 再核对没通过的插件不在插件进程里，照样列出，便于卸载
     let disabled = packages.disabled();
-    for skipped in service.skipped.lock().unwrap().iter() {
+    for skipped in service.skipped.lock().iter() {
         if !items.iter().any(|item| item.name == skipped.name) {
             items.push(PluginItem {
                 name: skipped.name.clone(),
@@ -962,7 +962,6 @@ impl Managed {
             self.service
                 .skipped
                 .lock()
-                .unwrap()
                 .iter()
                 .map(|failure| failure.name.clone()),
         );
@@ -994,7 +993,6 @@ impl Managed {
                 .service
                 .skipped
                 .lock()
-                .unwrap()
                 .iter()
                 .any(|failure| failure.name == name && !developing.contains(name));
         listed

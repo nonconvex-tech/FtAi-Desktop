@@ -18,11 +18,12 @@ pub mod settings;
 pub mod style;
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ftai_agent::registry::{PromptContext, TOOLS};
 use ftai_framework::{Context, PluginSpec};
 use ftai_remote::{REMOTE, RemoteError};
+use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -91,7 +92,7 @@ fn instructions_error(error: InstructionsError) -> RemoteError {
 
 impl Personalizer {
     fn get(&self) -> Result<Personalization, RemoteError> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         match &state.error {
             Some(reason) => Err(RemoteError::new(
                 "ftai-personalization/state-unreadable",
@@ -115,7 +116,7 @@ impl Personalizer {
                     format!("{error:#}"),
                 )
             })?;
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         state.settings = settings;
         state.error = None;
         Ok(settings)
@@ -198,9 +199,7 @@ pub fn plugin() -> PluginSpec {
                     }
                     reading
                         .upgrade()
-                        .map(|personalizer| {
-                            style::render(&personalizer.state.lock().unwrap().settings)
-                        })
+                        .map(|personalizer| style::render(&personalizer.state.lock().settings))
                         .unwrap_or_default()
                 }),
             );
@@ -210,7 +209,7 @@ pub fn plugin() -> PluginSpec {
             let enabled = move || {
                 reading
                     .upgrade()
-                    .is_some_and(|p| p.state.lock().unwrap().settings.git_commit_attribution)
+                    .is_some_and(|p| p.state.lock().settings.git_commit_attribution)
             };
             let direct = enabled.clone();
             ctx.provide(

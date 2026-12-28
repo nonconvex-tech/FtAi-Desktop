@@ -1054,13 +1054,14 @@ async fn import_remote_attachment_with(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     use axum::body::Bytes;
     use axum::extract::{Path as AxumPath, State};
     use axum::http::{HeaderMap, StatusCode};
     use axum::routing::{delete, get, post, put};
     use axum::{Json, Router};
+    use parking_lot::Mutex;
 
     #[test]
     fn should_compress_skips_compressed_formats_and_compresses_text_logs() {
@@ -1220,7 +1221,7 @@ mod tests {
                     |State(st): State<Arc<MockState>>,
                      AxumPath(_server_id): AxumPath<String>,
                      Json(_body): Json<Value>| async move {
-                        let base = st.base_url.lock().unwrap().clone();
+                        let base = st.base_url.lock().clone();
                         Json(json!({
                             "transfer_id": "drt-mock-1",
                             "upload_url": format!("{base}/oss/drt-mock-1"),
@@ -1241,15 +1242,15 @@ mod tests {
                      AxumPath(key): AxumPath<String>,
                      headers: HeaderMap,
                      body: Bytes| async move {
-                        *st.put_content_length.lock().unwrap() = headers
+                        *st.put_content_length.lock() = headers
                             .get("content-length")
                             .and_then(|v| v.to_str().ok())
                             .map(str::to_owned);
-                        *st.put_acl.lock().unwrap() = headers
+                        *st.put_acl.lock() = headers
                             .get("x-oss-object-acl")
                             .and_then(|v| v.to_str().ok())
                             .map(str::to_owned);
-                        st.objects.lock().unwrap().insert(key, body.to_vec());
+                        st.objects.lock().insert(key, body.to_vec());
                         StatusCode::OK
                     },
                 ),
@@ -1258,7 +1259,7 @@ mod tests {
                 "/oss/{key}",
                 get(
                     |State(st): State<Arc<MockState>>, AxumPath(key): AxumPath<String>| async move {
-                        match st.objects.lock().unwrap().get(&key).cloned() {
+                        match st.objects.lock().get(&key).cloned() {
                             Some(bytes) => (StatusCode::OK, bytes),
                             None => (StatusCode::NOT_FOUND, Vec::new()),
                         }
@@ -1270,7 +1271,7 @@ mod tests {
                 post(
                     |State(st): State<Arc<MockState>>,
                      AxumPath((_server_id, transfer_id)): AxumPath<(String, String)>| async move {
-                        let base = st.base_url.lock().unwrap().clone();
+                        let base = st.base_url.lock().clone();
                         Json(json!({
                             "download_url": format!("{base}/oss/{transfer_id}")
                         }))
@@ -1282,8 +1283,8 @@ mod tests {
                 delete(
                     |State(st): State<Arc<MockState>>,
                      AxumPath((_server_id, transfer_id)): AxumPath<(String, String)>| async move {
-                        st.objects.lock().unwrap().remove(&transfer_id);
-                        st.deleted.lock().unwrap().push(transfer_id);
+                        st.objects.lock().remove(&transfer_id);
+                        st.deleted.lock().push(transfer_id);
                         StatusCode::OK
                     },
                 ),
@@ -1293,7 +1294,7 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let base_url = format!("http://{addr}");
-        *state.base_url.lock().unwrap() = base_url.clone();
+        *state.base_url.lock() = base_url.clone();
         tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap();
         });
@@ -1333,10 +1334,10 @@ mod tests {
 
         // 核对 OSS PUT 携带精确 Content-Length 与私有 ACL
         assert_eq!(
-            state.put_content_length.lock().unwrap().as_deref(),
+            state.put_content_length.lock().as_deref(),
             Some(prepared.encrypted_bytes.to_string().as_str())
         );
-        assert_eq!(state.put_acl.lock().unwrap().as_deref(), Some("private"));
+        assert_eq!(state.put_acl.lock().as_deref(), Some("private"));
 
         // 拉取下载 URL 并流式解密还原
         let dl =
@@ -1361,6 +1362,6 @@ mod tests {
         api::delete_attachment(&client, &connection, "drs-1", &presigned.transfer_id)
             .await
             .unwrap();
-        assert_eq!(*state.deleted.lock().unwrap(), vec!["drt-mock-1"]);
+        assert_eq!(*state.deleted.lock(), vec!["drt-mock-1"]);
     }
 }

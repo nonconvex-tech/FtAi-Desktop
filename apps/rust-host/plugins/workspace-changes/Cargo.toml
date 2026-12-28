@@ -17,6 +17,7 @@ ftai-framework = { path = "../../crates/framework" }
 ftai-remote = { path = "../../crates/remote" }
 # 按序号读会话日志里的记录
 ftai-session = { path = "../../crates/session" }
+parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 futures.workspace = true

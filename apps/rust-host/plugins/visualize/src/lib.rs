@@ -11,7 +11,7 @@ pub mod guides;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ftai_agent::args;
 use ftai_agent::engine::Engine;
@@ -23,6 +23,7 @@ use ftai_plugin_mcp::FTAI_MCP;
 use ftai_plugin_mcp::app::{MCP_APPS_RESOURCE_MIME_TYPE, McpAppResultMeta, McpAppToolResult};
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 pub const SERVER_NAME: &str = "ftai_visualize";
@@ -242,7 +243,7 @@ impl VisibilityGuard {
     }
 
     fn apply(&self, agent: &str, hide: bool) {
-        let mut hidden = self.hidden.lock().unwrap();
+        let mut hidden = self.hidden.lock();
         if let Some(scope) = hidden.remove(agent) {
             scope.dispose();
         }
@@ -331,7 +332,7 @@ pub fn plugin() -> PluginSpec {
         });
         let releasing = guard.clone();
         ctx.effect(move || {
-            for (_, scope) in releasing.hidden.lock().unwrap().drain() {
+            for (_, scope) in releasing.hidden.lock().drain() {
                 scope.dispose();
             }
         });

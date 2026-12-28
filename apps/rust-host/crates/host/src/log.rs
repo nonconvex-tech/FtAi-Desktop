@@ -10,10 +10,11 @@
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, mpsc};
+use std::sync::{Arc, OnceLock, mpsc};
 use std::time::Duration;
 
 use crate::install::Install;
+use parking_lot::Mutex;
 use sentry::integrations::tracing::ErrorLayer;
 use sentry::{ClientInitGuard, ClientOptions, Envelope, Transport};
 use tracing::field::{Field, Visit};
@@ -411,19 +412,12 @@ impl Transport for HttpTransport {
         let _ = self
             .queue
             .lock()
-            .unwrap()
             .try_send(Outgoing::Envelope(Box::new(envelope)));
     }
 
     fn flush(&self, timeout: Duration) -> bool {
         let (ack, done) = mpsc::channel();
-        if self
-            .queue
-            .lock()
-            .unwrap()
-            .try_send(Outgoing::Flush(ack))
-            .is_err()
-        {
+        if self.queue.lock().try_send(Outgoing::Flush(ack)).is_err() {
             return false;
         }
         done.recv_timeout(timeout).is_ok()

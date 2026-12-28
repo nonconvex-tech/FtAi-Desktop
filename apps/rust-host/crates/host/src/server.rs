@@ -22,7 +22,7 @@
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::convert::Infallible;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Body;
@@ -37,6 +37,7 @@ use ftai_plugin_host::{ClientPlugins, PluginWeb, is_loopback_host, split_authori
 use ftai_remote::{Caller, Remote};
 use futures::{SinkExt, StreamExt};
 use hyper_util::rt::TokioIo;
+use parking_lot::Mutex;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -197,7 +198,7 @@ async fn upgrade(
         return Err(StatusCode::FORBIDDEN);
     }
     let desktop = desktop_connection(
-        &shared.desktop.lock().unwrap(),
+        &shared.desktop.lock(),
         &headers,
         query.get("desktopTicket").map(String::as_str),
     )?;
@@ -246,7 +247,6 @@ async fn lifecycle_connection(mut socket: WebSocket, shared: Shared, ticket: Opt
         shared
             .desktop
             .lock()
-            .unwrap()
             .insert(ticket.clone(), CancellationToken::new());
         let frame = serde_json::json!({ "type": "desktop-ticket", "ticket": ticket });
         if socket
@@ -254,7 +254,7 @@ async fn lifecycle_connection(mut socket: WebSocket, shared: Shared, ticket: Opt
             .await
             .is_err()
         {
-            shared.desktop.lock().unwrap().remove(ticket);
+            shared.desktop.lock().remove(ticket);
             lifecycle.disconnect(id);
             return;
         }
@@ -281,7 +281,7 @@ async fn lifecycle_connection(mut socket: WebSocket, shared: Shared, ticket: Opt
         }
     };
     if let Some(ticket) = ticket
-        && let Some(closing) = shared.desktop.lock().unwrap().remove(&ticket)
+        && let Some(closing) = shared.desktop.lock().remove(&ticket)
     {
         closing.cancel();
     }
@@ -591,7 +591,7 @@ fn note_refusal(shared: &Shared, refusal: &Refusal) {
         return;
     };
     let host = host.clone().unwrap_or_default();
-    let mut refused = shared.refused.lock().unwrap();
+    let mut refused = shared.refused.lock();
     if refused.len() < REFUSED_LOGGED && refused.insert(host.clone()) {
         tracing::info!(
             host,

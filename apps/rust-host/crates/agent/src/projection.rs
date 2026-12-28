@@ -10,7 +10,6 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -18,6 +17,7 @@ use ftai_ext::{ApiError, Callback, MessageProjectionCall};
 use ftai_framework::Context;
 use ftai_llm::{ErrorCode, LlmError};
 use ftai_session::Event;
+use parking_lot::Mutex;
 use serde_json::{Map, Value};
 use tokio::sync::watch;
 
@@ -119,7 +119,7 @@ impl MessageProjections {
             .into());
         }
         {
-            let mut table = self.table.lock().unwrap();
+            let mut table = self.table.lock();
             if table.contains_key(event_type) {
                 return Err(ApiError::new(
                     "session/message-projection-exists",
@@ -132,7 +132,7 @@ impl MessageProjections {
         self.generation.fetch_add(1, Ordering::AcqRel);
         let (projections, event_type) = (self.clone(), event_type.to_owned());
         scope.effect(move || {
-            projections.table.lock().unwrap().remove(&event_type);
+            projections.table.lock().remove(&event_type);
             projections.generation.fetch_add(1, Ordering::AcqRel);
         });
         Ok(())
@@ -150,7 +150,7 @@ impl MessageProjections {
     /// 这种事件的投影。表里没有而插件进程正在起时先等：不等的话它的记录会被当成没有投影，按原文发给模型。等的过程中进了退避
     /// 也直接失败。
     async fn resolve(&self, kind: &str) -> Result<Option<Callback>, ProjectionFailure> {
-        if let Some(project) = self.table.lock().unwrap().get(kind) {
+        if let Some(project) = self.table.lock().get(kind) {
             return Ok(Some(project.clone()));
         }
         let mut process = self.process.subscribe();
@@ -170,7 +170,7 @@ impl MessageProjections {
                 "the plugin process is restarting after a crash; cannot tell whether `{kind}` changes the messages"
             )));
         }
-        Ok(self.table.lock().unwrap().get(kind).cloned())
+        Ok(self.table.lock().get(kind).cloned())
     }
 }
 
@@ -276,7 +276,7 @@ impl Engine {
             }
             // 一次换上：别处同步读到的要么是旧的一份，要么是新的一份
             if self.projections.generation() == generation {
-                session.state.lock().unwrap().projected = Projected {
+                session.state.lock().projected = Projected {
                     generation,
                     next: events.len(),
                     messages,
@@ -328,7 +328,7 @@ async fn project_once(
 impl LiveSession {
     /// 这个代际下已经没有要解释的事件：直接记到日志末尾。代际变了时旧的改写作废，但只有真的有候选才要问插件。
     fn projection_settled(&self, generation: u64) -> bool {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         let start = if state.projected.generation == generation {
             state.projected.next
         } else {
@@ -358,7 +358,7 @@ impl LiveSession {
 
     /// 折叠的起点：整份日志（下标就是 seq）、从哪个事件开始、已有的改写。
     fn projection_input(&self, generation: u64) -> (Vec<Event>, usize, HashMap<u64, Value>) {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         let (start, messages) = if state.projected.generation == generation {
             (state.projected.next, state.projected.messages.clone())
         } else {
@@ -370,7 +370,7 @@ impl LiveSession {
     /// 派生模型消息用的事件：日志加上此刻的改写。日志本身不变，没有改写时就是日志。读之前要先
     /// [`Engine::project_messages`]；它之后才写下的记录还没算进来。
     pub(crate) fn model_events(&self) -> Vec<Event> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         let mut events = state.events.clone();
         for (seq, message) in &state.projected.messages {
             if let Some(event) = events.get_mut(*seq as usize) {
@@ -389,7 +389,7 @@ impl LiveSession {
     /// 行的形状不对时报错。
     pub fn derive_event_message(&self, event: &Value) -> anyhow::Result<Option<Value>> {
         let mut event = Event::from_line(&event.to_string())?;
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         if let Some(message) = state.projected.messages.get(&event.seq) {
             with_message(&mut event, message.clone());
         }

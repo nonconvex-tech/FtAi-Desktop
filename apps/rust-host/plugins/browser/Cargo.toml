@@ -22,6 +22,7 @@ ftai-plugin-guardian = { path = "../guardian" }
 ftai-plugin-sessions = { path = "../sessions" }
 ftai-remote = { path = "../../crates/remote" }
 futures.workspace = true
+parking_lot.workspace = true
 serde.workspace = true
 # 给模型的 JSON 按 0.12 的键序输出（界面交回的结果也保持原顺序）
 serde_json = { workspace = true, features = ["preserve_order"] }

@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ftai_framework::{App, Context, PluginStatus};
 use ftai_plugin_credentials_keyring::keyring::{
@@ -18,6 +18,7 @@ use ftai_plugin_credentials_keyring::{
     ResolvedCredential,
 };
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde_json::json;
 
 /// 内存里的钥匙串。
@@ -30,7 +31,6 @@ impl MemoryKeyring {
     fn get(&self, service: &str, account: &str) -> Option<String> {
         self.entries
             .lock()
-            .unwrap()
             .get(&(service.into(), account.into()))
             .cloned()
     }
@@ -38,14 +38,12 @@ impl MemoryKeyring {
     fn put(&self, service: &str, account: &str, value: &str) {
         self.entries
             .lock()
-            .unwrap()
             .insert((service.into(), account.into()), value.into());
     }
 
     fn remove(&self, service: &str, account: &str) {
         self.entries
             .lock()
-            .unwrap()
             .remove(&(service.into(), account.into()));
     }
 }
@@ -65,7 +63,6 @@ impl HostKeyring for MemoryKeyring {
         let removed = self
             .entries
             .lock()
-            .unwrap()
             .remove(&(entry.service, entry.account))
             .is_some();
         Box::pin(async move { Ok(removed) })
@@ -105,7 +102,7 @@ impl Fixture {
 
     fn environment(&self) -> Environment {
         let env = self.env.clone();
-        Arc::new(move |name| env.lock().unwrap().get(name).cloned())
+        Arc::new(move |name| env.lock().get(name).cloned())
     }
 
     fn provider(&self, config: Config) -> anyhow::Result<KeyringProvider> {
@@ -133,12 +130,12 @@ fn updates(ctx: &Context) -> Updates {
     let seen = Updates::default();
     let refs = seen.refs.clone();
     ctx.on::<ReferenceUpdated, _, _>(move |reference| {
-        refs.lock().unwrap().push(reference);
+        refs.lock().push(reference);
         async {}
     });
     let records = seen.records.clone();
     ctx.on::<RecordUpdated, _, _>(move |key| {
-        records.lock().unwrap().push(key);
+        records.lock().push(key);
         async {}
     });
     seen
@@ -210,7 +207,7 @@ mod refs {
         assert_eq!(fixture.keyring.get(SERVICE, "ref:FTAI_TEST_TOKEN"), None);
         // 条目已不存在时再删不算变化，不发事件
         credentials.unset(&token()).await.unwrap();
-        assert_eq!(*seen.refs.lock().unwrap(), [token(), token()]);
+        assert_eq!(*seen.refs.lock(), [token(), token()]);
     }
 
     #[tokio::test]
@@ -271,7 +268,6 @@ mod refs {
             .keyring
             .entries
             .lock()
-            .unwrap()
             .iter()
             .filter(|((_, account), _)| account == "ref:FTAI_TEST_TOKEN")
             .map(|(_, value)| value.clone())
@@ -363,7 +359,7 @@ mod records {
             None
         );
         assert_eq!(credentials.list_records().await.unwrap(), []);
-        assert_eq!(*seen.records.lock().unwrap(), [key(), key()]);
+        assert_eq!(*seen.records.lock(), [key(), key()]);
     }
 
     #[tokio::test]
@@ -381,15 +377,15 @@ mod records {
             .modify_record(
                 &key(),
                 Box::new(move |current| {
-                    *recorder.lock().unwrap() = current;
+                    *recorder.lock() = current;
                     Box::pin(async { Ok(None) })
                 }),
             )
             .await
             .unwrap();
-        assert_eq!(*observed.lock().unwrap(), Some(api_key("v1")));
+        assert_eq!(*observed.lock(), Some(api_key("v1")));
         assert_eq!(result, Some(api_key("v1")));
-        assert!(seen.records.lock().unwrap().is_empty());
+        assert!(seen.records.lock().is_empty());
     }
 
     #[tokio::test]
@@ -407,7 +403,7 @@ mod records {
         credentials.delete_record(&key()).await.unwrap();
         assert_eq!(credentials.list_records().await.unwrap(), []);
         credentials.delete_record(&key()).await.unwrap();
-        assert_eq!(*seen.records.lock().unwrap(), [key()]);
+        assert_eq!(*seen.records.lock(), [key()]);
     }
 }
 
@@ -553,7 +549,7 @@ async fn the_plugin_space_is_a_separate_service_and_index() {
         .app
         .context()
         .on::<PluginSpaceUpdated, _, _>(move |key| {
-            seen.lock().unwrap().push(key);
+            seen.lock().push(key);
             async {}
         });
     let space = KeyringProvider::plugin_space(
@@ -585,6 +581,6 @@ async fn the_plugin_space_is_a_separate_service_and_index() {
     );
     assert!(!fixture.home.path().join("credentials-index.json").exists());
     space.delete_record(&key).await.unwrap();
-    assert_eq!(*space_events.lock().unwrap(), [key.clone(), key]);
-    assert!(shared.records.lock().unwrap().is_empty());
+    assert_eq!(*space_events.lock(), [key.clone(), key]);
+    assert!(shared.records.lock().is_empty());
 }

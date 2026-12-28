@@ -14,12 +14,13 @@ mod service;
 pub mod types;
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ftai_ext::{SESSION_WORKSPACES, SessionCreated, SessionDeleted, SessionWorkspaces};
 use ftai_framework::{Context, PluginSpec, ServiceKey};
 use ftai_remote::{REMOTE, RemoteError};
 use futures::StreamExt;
+use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -141,16 +142,13 @@ pub fn plugin() -> PluginSpec {
         let watchers: Arc<Mutex<Vec<mpsc::UnboundedSender<()>>>> = Arc::default();
         let notified = watchers.clone();
         ctx.on::<WorkspaceChanged, _, _>(move |()| {
-            notified
-                .lock()
-                .unwrap()
-                .retain(|watcher| watcher.send(()).is_ok());
+            notified.lock().retain(|watcher| watcher.send(()).is_ok());
             async {}
         });
         let shared = registry.clone();
         remote.stream(&ctx, "workspace.watch", move |(): ()| {
             let (sender, changes) = mpsc::unbounded_channel();
-            watchers.lock().unwrap().push(sender);
+            watchers.lock().push(sender);
             let registry = shared.clone();
             let later = futures::stream::unfold(changes, |mut changes| async move {
                 changes.recv().await?;

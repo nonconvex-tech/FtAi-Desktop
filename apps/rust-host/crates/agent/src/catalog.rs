@@ -12,13 +12,12 @@
 //! - 外部应用（`ftai app`）建的会话带着来源应用（[`SessionApp`]，插件记录 [`APP_RECORD`]）：哪个应用建的、列不列在用户的
 //!   会话列表里。目录照常有这一行，列不列由用的一方按它决定（界面、远程控制）。
 
-use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-
 use ftai_session::{Event, Header, SessionStore, Stamp, SurfaceOp};
+use parking_lot::Mutex;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use tokio::sync::mpsc;
 
 use crate::permissions::Knobs;
@@ -103,13 +102,12 @@ impl Catalog {
     pub(crate) fn changed(&self) {
         self.watchers
             .lock()
-            .unwrap()
             .retain(|watcher| watcher.send(()).is_ok());
     }
 
     pub(crate) fn watch(&self) -> mpsc::UnboundedReceiver<()> {
         let (sender, receiver) = mpsc::unbounded_channel();
-        self.watchers.lock().unwrap().push(sender);
+        self.watchers.lock().push(sender);
         receiver
     }
 
@@ -119,7 +117,7 @@ impl Catalog {
     pub(crate) fn observe(&self, header: &Header, events: &[Event], log: Option<&Path>) {
         let stamp = log.and_then(Stamp::of);
         let (changed, from) = {
-            let mut rows = self.rows.lock().unwrap();
+            let mut rows = self.rows.lock();
             let Rows { entries, files, .. } = &mut *rows;
             let entry = entries.entry(header.id.clone()).or_insert_with(|| Entry {
                 header: header.clone(),
@@ -149,7 +147,7 @@ impl Catalog {
     /// 会话从内存卸下：还没落盘的新会话随之没了，去掉它的行（同 0.12 释放会话时从会话列表去掉）；落了盘的照旧留着。
     pub(crate) fn unloaded(&self, id: &str) {
         let removed = {
-            let mut rows = self.rows.lock().unwrap();
+            let mut rows = self.rows.lock();
             let unwritten = rows
                 .entries
                 .get(id)
@@ -164,7 +162,7 @@ impl Catalog {
     /// 按增量刷新的索引返回全部会话头（含子 agent 与未落盘会话），避免删除等操作反复全盘重读日志。
     pub(crate) fn headers(&self, store: &SessionStore) -> HashMap<String, Header> {
         self.refresh(store);
-        let rows = self.rows.lock().unwrap();
+        let rows = self.rows.lock();
         rows.entries
             .iter()
             .map(|(id, entry)| (id.clone(), entry.header.clone()))
@@ -175,7 +173,7 @@ impl Catalog {
     fn refresh(&self, store: &SessionStore) {
         let scanned = store.scan();
         let stale: Vec<(PathBuf, Stamp)> = {
-            let rows = self.rows.lock().unwrap();
+            let rows = self.rows.lock();
             scanned
                 .iter()
                 .filter(|scanned| {
@@ -202,7 +200,7 @@ impl Catalog {
                 }
             })
             .collect();
-        let mut rows = self.rows.lock().unwrap();
+        let mut rows = self.rows.lock();
         let Rows { entries, files, .. } = &mut *rows;
         for (log, stamp, loaded) in loaded {
             let fold = Fold::of(&loaded.events);
@@ -254,10 +252,10 @@ impl Catalog {
         store: &SessionStore,
         archived: &HashSet<String>,
     ) -> Vec<Searchable> {
-        if !self.rows.lock().unwrap().loaded {
+        if !self.rows.lock().loaded {
             self.refresh(store);
         }
-        let rows = self.rows.lock().unwrap();
+        let rows = self.rows.lock();
         let mut listed: Vec<(&String, &Entry)> = rows
             .entries
             .iter()
@@ -280,7 +278,7 @@ impl Catalog {
     /// 目录的快照：顶层会话，按排序时间从新到旧。先核对磁盘，重读别的进程写过的会话。
     pub(crate) fn snapshot(&self, store: &SessionStore) -> Vec<CatalogRow> {
         self.refresh(store);
-        let rows = self.rows.lock().unwrap();
+        let rows = self.rows.lock();
         // 排序同 0.12 会话控制器的列表：排序时间从新到旧；相同时按会话查询的顺序，建立时间从新到旧、再按 id（0.12 用
         // localeCompare，id 只有小写字母、数字与连字符，与按字节比的结果相同）
         let mut listed: Vec<&Entry> = rows
@@ -306,7 +304,7 @@ impl Catalog {
         window_ms: u64,
     ) -> Vec<String> {
         self.refresh(store);
-        let rows = self.rows.lock().unwrap();
+        let rows = self.rows.lock();
         let mut candidates: Vec<(u64, String)> = rows
             .entries
             .values()

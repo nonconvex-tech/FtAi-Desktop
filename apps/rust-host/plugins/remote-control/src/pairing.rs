@@ -20,9 +20,10 @@
 //!   （手机据此隐藏这台电脑、不再自动连），而不是在本机再弹一次配对请求；记录随即删除，用户再扫码连接时照常配对。
 
 use std::future::Future;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
@@ -222,7 +223,6 @@ impl PairingRegistry {
         };
         self.state
             .lock()
-            .unwrap()
             .devices
             .iter()
             .any(|device| device.user_id == user_id && device.public_key == public_key)
@@ -233,7 +233,7 @@ impl PairingRegistry {
         let Some(user_id) = self.host.user_id() else {
             return Ok(());
         };
-        let _serial = self.mutation.lock().unwrap();
+        let _serial = self.mutation.lock();
         let now = self.host.now();
         let mut next = self.devices();
         let Some(device) = next
@@ -287,7 +287,7 @@ impl PairingRegistry {
         let (settle, decided) = oneshot::channel();
         let now = self.host.now();
         {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             if cancel.is_cancelled() {
                 return Err(PairingOutcome::Cancelled);
             }
@@ -341,7 +341,7 @@ impl PairingRegistry {
         replaced: impl Fn(&str),
     ) -> anyhow::Result<PairingAnswer> {
         let pending = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             // 手机已断开、还没来得及摘掉的请求按不在处理，不能再被批准
             let Some(index) = state
                 .pending
@@ -368,7 +368,6 @@ impl PairingRegistry {
                 let user_id = &pending.user_id;
                 self.state
                     .lock()
-                    .unwrap()
                     .mismatches
                     .retain(|(item, _)| item != user_id);
                 Ok(PairingAnswer::Approved)
@@ -406,7 +405,7 @@ impl PairingRegistry {
         remember: impl Fn(&str) -> bool,
     ) -> anyhow::Result<Option<String>> {
         let user_id = self.host.user_id();
-        let _serial = self.mutation.lock().unwrap();
+        let _serial = self.mutation.lock();
         let mut next = self.devices();
         let Some(index) = next.iter().position(|device| {
             Some(&device.user_id) == user_id.as_ref() && device.device_id == device_id
@@ -416,7 +415,7 @@ impl PairingRegistry {
         let removed = next.remove(index);
         self.persist(next)?;
         if remember(&removed.public_key) {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             let same = |item: &StoredRevocation| item.user_id == removed.user_id;
             state
                 .revocations
@@ -450,13 +449,13 @@ impl PairingRegistry {
         let Some(user_id) = self.host.user_id() else {
             return Ok(false);
         };
-        let _serial = self.mutation.lock().unwrap();
+        let _serial = self.mutation.lock();
         let mut next = self.devices();
         let before = next.len();
         next.retain(|device| !(device.user_id == user_id && device.public_key == public_key));
         let removed = next.len() < before;
         let cleared_revocation = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             let rev_before = state.revocations.len();
             state
                 .revocations
@@ -477,7 +476,7 @@ impl PairingRegistry {
         let Some(user_id) = self.host.user_id() else {
             return false;
         };
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         let before = state.revocations.len();
         state
             .revocations
@@ -487,13 +486,13 @@ impl PairingRegistry {
 
     /// 把移除记录写回存储，排在名单的其他修改之后。
     pub fn save_revocations(&self) {
-        let _serial = self.mutation.lock().unwrap();
+        let _serial = self.mutation.lock();
         self.write_revocations();
     }
 
     /// 撤销全部仍在等待答复的请求（插件撤销）；已开始落盘的批准仍只写回原账号。
     pub fn cancel_all(&self) {
-        let pending = std::mem::take(&mut self.state.lock().unwrap().pending);
+        let pending = std::mem::take(&mut self.state.lock().pending);
         if pending.is_empty() {
             return;
         }
@@ -507,7 +506,6 @@ impl PairingRegistry {
     pub fn pending_requests(&self) -> Vec<PairingRequest> {
         self.state
             .lock()
-            .unwrap()
             .pending
             .iter()
             .filter(|pending| pending.live())
@@ -520,7 +518,6 @@ impl PairingRegistry {
         let user_id = self.host.user_id();
         self.state
             .lock()
-            .unwrap()
             .devices
             .iter()
             .filter(|device| Some(&device.user_id) == user_id.as_ref())
@@ -537,7 +534,7 @@ impl PairingRegistry {
     fn count_mismatch(&self, user_id: &str) -> PairingAnswer {
         let now = self.host.now();
         let ended = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             state.mismatches.push((user_id.to_owned(), now));
             if !cooling_down(&mut state, user_id, now) {
                 return PairingAnswer::Mismatch;
@@ -559,13 +556,13 @@ impl PairingRegistry {
     }
 
     fn devices(&self) -> Vec<StoredDevice> {
-        self.state.lock().unwrap().devices.clone()
+        self.state.lock().devices.clone()
     }
 
     /// 请求还在时摘掉并给出结论；已被别处摘掉（答复、过期、取消）时什么也不做。
     fn settle(&self, request_id: &str, outcome: PairingOutcome) {
         let pending = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             let Some(index) = state
                 .pending
                 .iter()
@@ -586,7 +583,7 @@ impl PairingRegistry {
         user_id: &str,
         replaced: impl Fn(&str),
     ) -> anyhow::Result<()> {
-        let _serial = self.mutation.lock().unwrap();
+        let _serial = self.mutation.lock();
         let now = self.host.now();
         let devices = self.devices();
         let same_device = |device: &StoredDevice| {
@@ -626,9 +623,9 @@ impl PairingRegistry {
     }
 
     fn persist(&self, next: Vec<StoredDevice>) -> anyhow::Result<()> {
-        let revocations = self.state.lock().unwrap().revocations.clone();
+        let revocations = self.state.lock().revocations.clone();
         self.host.save(&next, &revocations)?;
-        self.state.lock().unwrap().devices = next;
+        self.state.lock().devices = next;
         self.host.changed();
         Ok(())
     }
@@ -636,7 +633,7 @@ impl PairingRegistry {
     /// 在名单的锁里调用。移除记录只是提示：内存里已经生效，写失败不回滚（宿主记日志），下一次写名单时会一并写上。
     fn write_revocations(&self) {
         let (devices, revocations) = {
-            let state = self.state.lock().unwrap();
+            let state = self.state.lock();
             (state.devices.clone(), state.revocations.clone())
         };
         let _ = self.host.save(&devices, &revocations);

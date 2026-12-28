@@ -20,10 +20,10 @@ pub trait PluginGrants: Send + Sync {
 impl Engine {
     /// 插件宿主交出（Some）或收回（None）授权。
     pub fn set_plugin_grants(&self, grants: Option<Arc<dyn PluginGrants>>) {
-        *self.plugin_grants.write().unwrap() = grants;
+        *self.plugin_grants.write() = grants;
     }
 
     pub(crate) fn plugin_grants(&self) -> Option<Arc<dyn PluginGrants>> {
-        self.plugin_grants.read().unwrap().clone()
+        self.plugin_grants.read().clone()
     }
 }

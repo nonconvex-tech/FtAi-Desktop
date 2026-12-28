@@ -586,7 +586,7 @@ impl ftai_ext::PermissionPresetsApi for Service {
         Box::pin(async move {
             let engine = engine.ok_or_else(|| anyhow::anyhow!("the agent core is gone"))?;
             let session = crate::driving::existing(&engine, &session_id)?;
-            let knobs = Knobs::fold(&session.state.lock().unwrap().events);
+            let knobs = Knobs::fold(&session.state.lock().events);
             Ok(knobs.derive().to_owned())
         })
     }
@@ -627,11 +627,8 @@ impl ftai_ext::PermissionPresetsApi for Service {
             crate::driving::ensure_settable(&session)?;
             // 插件可以随时收紧、切到别的预设；放宽到完全访问要先声明 `permissions.full-access`，再由用户按插件授权
             // （docs/plugins/capabilities.md）。会话本来就是完全访问时再设一次不算放宽，照常
-            let current = SandboxMode::parse(
-                Knobs::fold(&session.state.lock().unwrap().events)
-                    .effective()
-                    .0,
-            );
+            let current =
+                SandboxMode::parse(Knobs::fold(&session.state.lock().events).effective().0);
             if spec.sandbox == ftai_ext::SandboxMode::DangerFullAccess
                 && current != SandboxMode::DangerFullAccess
             {

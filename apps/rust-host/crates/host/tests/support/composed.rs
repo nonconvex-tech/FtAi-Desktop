@@ -15,24 +15,16 @@ use futures::future::BoxFuture;
 
 /// 测试里的钥匙串：只在内存里。
 #[derive(Default)]
-struct MemoryKeyring(std::sync::Mutex<BTreeMap<(String, String), String>>);
+struct MemoryKeyring(parking_lot::Mutex<BTreeMap<(String, String), String>>);
 
 impl HostKeyring for MemoryKeyring {
     fn get(&self, entry: KeyringEntry) -> BoxFuture<'static, anyhow::Result<Option<String>>> {
-        let value = self
-            .0
-            .lock()
-            .unwrap()
-            .get(&(entry.service, entry.account))
-            .cloned();
+        let value = self.0.lock().get(&(entry.service, entry.account)).cloned();
         Box::pin(async move { Ok(value) })
     }
 
     fn set(&self, entry: KeyringEntry, value: String) -> BoxFuture<'static, anyhow::Result<()>> {
-        self.0
-            .lock()
-            .unwrap()
-            .insert((entry.service, entry.account), value);
+        self.0.lock().insert((entry.service, entry.account), value);
         Box::pin(async { Ok(()) })
     }
 
@@ -40,7 +32,6 @@ impl HostKeyring for MemoryKeyring {
         let removed = self
             .0
             .lock()
-            .unwrap()
             .remove(&(entry.service, entry.account))
             .is_some();
         Box::pin(async move { Ok(removed) })

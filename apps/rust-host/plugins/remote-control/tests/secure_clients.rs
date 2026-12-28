@@ -9,8 +9,8 @@
 mod common;
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -28,6 +28,7 @@ use ftai_plugin_remote_control::pairing::{
     PAIRING_TTL, PairingAnswer, PairingCandidate, PairingOutcome, PairingRegistry, StoredDevice,
 };
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -105,17 +106,16 @@ impl Desk {
     fn apply(&self, events: Vec<ClientEvent>) {
         for event in events {
             match event {
-                ClientEvent::Opened(conn) => self.tracking.lock().unwrap().opened.push(conn),
+                ClientEvent::Opened(conn) => self.tracking.lock().opened.push(conn),
                 ClientEvent::Received(conn, message) => self
                     .tracking
                     .lock()
-                    .unwrap()
                     .received
                     .entry(conn)
                     .or_default()
                     .push(Value::Object(message)),
                 ClientEvent::Closed(conn) => {
-                    self.tracking.lock().unwrap().closed.insert(conn);
+                    self.tracking.lock().closed.insert(conn);
                 }
                 ClientEvent::PairingRequested(ticket) => {
                     let asking = self
@@ -124,12 +124,8 @@ impl Desk {
                     let desk = self.clone();
                     tokio::spawn(async move {
                         let outcome = asking.await;
-                        desk.tracking.lock().unwrap().outcomes.push(outcome);
-                        let events = desk
-                            .clients
-                            .lock()
-                            .unwrap()
-                            .pairing_settled(ticket.id, outcome);
+                        desk.tracking.lock().outcomes.push(outcome);
+                        let events = desk.clients.lock().pairing_settled(ticket.id, outcome);
                         desk.apply(events);
                     });
                 }
@@ -138,7 +134,7 @@ impl Desk {
     }
 
     fn disconnect(&self, public_key: &str) {
-        let events = self.clients.lock().unwrap().disconnect_device(public_key);
+        let events = self.clients.lock().disconnect_device(public_key);
         self.apply(events);
     }
 }
@@ -163,7 +159,7 @@ fn harness(devices: Vec<StoredDevice>) -> Harness {
     let sink = sent.clone();
     let clients = RemoteClients::new(
         Some(security.clone() as Arc<dyn StreamSecurity>),
-        move |envelope| sink.lock().unwrap().push(envelope.clone()),
+        move |envelope| sink.lock().push(envelope.clone()),
     );
     Harness {
         desk: Desk {
@@ -187,7 +183,7 @@ impl Harness {
         self.seq += 1;
         let frame = json!({ "type": "client_message", "client_id": client_id, "stream_id": stream_id, "seq_id": self.seq, "message": message });
         let envelope = parse_client_envelope(&frame.to_string()).unwrap();
-        let events = self.desk.clients.lock().unwrap().handle(envelope, 0);
+        let events = self.desk.clients.lock().handle(envelope, 0);
         self.desk.apply(events);
     }
 
@@ -195,7 +191,6 @@ impl Harness {
     fn messages(&self) -> Vec<Value> {
         self.sent
             .lock()
-            .unwrap()
             .iter()
             .filter_map(|envelope| match &envelope.body {
                 ServerBody::ServerMessage { message } => Some(Value::Object(message.clone())),
@@ -209,22 +204,22 @@ impl Harness {
     }
 
     fn opened(&self) -> Vec<ConnId> {
-        self.desk.tracking.lock().unwrap().opened.clone()
+        self.desk.tracking.lock().opened.clone()
     }
 
     fn closed(&self, conn: ConnId) -> bool {
-        self.desk.tracking.lock().unwrap().closed.contains(&conn)
+        self.desk.tracking.lock().closed.contains(&conn)
     }
 
     fn outcomes(&self) -> Vec<PairingOutcome> {
-        self.desk.tracking.lock().unwrap().outcomes.clone()
+        self.desk.tracking.lock().outcomes.clone()
     }
 
     fn send(&self, conn: ConnId, message: Value) {
         let Value::Object(message) = message else {
             unreachable!()
         };
-        let events = self.desk.clients.lock().unwrap().send(conn, message);
+        let events = self.desk.clients.lock().send(conn, message);
         self.desk.apply(events);
     }
 
@@ -249,7 +244,6 @@ impl Harness {
                 .desk
                 .clients
                 .lock()
-                .unwrap()
                 .close_unpaired(|public_key| self.pairing.is_trusted(public_key));
             self.desk.apply(events);
         }
@@ -257,7 +251,7 @@ impl Harness {
 
     /// 本机移除一台设备并断开它；不在线的留移除记录（同插件的 revokeDevice）。
     fn revoke(&self, device_id: &str) {
-        let connected = |public_key: &str| self.desk.clients.lock().unwrap().has_device(public_key);
+        let connected = |public_key: &str| self.desk.clients.lock().has_device(public_key);
         if let Some(public_key) = self
             .pairing
             .revoke(device_id, |public_key| !connected(public_key))
@@ -461,10 +455,7 @@ async fn a_new_phone_waits_for_local_approval_then_initialize_is_decrypted_and_r
     h.deliver(phone.encrypt(initialize()));
     let opened = h.opened();
     assert_eq!(opened.len(), 1);
-    assert_eq!(
-        h.desk.tracking.lock().unwrap().received[&opened[0]],
-        [initialize()]
-    );
+    assert_eq!(h.desk.tracking.lock().received[&opened[0]], [initialize()]);
 
     h.send(
         opened[0],
@@ -596,14 +587,14 @@ async fn the_old_key_of_the_same_device_id_is_disconnected_only_after_the_replac
     let pairing = Arc::downgrade(&h.pairing);
     let old_key = old.public_key();
     h.host.during_save(move || {
-        let closed = tracking.lock().unwrap().closed.contains(&old_conn);
+        let closed = tracking.lock().closed.contains(&old_conn);
         let trusted = pairing.upgrade().unwrap().is_trusted(&old_key);
-        seen.lock().unwrap().push((closed, trusted));
+        seen.lock().push((closed, trusted));
     });
     h.respond(new.verification_code.as_deref());
     tick().await;
 
-    assert_eq!(*observed.lock().unwrap(), [(false, true)]);
+    assert_eq!(*observed.lock(), [(false, true)]);
     assert!(h.closed(old_conn));
     assert!(!h.pairing.is_trusted(&old.public_key()));
     assert!(h.pairing.is_trusted(&new.public_key()));
@@ -739,7 +730,7 @@ async fn duplicate_frames_are_dropped_and_sequence_gaps_are_rejected() {
     h.deliver(opening);
     assert_eq!(h.messages().len(), sent);
     assert!(!h.closed(conn));
-    assert_eq!(h.desk.tracking.lock().unwrap().received[&conn].len(), 1);
+    assert_eq!(h.desk.tracking.lock().received[&conn].len(), 1);
 
     let _skipped = phone.encrypt(json!({ "method": "initialized" }));
     h.deliver(phone.encrypt(json!({ "method": "initialized" })));
@@ -819,7 +810,7 @@ async fn idle_sweep_and_unacked_overflow_notify_encrypted_peer_with_handshake_fa
     assert!(phone.handshake(&mut h));
     h.deliver(phone.encrypt(initialize()));
     let conn = h.opened()[0];
-    let events = h.desk.clients.lock().unwrap().sweep(CLIENT_IDLE_MS + 1);
+    let events = h.desk.clients.lock().sweep(CLIENT_IDLE_MS + 1);
     h.desk.apply(events);
     assert!(h.closed(conn));
     assert_eq!(h.last(), e2e_error("handshakeFailed"));
@@ -835,7 +826,7 @@ async fn idle_sweep_and_unacked_overflow_notify_encrypted_peer_with_handshake_fa
         let Value::Object(msg) = json!({ "method": "tick", "params": { "index": index } }) else {
             unreachable!()
         };
-        let events = h2.desk.clients.lock().unwrap().send(conn2, msg);
+        let events = h2.desk.clients.lock().send(conn2, msg);
         h2.desk.apply(events);
         if h2.closed(conn2) {
             break;
@@ -883,7 +874,6 @@ async fn reconnecting_same_device_on_a_new_stream_replaces_its_stale_connection(
     let old_client_errors: Vec<Value> = h
         .sent
         .lock()
-        .unwrap()
         .iter()
         .filter(|env| env.client_id == "c1")
         .filter_map(|env| match &env.body {
@@ -901,5 +891,5 @@ async fn reconnecting_same_device_on_a_new_stream_replaces_its_stale_connection(
     let conn_new = *h.opened().last().unwrap();
     assert_ne!(conn_new, conn_old);
     assert!(!h.closed(conn_new));
-    assert_eq!(h.desk.clients.lock().unwrap().size(), 2);
+    assert_eq!(h.desk.clients.lock().size(), 2);
 }

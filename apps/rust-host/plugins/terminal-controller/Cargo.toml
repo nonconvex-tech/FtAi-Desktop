@@ -18,6 +18,7 @@ ftai-framework = { path = "../../crates/framework" }
 ftai-plugin-workspace = { path = "../workspace" }
 ftai-remote = { path = "../../crates/remote" }
 futures.workspace = true
+parking_lot.workspace = true
 # 伪终端：macOS 与 Linux 的 openpty，Windows 的 ConPTY
 portable-pty = "0.9"
 serde.workspace = true

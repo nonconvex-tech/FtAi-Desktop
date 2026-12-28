@@ -9,10 +9,11 @@
 //!
 //! 只收本插件自己的工具。从别的设备借来的工具不在这里登记，所以不会转手再借出去。
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 
 use ftai_framework::{Context, ServiceKey};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 use ts_rs::TS;
@@ -105,7 +106,7 @@ impl PeerCapabilities {
     ) -> anyhow::Result<()> {
         let serial = self.serial();
         {
-            let mut entries = self.entries.lock().unwrap();
+            let mut entries = self.entries.lock();
             anyhow::ensure!(
                 !entries.iter().any(|entry| entry.capability.id == id),
                 "peer capability `{id}` is already declared"
@@ -127,7 +128,6 @@ impl PeerCapabilities {
                 capabilities
                     .entries
                     .lock()
-                    .unwrap()
                     .retain(|entry| entry.serial != serial);
                 capabilities.changed();
             }
@@ -144,7 +144,7 @@ impl PeerCapabilities {
     ) -> anyhow::Result<()> {
         let serial = self.serial();
         {
-            let mut entries = self.entries.lock().unwrap();
+            let mut entries = self.entries.lock();
             let entry = entries
                 .iter_mut()
                 .find(|entry| entry.capability.id == id)
@@ -163,7 +163,6 @@ impl PeerCapabilities {
                 if let Some(entry) = capabilities
                     .entries
                     .lock()
-                    .unwrap()
                     .iter_mut()
                     .find(|entry| entry.provided == serial)
                 {
@@ -181,7 +180,6 @@ impl PeerCapabilities {
         let mut list: Vec<PeerCapability> = self
             .entries
             .lock()
-            .unwrap()
             .iter()
             .map(|entry| entry.capability.clone())
             .collect();

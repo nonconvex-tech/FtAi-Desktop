@@ -5,7 +5,7 @@ mod support;
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::State;
@@ -28,6 +28,7 @@ use ftai_plugin_packs::store::{BUILTIN_NAMESPACE, InstalledPack, MARKET_NAMESPAC
 use ftai_plugin_packs::types::{PackInstallOptions, PackInstallSource};
 use ftai_plugin_packs::{FTAI_PACKS, FtaiPacks};
 use ftai_remote::{REMOTE, Remote};
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha512};
 use tar::{EntryType, Header};
@@ -337,13 +338,13 @@ async fn start_mock_server(state: MockState) -> String {
         .route(
             "/api/v1/desktop/pack-market",
             get(|State(state): State<MockState>| async move {
-                let body = state.market.lock().unwrap().to_string();
+                let body = state.market.lock().to_string();
                 ([("content-type", "application/json")], body)
             }),
         )
         .fallback(|State(state): State<MockState>, uri: Uri| async move {
             let path = uri.path();
-            if let Some(bytes) = state.tarballs.lock().unwrap().get(path).cloned() {
+            if let Some(bytes) = state.tarballs.lock().get(path).cloned() {
                 (StatusCode::OK, bytes).into_response()
             } else {
                 (StatusCode::NOT_FOUND, "not found").into_response()

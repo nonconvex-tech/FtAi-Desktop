@@ -617,7 +617,7 @@ fn changes(receiver: &mut UnboundedReceiver<()>) -> usize {
 }
 
 fn untouched(sessions: &FakeSessions) -> bool {
-    sessions.resolved.lock().unwrap().is_empty() && sessions.delivered().is_empty()
+    sessions.resolved.lock().is_empty() && sessions.delivered().is_empty()
 }
 
 async fn update(schedule: &Schedule, session_id: &str, expected: &Value, change: &Value) -> Value {

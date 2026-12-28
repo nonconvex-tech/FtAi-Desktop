@@ -5,11 +5,12 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ftai_plugin_computer_use::relocate::{
     APP_NAME, BundleSystem, Launcher, ensure_outside_copy, outside_target, parse_cdhash,
 };
+use parking_lot::Mutex;
 
 /// 造一个假的小程序包：`Info.plist` 里写版本号（假摘要就是它），再放一个主程序文件。
 fn make_bundle(app: &Path, version: &str) {
@@ -72,11 +73,11 @@ struct FakeBundles {
 
 impl FakeBundles {
     fn record(&self, event: &'static str) {
-        self.events.lock().unwrap().push(event);
+        self.events.lock().push(event);
     }
 
     fn events(&self) -> Vec<&'static str> {
-        self.events.lock().unwrap().clone()
+        self.events.lock().clone()
     }
 
     fn count(&self, event: &str) -> usize {
@@ -115,7 +116,7 @@ impl BundleSystem for FakeBundles {
     fn stop_running(&self) -> anyhow::Result<()> {
         self.record("stop");
         if let Some(watched) = &self.watched {
-            self.seen_at_stop.lock().unwrap().push(version_of(watched));
+            self.seen_at_stop.lock().push(version_of(watched));
         }
         anyhow::ensure!(!self.fail_stop, "the old helper did not exit");
         Ok(())
@@ -190,7 +191,7 @@ fn 包外没有时也先停掉正在跑的旧小程序再换上() {
     assert_eq!(app, layout.installed);
     assert_eq!(fake.count("stop"), 1);
     // 停的时候包外还没有换上新的。
-    assert_eq!(*fake.seen_at_stop.lock().unwrap(), vec![None]);
+    assert_eq!(*fake.seen_at_stop.lock(), vec![None]);
 }
 
 /// 场景：小程序没有变化。
@@ -229,7 +230,7 @@ fn 摘要不同时先停掉旧小程序再整包覆盖() {
     assert!(!layout.installed.join("Contents/old-only").exists());
     assert_eq!(fake.count("stop"), 1);
     assert_eq!(
-        *fake.seen_at_stop.lock().unwrap(),
+        *fake.seen_at_stop.lock(),
         vec![Some("v1".to_string())],
         "要先停掉旧的小程序，再覆盖"
     );
@@ -372,7 +373,7 @@ fn 摘要相同但包外那份校验不过时重新复制() {
         "被改过的副本没换掉"
     );
     assert_eq!(
-        *fake.seen_at_stop.lock().unwrap(),
+        *fake.seen_at_stop.lock(),
         vec![Some("v2".to_string())],
         "要先停掉正在跑的小程序，再覆盖"
     );

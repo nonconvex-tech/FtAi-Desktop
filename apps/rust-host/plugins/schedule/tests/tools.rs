@@ -88,7 +88,7 @@ impl Host {
     }
 
     fn resolved(&self) -> Vec<String> {
-        self.sessions.resolved.lock().unwrap().clone()
+        self.sessions.resolved.lock().clone()
     }
 
     /// 目录里的一项（0.12 的 `{ ...record, sessionId, status: 'active' }`）。

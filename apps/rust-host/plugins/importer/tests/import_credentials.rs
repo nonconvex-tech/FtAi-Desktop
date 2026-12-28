@@ -3,8 +3,8 @@
 
 mod common;
 
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
 
 use common::targets::{FakeHost, MemoryDataSources, legacy_home, run_fresh};
 use ftai_plugin_ftai_account::types::LegacyTokenImport;
@@ -19,6 +19,7 @@ use ftai_plugin_mcp::oauth::{LegacyOAuthGrant, LegacyOAuthImport};
 use ftai_remote::RemoteError;
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 /// 旧数据：`models.json` 的提供方（不给时没有这个文件）、`FTAI_HOME` 下另写的文件与偏好。
@@ -81,24 +82,24 @@ async fn the_legacy_token_is_verified_by_the_account_unless_already_signed_in() 
         login(&legacy, &host).await,
         json!(["login-token", { "status": "skipped", "reason": "legacy-token-missing" }])
     );
-    *host.desktop.token.lock().unwrap() = Some(" legacy-token ".into());
+    *host.desktop.token.lock() = Some(" legacy-token ".into());
     assert_eq!(
         login(&legacy, &host).await,
         json!(["login-token", { "status": "done" }])
     );
-    assert_eq!(*host.account.tokens.lock().unwrap(), ["legacy-token"]);
-    *host.account.token_answer.lock().unwrap() = LegacyTokenImport::Rejected;
+    assert_eq!(*host.account.tokens.lock(), ["legacy-token"]);
+    *host.account.token_answer.lock() = LegacyTokenImport::Rejected;
     assert_eq!(
         login(&legacy, &host).await,
         json!(["login-token", { "status": "skipped", "reason": "legacy-token-rejected" }])
     );
-    *host.account.token_answer.lock().unwrap() = LegacyTokenImport::Exists;
+    *host.account.token_answer.lock() = LegacyTokenImport::Exists;
     assert_eq!(
         login(&legacy, &host).await,
         json!(["login-token", { "status": "skipped", "reason": "signed-in" }])
     );
     let reads = host.desktop.reads.load(Ordering::SeqCst);
-    *host.account.user_id.lock().unwrap() = Some("u1".into());
+    *host.account.user_id.lock() = Some("u1".into());
     assert_eq!(
         login(&legacy, &host).await,
         json!(["login-token", { "status": "skipped", "reason": "signed-in" }])
@@ -126,7 +127,7 @@ async fn the_login_token_comes_before_extra_credential_units() {
     let root = tempfile::tempdir().unwrap();
     let legacy = legacy(root.path(), None, &[], None);
     let host = FakeHost::default();
-    *host.desktop.token.lock().unwrap() = Some("legacy-token".into());
+    *host.desktop.token.lock() = Some("legacy-token".into());
     let mut cred_target = target(&host, None);
     cred_target.extra = Some(Arc::new(Extra));
     let round = run_fresh(&[credential_step(legacy, cred_target)]).await;
@@ -163,12 +164,10 @@ async fn data_source_fallback_credentials_go_to_the_keyring_through_the_plugin()
     data_sources
         .configured
         .lock()
-        .unwrap()
         .insert("keyring".into(), vec!["other".into()]);
     data_sources
         .configured
         .lock()
-        .unwrap()
         .insert("rewritten".into(), vec!["X-Key".into()]);
     assert_eq!(
         run_all(&legacy, &host, Some(data_sources.clone())).await,
@@ -179,7 +178,7 @@ async fn data_source_fallback_credentials_go_to_the_keyring_through_the_plugin()
             json!(["data-source:bad id", { "status": "skipped", "reason": "data-source-id-invalid" }]),
         ]
     );
-    let saved = data_sources.saved.lock().unwrap().clone();
+    let saved = data_sources.saved.lock().clone();
     assert_eq!(saved.len(), 1);
     assert_eq!(saved[0].0, "fresh");
     assert_eq!(saved[0].1, [("token".to_owned(), "t1".to_owned())].into());
@@ -316,10 +315,7 @@ impl Mcp for OAuthMcp {
         name: &'a str,
         grant: &'a LegacyOAuthGrant,
     ) -> BoxFuture<'a, Result<LegacyOAuthImport, RemoteError>> {
-        self.calls
-            .lock()
-            .unwrap()
-            .push((name.to_owned(), grant.clone()));
+        self.calls.lock().push((name.to_owned(), grant.clone()));
         let result = if name == "other" {
             LegacyOAuthImport::Exists
         } else if name == "remote" && grant.url == "https://mcp.example/v1" {
@@ -381,7 +377,7 @@ async fn mcp_tokens_are_matched_by_the_current_server_address() {
     );
     // 不是字符串的范围丢掉；旧版不存令牌类型与回调地址，由 mcp 插件补上
     assert_eq!(
-        mcp.calls.lock().unwrap()[1],
+        mcp.calls.lock()[1],
         (
             "remote".to_owned(),
             LegacyOAuthGrant {

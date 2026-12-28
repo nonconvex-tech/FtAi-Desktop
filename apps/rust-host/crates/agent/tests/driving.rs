@@ -1,7 +1,7 @@
 //! 给 TS 插件驱动 agent 的服务（`agents`、`turn`）在宿主一侧的语义：持有与卸下、`agent/created` 的时机、状态与收件箱的通知。
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ftai_agent::catalog::{APP_RECORD, SessionApp};
@@ -19,6 +19,7 @@ use ftai_remote::{REMOTE, Remote, RemoteError};
 use ftai_session::{Event, Header, SessionStore, now_millis};
 use futures::StreamExt;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 /// 只有 Agent 核心的宿主：没有模型路由，发出的消息这一轮以错误结束，这里不关心回复。
@@ -196,7 +197,7 @@ async fn resume_announces_once_and_reports_a_refusal() {
     let listener = app.context().child("seen");
     let (noted, refusing) = (seen.clone(), refuse.clone());
     listener.on::<AgentCreatedPoint, _, _>(move |created: AgentCreated| {
-        noted.lock().unwrap().push(created.source);
+        noted.lock().push(created.source);
         let refused = refusing.load(std::sync::atomic::Ordering::Relaxed);
         async move {
             if refused {
@@ -216,10 +217,7 @@ async fn resume_announces_once_and_reports_a_refusal() {
     refuse.store(false, std::sync::atomic::Ordering::Relaxed);
     agents.resume(&caller(), options()).await.unwrap();
     agents.resume(&caller(), options()).await.unwrap();
-    assert_eq!(
-        *seen.lock().unwrap(),
-        [AgentSource::Resume, AgentSource::Resume]
-    );
+    assert_eq!(*seen.lock(), [AgentSource::Resume, AgentSource::Resume]);
     assert!(engine.plugin_agents_held("session-old"));
 }
 
@@ -726,7 +724,7 @@ struct Workspaces {
 
 impl SessionWorkspaces for Workspaces {
     fn workspace_path(&self, workspace_id: &str) -> Option<String> {
-        let entries = self.entries.lock().unwrap();
+        let entries = self.entries.lock();
         entries
             .iter()
             .find(|(id, _, _)| id == workspace_id)
@@ -734,7 +732,7 @@ impl SessionWorkspaces for Workspaces {
     }
 
     fn workspace_of(&self, session_id: &str) -> Option<String> {
-        let entries = self.entries.lock().unwrap();
+        let entries = self.entries.lock();
         entries
             .iter()
             .find(|(_, _, sessions)| sessions.iter().any(|id| id == session_id))
@@ -755,7 +753,7 @@ impl SessionWorkspaces for Workspaces {
         header: &'a Header,
     ) -> BoxFuture<'a, Result<(), RemoteError>> {
         let refused = self.refuse.load(std::sync::atomic::Ordering::SeqCst);
-        let mut entries = self.entries.lock().unwrap();
+        let mut entries = self.entries.lock();
         let result = match entries.iter_mut().find(|(id, _, _)| id == workspace_id) {
             _ if refused => Err(RemoteError::new("workspace/attach-invalid", "refused")),
             Some((_, path, sessions)) if header.cwd.as_deref() == Some(path.as_str()) => {
@@ -782,7 +780,6 @@ async fn agents_created_in_a_workspace_join_it() {
     workspaces
         .entries
         .lock()
-        .unwrap()
         .push(("w1".into(), path.clone(), Vec::new()));
     app.context()
         .provide(

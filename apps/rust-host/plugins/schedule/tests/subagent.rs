@@ -17,7 +17,7 @@
 mod support;
 
 use std::path::Path;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 
 use ftai_agent::engine::Engine;
 use ftai_plugin_schedule::rules::{self, ScheduleRecord};
@@ -26,6 +26,7 @@ use ftai_plugin_schedule::service::{EngineSessions, Failure, Schedule, Sessions}
 use ftai_plugin_schedule::store::{Store, Task};
 use ftai_plugin_schedule::time::parse_canonical_instant;
 use ftai_session::{Event, Header, SessionStore};
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use support::{RETENTION, TestClock, settle, storages, stored};
 
@@ -52,7 +53,7 @@ impl Sessions for HeaderSessions {
     }
 
     fn resolve(&self, session_id: &str) -> anyhow::Result<()> {
-        self.resolved.lock().unwrap().push(session_id.to_owned());
+        self.resolved.lock().push(session_id.to_owned());
         anyhow::bail!("missing Session")
     }
 
@@ -96,7 +97,7 @@ struct Host {
 
 impl Host {
     fn resolved(&self) -> Vec<String> {
-        self.sessions.resolved.lock().unwrap().clone()
+        self.sessions.resolved.lock().clone()
     }
 
     /// 存储文件里的任务 id。

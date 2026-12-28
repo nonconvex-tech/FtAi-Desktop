@@ -8,9 +8,10 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
+use parking_lot::Mutex;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinSet;
@@ -60,7 +61,7 @@ impl LocalProxy {
         getrandom::fill(&mut bytes).expect("system randomness");
         let token: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
         let now = Instant::now();
-        let mut tickets = self.tickets.lock().unwrap();
+        let mut tickets = self.tickets.lock();
         tickets.retain(|_, ticket| ticket.expires > now);
         tickets.insert(
             token.clone(),
@@ -79,7 +80,7 @@ impl LocalProxy {
 
     /// 兑票：口令对得上、没过期、目标一致时给出上游代理。票无论成败都作废。
     fn redeem(&self, token: &str, target: &str) -> Option<ProxyEntry> {
-        let ticket = self.tickets.lock().unwrap().remove(token)?;
+        let ticket = self.tickets.lock().remove(token)?;
         (ticket.expires > Instant::now() && ticket.target == target).then_some(ticket.entry)
     }
 

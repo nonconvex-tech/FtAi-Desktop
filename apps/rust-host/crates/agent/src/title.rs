@@ -12,7 +12,7 @@
 //! 标题都先规整：去掉终端控制序列、控制字符与方向控制符，空白合成一个空格，按 UTF-8 截到 80 字节。
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use ftai_ext::{
@@ -22,6 +22,7 @@ use ftai_framework::{Context, PluginSpec};
 use ftai_remote::RemoteError;
 use ftai_session::Event;
 use futures::StreamExt;
+use parking_lot::Mutex;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -298,7 +299,7 @@ impl Titles {
             // 排着的那次在这一轮的请求头记下后开始（同 0.12）；头没变、没有再记时，在这一轮第一次请求之后开始
             "request/header" | "assistant/message" | "assistant/attempt" => {
                 let pending = {
-                    let mut pending = self.pending.lock().unwrap();
+                    let mut pending = self.pending.lock();
                     match pending.get(&session.id) {
                         Some(through) if *through < seq => pending.remove(&session.id),
                         _ => None,
@@ -312,7 +313,7 @@ impl Titles {
                             .zip(config["model"].as_str())
                             .map(|(provider, model)| (provider.to_owned(), model.to_owned()))
                     } else {
-                        crate::engine::latest_route(&session.state.lock().unwrap().events)
+                        crate::engine::latest_route(&session.state.lock().events)
                             .map(|(provider, model, _)| (provider, model))
                     };
                     let Some(route) = route else {
@@ -337,7 +338,7 @@ impl Titles {
     /// 用户直接发来的消息：标题没被用户定住时，顶层会话的第一条排一次生成，还没有标题就记回退标题。
     fn on_user_message(&self, session: &LiveSession, seq: u64) {
         let (message, count, untitled) = {
-            let state = session.state.lock().unwrap();
+            let state = session.state.lock();
             if pinned(&state.events) {
                 return;
             }
@@ -367,10 +368,7 @@ impl Titles {
             (message, count, untitled)
         };
         if untitled && count == 1 {
-            self.pending
-                .lock()
-                .unwrap()
-                .insert(session.id.clone(), message.seq);
+            self.pending.lock().insert(session.id.clone(), message.seq);
         }
         if let Err(error) = self.ensure_fallback(session) {
             tracing::warn!(

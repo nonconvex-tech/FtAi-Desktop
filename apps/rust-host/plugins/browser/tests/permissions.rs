@@ -2,7 +2,7 @@
 //! 可控的替身，判定本身不碰宿主服务。
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ftai_plugin_browser::permissions::{
     BrowserPermissionAsk, BrowserPermissionGrant, BrowserPermissions, CANCELLED, CardAnswer,
@@ -10,6 +10,7 @@ use ftai_plugin_browser::permissions::{
 };
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 const SITE: &str = "https://shop.example";
@@ -39,7 +40,7 @@ struct Deps(Arc<Mutex<Fake>>);
 
 impl PermissionDeps for Deps {
     fn allows_always(&self, kind: Kind, origin: &str) -> BoxFuture<'_, anyhow::Result<bool>> {
-        let mut fake = self.0.lock().unwrap();
+        let mut fake = self.0.lock();
         let result = if std::mem::take(&mut fake.fail_always_once) {
             Err(anyhow::anyhow!("disk"))
         } else {
@@ -54,7 +55,6 @@ impl PermissionDeps for Deps {
     fn grant_always(&self, kind: Kind, origin: &str) -> BoxFuture<'_, anyhow::Result<()>> {
         self.0
             .lock()
-            .unwrap()
             .always
             .entry(kind)
             .or_default()
@@ -65,7 +65,6 @@ impl PermissionDeps for Deps {
     fn allows_session(&self, call: &PermissionCall, kind: Kind, origin: &str) -> bool {
         self.0
             .lock()
-            .unwrap()
             .session
             .get(&call.session_id)
             .and_then(|kinds| kinds.get(&kind))
@@ -73,7 +72,7 @@ impl PermissionDeps for Deps {
     }
 
     fn grant_session(&self, call: &PermissionCall, kind: Kind, origin: &str) {
-        let mut fake = self.0.lock().unwrap();
+        let mut fake = self.0.lock();
         fake.session_grants += 1;
         fake.session
             .entry(call.session_id.clone())
@@ -84,7 +83,7 @@ impl PermissionDeps for Deps {
     }
 
     fn mode(&self, _call: &PermissionCall) -> Mode {
-        self.0.lock().unwrap().mode.unwrap_or(Mode::Ask)
+        self.0.lock().mode.unwrap_or(Mode::Ask)
     }
 
     fn review(
@@ -92,7 +91,7 @@ impl PermissionDeps for Deps {
         _call: &PermissionCall,
         _ask: &BrowserPermissionAsk,
     ) -> BoxFuture<'_, PermissionResult> {
-        let mut fake = self.0.lock().unwrap();
+        let mut fake = self.0.lock();
         fake.reviews += 1;
         let result = fake
             .next_review
@@ -106,7 +105,7 @@ impl PermissionDeps for Deps {
         _call: &PermissionCall,
         ask: &BrowserPermissionAsk,
     ) -> BoxFuture<'_, CardAnswer> {
-        let mut fake = self.0.lock().unwrap();
+        let mut fake = self.0.lock();
         fake.asked.push(ask.clone());
         let answer = fake
             .answer
@@ -141,7 +140,7 @@ impl Harness {
         session: &str,
         turn: u64,
     ) -> BoxFuture<'static, PermissionResult> {
-        let mut seq = self.seq.lock().unwrap();
+        let mut seq = self.seq.lock();
         *seq += 1;
         self.permissions.request(
             PermissionCall {
@@ -158,11 +157,11 @@ impl Harness {
     }
 
     fn asked(&self) -> usize {
-        self.fake.lock().unwrap().asked.len()
+        self.fake.lock().asked.len()
     }
 
     fn answer_with(&self, answer: CardAnswer) {
-        self.fake.lock().unwrap().answer = Some(answer);
+        self.fake.lock().answer = Some(answer);
     }
 }
 
@@ -206,16 +205,14 @@ async fn always_allowed_comes_first_and_session_grants_also_pass() {
     let h = harness(Mode::Ask);
     h.fake
         .lock()
-        .unwrap()
         .always
         .entry(Kind::Access)
         .or_default()
         .insert(SITE.into());
     assert_eq!(h.request(ask(json!({}))).await, PermissionResult::Allowed);
-    h.fake.lock().unwrap().always.clear();
+    h.fake.lock().always.clear();
     h.fake
         .lock()
-        .unwrap()
         .session
         .entry("s1".into())
         .or_default()
@@ -230,7 +227,7 @@ async fn always_allowed_comes_first_and_session_grants_also_pass() {
 async fn a_session_grant_stops_asking_in_this_conversation_only() {
     let h = harness(Mode::Ask);
     assert_eq!(h.request(ask(json!({}))).await, PermissionResult::Allowed);
-    assert_eq!(h.fake.lock().unwrap().session_grants, 1);
+    assert_eq!(h.fake.lock().session_grants, 1);
     assert_eq!(h.request(ask(json!({}))).await, PermissionResult::Allowed);
     assert_eq!(h.asked(), 1);
     h.request_in(ask(json!({})), "s2", 1).await;
@@ -246,8 +243,8 @@ async fn always_grants_are_written_to_the_permanent_list_and_not_the_session() {
             .await,
         PermissionResult::Allowed
     );
-    assert!(h.fake.lock().unwrap().always[&Kind::Upload].contains(SITE));
-    assert_eq!(h.fake.lock().unwrap().session_grants, 0);
+    assert!(h.fake.lock().always[&Kind::Upload].contains(SITE));
+    assert_eq!(h.fake.lock().session_grants, 0);
 }
 
 #[tokio::test]
@@ -298,33 +295,33 @@ async fn reviews_are_remembered_for_the_turn_and_forgotten_after_it() {
     let h = harness(Mode::Guardian);
     assert_eq!(h.request(ask(json!({}))).await, PermissionResult::Allowed);
     assert_eq!(h.request(ask(json!({}))).await, PermissionResult::Allowed);
-    assert_eq!(h.fake.lock().unwrap().reviews, 1);
+    assert_eq!(h.fake.lock().reviews, 1);
     let denied = PermissionResult::ReviewDenied {
         reason: "与任务无关".into(),
     };
-    h.fake.lock().unwrap().next_review.push_back(denied.clone());
+    h.fake.lock().next_review.push_back(denied.clone());
     let other = ask(json!({ "origin": "https://other.example", "url": "https://other.example/" }));
     assert_eq!(h.request(other.clone()).await, denied);
     assert_eq!(h.request(other.clone()).await, denied);
-    assert_eq!(h.fake.lock().unwrap().reviews, 2);
+    assert_eq!(h.fake.lock().reviews, 2);
     h.permissions.end_turn("s1");
     h.request(other).await;
-    assert_eq!(h.fake.lock().unwrap().reviews, 3);
+    assert_eq!(h.fake.lock().reviews, 3);
     assert_eq!(h.asked(), 0);
 }
 
 #[tokio::test]
 async fn a_withdrawn_review_is_cancelled_and_not_remembered() {
     let h = harness(Mode::Guardian);
-    h.fake.lock().unwrap().next_review.push_back(CANCELLED);
+    h.fake.lock().next_review.push_back(CANCELLED);
     assert_eq!(h.request(ask(json!({}))).await, CANCELLED);
     h.request(ask(json!({}))).await;
-    assert_eq!(h.fake.lock().unwrap().reviews, 2);
+    assert_eq!(h.fake.lock().reviews, 2);
 }
 
 #[tokio::test]
 async fn a_failing_check_declines() {
     let h = harness(Mode::Ask);
-    h.fake.lock().unwrap().fail_always_once = true;
+    h.fake.lock().fail_always_once = true;
     assert_eq!(h.request(ask(json!({}))).await, DECLINED);
 }

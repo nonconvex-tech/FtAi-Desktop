@@ -30,6 +30,7 @@ ftai-remote = { path = "../remote" }
 futures.workspace = true
 # 应用进程的 stdio 端点名字里的随机后缀
 getrandom = "0.3"
+parking_lot.workspace = true
 reqwest = { version = "0.12", default-features = false }
 # 插件市场按 semver 比较版本
 semver = "1"

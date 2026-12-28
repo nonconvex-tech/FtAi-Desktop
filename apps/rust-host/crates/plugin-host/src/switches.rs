@@ -10,10 +10,11 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ftai_ext::switch::FeatureSwitches;
 use ftai_framework::ServiceKey;
+use parking_lot::Mutex;
 use tokio::sync::watch;
 
 use crate::packages::{DISABLED_FILE, read_disabled, write_disabled};
@@ -66,7 +67,7 @@ impl Switches {
     /// 记下一行关没关。没变时不写、不通知。
     pub fn save(&self, name: &str, disabled: bool) -> anyhow::Result<()> {
         {
-            let _guard = self.lock.lock().unwrap();
+            let _guard = self.lock.lock();
             let mut names = self.disabled();
             let changed = if disabled {
                 names.insert(name.to_owned())

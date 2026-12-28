@@ -3,8 +3,8 @@
 //! （令牌不对时 401）。
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::body::Bytes;
@@ -13,6 +13,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use base64::Engine as _;
 use futures::FutureExt;
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -49,8 +50,8 @@ impl OAuthState {
 
     fn issue(&self) -> Value {
         let (access, refresh) = (self.next("access"), self.next("refresh"));
-        self.access.lock().unwrap().insert(access.clone());
-        self.refresh.lock().unwrap().insert(refresh.clone());
+        self.access.lock().insert(access.clone());
+        self.refresh.lock().insert(refresh.clone());
         json!({
             "access_token": access,
             "token_type": "Bearer",
@@ -75,12 +76,12 @@ impl OAuthFixture {
 
     /// 访问令牌全部作废（过期），刷新令牌照旧能用。
     pub fn expire_access_tokens(&self) {
-        self.state.access.lock().unwrap().clear();
+        self.state.access.lock().clear();
     }
 
     /// 刷新令牌全部作废（被吊销）。
     pub fn revoke_refresh_tokens(&self) {
-        self.state.refresh.lock().unwrap().clear();
+        self.state.refresh.lock().clear();
     }
 
     /// 令牌端点收到的刷新请求数。
@@ -88,7 +89,6 @@ impl OAuthFixture {
         self.state
             .token_requests
             .lock()
-            .unwrap()
             .iter()
             .filter(|form| form.get("grant_type").map(String::as_str) == Some("refresh_token"))
             .count()
@@ -96,20 +96,15 @@ impl OAuthFixture {
 
     /// MCP 端点收到过这个访问令牌。
     pub fn saw(&self, token: &str) -> bool {
-        self.state
-            .seen
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|seen| seen == token)
+        self.state.seen.lock().iter().any(|seen| seen == token)
     }
 
     pub fn registrations(&self) -> Vec<Value> {
-        self.state.registrations.lock().unwrap().clone()
+        self.state.registrations.lock().clone()
     }
 
     pub fn token_requests(&self) -> Vec<HashMap<String, String>> {
-        self.state.token_requests.lock().unwrap().clone()
+        self.state.token_requests.lock().clone()
     }
 }
 
@@ -142,7 +137,7 @@ async fn server_metadata(State(state): State<Arc<OAuthState>>) -> Response {
 
 async fn register(State(state): State<Arc<OAuthState>>, body: Bytes) -> Response {
     let request: Value = serde_json::from_slice(&body).unwrap_or_default();
-    state.registrations.lock().unwrap().push(request.clone());
+    state.registrations.lock().push(request.clone());
     let client_id = state.next("client");
     (
         StatusCode::CREATED,
@@ -161,7 +156,7 @@ async fn authorize(
 ) -> Response {
     let code = state.next("code");
     let redirect_uri = params["redirect_uri"].clone();
-    state.codes.lock().unwrap().insert(
+    state.codes.lock().insert(
         code.clone(),
         Pending {
             client_id: params["client_id"].clone(),
@@ -187,15 +182,14 @@ fn invalid_grant() -> Response {
 
 async fn token(State(state): State<Arc<OAuthState>>, body: Bytes) -> Response {
     let form: HashMap<String, String> = url::form_urlencoded::parse(&body).into_owned().collect();
-    state.token_requests.lock().unwrap().push(form.clone());
-    let delay = *state.token_delay.lock().unwrap();
+    state.token_requests.lock().push(form.clone());
+    let delay = *state.token_delay.lock();
     tokio::time::sleep(delay).await;
     match form.get("grant_type").map(String::as_str) {
         Some("authorization_code") => {
             let pending = state
                 .codes
                 .lock()
-                .unwrap()
                 .remove(form.get("code").map(String::as_str).unwrap_or_default());
             let valid = pending.is_some_and(|pending| {
                 Some(&pending.client_id) == form.get("client_id")
@@ -211,7 +205,7 @@ async fn token(State(state): State<Arc<OAuthState>>, body: Bytes) -> Response {
         }
         Some("refresh_token") => {
             let refresh = form.get("refresh_token").cloned().unwrap_or_default();
-            if !state.refresh.lock().unwrap().remove(&refresh) {
+            if !state.refresh.lock().remove(&refresh) {
                 return invalid_grant();
             }
             axum::Json(state.issue()).into_response()
@@ -227,9 +221,9 @@ fn unauthorized(state: &OAuthState, headers: &HeaderMap) -> Option<Response> {
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "));
     if let Some(token) = token {
-        state.seen.lock().unwrap().push(token.to_owned());
+        state.seen.lock().push(token.to_owned());
     }
-    if token.is_some_and(|token| state.access.lock().unwrap().contains(token)) {
+    if token.is_some_and(|token| state.access.lock().contains(token)) {
         return None;
     }
     let challenge = format!(
@@ -257,7 +251,7 @@ async fn mcp(State(state): State<Arc<OAuthState>>, headers: HeaderMap, body: Byt
     let Ok(message) = serde_json::from_slice::<Value>(&body) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    let messages = match state.fixture.lock().unwrap().handle(&message) {
+    let messages = match state.fixture.lock().handle(&message) {
         Action::Send(messages) | Action::Delay(_, messages) => messages,
         Action::Exit(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };

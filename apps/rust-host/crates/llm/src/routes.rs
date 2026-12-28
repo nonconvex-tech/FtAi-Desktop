@@ -22,7 +22,7 @@
 //! 这里（0.12 的 `llm` 把它与路由放在同一个服务上，变化同样通知订阅者）。
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use ftai_ext::{
@@ -33,6 +33,7 @@ use ftai_ext::{
 use ftai_framework::{Context, ServiceKey};
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, watch};
 use ts_rs::TS;
@@ -362,7 +363,7 @@ impl RouteHandle {
         let Some(routes) = self.routes.upgrade() else {
             return;
         };
-        let mut state = routes.state.lock().unwrap();
+        let mut state = routes.state.lock();
         if let Some(entry) = state.entries.iter_mut().find(|entry| entry.id == self.id)
             && change(entry)
         {
@@ -388,7 +389,7 @@ impl AdapterHandle {
             .into_iter()
             .map(|declaration| declared(declaration, Some(self.adapter.clone())))
             .collect::<Result<Vec<_>, _>>()?;
-        let mut state = service.state.lock().unwrap();
+        let mut state = service.state.lock();
         let mut seen = std::collections::HashSet::new();
         for (route, _) in &declarations {
             let taken = state.entries.iter().any(|entry| {
@@ -447,7 +448,7 @@ impl DirectoryHandle {
         let Some(service) = self.routes.upgrade() else {
             return Err(ApiError::new("REGISTRATION_DISPOSED", "the model routes are gone").into());
         };
-        let mut state = service.state.lock().unwrap();
+        let mut state = service.state.lock();
         let mut seen = std::collections::HashSet::new();
         for entry in &entries {
             if entry.provider.is_empty()
@@ -561,7 +562,7 @@ impl ModelRoutes {
 
     /// 注册方说明某个 provider 为什么没有路由（稳定的原因码，如 `signed-out`，由显示的一方翻译）；None 撤回说明。有路由时不看它。
     pub fn set_missing(&self, provider: &str, reason: Option<&str>) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         match reason {
             Some(reason) => {
                 state.missing.insert(provider.to_owned(), reason.to_owned());
@@ -575,7 +576,7 @@ impl ModelRoutes {
     /// 没有这个 provider 的路由时的原因：注册方说明过的；没说明而还有注册方在第一次加载时是 [`STILL_LOADING`]；有路由或
     /// 都不是时为 None。
     pub fn missing(&self, provider: &str) -> Option<String> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         if state
             .entries
             .iter()
@@ -642,7 +643,7 @@ impl ModelRoutes {
         subscription: bool,
     ) -> anyhow::Result<RouteHandle> {
         let id = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             anyhow::ensure!(
                 !state
                     .entries
@@ -687,7 +688,7 @@ impl ModelRoutes {
                 return;
             };
             let removed = {
-                let mut state = routes.state.lock().unwrap();
+                let mut state = routes.state.lock();
                 let position = state.entries.iter().position(|entry| entry.id == id);
                 let removed = position.map(|position| state.entries.remove(position));
                 ModelRoutes::notify(&mut state);
@@ -718,7 +719,7 @@ impl ModelRoutes {
             .into());
         }
         let group = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             let group = state.next;
             state.next += 1;
             group
@@ -735,7 +736,7 @@ impl ModelRoutes {
                 return;
             };
             let removed: Vec<Entry> = {
-                let mut state = routes.state.lock().unwrap();
+                let mut state = routes.state.lock();
                 let (removed, kept) = std::mem::take(&mut state.entries)
                     .into_iter()
                     .partition(|entry| entry.group == Some(group));
@@ -764,7 +765,7 @@ impl ModelRoutes {
             .into());
         }
         let id = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             let id = state.next;
             state.next += 1;
             id
@@ -777,7 +778,7 @@ impl ModelRoutes {
         let routes = Arc::downgrade(self);
         ctx.effect(move || {
             if let Some(routes) = routes.upgrade() {
-                let mut state = routes.state.lock().unwrap();
+                let mut state = routes.state.lock();
                 state.directory.retain(|(owner, _)| *owner != id);
                 ModelRoutes::notify(&mut state);
             }
@@ -789,7 +790,6 @@ impl ModelRoutes {
     pub fn directory(&self) -> Vec<LlmConfigurableProvider> {
         self.state
             .lock()
-            .unwrap()
             .directory
             .iter()
             .map(|(_, entry)| entry.clone())
@@ -799,7 +799,7 @@ impl ModelRoutes {
     /// 让模型请求经 `source` 取客户端；随 `ctx` 撤销。后提供的替换先提供的。
     pub fn use_client(self: &Arc<Self>, ctx: &Context, source: ClientSource) {
         let id = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             let id = state.next;
             state.next += 1;
             state.client = Some((id, source));
@@ -808,7 +808,7 @@ impl ModelRoutes {
         let routes = Arc::downgrade(self);
         ctx.effect(move || {
             if let Some(routes) = routes.upgrade() {
-                let mut state = routes.state.lock().unwrap();
+                let mut state = routes.state.lock();
                 if state
                     .client
                     .as_ref()
@@ -825,7 +825,6 @@ impl ModelRoutes {
         let source = self
             .state
             .lock()
-            .unwrap()
             .client
             .as_ref()
             .map(|(_, source)| source.clone());
@@ -836,7 +835,6 @@ impl ModelRoutes {
     pub fn routes(&self) -> Vec<ModelRoute> {
         self.state
             .lock()
-            .unwrap()
             .entries
             .iter()
             .filter(|entry| !entry.subscription)
@@ -848,7 +846,6 @@ impl ModelRoutes {
     pub fn desktop_routes(&self) -> Vec<(ModelRoute, bool)> {
         self.state
             .lock()
-            .unwrap()
             .entries
             .iter()
             .map(|entry| (entry.route.clone(), entry.subscription))
@@ -858,7 +855,6 @@ impl ModelRoutes {
     pub fn is_subscription(&self, provider: &str) -> bool {
         self.state
             .lock()
-            .unwrap()
             .entries
             .iter()
             .any(|e| e.subscription && e.route.provider == provider)
@@ -868,7 +864,6 @@ impl ModelRoutes {
     pub fn providers(&self) -> Vec<LlmProviderInfo> {
         self.state
             .lock()
-            .unwrap()
             .entries
             .iter()
             .filter(|entry| !entry.subscription)
@@ -881,7 +876,7 @@ impl ModelRoutes {
 
     /// 一条路由的模型清单；没有这条路由时为 None。
     pub fn models(&self, provider: &str) -> Option<Vec<ModelSpec>> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         let entry = state
             .entries
             .iter()
@@ -891,7 +886,7 @@ impl ModelRoutes {
 
     /// 一条路由的声明；没有这条路由时为 None。
     pub fn extras(&self, provider: &str) -> Option<Arc<RouteExtras>> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         let entry = state
             .entries
             .iter()
@@ -913,7 +908,6 @@ impl ModelRoutes {
     pub fn default_model(&self) -> Option<ModelRef> {
         self.state
             .lock()
-            .unwrap()
             .entries
             .iter()
             .filter(|entry| !entry.subscription)
@@ -929,7 +923,6 @@ impl ModelRoutes {
     pub fn orchestrators(&self, provider: &str) -> Vec<OrchestratorModels> {
         self.state
             .lock()
-            .unwrap()
             .entries
             .iter()
             .find(|entry| !entry.subscription && entry.route.provider == provider)
@@ -941,7 +934,6 @@ impl ModelRoutes {
     pub fn profile(&self, provider: &str, model: &str) -> Option<ModelProfile> {
         self.state
             .lock()
-            .unwrap()
             .entries
             .iter()
             .find(|entry| !entry.subscription && entry.route.provider == provider)?
@@ -952,7 +944,7 @@ impl ModelRoutes {
 
     /// 工具投影和历史计量只查既定模型是否收图，不授予路由、凭据或通用生成能力。
     pub fn accepts_images(&self, provider: &str, model: &str) -> Option<bool> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         let entry = state
             .entries
             .iter()
@@ -976,7 +968,7 @@ impl ModelRoutes {
     }
 
     fn resolve_for(&self, provider: &str, model: &str, subscription: bool) -> Option<Resolved> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         let entry = state
             .entries
             .iter()
@@ -1016,7 +1008,6 @@ impl ModelRoutes {
     pub fn has_provider(&self, provider: &str) -> bool {
         self.state
             .lock()
-            .unwrap()
             .entries
             .iter()
             .any(|entry| !entry.subscription && entry.route.provider == provider)
@@ -1025,7 +1016,7 @@ impl ModelRoutes {
     /// 订阅路由与清单的变化。
     pub fn watch(&self) -> mpsc::UnboundedReceiver<()> {
         let (sender, receiver) = mpsc::unbounded_channel();
-        self.state.lock().unwrap().watchers.push(sender);
+        self.state.lock().watchers.push(sender);
         receiver
     }
 }

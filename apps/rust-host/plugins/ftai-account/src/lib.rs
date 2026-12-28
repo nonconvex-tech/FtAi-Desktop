@@ -21,7 +21,7 @@ pub mod models;
 pub mod types;
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use ftai_framework::{Context, PLUGINS, PluginSpec, ServiceKey};
@@ -31,6 +31,7 @@ use ftai_plugin_network::FTAI_NETWORK;
 use ftai_remote::{REMOTE, RemoteError};
 use futures::future::BoxFuture;
 use futures::{FutureExt, StreamExt};
+use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use tokio::sync::{oneshot, watch};
@@ -301,7 +302,6 @@ impl GatewayAuth for Auth {
             account?
                 .state
                 .lock()
-                .unwrap()
                 .session
                 .as_ref()
                 .map(|session| session.token.clone())
@@ -378,11 +378,11 @@ impl FtaiAccount {
 
     /// 注册可选的账号扩展；通常由下游发行版的插件在启动阶段调用，随 `ctx` 生命周期撤销。
     pub fn register_extension(&self, ctx: &Context, extension: Arc<dyn AccountExtension>) {
-        *self.extension.lock().unwrap() = Some(extension.clone());
+        *self.extension.lock() = Some(extension.clone());
         let weak = self.weak.clone();
         ctx.effect(move || {
             if let Some(account) = weak.upgrade() {
-                let mut slot = account.extension.lock().unwrap();
+                let mut slot = account.extension.lock();
                 if slot
                     .as_ref()
                     .is_some_and(|current| Arc::ptr_eq(current, &extension))
@@ -394,7 +394,7 @@ impl FtaiAccount {
     }
 
     fn extension(&self) -> Option<Arc<dyn AccountExtension>> {
-        self.extension.lock().unwrap().clone()
+        self.extension.lock().clone()
     }
 
     /// FTAI 服务端接口客户端（供扩展插件复用统一出网配置与网关地址）。
@@ -409,7 +409,7 @@ impl FtaiAccount {
 
     /// 当前登录会话快照（含登录令牌），仅供同进程内的核心扩展插件使用。
     pub fn current_session(&self) -> Option<FtaiSession> {
-        self.state.lock().unwrap().session.clone()
+        self.state.lock().session.clone()
     }
 
     fn this(&self) -> Arc<FtaiAccount> {
@@ -430,7 +430,6 @@ impl FtaiAccount {
     pub fn current_user_id(&self) -> Option<String> {
         self.state
             .lock()
-            .unwrap()
             .session
             .as_ref()
             .map(|session| session.user.id.clone())
@@ -440,7 +439,6 @@ impl FtaiAccount {
     pub fn current_user_internal(&self) -> bool {
         self.state
             .lock()
-            .unwrap()
             .session
             .as_ref()
             .is_some_and(|session| session.internal)
@@ -450,7 +448,6 @@ impl FtaiAccount {
     pub fn token(&self) -> Option<String> {
         self.state
             .lock()
-            .unwrap()
             .session
             .as_ref()
             .map(|session| session.token.clone())
@@ -592,7 +589,7 @@ impl FtaiAccount {
     /// 以当前登录身份直连 FTAI 服务端用的地址与请求头，给宿主里要自己发请求、开长连接的插件；未登录时为 None。
     /// 换人与退出经 [`UserChanged`] 通知，调用方据此重新取。
     pub fn ftai_connection(&self) -> Option<FtaiConnection> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         let session = state.session.as_ref()?;
         Some(FtaiConnection {
             base_url: self.ftai_api.base_url.clone(),
@@ -623,7 +620,7 @@ impl FtaiAccount {
     pub async fn ftshare_token(&self) -> Result<FtshareToken, RemoteError> {
         self.restored().await;
         let (login_token, user_id) = {
-            let state = self.state.lock().unwrap();
+            let state = self.state.lock();
             let session = state.session.as_ref().ok_or_else(signed_out)?;
             (session.token.clone(), session.user.id.clone())
         };
@@ -786,7 +783,7 @@ impl FtaiAccount {
 
     /// 推给界面的完整快照。
     pub fn snapshot(&self) -> AccountState {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         AccountState {
             session: state.session.as_ref().map(FtaiSession::public),
             sign_in: state.sign_in.clone(),
@@ -799,7 +796,7 @@ impl FtaiAccount {
     }
 
     fn set_sign_in(&self, sign_in: SignInState) {
-        self.state.lock().unwrap().sign_in = Some(sign_in);
+        self.state.lock().sign_in = Some(sign_in);
         self.changed();
     }
 
@@ -833,7 +830,7 @@ impl FtaiAccount {
                             error.message
                         );
                         self.set_session(None).await?;
-                        self.state.lock().unwrap().unverified = Some(failure_of(&error).code);
+                        self.state.lock().unverified = Some(failure_of(&error).code);
                     }
                 },
             }
@@ -877,7 +874,7 @@ impl FtaiAccount {
                 .await;
         }
         {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             state.session = session.clone();
             state.unverified = None;
         }
@@ -905,12 +902,7 @@ impl FtaiAccount {
 
     /// 当前的登录主体（用户 id 与公司），未登录时为 None。
     fn subject(&self) -> Option<(String, Option<String>)> {
-        self.state
-            .lock()
-            .unwrap()
-            .session
-            .as_ref()
-            .map(FtaiSession::subject)
+        self.state.lock().session.as_ref().map(FtaiSession::subject)
     }
 
     /// 按当前身份拉取模型清单：若已注册扩展且接管当前会话则交由扩展同步，否则拉取 FTAI 路由；未登录时撤下路由。
@@ -932,7 +924,7 @@ impl FtaiAccount {
         }
         let mut last = self.models.lock().await;
         let (session, unverified) = {
-            let state = self.state.lock().unwrap();
+            let state = self.state.lock();
             (state.session.clone(), state.unverified)
         };
         let extension = self.extension();
@@ -1021,7 +1013,7 @@ impl FtaiAccount {
             failure_of(&error)
         });
         // 拉取期间身份又变了：结果属于上一个身份，丢弃，由那次变化触发的拉取发布
-        if self.state.lock().unwrap().session != session {
+        if self.state.lock().session != session {
             return;
         }
         let default_model = configured_default_model(default_config.as_ref(), FTAI_ROUTE);
@@ -1046,7 +1038,7 @@ impl FtaiAccount {
                 .map_or("no-models", |failure| reason_code(failure.code)),
         };
         self.routes.explain(FTAI_ROUTE, reason);
-        self.state.lock().unwrap().models_failure = failure;
+        self.state.lock().models_failure = failure;
         *last = Some(Instant::now());
         self.changed();
     }
@@ -1059,7 +1051,7 @@ impl FtaiAccount {
         locale: &str,
         theme: &str,
     ) -> Result<SignInStart, RemoteError> {
-        self.attempt.lock().unwrap().take();
+        self.attempt.lock().take();
         let id = random_id();
         let account = self.weak.clone();
         let attempt_id = id.clone();
@@ -1089,7 +1081,7 @@ impl FtaiAccount {
             .outcome
             .take()
             .expect("a fresh attempt has an outcome");
-        *self.attempt.lock().unwrap() = Some((id.clone(), Attempt::Browser(login)));
+        *self.attempt.lock() = Some((id.clone(), Attempt::Browser(login)));
         self.set_sign_in(SignInState {
             id: id.clone(),
             phase: SignInPhase::Waiting,
@@ -1112,7 +1104,7 @@ impl FtaiAccount {
     /// 等待中的那一轮（完成页、超时、取消、被拒绝）。
     fn finish_sign_in(&self, id: &str, outcome: SignInOutcome) {
         {
-            let mut attempt = self.attempt.lock().unwrap();
+            let mut attempt = self.attempt.lock();
             if attempt.as_ref().is_some_and(|(current, _)| current == id) {
                 attempt.take();
             }
@@ -1120,7 +1112,6 @@ impl FtaiAccount {
         let waiting = self
             .state
             .lock()
-            .unwrap()
             .sign_in
             .as_ref()
             .is_some_and(|sign_in| sign_in.id == id && sign_in.phase == SignInPhase::Waiting);
@@ -1142,7 +1133,7 @@ impl FtaiAccount {
 
     /// 取消进行中的登录；`id` 不是当前这一轮时什么也不做。
     pub fn cancel_sign_in(&self, id: &str) {
-        let mut attempt = self.attempt.lock().unwrap();
+        let mut attempt = self.attempt.lock();
         match attempt.as_ref() {
             Some((current, Attempt::Browser(login))) if current == id => login.cancel(),
             // 丢掉发送端，轮询任务随即以取消收尾
@@ -1163,7 +1154,7 @@ impl FtaiAccount {
         &self,
         enrollment: Option<&DeviceEnrollment>,
     ) -> Result<DeviceSignInStart, RemoteError> {
-        self.attempt.lock().unwrap().take();
+        self.attempt.lock().take();
         let device_name = gethostname::gethostname().to_string_lossy().into_owned();
         let grant = self
             .account_api
@@ -1186,7 +1177,7 @@ impl FtaiAccount {
             expires_in: grant.expires_in.as_secs(),
         };
         let (cancel, cancelled) = oneshot::channel();
-        *self.attempt.lock().unwrap() = Some((id.clone(), Attempt::Device(cancel)));
+        *self.attempt.lock() = Some((id.clone(), Attempt::Device(cancel)));
         self.set_sign_in(SignInState {
             id: id.clone(),
             phase: SignInPhase::Waiting,
@@ -1213,7 +1204,6 @@ impl FtaiAccount {
             if self
                 .state
                 .lock()
-                .unwrap()
                 .sign_in
                 .as_ref()
                 .is_some_and(|sign_in| sign_in.id == id)
@@ -1228,7 +1218,6 @@ impl FtaiAccount {
         if self
             .state
             .lock()
-            .unwrap()
             .sign_in
             .as_ref()
             .is_some_and(|sign_in| sign_in.id == id)
@@ -1310,7 +1299,7 @@ impl FtaiAccount {
         let user_id = self.current_user_id();
         self.account_api.update_signature(&token, signature).await?;
         {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             let Some(session) = state
                 .session
                 .as_mut()
@@ -1789,7 +1778,7 @@ pub fn plugin() -> PluginSpec {
         let disposed = Arc::downgrade(&account);
         ctx.effect(move || {
             if let Some(account) = disposed.upgrade() {
-                account.attempt.lock().unwrap().take();
+                account.attempt.lock().take();
             }
         });
         Ok(())

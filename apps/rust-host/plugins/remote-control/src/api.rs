@@ -372,12 +372,13 @@ pub async fn delete_attachment(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     use axum::Router;
     use axum::extract::{Path, State};
     use axum::http::{HeaderMap, StatusCode};
     use axum::routing::delete;
+    use parking_lot::Mutex;
 
     use super::*;
 
@@ -397,7 +398,7 @@ mod tests {
                     |State(state): State<Arc<MockState>>,
                      Path(server_id): Path<String>,
                      headers: HeaderMap| async move {
-                        *state.auth_header.lock().unwrap() = headers
+                        *state.auth_header.lock() = headers
                             .get("x-token-user-auth")
                             .and_then(|v| v.to_str().ok())
                             .map(str::to_owned);
@@ -405,7 +406,7 @@ mod tests {
                             "drs-missing" => StatusCode::NOT_FOUND,
                             "drs-fail" => StatusCode::INTERNAL_SERVER_ERROR,
                             _ => {
-                                state.deleted.lock().unwrap().push(server_id);
+                                state.deleted.lock().push(server_id);
                                 StatusCode::OK
                             }
                         }
@@ -430,11 +431,8 @@ mod tests {
         delete_server(&client, &connection, "drs-offline-1")
             .await
             .unwrap();
-        assert_eq!(*state.deleted.lock().unwrap(), vec!["drs-offline-1"]);
-        assert_eq!(
-            state.auth_header.lock().unwrap().as_deref(),
-            Some("tok-123")
-        );
+        assert_eq!(*state.deleted.lock(), vec!["drs-offline-1"]);
+        assert_eq!(state.auth_header.lock().as_deref(), Some("tok-123"));
 
         // 404 视为已注销，幂等返回 Ok
         delete_server(&client, &connection, "drs-missing")

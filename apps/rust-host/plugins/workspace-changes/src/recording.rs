@@ -12,7 +12,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ftai_agent::engine::Engine;
 use ftai_agent::fs::FileSystem;
@@ -23,6 +23,7 @@ use ftai_ext::{
 use ftai_framework::Context;
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 use tokio::sync::{mpsc, oneshot};
 
@@ -112,7 +113,7 @@ pub fn attach(ctx: &Context, recording: Arc<Recording>, fs: Arc<FileSystem>) {
     });
     // 会话的 session/event 都在卸下之前分发完，这一轮的收尾已经排进记录器的队列
     ctx.on::<SessionDisposed, _, _>(move |session_id: String| {
-        recording.recorders.lock().unwrap().remove(&session_id);
+        recording.recorders.lock().remove(&session_id);
         async {}
     });
 }
@@ -145,12 +146,7 @@ impl Recording {
     }
 
     fn recorder(&self, session_id: &str) -> Option<Arc<TurnRecorder>> {
-        self.recorders
-            .lock()
-            .unwrap()
-            .get(session_id)
-            .cloned()
-            .flatten()
+        self.recorders.lock().get(session_id).cloned().flatten()
     }
 
     /// 一步开始之前：这一轮第一次到这里时开始记录。
@@ -170,7 +166,7 @@ impl Recording {
 
     /// 只记顶层会话：会话头带工作目录、不是子 agent（同 0.12 的 `eligible`）。会话头还读不到时下次再查。
     fn recorder_for(&self, session_id: &str) -> Option<Arc<TurnRecorder>> {
-        if let Some(known) = self.recorders.lock().unwrap().get(session_id) {
+        if let Some(known) = self.recorders.lock().get(session_id) {
             return known.clone();
         }
         let header = self.store.find(session_id)?.header;
@@ -195,7 +191,6 @@ impl Recording {
         };
         self.recorders
             .lock()
-            .unwrap()
             .entry(session_id.to_owned())
             .or_insert(recorder)
             .clone()
@@ -314,11 +309,11 @@ impl TurnRecorder {
     }
 
     fn current(&self) -> Option<Turn> {
-        self.current.lock().unwrap().clone()
+        self.current.lock().clone()
     }
 
     fn current_turn(&self) -> Option<u64> {
-        self.current().map(|state| state.lock().unwrap().turn)
+        self.current().map(|state| state.lock().turn)
     }
 
     /// 排进队列；失败只告警，这一轮不记，下一轮重来。
@@ -353,9 +348,9 @@ impl TurnRecorder {
     /// 开始新的一轮：上一轮还没收尾时先替它记录，再排上这一轮开始时的快照。
     fn start(self: &Arc<Self>, turn: u64, directory: String) {
         let state = Arc::new(Mutex::new(TurnState::new(turn)));
-        let previous = self.current.lock().unwrap().replace(state.clone());
+        let previous = self.current.lock().replace(state.clone());
         if let Some(previous) = previous
-            && previous.lock().unwrap().pending()
+            && previous.lock().pending()
         {
             let recorder = self.clone();
             self.enqueue(async move { recorder.record(&previous).await });
@@ -367,7 +362,7 @@ impl TurnRecorder {
     /// 一次工具调用即将执行。
     fn dispatched(&self) {
         if let Some(state) = self.current() {
-            state.lock().unwrap().dispatched += 1;
+            state.lock().dispatched += 1;
         }
     }
 
@@ -378,11 +373,11 @@ impl TurnRecorder {
         };
         let recorder = self.clone();
         self.enqueue(async move {
-            if state.lock().unwrap().paths.is_none() {
+            if state.lock().paths.is_none() {
                 return Ok(());
             }
             let absolute = canonical_path(&path);
-            if state.lock().unwrap().captures.contains_key(&absolute) {
+            if state.lock().captures.contains_key(&absolute) {
                 return Ok(());
             }
             let (file, directory, max) = (
@@ -396,7 +391,7 @@ impl TurnRecorder {
                     .map_err(|error| error.to_string())?
                     .map_err(|error| error.to_string())?;
             if let Some(capture) = captured {
-                state.lock().unwrap().captures.insert(absolute, capture);
+                state.lock().captures.insert(absolute, capture);
             }
             Ok(())
         });
@@ -407,7 +402,7 @@ impl TurnRecorder {
         let Some(state) = self.current() else {
             return;
         };
-        if state.lock().unwrap().turn != turn {
+        if state.lock().turn != turn {
             return;
         }
         let recorder = self.clone();
@@ -418,14 +413,14 @@ impl TurnRecorder {
     /// turn/end 之后：停止时尝试过记录、之后又没跑过工具的不再记。这一轮就此收尾。
     fn end(self: &Arc<Self>, turn: u64) {
         let state = {
-            let mut current = self.current.lock().unwrap();
+            let mut current = self.current.lock();
             match current.as_ref() {
-                Some(state) if state.lock().unwrap().turn == turn => current.take(),
+                Some(state) if state.lock().turn == turn => current.take(),
                 _ => None,
             }
         };
         if let Some(state) = state
-            && state.lock().unwrap().pending()
+            && state.lock().pending()
         {
             let recorder = self.clone();
             self.enqueue(async move { recorder.record(&state).await });
@@ -447,25 +442,25 @@ impl TurnRecorder {
                 home: std::env::home_dir().map(|home| canonical_path(&home)),
                 temporary_roots: temporary_roots(&default_temporary_candidates()),
             };
-            state.lock().unwrap().paths = Some(Arc::new(paths));
+            state.lock().paths = Some(Arc::new(paths));
             let Some(workspace) = self.locate(&cwd).await? else {
                 return Ok(());
             };
             let git = self.service.git().await.ok_or("git is unavailable")?;
             let tree = snapshot_tree(git, &workspace).await?;
-            state.lock().unwrap().baseline = Baseline::Snapshot { workspace, tree };
+            state.lock().baseline = Baseline::Snapshot { workspace, tree };
             Ok(())
         }
         .await;
         if result.is_err() {
-            state.lock().unwrap().baseline = Baseline::Failed;
+            state.lock().baseline = Baseline::Failed;
         }
         result
     }
 
     /// 工作目录所在的仓库；不在仓库里或没有 git 时为 None。
     async fn locate(&self, cwd: &Path) -> Result<Option<GitWorkspace>, String> {
-        if let Some(known) = self.repositories.lock().unwrap().get(cwd) {
+        if let Some(known) = self.repositories.lock().get(cwd) {
             return Ok(Some(known.clone()));
         }
         let Some(git) = self.service.git().await else {
@@ -476,7 +471,6 @@ impl TurnRecorder {
         };
         self.repositories
             .lock()
-            .unwrap()
             .insert(cwd.to_path_buf(), workspace.clone());
         Ok(Some(workspace))
     }
@@ -484,7 +478,7 @@ impl TurnRecorder {
     /// 对比这一轮开始与现在，列出改动的文件并追加记录。
     async fn record(&self, state: &Turn) -> Result<(), String> {
         let (turn, paths, baseline, captures, recorded) = {
-            let mut state = state.lock().unwrap();
+            let mut state = state.lock();
             let Some(paths) = state.paths.clone() else {
                 return Ok(());
             };
@@ -662,7 +656,7 @@ impl TurnRecorder {
         self.engine
             .append_plugin_record(&self.session_id, WORKSPACE_CHANGES_RECORD, record.into())
             .map_err(|error| format!("{error:#}"))?;
-        state.lock().unwrap().recorded = true;
+        state.lock().recorded = true;
         Ok(())
     }
 

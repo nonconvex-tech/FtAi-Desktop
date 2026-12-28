@@ -13,9 +13,10 @@ use std::collections::HashMap;
 use std::fs::{self, Metadata};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ftai_atomic_write::{WriteOptions, write_file_atomic};
+use parking_lot::Mutex;
 use serde::Serialize;
 
 use crate::format::{
@@ -514,7 +515,6 @@ impl MemoryStore {
     fn root_lock(&self, root: &Path) -> Arc<tokio::sync::Mutex<()>> {
         self.locks
             .lock()
-            .unwrap()
             .entry(root.to_path_buf())
             .or_default()
             .clone()

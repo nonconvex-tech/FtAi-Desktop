@@ -12,10 +12,11 @@
 //! 写回之前被打断，存着的就是已失效的令牌。
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use futures::stream::BoxStream;
 use http::{HeaderName, HeaderValue};
+use parking_lot::Mutex;
 use rmcp::model::ClientJsonRpcMessage;
 use rmcp::transport::auth::{AuthError, AuthorizationManager, OAuthClientConfig};
 use rmcp::transport::streamable_http_client::{
@@ -53,7 +54,7 @@ impl TokenSource {
     }
 
     fn token(&self) -> String {
-        self.current.lock().unwrap().clone()
+        self.current.lock().clone()
     }
 
     /// `sent` 被服务器拒了：换一个令牌，换不到（要重新登录）时为 None。
@@ -80,7 +81,7 @@ impl TokenSource {
             None => None,
         };
         if let Some(token) = &fresh {
-            *self.current.lock().unwrap() = token.clone();
+            *self.current.lock() = token.clone();
         }
         Ok(fresh)
     }

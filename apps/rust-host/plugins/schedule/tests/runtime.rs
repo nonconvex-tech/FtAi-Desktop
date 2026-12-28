@@ -22,12 +22,13 @@ mod support;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 
 use ftai_plugin_schedule::rules::{self, RunChange, ScheduleRecord};
 use ftai_plugin_schedule::service::{Failure, Schedule};
 use ftai_plugin_schedule::store::{Receipt, Status, Store, Task};
 use ftai_plugin_schedule::time::parse_canonical_instant;
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use support::{FakeSessions, TestClock, advance, catalog_json, open, settle, storages, stored};
 
@@ -53,7 +54,7 @@ async fn due_recurring_tasks_in_new_chats_never_join_the_main_chat_batch() {
     let sessions = FakeSessions::new();
     let schedule = open(home.path(), TestClock::at(NOW), sessions.clone());
     settle().await;
-    let sent = sessions.delivered.lock().unwrap();
+    let sent = sessions.delivered.lock();
     assert_eq!(sent.len(), 3);
     let catalog = schedule.catalog().unwrap();
     for entry in catalog {
@@ -130,7 +131,7 @@ fn receipt(scheduled_at: &str, delivered_at: &str, message_id: &str) -> Value {
 }
 
 fn resolved(sessions: &FakeSessions) -> Vec<String> {
-    sessions.resolved.lock().unwrap().clone()
+    sessions.resolved.lock().clone()
 }
 
 /// 投递在会话确认落盘之前失败：前 `times` 次失败，返回尝试的次数（0.12 的 followup 调用次数）。
@@ -192,14 +193,14 @@ type Wakes = Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>>;
 fn wake_twice(schedule: &Weak<Schedule>, wakes: &Wakes) {
     for _ in 0..2 {
         let schedule = schedule.clone();
-        wakes.lock().unwrap().push(tokio::spawn(async move {
+        wakes.lock().push(tokio::spawn(async move {
             management_wake(&schedule.upgrade().unwrap()).await;
         }));
     }
 }
 
 async fn join(wakes: &Wakes) {
-    let handles = std::mem::take(&mut *wakes.lock().unwrap());
+    let handles = std::mem::take(&mut *wakes.lock());
     assert_eq!(handles.len(), 2);
     for handle in handles {
         handle.await.unwrap();
@@ -508,13 +509,13 @@ async fn a_daily_advance_is_written_only_after_the_session_flush_completes() {
     let during = Arc::new(Mutex::new(Value::Null));
     let (seen, path, later) = (during.clone(), home.path().to_owned(), clock.clone());
     sessions.on_deliver(once(move || {
-        *seen.lock().unwrap() = stored(&path);
+        *seen.lock() = stored(&path);
         later.jump(3_000);
         Ok(())
     }));
     let _schedule = open(home.path(), clock, sessions.clone());
     settle().await;
-    assert_eq!(*during.lock().unwrap(), before);
+    assert_eq!(*during.lock(), before);
     assert_eq!(
         stored(home.path()),
         json!({ "daily-flush": {

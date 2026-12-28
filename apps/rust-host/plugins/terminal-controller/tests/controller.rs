@@ -137,7 +137,7 @@ async fn a_stuck_session_cleanup_does_not_block_new_terminals() {
     h.create(ID).await.unwrap();
     let stuck = h.launcher.process(0);
     let (release, gate) = tokio::sync::oneshot::channel();
-    *stuck.terminate_gate.lock().unwrap() = Some(gate);
+    *stuck.terminate_gate.lock() = Some(gate);
     let controller = h.controller.clone();
     let disposing = tokio::spawn(async move { controller.dispose_session(SESSION).await });
     common::eventually(|| stuck.terminated() == 1).await;
@@ -156,7 +156,7 @@ async fn a_drain_that_never_finishes_still_disposes_the_session() {
     h.create(ID).await.unwrap();
     let process = h.launcher.process(0);
     // 结束时不关输出流，模拟读取端卡住
-    *process.on_terminate.lock().unwrap() = Some(Box::new(|_| {}));
+    *process.on_terminate.lock() = Some(Box::new(|_| {}));
     h.controller.dispose_session(SESSION).await.unwrap();
     assert!(h.controller.list(SESSION).is_empty());
     h.create("again").await.unwrap();
@@ -170,7 +170,6 @@ async fn a_failed_session_cleanup_is_kept_for_an_explicit_retry() {
     process
         .terminate_failures
         .lock()
-        .unwrap()
         .push_back("still alive".into());
     assert!(
         message(h.controller.dispose_session(SESSION).await.unwrap_err()).contains("still alive")
@@ -220,7 +219,6 @@ async fn closing_a_terminal_after_failed_session_dispose_still_terminates_it() {
     process
         .terminate_failures
         .lock()
-        .unwrap()
         .push_back("still alive".into());
     assert!(
         message(h.controller.dispose_session(SESSION).await.unwrap_err()).contains("still alive")
@@ -295,7 +293,6 @@ async fn missing_and_closing_identities_are_classified_for_recovery() {
         .process(0)
         .terminate_failures
         .lock()
-        .unwrap()
         .push_back("cleanup pending".into());
     assert!(
         message(h.controller.close(SESSION, ID).await.unwrap_err()).contains("cleanup pending")
@@ -312,7 +309,7 @@ mod shell_resolution {
 
     fn launcher(platform: Platform, default_shell: Option<&str>) -> Arc<FakeLauncher> {
         let launcher = FakeLauncher::new();
-        *launcher.environment.lock().unwrap() = Ok(ShellEnvironment {
+        *launcher.environment.lock() = Ok(ShellEnvironment {
             platform,
             default_shell: default_shell.map(str::to_owned),
         });
@@ -333,7 +330,7 @@ mod shell_resolution {
                 args: vec!["-i".into()]
             }
         );
-        assert_eq!(*launcher.resolved.lock().unwrap(), vec!["/bin/sh"]);
+        assert_eq!(*launcher.resolved.lock(), vec!["/bin/sh"]);
     }
 }
 
@@ -347,7 +344,7 @@ mod windows_default_shell {
     /// 只装着 `installed` 里的可执行文件；其余按「找不到」。
     fn windows(installed: &[&str], com_spec: Option<&str>) -> Arc<FakeLauncher> {
         let launcher = FakeLauncher::new();
-        *launcher.environment.lock().unwrap() = Ok(ShellEnvironment {
+        *launcher.environment.lock() = Ok(ShellEnvironment {
             platform: Platform::Windows,
             default_shell: com_spec.map(str::to_owned),
         });

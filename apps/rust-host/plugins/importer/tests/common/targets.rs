@@ -3,8 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 
 use ftai_agent::attachments::AttachmentStore;
 use ftai_plugin_ftai_account::types::LegacyTokenImport;
@@ -26,6 +26,7 @@ use ftai_session::SessionStore;
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use indexmap::IndexMap;
+use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -55,22 +56,19 @@ impl Account for MemoryAccount {
     }
 
     fn current_user_id(&self) -> Option<String> {
-        self.user_id.lock().unwrap().clone()
+        self.user_id.lock().clone()
     }
 
     fn track(&self, event: &str, properties: Map<String, Value>) {
-        self.tracked
-            .lock()
-            .unwrap()
-            .push((event.to_owned(), properties));
+        self.tracked.lock().push((event.to_owned(), properties));
     }
 
     fn import_legacy_token<'a>(
         &'a self,
         token: &'a str,
     ) -> BoxFuture<'a, Result<LegacyTokenImport, RemoteError>> {
-        self.tokens.lock().unwrap().push(token.to_owned());
-        let answer = *self.token_answer.lock().unwrap();
+        self.tokens.lock().push(token.to_owned());
+        let answer = *self.token_answer.lock();
         async move { Ok(answer) }.boxed()
     }
 }
@@ -85,7 +83,7 @@ pub struct MemoryLegacyDesktop {
 impl LegacyDesktop for MemoryLegacyDesktop {
     fn read_user_token(&self) -> BoxFuture<'_, anyhow::Result<Option<String>>> {
         self.reads.fetch_add(1, Ordering::SeqCst);
-        let token = self.token.lock().unwrap().clone();
+        let token = self.token.lock().clone();
         async move { Ok(token) }.boxed()
     }
 }
@@ -113,7 +111,6 @@ impl DataSources for MemoryDataSources {
             Ok(self
                 .configured
                 .lock()
-                .unwrap()
                 .get(source_id)
                 .cloned()
                 .unwrap_or_default())
@@ -131,10 +128,7 @@ impl DataSources for MemoryDataSources {
         source_id: &'a str,
         values: BTreeMap<String, String>,
     ) -> BoxFuture<'a, Result<(), RemoteError>> {
-        self.saved
-            .lock()
-            .unwrap()
-            .push((source_id.to_owned(), values));
+        self.saved.lock().push((source_id.to_owned(), values));
         async { Ok(()) }.boxed()
     }
 }
@@ -188,14 +182,14 @@ impl Default for ConfigPlugins {
 
 impl ConfigPlugins {
     pub fn add_pack(&self, id: &str, namespace: &str) {
-        self.packs.lock().unwrap().push(InstalledPack {
+        self.packs.lock().push(InstalledPack {
             id: id.into(),
             namespace: namespace.into(),
         });
     }
 
     pub fn add_skill(&self, id: &str, name: &str) {
-        self.skills.lock().unwrap().push(ListedSkill {
+        self.skills.lock().push(ListedSkill {
             id: id.into(),
             name: name.into(),
         });
@@ -203,7 +197,7 @@ impl ConfigPlugins {
 }
 
 fn toggle(set: &Mutex<BTreeSet<String>>, id: &str, enabled: bool) {
-    let mut set = set.lock().unwrap();
+    let mut set = set.lock();
     if enabled {
         set.remove(id);
     } else {
@@ -213,14 +207,14 @@ fn toggle(set: &Mutex<BTreeSet<String>>, id: &str, enabled: bool) {
 
 impl Memory for ConfigPlugins {
     fn set_enabled(&self, enabled: bool) -> BoxFuture<'_, Result<(), RemoteError>> {
-        *self.memory_enabled.lock().unwrap() = enabled;
+        *self.memory_enabled.lock() = enabled;
         async { Ok(()) }.boxed()
     }
 }
 
 impl Packs for ConfigPlugins {
     fn list(&self) -> BoxFuture<'_, Result<Vec<InstalledPack>, RemoteError>> {
-        let packs = self.packs.lock().unwrap().clone();
+        let packs = self.packs.lock().clone();
         async move { Ok(packs) }.boxed()
     }
 
@@ -236,7 +230,7 @@ impl Packs for ConfigPlugins {
 
 impl Skills for ConfigPlugins {
     fn list(&self) -> BoxFuture<'_, Vec<ListedSkill>> {
-        let skills = self.skills.lock().unwrap().clone();
+        let skills = self.skills.lock().clone();
         async move { skills }.boxed()
     }
 
@@ -255,7 +249,6 @@ impl Mcp for ConfigPlugins {
         let servers: Vec<Value> = self
             .servers
             .lock()
-            .unwrap()
             .iter()
             .map(|(name, config)| json!({ "name": name, "config": config }))
             .collect();
@@ -278,10 +271,7 @@ impl Mcp for ConfigPlugins {
                 format!("unknown field `{field}`"),
             )),
             None => {
-                self.servers
-                    .lock()
-                    .unwrap()
-                    .insert(name.to_owned(), config.clone());
+                self.servers.lock().insert(name.to_owned(), config.clone());
                 Ok(())
             }
         };
@@ -314,7 +304,6 @@ impl MemoryWorkspaces {
         let canonical = std::fs::canonicalize(path).ok()?;
         self.created
             .lock()
-            .unwrap()
             .iter()
             .find(|(existing, _, _)| {
                 std::fs::canonicalize(existing).ok().as_ref() == Some(&canonical)
@@ -324,10 +313,9 @@ impl MemoryWorkspaces {
 
     /// 建的工作区的名字（没给时取目录名）与挂上的会话，按新建的在前。
     pub fn list(&self) -> Vec<(String, Vec<String>)> {
-        let sessions = self.sessions.lock().unwrap();
+        let sessions = self.sessions.lock();
         self.created
             .lock()
-            .unwrap()
             .iter()
             .rev()
             .map(|(path, title, id)| {
@@ -359,7 +347,7 @@ impl Workspaces for MemoryWorkspaces {
             match self.id_of(path) {
                 Some(id) => Ok(id),
                 None => {
-                    let mut created = self.created.lock().unwrap();
+                    let mut created = self.created.lock();
                     let id = format!("ws-{}", created.len() + 1);
                     created.push((path.to_owned(), title.map(str::to_owned), id.clone()));
                     Ok(id)
@@ -379,7 +367,7 @@ impl Workspaces for MemoryWorkspaces {
         workspace: &'a str,
         session: &'a str,
     ) -> BoxFuture<'a, Result<(), RemoteError>> {
-        let mut sessions = self.sessions.lock().unwrap();
+        let mut sessions = self.sessions.lock();
         let list = sessions.entry(workspace.to_owned()).or_default();
         if !list.iter().any(|id| id == session) {
             list.insert(0, session.to_owned());
@@ -388,16 +376,16 @@ impl Workspaces for MemoryWorkspaces {
     }
 
     fn archive_session<'a>(&'a self, session: &'a str) -> BoxFuture<'a, Result<(), RemoteError>> {
-        let mut archived = self.archived.lock().unwrap();
+        let mut archived = self.archived.lock();
         if !archived.iter().any(|id| id == session) {
             archived.push(session.to_owned());
         }
-        self.pinned.lock().unwrap().retain(|id| id != session);
+        self.pinned.lock().retain(|id| id != session);
         async { Ok(()) }.boxed()
     }
 
     fn pin_session<'a>(&'a self, session: &'a str) -> BoxFuture<'a, Result<(), RemoteError>> {
-        let mut pinned = self.pinned.lock().unwrap();
+        let mut pinned = self.pinned.lock();
         if !pinned.iter().any(|id| id == session) {
             pinned.insert(0, session.to_owned());
         }
@@ -418,7 +406,6 @@ impl ProviderRoutes for MemoryProviders {
         Ok(self
             .routes
             .lock()
-            .unwrap()
             .iter()
             .map(|(id, profile)| (id.clone(), profile.clone()))
             .collect())
@@ -430,21 +417,15 @@ impl ProviderRoutes for MemoryProviders {
         profile: &'a Profile,
         api_key: Option<&'a str>,
     ) -> BoxFuture<'a, Result<(), CreateError>> {
-        let result = if self.routes.lock().unwrap().contains_key(id) {
+        let result = if self.routes.lock().contains_key(id) {
             Err(CreateError::Exists)
-        } else if let Some(reason) = self.reject.lock().unwrap().take() {
+        } else if let Some(reason) = self.reject.lock().take() {
             Err(CreateError::Rejected(reason))
         } else {
             if let (Some(key), Some(key_ref)) = (api_key, profile.api_key_env.as_deref()) {
-                self.keys
-                    .lock()
-                    .unwrap()
-                    .insert(key_ref.to_owned(), key.to_owned());
+                self.keys.lock().insert(key_ref.to_owned(), key.to_owned());
             }
-            self.routes
-                .lock()
-                .unwrap()
-                .insert(id.to_owned(), profile.clone());
+            self.routes.lock().insert(id.to_owned(), profile.clone());
             Ok(())
         };
         async move { result }.boxed()
@@ -468,7 +449,7 @@ impl Plugins for MemoryPlugins {
             Err(SetEnabledError::UnknownPlugin(name.to_owned()))
         } else {
             assert!(!enabled);
-            self.disabled.lock().unwrap().push(name.to_owned());
+            self.disabled.lock().push(name.to_owned());
             Ok(())
         };
         async move { result }.boxed()
@@ -488,7 +469,6 @@ impl MemorySchedule {
     pub fn summary(&self) -> Vec<(String, String, String, String, bool)> {
         self.tasks
             .lock()
-            .unwrap()
             .iter()
             .map(|(task, _)| {
                 (
@@ -508,7 +488,6 @@ impl Schedules for MemorySchedule {
         Ok(self
             .tasks
             .lock()
-            .unwrap()
             .iter()
             .map(|(task, _)| task.clone())
             .collect())
@@ -519,13 +498,13 @@ impl Schedules for MemorySchedule {
         session_id: &'a str,
         request: &'a Value,
     ) -> BoxFuture<'a, Result<String, Failure>> {
-        let result = match *self.reject.lock().unwrap() {
+        let result = match *self.reject.lock() {
             Some(code) => Err(Failure::Input {
                 code,
                 message: "rejected".into(),
             }),
             None => {
-                let mut tasks = self.tasks.lock().unwrap();
+                let mut tasks = self.tasks.lock();
                 let kind = request
                     .as_object()
                     .unwrap()
@@ -548,7 +527,7 @@ impl Schedules for MemorySchedule {
     }
 
     fn pause<'a>(&'a self, session_id: &'a str, id: &'a str) -> BoxFuture<'a, Result<(), Failure>> {
-        for (task, _) in self.tasks.lock().unwrap().iter_mut() {
+        for (task, _) in self.tasks.lock().iter_mut() {
             if task.id == id && task.session_id == session_id {
                 task.active = false;
             }

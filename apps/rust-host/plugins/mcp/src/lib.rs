@@ -42,7 +42,7 @@ pub mod types;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use ftai_agent::engine::Engine;
@@ -55,6 +55,7 @@ use ftai_plugin_network::FTAI_NETWORK;
 use ftai_remote::{REMOTE, RemoteError};
 use futures::future::BoxFuture;
 use futures::{FutureExt, StreamExt};
+use parking_lot::Mutex;
 use rmcp::model::{PaginatedRequestParams, ReadResourceRequestParams};
 use rmcp::{Peer, RoleClient};
 use serde::Deserialize;
@@ -324,11 +325,11 @@ impl FtaiMcp {
     }
 
     fn file_error(&self) -> Option<String> {
-        self.inner.lock().unwrap().file_error.clone()
+        self.inner.lock().file_error.clone()
     }
 
     fn with_runtime<T>(&self, key: &str, read: impl FnOnce(&Runtime) -> T) -> Option<T> {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock();
         inner
             .servers
             .iter()
@@ -346,7 +347,7 @@ impl FtaiMcp {
             .await
             .unwrap_or_else(|error| Err(McpFileError(error.to_string())));
         let desired = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock();
             match read {
                 Ok(file) => {
                     inner.file = Some(file);
@@ -369,7 +370,7 @@ impl FtaiMcp {
             };
             let config_key = json!([entry.dormant, config, error]).to_string();
             let previous = {
-                let mut inner = self.inner.lock().unwrap();
+                let mut inner = self.inner.lock();
                 let index = inner
                     .servers
                     .iter()
@@ -413,7 +414,7 @@ impl FtaiMcp {
             {
                 runtime.started = Some(self.start(&runtime));
             }
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock();
             match inner
                 .servers
                 .iter()
@@ -424,7 +425,7 @@ impl FtaiMcp {
             }
         }
         let removed: Vec<Runtime> = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock();
             let (kept, removed) = std::mem::take(&mut inner.servers)
                 .into_iter()
                 .partition(|runtime| seen.contains(&runtime.key));
@@ -454,7 +455,7 @@ impl FtaiMcp {
             return;
         }
         if awake {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock();
             for runtime in inner.servers.iter_mut() {
                 if runtime.started.is_none()
                     && self.starts()
@@ -468,7 +469,6 @@ impl FtaiMcp {
             let started: Vec<(Context, Arc<Connection>)> = self
                 .inner
                 .lock()
-                .unwrap()
                 .servers
                 .iter_mut()
                 .filter_map(|runtime| runtime.started.take())
@@ -591,7 +591,7 @@ impl FtaiMcp {
 
     /// 仅当存在已连上且声明支持 resources 能力的服务器时注册三个资源工具，否则撤掉。
     fn refresh_resources(self: &Arc<Self>) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         let has_resources = inner.servers.iter().any(Runtime::supports_resources);
         if has_resources && inner.resources.is_none() {
             let scope = self.home.child("ftai-mcp: resource tools");
@@ -620,7 +620,7 @@ impl FtaiMcp {
 
     /// 资源工具能用的服务器名（已连上且支持 resources 能力，排好、不重复）。
     fn resource_servers(&self) -> Vec<String> {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock();
         let names: BTreeSet<String> = inner
             .servers
             .iter()
@@ -632,7 +632,7 @@ impl FtaiMcp {
 
     /// 按名字取在运行的服务器的当前连接与单次请求超时；不在运行时报「不可用」，没连上时报「已断开」（说明同 0.12）。
     fn resource_peer(&self, server: &str) -> Result<(Peer<RoleClient>, Duration), String> {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock();
         let runtime = inner
             .servers
             .iter()
@@ -700,7 +700,7 @@ impl FtaiMcp {
 
     /// 按模型看到的工具名找到服务器与工具（只给 App 调的工具不在其中）。
     fn find_tool(&self, public_name: &str) -> Option<(String, Arc<ResolvedServer>, SyncedTool)> {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock();
         inner.servers.iter().find_map(|runtime| {
             let server = runtime.server.clone()?;
             let tool = runtime
@@ -719,7 +719,6 @@ impl FtaiMcp {
         let allowed = self
             .inner
             .lock()
-            .unwrap()
             .session_approvals
             .get(session)
             .is_some_and(|approved| approved.contains(&format!("{}\0{}", server.name, tool.name)));
@@ -766,7 +765,7 @@ impl FtaiMcp {
             return Err(config_unreadable(&reason));
         }
         let current = {
-            let inner = self.inner.lock().unwrap();
+            let inner = self.inner.lock();
             inner
                 .file
                 .as_ref()
@@ -789,7 +788,7 @@ impl FtaiMcp {
 
     /// 这个名字下生效的服务器的键：用户的，或没被盖住的插件登记的、能力包的（能力包关着时没有）。
     fn effective(&self, name: &str) -> Option<String> {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock();
         inner
             .servers
             .iter()
@@ -906,7 +905,7 @@ impl FtaiMcp {
             return Err(config_unreadable(&reason));
         }
         let mut keys: Vec<(String, u8, String, String)> = {
-            let inner = self.inner.lock().unwrap();
+            let inner = self.inner.lock();
             inner
                 .servers
                 .iter()
@@ -1037,7 +1036,7 @@ impl FtaiMcp {
         let validated = app::validate_app_resource(uri, raw_result, MCP_APP_MAX_RESOURCE_BYTES)?;
         let key = (server.to_owned(), uri.to_owned());
         let id = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock();
             inner.next_builtin_resource += 1;
             let id = inner.next_builtin_resource;
             inner
@@ -1048,7 +1047,7 @@ impl FtaiMcp {
         let mcp = Arc::downgrade(self);
         scope.effect(move || {
             if let Some(mcp) = mcp.upgrade() {
-                let mut inner = mcp.inner.lock().unwrap();
+                let mut inner = mcp.inner.lock();
                 if inner
                     .builtin_app_resources
                     .get(&key)
@@ -1070,7 +1069,6 @@ impl FtaiMcp {
         if let Some((_, resource)) = self
             .inner
             .lock()
-            .unwrap()
             .builtin_app_resources
             .get(&(server.to_owned(), uri.to_owned()))
             .cloned()
@@ -1205,7 +1203,7 @@ impl FtaiMcp {
             );
         }
         let (port, callback_url) = {
-            let inner = self.inner.lock().unwrap();
+            let inner = self.inner.lock();
             let file = inner.file.as_ref();
             (
                 file.and_then(|file| file.oauth_callback_port),
@@ -1322,7 +1320,7 @@ impl FtaiMcp {
         }
         self.cancel_login(name);
         let settings = {
-            let inner = self.inner.lock().unwrap();
+            let inner = self.inner.lock();
             let file = inner.file.as_ref();
             CallbackSettings {
                 port: file.and_then(|file| file.oauth_callback_port),
@@ -1349,7 +1347,6 @@ impl FtaiMcp {
         let previous = self
             .inner
             .lock()
-            .unwrap()
             .logins
             .insert(name.to_owned(), login.clone());
         if let Some(previous) = previous {
@@ -1381,7 +1378,7 @@ impl FtaiMcp {
                 }
             }
             {
-                let mut inner = mcp.inner.lock().unwrap();
+                let mut inner = mcp.inner.lock();
                 if inner
                     .logins
                     .get(&name)
@@ -1399,7 +1396,7 @@ impl FtaiMcp {
 
     /// 取消这个服务器进行中的登录。
     fn cancel_login(&self, name: &str) {
-        if let Some(login) = self.inner.lock().unwrap().logins.remove(name) {
+        if let Some(login) = self.inner.lock().logins.remove(name) {
             login.cancel();
         }
     }
@@ -1411,7 +1408,7 @@ impl FtaiMcp {
             return;
         };
         let previous = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock();
             inner
                 .servers
                 .iter_mut()
@@ -1422,7 +1419,7 @@ impl FtaiMcp {
             connection.dispose().await;
             scope.dispose();
         }
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         if let Some(runtime) = inner.servers.iter_mut().find(|runtime| runtime.key == key)
             && self.starts()
             && !runtime.dormant
@@ -1454,7 +1451,6 @@ impl FtaiMcp {
         if scope == McpApprovalScope::Session {
             self.inner
                 .lock()
-                .unwrap()
                 .session_approvals
                 .entry(session_id.to_owned())
                 .or_default()
@@ -1517,7 +1513,7 @@ impl FtaiMcp {
     pub async fn set_packs(self: &Arc<Self>, mut packs: Vec<PackServers>) {
         let _queue = self.queue.lock().await;
         packs.sort_by(|left, right| left.pack.cmp(&right.pack));
-        self.inner.lock().unwrap().packs = packs;
+        self.inner.lock().packs = packs;
         self.reconcile(false).await;
     }
 
@@ -1526,7 +1522,7 @@ impl FtaiMcp {
     pub async fn remove_pack(self: &Arc<Self>, pack: &str) {
         let _queue = self.queue.lock().await;
         let oauth: Vec<(String, String)> = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock();
             let oauth = inner
                 .servers
                 .iter()
@@ -1593,7 +1589,7 @@ impl FtaiMcp {
         let config = parse_server_config(config).map_err(invalid)?;
         let key = provided_key(provider, name);
         let (registered, id) = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock();
             if inner.provided.iter().any(|item| item.key == key) {
                 return Err(ApiError::new(
                     "ftai-mcp/invalid-config",
@@ -1625,11 +1621,7 @@ impl FtaiMcp {
             let Some(mcp) = weak.upgrade() else {
                 return;
             };
-            mcp.inner
-                .lock()
-                .unwrap()
-                .provided
-                .retain(|item| item.id != id);
+            mcp.inner.lock().provided.retain(|item| item.id != id);
             let home = mcp.home.clone();
             home.spawn(async move {
                 let _queue = mcp.queue.lock().await;
@@ -1657,7 +1649,7 @@ impl FtaiMcp {
             )
         };
         let registration = {
-            let inner = self.inner.lock().unwrap();
+            let inner = self.inner.lock();
             inner
                 .provided
                 .iter()
@@ -1675,13 +1667,7 @@ impl FtaiMcp {
         if let Some(connection) = &connection {
             connection.first_attempt().await;
         }
-        let current = self
-            .inner
-            .lock()
-            .unwrap()
-            .provided
-            .iter()
-            .any(|item| item.id == id);
+        let current = self.inner.lock().provided.iter().any(|item| item.id == id);
         let caller = connection
             .filter(|connection| current && connection.live().state().phase == Phase::Ready)
             .and_then(|connection| connection.caller());
@@ -2001,7 +1987,7 @@ pub fn plugin() -> PluginSpec {
         let disposing = Arc::downgrade(&mcp);
         ctx.effect(move || {
             if let Some(mcp) = disposing.upgrade() {
-                let logins = std::mem::take(&mut mcp.inner.lock().unwrap().logins);
+                let logins = std::mem::take(&mut mcp.inner.lock().logins);
                 for login in logins.into_values() {
                     login.cancel();
                 }

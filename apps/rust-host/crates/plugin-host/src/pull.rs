@@ -12,7 +12,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use ftai_ext::{StreamCallback, Waterfall, checked_chunks};
@@ -20,6 +20,7 @@ use ftai_framework::Next;
 use futures::future::BoxFuture;
 use futures::stream::{self, BoxStream};
 use futures::{FutureExt, StreamExt};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::watch;
@@ -67,12 +68,7 @@ impl StreamChain {
     }
 
     fn slot(&self, id: u64) -> Downstream {
-        self.downstreams
-            .lock()
-            .unwrap()
-            .entry(id)
-            .or_default()
-            .clone()
+        self.downstreams.lock().entry(id).or_default().clone()
     }
 
     /// 监听者此刻能算停住的起点；在等下游时是现在。
@@ -80,7 +76,7 @@ impl StreamChain {
         if self.waiting.load(Ordering::Acquire) > 0 {
             Instant::now()
         } else {
-            *self.served.lock().unwrap()
+            *self.served.lock()
         }
     }
 }
@@ -97,7 +93,7 @@ impl Waiting {
 
 impl Drop for Waiting {
     fn drop(&mut self) {
-        *self.0.served.lock().unwrap() = Instant::now();
+        *self.0.served.lock() = Instant::now();
         self.0.waiting.fetch_sub(1, Ordering::AcqRel);
     }
 }
@@ -115,7 +111,6 @@ pub(crate) async fn next_pull(
 ) -> Result<Value, PeerError> {
     let chain = chains
         .lock()
-        .unwrap()
         .get(&chain)
         .and_then(Weak::upgrade)
         .ok_or_else(|| PeerError::new("invalid_chain", "next() called after the listener ended"))?;
@@ -139,16 +134,16 @@ pub(crate) async fn next_pull(
     };
     drop(waiting);
     if done {
-        chain.downstreams.lock().unwrap().remove(&downstream);
+        chain.downstreams.lock().remove(&downstream);
     }
     Ok(json!({ "items": items, "done": done }))
 }
 
 /// 丢掉一个下游，上游随之断开（在途的 `next.pull` 拿着它时，等那一批结束）。
 pub(crate) fn next_close(chains: &StreamChains, DownstreamId { chain, downstream }: DownstreamId) {
-    let chain = chains.lock().unwrap().get(&chain).and_then(Weak::upgrade);
+    let chain = chains.lock().get(&chain).and_then(Weak::upgrade);
     if let Some(chain) = chain {
-        let dropped = chain.downstreams.lock().unwrap().remove(&downstream);
+        let dropped = chain.downstreams.lock().remove(&downstream);
         drop(dropped);
     }
 }
@@ -199,7 +194,7 @@ struct ChainGuard {
 
 impl Drop for ChainGuard {
     fn drop(&mut self) {
-        self.chains.lock().unwrap().remove(&self.id);
+        self.chains.lock().remove(&self.id);
         self.chain.closed.send_replace(true);
     }
 }
@@ -337,10 +332,7 @@ impl Bridge {
             next.clone().run(input.clone())
         })));
         let id = self.next_chain.fetch_add(1, Ordering::Relaxed);
-        self.stream_chains
-            .lock()
-            .unwrap()
-            .insert(id, Arc::downgrade(&chain));
+        self.stream_chains.lock().insert(id, Arc::downgrade(&chain));
         let guard = ChainGuard {
             chains: self.stream_chains.clone(),
             id,
@@ -388,7 +380,7 @@ mod tests {
         let dropped = Arc::new(AtomicBool::new(false));
         let chain = chain_of(vec![json!(1), json!(2)], dropped.clone());
         let chains: StreamChains = Arc::default();
-        chains.lock().unwrap().insert(7, Arc::downgrade(&chain));
+        chains.lock().insert(7, Arc::downgrade(&chain));
         let pull = |downstream| {
             next_pull(
                 chains.clone(),

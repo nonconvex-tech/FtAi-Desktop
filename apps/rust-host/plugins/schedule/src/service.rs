@@ -6,12 +6,13 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 
 use ftai_agent::engine::Engine;
 use ftai_agent::turn;
 use ftai_session::SessionStore;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
 
@@ -232,7 +233,6 @@ impl Schedule {
     pub(crate) fn notify(&self) {
         self.watchers
             .lock()
-            .unwrap()
             .retain(|watcher| watcher.send(()).is_ok());
     }
 
@@ -246,7 +246,7 @@ impl Schedule {
     pub fn watch(&self) -> mpsc::UnboundedReceiver<()> {
         let (sender, receiver) = mpsc::unbounded_channel();
         let _ = sender.send(());
-        self.watchers.lock().unwrap().push(sender);
+        self.watchers.lock().push(sender);
         receiver
     }
 
@@ -401,7 +401,7 @@ impl Schedule {
         }
         self.store.delete(id)?;
         {
-            let mut followers = self.title_followers.lock().unwrap();
+            let mut followers = self.title_followers.lock();
             if followers
                 .get(session_id)
                 .is_some_and(|(task_id, _)| task_id == id)
@@ -493,7 +493,7 @@ impl Schedule {
         match self.create(&request.session_id, &selectors).await {
             Ok(record) => {
                 if request.title_from_chat == Some(true) {
-                    self.title_followers.lock().unwrap().insert(
+                    self.title_followers.lock().insert(
                         request.session_id.clone(),
                         (record.id.clone(), record.title.clone()),
                     );
@@ -515,7 +515,7 @@ impl Schedule {
         by_model: bool,
     ) -> Outcome<()> {
         let follower = {
-            let mut followers = self.title_followers.lock().unwrap();
+            let mut followers = self.title_followers.lock();
             if !by_model {
                 followers.remove(session_id);
                 return Ok(());
@@ -673,7 +673,7 @@ impl Schedule {
             })?;
         }
         if !owned.is_empty() {
-            let mut followers = self.title_followers.lock().unwrap();
+            let mut followers = self.title_followers.lock();
             if let Some(entry) = followers.remove(from) {
                 followers.insert(to.to_owned(), entry);
             }
@@ -703,7 +703,7 @@ impl Schedule {
                 }
             }
         }
-        self.title_followers.lock().unwrap().remove(session_id);
+        self.title_followers.lock().remove(session_id);
         if removed {
             self.changed();
         }

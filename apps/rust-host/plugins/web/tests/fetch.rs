@@ -7,7 +7,7 @@
 mod common;
 
 use std::net::IpAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use common::{Reply, Request, Server};
@@ -20,6 +20,7 @@ use ftai_plugin_web::policy::{
     is_same_origin, parse_charset, parse_fetch_url, validate_fetch_url,
 };
 use futures::FutureExt;
+use parking_lot::Mutex;
 use url::Url;
 
 fn limits() -> Limits {
@@ -37,7 +38,7 @@ fn loopback() -> (ResolvePublic, Arc<Mutex<Vec<String>>>) {
     let asked: Arc<Mutex<Vec<String>>> = Arc::default();
     let seen = asked.clone();
     let resolve: ResolvePublic = Arc::new(move |host: String| {
-        seen.lock().unwrap().push(host);
+        seen.lock().push(host);
         async { Ok(vec!["127.0.0.1".parse::<IpAddr>().unwrap()]) }.boxed()
     });
     (resolve, asked)
@@ -208,7 +209,7 @@ fn lookup(
         } else {
             answer
         };
-        seen.lock().unwrap().push(host);
+        seen.lock().push(host);
         async move {
             Ok(list
                 .iter()
@@ -292,7 +293,7 @@ async fn validates_bracketed_ipv6_literals_after_checking_for_an_active_dns64_pr
             .unwrap(),
         addresses(&["2001:4860:4860::8888"])
     );
-    assert_eq!(*asked.lock().unwrap(), ["ipv4only.arpa"]);
+    assert_eq!(*asked.lock(), ["ipv4only.arpa"]);
 }
 
 #[tokio::test]
@@ -380,14 +381,14 @@ async fn uses_the_injected_validated_address_resolver() {
         .await
         .unwrap();
     assert_eq!(fetched.status_code, 200);
-    assert_eq!(*asked.lock().unwrap(), ["127.0.0.1"]);
+    assert_eq!(*asked.lock(), ["127.0.0.1"]);
 }
 
 #[tokio::test]
 async fn sends_the_configured_user_agent() {
     let server = serve(|_| Reply::text("text/plain", "ok")).await;
     fetcher(limits()).fetch(&server.url).await.unwrap();
-    let requests = server.requests.lock().unwrap();
+    let requests = server.requests.lock();
     assert_eq!(requests[0].headers["user-agent"], "test-agent/1.0");
 }
 
@@ -662,7 +663,7 @@ async fn blocks_a_loopback_destination_before_opening_a_connection() {
         ),
         "WEB_PRIVATE_URL"
     );
-    assert!(server.requests.lock().unwrap().is_empty());
+    assert!(server.requests.lock().is_empty());
 }
 
 #[tokio::test]
@@ -720,7 +721,7 @@ async fn tunnels_the_request_and_never_resolves_a_public_address_for_it() {
         .unwrap();
     assert_eq!(fetched.content, "via-proxy");
     assert_eq!(proxy.targets(), [PROXY_TARGET]);
-    assert!(asked.lock().unwrap().is_empty());
+    assert!(asked.lock().is_empty());
 }
 
 #[tokio::test]
@@ -734,7 +735,7 @@ async fn keeps_resolving_and_pinning_a_hop_the_policy_does_not_proxy() {
         .unwrap();
     assert_eq!(fetched.content, "direct");
     assert!(proxy.targets().is_empty());
-    assert_eq!(asked.lock().unwrap().len(), 1);
+    assert_eq!(asked.lock().len(), 1);
 }
 
 #[tokio::test]

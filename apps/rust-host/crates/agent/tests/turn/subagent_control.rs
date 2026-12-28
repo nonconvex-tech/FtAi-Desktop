@@ -153,7 +153,7 @@ async fn user_stop_blocks_background_job_auto_wake_but_delivers_on_next_prompt()
     let mut rpc = RpcClient::connect(remote.clone());
     let mut bg_rpc = RpcClient::connect(remote.clone());
 
-    gateway.script.lock().unwrap().push_back(Scripted::Stall(
+    gateway.script.lock().push_back(Scripted::Stall(
         "data: {\"choices\":[{\"delta\":{\"content\":\"working\"}}]}\n\n".into(),
     ));
     let session = engine
@@ -195,7 +195,7 @@ async fn user_stop_blocks_background_job_auto_wake_but_delivers_on_next_prompt()
     assert_eq!(first_bg["runningJobs"][0]["id"], job_id);
 
     turn::prompt(&engine, prompt("chat-1")).await.unwrap();
-    while gateway.requests.lock().unwrap().is_empty() {
+    while gateway.requests.lock().is_empty() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 
@@ -213,7 +213,7 @@ async fn user_stop_blocks_background_job_auto_wake_but_delivers_on_next_prompt()
 
     tokio::time::sleep(Duration::from_millis(120)).await;
     assert_eq!(
-        gateway.requests.lock().unwrap().len(),
+        gateway.requests.lock().len(),
         1,
         "background job completion must not wake a user-stopped session"
     );
@@ -222,7 +222,6 @@ async fn user_stop_blocks_background_job_auto_wake_but_delivers_on_next_prompt()
     gateway
         .script
         .lock()
-        .unwrap()
         .push_back(Scripted::Sse(text_reply("All noted.", "stop")));
     let mut next_prompt = prompt("chat-1");
     next_prompt.request_id = "req-2".into();
@@ -230,7 +229,7 @@ async fn user_stop_blocks_background_job_auto_wake_but_delivers_on_next_prompt()
     turn::prompt(&engine, next_prompt).await.unwrap();
     let _ = follow_until_idle(&mut follow).await;
 
-    let requests = gateway.requests.lock().unwrap();
+    let requests = gateway.requests.lock();
     assert_eq!(requests.len(), 2);
     let second_body = requests[1].to_string();
     assert!(
@@ -254,7 +253,7 @@ async fn quota_failure_runs_request_error_hook_stops_running_subagents_and_resum
         move |input: AgentRequestError, next| {
             let hits = hook_hits_clone.clone();
             async move {
-                *hits.lock().unwrap() += 1;
+                *hits.lock() += 1;
                 let _: Option<RequestErrorAction> = next.run(input).await;
                 None
             }
@@ -277,27 +276,23 @@ async fn quota_failure_runs_request_error_hook_stops_running_subagents_and_resum
     .unwrap();
 
     // 1) 启动 1 个持续运行中的子 Agent（Stall），确定消费第 1 个脚本
-    gateway.script.lock().unwrap().push_back(Scripted::Stall(
+    gateway.script.lock().push_back(Scripted::Stall(
         "data: {\"choices\":[{\"delta\":{\"content\":\"child working\"}}]}\n\n".into(),
     ));
     let child_id = spawn_child(&app, "parent-quota", "Long audit", "Inspect codebase").await;
     let child = engine.session(&child_id).unwrap().unwrap();
-    while gateway.requests.lock().unwrap().is_empty() {
+    while gateway.requests.lock().is_empty() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 
     // 2) 主会话发消息并遇到 HTTP 402（QUOTA）
-    gateway
-        .script
-        .lock()
-        .unwrap()
-        .push_back(Scripted::Status(402));
+    gateway.script.lock().push_back(Scripted::Status(402));
     let mut follow = parent.follow(-1);
     turn::prompt(&engine, prompt("parent-quota")).await.unwrap();
     let _ = follow_until_idle(&mut follow).await;
 
     assert!(
-        *hook_hits.lock().unwrap() >= 1,
+        *hook_hits.lock() >= 1,
         "QUOTA must still flow through agent/request-error hook"
     );
 
@@ -307,7 +302,7 @@ async fn quota_failure_runs_request_error_hook_stops_running_subagents_and_resum
         .expect("running subagent should be stopped when parent hits QUOTA");
     tokio::time::sleep(Duration::from_millis(120)).await;
     assert_eq!(
-        gateway.requests.lock().unwrap().len(),
+        gateway.requests.lock().len(),
         2,
         "settling the quota-stopped child must not trigger another parent request"
     );
@@ -325,7 +320,7 @@ async fn quota_failure_runs_request_error_hook_stops_running_subagents_and_resum
     .unwrap();
 
     {
-        let mut script = gateway.script.lock().unwrap();
+        let mut script = gateway.script.lock();
         script.push_back(Scripted::Sse(text_reply(
             "Child finished on new model.",
             "stop",
@@ -353,7 +348,7 @@ async fn quota_failure_runs_request_error_hook_stops_running_subagents_and_resum
         .expect("resumed child should finish");
     let _ = follow_until_idle(&mut follow).await;
 
-    let requests = gateway.requests.lock().unwrap();
+    let requests = gateway.requests.lock();
     assert_eq!(requests.len(), 4);
     assert_eq!(requests[2]["model"], OTHER_MODEL);
     assert!(
@@ -386,7 +381,7 @@ async fn stop_all_subagents_stops_children_independently_and_keeps_idle_parent_q
     .unwrap();
 
     {
-        let mut script = gateway.script.lock().unwrap();
+        let mut script = gateway.script.lock();
         script.push_back(Scripted::Stall(
             "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\n".into(),
         ));
@@ -396,7 +391,7 @@ async fn stop_all_subagents_stops_children_independently_and_keeps_idle_parent_q
     }
     let child_a = spawn_child(&app, "parent-stop-all", "Task A", "Work A").await;
     let child_b = spawn_child(&app, "parent-stop-all", "Task B", "Work B").await;
-    while gateway.requests.lock().unwrap().len() < 2 {
+    while gateway.requests.lock().len() < 2 {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 
@@ -421,7 +416,7 @@ async fn stop_all_subagents_stops_children_independently_and_keeps_idle_parent_q
 
     // 空闲父会话绝不会因用户主动停止子 Agent 而被反向唤醒
     tokio::time::sleep(Duration::from_millis(120)).await;
-    assert_eq!(gateway.requests.lock().unwrap().len(), 2);
+    assert_eq!(gateway.requests.lock().len(), 2);
     assert!(!parent.running());
 }
 
@@ -442,10 +437,10 @@ async fn transfer_inherited_lets_replacement_session_resume_subagents_after_old_
             None
         }
         fn is_archived(&self, session_id: &str) -> bool {
-            self.0.lock().unwrap().contains(session_id)
+            self.0.lock().contains(session_id)
         }
         fn archived_session_ids(&self) -> Vec<String> {
-            self.0.lock().unwrap().iter().cloned().collect()
+            self.0.lock().iter().cloned().collect()
         }
         fn attach_session(
             &self,
@@ -470,20 +465,14 @@ async fn transfer_inherited_lets_replacement_session_resume_subagents_after_old_
     gateway
         .script
         .lock()
-        .unwrap()
         .push_back(Scripted::Sse(text_reply("First turn ok.", "stop")));
     turn::prompt(&engine, prompt("old-parent")).await.unwrap();
     let _ = follow_until_idle(&mut old_follow).await;
 
+    gateway.script.lock().push_back(Scripted::Status(402));
     gateway
         .script
         .lock()
-        .unwrap()
-        .push_back(Scripted::Status(402));
-    gateway
-        .script
-        .lock()
-        .unwrap()
         .push_back(Scripted::Sse(text_reply("Saw child error.", "stop")));
     let child_id = spawn_child(&app, "old-parent", "Audit task", "Original task").await;
     let child = engine.session(&child_id).unwrap().unwrap();
@@ -519,22 +508,17 @@ async fn transfer_inherited_lets_replacement_session_resume_subagents_after_old_
         .unwrap();
     assert_eq!(transfer_again["transferred"], 0);
 
-    archive_state.0.lock().unwrap().insert("old-parent".into());
+    archive_state.0.lock().insert("old-parent".into());
 
     // 3) 新父会话恢复已交接的子 Agent，不会被 UNAUTHORIZED 或归档门禁拦死。
-    gateway.script.lock().unwrap().clear();
+    gateway.script.lock().clear();
+    gateway.script.lock().push_back(Scripted::Sse(text_reply(
+        "Resumed under new parent!",
+        "stop",
+    )));
     gateway
         .script
         .lock()
-        .unwrap()
-        .push_back(Scripted::Sse(text_reply(
-            "Resumed under new parent!",
-            "stop",
-        )));
-    gateway
-        .script
-        .lock()
-        .unwrap()
         .push_back(Scripted::Sse(text_reply("New parent got result.", "stop")));
 
     let mut new_follow = new_parent.follow(-1);
@@ -627,7 +611,7 @@ async fn jobs_kill_by_user_enforces_ownership_and_keeps_idle_session_quiet() {
     assert_eq!(ok["outcome"], "requested");
 
     tokio::time::sleep(Duration::from_millis(120)).await;
-    assert_eq!(gateway.requests.lock().unwrap().len(), 0);
+    assert_eq!(gateway.requests.lock().len(), 0);
     assert!(!session_a.running());
 }
 

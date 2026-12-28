@@ -339,7 +339,7 @@ impl Worker {
         );
         {
             // 两边的连接都关掉才能删文件（Windows 删不掉开着的）；拿着读的锁，查询等到新的建好
-            let mut reader = self.shared.reader.lock().unwrap();
+            let mut reader = self.shared.reader.lock();
             *reader = None;
             let Ok(detached) = Index::detached() else {
                 return false;

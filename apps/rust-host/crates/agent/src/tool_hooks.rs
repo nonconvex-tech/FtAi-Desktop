@@ -5,7 +5,7 @@
 //! 原文。没有监听者、工具没声明时不产生跨进程调用，也不转换结果。
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use ftai_ext::{
@@ -16,6 +16,7 @@ use ftai_framework::Context;
 use ftai_session::Event;
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
@@ -109,16 +110,12 @@ pub(crate) fn dispatch(
                 async move {
                     let result = executor.execute(body, cwd).await;
                     let data = result.data();
-                    *last.lock().unwrap() = Some(result);
+                    *last.lock() = Some(result);
                     data
                 }
             })
             .await;
-        let unchanged = inner
-            .lock()
-            .unwrap()
-            .take()
-            .filter(|result| result.data() == data);
+        let unchanged = inner.lock().take().filter(|result| result.data() == data);
         match unchanged {
             Some(result) => result,
             None => match plugin_result(&ctx, data).await {

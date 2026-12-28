@@ -232,14 +232,14 @@ async fn projects_become_workspaces_and_sessions_join_them() {
     );
     assert_eq!(workspaces[1].1, [imported_session_id("s-archived")]);
     assert_eq!(
-        sorted(host.workspaces.archived.lock().unwrap().clone()),
+        sorted(host.workspaces.archived.lock().clone()),
         [
             imported_session_id("s-archived"),
             imported_session_id("s-deleted-project")
         ]
     );
     assert_eq!(
-        *host.workspaces.pinned.lock().unwrap(),
+        *host.workspaces.pinned.lock(),
         [imported_session_id("s-in-project")]
     );
 
@@ -298,7 +298,7 @@ async fn local_states_cover_imported_sessions_and_pinned_projects() {
     );
     // 目录不在的项目没导入，不给
     let id_of = |title: &str| {
-        let created = host.workspaces.created.lock().unwrap();
+        let created = host.workspaces.created.lock();
         created
             .iter()
             .find(|(_, name, _)| name.as_deref() == Some(title))

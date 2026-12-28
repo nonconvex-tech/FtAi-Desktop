@@ -28,7 +28,7 @@ pub mod tools;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use ftai_agent::attachments::ATTACHMENTS;
@@ -45,6 +45,7 @@ use ftai_plugin_network::{FTAI_NETWORK, FtaiNetwork};
 use ftai_remote::{REMOTE, RemoteError};
 use futures::future::BoxFuture;
 use futures::{FutureExt, StreamExt};
+use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -286,7 +287,6 @@ impl FtaiDataSources {
         }
         self.sections
             .lock()
-            .unwrap()
             .insert(agent.to_owned(), data_sources_section(&sources));
         let deny: Vec<&str> = if sources.is_empty() {
             vec![TOOL_LIST, TOOL_SEARCH, TOOL_READ, TOOL_QUERY]
@@ -299,7 +299,7 @@ impl FtaiDataSources {
             vec![TOOL_QUERY]
         };
         // 每一步重新收起：agent 结束时注册表会忘掉它的收起，留着旧的作用域会误以为还收着
-        let mut hidden = self.hidden.lock().unwrap();
+        let mut hidden = self.hidden.lock();
         if let Some(scope) = hidden.remove(agent) {
             scope.dispose();
         }
@@ -670,20 +670,13 @@ pub fn plugin() -> PluginSpec {
             Arc::new(move |input| {
                 sections
                     .upgrade()
-                    .and_then(|service| {
-                        service
-                            .sections
-                            .lock()
-                            .unwrap()
-                            .get(input.session_id)
-                            .cloned()
-                    })
+                    .and_then(|service| service.sections.lock().get(input.session_id).cloned())
                     .unwrap_or_default()
             }),
         );
         let releasing = service.clone();
         ctx.effect(move || {
-            for (_, scope) in releasing.hidden.lock().unwrap().drain() {
+            for (_, scope) in releasing.hidden.lock().drain() {
                 scope.dispose();
             }
         });

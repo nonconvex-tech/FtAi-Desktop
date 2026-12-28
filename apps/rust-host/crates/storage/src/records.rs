@@ -7,14 +7,13 @@
 //! - 写：每条记录单独以 0600 原子替换，目录 0700，一律标当前版本；写失败时内存不变。
 //! - 不做 0.12 的全局槽，也不从单文件布局的旧文件引导：用到的域从一开始就是按记录存的。
 
-use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-
 use ftai_atomic_write::{WriteOptions, write_file_atomic};
+use parking_lot::Mutex;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
 
 const WRITE_OPTIONS: WriteOptions = WriteOptions {
     mode: 0o600,
@@ -69,7 +68,7 @@ impl RecordDomain {
 
     /// 一条记录；没有时为 None。值不合类型时报错（同单文件布局：读出的值不合类型不当作没有）。
     pub fn record<V: DeserializeOwned>(&self, table: &str, key: &str) -> anyhow::Result<Option<V>> {
-        let tables = self.tables.lock().unwrap();
+        let tables = self.tables.lock();
         let Some(value) = self.table(&tables, table)?.get(key) else {
             return Ok(None);
         };
@@ -89,7 +88,7 @@ impl RecordDomain {
             self.spec.name
         );
         let value = serde_json::to_value(value)?;
-        let mut tables = self.tables.lock().unwrap();
+        let mut tables = self.tables.lock();
         self.table(&tables, table)?;
         let document = json!({ "version": self.spec.version, "record": value });
         let text = format!("{}\n", serde_json::to_string_pretty(&document)?);

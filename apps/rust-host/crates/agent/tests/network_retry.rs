@@ -7,7 +7,7 @@ mod session_shapes;
 
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ftai_agent::engine::Engine;
 use ftai_agent::network_retry::{
@@ -27,6 +27,7 @@ use ftai_session::{Header, now_millis};
 use futures::future::BoxFuture;
 use futures::stream::{self, BoxStream};
 use futures::{FutureExt, StreamExt};
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 const MODEL: &str = "deepseek/deepseek-v4-flash";
@@ -54,21 +55,20 @@ struct ScriptedAdapter {
 
 impl ScriptedAdapter {
     fn push(&self, reply: ScriptedReply) {
-        self.replies.lock().unwrap().push_back(reply);
+        self.replies.lock().push_back(reply);
     }
 
     fn request_count(&self) -> usize {
-        self.requests.lock().unwrap().len()
+        self.requests.lock().len()
     }
 }
 
 impl StreamAdapter for ScriptedAdapter {
     fn stream(&self, request: Value) -> BoxStream<'static, anyhow::Result<Value>> {
-        self.requests.lock().unwrap().push(request);
+        self.requests.lock().push(request);
         let reply = self
             .replies
             .lock()
-            .unwrap()
             .pop_front()
             .unwrap_or_else(|| ScriptedReply::Text("default ok".into()));
         let chunks = match reply {
@@ -119,7 +119,7 @@ struct MemoryWorkspaces {
 
 impl MemoryWorkspaces {
     fn archive(&self, id: &str) {
-        self.archived.lock().unwrap().insert(id.to_owned());
+        self.archived.lock().insert(id.to_owned());
     }
 }
 
@@ -133,11 +133,11 @@ impl SessionWorkspaces for MemoryWorkspaces {
     }
 
     fn is_archived(&self, session_id: &str) -> bool {
-        self.archived.lock().unwrap().contains(session_id)
+        self.archived.lock().contains(session_id)
     }
 
     fn archived_session_ids(&self) -> Vec<String> {
-        self.archived.lock().unwrap().iter().cloned().collect()
+        self.archived.lock().iter().cloned().collect()
     }
 
     fn attach_session<'a>(

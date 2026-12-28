@@ -18,7 +18,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use ftai_agent::approval::ApprovalRequest;
@@ -29,6 +29,7 @@ use ftai_ext::{ApprovalOutcome, ToolExecution, ToolSchema};
 use ftai_framework::Context;
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -113,11 +114,11 @@ impl DevPlugins {
 
     /// 这个名字是上次列出的开发插件。
     pub(crate) fn owns(&self, name: &str) -> bool {
-        self.listed.lock().unwrap().contains(name)
+        self.listed.lock().contains(name)
     }
 
     pub(crate) fn listed(&self) -> HashSet<String> {
-        self.listed.lock().unwrap().clone()
+        self.listed.lock().clone()
     }
 
     /// 目录里装着的开发插件。
@@ -160,13 +161,13 @@ impl DevPlugins {
                 plugins.push(plugin);
             }
         }
-        *self.listed.lock().unwrap() = listed;
-        *self.loaded.lock().unwrap() = loaded;
+        *self.listed.lock() = listed;
+        *self.loaded.lock() = loaded;
     }
 
     /// 带着开发插件的一代插件进程失败了：隔离它们并交回名字，调用方把它们从清单里拿掉；这一代没带开发插件时为 None。
     pub(crate) fn quarantine_loaded(&self, reason: &str) -> Option<(HashSet<String>, String)> {
-        let loaded = std::mem::take(&mut *self.loaded.lock().unwrap());
+        let loaded = std::mem::take(&mut *self.loaded.lock());
         if loaded.is_empty() {
             return None;
         }
@@ -311,16 +312,15 @@ async fn authorize(
     let lock = consent
         .asking
         .lock()
-        .unwrap()
         .entry(session.clone())
         .or_default()
         .clone();
     // 等用户答的时候不持别的锁：卡可能一直等着
     let _asking = lock.lock().await;
-    if consent.allowed.lock().unwrap().contains(session) {
+    if consent.allowed.lock().contains(session) {
         return Ok(());
     }
-    let declined_at = consent.declined.lock().unwrap().get(session).copied();
+    let declined_at = consent.declined.lock().get(session).copied();
     let asking_again = matches!(action, Action::Ahead);
     // 只有拒绝过、又是再申请时才要比轮次（读轮次要遍历整个日志）
     let turn = if declined_at.is_some() && asking_again {
@@ -358,17 +358,13 @@ async fn authorize(
     };
     match decision.outcome {
         ApprovalOutcome::AllowedOnce => {
-            consent.declined.lock().unwrap().remove(session);
-            consent.allowed.lock().unwrap().insert(session.clone());
+            consent.declined.lock().remove(session);
+            consent.allowed.lock().insert(session.clone());
             Ok(())
         }
         ApprovalOutcome::Rejected if decision.by_user => {
             let turn = current_turn(engine, session);
-            consent
-                .declined
-                .lock()
-                .unwrap()
-                .insert(session.clone(), turn);
+            consent.declined.lock().insert(session.clone(), turn);
             Err(failed(DECLINED, "CONSENT_DECLINED"))
         }
         // 子 agent，或不能交互的审批策略
@@ -699,7 +695,7 @@ pub(crate) const RECENT_LOG_CAPACITY: usize = 200;
 
 /// 记下一行插件进程的 stderr，超出容量时丢掉最早的。
 pub(crate) fn push_log(log: &Mutex<VecDeque<String>>, line: &str) {
-    let mut log = log.lock().unwrap();
+    let mut log = log.lock();
     if log.len() == RECENT_LOG_CAPACITY {
         log.pop_front();
     }

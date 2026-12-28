@@ -5,11 +5,12 @@
 //! 刷新令牌见 authorized.rs，交互登录见 login.rs。
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use ftai_plugin_credentials_keyring::{CredentialKey, CredentialProvider, CredentialRecord};
 use futures::FutureExt;
+use parking_lot::Mutex;
 use rmcp::transport::auth::{AuthError, CredentialStore, StoredCredentials};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -64,7 +65,6 @@ impl OAuthStore {
         let lock = self
             .locks
             .lock()
-            .unwrap()
             .entry(format!("{server}\0{url}"))
             .or_default()
             .clone();

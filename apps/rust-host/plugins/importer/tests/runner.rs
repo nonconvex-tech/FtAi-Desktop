@@ -2,7 +2,7 @@
 //! 报告与 id 对应；另核对台账文件与 0.12 写下的逐字相同。
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ftai_plugin_importer::errors::ImportError;
 use ftai_plugin_importer::ledger::{Ledger, record_key};
@@ -14,6 +14,7 @@ use ftai_plugin_importer::types::{
     ImportFailure, ImportReport, ImportState, ImportStatus, ImportStepProgress,
 };
 use indexmap::IndexMap;
+use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
 
 type Calls = Arc<Mutex<Vec<String>>>;
@@ -52,7 +53,7 @@ fn step(kind: &'static str, specs: Vec<Spec>, calls: &Calls) -> ImportStep {
             .map(|spec| {
                 let (calls, behavior, key) = (calls.clone(), spec.behavior.clone(), spec.key);
                 let mut unit = ImportUnit::new(key, move |signal| async move {
-                    calls.lock().unwrap().push(key.to_owned());
+                    calls.lock().push(key.to_owned());
                     behavior(signal)
                 })
                 .with_minimum_importer_version(spec.minimum);
@@ -144,7 +145,7 @@ fn progress(
 }
 
 fn calls_of(calls: &Calls) -> Vec<String> {
-    std::mem::take(&mut *calls.lock().unwrap())
+    std::mem::take(&mut *calls.lock())
 }
 
 #[tokio::test]

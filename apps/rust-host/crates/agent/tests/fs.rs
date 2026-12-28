@@ -3,7 +3,7 @@
 //! 所以宿主上挂着引擎，每个会话按默认的「可写工作区」以调用目录为工作区建立；围栏与提权见 tests/turn.rs。
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ftai_agent::engine::Engine;
 use ftai_agent::fs::FS;
@@ -11,6 +11,7 @@ use ftai_agent::registry::{TOOLS, ToolRegistry, ToolResult};
 use ftai_agent::remote::ENGINE;
 use ftai_ext::{AgentRef, FsWriteIntentPoint, ToolExecution};
 use ftai_framework::{App, Context, PluginSpec, PluginStatus};
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 struct Host {
@@ -115,7 +116,6 @@ async fn write_intent_listeners_see_the_file_before_it_changes() {
                     let before = std::fs::read_to_string(&path).unwrap_or_default();
                     let call = intent.execution.as_ref().map(|exec| exec.call_id.clone());
                     seen.lock()
-                        .unwrap()
                         .push((path.to_string_lossy().into_owned(), before, call));
                     decision
                 }
@@ -137,7 +137,7 @@ async fn write_intent_listeners_see_the_file_before_it_changes() {
         .await;
     assert!(!written.is_error, "{}", written.text());
     assert_eq!(
-        *captured.lock().unwrap(),
+        *captured.lock(),
         [(
             real(&cwd.join("notes.md")),
             "before".to_owned(),

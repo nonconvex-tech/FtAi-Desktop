@@ -11,7 +11,7 @@
 //!   注销登记，所以收到后先查自己还在不在线：在线说明另一个实例拿着连接，只查不连，等它让出来；不在线才重连。
 //! - 该走代理时经出网插件的隧道连，TLS 在隧道或直连的 TCP 上自己做。
 
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -19,6 +19,7 @@ use base64::engine::general_purpose::STANDARD;
 use ftai_plugin_ftai_account::types::FtaiConnection;
 use futures::future::BoxFuture;
 use futures::{SinkExt, StreamExt};
+use parking_lot::Mutex;
 use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc;
@@ -164,14 +165,13 @@ impl Relay {
     pub fn server_id(&self) -> Option<String> {
         self.enrollment
             .lock()
-            .unwrap()
             .as_ref()
             .map(|enrollment| enrollment.server_id.clone())
     }
 
     /// 开始连接并保持；已经在运行时什么也不做。
     pub fn start(self: &Arc<Self>, host: Weak<dyn RelayHost>) {
-        let mut task = self.task.lock().unwrap();
+        let mut task = self.task.lock();
         if task.is_some() {
             return;
         }
@@ -180,17 +180,17 @@ impl Relay {
 
     /// 断开并停止重连。返回之前是否在运行。
     pub fn stop(&self) -> bool {
-        let Some(task) = self.task.lock().unwrap().take() else {
+        let Some(task) = self.task.lock().take() else {
             return false;
         };
         task.abort();
-        *self.outgoing.lock().unwrap() = None;
+        *self.outgoing.lock() = None;
         true
     }
 
     /// 发一帧；没连上时丢掉。
     pub fn send(&self, envelope: &ServerEnvelope) {
-        if let Some(outgoing) = self.outgoing.lock().unwrap().as_ref() {
+        if let Some(outgoing) = self.outgoing.lock().as_ref() {
             let _ = outgoing.send(envelope.to_text());
         }
     }
@@ -221,7 +221,6 @@ impl Relay {
             let enrolled = self
                 .enrollment
                 .lock()
-                .unwrap()
                 .as_ref()
                 .filter(|enrollment| enrollment.key == key)
                 .map(|enrollment| enrollment.server_id.clone());
@@ -229,7 +228,7 @@ impl Relay {
                 Some(server_id) => server_id,
                 None => match api::enroll(&host.http(), &connection, host.identity()).await {
                     Ok(server_id) => {
-                        *self.enrollment.lock().unwrap() = Some(Enrollment {
+                        *self.enrollment.lock() = Some(Enrollment {
                             key,
                             server_id: server_id.clone(),
                         });
@@ -276,7 +275,7 @@ impl Relay {
                 Err(Failure::Rejected(status)) => {
                     // 服务端已没有这条登记（被手机端注销等）：下次重连前重新登记
                     if status == 404 {
-                        *self.enrollment.lock().unwrap() = None;
+                        *self.enrollment.lock() = None;
                     }
                     tracing::warn!(
                         "remote-control: connection error: the server rejected the handshake with HTTP {status}"
@@ -312,7 +311,7 @@ impl Relay {
                 Ok(Some(false)) => return true,
                 // 登记已被注销：同握手 404，下次重连前重新登记
                 Ok(None) => {
-                    *self.enrollment.lock().unwrap() = None;
+                    *self.enrollment.lock() = None;
                     return true;
                 }
                 Err(error) => (
@@ -381,7 +380,7 @@ impl Relay {
     ) -> Closed {
         let (mut write, mut read) = socket.split();
         let (sender, mut outgoing) = mpsc::unbounded_channel::<String>();
-        *self.outgoing.lock().unwrap() = Some(sender);
+        *self.outgoing.lock() = Some(sender);
         host.opened();
         let mut heartbeat =
             tokio::time::interval_at(Instant::now() + self.timing.ping, self.timing.ping);
@@ -420,7 +419,7 @@ impl Relay {
                 }
             }
         };
-        *self.outgoing.lock().unwrap() = None;
+        *self.outgoing.lock() = None;
         closed
     }
 }

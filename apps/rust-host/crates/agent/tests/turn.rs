@@ -11,7 +11,7 @@ mod subagent_control;
 
 use std::collections::VecDeque;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
@@ -44,6 +44,7 @@ use ftai_remote::{REMOTE, Remote, RemoteError};
 use ftai_session::SessionStore;
 use futures::future::BoxFuture;
 use futures::{FutureExt, StreamExt};
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 const MODEL: &str = "deepseek/deepseek-v4-flash";
@@ -126,7 +127,7 @@ struct Gateway {
 
 impl Gateway {
     fn then(&self, reply: Scripted) {
-        self.script.lock().unwrap().push_back(reply);
+        self.script.lock().push_back(reply);
     }
 }
 
@@ -146,8 +147,8 @@ async fn completions(State(gateway): State<Gateway>, body: String) -> Response {
         .as_array()
         .and_then(|messages| messages.last())
         .is_some_and(|message| message["role"] == "tool");
-    gateway.requests.lock().unwrap().push(request);
-    let scripted = gateway.script.lock().unwrap().pop_front();
+    gateway.requests.lock().push(request);
+    let scripted = gateway.script.lock().pop_front();
     match scripted {
         Some(Scripted::Status(status)) => {
             return (StatusCode::from_u16(status).unwrap(), "upstream failed").into_response();
@@ -210,7 +211,7 @@ async fn responses(State(gateway): State<Gateway>, body: String) -> String {
         .as_array()
         .and_then(|items| items.last())
         .is_some_and(|item| item["type"] == "function_call_output");
-    gateway.requests.lock().unwrap().push(request);
+    gateway.requests.lock().push(request);
     let events = if !after_tool {
         vec![
             json!({ "type": "response.created", "response": { "id": "resp_1" } }),
@@ -394,7 +395,7 @@ struct FakeWorkspaces {
 
 impl SessionWorkspaces for FakeWorkspaces {
     fn workspace_path(&self, workspace_id: &str) -> Option<String> {
-        let workspaces = self.workspaces.lock().unwrap();
+        let workspaces = self.workspaces.lock();
         workspaces
             .iter()
             .find(|(id, _, _)| id == workspace_id)
@@ -402,7 +403,7 @@ impl SessionWorkspaces for FakeWorkspaces {
     }
 
     fn workspace_of(&self, session_id: &str) -> Option<String> {
-        let workspaces = self.workspaces.lock().unwrap();
+        let workspaces = self.workspaces.lock();
         workspaces
             .iter()
             .find(|(_, _, sessions)| sessions.iter().any(|id| id == session_id))
@@ -410,11 +411,11 @@ impl SessionWorkspaces for FakeWorkspaces {
     }
 
     fn is_archived(&self, session_id: &str) -> bool {
-        self.archived.lock().unwrap().contains(session_id)
+        self.archived.lock().contains(session_id)
     }
 
     fn archived_session_ids(&self) -> Vec<String> {
-        self.archived.lock().unwrap().iter().cloned().collect()
+        self.archived.lock().iter().cloned().collect()
     }
 
     fn attach_session<'a>(
@@ -422,7 +423,7 @@ impl SessionWorkspaces for FakeWorkspaces {
         workspace_id: &'a str,
         header: &'a ftai_session::Header,
     ) -> BoxFuture<'a, Result<(), RemoteError>> {
-        let mut workspaces = self.workspaces.lock().unwrap();
+        let mut workspaces = self.workspaces.lock();
         let result = match workspaces.iter_mut().find(|(id, _, _)| id == workspace_id) {
             Some((_, path, sessions)) if header.cwd.as_deref() == Some(path.as_str()) => {
                 if !sessions.contains(&header.id) {
@@ -506,7 +507,6 @@ async fn sessions_join_their_project_on_create_and_fork() {
     workspaces
         .workspaces
         .lock()
-        .unwrap()
         .push(("w1".into(), path.clone(), Vec::new()));
     app.context()
         .provide(
@@ -603,11 +603,7 @@ async fn archiving_stops_the_session_and_blocks_its_next_steps() {
         }]
     );
 
-    workspaces
-        .archived
-        .lock()
-        .unwrap()
-        .insert("session-a".into());
+    workspaces.archived.lock().insert("session-a".into());
     app.context()
         .parallel::<WorkspaceSessionStop, ftai_remote::RemoteError>(SessionActivityRequest {
             session_id: "session-a".into(),
@@ -633,7 +629,7 @@ async fn archiving_stops_the_session_and_blocks_its_next_steps() {
         1,
         "the dropped input does not start a turn"
     );
-    let requests = gateway.requests.lock().unwrap().len();
+    let requests = gateway.requests.lock().len();
 
     // 归档期间发送：这一步被挡住，不请求模型
     let mut follow = session.follow(session.last_seq());
@@ -648,10 +644,10 @@ async fn archiving_stops_the_session_and_blocks_its_next_steps() {
         events.last().unwrap()["data"]["reason"],
         json!({ "kind": "blocked" })
     );
-    assert_eq!(gateway.requests.lock().unwrap().len(), requests);
+    assert_eq!(gateway.requests.lock().len(), requests);
 
     // 取消归档：照常请求模型
-    workspaces.archived.lock().unwrap().clear();
+    workspaces.archived.lock().clear();
     gateway.then(Scripted::Sse(text_reply("back", "stop")));
     let mut follow = session.follow(session.last_seq());
     turn::prompt(
@@ -665,7 +661,7 @@ async fn archiving_stops_the_session_and_blocks_its_next_steps() {
         events.last().unwrap()["data"]["reason"],
         json!({ "kind": "completed" })
     );
-    assert_eq!(gateway.requests.lock().unwrap().len(), requests + 1);
+    assert_eq!(gateway.requests.lock().len(), requests + 1);
     session_shapes::check(home.path());
 }
 
@@ -841,7 +837,7 @@ async fn team_sessions_from_0_12_open_and_continue_without_acn() {
         json!({ "kind": "completed" })
     );
     // 发给模型的历史里有之前的 consult_router 调用与结果；这一轮的工具表里没有它（没有 ACN 就没有这个工具）
-    let request = gateway.requests.lock().unwrap().last().unwrap().clone();
+    let request = gateway.requests.lock().last().unwrap().clone();
     let messages = request["messages"].as_array().unwrap();
     assert!(messages.iter().any(|message| {
         message["role"] == "assistant"
@@ -1229,7 +1225,7 @@ async fn turn_stopping_listeners_record_before_the_turn_ends() {
         let (seen, engine) = (seen.clone(), shared.clone());
         async move {
             let count = {
-                let mut seen = seen.lock().unwrap();
+                let mut seen = seen.lock();
                 seen.push(input.turn);
                 seen.len()
             };
@@ -1252,7 +1248,7 @@ async fn turn_stopping_listeners_record_before_the_turn_ends() {
         }
     });
     let events = text_turn(&engine, "session-stopping", MODEL).await;
-    assert_eq!(*stops.lock().unwrap(), [1, 1]);
+    assert_eq!(*stops.lock(), [1, 1]);
     let kinds: Vec<&str> = events
         .iter()
         .map(|event| event["type"].as_str().unwrap())
@@ -1268,7 +1264,7 @@ async fn turn_stopping_listeners_record_before_the_turn_ends() {
             "turn/end"
         ]
     );
-    let requests = gateway.requests.lock().unwrap().clone();
+    let requests = gateway.requests.lock().clone();
     assert_eq!(requests.len(), 2);
     assert!(requests[1].to_string().contains("One more thing"));
     session_shapes::check(home.path());
@@ -1485,7 +1481,7 @@ async fn a_steer_interrupts_the_streaming_reply() {
         events.last().unwrap()["data"]["reason"]["kind"],
         "completed"
     );
-    let requests = gateway.requests.lock().unwrap().clone();
+    let requests = gateway.requests.lock().clone();
     assert_eq!(requests.len(), 2);
     assert!(requests[1].to_string().contains("Stop, do this instead"));
     session_shapes::check(home.path());
@@ -1807,7 +1803,7 @@ async fn overflow_compaction_retries_a_gateway_timeout_and_resumes_the_turn() {
         find(&events, "turn/end")["data"]["reason"]["kind"],
         "completed"
     );
-    let resumed = gateway.requests.lock().unwrap().last().unwrap()["messages"].to_string();
+    let resumed = gateway.requests.lock().last().unwrap()["messages"].to_string();
     assert!(resumed.contains("summary-marker"));
     assert!(resumed.contains("keep-user-rule"));
     assert!(!resumed.contains("history-item"));
@@ -1995,7 +1991,7 @@ async fn files_are_sent_with_their_receipts() {
     let store = app.context().get(ATTACHMENTS).unwrap();
     let path = store.file_host_path(&staged.file).unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), b"line one\nline two\n");
-    let request = gateway.requests.lock().unwrap().last().unwrap().to_string();
+    let request = gateway.requests.lock().last().unwrap().to_string();
     assert!(request.contains(&*path.to_string_lossy()), "{request}");
 
     // 收据随这次发送作废
@@ -2075,7 +2071,7 @@ async fn images_are_admitted_when_sent() {
             png.len()
         )
     );
-    let request = gateway.requests.lock().unwrap().last().unwrap().to_string();
+    let request = gateway.requests.lock().last().unwrap().to_string();
     assert!(
         request.contains(&format!("data:image/png;base64,{encoded}")),
         "{request}"
@@ -2235,7 +2231,7 @@ struct Reviewer(Mutex<Vec<Review>>);
 
 impl ApprovalReviewer for Reviewer {
     fn review(&self, exec: ToolExecution, review: Review) -> BoxFuture<'static, ReviewDecision> {
-        self.0.lock().unwrap().push(review);
+        self.0.lock().push(review);
         let decision = match exec.name.as_str() {
             "risky" | "write" | "save_doc" => ReviewDecision::Allow,
             _ => ReviewDecision::Deny {
@@ -2301,7 +2297,7 @@ async fn guardian_sessions_are_reviewed_never_prompted() {
             json!({ "name": "guardian", "code": "GUARDIAN_DENIED" })
         )
     );
-    assert_eq!(reviewer.0.lock().unwrap().len(), 2);
+    assert_eq!(reviewer.0.lock().len(), 2);
     assert!(events.iter().all(|event| event["type"] != "approval/asked"));
     assert!(interactions.try_recv().is_err(), "no card was shown");
     session_shapes::check(home.path());
@@ -2519,7 +2515,7 @@ impl ToolExecutor for SaveTool {
     ) -> BoxFuture<'static, ToolResult> {
         let (fs, seen) = (self.fs.clone(), self.seen.clone());
         async move {
-            seen.lock().unwrap().push(exec.clone());
+            seen.lock().push(exec.clone());
             let caller = plugin_caller();
             let cwd = Some(cwd.to_string_lossy().into_owned());
             let mut outcomes = Vec::new();
@@ -2587,7 +2583,7 @@ async fn plugins_write_bytes_through_the_running_call() {
             async move {
                 let before = std::fs::read(&path).unwrap_or_default();
                 let call = intent.execution.as_ref().map(|exec| exec.call_id.clone());
-                seen.lock().unwrap().push((call, before));
+                seen.lock().push((call, before));
                 next.run(intent).await
             }
         });
@@ -2636,11 +2632,11 @@ async fn plugins_write_bytes_through_the_running_call() {
     );
     // 监听者在写之前看到这次调用与原文件
     assert_eq!(
-        intents.lock().unwrap()[0],
+        intents.lock()[0],
         (Some("call_save".to_owned()), b"\x00old".to_vec())
     );
     // 调用带着这一步用的模型
-    let exec = calls.lock().unwrap()[0].clone();
+    let exec = calls.lock()[0].clone();
     assert_eq!(
         exec.model,
         Some(ftai_ext::ModelRef {
@@ -2786,7 +2782,7 @@ async fn plugin_tools_escalate_through_the_reviewer() {
         .collect();
     assert_eq!(results, ["Create", "Create"]);
     assert_eq!(
-        *reviewer.0.lock().unwrap(),
+        *reviewer.0.lock(),
         [Review {
             mode: ftai_agent::permissions::SandboxMode::WorkspaceWrite,
             escalation: Some(ftai_agent::sandbox::Escalation {
@@ -2814,7 +2810,7 @@ fn collect_frames(app: &App) -> Arc<Mutex<Vec<StreamFrame>>> {
     app.context()
         .child("frames")
         .on::<AssistantStreamPoint, _, _>(move |stream: AssistantStream| {
-            sink.lock().unwrap().push(stream.frame);
+            sink.lock().push(stream.frame);
             async {}
         });
     frames
@@ -2827,7 +2823,7 @@ fn collect_errors(app: &App) -> Arc<Mutex<Vec<AgentFailure>>> {
     app.context()
         .child("errors")
         .on::<AgentErrorPoint, _, _>(move |failure: AgentFailure| {
-            sink.lock().unwrap().push(failure);
+            sink.lock().push(failure);
             async {}
         });
     errors
@@ -2921,7 +2917,7 @@ async fn cancelling_an_attempt_ends_its_frames_after_the_event() {
         .await,
     );
     let events = events_of(&items);
-    let attempts = attempts_of(&frames.lock().unwrap());
+    let attempts = attempts_of(&frames.lock());
     assert_eq!(attempts.len(), 1);
     // 取消时不再有 chunk（块的结束、usage、finish 都没有），end 指向中断的回复
     let (_, chunks, outcome) = &attempts[0];
@@ -3041,7 +3037,7 @@ async fn stop_while_the_message_projection_is_pending_ends_the_turn_unsent() {
             .iter()
             .any(|event| event["type"] == "assistant/message")
     );
-    assert!(gateway.requests.lock().unwrap().is_empty());
+    assert!(gateway.requests.lock().is_empty());
     assert!(!session.running());
     session_shapes::check(home.path());
 }
@@ -3071,18 +3067,16 @@ async fn a_failed_turn_reports_agent_error_before_turn_end() {
                 .unwrap()
                 .unwrap()
                 .events_json();
-            sink.lock()
-                .unwrap()
-                .push(events.last().unwrap()["type"].clone());
+            sink.lock().push(events.last().unwrap()["type"].clone());
             async {}
         });
     let id = "session-agent-error";
     // 正常结束的一轮不发
     text_turn(&engine, id, MODEL).await;
-    assert!(errors.lock().unwrap().is_empty());
+    assert!(errors.lock().is_empty());
     let events = text_turn(&engine, id, MODEL).await;
     assert_eq!(events.last().unwrap()["data"]["reason"]["kind"], "error");
-    let errors = errors.lock().unwrap();
+    let errors = errors.lock();
     assert_eq!(errors.len(), 1);
     assert_eq!(errors[0].agent.id, id);
     assert_eq!((errors[0].turn, errors[0].step), (2, 1));
@@ -3093,7 +3087,7 @@ async fn a_failed_turn_reports_agent_error_before_turn_end() {
             code: "INVALID_REQUEST".into(),
         }
     );
-    assert_eq!(*ordered.lock().unwrap(), ["step/end"]);
+    assert_eq!(*ordered.lock(), ["step/end"]);
     session_shapes::check(home.path());
 }
 
@@ -3136,7 +3130,7 @@ async fn responses_streams_truncate_at_stop_sequences() {
     assert_eq!(ended["block"], json!({ "type": "text", "text": "It " }));
     assert_eq!(chunks.last().unwrap()["reason"]["kind"], "stop");
 
-    let sent = gateway.requests.lock().unwrap().last().cloned().unwrap();
+    let sent = gateway.requests.lock().last().cloned().unwrap();
     assert_eq!(sent["temperature"], 0.5);
     assert!(sent.get("stop").is_none(), "{sent}");
     let input = sent["input"].as_array().unwrap();
@@ -3178,7 +3172,7 @@ async fn malformed_tool_arguments_fail_before_dispatch_and_replay_explicitly() {
     );
 
     // 第二步重放历史时，损坏的参数被包装成合法 JSON 对象而非静默改写为 `{}`
-    let requests = gateway.requests.lock().unwrap();
+    let requests = gateway.requests.lock();
     assert_eq!(requests.len(), 2);
     let assistant_msg = requests[1]["messages"]
         .as_array()
@@ -3236,7 +3230,7 @@ async fn reasoning_only_stop_is_retried_as_empty_response() {
 /// HTTP 和流内失败须经同一条受限派发路径到达原注册者及历史错误卡，不允许流式拦截器代答。
 #[tokio::test]
 async fn subscription_notifies_original_source_of_http_and_stream_errors() {
-    struct Source(GatewayRoute, std::sync::Mutex<Vec<LlmError>>);
+    struct Source(GatewayRoute, parking_lot::Mutex<Vec<LlmError>>);
     impl CredentialSource for Source {
         fn credentials(
             &self,
@@ -3255,7 +3249,7 @@ async fn subscription_notifies_original_source_of_http_and_stream_errors() {
             )
         }
         fn on_failure(&self, error: &LlmError) {
-            self.1.lock().unwrap().push(error.clone());
+            self.1.lock().push(error.clone());
         }
     }
     let home = tempfile::tempdir().unwrap();
@@ -3304,7 +3298,7 @@ async fn subscription_notifies_original_source_of_http_and_stream_errors() {
             .unwrap();
         let error = &failed["data"]["reason"]["error"];
         assert_eq!(error["provider"], "restricted");
-        let notified = source.1.lock().unwrap().pop().unwrap();
+        let notified = source.1.lock().pop().unwrap();
         if id == "http" {
             assert_eq!(notified.status, Some(403));
             assert_eq!(error["status"], 403);

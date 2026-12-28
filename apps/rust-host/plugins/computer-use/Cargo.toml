@@ -19,6 +19,7 @@ ftai-remote = { path = "../../crates/remote" }
 # 撤销本对话授权时认出「会话正被别的进程写着」（写锁的 `AlreadyOwned`），回给界面稳定的错误码
 ftai-session = { path = "../../crates/session" }
 futures.workspace = true
+parking_lot.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
 tokio.workspace = true

@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 
 use ftai_ext::{
     ApiError, Caller, SHELL_API, ShellApi, ShellCollectedOutput, ShellCommandCheck,
@@ -22,6 +22,7 @@ use ftai_framework::Context;
 use futures::StreamExt;
 use futures::future::BoxFuture;
 use futures::stream::{self, BoxStream};
+use parking_lot::Mutex;
 
 use super::process::{self, Expiry, Failure, Sandboxing, ShellProcess, ShellSpec, Status};
 use super::{Shell, pwsh_argv, pwsh_executable};
@@ -35,7 +36,7 @@ pub(crate) fn provide(ctx: &Context, engine: &Arc<Engine>) -> anyhow::Result<()>
     let live = running.clone();
     // 宿主退出：立即结束还在跑的整组。流被丢掉时只发 SIGTERM、宽限期后再杀，进程退出时等不到宽限期
     ctx.effect(move || {
-        for entry in live.lock().unwrap().values() {
+        for entry in live.lock().values() {
             entry.process.kill_now();
         }
     });
@@ -88,7 +89,7 @@ impl Entry {
     /// 上一次读取之后的输出，stderr 在标出的一节里（0.12 的 `readOutput`）。起不来时 stderr 上是原因。
     fn read(&self) -> ShellProcessRead {
         let sources = self.process.sources();
-        let mut cursor = self.cursor.lock().unwrap();
+        let mut cursor = self.cursor.lock();
         let (out, err) = (sources[0].read(cursor.0), sources[1].read(cursor.1));
         *cursor = (out.next_offset, err.next_offset);
         let mut delta = out.text;
@@ -127,7 +128,7 @@ impl Drop for Live {
         );
         tokio::spawn(async move {
             process.finished().await;
-            running.lock().unwrap().remove(&id);
+            running.lock().remove(&id);
         });
     }
 }
@@ -137,7 +138,7 @@ impl Live {
     async fn finish(self) -> ShellOutcome {
         let process = self.entry.process.clone();
         process.finished().await;
-        self.running.lock().unwrap().remove(&self.id);
+        self.running.lock().remove(&self.id);
         let rest = self.entry.read();
         let timeout_ms = self.entry.timeout_ms;
         let status = match process.status() {
@@ -340,14 +341,14 @@ async fn start(
         timeout_ms,
         cursor: Mutex::new((0, 0)),
     });
-    running.lock().unwrap().insert(id.clone(), entry.clone());
+    running.lock().insert(id.clone(), entry.clone());
     Ok(Live { id, entry, running })
 }
 
 impl Service {
     /// 这个插件起的、还在跑的命令。
     fn entry(&self, caller: &Caller, id: &str) -> Option<Arc<Entry>> {
-        let running = self.running.lock().unwrap();
+        let running = self.running.lock();
         running
             .get(id)
             .filter(|entry| entry.owner == caller.plugin)

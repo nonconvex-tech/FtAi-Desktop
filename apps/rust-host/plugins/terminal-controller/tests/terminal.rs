@@ -126,9 +126,9 @@ async fn split_utf8_is_preserved_the_newest_attachment_gets_input_and_resizing_u
         "read-only"
     );
     terminal.write("second", "\t".into()).await.unwrap();
-    assert_eq!(*process.writes.lock().unwrap(), vec!["\t"]);
+    assert_eq!(*process.writes.lock(), vec!["\t"]);
     terminal.resize("second", 100, 30).await.unwrap();
-    assert_eq!(*process.resizes.lock().unwrap(), vec![(100, 30)]);
+    assert_eq!(*process.resizes.lock(), vec![(100, 30)]);
     assert_eq!((terminal.info().cols, terminal.info().rows), (100, 30));
     drop(second);
     assert_eq!(terminal.info().controller_id, None);
@@ -158,7 +158,7 @@ async fn exit_facts_and_the_screen_stay_until_explicit_cleanup_and_no_replacemen
 async fn final_output_and_exit_state_are_drained_before_followers_close() {
     let (terminal, process) = fixture();
     let (mut first, _) = attach(&terminal, "first").await;
-    *process.on_terminate.lock().unwrap() = Some(Box::new(|process: &FakeProcess| {
+    *process.on_terminate.lock() = Some(Box::new(|process: &FakeProcess| {
         process.emit("FINAL OUTPUT\r\n");
         process.end();
         process.exit(Ok(0));
@@ -198,8 +198,8 @@ async fn input_is_refused_before_attachment_during_close_and_after_exit() {
         "not-running"
     );
     closing.await.unwrap().unwrap();
-    assert!(process.writes.lock().unwrap().is_empty());
-    assert!(process.resizes.lock().unwrap().is_empty());
+    assert!(process.writes.lock().is_empty());
+    assert!(process.resizes.lock().is_empty());
 }
 
 #[tokio::test]
@@ -219,7 +219,7 @@ async fn the_input_controller_is_kept_when_an_older_follower_detaches() {
         ("build output", Some("second"))
     );
     terminal.write("second", "pwd\r".into()).await.unwrap();
-    assert_eq!(*process.writes.lock().unwrap(), vec!["pwd\r"]);
+    assert_eq!(*process.writes.lock(), vec!["pwd\r"]);
 }
 
 #[tokio::test]
@@ -229,12 +229,10 @@ async fn operations_continue_after_a_provider_write_or_resize_fails() {
     process
         .write_failures
         .lock()
-        .unwrap()
         .push_back("input transport failed".into());
     process
         .resize_failures
         .lock()
-        .unwrap()
         .push_back("resize transport failed".into());
     assert!(
         terminal
@@ -256,7 +254,7 @@ async fn operations_continue_after_a_provider_write_or_resize_fails() {
     terminal.write("first", "accepted".into()).await.unwrap();
     terminal.resize("first", 90, 25).await.unwrap();
     assert_eq!(
-        process.writes.lock().unwrap().last().map(String::as_str),
+        process.writes.lock().last().map(String::as_str),
         Some("accepted")
     );
     assert_eq!((terminal.info().cols, terminal.info().rows), (90, 25));

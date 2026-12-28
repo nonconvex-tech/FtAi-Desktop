@@ -9,13 +9,14 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ftai_ext::{FsError, FsErrorCode, FsFileType, ToolExecution, ToolSchema};
 use ftai_framework::{Context, PluginSpec};
 use ftai_session::Event;
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::args;
@@ -97,7 +98,7 @@ impl ToolExecutor for Present {
                         })
                         .collect::<Vec<_>>()
                         .join("\n");
-                    pending.lock().unwrap().insert(exec.token.clone(), delivery);
+                    pending.lock().insert(exec.token.clone(), delivery);
                     ToolResult::ok(text)
                 }
                 Err(failure) => failure,
@@ -107,7 +108,7 @@ impl ToolExecutor for Present {
     }
 
     fn settled(&self, exec: &ToolExecution, result: &ToolResult) -> Vec<Event> {
-        let Some(delivery) = self.pending.lock().unwrap().remove(&exec.token) else {
+        let Some(delivery) = self.pending.lock().remove(&exec.token) else {
             return Vec::new();
         };
         if result.is_error {
@@ -124,7 +125,7 @@ fn is_subagent(ctx: &Context, session_id: &str) -> bool {
     ctx.get(ENGINE)
         .and_then(|engine| engine.session(session_id).ok().flatten())
         .is_some_and(|session| {
-            let state = session.state.lock().unwrap();
+            let state = session.state.lock();
             state.header.origin.as_deref() == Some("subagent") || state.header.delegation_depth > 0
         })
 }
@@ -141,7 +142,7 @@ async fn present(
     let turn = ctx
         .get(ENGINE)
         .and_then(|engine| engine.session(&exec.agent.id).ok().flatten())
-        .and_then(|session| crate::engine::open_turn(&session.state.lock().unwrap().events))
+        .and_then(|session| crate::engine::open_turn(&session.state.lock().events))
         .ok_or_else(|| ToolResult::error("present requires an open turn"))?;
     let requested = value["files"].as_array().cloned().unwrap_or_default();
     if requested.is_empty() || requested.len() > MAX_FILES {

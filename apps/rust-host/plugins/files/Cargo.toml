@@ -17,6 +17,7 @@ futures.workspace = true
 ignore = "0.4"
 notify = "=9.0.0-rc.6"
 nucleo-matcher = "0.3"
+parking_lot.workspace = true
 rayon = "1"
 serde.workspace = true
 serde_json.workspace = true

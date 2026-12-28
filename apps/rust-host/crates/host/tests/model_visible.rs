@@ -23,7 +23,7 @@
 mod composed;
 
 use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::Router;
@@ -42,6 +42,7 @@ use ftai_llm::LlmError;
 use ftai_llm::routes::{CredentialSource, LLM};
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 /// 不得出现的词（不分大小写，出现在词首就算：`DSH_HOME`、`dsh-session` 都算，`handshake` 不算）：旧实现的名字、第三方
@@ -182,7 +183,7 @@ async fn completions(State(requests): State<Requests>, body: String) -> String {
     let wants_tool_search = messages.into_iter().flatten().any(|message| {
         message["role"] == "user" && content_has_text(&message["content"], "load deferred tools")
     });
-    requests.lock().unwrap().push(parsed);
+    requests.lock().push(parsed);
     if has_tools && !has_tool_result && wants_tool_search {
         // 触发真实 tool_search 执行，确保第二步能采集并校验延迟加载后的完整提示词段（例如 tool:computer-use）
         let query = if ftai_plugin_computer_use::supported() {
@@ -271,7 +272,7 @@ async fn run_turn(
     preset: &str,
     text: &str,
 ) -> Vec<Value> {
-    let before = requests.lock().unwrap().len();
+    let before = requests.lock().len();
     let session = engine.create(session_id, None).await.unwrap();
     let mut follow = session.follow(-1);
     turn::prompt(
@@ -305,7 +306,7 @@ async fn run_turn(
         }
         started |= matches!(item, FollowItem::Status { running: true });
     }
-    requests.lock().unwrap()[before..]
+    requests.lock()[before..]
         .iter()
         .filter(|request| request["tools"].is_array())
         .cloned()
@@ -431,7 +432,6 @@ async fn collect_variant(browser_extension: bool) -> Collected {
     let title_deadline = Instant::now() + Duration::from_secs(10);
     while requests
         .lock()
-        .unwrap()
         .iter()
         .filter(|request| !request["tools"].is_array())
         .count()
@@ -444,7 +444,7 @@ async fn collect_variant(browser_extension: bool) -> Collected {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 
-    let requests = requests.lock().unwrap().clone();
+    let requests = requests.lock().clone();
     assert!(
         Value::Array(requests.clone())
             .to_string()
