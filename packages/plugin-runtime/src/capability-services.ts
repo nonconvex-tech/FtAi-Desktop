@@ -16,7 +16,7 @@ import { messageOf, read, settle, type ServiceClass } from './host-services.js'
 import type { HostPort, RegisteredOnHost } from './services.js'
 
 /** 宿主收下这项注册的结果，翻成调用方拿到的句柄；没人等它时不算没接住的拒绝（运行时已经记了日志）。 */
-function handleOf(dispose: () => unknown, registration: RegisteredOnHost): HostRegistrationHandle {
+export function handleOf(dispose: () => unknown, registration: RegisteredOnHost): HostRegistrationHandle {
   const ready = registration.ready ?? Promise.resolve()
   ready.catch(() => {})
   return Object.assign(() => { void dispose() }, { ready })

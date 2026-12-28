@@ -1,10 +1,11 @@
 /**
- * 消息来源（SDK 2.6）：插件把自己掌握的消息交给「主动助理」这类盯消息、替用户处理事情的插件。服务 `ctx.messageFeeds` 由
- * 这类插件提供，不是宿主的服务：没有插件提供时 `ctx.inject(['messageFeeds'], …)` 一直等待，什么也不发生。
+ * 消息来源（SDK 2.6）：插件把自己掌握的消息交给「主动助理」这类盯消息、替用户处理事情的插件。服务 `ctx.messageFeeds` 只在有
+ * 这样的插件开着时才有：没有时 `ctx.inject(['messageFeeds'], …)` 一直等待，什么也不发生；它再次打开时重新注册。
  *
  * 来源只负责「收消息」：定时被调用 `poll`，返回游标之后的新事件。去重、存游标、判断要不要处理与读更多上下文都由提供服务的插件做。
  * @module
  */
+import type { HostRegistrationHandle } from './capabilities.ts'
 
 /** 一条消息事件。 */
 export interface FeedEvent {
@@ -84,14 +85,19 @@ export interface MessageFeed<Cursor = unknown> {
   poll(cursor: Cursor | null, signal: AbortSignal, options: Record<string, string[]>): Promise<FeedPoll<Cursor>>
   /**
    * 可选：从时间 `at`（毫秒）读起的游标。用户让主动助理回看一段时间（如最近 24 小时）时，用它换掉现有游标再读一轮；
-   * 没给的来源不回看，照常只读新消息。读过的事件按 id 去重，回看不会重复处理。
+   * 没给的来源不回看，照常只读新消息。读过的事件按 id 去重，回看不会重复处理。3.0 起可以返回 Promise。
    */
-  since?(at: number): Cursor
+  since?(at: number): Cursor | Promise<Cursor>
 }
 
 export interface MessageFeedsService {
-  /** 注册一个来源，返回撤销函数。id 不合法或已被占用时抛错。用户在设置里打开它之后才会被调用。 */
-  register(feed: MessageFeed): () => void
+  /**
+   * 注册一个来源，返回撤销函数。用户在设置里打开它之后才会被调用。
+   *
+   * id 能不能用由宿主判定（3.0 起）：不合法、已被占用或留给内置来源时，撤销函数的 `ready` 以 `message-feeds/invalid-id`、
+   * `message-feeds/duplicate`、`message-feeds/reserved` 拒绝，不当场抛错。
+   */
+  register(feed: MessageFeed): HostRegistrationHandle
 }
 
 declare module 'cordis' {

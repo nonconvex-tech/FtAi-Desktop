@@ -79,6 +79,7 @@ import { attachmentsService, fileSystemService, knownTarget, llmService } from '
 import { compactionService, goalsService, scheduleService, workspaceRegistryService } from './platform-services.js'
 import { answerOf, commandsService, skillsService, userQuestionsService, webService } from './capability-services.js'
 import { presetOf } from './preset-scope.js'
+import { messageFeedsService } from './message-feeds.js'
 import { agentPresetsService } from './presets.js'
 import { sessionPersistenceService } from './session-history.js'
 import { sessionProjectionCacheService } from './session-projection-cache.js'
@@ -888,6 +889,7 @@ const WRAPPERS: Record<WrappedService, ServiceClass | undefined> = {
   sandbox: sandboxService(host),
   shell: shellService(host),
   credentials: credentialsService(host),
+  messageFeeds: messageFeedsService(host),
 }
 
 /** 当前提供着的宿主服务 → 它在插件进程里的 fiber。 */

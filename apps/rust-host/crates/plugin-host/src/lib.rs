@@ -25,6 +25,7 @@ mod ftshare;
 mod listener_clock;
 mod loader;
 mod market;
+mod message_feeds;
 mod packages;
 pub mod peer;
 mod profiles;
@@ -54,10 +55,11 @@ use ftai_ext::{
     ApiError, CAPABILITY_NOT_DECLARED, Callback, Caller, Capabilities, Capability, Dispatched,
     Event, FS_WATCH_API, FTAI_ACCOUNT_API, FTAI_MCP_API, FTAI_NETWORK_API, FTAI_PACKS_API,
     FTSHARE_API, FailClosed, FsWatchApi, FtaiAccountApi, FtaiMcpApi, FtaiNetworkApi, FtaiPacksApi,
-    FtshareApi, Invocation, LLM_API, LlmAdaptersUpdated, LlmApi, MethodKind, PLUGIN_REMOTE_API,
-    PluginRemoteApi, PointVisitor, Registration, SESSION_LOG_API, SESSION_PERSISTENCE_API,
-    SESSIONS_API, SYSTEM_PROMPT_API, SessionLogApi, SessionPersistenceApi, SessionsApi,
-    StreamCallback, SystemPromptApi, TOOLS_API, ToolsApi, Waterfall,
+    FtshareApi, Invocation, LLM_API, LlmAdaptersUpdated, LlmApi, MESSAGE_FEED_REGISTRY_API,
+    MESSAGE_FEEDS_API, MessageFeedRegistryApi, MethodKind, PLUGIN_REMOTE_API, PluginRemoteApi,
+    PointVisitor, Registration, SESSION_LOG_API, SESSION_PERSISTENCE_API, SESSIONS_API,
+    SYSTEM_PROMPT_API, SessionLogApi, SessionPersistenceApi, SessionsApi, StreamCallback,
+    SystemPromptApi, TOOLS_API, ToolsApi, Waterfall,
 };
 use ftai_framework::{
     Context, PLUGINS, PluginSpec, PluginStatus, Plugins, ServiceKey, SessionFilter,
@@ -1028,6 +1030,10 @@ pub fn plugin() -> PluginSpec {
             Arc::new(api::Llm::new(engine.generator())) as Arc<dyn LlmApi>,
         )?;
         ctx.provide(
+            MESSAGE_FEED_REGISTRY_API,
+            Arc::<message_feeds::MessageFeedRegistry>::default() as Arc<dyn MessageFeedRegistryApi>,
+        )?;
+        ctx.provide(
             FS_WATCH_API,
             Arc::new(api::FsWatch(ctx.clone())) as Arc<dyn FsWatchApi>,
         )?;
@@ -1442,6 +1448,10 @@ async fn run(
     // 服务的提供方出现、撤销时通知插件进程。在激活之前登记：已经在的服务先于 `activate` 通知到，
     // 插件激活时它依赖的服务已经就绪
     for meta in &services {
+        // 外部应用不能登记消息来源：不告诉它有这个服务，依赖它的插件照旧等着
+        if app.is_some() && meta.key == MESSAGE_FEEDS_API.name() {
+            continue;
+        }
         let (peer, name) = (peer.clone(), meta.name);
         process.inject(&[meta.key], move |scope| {
             peer.notify(

@@ -6,7 +6,8 @@ import type { Context } from 'cordis'
 import { GitlabClient, glabConfigToken, glabToken, tokenRef } from '../src/sources/gitlab.ts'
 import type { Fetch } from '../src/sources/hosting.ts'
 import { Evaluator } from '../src/eval.ts'
-import { Feeds } from '../src/feeds.ts'
+import type { MessageFeedEntry, ReservedFeedIds } from '@ftai/plugin-sdk-internal/host'
+import { collectFeeds, Feeds } from '../src/feeds.ts'
 import { GitFeed, type GitCursor } from '../src/sources/git-feed.ts'
 import { patchState, state, type Store } from '../src/store.ts'
 import { memoryStore } from './memory-store.ts'
@@ -317,23 +318,41 @@ describe('关着的来源的工具', () => {
 })
 
 describe('注册服务', () => {
-  it('注册的来源进调度，内置来源的 id 不给用', async () => {
-    const { Context } = await import('cordis')
-    const { MessageFeeds } = await import('../src/feeds.ts')
+  it('宿主交来的来源进调度，撤销后还记得它', async () => {
     const store = feedStore()
     const feeds = new Feeds(ctx(), Promise.resolve(store), () => {})
-    const service = new MessageFeeds(new Context(), feeds)
-    const feed = (id: string) => ({ id, name: ` ${id} `, threadIsTask: false, poll: async () => ({ events: [{ id: '1', text: 'hi' }], cursor: null }) })
-    expect(() => service.register(feed('inbox'))).toThrow()
-    // 收件箱子来源的前缀也不给用
-    expect(() => service.register(feed('inbox-mail'))).toThrow()
-    const off = service.register(feed('mail'))
+    // 宿主登记处的替身：来源的一轮读取经它回到提供来源的插件
+    let deliver!: (entries: MessageFeedEntry[]) => void
+    let reserved: ReservedFeedIds | undefined
+    const calls: unknown[] = []
+    const registry = {
+      open: (ids: ReservedFeedIds, callback: typeof deliver) => { reserved = ids; deliver = callback; return () => {} },
+      poll: async (feed: number, cursor: unknown, options: unknown) => { calls.push({ feed, cursor, options }); return { events: [{ id: '1', text: 'hi', at: 2000 }], cursor: 7 } },
+      since: async (feed: number, at: number) => ({ feed, at }),
+      choices: async () => [{ id: 'g1', label: ' 项目群 ' }],
+    }
+    collectFeeds({ messageFeedRegistry: registry, effect: () => () => {}, logger: { warn: vi.fn() } } as unknown as Context, feeds)
+    // 内置来源与收件箱子来源的 id 不给别的插件用
+    expect(reserved).toEqual({ ids: ['git', 'inbox'], prefixes: ['inbox-'] })
+
+    const info = { name: ' mail ', threadIsTask: false, options: [{ key: 'groups', kind: 'multi-select', title: { 'zh-CN': '群', 'en-US': 'Groups' } }] }
+    deliver([{ registration: 3, id: 'mail', rewindable: true, info }])
     await feeds.poll('mail')
-    expect(feeds.list(store)).toEqual([{ id: 'mail', name: 'mail', builtin: false, enabled: true, available: true, provider: null, options: [], error: null, inbox: null }])
+    expect(calls[0]).toEqual({ feed: 3, cursor: null, options: { groups: [] } })
+    expect(feeds.list(store)[0]).toMatchObject({ id: 'mail', name: 'mail', builtin: false, enabled: true, available: true })
     expect(store.table('triggers').get('mail:1')).toMatchObject({ source: 'mail', text: 'hi' })
-    off()
-    // 撤销后记得它：设置页照样列出，开关灰掉
-    expect(feeds.list(store)).toEqual([{ id: 'mail', name: 'mail', builtin: false, enabled: true, available: false, provider: null, options: [], error: null, inbox: null }])
+    expect(await feeds.choices('mail', 'groups', new AbortController().signal)).toEqual([{ id: 'g1', label: '项目群' }])
+    // 回看的游标由来源给，可能要等
+    await feeds.rewind(1000, ['mail'])
+    await feeds.poll('mail')
+    expect(calls).toContainEqual({ feed: 3, cursor: { feed: 3, at: 1000 }, options: { groups: [] } })
+
+    // 撤销后马上重新注册的是另一项登记，接着上次的游标读
+    deliver([{ registration: 4, id: 'mail', rewindable: false, info }])
+    await feeds.poll('mail')
+    expect(calls.at(-1)).toEqual({ feed: 4, cursor: 7, options: { groups: [] } })
+    deliver([])
+    expect(feeds.list(store)[0]).toMatchObject({ id: 'mail', name: 'mail', enabled: true, available: false })
   })
 
   it('连续失败 3 轮才提示出错；成功一轮清掉', async () => {
