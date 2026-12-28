@@ -24,5 +24,6 @@ ftai-llm = { path = "../../crates/llm" }
 ftai-plugin-credentials-keyring = { path = "../credentials-keyring" }
 ftai-plugin-network = { path = "../network" }
 futures.workspace = true
+parking_lot.workspace = true
 tempfile = "3"
 tokio.workspace = true

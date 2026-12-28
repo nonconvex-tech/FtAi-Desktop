@@ -13,6 +13,6 @@ ftai-ext = { path = "../../crates/ext" }
 ftai-framework = { path = "../../crates/framework" }
 ftai-plugin-mcp = { path = "../mcp" }
 futures.workspace = true
+parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-

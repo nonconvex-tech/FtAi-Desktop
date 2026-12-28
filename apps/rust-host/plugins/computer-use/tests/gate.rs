@@ -4,7 +4,7 @@
 //! 只验证「选了授权范围之后，判定输入跟着变」这条链。
 
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use cu_protocol::BlockReason;
 use ftai_plugin_computer_use::catalog::AppClass;
@@ -14,6 +14,7 @@ use ftai_plugin_computer_use::gate::{
 use ftai_plugin_computer_use::permissions::GrantScope;
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 
 const APP: &str = "com.example.Editor";
 
@@ -172,7 +173,6 @@ impl GrantStore for FakeStore {
     fn allows_session(&self, session_id: &str, bundle_id: &str) -> bool {
         self.0
             .lock()
-            .unwrap()
             .session
             .contains(&(session_id.to_string(), bundle_id.to_string()))
     }
@@ -180,18 +180,17 @@ impl GrantStore for FakeStore {
     fn grant_session(&self, session_id: &str, bundle_id: &str) {
         self.0
             .lock()
-            .unwrap()
             .session
             .insert((session_id.to_string(), bundle_id.to_string()));
     }
 
     fn allows_always(&self, bundle_id: &str) -> BoxFuture<'_, anyhow::Result<bool>> {
-        let allowed = self.0.lock().unwrap().always.contains(bundle_id);
+        let allowed = self.0.lock().always.contains(bundle_id);
         async move { Ok(allowed) }.boxed()
     }
 
     fn grant_always(&self, bundle_id: &str, _app_name: &str) -> BoxFuture<'_, anyhow::Result<()>> {
-        self.0.lock().unwrap().always.insert(bundle_id.to_string());
+        self.0.lock().always.insert(bundle_id.to_string());
         async { Ok::<(), anyhow::Error>(()) }.boxed()
     }
 }

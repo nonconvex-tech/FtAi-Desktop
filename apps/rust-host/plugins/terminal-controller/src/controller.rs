@@ -9,12 +9,13 @@
 //! 之后显式关闭或会话结束时再清。
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use ftai_remote::RemoteError;
 use futures::FutureExt;
 use futures::future::{BoxFuture, Shared};
+use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -150,7 +151,7 @@ struct Owner {
 
 impl Owner {
     fn terminal(&self, id: &str) -> Option<BrowserTerminal> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         state
             .terminals
             .iter()
@@ -223,7 +224,7 @@ impl TerminalController {
     }
 
     fn owner(&self, session_id: &str) -> Arc<Owner> {
-        let mut owners = self.owners.lock().unwrap();
+        let mut owners = self.owners.lock();
         // 已 dispose 的 owner 只剩清理在跑。继续复用它会让这个会话的终端永远建不出来
         // （create 看到 lifetime 已 abort 就拒绝），所以换一个干净的；旧清理收尾时按
         // Arc::ptr_eq 判断，不会误删这里换上的新 owner。
@@ -241,7 +242,7 @@ impl TerminalController {
     }
 
     fn existing_owner(&self, session_id: &str) -> Option<Arc<Owner>> {
-        self.owners.lock().unwrap().get(session_id).cloned()
+        self.owners.lock().get(session_id).cloned()
     }
 
     fn dimensions(&self, cols: f64, rows: f64) -> Result<(u16, u16), RemoteError> {
@@ -288,7 +289,7 @@ impl TerminalController {
         let Some(owner) = self.existing_owner(session_id) else {
             return Vec::new();
         };
-        let state = owner.state.lock().unwrap();
+        let state = owner.state.lock();
         state
             .terminals
             .iter()
@@ -305,11 +306,11 @@ impl TerminalController {
     /// 所有会话当前处于运行中（含正在分配启动中）的终端数量（供桌面端空闲自动更新判定，避免打断活跃 shell）。
     pub fn running_count(&self) -> usize {
         // 先克隆 owner 句柄再逐个加锁，避免同时持有 owners 锁与 owner.state 锁
-        let owners: Vec<Arc<Owner>> = self.owners.lock().unwrap().values().cloned().collect();
+        let owners: Vec<Arc<Owner>> = self.owners.lock().values().cloned().collect();
         owners
             .into_iter()
             .map(|owner| {
-                let state = owner.state.lock().unwrap();
+                let state = owner.state.lock();
                 let live_terminals = state
                     .terminals
                     .iter()
@@ -348,7 +349,7 @@ impl TerminalController {
         }
         let id = request.id.clone();
         let pending = {
-            let mut state = owner.state.lock().unwrap();
+            let mut state = owner.state.lock();
             if state.closed.contains(&id) {
                 return Err(closed_in_session());
             }
@@ -396,7 +397,7 @@ impl TerminalController {
             }
         };
         let terminal = pending.await?;
-        if owner.state.lock().unwrap().closed.contains(&id) {
+        if owner.state.lock().closed.contains(&id) {
             return Err(closed_in_session());
         }
         Ok(terminal.info())
@@ -416,7 +417,7 @@ impl TerminalController {
             .await;
         let id = request.id.clone();
         {
-            let mut state = owner.state.lock().unwrap();
+            let mut state = owner.state.lock();
             state.pending.remove(&id);
             if let Ok(terminal) = &result {
                 state.terminals.push((id.clone(), terminal.clone()));
@@ -428,19 +429,14 @@ impl TerminalController {
                 let owner = owner.clone();
                 let id = id.clone();
                 Arc::new(move || {
-                    owner.state.lock().unwrap().closed.insert(id.clone());
+                    owner.state.lock().closed.insert(id.clone());
                 }) as Arc<dyn Fn() + Send + Sync>
             };
             let closed = {
                 let owner = Arc::downgrade(owner);
                 Arc::new(move || {
                     if let Some(owner) = owner.upgrade() {
-                        owner
-                            .state
-                            .lock()
-                            .unwrap()
-                            .terminals
-                            .retain(|(key, _)| *key != id);
+                        owner.state.lock().terminals.retain(|(key, _)| *key != id);
                     }
                 }) as Arc<dyn Fn() + Send + Sync>
             };
@@ -544,16 +540,11 @@ impl TerminalController {
                 let id = id.clone();
                 async move {
                     if let Some(owner) = owner.upgrade() {
-                        owner.state.lock().unwrap().closed.insert(id.clone());
+                        owner.state.lock().closed.insert(id.clone());
                     }
                     control.terminate().await.map_err(RemoteError::internal)?;
                     if let Some(owner) = owner.upgrade() {
-                        owner
-                            .state
-                            .lock()
-                            .unwrap()
-                            .allocations
-                            .retain(|(key, _)| *key != id);
+                        owner.state.lock().allocations.retain(|(key, _)| *key != id);
                     }
                     Ok(())
                 }
@@ -561,7 +552,7 @@ impl TerminalController {
             }),
             self.failed.clone(),
         );
-        owner.state.lock().unwrap().allocations.push((
+        owner.state.lock().allocations.push((
             request.id.clone(),
             Allocation {
                 info: WebTerminalInfo {
@@ -592,7 +583,7 @@ impl TerminalController {
     > {
         let closing = || unavailable("Terminal is closing or unavailable");
         let owner = self.existing_owner(session_id).ok_or_else(closing)?;
-        if owner.lifetime.aborted() || owner.state.lock().unwrap().closed.contains(id) {
+        if owner.lifetime.aborted() || owner.state.lock().closed.contains(id) {
             return Err(closing());
         }
         owner.terminal(id).ok_or_else(closing)?.retain()
@@ -602,7 +593,7 @@ impl TerminalController {
         let missing = || unavailable("Terminal no longer exists in this Session");
         let owner = self.existing_owner(session_id).ok_or_else(missing)?;
         let terminal = owner.terminal(id).ok_or_else(missing)?;
-        if owner.state.lock().unwrap().closed.contains(id) {
+        if owner.state.lock().closed.contains(id) {
             return Err(closed_in_session());
         }
         Ok(terminal)
@@ -666,7 +657,7 @@ impl TerminalController {
         let owner = match self.existing_owner(session_id) {
             Some(existing) if existing.lifetime.aborted() => {
                 let holds_id = {
-                    let state = existing.state.lock().unwrap();
+                    let state = existing.state.lock();
                     state.terminals.iter().any(|(key, _)| key == id)
                         || state.pending.contains_key(id)
                         || state.allocations.iter().any(|(key, _)| key == id)
@@ -680,7 +671,7 @@ impl TerminalController {
             _ => self.owner(session_id),
         };
         let pending = {
-            let mut state = owner.state.lock().unwrap();
+            let mut state = owner.state.lock();
             state.closed.insert(id.to_owned());
             state.pending.get(id).cloned()
         };
@@ -690,16 +681,11 @@ impl TerminalController {
         }
         if let Some(terminal) = owner.terminal(id) {
             terminal.close().await?;
-            owner
-                .state
-                .lock()
-                .unwrap()
-                .terminals
-                .retain(|(key, _)| key != id);
+            owner.state.lock().terminals.retain(|(key, _)| key != id);
             return Ok(());
         }
         let allocation = {
-            let state = owner.state.lock().unwrap();
+            let state = owner.state.lock();
             state
                 .allocations
                 .iter()
@@ -708,12 +694,7 @@ impl TerminalController {
         };
         if let Some(cleanup) = allocation {
             cleanup.close().await?;
-            owner
-                .state
-                .lock()
-                .unwrap()
-                .allocations
-                .retain(|(key, _)| key != id);
+            owner.state.lock().allocations.retain(|(key, _)| key != id);
         }
         Ok(())
     }
@@ -727,7 +708,7 @@ impl TerminalController {
     }
 
     fn dispose_owner(&self, session_id: &str, owner: &Arc<Owner>) -> Cleanup {
-        let mut state = owner.state.lock().unwrap();
+        let mut state = owner.state.lock();
         if let Some(cleanup) = &state.cleanup {
             return cleanup.clone();
         }
@@ -736,19 +717,12 @@ impl TerminalController {
         let session_id = session_id.to_owned();
         let owners = Arc::downgrade(&self.owners);
         let task = tokio::spawn(async move {
-            let pending: Vec<Pending> = owner_ref
-                .state
-                .lock()
-                .unwrap()
-                .pending
-                .values()
-                .cloned()
-                .collect();
+            let pending: Vec<Pending> = owner_ref.state.lock().pending.values().cloned().collect();
             for pending in pending {
                 let _ = pending.await;
             }
             let (terminals, allocations) = {
-                let state = owner_ref.state.lock().unwrap();
+                let state = owner_ref.state.lock();
                 (
                     state
                         .terminals
@@ -773,7 +747,7 @@ impl TerminalController {
                     errors.push(error.message);
                 }
             }
-            let mut state = owner_ref.state.lock().unwrap();
+            let mut state = owner_ref.state.lock();
             if !errors.is_empty() {
                 state.cleanup = None;
                 return Err(RemoteError::internal(format!(
@@ -785,7 +759,7 @@ impl TerminalController {
             state.allocations.clear();
             drop(state);
             if let Some(owners) = owners.upgrade() {
-                let mut owners = owners.lock().unwrap();
+                let mut owners = owners.lock();
                 if owners
                     .get(&session_id)
                     .is_some_and(|current| Arc::ptr_eq(current, &owner_ref))
@@ -816,7 +790,6 @@ impl TerminalController {
         let owners: Vec<(String, Arc<Owner>)> = self
             .owners
             .lock()
-            .unwrap()
             .iter()
             .map(|(id, owner)| (id.clone(), owner.clone()))
             .collect();

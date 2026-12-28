@@ -630,7 +630,7 @@ pub struct Installer {
     pnpm: Pnpm,
     /// 门禁的策略：源、契约版本与组合提供的行。白名单不在其中（安装时现取，见 [`Self::allowlist`]）。源可以在运行中换
     /// （[`Self::set_registry`]），每次操作开始时取一份，操作期间不变。
-    policy: std::sync::RwLock<Policy>,
+    policy: parking_lot::RwLock<Policy>,
     /// 白名单地址；None 表示不核对白名单。
     allowlist_url: Option<String>,
     http: reqwest::Client,
@@ -650,7 +650,7 @@ impl Installer {
         Ok(Installer {
             dir,
             pnpm,
-            policy: std::sync::RwLock::new(Policy::new(
+            policy: parking_lot::RwLock::new(Policy::new(
                 registry,
                 None,
                 CONTRACT_VERSION,
@@ -665,7 +665,7 @@ impl Installer {
 
     /// 允许从本地包文件安装插件（[`Policy::local_tarballs`]）。
     pub fn allow_local_tarballs(mut self) -> Installer {
-        self.policy.get_mut().unwrap().local_tarballs = true;
+        self.policy.get_mut().local_tarballs = true;
         self
     }
 
@@ -675,12 +675,12 @@ impl Installer {
 
     /// 当前的门禁策略（一份副本）。
     fn policy(&self) -> Policy {
-        self.policy.read().unwrap().clone()
+        self.policy.read().clone()
     }
 
     /// 当前唯一允许的 npm 源（以 `/` 结尾）。
     pub fn registry(&self) -> String {
-        self.policy.read().unwrap().registry.clone()
+        self.policy.read().registry.clone()
     }
 
     /// 换一个 npm 源，之后的安装、卸载与再核对都用它。等进行中的操作结束再换，一次操作不会前后用两个源。
@@ -691,7 +691,7 @@ impl Installer {
         let _busy = self.busy.lock().await;
         let current = self.policy();
         let next = Policy::new(registry, None, &current.contract, current.app_rows.clone())?;
-        self.policy.write().unwrap().registry = next.registry;
+        self.policy.write().registry = next.registry;
         Ok(())
     }
 
@@ -787,7 +787,7 @@ impl Installer {
 
     /// 宿主组合里应用自己的行（[`Policy::app_rows`]）：插件市场据此判断一个版本的界面一半能不能在这个组合里跑。
     pub fn app_rows(&self) -> Vec<String> {
-        self.policy.read().unwrap().app_rows.clone()
+        self.policy.read().app_rows.clone()
     }
 
     /// 插件目录直接安装的插件与版本（按 lockfile，不核对）：插件市场据此判断装着哪个版本，含再核对没通过的。
@@ -920,7 +920,7 @@ impl Installer {
     /// 从本地包文件（npm 包的 .tgz）安装或升级一个插件，只在 [`Self::allow_local_tarballs`] 之后。包名与版本取自包里的
     /// package.json，返回包名。门禁拒绝或安装失败时插件目录不变。
     pub async fn install_tarball(&self, path: &Path) -> Result<String, InstallError> {
-        if !self.policy.read().unwrap().local_tarballs {
+        if !self.policy.read().local_tarballs {
             return Err(InstallError::InvalidSpec(path.display().to_string()));
         }
         let source = path.to_owned();

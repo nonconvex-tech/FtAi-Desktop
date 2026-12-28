@@ -456,13 +456,7 @@ async fn transfer_moves_every_task_with_its_status_and_later_deliveries_reach_th
     host.sessions.set_missing("unrelated");
     settle().await;
     advance(300_000).await;
-    assert!(
-        host.sessions
-            .resolved
-            .lock()
-            .unwrap()
-            .contains(&"new".to_owned())
-    );
+    assert!(host.sessions.resolved.lock().contains(&"new".to_owned()));
     assert_one_containing(&delivered_to(&host.sessions, "new"), "Check");
 }
 
@@ -539,7 +533,7 @@ async fn after_a_sleep_a_due_task_is_delivered_within_a_minute_and_checks_before
     for _ in 0..10 {
         advance(WAKE_CHECK_INTERVAL_MS as u64).await;
     }
-    assert!(host.sessions.resolved.lock().unwrap().is_empty());
+    assert!(host.sessions.resolved.lock().is_empty());
     // 睡眠：墙钟前进两小时，单调时钟（tokio 的时间）不动
     host.clock.jump(7_200_000);
     advance(WAKE_CHECK_INTERVAL_MS as u64).await;

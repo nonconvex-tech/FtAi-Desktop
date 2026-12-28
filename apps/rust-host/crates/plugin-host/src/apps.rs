@@ -24,8 +24,8 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -35,6 +35,7 @@ use ftai_agent::registry::ToolRegistry;
 use ftai_framework::{Context, Plugins, SessionFilter};
 use ftai_remote::{Remote, RemoteError};
 use futures::StreamExt;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -86,11 +87,11 @@ impl AppLaunch {
     pub(crate) fn forward_stderr(&self, stderr: tokio::process::ChildStderr) {
         let output = self.output.clone();
         let task = tokio::spawn(pump(stderr, output, |data| Item::Stderr { data }));
-        *self.stderr.lock().unwrap() = Some(task);
+        *self.stderr.lock() = Some(task);
     }
 
     async fn stderr_done(&self) {
-        let task = self.stderr.lock().unwrap().take();
+        let task = self.stderr.lock().take();
         if let Some(task) = task {
             let _ = tokio::time::timeout(DRAIN_TIMEOUT, task).await;
         }
@@ -146,7 +147,7 @@ impl Owned {
 
     /// 这个会话归不归它：它登记的，或父会话链上有它登记的（只看在内存里的会话：子会话跑着时都在）。
     pub(crate) fn admits(&self, session: &str) -> bool {
-        let sessions = self.sessions.lock().unwrap();
+        let sessions = self.sessions.lock();
         if sessions.contains(session) {
             return true;
         }
@@ -200,7 +201,7 @@ impl Owned {
             }
             None => ensure_id(slot),
         };
-        self.sessions.lock().unwrap().insert(id.clone());
+        self.sessions.lock().insert(id.clone());
         (self.preset.is_some() && method != "prepare").then_some(id)
     }
 
@@ -219,7 +220,7 @@ impl Owned {
     }
 
     fn ids(&self) -> Vec<String> {
-        self.sessions.lock().unwrap().iter().cloned().collect()
+        self.sessions.lock().iter().cloned().collect()
     }
 
     /// 测试用：已经登记了这些会话。
@@ -325,7 +326,7 @@ struct Events {
 
 impl Events {
     fn finish(&self, code: i32) {
-        self.code.lock().unwrap().get_or_insert(code);
+        self.code.lock().get_or_insert(code);
         self.exiting.notify_one();
     }
 
@@ -451,7 +452,7 @@ pub(crate) fn register_host_methods(remote: &Remote, launcher: Launcher) -> anyh
 }
 
 fn send(apps: &Apps, id: u64, input: Input) -> Result<(), RemoteError> {
-    let inputs = apps.inputs.lock().unwrap();
+    let inputs = apps.inputs.lock();
     let sender = inputs
         .get(&id)
         .ok_or_else(|| RemoteError::new("app/not-found", format!("no app {id} is open")))?;
@@ -478,7 +479,7 @@ struct Cleanup {
 
 impl Drop for Cleanup {
     fn drop(&mut self) {
-        self.apps.inputs.lock().unwrap().remove(&self.id);
+        self.apps.inputs.lock().remove(&self.id);
         if let Some(endpoints) = self.endpoints.take() {
             endpoints.remove();
         }
@@ -538,7 +539,7 @@ async fn open(launcher: &Launcher, scope: &Context, id: u64, params: OpenParams,
     };
     let names = endpoints.names();
     let (input, inputs) = mpsc::unbounded_channel();
-    launcher.apps.inputs.lock().unwrap().insert(id, input);
+    launcher.apps.inputs.lock().insert(id, input);
     let relay = tokio::spawn(relay(
         stdin.accept(),
         stdout.accept(),
@@ -615,7 +616,7 @@ async fn open(launcher: &Launcher, scope: &Context, id: u64, params: OpenParams,
     // 进程不在了，stdio 与 stderr 读到结尾为止
     let _ = tokio::time::timeout(DRAIN_TIMEOUT, relay).await;
     launch.stderr_done().await;
-    let code = events.code.lock().unwrap().unwrap_or(1);
+    let code = events.code.lock().unwrap_or(1);
     let _ = output.send(Ok(Item::Exit { code }));
     drop(cleanup);
 }

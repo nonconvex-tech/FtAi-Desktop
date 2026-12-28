@@ -27,9 +27,10 @@
 //! 虚拟连接换代或连接关掉时移除。只看帧的外形，不解释别的方法。
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use tokio::sync::{Notify, mpsc, oneshot};
 
 use ftai_agent::interactions::{Answer, InteractionItem, Outcome, Question};
@@ -505,7 +506,7 @@ impl<D: Desktop> Hub<D> {
 
     fn with_state(self: &Arc<Self>, work: impl FnOnce(&mut State, &mut After)) {
         let mut after = After::default();
-        work(&mut self.state.lock().unwrap(), &mut after);
+        work(&mut self.state.lock(), &mut after);
         self.finish(after);
     }
 
@@ -616,7 +617,7 @@ impl<D: Desktop> Hub<D> {
 
     /// 长连接（重新）连上：重发没确认的帧。
     pub fn resend(&self) {
-        self.state.lock().unwrap().clients.resend();
+        self.state.lock().clients.resend();
     }
 
     /// 关掉空闲的客户端。
@@ -657,7 +658,7 @@ impl<D: Desktop> Hub<D> {
 
     /// 控制端主动删除这台被控端：解除该连接所属长期公钥的配对登记，返回该公钥供发完回包后断流。
     pub async fn unpair_caller(self: &Arc<Self>, conn: ConnId) -> Result<Option<String>, RpcError> {
-        let public_key = self.state.lock().unwrap().clients.device_of(conn);
+        let public_key = self.state.lock().clients.device_of(conn);
         if let (Some(security), Some(public_key)) = (&self.security, &public_key) {
             security
                 .unpair_device(public_key)
@@ -689,7 +690,7 @@ impl<D: Desktop> Hub<D> {
 
     /// 汇总此刻所有活跃的控制端连接（按连接建立顺序排列），供本机界面展示与管理。
     pub fn active_connections(&self, is_trusted: impl Fn(&str) -> bool) -> Vec<ActiveConnection> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         let mut list: Vec<ActiveConnection> = state
             .connections
             .iter()
@@ -738,7 +739,7 @@ impl<D: Desktop> Hub<D> {
 
     /// 这台设备（长期公钥的 base64）此刻有没有连着。
     pub fn has_device(&self, public_key: &str) -> bool {
-        self.state.lock().unwrap().clients.has_device(public_key)
+        self.state.lock().clients.has_device(public_key)
     }
 
     /// 关掉全部客户端（关闭远程控制、换账号）。
@@ -754,17 +755,12 @@ impl<D: Desktop> Hub<D> {
 
     /// 服务端最近给的订阅游标。
     pub fn cursor(&self) -> Option<String> {
-        self.state
-            .lock()
-            .unwrap()
-            .clients
-            .cursor()
-            .map(str::to_owned)
+        self.state.lock().clients.cursor().map(str::to_owned)
     }
 
     /// 打开着的客户端数。
     pub fn size(&self) -> usize {
-        self.state.lock().unwrap().clients.size()
+        self.state.lock().clients.size()
     }
 
     /// 用添加码接进来的设备说明要不要共享附加凭据（`join/complete`，见 [`crate::join`]）；不是刚接进来的那台时
@@ -774,7 +770,7 @@ impl<D: Desktop> Hub<D> {
         conn: ConnId,
         params: Value,
     ) -> Option<serde_json::Map<String, Value>> {
-        let public_key = self.state.lock().unwrap().clients.device_of(conn)?;
+        let public_key = self.state.lock().clients.device_of(conn)?;
         self.security
             .as_ref()?
             .complete_join(&public_key, params)
@@ -795,7 +791,7 @@ impl<D: Desktop> Hub<D> {
         let (to_host, frames) = mpsc::unbounded_channel::<String>();
         let (outgoing, mut replies) = mpsc::unbounded_channel::<String>();
         let (generation, dropped) = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             state.host_generation += 1;
             let generation = state.host_generation;
             let Some(connection) = state.connections.get_mut(&conn) else {
@@ -845,7 +841,7 @@ impl<D: Desktop> Hub<D> {
                         return;
                     };
                     let ready = {
-                        let state = hub.state.lock().unwrap();
+                        let state = hub.state.lock();
                         let current = state
                             .connections
                             .get(&conn)
@@ -894,7 +890,7 @@ impl<D: Desktop> Hub<D> {
 
     /// 控制端打开着的会话：旧协议看着的，与虚拟宿主协议连接上订阅着事件流的。
     pub fn watched_session_ids(&self) -> Vec<String> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         let ids: BTreeSet<String> = state
             .watched
             .keys()
@@ -983,7 +979,6 @@ impl<D: Desktop> Hub<D> {
     pub fn is_watching(&self, conn: ConnId, session_id: &str) -> bool {
         self.state
             .lock()
-            .unwrap()
             .connections
             .get(&conn)
             .is_some_and(|connection| connection.watching.contains(session_id))

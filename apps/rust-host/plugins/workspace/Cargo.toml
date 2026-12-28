@@ -17,6 +17,7 @@ ftai-remote = { path = "../../crates/remote" }
 ftai-session = { path = "../../crates/session" }
 ftai-storage = { path = "../../crates/storage" }
 futures.workspace = true
+parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

@@ -5,7 +5,7 @@
 //! 模型选择器展示的资料（标识、说明与能力）同样来自清单，也随清单一起换上。
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ftai_ext::{
     CompletionsCompat, MaxTokensField, ModelApi, ModelRoute as RouteSpec, ModelSpec,
@@ -18,6 +18,7 @@ use ftai_llm::routes::{
 use ftai_llm::{ErrorCode, LlmError};
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde_json::Value;
 
 use crate::ftai_api::ServerModel;
@@ -276,12 +277,7 @@ impl FtaiModelRoutes {
 
     /// 某条路由当前的模型清单。
     pub fn list(&self, route: &str) -> Vec<ServerModel> {
-        self.lists
-            .lock()
-            .unwrap()
-            .get(route)
-            .cloned()
-            .unwrap_or_default()
+        self.lists.lock().get(route).cloned().unwrap_or_default()
     }
 
     /// 换上某条路由的模型清单与默认模型（空清单即撤下这条路由）。
@@ -297,8 +293,8 @@ impl FtaiModelRoutes {
             .filter_map(|model| Some((model.id.clone(), profile(model)?)))
             .collect();
         let empty = models.is_empty();
-        self.lists.lock().unwrap().insert(route, models);
-        let mut registered = self.registered.lock().unwrap();
+        self.lists.lock().insert(route, models);
+        let mut registered = self.registered.lock();
         if empty {
             if let Some(entry) = registered.remove(route) {
                 entry.scope.dispose();
@@ -338,7 +334,7 @@ impl FtaiModelRoutes {
     /// 给某条路由换上 Orchestrator 的模型对（空即撤掉）；路由没注册时什么都不做。在 [`FtaiModelRoutes::publish`] 之后调用。
     /// 模型不支持的推理强度不带（带了宿主会拒绝这次请求），其余原样交给路由。
     pub fn set_orchestrators(&self, route: &str, models: Vec<OrchestratorModels>) {
-        let registered = self.registered.lock().unwrap();
+        let registered = self.registered.lock();
         let Some(entry) = registered.get(route) else {
             return;
         };

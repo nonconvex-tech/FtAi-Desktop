@@ -21,8 +21,8 @@ pub mod tools;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 
 use ftai_agent::registry::{PromptContext, TOOLS, ToolRegistry};
 use ftai_agent::remote::ENGINE;
@@ -35,6 +35,7 @@ use ftai_llm::routes::LLM;
 use ftai_plugin_ftai_account::{FTAI_ACCOUNT, UserChanged};
 use ftai_remote::{REMOTE, RemoteError};
 use futures::FutureExt;
+use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::Semaphore;
@@ -154,7 +155,7 @@ impl Memory {
         if let Some(account) = self.ctx.get(FTAI_ACCOUNT) {
             return account.current_user_id();
         }
-        self.inner.lock().unwrap().account_user_id.clone()
+        self.inner.lock().account_user_id.clone()
     }
 
     /// 会话头的项目目录；没有时用当前工作目录。
@@ -181,7 +182,7 @@ impl Memory {
     /// 切换账号或恢复登录态后更新槽位并刷新账号记忆索引。
     async fn set_account_user(&self, user_id: Option<String>) {
         let changed = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock();
             if inner.account_user_id == user_id {
                 false
             } else {
@@ -203,7 +204,7 @@ impl Memory {
             .await
             .unwrap_or_else(|error| Err(MemoryStateError(error.to_string())));
         let enabled = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock();
             match read {
                 Ok(state) => {
                     inner.enabled = Some(state.enabled);
@@ -229,7 +230,7 @@ impl Memory {
     }
 
     fn mount(self: &Arc<Self>) -> anyhow::Result<()> {
-        if self.inner.lock().unwrap().mounted.is_some() {
+        if self.inner.lock().mounted.is_some() {
             return Ok(());
         }
         let scope = self.ctx.child("memory: registrations");
@@ -277,13 +278,13 @@ impl Memory {
         for tool in memory_tools(self.store.clone(), root_of, written) {
             self.registry.register(&scope, None, tool)?;
         }
-        self.inner.lock().unwrap().mounted = Some(scope);
+        self.inner.lock().mounted = Some(scope);
         Ok(())
     }
 
     fn unmount(&self) {
         let mounted = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock();
             inner.account_sections.clear();
             inner.project_sections.clear();
             inner.mounted.take()
@@ -296,7 +297,7 @@ impl Memory {
     /// 运行环境段的取值：合并当前账号与本会话项目的记忆索引缓存。
     fn cached_context(&self, session_id: &str, cwd: &Path) -> String {
         let account_root = self.current_account_root();
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         let project_root = match inner.roots.get(session_id) {
             Some(root) => root.clone(),
             None => {
@@ -325,7 +326,7 @@ impl Memory {
 
     /// 重读指定作用域下某个记忆目录的索引段；关着时不读（撤下时缓存已清空）。
     async fn refresh_scope(&self, scope: MemoryScope, root: PathBuf) {
-        if self.inner.lock().unwrap().mounted.is_none() {
+        if self.inner.lock().mounted.is_none() {
             return;
         }
         let path = root.clone();
@@ -337,7 +338,7 @@ impl Memory {
         else {
             return;
         };
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         if inner.mounted.is_some() {
             match scope {
                 MemoryScope::Account => {
@@ -380,7 +381,6 @@ impl Memory {
         if bind_root {
             self.inner
                 .lock()
-                .unwrap()
                 .roots
                 .insert(agent.id.clone(), root.clone());
         }
@@ -400,7 +400,6 @@ impl Memory {
         let root = self
             .inner
             .lock()
-            .unwrap()
             .roots
             .get(session_id)
             .cloned()
@@ -417,7 +416,7 @@ impl Memory {
     async fn is_enabled(self: &Arc<Self>) -> Result<bool, RemoteError> {
         let _switch = self.switch.lock().await;
         self.load().await;
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock();
         if let Some(reason) = &inner.state_error {
             return Err(state_unreadable(reason));
         }
@@ -449,7 +448,7 @@ impl Memory {
     async fn is_auto_consolidate_enabled(self: &Arc<Self>) -> Result<bool, RemoteError> {
         let _switch = self.switch.lock().await;
         self.load().await;
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock();
         if let Some(reason) = &inner.state_error {
             return Err(state_unreadable(reason));
         }
@@ -604,7 +603,7 @@ impl Memory {
         );
         let preview = plan.to_preview(preview_id.clone());
         if plan.has_changes() {
-            let mut pending = self.pending_previews.lock().unwrap();
+            let mut pending = self.pending_previews.lock();
             if pending.len() >= MAX_PENDING_PREVIEWS
                 && let Some(oldest) = pending.keys().next().cloned()
             {
@@ -643,7 +642,6 @@ impl Memory {
         let plan = self
             .pending_previews
             .lock()
-            .unwrap()
             .remove(preview_id)
             .ok_or_else(|| consolidation_error(ConsolidationError::PreviewNotFound))?;
 
@@ -681,7 +679,7 @@ impl Memory {
 
     /// 取消未应用的整理预览。
     fn cancel_consolidation(&self, preview_id: &str) {
-        self.pending_previews.lock().unwrap().remove(preview_id);
+        self.pending_previews.lock().remove(preview_id);
     }
 
     /// 防抖调度后台自动整理：仅在总开关、自动整理开关与克制门禁全部满足时执行。
@@ -690,7 +688,7 @@ impl Memory {
             return;
         }
         let generation = {
-            let mut map = self.debounce_gen.lock().unwrap();
+            let mut map = self.debounce_gen.lock();
             let next = map.get(&root).copied().unwrap_or(0) + 1;
             map.insert(root.clone(), next);
             next
@@ -702,7 +700,7 @@ impl Memory {
             let Some(memory) = memory.upgrade() else {
                 return;
             };
-            let current_gen = memory.debounce_gen.lock().unwrap().get(&root).copied();
+            let current_gen = memory.debounce_gen.lock().get(&root).copied();
             if current_gen != Some(generation) {
                 return;
             }
@@ -963,7 +961,7 @@ pub fn plugin() -> PluginSpec {
             let memory = disposed.clone();
             async move {
                 if let Some(memory) = memory.upgrade() {
-                    let project_root = memory.inner.lock().unwrap().roots.remove(&session_id);
+                    let project_root = memory.inner.lock().roots.remove(&session_id);
                     let account_root = memory.current_account_root();
                     if let Some(root) = project_root {
                         memory.schedule_auto_consolidation(MemoryScope::Project, root);

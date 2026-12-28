@@ -184,7 +184,6 @@ async fn third_party_providers_become_routes_and_selections_follow_them() {
         .providers
         .routes
         .lock()
-        .unwrap()
         .iter()
         .map(|(id, profile): (&String, &Profile)| {
             (
@@ -204,7 +203,7 @@ async fn third_party_providers_become_routes_and_selections_follow_them() {
         ]
     );
     // 旧版没填 key 的不存，路由照样引用凭据名，用户在设置页补上
-    let key_ref = host.providers.routes.lock().unwrap()[&custom]
+    let key_ref = host.providers.routes.lock()[&custom]
         .api_key_env
         .clone()
         .unwrap();
@@ -212,7 +211,6 @@ async fn third_party_providers_become_routes_and_selections_follow_them() {
         host.providers
             .keys
             .lock()
-            .unwrap()
             .clone()
             .into_iter()
             .collect::<Vec<_>>(),
@@ -238,13 +236,13 @@ async fn third_party_providers_become_routes_and_selections_follow_them() {
     );
 
     let before = (
-        host.providers.routes.lock().unwrap().len(),
+        host.providers.routes.lock().len(),
         std::fs::read_to_string(ProfilePatch::new(&host.home()).path()).unwrap(),
     );
     let (again, _) = run(&host, &ftai_home, &preferences).await;
     assert_eq!(again.failures, Vec::<String>::new());
     let after = (
-        host.providers.routes.lock().unwrap().len(),
+        host.providers.routes.lock().len(),
         std::fs::read_to_string(ProfilePatch::new(&host.home()).path()).unwrap(),
     );
     assert_eq!(after, before);
@@ -265,7 +263,6 @@ async fn an_existing_provider_with_the_same_name_and_a_chosen_default_model_are_
     host.providers
         .routes
         .lock()
-        .unwrap()
         .insert("custom-mine0000".into(), mine);
     let (row, package) = DEFAULT_MODEL_ROW;
     ProfilePatch::new(&host.home())
@@ -281,7 +278,6 @@ async fn an_existing_provider_with_the_same_name_and_a_chosen_default_model_are_
             .providers
             .routes
             .lock()
-            .unwrap()
             .contains_key(&custom_route_id("My GW", PiAiApi::Completions))
     );
     assert!(
@@ -289,7 +285,6 @@ async fn an_existing_provider_with_the_same_name_and_a_chosen_default_model_are_
             .providers
             .keys
             .lock()
-            .unwrap()
             .contains_key("CUSTOM_MINE0000_API_KEY")
     );
     assert_eq!(
@@ -316,7 +311,7 @@ async fn a_rejected_route_fails_the_provider_and_what_refers_to_it_until_the_nex
         json!({ "provider:selected-provider": "My GW", "provider:selected-model": "m1" }),
     );
     let host = FakeHost::default();
-    *host.providers.reject.lock().unwrap() =
+    *host.providers.reject.lock() =
         Some("model \"m1\" contextWindow must be a positive integer".into());
     let (first, _) = run(&host, &ftai_home, &preferences).await;
     assert_eq!(
@@ -327,7 +322,7 @@ async fn a_rejected_route_fails_the_provider_and_what_refers_to_it_until_the_nex
             "session s-custom: provider-not-imported",
         ]
     );
-    assert!(host.providers.keys.lock().unwrap().is_empty());
+    assert!(host.providers.keys.lock().is_empty());
 
     let (second, _) = run(&host, &ftai_home, &preferences).await;
     assert_eq!(second.failures, Vec::<String>::new());

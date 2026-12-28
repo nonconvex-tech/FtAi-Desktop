@@ -31,7 +31,7 @@ pub mod types;
 
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use ftai_agent::engine::Engine;
@@ -57,6 +57,7 @@ use ftai_plugin_skills::discovery::PackSkills;
 use ftai_plugin_skills::{FTAI_SKILLS, FtaiSkills};
 use ftai_remote::{REMOTE, RemoteError};
 use futures::StreamExt;
+use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
@@ -259,7 +260,6 @@ impl FtaiPacks {
     pub fn is_enabled(&self, id: &str) -> bool {
         self.inner
             .lock()
-            .unwrap()
             .disabled
             .as_ref()
             .is_some_and(|disabled| !disabled.contains(id))
@@ -273,7 +273,7 @@ impl FtaiPacks {
     /// 读开关：读不了时沿用上次的，原因记在 `state_error`。
     fn read_state(&self) {
         let state = read_state(&self.state_path);
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         match state.error {
             None => {
                 inner.disabled = Some(state.disabled);
@@ -333,7 +333,7 @@ impl FtaiPacks {
         }
         let key = format!("{skills:?}{servers:?}");
         let changed = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock();
             inner.entries = entries.clone();
             let changed = inner.registered.as_deref() != Some(key.as_str());
             if changed {
@@ -361,7 +361,7 @@ impl FtaiPacks {
     /// @ 提到的能力包里，开着的那几个的说明。
     async fn mention_hints(&self, ids: &[String]) -> Vec<String> {
         let packs: Vec<PackEntry> = {
-            let inner = self.inner.lock().unwrap();
+            let inner = self.inner.lock();
             ids.iter()
                 .flat_map(|id| {
                     inner
@@ -410,7 +410,7 @@ impl FtaiPacks {
     pub async fn list(&self) -> Result<Vec<PackEntry>, RemoteError> {
         let _queue = self.queue.lock().await;
         let entries = self.refresh(None).await.map_err(RemoteError::internal)?;
-        if let Some(reason) = self.inner.lock().unwrap().state_error.clone() {
+        if let Some(reason) = self.inner.lock().state_error.clone() {
             return Err(state_unreadable(&reason));
         }
         Ok(entries)
@@ -592,7 +592,7 @@ impl FtaiPacks {
             .await
             .map_err(RemoteError::internal)?;
         // 两个插件已经撤下了它：下面重新登记时不论扫出什么都要登记一次
-        self.inner.lock().unwrap().registered = None;
+        self.inner.lock().registered = None;
         let (ftai_home, name, namespace) = (
             self.ftai_home.clone(),
             name.to_owned(),

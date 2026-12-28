@@ -16,7 +16,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -27,6 +27,7 @@ use ftai_plugin_ftai_account::types::{DeviceEnrollmentStatus, FtaiConnection};
 use ftai_remote::RemoteError;
 use futures::stream::{SplitSink, SplitStream};
 use futures::{SinkExt, Stream, StreamExt};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
@@ -267,7 +268,7 @@ struct Registered<'a> {
 
 impl Drop for Registered<'_> {
     fn drop(&mut self) {
-        self.controller.connections.lock().unwrap().remove(&self.id);
+        self.controller.connections.lock().remove(&self.id);
     }
 }
 
@@ -419,7 +420,7 @@ impl Controller {
             id: uuid::Uuid::new_v4().to_string(),
             code,
         });
-        *self.join.lock().unwrap() = Some(join.clone());
+        *self.join.lock() = Some(join.clone());
         // 没用掉的添加码不一直留在内存里：过了登记的有效期与等上线的时间就丢掉
         let (controller, id) = (self.weak.clone(), join.id.clone());
         let kept = JOIN_TTL + self.timing.online_timeout;
@@ -437,15 +438,11 @@ impl Controller {
     }
 
     fn joining(&self, join_id: &str) -> Option<Arc<Join>> {
-        self.join
-            .lock()
-            .unwrap()
-            .clone()
-            .filter(|join| join.id == join_id)
+        self.join.lock().clone().filter(|join| join.id == join_id)
     }
 
     fn forget_join(&self, join_id: &str) {
-        let mut join = self.join.lock().unwrap();
+        let mut join = self.join.lock();
         if join.as_ref().is_some_and(|join| join.id == join_id) {
             join.take();
         }
@@ -586,7 +583,7 @@ impl Controller {
 
     /// 发一帧宿主协议给就绪的连接。
     pub fn send(&self, connection: u64, frame: Value) -> Result<(), RemoteError> {
-        let connections = self.connections.lock().unwrap();
+        let connections = self.connections.lock();
         let to_device = connections
             .get(&connection)
             .ok_or_else(|| error("not-connected", "the connection is closed"))?;
@@ -600,7 +597,6 @@ impl Controller {
         let to_device = self
             .connections
             .lock()
-            .unwrap()
             .get(&connection)
             .cloned()
             .ok_or_else(|| error("not-connected", "the connection is closed"))?;
@@ -770,7 +766,7 @@ impl Controller {
                                 None => return Err(error("host-unsupported", "the device cannot be controlled from a desktop")),
                             };
                             let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
-                            self.connections.lock().unwrap().insert(id, to_device.clone());
+                            self.connections.lock().insert(id, to_device.clone());
                             _registered = Some(Registered { controller: self, id });
                             keepalive.as_mut().reset(tokio::time::Instant::now() + keepalive_interval);
                             if events.send(Ok(ConnectEvent::Ready { connection: id, methods, host_info: host_info.clone() })).is_err() {

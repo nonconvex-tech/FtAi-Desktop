@@ -4,8 +4,9 @@
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 
+use parking_lot::Mutex;
 use tokio::sync::watch;
 
 pub(crate) type Disposer = Box<dyn FnOnce() + Send>;
@@ -84,7 +85,7 @@ impl Scope {
     }
 
     pub(crate) fn is_active(&self) -> bool {
-        !self.state.lock().unwrap().disposed
+        !self.state.lock().disposed
     }
 
     pub(crate) fn closed(&self) -> watch::Receiver<bool> {
@@ -104,7 +105,7 @@ impl Scope {
     /// 已撤销时立即执行撤销函数并返回 false。
     fn insert(&self, slot: u64, disposer: Disposer) -> bool {
         let rejected = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             if state.disposed {
                 Some(disposer)
             } else {
@@ -123,7 +124,7 @@ impl Scope {
 
     /// 摘掉一条登记而不执行它（登记的对象已自行结束，如任务跑完、子作用域单独撤销）。
     pub(crate) fn remove(&self, slot: u64) {
-        let removed = self.state.lock().unwrap().entries.remove(&slot);
+        let removed = self.state.lock().entries.remove(&slot);
         // 撤销函数可能持有子作用域等对象，在锁外释放
         drop(removed);
     }
@@ -131,7 +132,7 @@ impl Scope {
     /// 撤销：逆序执行全部登记，再从父作用域摘掉自己。重复调用无效果。
     pub(crate) fn dispose(&self) {
         let entries = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             if state.disposed {
                 return;
             }

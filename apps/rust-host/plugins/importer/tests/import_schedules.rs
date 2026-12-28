@@ -202,7 +202,7 @@ async fn automations_attach_to_imported_or_carrier_sessions_once() {
     );
     // 规则照换算写进建任务的请求
     assert_eq!(
-        host.schedules.tasks.lock().unwrap()[1].1,
+        host.schedules.tasks.lock()[1].1,
         json!({ "title": "任务 a2", "prompt": "汇总 a2", "weekly": { "time": "09:00:00", "time_zone": "Asia/Shanghai", "weekdays": [1] } })
     );
 
@@ -240,7 +240,7 @@ async fn automations_attach_to_imported_or_carrier_sessions_once() {
 
     let (again, _) = run(&host, &ftai_home).await;
     assert_eq!(again.failures, Vec::<String>::new());
-    assert_eq!(host.schedules.tasks.lock().unwrap().len(), 2);
+    assert_eq!(host.schedules.tasks.lock().len(), 2);
 }
 
 #[tokio::test]
@@ -248,7 +248,7 @@ async fn rules_the_schedule_plugin_refuses_are_skipped() {
     // schedule 插件拒绝的输入（时区不认得等）不导入，其余照常
     let host = FakeHost::default();
     let (ftai_home, _) = legacy_home(host.dir.path());
-    *host.schedules.reject.lock().unwrap() = Some("invalid_time_zone");
+    *host.schedules.reject.lock() = Some("invalid_time_zone");
     let (round, _) = run(&host, &ftai_home).await;
     assert_eq!(round.failures, Vec::<String>::new());
     let outcome = |key: &str| {
@@ -265,5 +265,5 @@ async fn rules_the_schedule_plugin_refuses_are_skipped() {
             (UnitStatus::Skipped, Some("schedule-invalid".to_owned()))
         );
     }
-    assert!(host.schedules.tasks.lock().unwrap().is_empty());
+    assert!(host.schedules.tasks.lock().is_empty());
 }

@@ -21,7 +21,7 @@ pub mod transcript;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use ftai_agent::approval::{ApprovalReviewer, GUARDIAN_PRESET, Review, ReviewDecision};
@@ -36,6 +36,7 @@ use ftai_framework::{Context, PluginSpec, ServiceKey};
 use ftai_plugin_ftai_account::FTAI_ACCOUNT;
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -269,7 +270,6 @@ impl Guardian {
         let tripped = self
             .breakers
             .lock()
-            .unwrap()
             .entry(reviewed.session_id.clone())
             .or_default()
             .record(reviewed.turn, denied);

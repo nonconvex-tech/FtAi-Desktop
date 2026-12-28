@@ -9,13 +9,14 @@
 //! id 留着、不随卸下丢掉，模型读过的照旧算数。每条只是一个版本号。
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ftai_ext::{
     FsEditIntentPoint, FsError, FsErrorCode, FsIntent, FsObservation, FsObservedPoint,
     FsWriteIntent, FsWriteIntentPoint,
 };
 use ftai_framework::{Context, PluginSpec};
+use parking_lot::Mutex;
 
 /// 会话 id → 目标的 `targetKey` → 最近一次确定的观察。
 type Observed = Arc<Mutex<HashMap<String, HashMap<String, FsObservation>>>>;
@@ -26,7 +27,6 @@ fn prior(observed: &Observed, intent: &FsIntent) -> (bool, Option<FsObservation>
     };
     let prior = observed
         .lock()
-        .unwrap()
         .get(session)
         .and_then(|targets| targets.get(&intent.target.target_key))
         .cloned();
@@ -68,7 +68,6 @@ pub fn plugin() -> PluginSpec {
             if let Some(exec) = &seen.execution {
                 observed
                     .lock()
-                    .unwrap()
                     .entry(exec.agent.id.clone())
                     .or_default()
                     .insert(seen.target.target_key.clone(), seen.observation);

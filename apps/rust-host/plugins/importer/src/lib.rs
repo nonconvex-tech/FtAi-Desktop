@@ -39,12 +39,13 @@ pub mod telemetry;
 pub mod types;
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ftai_framework::{Context, PLUGINS, PluginSpec, ServiceKey};
 use ftai_profile::ProfilePatch;
 use ftai_remote::{REMOTE, RemoteError};
 use futures::StreamExt;
+use parking_lot::Mutex;
 use serde::Deserialize;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -226,7 +227,7 @@ impl FtaiImport {
 
     /// 这一轮的导入报告：跑的过程中逐项累积，跑完即完整的一份。
     pub fn report(&self) -> ImportReport {
-        self.results.lock().unwrap().report(self.status())
+        self.results.lock().report(self.status())
     }
 
     /// 已导入的会话与项目在旧版里存在界面一侧的状态，每次从旧数据重新算。界面在每轮导入结束后取一次，并入自己的偏好。
@@ -242,7 +243,7 @@ impl FtaiImport {
         if let Some(plugins) = self.ctx.get(PLUGINS) {
             plugins.all_settled().await;
         }
-        *self.results.lock().unwrap() = ReportBuilder::default();
+        *self.results.lock() = ReportBuilder::default();
         let steps = self.steps();
         let started = std::time::Instant::now();
         let now = || now_millis() as u64;
@@ -264,7 +265,7 @@ impl FtaiImport {
                     );
                 },
                 on_result: &mut |kind, key, label, record| {
-                    self.results.lock().unwrap().add(kind, key, label, record);
+                    self.results.lock().add(kind, key, label, record);
                 },
                 now: &now,
             },

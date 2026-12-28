@@ -13,7 +13,7 @@
 
 use std::collections::HashSet;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ftai_agent::engine::Engine;
 use ftai_agent::fork::{ForkError, stage};
@@ -21,6 +21,7 @@ use ftai_agent::goal::{GOALS, GoalRef};
 use ftai_framework::Context;
 use ftai_remote::RemoteError;
 use ftai_storage::{Domain, DomainSpec, storages_dir};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use ts_rs::TS;
@@ -67,7 +68,7 @@ struct SideChatDeletingGuard {
 
 impl Drop for SideChatDeletingGuard {
     fn drop(&mut self) {
-        let mut set = self.deleting.lock().unwrap();
+        let mut set = self.deleting.lock();
         for id in &self.ids {
             set.remove(id);
         }
@@ -237,7 +238,7 @@ impl SideChats {
 
         // 跳过已在级联删除中的侧聊，避免内层 SessionDeleted 重入；表记录等实际删盘成功后再由内层 remove 清理。
         let pending: Vec<String> = {
-            let mut deleting = self.deleting.lock().unwrap();
+            let mut deleting = self.deleting.lock();
             doomed_side_chats
                 .into_iter()
                 .filter(|id| deleting.insert(id.clone()))

@@ -148,11 +148,11 @@ impl ApprovalModels {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use super::*;
     use futures::FutureExt;
+    use parking_lot::Mutex;
     use serde_json::json;
 
     // 用例移植自 0.12 的 approval-model.test.ts
@@ -188,7 +188,7 @@ mod tests {
         let counted = calls.clone();
         let fetch: FetchConfig = Arc::new(move || {
             let index = counted.fetch_add(1, Ordering::SeqCst) as usize;
-            let results = results.lock().unwrap();
+            let results = results.lock();
             let result = results[index.min(results.len() - 1)].clone();
             async move { result.map_err(anyhow::Error::msg) }.boxed()
         });

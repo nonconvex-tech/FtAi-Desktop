@@ -521,8 +521,8 @@ fn install_os_shutdown_handler(lifecycle: Arc<Lifecycle>) -> OsShutdownGuard {
 }
 
 #[cfg(windows)]
-static WINDOWS_SHUTDOWN_LIFECYCLE: std::sync::Mutex<Option<std::sync::Weak<Lifecycle>>> =
-    std::sync::Mutex::new(None);
+static WINDOWS_SHUTDOWN_LIFECYCLE: parking_lot::Mutex<Option<std::sync::Weak<Lifecycle>>> =
+    parking_lot::Mutex::new(None);
 
 #[cfg(windows)]
 unsafe extern "system" fn windows_ctrl_handler(ctrl_type: u32) -> i32 {
@@ -533,11 +533,13 @@ unsafe extern "system" fn windows_ctrl_handler(ctrl_type: u32) -> i32 {
         ctrl_type,
         CTRL_LOGOFF_EVENT | CTRL_SHUTDOWN_EVENT | CTRL_CLOSE_EVENT
     ) {
-        if let Ok(guard) = WINDOWS_SHUTDOWN_LIFECYCLE.lock() {
-            if let Some(lifecycle) = guard.as_ref().and_then(std::sync::Weak::upgrade) {
-                lifecycle.request_fast_exit("windows session ending");
-                return 1;
-            }
+        let lifecycle = WINDOWS_SHUTDOWN_LIFECYCLE
+            .lock()
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade);
+        if let Some(lifecycle) = lifecycle {
+            lifecycle.request_fast_exit("windows session ending");
+            return 1;
         }
     }
     0
@@ -545,10 +547,8 @@ unsafe extern "system" fn windows_ctrl_handler(ctrl_type: u32) -> i32 {
 
 #[cfg(windows)]
 fn install_os_shutdown_handler(lifecycle: Arc<Lifecycle>) -> OsShutdownGuard {
-    if let Ok(mut guard) = WINDOWS_SHUTDOWN_LIFECYCLE.lock() {
-        *guard = Some(Arc::downgrade(&lifecycle));
-    }
-    // SAFETY: windows_ctrl_handler 符合 PHANDLER_ROUTINE ABI，只锁一个 std::sync::Mutex 并通知 watch 通道
+    *WINDOWS_SHUTDOWN_LIFECYCLE.lock() = Some(Arc::downgrade(&lifecycle));
+    // SAFETY: windows_ctrl_handler 符合 PHANDLER_ROUTINE ABI，只锁一个 parking_lot::Mutex 并通知 watch 通道
     let registered = unsafe {
         windows_sys::Win32::System::Console::SetConsoleCtrlHandler(Some(windows_ctrl_handler), 1)
             != 0
@@ -568,7 +568,5 @@ fn clear_windows_ctrl_handler() {
             0,
         );
     }
-    if let Ok(mut guard) = WINDOWS_SHUTDOWN_LIFECYCLE.lock() {
-        *guard = None;
-    }
+    *WINDOWS_SHUTDOWN_LIFECYCLE.lock() = None;
 }

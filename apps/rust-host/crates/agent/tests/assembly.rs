@@ -6,8 +6,8 @@
 mod session_shapes;
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
@@ -28,6 +28,7 @@ use ftai_llm::routes::{CredentialSource, LLM, ModelRoutes};
 use ftai_remote::{REMOTE, Remote};
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 const MODEL: &str = "deepseek/deepseek-v4-flash";
@@ -76,9 +77,8 @@ async fn completions(State(gateway): State<Gateway>, body: String) -> String {
     gateway
         .requests
         .lock()
-        .unwrap()
         .push(serde_json::from_str(&body).unwrap());
-    let scripted = gateway.script.lock().unwrap().pop_front();
+    let scripted = gateway.script.lock().pop_front();
     scripted.unwrap_or_else(|| reply_text("ok"))
 }
 
@@ -159,11 +159,11 @@ async fn harness() -> Harness {
 
 impl Harness {
     fn push(&self, reply: String) {
-        self.gateway.script.lock().unwrap().push_back(reply);
+        self.gateway.script.lock().push_back(reply);
     }
 
     fn requests(&self) -> Vec<Value> {
-        self.gateway.requests.lock().unwrap().clone()
+        self.gateway.requests.lock().clone()
     }
 
     /// 跑一轮，返回推给界面的事件。

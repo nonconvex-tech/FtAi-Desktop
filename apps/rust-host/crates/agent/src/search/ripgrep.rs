@@ -21,7 +21,6 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
 use std::time::SystemTime;
 
 use grep_matcher::LineTerminator;
@@ -29,6 +28,7 @@ use grep_regex::{RegexMatcher, RegexMatcherBuilder};
 use grep_searcher::{BinaryDetection, Searcher, SearcherBuilder, Sink, SinkMatch};
 use ignore::overrides::{Override, OverrideBuilder};
 use ignore::{DirEntry, WalkBuilder, WalkState};
+use parking_lot::Mutex;
 
 /// 搜索失败的分类（0.12 的 `tool-fs-search` 的 SearchErrorCode）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,18 +191,12 @@ struct Diagnostics {
 
 impl Diagnostics {
     fn error(&self, message: String) {
-        self.lines
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(format!("rg: {message}"));
+        self.lines.lock().push(format!("rg: {message}"));
     }
 
     /// 有诊断时按退出码 2 分类（0.12 的 classifyRunFailure）。多线程时先后不定，排好再拼。
     fn failure(self, tool: &str, limits: &Limits) -> Option<SearchError> {
-        let mut lines = self
-            .lines
-            .into_inner()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut lines = self.lines.into_inner();
         if lines.is_empty() {
             return None;
         }
@@ -550,11 +544,7 @@ pub fn search(
             return WalkState::Continue;
         }
         if !sink.lines.is_empty() {
-            found.lock().unwrap_or_else(PoisonError::into_inner).push((
-                haystack.path,
-                display,
-                sink.lines,
-            ));
+            found.lock().push((haystack.path, display, sink.lines));
         }
         WalkState::Continue
     };
@@ -587,7 +577,7 @@ pub fn search(
     if raw_bytes.load(Ordering::Relaxed) > limits.raw_output_max_bytes {
         return Err(overflow("grep", limits));
     }
-    let mut found = found.into_inner().unwrap_or_else(PoisonError::into_inner);
+    let mut found = found.into_inner();
     found.sort_by(|(a, ..), (b, ..)| a.cmp(b));
     let mut matches = Vec::new();
     for (path, display, lines) in found {

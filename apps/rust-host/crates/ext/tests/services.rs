@@ -1,6 +1,6 @@
 //! 宿主服务的分派：按名字找到提供方、按位置解参数、声明式注册挂在调用方给的作用域上、提供方缺席与参数错误的错误码。
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ftai_ext::{
     ApiError, Caller, Dispatched, Invocation, PromptAssembly, PromptContextSpec, PromptSectionSpec,
@@ -9,6 +9,7 @@ use ftai_ext::{
 use ftai_framework::{App, Context};
 use futures::future::BoxFuture;
 use futures::{FutureExt, StreamExt};
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 #[derive(Default)]
@@ -24,7 +25,7 @@ impl SessionsApi for Sessions {
         record_type: String,
         data: Value,
     ) -> BoxFuture<'static, anyhow::Result<u64>> {
-        let mut records = self.records.lock().unwrap();
+        let mut records = self.records.lock();
         records.push((caller.plugin.clone(), session_id, record_type, data));
         let seq = records.len() as u64;
         async move { Ok(seq) }.boxed()
@@ -196,12 +197,9 @@ impl SystemPromptApi for Prompt {
     ) -> anyhow::Result<()> {
         anyhow::ensure!(agent.is_none(), "agent sections are not supported here");
         let sections = self.sections.clone();
-        sections.lock().unwrap().push(section.name.clone());
+        sections.lock().push(section.name.clone());
         registration.scope.effect(move || {
-            sections
-                .lock()
-                .unwrap()
-                .retain(|name| *name != section.name);
+            sections.lock().retain(|name| *name != section.name);
         });
         Ok(())
     }
@@ -297,7 +295,7 @@ async fn calls_reach_the_provider_with_positional_arguments() {
     .await;
     assert_eq!(seq, Ok(json!(1)));
     assert_eq!(
-        sessions.records.lock().unwrap()[0],
+        sessions.records.lock()[0],
         (
             Some("demo".to_owned()),
             "s1".to_owned(),
@@ -396,7 +394,7 @@ async fn registrations_live_on_the_given_scope() {
     );
     // 声明式注册就地生效
     assert!(matches!(&registered, Dispatched::Now(Ok(Value::Null))));
-    assert_eq!(*prompt.sections.lock().unwrap(), vec!["a".to_owned()]);
+    assert_eq!(*prompt.sections.lock(), vec!["a".to_owned()]);
 
     let rejected = dispatch(
         app.context(),
@@ -411,7 +409,7 @@ async fn registrations_live_on_the_given_scope() {
     assert_eq!(settle(rejected).await.unwrap_err().code, "failed");
 
     registration_scope.dispose();
-    assert!(prompt.sections.lock().unwrap().is_empty());
+    assert!(prompt.sections.lock().is_empty());
 
     // 提供方撤销后不再可用
     provider.dispose();

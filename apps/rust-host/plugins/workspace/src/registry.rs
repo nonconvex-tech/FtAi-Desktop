@@ -7,12 +7,13 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ftai_framework::Context;
 use ftai_remote::RemoteError;
 use ftai_session::Header;
 use ftai_storage::{Domain, DomainSpec, storages_dir};
+use parking_lot::Mutex;
 use serde_json::json;
 
 use crate::types::{
@@ -188,11 +189,11 @@ impl WorkspaceRegistry {
         self.validate(&state)?;
         if !state.initialized {
             let headers = self.sessions.list();
-            self.index.lock().unwrap().replace(&headers);
+            self.index.lock().replace(&headers);
             self.bootstrap(&headers)?;
         } else if !self.records()?.is_empty() {
             let headers = self.sessions.list();
-            self.index.lock().unwrap().replace(&headers);
+            self.index.lock().replace(&headers);
         }
         self.validate(&self.state()?)?;
         // 第一次带着已读状态启动：记下开始记已读的时间，之前结束的轮次都算读过
@@ -224,7 +225,7 @@ impl WorkspaceRegistry {
     /// 记录里的会话中按会话头核对过归属的；缓存里没有的会话只读它自己的头。
     fn members(&self, record: &WorkspaceRecord) -> Vec<String> {
         self.ensure_indexed(&record.session_ids);
-        let index = self.index.lock().unwrap();
+        let index = self.index.lock();
         record
             .session_ids
             .iter()
@@ -235,7 +236,7 @@ impl WorkspaceRegistry {
 
     fn ensure_indexed(&self, ids: &[String]) {
         let unknown: Vec<String> = {
-            let index = self.index.lock().unwrap();
+            let index = self.index.lock();
             ids.iter()
                 .filter(|id| !index.headers.contains_key(*id) && !index.missing.contains(*id))
                 .cloned()
@@ -243,7 +244,7 @@ impl WorkspaceRegistry {
         };
         for id in unknown {
             let header = self.sessions.find(&id);
-            let mut index = self.index.lock().unwrap();
+            let mut index = self.index.lock();
             match header {
                 Some(header) => index.index(&header),
                 None => {
@@ -314,12 +315,12 @@ impl WorkspaceRegistry {
     /// 会话已知（另一个插件刚建的会话还没落盘时，由建它的一方告诉登记它的头，见 [`Self::note_session`]）。
     fn session_known(&self, id: &str) -> bool {
         self.ensure_indexed(&[id.to_owned()]);
-        self.index.lock().unwrap().headers.contains_key(id)
+        self.index.lock().headers.contains_key(id)
     }
 
     /// 记下一个会话的头：建会话的一方（Agent 核心的会话服务）在会话还没落盘时就要挂接、归档或置顶它。
     pub fn note_session(&self, header: &Header) {
-        self.index.lock().unwrap().index(header);
+        self.index.lock().index(header);
     }
 
     // ── 修改 ────────────────────────────────────────────────────────────────
@@ -669,7 +670,7 @@ impl WorkspaceRegistry {
                     "{prefix}: its cwd resolves to '{canonical}'"
                 )));
             }
-            let mut index = self.index.lock().unwrap();
+            let mut index = self.index.lock();
             index.paths.insert(session_id.to_owned(), canonical);
             index.invalid.remove(session_id);
         }
@@ -690,17 +691,11 @@ impl WorkspaceRegistry {
 
     fn read_session_header(&self, id: &str) -> Result<Header, RemoteError> {
         self.ensure_indexed(&[id.to_owned()]);
-        self.index
-            .lock()
-            .unwrap()
-            .headers
-            .get(id)
-            .cloned()
-            .ok_or_else(|| {
-                attach_invalid(format!(
-                    "cannot validate session '{id}': session persistence holds no such session"
-                ))
-            })
+        self.index.lock().headers.get(id).cloned().ok_or_else(|| {
+            attach_invalid(format!(
+                "cannot validate session '{id}': session persistence holds no such session"
+            ))
+        })
     }
 
     /// 归档一个会话：从所有分组里藏起来，归属位置不动（取消归档时回到原处），同时取消它的置顶。
@@ -926,7 +921,7 @@ impl WorkspaceRegistry {
         }
 
         {
-            let mut index = self.index.lock().unwrap();
+            let mut index = self.index.lock();
             for sid in session_ids {
                 index.headers.remove(sid);
                 index.paths.remove(sid);
@@ -1040,7 +1035,7 @@ impl WorkspaceRegistry {
     /// 按各组最新会话的时间排好顺序，最后把登记标为已引导。
     fn bootstrap(&self, headers: &[Header]) -> anyhow::Result<()> {
         let state = self.state()?;
-        let paths = self.index.lock().unwrap().paths.clone();
+        let paths = self.index.lock().paths.clone();
         let mut groups_by_path: HashMap<String, Vec<&Header>> = HashMap::new();
         for header in headers {
             if let Some(path) = paths.get(&header.id) {
@@ -1182,7 +1177,7 @@ impl WorkspaceRegistry {
         let Ok(records) = self.records() else {
             return;
         };
-        let index = self.index.lock().unwrap();
+        let index = self.index.lock();
         for (id, record) in records {
             for session_id in &record.session_ids {
                 let path = index.paths.get(session_id);

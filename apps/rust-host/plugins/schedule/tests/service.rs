@@ -227,7 +227,7 @@ async fn catalogs_persisted_reminders_across_cold_sessions_in_target_and_identit
     assert_eq!(catalog_json(&schedule), expected);
     // 读目录不取会话、不投递
     settle().await;
-    assert!(sessions.resolved.lock().unwrap().is_empty());
+    assert!(sessions.resolved.lock().is_empty());
     assert!(sessions.delivered().is_empty());
 }
 
@@ -249,14 +249,14 @@ async fn lists_and_deletes_a_cold_session_task_without_resolving_an_agent() {
         catalog_json(&schedule),
         vec![entry(&record, session, "active", None)]
     );
-    assert!(sessions.resolved.lock().unwrap().is_empty());
+    assert!(sessions.resolved.lock().is_empty());
     assert_eq!(
         json!(schedule.delete(session, &record.id).await.unwrap()),
         json!({ "id": record.id, "deleted": true })
     );
     assert_eq!(schedule.list(session).unwrap(), vec![]);
     assert_eq!(catalog_json(&schedule), Vec::<Value>::new());
-    assert!(sessions.resolved.lock().unwrap().is_empty());
+    assert!(sessions.resolved.lock().is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -336,7 +336,7 @@ async fn rejects_daily_combined_with_another_selector_at_the_shared_service() {
         let (_, message) = input(schedule.create("daily-conflict", &request).await);
         assert!(message.contains("Exactly one"), "{selector}: {message}");
         assert_eq!(catalog_json(&schedule), Vec::<Value>::new(), "{selector}");
-        assert!(sessions.resolved.lock().unwrap().is_empty(), "{selector}");
+        assert!(sessions.resolved.lock().is_empty(), "{selector}");
     }
 }
 
@@ -361,7 +361,7 @@ async fn rejects_weekly_combined_with_another_selector_at_the_shared_service() {
         let (_, message) = input(schedule.create("weekly-conflict", &request).await);
         assert!(message.contains("Exactly one"), "{selector}: {message}");
         assert_eq!(catalog_json(&schedule), Vec::<Value>::new(), "{selector}");
-        assert!(sessions.resolved.lock().unwrap().is_empty(), "{selector}");
+        assert!(sessions.resolved.lock().is_empty(), "{selector}");
     }
 }
 
@@ -406,7 +406,7 @@ async fn keeps_ended_tasks_through_restart_without_redelivery_and_deletes_only_w
     elapse(86_400_000).await;
     assert_eq!(catalog_json(&second), catalog);
     assert_eq!(second.list(session).unwrap(), vec![]);
-    assert!(second_sessions.resolved.lock().unwrap().is_empty());
+    assert!(second_sessions.resolved.lock().is_empty());
     assert!(second_sessions.delivered().is_empty());
     assert_eq!(
         json!(second.delete("other", &record.id).await.unwrap()),
@@ -449,7 +449,7 @@ async fn keeps_ended_tasks_through_restart_without_redelivery_and_deletes_only_w
         json!({ "id": record.id, "code": "schedule_not_found" })
     );
     settle().await;
-    assert!(third_sessions.resolved.lock().unwrap().is_empty());
+    assert!(third_sessions.resolved.lock().is_empty());
 }
 
 #[tokio::test(start_paused = true)]

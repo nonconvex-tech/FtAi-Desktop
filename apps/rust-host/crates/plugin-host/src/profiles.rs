@@ -18,11 +18,12 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ftai_framework::Context;
 use ftai_plugin_packages::InstallError;
 use ftai_remote::{Remote, RemoteError};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::sync::OwnedMutexGuard;
 
@@ -95,7 +96,6 @@ impl Profiles {
         let lock = self
             .locks
             .lock()
-            .unwrap()
             .entry(profile.to_owned())
             .or_default()
             .clone();

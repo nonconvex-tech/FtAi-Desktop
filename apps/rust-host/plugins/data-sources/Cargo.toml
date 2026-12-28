@@ -24,6 +24,7 @@ ftai-plugin-ftai-account = { path = "../ftai-account" }
 ftai-plugin-network = { path = "../network" }
 ftai-remote = { path = "../../crates/remote" }
 futures.workspace = true
+parking_lot.workspace = true
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2"] }
 # 市场版本的比较，同 TS 插件市场
 semver = "1"

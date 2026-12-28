@@ -14,11 +14,12 @@
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 
 /// 通知与询问类扩展点的标记类型。
 pub trait Event: 'static {
@@ -139,7 +140,7 @@ impl Events {
             active: Arc::new(AtomicBool::new(true)),
             handler,
         };
-        let mut listeners = self.listeners.lock().unwrap();
+        let mut listeners = self.listeners.lock();
         let list = listeners.entry(point).or_default();
         if prepend {
             list.insert(0, listener);
@@ -150,7 +151,7 @@ impl Events {
 
     pub(crate) fn remove(&self, point: TypeId, id: u64) {
         let removed = {
-            let mut listeners = self.listeners.lock().unwrap();
+            let mut listeners = self.listeners.lock();
             let Some(list) = listeners.get_mut(&point) else {
                 return;
             };
@@ -169,16 +170,16 @@ impl Events {
     }
 
     pub(crate) fn count(&self) -> usize {
-        self.listeners.lock().unwrap().values().map(Vec::len).sum()
+        self.listeners.lock().values().map(Vec::len).sum()
     }
 
     pub(crate) fn listened(&self, point: TypeId) -> bool {
-        self.listeners.lock().unwrap().contains_key(&point)
+        self.listeners.lock().contains_key(&point)
     }
 
     /// 某个扩展点当前监听者的快照；`H` 是登记时的处理函数类型。
     fn snapshot<H: Clone + 'static>(&self, point: TypeId) -> Vec<(Arc<AtomicBool>, H)> {
-        let listeners = self.listeners.lock().unwrap();
+        let listeners = self.listeners.lock();
         let Some(list) = listeners.get(&point) else {
             return Vec::new();
         };

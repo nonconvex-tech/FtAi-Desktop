@@ -8,7 +8,9 @@
 use std::any::Any;
 use std::collections::{HashMap, VecDeque};
 use std::marker::PhantomData;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
+
+use parking_lot::Mutex;
 
 use crate::context::Context;
 
@@ -71,7 +73,7 @@ impl Registry {
         &self,
         key: ServiceKey<T>,
     ) -> Option<Arc<T>> {
-        let services = self.services.lock().unwrap();
+        let services = self.services.lock();
         services
             .get(key.name)?
             .value
@@ -87,7 +89,7 @@ impl Registry {
         generation: u64,
     ) -> anyhow::Result<()> {
         {
-            let mut services = self.services.lock().unwrap();
+            let mut services = self.services.lock();
             if services.contains_key(name) {
                 anyhow::bail!("service `{name}` is already provided");
             }
@@ -106,7 +108,7 @@ impl Registry {
     /// 撤销服务；只撤销这一次提供的（`generation` 相同），不会误删之后换上的。
     pub(crate) fn remove(&self, name: &'static str, generation: u64) {
         let removed = {
-            let mut services = self.services.lock().unwrap();
+            let mut services = self.services.lock();
             match services.get(name) {
                 Some(entry) if entry.generation == generation => services.remove(name),
                 _ => None,
@@ -124,37 +126,33 @@ impl Registry {
     }
 
     fn generations(&self, deps: &[&'static str]) -> Option<Vec<u64>> {
-        let services = self.services.lock().unwrap();
+        let services = self.services.lock();
         deps.iter()
             .map(|name| services.get(name).map(|entry| entry.generation))
             .collect()
     }
 
     pub(crate) fn service_count(&self) -> usize {
-        self.services.lock().unwrap().len()
+        self.services.lock().len()
     }
 
     pub(crate) fn injection_count(&self) -> usize {
-        self.injections.lock().unwrap().len()
+        self.injections.lock().len()
     }
 
     pub(crate) fn add_injection(&self, id: u64, injection: &Arc<Injection>) {
-        self.injections
-            .lock()
-            .unwrap()
-            .insert(id, Arc::downgrade(injection));
+        self.injections.lock().insert(id, Arc::downgrade(injection));
         self.schedule(vec![Arc::downgrade(injection)]);
     }
 
     pub(crate) fn remove_injection(&self, id: u64) {
-        self.injections.lock().unwrap().remove(&id);
+        self.injections.lock().remove(&id);
     }
 
     fn changed(&self, name: &'static str) {
         let affected: Vec<Weak<Injection>> = self
             .injections
             .lock()
-            .unwrap()
             .values()
             .filter(|injection| {
                 injection
@@ -170,7 +168,7 @@ impl Registry {
     /// 处理：提供服务的调用返回时，依赖它的插件可能还没进 Applying（plugin.rs 的 `settled` 据此把这种 Waiting 算作还没定下来）。
     fn schedule(&self, injections: Vec<Weak<Injection>>) {
         {
-            let mut queue = self.queue.lock().unwrap();
+            let mut queue = self.queue.lock();
             queue.pending.extend(injections);
             if queue.draining {
                 return;
@@ -179,7 +177,7 @@ impl Registry {
         }
         loop {
             let next = {
-                let mut queue = self.queue.lock().unwrap();
+                let mut queue = self.queue.lock();
                 match queue.pending.pop_front() {
                     Some(next) => next,
                     None => {
@@ -218,7 +216,7 @@ impl Injection {
 
     /// 撤销当前生效的子作用域（依赖等待本身撤销时调用）。
     pub(crate) fn deactivate(&self) {
-        let active = self.active.lock().unwrap().take();
+        let active = self.active.lock().take();
         if let Some((child, _)) = active {
             child.dispose();
         }
@@ -230,7 +228,7 @@ impl Injection {
         }
         let current = registry.generations(&self.deps);
         let stale = {
-            let mut active = self.active.lock().unwrap();
+            let mut active = self.active.lock();
             match (&*active, &current) {
                 (Some((_, generations)), Some(current)) if generations == current => return,
                 _ => active.take(),
@@ -244,7 +242,7 @@ impl Injection {
         let child = self
             .owner
             .child(&format!("inject({})", self.deps.join(", ")));
-        *self.active.lock().unwrap() = Some((child.clone(), current));
+        *self.active.lock() = Some((child.clone(), current));
         (self.apply)(child);
     }
 }

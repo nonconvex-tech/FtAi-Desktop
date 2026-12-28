@@ -22,6 +22,7 @@ ftai-session = { path = "../../crates/session" }
 # 侧聊记录：storages/ftai_sessions.json，与 0.12 同一个文件
 ftai-storage = { path = "../../crates/storage" }
 futures.workspace = true
+parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

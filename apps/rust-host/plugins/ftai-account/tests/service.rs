@@ -4,7 +4,7 @@
 mod common;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use common::{Reply, Server};
@@ -18,6 +18,7 @@ use ftai_plugin_ftai_account::{
     FTAI_ACCOUNT, FtaiAccount, FtaiUserChange, SubjectChanged, UserChanged, UserChanging,
 };
 use ftai_remote::{REMOTE, Remote};
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 fn reference(name: &str) -> CredentialRef {
@@ -37,7 +38,6 @@ fn handler(
             .to_owned();
         let user = users
             .lock()
-            .unwrap()
             .iter()
             .find(|(known, _, _)| *known == token)
             .copied();
@@ -109,7 +109,7 @@ impl Fixture {
         let changes: Arc<Mutex<Vec<Option<String>>>> = Arc::default();
         let recorder = changes.clone();
         app.context().on::<UserChanged, _, _>(move |user| {
-            recorder.lock().unwrap().push(user);
+            recorder.lock().push(user);
             async {}
         });
         Fixture {
@@ -274,7 +274,7 @@ mod missing_routes {
     #[tokio::test]
     async fn a_published_route_has_no_reason() {
         let fixture = Fixture::new().await;
-        fixture.users.lock().unwrap().push(("t1", "u1", false));
+        fixture.users.lock().push(("t1", "u1", false));
         fixture
             .credentials
             .set(&reference("FTAI_USER_TOKEN"), "t1")
@@ -293,7 +293,7 @@ mod owner {
     #[tokio::test]
     async fn configured_models_follow_the_route_of_the_account() {
         let fixture = Fixture::new().await;
-        fixture.users.lock().unwrap().push(("t1", "u1", false));
+        fixture.users.lock().push(("t1", "u1", false));
         fixture
             .credentials
             .set(&reference("FTAI_USER_TOKEN"), "t1")
@@ -337,7 +337,7 @@ mod owner {
     #[tokio::test]
     async fn browser_sign_in_saves_the_token_announces_the_user_and_sign_out_clears_it() {
         let fixture = Fixture::new().await;
-        fixture.users.lock().unwrap().push(("fresh", "u9", false));
+        fixture.users.lock().push(("fresh", "u9", false));
         let account = fixture.start().await;
         assert!(fixture.providers().is_empty());
 
@@ -382,17 +382,14 @@ mod owner {
             fixture.default_model(),
             Some(("ftai".to_owned(), "deepseek/deepseek-v4-flash".to_owned()))
         );
-        assert_eq!(*fixture.changes.lock().unwrap(), [Some("u9".to_owned())]);
+        assert_eq!(*fixture.changes.lock(), [Some("u9".to_owned())]);
 
         account.sign_out().await.unwrap();
         assert_eq!(fixture.token().await, None);
         assert_eq!(account.current_user_id(), None);
         assert!(fixture.providers().is_empty());
         assert_eq!(fixture.default_model(), None);
-        assert_eq!(
-            *fixture.changes.lock().unwrap(),
-            [Some("u9".to_owned()), None]
-        );
+        assert_eq!(*fixture.changes.lock(), [Some("u9".to_owned()), None]);
         assert!(
             fixture
                 .server
@@ -423,7 +420,7 @@ mod user_changing {
                 async move {
                     tokio::time::sleep(Duration::from_millis(10)).await;
                     let now = current.get().and_then(|account| account.current_user_id());
-                    first.lock().unwrap().push(format!(
+                    first.lock().push(format!(
                         "first {:?}->{:?} current={now:?}",
                         change.from, change.to
                     ));
@@ -436,7 +433,6 @@ mod user_changing {
             .on::<UserChanging, _, _>(move |change: FtaiUserChange| {
                 second
                     .lock()
-                    .unwrap()
                     .push(format!("second {:?}->{:?}", change.from, change.to));
                 async {}
             });
@@ -446,7 +442,7 @@ mod user_changing {
     #[tokio::test]
     async fn restoring_signing_out_and_switching_company_announce_only_user_changes_in_order() {
         let fixture = Fixture::new().await;
-        fixture.users.lock().unwrap().push(("t1", "u1", false));
+        fixture.users.lock().push(("t1", "u1", false));
         fixture
             .credentials
             .set(&reference("FTAI_USER_TOKEN"), "t1")
@@ -457,39 +453,36 @@ mod user_changing {
         let _ = slot.set(account.clone());
         // 启动恢复：from 为空；第一个监听等完才轮到第二个
         assert_eq!(
-            *seen.lock().unwrap(),
+            *seen.lock(),
             [
                 r#"first None->Some("u1") current=None"#,
                 r#"second None->Some("u1")"#
             ]
         );
-        assert_eq!(*fixture.changes.lock().unwrap(), [Some("u1".to_owned())]);
+        assert_eq!(*fixture.changes.lock(), [Some("u1".to_owned())]);
 
         // 换公司不改 user id，不发
         account.switch_company(Some("7")).await.unwrap();
-        assert_eq!(seen.lock().unwrap().len(), 2);
+        assert_eq!(seen.lock().len(), 2);
 
         // 退出：监听期间读到的还是旧用户，之后才是 None
         account.sign_out().await.unwrap();
         assert_eq!(
-            seen.lock().unwrap()[2..],
+            seen.lock()[2..],
             [
                 r#"first Some("u1")->None current=Some("u1")"#,
                 r#"second Some("u1")->None"#
             ]
         );
         assert_eq!(account.current_user_id(), None);
-        assert_eq!(
-            *fixture.changes.lock().unwrap(),
-            [Some("u1".to_owned()), None]
-        );
+        assert_eq!(*fixture.changes.lock(), [Some("u1".to_owned()), None]);
     }
 
     /// 登录主体的通知：恢复登录、同一位用户换公司、退出都发；切到当前所在的公司（主体没变）不发。
     #[tokio::test]
     async fn subject_changes_are_announced_including_company_switches() {
         let fixture = Fixture::new().await;
-        fixture.users.lock().unwrap().push(("t1", "u1", false));
+        fixture.users.lock().push(("t1", "u1", false));
         fixture
             .credentials
             .set(&reference("FTAI_USER_TOKEN"), "t1")
@@ -505,7 +498,7 @@ mod user_changing {
         assert_eq!(count.load(Ordering::SeqCst), 1);
 
         // 服务端把这位用户换到内部公司：user id 不变，主体变了
-        fixture.users.lock().unwrap()[0].2 = true;
+        fixture.users.lock()[0].2 = true;
         account.switch_company(Some("0")).await.unwrap();
         assert!(account.current_user_internal());
         assert_eq!(count.load(Ordering::SeqCst), 2);
@@ -521,7 +514,7 @@ mod user_changing {
         let fixture = Fixture::new().await;
         let (seen, _) = listen(&fixture);
         let account = fixture.start().await;
-        assert!(seen.lock().unwrap().is_empty());
+        assert!(seen.lock().is_empty());
         assert_eq!(account.current_user_id(), None);
     }
 }
@@ -553,7 +546,6 @@ mod device {
                     200,
                     polls
                         .lock()
-                        .unwrap()
                         .pop_front()
                         .unwrap_or_else(|| json!({ "status": "pending" })),
                 ),
@@ -580,7 +572,7 @@ mod device {
     }
 
     async fn signed_in(fixture: &Fixture) -> Arc<FtaiAccount> {
-        fixture.users.lock().unwrap().push(("t1", "u1", false));
+        fixture.users.lock().push(("t1", "u1", false));
         fixture
             .credentials
             .set(&reference("FTAI_USER_TOKEN"), "t1")
@@ -617,7 +609,6 @@ mod device {
             .server
             .requests
             .lock()
-            .unwrap()
             .iter()
             .find(|request| request.method == "POST" && request.target.ends_with("/enroll"))
             .map(|request| serde_json::from_str::<Value>(&request.body).unwrap())
@@ -702,7 +693,6 @@ mod device {
             .server
             .requests
             .lock()
-            .unwrap()
             .iter()
             .rev()
             .find(|request| request.target == "/api/v1/user/login/device/start")
@@ -766,7 +756,7 @@ mod ftshare {
                         url::form_urlencoded::parse(request.body.as_bytes())
                             .into_owned()
                             .collect();
-                    let known = users.lock().unwrap().iter().any(|(token, _, _)| {
+                    let known = users.lock().iter().any(|(token, _, _)| {
                         form.get("subject_token").map(String::as_str) == Some(*token)
                     });
                     if !known {
@@ -792,7 +782,6 @@ mod ftshare {
             .server
             .requests
             .lock()
-            .unwrap()
             .iter()
             .filter(|request| request.target == "/oauth2/token")
             .map(|request| {
@@ -804,7 +793,7 @@ mod ftshare {
     }
 
     async fn signed_in(fixture: &Fixture) -> Arc<FtaiAccount> {
-        fixture.users.lock().unwrap().push(("t1", "u1", false));
+        fixture.users.lock().push(("t1", "u1", false));
         fixture
             .credentials
             .set(&reference("FTAI_USER_TOKEN"), "t1")
@@ -887,7 +876,6 @@ mod ftshare_api_key {
             .server
             .requests
             .lock()
-            .unwrap()
             .iter()
             .filter(|request| request.target == "/api/v1/ft-api/key")
             .cloned()
@@ -895,7 +883,7 @@ mod ftshare_api_key {
     }
 
     async fn signed_in(fixture: &Fixture) -> Arc<FtaiAccount> {
-        fixture.users.lock().unwrap().push(("t1", "u1", false));
+        fixture.users.lock().push(("t1", "u1", false));
         fixture
             .credentials
             .set(&reference("FTAI_USER_TOKEN"), "t1")

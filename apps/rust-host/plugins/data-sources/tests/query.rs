@@ -7,8 +7,8 @@
 mod common;
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 
 use common::{Reply, Request, Server};
 use ftai_agent::attachments::AttachmentStore;
@@ -20,6 +20,7 @@ use ftai_plugin_data_sources::query::{
 };
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
 const QUOTES_BODY: &str = r#"{"code":0,"data":[1,2,3]}"#;
@@ -34,7 +35,7 @@ async fn ok_json() -> Server {
 }
 
 fn received(server: &Server) -> Vec<Request> {
-    server.requests.lock().unwrap().clone()
+    server.requests.lock().clone()
 }
 
 /// 测试用的源：包目录里只有请求 schema；`query` 为 `static` 时没有 query，`unsupported` 时是未知 provider。
@@ -337,7 +338,7 @@ struct FakeSso {
 
 impl SsoAccess for FakeSso {
     fn is_authorized(&self, url: &url::Url) -> bool {
-        self.checked.lock().unwrap().push(url.to_string());
+        self.checked.lock().push(url.to_string());
         self.authorized
     }
 
@@ -380,10 +381,7 @@ async fn authorized_origins_send_the_token_as_bearer() {
     )
     .await
     .unwrap();
-    assert_eq!(
-        client_sso.checked.lock().unwrap()[0],
-        format!("{}/api", server.url)
-    );
+    assert_eq!(client_sso.checked.lock()[0], format!("{}/api", server.url));
     assert_eq!(
         received(&server)[0].headers["authorization"],
         "Bearer sso-token"
@@ -689,7 +687,7 @@ impl FakeFtshareKey {
     }
 
     fn recorded_calls(&self) -> Vec<bool> {
-        self.calls.lock().unwrap().clone()
+        self.calls.lock().clone()
     }
 }
 
@@ -699,8 +697,8 @@ impl FtshareApiKeyAccess for FakeFtshareKey {
     }
 
     fn api_key(&self, refresh: bool) -> BoxFuture<'_, Result<Option<String>, String>> {
-        self.calls.lock().unwrap().push(refresh);
-        let mut keys = self.keys.lock().unwrap();
+        self.calls.lock().push(refresh);
+        let mut keys = self.keys.lock();
         let next = if keys.len() > 1 {
             keys.remove(0)
         } else {

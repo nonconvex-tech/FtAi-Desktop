@@ -47,12 +47,13 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Mutex, Weak};
+use std::sync::Weak;
 use std::time::{Duration, Instant};
 
 use cu_protocol::{AppIconResult, AppWindowsResult, Caller, ErrorCode, Method, ViewStreamLine};
 use ftai_remote::RemoteError;
 use futures::Stream;
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc};
 use tokio::task::{AbortHandle, JoinSet};
@@ -163,18 +164,11 @@ impl Views {
 
     /// 记下这次调用从小程序回复里看到的窗口与落点（只在调用成功时记）。
     pub(crate) fn observe(&self, call_id: &str, observed: Observed) {
-        self.observed
-            .lock()
-            .unwrap()
-            .insert(call_id.to_string(), observed);
+        self.observed.lock().insert(call_id.to_string(), observed);
     }
 
     pub(crate) fn take_observed(&self, call_id: &str) -> Observed {
-        self.observed
-            .lock()
-            .unwrap()
-            .remove(call_id)
-            .unwrap_or_default()
+        self.observed.lock().remove(call_id).unwrap_or_default()
     }
 
     fn notify(&self, sessions: impl IntoIterator<Item = String>) {
@@ -186,20 +180,17 @@ impl Views {
 
     fn cards(&self, session_id: &str) -> Vec<ViewCard> {
         let now = self.monotonic_ms();
-        self.board.lock().unwrap().cards(session_id, now)
+        self.board.lock().cards(session_id, now)
     }
 
     fn bundle_of(&self, session_id: &str, window_id: u32) -> Option<String> {
         let now = self.monotonic_ms();
-        self.board
-            .lock()
-            .unwrap()
-            .bundle_of(session_id, window_id, now)
+        self.board.lock().bundle_of(session_id, window_id, now)
     }
 
     /// 插件停用：清空光标记录，返回屏幕上原来还有没有光标（要不要发一次全部收的 `cursor.hide`）。
     pub(crate) fn clear_cursors(&self) -> bool {
-        self.cursors.lock().unwrap().clear()
+        self.cursors.lock().clear()
     }
 }
 
@@ -338,7 +329,7 @@ impl ComputerUse {
             ViewJob::WindowClosed { window_id } => self.view_window_closed(window_id).await,
             ViewJob::HideCursor => {
                 // 关掉开关：不管插件记着什么，都让小程序全部收一次（宁可多发一次）。
-                self.views.cursors.lock().unwrap().clear();
+                self.views.cursors.lock().clear();
                 self.hide_real_cursor(None).await;
             }
         }
@@ -349,7 +340,7 @@ impl ComputerUse {
     async fn sync_watches(&self, watches: &mut Watches) {
         let now = self.views.monotonic_ms();
         let (wanted, next_expiry) = {
-            let mut board = self.views.board.lock().unwrap();
+            let mut board = self.views.board.lock();
             (board.watched(now), board.next_expiry())
         };
         watches.expiry = next_expiry.map(|at_ms| {
@@ -397,7 +388,6 @@ impl ComputerUse {
             .views
             .board
             .lock()
-            .unwrap()
             .stopped_turn(&call.session_id)
             .is_some_and(|turn| call.turn <= turn);
         let Some(window_id) = call.window_id.filter(|_| call.succeeded) else {
@@ -416,7 +406,7 @@ impl ComputerUse {
         };
         let icon = self.view_icon(&call.bundle_id).await;
         let label = self.app_name(&call.bundle_id);
-        self.views.board.lock().unwrap().touch(Touch {
+        self.views.board.lock().touch(Touch {
             session_id: call.session_id.clone(),
             turn: call.turn,
             window_id,
@@ -443,14 +433,8 @@ impl ComputerUse {
         self.views
             .board
             .lock()
-            .unwrap()
             .turn_ended(session_id, turn, reason, now);
-        let owned = self
-            .views
-            .cursors
-            .lock()
-            .unwrap()
-            .turn_over(session_id, turn);
+        let owned = self.views.cursors.lock().turn_over(session_id, turn);
         if owned {
             self.hide_real_cursor(Some(session_id)).await;
         }
@@ -463,17 +447,8 @@ impl ComputerUse {
     /// 若属于这一轮就只收它的。排在这一轮已入队的动作之后处理，所以停止前已经完成的动作不会在它之后再把卡片带回来；
     /// 停止之后才回来的在途调用由 [`ViewBoard::turn_stopped`] 记下的轮次挡住。
     async fn view_turn_stopped(&self, session_id: &str, turn: u64) {
-        self.views
-            .board
-            .lock()
-            .unwrap()
-            .turn_stopped(session_id, turn);
-        let owned = self
-            .views
-            .cursors
-            .lock()
-            .unwrap()
-            .turn_over(session_id, turn);
+        self.views.board.lock().turn_stopped(session_id, turn);
+        let owned = self.views.cursors.lock().turn_over(session_id, turn);
         if owned {
             self.hide_real_cursor(Some(session_id)).await;
         }
@@ -482,8 +457,8 @@ impl ComputerUse {
 
     /// 盯窗口推来结束行：窗口关掉了，它的卡片在所有会话里立刻退场；停在它上面的光标只收那个会话的。
     async fn view_window_closed(&self, window_id: u32) {
-        let affected = self.views.board.lock().unwrap().window_closed(window_id);
-        let owners = self.views.cursors.lock().unwrap().window_closed(window_id);
+        let affected = self.views.board.lock().window_closed(window_id);
+        let owners = self.views.cursors.lock().window_closed(window_id);
         for session_id in &owners {
             self.hide_real_cursor(Some(session_id.as_str())).await;
         }
@@ -530,7 +505,7 @@ impl ComputerUse {
     /// 连不上、超时这类不记，下次再要。
     async fn view_icon(&self, bundle_id: &str) -> Option<String> {
         let key = bundle_id.to_ascii_lowercase();
-        if let Some(cached) = self.views.icons.lock().unwrap().get(&key) {
+        if let Some(cached) = self.views.icons.lock().get(&key) {
             return cached.clone();
         }
         let icon = match self
@@ -560,7 +535,7 @@ impl ComputerUse {
         };
         match icon {
             Some(icon) => {
-                self.views.icons.lock().unwrap().insert(key, icon.clone());
+                self.views.icons.lock().insert(key, icon.clone());
                 icon
             }
             None => None,
@@ -591,7 +566,6 @@ impl ComputerUse {
                 self.views
                     .cursors
                     .lock()
-                    .unwrap()
                     .showed(session_id, turn, window_id);
             }
             Err(error) => tracing::warn!(
@@ -827,7 +801,7 @@ async fn next_frame(
             ViewStreamLine::Config(config) => {
                 if let Some(service) = service.upgrade() {
                     // 解码配置是取流画面的像素尺寸：只换宽高比，按点记的窗口尺寸不动。
-                    let affected = service.views.board.lock().unwrap().reshaped(
+                    let affected = service.views.board.lock().reshaped(
                         window_id,
                         (f64::from(config.width), f64::from(config.height)),
                     );

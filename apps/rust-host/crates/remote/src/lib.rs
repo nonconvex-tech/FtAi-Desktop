@@ -21,12 +21,13 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ftai_framework::{Context, Disposal, ServiceKey};
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use futures::{FutureExt, Stream, StreamExt};
+use parking_lot::Mutex;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -272,7 +273,7 @@ impl Registration<'_> {
 
     fn insert(&self, ctx: &Context, name: &'static str, method: Method) -> anyhow::Result<()> {
         {
-            let mut methods = self.remote.methods.lock().unwrap();
+            let mut methods = self.remote.methods.lock();
             if methods.contains_key(name) {
                 anyhow::bail!("remote method `{name}` is already registered");
             }
@@ -290,7 +291,7 @@ impl Registration<'_> {
         let remote = ctx.get(REMOTE).map(|remote| Arc::downgrade(&remote));
         ctx.effect(move || {
             if let Some(remote) = remote.and_then(|remote| remote.upgrade()) {
-                remote.methods.lock().unwrap().remove(name);
+                remote.methods.lock().remove(name);
             }
         });
         Ok(())
@@ -301,7 +302,7 @@ impl Remote {
     /// 把登记过的这些方法对控制端放开。由登记它们的插件在登记之后调用，谁的方法谁决定；方法撤销时放开随之撤销，插件再启用时
     /// 重新登记、重新声明。有没登记过的名字时报错，一个也不放开。
     pub fn open_to_controllers(&self, names: &[&'static str]) -> anyhow::Result<()> {
-        let mut methods = self.methods.lock().unwrap();
+        let mut methods = self.methods.lock();
         if let Some(missing) = names.iter().find(|name| !methods.contains_key(*name)) {
             anyhow::bail!("remote method `{missing}` is not registered");
         }
@@ -321,7 +322,6 @@ impl Remote {
         let mut methods: Vec<MethodInfo> = self
             .methods
             .lock()
-            .unwrap()
             .iter()
             .filter(|(_, registered)| registered.for_controllers)
             .map(|(name, registered)| MethodInfo {
@@ -334,7 +334,7 @@ impl Remote {
     }
 
     fn method(&self, name: &str) -> Option<Registered> {
-        self.methods.lock().unwrap().get(name).cloned()
+        self.methods.lock().get(name).cloned()
     }
 
     /// 查方法；还没登记、宿主又还在启动时，等启动完再查一次。
@@ -348,7 +348,7 @@ impl Remote {
     }
 
     pub fn method_count(&self) -> usize {
-        self.methods.lock().unwrap().len()
+        self.methods.lock().len()
     }
 }
 
@@ -402,7 +402,7 @@ pub async fn serve(
         };
         match message {
             Incoming::Cancel { cancel } => {
-                if let Some(handle) = running.lock().unwrap().remove(&cancel) {
+                if let Some(handle) = running.lock().remove(&cancel) {
                     handle.abort();
                 }
             }
@@ -411,16 +411,16 @@ pub async fn serve(
                 let done = running.clone();
                 let remote = remote.clone();
                 // 持锁起任务再登记：任务结束时摘除登记要等登记完成，不会先摘后登记留下残留
-                let mut tasks = running.lock().unwrap();
+                let mut tasks = running.lock();
                 let task = tokio::spawn(async move {
                     run(&remote, caller, id, &method, params, &send).await;
-                    done.lock().unwrap().remove(&id);
+                    done.lock().remove(&id);
                 });
                 tasks.insert(id, task.abort_handle());
             }
         }
     }
-    for (_, handle) in running.lock().unwrap().drain() {
+    for (_, handle) in running.lock().drain() {
         handle.abort();
     }
 }

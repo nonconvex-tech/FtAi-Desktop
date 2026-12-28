@@ -7,8 +7,8 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -50,6 +50,7 @@ use ftai_remote::{Remote, RemoteError};
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use futures::{FutureExt, StreamExt};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tokio::sync::watch;
@@ -1056,7 +1057,7 @@ impl Llm {
         id: &str,
         config: LlmCallConfig,
     ) -> Result<PreparedCallInfo, ApiError> {
-        let mut prepared = self.prepared.lock().unwrap();
+        let mut prepared = self.prepared.lock();
         let call = prepared
             .iter_mut()
             .find(|call| call.id == id && call.plugin == caller.plugin)
@@ -1084,7 +1085,7 @@ impl Llm {
         id: &str,
         request: &GenerateRequest,
     ) -> Result<Resolved, ApiError> {
-        let mut prepared = self.prepared.lock().unwrap();
+        let mut prepared = self.prepared.lock();
         let position = prepared
             .iter()
             .position(|call| call.id == id && call.plugin == caller.plugin)
@@ -1152,10 +1153,10 @@ impl LlmApi for Llm {
             self.generator
                 .routes
                 .register_adapter(&registration.scope, routes, adapter)?;
-        self.adapters.lock().unwrap().insert(token.clone(), handle);
+        self.adapters.lock().insert(token.clone(), handle);
         let adapters = self.adapters.clone();
         registration.scope.effect(move || {
-            adapters.lock().unwrap().remove(&token);
+            adapters.lock().remove(&token);
         });
         Ok(())
     }
@@ -1166,7 +1167,7 @@ impl LlmApi for Llm {
         token: String,
         routes: Vec<RouteDeclaration>,
     ) -> BoxFuture<'static, anyhow::Result<()>> {
-        let replaced = match self.adapters.lock().unwrap().get(&token) {
+        let replaced = match self.adapters.lock().get(&token) {
             Some(handle) => handle.replace(routes),
             None => Err(registration_disposed()),
         };
@@ -1213,13 +1214,10 @@ impl LlmApi for Llm {
             .generator
             .routes
             .register_directory(&registration.scope, entries)?;
-        self.directories
-            .lock()
-            .unwrap()
-            .insert(token.clone(), handle);
+        self.directories.lock().insert(token.clone(), handle);
         let directories = self.directories.clone();
         registration.scope.effect(move || {
-            directories.lock().unwrap().remove(&token);
+            directories.lock().remove(&token);
         });
         Ok(())
     }
@@ -1230,7 +1228,7 @@ impl LlmApi for Llm {
         token: String,
         entries: Vec<LlmConfigurableProvider>,
     ) -> BoxFuture<'static, anyhow::Result<()>> {
-        let replaced = match self.directories.lock().unwrap().get(&token) {
+        let replaced = match self.directories.lock().get(&token) {
             Some(handle) => handle.replace(entries),
             None => Err(registration_disposed()),
         };
@@ -1258,7 +1256,7 @@ impl LlmApi for Llm {
             .into());
         }
         {
-            let mut discoveries = self.discoveries.lock().unwrap();
+            let mut discoveries = self.discoveries.lock();
             if discoveries.contains_key(&settings_ns) {
                 return Err(ApiError::new(
                     "DUPLICATE_DISCOVERY",
@@ -1270,7 +1268,7 @@ impl LlmApi for Llm {
         }
         let discoveries = self.discoveries.clone();
         registration.scope.effect(move || {
-            discoveries.lock().unwrap().remove(&settings_ns);
+            discoveries.lock().remove(&settings_ns);
         });
         Ok(())
     }
@@ -1281,7 +1279,7 @@ impl LlmApi for Llm {
         settings_ns: String,
         request: LlmModelDiscoveryRequest,
     ) -> BoxFuture<'static, anyhow::Result<Vec<LlmDiscoveredModel>>> {
-        let discover = self.discoveries.lock().unwrap().get(&settings_ns).cloned();
+        let discover = self.discoveries.lock().get(&settings_ns).cloned();
         async move {
             let discover = discover.ok_or_else(|| {
                 ApiError::new(
@@ -1373,7 +1371,7 @@ impl LlmApi for Llm {
                 self.next_prepared.fetch_add(1, Ordering::Relaxed)
             );
             let model = model_info_of(&route);
-            let mut prepared = self.prepared.lock().unwrap();
+            let mut prepared = self.prepared.lock();
             if prepared.len() == MAX_PREPARED_CALLS {
                 prepared.pop_front();
             }
@@ -1703,7 +1701,7 @@ impl Mounts {
         stream: bool,
         args: &[Value],
     ) -> Result<(Callback, StreamCallback), RemoteError> {
-        let mounts = self.mounts.lock().unwrap();
+        let mounts = self.mounts.lock();
         let mount = mounts.get(namespace).ok_or_else(|| {
             RemoteError::new(
                 "unknown_namespace",
@@ -1741,7 +1739,7 @@ impl PluginRemoteApi for PluginRemote {
     ) -> anyhow::Result<()> {
         let id = self.inner.next.fetch_add(1, Ordering::Relaxed);
         {
-            let mut mounts = self.inner.mounts.lock().unwrap();
+            let mut mounts = self.inner.mounts.lock();
             if mounts.contains_key(&namespace) {
                 return Err(ApiError::new(
                     "already_mounted",
@@ -1764,7 +1762,7 @@ impl PluginRemoteApi for PluginRemote {
         let inner = Arc::downgrade(&self.inner);
         registration.scope.effect(move || {
             if let Some(inner) = inner.upgrade() {
-                let mut mounts = inner.mounts.lock().unwrap();
+                let mut mounts = inner.mounts.lock();
                 if mounts.get(&namespace).is_some_and(|mount| mount.id == id) {
                     mounts.remove(&namespace);
                     inner.publish(&mounts);

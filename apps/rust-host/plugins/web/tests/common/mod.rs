@@ -4,8 +4,9 @@
 #![allow(dead_code)]
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
+use parking_lot::Mutex;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
@@ -103,7 +104,7 @@ impl Server {
                     let Some(request) = read_request(&mut stream).await else {
                         return;
                     };
-                    seen.lock().unwrap().push(request.clone());
+                    seen.lock().push(request.clone());
                     let reply = handler(&request);
                     if reply.hang {
                         std::future::pending::<()>().await;
@@ -142,7 +143,6 @@ impl Server {
     pub fn targets(&self) -> Vec<String> {
         self.requests
             .lock()
-            .unwrap()
             .iter()
             .map(|request| request.target.clone())
             .collect()

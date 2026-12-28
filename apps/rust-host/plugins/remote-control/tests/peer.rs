@@ -4,8 +4,8 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 
 use ftai_agent::interactions::{Answer, Outcome};
 use ftai_agent::peer_capabilities::{LocalizedText, PeerCapabilities, PeerTool, PeerToolset};
@@ -37,6 +37,7 @@ use ftai_plugin_remote_control::service::Account;
 use ftai_plugin_remote_control::translate::Turn;
 use ftai_remote::RemoteError;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tokio::sync::{Semaphore, mpsc, watch};
 use tokio_util::sync::CancellationToken;
@@ -52,7 +53,7 @@ impl Account for User {
     fn connection(&self) -> Option<FtaiConnection> {
         Some(FtaiConnection {
             base_url: String::new(),
-            user_id: self.0.lock().unwrap().clone()?,
+            user_id: self.0.lock().clone()?,
             headers: Vec::new(),
         })
     }
@@ -278,7 +279,7 @@ impl Desktop for Machine {
     }
     fn watched_changed(&self) {}
     fn spawn(&self, task: BoxFuture<'static, ()>) {
-        self.tasks.lock().unwrap().push(tokio::spawn(task));
+        self.tasks.lock().push(tokio::spawn(task));
     }
 }
 
@@ -359,7 +360,7 @@ impl Host {
             })),
             move |envelope| {
                 if let ServerBody::ServerMessage { message } = &envelope.body
-                    && let Some(inbox) = outboxes.lock().unwrap().get(&envelope.client_id)
+                    && let Some(inbox) = outboxes.lock().get(&envelope.client_id)
                 {
                     let _ = inbox.send(Value::Object(message.clone()));
                 }
@@ -381,7 +382,7 @@ impl Host {
 
     fn wire(&self, client: &'static str) -> Wire {
         let (inbox, received) = mpsc::unbounded_channel();
-        self.inboxes.lock().unwrap().insert(client.into(), inbox);
+        self.inboxes.lock().insert(client.into(), inbox);
         Wire {
             hub: self.hub.clone(),
             client,
@@ -766,7 +767,7 @@ async fn a_controller_that_unpairs_and_disconnects_at_once_leaves_no_tools_behin
     wire.close();
     assert_eq!(host.names().len(), 2);
     host.saving.add_permits(1);
-    let tasks = std::mem::take(&mut *host.tasks.lock().unwrap());
+    let tasks = std::mem::take(&mut *host.tasks.lock());
     for task in tasks {
         task.await.unwrap();
     }
@@ -864,7 +865,7 @@ async fn calls_are_checked_against_the_account_the_host_key_and_the_share_every_
 
     // 换了账号：以上一个账号连着的不再作数
     let mut link = provider.connect("alice", SERVER, "key-1", true);
-    *controller.user.0.lock().unwrap() = Some("bob".into());
+    *controller.user.0.lock() = Some("bob".into());
     assert_eq!(refused(&mut link), unauthorized);
 }
 

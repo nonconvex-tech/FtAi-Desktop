@@ -8,7 +8,7 @@ pub mod oauth;
 mod server;
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Bytes;
@@ -26,6 +26,7 @@ use ftai_plugin_credentials_keyring::{CREDENTIALS, CredentialProvider};
 use ftai_plugin_mcp::{FTAI_MCP, FtaiMcp};
 use ftai_remote::{REMOTE, Remote, serve_connection};
 use ftai_session::{Event, Header, SessionStore, now_millis};
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -130,16 +131,15 @@ pub struct HttpFixture {
 impl HttpFixture {
     /// 收到的每个 POST 的请求头。
     pub fn headers(&self) -> Vec<HeaderMap> {
-        self.state.headers.lock().unwrap().clone()
+        self.state.headers.lock().clone()
     }
 
-    fn sessions(&self) -> std::sync::MutexGuard<'_, Sessions> {
+    fn sessions(&self) -> parking_lot::MutexGuard<'_, Sessions> {
         self.state
             .sessions
             .as_ref()
             .expect("not a session fixture")
             .lock()
-            .unwrap()
     }
 
     pub fn counts(&self) -> SessionCounts {
@@ -159,7 +159,7 @@ impl HttpFixture {
 const SESSION_HEADER: &str = "mcp-session-id";
 
 async fn post(State(state): State<Arc<HttpState>>, headers: HeaderMap, body: Bytes) -> Response {
-    state.headers.lock().unwrap().push(headers.clone());
+    state.headers.lock().push(headers.clone());
     if let Some(token) = &state.token {
         let expected = format!("Bearer {token}");
         if headers
@@ -179,7 +179,7 @@ async fn post(State(state): State<Arc<HttpState>>, headers: HeaderMap, body: Byt
     };
     let mut opened = None;
     if let Some(sessions) = &state.sessions {
-        let mut sessions = sessions.lock().unwrap();
+        let mut sessions = sessions.lock();
         let method = message["method"].as_str();
         match headers
             .get(SESSION_HEADER)
@@ -204,7 +204,7 @@ async fn post(State(state): State<Arc<HttpState>>, headers: HeaderMap, body: Byt
             sessions.counts.executed += 1;
         }
     }
-    let action = state.fixture.lock().unwrap().handle(&message);
+    let action = state.fixture.lock().handle(&message);
     let messages = match action {
         Action::Send(messages) => messages,
         Action::Delay(ms, messages) => {

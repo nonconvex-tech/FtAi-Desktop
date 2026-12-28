@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 ftai-atomic-write = { path = "../atomic-write" }
+parking_lot.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
 

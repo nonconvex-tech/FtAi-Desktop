@@ -16,6 +16,7 @@ ftai-plugin-ftai-account = { path = "../ftai-account" }
 futures.workspace = true
 # 审计的时间（同 JS 的 Date#toISOString）
 jiff = "0.2"
+parking_lot.workspace = true
 # 送审前去密钥（旧版 Guardian 的 redaction.rs 的规则）
 regex = "1"
 serde.workspace = true

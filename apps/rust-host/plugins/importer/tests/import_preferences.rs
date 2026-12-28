@@ -108,11 +108,11 @@ async fn disabled_features_turn_off_their_plugins() {
             json!(["feature:terminal", { "status": "skipped", "reason": "plugin-unavailable" }]),
         ]
     );
-    assert_eq!(*plugins.disabled.lock().unwrap(), ["@ftai/plugin-feedback"]);
+    assert_eq!(*plugins.disabled.lock(), ["@ftai/plugin-feedback"]);
 
     // 做完记台账：用户之后在新版里重新打开的不会再被关掉
     run_round(&[prefs.step(Some(plugins.clone()))], &prefs.ledger).await;
-    assert_eq!(plugins.disabled.lock().unwrap().len(), 1);
+    assert_eq!(plugins.disabled.lock().len(), 1);
 }
 
 #[tokio::test]
@@ -127,7 +127,7 @@ async fn remote_control_preferences_are_not_imported() {
     let round = run_round(&[prefs.step(Some(plugins.clone()))], &prefs.ledger).await;
     assert_eq!(round.failures, Vec::<String>::new());
     assert_eq!(round.outcomes(), Vec::<Value>::new());
-    assert!(plugins.disabled.lock().unwrap().is_empty());
+    assert!(plugins.disabled.lock().is_empty());
 }
 
 #[tokio::test]
@@ -145,7 +145,7 @@ async fn features_wait_for_the_plugin_manager() {
     let plugins = plugins(&["@ftai/plugin-terminal-controller"]);
     run_round(&[prefs.step(Some(plugins.clone()))], &prefs.ledger).await;
     assert_eq!(
-        *plugins.disabled.lock().unwrap(),
+        *plugins.disabled.lock(),
         ["@ftai/plugin-terminal-controller"]
     );
 }
@@ -340,7 +340,7 @@ async fn local_projects_become_workspaces_oldest_first() {
             Some("远程")
         ]
     );
-    let created = host.workspaces.created.lock().unwrap().clone();
+    let created = host.workspaces.created.lock().clone();
     assert_eq!(
         created,
         [
@@ -358,5 +358,5 @@ async fn local_projects_become_workspaces_oldest_first() {
     std::fs::create_dir_all(root.path().join("gone")).unwrap();
     let round = run_round(&[project_step(legacy, host.workspaces.clone())], &ledger).await;
     assert_eq!(round.done(), 4);
-    assert_eq!(host.workspaces.created.lock().unwrap().len(), 4);
+    assert_eq!(host.workspaces.created.lock().len(), 4);
 }

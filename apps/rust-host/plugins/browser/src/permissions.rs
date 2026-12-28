@@ -10,9 +10,10 @@
 //! 类型由它们生成（tests/typescript.rs）。
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::oneshot;
@@ -281,7 +282,7 @@ impl BrowserPermissions {
             let (resolve, receiver) = oneshot::channel();
             // 合并必须同步登记：同一时刻连发的几个请求不能各自先去读名单、再各出一张卡
             let created = {
-                let mut state = this.state.lock().unwrap();
+                let mut state = this.state.lock();
                 let waiter = Waiter {
                     call: call.clone(),
                     ask: ask.clone(),
@@ -332,13 +333,13 @@ impl BrowserPermissions {
 
     /// 一轮结束：这一轮的通过与拒绝记忆随之作废。
     pub fn end_turn(&self, session_id: &str) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         state.review_approvals.forget(session_id);
         state.turn_denials.forget(session_id);
     }
 
     fn cancelled(&self, group: &GroupRef) -> bool {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         state
             .groups
             .get(&group.key)
@@ -348,7 +349,7 @@ impl BrowserPermissions {
     /// 结算整组：所有等待者拿到同一个结果。
     fn settle(&self, group: &GroupRef, result: PermissionResult) {
         let waiters = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             match state.groups.get(&group.key) {
                 Some(current) if current.id == group.id => {
                     let mut current = state.groups.remove(&group.key).expect("present");
@@ -380,12 +381,11 @@ impl BrowserPermissions {
             return Ok(());
         }
         // 放在两份授权名单之后：之后别处写下的授权（别的对话选了「总是允许」）仍然优先
-        let denied = self.state.lock().unwrap().turn_denials.recall(
-            &group.session,
-            group.turn,
-            kind,
-            origin,
-        );
+        let denied =
+            self.state
+                .lock()
+                .turn_denials
+                .recall(&group.session, group.turn, kind, origin);
         if let Some(denied) = denied {
             self.settle(group, denied);
             return Ok(());
@@ -404,7 +404,7 @@ impl BrowserPermissions {
     }
 
     async fn review_group(&self, group: &GroupRef) {
-        let approved = self.state.lock().unwrap().review_approvals.recall(
+        let approved = self.state.lock().review_approvals.recall(
             &group.session,
             group.turn,
             group.kind,
@@ -424,7 +424,7 @@ impl BrowserPermissions {
             return;
         }
         {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             let memory = if outcome == PermissionResult::Allowed {
                 &mut state.review_approvals
             } else {
@@ -455,7 +455,7 @@ impl BrowserPermissions {
                 return Ok(());
             }
             CardAnswer::Decline => {
-                self.state.lock().unwrap().turn_denials.remember(
+                self.state.lock().turn_denials.remember(
                     &group.session,
                     group.turn,
                     group.kind,
@@ -481,7 +481,7 @@ impl BrowserPermissions {
             BrowserPermissionGrant::Once => {
                 // 允许一次：只放行发起这张卡的那一个，其余等待者各自重新判定（再出一张卡）
                 let waiters = {
-                    let mut state = self.state.lock().unwrap();
+                    let mut state = self.state.lock();
                     match state.groups.get(&group.key) {
                         Some(current) if current.id == group.id => {
                             state.groups.remove(&group.key).expect("present").waiters

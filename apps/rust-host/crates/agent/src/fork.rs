@@ -32,7 +32,7 @@ pub async fn create_with_settings(
         .session(source_id)?
         .ok_or_else(|| anyhow::anyhow!("missing session {source_id}"))?;
     let settings = {
-        let state = source.state.lock().unwrap();
+        let state = source.state.lock();
         // 只取每类最后一次选择；不重新选默认模型，也不复制曾经的工作目录或权限变化通知。
         [
             "working-directory/change",

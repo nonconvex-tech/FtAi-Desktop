@@ -9,11 +9,10 @@
 //!   插件不再按它连接。改配对方式时照样写上 `enabled: false`，只为装回以前的版本（0.14.7～0.14.10 要求这一项必填）时文件
 //!   还读得出：那时远程控制是关着的，用户在旧版里再打开即可。
 
-use std::path::Path;
-use std::sync::Mutex;
-
 use ftai_storage::{Domain, DomainSpec};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 use ts_rs::TS;
 
 pub const PAIRING_DOMAIN: DomainSpec = DomainSpec {
@@ -65,12 +64,12 @@ impl PairingStore {
     }
 
     pub fn get(&self) -> PairingMode {
-        *self.current.lock().unwrap()
+        *self.current.lock()
     }
 
     /// 改并落盘，返回改之前的；写失败时不变，错误交回调用方。以前的本机开关升级时已经读过，这里写成 false，只给降级用。
     pub fn set(&self, next: PairingMode) -> anyhow::Result<PairingMode> {
-        let mut current = self.current.lock().unwrap();
+        let mut current = self.current.lock();
         self.domain.set_global(&Some(Stored {
             pairing: next,
             enabled: Some(false),

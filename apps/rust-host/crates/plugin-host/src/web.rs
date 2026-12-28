@@ -12,9 +12,10 @@
 //! 存取见 crate::trust），给经隧道收 webhook 之类要从外部访问的插件。
 
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ftai_framework::ServiceKey;
+use parking_lot::Mutex;
 
 /// 插件进程里那台 `node:http` 的地址与暗号。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -155,14 +156,13 @@ impl PluginWeb {
             || self
                 .trusted
                 .lock()
-                .unwrap()
                 .iter()
                 .any(|pattern| pattern.matches(host, port))
     }
 
     /// 换上用户配置的可信 Host。
     pub fn set_trusted(&self, trusted: Vec<HostPattern>) {
-        *self.trusted.lock().unwrap() = trusted;
+        *self.trusted.lock() = trusted;
     }
 
     /// 对外的端口（宿主协议的端口）。
@@ -172,12 +172,12 @@ impl PluginWeb {
 
     /// 当前插件进程的去处；进程不在或还没开始监听时为 None。
     pub fn upstream(&self) -> Option<Upstream> {
-        self.upstream.lock().unwrap().clone()
+        self.upstream.lock().clone()
     }
 
     /// 由插件进程的监管者在 `web.listening` 时设置、进程退出时清空。
     pub fn set(&self, upstream: Option<Upstream>) {
-        *self.upstream.lock().unwrap() = upstream;
+        *self.upstream.lock() = upstream;
     }
 }
 

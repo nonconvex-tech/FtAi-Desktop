@@ -19,6 +19,7 @@ futures.workspace = true
 getrandom = "0.3"
 # 设置之外改了 profile 补丁时重读（同 files 插件的版本）
 notify = "=9.0.0-rc.6"
+parking_lot.workspace = true
 reqwest = { version = "0.12", default-features = false, features = ["stream"] }
 serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }

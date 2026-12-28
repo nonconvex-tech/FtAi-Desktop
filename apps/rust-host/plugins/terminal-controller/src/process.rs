@@ -6,12 +6,13 @@
 //! 同 0.12 在 Windows 上的结论，不自动回收）。
 
 use std::io::{Read, Write};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use tokio::sync::{mpsc, oneshot};
 
@@ -289,8 +290,8 @@ fn spawn_pty(spec: SpawnSpec) -> Result<ProcessHandle, String> {
 impl PtyState {
     /// 幂等地释放伪终端写入端与主端；锁外 drop，避免 Windows `ClosePseudoConsole` 阻塞持锁。
     fn close_pty(&self) {
-        let writer = self.writer.lock().unwrap().take();
-        let master = self.master.lock().unwrap().take();
+        let writer = self.writer.lock().take();
+        let master = self.master.lock().take();
         drop(writer);
         drop(master);
     }
@@ -342,7 +343,6 @@ impl PtyState {
             self.pid,
             self.master
                 .lock()
-                .unwrap()
                 .as_ref()
                 .and_then(|master| master.process_group_leader()),
         ) else {
@@ -373,7 +373,7 @@ impl ProcessControl for PtyControl {
     fn write(&self, data: String) -> BoxFuture<'static, Result<(), String>> {
         self.state.revision.fetch_add(1, Ordering::SeqCst);
         let result = {
-            let mut writer = self.state.writer.lock().unwrap();
+            let mut writer = self.state.writer.lock();
             match writer.as_mut() {
                 Some(writer) => writer
                     .write_all(data.as_bytes())
@@ -387,7 +387,7 @@ impl ProcessControl for PtyControl {
 
     fn resize(&self, cols: u16, rows: u16) -> BoxFuture<'static, Result<(), String>> {
         let result = {
-            let master = self.state.master.lock().unwrap();
+            let master = self.state.master.lock();
             match master.as_ref() {
                 Some(master) => master
                     .resize(PtySize {
@@ -430,7 +430,7 @@ impl ProcessControl for PtyControl {
                         .status();
                 }
             }
-            let _ = state.killer.lock().unwrap().kill();
+            let _ = state.killer.lock().kill();
             if state.wait_exit().await {
                 state.close_pty_async().await;
                 Ok(())

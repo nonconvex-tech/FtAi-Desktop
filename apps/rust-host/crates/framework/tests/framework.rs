@@ -1,12 +1,13 @@
 //! 插件框架的行为：作用域与 effect、服务与依赖等待、事件的几种分发与顺序、插件的启用与停用。
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ftai_framework::{
     App, Context, Event, HookError, PluginSpec, PluginStatus, ServiceKey, Waterfall,
 };
+use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -61,15 +62,15 @@ async fn effects_run_in_reverse_order_and_once() {
     let log = Arc::new(Mutex::new(Vec::new()));
     for index in 0..3 {
         let log = log.clone();
-        ctx.effect(move || log.lock().unwrap().push(index));
+        ctx.effect(move || log.lock().push(index));
     }
     ctx.dispose();
     ctx.dispose();
-    assert_eq!(*log.lock().unwrap(), vec![2, 1, 0]);
+    assert_eq!(*log.lock(), vec![2, 1, 0]);
     // 撤销后的注册立即释放，不会挂上去
     let log2 = log.clone();
-    ctx.effect(move || log2.lock().unwrap().push(9));
-    assert_eq!(*log.lock().unwrap(), vec![2, 1, 0, 9]);
+    ctx.effect(move || log2.lock().push(9));
+    assert_eq!(*log.lock(), vec![2, 1, 0, 9]);
 }
 
 #[tokio::test]
@@ -92,13 +93,13 @@ async fn disposing_parent_disposes_children_first() {
     let parent = app.context().child("parent");
     let log = Arc::new(Mutex::new(Vec::new()));
     let l = log.clone();
-    parent.effect(move || l.lock().unwrap().push("parent"));
+    parent.effect(move || l.lock().push("parent"));
     let child = parent.child("child");
     let l = log.clone();
-    child.effect(move || l.lock().unwrap().push("child"));
+    child.effect(move || l.lock().push("child"));
     parent.dispose();
     // 子作用域登记在父作用域的 effect 之后，逆序撤销时先撤销
-    assert_eq!(*log.lock().unwrap(), vec!["child", "parent"]);
+    assert_eq!(*log.lock(), vec!["child", "parent"]);
     assert!(!child.is_active());
 }
 
@@ -228,7 +229,7 @@ fn recorder(ctx: &Context, log: &Arc<Mutex<Vec<String>>>, label: &'static str, p
     let log = log.clone();
     let handler = move |value: u32| {
         let log = log.clone();
-        async move { log.lock().unwrap().push(format!("{label}:{value}")) }
+        async move { log.lock().push(format!("{label}:{value}")) }
     };
     if prepend {
         ctx.on_prepend::<Ping, _, _>(handler)
@@ -247,10 +248,10 @@ async fn emit_runs_listeners_in_order_with_prepend() {
     recorder(&ctx, &log, "p1", true);
     recorder(&ctx, &log, "p2", true);
     app.context().emit::<Ping>(7).await;
-    assert_eq!(*log.lock().unwrap(), vec!["p2:7", "p1:7", "a:7", "b:7"]);
+    assert_eq!(*log.lock(), vec!["p2:7", "p1:7", "a:7", "b:7"]);
     ctx.dispose();
     app.context().emit::<Ping>(8).await;
-    assert_eq!(log.lock().unwrap().len(), 4);
+    assert_eq!(log.lock().len(), 4);
     assert_eq!(app.context().census().listeners, 0);
 }
 
@@ -287,7 +288,7 @@ async fn serial_stops_at_the_first_failure() {
     for (name, fails_on) in [("first", None), ("second", Some(2)), ("third", Some(3))] {
         let trail = trail.clone();
         ctx.on::<Check, _, _>(move |n: u32| {
-            trail.lock().unwrap().push(name);
+            trail.lock().push(name);
             async move {
                 match fails_on {
                     Some(on) if n >= on => Err(format!("{name} refused {n}")),
@@ -300,10 +301,10 @@ async fn serial_stops_at_the_first_failure() {
         ctx.serial::<Check, String>(2).await,
         Err("second refused 2".to_owned())
     );
-    assert_eq!(*trail.lock().unwrap(), ["first", "second"]);
-    trail.lock().unwrap().clear();
+    assert_eq!(*trail.lock(), ["first", "second"]);
+    trail.lock().clear();
     assert_eq!(ctx.serial::<Check, String>(1).await, Ok(()));
-    assert_eq!(*trail.lock().unwrap(), ["first", "second", "third"]);
+    assert_eq!(*trail.lock(), ["first", "second", "third"]);
 }
 
 /// 并行的通知：全部监听者一起跑，一个失败不影响别的，交回全部错误。
@@ -501,7 +502,7 @@ async fn all_settled_waits_for_every_apply_including_the_ones_it_unblocks() {
     let (release, released) = tokio::sync::oneshot::channel::<()>();
     let released = Arc::new(Mutex::new(Some(released)));
     app.register(PluginSpec::new("slow", move |ctx: Context, _: ()| {
-        let released = released.lock().unwrap().take();
+        let released = released.lock().take();
         async move {
             released.unwrap().await?;
             ctx.provide(LABEL, Arc::new("slow".to_owned()))?;
@@ -555,7 +556,7 @@ async fn settled_waits_for_a_refresh_queued_on_another_thread() {
         let gate = gate.clone();
         async move {
             ctx.inject(&[GATE.name()], move |_| {
-                let gate = gate.lock().unwrap();
+                let gate = gate.lock();
                 gate.0.send(()).unwrap();
                 gate.1.recv().unwrap();
             });

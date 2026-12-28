@@ -1,6 +1,6 @@
 //! 搜索：provider 的结果映射、条数上限与截断（由 0.12 的 `provider.test.ts` 翻译）。
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ftai_plugin_ftai_account::ftai_api::WebSearchHit;
 use ftai_plugin_web_search::search::{
@@ -8,6 +8,7 @@ use ftai_plugin_web_search::search::{
 };
 use ftai_remote::RemoteError;
 use futures::FutureExt;
+use parking_lot::Mutex;
 
 fn hit(title: &str, site_name: &str, url: &str, content: &str) -> WebSearchHit {
     WebSearchHit {
@@ -35,7 +36,7 @@ fn recording(
     let seen = calls.clone();
     let answer = Arc::new(answer);
     let search_once: SearchOnce = Arc::new(move |query: String, limit| {
-        seen.lock().unwrap().push((query.clone(), limit));
+        seen.lock().push((query.clone(), limit));
         let answer = answer.clone();
         async move { answer(&query) }.boxed()
     });
@@ -73,7 +74,7 @@ async fn limits_are_clamped_to_1_through_10_and_omitted_when_not_given() {
     search(&search_once, "q", Some(0)).await.unwrap();
     search(&search_once, "q", None).await.unwrap();
     assert_eq!(
-        *calls.lock().unwrap(),
+        *calls.lock(),
         [
             ("q".into(), Some(10)),
             ("q".into(), Some(1)),

@@ -687,13 +687,13 @@ fn register(ctx: &Context, engine: Arc<Engine>) -> anyhow::Result<()> {
         let empty = matches!(engine.session(&id), Ok(None)).then_some(Value::Null);
         futures::stream::iter(empty.map(Ok::<_, RemoteError>)).chain(
             futures::stream::once(created(engine, id)).flat_map(|session| {
-                let current = crate::todo::todos(&session.state.lock().unwrap().events);
+                let current = crate::todo::todos(&session.state.lock().events);
                 let changes =
                     receiver_stream(session.follow(session.last_seq())).filter_map(move |item| {
                         let changed = matches!(&item, FollowItem::Event { event }
                             if event["type"] == "todo/write" || event["type"] == "turn/start");
-                        let todos = changed
-                            .then(|| crate::todo::todos(&session.state.lock().unwrap().events));
+                        let todos =
+                            changed.then(|| crate::todo::todos(&session.state.lock().events));
                         futures::future::ready(todos.map(Ok))
                     });
                 futures::stream::once(futures::future::ready(Ok(current))).chain(changes)

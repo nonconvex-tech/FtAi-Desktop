@@ -839,7 +839,7 @@ fn chunks(
             }
             Some(Err(error)) => {
                 if let Some(errors) = &errors {
-                    *errors.lock().unwrap() = Some(error.clone());
+                    *errors.lock() = Some(error.clone());
                 }
                 chunks.failed(error, &mut out);
                 None

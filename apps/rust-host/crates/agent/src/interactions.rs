@@ -4,9 +4,9 @@
 //! Attended，见 ftai_ext::presence）同样按没人应答：还在等的收尾，之后的不推给界面（[`Interactions::set_attended`]）。
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use parking_lot::Mutex;
 use serde::Serialize;
 use tokio::sync::{mpsc, oneshot};
 
@@ -101,14 +101,7 @@ struct Withdraw<'a> {
 
 impl Drop for Withdraw<'_> {
     fn drop(&mut self) {
-        if self
-            .interactions
-            .pending
-            .lock()
-            .unwrap()
-            .remove(&self.id)
-            .is_some()
-        {
+        if self.interactions.pending.lock().remove(&self.id).is_some() {
             self.interactions.broadcast(InteractionItem::Resolved {
                 id: self.id.clone(),
             });
@@ -120,10 +113,10 @@ impl Interactions {
     /// 订阅请求：先给出正在等待的，再给出之后的。
     pub fn watch(&self) -> mpsc::UnboundedReceiver<InteractionItem> {
         let (sender, receiver) = mpsc::unbounded_channel();
-        for pending in self.pending.lock().unwrap().values() {
+        for pending in self.pending.lock().values() {
             let _ = sender.send(pending.request.clone());
         }
-        self.watchers.lock().unwrap().push(sender);
+        self.watchers.lock().push(sender);
         receiver
     }
 
@@ -131,7 +124,6 @@ impl Interactions {
     pub fn pending_for_session(&self, session_id: &str) -> Vec<InteractionItem> {
         self.pending
             .lock()
-            .unwrap()
             .values()
             .filter_map(|pending| match &pending.request {
                 InteractionItem::Approval { session_id: s, .. }
@@ -147,11 +139,11 @@ impl Interactions {
 
     /// 此刻所有会话正在等待用户答复的审批与提问总数（供桌面端空闲自动更新判定）。
     pub fn pending_count(&self) -> usize {
-        self.pending.lock().unwrap().len()
+        self.pending.lock().len()
     }
 
     fn broadcast(&self, item: InteractionItem) -> bool {
-        let mut watchers = self.watchers.lock().unwrap();
+        let mut watchers = self.watchers.lock();
         watchers.retain(|watcher| !watcher.is_closed());
         for watcher in watchers.iter() {
             let _ = watcher.send(item.clone());
@@ -172,7 +164,7 @@ impl Interactions {
         let (sender, answered) = oneshot::channel();
         {
             // 与 set_attended 在同一把锁下核对：客户端刚走时，渲染进程的连接可能还没断，请求推给它就没人答了
-            let mut pending = self.pending.lock().unwrap();
+            let mut pending = self.pending.lock();
             if self.unattended.load(Ordering::SeqCst) {
                 return None;
             }
@@ -198,7 +190,7 @@ impl Interactions {
 
     /// 记下想代答、但没有授权的插件（插件宿主合并 `approval/request` 的结论时调用）：这次调用弹卡时写明它建议批准。
     pub fn suggest(&self, session_id: &str, call_id: &str, plugin: &str) {
-        self.suggestions.lock().unwrap().insert(
+        self.suggestions.lock().insert(
             (session_id.to_owned(), call_id.to_owned()),
             plugin.to_owned(),
         );
@@ -207,7 +199,6 @@ impl Interactions {
     pub(crate) fn forget_suggestion(&self, session_id: &str, call_id: &str) {
         self.suggestions
             .lock()
-            .unwrap()
             .remove(&(session_id.to_owned(), call_id.to_owned()));
     }
 
@@ -217,7 +208,6 @@ impl Interactions {
             let call_id = request.call_id.as_deref()?;
             self.suggestions
                 .lock()
-                .unwrap()
                 .remove(&(request.session_id.clone(), call_id.to_owned()))
         });
         let request = |id| InteractionItem::Approval {
@@ -277,7 +267,7 @@ impl Interactions {
     /// 清理某个会话仍挂起的审批与提问请求（会话永久删除时回收独立提问等未被轮次取消带走的交互）。
     pub(crate) fn clear_session(&self, session_id: &str) {
         let removed: Vec<(String, Pending)> = {
-            let mut pending = self.pending.lock().unwrap();
+            let mut pending = self.pending.lock();
             let ids: Vec<String> = pending
                 .iter()
                 .filter_map(|(id, entry)| match &entry.request {
@@ -333,22 +323,21 @@ impl Interactions {
         call_id: &str,
         answers: Vec<Answer>,
     ) -> Result<bool, String> {
-        let found =
-            self.pending
-                .lock()
-                .unwrap()
-                .iter()
-                .find_map(|(id, entry)| match &entry.request {
-                    InteractionItem::Question {
-                        session_id: session,
-                        call_id: call,
-                        questions,
-                        ..
-                    } if session == session_id && call == call_id => {
-                        Some((id.clone(), questions.clone()))
-                    }
-                    _ => None,
-                });
+        let found = self
+            .pending
+            .lock()
+            .iter()
+            .find_map(|(id, entry)| match &entry.request {
+                InteractionItem::Question {
+                    session_id: session,
+                    call_id: call,
+                    questions,
+                    ..
+                } if session == session_id && call == call_id => {
+                    Some((id.clone(), questions.clone()))
+                }
+                _ => None,
+            });
         let Some((id, questions)) = found else {
             return Ok(false);
         };
@@ -372,7 +361,7 @@ impl Interactions {
     /// 卡片；之后的请求也不再推给界面，即使渲染进程的连接还没断开。有客户端连上后照常看此刻有没有界面在订阅。
     pub fn set_attended(&self, attended: bool) {
         let released: Vec<(String, Reply)> = {
-            let mut pending = self.pending.lock().unwrap();
+            let mut pending = self.pending.lock();
             self.unattended.store(!attended, Ordering::SeqCst);
             if attended {
                 return;
@@ -399,7 +388,7 @@ impl Interactions {
     /// 一处答了（如手机），别处（桌面）的卡片也要撤；等待的一方恰好同时被丢掉、结论没交出去时同样撤，挂起表里已经没有它了。
     fn take(&self, id: &str, fits: fn(&Reply) -> bool) -> Option<Reply> {
         let reply = {
-            let mut pending = self.pending.lock().unwrap();
+            let mut pending = self.pending.lock();
             if !pending.get(id).is_some_and(|entry| fits(&entry.reply)) {
                 return None;
             }

@@ -293,7 +293,7 @@ impl Explicit {
         };
         let events = session
             .as_ref()
-            .map(|session| session.state.lock().unwrap().events.clone())
+            .map(|session| session.state.lock().events.clone())
             .unwrap_or_default();
         let id = agent.unwrap_or(NO_AGENT);
         let toolset = engine.registry.toolset(id);

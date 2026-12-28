@@ -4,7 +4,7 @@
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use ftai_agent::engine::Engine;
@@ -17,6 +17,7 @@ use ftai_remote::{REMOTE, Remote, RemoteError};
 use ftai_session::SessionStore;
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 /// 只有 Agent 核心的宿主：这里不跑轮次，不要模型路由。
@@ -123,7 +124,7 @@ fn listen(
     ctx.on::<AgentCreatedPoint, _, _>(move |input: AgentCreated| {
         let engine = reading.upgrade().unwrap();
         let read = engine.read_session(&input.agent.id).unwrap();
-        record.lock().unwrap().push(Seen {
+        record.lock().push(Seen {
             id: input.agent.id.clone(),
             source: input.source,
             on_disk: store.find(&input.agent.id).is_some(),
@@ -168,7 +169,7 @@ async fn a_refused_new_session_is_not_created() {
         events: 0,
         inherited: 0,
     };
-    assert_eq!(*seen.lock().unwrap(), [expected.clone()]);
+    assert_eq!(*seen.lock(), [expected.clone()]);
     assert!(engine.live(id).is_none());
     assert!(!engine.catalog().iter().any(|row| row.id == id));
     assert!(SessionStore::new(home.path()).find(id).is_none());
@@ -188,7 +189,7 @@ async fn a_refused_new_session_is_not_created() {
     assert!(SessionStore::new(home.path()).find(id).is_none());
     let again = engine.create(id, None).await.unwrap();
     assert!(Arc::ptr_eq(&again, &created));
-    assert_eq!(*seen.lock().unwrap(), [expected.clone(), expected]);
+    assert_eq!(*seen.lock(), [expected.clone(), expected]);
 }
 
 /// 发送新会话的第一条消息：被拒绝时输入没有排进队列，错误原样交回。
@@ -207,7 +208,7 @@ async fn a_refused_first_message_is_handed_back() {
     .await
     .unwrap_err();
     assert_eq!(refused["code"], "team_inbox_pending");
-    assert_eq!(seen.lock().unwrap().len(), 1);
+    assert_eq!(seen.lock().len(), 1);
     assert!(engine.live("session-new").is_none());
     assert!(SessionStore::new(home.path()).find("session-new").is_none());
 }

@@ -1,8 +1,8 @@
 //! 模糊搜索（由 0.12 的 `search-indexes.test.ts`、`search.test.ts` 翻译）：索引缓存的策略用假索引；搜索行为用真实的遍历与匹配。
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ftai_plugin_files::Hit;
@@ -10,6 +10,7 @@ use ftai_plugin_files::search::{
     IDLE_CLOSE, MAX_INDEXES, SearchIndex, SearchIndexes, search_files,
 };
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde_json::json;
 
 /// 假索引：每个根各回一条，命中路径就是查询，验证下标换回根路径。
@@ -23,7 +24,7 @@ struct FakeIndex {
 
 impl SearchIndex for FakeIndex {
     fn search(&self, query: String, _limit: usize) -> BoxFuture<'static, Result<Vec<Hit>, String>> {
-        let result = match self.failure.lock().unwrap().clone() {
+        let result = match self.failure.lock().clone() {
             Some(failure) => Err(failure),
             None => Ok((0..self.roots.len() as u32)
                 .map(|root| Hit {
@@ -47,7 +48,7 @@ impl SearchIndex for FakeIndex {
     }
 
     fn watch_error(&self) -> Option<String> {
-        self.watch_error.lock().unwrap().clone()
+        self.watch_error.lock().clone()
     }
 }
 
@@ -71,11 +72,11 @@ fn fixture() -> Fixture {
                 watch_error: Mutex::new(None),
                 failure: Mutex::new(None),
             });
-            made.lock().unwrap().push(index.clone());
+            made.lock().push(index.clone());
             index
         }),
-        Box::new(move || *clock.lock().unwrap()),
-        Box::new(move |message| warned.lock().unwrap().push(message)),
+        Box::new(move || *clock.lock()),
+        Box::new(move |message| warned.lock().push(message)),
     );
     Fixture {
         indexes,
@@ -104,7 +105,7 @@ mod cache {
             .search(&roots(&["/a", "/b", "/a"]), "q", 50)
             .await
             .unwrap();
-        let created = fixture.created.lock().unwrap();
+        let created = fixture.created.lock();
         assert_eq!(created.len(), 1);
         assert_eq!(created[0].roots, ["/a", "/b"]);
         assert_eq!(
@@ -140,7 +141,7 @@ mod cache {
                 .map(|index| index.roots.clone())
                 .collect()
         };
-        assert_eq!(closed(&fixture.created.lock().unwrap()), [roots(&["/2"])]);
+        assert_eq!(closed(&fixture.created.lock()), [roots(&["/2"])]);
         assert_eq!(MAX_INDEXES, 4);
         // 被关掉的再查时重建
         fixture
@@ -148,7 +149,7 @@ mod cache {
             .search(&roots(&["/2"]), "q", 50)
             .await
             .unwrap();
-        let created = fixture.created.lock().unwrap();
+        let created = fixture.created.lock();
         assert_eq!(created.len(), 6);
         assert!(
             created
@@ -164,7 +165,7 @@ mod cache {
     async fn idle_indexes_close_after_ten_minutes_and_each_use_restarts_the_clock() {
         let fixture = fixture();
         let advance = |by: Duration| {
-            let mut now = fixture.now.lock().unwrap();
+            let mut now = fixture.now.lock();
             *now += by;
         };
         fixture
@@ -180,24 +181,16 @@ mod cache {
             .unwrap();
         advance(IDLE_CLOSE - Duration::from_millis(1));
         fixture.indexes.close_idle();
-        assert!(
-            !fixture.created.lock().unwrap()[0]
-                .closed
-                .load(Ordering::SeqCst)
-        );
+        assert!(!fixture.created.lock()[0].closed.load(Ordering::SeqCst));
         advance(Duration::from_millis(1));
         fixture.indexes.close_idle();
-        assert!(
-            fixture.created.lock().unwrap()[0]
-                .closed
-                .load(Ordering::SeqCst)
-        );
+        assert!(fixture.created.lock()[0].closed.load(Ordering::SeqCst));
         fixture
             .indexes
             .search(&roots(&["/a"]), "q", 50)
             .await
             .unwrap();
-        assert_eq!(fixture.created.lock().unwrap().len(), 2);
+        assert_eq!(fixture.created.lock().len(), 2);
     }
 
     #[tokio::test]
@@ -218,7 +211,6 @@ mod cache {
             fixture
                 .created
                 .lock()
-                .unwrap()
                 .iter()
                 .all(|index| index.closed.load(Ordering::SeqCst))
         );
@@ -230,7 +222,7 @@ mod cache {
                 .unwrap()
                 .is_empty()
         );
-        assert_eq!(fixture.created.lock().unwrap().len(), 2);
+        assert_eq!(fixture.created.lock().len(), 2);
     }
 
     #[tokio::test]
@@ -241,25 +233,20 @@ mod cache {
             .search(&roots(&["/a"]), "q", 50)
             .await
             .unwrap();
-        *fixture.created.lock().unwrap()[0].failure.lock().unwrap() =
-            Some("file index build failed: boom".into());
+        *fixture.created.lock()[0].failure.lock() = Some("file index build failed: boom".into());
         let error = fixture
             .indexes
             .search(&roots(&["/a"]), "q", 50)
             .await
             .unwrap_err();
         assert!(error.contains("boom"));
-        assert!(
-            fixture.created.lock().unwrap()[0]
-                .closed
-                .load(Ordering::SeqCst)
-        );
+        assert!(fixture.created.lock()[0].closed.load(Ordering::SeqCst));
         fixture
             .indexes
             .search(&roots(&["/a"]), "q", 50)
             .await
             .unwrap();
-        assert_eq!(fixture.created.lock().unwrap().len(), 2);
+        assert_eq!(fixture.created.lock().len(), 2);
     }
 }
 

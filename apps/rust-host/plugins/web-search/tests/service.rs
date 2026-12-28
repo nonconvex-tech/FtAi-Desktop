@@ -295,7 +295,6 @@ async fn queries_go_through_the_account_plugin_and_come_back_as_sources() {
         .server
         .requests
         .lock()
-        .unwrap()
         .iter()
         .find(|request| request.target == "/api/v1/llm/web_search")
         .cloned()

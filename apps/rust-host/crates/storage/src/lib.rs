@@ -14,13 +14,12 @@
 
 pub mod records;
 
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-
 use ftai_atomic_write::{WriteOptions, write_file_atomic};
+use parking_lot::Mutex;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
+use std::path::{Path, PathBuf};
 
 const WRITE_OPTIONS: WriteOptions = WriteOptions {
     mode: 0o600,
@@ -74,13 +73,13 @@ impl<G: Serialize + DeserializeOwned + Clone> Domain<G> {
     /// 读不了或不合格式时报错，内存里的状态不变。
     pub fn reload(&self) -> anyhow::Result<()> {
         let state = read(&self.path, &self.spec)?;
-        *self.state.lock().unwrap() = state;
+        *self.state.lock() = state;
         self.global().map(|_| ())
     }
 
     /// 全局槽；从没写过时是初始值。
     pub fn global(&self) -> anyhow::Result<G> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         match &state.global {
             None => Ok(self.initial.clone()),
             Some(value) => serde_json::from_value(value.clone()).map_err(|error| {
@@ -101,7 +100,7 @@ impl<G: Serialize + DeserializeOwned + Clone> Domain<G> {
 
     /// 一条记录；没有时为 None。
     pub fn record<V: DeserializeOwned>(&self, table: &str, key: &str) -> anyhow::Result<Option<V>> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         let Some(value) = self.table(&state, table)?.get(key) else {
             return Ok(None);
         };
@@ -110,7 +109,7 @@ impl<G: Serialize + DeserializeOwned + Clone> Domain<G> {
 
     /// 一张表的全部记录，按写入顺序。
     pub fn records<V: DeserializeOwned>(&self, table: &str) -> anyhow::Result<Vec<(String, V)>> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         self.table(&state, table)?
             .iter()
             .map(|(key, value)| Ok((key.clone(), self.decode(table, key, value)?)))
@@ -128,7 +127,7 @@ impl<G: Serialize + DeserializeOwned + Clone> Domain<G> {
     /// 删除一条记录；本来就没有时不写盘。
     pub fn delete(&self, table: &str, key: &str) -> anyhow::Result<()> {
         self.check_table(table)?;
-        if !self.state.lock().unwrap().tables[table]
+        if !self.state.lock().tables[table]
             .as_object()
             .is_some_and(|records| records.contains_key(key))
         {
@@ -172,7 +171,7 @@ impl<G: Serialize + DeserializeOwned + Clone> Domain<G> {
 
     /// 在锁内修改并整份写盘；写失败时恢复修改前的状态。
     fn update(&self, edit: impl FnOnce(&mut State)) -> anyhow::Result<()> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         let previous = State {
             global: state.global.clone(),
             tables: state.tables.clone(),

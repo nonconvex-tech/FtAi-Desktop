@@ -17,10 +17,11 @@
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde::Serialize;
 use tokio::sync::Notify;
 use ts_rs::TS;
@@ -261,13 +262,7 @@ pub struct Lease {
 impl Lease {
     /// 现在能不能继续做。停止之后一律 `Stopped`。
     pub fn check(&self) -> Result<(), CallRefusal> {
-        let stopped = self
-            .state
-            .lock()
-            .unwrap()
-            .stopped
-            .get(&self.session_id)
-            .copied();
+        let stopped = self.state.lock().stopped.get(&self.session_id).copied();
         if stopped == Some(self.turn) {
             Err(CallRefusal::Stopped)
         } else {
@@ -284,11 +279,11 @@ impl Lease {
             loop {
                 // 先取通知再复查：`notify_waiters` 只唤醒已经挂上的等待，中间这段空隙里发生的
                 // 停止会漏掉，所以挂上之后必须再看一次状态。
-                let notify = state.lock().unwrap().notify.clone();
+                let notify = state.lock().notify.clone();
                 let mut notified = Box::pin(notify.notified());
                 // `enable` 让这次等待在第一次 poll 之前就登记到通知器上。
                 notified.as_mut().enable();
-                let stopped = state.lock().unwrap().stopped.get(&session_id).copied() == Some(turn);
+                let stopped = state.lock().stopped.get(&session_id).copied() == Some(turn);
                 if stopped {
                     return;
                 }
@@ -320,7 +315,7 @@ impl Occupancy {
 
     /// 记下这个会话这一轮在用这个应用（不占窗口）：冷启动时窗口还不知道，托盘先显示、能停。
     pub fn begin(&self, session_id: &str, turn: u64, bundle_id: &str, app_name: &str) -> Lease {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         // 这一轮已经停掉：给一张一上来就是停止的租约，什么都不记（见模块文档）。
         if state.stopped(session_id, turn) {
             drop(state);
@@ -348,7 +343,7 @@ impl Occupancy {
     /// 撤掉 begin 记的那一条（读状态最后报忙时）。只撤一次 `begin`；这个会话还占着同一应用的窗口时，
     /// 托盘里这个应用照旧在。
     pub fn cancel_begin(&self, session_id: &str, turn: u64, bundle_id: &str) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         let Some(index) = state.begun.iter().position(|begun| {
             begun.session_id == session_id
                 && begun.turn == turn
@@ -386,7 +381,7 @@ impl Occupancy {
         bundle_id: &str,
         app_name: &str,
     ) -> Result<Lease, (Busy, u64)> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         // 这一轮已经停掉：给一张一上来就是停止的租约，不占窗口（见模块文档）。放在报忙之前：调用反正做不成，
         // 报成「被占」会让模型去换窗口，报成「已停止」它才知道这一轮别再试。
         if state.stopped(session_id, turn) {
@@ -474,7 +469,6 @@ impl Occupancy {
     pub fn others(&self, session_id: &str, bundle_id: &str) -> Vec<u32> {
         self.state
             .lock()
-            .unwrap()
             .windows
             .iter()
             .filter(|(_, holder)| {
@@ -497,7 +491,6 @@ impl Occupancy {
         let holder = self
             .state
             .lock()
-            .unwrap()
             .windows
             .get(&window_id)
             .map(|holder| (holder.session_id.clone(), holder.turn));
@@ -511,7 +504,7 @@ impl Occupancy {
     /// 窗口关掉：放掉这一个窗口的锁。只放 `session_id` 自己占着的；窗口归别的会话或没人占时什么都不做：
     /// 发现窗口关掉到来放锁之间，别的会话可能已经占上了同一个窗口号，不能替它放。
     pub fn release_window(&self, session_id: &str, window_id: u32) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         let own = state
             .windows
             .get(&window_id)
@@ -528,7 +521,7 @@ impl Occupancy {
     /// 小程序回来才学到名字。不换的话，托盘与报忙的话里会一直显示包名，直到这个会话下次再用这个应用。
     /// `begin` 记的不带名字，托盘的名字取自最近使用的记录，所以只换窗口与最近使用两处。
     pub fn rename_app(&self, bundle_id: &str, app_name: &str) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         let same_app = |recorded: &str| recorded.eq_ignore_ascii_case(bundle_id);
         for holder in state.windows.values_mut() {
             if same_app(&holder.bundle_id) {
@@ -545,7 +538,7 @@ impl Occupancy {
     /// 托盘用：每个会话一项，会话按最近使用排，会话里的应用也按最近使用排。同一应用的几个窗口与 `begin`
     /// 只算一个。
     pub fn in_use(&self) -> Vec<InUse> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         // 会话 → 它的应用（带序号）；会话的序号取它最近用的那个应用的。
         let mut sessions: HashMap<&str, Vec<&Used>> = HashMap::new();
         for ((session_id, _), used) in &state.used {
@@ -586,7 +579,7 @@ impl Occupancy {
     /// 又被托盘停掉；把记录改回旧轮次会让更晚那一轮之后的调用又拿到正常租约。同一会话的轮次严格递增，较小的轮次
     /// 一定是早已结束的一轮，不用再记。
     pub fn stop(&self, session_id: &str, turn: u64) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         let recorded = state.stopped.entry(session_id.to_string()).or_insert(turn);
         *recorded = (*recorded).max(turn);
         state.release_where(session_id, |held| held <= turn);
@@ -600,7 +593,6 @@ impl Occupancy {
     pub fn release_turn(&self, session_id: &str, turn: u64) {
         self.state
             .lock()
-            .unwrap()
             .release_where(session_id, |held| held <= turn);
     }
 
@@ -609,7 +601,7 @@ impl Occupancy {
     /// 与停止一样，记着的最大轮次之后再来的调用不再占用、进行中的调用取消：归档时还在路上的调用不能把锁又占回去，
     /// 那样锁要留到很久以后才放（归档的会话不会再有 `turn/end`）。什么都没记着时不挡任何轮次。
     pub fn release_session(&self, session_id: &str) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         if let Some(turn) = state.latest_turn(session_id) {
             state.stopped.insert(session_id.to_string(), turn);
         }
@@ -620,6 +612,6 @@ impl Occupancy {
     /// 这个会话当前占用的轮次：它的任何窗口或 `begin` 记的应用所在的轮次都算，有几轮时取最近的。
     /// 托盘「停止」要按轮次取消，又拿不到调用时的轮次，就只能问占用者自己；冷启动还没占到窗口时也找得到。
     pub fn owner_turn(&self, session_id: &str) -> Option<u64> {
-        self.state.lock().unwrap().latest_turn(session_id)
+        self.state.lock().latest_turn(session_id)
     }
 }

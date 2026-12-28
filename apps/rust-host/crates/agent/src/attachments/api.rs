@@ -7,7 +7,7 @@
 //! 不会把文件堆在宿主内存里。
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -18,6 +18,7 @@ use ftai_ext::{
 use futures::future::{self, BoxFuture};
 use futures::stream::{self, BoxStream};
 use futures::{FutureExt, StreamExt};
+use parking_lot::Mutex;
 use tokio::sync::mpsc;
 
 use super::{
@@ -96,7 +97,7 @@ struct UploadEntry {
 
 impl Drop for UploadEntry {
     fn drop(&mut self) {
-        self.uploads.lock().unwrap().remove(&self.id);
+        self.uploads.lock().remove(&self.id);
     }
 }
 
@@ -223,7 +224,7 @@ impl AttachmentsApi for Attachments {
     ) -> BoxStream<'static, anyhow::Result<FileUploadFrame>> {
         let id = uuid::Uuid::new_v4().to_string();
         let (chunks, received) = mpsc::channel(UPLOAD_QUEUE);
-        self.uploads.lock().unwrap().insert(id.clone(), chunks);
+        self.uploads.lock().insert(id.clone(), chunks);
         let entry = UploadEntry {
             uploads: self.uploads.clone(),
             id: id.clone(),
@@ -256,7 +257,7 @@ impl AttachmentsApi for Attachments {
         upload: String,
         data: String,
     ) -> BoxFuture<'static, anyhow::Result<()>> {
-        let chunks = self.uploads.lock().unwrap().get(&upload).cloned();
+        let chunks = self.uploads.lock().get(&upload).cloned();
         async move {
             let chunk = decode_file_base64(&data).map_err(failed)?;
             chunks
@@ -274,7 +275,7 @@ impl AttachmentsApi for Attachments {
         _caller: &Caller,
         upload: String,
     ) -> BoxFuture<'static, anyhow::Result<()>> {
-        let chunks = self.uploads.lock().unwrap().remove(&upload);
+        let chunks = self.uploads.lock().remove(&upload);
         async move { chunks.map(drop).ok_or_else(upload_gone).map_err(failed) }.boxed()
     }
 

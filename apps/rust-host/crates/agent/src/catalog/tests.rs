@@ -253,7 +253,7 @@ fn incremental_and_full_folds_agree() {
             fold: Fold::of(&events),
             file: None,
         };
-        let rows = catalog.rows.lock().unwrap();
+        let rows = catalog.rows.lock();
         assert_eq!(row(&rows.entries["s"]), row(&whole), "{}", case["name"]);
     }
 }

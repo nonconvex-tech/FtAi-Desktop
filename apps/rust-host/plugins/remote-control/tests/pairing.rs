@@ -4,13 +4,14 @@
 
 mod common;
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use common::{Host, candidate};
 use ftai_plugin_remote_control::pairing::{
     MAX_REVOCATIONS_PER_USER, MISMATCH_WINDOW_MS, PAIRING_TTL, PairingAnswer, PairingOutcome,
     PairingRegistry, StoredDevice, StoredRevocation,
 };
+use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
 
 fn old_device() -> StoredDevice {
@@ -53,7 +54,7 @@ async fn approved_trust_reloads_and_the_same_device_id_is_isolated_by_account() 
     let second = reloaded.request(candidate("u2-key", "phone-1"), CancellationToken::new());
     reloaded
         .respond(&first_request(&reloaded), Some("123456"), |key| {
-            replaced.lock().unwrap().push(key.into())
+            replaced.lock().push(key.into())
         })
         .unwrap();
     assert_eq!(second.await, PairingOutcome::Approved);
@@ -69,7 +70,7 @@ async fn approved_trust_reloads_and_the_same_device_id_is_isolated_by_account() 
             ("u2".to_owned(), "u2-key".to_owned())
         ]
     );
-    assert!(replaced.lock().unwrap().is_empty());
+    assert!(replaced.lock().is_empty());
     assert!(reloaded.is_trusted("u2-key"));
     assert!(!reloaded.is_trusted("u1-key"));
     host.switch_to("u1");
@@ -87,7 +88,7 @@ async fn a_key_replacement_that_fails_to_save_keeps_the_old_trust_and_disconnect
     let outcome = registry.request(candidate("new-key", "phone-1"), CancellationToken::new());
     let error = registry
         .respond(&first_request(&registry), Some("123456"), |key| {
-            replaced.lock().unwrap().push(key.into())
+            replaced.lock().push(key.into())
         })
         .unwrap_err();
     assert!(error.to_string().contains("disk full"), "{error}");
@@ -95,7 +96,7 @@ async fn a_key_replacement_that_fails_to_save_keeps_the_old_trust_and_disconnect
     assert!(registry.pending_requests().is_empty());
     assert!(registry.is_trusted("old-key"));
     assert!(!registry.is_trusted("new-key"));
-    assert!(replaced.lock().unwrap().is_empty());
+    assert!(replaced.lock().is_empty());
 
     // 盘上仍是旧名单，重启不能恢复出刚才看似批准的新 key
     let reloaded = PairingRegistry::new(Host::new("u1", Vec::new()), host.persisted(), Vec::new());
@@ -115,7 +116,7 @@ async fn an_approval_saving_while_the_account_changes_stays_on_its_account_and_d
     let outcome = registry.request(candidate("new-key", "phone-1"), CancellationToken::new());
     registry
         .respond(&first_request(&registry), Some("123456"), |key| {
-            replaced.lock().unwrap().push(key.into())
+            replaced.lock().push(key.into())
         })
         .unwrap();
     assert_eq!(outcome.await, PairingOutcome::Approved);
@@ -128,7 +129,7 @@ async fn an_approval_saving_while_the_account_changes_stays_on_its_account_and_d
         ),
         ("u1", "new-key")
     );
-    assert!(replaced.lock().unwrap().is_empty());
+    assert!(replaced.lock().is_empty());
     assert!(!registry.is_trusted("new-key"));
     host.switch_to("u1");
     assert!(registry.is_trusted("new-key"));

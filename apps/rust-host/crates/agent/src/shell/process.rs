@@ -18,9 +18,10 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use parking_lot::Mutex;
 use tokio::io::AsyncReadExt;
 use tokio::sync::watch;
 
@@ -163,20 +164,20 @@ pub(crate) struct ShellProcess {
 
 impl ShellProcess {
     pub fn status(&self) -> Status {
-        self.exit.lock().unwrap().status
+        self.exit.lock().status
     }
 
     pub fn exit_code(&self) -> Option<i32> {
-        self.exit.lock().unwrap().exit_code
+        self.exit.lock().exit_code
     }
 
     pub fn signal(&self) -> Option<String> {
-        self.exit.lock().unwrap().signal.clone()
+        self.exit.lock().signal.clone()
     }
 
     /// 受限执行跑完后的沙箱事实。
     pub fn sandbox(&self) -> Option<SandboxOutcome> {
-        self.exit.lock().unwrap().sandbox
+        self.exit.lock().sandbox
     }
 
     /// 等进程结束（直接子进程退出、输出管道关上或宽限期过了）。
@@ -188,7 +189,7 @@ impl ShellProcess {
     /// 停下（0.12 的 `kill`）：还在跑时记作停下并终止整组，返回是否这次停下的。
     pub fn kill(&self) -> bool {
         {
-            let mut exit = self.exit.lock().unwrap();
+            let mut exit = self.exit.lock();
             if exit.status != Status::Running {
                 return false;
             }
@@ -227,7 +228,7 @@ impl ShellProcess {
     /// 跑完的结果；没有跑起来时是原因。运行器自己失败或起不来时是沙箱不可用（0.12 的 `bash-sandbox` 的 decorateResult）。
     pub async fn result(&self) -> Result<RunResult, Failure> {
         self.finished().await;
-        let exit = self.exit.lock().unwrap();
+        let exit = self.exit.lock();
         if let (Some(detail), Some(mode)) = (&exit.runner_failure, self.mode) {
             return Err(Failure::Unavailable(runner::unavailable(
                 mode,
@@ -243,8 +244,8 @@ impl ShellProcess {
             signal: exit.signal.clone(),
             timed_out: self.timed_out.load(Ordering::SeqCst),
             timeout_ms: self.timeout_ms,
-            stdout: self.stdout.lock().unwrap().output(),
-            stderr: self.stderr.lock().unwrap().output(),
+            stdout: self.stdout.lock().output(),
+            stderr: self.stderr.lock().output(),
         })
     }
 
@@ -275,7 +276,7 @@ impl JobSource for Source {
 
     fn read(&self, from: u64) -> SourceRead {
         if self.channel == Channel::Stderr
-            && let Some(failure) = &self.process.exit.lock().unwrap().failure
+            && let Some(failure) = &self.process.exit.lock().failure
         {
             let note = format!(
                 "subprocess failed before reporting an outcome: {}",
@@ -295,7 +296,7 @@ impl JobSource for Source {
         } else {
             &self.process.stdout
         };
-        collector.lock().unwrap().read_from(from)
+        collector.lock().read_from(from)
     }
 }
 
@@ -405,7 +406,7 @@ pub(crate) fn spawn(spec: &ShellSpec) -> Arc<ShellProcess> {
             while let Ok(read) = pipe.read(&mut buffer).await
                 && read > 0
             {
-                collector.lock().unwrap().push(&buffer[..read]);
+                collector.lock().push(&buffer[..read]);
             }
         })
     });
@@ -440,7 +441,7 @@ pub(crate) fn spawn(spec: &ShellSpec) -> Arc<ShellProcess> {
             Err(_) => (None, None),
         };
         {
-            let mut exit = watcher.exit.lock().unwrap();
+            let mut exit = watcher.exit.lock();
             if exit.status == Status::Running {
                 let stopped = watcher.timed_out.load(Ordering::SeqCst)
                     || watcher.terminating.load(Ordering::SeqCst);
@@ -454,7 +455,7 @@ pub(crate) fn spawn(spec: &ShellSpec) -> Arc<ShellProcess> {
             exit.signal = signal;
             // 受限执行：运行器自己报错的算运行器失败，否则按被拒的说法判断（0.12 的 `bash-sandbox` 的 onProcessDone）
             if let Some(mode) = watcher.mode {
-                let stderr = watcher.stderr.lock().unwrap().output().text;
+                let stderr = watcher.stderr.lock().output().text;
                 let failure = runner.and_then(|runner| {
                     runner::runner_failure(exit_code, &stderr, runner.failure_signatures())
                 });
@@ -471,8 +472,8 @@ pub(crate) fn spawn(spec: &ShellSpec) -> Arc<ShellProcess> {
                 exit.runner_failure = failure;
             }
         }
-        watcher.stdout.lock().unwrap().seal();
-        watcher.stderr.lock().unwrap().seal();
+        watcher.stdout.lock().seal();
+        watcher.stderr.lock().seal();
         done_tx.send_replace(true);
     });
     process

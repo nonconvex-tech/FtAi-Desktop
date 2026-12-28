@@ -1,9 +1,10 @@
 //! 一条输出流的有界队列，同 0.12 的 `stream.ts`：读得慢的跟随者明确失败，之后重新接上从屏幕恢复。
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ftai_remote::RemoteError;
+use parking_lot::Mutex;
 use tokio::sync::Notify;
 
 use crate::types::TerminalFrame;
@@ -35,7 +36,7 @@ impl TerminalFollower {
 
     /// 排入一帧；按帧的 JSON 的 UTF-8 字节数计，超过上限时这个跟随者失败。
     pub fn push(&self, frame: TerminalFrame) {
-        let mut queue = self.queue.lock().unwrap();
+        let mut queue = self.queue.lock();
         if queue.closed || queue.finished {
             return;
         }
@@ -57,13 +58,13 @@ impl TerminalFollower {
 
     /// 送完已排的帧（含最后的退出状态）后结束。
     pub fn finish(&self) {
-        self.queue.lock().unwrap().finished = true;
+        self.queue.lock().finished = true;
         self.wake.notify_waiters();
     }
 
     /// 停下这个跟随者（不停终端），丢掉已排的帧。
     pub fn close(&self) {
-        Self::close_locked(&mut self.queue.lock().unwrap());
+        Self::close_locked(&mut self.queue.lock());
         self.wake.notify_waiters();
     }
 
@@ -78,7 +79,7 @@ impl TerminalFollower {
         loop {
             let notified = self.wake.notified();
             {
-                let mut queue = self.queue.lock().unwrap();
+                let mut queue = self.queue.lock();
                 if queue.closed {
                     return queue
                         .failure

@@ -200,7 +200,7 @@ async fn more_than_one_full_page_paginates_by_identity_across_appended_arrivals_
     );
     assert_eq!(catalog_json(&reopened), [entry]);
     assert!(reopened.list(SESSION).unwrap().is_empty());
-    assert!(sessions.resolved.lock().unwrap().is_empty());
+    assert!(sessions.resolved.lock().is_empty());
     assert!(sessions.delivered().is_empty());
     assert!(changes.try_recv().is_err());
 }
@@ -240,7 +240,7 @@ async fn missing_task_wrong_binding_and_unknown_cursor_return_explicit_results()
         history(&schedule, &record.id, 1, Some("unknown")),
         json!({ "id": record.id, "code": "delivery_cursor_not_found" })
     );
-    assert!(sessions.resolved.lock().unwrap().is_empty());
+    assert!(sessions.resolved.lock().is_empty());
 }
 
 /// 真实的投递记下当时的指令；重启后补投的那一次记的是改过的指令，两条都留着。
@@ -431,7 +431,7 @@ async fn a_deleted_row_stops_running_and_leaves_both_listings_across_restart() {
     let second = open(home.path(), TestClock::at(NOW), restarted.clone());
     settle().await;
     advance(3_600_000).await;
-    assert!(restarted.resolved.lock().unwrap().is_empty());
+    assert!(restarted.resolved.lock().is_empty());
     assert!(second.list(SESSION).unwrap().is_empty());
     assert!(catalog_json(&second).is_empty());
     assert!(stored(home.path()).get(&record.id).is_none());

@@ -18,7 +18,7 @@
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -33,6 +33,7 @@ use ftai_plugin_network::FTAI_NETWORK;
 use ftai_remote::RemoteError;
 use ftai_storage::{Domain, DomainSpec};
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tokio::sync::watch;
@@ -132,12 +133,12 @@ impl Shared {
     }
 
     pub fn permission_mode(&self) -> Option<PermissionMode> {
-        *self.permission_mode.lock().unwrap()
+        *self.permission_mode.lock()
     }
 
     /// 改默认权限模式并通知界面；返回是否变了。
     pub fn set_permission_mode(&self, mode: PermissionMode) -> bool {
-        if self.permission_mode.lock().unwrap().replace(mode) == Some(mode) {
+        if self.permission_mode.lock().replace(mode) == Some(mode) {
             return false;
         }
         self.changed();
@@ -400,7 +401,7 @@ impl StreamSecurity for PhoneSecurity {
     /// 没有时生成并在后台写进凭据。写入失败只记日志：本次照常可用，重启后会换成新身份，配对过的手机届时会提示身份变化、
     /// 要求重新配对。
     fn identity(&self) -> Option<Key> {
-        let mut identity = self.identity.lock().unwrap();
+        let mut identity = self.identity.lock();
         if let Some(key) = *identity {
             return Some(key);
         }
@@ -654,8 +655,8 @@ impl RemoteControl {
     }
 
     pub fn state(&self) -> RemoteControlState {
-        let connection = *self.connection.lock().unwrap();
-        let connected_at = *self.connected_at.lock().unwrap();
+        let connection = *self.connection.lock();
+        let connected_at = *self.connected_at.lock();
         RemoteControlState {
             enabled: self.enabled.load(Ordering::SeqCst),
             pairing: self.shared.pairing(),
@@ -854,7 +855,7 @@ impl RemoteControl {
     /// 插件撤销。
     pub fn dispose(&self) {
         self.disposed.store(true, Ordering::SeqCst);
-        self.hold.lock().unwrap().take();
+        self.hold.lock().take();
         self.disconnect_all();
         self.pairing.cancel_all();
     }
@@ -862,8 +863,8 @@ impl RemoteControl {
     /// 断开长连接与全部手机端。换人或退出时也这样（不能让前一位用户的手机继续控制），之后按新账号重新登记。
     pub fn disconnect_all(&self) {
         if self.relay.stop() {
-            *self.connection.lock().unwrap() = LinkStatus::Disabled;
-            *self.connected_at.lock().unwrap() = None;
+            *self.connection.lock() = LinkStatus::Disabled;
+            *self.connected_at.lock() = None;
         }
         self.hub.close_all();
         self.shared.changed();
@@ -879,7 +880,7 @@ impl RemoteControl {
             && (self.unattended || self.attended.load(Ordering::SeqCst))
             && self.connection().is_some();
         if self.unattended {
-            let mut hold = self.hold.lock().unwrap();
+            let mut hold = self.hold.lock();
             if !ready {
                 hold.take();
             } else if hold.is_none() {
@@ -948,8 +949,8 @@ impl RelayHost for RemoteControl {
     }
 
     fn status(&self, status: LinkStatus) {
-        let previous = std::mem::replace(&mut *self.connection.lock().unwrap(), status);
-        let mut connected_at = self.connected_at.lock().unwrap();
+        let previous = std::mem::replace(&mut *self.connection.lock(), status);
+        let mut connected_at = self.connected_at.lock();
         if status == LinkStatus::Connected {
             if previous != LinkStatus::Connected || connected_at.is_none() {
                 *connected_at = Some(now_millis());

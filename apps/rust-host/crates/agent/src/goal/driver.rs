@@ -89,7 +89,7 @@ pub(crate) fn turn_ended(engine: &Engine, session: &LiveSession, reason: &Value)
 impl Goals {
     /// 排 Goal 的下一轮：已经排着一轮、没有激活、不在进行中时不排；轮数用完时标为受阻。返回是否排进了队列。
     pub(super) fn reserve(&self, session: &LiveSession) -> bool {
-        let mut runtime = self.runtime.lock().unwrap();
+        let mut runtime = self.runtime.lock();
         // 没有运行状态的会话就是没有激活的 Goal
         if !runtime
             .get(&session.id)
@@ -98,7 +98,7 @@ impl Goals {
             return false;
         }
         // 先折叠完放掉会话的锁：解除激活时要再取
-        let folded = current(&session.state.lock().unwrap().events);
+        let folded = current(&session.state.lock().events);
         let current = match folded {
             Ok(Some(current)) if current.goal.phase == Phase::Active => current,
             Ok(_) => return false,
@@ -163,7 +163,7 @@ impl Goals {
     /// - 到了输出上限或出错：解除激活，还排着的那一轮撤下。
     /// - 其余（正常结束、被否决）：还排着的那一轮留着，下一轮就是它。
     fn turn_ended(&self, session: &LiveSession, reason: &Value) {
-        let mut runtime = self.runtime.lock().unwrap();
+        let mut runtime = self.runtime.lock();
         // 没有运行状态的会话没有激活的 Goal，也没有排着的轮次
         let Some(entry) = runtime.get_mut(&session.id) else {
             return;
@@ -208,7 +208,7 @@ impl Goals {
         reserved: &Reserved,
     ) {
         let armed = runtime.get(&session.id).is_some_and(|entry| entry.armed);
-        let matches = match current(&session.state.lock().unwrap().events) {
+        let matches = match current(&session.state.lock().events) {
             Ok(Some(current)) => {
                 current.goal.id == reserved.goal_id
                     && current.goal.revision == reserved.revision
@@ -242,7 +242,7 @@ impl Goals {
 
     /// 一步开始前核对认领的这一轮：就是排着的那一轮，Goal 还是那个修订、进行中、激活，轮次是下一轮。
     fn valid_round(&self, session: &LiveSession, message: &Value) -> bool {
-        let runtime = self.runtime.lock().unwrap();
+        let runtime = self.runtime.lock();
         let Some(entry) = runtime.get(&session.id) else {
             return false;
         };
@@ -253,12 +253,12 @@ impl Goals {
                 && source["revision"] == reserved.revision
                 && source["round"] == reserved.round
         });
-        reserved && entry.armed && admitted(&session.state.lock().unwrap().events, message)
+        reserved && entry.armed && admitted(&session.state.lock().events, message)
     }
 
     /// 放掉排着的这一轮（核对没通过、或这一步被否决了）。
     fn drop_round(&self, session_id: &str, message: &Value) {
-        let mut runtime = self.runtime.lock().unwrap();
+        let mut runtime = self.runtime.lock();
         if let Some(entry) = runtime.get_mut(session_id)
             && entry
                 .round
@@ -272,10 +272,10 @@ impl Goals {
     /// Goal 的一轮被别的监听者否决、进不了它那一步：标为受阻（还是这一轮的修订、进行中且激活时）。
     fn rejected(&self, session: &LiveSession, message: &Value) {
         self.drop_round(&session.id, message);
-        let mut runtime = self.runtime.lock().unwrap();
+        let mut runtime = self.runtime.lock();
         let armed = runtime.get(&session.id).is_some_and(|entry| entry.armed);
         let source = &message["source"];
-        let at = match current(&session.state.lock().unwrap().events) {
+        let at = match current(&session.state.lock().events) {
             Ok(Some(current))
                 if armed
                     && current.goal.phase == Phase::Active

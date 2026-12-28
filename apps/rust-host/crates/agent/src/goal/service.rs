@@ -33,7 +33,7 @@ pub(super) fn ensure_accepts_goals(session: &LiveSession) -> Result<(), GoalErro
         ));
     }
     // Orchestrator 模式的会话自己按轮接着跑，第一期不与 Goal 并存
-    if crate::orchestrator::pair(&session.state.lock().unwrap().events).is_some() {
+    if crate::orchestrator::pair(&session.state.lock().events).is_some() {
         return Err(GoalError::new(
             "GOAL_UNAVAILABLE",
             "Orchestrator sessions do not take goals",

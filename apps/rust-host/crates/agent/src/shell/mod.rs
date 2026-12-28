@@ -28,12 +28,13 @@ pub(crate) mod api;
 pub(crate) mod process;
 
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 
 use ftai_ext::{ToolExecution, ToolSchema, Unconfined, UnconfinedPoint};
 use ftai_framework::{Context, PluginSpec};
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use self::process::{
@@ -742,7 +743,7 @@ struct Attached {
 }
 
 fn remember(live: &Live, process: &Arc<ShellProcess>) {
-    let mut live = live.lock().unwrap();
+    let mut live = live.lock();
     live.retain(|process| process.strong_count() > 0);
     live.push(Arc::downgrade(process));
 }
@@ -772,7 +773,7 @@ fn start_job(
             let (cancel, done) = (process.clone(), process.clone());
             JobHooks {
                 cancel: Box::new(move |reason| {
-                    *stopped.lock().unwrap() = reason.map(str::to_owned);
+                    *stopped.lock() = reason.map(str::to_owned);
                     cancel.kill();
                 }),
                 done: async move {
@@ -832,7 +833,7 @@ async fn wait_on_job(
     let _ = jobs.remove(&attached.id, Some(owner));
     match attached.process.result().await {
         Ok(result) => {
-            let stopped = attached.stopped.lock().unwrap().clone();
+            let stopped = attached.stopped.lock().clone();
             ToolResult::ok(render_result(&result, stopped.as_deref()))
         }
         Err(failure) => failure_result(failure, escalation_available),
@@ -972,7 +973,7 @@ fn register(ctx: &Context, shell: Shell) -> anyhow::Result<()> {
         }),
     );
     ctx.effect(move || {
-        for process in live.lock().unwrap().iter().filter_map(Weak::upgrade) {
+        for process in live.lock().iter().filter_map(Weak::upgrade) {
             process.kill_now();
         }
         process::remove_spill_dir();

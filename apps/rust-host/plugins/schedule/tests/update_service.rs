@@ -22,7 +22,7 @@
 mod support;
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use ftai_plugin_schedule::rules::{self, ScheduleRecord};
@@ -30,6 +30,7 @@ use ftai_plugin_schedule::service::{Clock, Failure, Schedule};
 use ftai_plugin_schedule::store::{Status, Store};
 use ftai_plugin_schedule::time::parse_canonical_instant;
 use ftai_plugin_schedule::update::Content;
+use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 use support::{FakeSessions, TestClock, open, settle, storages, stored};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -106,7 +107,7 @@ fn file_text(home: &Path) -> String {
 }
 
 fn resolved(sessions: &FakeSessions) -> Vec<String> {
-    sessions.resolved.lock().unwrap().clone()
+    sessions.resolved.lock().clone()
 }
 
 /// 投递过两次的任务：最后一次投递，加上两条发送记录（更早的那条发的是另一份指令），更早的看不到了。
@@ -448,7 +449,7 @@ async fn waits_for_delivery_then_observes_the_advanced_target_or_ended_status() 
             let (edit, schedule, record) =
                 (edit.clone(), Arc::downgrade(&schedule), record.clone());
             move |_| {
-                let mut edit = edit.lock().unwrap();
+                let mut edit = edit.lock();
                 if edit.is_none()
                     && let Some(schedule) = schedule.upgrade()
                 {
@@ -461,7 +462,6 @@ async fn waits_for_delivery_then_observes_the_advanced_target_or_ended_status() 
         elapse(300_000).await;
         let edit = edit
             .lock()
-            .unwrap()
             .take()
             .expect("the edit is sent during the delivery");
         let code = if kind == "after" {

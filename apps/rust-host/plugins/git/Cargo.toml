@@ -17,6 +17,7 @@ ftai-framework = { path = "../../crates/framework" }
 ftai-remote = { path = "../../crates/remote" }
 futures.workspace = true
 getrandom = "0.3"
+parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # 带上本地改动、快照与交接时的临时副本目录，随值释放删除

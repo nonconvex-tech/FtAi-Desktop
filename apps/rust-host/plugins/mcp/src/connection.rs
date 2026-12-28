@@ -13,8 +13,8 @@
 //! - 自动重连失败时保持「失败」：坏掉的服务器每次重连都先报「启动中」，界面的失败提示会时隐时现；
 //! - 握手时声明 MCP Apps 扩展，按渐进增强设计的服务器才会给出带界面的工具。
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ftai_agent::attachments::ATTACHMENTS;
@@ -24,6 +24,7 @@ use ftai_ext::{ToolExecution, ToolSchema};
 use ftai_framework::Context;
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use rmcp::model::{
     CallToolRequestParams, ClientCapabilities, ClientConfig, Implementation, ProtocolVersion,
     ToolAnnotations,
@@ -180,20 +181,20 @@ pub struct Live {
 
 impl Live {
     pub fn state(&self) -> State {
-        self.state.lock().unwrap().clone()
+        self.state.lock().clone()
     }
 
     pub fn tools(&self) -> Vec<SyncedTool> {
-        self.tools.lock().unwrap().clone()
+        self.tools.lock().clone()
     }
 
     pub fn instructions(&self) -> String {
-        self.instructions.lock().unwrap().clone()
+        self.instructions.lock().clone()
     }
 
     /// 当前连着的这一代；没连上时为 None。
     pub fn peer(&self) -> Option<Peer<RoleClient>> {
-        self.peer.lock().unwrap().clone()
+        self.peer.lock().clone()
     }
 
     /// 当前这一代是否在握手时声明了 `resources` 能力。
@@ -400,7 +401,7 @@ impl Supervisor {
     }
 
     fn set_state(&self, update: impl FnOnce(&mut State)) {
-        update(&mut self.live.state.lock().unwrap());
+        update(&mut self.live.state.lock());
         self.changed();
     }
 
@@ -443,7 +444,7 @@ impl Supervisor {
                         break;
                     }
                     connected_at = Some(started);
-                    *self.live.peer.lock().unwrap() = None;
+                    *self.live.peer.lock() = None;
                     self.live.supports_resources.store(false, Ordering::SeqCst);
                     failed = true;
                     self.set_state(|state| {
@@ -481,7 +482,7 @@ impl Supervisor {
             failed_attempts += 1;
             if failed_attempts > policy.max_attempts {
                 self.clear_tools();
-                self.live.instructions.lock().unwrap().clear();
+                self.live.instructions.lock().clear();
                 self.changed();
                 tracing::warn!(
                     "{}: giving up after {} consecutive failed reconnect attempts — tools unregistered; reload the plugin or restart the Host to reconnect",
@@ -511,9 +512,9 @@ impl Supervisor {
                 () = tokio::time::sleep(delay) => {}
             }
         }
-        *self.live.peer.lock().unwrap() = None;
+        *self.live.peer.lock() = None;
         self.live.supports_resources.store(false, Ordering::SeqCst);
-        self.live.instructions.lock().unwrap().clear();
+        self.live.instructions.lock().clear();
         self.clear_tools();
         self.live.first.send_replace(true);
     }
@@ -522,7 +523,7 @@ impl Supervisor {
         if let Some(scope) = self.tools_scope.take() {
             scope.dispose();
         }
-        self.live.tools.lock().unwrap().clear();
+        self.live.tools.lock().clear();
     }
 
     /// 一次连接尝试：新建传输与客户端、握手、取服务器说明、首次拉取工具。
@@ -614,8 +615,8 @@ impl Supervisor {
         let has_resources = info
             .as_ref()
             .is_some_and(|info| info.capabilities.resources.is_some());
-        *self.live.instructions.lock().unwrap() = instructions;
-        *self.live.peer.lock().unwrap() = Some(peer);
+        *self.live.instructions.lock() = instructions;
+        *self.live.peer.lock() = Some(peer);
         self.live
             .supports_resources
             .store(has_resources, Ordering::SeqCst);
@@ -783,7 +784,7 @@ impl Supervisor {
                     "{}: tool registration failed, no tools registered: {error:#}",
                     self.label
                 );
-                self.live.tools.lock().unwrap().clear();
+                self.live.tools.lock().clear();
                 self.changed();
                 return Ok(());
             }
@@ -799,7 +800,7 @@ impl Supervisor {
             ),
         );
         self.tools_scope = Some(scope);
-        *self.live.tools.lock().unwrap() = synced;
+        *self.live.tools.lock() = synced;
         self.changed();
         Ok(())
     }

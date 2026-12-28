@@ -156,10 +156,9 @@ async fn attempts(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
-
     use super::*;
     use futures::stream;
+    use parking_lot::Mutex;
     use serde_json::json;
 
     // 用例移植自 0.12 的 guardian.test.ts
@@ -187,13 +186,13 @@ mod tests {
         }
 
         fn calls(&self) -> usize {
-            self.requests.lock().unwrap().len()
+            self.requests.lock().len()
         }
     }
 
     impl ReviewModel for Scripted {
         fn stream(&self, request: GenerateRequest) -> BoxStream<'static, Value> {
-            let mut requests = self.requests.lock().unwrap();
+            let mut requests = self.requests.lock();
             let output = &self.outputs[requests.len().min(self.outputs.len() - 1)];
             requests.push(request);
             match output {

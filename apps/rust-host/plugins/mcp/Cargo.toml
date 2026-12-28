@@ -24,6 +24,7 @@ ftai-plugin-network = { path = "../network" }
 ftai-remote = { path = "../../crates/remote" }
 futures.workspace = true
 http = "1"
+parking_lot.workspace = true
 # HTTP 服务器经出网插件的客户端（0.12）出网，rmcp 自带的 HTTP 一层绑在 0.13 上，见 src/http.rs
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "stream"] }
 # `auth`：OAuth 的发现、动态注册、PKCE、换取与刷新令牌。它带进的 reqwest 0.13 不开 TLS、不建客户端，OAuth 的请求经
@@ -41,6 +42,7 @@ ts-rs.workspace = true
 url = "2"
 
 # 测试用的 stdio MCP 服务器，只给本插件的测试起进程（见 tests/fixture/）
+
 [[bin]]
 name = "ftai-mcp-fixture"
 path = "tests/fixture/stdio.rs"

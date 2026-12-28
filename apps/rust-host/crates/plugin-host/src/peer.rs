@@ -9,10 +9,11 @@
 //! - 对端退出时，等待中的请求全部以 `disconnected` 失败。
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
@@ -147,7 +148,7 @@ impl Peer {
                     }),
                     None => Ok(message.get("result").cloned().unwrap_or(Value::Null)),
                 };
-                if let Some(waiter) = self.pending.lock().unwrap().remove(&id) {
+                if let Some(waiter) = self.pending.lock().remove(&id) {
                     let _ = waiter.send(result);
                 }
             }
@@ -164,7 +165,7 @@ impl Peer {
 
     fn close(&self) {
         self.closed.send_replace(true);
-        for (_, waiter) in self.pending.lock().unwrap().drain() {
+        for (_, waiter) in self.pending.lock().drain() {
             let _ = waiter.send(Err(PeerError::new("disconnected", "plugin process exited")));
         }
     }
@@ -172,10 +173,10 @@ impl Peer {
     pub async fn request(&self, method: &str, params: Value) -> Result<Value, PeerError> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (sender, receiver) = oneshot::channel();
-        self.pending.lock().unwrap().insert(id, sender);
+        self.pending.lock().insert(id, sender);
         // 对端已经关闭：close 不会再看到这个请求，自己失败
         if *self.closed.borrow() {
-            self.pending.lock().unwrap().remove(&id);
+            self.pending.lock().remove(&id);
             return Err(PeerError::new("disconnected", "plugin process exited"));
         }
         self.send(json!({ "id": id, "method": method, "params": params }));

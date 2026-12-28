@@ -1,7 +1,7 @@
 //! Orchestrator 模式的端到端：本地起一个按请求编排回复的模型网关（Chat Completions），核对规划模型交出计划后下一轮
 //! 换成执行模型、执行模型交回后回到规划模型，协议段、工具与门禁随阶段变，以及这一轮被停下时不接着自动跑。
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::State;
@@ -21,6 +21,7 @@ use ftai_llm::routes::{
 use ftai_remote::{REMOTE, Remote};
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 const PLANNER: &str = "strong";
@@ -71,9 +72,9 @@ fn sse(chunks: &[Value]) -> String {
 
 async fn completions(State(gateway): State<Gateway>, body: String) -> Response {
     let request: Value = serde_json::from_str(&body).unwrap();
-    let index = gateway.requests.lock().unwrap().len();
-    let reply = (gateway.script.lock().unwrap())(index, &request);
-    gateway.requests.lock().unwrap().push(request);
+    let index = gateway.requests.lock().len();
+    let reply = (gateway.script.lock())(index, &request);
+    gateway.requests.lock().push(request);
     match reply {
         Reply::Text(text) => sse(&[
             json!({ "choices": [{ "delta": { "content": text } }] }),

@@ -76,7 +76,7 @@ impl Engine {
         let session = self
             .session(session_id)?
             .ok_or_else(|| crate::remote::not_found(session_id))?;
-        if session.state.lock().unwrap().header.origin.is_some() {
+        if session.state.lock().header.origin.is_some() {
             return Err(RemoteError::new(
                 "subagent/attachment-invalid",
                 "subagent conversations do not accept file uploads",
@@ -116,7 +116,6 @@ impl Engine {
         session
             .state
             .lock()
-            .unwrap()
             .staged_files
             .insert(receipt_id.clone(), file.clone());
         Ok(StagedFile { receipt_id, file })
@@ -129,7 +128,7 @@ impl LiveSession {
         &self,
         receipts: &[&str],
     ) -> Result<Vec<FileRef>, AttachmentInvalid> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         receipts
             .iter()
             .map(|receipt| {
@@ -148,7 +147,7 @@ impl LiveSession {
 
     /// 发送交给了会话：这些收据作废。
     pub(crate) fn retire_staged_files(&self, receipts: &[&str]) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         for receipt in receipts {
             state.staged_files.remove(*receipt);
         }

@@ -4,7 +4,7 @@
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
@@ -23,6 +23,7 @@ use ftai_llm::routes::{CredentialSource, LLM, ModelRoutes};
 use ftai_remote::{REMOTE, Remote, serve_connection};
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -82,9 +83,8 @@ async fn completions(State(gateway): State<Gateway>, body: String) -> impl IntoR
     gateway
         .requests
         .lock()
-        .unwrap()
         .push(serde_json::from_str(&body).unwrap());
-    let reply = gateway.replies.lock().unwrap().pop_front();
+    let reply = gateway.replies.lock().pop_front();
     reply.unwrap_or_else(|| text_reply("ok"))
 }
 
@@ -199,7 +199,7 @@ pub async fn harness() -> Harness {
 
 impl Harness {
     pub fn reply(&self, reply: String) {
-        self.gateway.replies.lock().unwrap().push_back(reply);
+        self.gateway.replies.lock().push_back(reply);
     }
 
     /// 发一条消息并跑到这一轮结束，返回这一轮的事件。`preset` 为 None 时不带设置（用会话现有的模型与权限）。

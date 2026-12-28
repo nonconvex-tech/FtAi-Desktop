@@ -6,14 +6,15 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ftai_plugin_schedule::runtime;
 use ftai_plugin_schedule::service::{Clock, Schedule, Sessions};
 use ftai_plugin_schedule::store::{Retention, Store};
 use ftai_plugin_schedule::time::parse_canonical_instant;
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 /// 墙钟：起点加上 tokio 时间走过的，再加上单独拨动的（睡眠醒来、回拨）。
@@ -76,7 +77,7 @@ impl FakeSessions {
     }
 
     pub fn delivered(&self) -> Vec<Delivered> {
-        self.delivered.lock().unwrap().clone()
+        self.delivered.lock().clone()
     }
 
     pub fn texts(&self) -> Vec<String> {
@@ -87,15 +88,15 @@ impl FakeSessions {
     }
 
     pub fn set_missing(&self, session_id: &str) {
-        self.missing.lock().unwrap().insert(session_id.to_owned());
+        self.missing.lock().insert(session_id.to_owned());
     }
 
     pub fn set_delegated(&self, session_id: &str) {
-        self.delegated.lock().unwrap().insert(session_id.to_owned());
+        self.delegated.lock().insert(session_id.to_owned());
     }
 
     pub fn set_model_available(&self, session_id: &str, available: bool) {
-        let mut set = self.unavailable_models.lock().unwrap();
+        let mut set = self.unavailable_models.lock();
         if available {
             set.remove(session_id);
         } else {
@@ -104,11 +105,11 @@ impl FakeSessions {
     }
 
     pub fn on_resolve(&self, hook: impl FnMut(&str) -> anyhow::Result<()> + Send + 'static) {
-        *self.on_resolve.lock().unwrap() = Some(Box::new(hook));
+        *self.on_resolve.lock() = Some(Box::new(hook));
     }
 
     pub fn on_deliver(&self, hook: impl FnMut(&str) -> anyhow::Result<()> + Send + 'static) {
-        *self.on_deliver.lock().unwrap() = Some(Box::new(hook));
+        *self.on_deliver.lock() = Some(Box::new(hook));
     }
 }
 
@@ -131,18 +132,15 @@ impl Sessions for FakeSessions {
     }
 
     fn delegated(&self, session_id: &str) -> bool {
-        self.delegated.lock().unwrap().contains(session_id)
+        self.delegated.lock().contains(session_id)
     }
 
     fn resolve(&self, session_id: &str) -> anyhow::Result<()> {
-        self.resolved.lock().unwrap().push(session_id.to_owned());
-        if let Some(hook) = self.on_resolve.lock().unwrap().as_mut() {
+        self.resolved.lock().push(session_id.to_owned());
+        if let Some(hook) = self.on_resolve.lock().as_mut() {
             hook(session_id)?;
         }
-        anyhow::ensure!(
-            !self.missing.lock().unwrap().contains(session_id),
-            "missing Session"
-        );
+        anyhow::ensure!(!self.missing.lock().contains(session_id), "missing Session");
         Ok(())
     }
 
@@ -150,16 +148,16 @@ impl Sessions for FakeSessions {
         &'a self,
         session_id: &'a str,
     ) -> futures::future::BoxFuture<'a, anyhow::Result<bool>> {
-        let available = !self.unavailable_models.lock().unwrap().contains(session_id);
+        let available = !self.unavailable_models.lock().contains(session_id);
         Box::pin(async move { Ok(available) })
     }
 
     fn deliver(&self, session_id: &str, text: String) -> anyhow::Result<String> {
-        if let Some(hook) = self.on_deliver.lock().unwrap().as_mut() {
+        if let Some(hook) = self.on_deliver.lock().as_mut() {
             hook(session_id)?;
         }
         let message_id = format!("message-{}", self.next.fetch_add(1, Ordering::SeqCst) + 1);
-        self.delivered.lock().unwrap().push(Delivered {
+        self.delivered.lock().push(Delivered {
             session_id: session_id.to_owned(),
             text,
             message_id: message_id.clone(),

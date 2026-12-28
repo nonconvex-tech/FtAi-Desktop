@@ -1,5 +1,5 @@
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ftai_agent::registry::ToolResult;
@@ -8,6 +8,7 @@ use ftai_plugin_code_mode::runtime::{RunLimits, RunRequest, RunStatus, run_scrip
 use ftai_plugin_code_mode::scheduler::SubCallExecutor;
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tokio::sync::{Barrier, Notify};
 
@@ -220,11 +221,11 @@ async fn exclusive_call_drains_prior_parallel_and_blocks_later_calls() {
                     // 独占调用启动时必须只有自己一个在跑
                     assert_eq!(concurrent, 1, "exclusive call overlapped with another call");
                 }
-                timeline.lock().unwrap().push(format!("start:{tag}"));
+                timeline.lock().push(format!("start:{tag}"));
                 if tag == "p1" || tag == "p2" {
                     barrier.wait().await;
                 }
-                timeline.lock().unwrap().push(format!("end:{tag}"));
+                timeline.lock().push(format!("end:{tag}"));
                 active.fetch_sub(1, Ordering::SeqCst);
                 Ok(ToolResult::ok(tag))
             }
@@ -263,7 +264,7 @@ async fn exclusive_call_drains_prior_parallel_and_blocks_later_calls() {
         RunStatus::Failed { code, message, .. } => panic!("failed {code}: {message}"),
     }
 
-    let events = timeline.lock().unwrap().clone();
+    let events = timeline.lock().clone();
     let end_p1 = events.iter().position(|e| e == "end:p1").unwrap();
     let end_p2 = events.iter().position(|e| e == "end:p2").unwrap();
     let start_ex = events.iter().position(|e| e == "start:ex").unwrap();
@@ -1408,7 +1409,7 @@ async fn concurrent_approvals_and_turn_cancellation_keep_audit_turn_enclosed() {
                         json!({ "choices": [{ "delta": {}, "finish_reason": "tool_calls" }] }),
                     )
                 } else {
-                    let code = script_ref.lock().unwrap().clone();
+                    let code = script_ref.lock().clone();
                     let args = json!({
                         "description": "Concurrent gated reads",
                         "code": code,
@@ -1528,7 +1529,7 @@ async fn concurrent_approvals_and_turn_cancellation_keep_audit_turn_enclosed() {
     let mut watcher = engine.interactions().watch();
 
     // 场景 A：两个并行子调用同时弹审批卡，分别批准与拒绝
-    *script_to_run.lock().unwrap() = r#"
+    *script_to_run.lock() = r#"
         const [r1, r2] = await Promise.all([
           tools.gated_read({ id: 1 }),
           tools.gated_read({ id: 2 }),
@@ -1609,7 +1610,7 @@ async fn concurrent_approvals_and_turn_cancellation_keep_audit_turn_enclosed() {
     assert_eq!(parsed_out["r2Ok"], false);
 
     // 场景 B：子调用卡在审批卡时取消轮次，验证 approval/decided 严格落在 turn/end 之前且卡片已撤回
-    *script_to_run.lock().unwrap() = r#"
+    *script_to_run.lock() = r#"
         await tools.gated_read({ id: 99 });
         return "never";
     "#

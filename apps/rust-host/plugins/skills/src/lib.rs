@@ -28,7 +28,7 @@ mod watch;
 
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, Once, Weak};
+use std::sync::{Arc, Once, Weak};
 
 use ftai_agent::engine::Engine;
 use ftai_agent::registry::{TOOLS, Tool, ToolExecutor, ToolRegistry, ToolResult};
@@ -43,6 +43,7 @@ use ftai_plugin_network::{FTAI_NETWORK, FtaiNetwork};
 use ftai_remote::{REMOTE, RemoteError};
 use futures::future::BoxFuture;
 use futures::{FutureExt, StreamExt};
+use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, watch as watch_channel};
@@ -363,7 +364,7 @@ pub struct FtaiSkills {
 
 impl FtaiSkills {
     fn packs(&self) -> Vec<PackSkills> {
-        self.packs.lock().unwrap().clone()
+        self.packs.lock().clone()
     }
 
     fn changed(&self) {
@@ -374,7 +375,7 @@ impl FtaiSkills {
     /// 让监听跟上：用户目录、能力包目录、列过的工作目录的项目目录（内置目录在应用包里、不会变，不监听）。
     fn update_targets(&self) {
         let packs = self.packs();
-        let cwds: Vec<PathBuf> = self.cwds.lock().unwrap().iter().cloned().collect();
+        let cwds: Vec<PathBuf> = self.cwds.lock().iter().cloned().collect();
         let mut roots: Vec<PathBuf> = Vec::new();
         let mut add = |path: PathBuf| {
             if !roots.contains(&path) {
@@ -407,7 +408,7 @@ impl FtaiSkills {
     async fn scan(&self, cwd: Option<&Path>) -> Scan {
         let homes = self.homes.clone();
         let packs = self.packs();
-        let registered = self.registered.lock().unwrap().clone();
+        let registered = self.registered.lock().clone();
         let state_path = self.state_path.clone();
         let cwd = cwd.map(Path::to_path_buf);
         tokio::task::spawn_blocking(move || {
@@ -508,7 +509,7 @@ impl FtaiSkills {
     /// 列过的目录也监听起来，它的项目目录里的改动照样推送。
     fn watch_cwd(&self, cwd: Option<&Path>) {
         if let Some(cwd) = cwd {
-            let mut cwds = self.cwds.lock().unwrap();
+            let mut cwds = self.cwds.lock();
             cwds.retain(|known| known != cwd);
             cwds.push_back(cwd.to_path_buf());
             while cwds.len() > MAX_WATCHED_CWDS {
@@ -603,7 +604,7 @@ impl FtaiSkills {
     pub fn set_packs(&self, packs: Vec<PackSkills>) {
         let mut packs = packs;
         packs.sort_by(|left, right| left.pack.cmp(&right.pack));
-        *self.packs.lock().unwrap() = packs;
+        *self.packs.lock() = packs;
         self.update_targets();
         self.changed();
     }
@@ -611,7 +612,7 @@ impl FtaiSkills {
     /// 卸载能力包：不再列出它的 Skill，清掉它们的开关记录（同旧版卸载时删掉能力包的配置）。
     pub async fn remove_pack(&self, pack: &str) -> anyhow::Result<()> {
         let _queue = self.queue.lock().await;
-        self.packs.lock().unwrap().retain(|item| item.pack != pack);
+        self.packs.lock().retain(|item| item.pack != pack);
         self.update_targets();
         let path = self.state_path.clone();
         let prefix = pack_id_prefix(pack);
@@ -644,7 +645,7 @@ impl FtaiSkills {
         }
         let registered = Arc::new(RegisteredSkill { owner, skill });
         {
-            let mut all = self.registered.lock().unwrap();
+            let mut all = self.registered.lock();
             if all
                 .iter()
                 .any(|known| known.skill.name == registered.skill.name)
@@ -659,7 +660,6 @@ impl FtaiSkills {
             skills
                 .registered
                 .lock()
-                .unwrap()
                 .retain(|known| !Arc::ptr_eq(known, &registered));
             skills.changed();
         });

@@ -101,7 +101,7 @@ impl SandboxPolicyApi for Service {
         Box::pin(async move {
             let engine = engine?;
             let session = crate::driving::existing(&engine, &session_id)?;
-            let knobs = Knobs::fold(&session.state.lock().unwrap().events);
+            let knobs = Knobs::fold(&session.state.lock().events);
             Ok(knobs
                 .sandbox
                 .as_deref()

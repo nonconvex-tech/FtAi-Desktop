@@ -24,12 +24,13 @@ pub mod types;
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use ftai_framework::{Context, PluginSpec, ServiceKey};
 use ftai_plugin_credentials_keyring::{CREDENTIALS, CredentialProvider, CredentialRef};
 use ftai_remote::{REMOTE, RemoteError};
+use parking_lot::Mutex;
 use serde::Deserialize;
 use url::Url;
 
@@ -249,24 +250,24 @@ impl FtaiNetwork {
 
     /// 当前按代理配好的 HTTP 客户端。每次请求现取：设置变了，下一次请求就用新的。
     pub fn client(&self) -> reqwest::Client {
-        self.installed.lock().unwrap().client.clone()
+        self.installed.lock().client.clone()
     }
 
     /// 同 [`FtaiNetwork::client`]，但不跟随跳转：带登录令牌的请求用它，自定义的登录头在跨站跳转时不会被剥掉，
     /// 跟过去就把令牌交给了别处（同 0.12 的 `redirect: 'error'`，由调用方把跳转当作失败）。
     pub fn no_redirect_client(&self) -> reqwest::Client {
-        self.installed.lock().unwrap().no_redirect.clone()
+        self.installed.lock().no_redirect.clone()
     }
 
     /// 这个地址按当前设置经哪个代理出网（代理地址，可能带环境变量里写的凭据，不要打进日志）；直连时为 None。
     /// 派生的网页抓取据此决定由代理解析域名，还是自己解析、校验并钉住地址。
     pub fn route_for(&self, url: &Url) -> Option<String> {
-        route_for(&self.installed.lock().unwrap().plan, url).map(|entry| entry.url.clone())
+        route_for(&self.installed.lock().plan, url).map(|entry| entry.url.clone())
     }
 
     /// 这个地址按当前设置怎么出网，给日志看：`direct`，或代理的 `host:port` 与来源（不带凭据）。
     pub fn route_summary(&self, url: &Url) -> String {
-        route_summary(&self.installed.lock().unwrap().plan, url)
+        route_summary(&self.installed.lock().plan, url)
     }
 
     /// 按当前设置给 HTTP 客户端之外的连接出网：该走代理时经它打一条到目标的 CONNECT 隧道，直连时为 None（调用方自己连）。
@@ -295,7 +296,7 @@ impl FtaiNetwork {
             "wss" => Url::parse(&format!("https{}", &url.as_str()[3..]))?,
             _ => url.clone(),
         };
-        let Some(entry) = route_for(&self.installed.lock().unwrap().plan, &target).cloned() else {
+        let Some(entry) = route_for(&self.installed.lock().plan, &target).cloned() else {
             return Ok(None);
         };
         let host = target
@@ -306,7 +307,7 @@ impl FtaiNetwork {
     }
 
     fn follows_system_settings(&self) -> bool {
-        needs_system_proxy(&self.installed.lock().unwrap().inputs.config, &self.env)
+        needs_system_proxy(&self.installed.lock().inputs.config, &self.env)
     }
 
     /// 密码读不了时按没有密码处理（同旧版），不反复打扰。
@@ -346,7 +347,7 @@ impl FtaiNetwork {
             system,
             password,
         };
-        if self.installed.lock().unwrap().inputs != inputs {
+        if self.installed.lock().inputs != inputs {
             let plan = resolve_proxy_plan(
                 &inputs.config,
                 &self.env,
@@ -355,7 +356,7 @@ impl FtaiNetwork {
             );
             let client = client::build_client(&plan)?;
             let no_redirect = client::build_probe_client(&plan)?;
-            *self.installed.lock().unwrap() = Installed {
+            *self.installed.lock() = Installed {
                 inputs,
                 plan,
                 client,
@@ -369,10 +370,10 @@ impl FtaiNetwork {
     /// 生效的代理第一次装好（启动时）与之后每次变化各记一条日志：出网失败的反馈靠它看出当时经哪条代理。
     fn log_plan(&self) {
         let summary = {
-            let installed = self.installed.lock().unwrap();
+            let installed = self.installed.lock();
             plan_summary(installed.inputs.config.mode, &installed.plan)
         };
-        let mut logged = self.logged.lock().unwrap();
+        let mut logged = self.logged.lock();
         if logged.as_deref() != Some(summary.as_str()) {
             tracing::info!("ftai-network: proxy in effect: {summary}");
             *logged = Some(summary);
@@ -381,7 +382,7 @@ impl FtaiNetwork {
 
     async fn view(&self) -> ProxyConfigView {
         let has_password = self.read_password().await.is_some();
-        let installed = self.installed.lock().unwrap();
+        let installed = self.installed.lock();
         let (config, plan) = (&installed.inputs.config, &installed.plan);
         ProxyConfigView {
             mode: config.mode,
@@ -451,7 +452,7 @@ impl FtaiNetwork {
             return Err(invalid());
         }
         let (plan, client) = {
-            let installed = self.installed.lock().unwrap();
+            let installed = self.installed.lock();
             (
                 installed.plan.clone(),
                 client::build_probe_client(&installed.plan),

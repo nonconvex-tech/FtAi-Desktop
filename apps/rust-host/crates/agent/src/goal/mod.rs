@@ -15,7 +15,7 @@ mod service;
 pub mod tools;
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 
 pub use ftai_ext::{
     GoalActivation as Activation, GoalBlockReason as BlockReason, GoalPhase as Phase, GoalRef,
@@ -27,6 +27,7 @@ use ftai_ext::{
 };
 use ftai_framework::{Context, PluginSpec, ServiceKey};
 use ftai_session::{Event, now_millis};
+use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 
@@ -734,7 +735,6 @@ impl Goals {
     pub(crate) fn armed(&self, session_id: &str) -> bool {
         self.runtime
             .lock()
-            .unwrap()
             .get(session_id)
             .is_some_and(|entry| entry.armed || entry.round.is_some())
     }
@@ -742,7 +742,7 @@ impl Goals {
     /// 订阅激活状态的变化：每次推一个会话 id。
     pub fn watch(&self) -> mpsc::UnboundedReceiver<String> {
         let (sender, receiver) = mpsc::unbounded_channel();
-        self.watchers.lock().unwrap().push(sender);
+        self.watchers.lock().push(sender);
         receiver
     }
 
@@ -757,12 +757,11 @@ impl Goals {
     fn activation_changed(&self, runtime: &HashMap<String, Runtime>, session: &LiveSession) {
         self.watchers
             .lock()
-            .unwrap()
             .retain(|watcher| watcher.send(session.id.clone()).is_ok());
         if !self.listened::<GoalActivationChangedPoint>() {
             return;
         }
-        let Ok(current) = current(&session.state.lock().unwrap().events) else {
+        let Ok(current) = current(&session.state.lock().events) else {
             return;
         };
         let goal = current.map(|current| {
@@ -796,8 +795,8 @@ impl Goals {
 
     /// 会话当前的 Goal；没有时为 None。
     pub fn get(&self, session: &LiveSession) -> Result<Option<View>, GoalError> {
-        let runtime = self.runtime.lock().unwrap();
-        let current = current(&session.state.lock().unwrap().events).map_err(GoalError::plain)?;
+        let runtime = self.runtime.lock();
+        let current = current(&session.state.lock().events).map_err(GoalError::plain)?;
         Ok(current.map(|current| self.view(&runtime, &session.id, current)))
     }
 
@@ -832,7 +831,7 @@ impl Goals {
         if changed {
             self.activation_changed(runtime, session);
         }
-        let current = current(&session.state.lock().unwrap().events).map_err(GoalError::plain)?;
+        let current = current(&session.state.lock().events).map_err(GoalError::plain)?;
         let view = current.map(|current| self.view(runtime, &session.id, current));
         if self.listened::<GoalChangedPoint>() {
             let _ = self.notices.send(Notice::Changed(GoalChanged {
@@ -856,7 +855,7 @@ impl Goals {
     ) -> Result<View, GoalError> {
         let objective = objective_of(objective)?;
         let max_goal_rounds = max_rounds.map_or(Ok(DEFAULT_MAX_ROUNDS), max_rounds_of)?;
-        let mut runtime = self.runtime.lock().unwrap();
+        let mut runtime = self.runtime.lock();
         let view = self.commit(&mut runtime, session, Some(true), |current, _| {
             if let Some(current) = current
                 && current.goal.phase != Phase::Complete
@@ -897,7 +896,7 @@ impl Goals {
         objective: Option<&str>,
         max_rounds: Option<&Value>,
     ) -> Result<View, GoalError> {
-        let mut runtime = self.runtime.lock().unwrap();
+        let mut runtime = self.runtime.lock();
         let view = self.commit(&mut runtime, session, None, |current, _| {
             let current = expect(current, at)?;
             if objective.is_none() && max_rounds.is_none() {
@@ -941,7 +940,7 @@ impl Goals {
 
     /// 暂停进行中的 Goal 并解除激活。停下正在跑的一轮由调用方决定（界面暂停时停下，模型自己暂停时不停）。
     pub fn pause(&self, session: &LiveSession, at: &GoalRef) -> Result<View, GoalError> {
-        let mut runtime = self.runtime.lock().unwrap();
+        let mut runtime = self.runtime.lock();
         self.transition(
             &mut runtime,
             session,
@@ -954,7 +953,7 @@ impl Goals {
 
     /// 继续暂停或受阻的 Goal，或重新激活进行中但未激活的（宿主重启、出错之后），轮数还没用完时。
     pub fn resume(&self, session: &LiveSession, at: &GoalRef) -> Result<View, GoalError> {
-        let mut runtime = self.runtime.lock().unwrap();
+        let mut runtime = self.runtime.lock();
         let view = self.commit(&mut runtime, session, Some(true), |current, armed| {
             let current = expect(current, at)?;
             let goal = &current.goal;
@@ -988,7 +987,7 @@ impl Goals {
 
     /// 标记完成并解除激活。
     pub fn complete(&self, session: &LiveSession, at: &GoalRef) -> Result<View, GoalError> {
-        let mut runtime = self.runtime.lock().unwrap();
+        let mut runtime = self.runtime.lock();
         self.transition(
             &mut runtime,
             session,
@@ -1007,7 +1006,7 @@ impl Goals {
         code: &str,
         message: &str,
     ) -> Result<View, GoalError> {
-        let mut runtime = self.runtime.lock().unwrap();
+        let mut runtime = self.runtime.lock();
         self.block_locked(&mut runtime, session, at, code, message)
     }
 
@@ -1045,7 +1044,7 @@ impl Goals {
 
     /// 清除当前的 Goal（留下清除标记与历史）并解除激活，返回清除的标记。
     pub fn clear(&self, session: &LiveSession, at: &GoalRef) -> Result<GoalRef, GoalError> {
-        let mut runtime = self.runtime.lock().unwrap();
+        let mut runtime = self.runtime.lock();
         self.commit(&mut runtime, session, Some(false), |current, _| {
             let current = expect(current, at)?;
             Ok(Change::Clear {
@@ -1074,7 +1073,7 @@ impl Goals {
 
     /// 从外面解除激活（0.12 的 disarm）：不改阶段与修订，排着、还没被认领的那一轮撤下。没有当前的 Goal 时为 None。
     pub fn disarm_now(&self, session: &LiveSession) -> Result<Option<View>, GoalError> {
-        let mut runtime = self.runtime.lock().unwrap();
+        let mut runtime = self.runtime.lock();
         if let Some(entry) = runtime.get_mut(&session.id)
             && let Some(reserved) = &entry.round
             && session.withdraw(&reserved.message_id)?
@@ -1082,7 +1081,7 @@ impl Goals {
             entry.round = None;
         }
         self.disarm(&mut runtime, session);
-        let current = current(&session.state.lock().unwrap().events).map_err(GoalError::plain)?;
+        let current = current(&session.state.lock().events).map_err(GoalError::plain)?;
         Ok(current.map(|current| self.view(&runtime, &session.id, current)))
     }
 }
@@ -1106,7 +1105,7 @@ pub fn plugin() -> PluginSpec {
         // 会话卸下了：它的运行状态（这时一定未激活、没有排着的轮）不再留着
         let released = goals.clone();
         ctx.on::<ftai_ext::SessionDisposed, _, _>(move |session_id: String| {
-            released.runtime.lock().unwrap().remove(&session_id);
+            released.runtime.lock().remove(&session_id);
             async {}
         });
         driver::register(&ctx, &engine, &goals);

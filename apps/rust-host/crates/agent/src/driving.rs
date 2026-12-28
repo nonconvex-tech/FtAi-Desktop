@@ -185,7 +185,7 @@ struct Holding {
 impl Holding {
     /// 持有关系不能成环：放手沿着它级联，持有者要先于被持有者。环只会由 `resume` 造成。
     fn start(engine: &Arc<Engine>, id: &str, parent: Option<String>) -> anyhow::Result<Holding> {
-        let mut holders = engine.plugin_agents.lock().unwrap();
+        let mut holders = engine.plugin_agents.lock();
         let mut owner = parent.as_deref();
         while let Some(current) = owner {
             if current == id {
@@ -213,12 +213,12 @@ impl Drop for Holding {
             return;
         }
         if let Some(session) = &self.announcing {
-            session.state.lock().unwrap().announced = false;
+            session.state.lock().announced = false;
         }
         if !self.fresh {
             return;
         }
-        self.engine.plugin_agents.lock().unwrap().remove(&self.id);
+        self.engine.plugin_agents.lock().remove(&self.id);
         if let Some(session) = self.engine.live(&self.id)
             && session.unannounced_fresh()
         {
@@ -243,7 +243,7 @@ fn apply_options(
         )?;
     }
     if options.max_tokens.is_some() {
-        session.state.lock().unwrap().max_tokens = options.max_tokens;
+        session.state.lock().max_tokens = options.max_tokens;
     }
     Ok(())
 }
@@ -456,7 +456,7 @@ async fn resume(engine: Arc<Engine>, options: ResumeAgent) -> anyhow::Result<Age
 async fn dispose(engine: Arc<Engine>, id: String) {
     engine.clear_command_env(&id);
     let children: Vec<String> = {
-        let mut holders = engine.plugin_agents.lock().unwrap();
+        let mut holders = engine.plugin_agents.lock();
         holders.remove(&id);
         holders
             .iter()
@@ -523,11 +523,8 @@ impl AgentsApi for Service {
                 .live_sessions()
                 .into_iter()
                 .filter(|session| {
-                    !engine.subagents.lock().unwrap().owned(&session.id)
-                        && !matches!(
-                            engine.plugin_agents.lock().unwrap().get(&session.id),
-                            Some(Some(_))
-                        )
+                    !engine.subagents.lock().owned(&session.id)
+                        && !matches!(engine.plugin_agents.lock().get(&session.id), Some(Some(_)))
                 })
                 .collect();
             Ok(in_order(sessions))
@@ -541,16 +538,10 @@ impl AgentsApi for Service {
         owner: String,
     ) -> BoxFuture<'static, anyhow::Result<bool>> {
         self.with(|engine| async move {
-            let by_plugin = engine
-                .plugin_agents
-                .lock()
-                .unwrap()
-                .get(&session_id)
-                .cloned();
+            let by_plugin = engine.plugin_agents.lock().get(&session_id).cloned();
             let by_subagent = engine
                 .subagents
                 .lock()
-                .unwrap()
                 .parent_of(&session_id)
                 .map(str::to_owned);
             Ok(by_plugin.flatten().or(by_subagent).as_deref() == Some(owner.as_str()))

@@ -7,12 +7,13 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::install::Install;
 use ftai_plugin_credentials_keyring::keyring::{HostKeyring, KeyringEntry};
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, oneshot};
@@ -110,7 +111,7 @@ impl HelperKeyring {
         };
         let (sender, receiver) = oneshot::channel();
         {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             if state.running.is_none() {
                 state.generation += 1;
                 let generation = state.generation;
@@ -147,14 +148,14 @@ impl HelperKeyring {
 
     /// [`IDLE`] 之后仍没有新请求、也没有在途的，就关掉小助手。
     fn close_when_idle(&self) {
-        let activity = self.state.lock().unwrap().activity;
+        let activity = self.state.lock().activity;
         let state = Arc::downgrade(&self.state);
         tokio::spawn(async move {
             tokio::time::sleep(IDLE).await;
             let Some(state) = state.upgrade() else {
                 return;
             };
-            let mut state = state.lock().unwrap();
+            let mut state = state.lock();
             let idle = state.activity == activity
                 && state
                     .running
@@ -209,7 +210,6 @@ fn spawn(command: &Command, generation: u64, state: Arc<Mutex<State>>) -> anyhow
             };
             let waiter = state
                 .lock()
-                .unwrap()
                 .running
                 .as_mut()
                 .filter(|running| running.generation == generation)
@@ -220,7 +220,7 @@ fn spawn(command: &Command, generation: u64, state: Arc<Mutex<State>>) -> anyhow
         }
         let _ = child.wait().await;
         // 还是这一代就丢掉它：等着的请求随发送端一起失败，下一个请求重新拉起
-        let mut state = state.lock().unwrap();
+        let mut state = state.lock();
         if state
             .running
             .as_ref()

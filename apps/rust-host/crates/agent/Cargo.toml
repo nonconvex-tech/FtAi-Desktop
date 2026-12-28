@@ -34,6 +34,7 @@ moxcms = "0.8"
 indexmap = "2"
 # 时区名校验与时间注入用内嵌时区库：Linux 最小环境没有系统 tzdata 时也能解析 IANA 名
 jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
+parking_lot.workspace = true
 reqwest = { version = "0.12", default-features = false }
 # 会话正文搜索的索引（FTS5）：用包里自带的 SQLite，与 importer 同一版本
 rusqlite = { version = "0.32", features = ["bundled"] }

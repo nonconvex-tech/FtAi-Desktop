@@ -824,7 +824,7 @@ impl Engine {
                             "turn failed (local environment): {message}"
                         );
                     }
-                    let (turn, step) = last_position(&session.state.lock().unwrap().events);
+                    let (turn, step) = last_position(&session.state.lock().events);
                     self.ctx
                         .emit::<AgentErrorPoint>(AgentFailure {
                             agent: session.agent_ref(),
@@ -934,8 +934,7 @@ impl Engine {
                 }
             }
             let toolset = self.registry.toolset(&session.id);
-            runner.tools =
-                crate::deferred::step_tools(&toolset, &session.state.lock().unwrap().events);
+            runner.tools = crate::deferred::step_tools(&toolset, &session.state.lock().events);
             runner.deferred = toolset.deferred;
             let prepared = match runner.pre_step(step + 1, claimed.clone()).await? {
                 PreStepOutcome::Enter(prepared) => prepared,
@@ -1059,14 +1058,14 @@ impl Engine {
         if self.exiting.load(Ordering::Relaxed) {
             return json!({ "kind": "interrupted" });
         }
-        let reason = session.state.lock().unwrap().cancel_reason.clone();
+        let reason = session.state.lock().cancel_reason.clone();
         json!({ "kind": "aborted", "reason": reason })
     }
 
     /// 这一步默认的调用配置（`agent/request` 的默认结论）：会话最后一次的选择与插件给这个 agent 定的输出上限。每步取一次，
     /// 运行中换了模型从下一步起生效（同 0.12 的 model-selection）。这里不解析路由：监听者可以把没有路由的选择换成有路由的。
     pub(crate) fn request_proposal(&self, session: &LiveSession) -> LlmCallConfig {
-        let state = session.state.lock().unwrap();
+        let state = session.state.lock();
         let selection = proposed_selection(&state.events);
         LlmCallConfig {
             provider: selection["provider"]
@@ -1145,7 +1144,7 @@ impl Engine {
     }
 
     pub(crate) fn restricted(&self, session: &LiveSession) -> bool {
-        let state = session.state.lock().unwrap();
+        let state = session.state.lock();
         state.subscription.is_some()
             || !state.queued_subscriptions.is_empty()
             || proposed_selection(&state.events)["provider"]
@@ -1205,8 +1204,7 @@ impl Engine {
         crate::permissions::known(preset)?;
         ensure_ordinary(session)?;
         self.open_for_writing(session)?;
-        let permissions =
-            crate::permissions::align(&session.state.lock().unwrap().events, preset, plugin)?;
+        let permissions = crate::permissions::align(&session.state.lock().events, preset, plugin)?;
         session.record(permissions.events)?;
         if let Some(notice) = permissions.notice {
             session.splice(Target::NextStep, usize::MAX, 0, vec![notice], true)?;
@@ -1321,7 +1319,6 @@ impl Engine {
         let last_selection = session
             .state
             .lock()
-            .unwrap()
             .events
             .iter()
             .rev()
@@ -1353,7 +1350,7 @@ impl Engine {
         if let Some(effort) = reasoning_effort {
             selection["reasoningEffort"] = effort.into();
         }
-        let current = proposed_selection(&child.state.lock().unwrap().events);
+        let current = proposed_selection(&child.state.lock().events);
         if current == selection {
             return Ok(());
         }
@@ -1370,7 +1367,7 @@ impl Engine {
             return Ok(false);
         };
         let (selection, pair) = {
-            let state = session.state.lock().unwrap();
+            let state = session.state.lock();
             let selection = state
                 .events
                 .iter()
@@ -1428,7 +1425,7 @@ impl Engine {
 /// 子 agent 的会话只经父会话收消息、改设置（0.12 会话控制器的 resolveAgent 拒绝它们）。
 pub(crate) fn ensure_ordinary(session: &LiveSession) -> anyhow::Result<()> {
     anyhow::ensure!(
-        session.state.lock().unwrap().header.origin.as_deref() != Some("subagent"),
+        session.state.lock().header.origin.as_deref() != Some("subagent"),
         "subagent sessions accept messages only through their parent"
     );
     Ok(())
@@ -1513,7 +1510,7 @@ impl Turn<'_> {
         }
         let context = json!({ "provider": selected.route.provider, "model": selected.route.model.id, "contextWindow": selected.route.model.context_window });
         let (reason, starts_series, write_context) = {
-            let mut state = self.session.state.lock().unwrap();
+            let mut state = self.session.state.lock();
             // 上一次请求之后表层被替换过（压缩、换系统提示）或图片卸载过：这次开始新的请求系列（0.12 的 startsSeries）
             let generation = compaction::content_generation(&state.events);
             let starts_series = (std::mem::replace(&mut state.request_generation, generation)
@@ -1597,7 +1594,7 @@ impl Turn<'_> {
             Ok(fetched) => fetched,
             Err(failure) => return Some(Err(failure)),
         };
-        let events = self.session.state.lock().unwrap().events.clone();
+        let events = self.session.state.lock().events.clone();
         let input = Assemble {
             session_id: &self.session.id,
             cwd: &self.cwd,
@@ -1625,14 +1622,14 @@ impl Turn<'_> {
             None => return Ok(PreStepOutcome::Cancelled),
         };
         let sections = {
-            let events = self.session.state.lock().unwrap().events.clone();
+            let events = self.session.state.lock().events.clone();
             let input = self.assemble(&events);
             self.engine.registry.step_contexts(&input, &self.assembly)
         };
         // 按压力压缩（0.12 的 `compaction-basic` 在 agent/pre-step 里先于默认结论与其他监听者动日志）：之后的运行环境、
         // 工作区说明与时间都按压缩后的日志算
         compaction::before_step(self.engine, self.session, self.turn, &mut self.cancel).await;
-        let events = Arc::new(self.session.state.lock().unwrap().events.clone());
+        let events = Arc::new(self.session.state.lock().events.clone());
         let mut inner = claimed.clone();
         inner.extend(prompt::runtime_context(&events, &sections));
         let decision = self.engine.ctx.waterfall::<PreStepPoint, _, _>(
@@ -1712,7 +1709,7 @@ impl Turn<'_> {
         proposal: &LlmCallConfig,
     ) -> Option<Result<Selected, Ending>> {
         // 受限请求不能交给插件改写，避免换模型、重放 next() 额外收费，或因账号失效改用另一条路由。
-        let pinned = self.session.state.lock().unwrap().subscription.clone();
+        let pinned = self.session.state.lock().subscription.clone();
         if pinned.is_some() || self.engine.routes.is_subscription(&proposal.provider) {
             return Some(
                 self.engine
@@ -1744,7 +1741,7 @@ impl Turn<'_> {
         provider: &str,
         error: &LlmError,
     ) -> Option<Option<RequestErrorAction>> {
-        if self.session.state.lock().unwrap().subscription.is_some() {
+        if self.session.state.lock().subscription.is_some() {
             return Some(None);
         }
         let waiting = self.engine.ctx.waterfall::<AgentRequestErrorPoint, _, _>(
@@ -1768,7 +1765,7 @@ impl Turn<'_> {
     ) -> Option<anyhow::Result<Option<Value>>> {
         let homes = self.engine.homes.clone();
         let cwd = self.cwd.clone();
-        let prepared = self.session.state.lock().unwrap().instructions.clone();
+        let prepared = self.session.state.lock().instructions.clone();
         let task = tokio::task::spawn_blocking(move || {
             instructions::compose(&homes, &cwd, &events, &claimed, prepared.as_ref())
         });
@@ -1778,7 +1775,7 @@ impl Turn<'_> {
         };
         Some(composed.map(|(message, preparation)| {
             if let Some(preparation) = preparation {
-                self.session.state.lock().unwrap().instructions = Some(preparation);
+                self.session.state.lock().instructions = Some(preparation);
             }
             message
         }))
@@ -1796,7 +1793,7 @@ impl Turn<'_> {
         messages: Option<Vec<Value>>,
     ) -> anyhow::Result<bool> {
         let round = messages.as_deref().and_then(crate::goal::round_of).cloned();
-        let events = self.session.state.lock().unwrap().events.clone();
+        let events = self.session.state.lock().events.clone();
         let mut input: Vec<Event> = system_update(&events, system, self.turn, step)
             .into_iter()
             .collect();
@@ -1853,7 +1850,7 @@ impl Turn<'_> {
             let mut pending = input.take();
             if model_notice && let Ok(selected) = &selected {
                 let notice = model_switch_notice(
-                    &self.session.state.lock().unwrap().events,
+                    &self.session.state.lock().events,
                     &selected.route.provider,
                     &selected.route.model.id,
                 );
@@ -1903,7 +1900,7 @@ impl Turn<'_> {
                 )
                 .await
                 {
-                    let events = Arc::new(self.session.state.lock().unwrap().events.clone());
+                    let events = Arc::new(self.session.state.lock().events.clone());
                     let mut restored = Vec::new();
                     match self.instructions(events.clone(), Vec::new()).await {
                         None => return Ok(StepOutcome::Done(Ending::Aborted)),
@@ -2937,7 +2934,7 @@ pub(crate) async fn prompt_from(
     engine.presets.ensure_available(&session)?;
     engine.open_for_writing(&session)?;
     let sent = {
-        let state = session.state.lock().unwrap();
+        let state = session.state.lock();
         state.inbox.has_request(&prompt.request_id)
             || state.events.iter().any(|event| {
                 event.kind == "user/message" && is_request(&event.data, &prompt.request_id)
@@ -2948,7 +2945,7 @@ pub(crate) async fn prompt_from(
     }
     if prompt.setup.is_none() && desktop && session.running() {
         // 只有运行中的本机插话/排队可以省略设置，且必须沿用该任务原有授权。
-        let state = session.state.lock().unwrap();
+        let state = session.state.lock();
         subscription = state
             .subscription
             .clone()
@@ -3229,7 +3226,7 @@ pub fn update_queue(
     };
     engine.open_for_writing(&session)?;
     let located = {
-        let state = session.state.lock().unwrap();
+        let state = session.state.lock();
         state.inbox.locate(item_id).map(|(target, index)| {
             (
                 target,
@@ -3294,7 +3291,7 @@ pub fn cancel(engine: &Engine, session_id: &str) -> anyhow::Result<()> {
 /// 取消正在运行的这一轮，`kind` 记进 `turn/end` 的取消原因（用户停止是 `user`，父 agent 打断子 agent 是 `parent`）。
 /// 队列留着；没有在运行时什么也不做。
 pub(crate) fn cancel_turn(session: &LiveSession, reason: Value) {
-    let mut state = session.state.lock().unwrap();
+    let mut state = session.state.lock();
     if let Some(cancel) = &state.cancel {
         // send_replace：驱动还没订阅这一轮的取消信号时也要记下
         cancel.send_replace(true);
@@ -3371,7 +3368,7 @@ pub(crate) fn cancel_dropping_queue(session: &LiveSession, reason: Value) {
             tracing::warn!(session = session.id, "pending input not cleared: {error:#}");
         }
     }
-    session.state.lock().unwrap().wake_requested = false;
+    session.state.lock().wake_requested = false;
     cancel_turn(session, reason);
 }
 

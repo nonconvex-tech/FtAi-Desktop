@@ -126,7 +126,7 @@ fn recorded(events: &[Event]) -> Option<PathBuf> {
 impl Engine {
     /// 会话当前的工作目录（不做 IO）。
     pub fn working_directory(&self, session: &LiveSession) -> PathBuf {
-        let state = session.state.lock().unwrap();
+        let state = session.state.lock();
         current(
             &state.events,
             state.header.cwd.as_deref(),
@@ -173,7 +173,7 @@ impl Engine {
         self.open_for_writing(session)
             .map_err(DirectoryError::NotWritable)?;
         let recorded = {
-            let state = session.state.lock().unwrap();
+            let state = session.state.lock();
             self.recorded_directory(&state.events, state.header.cwd.as_deref())
         };
         match self.judge(&recorded).await? {

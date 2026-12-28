@@ -13,7 +13,7 @@
 mod view;
 
 use std::io::{IsTerminal, Stdout};
-use std::sync::{Mutex, Once};
+use std::sync::Once;
 use std::time::Duration;
 
 use crossterm::event::{
@@ -22,6 +22,7 @@ use crossterm::event::{
 };
 use crossterm::execute;
 use futures::StreamExt;
+use parking_lot::Mutex;
 use ratatui::backend::CrosstermBackend;
 use ratatui::buffer::Buffer;
 use ratatui::widgets::Widget;
@@ -150,13 +151,7 @@ impl Tui {
             text: Text::new(lang, TextStyle::PLAIN),
             palette: Palette { color: !no_color },
             view: View::new(screen),
-            events: Some(
-                EVENTS
-                    .lock()
-                    .unwrap()
-                    .take()
-                    .unwrap_or_else(EventStream::new),
-            ),
+            events: Some(EVENTS.lock().take().unwrap_or_else(EventStream::new)),
             interruption,
             summary: None,
         };
@@ -484,7 +479,7 @@ impl Drop for Tui {
             crossterm::cursor::MoveTo(0, top),
             crossterm::terminal::Clear(crossterm::terminal::ClearType::FromCursorDown)
         );
-        *EVENTS.lock().unwrap() = self.events.take();
+        *EVENTS.lock() = self.events.take();
         restore();
     }
 }

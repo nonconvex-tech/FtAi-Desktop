@@ -10,8 +10,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ftai_ext::{
@@ -28,6 +28,7 @@ use ftai_llm::routes::ModelRoutes;
 use ftai_profile::ProfilePatch;
 use ftai_remote::RemoteError;
 use ftai_session::{Event, Header, SessionStore, Stamp, Writer, now_millis};
+use parking_lot::Mutex;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -280,7 +281,7 @@ pub struct LiveSession {
 
 impl LiveSession {
     fn touch(&self) {
-        *self.used.lock().unwrap() = Instant::now();
+        *self.used.lock() = Instant::now();
     }
 
     fn broadcast(state: &mut SessionState, item: FollowItem) {
@@ -291,7 +292,7 @@ impl LiveSession {
 
     /// 记一批事件：分配 seq 与时间、落盘、推给跟随者。返回落盘后的事件。
     pub(crate) fn record(&self, events: Vec<Event>) -> anyhow::Result<Vec<Event>> {
-        self.record_locked(&mut self.state.lock().unwrap(), events)
+        self.record_locked(&mut self.state.lock(), events)
     }
 
     pub(crate) fn record_locked(
@@ -304,6 +305,8 @@ impl LiveSession {
             .as_mut()
             .ok_or_else(|| anyhow::anyhow!("session {} is not open for writing", self.id))?;
         let written = writer.append(events)?;
+        // 落盘之后先进内存，再做收件箱、推送这些派生的事：锁不会中毒，后面万一崩溃，这个会话接着用时内存仍与磁盘一致
+        state.events.extend(written.iter().cloned());
         for event in &written {
             match event.kind.as_str() {
                 "agent/inbox/spliced" => state.inbox.apply(&event.data),
@@ -328,7 +331,6 @@ impl LiveSession {
         if !written.is_empty() {
             let _ = self.notify.send(Notice::Flush);
         }
-        state.events.extend(written.iter().cloned());
         let log = state.writer.as_ref().map(Writer::path);
         self.catalog.observe(&state.header, &state.events, log);
         Ok(written)
@@ -343,7 +345,7 @@ impl LiveSession {
         &self,
         build: impl FnOnce(u64) -> Vec<Event>,
     ) -> anyhow::Result<Vec<Event>> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         let next = state.events.last().map_or(0, |event| event.seq + 1);
         let events = build(next);
         self.record_locked(&mut state, events)
@@ -355,7 +357,7 @@ impl LiveSession {
         &self,
         decide: impl FnOnce(&[Event]) -> Result<(Vec<Event>, T), E>,
     ) -> Result<T, E> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         let (events, value) = decide(&state.events)?;
         self.record_locked(&mut state, events)?;
         Ok(value)
@@ -363,7 +365,7 @@ impl LiveSession {
 
     /// 撤下待处理清单里的一条（按消息 id，记作取消），返回它是否还在。定位与删除在同一次加锁里，不会与认领交错。
     pub(crate) fn withdraw(&self, id: &str) -> anyhow::Result<bool> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         let Some((target, index)) = state.inbox.locate(id) else {
             return Ok(false);
         };
@@ -386,7 +388,7 @@ impl LiveSession {
         inserted: Vec<Value>,
         discard: bool,
     ) -> anyhow::Result<Vec<Value>> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         self.splice_locked(&mut state, target, start, delete_count, inserted, discard)
     }
 
@@ -398,7 +400,7 @@ impl LiveSession {
         subscription: Option<Arc<ftai_llm::routes::Resolved>>,
     ) -> anyhow::Result<()> {
         let id = message["id"].as_str().unwrap_or_default().to_owned();
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         if let Some(route) = &subscription {
             let selected = crate::turn::proposed_selection(&state.events);
             anyhow::ensure!(
@@ -463,7 +465,7 @@ impl LiveSession {
         delete_count: usize,
         inserted: Vec<Value>,
     ) -> anyhow::Result<Vec<Value>> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         let length = state.inbox.list(target).len();
         let start = if start < 0 {
             length.saturating_sub(start.unsigned_abs() as usize)
@@ -475,7 +477,7 @@ impl LiveSession {
 
     /// 原地换掉待处理清单里的一条（0.12 的 `inbox.replace`），返回它是否还在。
     pub(crate) fn replace_pending(&self, id: &str, message: Value) -> anyhow::Result<bool> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         let Some((target, index)) = state.inbox.locate(id) else {
             return Ok(false);
         };
@@ -513,7 +515,7 @@ impl LiveSession {
 
     /// 认领这一步的输入（0.12 的 ReactLoopInbox.claim）：插话全部；轮次开始时没有插话才取排队的一条。
     pub(crate) fn claim(&self, target: Target) -> anyhow::Result<Vec<Value>> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         self.claim_locked(&mut state, target)
     }
 
@@ -524,7 +526,7 @@ impl LiveSession {
         &self,
         cancel: &watch::Receiver<bool>,
     ) -> anyhow::Result<Option<(u64, Vec<Value>, bool)>> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         if *cancel.borrow() {
             state.pending_network_retry = None;
             return Ok(None);
@@ -566,7 +568,7 @@ impl LiveSession {
     /// 取消时要求丢掉待处理的输入（[`crate::turn::cancel_dropping_queue`]）就不放回：等 TS 插件的钩子时这个窗口最长一分钟，不能
     /// 让「丢掉」落空。
     pub(crate) fn return_claimed(&self, claimed: Vec<Value>, opening: bool) -> anyhow::Result<()> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         if state.drop_claimed {
             return Ok(());
         }
@@ -590,22 +592,22 @@ impl LiveSession {
 
     /// 这一轮还没写进对话的认领不再放回队列（见 [`LiveSession::return_claimed`]）。不在运行时没有认领，不用记。
     pub(crate) fn drop_claimed_input(&self) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         state.drop_claimed = state.running;
     }
 
     pub fn inbox(&self) -> Inbox {
-        self.state.lock().unwrap().inbox.clone()
+        self.state.lock().inbox.clone()
     }
 
     /// 开始过一轮（或正在跑）：之后不能再换预设。
     pub fn started(&self) -> bool {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         state.running || state.events.iter().any(|event| event.kind == "turn/start")
     }
 
     pub fn running(&self) -> bool {
-        self.state.lock().unwrap().running
+        self.state.lock().running
     }
 
     /// 当前这一轮已经被请求取消（用户停止、父 agent 打断、插件熔断、宿主退出），驱动还没退出；不在运行时为假。
@@ -613,17 +615,17 @@ impl LiveSession {
     /// `turn::send` 也用它判断「取消之后、驱动退出之前」来的发送。取消信号每一轮换新的（`renew_cancel`），
     /// 驱动退出时撤掉，所以这里只反映当前这一轮。
     pub fn cancel_requested(&self) -> bool {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         state.running && state.cancel.as_ref().is_some_and(|cancel| *cancel.borrow())
     }
 
     pub(crate) fn auto_wake_gate(&self) -> AutoWakeGate {
-        self.state.lock().unwrap().auto_wake_gate
+        self.state.lock().auto_wake_gate
     }
 
     /// 更新自动唤醒闸门，返回状态是否发生变化。
     pub(crate) fn set_auto_wake_gate(&self, gate: AutoWakeGate) -> bool {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         if state.auto_wake_gate == gate {
             return false;
         }
@@ -633,7 +635,7 @@ impl LiveSession {
 
     /// 仅当闸门因额度耗尽暂停时解除（例如用户切换了模型），不覆写用户主动停止。
     pub(crate) fn clear_quota_gate(&self) -> bool {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         if state.auto_wake_gate != AutoWakeGate::PausedByQuota {
             return false;
         }
@@ -654,7 +656,7 @@ impl LiveSession {
         subscription: Option<Arc<ftai_llm::routes::Resolved>>,
         quiet_if_idle: bool,
     ) -> anyhow::Result<bool> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         let cancelling =
             state.running && state.cancel.as_ref().is_some_and(|cancel| *cancel.borrow());
         let (target, should_wake) = if state.running && !cancelling {
@@ -676,13 +678,13 @@ impl LiveSession {
 
     /// 有驱动在跑，或刚退出、接着要跑（同 [`LiveSession::when_idle`] 的判断）：宿主的分级据此等进行中的对话跑完。
     pub fn active(&self) -> bool {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         state.running || state.restarting
     }
 
     /// 这个宿主进程里还没发过 `agent/created` 时记下要发，给出来源：刚建出的子 agent 是 startup，其余是 resume。
     pub(crate) fn take_announcement(&self) -> Option<AgentSource> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         let first = !std::mem::replace(&mut state.announced, true);
         let startup = std::mem::take(&mut state.startup);
         first.then_some(if startup {
@@ -694,19 +696,19 @@ impl LiveSession {
 
     /// 新会话还没交出（`agent/created` 还没跑完）。
     pub(crate) fn unannounced_fresh(&self) -> bool {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         state.fresh && !state.announced
     }
 
     /// 让它在下一次核对时卸下（插件放手之后，见 crate::driving）；还占着时那一次核对会留下它。
     pub(crate) fn expire_idle(&self) {
-        let mut used = self.used.lock().unwrap();
+        let mut used = self.used.lock();
         *used = used.checked_sub(IDLE_UNLOAD).unwrap_or(*used);
     }
 
     /// 对外的状态（0.12 的 `agent.status`）：手动压缩与插件的维护任务不算运行。
     pub fn status(&self) -> AgentStatus {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         if state.running && !state.maintenance {
             AgentStatus::Running
         } else {
@@ -720,7 +722,7 @@ impl LiveSession {
         while let Some(item) = follow.recv().await {
             // 收到这条时驱动可能已经接着跑了（状态通知排在后面）：以此刻的状态为准
             if matches!(item, FollowItem::Status { running: false }) {
-                let state = self.state.lock().unwrap();
+                let state = self.state.lock();
                 if !state.running && !state.restarting {
                     return;
                 }
@@ -744,7 +746,6 @@ impl LiveSession {
     pub fn last_seq(&self) -> i64 {
         self.state
             .lock()
-            .unwrap()
             .events
             .last()
             .map_or(-1, |event| event.seq as i64)
@@ -759,7 +760,7 @@ impl LiveSession {
             time: now_millis(),
             chunk,
         };
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         // 新的一次调用推出第一段增量：上一次的已经落盘或作废，不再补放
         let same = matches!(state.streaming.first(),
             Some(FollowItem::Chunk { attempt_id: current, .. }) if current == attempt_id);
@@ -775,7 +776,7 @@ impl LiveSession {
     /// 标为运行中并备好这一轮的取消；已经在运行时不动，只在 `after_abort`（这一轮已经取消）时记下退出后接着跑。
     /// 返回是否由调用方起驱动。
     pub(crate) fn start_running(&self, after_abort: bool) -> bool {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         if state.running {
             if after_abort || state.maintenance {
                 state.wake_requested = true;
@@ -802,7 +803,7 @@ impl LiveSession {
         now_ms: u64,
         window_ms: u64,
     ) -> Option<crate::network_retry::RetryableNetworkFailure> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         if state.running
             || state.restarting
             || state.inbox.has_pending()
@@ -837,7 +838,7 @@ impl LiveSession {
     /// 占住空闲的会话做手动压缩（0.12 的 runMaintenance），返回这次的取消信号；不空闲时为 None。结束时同驱动一样
     /// [`LiveSession::stop_running`]。
     pub(crate) fn start_maintenance(&self) -> Option<watch::Receiver<bool>> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         if state.running {
             return None;
         }
@@ -854,7 +855,7 @@ impl LiveSession {
 
     /// 广播一条未落盘的轮次失败，让正在跟随的界面立即收到错误并结束等待（在 `stop_running` 之前调用）。
     pub(crate) fn broadcast_error(&self, code: impl Into<String>, message: impl Into<String>) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         LiveSession::broadcast(
             &mut state,
             FollowItem::Error {
@@ -867,7 +868,7 @@ impl LiveSession {
     /// 驱动或手动压缩退出：回到空闲。返回是否要接着跑（取消或压缩期间又来了发送，或有模型没读到的插话，队列里还有）。
     pub(crate) fn stop_running(&self) -> bool {
         self.touch();
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         // 插话不留到下一次发送：这一轮不管是停止、失败还是被插件停下，模型没读到的用户插话都随即作为新一轮发出（开轮只取插话，
         // 排队的照旧等一轮正常跑完）。当自动唤醒闸门已闭合（用户主动停止或额度耗尽）时，滞留在 `next_step` 的后台通知
         // 不触发 `again`，而是留存等待用户下次主动继续，彻底消除停止/402 后的幽灵续跑。
@@ -902,7 +903,6 @@ impl LiveSession {
     pub(crate) fn cancel_receiver(&self) -> Option<watch::Receiver<bool>> {
         self.state
             .lock()
-            .unwrap()
             .cancel
             .as_ref()
             .map(watch::Sender::subscribe)
@@ -910,7 +910,7 @@ impl LiveSession {
 
     /// 下一轮换一个新的取消信号（上一轮的取消不带到下一轮）。
     pub(crate) fn renew_cancel(&self) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         if state.running {
             state.cancel = Some(watch::channel(false).0);
             state.cancel_reason = json!({ "kind": "user" });
@@ -931,7 +931,7 @@ impl LiveSession {
 
     fn follow_from(&self, after_seq: i64, view: bool) -> mpsc::UnboundedReceiver<FollowItem> {
         let (sender, receiver) = mpsc::unbounded_channel();
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         let closers = if view {
             view_closers(&state)
         } else {
@@ -961,20 +961,13 @@ impl LiveSession {
 
     /// 会话日志里的事件（插件按日志判断用；界面看的是 [`LiveSession::viewed_events`]）。
     pub fn events_json(&self) -> Vec<Value> {
-        self.state
-            .lock()
-            .unwrap()
-            .events
-            .iter()
-            .map(event_json)
-            .collect()
+        self.state.lock().events.iter().map(event_json).collect()
     }
 
     /// 日志里 seq 在 `from_seq` 到 `to_seq` 之间的事件，两端都含，不给时不限。
     pub fn events_in(&self, from_seq: Option<u64>, to_seq: Option<u64>) -> Vec<Value> {
         self.state
             .lock()
-            .unwrap()
             .events
             .iter()
             .filter(|event| from_seq.is_none_or(|from| event.seq >= from))
@@ -985,7 +978,7 @@ impl LiveSession {
 
     /// 模型此刻看得到的事件，按顺序（0.12 的 `session.surface`）。
     pub fn surface_events(&self) -> Vec<Value> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         crate::context::surface(&state.events)
             .into_iter()
             .map(|index| event_json(&state.events[index]))
@@ -997,7 +990,7 @@ impl LiveSession {
     /// 这一批，不写盘：最后一轮没有结束时以 interrupted 闭合，再加 `session/end-seed`。之后取写句柄时按同一规则真正写下，
     /// seq 与内容相同（`session/end-seed` 的时间是写下的那一刻），界面只翻译 seq 在已交付之后的事件，不会重复显示。
     pub fn viewed_events(&self) -> Vec<Event> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         let mut events = state.events.clone();
         events.extend(view_closers(&state));
         events
@@ -1008,7 +1001,7 @@ impl LiveSession {
     /// 返回 `(events, streaming)`，每条 streaming 为 `(attempt_id, turn, step, text, through_index)`；
     /// 从同一把 `state` 锁里读取，与事件序号严格对齐，不漏不重。
     pub fn view_snapshot(&self) -> (Vec<Event>, Vec<(String, u64, u64, String, Option<u64>)>) {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         let mut events = state.events.clone();
         events.extend(view_closers(&state));
         let mut streaming: Vec<(String, u64, u64, String, Option<u64>)> = Vec::new();
@@ -1053,7 +1046,7 @@ impl LiveSession {
 
     /// 会话日志里的几个位置（0.12 `Session` 的同名只读字段）。
     pub fn lifecycle(&self) -> SessionLifecycle {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         SessionLifecycle {
             inherited_event_count: inherited_count(&state.header, &state.events) as u64,
             first_live_seq: state.first_live_seq,
@@ -1063,12 +1056,12 @@ impl LiveSession {
 
     /// 最后一个 `request/header` 的 `header`（0.12 的 `session.requestHeader()`）。
     pub fn request_header(&self) -> Option<Value> {
-        crate::meter::latest_header(&self.state.lock().unwrap().events)
+        crate::meter::latest_header(&self.state.lock().events)
     }
 
     /// 最后一个 `request/context` 的内容（0.12 的 `session.requestContext()`）。
     pub fn request_context(&self) -> Option<Value> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         state
             .events
             .iter()
@@ -1079,14 +1072,14 @@ impl LiveSession {
 
     /// 会话头（克隆一份）。插件沿 `parentSession` 找父会话等用。
     pub fn header(&self) -> Header {
-        self.state.lock().unwrap().header.clone()
+        self.state.lock().header.clone()
     }
 
     /// 这个会话的 agent 句柄（agent 与会话一一对应）。
     pub fn agent_ref(&self) -> AgentRef {
         AgentRef {
             id: self.id.clone(),
-            cwd: self.state.lock().unwrap().header.cwd.clone(),
+            cwd: self.state.lock().header.cwd.clone(),
         }
     }
 }
@@ -1314,7 +1307,7 @@ pub struct Engine {
     pub(crate) exiting: AtomicBool,
     /// 插件危险能力的授权（插件宿主给出，见 [`crate::plugin_grants`]）：没有时插件切不到完全访问。
     pub(crate) plugin_grants:
-        std::sync::RwLock<Option<Arc<dyn crate::plugin_grants::PluginGrants>>>,
+        parking_lot::RwLock<Option<Arc<dyn crate::plugin_grants::PluginGrants>>>,
     /// 自动审查者（见 crate::approval）。
     pub(crate) approvals: Arc<Approvals>,
     /// 用户全局的工作区说明所在的目录。
@@ -1358,7 +1351,7 @@ struct DeletingGuard {
 
 impl Drop for DeletingGuard {
     fn drop(&mut self) {
-        let mut set = self.deleting.lock().unwrap();
+        let mut set = self.deleting.lock();
         for id in &self.ids {
             set.remove(id);
         }
@@ -1383,7 +1376,7 @@ pub(crate) struct Running {
 
 impl Drop for Running {
     fn drop(&mut self) {
-        self.executions.lock().unwrap().remove(&self.token);
+        self.executions.lock().remove(&self.token);
     }
 }
 
@@ -1408,7 +1401,7 @@ impl Engine {
             profile: ProfilePatch::new(data_home),
             interactions: Arc::default(),
             exiting: AtomicBool::new(false),
-            plugin_grants: std::sync::RwLock::new(None),
+            plugin_grants: parking_lot::RwLock::new(None),
             approvals: Arc::default(),
             homes: Homes::new(data_home, agents_home),
             warned_targets: Mutex::new(HashSet::new()),
@@ -1458,7 +1451,7 @@ impl Engine {
 
     /// 该会话是否正处于永久删除流程中。
     pub(crate) fn is_deleting(&self, id: &str) -> bool {
-        self.deleting.lock().unwrap().contains(id)
+        self.deleting.lock().contains(id)
     }
 
     /// 宿主数据目录（`FTAI_HOST_HOME`）。
@@ -1487,14 +1480,13 @@ impl Engine {
     pub fn execution(&self, token: &str) -> Option<ToolExecution> {
         self.executions
             .lock()
-            .unwrap()
             .get(token)
             .map(|registered| registered.exec.clone())
     }
 
     /// 登记一次开始执行的工具调用，返回的守卫丢掉时撤掉。`escalation` 是这次调用的提权已由审查者放行。
     pub(crate) fn running(&self, exec: &ToolExecution, escalation: bool) -> Running {
-        self.executions.lock().unwrap().insert(
+        self.executions.lock().insert(
             exec.token.clone(),
             Registered {
                 exec: exec.clone(),
@@ -1510,7 +1502,7 @@ impl Engine {
 
     /// 记下进行中的这次调用定下的模式（crate::sandbox::escalate）；调用已经结束时什么也不做。
     pub(crate) fn decide_mode(&self, token: &str, mode: SandboxMode) {
-        if let Some(registered) = self.executions.lock().unwrap().get_mut(token) {
+        if let Some(registered) = self.executions.lock().get_mut(token) {
             registered.mode = Some(mode);
         }
     }
@@ -1519,7 +1511,6 @@ impl Engine {
     pub(crate) fn decided_mode(&self, token: &str) -> Option<SandboxMode> {
         self.executions
             .lock()
-            .unwrap()
             .get(token)
             .and_then(|registered| registered.mode)
     }
@@ -1528,7 +1519,6 @@ impl Engine {
     pub(crate) fn take_escalation(&self, session_id: &str, call_id: &str) -> bool {
         self.executions
             .lock()
-            .unwrap()
             .values_mut()
             .find(|registered| {
                 registered.exec.agent.id == session_id && registered.exec.call_id == call_id
@@ -1549,7 +1539,7 @@ impl Engine {
     /// 会话此刻生效的权限（预设、沙箱模式、审批策略与可写根，见 crate::permissions）；会话不在时为 None。
     pub fn permissions(&self, id: &str) -> anyhow::Result<Option<Permissions>> {
         Ok(self.session(id)?.map(|session| {
-            let state = session.state.lock().unwrap();
+            let state = session.state.lock();
             Permissions::of(
                 state.header.cwd.as_deref(),
                 &self.default_cwd,
@@ -1562,8 +1552,8 @@ impl Engine {
     /// 一个 agent 现在用的模型（0.12 工具里的 `session.requestHeader()?.config ?? agent.options`）。插件把图片放进工具
     /// 结果之前据此判断收不收图（0.12 的 browser 截图与 MCP 图片）。agent 不在宿主上、还没有路由时为 None。
     pub fn current_model(&self, agent_id: &str) -> Option<CurrentModel> {
-        let session = self.live.lock().unwrap().get(agent_id)?.clone();
-        let (provider, model, _) = latest_route(&session.state.lock().unwrap().events)?;
+        let session = self.live.lock().get(agent_id)?.clone();
+        let (provider, model, _) = latest_route(&session.state.lock().events)?;
         let images = self.routes.accepts_images(&provider, &model);
         Some(CurrentModel {
             provider,
@@ -1634,27 +1624,27 @@ impl Engine {
     /// 本进程内存里的会话（0.12 的 `sessions.get`）：不从磁盘读、不取写锁，也不算一次取用（空闲时长不重算）。问有没有在
     /// 进行的工作时用，没在内存里的会话什么都没在跑。拿着返回的会话时它不会被卸下，用完就放掉。
     pub fn live(&self, id: &str) -> Option<Arc<LiveSession>> {
-        self.live.lock().unwrap().get(id).cloned()
+        self.live.lock().get(id).cloned()
     }
 
     /// 这个 agent 还被插件拿着。
     pub fn plugin_agents_held(&self, id: &str) -> bool {
-        self.plugin_agents.lock().unwrap().contains_key(id)
+        self.plugin_agents.lock().contains_key(id)
     }
 
     /// 插件进程退出：持有者都没了，插件拿着的 agent 回到普通的空闲卸下，插件给它们的环境变量随之撤掉。
     pub fn release_plugin_agents(&self) {
-        self.plugin_agents.lock().unwrap().clear();
-        self.plugin_sessions.lock().unwrap().clear();
-        self.command_env.lock().unwrap().clear();
+        self.plugin_agents.lock().clear();
+        self.plugin_sessions.lock().clear();
+        self.command_env.lock().clear();
     }
 
     /// 放开一部分插件拿着的 agent 与会话（外部应用的应用进程退出时，它建的、续上的那些）：同 [`Engine::release_plugin_agents`]，
     /// 别的进程拿着的不动。
     pub fn release_plugin_agents_of(&self, ids: &[String]) {
-        let mut agents = self.plugin_agents.lock().unwrap();
-        let mut sessions = self.plugin_sessions.lock().unwrap();
-        let mut env = self.command_env.lock().unwrap();
+        let mut agents = self.plugin_agents.lock();
+        let mut sessions = self.plugin_sessions.lock();
+        let mut env = self.command_env.lock();
         for id in ids {
             agents.remove(id);
             sessions.remove(id);
@@ -1664,15 +1654,12 @@ impl Engine {
 
     /// 插件给这个 agent 的命令加的环境变量（[`AgentCommandEnv`]）：换掉之前给的。
     pub(crate) fn set_command_env(&self, id: &str, env: AgentCommandEnv) {
-        self.command_env
-            .lock()
-            .unwrap()
-            .insert(id.to_owned(), Arc::new(env));
+        self.command_env.lock().insert(id.to_owned(), Arc::new(env));
     }
 
     /// 插件放手这个 agent：它给的环境变量撤掉。
     pub(crate) fn clear_command_env(&self, id: &str) {
-        self.command_env.lock().unwrap().remove(id);
+        self.command_env.lock().remove(id);
     }
 
     /// 模型在这个会话里跑的命令要加的、插件给的环境变量：这个会话自己的，没有时沿 `parentSession` 往上找（子 agent 的命令
@@ -1682,7 +1669,7 @@ impl Engine {
         const ANCESTRY_LIMIT: usize = 32;
         let mut current = id.to_owned();
         for _ in 0..ANCESTRY_LIMIT {
-            if let Some(env) = self.command_env.lock().unwrap().get(&current) {
+            if let Some(env) = self.command_env.lock().get(&current) {
                 return Some(env.clone());
             }
             current = self.live(&current)?.header().parent_session?;
@@ -1723,7 +1710,7 @@ impl Engine {
         self.ensure_new_session(&prepared.id)?;
         let header = Header::new(&prepared.id, prepared.created_at, Some(&prepared.cwd));
         let session = self.insert(header, Vec::new(), true);
-        session.state.lock().unwrap().startup = true;
+        session.state.lock().startup = true;
         self.hold_session(&prepared.id);
         Ok(())
     }
@@ -1739,12 +1726,12 @@ impl Engine {
 
     /// 插件拿着这个会话：不按空闲卸下。
     pub fn hold_session(&self, id: &str) {
-        self.plugin_sessions.lock().unwrap().insert(id.to_owned());
+        self.plugin_sessions.lock().insert(id.to_owned());
     }
 
     /// 放开插件拿着的会话：下一次核对时卸下，有人在用时那一次核对会留下它。
     pub fn release_session(&self, id: &str) {
-        self.plugin_sessions.lock().unwrap().remove(id);
+        self.plugin_sessions.lock().remove(id);
         if let Some(session) = self.live(id) {
             session.expire_idle();
         }
@@ -1752,7 +1739,7 @@ impl Engine {
 
     /// 本进程内存里的全部会话（含子 agent 的），同 [`Engine::live`]，顺序不定。插件启用时据此接管已在内存里的会话。
     pub fn live_sessions(&self) -> Vec<Arc<LiveSession>> {
-        self.live.lock().unwrap().values().cloned().collect()
+        self.live.lock().values().cloned().collect()
     }
 
     /// 活着的会话；不在内存里时从磁盘读出来（只读，发送时才取写句柄）。都没有时为 None。取用一次，空闲时长从此刻重算。
@@ -1779,7 +1766,7 @@ impl Engine {
     /// 放进内存里的会话表；已有时返回已有的。`fresh` 见 [`SessionState::fresh`]。
     fn insert(&self, header: Header, events: Vec<Event>, fresh: bool) -> Arc<LiveSession> {
         let mut inserted = false;
-        let mut live = self.live.lock().unwrap();
+        let mut live = self.live.lock();
         let session = live
             .entry(header.id.clone())
             .or_insert_with(|| {
@@ -1791,7 +1778,6 @@ impl Engine {
                 let lifecycles = self.lifecycles.clone();
                 let order = lifecycles
                     .lock()
-                    .unwrap()
                     .entry(header.id.clone())
                     .or_default()
                     .clone();
@@ -1879,7 +1865,7 @@ impl Engine {
                         .await;
                     drop(slot);
                     // 表里一份、这里一份：没有下一次在等
-                    let mut lifecycles = lifecycles.lock().unwrap();
+                    let mut lifecycles = lifecycles.lock();
                     if lifecycles.get(&session_id).is_some_and(|entry| {
                         Arc::ptr_eq(entry, &order) && Arc::strong_count(&order) == 2
                     }) {
@@ -1945,7 +1931,7 @@ impl Engine {
         drop(live);
         // 记下它的预设、套上预设的组合：在会话表的锁外做，套的时候注册表会回来问会话的预设
         if inserted {
-            let state = session.state.lock().unwrap();
+            let state = session.state.lock();
             let (header, events) = (state.header.clone(), state.events.clone());
             drop(state);
             self.presets
@@ -2025,7 +2011,7 @@ impl Engine {
         live: Option<&LiveSession>,
     ) -> Result<SessionRead, ReadError> {
         if let Some(session) = live {
-            let state = session.state.lock().unwrap();
+            let state = session.state.lock();
             if state.writer.is_some() || state.fresh {
                 return Ok(SessionRead::new(state.header.clone(), state.events.clone()));
             }
@@ -2145,7 +2131,7 @@ impl Engine {
     pub(crate) async fn introduce(&self, session: &Arc<LiveSession>) -> Result<bool, RemoteError> {
         let _serial = session.introducing.lock().await;
         {
-            let state = session.state.lock().unwrap();
+            let state = session.state.lock();
             if state.discarded {
                 return Ok(false);
             }
@@ -2169,7 +2155,7 @@ impl Engine {
             self.discard(session);
             return Err(error);
         }
-        session.state.lock().unwrap().announced = true;
+        session.state.lock().announced = true;
         Ok(true)
     }
 
@@ -2177,7 +2163,7 @@ impl Engine {
     /// 注册的工具与提示词段，断开跟随者，放掉写句柄。宿主自己还没写下什么；监听者自己写下的留在磁盘上（同 0.12 的回滚
     /// 只撤内存）。之后再用这个 id 是一个新的会话。
     pub(crate) fn discard(&self, session: &LiveSession) {
-        let mut live = self.live.lock().unwrap();
+        let mut live = self.live.lock();
         // 在表锁里撤下注册、去掉目录里没落盘的行：同 [`Engine::unload_idle`]，之后再建的同一个 id 不会被这里误伤
         if live
             .get(&session.id)
@@ -2189,7 +2175,7 @@ impl Engine {
             self.catalog.unloaded(&session.id);
         }
         drop(live);
-        let mut state = session.state.lock().unwrap();
+        let mut state = session.state.lock();
         state.discarded = true;
         state.writer = None;
         state.followers.clear();
@@ -2287,7 +2273,7 @@ impl Engine {
 
         // 登记删除锁：阻止并发删除及删除途中被重新加载或启动新步骤。
         let _guard = {
-            let mut deleting = self.deleting.lock().unwrap();
+            let mut deleting = self.deleting.lock();
             if deleting.contains(session_id) {
                 return Err(RemoteError::new(
                     "session/deleting",
@@ -2352,16 +2338,16 @@ impl Engine {
         }
 
         // 先撤销常驻子 agent 作用域，再从内存表摘除并立即释放写句柄与跟随者；未落盘行随 unloaded 移除，落盘行等删盘后再通知刷新。
-        let scopes = self.subagents.lock().unwrap().forget(&target_set);
+        let scopes = self.subagents.lock().forget(&target_set);
         for scope in scopes {
             scope.dispose();
         }
         let mut evicted = Vec::new();
         {
-            let mut live = self.live.lock().unwrap();
-            let mut plugin_agents = self.plugin_agents.lock().unwrap();
-            let mut command_env = self.command_env.lock().unwrap();
-            let mut plugin_sessions = self.plugin_sessions.lock().unwrap();
+            let mut live = self.live.lock();
+            let mut plugin_agents = self.plugin_agents.lock();
+            let mut command_env = self.command_env.lock();
+            let mut plugin_sessions = self.plugin_sessions.lock();
             for id in &target_ids {
                 if let Some(session) = live.remove(id) {
                     evicted.push(session);
@@ -2376,7 +2362,7 @@ impl Engine {
             }
         }
         for session in evicted {
-            let mut state = session.state.lock().unwrap();
+            let mut state = session.state.lock();
             state.discarded = true;
             state.writer = None;
             state.followers.clear();
@@ -2472,14 +2458,14 @@ impl Engine {
         let writer = self.store.create_writer(header.clone())?;
         let session = self.insert(header, Vec::new(), false);
         {
-            let mut state = session.state.lock().unwrap();
+            let mut state = session.state.lock();
             state.writer = Some(writer);
             state.startup = true;
         }
         // 收件箱随记随折：继承来的输入在开头的事件里已经撤掉（crate::inbox::clear_inherited）
-        session.state.lock().unwrap().seeding = true;
+        session.state.lock().seeding = true;
         let recorded = session.record(initial);
-        let mut state = session.state.lock().unwrap();
+        let mut state = session.state.lock();
         state.seeding = false;
         // 开头的事件是种子（同 0.12 经构造函数带入），不算这个进程里的新事件；没有继承的子 agent 从头算
         if state.header.is_seeded {
@@ -2516,7 +2502,7 @@ impl Engine {
     /// 放下写句柄（子 agent 结算后，0.12 释放它的 agent 与会话）：写锁当场放掉，会话等下一次核对时卸下
     /// （[`Engine::unload_idle`]）；在那之前又续上时重新加锁并按 0.12 的规则补上恢复事件（`session/end-seed`）。
     pub(crate) fn release_writer(&self, session: &LiveSession) {
-        let mut state = session.state.lock().unwrap();
+        let mut state = session.state.lock();
         state.writer = None;
         state.announced = false;
         state.requested = false;
@@ -2525,7 +2511,7 @@ impl Engine {
 
     /// 取写句柄（第一次发送时）：已有的会话先加锁再按 0.12 的规则补上恢复事件；新会话建好会话目录与锁。
     pub(crate) fn open_for_writing(&self, session: &LiveSession) -> anyhow::Result<()> {
-        let mut state = session.state.lock().unwrap();
+        let mut state = session.state.lock();
         if state.writer.is_some() {
             return Ok(());
         }
@@ -2591,10 +2577,10 @@ impl Engine {
         let mut ready = Vec::new();
         for session in self.live_sessions() {
             let held = Arc::strong_count(&session) > 2 || self.busy_elsewhere(&session.id);
-            let mut state = session.state.lock().unwrap();
+            let mut state = session.state.lock();
             if held || state.busy() {
                 drop(state);
-                *session.used.lock().unwrap() = now;
+                *session.used.lock() = now;
                 continue;
             }
             let grace = if state.header.origin.as_deref() == Some("subagent") {
@@ -2603,23 +2589,23 @@ impl Engine {
                 IDLE_UNLOAD
             };
             drop(state);
-            let used = *session.used.lock().unwrap();
+            let used = *session.used.lock();
             if now.saturating_duration_since(used) >= grace {
                 ready.push((session, used));
             }
         }
         let mut unloaded = Vec::new();
-        let mut live = self.live.lock().unwrap();
+        let mut live = self.live.lock();
         for (session, used) in ready {
             let untouched = Arc::strong_count(&session) == 2
                 && live
                     .get(&session.id)
                     .is_some_and(|entry| Arc::ptr_eq(entry, &session))
-                && *session.used.lock().unwrap() == used
+                && *session.used.lock() == used
                 && session
                     .state
                     .try_lock()
-                    .is_ok_and(|mut state| !state.busy());
+                    .is_some_and(|mut state| !state.busy());
             if !untouched {
                 continue;
             }
@@ -2663,18 +2649,18 @@ impl Engine {
                 .ctx
                 .get(crate::goal::GOALS)
                 .is_some_and(|goals| goals.armed(id))
-            || self.subagents.lock().unwrap().holds(id)
-            || self.plugin_agents.lock().unwrap().contains_key(id)
-            || self.plugin_sessions.lock().unwrap().contains(id)
+            || self.subagents.lock().holds(id)
+            || self.plugin_agents.lock().contains_key(id)
+            || self.plugin_sessions.lock().contains(id)
     }
 
     /// 本进程里活着的顶层会话的运行状态：是否在运行、最后一个 `turn/start` 的 seq（没有时 -1）。界面据此发现不是它
     /// 发起的运行（子 agent 的回报与结束通知开始的轮次等）并跟随。只有活着的会话会运行，读出来的不列。
     pub fn runs(&self) -> Vec<Value> {
-        let live: Vec<Arc<LiveSession>> = self.live.lock().unwrap().values().cloned().collect();
+        let live: Vec<Arc<LiveSession>> = self.live.lock().values().cloned().collect();
         live.iter()
             .filter_map(|session| {
-                let state = session.state.lock().unwrap();
+                let state = session.state.lock();
                 if state.header.origin.is_some() {
                     return None;
                 }

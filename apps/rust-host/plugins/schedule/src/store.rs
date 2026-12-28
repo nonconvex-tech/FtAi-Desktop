@@ -6,13 +6,12 @@
 //!   打不开（同 0.12，服务不起）；表里的键与记录 id 不一致同样打不开。
 //! - 发送记录只在追加时按天数窗口与条数上限裁剪（两者取更严的），读的时候不裁。
 
-use std::collections::{HashMap, HashSet};
-use std::path::Path;
-use std::sync::Mutex;
-
 use ftai_storage::{Domain, DomainSpec};
+use parking_lot::Mutex;
 use serde::Serialize;
 use serde_json::{Map, Value};
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use ts_rs::TS;
 
 use crate::rules::{RunOptions, ScheduleRecord, js_trim};
@@ -479,7 +478,7 @@ impl Store {
             .map(|task| (task.record.id.clone(), archivable_runs(task)))
             .filter(|(_, runs)| !runs.is_empty())
             .collect();
-        *store.archivable_runs.lock().unwrap() = runs;
+        *store.archivable_runs.lock() = runs;
         Ok(store)
     }
 
@@ -509,7 +508,7 @@ impl Store {
     pub fn put(&self, task: &Task) -> anyhow::Result<()> {
         self.domain.put(TASKS, &task.record.id, &task.to_json())?;
         let runs = archivable_runs(task);
-        let mut index = self.archivable_runs.lock().unwrap();
+        let mut index = self.archivable_runs.lock();
         if runs.is_empty() {
             index.remove(&task.record.id);
         } else {
@@ -520,7 +519,7 @@ impl Store {
 
     pub fn delete(&self, id: &str) -> anyhow::Result<()> {
         self.domain.delete(TASKS, id)?;
-        self.archivable_runs.lock().unwrap().remove(id);
+        self.archivable_runs.lock().remove(id);
         Ok(())
     }
 
@@ -529,7 +528,6 @@ impl Store {
     pub fn note_run(&self, task_id: &str, session_id: &str) {
         self.archivable_runs
             .lock()
-            .unwrap()
             .entry(task_id.to_owned())
             .or_default()
             .insert(session_id.to_owned());
@@ -539,7 +537,6 @@ impl Store {
     pub fn is_archivable_run(&self, session_id: &str) -> bool {
         self.archivable_runs
             .lock()
-            .unwrap()
             .values()
             .any(|runs| runs.contains(session_id))
     }

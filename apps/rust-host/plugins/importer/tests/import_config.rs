@@ -145,7 +145,6 @@ command = "other"
     plugins
         .servers
         .lock()
-        .unwrap()
         .insert("mine".into(), json!({ "command": "mine" }));
 
     let ledger = ledger(root.path());
@@ -167,24 +166,14 @@ command = "other"
             ("config", 0, 0)
         ]
     );
-    assert!(!*plugins.memory_enabled.lock().unwrap());
+    assert!(!*plugins.memory_enabled.lock());
     // 内置的没写这一节照样开着；其余没有这一节或没开的关掉
     assert_eq!(
-        plugins
-            .disabled_packs
-            .lock()
-            .unwrap()
-            .iter()
-            .collect::<Vec<_>>(),
+        plugins.disabled_packs.lock().iter().collect::<Vec<_>>(),
         ["ftshare@manual-2", "loose@manual-3", "off@builtin"]
     );
     assert_eq!(
-        plugins
-            .disabled_skills
-            .lock()
-            .unwrap()
-            .iter()
-            .collect::<Vec<_>>(),
+        plugins.disabled_skills.lock().iter().collect::<Vec<_>>(),
         [
             "/a/dup/SKILL.md",
             "/b/dup/SKILL.md",
@@ -195,7 +184,6 @@ command = "other"
         plugins
             .servers
             .lock()
-            .unwrap()
             .clone()
             .into_iter()
             .collect::<Vec<_>>(),
@@ -213,30 +201,22 @@ command = "other"
     plugins
         .disabled_skills
         .lock()
-        .unwrap()
         .remove("builtin:skill-creator");
-    plugins.servers.lock().unwrap().shift_remove("map");
+    plugins.servers.lock().shift_remove("map");
     assert_eq!(
         run_round(&steps(&host, &legacy, &ftai_home), &ledger)
             .await
             .failures,
         Vec::<String>::new()
     );
-    assert!(
-        !plugins
-            .disabled_packs
-            .lock()
-            .unwrap()
-            .contains("later@manual-4")
-    );
+    assert!(!plugins.disabled_packs.lock().contains("later@manual-4"));
     assert!(
         !plugins
             .disabled_skills
             .lock()
-            .unwrap()
             .contains("builtin:skill-creator")
     );
-    assert!(!plugins.servers.lock().unwrap().contains_key("map"));
+    assert!(!plugins.servers.lock().contains_key("map"));
 }
 
 #[tokio::test]

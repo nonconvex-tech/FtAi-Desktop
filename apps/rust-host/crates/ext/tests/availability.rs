@@ -4,11 +4,12 @@
 //! 提供方用测试里的一份内存实现（每个键一个 watch），只经公开的 trait 与服务键接入，不依赖宿主的实现。
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use ftai_ext::availability::{self, AvailabilityService, CAPABILITY_AVAILABILITY};
 use ftai_framework::App;
+use parking_lot::Mutex;
 use tokio::sync::watch;
 
 const KEY: &str = "@ftai/browser-extension";
@@ -21,7 +22,6 @@ impl Memory {
     fn sender(&self, key: &str) -> watch::Sender<bool> {
         self.0
             .lock()
-            .unwrap()
             .entry(key.to_owned())
             .or_insert_with(|| watch::Sender::new(false))
             .clone()

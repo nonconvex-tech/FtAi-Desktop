@@ -55,7 +55,7 @@ pub(crate) fn check(engine: &Engine, request: &QuestionRequest) -> Result<(), Re
                 "CALLER_NOT_LIVE",
             ));
         }
-        if engine.subagents.lock().unwrap().owned(session_id) {
+        if engine.subagents.lock().owned(session_id) {
             return Err(Refusal::new(
                 "human interaction is unavailable while the calling agent is owned by another live agent; include the unresolved question or decision in the child agent's final result",
                 "DELEGATED_CALLER",

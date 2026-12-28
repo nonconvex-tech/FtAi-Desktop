@@ -11,6 +11,7 @@ anyhow.workspace = true
 ftai-ext = { path = "../ext" }
 ftai-framework = { path = "../framework" }
 futures.workspace = true
+parking_lot.workspace = true
 # 上下文溢出的措辞照 pi-ai 与 0.12 的 `llm` 的正则匹配
 regex = "1"
 # 不用 0.13 默认的 aws-lc-rs：Windows 上要 NASM 与 CMake；ring 不需要

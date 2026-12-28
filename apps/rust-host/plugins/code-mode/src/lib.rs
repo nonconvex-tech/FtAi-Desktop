@@ -13,7 +13,7 @@ pub mod state;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use ftai_agent::args;
@@ -24,6 +24,7 @@ use ftai_ext::{ToolContent, ToolExecution, ToolSchema};
 use ftai_framework::{Context, PluginSpec};
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -106,10 +107,7 @@ struct ActiveRootGuard {
 
 impl Drop for ActiveRootGuard {
     fn drop(&mut self) {
-        self.set
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(&self.root_id);
+        self.set.lock().remove(&self.root_id);
     }
 }
 
@@ -167,9 +165,7 @@ impl ToolExecutor for ExecTool {
 
             // 拦截直接或间接（exec -> 其它工具 -> exec）的递归嵌套调用。
             {
-                let mut active = active_roots
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let mut active = active_roots.lock();
                 if active.contains(&root_id) {
                     return ToolResult::failed(
                         "recursive exec invocation is not allowed; call underlying tools directly",

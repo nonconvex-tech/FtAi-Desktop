@@ -12,9 +12,10 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ftai_framework::{Context, ServiceKey};
+use parking_lot::Mutex;
 use tokio::sync::watch;
 
 /// 开关的保存方（宿主提供）。
@@ -81,13 +82,13 @@ where
     let parent = ctx.clone();
     let work: Arc<Mutex<Option<Context>>> = Arc::default();
     follow(ctx, plugin, move |on| {
-        let previous = work.lock().unwrap().take();
+        let previous = work.lock().take();
         if let Some(previous) = previous {
             previous.dispose();
         }
         let started = on.then(|| {
             let child = parent.child(name);
-            *work.lock().unwrap() = Some(child.clone());
+            *work.lock() = Some(child.clone());
             apply(child)
         });
         async move {
@@ -120,7 +121,6 @@ impl MemorySwitches {
     fn sender(&self, plugin: &str) -> watch::Sender<bool> {
         self.switches
             .lock()
-            .unwrap()
             .entry(plugin.to_owned())
             .or_insert_with(|| watch::Sender::new(self.initial))
             .clone()

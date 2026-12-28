@@ -8,7 +8,7 @@
 //!
 //! 整个尝试最长 10 分钟。HTTP 只认 GET 的请求行，每个响应都带 `Connection: close`，不需要 HTTP 库。
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine;
@@ -17,6 +17,7 @@ use ftai_ext::browser_page::{
     invalid_callback_page, render_callback_page,
 };
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{oneshot, watch};
@@ -193,7 +194,7 @@ impl Shared {
             tokio::time::sleep(delay).await;
             finish.send_if_modified(|current| finish_once(current, outcome));
         });
-        if let Some(previous) = self.timer.lock().unwrap().replace(task.abort_handle()) {
+        if let Some(previous) = self.timer.lock().replace(task.abort_handle()) {
             previous.abort();
         }
     }
@@ -253,7 +254,7 @@ impl LoginAttempt {
             // 关掉监听与进行中的连接（浏览器的 keep-alive 连接不会自己断）
             drop(listener);
             connections.abort_all();
-            if let Some(timer) = shared.timer.lock().unwrap().take() {
+            if let Some(timer) = shared.timer.lock().take() {
                 timer.abort();
             }
             let _ = report.send(outcome);
@@ -335,7 +336,7 @@ async fn handle(shared: Arc<Shared>, mut stream: TcpStream) {
             return;
         };
         let verdict = (shared.accept)(token).await;
-        *shared.verdict.lock().unwrap() = Some(verdict);
+        *shared.verdict.lock() = Some(verdict);
         if verdict == TokenVerdict::Accepted {
             shared.schedule_finish(SignInOutcome::Succeeded, COMPLETE_PAGE_GRACE);
         }
@@ -344,7 +345,7 @@ async fn handle(shared: Arc<Shared>, mut stream: TcpStream) {
         return;
     }
     if url.path() == shared.complete_path {
-        let verdict = *shared.verdict.lock().unwrap();
+        let verdict = *shared.verdict.lock();
         let success = verdict == Some(TokenVerdict::Accepted);
         let page = complete_page_html(shared.locale, verdict);
         respond(

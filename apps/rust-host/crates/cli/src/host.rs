@@ -9,10 +9,11 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 
 use futures::{SinkExt, StreamExt};
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
@@ -183,7 +184,7 @@ impl Client {
                 let Some(id) = frame["id"].as_u64() else {
                     continue;
                 };
-                let mut pending = pending.lock().unwrap();
+                let mut pending = pending.lock();
                 if let Some(item) = frame.get_mut("item") {
                     if let Some(call) = pending.get(&id) {
                         let _ = call.send(Frame::Item(item.take()));
@@ -197,7 +198,7 @@ impl Client {
                 }
             }
             // 连接断了：还在等的调用与流都收到断开
-            pending.lock().unwrap().clear();
+            pending.lock().clear();
         });
         Ok(Client {
             next: AtomicU64::new(1),
@@ -209,13 +210,13 @@ impl Client {
     fn start(&self, method: &str, params: Value) -> (u64, mpsc::UnboundedReceiver<Frame>) {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (sender, frames) = mpsc::unbounded_channel();
-        self.calls.lock().unwrap().insert(id, sender);
+        self.calls.lock().insert(id, sender);
         if self
             .outgoing
             .send(json!({ "id": id, "method": method, "params": params }))
             .is_err()
         {
-            self.calls.lock().unwrap().remove(&id);
+            self.calls.lock().remove(&id);
         }
         (id, frames)
     }
@@ -272,7 +273,7 @@ impl Subscription {
 
 impl Drop for Subscription {
     fn drop(&mut self) {
-        if self.calls.lock().unwrap().remove(&self.id).is_some() {
+        if self.calls.lock().remove(&self.id).is_some() {
             let _ = self.outgoing.send(json!({ "cancel": self.id }));
         }
     }

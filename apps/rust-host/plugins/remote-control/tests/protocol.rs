@@ -2,7 +2,7 @@
 //! 只有 initialize 打开客户端、每帧的序号、确认与重连后重发、重复消息去重、代手机探活、断开与空闲关闭。
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ftai_plugin_remote_control::clients::{
     CLIENT_IDLE_MS, ClientEvent, ConnId, RemoteClients, UNACKED_MAX,
@@ -11,6 +11,7 @@ use ftai_plugin_remote_control::envelope::{
     Assembled, ChunkAssembler, ClientBody, Head, JsonRpcMessage, SEGMENT_MAX_BYTES, ServerBody,
     ServerEnvelope, parse_client_envelope, server_message_envelopes,
 };
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 fn head() -> Head {
@@ -123,9 +124,7 @@ impl Harness {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let sink = sent.clone();
         Harness {
-            clients: RemoteClients::new(None, move |envelope| {
-                sink.lock().unwrap().push(envelope.clone())
-            }),
+            clients: RemoteClients::new(None, move |envelope| sink.lock().push(envelope.clone())),
             sent,
             opened: Vec::new(),
             received: HashMap::new(),
@@ -172,7 +171,6 @@ impl Harness {
     fn sent(&self) -> Vec<Value> {
         self.sent
             .lock()
-            .unwrap()
             .iter()
             .map(|envelope| serde_json::to_value(envelope).unwrap())
             .collect()
@@ -224,7 +222,7 @@ fn frames_carry_increasing_seqs_and_unacknowledged_ones_are_resent_in_order_afte
     );
 
     h.envelope(json!({ "type": "ack", "seq_id": 2 }));
-    h.sent.lock().unwrap().clear();
+    h.sent.lock().clear();
     h.clients.resend();
     assert_eq!(
         h.sent()

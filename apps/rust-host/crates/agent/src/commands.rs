@@ -7,7 +7,7 @@
 //! `slashCommands` 不在这张表里，重名时由界面让它们优先。
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 
 use ftai_ext::{
     ApiError, COMMANDS_API, Callback, Caller, CommandDescriptor, CommandExecution,
@@ -18,6 +18,7 @@ use ftai_remote::{REMOTE, RemoteError};
 use ftai_session::Event;
 use futures::future::BoxFuture;
 use futures::{FutureExt, StreamExt};
+use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
@@ -153,7 +154,7 @@ impl Commands {
     }
 
     fn list(&self, session_id: &str) -> Vec<CommandDescriptor> {
-        let layers = self.layers.lock().unwrap();
+        let layers = self.layers.lock();
         let view = layers.view(session_id);
         view.values()
             .map(|entry| entry.descriptor.clone())
@@ -161,12 +162,7 @@ impl Commands {
     }
 
     fn entry(&self, session_id: &str, name: &str) -> Option<Arc<Entry>> {
-        self.layers
-            .lock()
-            .unwrap()
-            .view(session_id)
-            .get(name)
-            .cloned()
+        self.layers.lock().view(session_id).get(name).cloned()
     }
 
     /// 解析并执行一行命令（0.12 的 `execute`）：不是命令或没有这条命令时为 None，不记日志。
@@ -250,7 +246,7 @@ impl CommandsApi for Service {
         let name = definition.name.clone();
         let table = self.0.clone();
         let id = {
-            let mut layers = table.layers.lock().unwrap();
+            let mut layers = table.layers.lock();
             layers.next += 1;
             let id = layers.next;
             let layer = match &agent {
@@ -284,7 +280,7 @@ impl CommandsApi for Service {
         let unregistering = table.clone();
         registration.scope.effect(move || {
             {
-                let mut layers = unregistering.layers.lock().unwrap();
+                let mut layers = unregistering.layers.lock();
                 let layer = match &agent {
                     Some(agent) => layers.agents.get_mut(agent),
                     None => Some(&mut layers.global),

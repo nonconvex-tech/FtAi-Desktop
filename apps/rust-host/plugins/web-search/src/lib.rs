@@ -19,7 +19,7 @@ pub mod search;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use ftai_agent::engine::Engine;
@@ -34,6 +34,7 @@ use ftai_plugin_ftai_account::FTAI_ACCOUNT;
 use ftai_remote::{REMOTE, RemoteError};
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -225,7 +226,7 @@ impl FtaiWebSearch {
             _ => return,
         };
         // 每一步重新收起：agent 结束时注册表会忘掉它的收起，留着旧的作用域会误以为还收着
-        let mut hidden = self.hidden.lock().unwrap();
+        let mut hidden = self.hidden.lock();
         if let Some(scope) = hidden.remove(agent) {
             scope.dispose();
         }
@@ -391,7 +392,7 @@ pub fn plugin() -> PluginSpec {
         // 撤下插件时放开所有收起
         let releasing = service.clone();
         ctx.effect(move || {
-            for (_, scope) in releasing.hidden.lock().unwrap().drain() {
+            for (_, scope) in releasing.hidden.lock().drain() {
                 scope.dispose();
             }
         });

@@ -16,8 +16,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ftai_atomic_write::{WriteOptions, write_file_atomic};
@@ -35,6 +35,7 @@ use ftai_remote::{Remote, RemoteError};
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use futures::{FutureExt, StreamExt};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -156,10 +157,7 @@ impl CredentialAccess {
     /// 这个插件在插件空间里的作用域段，顺带登记它属于谁。
     fn scope_of(&self, plugin: &str) -> String {
         let scope = space_scope(plugin);
-        self.owners
-            .lock()
-            .unwrap()
-            .insert(scope.clone(), plugin.to_owned());
+        self.owners.lock().insert(scope.clone(), plugin.to_owned());
         scope
     }
 
@@ -173,7 +171,6 @@ impl CredentialAccess {
             || self
                 .state
                 .lock()
-                .unwrap()
                 .grants
                 .contains(&(plugin.to_owned(), reference.to_owned()))
     }
@@ -187,7 +184,7 @@ impl CredentialAccess {
                 })
                 .collect()
         };
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         CredentialAccessSnapshot {
             grants: entries(&state.grants),
             requests: entries(&state.requests),
@@ -208,7 +205,6 @@ impl CredentialAccess {
         let added = self
             .state
             .lock()
-            .unwrap()
             .requests
             .insert((plugin.to_owned(), reference.to_owned()));
         if added {
@@ -224,7 +220,7 @@ impl CredentialAccess {
         }
         let pair = (entry.plugin.clone(), entry.reference.clone());
         {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             if state.grants.insert(pair.clone()) {
                 if let Err(error) = self.persist(&state.grants) {
                     state.grants.remove(&pair);
@@ -248,7 +244,7 @@ impl CredentialAccess {
     pub(crate) fn revoke(&self, entry: CredentialAccessEntry) -> anyhow::Result<()> {
         let pair = (entry.plugin.clone(), entry.reference.clone());
         {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             if !state.grants.remove(&pair) {
                 return Ok(());
             }
@@ -281,7 +277,7 @@ impl CredentialAccess {
     /// 重装后的同名插件还读得到。
     pub(crate) async fn forget(&self, plugin: &str) {
         {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             let before = state.grants.len();
             state.grants.retain(|(owner, _)| owner != plugin);
             if state.grants.len() != before
@@ -362,7 +358,7 @@ impl CredentialAccess {
 
     /// 插件空间里一条变了：解出是谁的哪一项。
     fn plugin_space_updated(&self, key: CredentialKey) {
-        let Some(owner) = self.owners.lock().unwrap().get(key.scope()).cloned() else {
+        let Some(owner) = self.owners.lock().get(key.scope()).cloned() else {
             return;
         };
         match item_of(&key) {
@@ -610,7 +606,7 @@ struct LeaseGuard {
 
 impl Drop for LeaseGuard {
     fn drop(&mut self) {
-        self.leases.lock().unwrap().remove(&self.lease);
+        self.leases.lock().remove(&self.lease);
     }
 }
 
@@ -791,11 +787,7 @@ impl CredentialsApi for Credentials {
         let address = record_key(&access.scope_of(&plugin), &key);
         let lease = access.next_lease.fetch_add(1, Ordering::Relaxed);
         let (decide, decided) = oneshot::channel();
-        access
-            .leases
-            .lock()
-            .unwrap()
-            .insert(lease, Lease { plugin, decide });
+        access.leases.lock().insert(lease, Lease { plugin, decide });
         let guard = LeaseGuard {
             leases: access.leases.clone(),
             lease,
@@ -886,7 +878,7 @@ impl CredentialsApi for Credentials {
             let id: u64 = lease.parse().map_err(|_| expired())?;
             // 别的插件的租约按不存在答：不能替别人定下改动
             let lease = {
-                let mut leases = access.leases.lock().unwrap();
+                let mut leases = access.leases.lock();
                 if leases.get(&id).is_none_or(|lease| lease.plugin != plugin) {
                     return Err(expired().into());
                 }
@@ -1053,7 +1045,7 @@ mod tests {
             let env: Arc<Mutex<HashMap<String, String>>> = Arc::default();
             let environment = |env: &Arc<Mutex<HashMap<String, String>>>| -> Environment {
                 let env = env.clone();
-                Arc::new(move |name| env.lock().unwrap().get(name).cloned())
+                Arc::new(move |name| env.lock().get(name).cloned())
             };
             let stores = app.context().child("credentials");
             let shared = FileProvider::new(
@@ -1225,7 +1217,6 @@ mod tests {
         fixture
             .env
             .lock()
-            .unwrap()
             .insert("SHARED_TOKEN".into(), "from-env".into());
         assert_eq!(
             resolved(&api, &third(A), "SHARED_TOKEN").await,
@@ -1239,7 +1230,7 @@ mod tests {
             Some(("mine".into(), "plugin".into()))
         );
         // FtAi 的存储没有被写
-        fixture.env.lock().unwrap().clear();
+        fixture.env.lock().clear();
         assert_eq!(
             fixture
                 .shared()

@@ -19,7 +19,7 @@
 //! - 给模型的拒绝说明按 [`Decision::by_user`] 区分：只有界面卡片的拒绝才说是用户。
 //! - TS 插件经宿主服务 `approval.request` 为自己正在执行的那次调用申请（只影响这一次），`config`、`overrideOf`、`setPolicy` 见 [`Service`]。
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ftai_ext::{
     ApiError, ApprovalAnswer, ApprovalConfig, ApprovalRequestEvent, ApprovalRequestPoint,
@@ -27,6 +27,7 @@ use ftai_ext::{
 };
 use ftai_framework::Context;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::engine::{Engine, LiveSession};
@@ -124,7 +125,6 @@ impl Approvals {
     pub(crate) fn reviewer(&self) -> Option<Arc<dyn ApprovalReviewer>> {
         self.reviewer
             .lock()
-            .unwrap()
             .as_ref()
             .map(|(_, reviewer)| reviewer.clone())
     }
@@ -142,14 +142,14 @@ impl Engine {
             .next
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         {
-            let mut slot = self.approvals.reviewer.lock().unwrap();
+            let mut slot = self.approvals.reviewer.lock();
             anyhow::ensure!(slot.is_none(), "an approval reviewer is already registered");
             *slot = Some((id, reviewer));
         }
         let approvals = Arc::downgrade(&self.approvals);
         ctx.effect(move || {
             if let Some(approvals) = approvals.upgrade() {
-                let mut slot = approvals.reviewer.lock().unwrap();
+                let mut slot = approvals.reviewer.lock();
                 if slot.as_ref().is_some_and(|(current, _)| *current == id) {
                     *slot = None;
                 }
@@ -167,7 +167,7 @@ impl Engine {
             .session(&request.session_id)?
             .ok_or_else(|| anyhow::anyhow!("session {} is not open", request.session_id))?;
         let (permissions, open) = {
-            let state = session.state.lock().unwrap();
+            let state = session.state.lock();
             (
                 Permissions::of(
                     state.header.cwd.as_deref(),
@@ -202,7 +202,7 @@ impl Engine {
         // - 委派子 agent（owned）或非「完全访问」下的显式 never 策略（如无交互策略）仍直接拒绝、不弹卡；
         // - 普通用户会话即使处于「替我审批」或「完全访问（danger-full-access）」预设，也必须经用户本人明确确认。
         let decision = if request.explicit_user_consent {
-            let delegated = self.subagents.lock().unwrap().owned(&request.session_id);
+            let delegated = self.subagents.lock().owned(&request.session_id);
             let blocked_by_policy = delegated
                 || (permissions.policy == ApprovalPolicy::Never
                     && permissions.preset != crate::permissions::FULL_ACCESS_PRESET);
@@ -301,7 +301,7 @@ impl Engine {
             ftai_ext::ApprovalPolicy::Ask => "ask",
             ftai_ext::ApprovalPolicy::Never => "never",
         };
-        if crate::permissions::effective_policy(&session.state.lock().unwrap().events) == name {
+        if crate::permissions::effective_policy(&session.state.lock().events) == name {
             return Ok(());
         }
         self.open_for_writing(session)?;
@@ -309,7 +309,7 @@ impl Engine {
             "approval/policy",
             json!({ "policy": name, "plugin": plugin }),
         ))?;
-        let notice = crate::permissions::policy_notice(&session.state.lock().unwrap().events, true);
+        let notice = crate::permissions::policy_notice(&session.state.lock().events, true);
         session.splice(
             crate::inbox::Target::NextStep,
             usize::MAX,
@@ -381,7 +381,7 @@ impl ftai_ext::ApprovalApi for Service {
         Box::pin(async move {
             let engine = engine?;
             let session = crate::driving::existing(&engine, &session_id)?;
-            let knobs = crate::permissions::Knobs::fold(&session.state.lock().unwrap().events);
+            let knobs = crate::permissions::Knobs::fold(&session.state.lock().events);
             Ok(knobs.approval.as_deref().map(crate::permissions::policy_of))
         })
     }

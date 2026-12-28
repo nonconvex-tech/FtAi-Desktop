@@ -3,8 +3,9 @@
 #![allow(dead_code)]
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
+use parking_lot::Mutex;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
@@ -84,8 +85,8 @@ impl Server {
                     let Some(request) = read_request(&mut stream).await else {
                         return;
                     };
-                    seen.lock().unwrap().push(request.clone());
-                    let handler = current.lock().unwrap().clone();
+                    seen.lock().push(request.clone());
+                    let handler = current.lock().clone();
                     let reply = handler(&request);
                     tokio::time::sleep(reply.delay).await;
                     let reason = match reply.status {
@@ -116,11 +117,11 @@ impl Server {
 
     /// 换一个处理函数。
     pub fn respond(&self, handler: impl Fn(&Request) -> Reply + Send + Sync + 'static) {
-        *self.handler.lock().unwrap() = Arc::new(handler);
+        *self.handler.lock() = Arc::new(handler);
     }
 
     pub fn taken(&self) -> Vec<Request> {
-        std::mem::take(&mut *self.requests.lock().unwrap())
+        std::mem::take(&mut *self.requests.lock())
     }
 }
 

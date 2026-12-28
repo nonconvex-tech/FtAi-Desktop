@@ -30,6 +30,7 @@ gethostname = "1"
 # 重连的抖动；握手的临时私钥、随机数与桌面端长期私钥
 getrandom = "0.3"
 hkdf = "0.12"
+parking_lot.workspace = true
 percent-encoding = "2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

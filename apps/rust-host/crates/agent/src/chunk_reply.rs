@@ -3,9 +3,10 @@
 //! 增量不算；只有增量、没有结束的工具调用按增量拼出。
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ftai_llm::{BlockKind, FinishReason, LlmError, StreamEvent, Usage};
+use parking_lot::Mutex;
 use serde_json::Value;
 
 use crate::turn::Reply;
@@ -134,7 +135,7 @@ impl ChunkReply {
     fn failure(&self, failure: &Value) -> LlmError {
         let code = failure["code"].as_str().unwrap_or_default();
         let message = failure["message"].as_str().unwrap_or_default();
-        if let Some(original) = self.errors.lock().unwrap().take()
+        if let Some(original) = self.errors.lock().take()
             && original.code_str() == code
             && original.message == message
         {
@@ -264,7 +265,7 @@ mod tests {
     #[test]
     fn failures_keep_the_original_error_when_it_passed_through() {
         let slot = ErrorSlot::default();
-        *slot.lock().unwrap() = Some(LlmError::unrecoverable(
+        *slot.lock() = Some(LlmError::unrecoverable(
             ftai_llm::ErrorCode::Timeout,
             "stream idle timeout",
         ));

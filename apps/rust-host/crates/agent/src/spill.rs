@@ -11,10 +11,11 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use ftai_framework::{Context, PluginSpec, ServiceKey};
+use parking_lot::Mutex;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -95,7 +96,7 @@ impl SpillStore {
     }
 
     fn root(&self) -> std::io::Result<PathBuf> {
-        let mut root = self.root.lock().unwrap();
+        let mut root = self.root.lock();
         if let Some(root) = &*root {
             return Ok(root.clone());
         }
@@ -106,7 +107,7 @@ impl SpillStore {
 
     /// 删除指定会话在本进程溢出根下的临时目录（会话永久删除时顺带回收，失败只忽略）。
     pub(crate) fn remove_session(&self, session_id: &str) {
-        let Some(root) = self.root.lock().unwrap().clone() else {
+        let Some(root) = self.root.lock().clone() else {
             return;
         };
         let dir = root.join(format!(
@@ -118,7 +119,7 @@ impl SpillStore {
 
     /// 清掉过期的溢出文件（0.12 的 sweepSpillRoots）。
     fn sweep(&self, cutoff: SystemTime) {
-        let active = self.root.lock().unwrap().clone();
+        let active = self.root.lock().clone();
         let Ok(entries) = std::fs::read_dir(&self.base) else {
             return;
         };

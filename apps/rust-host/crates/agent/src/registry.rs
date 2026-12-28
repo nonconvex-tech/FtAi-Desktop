@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 pub use ftai_ext::ToolContent;
@@ -22,6 +22,7 @@ use ftai_ext::{
 use ftai_framework::{Context, Disposal, ServiceKey, SessionFilter};
 use ftai_session::Event;
 use futures::future::{BoxFuture, try_join_all};
+use parking_lot::Mutex;
 use serde::de::DeserializeOwned;
 
 use crate::assembly::{self, AssembleFailure, StepAssembly};
@@ -573,7 +574,7 @@ pub struct HeldHooks {
 
 fn remove<T>(list: &Mutex<Vec<Entry<T>>>, id: u64) {
     let removed: Vec<Entry<T>> = {
-        let mut list = list.lock().unwrap();
+        let mut list = list.lock();
         let (gone, kept) = std::mem::take(&mut *list)
             .into_iter()
             .partition(|entry| entry.id == id);
@@ -608,7 +609,7 @@ impl ToolRegistry {
         item: T,
     ) {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
-        list(self).lock().unwrap().push(Entry {
+        list(self).lock().push(Entry {
             id,
             agent: agent.map(str::to_owned),
             filter: ctx.session_filter(),
@@ -690,7 +691,7 @@ impl ToolRegistry {
     ) -> (HashMap<String, String>, HashMap<String, ToolGroup>) {
         let mut members = HashMap::new();
         {
-            let tools = self.tools.lock().unwrap();
+            let tools = self.tools.lock();
             let global = tools.iter().filter(|entry| entry.global_for(agent));
             let own = tools.iter().filter(|entry| entry.own_of(agent));
             for entry in global.chain(own) {
@@ -708,7 +709,6 @@ impl ToolRegistry {
         let groups = self
             .groups
             .lock()
-            .unwrap()
             .iter()
             .map(|entry| entry.item.clone())
             .collect();
@@ -729,7 +729,7 @@ impl ToolRegistry {
             "tool name `{}` is reserved",
             crate::deferred::TOOL_SEARCH
         );
-        let duplicate = self.tools.lock().unwrap().iter().any(|entry| {
+        let duplicate = self.tools.lock().iter().any(|entry| {
             entry.agent.as_deref() == agent && entry.item.tool.schema.name == tool.schema.name
         });
         anyhow::ensure!(
@@ -794,7 +794,7 @@ impl ToolRegistry {
 
     /// 管这个 agent 的调用的关口，全局的在前（同 0.12）。
     pub(crate) fn guards(&self, agent: &str) -> Vec<Guard> {
-        let guards = self.guards.lock().unwrap();
+        let guards = self.guards.lock();
         let of = |global: bool| {
             guards.iter().filter(move |entry| {
                 entry.admits(agent)
@@ -812,18 +812,18 @@ impl ToolRegistry {
 
     /// 插件进程不在了：它留下的拦截点到 [`ToolRegistry::release_hooks`] 之前都算数。可以累加（激活前又崩溃）。
     pub fn hold_hooks(&self, hooks: HeldHooks) {
-        let mut held = self.held.lock().unwrap();
+        let mut held = self.held.lock();
         held.dispatch |= hooks.dispatch;
         held.results |= hooks.results;
     }
 
     /// 插件进程重新激活了：拦截点由它重新注册的为准。
     pub fn release_hooks(&self) {
-        *self.held.lock().unwrap() = HeldHooks::default();
+        *self.held.lock() = HeldHooks::default();
     }
 
     pub(crate) fn held_hooks(&self) -> HeldHooks {
-        *self.held.lock().unwrap()
+        *self.held.lock()
     }
 
     /// 按 agent 收起全局工具（多个限制取交集；agent 自己注册的工具不受影响）。
@@ -866,7 +866,6 @@ impl ToolRegistry {
         let duplicate = self
             .sections
             .lock()
-            .unwrap()
             .iter()
             .any(|entry| entry.agent.as_deref() == agent && entry.item.name == spec.name);
         anyhow::ensure!(
@@ -960,7 +959,6 @@ impl ToolRegistry {
         let duplicate = self
             .contexts
             .lock()
-            .unwrap()
             .iter()
             .any(|entry| entry.agent.as_deref() == agent && entry.item.name == context.name);
         anyhow::ensure!(
@@ -1019,7 +1017,6 @@ impl ToolRegistry {
         let duplicate = self
             .variables
             .lock()
-            .unwrap()
             .iter()
             .any(|entry| entry.agent.as_deref() == agent && entry.item.name == name);
         anyhow::ensure!(!duplicate, "prompt variable `{name}` is already registered");
@@ -1034,7 +1031,7 @@ impl ToolRegistry {
     /// agent 结束：撤销只对它生效的注册。
     pub fn forget_agent(&self, agent: &str) {
         fn forget<T>(list: &Mutex<Vec<Entry<T>>>, agent: &str) -> bool {
-            let mut list = list.lock().unwrap();
+            let mut list = list.lock();
             let before = list.len();
             list.retain(|entry| entry.agent.as_deref() != Some(agent));
             list.len() != before
@@ -1061,7 +1058,6 @@ impl ToolRegistry {
         let mut view: Vec<Tool> = self
             .tools
             .lock()
-            .unwrap()
             .iter()
             .filter(|entry| entry.global_everywhere())
             .map(|entry| entry.item.tool.clone())
@@ -1087,12 +1083,11 @@ impl ToolRegistry {
         let filters: Vec<ToolFilter> = self
             .filters
             .lock()
-            .unwrap()
             .iter()
             .filter(|entry| entry.own_of(agent))
             .map(|entry| entry.item.clone())
             .collect();
-        let tools = self.tools.lock().unwrap();
+        let tools = self.tools.lock();
         let local: Vec<&Registered> = tools
             .iter()
             .filter(|entry| entry.own_of(agent))
@@ -1137,7 +1132,7 @@ impl ToolRegistry {
         agent: &str,
         name: impl Fn(&T) -> &str,
     ) -> Vec<T> {
-        let list = list.lock().unwrap();
+        let list = list.lock();
         let mut merged: Vec<T> = list
             .iter()
             .filter(|entry| entry.global_for(agent))
@@ -1159,7 +1154,6 @@ impl ToolRegistry {
     fn suppressed(&self, agent: &str) -> bool {
         self.suppressions
             .lock()
-            .unwrap()
             .iter()
             .any(|entry| entry.applies_to(agent))
     }
@@ -1207,7 +1201,7 @@ impl ToolRegistry {
         let sections = Self::layered(&self.sections, id, |section| &section.name);
         let variables = Self::layered(&self.variables, id, |variable| &variable.name);
         let providers: Vec<Callback> = {
-            let list = self.tool_providers.lock().unwrap();
+            let list = self.tool_providers.lock();
             let (global, own): (Vec<_>, Vec<_>) = list
                 .iter()
                 .filter(|entry| entry.applies_to(id))

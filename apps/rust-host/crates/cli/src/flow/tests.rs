@@ -4,10 +4,11 @@
 //! Ctrl-C、粘贴 Key、开启远程控制时的选择、从列表里移除设备。
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures::{SinkExt, StreamExt};
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, watch};
@@ -60,7 +61,7 @@ impl FakeHost {
     }
 
     fn calls(&self) -> Vec<String> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         state
             .calls
             .iter()
@@ -69,7 +70,7 @@ impl FakeHost {
     }
 
     fn params(&self, method: &str) -> Value {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         state
             .calls
             .iter()
@@ -122,7 +123,7 @@ async fn serve(
                 tokio::spawn(async move {
                     loop {
                         let item = {
-                            let state = state.lock().unwrap();
+                            let state = state.lock();
                             if field == "account" {
                                 state.account.clone()
                             } else {
@@ -139,7 +140,7 @@ async fn serve(
             continue;
         }
         let reply = {
-            let mut state = state.lock().unwrap();
+            let mut state = state.lock();
             state.calls.push((method.clone(), frame["params"].clone()));
             handler(&method, &frame["params"], &mut state)
         };
@@ -458,10 +459,7 @@ async fn a_manual_pairing_while_joining_also_finishes() {
     let mut ui = Script::new(true, [text("111111"), text("sk-1")]);
     let code = timed(setup(&mut ui, &client, Some("J"))).await.unwrap();
     assert_eq!(code, std::process::ExitCode::SUCCESS);
-    assert_eq!(
-        host.state.lock().unwrap().remote["join"]["status"],
-        "waiting"
-    );
+    assert_eq!(host.state.lock().remote["join"]["status"], "waiting");
     assert!(
         !ui.notes
             .iter()

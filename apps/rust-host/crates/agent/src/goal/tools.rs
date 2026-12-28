@@ -179,7 +179,7 @@ fn execution(engine: &Weak<Engine>, exec: &ToolExecution) -> Result<Execution, R
         return Err(not_live());
     }
     let turn = {
-        let state = session.state.lock().unwrap();
+        let state = session.state.lock();
         let start = state
             .events
             .iter()

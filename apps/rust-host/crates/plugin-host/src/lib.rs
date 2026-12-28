@@ -39,7 +39,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::task::Poll;
 use std::time::Duration;
 
@@ -81,6 +81,7 @@ pub use packages::{
     BatchInstallFailure, BatchInstallResult, PackagesConfig, SetEnabledError, disabled_rows,
     disabled_rows_with_defaults,
 };
+use parking_lot::Mutex;
 use peer::{Handler, Handling, Peer, PeerError};
 pub use registry::PluginRegistry;
 use serde::de::DeserializeOwned;
@@ -459,7 +460,7 @@ impl TsPlugins {
 
     /// 插件进程 stderr 最近的 `count` 行，从早到晚。
     pub(crate) fn recent_log(&self, count: usize) -> Vec<String> {
-        let log = self.recent_log.lock().unwrap();
+        let log = self.recent_log.lock();
         log.iter()
             .skip(log.len().saturating_sub(count))
             .cloned()
@@ -478,9 +479,8 @@ impl TsPlugins {
         );
         self.plugins
             .lock()
-            .unwrap()
             .retain(|plugin| !names.contains(&plugin.name));
-        self.skipped.lock().unwrap().extend(
+        self.skipped.lock().extend(
             names
                 .iter()
                 .map(|name| dev::failure(name, dev::QUARANTINED, reason.clone())),
@@ -500,10 +500,10 @@ impl TsPlugins {
 
     /// 加载失败的插件：再核对没通过的、当前进程里加载失败的，以及绑定的核心插件没起来的（启用着的行）。
     pub fn failures(&self) -> Vec<LoadFailure> {
-        let mut failures = self.skipped.lock().unwrap().clone();
-        failures.extend(self.failures.lock().unwrap().iter().cloned());
+        let mut failures = self.skipped.lock().clone();
+        failures.extend(self.failures.lock().iter().cloned());
         if let Some(core) = &self.core {
-            for plugin in self.plugins.lock().unwrap().iter() {
+            for plugin in self.plugins.lock().iter() {
                 // 绑定的核心插件在这一行在的时候启用（常驻行用户关上时也在）
                 if !plugin.present() {
                     continue;
@@ -529,7 +529,7 @@ impl TsPlugins {
 
     /// 交给插件进程的插件（含停用的）。
     pub fn plugins(&self) -> Vec<TsPlugin> {
-        self.plugins.lock().unwrap().clone()
+        self.plugins.lock().clone()
     }
 
     /// 等第 `generation` 个进程激活完毕。
@@ -541,7 +541,7 @@ impl TsPlugins {
     /// 请插件进程收尾：它通知插件 `exit`、撤销各插件（`ctx.effect` 的清理得以运行，存储的写链落盘）。最多等 [`EXIT_TIMEOUT`]；
     /// 进程崩了、挂住了或根本不在都到此为止，之后由调用方结束它（应用退出时撤销作用域，换进程时 [`TsPlugins::kill`]）。
     pub async fn exit(&self) {
-        let peer = self.peer.lock().unwrap().clone();
+        let peer = self.peer.lock().clone();
         let Some(peer) = peer else { return };
         // 收尾时插件自己撤销注册，这一段空档与崩溃一样不能放行：先记住，下一代激活之前都算数
         self.hold_until_next_generation();
@@ -561,7 +561,7 @@ impl TsPlugins {
         self.engine
             .message_projections()
             .set_process(PluginProcess::Starting);
-        let held = std::mem::take(&mut *self.hooks.lock().unwrap());
+        let held = std::mem::take(&mut *self.hooks.lock());
         self.registry
             .hold_hooks(
                 held.into_values()
@@ -574,7 +574,7 @@ impl TsPlugins {
 
     /// 杀掉当前进程（不是正常关停：模拟崩溃）。
     pub fn kill(&self) {
-        if let Some(kill) = self.kill.lock().unwrap().take() {
+        if let Some(kill) = self.kill.lock().take() {
             let _ = kill.send(());
         }
     }
@@ -588,7 +588,7 @@ impl TsPlugins {
 
     /// 插件进程不在时不发：停用状态记在插件清单里，进程重启后照它激活。
     async fn request(&self, method: &str, params: Value) -> anyhow::Result<()> {
-        let peer = self.peer.lock().unwrap().clone();
+        let peer = self.peer.lock().clone();
         let Some(peer) = peer else { return Ok(()) };
         peer.request(method, params)
             .await
@@ -600,8 +600,8 @@ impl TsPlugins {
     fn publish_client(&self) {
         if let Some(client) = &self.client {
             // 两把锁拿到给出图为止：撤出一行（`withdraw_client`）返回之后，不会再有按撤出之前算的图晚到
-            let leaving = self.leaving.lock().unwrap();
-            let plugins = self.plugins.lock().unwrap();
+            let leaving = self.leaving.lock();
+            let plugins = self.plugins.lock();
             let rows = plugins
                 .iter()
                 .filter(|plugin| !leaving.contains(&plugin.name));
@@ -626,7 +626,7 @@ impl TsPlugins {
     /// 页面不会去取已删掉的产物，晚到的开关也不会把它放回来。守卫放下时（卸载完成、失败或调用被取消）图照清单重算：
     /// 卸掉了就没有这一行；没卸掉就照包的实际状态回来，产物真的缺了仍是 `missing`。
     fn withdraw_client(&self, name: &str) -> ClientWithdrawn<'_> {
-        self.leaving.lock().unwrap().insert(name.to_owned());
+        self.leaving.lock().insert(name.to_owned());
         self.publish_client();
         ClientWithdrawn {
             service: self,
@@ -637,7 +637,7 @@ impl TsPlugins {
     /// 改一行的状态（[`TsPlugin::disabled`]、[`TsPlugin::withdrawn`]），返回插件有没有后端（没有后端的不在插件进程里）。
     /// 不重算启动图：撤下时界面先走，出现时界面最后来。
     fn set_row_state(&self, name: &str, disabled: bool, withdrawn: bool) -> bool {
-        let mut plugins = self.plugins.lock().unwrap();
+        let mut plugins = self.plugins.lock();
         let Some(plugin) = plugins.iter_mut().find(|plugin| plugin.name == name) else {
             return false;
         };
@@ -652,10 +652,7 @@ impl TsPlugins {
         if !self.has_host(name) {
             return;
         }
-        self.failures
-            .lock()
-            .unwrap()
-            .retain(|failure| failure.name != name);
+        self.failures.lock().retain(|failure| failure.name != name);
         let stopping = self.request("plugins.disable", json!({ "name": name }));
         match tokio::time::timeout(STOP_TIMEOUT, stopping).await {
             Ok(Ok(())) => {}
@@ -675,7 +672,7 @@ impl TsPlugins {
             .request("plugins.enable", json!({ "name": name }))
             .await;
         if let Err(error) = &started {
-            self.failures.lock().unwrap().push(LoadFailure {
+            self.failures.lock().push(LoadFailure {
                 name: name.to_owned(),
                 code: "load_failed".into(),
                 message: format!("{error:#}"),
@@ -690,7 +687,6 @@ impl TsPlugins {
     fn has_host(&self, name: &str) -> bool {
         self.plugins
             .lock()
-            .unwrap()
             .iter()
             .any(|plugin| plugin.name == name && plugin.entry.is_some())
     }
@@ -711,7 +707,6 @@ impl TsPlugins {
     fn running(&self, name: &str) -> bool {
         self.plugins
             .lock()
-            .unwrap()
             .iter()
             .any(|plugin| plugin.name == name && !plugin.disabled)
     }
@@ -735,8 +730,8 @@ impl TsPlugins {
         plugins: Vec<TsPlugin>,
         skipped: Vec<LoadFailure>,
     ) -> anyhow::Result<()> {
-        *self.plugins.lock().unwrap() = plugins;
-        *self.skipped.lock().unwrap() = skipped;
+        *self.plugins.lock() = plugins;
+        *self.skipped.lock() = skipped;
         self.publish_client();
         let replaced = self.replace().await;
         // 换完进程再通知：界面重读时加载失败已经记下了
@@ -764,7 +759,7 @@ struct ClientWithdrawn<'a> {
 
 impl Drop for ClientWithdrawn<'_> {
     fn drop(&mut self) {
-        self.service.leaving.lock().unwrap().remove(&self.name);
+        self.service.leaving.lock().remove(&self.name);
         self.service.publish_client();
     }
 }
@@ -1202,7 +1197,7 @@ fn build_exit_failure(
         ),
     };
     let tail = stderr_buf
-        .and_then(|buf| buf.lock().ok().map(|s| s.trim().to_owned()))
+        .map(|buf| buf.lock().trim().to_owned())
         .filter(|s| !s.is_empty());
     let message = match tail {
         Some(tail) => format!("plugin process exited during activation ({status_desc}): {tail}"),
@@ -1286,7 +1281,7 @@ async fn supervise(ctx: Context, config: Config, service: Arc<TsPlugins>) {
         if let Some(engine) = ctx.get(ENGINE) {
             engine.release_plugin_agents();
         }
-        *service.peer.lock().unwrap() = None;
+        *service.peer.lock() = None;
         service
             .state
             .send_replace(ProcessState::Down { generation });
@@ -1376,9 +1371,7 @@ async fn run(
                             tracing::warn!(target: "stderr", "{trimmed}");
                             dev::push_log(&recent, trimmed);
                             if collecting_task.load(Ordering::Relaxed) {
-                                if let Ok(mut guard) = buf_task.lock() {
-                                    append_stderr_tail(&mut guard, trimmed);
-                                }
+                                append_stderr_tail(&mut buf_task.lock(), trimmed);
                             }
                         }
                     }
@@ -1391,7 +1384,6 @@ async fn run(
     let plugins: Vec<TsPlugin> = service
         .plugins
         .lock()
-        .unwrap()
         .iter()
         .filter(|plugin| plugin.entry.is_some())
         .cloned()
@@ -1445,7 +1437,7 @@ async fn run(
     let handler: Handler = Arc::new(move |method, params| handling.handle(method, params));
     let (peer, reader) = Peer::start(stdout, stdin, handler);
     let _ = bridge.peer.set(peer.clone());
-    *service.peer.lock().unwrap() = Some(peer.clone());
+    *service.peer.lock() = Some(peer.clone());
 
     // 服务的提供方出现、撤销时通知插件进程。在激活之前登记：已经在的服务先于 `activate` 通知到，
     // 插件激活时它依赖的服务已经就绪
@@ -1467,7 +1459,7 @@ async fn run(
     }
 
     let (kill, mut killed) = tokio::sync::oneshot::channel();
-    *service.kill.lock().unwrap() = Some(kill);
+    *service.kill.lock() = Some(kill);
     let plugin_data = data_dir::plugin_data_root(service.engine.data_home());
     let plugin_cache = data_dir::plugin_cache_root(service.engine.data_home());
     let activating: Vec<Activating> = plugins
@@ -1479,7 +1471,7 @@ async fn run(
         })
         .collect();
     // 上一代的失败到此为止；这一代的由激活的答复与 `plugin.loaded` 记下
-    service.failures.lock().unwrap().clear();
+    service.failures.lock().clear();
     let activation = tokio::time::timeout(
         ACTIVATE_TIMEOUT,
         peer.request("activate", json!({ "plugins": activating })),
@@ -1498,10 +1490,9 @@ async fn run(
             };
             if let Some((buf, collecting)) = &activation_stderr {
                 collecting.store(false, Ordering::Relaxed);
-                if let Ok(mut guard) = buf.lock() {
-                    guard.clear();
-                    guard.shrink_to_fit();
-                }
+                let mut buf = buf.lock();
+                buf.clear();
+                buf.shrink_to_fit();
             }
             // 个别插件加载失败不影响其余插件：记下来给插件页，进程照常算作激活
             let failed = serde_json::from_value::<Activated>(reply).map(|reply| reply.failed).unwrap_or_default();
@@ -1510,7 +1501,7 @@ async fn run(
             }
             // 合并而不是覆盖：激活期间改配置触发的重新加载可能已经报过失败（`plugin.loaded`）
             {
-                let mut failures = service.failures.lock().unwrap();
+                let mut failures = service.failures.lock();
                 for failure in failed {
                     failures.retain(|existing| existing.name != failure.name);
                     failures.push(failure);
@@ -1755,7 +1746,7 @@ impl Bridge {
             }
             None => self.process.child(&name),
         };
-        self.registrations.lock().unwrap().insert(id, scope.clone());
+        self.registrations.lock().insert(id, scope.clone());
         scope
     }
 
@@ -1851,7 +1842,7 @@ impl Bridge {
         }
         // 同一个编号还在送（插件写错了）：拒绝，不顶掉旧流的取消，也不开提供方的流
         if let Some(id) = stream
-            && self.served.lock().unwrap().contains_key(&id)
+            && self.served.lock().contains_key(&id)
         {
             return Handling::Done(Err(PeerError::new(
                 "invalid_params",
@@ -1941,7 +1932,7 @@ impl Bridge {
     ) -> BoxFuture<'static, Result<Value, PeerError>> {
         let (abort, aborted) = oneshot::channel();
         // 在读下一条消息之前登记：插件随后发来的 `service.abort` 一定找得到它
-        self.aborts.lock().unwrap().insert(id, abort);
+        self.aborts.lock().insert(id, abort);
         let aborts = self.aborts.clone();
         async move {
             let result = tokio::select! {
@@ -1949,7 +1940,7 @@ impl Bridge {
                 _ = aborted => Err(PeerError::new("cancelled", "the plugin cancelled the call")),
                 result = answer => result,
             };
-            aborts.lock().unwrap().remove(&id);
+            aborts.lock().remove(&id);
             result
         }
         .boxed()
@@ -1965,7 +1956,7 @@ impl Bridge {
     ) -> BoxFuture<'static, Result<Value, PeerError>> {
         let (cancel, mut cancelled) = oneshot::channel();
         // 在读下一条消息之前登记：插件随后发来的 `service.cancel` 一定找得到它
-        self.served.lock().unwrap().insert(stream, cancel);
+        self.served.lock().insert(stream, cancel);
         let (peer, served) = (self.peer(), self.served.clone());
         let closed = peer.closed();
         async move {
@@ -1988,7 +1979,7 @@ impl Bridge {
                     },
                 }
             };
-            served.lock().unwrap().remove(&stream);
+            served.lock().remove(&stream);
             result
         }
         .boxed()
@@ -2021,7 +2012,7 @@ impl Bridge {
         Arc::new(move |input| {
             let call = calls.fetch_add(1, Ordering::Relaxed);
             let (items, received) = mpsc::unbounded_channel();
-            streams.lock().unwrap().insert(call, items.clone());
+            streams.lock().insert(call, items.clone());
             let (request_peer, streams) = (peer.clone(), streams.clone());
             tokio::spawn(async move {
                 let reply = request_peer
@@ -2030,7 +2021,7 @@ impl Bridge {
                         json!({ "registration": registration, "call": call, "stream": true, "input": input }),
                     )
                     .await;
-                streams.lock().unwrap().remove(&call);
+                streams.lock().remove(&call);
                 if let Err(error) = reply {
                     let _ = items.send(Err(anyhow::anyhow!("{error}")));
                 }
@@ -2094,7 +2085,7 @@ impl Bridge {
             }
             "callback.item" => {
                 let StreamItem { call, item } = params(value)?;
-                if let Some(items) = self.streams.lock().unwrap().get(&call) {
+                if let Some(items) = self.streams.lock().get(&call) {
                     let _ = items.send(Ok(item));
                 }
                 Ok(Value::Null)
@@ -2105,14 +2096,14 @@ impl Bridge {
             }
             "service.abort" => {
                 let AbortId { abort } = params(value)?;
-                if let Some(cancel) = self.aborts.lock().unwrap().remove(&abort) {
+                if let Some(cancel) = self.aborts.lock().remove(&abort) {
                     let _ = cancel.send(());
                 }
                 Ok(Value::Null)
             }
             "service.cancel" => {
                 let StreamId { stream } = params(value)?;
-                if let Some(cancel) = self.served.lock().unwrap().remove(&stream) {
+                if let Some(cancel) = self.served.lock().remove(&stream) {
                     let _ = cancel.send(());
                 }
                 Ok(Value::Null)
@@ -2145,7 +2136,7 @@ impl Bridge {
             }
             "plugin.loaded" => {
                 let PluginLoaded { name, failure } = params(value)?;
-                let mut failures = self.failures.lock().unwrap();
+                let mut failures = self.failures.lock();
                 failures.retain(|existing| existing.name != name);
                 if let Some(failure) = failure {
                     tracing::warn!(
@@ -2212,28 +2203,21 @@ impl Bridge {
     fn note_hook(&self, id: u64, dispatch: bool, results: bool) {
         self.hooks
             .lock()
-            .unwrap()
             .insert(id, HeldHooks { dispatch, results });
     }
 
     fn unregister(&self, id: u64) {
-        self.hooks.lock().unwrap().remove(&id);
-        let scope = self.registrations.lock().unwrap().remove(&id);
+        self.hooks.lock().remove(&id);
+        let scope = self.registrations.lock().remove(&id);
         if let Some(scope) = scope {
             scope.dispose();
         }
     }
 
     async fn next(&self, Next { chain, input, .. }: Next) -> Result<Value, PeerError> {
-        let next = self
-            .chains
-            .lock()
-            .unwrap()
-            .get(&chain)
-            .cloned()
-            .ok_or_else(|| {
-                PeerError::new("invalid_chain", "next() called after the hook returned")
-            })?;
+        let next = self.chains.lock().get(&chain).cloned().ok_or_else(|| {
+            PeerError::new("invalid_chain", "next() called after the hook returned")
+        })?;
         next(input).await
     }
 }
@@ -2293,7 +2277,7 @@ impl PointVisitor for Listener {
                         async move {
                             let input: W::Input = params(value)?;
                             let next = {
-                                let mut slot = next.lock().unwrap();
+                                let mut slot = next.lock();
                                 if W::Output::repeatable_next() {
                                     slot.clone()
                                 } else {
@@ -2314,13 +2298,13 @@ impl PointVisitor for Listener {
                             };
                             let answerer = output.answerer().map(str::to_owned);
                             let value = serde_json::to_value(&output).map_err(failed)?;
-                            *seen.lock().unwrap() = Some((value.clone(), answerer, output));
+                            *seen.lock() = Some((value.clone(), answerer, output));
                             Ok(value)
                         }
                         .boxed()
                     }
                 });
-                bridge.chains.lock().unwrap().insert(chain, resume);
+                bridge.chains.lock().insert(chain, resume);
                 // 这一轮取消时上游丢掉这个 future：之后插件再调 `next` 报 invalid_chain，下游不在已取消的这一步上跑
                 let held = ChainGuard {
                     bridge: bridge.clone(),
@@ -2351,7 +2335,7 @@ impl PointVisitor for Listener {
                     Some(Err(error)) => Err(format!("plugin hook failed: {error}")),
                     None => Err("plugin hook timed out".to_owned()),
                 };
-                let (seen, downstream) = match seen.lock().unwrap().take() {
+                let (seen, downstream) = match seen.lock().take() {
                     Some((value, answerer, output)) => (Some((value, answerer)), Some(output)),
                     None => (None, None),
                 };
@@ -2391,7 +2375,7 @@ impl PointVisitor for Listener {
                             return match downstream {
                                 Some(downstream) => downstream,
                                 None if !called.load(Ordering::Acquire) => {
-                                    let pending = next.lock().unwrap().take();
+                                    let pending = next.lock().take();
                                     match pending {
                                         Some(next) => next.run(input).await,
                                         None => W::Output::fail_closed(&failure),
@@ -2434,7 +2418,7 @@ impl PointVisitor for Listener {
                     return match downstream {
                         Some(downstream) => downstream,
                         None if !called.load(Ordering::Acquire) => {
-                            let pending = next.lock().unwrap().take();
+                            let pending = next.lock().take();
                             match pending {
                                 Some(next) => next.run(input).await,
                                 None => {
@@ -2451,7 +2435,7 @@ impl PointVisitor for Listener {
                 let downstream = match downstream {
                     Some(downstream) => downstream,
                     None => {
-                        let pending = next.lock().unwrap().take();
+                        let pending = next.lock().take();
                         match pending {
                             Some(next) => next.run(input).await,
                             None => {
@@ -2579,7 +2563,7 @@ struct ChainGuard {
 
 impl Drop for ChainGuard {
     fn drop(&mut self) {
-        self.bridge.chains.lock().unwrap().remove(&self.chain);
+        self.bridge.chains.lock().remove(&self.chain);
         self.abandon.send_replace(true);
     }
 }
@@ -2726,7 +2710,7 @@ mod tests {
             None,
         );
         let (bridge, mut plugin) = connect(&app);
-        *service.peer.lock().unwrap() = bridge.peer.get().cloned();
+        *service.peer.lock() = bridge.peer.get().cloned();
         tokio::join!(service.exit(), async {
             let req = plugin.read().await;
             assert_eq!(req["method"], "exit");
@@ -3042,7 +3026,7 @@ mod tests {
                     display_reason: None,
                 },
                 move |_| {
-                    let answer = answer.lock().unwrap().take();
+                    let answer = answer.lock().take();
                     async move { answer.unwrap().await.unwrap().into() }
                 },
             )

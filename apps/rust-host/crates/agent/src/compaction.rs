@@ -1512,7 +1512,7 @@ pub(crate) async fn before_step(
     if *cancel.borrow() {
         return;
     }
-    let subscription = session.state.lock().unwrap().subscription.clone();
+    let subscription = session.state.lock().subscription.clone();
     match compact_if_needed(
         engine,
         session,
@@ -1531,7 +1531,7 @@ pub(crate) async fn before_step(
         Ok(None) => {}
         // 同一个模型的容量配置问题只警告一次
         Err(Failure::Config { target, message }) => {
-            if engine.warned_targets.lock().unwrap().insert(target) {
+            if engine.warned_targets.lock().insert(target) {
                 tracing::warn!(
                     session = session.id,
                     "step compaction failed: {message}; continuing the turn"
@@ -1554,9 +1554,9 @@ pub(crate) async fn recover_overflow(
     turn: u64,
     cancel: &mut watch::Receiver<bool>,
 ) -> bool {
-    let generation = replace_generation(&session.state.lock().unwrap().events);
-    let advanced = || replace_generation(&session.state.lock().unwrap().events) > generation;
-    let subscription = session.state.lock().unwrap().subscription.clone();
+    let generation = replace_generation(&session.state.lock().events);
+    let advanced = || replace_generation(&session.state.lock().events) > generation;
+    let subscription = session.state.lock().subscription.clone();
     match compact_if_needed(
         engine,
         session,

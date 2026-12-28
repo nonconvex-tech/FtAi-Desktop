@@ -201,7 +201,7 @@ async fn reads_legacy_history(legacy: Value) {
         })
     );
     assert!(changes.try_recv().is_err());
-    assert!(sessions.resolved.lock().unwrap().is_empty());
+    assert!(sessions.resolved.lock().is_empty());
     assert_eq!(read_store(home.path()), bytes);
     schedule.stop();
     drop(schedule);
@@ -241,7 +241,7 @@ async fn a_create_result_stays_durable_when_the_service_stops_right_after() {
     assert_eq!(created[0]["record"]["prompt"], "Accepted before unload");
     assert_eq!(created[0]["record"]["kind"], "after");
     advance(86_400_000).await;
-    assert!(sessions.resolved.lock().unwrap().is_empty());
+    assert!(sessions.resolved.lock().is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -261,7 +261,7 @@ async fn a_delete_result_stays_durable_when_the_service_stops_right_after() {
     assert_eq!(stored(home.path()), json!({}));
     assert_eq!(outcome, json!({ "id": "a-good", "deleted": true }));
     advance(86_400_000).await;
-    assert!(sessions.resolved.lock().unwrap().is_empty());
+    assert!(sessions.resolved.lock().is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -287,7 +287,7 @@ async fn a_hand_authored_daily_alias_pinned_target_and_receipt_are_kept_without_
     let schedule = open(home.path(), TestClock::at(NOW), sessions.clone());
     settle().await;
     assert_eq!(catalog_json(&schedule), expected);
-    assert!(sessions.resolved.lock().unwrap().is_empty());
+    assert!(sessions.resolved.lock().is_empty());
     assert_eq!(read_store(home.path()), bytes);
     schedule.stop();
     drop(schedule);

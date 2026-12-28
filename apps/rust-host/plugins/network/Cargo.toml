@@ -15,6 +15,7 @@ ftai-plugin-credentials-keyring = { path = "../credentials-keyring" }
 ftai-remote = { path = "../../crates/remote" }
 futures.workspace = true
 getrandom = "0.3"
+parking_lot.workspace = true
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde.workspace = true

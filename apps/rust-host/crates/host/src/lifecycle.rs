@@ -15,11 +15,10 @@
 //!
 //! 主进程侧在 `apps/electron/main/host/rust-host-connection.ts`。
 
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
-use std::sync::Mutex;
-
-use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot, watch};
 
 /// 宿主 → 拉起它的进程，写在 stdout。
@@ -140,7 +139,7 @@ impl Lifecycle {
     }
 
     fn request_exit_inner(&self, reason: &'static str, fast: bool) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         let first = Self::exit(&mut state, reason);
         let upgraded = fast && !state.fast_exit;
         if upgraded {
@@ -166,24 +165,24 @@ impl Lifecycle {
 
     /// 已记下的退出原因；仍在运行时为 None。
     pub fn exit_reason(&self) -> Option<&'static str> {
-        self.state.lock().unwrap().exit
+        self.state.lock().exit
     }
 
     /// 是否由系统关机/注销或 SIGTERM 触发的快速退出。
     pub fn is_fast_exit(&self) -> bool {
-        self.state.lock().unwrap().fast_exit
+        self.state.lock().fast_exit
     }
 
     /// 连着的通道数。
     pub fn clients(&self) -> usize {
-        self.state.lock().unwrap().connections.len()
+        self.state.lock().connections.len()
     }
 
     /// 分级据此判断有没有客户端（tier.rs）：连着的通道数。`--standalone` 的宿主在退出时或进入通道关闭阶段后为 None，
     /// 分级不再跟着变：此时不等在跑的轮次、直接取消（runtime.rs），分级若先降下来，等着的提问、审批会抢在取消之前按没有界面答掉，
     /// 这一轮记成别的结局。后台服务退出时先等轮次跑完，期间照常跟着客户端变：客户端都走了就按没有界面处理，轮次才跑得完。
     pub fn attending(&self) -> Option<usize> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         if state.closing || (self.standalone && state.exit.is_some()) {
             return None;
         }
@@ -204,7 +203,7 @@ impl Lifecycle {
     pub async fn wait_exit_reason(&self) -> &'static str {
         let mut changes = self.changes.subscribe();
         loop {
-            if let Some(reason) = self.state.lock().unwrap().exit {
+            if let Some(reason) = self.state.lock().exit {
                 return reason;
             }
             if changes.changed().await.is_err() {
@@ -217,7 +216,7 @@ impl Lifecycle {
     pub async fn wait_fast_exit(&self) {
         let mut changes = self.changes.subscribe();
         loop {
-            if self.state.lock().unwrap().fast_exit {
+            if self.state.lock().fast_exit {
                 return;
             }
             if changes.changed().await.is_err() {
@@ -228,7 +227,7 @@ impl Lifecycle {
 
     /// 通知所有仍连着的生命周期通道发 WS Close 1001 并断开；同时冻结分级，避免主动断连触发无界面降级。
     pub fn close_clients(&self) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         if state.exit.is_none() {
             Self::exit(&mut state, "host is exiting");
         }
@@ -245,7 +244,7 @@ impl Lifecycle {
         let mut changes = self.changes.subscribe();
         loop {
             {
-                let state = self.state.lock().unwrap();
+                let state = self.state.lock();
                 if state.closing {
                     return state.exit.unwrap_or("host is exiting");
                 }
@@ -261,7 +260,7 @@ impl Lifecycle {
         let mut changes = self.changes.subscribe();
         let _ = tokio::time::timeout(timeout, async {
             loop {
-                if self.state.lock().unwrap().connections.is_empty() {
+                if self.state.lock().connections.is_empty() {
                     return;
                 }
                 if changes.changed().await.is_err() {
@@ -274,7 +273,7 @@ impl Lifecycle {
 
     /// 一条通道连上了：返回它的 id 与往它发帧的接收端。宿主已在退出时为 None。
     pub fn connect(&self) -> Option<(ConnectionId, mpsc::UnboundedReceiver<String>)> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         if state.exit.is_some() {
             return None;
         }
@@ -293,7 +292,7 @@ impl Lifecycle {
         match serde_json::from_str::<Command>(frame) {
             Ok(Command::Shutdown) => self.request_exit("asked to shut down"),
             Ok(Command::LegacyUserToken { id, reply }) => {
-                let mut state = self.state.lock().unwrap();
+                let mut state = self.state.lock();
                 match state.pending.remove(&id) {
                     Some((sent_to, waiter)) if sent_to == connection => {
                         let _ = waiter.send(reply);
@@ -313,7 +312,7 @@ impl Lifecycle {
     /// 通道断开：发给它的请求失败。`--standalone` 的宿主在连上过的通道全部断开时退出；后台服务照常运行，按分级暂停插件
     /// （tier.rs）。
     pub fn disconnect(&self, connection: ConnectionId) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         state.connections.remove(&connection);
         state
             .pending
@@ -333,7 +332,7 @@ impl Lifecycle {
         let mut changes = self.changes.subscribe();
         let receiver = loop {
             {
-                let mut state = self.state.lock().unwrap();
+                let mut state = self.state.lock();
                 if state.exit.is_some() {
                     anyhow::bail!("the host is exiting");
                 }

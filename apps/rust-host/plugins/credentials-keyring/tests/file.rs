@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ftai_framework::App;
 use ftai_plugin_credentials_keyring::file::{Config, FileProvider, PLUGIN_SPACE_FILENAME};
@@ -11,6 +11,7 @@ use ftai_plugin_credentials_keyring::{
     PluginSpaceUpdated, RecordKind, RecordUpdated, ReferenceUpdated,
 };
 use futures::FutureExt;
+use parking_lot::Mutex;
 
 struct Fixture {
     home: tempfile::TempDir,
@@ -39,7 +40,7 @@ impl Fixture {
                 home: self.home.path().into(),
                 path: None,
             },
-            Arc::new(move |name| env.lock().unwrap().get(name).cloned()),
+            Arc::new(move |name| env.lock().get(name).cloned()),
         )
     }
 
@@ -63,12 +64,12 @@ impl Fixture {
         self.app
             .context()
             .on::<ReferenceUpdated, _, _>(move |reference| {
-                refs.lock().unwrap().push(format!("ref {reference}"));
+                refs.lock().push(format!("ref {reference}"));
                 async {}
             });
         let records = seen.clone();
         self.app.context().on::<RecordUpdated, _, _>(move |key| {
-            records.lock().unwrap().push(format!("record {key}"));
+            records.lock().push(format!("record {key}"));
             async {}
         });
         seen
@@ -159,7 +160,7 @@ async fn the_plugin_space_is_a_separate_file() {
         .app
         .context()
         .on::<PluginSpaceUpdated, _, _>(move |key| {
-            recorded.lock().unwrap().push(key);
+            recorded.lock().push(key);
             async {}
         });
     let space = FileProvider::plugin_space(fixture.app.context().clone(), fixture.home.path());
@@ -181,6 +182,6 @@ async fn the_plugin_space_is_a_separate_file() {
         .unwrap();
     assert!(fixture.home.path().join(PLUGIN_SPACE_FILENAME).is_file());
     assert!(!fixture.path().exists());
-    assert_eq!(*space_events.lock().unwrap(), [key]);
-    assert!(seen.lock().unwrap().is_empty());
+    assert_eq!(*space_events.lock(), [key]);
+    assert!(seen.lock().is_empty());
 }

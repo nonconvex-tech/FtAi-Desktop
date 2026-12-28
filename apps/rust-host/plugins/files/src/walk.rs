@@ -9,14 +9,13 @@
 //!
 //! 目录不单独列出，而是由文件路径推出，所以空目录不出现（同旧版）。
 
+use ignore::{WalkBuilder, WalkState};
+use parking_lot::Mutex;
 use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
-
-use ignore::{WalkBuilder, WalkState};
 
 /// 最多收进多少个文件。用户把主目录这类巨大的目录当项目时，索引的内存不至于失控；超出时结果标记截断。
 pub const MAX_FILES: usize = 1_000_000;
@@ -147,11 +146,7 @@ fn walk(roots: &[PathBuf], max_files: usize, cancel: &AtomicBool) -> Walked {
             };
             if kind.is_dir() {
                 let key = directory_key(entry.path());
-                collected
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .directories
-                    .insert(key);
+                collected.lock().directories.insert(key);
                 return WalkState::Continue;
             }
             if !kind.is_file() {
@@ -162,18 +157,12 @@ fn walk(roots: &[PathBuf], max_files: usize, cancel: &AtomicBool) -> Walked {
                 return WalkState::Quit;
             }
             if let Some(file) = owned(entry.path()) {
-                collected
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .files
-                    .push(file);
+                collected.lock().files.push(file);
             }
             WalkState::Continue
         })
     });
-    let mut collected = collected
-        .into_inner()
-        .unwrap_or_else(PoisonError::into_inner);
+    let mut collected = collected.into_inner();
     collected.truncated = truncated.into_inner();
     collected
 }

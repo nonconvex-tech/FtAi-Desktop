@@ -1,7 +1,7 @@
 //! 服务层与本机假代理（由 0.12 的 `packages/plugins/network/tests/service.test.ts` 翻译）：环境变量里的代理从启动起生效；
 //! 不合法的设置被拒；自己握手的连接经 CONNECT 隧道，凭据只进 CONNECT 请求头；测试连接的各个结论。
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine;
@@ -16,6 +16,7 @@ use ftai_plugin_network::types::{
 };
 use ftai_plugin_network::{Config, FTAI_NETWORK, FtaiNetwork};
 use ftai_remote::{REMOTE, Remote};
+use parking_lot::Mutex;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use url::Url;
@@ -73,7 +74,7 @@ async fn spawn_proxy(required_auth: Option<String>) -> (String, Arc<Mutex<Vec<Se
                 let mut parts = line.split(' ');
                 let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
                 if method == "CONNECT" {
-                    seen.lock().unwrap().push(Seen {
+                    seen.lock().push(Seen {
                         url: format!("CONNECT {target}"),
                         auth,
                     });
@@ -82,7 +83,7 @@ async fn spawn_proxy(required_auth: Option<String>) -> (String, Arc<Mutex<Vec<Se
                         .await;
                     return;
                 }
-                seen.lock().unwrap().push(Seen {
+                seen.lock().push(Seen {
                     url: target.to_owned(),
                     auth: auth.clone(),
                 });
@@ -233,7 +234,7 @@ async fn environment_proxies_apply_before_any_setting_is_saved() {
         get_text(&network, "http://origin.test/hello").await,
         "via-proxy"
     );
-    assert_eq!(seen.lock().unwrap().len(), 1);
+    assert_eq!(seen.lock().len(), 1);
 }
 
 #[tokio::test]
@@ -305,7 +306,6 @@ async fn spawn_connect_proxy(echo_port: u16) -> (u16, Arc<Mutex<Vec<String>>>) {
                 };
                 recorder
                     .lock()
-                    .unwrap()
                     .push(line.split(' ').nth(1).unwrap_or("").to_owned());
                 if auth != Some(basic("alice:secret")) {
                     let _ = client
@@ -358,10 +358,7 @@ async fn tunnels_go_through_connect_with_credentials_only_in_the_connect_header(
             .await
             .unwrap(),
     );
-    assert_eq!(
-        *tunnels.lock().unwrap(),
-        ["quotes.test:443", "quotes.test:8080"]
-    );
+    assert_eq!(*tunnels.lock(), ["quotes.test:443", "quotes.test:8080"]);
 
     assert!(
         harness
@@ -481,7 +478,7 @@ async fn probe_times_out_when_the_target_never_answers() {
     let holder = held.clone();
     tokio::spawn(async move {
         while let Ok((stream, _)) = silent.accept().await {
-            holder.lock().unwrap().push(stream);
+            holder.lock().push(stream);
         }
     });
     assert_eq!(

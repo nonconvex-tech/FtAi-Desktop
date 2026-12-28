@@ -5,8 +5,9 @@
 //! 调用间保留大块中间数据（如百文件扫描结果、分页游标、中间索引），避免把原始数据塞回对话上下文。
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
+use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -103,10 +104,7 @@ impl SessionStateStore {
     }
 
     pub fn apply(&self, session_id: &str, action: StateAction) -> Result<Value, StateError> {
-        let mut guard = self
-            .inner
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = self.inner.lock();
         guard.clock = guard.clock.wrapping_add(1);
         let touch = guard.clock;
 

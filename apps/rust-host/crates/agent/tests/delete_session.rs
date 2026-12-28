@@ -1,7 +1,7 @@
 //! 永久删除会话契约测试：删除磁盘目录与派生子 agent，保留独立分叉会话，校验活跃门禁与停下通知，并发出 `session/deleted`。
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ftai_agent::engine::Engine;
 use ftai_agent::remote::{ENGINE, EngineConfig};
@@ -13,6 +13,7 @@ use ftai_framework::{App, PluginStatus};
 use ftai_llm::routes::{LLM, ModelRoutes};
 use ftai_remote::{REMOTE, Remote};
 use ftai_session::{Event, Header, SessionStore};
+use parking_lot::Mutex;
 use serde_json::json;
 
 async fn setup_engine(home: &Path, workspace: &Path) -> (App, Arc<Engine>) {
@@ -80,7 +81,7 @@ async fn delete_removes_session_and_subagent_descendants_but_keeps_user_fork() {
     let recorded = deleted_events.clone();
     app.context()
         .on::<SessionDeleted, _, _>(move |ids: Vec<String>| {
-            recorded.lock().unwrap().push(ids);
+            recorded.lock().push(ids);
             async {}
         });
 
@@ -102,7 +103,7 @@ async fn delete_removes_session_and_subagent_descendants_but_keeps_user_fork() {
     let catalog_ids: Vec<String> = engine.catalog().into_iter().map(|row| row.id).collect();
     assert_eq!(catalog_ids, vec!["user-fork"]);
 
-    let emitted = deleted_events.lock().unwrap();
+    let emitted = deleted_events.lock();
     assert_eq!(emitted.len(), 1);
     let mut ids = emitted[0].clone();
     ids.sort();
@@ -145,7 +146,7 @@ async fn delete_respects_activity_gate_and_triggers_session_stop() {
     let stopped_ref = stopped.clone();
     app.context()
         .on::<WorkspaceSessionStop, _, _>(move |request: SessionActivityRequest| {
-            stopped_ref.lock().unwrap().push(request.session_id);
+            stopped_ref.lock().push(request.session_id);
             async { Ok(()) }
         });
 
@@ -154,6 +155,6 @@ async fn delete_respects_activity_gate_and_triggers_session_stop() {
     assert!(SessionStore::new(home.path()).find("busy-chat").is_some());
 
     engine.delete_session("busy-chat", true).await.unwrap();
-    assert_eq!(*stopped.lock().unwrap(), vec!["busy-chat"]);
+    assert_eq!(*stopped.lock(), vec!["busy-chat"]);
     assert!(SessionStore::new(home.path()).find("busy-chat").is_none());
 }

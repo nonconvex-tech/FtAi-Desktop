@@ -2,8 +2,8 @@
 //! 新建去重与顺序、改名、撤销登记、排序、按会话头核对的归属、归档与置顶、历史引导、写前重读。
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 
 use ftai_framework::App;
 use ftai_plugin_workspace::registry::{SessionHeaders, WorkspaceRegistry};
@@ -13,6 +13,7 @@ use ftai_plugin_workspace::types::{
 };
 use ftai_remote::RemoteError;
 use ftai_session::{Event, Header, SessionStore};
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 /// 会话存储，记下全量列出的次数。
@@ -347,7 +348,7 @@ mod archive_and_pin {
             move |request: SessionActivityRequest| {
                 let seen = seen.clone();
                 async move {
-                    seen.lock().unwrap().push(request.session_id);
+                    seen.lock().push(request.session_id);
                     Ok(())
                 }
             },
@@ -367,13 +368,13 @@ mod archive_and_pin {
             registry.archive_session(&session, true).await.unwrap(),
             vec![session.clone()]
         );
-        assert_eq!(*stopped.lock().unwrap(), vec![session.clone()]);
+        assert_eq!(*stopped.lock(), vec![session.clone()]);
         let snapshot = registry.snapshot().unwrap();
         assert!(snapshot.pinned_session_ids.is_empty());
         assert_eq!(snapshot.workspaces[0].session_ids, vec![session.clone()]);
         // 已归档的再归档不写也不再停
         registry.archive_session(&session, true).await.unwrap();
-        assert_eq!(stopped.lock().unwrap().len(), 1);
+        assert_eq!(stopped.lock().len(), 1);
 
         failure(registry.pin_session(&session).await, "gateway/bad-request");
         assert!(

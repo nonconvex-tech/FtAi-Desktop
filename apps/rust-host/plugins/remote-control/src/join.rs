@@ -13,12 +13,12 @@
 //! 添加作废（按输错验证码计入限频），之后照常走人工配对。配对之后控制端经 `join/complete` 说明要不要共享本机附加凭据，
 //! 迟迟不来按不共享收尾。状态经 `watch` 的 `join` 给命令行看。
 
-use std::sync::Mutex;
 use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hkdf::Hkdf;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use tokio::time::Instant;
@@ -189,7 +189,7 @@ pub struct Invitation {
 
 impl Invitation {
     pub fn arm(&self, pairing_key: Key) {
-        *self.armed.lock().unwrap() = Some(Armed {
+        *self.armed.lock() = Some(Armed {
             pairing_key,
             phase: Phase::Waiting {
                 deadline: Instant::now() + JOIN_TTL,
@@ -198,13 +198,13 @@ impl Invitation {
     }
 
     pub fn clear(&self) {
-        self.armed.lock().unwrap().take();
+        self.armed.lock().take();
     }
 
     /// 核对握手带来的证明。对上了就认定这台设备（`public_key`，长期公钥的 base64）；它在 `join/complete` 之前重新握手时
     /// 证明照样认。不对时这次添加作废。
     pub fn check(&self, public_key: &str, binding: &Key, shown: &Key) -> JoinCheck {
-        let mut armed = self.armed.lock().unwrap();
+        let mut armed = self.armed.lock();
         let Some(armed) = armed.as_mut() else {
             return JoinCheck::NotJoining;
         };
@@ -229,7 +229,7 @@ impl Invitation {
 
     /// 证明对上了，但这台设备没能记进已配对名单：这次添加作废。
     pub fn abandon(&self, public_key: &str) {
-        let mut armed = self.armed.lock().unwrap();
+        let mut armed = self.armed.lock();
         if let Some(armed) = armed.as_mut()
             && matches!(&armed.phase, Phase::Joined { public_key: joined, .. } if joined == public_key)
         {
@@ -239,7 +239,7 @@ impl Invitation {
 
     /// 这台设备发来 `join/complete`：是刚认定的那台、还在等它时返回 true 并进入收尾，之后只认 [`Invitation::complete`]。
     pub fn begin_completion(&self, public_key: &str) -> bool {
-        let mut armed = self.armed.lock().unwrap();
+        let mut armed = self.armed.lock();
         let Some(armed) = armed.as_mut() else {
             return false;
         };
@@ -255,7 +255,7 @@ impl Invitation {
     }
 
     pub fn complete(&self, public_key: &str, key: JoinKey) {
-        let mut armed = self.armed.lock().unwrap();
+        let mut armed = self.armed.lock();
         if let Some(armed) = armed.as_mut()
             && matches!(&armed.phase, Phase::Completing { public_key: joined } if joined == public_key)
         {
@@ -265,7 +265,7 @@ impl Invitation {
 
     /// 没备过时为 None。配对上、还没等到 `join/complete` 时仍是 `waiting`：命令行要等 Key 的去向定了再往下走。
     pub fn state(&self) -> Option<JoinState> {
-        let mut armed = self.armed.lock().unwrap();
+        let mut armed = self.armed.lock();
         let armed = armed.as_mut()?;
         armed.settle();
         let (status, credential) = match armed.phase {

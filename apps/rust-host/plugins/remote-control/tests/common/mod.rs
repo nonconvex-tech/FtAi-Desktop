@@ -3,12 +3,13 @@
 
 #![allow(dead_code)]
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 
 use ftai_plugin_remote_control::pairing::{
     PairingCandidate, PairingHost, StoredDevice, StoredRevocation,
 };
+use parking_lot::Mutex;
 
 pub struct Host {
     user: Mutex<Option<String>>,
@@ -36,23 +37,23 @@ impl Host {
     }
 
     pub fn switch_to(&self, user: &str) {
-        *self.user.lock().unwrap() = Some(user.into());
+        *self.user.lock() = Some(user.into());
     }
 
     pub fn persisted(&self) -> Vec<StoredDevice> {
-        self.persisted.lock().unwrap().clone()
+        self.persisted.lock().clone()
     }
 
     pub fn revocations(&self) -> Vec<StoredRevocation> {
-        self.persisted_revocations.lock().unwrap().clone()
+        self.persisted_revocations.lock().clone()
     }
 
     pub fn fail_with(&self, failure: Option<&'static str>) {
-        *self.failure.lock().unwrap() = failure;
+        *self.failure.lock() = failure;
     }
 
     pub fn during_save(&self, action: impl FnMut() + Send + 'static) {
-        *self.during_save.lock().unwrap() = Some(Box::new(action));
+        *self.during_save.lock() = Some(Box::new(action));
     }
 
     pub fn advance(&self, millis: u64) {
@@ -62,7 +63,7 @@ impl Host {
 
 impl PairingHost for Host {
     fn user_id(&self) -> Option<String> {
-        self.user.lock().unwrap().clone()
+        self.user.lock().clone()
     }
 
     fn save(
@@ -70,15 +71,15 @@ impl PairingHost for Host {
         devices: &[StoredDevice],
         revocations: &[StoredRevocation],
     ) -> anyhow::Result<()> {
-        if let Some(action) = self.during_save.lock().unwrap().as_mut() {
+        if let Some(action) = self.during_save.lock().as_mut() {
             action();
         }
-        if let Some(failure) = *self.failure.lock().unwrap() {
+        if let Some(failure) = *self.failure.lock() {
             anyhow::bail!(failure);
         }
         self.saves.fetch_add(1, Ordering::SeqCst);
-        *self.persisted.lock().unwrap() = devices.to_vec();
-        *self.persisted_revocations.lock().unwrap() = revocations.to_vec();
+        *self.persisted.lock() = devices.to_vec();
+        *self.persisted_revocations.lock() = revocations.to_vec();
         Ok(())
     }
 

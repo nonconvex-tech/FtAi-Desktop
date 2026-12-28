@@ -13,7 +13,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
 use ftai_agent::engine::Engine;
@@ -23,6 +23,7 @@ use ftai_agent::registry::{Tool, ToolContent, ToolExecutor, ToolGroup, ToolRegis
 use ftai_ext::{PreToolDecision, ToolErrorInfo, ToolExecution, ToolSchema, ToolsPreExecute};
 use ftai_framework::Context;
 use futures::future::BoxFuture;
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -277,7 +278,7 @@ impl PeerConsumer {
 
     /// 控制端此刻共享的全部能力。与登记着的一样时只换连接，不动登记。
     pub fn sync(&self, peer: &ClientPeer, conn: ConnId, capabilities: Vec<SharedCapability>) {
-        let mut devices = self.devices.lock().unwrap();
+        let mut devices = self.devices.lock();
         let name = friendly_name(&peer.device_name);
         if let Some(device) = devices.get_mut(&peer.public_key)
             && device.name == name
@@ -347,7 +348,7 @@ impl PeerConsumer {
 
     /// 连接断了：登记留着，调用回「设备离线」。
     pub fn offline(&self, conn: ConnId) {
-        for device in self.devices.lock().unwrap().values_mut() {
+        for device in self.devices.lock().values_mut() {
             if device.conn == Some(conn) {
                 device.conn = None;
             }
@@ -361,7 +362,7 @@ impl PeerConsumer {
 
     /// 只留下认的控制端。
     pub fn retain(&self, keep: impl Fn(&str) -> bool) {
-        self.devices.lock().unwrap().retain(|public_key, device| {
+        self.devices.lock().retain(|public_key, device| {
             let kept = keep(public_key);
             if !kept {
                 device.scope.dispose();
@@ -379,7 +380,6 @@ impl PeerConsumer {
     fn device_of(&self, tool: &str) -> Option<(String, Option<ConnId>)> {
         self.devices
             .lock()
-            .unwrap()
             .values()
             .find(|device| device.tools.iter().any(|name| name == tool))
             .map(|device| (device.name.clone(), device.conn))
@@ -432,7 +432,7 @@ impl PeerConsumer {
     }
 
     fn route(&self, public_key: &str) -> Option<(ConnId, Arc<dyn PeerChannel>)> {
-        let conn = self.devices.lock().unwrap().get(public_key)?.conn?;
+        let conn = self.devices.lock().get(public_key)?.conn?;
         Some((conn, self.channel.get()?.upgrade()?))
     }
 }

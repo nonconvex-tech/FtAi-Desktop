@@ -22,14 +22,15 @@ use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 
 use ftai_ext::{
     FS_API, FsApi, FsDirEntry, FsError, FsErrorCode, FsFileType, FsInfo, FsPathInfo, FsTarget,
     FsTextChunk, FsWriteIntent, FsWriteOperation, FsWritten,
 };
 use ftai_framework::{Context, PluginSpec, ServiceKey};
+use parking_lot::Mutex;
 
 use crate::permissions::SandboxMode;
 use crate::sandbox::Policy;
@@ -327,7 +328,7 @@ impl FileSystem {
         );
         let lock = self.lock(&target.target_key);
         let outcome = blocking(move |cancelled| {
-            let _held = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let _held = lock.lock();
             write_text(&target, &content, expected, cancelled)
         })
         .await;
@@ -347,7 +348,7 @@ impl FileSystem {
         let target = self.checked_target(target, policy).await?;
         let lock = self.lock(&target.target_key);
         let outcome = blocking(move |cancelled| {
-            let _held = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let _held = lock.lock();
             write_bytes(&target, &data, expected, cancelled)
         })
         .await;
@@ -367,7 +368,7 @@ impl FileSystem {
         let target = self.checked_target(target, policy).await?;
         let lock = self.lock(&target.target_key);
         let outcome = blocking(move |cancelled| {
-            let _held = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let _held = lock.lock();
             edit_text(&target, &edit, expected, cancelled)
         })
         .await;
@@ -416,19 +417,13 @@ impl FileSystem {
     }
 
     fn lock(&self, key: &str) -> Arc<Mutex<()>> {
-        self.locks
-            .lock()
-            .unwrap()
-            .entry(key.to_owned())
-            .or_default()
-            .clone()
+        self.locks.lock().entry(key.to_owned()).or_default().clone()
     }
 
     /// 去掉没人再用的锁：表里只剩自己那一份引用的就是。
     fn release(&self) {
         self.locks
             .lock()
-            .unwrap()
             .retain(|_, lock| Arc::strong_count(lock) > 1);
     }
 }
