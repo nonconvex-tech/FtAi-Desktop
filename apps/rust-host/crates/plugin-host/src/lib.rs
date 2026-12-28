@@ -379,6 +379,8 @@ pub trait AppEntry: Send + Sync {
 
 /// TS 插件进程的监管者。
 pub struct TsPlugins {
+    /// 只有主插件进程负责跨代保留全局消息投影与工具拦截点。一次性应用进程没有下一代。
+    manages_shared_registrations: bool,
     state: watch::Sender<ProcessState>,
     /// 结束当前进程：模拟崩溃，或装卸插件后换新进程。
     kill: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
@@ -430,6 +432,7 @@ impl TsPlugins {
         core: Option<Arc<Plugins>>,
     ) -> TsPlugins {
         TsPlugins {
+            manages_shared_registrations: false,
             state: watch::channel(ProcessState::Starting).0,
             kill: Mutex::new(None),
             peer: Mutex::new(None),
@@ -552,6 +555,9 @@ impl TsPlugins {
     /// 这一代的注册要没了，下一代激活之前：消息投影的登记没了不等于插件卸载了，不能让记录被当成没有投影；工具拦截点继续算数，
     /// 调用与结果不能趁机绕过它们。
     fn hold_until_next_generation(&self) {
+        if !self.manages_shared_registrations {
+            return;
+        }
         self.engine
             .message_projections()
             .set_process(PluginProcess::Starting);
@@ -892,6 +898,7 @@ pub fn plugin() -> PluginSpec {
         trust::register_host_methods(&ctx, &remote, &trust)?;
         let (state, _) = watch::channel(ProcessState::Starting);
         let service = Arc::new(TsPlugins {
+            manages_shared_registrations: true,
             state,
             kill: Mutex::new(None),
             peer: Mutex::new(None),
