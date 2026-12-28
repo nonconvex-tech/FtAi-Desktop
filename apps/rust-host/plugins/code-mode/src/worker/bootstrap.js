@@ -1,150 +1,5 @@
-'use strict';
-
-// 受限的 TypeScript/JavaScript 执行工作进程：由 Rust 插件以
-// `--permission --disallow-code-generation-from-strings --experimental-vm-modules`
-// 拉起，仅通过 stdin/stdout NDJSON 与宿主通信。所有模型代码在独立的 `node:vm` realm
-// （`DONT_CONTEXTIFY`）中运行，显式移除 Atomics/SharedArrayBuffer/WebAssembly，
-// 不暴露 process/require/fs/fetch 等宿主能力，跨边界只传递原始字符串与数字，
-// 且宿主回调绝不向 VM 抛出宿主 realm 的 Error 对象。
-
-const { stripTypeScriptTypes } = require('node:module');
-const readline = require('node:readline');
-const vm = require('node:vm');
-
-let nextRpcId = 1;
-const pendingReplies = new Map();
-const activeTimers = new Map();
-let nextTimerId = 1;
-let finished = false;
-let logBuffer = '';
-let logsTruncated = false;
-let maxLogChars = 32000;
-let activeHelpers = null;
-let activeMaxOutputChars = 64000;
-
-function truncateHostUtf16(str, maxLen) {
-  if (str.length <= maxLen) return str;
-  let end = maxLen;
-  if (end > 0) {
-    const code = str.charCodeAt(end - 1);
-    if (code >= 0xd800 && code <= 0xdbff) {
-      end -= 1;
-    }
-  }
-  return str.slice(0, end);
-}
-
-function hostSafeToString(value) {
-  if (typeof value === 'string') return value;
-  if (typeof value === 'symbol') {
-    try {
-      return Symbol.prototype.toString.call(value);
-    } catch {
-      return '[Symbol]';
-    }
-  }
-  try {
-    return String(value);
-  } catch {
-    return '[Unserializable]';
-  }
-}
-
-function formatRuntimeError(err, fallbackName) {
-  if (activeHelpers) {
-    try {
-      const parsed = JSON.parse(activeHelpers.formatError(err));
-      if (parsed && typeof parsed === 'object') {
-        return {
-          name: truncateHostUtf16(
-            typeof parsed.name === 'string' && parsed.name ? parsed.name : fallbackName,
-            256
-          ),
-          message: truncateHostUtf16(
-            typeof parsed.message === 'string' && parsed.message
-              ? parsed.message
-              : 'script execution failed',
-            activeMaxOutputChars
-          ),
-          code:
-            typeof parsed.code === 'string' && parsed.code
-              ? truncateHostUtf16(parsed.code, 256)
-              : null,
-        };
-      }
-    } catch {}
-  }
-  let name = fallbackName;
-  let message = '';
-  try {
-    if (err && typeof err === 'object') {
-      if (typeof err.name === 'string' && err.name) name = err.name;
-      if (typeof err.message === 'string' && err.message) message = err.message;
-    }
-  } catch {}
-  if (!message) {
-    message = hostSafeToString(err);
-  }
-  return {
-    name: truncateHostUtf16(name, 256),
-    message: truncateHostUtf16(message || 'script execution failed', activeMaxOutputChars),
-    code: null,
-  };
-}
-
-process.stdout.on('error', () => {});
-
-function writeMessage(msg) {
-  try {
-    process.stdout.write(JSON.stringify(msg) + '\n');
-  } catch {}
-}
-
-function clearAllTimers() {
-  for (const handle of activeTimers.values()) {
-    clearTimeout(handle);
-  }
-  activeTimers.clear();
-}
-
-function finish(payload) {
-  if (finished) return;
-  finished = true;
-  clearAllTimers();
-  for (const cb of pendingReplies.values()) {
-    try {
-      cb(JSON.stringify({ ok: false, error: 'worker terminated' }));
-    } catch {}
-  }
-  pendingReplies.clear();
-  writeMessage(Object.assign({ type: 'done', logs: logBuffer, logsTruncated }, payload));
-  const fallbackExit = setTimeout(() => process.exit(0), 200);
-  fallbackExit.unref();
-  try {
-    process.stdout.end(() => process.exit(0));
-  } catch {
-    process.exit(0);
-  }
-}
-
-function appendLog(level, text) {
-  if (logsTruncated) return;
-  const line = level === 'log' || level === 'info' ? text : `[${level}] ${text}`;
-  const entry = logBuffer.length > 0 ? '\n' + line : line;
-  if (logBuffer.length + entry.length > maxLogChars) {
-    const remaining = Math.max(0, maxLogChars - logBuffer.length);
-    if (remaining > 0) {
-      logBuffer += entry.slice(0, remaining);
-    }
-    logsTruncated = true;
-    return;
-  }
-  logBuffer += entry;
-}
-
-// 在 VM realm 内部初始化全部用户可见 API；所有宿主桥接函数仅作为私有闭包参数传入，
-// 并在执行任何模型代码之前捕获 VM 原生内置方法，防止模型代码篡改原型链破坏序列化或触发跨 realm 异常。
-const VM_BOOTSTRAP = `
+// 模型代码运行之前执行一次：装好脚本能用的全局函数，返回宿主一侧收结果用的几个函数。
+// 宿主传进来的 hostSend 等只收发字符串与数字；内建函数先存一份，脚本之后改原型影响不到这里。
 (function __ftaiBootstrap(
   hostSend,
   hostLog,
@@ -161,6 +16,8 @@ const VM_BOOTSTRAP = `
   try { delete globalThis.Atomics; } catch {}
   try { delete globalThis.SharedArrayBuffer; } catch {}
   try { delete globalThis.WebAssembly; } catch {}
+  // 高精度计时器，脚本用不着
+  try { delete globalThis.performance; } catch {}
 
   const _jsonStringify = JSON.stringify;
   const _jsonParse = JSON.parse;
@@ -179,6 +36,7 @@ const VM_BOOTSTRAP = `
   const _stringTrim = _bindCall(String.prototype.trim);
   const _stringSlice = _bindCall(String.prototype.slice);
   const _stringCharCodeAt = _bindCall(String.prototype.charCodeAt);
+  const _stringToWellFormed = _bindCall(String.prototype.toWellFormed);
   const _mathMax = Math.max;
   const _mathMin = Math.min;
   const _mathFloor = Math.floor;
@@ -238,7 +96,9 @@ const VM_BOOTSTRAP = `
     }
   }
 
-  function truncateUtf16(str, maxLen) {
+  // 截到 maxLen 个 UTF-16 单元。孤立的代理码元写不进 JSON 与 UTF-8，先换成替换字符
+  function truncateUtf16(raw, maxLen) {
+    const str = _stringToWellFormed(raw);
     if (str.length <= maxLen) return { text: str, truncated: false };
     let end = maxLen;
     if (end > 0) {
@@ -294,11 +154,10 @@ const VM_BOOTSTRAP = `
     if (typeof part === 'bigint') return safeToString(part);
     if (typeof part === 'symbol') return _symbolToString(part);
     if (isVmError(part)) {
+      const header = safeToString(safeReadProp(part, 'name') || 'Error') + ': ' + safeToString(safeReadProp(part, 'message') || '');
       const stack = safeReadProp(part, 'stack');
-      if (typeof stack === 'string' && stack.length > 0) return stack;
-      const name = safeReadProp(part, 'name');
-      const message = safeReadProp(part, 'message');
-      return safeToString(name || 'Error') + ': ' + safeToString(message || '');
+      // QuickJS 的 stack 只有调用位置，不带错误名与说明
+      return typeof stack === 'string' && stack.length > 0 ? header + '\n' + stack : header;
     }
     try {
       const json = safeStringify(part, 0);
@@ -326,7 +185,7 @@ const VM_BOOTSTRAP = `
       _arrayPush(parts, formatPart(items[i]));
     }
     const line = _arrayJoin(parts, ' ');
-    hostLog(level, typeof line === 'string' ? line : safeToString(line));
+    hostLog(level, _stringToWellFormed(typeof line === 'string' ? line : safeToString(line)));
   }
 
   // 对齐 Codex text(value)：追加输出文本块，可多次调用，非字符串自动 JSON 序列化。
@@ -752,6 +611,27 @@ const VM_BOOTSTRAP = `
     }
   };
 
+  // 从字符串造代码的入口全部换成抛 EvalError。引擎里没有别的 realm 可逃，这层只是不留多余的能力。
+  // 模型代码由宿主一侧直接编译，不走这些入口
+  (function blockCodeGeneration() {
+    const _EvalError = EvalError;
+    const blocked = function () {
+      throw new _EvalError('Code generation from strings disallowed for this context');
+    };
+    const lock = function (sample) {
+      const prototype = Object.getPrototypeOf(sample);
+      const constructor = function () { return blocked(); };
+      _objectDefineProperty(constructor, 'prototype', { value: prototype });
+      _objectDefineProperty(prototype, 'constructor', { value: constructor, writable: false, configurable: false });
+      return constructor;
+    };
+    lock(async function () {});
+    lock(function* () {});
+    lock(async function* () {});
+    _objectDefineProperty(globalThis, 'Function', { value: lock(function () {}), writable: false, configurable: false });
+    _objectDefineProperty(globalThis, 'eval', { value: blocked, writable: false, configurable: false });
+  })();
+
   return _objectFreeze({
     makeError: function (message) {
       return new _Error(typeof message === 'string' ? message : 'Error');
@@ -764,7 +644,7 @@ const VM_BOOTSTRAP = `
     },
     collectEmitted: function () {
       const out = _objectCreate(null);
-      out.text = _arrayJoin(emittedTexts, '\\n');
+      out.text = _arrayJoin(emittedTexts, '\n');
       out.textTruncated = emittedTextsTruncated;
       out.images = emittedImages;
       return _jsonStringify(out);
@@ -813,333 +693,3 @@ const VM_BOOTSTRAP = `
     },
   });
 })
-`;
-
-// 进程启动时即预编译引导脚本，供预热待命的 worker 在收到 run 帧后零编译开销直接进入执行。
-const BOOTSTRAP_SCRIPT = new vm.Script(VM_BOOTSTRAP, { filename: 'ftai-bootstrap.js' });
-
-async function runCode(msg) {
-  if (typeof stripTypeScriptTypes !== 'function') {
-    finish({
-      ok: false,
-      error: {
-        kind: 'runtime',
-        name: 'RuntimeError',
-        message: 'Node runtime does not support stripTypeScriptTypes (requires Node >= 22.13)',
-      },
-    });
-    return;
-  }
-
-  maxLogChars = typeof msg.maxLogChars === 'number' && msg.maxLogChars > 0 ? msg.maxLogChars : 32000;
-  const maxOutputChars =
-    typeof msg.maxOutputChars === 'number' && msg.maxOutputChars > 0 ? msg.maxOutputChars : 64000;
-  activeMaxOutputChars = maxOutputChars;
-  const maxParallel = typeof msg.maxParallel === 'number' && msg.maxParallel > 0 ? msg.maxParallel : 10;
-  const argsJson = JSON.stringify(msg.args && typeof msg.args === 'object' ? msg.args : {});
-  const toolsJson = JSON.stringify(Array.isArray(msg.tools) ? msg.tools : []);
-
-  const wrappedSource = `(async function __ftaiExec() { 'use strict';\n${msg.code}\n})()`;
-  let compiledJs;
-  try {
-    // 优先使用 mode: 'strip'（Node 24 与 Node 26+ 均支持）；遇到 enum 等非可擦除语法时，
-    // 若当前运行时（如 Electron 内置 Node 24）支持 mode: 'transform' 则自动回退转换。
-    try {
-      compiledJs = stripTypeScriptTypes(wrappedSource, { mode: 'strip' });
-    } catch (stripErr) {
-      try {
-        compiledJs = stripTypeScriptTypes(wrappedSource, { mode: 'transform' });
-      } catch (transformErr) {
-        if (transformErr && transformErr.code === 'ERR_INVALID_ARG_VALUE') {
-          throw stripErr;
-        }
-        throw transformErr;
-      }
-    }
-  } catch (err) {
-    finish({
-      ok: false,
-      error: {
-        kind: 'syntax',
-        name: truncateHostUtf16((err && typeof err.name === 'string' && err.name) || 'SyntaxError', 256),
-        message: truncateHostUtf16(
-          (err && typeof err.message === 'string' && err.message) || hostSafeToString(err),
-          maxOutputChars
-        ),
-      },
-    });
-    return;
-  }
-
-  // 所有宿主桥接回调严格校验原始类型并吞掉宿主异常，绝不把宿主 realm 的 Error 或 Object 泄漏进 VM。
-  const hostLog = (level, text) => {
-    try {
-      if (typeof level !== 'string' || typeof text !== 'string') return;
-      appendLog(level, text);
-    } catch {}
-  };
-
-  const hostSend = (reqJson, onReply) => {
-    try {
-      if (typeof onReply !== 'function') return;
-      if (finished) {
-        try {
-          onReply(JSON.stringify({ ok: false, error: 'worker already finished' }));
-        } catch {}
-        return;
-      }
-      if (typeof reqJson !== 'string') {
-        try {
-          onReply(JSON.stringify({ ok: false, error: 'invalid request JSON' }));
-        } catch {}
-        return;
-      }
-      let req;
-      try {
-        req = JSON.parse(reqJson);
-      } catch (err) {
-        try {
-          onReply(JSON.stringify({ ok: false, error: 'invalid request JSON: ' + String(err) }));
-        } catch {}
-        return;
-      }
-      const id = nextRpcId++;
-      pendingReplies.set(id, onReply);
-      if (req && req.op === 'list_tools') {
-        writeMessage({ type: 'list_tools', id });
-      } else if (req && req.op === 'tool_call') {
-        writeMessage({
-          type: 'tool_call',
-          id,
-          name: typeof req.name === 'string' ? req.name : '',
-          arguments: typeof req.arguments === 'string' ? req.arguments : '{}',
-        });
-      } else if (req && req.op === 'state_op') {
-        const action = typeof req.action === 'string' ? req.action : '';
-        if (action === 'get' || action === 'delete') {
-          writeMessage({
-            type: 'state_op',
-            id,
-            action,
-            key: typeof req.key === 'string' ? req.key : '',
-          });
-        } else if (action === 'set') {
-          writeMessage({
-            type: 'state_op',
-            id,
-            action,
-            key: typeof req.key === 'string' ? req.key : '',
-            value_json: typeof req.value_json === 'string' ? req.value_json : 'null',
-          });
-        } else if (action === 'keys' || action === 'clear') {
-          writeMessage({
-            type: 'state_op',
-            id,
-            action,
-          });
-        } else {
-          pendingReplies.delete(id);
-          try {
-            onReply(JSON.stringify({ ok: false, error: 'unknown state action' }));
-          } catch {}
-        }
-      } else {
-        pendingReplies.delete(id);
-        try {
-          onReply(JSON.stringify({ ok: false, error: 'unknown RPC op' }));
-        } catch {}
-      }
-    } catch {}
-  };
-
-  const hostSetTimeout = (cb, ms) => {
-    try {
-      if (typeof cb !== 'function') return 0;
-      const clamped =
-        typeof ms === 'number' && Number.isFinite(ms)
-          ? Math.max(0, Math.min(60000, Math.floor(ms)))
-          : 0;
-      const id = nextTimerId++;
-      const handle = setTimeout(() => {
-        activeTimers.delete(id);
-        try {
-          cb();
-        } catch {}
-      }, clamped);
-      activeTimers.set(id, handle);
-      return id;
-    } catch {
-      return 0;
-    }
-  };
-
-  const hostClearTimeout = (id) => {
-    try {
-      if (typeof id !== 'number' || !Number.isFinite(id)) return;
-      const handle = activeTimers.get(id);
-      if (handle !== undefined) {
-        clearTimeout(handle);
-        activeTimers.delete(id);
-      }
-    } catch {}
-  };
-
-  // 使用 DONT_CONTEXTIFY 构造纯净 VM 全局对象，彻底切断 globalThis.constructor 指向宿主 Object 的通道。
-  const sandboxTarget =
-    vm.constants && vm.constants.DONT_CONTEXTIFY !== undefined
-      ? vm.constants.DONT_CONTEXTIFY
-      : Object.create(null);
-  const context = vm.createContext(sandboxTarget, {
-    name: 'ftai-exec',
-    codeGeneration: { strings: false, wasm: false },
-  });
-
-  const initBootstrap = BOOTSTRAP_SCRIPT.runInContext(context);
-  const helpers = initBootstrap(
-    hostSend,
-    hostLog,
-    hostSetTimeout,
-    hostClearTimeout,
-    argsJson,
-    toolsJson,
-    maxParallel,
-    maxOutputChars
-  );
-  activeHelpers = helpers;
-
-  let script;
-  try {
-    script = new vm.Script(compiledJs, {
-      filename: 'exec.ts',
-      lineOffset: -1,
-      importModuleDynamically: () => {
-        throw helpers.makeError(
-          'Dynamic import() is disabled inside exec; use tools.* instead.'
-        );
-      },
-    });
-  } catch (err) {
-    finish({
-      ok: false,
-      error: {
-        kind: 'syntax',
-        name: truncateHostUtf16((err && typeof err.name === 'string' && err.name) || 'SyntaxError', 256),
-        message: truncateHostUtf16(
-          (err && typeof err.message === 'string' && err.message) || hostSafeToString(err),
-          maxOutputChars
-        ),
-      },
-    });
-    return;
-  }
-
-  function finishWithSuccess(resultValue) {
-    const formatted = JSON.parse(helpers.formatResult(resultValue));
-    const emitted = JSON.parse(helpers.collectEmitted());
-    const rawValueText =
-      formatted && typeof formatted === 'object' && typeof formatted.valueText === 'string'
-        ? formatted.valueText
-        : '';
-    const clampedValueText = truncateHostUtf16(rawValueText, maxOutputChars);
-    const rawEmittedText =
-      emitted && typeof emitted === 'object' && typeof emitted.text === 'string' ? emitted.text : '';
-    const clampedEmittedText = truncateHostUtf16(rawEmittedText, maxOutputChars);
-    const images =
-      emitted && typeof emitted === 'object' && Array.isArray(emitted.images)
-        ? emitted.images.filter((id) => typeof id === 'string' && id.length > 0)
-        : [];
-    finish({
-      ok: true,
-      hasValue: Boolean(formatted && typeof formatted === 'object' && formatted.hasValue),
-      valueText: clampedValueText,
-      valueTruncated: Boolean(
-        (formatted && typeof formatted === 'object' && formatted.valueTruncated) ||
-          clampedValueText.length < rawValueText.length
-      ),
-      emittedText: clampedEmittedText,
-      emittedTextTruncated: Boolean(
-        (emitted && typeof emitted === 'object' && emitted.textTruncated) ||
-          clampedEmittedText.length < rawEmittedText.length
-      ),
-      images,
-    });
-  }
-
-  try {
-    const result = await script.runInContext(context);
-    finishWithSuccess(result);
-  } catch (err) {
-    if (helpers.isExitSignal(err)) {
-      finishWithSuccess(helpers.exitValue(err));
-      return;
-    }
-    const formatted = formatRuntimeError(err, 'Error');
-    finish({
-      ok: false,
-      error: {
-        kind: 'runtime',
-        name: formatted.name,
-        message: formatted.message,
-        code: formatted.code,
-      },
-    });
-  }
-}
-
-process.on('uncaughtException', (err) => {
-  const formatted = formatRuntimeError(err, 'Error');
-  finish({
-    ok: false,
-    error: {
-      kind: 'runtime',
-      name: formatted.name,
-      message: formatted.message,
-      code: formatted.code,
-    },
-  });
-});
-
-process.on('unhandledRejection', (reason) => {
-  const formatted = formatRuntimeError(reason, 'UnhandledRejection');
-  finish({
-    ok: false,
-    error: {
-      kind: 'runtime',
-      name: formatted.name,
-      message: formatted.message,
-      code: formatted.code,
-    },
-  });
-});
-
-const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
-let started = false;
-
-rl.on('line', (line) => {
-  if (!line) return;
-  let msg;
-  try {
-    msg = JSON.parse(line);
-  } catch {
-    return;
-  }
-  if (!started && msg.type === 'run') {
-    started = true;
-    void runCode(msg);
-  } else if (msg.type === 'reply') {
-    const cb = pendingReplies.get(msg.id);
-    if (cb) {
-      pendingReplies.delete(msg.id);
-      try {
-        cb(JSON.stringify(msg));
-      } catch {}
-    }
-  }
-});
-
-rl.on('close', () => {
-  if (!finished) {
-    clearAllTimers();
-    process.exit(0);
-  }
-});

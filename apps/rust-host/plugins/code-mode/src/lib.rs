@@ -10,6 +10,7 @@ pub mod runtime;
 pub mod scheduler;
 pub mod schema_ts;
 pub mod state;
+pub mod worker;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -50,7 +51,7 @@ const CODE_MODE_SECTION_ORDER: i32 = 2150;
 const EXEC_PARAMETERS: &str = r#"{"type":"object","additionalProperties":false,"properties":{"description":{"type":"string","description":"Short user-facing summary of the goal (do not mention exec, scripts, or parallelism)."},"code":{"type":"string","description":"Async TypeScript/JavaScript function body. Supports top-level await, tools.<name>(args), ALL_TOOLS, text(value), image(blockOrResult), store(key, value), load(key), exit(value?), asSettled(promises), streamSettled(promises, emit), parallel(tasks, { concurrency }), callTool(name, args), listTools(), return, and args."},"args":{"type":"object","description":"Optional JSON object exposed as the args global inside the script."},"timeout_ms":{"type":"integer","description":"Optional execution timeout in milliseconds (clamped between 1000 and 300000; default 120000)."}},"required":["description","code"]}"#;
 
 /// 工具说明（英文、无禁用词、仅引用当前工具名与参数名，对齐 Codex Code Mode 语义）。
-const EXEC_DESCRIPTION: &str = "Run async JavaScript/TypeScript code in an isolated sandbox to orchestrate and compose tool calls locally before returning a concise result. Inside the script: call any available tool via `await tools.<name>(args)` (normalized JS identifier, e.g. `tools.read({ file_path })`) or `await callTool(name, args)` — each returns `{ ok, isError, text, json, content, error, meta }`; inspect available tools & TypeScript signatures via `ALL_TOOLS` (`{ name, toolName, description, signature }[]`) or `await listTools()`; emit output via `text(value)` and/or `return`; forward image attachments from sub-tool results via `image(res.content[0])` or `image(res)`; persist or read JSON state across `exec` calls in the same session via `await store(key, value)` / `await load(key)` (also available as `state.get/set/delete/keys/clear`); exit early via `exit(value?)`; consume concurrent promises in completion order via `asSettled(promises)` / `streamSettled(promises, emit)` or run bounded-concurrency batches via `await parallel(tasks, { concurrency })` / `Promise.all`. Read-only concurrency-safe sub-calls run in parallel (up to 10 concurrently), while mutating or exclusive sub-calls act as strict ordering barriers and still obey all session permissions and approvals. The sandbox has no direct filesystem, shell, network, WebAssembly, or environment access; all external operations go through `tools.*`. Prefer `exec` when a task needs multi-step orchestration, loops, fan-out batching (3+ calls), cross-call intermediate state, or local filtering/aggregation of large outputs.";
+const EXEC_DESCRIPTION: &str = "Run async JavaScript/TypeScript code in an isolated sandbox to orchestrate and compose tool calls locally before returning a concise result. Inside the script: call any available tool via `await tools.<name>(args)` (normalized JS identifier, e.g. `tools.read({ file_path })`) or `await callTool(name, args)` — each returns `{ ok, isError, text, json, content, error, meta }`; inspect available tools & TypeScript signatures via `ALL_TOOLS` (`{ name, toolName, description, signature }[]`) or `await listTools()`; emit output via `text(value)` and/or `return`; forward image attachments from sub-tool results via `image(res.content[0])` or `image(res)`; persist or read JSON state across `exec` calls in the same session via `await store(key, value)` / `await load(key)` (also available as `state.get/set/delete/keys/clear`); exit early via `exit(value?)`; consume concurrent promises in completion order via `asSettled(promises)` / `streamSettled(promises, emit)` or run bounded-concurrency batches via `await parallel(tasks, { concurrency })` / `Promise.all`. Read-only concurrency-safe sub-calls run in parallel (up to 10 concurrently), while mutating or exclusive sub-calls act as strict ordering barriers and still obey all session permissions and approvals. The sandbox has no direct filesystem, shell, network, WebAssembly, or environment access; all external operations go through `tools.*`. It has 256 MB of memory and no `Intl` or `Temporal`: `toLocaleString` formats numbers and `en-US`/`zh-CN` dates (including `timeZone`) and writes currencies as codes (`USD 1,234.50`), and `localeCompare` compares code points, so it cannot sort Chinese by pinyin. Prefer `exec` when a task needs multi-step orchestration, loops, fan-out batching (3+ calls), cross-call intermediate state, or local filtering/aggregation of large outputs.";
 
 /// 仅当当前 agent 可见 `exec` 时注入的系统提示词指引。
 const CODE_MODE_GUIDANCE: &str = "Use `exec` to orchestrate multi-step or batched tool calls in JavaScript/TypeScript (`Promise.all`, `asSettled`, `parallel`), persist intermediate JSON across `exec` calls via `store(key, value)` / `load(key)`, forward tool images via `image(...)`, and filter/aggregate large intermediate outputs locally before returning concise results via `text(...)` or `return`. Do not use `exec` for a single trivial tool call, always await all tool calls before finishing, and never call `exec` recursively.";
@@ -59,8 +60,8 @@ const CODE_MODE_GUIDANCE: &str = "Use `exec` to orchestrate multi-step or batche
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Config {
-    /// 用于拉起受限 TypeScript/JS worker 的 Node/Electron 可执行文件路径；None 时回退到环境变量或 PATH 中的 `node`。
-    pub node_path: Option<PathBuf>,
+    /// 跑脚本的可执行文件，要认得 `--code-worker`；None 时是本进程自己的可执行文件。
+    pub worker: Option<PathBuf>,
     /// 单次脚本默认超时（毫秒）。
     pub default_timeout_ms: u64,
     /// 单次脚本允许的最大超时（毫秒）。
@@ -78,7 +79,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            node_path: None,
+            worker: None,
             default_timeout_ms: 120_000,
             max_timeout_ms: 300_000,
             max_parallel_sub_calls: 10,
@@ -233,8 +234,18 @@ impl ToolExecutor for ExecTool {
                 root_id.clone(),
             ));
 
+            let program = match config.worker.map_or_else(std::env::current_exe, Ok) {
+                Ok(program) => program,
+                Err(error) => {
+                    return ToolResult::failed(
+                        &format!("failed to locate the script runtime: {error}"),
+                        "CodeRuntimeError",
+                        "CODE_RUNTIME_UNAVAILABLE",
+                    );
+                }
+            };
             let outcome = run_script_with_options(
-                config.node_path.as_deref(),
+                &program,
                 RunRequest {
                     root_call_id: root_id,
                     code: parsed.code,

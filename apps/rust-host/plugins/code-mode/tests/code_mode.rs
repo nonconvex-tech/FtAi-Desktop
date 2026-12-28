@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
@@ -11,6 +12,11 @@ use futures::future::BoxFuture;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tokio::sync::{Barrier, Notify};
+
+/// 只跑脚本的可执行文件（`src/bin/ftai-code-worker.rs`）。
+fn worker() -> &'static Path {
+    Path::new(env!("CARGO_BIN_EXE_ftai-code-worker"))
+}
 
 fn default_limits() -> RunLimits {
     RunLimits {
@@ -100,7 +106,7 @@ async fn typescript_features_args_logs_and_json_aggregation_work() {
         // trailing comment without newline"#;
 
     let outcome = run_script(
-        None,
+        worker(),
         RunRequest {
             root_call_id: "call_ts_1".into(),
             code: code.into(),
@@ -168,7 +174,7 @@ async fn parallel_sub_calls_truly_overlap_via_barrier() {
     "#;
 
     let outcome = run_script(
-        None,
+        worker(),
         RunRequest {
             root_call_id: "call_parallel".into(),
             code: code.into(),
@@ -245,7 +251,7 @@ async fn exclusive_call_drains_prior_parallel_and_blocks_later_calls() {
     "#;
 
     let outcome = run_script(
-        None,
+        worker(),
         RunRequest {
             root_call_id: "call_barrier".into(),
             code: code.into(),
@@ -368,7 +374,7 @@ async fn sandbox_blocks_host_escape_vectors() {
     "#;
 
     let outcome = run_script(
-        None,
+        worker(),
         RunRequest {
             root_call_id: "call_sandbox".into(),
             code: code.into(),
@@ -432,7 +438,7 @@ async fn hostile_rejections_and_prototype_tampering_never_crash_worker() {
 
     // 1. 未捕获的动态 import() rejection 保留 VM Error 语义且不崩溃
     let unhandled_import = run_script(
-        None,
+        worker(),
         RunRequest {
             root_call_id: "call_unhandled_import".into(),
             code: r#"
@@ -460,7 +466,7 @@ async fn hostile_rejections_and_prototype_tampering_never_crash_worker() {
 
     // 2. 恶意 unhandledRejection（toString 抛 null 原型对象）不得导致 worker 进程崩溃
     let hostile_rej = run_script(
-        None,
+        worker(),
         RunRequest {
             root_call_id: "call_hostile_rej".into(),
             code: r#"
@@ -482,7 +488,7 @@ async fn hostile_rejections_and_prototype_tampering_never_crash_worker() {
 
     // 3. 抛出的 Error 带有恶意 message getter 不得导致 worker 进程崩溃
     let hostile_getter = run_script(
-        None,
+        worker(),
         RunRequest {
             root_call_id: "call_hostile_getter".into(),
             code: r#"
@@ -508,7 +514,7 @@ async fn hostile_rejections_and_prototype_tampering_never_crash_worker() {
     let mut small_limits = default_limits();
     small_limits.max_output_chars = 1024;
     let huge_rej = run_script(
-        None,
+        worker(),
         RunRequest {
             root_call_id: "call_huge_rej".into(),
             code: r#"
@@ -537,7 +543,7 @@ async fn hostile_rejections_and_prototype_tampering_never_crash_worker() {
 
     // 5. 污染 Object.prototype.toJSON 不得破坏结果封包、绕过截断或劫持 RPC 请求
     let tojson_poison = run_script(
-        None,
+        worker(),
         RunRequest {
             root_call_id: "call_tojson_poison".into(),
             code: r#"
@@ -568,7 +574,7 @@ async fn hostile_rejections_and_prototype_tampering_never_crash_worker() {
 
     // 6. 共享非循环引用正常展开，真循环对象与循环 Map/Set 安全输出 [Circular]
     let dag_and_cycle = run_script(
-        None,
+        worker(),
         RunRequest {
             root_call_id: "call_dag_cycle".into(),
             code: r#"
@@ -610,7 +616,7 @@ async fn recursion_and_max_sub_calls_are_rejected_cleanly() {
 
     // 1. 禁止递归调用 exec
     let recursive = run_script(
-        None,
+        worker(),
         RunRequest {
             root_call_id: "call_rec".into(),
             code: r#"await tools.exec({ description: "nested", code: "return 1" });"#.into(),
@@ -629,7 +635,7 @@ async fn recursion_and_max_sub_calls_are_rejected_cleanly() {
     let mut limits = default_limits();
     limits.max_sub_calls = 3;
     let capped = run_script(
-        None,
+        worker(),
         RunRequest {
             root_call_id: "call_cap".into(),
             code: r#"
@@ -663,7 +669,7 @@ async fn infinite_sync_loop_is_killed_on_timeout() {
     limits.timeout = Duration::from_millis(400);
 
     let outcome = run_script(
-        None,
+        worker(),
         RunRequest {
             root_call_id: "call_timeout".into(),
             code: "while (true) {}".into(),
@@ -724,7 +730,7 @@ async fn partial_tool_errors_and_contexts_and_list_tools_propagate() {
     "#;
 
     let outcome = run_script(
-        None,
+        worker(),
         RunRequest {
             root_call_id: "call_mixed".into(),
             code: code.into(),
@@ -781,7 +787,7 @@ async fn dropping_run_script_cancels_in_flight_sub_calls() {
     });
 
     let fut = run_script(
-        None,
+        worker(),
         RunRequest {
             root_call_id: "call_cancel".into(),
             code: "await tools.hang({});".into(),
@@ -814,7 +820,7 @@ async fn syntax_error_and_runtime_error_preserve_logs() {
     });
 
     let syntax = run_script(
-        None,
+        worker(),
         RunRequest {
             root_call_id: "call_syn".into(),
             code: "const x: = ;".into(),
@@ -830,7 +836,7 @@ async fn syntax_error_and_runtime_error_preserve_logs() {
     }
 
     let runtime = run_script(
-        None,
+        worker(),
         RunRequest {
             root_call_id: "call_err".into(),
             code: r#"
@@ -914,7 +920,7 @@ async fn engine_end_to_end_respects_permissions_and_presents_cards() {
     app.compose(&[
         ("agent", Value::Null),
         ("tool-search", Value::Null),
-        ("code-mode", json!({})),
+        ("code-mode", json!({ "worker": worker() })),
     ])
     .unwrap();
 
@@ -1147,7 +1153,7 @@ async fn large_rpc_payloads_survive_concurrent_sub_call_completion() {
     "#;
 
     let outcome = run_script(
-        None,
+        worker(),
         RunRequest {
             root_call_id: "call_large_rpc".into(),
             code: code.into(),
@@ -1181,7 +1187,7 @@ async fn huge_return_value_truncates_cleanly_at_max_output_chars() {
 
     // 返回 5 MiB（大于 4 MiB RPC 帧上限）：worker 侧先按 maxOutputChars 截断，成功返回而非报 CODE_OUTPUT_TOO_LARGE。
     let outcome = run_script(
-        None,
+        worker(),
         RunRequest {
             root_call_id: "call_huge_return".into(),
             code: r#"return "😀".repeat(2 * 1024 * 1024);"#.into(),
@@ -1242,7 +1248,7 @@ async fn panicking_sub_call_releases_queue_slot_and_rejects_cleanly() {
     "#;
 
     let outcome = run_script(
-        None,
+        worker(),
         RunRequest {
             root_call_id: "call_panic".into(),
             code: code.into(),
@@ -1493,7 +1499,7 @@ async fn concurrent_approvals_and_turn_cancellation_keep_audit_turn_enclosed() {
     app.compose(&[
         ("agent", Value::Null),
         ("tool-search", Value::Null),
-        ("code-mode", json!({})),
+        ("code-mode", json!({ "worker": worker() })),
     ])
     .unwrap();
 
@@ -1720,7 +1726,7 @@ async fn session_state_persists_across_calls_and_isolates_sessions() {
 
     // 1. 会话 A 第 1 次 run_code 写入中间状态（含普通对象与显式 null）
     let first = run_script_with_state(
-        None,
+        worker(),
         RunRequest {
             root_call_id: "state-1".into(),
             code: r#"
@@ -1748,7 +1754,7 @@ async fn session_state_persists_across_calls_and_isolates_sessions() {
 
     // 2. 会话 B 必须完全看不到会话 A 的状态
     let other_session = run_script_with_state(
-        None,
+        worker(),
         RunRequest {
             root_call_id: "state-b".into(),
             code: r#"
@@ -1774,7 +1780,7 @@ async fn session_state_persists_across_calls_and_isolates_sessions() {
 
     // 3. 会话 A 第 2 次 run_code（全新 worker 进程）读回第 1 次保存的状态，并验证 delete/clear 与容量上限
     let second = run_script_with_state(
-        None,
+        worker(),
         RunRequest {
             root_call_id: "state-2".into(),
             code: r#"
@@ -1864,7 +1870,7 @@ async fn codex_primitives_and_sandbox_hardening() {
 
     // 1. 验证 ALL_TOOLS、归一化工具名、store/load、as_settled、text()、exit() 与沙箱删除危险全局
     let first = run_script_with_state(
-        None,
+        worker(),
         RunRequest {
             root_call_id: "codex-1".into(),
             code: r#"
@@ -1931,7 +1937,7 @@ async fn codex_primitives_and_sandbox_hardening() {
 
     // 2. 第二次调用通过 load() 读回 store() 的值，并验证 store(key, undefined) 删除语义
     let second = run_script_with_state(
-        None,
+        worker(),
         RunRequest {
             root_call_id: "codex-2".into(),
             code: r#"
@@ -1990,7 +1996,7 @@ async fn image_passthrough_forwards_seen_attachments_and_rejects_forged_ids() {
     });
 
     let outcome = run_script(
-        None,
+        worker(),
         RunRequest {
             root_call_id: "img-1".into(),
             code: r#"
@@ -2035,7 +2041,7 @@ async fn standby_worker_pool_prewarms_and_serves_consecutive_exec_calls() {
 
     for i in 0..3 {
         let outcome = run_script_with_options(
-            None,
+            worker(),
             RunRequest {
                 root_call_id: format!("pool-{i}"),
                 code: format!(

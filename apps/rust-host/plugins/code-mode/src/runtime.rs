@@ -1,13 +1,10 @@
-//! 受限的 TypeScript/JavaScript 工作进程运行器（底层由 Rust 管理进程生命周期、待命预热池、NDJSON 协议、并发调度、超时与取消）。
+//! 脚本子进程的运行器：由 Rust 管理进程生命周期、待命预热池、按行 JSON 的协议、并发调度、超时与取消。子进程一侧见 [`crate::worker`]。
 //!
 //! 安全边界：
-//! 1. 子进程经 `env_clear()` 清空环境变量，只注入 `ELECTRON_RUN_AS_NODE=1`、宿主孤儿回收标识 `FTAI_HOST_PID`
-//!    （Windows 上保留系统 DLL 所需的最小变量），绝不把宿主凭据、API Key 或代理密码带入脚本进程；
-//! 2. 启用 Node 原生 `--permission`（零文件/子进程/worker 权限）、V8 `--disallow-code-generation-from-strings`
-//!    （进程级禁止 `eval` / `new Function`）与 `--experimental-vm-modules`（使 `vm.Script` 的
-//!    `importModuleDynamically` 回调生效并抛出 VM realm 错误，避免 Node 抛出宿主 realm 的 `TypeError`），
-//!    配合 `--max-old-space-size=256` 约束堆内存；
-//! 3. 每次 `exec` 都占用一个独立进程并在结束时强杀回收（100% OS 级进程隔离、绝不复用脏进程）；
+//! 1. 子进程就是宿主自己的可执行文件，以 `--code-worker` 运行；`env_clear()` 清空环境变量，只留孤儿回收标识 `FTAI_HOST_PID`
+//!    （Windows 上另留系统 DLL 要的最小变量），绝不把宿主凭据、API Key 或代理密码带进去；
+//! 2. 脚本跑在没有任何外部接口的 QuickJS 里，进程自己再用系统沙箱禁掉文件、网络与起进程，锁不上就不运行（`worker/confine.rs`）；
+//! 3. 每次 `exec` 都占用一个独立进程并在结束时强杀回收，绝不复用用过的进程；
 //!    待命池仅预先启动 1 个空闲干净进程以消除连续调用时的冷启动延迟，闲置超期或插件析构时自动回收；
 //! 4. 所有在跑子调用以内联 `FuturesUnordered` 归属当前执行 future，一旦超时或外层轮次取消（future 被 drop），
 //!    立即同步丢弃全部在跑子调用（保证审批撤卡与 `approval/decided` 严格落在轮次结束之前）并随 `kill_on_drop(true)` 强杀子进程；
@@ -38,9 +35,7 @@ use tokio::task::JoinHandle;
 use crate::scheduler::{DispatchSummary, SubCallExecutor, SubCallQueue, serialize_tool_outcome};
 use crate::schema_ts::{normalize_code_mode_identifier, render_tool_signature};
 use crate::state::{SessionStateHandle, SessionStateStore, StateAction};
-
-/// 嵌入的零依赖 TypeScript worker 脚本。通过 `-e` 传入，配合 `--permission` 无需授予任何磁盘读权限。
-const WORKER_SCRIPT: &str = include_str!("worker.cjs");
+use crate::worker;
 
 /// 单条 worker stdout JSON-RPC 帧的字节上限（4 MiB），防止恶意或异常脚本撑爆宿主内存。
 const MAX_RPC_LINE_BYTES: usize = 4 * 1024 * 1024;
@@ -51,7 +46,7 @@ const MAX_STDERR_BYTES: usize = 16 * 1024;
 /// 进程退出后排干 stderr 诊断读取任务的安全上限。
 const STDERR_DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
 
-/// 预热待命 worker 的最大闲置存活时间（超时自动回收，避免后台长留空闲 Node 进程）。
+/// 预热待命 worker 的最大闲置存活时间（超时自动回收，避免后台长留空闲进程）。
 const STANDBY_MAX_AGE: Duration = Duration::from_secs(120);
 
 /// 单次 `exec` 允许透传的最大图片数。
@@ -62,7 +57,7 @@ const HOST_PID_ENV: &str = "FTAI_HOST_PID";
 
 struct StandbyEntry {
     generation: u64,
-    node_bin: PathBuf,
+    program: PathBuf,
     spawned_at: Instant,
     child: Child,
 }
@@ -81,14 +76,13 @@ pub struct StandbyWorkerPool {
 }
 
 impl StandbyWorkerPool {
-    /// 优先取出与 `node_bin` 匹配且仍在存活有效期内的预热进程；没有则现场拉起。
-    pub fn take_or_spawn(&self, node_bin: &Path) -> std::io::Result<Child> {
+    /// 优先取出与 `program` 匹配且仍在存活有效期内的预热进程；没有则现场拉起。
+    pub fn take_or_spawn(&self, program: &Path) -> std::io::Result<Child> {
         let candidate = {
             let mut guard = self.inner.lock();
             match guard.slot.take() {
                 Some(entry)
-                    if entry.node_bin == node_bin
-                        && entry.spawned_at.elapsed() < STANDBY_MAX_AGE =>
+                    if entry.program == program && entry.spawned_at.elapsed() < STANDBY_MAX_AGE =>
                 {
                     Some(entry.child)
                 }
@@ -106,11 +100,11 @@ impl StandbyWorkerPool {
         {
             return Ok(child);
         }
-        spawn_worker_process(node_bin)
+        spawn_worker_process(program)
     }
 
     /// 槽位为空时拉起 1 个新的待命进程，并挂一个超时自动回收任务。
-    pub fn prewarm(&self, node_bin: PathBuf) {
+    pub fn prewarm(&self, program: PathBuf) {
         let should_spawn = {
             let guard = self.inner.lock();
             guard.slot.is_none()
@@ -118,7 +112,7 @@ impl StandbyWorkerPool {
         if !should_spawn {
             return;
         }
-        let Ok(child) = spawn_worker_process(&node_bin) else {
+        let Ok(child) = spawn_worker_process(&program) else {
             return;
         };
         let generation = {
@@ -131,7 +125,7 @@ impl StandbyWorkerPool {
             let generation = guard.next_generation;
             guard.slot = Some(StandbyEntry {
                 generation,
-                node_bin,
+                program,
                 spawned_at: Instant::now(),
                 child,
             });
@@ -160,18 +154,11 @@ impl StandbyWorkerPool {
     }
 }
 
-fn spawn_worker_process(node_bin: &Path) -> std::io::Result<Child> {
-    let mut command = Command::new(node_bin);
+fn spawn_worker_process(program: &Path) -> std::io::Result<Child> {
+    let mut command = Command::new(program);
     command
         .env_clear()
-        .env("ELECTRON_RUN_AS_NODE", "1")
-        .arg("--permission")
-        .arg("--disallow-code-generation-from-strings")
-        .arg("--experimental-vm-modules")
-        .arg("--no-warnings")
-        .arg("--max-old-space-size=256")
-        .arg("-e")
-        .arg(WORKER_SCRIPT)
+        .arg(worker::FLAG)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -182,11 +169,16 @@ fn spawn_worker_process(node_bin: &Path) -> std::io::Result<Child> {
         command.env(HOST_PID_ENV, host_pid);
     }
 
-    // Windows 进程加载系统 DLL 需要最小环境键，避免清空后启动失败。
     #[cfg(windows)]
-    for key in ["SystemRoot", "WINDIR", "COMSPEC"] {
-        if let Some(value) = std::env::var_os(key) {
-            command.env(key, value);
+    {
+        // 只经管道通信，不要控制台：宿主没有控制台时系统会给控制台程序新开一个窗口
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        command.creation_flags(DETACHED_PROCESS);
+        // 清空之后要补回的：加载系统 DLL 用前两个，在 AppContainer 里重起自己用后一个
+        for key in ["SystemRoot", "WINDIR", "LOCALAPPDATA"] {
+            if let Some(value) = std::env::var_os(key) {
+                command.env(key, value);
+            }
         }
     }
 
@@ -327,54 +319,31 @@ enum LineError {
     Io(std::io::Error),
 }
 
-/// 解析可执行文件绝对路径，确保 `env_clear()` 清空 `PATH` 后仍能可靠定位 `node`。
-pub fn resolve_node_executable(configured: Option<&Path>) -> PathBuf {
-    if let Some(path) = configured
-        && !path.as_os_str().is_empty()
-    {
-        return path.to_path_buf();
-    }
-    if let Some(env_path) = std::env::var_os("FTAI_NODE_EXECUTABLE")
-        && !env_path.is_empty()
-    {
-        return PathBuf::from(env_path);
-    }
-    let binary_name = if cfg!(windows) { "node.exe" } else { "node" };
-    if let Some(path_var) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&path_var) {
-            let candidate = dir.join(binary_name);
-            if candidate.is_file() {
-                return candidate;
-            }
-        }
-    }
-    PathBuf::from(binary_name)
-}
-
 /// 执行一段 TypeScript/JS 编排脚本，并经由 `executor` 桥接宿主工具（使用单次临时状态存储）。
+/// `program` 是认得 `--code-worker` 的可执行文件，宿主里就是它自己。
 pub async fn run_script(
-    node_path: Option<&Path>,
+    program: &Path,
     request: RunRequest,
     limits: RunLimits,
     executor: Arc<dyn SubCallExecutor>,
 ) -> RunOutcome {
-    run_script_with_options(node_path, request, limits, executor, None, None).await
+    run_script_with_options(program, request, limits, executor, None, None).await
 }
 
 /// 执行一段 TypeScript/JS 编排脚本，并挂载可选的会话级跨调用状态句柄。
 pub async fn run_script_with_state(
-    node_path: Option<&Path>,
+    program: &Path,
     request: RunRequest,
     limits: RunLimits,
     executor: Arc<dyn SubCallExecutor>,
     state: Option<SessionStateHandle>,
 ) -> RunOutcome {
-    run_script_with_options(node_path, request, limits, executor, state, None).await
+    run_script_with_options(program, request, limits, executor, state, None).await
 }
 
 /// 执行一段 TypeScript/JS 编排脚本，支持挂载会话级状态句柄与待命预热工作进程池。
 pub async fn run_script_with_options(
-    node_path: Option<&Path>,
+    program: &Path,
     request: RunRequest,
     limits: RunLimits,
     executor: Arc<dyn SubCallExecutor>,
@@ -384,11 +353,10 @@ pub async fn run_script_with_options(
     let state = state.unwrap_or_else(|| SessionStateStore::default().for_session("ephemeral"));
     let started = Instant::now();
     let timeout = limits.timeout;
-    let node_bin = resolve_node_executable(node_path);
 
     let spawn_result = match pool {
-        Some(pool) => pool.take_or_spawn(&node_bin),
-        None => spawn_worker_process(&node_bin),
+        Some(pool) => pool.take_or_spawn(program),
+        None => spawn_worker_process(program),
     };
     let mut child = match spawn_result {
         Ok(child) => child,
@@ -399,7 +367,7 @@ pub async fn run_script_with_options(
                     name: "CodeRuntimeError",
                     message: format!(
                         "failed to start JavaScript/TypeScript runtime ({}): {error}",
-                        node_bin.display()
+                        program.display()
                     ),
                 },
                 duration_ms: started.elapsed().as_millis() as u64,
@@ -410,7 +378,7 @@ pub async fn run_script_with_options(
 
     // 取出进程后立刻在后台补齐下一个干净待命进程，使下一次 exec 享有 ~0ms 启动延迟。
     if let Some(pool) = pool {
-        pool.prewarm(node_bin);
+        pool.prewarm(program.to_path_buf());
     }
 
     let stdin = child.stdin.take().expect("piped stdin");

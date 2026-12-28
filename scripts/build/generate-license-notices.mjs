@@ -252,6 +252,11 @@ const REPOSITORY_LICENSES = [
   [/^(?:objc2(?:-.+)?|block2|dispatch2)$/, "objc2"],
   [/^ts-rs$/, "ts-rs"],
   [/^tui-big-text$/, "tui-widgets"],
+  [/^rquickjs-(?:core|sys)$/, "rquickjs"],
+  [/^swc_sourcemap$/, "swc-sourcemap"],
+  [/^(?:swc_.+|better_scoped_tls)$/, "swc"],
+  [/^(?:bytes-str|par-core)$/, "ddbase"],
+  [/^(?:base64-simd|vsimd)$/, "simd"],
 ];
 
 /** 目录里的许可文件（双许可的 crate 常有 LICENSE-MIT 与 LICENSE-APACHE 两份；记来源的 SOURCE 不算），按文件名排序。 */
@@ -323,6 +328,8 @@ const VENDORED_SOURCE_LICENSES = {
   "openssl-src": ["openssl/LICENSE.txt"],
   // libwebp 的源码编进去；crate 这层绑定自己没有许可文件（上游仓库也没有）
   "libwebp-sys": ["vendor/COPYING", "vendor/PATENTS"],
+  // 可编程工具的脚本引擎 QuickJS-NG
+  "rquickjs-sys": ["quickjs/LICENSE"],
 };
 
 const SHIPPED_CRATES = [

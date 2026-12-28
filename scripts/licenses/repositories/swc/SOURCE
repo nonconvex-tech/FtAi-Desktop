@@ -1,0 +1,2 @@
+swc_*, better_scoped_tls: https://github.com/swc-project/swc (the commit recorded in swc_ts_fast_strip 62.0.0 is not public)
+LICENSE: https://github.com/swc-project/swc/blob/4b196d8720454da249b64b45d1ae7f9e11d86f5c/LICENSE

@@ -2,9 +2,11 @@
 //! 客户端（桌面端主进程 `apps/electron/main/host/rust-host-connection.ts`）不带参数拉起可执行文件，
 //! 它起一个脱离客户端的 `--serve` 进程，后者认领数据目录，要么自己当宿主，要么把已在跑的宿主交出来，
 //! 要么告诉客户端另一份安装占着它；客户端明确要改用这一份安装时带 `--takeover` 拉起。
-//! 测试以 `--standalone` 拉起，宿主跟着拉起它的进程；`--stop` 请这个数据目录的宿主退出；`--find` 只看有没有宿主在跑，不拉起。与客户端之间
-//! 只有生命周期（lifecycle.rs），与渲染进程之间是宿主协议（server.rs）。环境、日志、Sentry 与钥匙串都由宿主自己办，按本机的安装
-//! （[`crate::install`]）找应用的其余部分，谁拉起它都一样。
+//! 测试以 `--standalone` 拉起，宿主跟着拉起它的进程；`--stop` 请这个数据目录的宿主退出；`--find` 只看有没有宿主在跑，不拉起；
+//! `--code-worker` 是宿主自己起的脚本子进程。
+//!
+//! 与客户端之间只有生命周期（lifecycle.rs），与渲染进程之间是宿主协议（server.rs）。环境、日志、Sentry 与钥匙串都由宿主自己办，
+//! 按本机的安装（[`crate::install`]）找应用的其余部分，谁拉起它都一样。
 
 use std::sync::Arc;
 
@@ -32,6 +34,7 @@ use tokio::net::TcpListener;
 pub fn run_cli(extensions: HostExtensions) {
     let (standalone, takeover) = match mode().unwrap_or_else(|error| fail(&error)) {
         Mode::Launch { takeover } => launch::launch(takeover),
+        Mode::CodeWorker => ftai_plugin_code_mode::worker::main(),
         Mode::Stop => stop(),
         Mode::Find => find(),
         Mode::DisableActivity => {
@@ -168,6 +171,8 @@ enum Mode {
     Serve { takeover: bool },
     /// `--standalone`：宿主跟着拉起它的进程（stdin 结束或生命周期通道全部断开时退出），持有数据目录但不登记。
     Standalone,
+    /// `--code-worker`：跑一段模型脚本的子进程，由可编程工具插件拉起。在读环境、认领数据目录之前就分出去，与宿主的其余部分无关。
+    CodeWorker,
     /// `--stop`：请这个数据目录的宿主退出，不响应的强行结束。
     Stop,
     /// `--find`：只看这个数据目录上有没有宿主在跑，不拉起（`ftai status`）。
@@ -193,6 +198,7 @@ fn mode() -> anyhow::Result<Mode> {
             Ok(Mode::Serve { takeover: true })
         }
         [flag] if flag == "--standalone" => Ok(Mode::Standalone),
+        [flag] if flag == ftai_plugin_code_mode::worker::FLAG => Ok(Mode::CodeWorker),
         [flag] if flag == "--stop" => Ok(Mode::Stop),
         [flag] if flag == "--find" => Ok(Mode::Find),
         [flag] if flag == "--disable-activity" => Ok(Mode::DisableActivity),
