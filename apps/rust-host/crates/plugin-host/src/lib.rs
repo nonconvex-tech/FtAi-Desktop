@@ -379,6 +379,8 @@ pub trait AppEntry: Send + Sync {
 
 /// TS 插件进程的监管者。
 pub struct TsPlugins {
+    /// 只有主插件进程负责跨代保留全局消息投影与工具拦截点。一次性应用进程没有下一代。
+    manages_shared_registrations: bool,
     state: watch::Sender<ProcessState>,
     /// 结束当前进程：模拟崩溃，或装卸插件后换新进程。
     kill: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
@@ -430,6 +432,7 @@ impl TsPlugins {
         core: Option<Arc<Plugins>>,
     ) -> TsPlugins {
         TsPlugins {
+            manages_shared_registrations: false,
             state: watch::channel(ProcessState::Starting).0,
             kill: Mutex::new(None),
             peer: Mutex::new(None),
@@ -552,6 +555,9 @@ impl TsPlugins {
     /// 这一代的注册要没了，下一代激活之前：消息投影的登记没了不等于插件卸载了，不能让记录被当成没有投影；工具拦截点继续算数，
     /// 调用与结果不能趁机绕过它们。
     fn hold_until_next_generation(&self) {
+        if !self.manages_shared_registrations {
+            return;
+        }
         self.engine
             .message_projections()
             .set_process(PluginProcess::Starting);
@@ -892,6 +898,7 @@ pub fn plugin() -> PluginSpec {
         trust::register_host_methods(&ctx, &remote, &trust)?;
         let (state, _) = watch::channel(ProcessState::Starting);
         let service = Arc::new(TsPlugins {
+            manages_shared_registrations: true,
             state,
             kill: Mutex::new(None),
             peer: Mutex::new(None),
@@ -2694,6 +2701,42 @@ mod tests {
             write: plugin_write,
         };
         (bridge, plugin)
+    }
+
+    /// 应用退出后，其他会话的消息投影不应等待这个应用的下一代。
+    #[tokio::test(start_paused = true)]
+    async fn app_exit_preserves_other_session_projection() {
+        let app = App::new();
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let engine = Arc::new(Engine::new(
+            app.context().clone(),
+            home,
+            home,
+            home.to_owned(),
+            ftai_llm::http_client().unwrap(),
+            Default::default(),
+        ));
+        let other = engine.create("other", None).await.unwrap();
+        let service = TsPlugins::for_app(
+            vec![],
+            vec![],
+            engine.clone(),
+            engine.registry().clone(),
+            None,
+        );
+        let (bridge, mut plugin) = connect(&app);
+        *service.peer.lock().unwrap() = bridge.peer.get().cloned();
+        tokio::join!(service.exit(), async {
+            let req = plugin.read().await;
+            assert_eq!(req["method"], "exit");
+            plugin.send(json!({"id": req["id"], "result": null})).await;
+        });
+
+        engine
+            .append_plugin_record("other", "plugin:tool-view/call", json!({}))
+            .unwrap();
+        engine.project_messages(&other).await.unwrap();
     }
 
     /// 应用进程只管自己的会话：它在 `session/event` 上的监听者只收到它的会话的事件；全宿主的扩展点照常收到。
