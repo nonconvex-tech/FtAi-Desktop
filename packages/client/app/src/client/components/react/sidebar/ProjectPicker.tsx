@@ -60,7 +60,7 @@ export function ProjectPicker({ sessionId }: { sessionId: string }) {
   }
   return (
     // 新草稿的项目栏：垫在输入框卡片后面，底部 16px 被卡片盖住，只露出上圆角的一条。
-    <div className="relative z-0 mx-3.25 -mb-4 rounded-t-2xl bg-(--composer-project-bar-bg) px-1 pb-4">
+    <div className="relative z-0 mx-3.25 -mb-4 rounded-t-2xl bg-code-block px-1 pb-4">
       {/* 项目名、分支名可能很长：整行不换行，放不下时横向滚动（不画滚动条，与 Codex 一致）。 */}
       <div className="flex min-w-0 items-center gap-2 overflow-x-auto overflow-y-hidden py-1.25 [scrollbar-width:none]">
         <DropdownMenu

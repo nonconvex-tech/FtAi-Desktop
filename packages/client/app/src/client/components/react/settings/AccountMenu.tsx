@@ -110,7 +110,7 @@ export function AccountMenu() {
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          className="app-shell-account-trigger focus-ring window-no-drag flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left text-base leading-5 text-sidebar-foreground hover:bg-accent active:bg-sidebar-row-fill-strong data-[state=open]:bg-sidebar-row-fill"
+          className="app-shell-account-trigger focus-ring window-no-drag flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left text-base leading-5 text-sidebar-foreground hover:bg-accent active:bg-fill-strong data-[state=open]:bg-fill"
           aria-label={t("sidebar.accountMenu", { name })}
         >
           <AccountAvatar

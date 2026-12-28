@@ -17,6 +17,8 @@
 | 字号 | `text-xs` 12/16 说明、元信息、徽标；`text-sm` 13/18 控件、菜单、列表、表单、按钮；`text-base` 14/20 侧栏、正文段落、卡片标题；`text-lg` 16/24 小标题。对话正文用 `text-chat`（随用户字号设置）。CSS 里用 `var(--text-xs)` 等 | 10px、11px、12.5px、13.5px 这类中间值；`text-[13px]`；CSS 里直接写 px/rem 字号 |
 | 文字颜色 | `text-foreground` 主、`text-muted-foreground` 次、`text-tertiary` 三级（`text-secondary`、`text-tertiary` 只生成文字颜色） | `text-muted-foreground/60` 等透明度修饰；用 `opacity-*` 调灰（禁用态 `disabled:opacity-50` 除外） |
 | 语义色 | `destructive` 只给错误与危险操作；`warning` 给需要留意但不是错误的状态（如完全访问权限、配置待更换）；`success`、`info` 少用。颜色只给需要用户处理的那一项 | 把高饱和红用在可以稍后处理的提醒上；同一屏多种彩色信号并存 |
+| 描边 | 外框 `border`（即 `--border`）；卡片、表格、代码块里的分隔线 `border-border-subtle`；输入框、按键等控件 `border-input`，悬停加深用 `--input-hover` | 给某个组件另起描边色 |
+| 填充 | `bg-fill` 静止的浅底（气泡、图标底座、输入凹槽）与悬停；`bg-fill-strong` 选中、按下、进度条轨道 | 给某个组件另起浅底色 |
 | 圆角 | `rounded-sm` / `md` / `lg` / `xl` / `full` | `rounded-[Npx]` 等任意值 |
 | 间距与尺寸 | Tailwind 4px 栅格 | `px-[5px]`、`py-0.2`、`h-4.5` 这类魔法数字 |
 | 聚焦环 | `focus-ring`（键盘聚焦时显示）；要在别的状态点亮时才拆成 `soft-ring` 加 `…:soft-ring-active` | 与 `outline-none` 同写（它排在后面，会把聚焦环关掉）；`focus-visible:ring-*` |
@@ -91,7 +93,7 @@
 2. **明确明暗表面阶梯**：
    - **浅色**：外壳/侧栏 `#f9f9f9` → 主画布 `#ffffff`（铺满侧栏以右的窗口，标题栏右段并入画布，不留边距、无圆角无投影，与侧栏之间只有一条 `--border-subtle` 细线）→ 卡片 `#ffffff`（`8%` 外框、`4.8%` 内分隔线）→ 凹槽/代码块 `#fafafa` 或 `4%` 轻遮罩。
    - **深色**：外壳/侧栏 `#0a0a0a` → 主画布 `#121212`（同样铺满）→ 卡片/输入框/浮层 `#1f1f1f`（`8%` 白描边、`6%` 内分隔线）→ 分段选中 `#2d2d2d`。**外壳永远比画布暗，浮起卡片/输入框永远比 `#121212` 画布亮一阶**，禁止卡片直接落 `bg-background` 融底。
-3. **统一全胶囊交互语言**：按钮（`Button`）、分段切换、筛选胶囊、拆分按钮、工具栏搜索/地址栏、同步状态触发器一律全胶囊（`9999px`）；卡片、浮层与凹槽使用柔和圆角（`10px / 12px / 14px / 16px`），告别 `0px` 生硬方角与 `2px` 粗重分隔线。
+3. **统一全胶囊交互语言**：按钮（`Button`）、分段切换、筛选胶囊、拆分按钮、工具栏搜索/地址栏、同步状态触发器一律全胶囊（`9999px`）；卡片、浮层与凹槽使用柔和圆角（`10px / 12px / 16px`），告别 `0px` 生硬方角与 `2px` 粗重分隔线。
 4. **做减法、不盒中套盒**：禁止白卡内套灰底提示盒、禁止满屏堆叠无必要彩色徽标、禁止给 hover 变色加 `transition-colors`（自选涨跌幅列悬停热力除外）。
 
 ---
@@ -104,7 +106,7 @@
 |---|---|---|---|
 | **典型页面** | 单侧栏、全宽顶栏、标签栏、侧栏内嵌子列表、文件树、审阅变更树 | 设置页、能力中心（插件/能力包/技能/MCP）、功能页（`FeaturePage`）、对话底部产出卡、弹窗 | 自选主分栏、个股详情与五档盘口、市场行业热力、盯盘小窗、文档预览台、代码 Review、内置浏览器 |
 | **背景底色** | 浅 `#f9f9f9` / 深 `#0a0a0a`（毛玻璃底） | 浅 `#ffffff` / 深 `#181818`（设置与功能页）或 `#121212`（对话内） | 浅 `#ffffff` / 深 `#121212`（文档阅读台托底浅 `oklch(0.967 0 0)` / 深 `oklch(0.155 0 0)`） |
-| **容器形态** | **无框透明布局**；行态用纯黑/纯白 alpha scrim（`--sidebar-row-fill` / `-strong`） | **纯白/深石墨卡片**（`SurfaceCard`：分组卡 `16px`、弹窗列表 `12px`、对话产出卡 `14px`），外框 `--border`，内分隔线 `--border-subtle` | **无外框发丝分栏**：`1px` 轻发丝线（`5.5%`–`7%`）、不透明纯中性选中/悬停行（兼容 `sticky` 列） |
+| **容器形态** | **无框透明布局**；行态用纯黑/纯白 alpha scrim（`--fill` / `--fill-strong`） | **纯白/深石墨卡片**（`SurfaceCard`：分组卡 `16px`、弹窗列表与对话产出卡 `12px`），外框 `--border`，内分隔线 `--border-subtle` | **无外框发丝分栏**：`1px` 轻发丝线（`5.5%`–`7%`）、不透明纯中性选中/悬停行（兼容 `sticky` 列） |
 | **字号基准** | 侧栏行 `text-base`（14px）；顶栏标签 `text-sm`（13px） | 页标题 `22px`（`-0.02em`）、分组标题 `text-sm`、行标题 `text-sm` 中等字重、说明 `text-xs`、控件 `text-sm` | 列表/行情主数据 `text-sm` + `tabular-nums`；盘口/元信息 `text-xs` |
 | **典型禁区** | 严禁给侧栏行套白底卡片框；严禁在毛玻璃上用带色半透明底 | 严禁白卡内嵌灰盒子；严禁在设置页手写页头/卡片/逐行横线 | 严禁拉大行距套大卡片破坏看盘密度；严禁使用 `2px` 粗列竖线或冷蓝选中行 |
 
@@ -119,7 +121,7 @@
 | 通用全胶囊分段切换（筛选/周期/Tab） | `SegmentedControl`（应用 `components/react/ui/SegmentedControl` 与 `@ftai/plugin-sdk/app` 均有导出；`size="xs" \| "sm" \| "md"`、`role="group" \| "radiogroup" \| "tablist"`、`equalWidth`） | 手写 `rounded-md bg-muted/60 p-0.5` 方角分段或重复拼接轨道/滑块样式 |
 | 设置页整页 / 分组 / 设置行 | `SettingsPage` + `SettingsGroup` + `SettingsRow`；行内单选用 `SegmentedControl` 的 `role="radiogroup"`，要用户处理的行传 `attention`，行首另有布局的行（如设备行）用 `RowFrame` | 手写 `h2.text-2xl`、`max-w-4xl`、`rounded-surface border bg-card`、`border-t border-border/60` |
 | 插件功能页（说明、统计、步骤、亮点） | `@ftai/plugin-sdk/app` 的 `FeaturePage`、`FeatureIntro`、`FeatureStats`、`FeatureTiles`、`FeatureSteps`、`FeatureStatus`；一方插件自己接管关闭页时用 `@ftai/plugin-sdk-internal/app` 的 `FeatureOffCard` | 自造页面头部、白卡内套灰框、把主按钮孤立换行落左下角 |
-| 域 B 表面卡片与对话底部产出卡 | `SurfaceCard`（`variant="section"` 16px 分组卡、`"inset"` 12px 弹窗列表，两者自动在直接子项之间画 `--border-subtle` 分隔线，不成行的内容先包一层；`"form"` 表单卡；`"output"` 14px 对话产出卡；应用与 `@ftai/plugin-sdk/app` 均有导出） | 旧版 `surface-card rounded-surface bg-card` 或 `bg-background`（深色融底）、手写零散卡片边框 |
+| 域 B 表面卡片与对话底部产出卡 | `SurfaceCard`（`variant="section"` 16px 分组卡、`"inset"` 12px 弹窗列表，两者自动在直接子项之间画 `--border-subtle` 分隔线，不成行的内容先包一层；`"form"` 表单卡；`"output"` 12px 对话产出卡；应用与 `@ftai/plugin-sdk/app` 均有导出） | 旧版 `surface-card rounded-surface bg-card` 或 `bg-background`（深色融底）、手写零散卡片边框 |
 | 设置里的流水记录（用量、账单） | `RecordList` + `RecordRow`：筛选、统计、列表、加载更多与各种空态由它统一；单条详情用 `RecordDialog`，内容用 `DetailList` 分组 | 手写 `<table>`、逐页自造筛选栏与加载更多 |
 | 能力中心主列表与二级详情页 | `CardItem`（单列放进 `SurfaceCard`，双列放进 `CardGrid`）、`Placeholder`；详情页用 `DetailHeader`、`InfoGrid` + `Info`、`DocumentCard`；筛选与搜索用 `FilterPills`、`SearchInput` | 裸露键值对、半透明灰底 README 卡、方角状态标签堆叠 |
 | 右侧面板的树与文件清单 | `panels/TreeRow`：行用 `TreeRow`（层级 `depth`、选中 `selected`、代码命中行 `dense`），行首用 `FolderMark` / `FileMark`，名字用 `FileName`；悬停浅一档、选中深一档，与侧栏一致 | 逐处手写行高、缩进与选中底色 |
@@ -150,8 +152,8 @@
 
 1. **弹层触发器严禁几何缩放**：带 `aria-haspopup` 的触发器（菜单/下拉/Popover）按下禁止 `scale` / `translate`，否则 Radix / Floating UI 追踪实时边界矩形会让弹出层逐帧抖动；只做底色反馈。
 2. **侧栏底栏（`railFooter`）提示一律向上弹出**：底部图标按钮（设备、更新、设置）统一使用 `<TooltipContent side="top">`，禁止 `side="right"` 遮挡右侧按钮或主画布。
-3. **标签栏布局与选中态全平台一致**：工作区分栏时，主视图在左，标签面板固定在右，支持调整宽度和切换到完整视图。左右两栏开合时，内容都按展开后的宽度排好版整块滑动，不逐帧重排；右栏的收放按钮固定在最右，不随动画移动。标签只能在同一标签栏内拖动排序。顶栏与画布同为主画布底色，窗口栏、页面内工具栏与右侧面板的选中和悬停都用 `--sidebar-row-fill-strong` 透明轻遮罩，不做浮起白卡、描边或投影；未选中标签用三级灰字，悬停不变字色（对齐 Codex）。
+3. **标签栏布局与选中态全平台一致**：工作区分栏时，主视图在左，标签面板固定在右，支持调整宽度和切换到完整视图。左右两栏开合时，内容都按展开后的宽度排好版整块滑动，不逐帧重排；右栏的收放按钮固定在最右，不随动画移动。标签只能在同一标签栏内拖动排序。顶栏与画布同为主画布底色，窗口栏、页面内工具栏与右侧面板的选中和悬停都用 `--fill-strong` 透明轻遮罩，不做浮起白卡、描边或投影；未选中标签用三级灰字，悬停不变字色（对齐 Codex）。
 4. **文档预览页码浮层不常驻**：多页 PDF/Office 保持连续纵向滚动，页码仅在滚动时短暂浮出纯数字 `当前 / 总页数`（`pointer-events: none`），停滚 `1000ms` 后平滑淡出。
 5. **自定义单词型字号必须同步 `tailwind-merge`**：在 `@theme inline` 中新增单词型 `--text-*`（如 `--text-chat`）时，必须同步登记到 `packages/client/app/src/client/lib/utils.ts` 的 `extendTailwindMerge`，否则 `cn()` 会将其误判为文字颜色并静默吞掉。
 6. **高密度表格固定列防穿透**：含 `position: sticky` 固定列的表格，表头、选中行与悬停行必须使用**不透明**纯中性色（不可用半透明 `rgb(... / 6%)`），否则横向滚动时正文文字会从固定列背后透出。
-7. **Token 与样式自动守卫**：基础红线与[变量的放置规则](#变量与样式放在哪)由 `tests/ui-style-guard.test.ts` 在 `pnpm test` 阶段自动拦截。单处使用却要留在 `:root` 的变量、两个主题同色的变量，在该文件里登记并写明理由；存量名单只许缩减。
+7. **Token 与样式自动守卫**：基础红线与[变量的放置规则](#变量与样式放在哪)由 `tests/ui-style-guard.test.ts` 在 `pnpm test` 阶段自动拦截。单处使用却要留在 `:root` 的变量、两个主题同色的变量，在该文件里登记并写明理由。

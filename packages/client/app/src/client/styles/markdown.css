@@ -329,14 +329,14 @@
   border-bottom: 0;
 }
 .markdown-view :where(tbody tr:hover td) {
-  background: var(--table-row-hover-bg);
+  background: var(--settings-row-hover-surface);
 }
 /* 表格卡片：与代码块统一圆角与微轮廓；表格在卡片内横向滚动。 */
 .markdown-view :where(.table-block-card) {
   margin: 0.75rem 0;
   border-radius: 0.75rem;
   border: 1px solid var(--border);
-  background: var(--table-block-bg);
+  background: var(--background);
   overflow: hidden;
 }
 .markdown-view :where(.table-block-header) {

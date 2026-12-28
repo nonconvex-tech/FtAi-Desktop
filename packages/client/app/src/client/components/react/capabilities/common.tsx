@@ -230,8 +230,8 @@ export function Pill({
       className={cn(
         "focus-ring inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm",
         selected
-          ? "bg-sidebar-row-fill-strong font-medium text-foreground"
-          : "text-muted-foreground hover:bg-sidebar-row-fill hover:text-foreground",
+          ? "bg-fill-strong font-medium text-foreground"
+          : "text-muted-foreground hover:bg-fill hover:text-foreground",
         className,
       )}
     >

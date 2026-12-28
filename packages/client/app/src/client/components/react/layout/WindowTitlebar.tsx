@@ -153,7 +153,7 @@ export function WindowMenuBar({ application, shell, features, children }: { appl
     ...(personal ? ['separator' as const, { key: 'about', run: () => { void personal.openAbout() } }] : []),
   ] })
   return <div className="react-shell-window-menu window-drag-region fixed inset-x-0 top-0 z-40 flex select-none items-center overflow-hidden bg-(--sidebar)">
-    {children}<div className="window-no-drag flex min-w-0 items-center">{groups.map(group => <DropdownMenu key={group.key}><DropdownMenuTrigger asChild><button type="button" className="window-no-drag rounded-md px-2.5 py-1 text-base text-foreground hover:bg-sidebar-row-fill data-[state=open]:bg-sidebar-row-fill">{t(`appMenu.${group.key}`)}</button></DropdownMenuTrigger>
+    {children}<div className="window-no-drag flex min-w-0 items-center">{groups.map(group => <DropdownMenu key={group.key}><DropdownMenuTrigger asChild><button type="button" className="window-no-drag rounded-md px-2.5 py-1 text-base text-foreground hover:bg-fill data-[state=open]:bg-fill">{t(`appMenu.${group.key}`)}</button></DropdownMenuTrigger>
       <DropdownMenuContent align="start" side="bottom" sideOffset={4}>{group.items.map((item, index) => item === 'separator' ? <DropdownMenuSeparator key={index} />
         : <DropdownMenuItem key={item.key} onSelect={item.run}>{item.label ?? t(`appMenu.${item.key}`)}{item.shortcut && <DropdownMenuShortcut>{formatShortcut(item.shortcut)}</DropdownMenuShortcut>}</DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu>)}</div>
     <WindowControlsInset />

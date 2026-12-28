@@ -22,7 +22,7 @@ export interface SettingsRowProps {
 
 /** 行首图标的底座，设置行与模型页的服务商共用。 */
 export function RowIcon({ children }: { children: ReactNode }) {
-  return <span aria-hidden="true" className="flex size-7.5 shrink-0 items-center justify-center rounded-md bg-(--settings-row-icon-bg) text-foreground">{children}</span>
+  return <span aria-hidden="true" className="flex size-7.5 shrink-0 items-center justify-center rounded-md bg-fill text-foreground">{children}</span>
 }
 
 /** 整行宽内容单独放 content，避免编辑器被挤进左侧窄列；分隔线由所在的 SurfaceCard 画。 */

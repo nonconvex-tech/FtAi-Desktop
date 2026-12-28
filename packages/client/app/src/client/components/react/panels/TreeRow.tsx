@@ -29,8 +29,8 @@ export const TreeRow = forwardRef<
         "focus-ring flex w-full min-w-0 items-center gap-1.5 pr-2 text-left text-xs",
         dense ? "h-5.5 rounded-md pl-7 font-mono" : "h-7 rounded-lg pl-2",
         selected
-          ? "bg-sidebar-row-fill-strong font-medium text-foreground"
-          : "text-muted-foreground hover:bg-sidebar-row-fill hover:text-foreground",
+          ? "bg-fill-strong font-medium text-foreground"
+          : "text-muted-foreground hover:bg-fill hover:text-foreground",
       )}
     />
   );

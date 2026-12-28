@@ -82,7 +82,7 @@ export function FileInfo(props: FileInfoProps) {
         <button
           type="button"
           data-file-breadcrumb-content
-          className="focus-ring inline-flex min-w-0 max-w-full cursor-default items-center rounded-md px-1.5 py-0.5 hover:bg-sidebar-row-fill"
+          className="focus-ring inline-flex min-w-0 max-w-full cursor-default items-center rounded-md px-1.5 py-0.5 hover:bg-fill"
         >
           {/* 空间不足时只截断目录段，文件名始终完整保留 */}
           {crumbs.directories.length > 0 && (

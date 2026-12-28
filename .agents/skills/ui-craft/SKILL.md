@@ -11,7 +11,7 @@ description: FtAi Desktop 前端视觉开发指南。新增界面、修改 CSS �
 
 先阅读仓内唯一真源 [docs/ui-system.md](../../../docs/ui-system.md)，把当前任务明确归入三大视觉域之一（**严禁串域**）：
 
-1. **域 A · 壳层与导航域**（侧栏 / 顶栏 / 标签条 / 目录树）：浅 `#f9f9f9` 侧栏 + `#ffffff` 画布；深 `#0a0a0a` 侧栏 + `#121212` 画布。画布铺满侧栏以右的窗口（含标题栏右段），不留边距、不做圆角卡片，与侧栏之间只有一条细线。交互一律用透明轻遮罩（`--sidebar-row-fill*`），**绝不套有框白卡**。
+1. **域 A · 壳层与导航域**（侧栏 / 顶栏 / 标签条 / 目录树）：浅 `#f9f9f9` 侧栏 + `#ffffff` 画布；深 `#0a0a0a` 侧栏 + `#121212` 画布。画布铺满侧栏以右的窗口（含标题栏右段），不留边距、不做圆角卡片，与侧栏之间只有一条细线。交互一律用透明轻遮罩（`--fill*`），**绝不套有框白卡**。
 2. **域 B · 配置与内容域**（设置页 / 能力中心 / `FeaturePage` / 对话底部产出卡 / 弹窗）：浅色纯白 `#ffffff`，深色抬升 `#1f1f1f`；外框用 `--border`，内分隔线用 `--border-subtle`。**严禁白卡内套灰盒子**，严禁卡片落 `bg-background` 在深色下融底。
 3. **域 C · 密集工作区与终端域**（自选看盘 / 盘口 / 市场热力 / 文档预览台 / Review / 浏览器）：保持高密度与领域语义色（A 股红涨绿跌、Diff 红绿、阅读台托底），分隔线统一 `1px` 极轻发丝线，选中/悬停行用不透明纯中性色（防 sticky 固定列透字）。
 
@@ -23,7 +23,7 @@ description: FtAi Desktop 前端视觉开发指南。新增界面、修改 CSS �
   - `SegmentedControl`：全胶囊分段切换（`size="xs" | "sm" | "md"`、`role="group" | "radiogroup" | "tablist"`、`equalWidth`），覆盖面板筛选、行情卡周期与内页 Tab；
   - `SearchInput`：统一搜索框（`variant="pill"` 域 C 全胶囊软凹槽 / `variant="surface"` 域 B 柔和圆角实体面，内置图标与清空按钮、转发 ref）；
   - `SplitButton`：全胶囊一体化拆分按钮容器，自动拼合相邻 `Button` 并折叠共享 1px 缝；
-  - `SurfaceCard`：域 B 纯白/深石墨卡片（`variant="section"` 16px 分组卡 / `"form"` 表单卡 / `"inset"` 12px 弹窗列表 / `"output"` 14px 对话产出卡）。
+  - `SurfaceCard`：域 B 纯白/深石墨卡片（`variant="section"` 16px 分组卡 / `"form"` 表单卡 / `"inset"` 12px 弹窗列表 / `"output"` 12px 对话产出卡）。
 - **设置页**：必须由 `SettingsPage` + `SettingsGroup` + `SettingsRow` 组合，行内单选用 `SegmentedControl role="radiogroup"`，禁止手写页头、列宽、卡片与逐行横线。
 - **插件功能页**：通过 `@ftai/plugin-sdk/app` 复用 `FeaturePage` / `FeatureIntro` / `FeatureStats` / `FeatureTiles` / `FeatureSteps`，说明与未开启卡片采用「左文右操作 + 底部发丝线分节」。
 - **按钮与图标**：统一 `Button` 档位与 `@tabler/icons-react`（实心用 `*Filled`，不伪造 `fill`）。

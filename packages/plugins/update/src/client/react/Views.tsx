@@ -106,9 +106,9 @@ const STATUS_ICON = {
 } satisfies Record<UpdateStatus, { icon: FeatureIcon | null; color: string }>
 
 // 侧栏底槽的一行轻卡：复用侧栏行轻底色。
-const STRIP = 'flex min-h-9 w-full items-center gap-2 rounded-lg bg-sidebar-row-fill px-2.5 py-1.5 text-left text-sm'
+const STRIP = 'flex min-h-9 w-full items-center gap-2 rounded-lg bg-fill px-2.5 py-1.5 text-left text-sm'
 const STRIP_STATIC = `${STRIP} text-muted-foreground`
-const STRIP_CLICKABLE = `${STRIP} focus-ring text-sidebar-foreground transition-colors hover:bg-sidebar-row-fill-strong active:bg-sidebar-row-fill-strong`
+const STRIP_CLICKABLE = `${STRIP} focus-ring text-sidebar-foreground transition-colors hover:bg-fill-strong active:bg-fill-strong`
 
 type ActionStripKind = 'failed' | 'metered' | 'available' | 'ready'
 

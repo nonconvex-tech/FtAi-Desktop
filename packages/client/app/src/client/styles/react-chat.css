@@ -1,8 +1,8 @@
 /* React 消息列复用原聊天几何；不在组件中另造气泡、代码块或轨迹色阶。 */
 .react-chat-workspace { --chat-column-width: max(0px, calc(min(100%, 48rem) - 2rem)); --chat-summary-width: 17rem; --chat-summary-inset: 0px; }
 /* 摘要卡片浮在聊天区右上角。z-index 高于 composer 的 20：窄屏点开时要盖住输入框。
-   保持 17rem 宽与距顶 8px / 距右 12px 几何不变，仅升级纯白/深石墨浮层材质与 6% 分区发丝线。 */
-.chat-summary-card { position: absolute; top: 0.5rem; right: 0.75rem; z-index: 25; width: var(--chat-summary-width); max-width: calc(100% - 1.5rem); max-height: calc(100% - 1rem); overflow-y: auto; border-radius: var(--chat-summary-radius); background: var(--chat-summary-bg); box-shadow: 0 0 0 1px rgb(0 0 0 / 7%), 0 4px 16px rgb(0 0 0 / 5%); }
+   宽 17rem，距顶 8px、距右 12px。 */
+.chat-summary-card { position: absolute; top: 0.5rem; right: 0.75rem; z-index: 25; width: var(--chat-summary-width); max-width: calc(100% - 1.5rem); max-height: calc(100% - 1rem); overflow-y: auto; border-radius: var(--surface-inner-radius); background: var(--card); box-shadow: 0 0 0 1px rgb(0 0 0 / 7%), 0 4px 16px rgb(0 0 0 / 5%); }
 .dark .chat-summary-card { box-shadow: 0 0 0 1px rgb(255 255 255 / 9%), 0 8px 24px rgb(0 0 0 / 36%); }
 .chat-summary-card > * + * { border-top: 1px solid var(--border-subtle); }
 .chat-summary-section { padding: 0.5rem; }
@@ -24,10 +24,10 @@
 .chat-summary-row-swap:has(.chat-summary-row-swap-action :focus-visible) .chat-summary-row-swap-action { opacity: 1; pointer-events: auto; }
 /* 聊天区回复底部功能卡（产物卡、本轮改动卡、报告卡、限额/定时任务/会话卡）：
    浅色纯白，深色抬升至 #1f1f1f，避免深色下沉入 #121212 主画布。 */
-.chat-output-card { overflow: hidden; border-radius: var(--chat-output-radius); border: 1px solid var(--border); background: var(--card); color: var(--foreground); }
+.chat-output-card { overflow: hidden; border-radius: var(--surface-inner-radius); border: 1px solid var(--border); background: var(--card); color: var(--foreground); }
 .chat-output-row { display: flex; align-items: center; gap: 0.75rem; padding: 0.6875rem 0.875rem; }
-.chat-output-icon { display: flex; width: 2.125rem; height: 2.125rem; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 0.625rem; background: var(--chat-output-icon-bg); color: var(--foreground); }
-.chat-output-icon.is-artifact { background: var(--chat-output-artifact-icon-bg); color: var(--settings-active-accent-fg); }
+.chat-output-icon { display: flex; width: 2.125rem; height: 2.125rem; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 0.625rem; background: var(--fill); color: var(--foreground); }
+.chat-output-icon.is-artifact { background: var(--settings-active-accent-bg); color: var(--settings-active-accent-fg); }
 .chat-output-divider-top { border-top: 1px solid var(--border-subtle); }
 .chat-output-divider-bottom { border-bottom: 1px solid var(--border-subtle); }
 .chat-output-report-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.75rem 1rem; border-bottom: 1px solid var(--border-subtle); }

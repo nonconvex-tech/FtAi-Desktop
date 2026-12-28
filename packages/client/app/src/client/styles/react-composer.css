@@ -218,7 +218,7 @@
 
 .react-effort-track { box-shadow: inset 0 0 0 .5px var(--border); }
 .react-effort-tick { position: absolute; top: 50%; width: 4px; height: 4px; border-radius: 9999px; transform: translate(-50%, -50%); }
-.react-effort-thumb { background: var(--color-white); box-shadow: var(--effort-slider-thumb-shadow); cursor: grab; }
+.react-effort-thumb { background: var(--color-white); box-shadow: var(--settings-segmented-thumb-shadow); cursor: grab; }
 
 /* 上下文用量环：12px 的环、2px 描边，平时灰色、80% 起才转警示色（颜色由组件给），轨道用 18% 前景灰，中心镂空成卡片底色。
    命中区 20×28px，右侧抵掉父级 6px 间距中的 4px，环心到模型名约 22px（对齐 Codex 约 21px）。 */

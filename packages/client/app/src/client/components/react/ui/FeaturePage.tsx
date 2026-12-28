@@ -37,7 +37,7 @@ export function FeatureBadge({ icon: Icon }: { icon: Icon }) {
 /** 名字首字的头像，给人、会话、团队和账户。「[运维]张三」这类前缀不算名字。 */
 export function FeatureMonogram({ name }: { name: string }) {
   const initial = Array.from(name.replace(/^[[【(（][^\]】)）]*[\]】)）]/, '').trim() || name)[0] ?? '#'
-  return <span aria-hidden="true" className="flex size-8.5 shrink-0 items-center justify-center rounded-full border border-border-subtle bg-(--settings-row-icon-bg) text-sm font-medium text-muted-foreground">{initial}</span>
+  return <span aria-hidden="true" className="flex size-8.5 shrink-0 items-center justify-center rounded-full border border-border-subtle bg-fill text-sm font-medium text-muted-foreground">{initial}</span>
 }
 
 export interface FeatureIntroProps {

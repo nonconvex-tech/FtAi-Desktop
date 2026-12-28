@@ -444,7 +444,7 @@ export declare const SearchInput: ForwardRefExoticComponent<SearchInputProps & R
 /** 全胶囊一体化拆分按钮容器；自动拼合左右相邻 Button（含 Tooltip/Dropdown 包装触发器）并折叠共享描边缝。 */
 export declare const SplitButton: ForwardRefExoticComponent<SplitButtonProps & RefAttributes<HTMLDivElement>>
 
-/** 域 B 表面卡片（浅纯白/深 `#1f1f1f`）：`section` 为 16px 分组卡（自动补内分隔线），`output` 为 14px 对话产出卡。 */
+/** 域 B 表面卡片（浅纯白/深 `#1f1f1f`）：`section` 为 16px 分组卡（自动补内分隔线），`output` 为 12px 对话产出卡。 */
 export declare const SurfaceCard: ForwardRefExoticComponent<SurfaceCardProps & RefAttributes<HTMLDivElement>>
 
 /** 输入框；使用原生 value/onChange 或 defaultValue，转发 input ref。 */
