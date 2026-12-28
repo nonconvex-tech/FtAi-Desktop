@@ -1,10 +1,6 @@
 /** 生命线页什么时候出来、显示哪一种。 */
-import { describe, expect, it, vi } from "vitest";
-import type { LifelineSituation } from "../apps/electron/main/lifeline/lifeline";
-
-vi.mock("electron", () => ({ app: {}, ipcMain: { handle: () => undefined }, nativeTheme: {}, WebContentsView: class {} }));
-
-const { installationOf, sceneOf } = await import("../apps/electron/main/lifeline/lifeline");
+import { describe, expect, it } from "vitest";
+import { installationOf, sceneOf, type LifelineSituation } from "../apps/electron/main/lifeline/scene";
 
 const running: LifelineSituation = {
   host: { kind: "ready", safeMode: null },
