@@ -27,7 +27,6 @@ import { existsSync, readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { dirname, join } from 'node:path'
 import { inspect } from 'node:util'
-import { Readable } from 'node:stream'
 import { pathToFileURL } from 'node:url'
 import { Context, Service, type Fiber } from 'cordis'
 import {
@@ -72,7 +71,7 @@ import type { ToolExecution as WireExecution, ToolSettled } from '@ftai/plugin-h
 import { portingOf } from '@ftai/plugin-host-api/porting'
 import { INTERNAL_HOST_POINTS, INTERNAL_HOST_SERVICES, type InternalHostPoints, type InternalHostServices } from '@ftai/plugin-sdk-internal/host'
 import { AgentRuntime, agentsService } from './agents.js'
-import { AppReadiness, openAppEntry } from './app-entry.js'
+import { AppReadiness, openAppEntry, takeStdin } from './app-entry.js'
 import { Connection, ProtocolError } from './connection.js'
 import { fsIntentListener, isFsIntentPoint } from './files.js'
 import { attachmentsService, fileSystemService, knownTarget, llmService } from './host-services.js'
@@ -146,7 +145,7 @@ const { channel, welcome } = hostLink()
 // 这个进程自己没有 stdin，stdout 与 stderr 都是日志。外部应用的入口接了 stdio 时（app-entry.ts）插件看到的 stdin、stdout 是那两条
 // 连接；console 的方法一律走 stderr，日志不混进应用的协议
 const appEntry = openAppEntry(welcome.app)
-Object.defineProperty(process, 'stdin', { configurable: true, value: appEntry.stdin ?? Readable.from([]) })
+takeStdin(appEntry.stdin)
 Object.defineProperty(process, 'stdout', { configurable: true, value: appEntry.stdout ?? process.stderr })
 globalThis.console = new Console(process.stderr, process.stderr)
 // 插件没接住的拒绝（如没 await 的 `agent.followup()`）与回调里同步抛出、没人接住的异常（计时器、事件回调）只算它自己的错：

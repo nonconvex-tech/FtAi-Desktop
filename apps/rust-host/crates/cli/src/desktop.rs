@@ -127,12 +127,29 @@ fn open(app: &Path) -> Result<(), Unreached> {
         use std::os::windows::process::CommandExt;
         // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP：不占这个终端，在这里按 Ctrl-C 也不影响应用
         command.creation_flags(0x0000_0008 | 0x0000_0200);
+        keep_std_handles();
     }
     command
         .stderr(std::process::Stdio::null())
         .spawn()
         .map_err(failed)?;
     Ok(())
+}
+
+/// 不让应用继承这条命令的标准句柄。Windows 上子进程会带走所有可继承的句柄，给它的标准流设成空也一样；应用留着输出管道的
+/// 写端，读这条命令输出的脚本就要等到应用退出。
+#[cfg(windows)]
+fn keep_std_handles() {
+    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+    use windows_sys::Win32::System::Console::{
+        GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    };
+    // SAFETY: 只改本进程标准句柄的继承标志，没有的句柄调用失败，忽略
+    unsafe {
+        for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+            SetHandleInformation(GetStdHandle(which), HANDLE_FLAG_INHERIT, 0);
+        }
+    }
 }
 
 #[cfg(test)]

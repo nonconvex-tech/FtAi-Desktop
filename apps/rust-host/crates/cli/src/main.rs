@@ -1,5 +1,6 @@
 //! 命令行工具 `ftai`：和宿主放在同一个目录里，命令行安装包（没有桌面端的机器）与桌面安装包里都有。
-//! 它是宿主的又一个客户端（同桌面端主进程）：拉起同目录的宿主，经宿主协议调用，业务都在宿主里。
+//! 它是宿主的一个客户端：连上宿主，经宿主协议调用，业务都在宿主里。没有在跑的宿主时，命令行安装包拉起同目录的宿主作后台服务
+//! （host.rs），桌面安装包打开应用（desktop.rs）。
 //!
 //! 公开命令（`ftai --help`）：
 //! - `setup [--join <添加码>]`：一键登录、开启远程控制与开机自启、配对首台设备。
@@ -9,7 +10,7 @@
 //! - `models`：列出可用模型与当前默认模型。
 //! - `remote`（`rc` / 兼容 `remote-control`）：`on | off | status | pair | devices (ls) | revoke (rm) | qr`。
 //! - `login` / `logout`：登录与退出 FtAi 账号。
-//! - `start` / `stop` / `restart`：后台服务生命周期管理。
+//! - `start` / `stop` / `restart`：后台服务（桌面安装包里是应用）的启动、停止与重启。
 //! - `upgrade`：升级 Linux 命令行安装包。
 //! - `telemetry disable`：在本机关闭桌面端匿名活跃统计，不启动后台服务。
 //! - `completion install | uninstall | bash | zsh | fish`：安装或输出 Shell Tab 补全。

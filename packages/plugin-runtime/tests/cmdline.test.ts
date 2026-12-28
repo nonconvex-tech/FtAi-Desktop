@@ -1,8 +1,10 @@
 /** `parseCmdline`、`exitOnStdinEnd` 与 `ctx.appReady`：这里用假的 program，不依赖 commander。 */
+import { Readable } from 'node:stream'
+import { text } from 'node:stream/consumers'
 import { Context } from 'cordis'
 import { describe, expect, it, vi } from 'vitest'
 import { parseCmdline, type CmdlineProgram } from '@ftai/plugin-host-api'
-import { AppReadiness, openAppEntry } from '../src/app-entry.ts'
+import { AppReadiness, openAppEntry, refill } from '../src/app-entry.ts'
 
 function host(args: string[]): { ctx: Context; exit: ReturnType<typeof vi.fn> } {
   const ctx = new Context()
@@ -88,5 +90,15 @@ describe('openAppEntry', () => {
     const entry = openAppEntry(null)
     expect(entry).toMatchObject({ launched: false, stdin: undefined, stdout: undefined })
     expect(entry.args.get()).toEqual([])
+  })
+})
+
+describe('refill', () => {
+  it('an ended stream reads what the source has, to its end', async () => {
+    const ended = new Readable()
+    ended.push(null)
+    const long = 'x'.repeat(200_000)
+    refill(ended, Readable.from([Buffer.from('first\n'), Buffer.from(long)]))
+    expect(await text(ended)).toBe(`first\n${long}`)
   })
 })

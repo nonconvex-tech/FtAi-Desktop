@@ -7,6 +7,7 @@
  *   宿主整个关掉读的那个，插件照常读到结尾，还能接着往 stdout 写完（Windows 的命名管道不能只关一半）。全部插件共用。
  */
 import { connect, type Socket } from 'node:net'
+import { Readable } from 'node:stream'
 import type { AppReady, CmdlineArgs } from '@ftai/plugin-host-api'
 import type { Welcome } from './host-link.js'
 
@@ -30,6 +31,28 @@ export function openAppEntry(app: Welcome['app']): AppEntry {
     return socket
   }
   return { launched: app !== null, args: { get: () => args }, stdin: open(app?.stdin), stdout: open(app?.stdout) }
+}
+
+/**
+ * 让插件的 `process.stdin` 读到 `source`；没给时一读就是结尾。
+ *
+ * Electron 在 Windows 上把 `process.stdin` 定死成一个已经结束的空流，不许重新定义：没有 `source` 时它正合用，有的时候往这个流里灌。
+ */
+export function takeStdin(source: Readable | undefined): void {
+  if (Object.getOwnPropertyDescriptor(process, 'stdin')?.configurable !== false) {
+    Object.defineProperty(process, 'stdin', { configurable: true, value: source ?? Readable.from([]) })
+  } else if (source !== undefined) {
+    refill(process.stdin, source)
+  }
+}
+
+/** 把一个已经结束的流变回没读过的样子，内容从 `source` 来。流的构造函数本来就能对现成的对象调用（`util.inherits` 的写法）。 */
+export function refill(stream: Readable, source: Readable): void {
+  Reflect.apply(Readable, stream, [{ read: () => { source.resume() } }])
+  // 有人读才从 source 取
+  source.pause()
+  source.on('data', (chunk) => { if (!stream.push(chunk)) source.pause() })
+  source.once('end', () => { stream.push(null) })
 }
 
 /** `ctx.appReady`：宿主说启动成功（{@link commit}）之前登记的监听者攒着，之后登记的马上跑；经入口起的应用启动中途要退出（{@link abandon}）时都不跑。 */
