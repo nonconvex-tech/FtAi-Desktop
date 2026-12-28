@@ -1,6 +1,6 @@
 # FtAi Desktop 开源内核开发约定
 
-适用于整个仓库。下文路径和命令以本仓根目录为准。只读当前任务涉及的指南。公开文档从 [docs/README.md](docs/README.md) 进入。
+适用于整个仓库。下文路径和命令以本仓根目录为准。所有改动须遵守[产品宪法](CONSTITUTION.md)。只读当前任务涉及的指南。公开文档从 [docs/README.md](docs/README.md) 进入。
 
 ## 远端与提 PR 规范
 
