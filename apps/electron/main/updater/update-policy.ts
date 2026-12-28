@@ -1,3 +1,4 @@
+import { net } from "electron";
 import type { UpdateAction, UpdateIdentity } from "@shared/ipc/updater";
 import { getDeviceId } from "../device-id";
 
@@ -31,6 +32,8 @@ function normalizeChannel(value: unknown): "stable" | "beta" {
   return value === "beta" ? "beta" : "stable";
 }
 
+type DecisionFetch = (url: string, init: RequestInit) => Promise<Response>;
+
 function normalizeString(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
 }
@@ -43,10 +46,14 @@ function normalizeString(value: unknown): string | null {
  *
  * 设了 `FTAI_UPDATE_FEED_URL` 时直接跳过请求——那个环境变量是本地联调固定更新源的
  * 逃生口，被决策覆盖就失去了意义。
+ *
+ * 经 Electron 的网络栈发出，与更新包的下载走同一条路：认系统信任库里的证书与系统代理。Node 的 `fetch` 两样都不认，
+ * 公司网络里这一步会一直失败、回落到默认源，灰度与强制更新都不生效。
  */
 export async function fetchUpdateDecision(
   currentVersion: string,
   identity: UpdateIdentity,
+  fetcher: DecisionFetch = (url, init) => net.fetch(url, init),
 ): Promise<UpdateDecision | null> {
   if (process.env.FTAI_UPDATE_FEED_URL) return null;
 
@@ -61,7 +68,12 @@ export async function fetchUpdateDecision(
   const url = `${__FTAI_BASE_URL__.replace(/\/+$/, "")}${DECISION_PATH}?${query}`;
 
   try {
-    const response = await fetch(url, { signal: AbortSignal.timeout(DECISION_TIMEOUT_MS) });
+    const response = await fetcher(url, {
+      signal: AbortSignal.timeout(DECISION_TIMEOUT_MS),
+      // `net.fetch` 用应用的默认会话，不写明就会带上里面的 cookie、用上缓存；决策是匿名的，每次都要最新的
+      credentials: "omit",
+      cache: "no-store",
+    });
     if (!response.ok) return null;
     const payload: unknown = await response.json();
     if (!payload || typeof payload !== "object") return null;
