@@ -13,6 +13,7 @@ import {
   latestTradingDays,
   MARKETS,
   marketMonthRange,
+  parseMarketCatalog,
   parseSecurityInfo,
   providesQuoteField,
   resolveInterval,
@@ -45,6 +46,8 @@ const {
   loadFinancialReports,
   loadIntradayIndicatorCandles,
   loadIntradayVolumeBase,
+  loadMarketCatalog,
+  loadMarketIndices,
   loadMarketStatus,
   loadMultiDayIntradaySeries,
   loadRelatedSecurities,
@@ -416,6 +419,114 @@ test('只有 200 + null 返回无标的数据', async () => {
   expect(await loadStockQuote({ instrumentType: 'stock', symbol: '000000.SZ' })).toBe(null)
   respond(() => rejected(500))
   await expect(loadStockQuote({ instrumentType: 'stock', symbol: '000000.SZ' })).rejects.toSatisfy((error) => error instanceof StockMarketError && error.status === 500)
+})
+
+test('标的信息 200 + null 与 404 都视为没有这个标的，其他状态码仍抛错', async () => {
+  respondWith(null)
+  expect(await loadSecurityInfo('899050.BJ')).toBeNull()
+  respond(() => rejected(404))
+  expect(await loadSecurityInfo('899050.BJ')).toBeNull()
+  expect(logger.warn).not.toHaveBeenCalled()
+  respond(() => rejected(500))
+  await expect(loadSecurityInfo('899050.BJ')).rejects.toSatisfy((error) => error instanceof StockMarketError && error.status === 500)
+})
+
+const catalogFixture = (overrides: Record<string, unknown> = {}) => ({
+  market: 'cn',
+  exchanges: ['SH', 'SZ'],
+  key_index_groups: [
+    { id: 'broad', symbols: ['000001.SH', '399001.SZ'] },
+    { id: 'sse', symbols: ['000001.SH'] },
+  ],
+  sector_series: [
+    { id: 'sseIndustry', kind: 'industry', symbols: ['000032.SH', '000033.SH'] },
+    { id: 'theme', kind: 'theme', symbols: ['399997.SZ'] },
+  ],
+  indices: [
+    { symbol: '000001.SH', name: '上证指数', exchange: 'SH' },
+    { symbol: '399001.SZ', name: '深证成指', exchange: 'SZ' },
+  ],
+  mini_indices: { featured: ['000001.SH', '399001.SZ'], defaults: ['000001.SH', '399001.SZ'] },
+  ...overrides,
+})
+
+test('市场目录把 snake_case 映射成 camelCase，字段形状不对整份拒绝', async () => {
+  respondWith(catalogFixture())
+  const controller = new AbortController()
+  const catalog = await loadMarketCatalog('cn', controller.signal)
+  expect(lastCall()).toEqual({ method: 'marketCatalog', args: ['cn', controller.signal] })
+  expect(catalog).toEqual({
+    market: 'cn',
+    exchanges: ['SH', 'SZ'],
+    keyIndexGroups: [
+      { id: 'broad', symbols: ['000001.SH', '399001.SZ'] },
+      { id: 'sse', symbols: ['000001.SH'] },
+    ],
+    sectorSeries: [
+      { id: 'sseIndustry', kind: 'industry', symbols: ['000032.SH', '000033.SH'] },
+      { id: 'theme', kind: 'theme', symbols: ['399997.SZ'] },
+    ],
+    indices: [
+      { symbol: '000001.SH', name: '上证指数', exchange: 'SH' },
+      { symbol: '399001.SZ', name: '深证成指', exchange: 'SZ' },
+    ],
+    miniIndices: { featured: ['000001.SH', '399001.SZ'], defaults: ['000001.SH', '399001.SZ'] },
+  })
+
+  for (const invalid of [
+    null,
+    [],
+    catalogFixture({ market: 'us' }),
+    catalogFixture({ exchanges: 'SH' }),
+    catalogFixture({ exchanges: [1] }),
+    catalogFixture({ key_index_groups: [{ id: '', symbols: [] }] }),
+    catalogFixture({ key_index_groups: [{ id: 'broad', symbols: [''] }] }),
+    catalogFixture({ sector_series: [{ id: 'theme', kind: 'concept', symbols: [] }] }),
+    catalogFixture({ indices: [{ symbol: '000001.SH', name: '上证指数' }] }),
+    catalogFixture({ mini_indices: { featured: [], defaults: null } }),
+  ]) {
+    respondWith(invalid)
+    await expect(loadMarketCatalog('cn')).rejects.toBeInstanceOf(StockMarketError)
+  }
+  expect(() => parseMarketCatalog(catalogFixture(), 'cn')).not.toThrow()
+
+  respond(() => rejected(404))
+  expect(await loadMarketCatalog('cn')).toBeNull()
+  respond(() => rejected(500))
+  await expect(loadMarketCatalog('cn')).rejects.toSatisfy((error) => error instanceof StockMarketError && error.status === 500)
+})
+
+test('批量指数解析为标的信息数组，单条坏数据跳过并保留其余，404 返回 null，非数组抛错', async () => {
+  respondWith([securityInfoFixture()])
+  const controller = new AbortController()
+  const items = await loadMarketIndices('cn', ['600519.SH'], controller.signal)
+  expect(lastCall()).toEqual({ method: 'marketIndices', args: ['cn', ['600519.SH'], controller.signal] })
+  expect(items?.[0]?.symbol).toBe('600519.SH')
+  expect(items?.[0]?.close?.toString()).toBe('1438.2')
+
+  respondWith([
+    securityInfoFixture(),
+    { ...securityInfoFixture(), symbol: '000002.SZ', close: 'not-a-number' },
+    securityInfoFixture({ symbol: '000001.SZ' }),
+  ])
+  const resilient = await loadMarketIndices('cn')
+  expect(resilient?.map((item) => item.symbol)).toEqual(['600519.SH', '000001.SZ'])
+  expect(logger.warn).toHaveBeenCalledWith('market indices item skipped', expect.objectContaining({
+    market: 'cn',
+    index: 1,
+  }))
+  logger.warn.mockClear()
+
+  respondWith([])
+  expect(await loadMarketIndices('cn')).toEqual([])
+  expect(lastCall().args[1]).toBeUndefined()
+
+  respond(() => rejected(404))
+  expect(await loadMarketIndices('cn')).toBeNull()
+  respondWith({ items: [] })
+  await expect(loadMarketIndices('cn')).rejects.toBeInstanceOf(StockMarketError)
+  respond(() => rejected(500))
+  await expect(loadMarketIndices('cn')).rejects.toSatisfy((error) => error instanceof StockMarketError && error.status === 500)
 })
 
 test('分时数据按时间升序排列并以最后一条去重', async () => {

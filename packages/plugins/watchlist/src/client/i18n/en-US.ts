@@ -159,7 +159,7 @@ const enUS = {
       syncing: 'Syncing',
     },
     channel: {
-      realtime: 'SH/SZ live push · BJ 10s updates',
+      realtime: 'SH/SZ live push · others 10s updates',
       timed: 'Updates every 10 seconds',
       offline: 'Showing last synced data',
       syncing: 'Checking market status',

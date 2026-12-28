@@ -8,8 +8,10 @@ import { watchlistPreferences } from "./services/watchlist-preferences.ts";
 import { createTabs } from "./react/Controls.tsx";
 import type { Context } from "cordis";
 import {
+  HOME_MARKET,
   createMarketData,
   supportsInterval,
+  type MarketId,
   type SecurityProfile,
   type SecurityInfo,
   type StockSeries,
@@ -22,6 +24,7 @@ import { createQuoteSubscription, createRealtimeExchanges } from "./services/quo
 import { createRemoteBinding } from "./lib/remote-binding.ts";
 import { isSignedInAccount } from "./react/context.tsx";
 import { createDrawingStore } from "./lib/drawing-store.ts";
+import { createMarketCatalogCache } from "./lib/market-catalog.ts";
 import { createWatchlist } from "./react/runtime.ts";
 import { createView } from "./react/View.tsx";
 import enUS from "./i18n/en-US.ts";
@@ -83,6 +86,12 @@ export function apply(ctx: Context) {
   }
   const auxDocuments = new Set<Document>();
   const marketQuoteCache = new Map<string, SecurityInfo>();
+  // 市场目录与报价缓存同代；旧后端没有 /catalog（404）时由缓存回退到静态目录。
+  const marketCatalog = createMarketCatalogCache((signal) => data.loadMarketCatalog(HOME_MARKET.id, signal));
+  const marketBatchUnsupported: { owner: string | null; markets: Set<MarketId> } = {
+    owner: null,
+    markets: new Set(),
+  };
   const runtimePreferences = {
     get: (key: string, fallback: unknown) =>
       prefs.get(key, fallback).catch((error: unknown) => {
@@ -165,6 +174,8 @@ export function apply(ctx: Context) {
     api,
     logger,
     marketQuoteCache,
+    marketCatalog,
+    marketBatchUnsupported,
     miniWindow: createMiniWindowState(),
     auxDocuments,
   };
@@ -202,6 +213,7 @@ export function apply(ctx: Context) {
       drawings.dispose();
       runtime.dispose();
       ui.dispose();
+      marketCatalog.dispose();
       lifetime.abort();
       watchlist.dispose();
       market.dispose();

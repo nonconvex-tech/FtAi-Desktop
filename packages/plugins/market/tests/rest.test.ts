@@ -2,7 +2,9 @@
  * 行情 REST 的纯逻辑：服务端下发的行情源只留 wss 且带私有 CA 的（规则同旧版界面的 market-realtime 服务）；响应的读取与可缓存时长。
  */
 import { describe, expect, it } from 'vitest'
-import { freshForMs, marketStatusPath, parseRealtimeSources, readMarketJson } from '../src/rest.ts'
+import {
+  freshForMs, marketCatalogPath, marketIndicesPath, marketStatusPath, parseRealtimeSources, readMarketJson,
+} from '../src/rest.ts'
 
 describe('行情源', () => {
   it('只留 wss、带 CA 且声明了交易所的，交易所统一成大写，保持服务端给的顺序；形状不对时为空', () => {
@@ -31,6 +33,23 @@ describe('路径', () => {
     for (const market of ['', 'CN', '../x', 'c n']) {
       expect(() => marketStatusPath(market)).toThrow(expect.objectContaining({ code: 'ftai-market/invalid-argument' }))
     }
+  })
+
+  it('按市场拼目录与批量指数路径；symbols 缺省或为空时不带查询参数，代码逐个编码后逗号连接', () => {
+    expect(marketCatalogPath('cn')).toBe('/api/v2/market/markets/cn/catalog')
+    expect(marketIndicesPath('cn')).toBe('/api/v2/market/markets/cn/indices')
+    expect(marketIndicesPath('cn', [])).toBe('/api/v2/market/markets/cn/indices')
+    expect(marketIndicesPath('cn', ['000001.SH', '399001.SZ']))
+      .toBe('/api/v2/market/markets/cn/indices?symbols=000001.SH,399001.SZ')
+    expect(marketIndicesPath('cn', ['A/B.SH'])).toBe('/api/v2/market/markets/cn/indices?symbols=A%2FB.SH')
+    for (const market of ['', 'CN', '../x']) {
+      expect(() => marketCatalogPath(market)).toThrow(expect.objectContaining({ code: 'ftai-market/invalid-argument' }))
+      expect(() => marketIndicesPath(market)).toThrow(expect.objectContaining({ code: 'ftai-market/invalid-argument' }))
+    }
+    for (const symbols of [[''], ['x'.repeat(33)], Array.from({ length: 601 }, (_, index) => `${index}.SH`)]) {
+      expect(() => marketIndicesPath('cn', symbols)).toThrow(expect.objectContaining({ code: 'ftai-market/invalid-argument' }))
+    }
+    expect(() => marketIndicesPath('cn', Array.from({ length: 600 }, (_, index) => `${index}.SH`))).not.toThrow()
   })
 })
 

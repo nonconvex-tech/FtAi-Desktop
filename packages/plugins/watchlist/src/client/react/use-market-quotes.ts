@@ -1,4 +1,4 @@
-import type { SecurityInfo } from "@ftai/market-data";
+import type { MarketId, SecurityInfo } from "@ftai/market-data";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { isAbortError } from "../lib/abort.ts";
 import { applyQuoteToSecurityInfo } from "../lib/realtime-quote.ts";
@@ -22,6 +22,11 @@ export interface MarketQuotesOptions {
   realtime?: () => readonly string[];
   /** 排队时先发的代码（如当前看得见的行）；只调整发出顺序，不改变拉取范围。 */
   priority?: () => readonly string[];
+  /**
+   * 用批量接口 `/markets/{market}/indices` 取该市场全部指数（一次请求，写入共享 marketQuoteCache）；
+   * 旧后端回 404 时自动回退到逐只请求。市场页与小窗都传 `cn`。
+   */
+  market?: MarketId;
 }
 
 function sameSymbolList(
@@ -72,14 +77,16 @@ function runLimited(
  * - 实时报价：把要推送的代码报给 runtime 的本页报价流，到达后叠加到报价上。
  * 首次加载与轮询各用一个控制器：下一轮开始时取消上一轮的轮询，但不打断还没拉完的首次加载；卸载时全部取消。
  * 上一次拿到的报价按代码跨子页共用（marketQuoteCache）：切走再回来先显示旧值、后台重拉，不必再等一遍首次加载。
- * symbols 是模块级常量，整个生命周期不变；刷新与订阅范围随排序变化，所以 options 取最新一次渲染的。
+ * symbols 可能随目录加载从空列表变为已加载代码；变化时从共享缓存同步补齐已有行情，缺的再发请求。
+ * 刷新与订阅范围随排序变化，所以 options 取最新一次渲染的。
  */
 export function useMarketQuotes(
   symbols: readonly string[],
   options: MarketQuotesOptions = {},
 ) {
-  const { data, runtime, logger, marketQuoteCache } = useEnvironment(),
-    state = useOwnership();
+  const { data, runtime, logger, marketQuoteCache, marketBatchUnsupported } = useEnvironment(),
+    state = useOwnership(),
+    market = options.market;
   // 只在这组代码里有报价换了时才重渲染：别处（自选列表、其它子页）的报价批次不影响本页。
   const quotes = useRuntimeSelector(
     (value) => value.quotes,
@@ -109,6 +116,31 @@ export function useMarketQuotes(
   useLayoutEffect(() => {
     latest.current = options;
   });
+  // symbols 变化（目录从加载中的空列表变为已加载，或换到另一组标的）时，先把共享缓存里已有的行情同步填进本页，
+  // 避免切换子页闪一帧加载占位符；缺的再交给后续请求补齐。
+  useLayoutEffect(() => {
+    const cached = symbols.flatMap((symbol) => {
+      if (symbol in current.current) return [];
+      const info = marketQuoteCache.get(symbol);
+      return info ? [[symbol, info] as const] : [];
+    });
+    if (cached.length === 0) return;
+    const merged: Record<string, SecurityInfo | null> = { ...current.current };
+    for (const [symbol, info] of cached) merged[symbol] = info;
+    current.current = merged;
+    if (draft.current !== null) draft.current = merged;
+    setInfos(merged);
+  }, [symbols, marketQuoteCache]);
+  // 换主体或重连后清空上一代的缺失集合，避免旧代被过滤的代码在新一代误隐藏。
+  const missingOwner = useRef(`${state.account ?? ""}|${state.generation}`);
+  useEffect(() => {
+    const nextOwner = `${state.account ?? ""}|${state.generation}`;
+    if (missingOwner.current === nextOwner) return;
+    missingOwner.current = nextOwner;
+    const empty = new Set<string>();
+    currentMissing.current = empty;
+    setMissing((previous) => (previous.size === 0 ? previous : empty));
+  }, [state.account, state.generation]);
   const flush = () => {
     clearTimeout(flushTimer.current);
     flushTimer.current = undefined;
@@ -173,23 +205,88 @@ export function useMarketQuotes(
           ),
       () => latest.current.priority?.() ?? [],
     );
+  /** 批量接口的不支持标记按主体/连接代际归属，市场放集合里；换主体或重连后旧标记失效，同代多市场互不覆盖。 */
+  const batchOwnerOf = () => {
+    const snapshot = runtime.getSnapshot();
+    return `${snapshot.account ?? ""}|${snapshot.generation}`;
+  };
+  const batchUnsupportedFor = (marketId: MarketId) => {
+    const owner = batchOwnerOf();
+    return marketBatchUnsupported.owner === owner && marketBatchUnsupported.markets.has(marketId);
+  };
+  const markBatchUnsupported = (marketId: MarketId) => {
+    const owner = batchOwnerOf();
+    if (marketBatchUnsupported.owner !== owner) {
+      marketBatchUnsupported.owner = owner;
+      marketBatchUnsupported.markets = new Set();
+    }
+    marketBatchUnsupported.markets.add(marketId);
+  };
+  /**
+   * 批量指数接口取回整份列表：叠加实时报价后写入本页与共享缓存；未返回的代码写 null 并按缺失隐藏。
+   * 返回 false 表示旧后端没有该接口（404），调用方回退逐只请求；其他失败保留已展示的值、首次加载落占位符。
+   */
+  const loadBatch = async (marketId: MarketId, signal: AbortSignal): Promise<boolean> => {
+    if (symbols.length === 0) return true;
+    let items: SecurityInfo[] | null;
+    try {
+      items = await data.loadMarketIndices(marketId, undefined, signal);
+    } catch (error) {
+      if (signal.aborted || isAbortError(error)) return true;
+      logger.warn("market overview load failed", { market: marketId, error });
+      for (const symbol of symbols) {
+        if (!(symbol in current.current)) write(symbol, null);
+      }
+      return true;
+    }
+    if (signal.aborted) return true;
+    if (items === null) {
+      markBatchUnsupported(marketId);
+      return false;
+    }
+    const live = runtime.getSnapshot().quotes;
+    const returned = new Map<string, SecurityInfo>();
+    for (const info of items) {
+      const quote = live[info.symbol];
+      const value = quote ? applyQuoteToSecurityInfo(info, quote) : info;
+      returned.set(info.symbol, value);
+      marketQuoteCache.set(info.symbol, value);
+    }
+    syncedBatch.current = true;
+    for (const symbol of symbols) {
+      const value = returned.get(symbol) ?? null;
+      write(symbol, value);
+      markMissing(symbol, value);
+    }
+    flush();
+    return true;
+  };
   const active = state.connected && !!state.account;
   useEffect(() => {
     if (!active) return;
     const controller = new AbortController();
-    // 有缓存的按后台刷新处理：失败时保留缓存值，不落成占位符。
-    load(
-      symbols.filter((symbol) => !(symbol in current.current)),
-      false,
-      controller.signal,
-    );
-    load(
-      symbols.filter((symbol) => symbol in current.current),
-      true,
-      controller.signal,
-    );
+    const loadIndividually = () => {
+      // 有缓存的按后台刷新处理：失败时保留缓存值，不落成占位符。
+      load(
+        symbols.filter((symbol) => !(symbol in current.current)),
+        false,
+        controller.signal,
+      );
+      load(
+        symbols.filter((symbol) => symbol in current.current),
+        true,
+        controller.signal,
+      );
+    };
+    if (market !== undefined && symbols.length > 0 && !batchUnsupportedFor(market)) {
+      void loadBatch(market, controller.signal).then((handled) => {
+        if (!handled && !controller.signal.aborted) loadIndividually();
+      });
+    } else {
+      loadIndividually();
+    }
     return () => controller.abort();
-  }, [symbols, active, state.account, state.generation]);
+  }, [symbols, active, state.account, state.generation, market]);
   /** 这一轮要重拉的代码：必拉的加上轮转的一段；首次还没拉到的不在这里重复请求。 */
   function refreshTargets(): readonly string[] {
     const refresh = latest.current.refresh;
@@ -209,7 +306,15 @@ export function useMarketQuotes(
     polling.current?.abort();
     const controller = new AbortController();
     polling.current = controller;
-    load(refreshTargets(), true, controller.signal);
+    if (market !== undefined && symbols.length > 0 && !batchUnsupportedFor(market)) {
+      void loadBatch(market, controller.signal).then((handled) => {
+        if (!handled && !controller.signal.aborted) {
+          load(refreshTargets(), true, controller.signal);
+        }
+      });
+    } else {
+      load(refreshTargets(), true, controller.signal);
+    }
   }, [state.pollTick]);
   useEffect(() => () => polling.current?.abort(), []);
   // 一批报价只写一次：没变的代码保留原对象，行不重绘。实时报价不等合批窗口，当场连同攒着的结果一起交给渲染。

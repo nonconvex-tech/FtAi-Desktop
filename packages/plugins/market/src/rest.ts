@@ -57,6 +57,30 @@ export function marketStatusPath(market: string): string {
   return `${MARKET_PATH}/markets/${market}/status`
 }
 
+/** 单次批量指数请求的代码数上限（与后端一致，防止异常载荷拼出超长查询串）。 */
+export const MAX_MARKET_INDICES_SYMBOLS = 600
+
+/** 市场目录：交易所、重点指数分组、行业与主题指数系列、全部指数与名称、小窗指数配置。 */
+export function marketCatalogPath(market: string): string {
+  if (!MARKET_ID.test(market)) throw invalid('invalid market')
+  return `${MARKET_PATH}/markets/${market}/catalog`
+}
+
+/**
+ * 批量指数详情；不传 `symbols` 时取该市场全部指数。
+ * 代码逐个编码后用逗号连接：以逗号分隔的 `?symbols=000001.SH,399001.SZ` 是接口约定。
+ */
+export function marketIndicesPath(market: string, symbols?: readonly string[]): string {
+  if (!MARKET_ID.test(market)) throw invalid('invalid market')
+  const base = `${MARKET_PATH}/markets/${market}/indices`
+  if (symbols === undefined || symbols.length === 0) return base
+  if (symbols.length > MAX_MARKET_INDICES_SYMBOLS) throw invalid('invalid symbols')
+  if (!symbols.every((symbol) => symbol.length > 0 && symbol.length <= MAX_SYMBOL_LENGTH)) {
+    throw invalid('invalid symbol')
+  }
+  return `${base}?symbols=${symbols.map(encodeURIComponent).join(',')}`
+}
+
 export function intradayPath(symbol: string): string {
   return `${securityBase(symbol)}/intraday`
 }

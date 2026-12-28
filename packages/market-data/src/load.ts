@@ -16,6 +16,10 @@ import {
   isQuoteNumeric,
   type DividendRecord,
   type FinancialReport,
+  type MarketCatalog,
+  type MarketCatalogGroup,
+  type MarketCatalogIndex,
+  type MarketCatalogSectorSeries,
   type MarketTradingStatus,
   type OrderLevel,
   type RelatedSecurity,
@@ -306,6 +310,72 @@ export function parseSecurityInfo(value: unknown): SecurityInfo {
       SECURITY_QUOTE_FIELDS.map((key) => [key, providesQuoteField(capabilities, key) ? nullableDecimal(value, key) : null]),
     ) as Pick<SecurityInfo, SecurityQuoteField>,
     introduction: value.introduction === null ? null : requiredString(value, 'introduction'),
+  }
+}
+
+/** 目录里的字符串字段必须是非空字符串；后端字段名与展示名都按原样保留。 */
+function catalogString(value: unknown, label: string): string {
+  if (typeof value !== 'string' || value.length === 0) throw new StockMarketError(`Invalid market field: ${label}`)
+  return value
+}
+
+function catalogStringArray(value: unknown, label: string): string[] {
+  if (!Array.isArray(value)) throw new StockMarketError(`Invalid market field: ${label}`)
+  return value.map((item) => catalogString(item, label))
+}
+
+/**
+ * 市场目录按信任边界逐字段校验，并把服务端的 snake_case 映射成界面用的 camelCase。
+ * 市场必须与请求的一致；分组、系列与指数的未知字段忽略（后端以后加字段不破坏旧客户端）。
+ */
+export function parseMarketCatalog(value: unknown, market: MarketId): MarketCatalog {
+  if (!isRecord(value)) throw new StockMarketError('Invalid market catalog response')
+  if (value.market !== market) throw new StockMarketError('Invalid market field: market')
+  const exchanges = catalogStringArray(value.exchanges, 'exchanges')
+
+  if (!Array.isArray(value.key_index_groups)) throw new StockMarketError('Invalid market field: key_index_groups')
+  const keyIndexGroups: MarketCatalogGroup[] = value.key_index_groups.map((group) => {
+    if (!isRecord(group)) throw new StockMarketError('Invalid market field: key_index_groups')
+    return {
+      id: catalogString(group.id, 'key_index_groups.id'),
+      symbols: catalogStringArray(group.symbols, 'key_index_groups.symbols'),
+    }
+  })
+
+  if (!Array.isArray(value.sector_series)) throw new StockMarketError('Invalid market field: sector_series')
+  const sectorSeries: MarketCatalogSectorSeries[] = value.sector_series.map((series) => {
+    if (!isRecord(series)) throw new StockMarketError('Invalid market field: sector_series')
+    const { kind } = series
+    if (kind !== 'industry' && kind !== 'theme') throw new StockMarketError('Invalid market field: sector_series.kind')
+    return {
+      id: catalogString(series.id, 'sector_series.id'),
+      kind,
+      symbols: catalogStringArray(series.symbols, 'sector_series.symbols'),
+    }
+  })
+
+  if (!Array.isArray(value.indices)) throw new StockMarketError('Invalid market field: indices')
+  const indices: MarketCatalogIndex[] = value.indices.map((index) => {
+    if (!isRecord(index)) throw new StockMarketError('Invalid market field: indices')
+    return {
+      symbol: catalogString(index.symbol, 'indices.symbol'),
+      name: catalogString(index.name, 'indices.name'),
+      exchange: catalogString(index.exchange, 'indices.exchange'),
+    }
+  })
+
+  const mini = value.mini_indices
+  if (!isRecord(mini)) throw new StockMarketError('Invalid market field: mini_indices')
+  return {
+    market,
+    exchanges,
+    keyIndexGroups,
+    sectorSeries,
+    indices,
+    miniIndices: {
+      featured: catalogStringArray(mini.featured, 'mini_indices.featured'),
+      defaults: catalogStringArray(mini.defaults, 'mini_indices.defaults'),
+    },
   }
 }
 
@@ -889,9 +959,61 @@ export function createMarketData(source: MarketDataSource) {
   }
 
   async function loadSecurityInfo(symbol: string, signal?: AbortSignal): Promise<SecurityInfo | null> {
-    return requestJson(`info ${symbol}`, (remote) => remote.security(symbol, signal), signal, (value) => (
-      value === null ? null : parseSecurityInfo(value)
-    ))
+    try {
+      return await requestJson(`info ${symbol}`, (remote) => remote.security(symbol, signal), signal, (value) => (
+        value === null ? null : parseSecurityInfo(value)
+      ))
+    } catch (error) {
+      // 后端按可见性规则过滤掉的市场（如开关打开后的北交所代码）回 404，与 200 + null 一样视为没有这个标的。
+      if (isNotFound(error)) return null
+      throw error
+    }
+  }
+
+  /**
+   * 市场目录：按市场取交易所、重点指数分组、行业与主题指数系列、全部指数与小窗配置。
+   * 旧后端没有这个接口时回 404，这里返回 null 由界面回退到本地静态目录。
+   */
+  async function loadMarketCatalog(market: MarketId, signal?: AbortSignal): Promise<MarketCatalog | null> {
+    return requestOptionalResource(
+      `market catalog ${market}`,
+      (remote) => remote.marketCatalog(market, signal),
+      signal,
+      (value) => parseMarketCatalog(value, market),
+    )
+  }
+
+  /**
+   * 批量指数详情，字段与单个标的接口相同；不传 `symbols` 时取该市场全部指数。
+   * 顶层必须是数组；单个条目字段异常时跳过该条并记日志，不让约 500 只指数里的一条坏数据拖垮整页。
+   * 旧后端没有这个接口时回 404，这里返回 null 由界面回退到逐只请求。
+   */
+  async function loadMarketIndices(
+    market: MarketId,
+    symbols?: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<SecurityInfo[] | null> {
+    return requestOptionalResource(
+      `market indices ${market}`,
+      (remote) => remote.marketIndices(market, symbols === undefined ? undefined : [...symbols], signal),
+      signal,
+      (value) => {
+        const items = parseArray(value, 'market indices')
+        const parsed: SecurityInfo[] = []
+        items.forEach((item, index) => {
+          try {
+            parsed.push(parseSecurityInfo(item))
+          } catch (error) {
+            source.logger.warn('market indices item skipped', {
+              market,
+              index,
+              error: error instanceof Error ? error.message : String(error),
+            })
+          }
+        })
+        return parsed
+      },
+    )
   }
 
   /** 上游没有这份资料时回 404（如 A 股的指数、ETF），视为没有（返回 null），界面照常画出标签、数值为占位符。 */
@@ -941,6 +1063,8 @@ export function createMarketData(source: MarketDataSource) {
     loadIntradayVolumeBase,
     loadIntradayIndicatorCandles,
     loadMarketStatus,
+    loadMarketCatalog,
+    loadMarketIndices,
     loadSecurityInfo,
     loadSecurityDetail,
     loadSecurityProfile,

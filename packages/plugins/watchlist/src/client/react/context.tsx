@@ -53,6 +53,7 @@ import { createBlock } from "./resources.ts";
 import { spliceLatestIntradayDay } from "../lib/multi-day-intraday.ts";
 import { intradayReferenceClose } from "../lib/intraday-quote.ts";
 import { createOverlaySeriesCache, type OverlaySeriesCache } from "../lib/overlay-series-cache.ts";
+import type { MarketCatalogCache } from "../lib/market-catalog.ts";
 import type { MiniWindowState } from "./MiniWindow.tsx";
 export interface Environment {
   drawings: ReturnType<typeof createDrawingStore>;
@@ -64,6 +65,10 @@ export interface Environment {
   api: ReturnType<typeof createWatchlistService>;
   /** 市场子页上一次拿到的报价，按代码跨子页共用，只存在于这一代插件。 */
   marketQuoteCache: Map<string, SecurityInfo>;
+  /** 市场目录（后端 `/markets/cn/catalog`；旧后端回退静态目录），按主体与连接代际缓存。 */
+  marketCatalog: MarketCatalogCache;
+  /** 批量指数接口（`/markets/{market}/indices`）已确认旧后端不支持（404）的范围：按主体与连接代际归属，集合里是被确认不支持的市场。 */
+  marketBatchUnsupported: { owner: string | null; markets: Set<MarketId> };
   /** 小窗盯盘开没开。 */
   miniWindow: MiniWindowState;
   /** 开着的小窗的文档：判断「页面不可见」时要连同它们一起看。 */

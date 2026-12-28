@@ -161,6 +161,31 @@ describe('行情 REST', () => {
     const { service } = await harness(null)
     await expect(service.marketStatus('cn', signal)).rejects.toMatchObject({ code: 'ftai-market/unreachable' })
   })
+
+  it('市场目录与批量指数走匿名请求，路径带市场与可选 symbols；参数不合格时不发请求', async () => {
+    const { service, account } = await harness((path) => Response.json(
+      path.endsWith('/catalog')
+        ? { market: 'cn', exchanges: ['SH', 'SZ'], key_index_groups: [], sector_series: [], indices: [], mini_indices: { featured: [], defaults: [] } }
+        : [],
+    ))
+    await expect(service.marketCatalog('cn', signal)).resolves.toMatchObject({ market: 'cn' })
+    await expect(service.marketIndices('cn', undefined, signal)).resolves.toEqual([])
+    await expect(service.marketIndices('cn', ['000001.SH', '399001.SZ'], signal)).resolves.toEqual([])
+    expect(account.requests).toEqual([
+      { path: '/api/v2/market/markets/cn/catalog', anonymous: true },
+      { path: '/api/v2/market/markets/cn/indices', anonymous: true },
+      { path: '/api/v2/market/markets/cn/indices?symbols=000001.SH,399001.SZ', anonymous: true },
+    ])
+
+    const sent = account.requests.length
+    for (const pending of [
+      service.marketCatalog('CN', signal),
+      service.marketIndices('', undefined, signal),
+      service.marketIndices('cn', [''], signal),
+      service.marketIndices('cn', Array.from({ length: 601 }, (_, index) => `${index}.SH`), signal),
+    ]) await expect(pending).rejects.toMatchObject({ code: 'ftai-market/invalid-argument' })
+    expect(account.requests).toHaveLength(sent)
+  })
 })
 
 describe('响应缓存', () => {
@@ -225,6 +250,25 @@ describe('占位行情', () => {
     await expect(service.security('600001.SH', signal)).resolves.toEqual(answer)
     answer = null
     await expect(service.security('600000.SH', signal)).resolves.toBeNull()
+  })
+
+  it('批量指数逐项按各自代码备份有效快照，占位项换成备份或昨收；非数组原样返回', async () => {
+    const valid = { symbol: '600000.SH', close: '9.62', change: '-0.04', change_rate: -0.0041, prev_close: '9.66', ts_nanos: 1 }
+    const other = { symbol: '600001.SH', close: '5.1', change: '0.1', change_rate: 0.02, prev_close: '5', ts_nanos: 1 }
+    const placeholder = { symbol: '600000.SH', close: '0', change: '-9.62', change_rate: -1, prev_close: '9.62', ts_nanos: 2 }
+    let answer: unknown = [valid, other]
+    const { service } = await harness(() => Response.json(answer))
+    await expect(service.marketIndices('cn', undefined, signal)).resolves.toEqual([valid, other])
+
+    answer = [placeholder, { ...placeholder, symbol: '600002.SH', prev_close: null }, null]
+    await expect(service.marketIndices('cn', undefined, signal)).resolves.toEqual([
+      valid,
+      { ...placeholder, symbol: '600002.SH', prev_close: null },
+      null,
+    ])
+
+    answer = { items: [] }
+    await expect(service.marketIndices('cn', ['600000.SH'], signal)).resolves.toEqual({ items: [] })
   })
 
   it('K 线丢掉 OHLC 为 0 或开收不在高低之间的那几根，分时丢掉价格为 0 的点', async () => {

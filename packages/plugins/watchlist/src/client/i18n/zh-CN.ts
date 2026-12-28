@@ -157,7 +157,7 @@ const zhCN = {
       syncing: '同步中',
     },
     channel: {
-      realtime: '沪深实时推送 · 北交所10s更新',
+      realtime: '沪深实时推送 · 其余10s更新',
       timed: '每 10 秒定时更新',
       offline: '保留上次同步数据',
       syncing: '正在获取行情状态',

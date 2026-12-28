@@ -19,7 +19,7 @@ import {
   useColResize,
   type StockChartCandleRange,
 } from '@ftai/plugin-sdk/app'
-import type { SecurityInfo, StockInterval } from "@ftai/market-data";
+import { HOME_MARKET, type SecurityInfo, type StockInterval } from "@ftai/market-data";
 import {
   IconArrowDown,
   IconArrowUp,
@@ -43,23 +43,19 @@ import {
 import type { WatchlistGridItem } from "../components/watchlist-grid.ts";
 import { createDefaultChartSelection } from "../lib/chart-selection.ts";
 import {
-  MARKET_INDEX_CATALOG,
-  MARKET_INDEX_EXCHANGES,
-  type MarketIndexExchange,
-} from "../lib/market-index-catalog.ts";
+  defaultCatalogPageSymbol,
+  isCatalogPageSymbol,
+  labelOrId,
+  resolveExchangeFilter,
+  visibleExchanges,
+  visibleKeyIndexGroups,
+  visibleSectorSeries,
+} from "../lib/market-catalog.ts";
 import {
   MARKET_CHANGE_PERIODS,
-  MARKET_KEY_INDEX_GROUP_IDS,
-  MARKET_KEY_INDEX_GROUPS,
-  MARKET_KEY_INDEX_SYMBOLS,
   MARKET_PAGE_IDS,
-  MARKET_SECTOR_SERIES,
-  MARKET_SECTOR_SERIES_IDS,
-  MARKET_SECTOR_SYMBOLS,
-  sectorSeriesOf,
   sortByChangeRate,
   type MarketChangePeriod,
-  type MarketKeyIndexGroupId,
   type MarketPageId,
 } from "../lib/market-overview.ts";
 import {
@@ -98,6 +94,7 @@ import { SplitGutter, useSplitPanes } from "./Split.tsx";
 import { usePanelSize } from "./use-panel-size.ts";
 import { Skeleton } from "./status.tsx";
 import { useChartSelection } from "./use-chart-selection.ts";
+import { useMarketCatalog } from "./use-market-catalog.ts";
 import { useMarketQuotes, type MarketQuotes } from "./use-market-quotes.ts";
 
 type SubPageProps = {
@@ -139,7 +136,9 @@ function resolveColumnDefs(columns: readonly MarketColumnId[], offset: number) {
 type ColumnDef = ReturnType<typeof resolveColumnDefs>[number];
 
 type RowText = Pick<ReturnType<typeof useMessages>, "t"> &
-  Pick<ReturnType<typeof createWatchlistFormat>, "formatWatchlistValue">;
+  Pick<ReturnType<typeof createWatchlistFormat>, "formatWatchlistValue"> & {
+    seriesOf: (symbol: string) => string | null;
+  };
 
 // 长列表视口虚拟滚动阈值与参数：超过 60 行（如 ~500 只指数表）按视口上下缓冲渲染；jsdom clientHeight 为 0 时自动降级全量渲染。
 const VIRTUAL_ROW_THRESHOLD = 60;
@@ -185,7 +184,7 @@ const MarketRow = memo(function MarketRow({
   onSelect(symbol: string): void;
   onOpen(symbol: string): void;
 }) {
-  const { t, formatWatchlistValue } = text,
+  const { t, formatWatchlistValue, seriesOf } = text,
     name = formatWatchlistName(info?.symbol_name ?? null);
   function cellClass(column: ColumnDef): string {
     if (!("key" in column) || !("colorRule" in column)) return "";
@@ -205,8 +204,8 @@ const MarketRow = memo(function MarketRow({
     if (column.id === "symbol") return formatWatchlistSymbol(symbol);
     if (column.id === "name") return name;
     if (column.id === "series") {
-      const series = sectorSeriesOf(symbol);
-      return series ? t(`market.series.${series}`) : t("detail.placeholder");
+      const series = seriesOf(symbol);
+      return series ? labelOrId(t, "market.series.", series) : t("detail.placeholder");
     }
     return "key" in column
       ? formatWatchlistValue(
@@ -291,6 +290,7 @@ function MarketTable({
   selected,
   sort,
   presorted = false,
+  seriesBySymbol,
   onSort,
   onSelect,
   onOpen,
@@ -303,6 +303,8 @@ function MarketTable({
   sort: MarketSort | null;
   /** 调用方已按当前 sort 排好序（如 MarketIndices），表内不再重复排序。 */
   presorted?: boolean;
+  /** 行业与主题指数所属系列的目录映射；只有带系列列的表需要。 */
+  seriesBySymbol?: ReadonlyMap<string, string>;
   onSort(sort: MarketSort | null): void;
   onSelect(symbol: string): void;
   onOpen(symbol: string): void;
@@ -318,8 +320,12 @@ function MarketTable({
   const select = useCallback((symbol: string) => handlers.current.onSelect(symbol), []),
     open = useCallback((symbol: string) => handlers.current.onOpen(symbol), []);
   const text = useMemo<RowText>(
-    () => ({ t, ...createWatchlistFormat(messages) }),
-    [messages, locale],
+    () => ({
+      t,
+      ...createWatchlistFormat(messages),
+      seriesOf: (symbol) => seriesBySymbol?.get(symbol) ?? null,
+    }),
+    [messages, locale, seriesBySymbol],
   );
   const numbered = columns === INDEX_COLUMNS;
   const ordinalWidth = numbered ? 2.5 : 0;
@@ -525,7 +531,7 @@ function MarketTable({
   );
 }
 
-const OVERVIEW_SYMBOLS = [...MARKET_KEY_INDEX_SYMBOLS, ...MARKET_SECTOR_SYMBOLS];
+const EMPTY_MARKET_SYMBOLS: readonly string[] = [];
 const KEY_COLUMNS: readonly MarketColumnId[] = ["symbol", "name", "close", "change", "changeRate", "turnover", "day5", "ytd"];
 const SECTOR_COLUMNS: readonly MarketColumnId[] = ["name", "series", "close", "changeRate", "turnover", "day5", "day20", "ytd"];
 
@@ -533,26 +539,45 @@ const SECTOR_COLUMNS: readonly MarketColumnId[] = ["name", "series", "close", "c
 const SECTOR_FIRST_SCREEN_ROWS = 15;
 
 /**
- * 综合子页：上为重点指数（按分组切换），下为行业与主题指数（标明系列）。
- * 接口没有批量报价，62 只逐只排队拉：当前分组与行业表首屏先拉，其余在后。
- * 行业表默认按名单原顺序、不排序：报价陆续到达时按涨跌幅排会让行来回跳；用户点区间按钮或表头再排。
+ * 综合子页：上为重点指数（按目录分组切换），下为行业与主题指数（标明系列）。
+ * 目录来自后端 `/markets/cn/catalog`，报价一次批量取回后写入共享缓存。
+ * 行业表默认按目录原顺序、不排序：报价陆续到达时按涨跌幅排会让行来回跳；用户点区间按钮或表头再排。
  */
 function MarketOverview({ selected, onSelect, onOpen }: SubPageProps) {
-  const [group, setGroup] = useState<MarketKeyIndexGroupId>("broad"),
+  const catalog = useMarketCatalog();
+  const [group, setGroup] = useState<string>("broad"),
     [keySort, setKeySort] = useState<MarketSort | null>(null),
     [sectorSort, setSectorSort] = useState<MarketSort | null>(null);
+  const symbols = useMemo(
+    () => (catalog ? [...catalog.keyIndexSymbols, ...catalog.sectorSymbols] : EMPTY_MARKET_SYMBOLS),
+    [catalog],
+  );
   // hook 在取下一项时才读优先项，读的是最新分组：切到还没拉到的分组，它的指数立即插到队首。
   const visible = useRef<readonly string[]>([]);
-  useLayoutEffect(() => {
-    visible.current = [
-      ...MARKET_KEY_INDEX_GROUPS[group],
-      ...MARKET_SECTOR_SYMBOLS.slice(0, SECTOR_FIRST_SCREEN_ROWS),
-    ];
-  }, [group]);
   const { t } = useMessages(),
-    { infos } = useMarketQuotes(OVERVIEW_SYMBOLS, {
+    { infos, missing } = useMarketQuotes(symbols, {
+      market: HOME_MARKET.id,
       priority: () => visible.current,
     });
+  const groups = useMemo(
+    () => (catalog ? visibleKeyIndexGroups(catalog, missing) : []),
+    [catalog, missing],
+  );
+  const activeGroup = groups.find((entry) => entry.id === group) ?? groups[0] ?? null;
+  const sectorSymbols = useMemo(
+    () => (catalog ? catalog.sectorSymbols.filter((symbol) => !missing.has(symbol)) : EMPTY_MARKET_SYMBOLS),
+    [catalog, missing],
+  );
+  // 后端目录没有当前分组，或该组指数全被过滤掉时，回到第一个有内容的分组。
+  useEffect(() => {
+    if (activeGroup && activeGroup.id !== group) setGroup(activeGroup.id);
+  }, [activeGroup, group]);
+  useLayoutEffect(() => {
+    visible.current = [
+      ...(activeGroup?.symbols ?? []),
+      ...sectorSymbols.slice(0, SECTOR_FIRST_SCREEN_ROWS),
+    ];
+  }, [activeGroup, sectorSymbols]);
   // 「当日 / 5 日 / 20 日」就是对应列的降序排序，与表头排序是同一份状态。
   const sectorPeriod =
     MARKET_CHANGE_PERIODS.find(
@@ -565,6 +590,13 @@ function MarketOverview({ selected, onSelect, onOpen }: SubPageProps) {
     onSelect: (symbol: string) => onSelect(symbol, nameOf(symbol)),
     onOpen: (symbol: string) => onOpen(symbol, nameOf(symbol)),
   };
+  if (!catalog) {
+    return (
+      <ScrollArea className="watchlist-market-overview h-full w-full min-h-0" scrollbars="both">
+        <Skeleton rows={8} className="px-[var(--watchlist-list-inset)] py-2" />
+      </ScrollArea>
+    );
+  }
   // 表格定宽，比区域宽时横向滚动：视口只有挂了横向滚动条才放开 overflow-x；
   // 外层建立 inline-size 容器上下文，让区块标题与按钮组按可视视口宽钉在左侧、不随表格横向滚动。
   return (
@@ -572,20 +604,22 @@ function MarketOverview({ selected, onSelect, onOpen }: SubPageProps) {
       <section className="py-2" aria-label={t("market.keyIndices.title")}>
         <div className="watchlist-market-section-header flex min-w-0 flex-wrap items-center justify-between gap-2 px-[var(--watchlist-list-inset)] pb-1">
           <h2 className="text-sm font-semibold">{t("market.keyIndices.title")}</h2>
-          <SegmentedControl
-            size="sm"
-            label={t("market.keyIndices.groupLabel")}
-            value={group}
-            onValueChange={setGroup}
-            options={MARKET_KEY_INDEX_GROUP_IDS.map((id) => ({
-              value: id,
-              label: t(`market.keyIndices.groups.${id}`),
-            }))}
-          />
+          {groups.length > 0 && (
+            <SegmentedControl
+              size="sm"
+              label={t("market.keyIndices.groupLabel")}
+              value={activeGroup?.id ?? group}
+              onValueChange={setGroup}
+              options={groups.map((entry) => ({
+                value: entry.id,
+                label: labelOrId(t, "market.keyIndices.groups.", entry.id),
+              }))}
+            />
+          )}
         </div>
         <MarketTable
           label={t("market.keyIndices.title")}
-          symbols={MARKET_KEY_INDEX_GROUPS[group]}
+          symbols={activeGroup?.symbols ?? EMPTY_MARKET_SYMBOLS}
           infos={infos}
           columns={KEY_COLUMNS}
           selected={selected}
@@ -619,12 +653,13 @@ function MarketOverview({ selected, onSelect, onOpen }: SubPageProps) {
         </div>
         <MarketTable
           label={t("market.sectors.title")}
-          symbols={MARKET_SECTOR_SYMBOLS}
+          symbols={sectorSymbols}
           infos={infos}
           columns={SECTOR_COLUMNS}
           selected={selected}
           sort={sectorSort}
           onSort={setSectorSort}
+          seriesBySymbol={catalog.sectorSeriesBySymbol}
           {...rowHandlers}
         />
       </section>
@@ -638,8 +673,8 @@ const FRONT_ROWS = 40;
 const EMPTY_RANGES: Partial<Record<StockInterval, StockChartCandleRange>> = {};
 
 /**
- * 指数子页：全部可取到的指数（约 500 只）的排序表，按交易所筛选；可切「多图」，复用六宫格看当前顺序下的分时。
- * 接口没有批量报价，500 只每轮全量重拉太重：首次全部加载（限并发），之后每轮只重拉排在前面的一段与轮转的一段，
+ * 指数子页：全部可取到的指数（后端目录，约 500 只）的排序表，按目录里的交易所筛选；可切「多图」，复用六宫格看当前顺序下的分时。
+ * 报价经批量指数接口一次取回（旧后端回退逐只请求），之后每轮只重拉排在前面的一段与轮转的一段，
  * 实时推送也只订排在前面的那段（见 useMarketQuotes 的 refresh 与 realtime）。
  */
 function MarketIndices({
@@ -652,27 +687,44 @@ function MarketIndices({
   mode: "list" | "grid";
   onMode(mode: "list" | "grid"): void;
 }) {
+  const catalog = useMarketCatalog();
   const messages = useMessages();
   const { t } = messages;
   const locale = messages.locale();
-  const [exchange, setExchange] = useState<MarketIndexExchange | "all">("all"),
+  const [exchange, setExchange] = useState<string>("all"),
     [sort, setSort] = useState<MarketSort | null>(null),
     [chartSelection] = useState(createDefaultChartSelection);
+  const catalogSymbols = useMemo(
+    () => catalog?.indexSymbols ?? EMPTY_MARKET_SYMBOLS,
+    [catalog],
+  );
   // 前排依赖排序后的顺序，顺序又依赖报价：hook 只在 effect 里读这份，届时已是本次提交算出的值。
   const front = useRef<readonly string[]>([]);
-  const { infos, missing } = useMarketQuotes(MARKET_INDEX_CATALOG, {
+  const { infos, missing } = useMarketQuotes(catalogSymbols, {
+    market: HOME_MARKET.id,
     refresh: () => front.current,
     realtime: () => front.current,
   });
-  // 名单是写死的（见 market-index-catalog.ts）：上游答复没有的指数（已下线）不留空行；请求失败的照旧显示占位符。
+  const exchanges = useMemo(
+    () => (catalog ? visibleExchanges(catalog, missing) : EMPTY_MARKET_SYMBOLS),
+    [catalog, missing],
+  );
+  const activeExchange = catalog
+    ? resolveExchangeFilter(catalog, exchange, exchanges)
+    : "all";
+  // 选中的交易所不在可见目录（如北交所被隐藏或其指数全部缺失）时回到「全部」。
+  useEffect(() => {
+    if (catalog && activeExchange !== exchange) setExchange(activeExchange);
+  }, [catalog, activeExchange, exchange]);
+  // 目录与后端可见性一致（后端过滤掉的如北交所不会出现）：上游答复没有的指数（已下线）不留空行；请求失败的照旧显示占位符。
   const symbols = useMemo(
     () =>
-      MARKET_INDEX_CATALOG.filter(
+      catalogSymbols.filter(
         (symbol) =>
           !missing.has(symbol) &&
-          (exchange === "all" || symbol.endsWith(`.${exchange}`)),
+          (activeExchange === "all" || symbol.endsWith(`.${activeExchange}`)),
       ),
-    [exchange, missing],
+    [catalogSymbols, activeExchange, missing],
   );
   const ordered = useMemo(
     () => sortMarketSymbols(symbols, sort, (symbol) => infos[symbol], locale),
@@ -696,17 +748,24 @@ function MarketIndices({
     });
   }, [mode, ordered, infos]);
   const nameOf = (symbol: string) => infos[symbol]?.symbol_name ?? null;
+  if (!catalog) {
+    return (
+      <div className="flex h-full min-h-0 flex-col">
+        <Skeleton rows={8} className="px-[var(--watchlist-list-inset)] py-2" />
+      </div>
+    );
+  }
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-2 px-[var(--watchlist-list-inset)] py-1.5">
         <SegmentedControl
           size="sm"
           label={t("market.indices.exchangeLabel")}
-          value={exchange}
+          value={activeExchange}
           onValueChange={setExchange}
-          options={(["all", ...MARKET_INDEX_EXCHANGES] as const).map((id) => ({
+          options={["all", ...exchanges].map((id) => ({
             value: id,
-            label: t(`market.indices.exchanges.${id}`),
+            label: labelOrId(t, "market.indices.exchanges.", id),
           }))}
         />
         <SegmentedControl
@@ -755,23 +814,35 @@ function MarketIndices({
  * 红涨绿跌、档位越深幅度越大；单击在右区看走势与成分股，双击或回车进详情标签。
  */
 function MarketSectors({ selected, onSelect, onOpen }: SubPageProps) {
+  const catalog = useMarketCatalog();
   const messages = useMessages(),
     { t } = messages,
-    { formatWatchlistValue } = createWatchlistFormat(messages),
-    { infos } = useMarketQuotes(MARKET_SECTOR_SYMBOLS);
+    { formatWatchlistValue } = createWatchlistFormat(messages);
+  const symbols = useMemo(
+    () => catalog?.sectorSymbols ?? EMPTY_MARKET_SYMBOLS,
+    [catalog],
+  );
+  const { infos, missing } = useMarketQuotes(symbols, { market: HOME_MARKET.id });
   const [period, setPeriod] = useState<MarketChangePeriod>("day"),
     column = MARKET_COLUMNS[MARKET_PERIOD_COLUMN[period]];
   const valueOf = (symbol: string) => marketColumnValue(column, infos[symbol]),
     nameOf = (symbol: string) => infos[symbol]?.symbol_name ?? null;
-  // 实时报价逐个替换 infos，组内顺序随之重算；没取到行情的排在组末。
+  // 过滤掉不可用的指数与空系列；实时报价逐个替换 infos，组内顺序随之重算，没取到行情的排在组末。
   const groups = useMemo(
     () =>
-      MARKET_SECTOR_SERIES_IDS.map((id) => ({
-        id,
-        symbols: sortByChangeRate(MARKET_SECTOR_SERIES[id], valueOf),
+      (catalog ? visibleSectorSeries(catalog, missing) : []).map((entry) => ({
+        id: entry.id,
+        symbols: sortByChangeRate(entry.symbols, valueOf),
       })),
-    [infos, period],
+    [catalog, missing, infos, period],
   );
+  if (!catalog) {
+    return (
+      <ScrollArea className="h-full min-h-0">
+        <Skeleton rows={8} className="px-[var(--watchlist-list-inset)] py-2" />
+      </ScrollArea>
+    );
+  }
   return (
     <ScrollArea className="h-full min-h-0">
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-[var(--watchlist-list-inset)] py-1.5">
@@ -787,59 +858,62 @@ function MarketSectors({ selected, onSelect, onOpen }: SubPageProps) {
           }))}
         />
       </div>
-      {groups.map((group) => (
-        <section
-          key={group.id}
-          className="px-[var(--watchlist-list-inset)] pb-3"
-          aria-label={t(`market.series.${group.id}`)}
-        >
-          <h3 className="mb-1.5 text-xs font-medium text-muted-foreground">
-            {t(`market.series.${group.id}`)}
-          </h3>
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(7.5rem,1fr))] gap-1.5">
-            {group.symbols.map((symbol) => (
-              <button
-                key={symbol}
-                type="button"
-                className={cn(
-                  "watchlist-market-block focus-ring flex min-w-0 flex-col gap-0.5 bg-muted px-3 py-2.5 text-left tabular-nums",
-                  selected === symbol && "is-selected",
-                )}
-                data-heat-tier={getWatchlistHeatTier(
-                  valueOf(symbol),
-                  MARKET_PERIOD_HEAT_TIERS[period],
-                )}
-                aria-pressed={selected === symbol}
-                aria-label={t("detail.open", {
-                  name: formatWatchlistName(nameOf(symbol)),
-                  symbol: formatWatchlistSymbol(symbol),
-                })}
-                onClick={() => onSelect(symbol, nameOf(symbol))}
-                onDoubleClick={() => onOpen(symbol, nameOf(symbol))}
-                onKeyDown={(event) => {
-                  if (event.key !== "Enter") return;
-                  event.preventDefault();
-                  onOpen(symbol, nameOf(symbol));
-                }}
-              >
-                <span className="truncate text-xs font-medium">
-                  {formatWatchlistName(nameOf(symbol))}
-                </span>
-                {infos[symbol] === undefined ? (
-                  <span
-                    aria-hidden="true"
-                    className="h-4 w-12 animate-pulse rounded-sm bg-background/60 motion-reduce:animate-none"
-                  />
-                ) : (
-                  <span className="text-xs font-semibold">
-                    {formatWatchlistValue(valueOf(symbol), "percent", true)}
+      {groups.map((group) => {
+        const seriesLabel = labelOrId(t, "market.series.", group.id);
+        return (
+          <section
+            key={group.id}
+            className="px-[var(--watchlist-list-inset)] pb-3"
+            aria-label={seriesLabel}
+          >
+            <h3 className="mb-1.5 text-xs font-medium text-muted-foreground">
+              {seriesLabel}
+            </h3>
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(7.5rem,1fr))] gap-1.5">
+              {group.symbols.map((symbol) => (
+                <button
+                  key={symbol}
+                  type="button"
+                  className={cn(
+                    "watchlist-market-block focus-ring flex min-w-0 flex-col gap-0.5 bg-muted px-3 py-2.5 text-left tabular-nums",
+                    selected === symbol && "is-selected",
+                  )}
+                  data-heat-tier={getWatchlistHeatTier(
+                    valueOf(symbol),
+                    MARKET_PERIOD_HEAT_TIERS[period],
+                  )}
+                  aria-pressed={selected === symbol}
+                  aria-label={t("detail.open", {
+                    name: formatWatchlistName(nameOf(symbol)),
+                    symbol: formatWatchlistSymbol(symbol),
+                  })}
+                  onClick={() => onSelect(symbol, nameOf(symbol))}
+                  onDoubleClick={() => onOpen(symbol, nameOf(symbol))}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Enter") return;
+                    event.preventDefault();
+                    onOpen(symbol, nameOf(symbol));
+                  }}
+                >
+                  <span className="truncate text-xs font-medium">
+                    {formatWatchlistName(nameOf(symbol))}
                   </span>
-                )}
-              </button>
-            ))}
-          </div>
-        </section>
-      ))}
+                  {infos[symbol] === undefined ? (
+                    <span
+                      aria-hidden="true"
+                      className="h-4 w-12 animate-pulse rounded-sm bg-background/60 motion-reduce:animate-none"
+                    />
+                  ) : (
+                    <span className="text-xs font-semibold">
+                      {formatWatchlistValue(valueOf(symbol), "percent", true)}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          </section>
+        );
+      })}
     </ScrollArea>
   );
 }
@@ -1054,15 +1128,44 @@ function MarketChartPane({
 export function MarketView() {
   const { ui } = useEnvironment(),
     page = useUI().marketPage,
-    { t } = useMessages();
+    { t } = useMessages(),
+    catalog = useMarketCatalog();
   type Selection = { symbol: string; name: string | null };
-  // 各子页各记一个选中项，切子页再回来仍是原来那只；默认选每页的第一只。
+  // 各子页各记一个选中项，切子页再回来仍是原来那只；目录到达后默认选该子页第一只可用指数。
   const [selections, setSelections] = useState<Record<MarketPageId, Selection>>({
-    overview: { symbol: MARKET_KEY_INDEX_GROUPS.broad[0], name: null },
-    indices: { symbol: MARKET_KEY_INDEX_GROUPS.broad[0], name: null },
-    sectors: { symbol: MARKET_SECTOR_SERIES.sseIndustry[0]!, name: null },
+    overview: { symbol: "", name: null },
+    indices: { symbol: "", name: null },
+    sectors: { symbol: "", name: null },
   });
-  const selection = selections[page];
+  // 目录加载完成后，把不在该子页目录里的旧选中项（如被后端过滤的 899050.BJ）换回第一只可用指数。
+  useEffect(() => {
+    if (!catalog) return;
+    setSelections((previous) => {
+      let changed = false;
+      const next = { ...previous };
+      for (const pageId of MARKET_PAGE_IDS) {
+        const entry = previous[pageId];
+        if (entry.symbol && isCatalogPageSymbol(catalog, pageId, entry.symbol)) continue;
+        const fallback = defaultCatalogPageSymbol(catalog, pageId);
+        if (fallback && fallback !== entry.symbol) {
+          next[pageId] = { symbol: fallback, name: null };
+          changed = true;
+        }
+      }
+      return changed ? next : previous;
+    });
+  }, [catalog]);
+  const storedSelection = selections[page];
+  const fallbackSelection = catalog ? defaultCatalogPageSymbol(catalog, page) : null;
+  const selection =
+    catalog && storedSelection.symbol && isCatalogPageSymbol(catalog, page, storedSelection.symbol)
+      ? storedSelection
+      : fallbackSelection
+        ? {
+            symbol: fallbackSelection,
+            name: storedSelection.symbol === fallbackSelection ? storedSelection.name : null,
+          }
+        : { symbol: "", name: null };
   const body = useSize<HTMLDivElement>();
   // 指数子页切到多图时六宫格占满整个区域，不显示右区。
   const [indicesMode, setIndicesMode] = useState<"list" | "grid">("list");
@@ -1174,16 +1277,20 @@ export function MarketView() {
             className="flex min-h-0 min-w-0 shrink-0 flex-col"
             style={{ flex: `0 0 ${splitLayout.rightWidth}px` }}
           >
-            <MarketChartPane symbol={chartTarget.symbol} name={chartTarget.name} />
-            {page === "sectors" && (
-              <MarketConstituents
-                symbol={selection.symbol}
-                className="h-[30%] min-h-[9rem] shrink-0 border-t border-border-subtle"
-                onSelect={(symbol, name) =>
-                  setConstituent({ key: constituentKey, symbol, name })
-                }
-              />
-            )}
+            {chartTarget.symbol ? (
+              <>
+                <MarketChartPane symbol={chartTarget.symbol} name={chartTarget.name} />
+                {page === "sectors" && (
+                  <MarketConstituents
+                    symbol={selection.symbol}
+                    className="h-[30%] min-h-[9rem] shrink-0 border-t border-border-subtle"
+                    onSelect={(symbol, name) =>
+                      setConstituent({ key: constituentKey, symbol, name })
+                    }
+                  />
+                )}
+              </>
+            ) : null}
           </section>
         )}
       </div>

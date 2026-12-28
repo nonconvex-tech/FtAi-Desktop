@@ -25,6 +25,48 @@ export type StockTradingStatus = (typeof STOCK_TRADING_STATUSES)[number]
 /** 一个市场的交易状态；`untracked` 是服务端没有这个市场的交易状态，界面不显示开盘或休市，报价一直按间隔刷新。 */
 export type MarketTradingStatus = StockTradingStatus | 'untracked'
 
+/** 市场目录里的指数分组（如宽基、上证、深证）。 */
+export interface MarketCatalogGroup {
+  id: string
+  symbols: readonly string[]
+}
+
+/** 行业与主题指数系列的类别。 */
+export type MarketCatalogSectorKind = 'industry' | 'theme'
+
+/** 市场目录里的一个行业或主题指数系列。 */
+export interface MarketCatalogSectorSeries {
+  id: string
+  kind: MarketCatalogSectorKind
+  symbols: readonly string[]
+}
+
+/** 市场目录里的一个指数条目。 */
+export interface MarketCatalogIndex {
+  symbol: string
+  name: string
+  exchange: string
+}
+
+/** 小窗底部指数候选与默认三格。 */
+export interface MarketCatalogMiniIndices {
+  featured: readonly string[]
+  defaults: readonly string[]
+}
+
+/**
+ * 服务端 `/markets/{market}/catalog` 下发的市场目录：交易所、重点指数分组、行业与主题指数系列、
+ * 全部指数（代码、名称、交易所）与小窗指数配置，已由后端按可见性规则过滤。
+ */
+export interface MarketCatalog {
+  market: MarketId
+  exchanges: readonly string[]
+  keyIndexGroups: readonly MarketCatalogGroup[]
+  sectorSeries: readonly MarketCatalogSectorSeries[]
+  indices: readonly MarketCatalogIndex[]
+  miniIndices: MarketCatalogMiniIndices
+}
+
 export interface StockIntradayPoint {
   timeMillis: number
   price: Decimal
