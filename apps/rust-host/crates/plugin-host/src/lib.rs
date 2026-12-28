@@ -1320,7 +1320,11 @@ async fn run(
     if let Some(env) = app.and_then(|app| app.env.as_ref()) {
         command.env_clear().envs(env);
     }
-    command.arg(&config.runner).env("ELECTRON_RUN_AS_NODE", "1");
+    command
+        .arg(&config.runner)
+        .env("ELECTRON_RUN_AS_NODE", "1")
+        // 与宿主一样认系统信任库里的证书（crates/tls），Node 默认只认自带的
+        .env("NODE_USE_SYSTEM_CA", "1");
     if let Some(cli) = &config.cli {
         command.env("FTAI_CLI", cli);
     }

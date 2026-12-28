@@ -24,6 +24,7 @@ ftai-plugin-workspace = { path = "../workspace" }
 ftai-remote = { path = "../../crates/remote" }
 # 白名单结果与手机建的会话（storages/ftai_remote_control.json）、已配对的手机（ftai_remote_control_devices.json），与 0.12 同样的文件
 ftai-storage = { path = "../../crates/storage" }
+ftai-tls = { path = "../../crates/tls" }
 futures.workspace = true
 # 登记时报的电脑名（0.12 的 os.hostname()）
 gethostname = "1"
@@ -32,7 +33,7 @@ getrandom = "0.3"
 hkdf = "0.12"
 parking_lot.workspace = true
 percent-encoding = "2"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+reqwest = { version = "0.12", default-features = false, features = ["stream"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde.workspace = true
 serde_json.workspace = true
@@ -48,7 +49,6 @@ tracing.workspace = true
 ts-rs.workspace = true
 url = "2"
 uuid = { version = "1", features = ["v4"] }
-webpki-roots = "1"
 x25519-dalek = { version = "2", features = ["static_secrets"] }
 zstd = "0.13"
 

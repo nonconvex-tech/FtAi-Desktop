@@ -20,11 +20,11 @@ pub struct Clients {
 impl Clients {
     /// 测试与没有出网代理时用：直连。
     pub fn direct() -> Clients {
-        let follow = reqwest::Client::builder()
+        let follow = ftai_tls::http_client()
             .no_proxy()
             .build()
             .expect("http client");
-        let no_redirect = reqwest::Client::builder()
+        let no_redirect = ftai_tls::http_client()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .build()

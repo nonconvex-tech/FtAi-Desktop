@@ -11,7 +11,7 @@
 //!   注销登记，所以收到后先查自己还在不在线：在线说明另一个实例拿着连接，只查不连，等它让出来；不在线才重连。
 //! - 该走代理时经出网插件的隧道连，TLS 在隧道或直连的 TCP 上自己做。
 
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -131,24 +131,6 @@ enum Closed {
 fn jittered(duration: Duration) -> Duration {
     let random = getrandom::u32().unwrap_or(u32::MAX / 2) as f64 / u32::MAX as f64;
     duration.mul_f64(0.9 + random * 0.2)
-}
-
-fn tls_connector() -> TlsConnector {
-    static CONFIG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
-    let config = CONFIG.get_or_init(|| {
-        let roots = rustls::RootCertStore {
-            roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-        };
-        let config = rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .expect("ring supports the default protocol versions")
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-        Arc::new(config)
-    });
-    TlsConnector::from(config.clone())
 }
 
 impl Relay {
@@ -466,7 +448,7 @@ pub(crate) async fn dial(
             let server =
                 rustls::pki_types::ServerName::try_from(name).map_err(|error| other(&error))?;
             Box::new(
-                tls_connector()
+                TlsConnector::from(ftai_tls::client_config())
                     .connect(server, stream)
                     .await
                     .map_err(|error| other(&error))?,

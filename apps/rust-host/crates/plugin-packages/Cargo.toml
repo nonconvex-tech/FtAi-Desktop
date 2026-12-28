@@ -13,11 +13,12 @@ anyhow.workspace = true
 ftai-ext = { path = "../ext" }
 # 读本地包文件（.tgz）里的 package.json：命令行装进 profile 的插件可以是本地包文件
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+ftai-tls = { path = "../tls" }
 futures.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
 serde_yaml_ng = "0.10"
 # 本地包文件在插件目录里按内容命名
 sha2 = "0.10"

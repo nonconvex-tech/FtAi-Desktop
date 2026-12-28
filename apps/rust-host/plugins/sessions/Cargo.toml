@@ -35,5 +35,5 @@ uuid = { version = "1", features = ["v4"] }
 axum = "0.8"
 dunce = "1"
 ftai-llm = { path = "../../crates/llm" }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+reqwest = { version = "0.12", default-features = false }
 tempfile = "3"

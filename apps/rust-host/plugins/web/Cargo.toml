@@ -15,13 +15,14 @@ ftai-agent = { path = "../../crates/agent" }
 ftai-ext = { path = "../../crates/ext" }
 ftai-framework = { path = "../../crates/framework" }
 ftai-plugin-network = { path = "../network" }
+ftai-tls = { path = "../../crates/tls" }
 futures.workspace = true
 # HTML 转 Markdown（turndown 风格）；转之前在它解析出的树上去掉不可见的元素
 htmd = "0.5.6"
 html5ever = "0.38"
 markup5ever = "0.38"
 markup5ever_rcdom = "0.38"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2"] }
+reqwest = { version = "0.12", default-features = false, features = ["http2"] }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

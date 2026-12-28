@@ -87,7 +87,7 @@ pub fn validate(endpoints: &[(ModelApi, String)]) -> Result<u16, String> {
 }
 
 fn client() -> Result<Client, RemoteError> {
-    Client::builder()
+    ftai_tls::http_client()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(10))
