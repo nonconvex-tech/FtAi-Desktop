@@ -26,7 +26,7 @@ export interface RuntimeProcessesOptions {
   /** 插件运行时目录（bundle.ts 的 `firstPartyTsDir`）。 */
   runtimeDir: string;
   onOutput: (id: number, data: Buffer) => void;
-  /** 每个进程只报一次，在它的输出都报完之后。 */
+  /** 起来过的进程各报一次，在它的输出都报完之后。 */
   onExit: (id: number, code: number) => void;
 }
 
@@ -85,13 +85,18 @@ export class RuntimeProcesses {
     // V8 的致命错误（如内存不足）随后就退出，原因只在这里有
     child.on("error", (type, location) => { output(Buffer.from(`${type}: ${location}\n`)); });
     return new Promise((resolve, reject) => {
+      let spawned = false;
       child.once("spawn", () => {
+        spawned = true;
         if (link !== null) child.postMessage({ type: "connect", ...link });
         resolve({ pid: child.pid ?? 0 });
       });
       child.once("exit", (code) => {
         this.running.delete(id);
-        reject(new Error(`the process exited before it started (code ${String(code)})`));
+        if (!spawned) {
+          reject(new Error(`the process exited before it started (code ${String(code)})`));
+          return;
+        }
         const timeout = new Promise<void>((done) => { setTimeout(done, DRAIN_MS); });
         void Promise.race([Promise.all(drained), timeout]).then(() => { this.options.onExit(id, code); });
       });
