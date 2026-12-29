@@ -5,7 +5,9 @@
 import type * as Sdk from '@ftai/plugin-sdk-internal/app'
 import type * as Self from './internal-api.ts'
 import { useCallback, useMemo } from 'react'
-import { useStore } from 'zustand'
+import { useStore, type StoreApi } from 'zustand'
+import { createStore } from 'zustand/vanilla'
+import type { ServerSetup, ServerSetupPhase } from '@/stores/react/server-setup'
 import { useApplication } from '@/composables/react/useApplication'
 import { useFeatureAvailability } from '@/composables/react/useFeatureAvailability'
 import { useShell } from '@/composables/react/useShell'
@@ -40,6 +42,7 @@ export { RecordDialog } from '@/components/react/settings/RecordDialog'
 export { RecordList, RecordRow } from '@/components/react/settings/RecordList'
 export { resolveDateRange } from '@/lib/date-range'
 export { RowFrame } from '@/components/react/ui/RowFrame'
+export { CommandBox, DevicePairing } from '@/components/react/remote/DevicePairing'
 export { ServerSetupPanel } from '@/components/react/sidebar/AddServerDialog'
 export { ChromeExtensionSection as ChromeExtensionGroup } from '@/components/react/settings/BrowserExtensionSettings'
 export { openFullDiskAccessSettings } from '@/services/external-link.service'
@@ -67,12 +70,8 @@ function ownerOfFeature(shell: ReturnType<typeof useShell>, featureId: string) {
   return shell.features.registry.store.getState().registrations.find(registration => registration.feature.id === featureId)?.owner
 }
 
-const NO_ACTIVE_SERVER_SETUP = {
-  getState: () => ({ active: null as unknown }),
-  getInitialState: () => ({ active: null as unknown }),
-  setState: () => {},
-  subscribe: () => () => {},
-}
+const NO_ACTIVE_SERVER_SETUP = createStore(() => ({ active: null as ServerSetup | null }))
+const NO_SERVER_SETUP_PHASE = createStore(() => ({ phase: 'done' as ServerSetupPhase }))
 
 export const useInternalFeatureMark: typeof Sdk.useInternalFeatureMark = featureId => {
   const shell = useShell(), availability = useFeatureAvailability()
@@ -95,10 +94,9 @@ export const chooseDirectory: typeof Sdk.chooseDirectory = title => dialogServic
 export const useServerSetupSession: typeof Sdk.useServerSetupSession = () => {
   const app = useApplication()
   const manager = app.serverSetup
-  const active = useStore(
-    manager?.store ?? NO_ACTIVE_SERVER_SETUP,
-    (state) => state.active !== null,
-  )
+  const setup = useStore(manager?.store ?? NO_ACTIVE_SERVER_SETUP, (state) => state.active)
+  // 接入完成的那一轮留着给面板显示结果，但已经不算进行中
+  const active = useStore<StoreApi<{ phase: ServerSetupPhase }>, boolean>(setup?.store ?? NO_SERVER_SETUP_PHASE, (state) => state.phase !== 'done')
   return useMemo(
     () => ({
       active,

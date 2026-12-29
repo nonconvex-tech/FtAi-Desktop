@@ -63,16 +63,16 @@ export function createRemoteDevices(service: RemoteDevicesServices) {
       const added = new Set(store.getState().devices.map(device => device.serverId))
       return (await service.available()).filter(device => !device.current && !added.has(device.serverId))
     },
-    add(device: RemoteDevice) { return service.add({ serverId: device.serverId, name: device.name, os: device.os }) },
+    add(device: RemoteDevice) { return service.add({ serverId: device.serverId, name: device.name, os: device.os, appVersion: device.appVersion }) },
     startJoin() { return service.startJoin() },
     onJoinEvent(joinId: string, handler: (event: RemoteJoinEvent) => void, signal: AbortSignal) { return service.onJoinEvent(joinId, handler, signal) },
     /**
-     * 把刚用添加码接进来的那台加进来（加过的带着这次添加重连）。名字与系统取设备列表里的；一时取不到时用它自报的机器名，
+     * 把刚用添加码接进来的那台加进来（加过的带着这次添加重连）。名字、系统与版本取设备列表里的；一时取不到时用它自报的机器名，
      * 系统按 Linux（添加码只给 Linux 服务器用）。
      */
     async addJoined(serverId: string, name: string, join: DeviceJoin) {
       const listed = await service.available().then(devices => devices.find(device => device.serverId === serverId)).catch(() => undefined)
-      await service.add({ serverId, name: listed?.name || name, os: listed?.os || 'linux' }, join)
+      await service.add({ serverId, name: listed?.name || name, os: listed?.os || 'linux', appVersion: listed?.appVersion }, join)
     },
     remove(serverId: string) { return service.remove(serverId) },
     deleteServer(serverId: string) { return service.deleteServer(serverId) },

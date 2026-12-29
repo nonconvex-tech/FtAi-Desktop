@@ -125,7 +125,7 @@ const WorkspaceContent = memo(function WorkspaceContent({ application, sessionId
         <div className={cn('react-chat-message-stage flex min-h-0 flex-1 flex-col pb-2', intro && 'is-intro')} aria-hidden={intro || undefined} {...(intro ? { inert: '' } : {})}>
           <MessageList mainSessionId={mainSessionId} bottomInset={session.archived ? 4 : composerHeight + 4} paused={!active} />
         </div>
-        <ChatIntro visible={intro} />
+        <ChatIntro visible={intro} device={session.device} />
         {summaryShown && <ChatSummaryCard key={session.id} session={session} />}
         {ready && !session.archived && <div ref={composer} className="react-chat-composer-slot absolute start-0 end-(--chat-summary-inset) bottom-1 z-20">{appSession ? <AppSessionNotice key={session.id} session={session} app={appSession} globalKeyboardNavigation={keyboard} /> : lostPreset !== undefined ? <PresetNotice key={session.id} session={session} preset={lostPreset} globalKeyboardNavigation={keyboard} /> : <Composer key={session.id} session={session} globalKeyboardNavigation={keyboard} />}</div>}
       </div> : ready && <div className="flex flex-1 items-center justify-center text-muted-foreground">{t('chat.view.selectOrCreateChat')}</div>}

@@ -16,7 +16,8 @@ export type ControlError =
   | { kind: 'connection' | 'permissionSync' | 'permissionSave' | 'setting' }
   | { kind: 'revoke', deviceId: string, deviceName: string }
   | { kind: 'disconnect', connectionId: number, deviceName: string }
-export type DevicesPageView = 'main' | 'add' | 'addServer'
+/** 「设备」页的视图：`main` 是默认标签「我控制的设备」，`access` 是「允许访问本机」，另两个是页内的接入子页。 */
+export type DevicesPageView = 'main' | 'access' | 'add' | 'addServer'
 export interface PairingResult {
   request: RemotePairingRequest
   kind: 'mismatch' | 'locked' | 'expired' | 'gone' | 'disconnected'
@@ -24,9 +25,9 @@ export interface PairingResult {
 export interface ControlSnapshot {
   identity: string | null
   host: RemoteControlState | null
-  /** 二维码区是否展开：只此一处记录，展开时按需拉取小程序码，收起、离开主页或离开页面时取消。 */
+  /** 二维码区是否展开：只此一处记录，展开时按需拉取小程序码；收起或它不再显示（切走标签、离开页面）时取消。 */
   open: boolean
-  /** 「设备」专属页当前的页内子视图（接入应用前进/后退历史）。 */
+  /** 「设备」页当前的视图（进应用的前进、后退历史）。 */
   pageView: DevicesPageView
   busy: boolean
   error: ControlError | null
@@ -78,6 +79,8 @@ export function createRemoteControl(
   /** 放到稍后处理的请求：不再自己弹出，过期前仍可从设备中心找回；宿主那边仍是待确认，不算答复。 */
   const deferred = new Set<string>()
   let expiry: ReturnType<typeof setTimeout> | undefined
+  /** 正在进行的这次打开要停在哪个视图；null 时按默认。 */
+  let landing: DevicesPageView | null = null
   let answering: { id: number, request: RemotePairingRequest, token: number } | null = null,
     answer = 0
   const valid = (token: number) => !disposed && token === generation
@@ -337,10 +340,9 @@ export function createRemoteControl(
     publish({ open, qr: null, pairing: 'idle' })
     if (open) void pairing()
   }
-  /** 切换「设备」专属页内子视图；默认通知核心以写入前进/后退历史。二维码只在主页展开。 */
+  /** 切换「设备」页的视图；默认通知核心以写入前进、后退历史。 */
   function setPageView(pageView: DevicesPageView, options?: { notify?: boolean }) {
     if (disposed || state.pageView === pageView) return
-    if (pageView !== 'main' && state.open) setOpen(false)
     publish({ pageView })
     if (options?.notify !== false) invalidate()
   }
@@ -359,9 +361,19 @@ export function createRemoteControl(
       connect()
     },
     setPageView,
-    /** 从入口重新进入设备页：临时的「添加设备」回到主页，「接入服务器」向导保留进度。 */
-    leaveAddPage() {
-      if (state.pageView === 'add') setPageView('main')
+    /** 设备页被打开（视图的 onOpen）：默认停在「我控制的设备」，上次停的标签与子页不保留；接入服务器的向导还开着时回到向导。 */
+    enterPage() {
+      if (landing) setPageView(landing)
+      else if (state.pageView !== 'addServer') setPageView('main')
+    },
+    /** 打开设备页并停在「允许访问本机」。在 onOpen 里就位，后退一步回到来处，不经过另一个标签。 */
+    openAccess(openView: () => boolean) {
+      landing = 'access'
+      try {
+        openView()
+      } finally {
+        landing = null
+      }
     },
     setPreference(value: PermissionMode, ready: boolean, write: typeof remember) {
       if (disposed) return

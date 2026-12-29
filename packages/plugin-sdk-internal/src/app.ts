@@ -225,7 +225,7 @@ export declare const useCapabilityAvailable: (key: string) => boolean
 export declare const useOpenFeatureDetail: () => (featureId: string) => void
 
 export interface StartChatOptions {
-  /** 省略时沿用当前对话的项目，传 `null` 在本机「对话」下新建。 */
+  /** 省略时沿用当前对话的项目；当前对话没有项目，或在远程设备上时，在本机「对话」下新建。传 `null` 一律在本机「对话」下新建。 */
   readonly projectId?: string | null
   /**
    * 是否跳过用户确认直接发出这段话，默认 `false`。
@@ -287,11 +287,18 @@ export declare const SidebarSectionButton: ForwardRefExoticComponent<ComponentPr
 /** 这台电脑当控制端连着的一台设备的连接状态。 */
 export type ConnectedDeviceStatus =
   | { kind: 'connecting' }
-  /** 等对方确认：把验证码给用户，到那台设备上输入。 */
-  | { kind: 'pairing'; code: string }
+  /** 等对方确认：把验证码给用户，到那台设备上输入；`expiresAt` 是它失效的毫秒时间戳。用 {@link DevicePairing} 显示。 */
+  | { kind: 'pairing'; code: string; expiresAt: number }
   | { kind: 'ready' }
   /** `reason` 是应用按当前语言写好的失败原因；`retrying` 为真时正在自动重连，`retryAt` 为下次重连的毫秒时间戳。 */
   | { kind: 'failed'; reason: string; retrying: boolean; retryAt?: number }
+
+/** 设备上要用户处理的一个问题：命令沙箱没装或用不了、开机自启没设置或无人登录时不生效。 */
+export interface ConnectedDeviceIssue {
+  readonly kind: 'sandboxMissing' | 'sandboxUnusable' | 'autostartNeedsLinger' | 'autostartOff'
+  /** 在那台设备的终端里运行的修复命令，用 {@link CommandBox} 显示；没有一条命令能修好的为 null。 */
+  readonly command: string | null
+}
 
 export interface ConnectedDevice {
   readonly id: string
@@ -301,12 +308,14 @@ export interface ConnectedDevice {
   readonly os: string
   /** 设备的架构名（`aarch64`、`x86_64`）；不知道时为空串。 */
   readonly arch: string
-  /** 被控端宿主版本号；连上前或旧版本未报时为 null。 */
+  /** 被控端宿主版本号：连上前是账号登记里的，连上后是它自己报的；都没有时为 null。 */
   readonly appVersion: string | null
   /** 被控端局域网 IP（经 E2E 通道传回）；未知时为 null。 */
   readonly localIp: string | null
   /** 是否以无界面命令行守护进程（unattended）方式运行。 */
   readonly unattended: boolean
+  /** 要用户处理的问题（只有 Linux 服务器会报）；没有问题、没连上或对方是旧版时为空。 */
+  readonly issues: readonly ConnectedDeviceIssue[]
   /** 最近一次连接就绪的毫秒时间戳；未就绪时为 null。 */
   readonly connectedAt: number | null
   /** 该设备上已登记的项目数。 */
@@ -333,17 +342,30 @@ export interface ConnectedDevices {
   add(): void
   /** 打开应用的「添加新的 Linux 服务器」引导。 */
   addServer(): void
-  /** 立即重连（停下的与正在退避的都是）。 */
+  /** 立即重连（停下的与正在退避的都是）；等配对的重新发起，换新的验证码；连着的断开重来，重新读取它的状况。 */
   retry(id: string): void
   /** 移除这台设备：先弹应用的确认框，确认后断开，它的项目与对话从侧栏消失（那台设备上的不动），结果由应用提示。 */
   remove(id: string): void
-  /** 回到聊天页，侧栏切到「按设备」并滚到这台设备。 */
-  reveal(id: string): void
+  /** 回到聊天页，打开这台设备上最近的一条对话，没有时新建一条；侧栏切到「按设备」并滚到这台设备。 */
+  openChat(id: string): void
   /** 在这台远程设备上打开「添加远程项目」路径输入框。 */
   openProject(id: string): void
   /** 回到聊天页并在这台远程设备上新建一条对话。 */
   newChat(id: string): void
 }
+
+/**
+ * 等一台设备确认配对时的说明：验证码、剩余时间与怎么确认，与侧栏、接入服务器的向导同一份。Linux 与后台服务没有界面，
+ * 给出可以复制的终端命令（按 `appVersion` 选它认得的那一条）；其余请用户在那台设备上输入验证码并允许。
+ */
+export declare const DevicePairing: ComponentType<{
+  device: { name: string; os: string; unattended?: boolean; appVersion?: string | null }
+  code: string
+  expiresAt: number
+}>
+
+/** 要用户在终端里运行的一条命令，带复制按钮；复制失败时在下面说明。 */
+export declare const CommandBox: ComponentType<{ command: string }>
 
 /** 订阅这台电脑连着的远程设备（侧栏的设备分组同一份），以及添加、重试、移除、定位、项目与新建对话操作。 */
 export declare const useConnectedDevices: () => ConnectedDevices
@@ -388,11 +410,12 @@ export declare const useAddableDevices: () => AddableDevices
 /** 「设备」专属页内嵌的保活「添加 Linux 服务器」向导面板。 */
 export interface ServerSetupPanelProps {
   onSwitchToAccountDevices?: () => void
-  onDoneReveal?: (serverId: string) => void
+  /** 接入完成后，用户去那台服务器上对话了（面板已经打开新对话）。 */
+  onDone?: () => void
 }
 export declare const ServerSetupPanel: ComponentType<ServerSetupPanelProps>
 
-/** 订阅页内「添加 Linux 服务器」向导是否正处于进行中，以及取消该轮向导的方法。 */
+/** 订阅页内「添加 Linux 服务器」向导是否正处于进行中（接入完成后不算），以及取消该轮向导的方法。 */
 export declare const useServerSetupSession: () => { readonly active: boolean; cancel(): void }
 
 /**

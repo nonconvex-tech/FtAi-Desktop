@@ -6,9 +6,15 @@ import type { ReactRemoteDevices } from './remote-devices'
 /** 官网的安装脚本：装好命令行后接着跑 `ftai setup`。 */
 const INSTALL_SCRIPT = 'https://ftai.chat/desktop/install.sh'
 
-/** 服务器上运行的一键安装命令。添加码随命令带给 `ftai setup`：服务器凭它登录到这个账号、免输配对码。 */
-export function serverInstallCommand(code: string) {
-  return `curl -fsSL ${INSTALL_SCRIPT} | sh -s -- --join ${code}`
+/** 服务器上有没有装好 `ftai`：`install` 先安装再接入，`installed` 已经装好、只接入。 */
+export type ServerSetupMode = 'install' | 'installed'
+
+/**
+ * 服务器上运行的命令。添加码随命令带给 `ftai setup`：服务器凭它登录到这个账号、免输配对码；安装脚本只是装好后接着运行它。
+ * 添加码可能以 `-` 开头，0.16.10 及更早的 `ftai` 只有写成 `--join=` 才不会把它当成选项；安装脚本只认空格的写法。
+ */
+export function serverSetupCommand(mode: ServerSetupMode, code: string) {
+  return mode === 'installed' ? `ftai setup --join=${code}` : `curl -fsSL ${INSTALL_SCRIPT} | sh -s -- --join ${code}`
 }
 
 /**
@@ -31,7 +37,9 @@ export type ServerSetupNotice = 'denied' | 'expired' | 'offline' | 'signedOut' |
 
 export interface ServerSetupState {
   phase: ServerSetupPhase
-  /** 给用户复制的安装命令；还没生成时为空串。 */
+  /** 用户选的接入方式；重新生成命令时沿用。 */
+  mode: ServerSetupMode
+  /** 给用户复制的命令；还没生成时为空串。 */
   command: string
   /** 发起登录的那台服务器自报的机器名与来源地址。 */
   device: { name: string; ip: string | null } | null
@@ -73,6 +81,7 @@ export function createServerSetup(deps: {
 }) {
   const store = createStore<ServerSetupState>(() => ({
     phase: 'starting',
+    mode: 'install',
     command: '',
     device: null,
     verificationUri: null,
@@ -88,7 +97,9 @@ export function createServerSetup(deps: {
     // 每一轮的中止信号：重新生成或关掉之后，旧一轮的结果不再写进来
     round = new AbortController(),
     unsubscribe = () => {},
-    expiry: ReturnType<typeof setTimeout> | undefined
+    expiry: ReturnType<typeof setTimeout> | undefined,
+    // 这一轮的添加码；换接入方式只换命令的写法，用的还是它
+    code = ''
   const set = (next: Partial<ServerSetupState>) => {
     if (disposed) return
     // 失败时留着走到的那一步，界面据此保留已完成的进度
@@ -152,7 +163,8 @@ export function createServerSetup(deps: {
       const join = await deps.remote.startJoin()
       if (signal.aborted) return
       const expiresAt = Date.now() + join.expiresIn * 1000
-      set({ phase: 'command', command: serverInstallCommand(join.code), expiresAt })
+      code = join.code
+      set({ phase: 'command', command: serverSetupCommand(store.getState().mode, code), expiresAt })
       // 添加码到点：还没确认（命令或确认页这一步）就按过期结束，界面不再显示一条已经失效的命令
       expiry = setTimeout(() => {
         const phase = store.getState().phase
@@ -178,6 +190,10 @@ export function createServerSetup(deps: {
     /** 要不要共享 Key：连上去之前都能改，连上时按当时的选择。 */
     setShareKey(shareKey: boolean) {
       set({ shareKey })
+    },
+    /** 换接入方式：命令随之改写，添加码与这一轮的进度不变。只在给出命令、等用户运行时能换。 */
+    setMode(mode: ServerSetupMode) {
+      if (store.getState().phase === 'command') set({ mode, command: serverSetupCommand(mode, code) })
     },
     /** 再打开一次确认页（浏览器没弹出来、被关掉了）。 */
     reopenVerification() {

@@ -21,9 +21,10 @@ import enUS from './i18n/en-US.ts'
 import zhMeta from '../../locale/zh-CN.json'
 import enMeta from '../../locale/en.json'
 
-/** 设备页的三个视图及其工具栏标题键；新增视图只改这里。 */
+/** 设备页的各个视图及其工具栏标题键；新增视图只改这里。 */
 const PAGE_VIEW_TITLES = {
   main: 'center.title',
+  access: 'center.title',
   add: 'addPage.title',
   addServer: 'addServer.title',
 } as const satisfies Record<DevicesPageView, string>
@@ -58,6 +59,7 @@ export function apply(ctx: Context) {
         const title = messages.t(PAGE_VIEW_TITLES[runtime.getSnapshot().pageView])
         return { title: () => title }
       },
+      onOpen: runtime.enterPage,
       history: {
         current: () => runtime.getSnapshot().pageView,
         restore: (key) => {

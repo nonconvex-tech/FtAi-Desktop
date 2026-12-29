@@ -18,6 +18,8 @@ const host = vi.hoisted(() => ({
   watches: new Map<string, (item: unknown) => void>(),
   /** 下一次调用这个方法时以它失败。 */
   failures: new Map<string, unknown>(),
+  /** 账号下登记的设备（`ftaiRemoteControl.devices`）。 */
+  listed: [] as { serverId: string; appVersion: string | null }[],
   transport: undefined as undefined | import("@/services/rust/rust-client").RemoteTransport,
 }));
 
@@ -37,6 +39,7 @@ vi.mock("@/services/rust/rust-client", async (original) => {
         host.failures.delete(method);
         throw failure;
       }
+      if (method === "ftaiRemoteControl.devices") return host.listed;
       if (method === "ftaiRemoteControl.startJoin") return { joinId: "j1", code: "CODE", expiresIn: 600 };
       return method === "ftaiSessions.listSideChats" ? [] : null;
     },
@@ -87,8 +90,14 @@ describe("remote devices", () => {
     await settle();
     expect(states()).toMatchObject([{ serverId: "d1", status: { kind: "connecting" } }]);
     const stream = connectStream("d1");
+    // 事件里不带到期时刻：从收到时起算两分钟
+    const received = Date.now();
     stream.onItem({ type: "pairing", code: "123456" });
-    expect(states()[0]!.status).toEqual({ kind: "pairing", code: "123456" });
+    const pairing = states()[0]!.status;
+    expect(pairing).toMatchObject({ kind: "pairing", code: "123456" });
+    if (pairing.kind !== "pairing") throw new Error("not pairing");
+    expect(pairing.expiresAt - received).toBeGreaterThanOrEqual(120_000);
+    expect(pairing.expiresAt - Date.now()).toBeLessThanOrEqual(120_000);
 
     // 就绪之前到的调用先等着
     const items: unknown[] = [];
@@ -129,6 +138,44 @@ describe("remote devices", () => {
     await settle();
     expect(host.streams.length).toBe(before + 1);
     expect(states()[0]!.status).toEqual({ kind: "connecting" });
+  });
+
+  test("retrying while waiting to pair drops that request and asks for a new code", async () => {
+    const first = connectStream("d1");
+    first.onItem({ type: "pairing", code: "111111" });
+    const before = host.streams.length;
+    remoteDeviceService.retry("d1");
+    await settle();
+    expect(host.streams.length).toBe(before + 1);
+    expect(states()[0]!.status).toEqual({ kind: "connecting" });
+    connectStream("d1").onItem({ type: "pairing", code: "222222" });
+    expect(states()[0]!.status).toMatchObject({ kind: "pairing", code: "222222" });
+  });
+
+  test("reconnecting a connected device drops the connection and picks up what it reports now", async () => {
+    connectStream("d1").onItem({ type: "ready", connection: 8, methods: [], hostInfo: { commandSandbox: "missing" } });
+    const before = host.streams.length;
+    remoteDeviceService.retry("d1");
+    await settle();
+    expect(host.streams.length).toBe(before + 1);
+    expect(states()[0]!.status).toEqual({ kind: "connecting" });
+    connectStream("d1").onItem({ type: "ready", connection: 9, methods: [], hostInfo: { commandSandbox: "ready" } });
+    expect(states()[0]).toMatchObject({ status: { kind: "ready" }, hostInfo: { commandSandbox: "ready" } });
+    // 后面的用例从等配对开始
+    remoteDeviceService.retry("d1");
+    await settle();
+    connectStream("d1").onItem({ type: "pairing", code: "222222" });
+  });
+
+  test("listing directories and adding a project go to the device they are for", async () => {
+    host.requests.length = 0;
+    await projectServiceRust.listDirectories("d1", undefined, false);
+    await projectServiceRust.listDirectories("d1", "/srv", true);
+    expect(host.requests).toEqual([
+      // 不给路径就不带：主目录在哪由那台设备定
+      { method: "workspace.listDirs", params: { showHidden: false }, device: "d1" },
+      { method: "workspace.listDirs", params: { path: "/srv", showHidden: true }, device: "d1" },
+    ]);
   });
 
   test("the session catalog merges each device's sessions and projects, placed on that device", async () => {
@@ -249,6 +296,43 @@ describe("remote devices", () => {
     expect(received.at(-1)).toEqual(["d7", null]);
     expect(host.watches.has("models.watch@d7")).toBe(false);
     stop();
+  });
+
+  test("a device's version is known before pairing from the account's list, and is its own report once connected", async () => {
+    const version = (serverId: string) => states().find((device) => device.serverId === serverId)!.appVersion;
+    await remoteDeviceService.add({ serverId: "d8", name: "old", os: "linux", appVersion: "0.16.9" });
+    // 以前加的设备没有存版本
+    await remoteDeviceService.add({ serverId: "d9", name: "older", os: "linux" });
+    await settle();
+    expect(version("d8")).toBe("0.16.9");
+    expect(version("d9") ?? null).toBeNull();
+
+    // 等配对时按登记里的更新：补上没有的，换掉升级之前的
+    host.listed = [{ serverId: "d8", appVersion: "0.16.10" }, { serverId: "d9", appVersion: "0.16.2" }, { serverId: "unknown", appVersion: "1.0.0" }];
+    connectStream("d9").onItem({ type: "pairing", code: "123456" });
+    await settle();
+    expect(version("d8")).toBe("0.16.10");
+    expect(version("d9")).toBe("0.16.2");
+    // 登记里没写版本、读不到登记时留着已知的
+    host.listed = [{ serverId: "d9", appVersion: null }];
+    await remoteDeviceService.available();
+    host.failures.set("ftaiRemoteControl.devices", new client.RustHostError("ftai-remote-control/request-failed", "offline"));
+    connectStream("d9").onItem({ type: "pairing", code: "654321" });
+    await settle();
+    expect(version("d9")).toBe("0.16.2");
+
+    // 连上后以它自己报的为准，登记里还没更新的不盖掉它；断开后仍记得
+    const stream = connectStream("d9");
+    stream.onItem({ type: "ready", connection: 11, methods: [], hostInfo: { appVersion: "0.17.0", os: "linux", arch: "x86_64", localIp: null, unattended: true } });
+    host.listed = [{ serverId: "d9", appVersion: "0.16.2" }];
+    await remoteDeviceService.available();
+    expect(version("d9")).toBe("0.17.0");
+    stream.reject(new client.RustHostError("ftai-remote-control/pairing-rejected", "rejected"));
+    await settle();
+    expect(version("d9")).toBe("0.17.0");
+    await remoteDeviceService.remove("d8");
+    await remoteDeviceService.remove("d9");
+    host.listed = [];
   });
 
   test("deleting an offline device calls ftaiRemoteControl.deleteDevice on the local host", async () => {

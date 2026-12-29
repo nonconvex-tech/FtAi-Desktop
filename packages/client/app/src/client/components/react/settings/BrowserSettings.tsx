@@ -9,6 +9,7 @@ import {
   IconTrash,
   IconWorldMap,
 } from "@tabler/icons-react";
+import { onRemoteDevice } from "@/lib/session-location";
 import { settingsDetailOf } from "@/lib/shell-place";
 import { useApplication } from "@/composables/react/useApplication";
 import { useShell } from "@/composables/react/useShell";
@@ -503,7 +504,8 @@ function BrowserHistory({
   model: DataModel;
   report(ok: boolean): void;
 }) {
-  const shell = useShell(),
+  const { workspace } = useApplication(),
+    shell = useShell(),
     messages = useCoreMessages(),
     { t } = messages,
     state = useStore(model.store),
@@ -553,7 +555,9 @@ function BrowserHistory({
    * 开一个新对话并在它的侧栏里打开这条记录（开新对话时设置随之关掉）：复用当前对话等于往无关上下文里塞网页。
    */
   function open(url: string) {
-    if (!shell.sidebar.newChat()) return;
+    // 内置浏览器在本机：正在远程设备上对话时，新对话开在本机
+    const current = workspace.getSession(workspace.store.getState().currentSessionId);
+    if (!shell.sidebar.newChat(onRemoteDevice(current) ? null : undefined)) return;
     shell.panels.openBrowser(undefined, url);
   }
   function remove(urls: string[]) {

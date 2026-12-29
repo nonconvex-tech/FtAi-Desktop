@@ -1,20 +1,23 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useStore } from 'zustand'
-import { IconCheck, IconCopy, IconServer } from '@tabler/icons-react'
+import { IconServer } from '@tabler/icons-react'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useShell } from '@/composables/react/useShell'
+import { useSecondsLeft } from '@/composables/react/useSecondsLeft'
 import { useManagedModelExtension } from '@/lib/managed-provider-registry'
-import { formatPairingCode } from '@/lib/remote-device-status'
+import { CommandBox, DevicePairing, pairingTarget } from '../remote/DevicePairing'
 import { DeviceProblem } from '../remote/DeviceStatus'
 import type { ReactApplication } from '@/stores/react/application'
 import { cn } from '@/lib/utils'
 import { useRemoteDevicesState } from '@/composables/react/useSessionStates'
+import { startDeviceChat } from '@/stores/react/device-chats'
 import type { ServerSetup, ServerSetupNotice } from '@/stores/react/server-setup'
 import type { ReactShell } from '@/stores/react/shell'
 import { DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/Dialog'
 import { Button } from '../ui/Button'
 import { Notice } from '../ui/Notice'
+import { SegmentedControl } from '../ui/SegmentedControl'
 import { Spinner } from '../ui/Spinner'
 import { StepDot } from '../ui/StepDot'
 import { Switch } from '../ui/Switch'
@@ -38,7 +41,7 @@ export function AddServerContent({ app, shell }: { app: ReactApplication; shell:
         <DialogTitle>{t('sidebar.remoteDevices.server.title')}</DialogTitle>
         <DialogDescription>{t('sidebar.remoteDevices.server.description')}</DialogDescription>
       </DialogHeader>
-      {setup && <ServerSteps app={app} shell={shell} setup={setup} />}
+      {setup && <ServerSteps app={app} shell={shell} setup={setup} onDone={shell.sidebar.dismissDialog} />}
     </DialogContent>
   )
 }
@@ -49,27 +52,20 @@ export function AddServerContent({ app, shell }: { app: ReactApplication; shell:
  */
 export function ServerSetupPanel(props: {
   onSwitchToAccountDevices?: () => void
-  onDoneReveal?: (serverId: string) => void
+  onDone?: () => void
 }) {
   const manager = useApplication().serverSetup
   return manager ? <ActiveServerSetup manager={manager} {...props} /> : null
 }
 
-/** 在侧栏里展示刚添加的设备：回首页、展开侧栏并定位到它。 */
-function revealDevice(shell: ReactShell, serverId: string) {
-  shell.openHome()
-  if (!shell.layout.store.getState().open) shell.layout.setOpen(true)
-  shell.sidebar.revealDevice(serverId)
-}
-
 function ActiveServerSetup({
   manager,
   onSwitchToAccountDevices,
-  onDoneReveal,
+  onDone,
 }: {
   manager: NonNullable<ReactApplication['serverSetup']>
   onSwitchToAccountDevices?: () => void
-  onDoneReveal?: (serverId: string) => void
+  onDone?: () => void
 }) {
   const app = useApplication()
   const shell = useShell()
@@ -85,16 +81,15 @@ function ActiveServerSetup({
       setup={active}
       inline
       onAddListed={onSwitchToAccountDevices}
-      onDoneReveal={(serverId) => {
+      onDone={() => {
         manager.cancel()
-        if (onDoneReveal) onDoneReveal(serverId)
-        else revealDevice(shell, serverId)
+        onDone?.()
       }}
     />
   )
 }
 
-/** 步骤里的命令、确认与配对信息框。 */
+/** 步骤里的确认与连接状态信息框。 */
 const STEP_BOX = 'rounded-lg border bg-(--code-block-bg) px-4 py-3'
 
 function ServerSteps({
@@ -103,34 +98,21 @@ function ServerSteps({
   setup,
   inline = false,
   onAddListed,
-  onDoneReveal,
+  onDone,
 }: {
   app: ReactApplication
   shell: ReactShell
   setup: ServerSetup
   inline?: boolean
   onAddListed?: () => void
-  onDoneReveal?: (serverId: string) => void
+  /** 用户从完成页去对话时，先收掉承载这一轮的地方（对话框或页内面板）。 */
+  onDone: () => void
 }) {
   const { t } = useCoreMessages()
   const state = useStore(setup.store)
   const device = useRemoteDevicesState(app, (s) =>
     s.devices.find((candidate) => candidate.serverId === state.serverId)
   )
-  const [copied, setCopied] = useState<'idle' | 'copied' | 'failed'>('idle'),
-    timer = useRef<ReturnType<typeof setTimeout>>()
-  useEffect(() => () => clearTimeout(timer.current), [])
-  // 复制失败要说出来：否则用户以为复制好了，粘到服务器上的是剪贴板里原来的东西
-  const copy = async () => {
-    clearTimeout(timer.current)
-    try {
-      await app.content.copy(state.command)
-      setCopied('copied')
-      timer.current = setTimeout(() => setCopied('idle'), 1500)
-    } catch {
-      setCopied('failed')
-    }
-  }
   const failed = state.phase === 'failed'
   // 失败时照旧画出走到的那一步之前的进度，原因与出路画在步骤下面
   const phase = state.reached
@@ -151,16 +133,22 @@ function ServerSteps({
           )}
           {phase === 'command' && !failed && (
             <>
-              <div className={cn(STEP_BOX, 'flex items-center gap-2.5 py-2 pr-2')}>
-                <code className="min-w-0 flex-1 font-mono text-xs break-all text-foreground">{state.command}</code>
-                <Button variant="outline" size="sm" className="shrink-0" onClick={() => void copy()}>
-                  {copied === 'copied' ? <IconCheck /> : <IconCopy />}
-                  {t(copied === 'copied' ? 'common.copied' : 'common.copy')}
-                </Button>
-              </div>
-              <span role="status" className="sr-only">{copied === 'copied' ? t('common.copied') : ''}</span>
-              {copied === 'failed' && <Notice tone="danger" title={t('sidebar.remoteDevices.server.copyFailed')} />}
-              <p className="text-xs text-muted-foreground">{t('sidebar.remoteDevices.server.runHint')}</p>
+              <SegmentedControl
+                size="sm"
+                role="radiogroup"
+                className="self-start"
+                label={t('sidebar.remoteDevices.server.modeLabel')}
+                value={state.mode}
+                onValueChange={(mode) => setup.setMode(mode)}
+                options={[
+                  { value: 'install', label: t('sidebar.remoteDevices.server.modeInstall') },
+                  { value: 'installed', label: t('sidebar.remoteDevices.server.modeInstalled') }
+                ]}
+              />
+              <CommandBox command={state.command} />
+              <p className="text-xs text-muted-foreground">
+                {t(state.mode === 'install' ? 'sidebar.remoteDevices.server.runHint' : 'sidebar.remoteDevices.server.runHintInstalled')}
+              </p>
               {state.expiresAt !== null && <ExpiresIn at={state.expiresAt} />}
             </>
           )}
@@ -197,16 +185,15 @@ function ServerSteps({
               {t('sidebar.remoteDevices.server.waitingOnline', { device: name })}
             </p>
           )}
-          {phase === 'connecting' && !failed && (
+          {phase === 'connecting' && !failed && device?.status.kind === 'pairing' && (
+            <div role="status" className="flex flex-col gap-2">
+              <p className="text-xs text-muted-foreground">{t('sidebar.remoteDevices.server.pairHint')}</p>
+              <DevicePairing device={pairingTarget(device, device.name || name)} code={device.status.code} expiresAt={device.status.expiresAt} />
+            </div>
+          )}
+          {phase === 'connecting' && !failed && device?.status.kind !== 'pairing' && (
             <div role="status" className={cn(STEP_BOX, 'flex min-h-14 items-center gap-4')}>
-              {device?.status.kind === 'pairing' ? (
-                <>
-                  <span className="shrink-0 font-mono text-2xl font-semibold whitespace-nowrap tabular-nums tracking-widest text-foreground">
-                    {formatPairingCode(device.status.code)}
-                  </span>
-                  <span className="text-xs text-muted-foreground">{t('sidebar.remoteDevices.server.pairHint')}</span>
-                </>
-              ) : device ? (
+              {device ? (
                 <span className="text-xs text-muted-foreground">
                   <DeviceProblem app={app} shell={shell} device={device} name={device.name || name} />
                 </span>
@@ -224,18 +211,12 @@ function ServerSteps({
               title={t('sidebar.remoteDevices.server.doneTitle', { device: device?.name || name })}
               action={
                 <Button
-                  variant="outline"
                   onClick={() => {
-                    const serverId = state.serverId!
-                    if (onDoneReveal) {
-                      onDoneReveal(serverId)
-                      return
-                    }
-                    shell.sidebar.dismissDialog()
-                    revealDevice(shell, serverId)
+                    onDone()
+                    startDeviceChat(app, shell, state.serverId!)
                   }}
                 >
-                  {t('sidebar.remoteDevices.server.reveal')}
+                  {t('sidebar.remoteDevices.server.startChat', { device: device?.name || name })}
                 </Button>
               }
             >
@@ -347,12 +328,7 @@ function FailedNotice({
 /** 添加码还剩多久，每秒更新；最后一分钟用警示色。到点由流程按过期结束（stores/react/server-setup.ts）。 */
 function ExpiresIn({ at }: { at: number }) {
   const { t } = useCoreMessages()
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [])
-  const left = Math.max(0, Math.ceil((at - now) / 1000))
+  const left = useSecondsLeft(at)
   const time = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`
   // 倒计时不做 live region：每秒播报会打断读屏
   return <p className={`text-xs tabular-nums ${left <= 60 ? 'font-medium text-warning' : 'text-muted-foreground'}`} data-join-expires>{t('sidebar.remoteDevices.server.expiresIn', { time })}</p>
