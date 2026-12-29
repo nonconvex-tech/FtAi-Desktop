@@ -1137,6 +1137,7 @@ dependencies = [
  "base64 0.22.1",
  "clap",
  "crossterm",
+ "ftai-atomic-write",
  "futures",
  "libc",
  "parking_lot",
