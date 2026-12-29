@@ -93,14 +93,15 @@ export function MainWindowTitlebar({ shell, children, style }: { shell: ReactShe
 }
 
 /**
- * 没有主界面顶栏的整页（判断登录态、登录流程、运行失败）。窗口里只有这一页，整页都能拖窗：
- * 页面里的控件、滚动列表与要能选中的文字各自退出拖窗，顶部留一条窄标题栏的高度放可选的返回。
+ * 没有主界面顶栏的整页（判断登录态、登录流程、运行失败）。只有顶部这条窄标题栏能拖窗，左边放可选的返回，右边放可选的入口
+ * （让开非 macOS 的窗口控制）。
  */
-export function WindowPage({ back, children, ...props }: ComponentPropsWithoutRef<'main'> & { back?: () => void }) {
+export function WindowPage({ back, action, children, ...props }: ComponentPropsWithoutRef<'main'> & { back?: () => void; action?: ReactNode }) {
   const { t } = useCoreMessages()
-  return <main {...props} className="window-drag-region flex h-screen flex-col bg-background text-foreground">
-    <header className="relative z-20 shrink-0" style={{ height: WINDOW_TITLEBAR_HEIGHT }}>
+  return <main {...props} className="flex h-screen select-none flex-col bg-background text-foreground">
+    <header className="window-drag-region relative z-20 shrink-0" style={{ height: WINDOW_TITLEBAR_HEIGHT }}>
       {back && <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon-xs" className="window-no-drag absolute" style={{ left: WINDOW_TITLEBAR_BUTTON_LEFT, top: WINDOW_TITLEBAR_BUTTON_TOP }} aria-label={t('common.back')} onClick={back}><IconArrowLeft /></Button></TooltipTrigger><TooltipContent side="bottom">{t('common.back')}</TooltipContent></Tooltip>}
+      {action && <div className="window-no-drag absolute right-[calc(var(--window-controls-width)+8px)] flex" style={{ top: WINDOW_TITLEBAR_BUTTON_TOP }}>{action}</div>}
       {!isMac && <WindowControlsInset />}
     </header>
     {children}

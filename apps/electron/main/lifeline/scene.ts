@@ -16,7 +16,7 @@ export interface LifelineSituation {
   hung: boolean;
   /** 页面说它能接应用菜单的「检查更新」：主界面在用，更新插件也在。 */
   takesUpdates: boolean;
-  /** 用户打开了「更新与诊断」。 */
+  /** 用户打开了「更新与反馈」。 */
   tools: boolean;
   /** 用户在写反馈。 */
   feedback: boolean;
@@ -52,7 +52,7 @@ export function sceneOf({ host, page, slow, unresponsive, tools, feedback, safeM
       return { kind: "engineFailed", detail: host.detail };
     default:
   }
-  // 用户自己打开的那一页不被下面这些顶掉：每一页下面都有更新与诊断，这里只差说明
+  // 用户自己打开的那一页不被下面这些顶掉：每一页下面都有更新、反馈与诊断，这里只差说明
   if (tools) return { kind: "tools" };
   if (page.kind === "crashed") return { kind: "pageCrashed" };
   // 界面还没起来过的，是启动没成功又在重试，照「正在启动」说

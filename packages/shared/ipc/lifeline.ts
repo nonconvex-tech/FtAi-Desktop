@@ -28,7 +28,7 @@ export type LifelineScene =
   | { kind: "pageCrashed" }
   /** 工作区没有响应：盖在它上面问用户，不替用户切走。 */
   | { kind: "unresponsive" }
-  /** 用户从菜单打开的「更新与诊断」。 */
+  /** 用户从菜单打开的「更新与反馈」。 */
   | { kind: "tools" }
   /** 用户在写反馈，盖过上面所有的。 */
   | { kind: "feedback" };

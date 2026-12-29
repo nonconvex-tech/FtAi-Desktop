@@ -120,7 +120,7 @@ interface NavItem { key: string; tipAnchor: string; order: number; label: string
 export function RuntimeFailure() {
   const { t } = useCoreMessages()
   return <WindowPage data-ftai-renderer="react" data-runtime-phase="failed">
-    <div className="flex min-h-0 flex-1 items-center justify-center p-6"><div role="alert" className="window-no-drag flex max-w-lg select-text flex-col gap-2 text-center"><p className="text-sm font-medium">{t('shell.startupFailed')}</p><p className="text-xs text-muted-foreground">{t('shell.startupFailedDescription')}</p></div></div>
+    <div className="flex min-h-0 flex-1 items-center justify-center p-6"><div role="alert" className="flex max-w-lg select-text flex-col gap-2 text-center"><p className="text-sm font-medium">{t('shell.startupFailed')}</p><p className="text-xs text-muted-foreground">{t('shell.startupFailedDescription')}</p></div></div>
   </WindowPage>
 }
 

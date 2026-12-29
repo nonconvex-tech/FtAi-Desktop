@@ -4,6 +4,9 @@
  * 照常可用时由应用内的更新弹窗接，不盖住工作区；接不了时打开这一页。
  *
  * 工作区没有响应时只在它上面问用户，不替用户切走：可能还有没保存的内容。
+ *
+ * 盖在上面挡不住下面的拖窗区：窗口判断一处是不是在拖动自己时，每个页面声明的都算数，页面崩溃了也还算（Electron 的
+ * NativeWindow::NonClientHitTest），那里的按钮就点不了。所以会垫在下面的页面（启动画面、登录流程）只让顶部一条能拖窗。
  */
 import { join } from "node:path";
 import { app, nativeTheme, WebContentsView, type BrowserWindow, type Rectangle } from "electron";
@@ -102,9 +105,10 @@ export class Lifeline {
     return workspaceTakesUpdates(this.situation);
   }
 
-  /** 打开「更新与诊断」；已经因为别的原因显示着时不用动，每一页都有这两项。 */
+  /** 打开「更新与反馈」；已经因为别的原因显示着时不用动，每一页都有这两项。 */
   open(): void {
-    if (this.scene === null || this.scene.kind === "unresponsive") this.update({ tools: true });
+    // 这一页自己崩溃过时没有东西显示着，重新打开一份
+    if (!this.view || this.scene === null || this.scene.kind === "unresponsive") this.update({ tools: true });
   }
 
   /** 让用户再看一次安全模式的说明。 */

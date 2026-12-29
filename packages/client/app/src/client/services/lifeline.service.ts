@@ -3,9 +3,9 @@ import { menuIpc } from "@shared/ipc/menu";
 import { updaterIpc } from "@shared/ipc/updater";
 import { call, subscribe, type UnlistenFn } from "@/lib/ipc";
 
-/** 主进程自己的「更新与诊断」与安全模式的说明：界面只负责打开，内容由主进程的生命线页显示。 */
+/** 主进程自己的「更新与反馈」与安全模式的说明：界面只负责打开，内容由主进程的生命线页显示。 */
 export const lifelineService = {
-  /** 同原生菜单的「检查更新」：由主进程决定交回应用内的更新弹窗，还是打开它自己的「更新与诊断」。 */
+  /** 同原生菜单的「检查更新」：由主进程决定交回应用内的更新弹窗，还是打开它自己的「更新与反馈」。 */
   checkForUpdates(): Promise<void> {
     return call(menuIpc.checkForUpdates);
   },

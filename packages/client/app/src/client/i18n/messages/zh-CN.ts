@@ -356,6 +356,7 @@ const zhCN = {
   onboarding: {
     title: "FtAi Desktop",
     getStarted: "登录并开始",
+    support: "更新与反馈",
     continueWithoutSignIn: "暂不登录，使用自定义模型",
     continueWithCustomModels: "继续使用自定义模型",
     continueWithOwnModels: "继续使用自己的模型",
