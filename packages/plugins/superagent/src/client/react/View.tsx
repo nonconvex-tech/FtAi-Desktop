@@ -54,11 +54,17 @@ function OpeningCard({ ticket, setup, steps, messages }: { ticket: TicketView; s
   const from = origin ? { label: sourceLabel(origin.source, setup, m), at: origin.at } : ticket.byUser ? { label: t('ticket.byUser'), at: ticket.createdAt } : null
   const meta = from ? [from.label, d(from.at, { dateStyle: 'short', timeStyle: 'short' })].join(' · ') : ''
   const plan = steps ? ticket.steps ?? [] : []
+  // 没开工就被助理收起的：写明原因，用户据此决定要不要照样执行
+  const reason = steps && ticket.status === 'dropped' ? ticket.done?.join('\n') : undefined
   return <div className="rounded-xl border border-border px-4 py-3">
     {ticket.judgment && <p className="whitespace-pre-wrap break-words text-chat">{ticket.judgment}</p>}
     {plan.length > 0 && <div className="mt-3">
       <p className="text-xs font-medium text-muted-foreground">{t('ticket.steps')}</p>
       <ol className="mt-1 list-decimal space-y-0.5 ps-5 text-chat">{plan.map(step => <li key={step}>{step}</li>)}</ol>
+    </div>}
+    {reason && <div className="mt-3">
+      <p className="text-xs font-medium text-muted-foreground">{t('ticket.droppedReason')}</p>
+      <p className="mt-1 whitespace-pre-wrap break-words text-chat">{reason}</p>
     </div>}
     {meta && <p className="mt-2 text-xs text-tertiary">{meta}</p>}
   </div>

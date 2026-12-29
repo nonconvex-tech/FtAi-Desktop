@@ -4,6 +4,7 @@ import type { SessionEvent, ToolExecution, UserContent } from '@ftai/plugin-sdk/
 import type { MainChat } from '../src/chat.ts'
 import { Desk, findMessages } from '../src/desk.ts'
 import { Executor } from '../src/executor.ts'
+import { newsInput } from '../src/prompts.ts'
 import { applyRoute } from '../src/routing.ts'
 import { DEFAULT_SETTINGS } from '../src/settings.ts'
 import { patchState, state } from '../src/store.ts'
@@ -63,6 +64,15 @@ describe('在主对话里交代任务', () => {
 })
 
 describe('在主对话里管理工单', () => {
+  it('没开工就收起的再执行：开工说明带上收起的原因，不留作处理结果', async () => {
+    const { executor, sent, get, seed } = setup()
+    await seed(ticket('a', { status: 'dropped', sessionId: null, byUser: true, done: ['d8017be5 已经做了'] }))
+    await executor.accept('a')
+    await expect.poll(() => get('a').status).toBe('blocked')
+    expect(JSON.stringify(sent[0]!.content)).toContain('as not needed: d8017be5 已经做了')
+    expect(get('a').done).toBeNull()
+  })
+
   it('助理自己挑的头一次一律拒绝，用户下一轮回应后才动', async () => {
     const { desk, get, seed } = setup()
     await seed(ticket('a'))
@@ -137,6 +147,11 @@ describe('结果要不要告诉用户', () => {
 })
 
 describe('在主对话里说进展', () => {
+  it('没开工就收起的说明不是自己做的；开过工的照常说结果', () => {
+    const text = (sessionId: string | null) => newsInput(ticket('a', { status: 'dropped', sessionId }), [], null)
+    expect([null, 's'].map(id => text(id).includes('never that you did it'))).toEqual([true, false])
+  })
+
   const run = async (results: string[], during: (store: ReturnType<typeof setup>) => Promise<unknown> | void = () => {}) => {
     const all = setup(), asked: string[] = []
     await all.seed(ticket('a', { news: { at: 1 } }), ticket('b'), ticket('c', { news: { at: 2 } }), ticket('d', { status: 'running', news: { at: 1 } }))

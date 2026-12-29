@@ -84,6 +84,7 @@ export default {
     recommended: 'Recommended',
     optionsLabel: 'Reply options',
     accept: 'Run',
+    droppedReason: 'Why no action is needed',
     pauseHint: 'All sources are off. Turn on any source to continue.',
     dismiss: 'Ignore',
     byUser: 'Created manually',

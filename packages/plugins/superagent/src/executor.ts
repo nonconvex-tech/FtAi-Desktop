@@ -320,16 +320,18 @@ export class Executor {
     }
     // 建会话或切目录期间暂停：保留队列与待交付消息，再开启时复用已经建好的会话。
     if (this.disposed || !this.allowed(id) || !this.wanted(id)) return
-    const before = ticket.status
+    const before = ticket.status, { done } = ticket
     // 准备期间用户可能又在主对话里补充了几句：与改状态在同一次写里取走，之后再说的直接进会话，不会漏也不会重
     let request: UserContent[] = []
     ticket = await this.update(id, current => {
       if (!this.wanted(id)) return {}
       request = current.request ?? []
-      return { status: 'running', activeAt: Date.now(), awaitingBrief: false, inbox: current.inbox.filter(item => !delivered.includes(item)), ...current.request ? { request: [] } : {} }
+      return { status: 'running', activeAt: Date.now(), awaitingBrief: false, inbox: current.inbox.filter(item => !delivered.includes(item)),
+        // 收起的原因已经写进开工说明，不留着当这一轮的处理结果
+        ...before === 'queued' ? { done: null } : {}, ...current.request ? { request: [] } : {} }
     })
     if (ticket.status !== 'running') return
-    const putBack = () => this.update(id, current => current.status === 'running' ? { status: before, awaitingBrief: before === 'queued', inbox: [...delivered, ...current.inbox], ...request.length ? { request: [...request, ...current.request ?? []] } : {} } : {})
+    const putBack = () => this.update(id, current => current.status === 'running' ? { status: before, awaitingBrief: before === 'queued', done, inbox: [...delivered, ...current.inbox], ...request.length ? { request: [...request, ...current.request ?? []] } : {} } : {})
     if (this.disposed || !this.allowed(id)) {
       await putBack()
       return

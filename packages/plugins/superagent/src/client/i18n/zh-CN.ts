@@ -84,6 +84,7 @@ export default {
     recommended: '推荐',
     optionsLabel: '回复选项',
     accept: '执行',
+    droppedReason: '无需处理的原因',
     pauseHint: '所有来源均已关闭，开启任一来源以继续。',
     dismiss: '忽略',
     byUser: '手动创建',

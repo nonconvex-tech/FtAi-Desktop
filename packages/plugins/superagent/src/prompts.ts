@@ -215,6 +215,9 @@ export function ticketBrief(ticket: Ticket, triggers: Trigger[], { userBranch, w
     '',
     `${ticket.byUser ? 'What you told the user you would do' : 'Assessment'}: ${ticket.judgment}`,
     ...ticket.steps?.length ? ['Planned steps:', ...ticket.steps.map(step => `- ${step}`)] : [],
+    // 还没开工就有结果的，只有自己收起过的提议（`retire`）
+    ...ticket.done?.length ? ['', `You had closed this ticket before starting it, as not needed: ${ticket.done.join('; ')}`,
+      'The user asked for it anyway. First check that reason yourself (a commit it names may be on another local branch or in a submodule), then do only what is still missing. When nothing is missing, change nothing and say what already covers it.'] : [],
     '',
     ...setup,
     ...siblingLines(siblings),
@@ -259,6 +262,8 @@ export function newsInput(ticket: Ticket, lines: readonly { at: number; who: 'yo
     : ticket.status === 'waiting' ? 'You need an answer from the user to go on. Ask the one question, with just enough context to answer it.'
     : ticket.status === 'blocked' ? 'You are stuck or were interrupted. Say on what, and what would help, if anything.'
     : ticket.status === 'ready' ? 'You have a result for the user. Say what it is, and what is left for them to decide, if anything.'
+    // 没开过会话就收起的提议（`retire`）：不说明的话，模型会把别人做的说成自己做完的
+    : ticket.status === 'dropped' && !ticket.sessionId ? 'You offered to do this, and before you started it turned out not to need doing. Say first what you found that settles it (under "results so far"), then that you closed the matter without doing anything. A commit listed there was already in the user\'s repository: say the repository already has it, never that you did it, and do not guess who did.'
     : 'The matter is settled. Say how it turned out.'
   return [
     '## Tell the user about one matter',
