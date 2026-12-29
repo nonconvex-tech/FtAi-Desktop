@@ -110,10 +110,11 @@ export function WindowPage({ back, action, children, ...props }: ComponentPropsW
 
 /**
  * 顶部右上角「更新与反馈」的位置，让开非 macOS 的窗口控制。没有内容时也留着：主进程的生命线页盖上来时，它的入口就在同一处，而下面
- * 页面的拖窗区照样算数（见 apps/electron/main/lifeline/lifeline.ts），这一块不退出拖窗，那个入口就点不了。
+ * 页面的拖窗区照样算数（见 apps/electron/main/lifeline/lifeline.ts），这一块不退出拖窗，那个入口就点不了。竖直方向与窗口按钮对齐：
+ * macOS 是红绿灯，其余平台是自绘的那一排。
  */
 function CornerEntry({ children }: { children?: ReactNode }) {
-  return <div className="window-no-drag pointer-events-none absolute top-2 right-[calc(var(--window-controls-width)+8px)] flex h-6 w-38 justify-end *:pointer-events-auto">{children}</div>
+  return <div className={`window-no-drag pointer-events-none absolute ${isMac ? 'top-2' : 'top-[calc((var(--window-controls-height)-1.5rem)/2)]'} right-[calc(var(--window-controls-width)+8px)] flex h-6 w-38 justify-end *:pointer-events-auto`}>{children}</div>
 }
 
 /** 为窗口控制让位：非 macOS 的窗口控制是门户到 body 的浮层，no-drag 只能在拖窗区域的后代里挖洞，兄弟浮层穿不透命中测试。 */

@@ -24,9 +24,14 @@ export interface LifelineSituation {
   safeModeSeen: boolean;
 }
 
-/** 另一份安装怎么称呼：应用包或安装目录，不带里面那个可执行文件的位置；命令行的就是它自己。 */
+/**
+ * 另一份安装怎么称呼：应用包或安装目录，不带里面那个可执行文件的位置；命令行的就是它自己。
+ *
+ * Windows 上登记的是带 `\\?\` 的扩展写法，只在显示时换回平常的（网络位置的 `\\?\UNC\` 换回 `\\`）：登记里的写法各版本之间要一致，
+ * 宿主据此认出同一份安装。
+ */
 export function installationOf(executable: string, version: string | null): string {
-  const location = executable.replace(/[\\/](Contents[\\/]Resources|resources)[\\/]binaries[\\/][^\\/]+$/, "");
+  const location = executable.replace(/^\\\\\?\\(UNC\\)?/i, (_prefix, network?: string) => (network ? "\\\\" : "")).replace(/[\\/](Contents[\\/]Resources|resources)[\\/]binaries[\\/][^\\/]+$/, "");
   return version === null ? location : `${location} (${version})`;
 }
 

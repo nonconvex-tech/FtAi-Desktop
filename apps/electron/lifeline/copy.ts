@@ -31,6 +31,8 @@ export interface LifelineCopy {
   startSafely: string;
   detail: string;
   minimize: string;
+  maximize: string;
+  restore: string;
   close: string;
   update: {
     label: string;
@@ -99,6 +101,8 @@ export const COPY: Record<"zh-CN" | "en-US", LifelineCopy> = {
     startSafely: "以安全模式重启",
     detail: "技术细节",
     minimize: "最小化",
+    maximize: "最大化",
+    restore: "还原",
     close: "关闭",
     update: {
       label: "软件更新",
@@ -184,6 +188,8 @@ export const COPY: Record<"zh-CN" | "en-US", LifelineCopy> = {
     startSafely: "Restart in safe mode",
     detail: "Technical details",
     minimize: "Minimize",
+    maximize: "Maximize",
+    restore: "Restore",
     close: "Close",
     update: {
       label: "Software update",

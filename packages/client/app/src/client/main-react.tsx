@@ -214,9 +214,11 @@ export function createAppRenderer(platform: FeaturePlatform) {
       return {
         content: <ApplicationProvider application={application}>
             <CoreMessagesProvider messages={application.foundation.messages}>
-              <ReactErrorBoundary onError={error => application.fail(error)} fallback={<RuntimeFailure />}>
-                <TooltipProvider><AccountGate><AppShell application={application} features={features} shell={shell} /></AccountGate></TooltipProvider>
-              </ReactErrorBoundary>
+              <TooltipProvider>
+                <ReactErrorBoundary onError={error => application.fail(error)} fallback={<RuntimeFailure shell={shell} />}>
+                  <AccountGate><AppShell application={application} features={features} shell={shell} /></AccountGate>
+                </ReactErrorBoundary>
+              </TooltipProvider>
             </CoreMessagesProvider>
           </ApplicationProvider>,
         dispose: () => lifetime.dispose(),

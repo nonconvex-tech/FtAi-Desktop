@@ -187,20 +187,35 @@ function corner(state: LifelineState, copy: LifelineCopy, entry = false): HTMLEl
     "div",
     "corner",
     entry && actionButton({ label: copy.openTools, action: "openTools" }),
-    state.platform !== "darwin" && windowControls(copy),
+    state.platform !== "darwin" && windowControls(state.maximized, copy),
   );
 }
 
-/** Windows、Linux 上窗口没有系统标题栏，平时由应用的界面画这两个按钮。 */
-function windowControls(copy: LifelineCopy): HTMLElement {
-  const control = (label: string, action: LifelineAction, path: string): HTMLElement => {
+/** 图标的线条同应用里用的 Tabler：减号、方框、叠起的方框与叉。 */
+const CONTROL_ICONS = {
+  minimize: "M5 12l14 0",
+  maximize: "M3 5a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14",
+  restore: "M8 10a2 2 0 0 1 2 -2h9a2 2 0 0 1 2 2v9a2 2 0 0 1 -2 2h-9a2 2 0 0 1 -2 -2l0 -9 M16 8v-3a2 2 0 0 0 -2 -2h-9a2 2 0 0 0 -2 2v9a2 2 0 0 0 2 2h3",
+  close: "M18 6l-12 12M6 6l12 12",
+} as const;
+
+/** Windows、Linux 上窗口没有系统标题栏，平时由应用的界面画这一排按钮。 */
+function windowControls(maximized: boolean, copy: LifelineCopy): HTMLElement {
+  const control = (icon: keyof typeof CONTROL_ICONS, action: LifelineAction, size: number): HTMLElement => {
     const node = actionButton({ label: "", action });
-    node.setAttribute("aria-label", label);
-    node.title = label;
-    node.innerHTML = `<svg width="10" height="10" viewBox="0 0 10 10" stroke="currentColor" fill="none"><path d="${path}"/></svg>`;
+    node.classList.add(icon);
+    node.setAttribute("aria-label", copy[icon]);
+    node.title = copy[icon];
+    node.innerHTML = `<svg width="${String(size)}" height="${String(size)}" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="${CONTROL_ICONS[icon]}"/></svg>`;
     return node;
   };
-  return el("div", "window-controls", control(copy.minimize, "minimizeWindow", "M0 5.5h10"), control(copy.close, "closeWindow", "M0 0l10 10M10 0L0 10"));
+  return el(
+    "div",
+    "window-controls",
+    control("minimize", "minimizeWindow", 16),
+    control(maximized ? "restore" : "maximize", "toggleMaximizeWindow", 14),
+    control("close", "closeWindow", 16),
+  );
 }
 
 lifeline.onChange(render);
