@@ -223,6 +223,19 @@ async fn a_chosen_default_model_is_kept() {
         prefs.default_model(),
         Some(json!({ "provider": "ftai", "model": "deepseek/v4" }))
     );
+
+    // 之后不再指定默认模型，旧版的也不补进来
+    prefs
+        .profile
+        .edit(row, package, |_| Ok(Some(json!({}))))
+        .await
+        .unwrap();
+    let round = run_round(&[prefs.step(None)], &prefs.ledger).await;
+    assert_eq!(
+        round.outcomes(),
+        [json!(["default-model", { "status": "skipped", "reason": "default-model-set" }])]
+    );
+    assert_eq!(prefs.default_model(), Some(json!({})));
 }
 
 #[tokio::test]

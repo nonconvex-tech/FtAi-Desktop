@@ -6,6 +6,7 @@
 //! - `[[skills.config]]` → 关掉的 Skill：按旧版的规则依次应用（后写的同一选择器覆盖先写的；按名字的展开成所有同名的 Skill），
 //!   旧路径换成新版的 id（内置的 `builtin:<名字>`，能力包里的 `pack:<能力包 id>/<目录>`）。
 //! - `[mcp_servers.<名字>]` → 添加 MCP 服务器，新版不认的字段去掉；明文令牌、远程环境变量的不导入。
+//!   新版里已有同名的另一个服务器时就此了结，用户之后删掉它也不补进来。
 //!
 //! 能力包与 Skill 各只有一个单元：新版装的能力包与 Skill 同样放在 `$FTAI_HOME` 下，旧配置里自然没有它们那一节，按一次次重算的
 //! 话会把用户后来在新版里装的关掉。做完一次就以新版为准。MCP 服务器按名字各一个单元。
@@ -173,6 +174,9 @@ fn valid_server_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
 }
 
+/// 新版里已有同名的另一个服务器。
+const MCP_SERVER_SET: &str = "mcp-server-exists";
+
 async fn add_mcp_server(
     target: &ConfigTarget,
     name: &str,
@@ -220,7 +224,7 @@ async fn add_mcp_server(
         return Ok(if same {
             UnitOutcome::done()
         } else {
-            UnitOutcome::skipped("mcp-server-exists")
+            UnitOutcome::skipped(MCP_SERVER_SET)
         });
     }
     match target.mcp.add(name, &Value::Object(config)).await {
@@ -389,6 +393,7 @@ pub fn config_steps(legacy: Arc<LegacyFiles>, target: ConfigTarget) -> Vec<Impor
                     ImportUnit::new(name.clone(), move |_| async move {
                         add_mcp_server(&target, &name, &server).await
                     })
+                    .with_final_skip(MCP_SERVER_SET)
                 })
                 .collect()
         }),
