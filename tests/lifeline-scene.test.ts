@@ -8,6 +8,7 @@ const running: LifelineSituation = {
   slow: false,
   unresponsive: false,
   tools: false,
+  feedback: false,
   safeModeSeen: false,
 };
 const kind = (change: Partial<LifelineSituation>) => sceneOf({ ...running, ...change })?.kind ?? null;
@@ -32,6 +33,13 @@ describe("生命线页", () => {
     expect(kind({ host: { kind: "occupied", executable: "/a", version: null } })).toBe("occupied");
     expect(kind({ host: { kind: "busy", detail: "" } })).toBe("busy");
     expect(kind({ host: { kind: "outdated" } })).toBe("outdated");
+  });
+
+  it("写到一半的反馈不被顶掉，应用恢复了也不收起", () => {
+    expect(kind({ feedback: true })).toBe("feedback");
+    expect(kind({ feedback: true, tools: true })).toBe("feedback");
+    expect(kind({ feedback: true, host: { kind: "failed", detail: "" } })).toBe("feedback");
+    expect(kind({ feedback: true, page: { kind: "crashed" } })).toBe("feedback");
   });
 
   it("界面崩溃时切过来；没有响应时只问，恢复了就收起", () => {

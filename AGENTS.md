@@ -28,7 +28,7 @@
 ### 主进程职责
 
 - `apps/electron/` 的主进程和 preload 负责系统能力，包括窗口、托盘、菜单、更新、内置浏览器、Chrome 扩展宿主、MCP App 沙箱、自定义协议与页面入口、打开方式、日志、通知、偏好、对话框、剪贴板和连接宿主。
-- 终端、Git、文件读写、数据源、反馈与报告、登录、模型目录等业务归 Rust 宿主。新能力写成插件，同一能力只保留一个实现。主进程不引用宿主或插件代码。只有 `MAIN_SYSTEM_PROCESS_IO` 允许的模块可起子进程或开网络连接。
+- 终端、Git、文件读写、数据源、反馈与报告、登录、模型目录等业务归 Rust 宿主。新能力写成插件，同一能力只保留一个实现。唯一例外是生命线页的免登录反馈（`main/lifeline/feedback.ts`）：宿主起不来、登录不了时也要能用。主进程不引用宿主或插件代码。只有 `MAIN_SYSTEM_PROCESS_IO` 允许的模块可起子进程或开网络连接。
 - `apps/electron/` 与 `packages/client/app/src/client/` 互不 import。共用契约与纯逻辑放 `packages/shared/`（`@shared`），禁止依赖 Electron、React/ReactDOM、Zustand、`node:*` 或 `import.meta.env`。需要渲染侧模型时只定义主进程读取字段的结构类型。
 
 ### IPC 与宿主协议

@@ -2,6 +2,8 @@
  * 生命线页的文案。这时应用的界面与它的国际化都可能不在，所以自带一份，不用应用的消息表。
  * 只写确定的事实与此刻能做的事：不猜原因，不让用户去用系统工具。
  */
+import type { LifelineFeedbackFailure } from "@shared/ipc/lifeline";
+
 export interface LifelineCopy {
   starting: { title: string; body: string };
   waiting: { title: string; body: string };
@@ -43,6 +45,24 @@ export interface LifelineCopy {
     install: string;
   };
   diagnostics: { label: string; body: string; exporting: string; export: string };
+  feedback: {
+    title: string;
+    body: string;
+    open: string;
+    content: string;
+    placeholder: string;
+    email: string;
+    diagnostics: string;
+    preview: string;
+    included: string;
+    send: string;
+    sending: string;
+    cancel: string;
+    save: string;
+    sent: string;
+    reference: (reference: string) => string;
+    failures: Record<Exclude<LifelineFeedbackFailure["reason"], "tooMany">, string> & { tooMany: (wait: string) => string };
+  };
 }
 
 export const COPY: Record<"zh-CN" | "en-US", LifelineCopy> = {
@@ -55,7 +75,7 @@ export const COPY: Record<"zh-CN" | "en-US", LifelineCopy> = {
       body: (installation) => `${installation} 正在运行。改用现在打开的这一份，那一份会在进行中的对话结束后退出。`,
     },
     restarting: { title: "后台服务意外退出", body: "正在重新启动，已完成的对话不受影响。" },
-    engineFailed: { title: "后台服务无法启动", body: "多次尝试都没有成功。可以检查新版本，或导出诊断日志发给我们。" },
+    engineFailed: { title: "后台服务无法启动", body: "多次尝试都没有成功。可以检查新版本，或把问题反馈给我们。" },
     outdated: { title: "FtAi 已换成另一个版本", body: "重新打开后继续使用。" },
     safeMode: { title: "已用安全模式启动", body: "FtAi 连续两次没能正常启动，这次只启用了基本功能。对话和设置都在。以下功能暂时停用：" },
     pageFailed: { title: "界面加载失败", body: "后台服务仍在运行，进行中的对话不受影响。" },
@@ -95,6 +115,31 @@ export const COPY: Record<"zh-CN" | "en-US", LifelineCopy> = {
       exporting: "正在导出…",
       export: "导出",
     },
+    feedback: {
+      title: "问题反馈",
+      body: "把遇到的问题发给我们，不需要登录。",
+      open: "写反馈",
+      content: "遇到了什么问题",
+      placeholder: "当时在做什么，出现了什么现象",
+      email: "联系邮箱（选填）",
+      diagnostics: "附上最近三天的诊断日志",
+      preview: "查看内容",
+      included: "应用版本、系统和当前状态会一起发送，不包含对话。",
+      send: "发送",
+      sending: "正在发送…",
+      cancel: "取消",
+      save: "存成文件",
+      sent: "反馈已发出",
+      reference: (reference) => `反馈编号 ${reference}。`,
+      failures: {
+        offline: "没有连上服务器，反馈没有发出。可以重试，或先存成文件。",
+        failed: "没能确认反馈已经发出。可以重试，或先存成文件。",
+        closed: "目前不接收未登录的反馈。可以先存成文件。",
+        content: "这段内容没有通过检查，修改后可以再发。",
+        email: "联系邮箱的格式不正确。",
+        tooMany: (wait) => `发送次数已到上限，${wait}后可以再发，或先存成文件。`,
+      },
+    },
   },
   "en-US": {
     starting: { title: "Starting", body: "This is taking longer than usual." },
@@ -105,7 +150,7 @@ export const COPY: Record<"zh-CN" | "en-US", LifelineCopy> = {
       body: (installation) => `${installation} is running. If you switch to the copy you just opened, the other one exits once its running conversations finish.`,
     },
     restarting: { title: "The background service stopped unexpectedly", body: "It is restarting. Finished conversations are not affected." },
-    engineFailed: { title: "The background service could not start", body: "Several attempts failed. Check for a new version, or export the diagnostic logs and send them to us." },
+    engineFailed: { title: "The background service could not start", body: "Several attempts failed. Check for a new version, or send us feedback about the problem." },
     outdated: { title: "FtAi was replaced with another version", body: "Reopen it to continue." },
     safeMode: { title: "Started in safe mode", body: "FtAi failed to start twice in a row, so only the basics are on this time. Your conversations and settings are intact. These features are off for now:" },
     pageFailed: { title: "The interface failed to load", body: "The background service is still running. Conversations in progress are not affected." },
@@ -144,6 +189,31 @@ export const COPY: Record<"zh-CN" | "en-US", LifelineCopy> = {
       body: "Logs from the last three days, saved to a file. Nothing is sent automatically.",
       exporting: "Exporting…",
       export: "Export",
+    },
+    feedback: {
+      title: "Feedback",
+      body: "Tell us about a problem. No sign-in needed.",
+      open: "Write feedback",
+      content: "What went wrong",
+      placeholder: "What you were doing and what happened",
+      email: "Contact email (optional)",
+      diagnostics: "Attach diagnostic logs from the last three days",
+      preview: "View contents",
+      included: "The app version, system and current status are sent along. Conversations are not.",
+      send: "Send",
+      sending: "Sending…",
+      cancel: "Cancel",
+      save: "Save to a file",
+      sent: "Feedback sent",
+      reference: (reference) => `Feedback number ${reference}.`,
+      failures: {
+        offline: "The server could not be reached, so the feedback was not sent. Retry, or save it to a file.",
+        failed: "We could not confirm that the feedback was sent. Retry, or save it to a file.",
+        closed: "Feedback without signing in is not accepted right now. You can save it to a file.",
+        content: "This text did not pass our checks. Edit it and send it again.",
+        email: "The contact email is not a valid address.",
+        tooMany: (wait) => `The sending limit has been reached. Try again in ${wait}, or save it to a file.`,
+      },
     },
   },
 };

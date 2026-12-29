@@ -13,6 +13,8 @@ export interface LifelineSituation {
   unresponsive: boolean;
   /** 用户打开了「更新与诊断」。 */
   tools: boolean;
+  /** 用户在写反馈。 */
+  feedback: boolean;
   /** 用户看过安全模式的说明了。 */
   safeModeSeen: boolean;
 }
@@ -24,7 +26,9 @@ export function installationOf(executable: string, version: string | null): stri
 }
 
 /** 该显示哪一种；不用显示时为 null。 */
-export function sceneOf({ host, page, slow, unresponsive, tools, safeModeSeen }: LifelineSituation): LifelineScene | null {
+export function sceneOf({ host, page, slow, unresponsive, tools, feedback, safeModeSeen }: LifelineSituation): LifelineScene | null {
+  // 写到一半的反馈不被任何状况顶掉，包括应用自己恢复了
+  if (feedback) return { kind: "feedback" };
   switch (host.kind) {
     case "waiting":
     case "outdated":
