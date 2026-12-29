@@ -6,7 +6,8 @@
  * 工作区没有响应时只在它上面问用户，不替用户切走：可能还有没保存的内容。
  *
  * 盖在上面挡不住下面的拖窗区：窗口判断一处是不是在拖动自己时，每个页面声明的都算数，页面崩溃了也还算（Electron 的
- * NativeWindow::NonClientHitTest），那里的按钮就点不了。所以会垫在下面的页面（启动画面、登录流程）只让顶部一条能拖窗。
+ * NativeWindow::NonClientHitTest），那里的按钮就点不了。所以会垫在下面的页面只让顶部一条能拖窗，并在这一页右上角
+ * 入口的位置留空：启动画面见 host/entry-page.ts，其余见 client-app 的 WindowTitlebar.tsx。
  */
 import { join } from "node:path";
 import { app, nativeTheme, WebContentsView, type BrowserWindow, type Rectangle } from "electron";
@@ -28,6 +29,8 @@ import { sceneOf, workspaceTakesUpdates, type LifelineSituation, type PageStatus
 /** 启动（或中途崩溃后的重启）多久还没好就出来说明；平时启动不到一秒，不闪这一页。 */
 const SLOW_START_MS = 8_000;
 const SLOW_RESTART_MS = 3_000;
+/** 更新正在进行，或只差重启。 */
+const UPDATE_UNDER_WAY: ReadonlySet<LifelineUpdate["state"]> = new Set(["checking", "downloading", "ready", "installing"]);
 
 export interface LifelineOptions {
   getWindow: () => BrowserWindow | null;
@@ -105,10 +108,10 @@ export class Lifeline {
     return workspaceTakesUpdates(this.situation);
   }
 
-  /** 打开「更新与反馈」；已经因为别的原因显示着时不用动，每一页都有这两项。 */
-  open(): void {
-    // 这一页自己崩溃过时没有东西显示着，重新打开一份
-    if (!this.view || this.scene === null || this.scene.kind === "unresponsive") this.update({ tools: true });
+  /** 打开「更新与反馈」并检查更新；已经在下载或下载好了时不再查，免得丢掉进度。 */
+  async open(): Promise<void> {
+    this.update({ tools: true });
+    if (!UPDATE_UNDER_WAY.has(this.options.getUpdate().state)) await this.options.act("checkUpdate");
   }
 
   /** 让用户再看一次安全模式的说明。 */
@@ -137,11 +140,14 @@ export class Lifeline {
   private async act(action: LifelineAction): Promise<void> {
     const window = this.options.getWindow();
     switch (action) {
-      case "dismiss":
-        this.update({ tools: false, safeModeSeen: true });
+      case "enterSafeMode":
+        this.update({ safeModeSeen: true });
         return;
       case "openTools":
-        this.update({ tools: true, unresponsive: false });
+        await this.open();
+        return;
+      case "closeTools":
+        this.update({ tools: false });
         return;
       case "keepWaiting":
         this.update({ unresponsive: false });

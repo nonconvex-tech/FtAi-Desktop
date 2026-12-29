@@ -668,10 +668,9 @@ body.app-window-resizing.sidebar-layout-motion [data-sidebar="shell"] {
 /* React 只适配状态与 DOM 结构，窗口/侧栏几何由共享布局计算注入，视觉沿用 app-shell token。 */
 .react-shell [hidden] { display: none; }
 /* 会话侧栏与会话列表保活隐藏：不用 display: none，保留排版与滚动状态、避免切页回弹。
-   也不能用 content-visibility: hidden：它让子树停止样式更新，下面清掉拖窗的规则与继承的 visibility 都落不到侧栏上，
-   隐藏前的拖窗区留在原处，盖住设置侧栏、吞掉点击（Electron 实测）；visibility: hidden 照常传给后代，拖窗区随之失效。
+   也不能用 content-visibility: hidden：它让子树停止样式更新，继承的 visibility 落不到后代上。
    Tailwind Preflight 在 @layer base 里对 [hidden] 写了 display: none !important，须在同层内覆写 display。
-   节点仍携带 hidden / inert / aria-hidden，不参与交互、无障碍树与拖窗命中。 */
+   节点仍携带 hidden / inert / aria-hidden，不参与交互与无障碍树。 */
 @layer base {
   .react-shell .react-shell-sidebar-keepalive[hidden] {
     display: flex !important;
@@ -683,10 +682,6 @@ body.app-window-resizing.sidebar-layout-motion [data-sidebar="shell"] {
   visibility: hidden;
   pointer-events: none;
   z-index: -1;
-}
-.react-shell .react-shell-sidebar-keepalive[hidden] [data-sidebar="sidebar"] {
-  -webkit-app-region: initial;
-  app-region: initial;
 }
 .react-shell-context {
   position: relative;
@@ -715,11 +710,6 @@ body.app-window-resizing.sidebar-layout-motion [data-sidebar="shell"] {
 .react-shell-context[data-state="collapsed"] .react-shell-context-content { left: calc(-1 * var(--sidebar-width)); }
 /* 浮出态的阴影由上面 body.sidebar-auto-peek [data-sidebar="shell"] 提供。 */
 .react-shell-context[data-peeking="true"] .react-shell-context-content { left: 0; background: var(--sidebar); }
-/* 收起后侧栏移出左边界，清掉拖窗声明避免干扰左侧边缘点击。 */
-.react-shell-context[data-state="collapsed"]:not([data-peeking="true"]) [data-sidebar="sidebar"] {
-  -webkit-app-region: initial;
-  app-region: initial;
-}
 .react-shell[data-window-focused="false"] .window-navigation-control { color: var(--muted-foreground); }
 .react-shell-window-menu {
   height: var(--window-controls-height);

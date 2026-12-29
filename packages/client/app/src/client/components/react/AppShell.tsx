@@ -76,7 +76,6 @@ function SidebarNavRow({ label, active, internal, badge, tipAnchor, onClick, onU
       active={active}
       aria-label={ariaLabel}
       data-feature-tip={tipAnchor}
-      className="window-no-drag"
       onClick={onClick}
     >
       {children}
@@ -217,7 +216,7 @@ export function AppShell({ application, features, shell }: { application: ReactA
   const sidebarFooter = (
     <>
       <FeatureSlot host={features} kind="sidebarNotice" />
-      <div className="app-shell-sidebar-footer window-no-drag flex shrink-0 items-center gap-1 px-1 pt-1">
+      <div className="app-shell-sidebar-footer flex shrink-0 items-center gap-1 px-1 pt-1">
         {application.personalSettings ? <AccountMenu /> : <div className="flex-1" />}
         <div className="app-shell-sidebar-footer-actions flex shrink-0 items-center gap-0.5">
           <FeatureSlot host={features} kind="railFooter" />

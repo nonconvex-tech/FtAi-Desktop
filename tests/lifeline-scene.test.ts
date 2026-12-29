@@ -30,11 +30,20 @@ describe("生命线页", () => {
     expect(kind({ host: { kind: "waiting" }, page: { kind: "loading" } })).toBe("waiting");
   });
 
-  it("引擎起不来时立即出来，盖过用户打开的那一页", () => {
-    expect(kind({ host: { kind: "failed", detail: "" }, tools: true })).toBe("engineFailed");
+  it("引擎起不来时立即出来", () => {
+    expect(kind({ host: { kind: "failed", detail: "" } })).toBe("engineFailed");
     expect(kind({ host: { kind: "occupied", executable: "/a", version: null } })).toBe("occupied");
     expect(kind({ host: { kind: "busy", detail: "" } })).toBe("busy");
     expect(kind({ host: { kind: "outdated" } })).toBe("outdated");
+  });
+
+  it("用户打开的「更新与反馈」不被顶掉，返回后回到当时的状况", () => {
+    const failed = { host: { kind: "failed", detail: "" } } as const;
+    expect(kind({ tools: true, ...failed })).toBe("tools");
+    expect(kind({ tools: true, host: { kind: "ready", safeMode: [] } })).toBe("tools");
+    expect(kind({ tools: true, page: { kind: "crashed" } })).toBe("tools");
+    expect(kind({ tools: true })).toBe("tools");
+    expect(kind({ tools: false, ...failed })).toBe("engineFailed");
   });
 
   it("写到一半的反馈不被顶掉，应用恢复了也不收起", () => {

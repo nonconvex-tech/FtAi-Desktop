@@ -262,8 +262,7 @@ if (!gotTheLock) {
         emit(window.webContents, updaterIpc.menuCheck);
         return;
       }
-      lifeline.open();
-      void updaterManager.checkForUpdates().catch(ignoreFailure).then(() => { lifeline.refresh(); });
+      void lifeline.open();
     },
     onExportDiagnostics: () => { void saveDiagnostics(); },
   });

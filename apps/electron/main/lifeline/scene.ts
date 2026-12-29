@@ -38,8 +38,9 @@ export function workspaceTakesUpdates(situation: LifelineSituation): boolean {
 
 /** 该显示哪一种；不用显示时为 null。 */
 export function sceneOf({ host, page, slow, unresponsive, tools, feedback, safeModeSeen }: LifelineSituation): LifelineScene | null {
-  // 写到一半的反馈不被任何状况顶掉，包括应用自己恢复了
+  // 用户自己打开的两页不被任何状况顶掉，包括应用自己恢复了；返回时再看当时的状况。反馈是从「更新与反馈」进来的，先看它
   if (feedback) return { kind: "feedback" };
+  if (tools) return { kind: "tools" };
   switch (host.kind) {
     case "waiting":
     case "outdated":
@@ -52,8 +53,6 @@ export function sceneOf({ host, page, slow, unresponsive, tools, feedback, safeM
       return { kind: "engineFailed", detail: host.detail };
     default:
   }
-  // 用户自己打开的那一页不被下面这些顶掉：每一页下面都有更新、反馈与诊断，这里只差说明
-  if (tools) return { kind: "tools" };
   if (page.kind === "crashed") return { kind: "pageCrashed" };
   // 界面还没起来过的，是启动没成功又在重试，照「正在启动」说
   if (host.kind === "restarting" && page.kind !== "loading" && slow) return { kind: "restarting", detail: host.detail };

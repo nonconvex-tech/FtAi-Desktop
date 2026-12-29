@@ -139,7 +139,7 @@ export const Sidebar = memo(function Sidebar({
   return (
     <aside
       data-sidebar="sidebar"
-      className="window-drag-region flex h-full min-h-0 flex-col px-1 pb-1 text-sidebar-foreground"
+      className="flex h-full min-h-0 select-none flex-col px-1 pb-1 text-sidebar-foreground"
       aria-label={t('chatWorkspace.sessions')}
     >
       <div className="px-1 pb-1">
@@ -159,17 +159,16 @@ export const Sidebar = memo(function Sidebar({
           <div className="flex shrink-0 items-center gap-0.5">
             <AttentionToggle shell={shell} count={list.attentionCount} />
             <Tip label={t('sidebar.search')} side="bottom">
-              <IconButton className="window-no-drag" aria-label={t('sidebar.search')} onClick={sidebar.openSearch}>
+              <IconButton aria-label={t('sidebar.search')} onClick={sidebar.openSearch}>
                 <IconSearch />
               </IconButton>
             </Tip>
           </div>
         </SidebarHeader>
-        <nav aria-label={t('sidebar.appNavigation')} className="window-no-drag flex flex-col gap-0.5">
+        <nav aria-label={t('sidebar.appNavigation')} className="flex flex-col gap-0.5">
           <SidebarRow
             active={newChatActive}
             data-feature-tip="rail:home"
-            className="window-no-drag"
             onClick={() => sidebar.newChat()}
           >
             <IconEdit aria-hidden="true" />
@@ -178,10 +177,9 @@ export const Sidebar = memo(function Sidebar({
           {primaryNav}
         </nav>
       </div>
-      {/* 列表保留滚动与行交互，只占实际内容高度；列表外剩余空白沿用侧栏的原生拖窗区域。
+      {/* 列表保留滚动与行交互，只占实际内容高度。
           滚动条用覆盖式（ScrollArea）。外层是纵向 flex：滚动区按内容高度收缩、以剩余高度为上限，
           收缩后的高度是确定值，视口的 h-full 才能取到它并滚动（只写 max-h 时视口会撑到内容高度而滚不动）。
-          滚出去的行仍压在标题栏上，所以只让滚动区自己退出拖窗，行本身不声明（window-no-drag-clip）。
           当 contextPane（已安排、主动助理）激活时，置顶按内容自适应展示（超出 45% 上限内部滚动），
           中间以 1px 纯静发丝线分隔，原项目与对话列表顺延保持可见与可交互。 */}
       <div className="relative flex min-h-0 flex-1 flex-col">
@@ -195,7 +193,7 @@ export const Sidebar = memo(function Sidebar({
         )}
         <div className="react-shell-sidebar-keepalive flex min-h-0 flex-1 flex-col">
           <ScrollArea
-            className="window-no-drag-clip sidebar-scroll-mask -mr-1 min-h-0"
+            className="sidebar-scroll-mask -mr-1 min-h-0"
             viewportRef={listViewport}
             data-scrolled={scrolled}
             data-sticky-sections={attentionOn ? 'true' : undefined}
@@ -241,7 +239,7 @@ export const Sidebar = memo(function Sidebar({
       )}
       {devicesSupported && waiting.length > 0 && (
         <div data-sidebar-footer className="flex flex-col gap-px px-1 pt-1">
-          <SidebarRow className="window-no-drag text-sidebar-foreground" onClick={() => showPairing(waiting[0]!.serverId)}>
+          <SidebarRow className="text-sidebar-foreground" onClick={() => showPairing(waiting[0]!.serverId)}>
             <IconDevices2 />
             <span className="min-w-0 flex-1 truncate">
               {t('sidebar.remoteDevices.waiting', { count: n(waiting.length) }, waiting.length)}
@@ -264,7 +262,6 @@ function AttentionToggle({ shell, count }: { shell: ReactShell; count: number })
     <Tip label={label}>
       <IconButton
         wide={count > 0}
-        className="window-no-drag"
         aria-label={label}
         aria-pressed={on}
         onClick={shell.sidebar.toggleAttention}
@@ -288,7 +285,7 @@ function SelectionBar({ app, shell }: { app: ReactApplication; shell: ReactShell
   const allPinned = useStore(app.workspace.store, (state) => ids.every((id) => state.sessions.get(id)?.pinned))
   if (ids.length < 2) return null
   return (
-    <div data-sidebar-batch className="window-no-drag flex flex-col gap-1 px-3 pt-1" role="toolbar" aria-label={t('sidebar.batch.selected', { count: n(ids.length) })}>
+    <div data-sidebar-batch className="flex flex-col gap-1 px-3 pt-1" role="toolbar" aria-label={t('sidebar.batch.selected', { count: n(ids.length) })}>
       <div className="flex items-center justify-between gap-2">
         <span className="truncate text-xs text-muted-foreground">
           {t('sidebar.batch.selected', { count: n(ids.length) })}

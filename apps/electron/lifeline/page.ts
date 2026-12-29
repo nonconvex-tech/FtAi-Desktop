@@ -23,7 +23,7 @@ interface View {
   buttons: readonly Button[];
 }
 
-/** 各种状态各自显示什么。更新、反馈与诊断三行在除对话框外的每一页下面都有，不在这里写。反馈那一页见 feedback.ts。 */
+/** 各种状态各自显示什么。更新、反馈与诊断三行只在「更新与反馈」里，不在这里写。反馈那一页见 feedback.ts。 */
 function viewOf(scene: Exclude<LifelineScene, { kind: "feedback" }>, copy: LifelineCopy, locale: LifelineState["locale"]): View {
   switch (scene.kind) {
     case "starting":
@@ -48,7 +48,7 @@ function viewOf(scene: Exclude<LifelineScene, { kind: "feedback" }>, copy: Lifel
       return {
         ...copy.safeMode,
         items: scene.disabled.map((feature) => (locale === "zh-CN" ? feature.zhCN : feature.enUS)),
-        buttons: [{ label: copy.enter, action: "dismiss", primary: true }, { label: copy.startNormally, action: "startNormally" }],
+        buttons: [{ label: copy.enter, action: "enterSafeMode", primary: true }, { label: copy.startNormally, action: "startNormally" }],
       };
     case "pageFailed":
       return { ...copy.pageFailed, detail: scene.detail, buttons: [{ label: copy.reload, action: "reloadPage", primary: true }] };
@@ -64,7 +64,7 @@ function viewOf(scene: Exclude<LifelineScene, { kind: "feedback" }>, copy: Lifel
         ],
       };
     case "tools":
-      return { ...copy.tools, buttons: [{ label: copy.back, action: "dismiss" }] };
+      return { ...copy.tools, buttons: [{ label: copy.back, action: "closeTools" }] };
   }
 }
 
@@ -108,8 +108,7 @@ function renderFeedback(state: LifelineState, copy: LifelineCopy): void {
   document.documentElement.lang = state.locale;
   document.title = copy.feedback.title;
   document.body.className = "";
-  document.body.replaceChildren(feedbackPage.node);
-  if (state.platform !== "darwin") document.body.append(windowControls(copy));
+  document.body.replaceChildren(feedbackPage.node, corner(state, copy));
   feedbackPage.focus();
 }
 
@@ -121,6 +120,7 @@ function render(state: LifelineState): void {
   }
   const view = viewOf(state.scene, copy, state.locale);
   const dialog = state.scene.kind === "unresponsive";
+  const tools = state.scene.kind === "tools";
   const update = updateRow(state.update, state.version, copy);
   document.documentElement.lang = state.locale;
   document.title = view.title;
@@ -140,7 +140,7 @@ function render(state: LifelineState): void {
     view.busy && el("div", "spinner"),
     view.buttons.length > 0 && el("div", "buttons", ...view.buttons.map(actionButton)),
     details,
-    !dialog && el(
+    tools && el(
       "section",
       "card",
       row(copy.update.label, update.text, update.button && actionButton(update.button), update.failed),
@@ -161,10 +161,21 @@ function render(state: LifelineState): void {
   const focusVisible = active?.matches(":focus-visible") ?? false;
   document.body.className = dialog ? "over" : "";
   document.body.replaceChildren(content);
-  if (state.platform !== "darwin" && !dialog) document.body.append(windowControls(copy));
-  // 重画不丢键盘焦点；第一次给主操作，回车就能用，不画聚焦环
-  if (focused) document.querySelector<HTMLElement>(`[data-action="${focused}"]`)?.focus({ preventScroll: true, focusVisible } as FocusOptions);
+  if (!dialog) document.body.append(corner(state, copy, !tools));
+  // 重画不丢键盘焦点；第一次、或换了一页原来的按钮不在了，给主操作，回车就能用，不画聚焦环
+  const same = focused ? document.querySelector<HTMLElement>(`[data-action="${focused}"]`) : null;
+  if (same) same.focus({ preventScroll: true, focusVisible } as FocusOptions);
   else document.querySelector<HTMLElement>("button.primary")?.focus({ preventScroll: true, focusVisible: false } as FocusOptions);
+}
+
+/** 右上角：各种状态的那一页有「更新与反馈」的入口，位置与样子同登录页（client-app 的 AccountGate）；Windows、Linux 上还有窗口按钮。 */
+function corner(state: LifelineState, copy: LifelineCopy, entry = false): HTMLElement {
+  return el(
+    "div",
+    "corner",
+    entry && actionButton({ label: copy.openTools, action: "openTools" }),
+    state.platform !== "darwin" && windowControls(copy),
+  );
 }
 
 /** Windows、Linux 上窗口没有系统标题栏，平时由应用的界面画这两个按钮。 */

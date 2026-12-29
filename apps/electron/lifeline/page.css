@@ -140,6 +140,10 @@ pre {
 .row h2 { font-size: 13px; line-height: 18px; font-weight: 500; }
 .row p { color: var(--muted); font-size: 12px; line-height: 16px; margin-top: 2px; }
 .row p.failed { color: var(--destructive); }
-.window-controls { position: fixed; top: 0; right: 0; display: flex; app-region: no-drag; }
+.corner { position: fixed; top: 0; right: 0; display: flex; app-region: no-drag; }
+.corner > button { height: 24px; margin: 8px 8px 0 0; padding: 0 8px; border: 0; color: var(--muted); font-size: 12px; line-height: 16px; }
+.corner > button:hover { color: var(--foreground); }
+/* 入口与登录页的对齐，那里的窗口按钮有三个 */
+.window-controls { display: flex; padding-left: 46px; }
 .window-controls button { width: 46px; height: 32px; padding: 0; border: 0; border-radius: 0; display: grid; place-items: center; }
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
