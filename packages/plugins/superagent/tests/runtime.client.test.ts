@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import { activityLog, createRuntime, RETRY_DELAYS, sourceLabel, ticketSections, visibleTickets, splitFeeds, withOffers, type HostPort } from '../src/client/react/runtime.ts'
+import { activityLog, createRuntime, gitStatus, RETRY_DELAYS, sourceLabel, ticketSections, visibleTickets, splitFeeds, withOffers, type HostPort } from '../src/client/react/runtime.ts'
 import type { Snapshot, TicketView } from '../src/types.ts'
 
 const view = (id: string, status: TicketView['status']) => ({ id, status }) as TicketView
-const snapshot = (tickets: TicketView[]): Snapshot => ({ tickets, setup: { repos: [], hosts: [], feeds: [], settings: { mode: 'observe', repos: [], feeds: {}, feedOptions: {}, evalModel: null, execModel: null }, mode: 'observe', running: true, today: { read: 0, lastAt: null, picked: 0 }, idle: false, lookback: null } })
+const snapshot = (tickets: TicketView[]): Snapshot => ({ tickets, setup: { repos: [], hosts: [], platforms: {}, reposPending: false, feeds: [], settings: { mode: 'observe', repos: [], feeds: {}, feedOptions: {}, evalModel: null, execModel: null }, mode: 'observe', running: true, today: { read: 0, lastAt: null, picked: 0 }, idle: false, lookback: null } })
 
 describe('界面运行时', () => {
   it('状态流失败先自动重试，都失败了才给手动重试；旧订阅不再覆盖新状态', () => {
@@ -158,5 +158,17 @@ describe('列表与搜索', () => {
     // 固定的在前，其余按添加（开关项）的先后，还没记下的最后
     const order = splitFeeds([feed('inbox-new', { inbox: custom }), feed('off'), feed('inbox-a', { inbox: custom }), feed('pinned')], [{ id: 'pinned', feature: 'p', name, pinned: true }], { 'inbox-a': true, off: false })
     expect(order.added.map(item => item.id)).toEqual(['pinned', 'inbox-a', 'off', 'inbox-new'])
+  })
+})
+
+describe('Git 来源的连接状态', () => {
+  const host = (name: string, account: string | null) => ({ host: name, platform: null, account, source: null, cliLogin: false, error: account ? null : 'unreachable' as const })
+
+  it('有一个连上就算连上；没有连上的、还有没结果的是连接中；都没连上才算失败', () => {
+    expect(gitStatus(['a', 'b'], [])).toBe('connecting')
+    expect(gitStatus(['a', 'b'], [host('a', null)])).toBe('connecting')
+    expect(gitStatus(['a', 'b'], [host('a', 'me')])).toBe('connected')
+    expect(gitStatus(['a', 'b'], [host('a', null), host('b', 'me')])).toBe('connected')
+    expect(gitStatus(['a', 'b'], [host('a', null), host('b', null)])).toBe('failed')
   })
 })

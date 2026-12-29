@@ -68,8 +68,6 @@ export class Superagent extends TypertRemoteService {
   private readonly revisitor: Promise<Revisitor>
   /** 记录变了时通知（界面的状态流）。 */
   private readonly listeners = new Set<() => void>()
-  /** GitLab 地址的连接状态：设置、令牌变了与每轮检查后重算，变了才推给页面。 */
-  private hosts: GitHostView[] = []
   /** 收件箱的子来源（id → 文件夹、读到的配置与撤销函数），随子文件夹增删，见 {@link syncInbox}。 */
   private readonly subSources = new Map<string, { folder: string; config: SubSourceConfig; dispose: () => void }>()
   /** 子来源的令牌与等用户填的弹框。 */
@@ -584,17 +582,21 @@ export class Superagent extends TypertRemoteService {
    */
   private async syncRepos(): Promise<void> {
     const store = await this.store
+    const { platforms } = state(store)
     const usable = (await this.usableRepos()).map(repo => repo.path)
-    let changed = false
+    let changed = false, first = false
     await patchState(store, current => {
       const known = new Set(current.knownRepos ?? (current.settings.repos.length ? usable : []))
       const fresh = usable.filter(path => !known.has(path))
       const knownRepos = [...new Set([...known, ...usable])]
       if (!fresh.length && current.knownRepos && knownRepos.length === current.knownRepos.length) return {}
       changed = fresh.length > 0
+      first = !current.knownRepos
       return { knownRepos, settings: { ...current.settings, repos: [...current.settings.repos, ...fresh.map(path => ({ path }))] } }
     })
-    if (changed) { this.changed(); void this.refreshHosts().catch(() => {}) }
+    // 第一次认完、或新认出了平台时也推：页面据此结束「连接中」、去掉不支持的仓库
+    if (changed || first || state(store).platforms !== platforms) this.changed()
+    if (changed) void this.refreshHosts().catch(() => {})
   }
 
   /** 新事件写进存储之后：交给评估。 */
@@ -604,20 +606,15 @@ export class Superagent extends TypertRemoteService {
     void this.evaluator.then(evaluator => evaluator.kick(), () => {})
   }
 
-  /** 重算 GitLab 地址的连接状态，变了时推给页面。 */
-  private async refreshHosts(): Promise<GitHostView[]> {
-    const hosts = await this.git.hosts()
-    if (JSON.stringify(hosts) !== JSON.stringify(this.hosts)) {
-      this.hosts = hosts
-      this.changed()
-    }
-    return hosts
+  /** 重算勾选仓库用到的地址的连接状态，查完一个推一个。 */
+  private refreshHosts(): Promise<readonly GitHostView[]> {
+    return this.git.refreshHosts(() => this.changed())
   }
 
   /** 开着的来源是否都读过了；Git 没勾仓库、或勾的仓库所在地址都没连上时不算读得到。 */
   private caughtUp(store: Store): boolean {
     const { settings } = state(store)
-    const git = settings.repos.length > 0 && this.hosts.some(host => host.account)
+    const git = settings.repos.length > 0 && this.git.views.some(host => host.account)
     return this.feeds.caughtUp(settings, git ? [] : ['git'])
   }
 
@@ -643,7 +640,7 @@ export class Superagent extends TypertRemoteService {
       while (!signal.aborted) {
         if (dirty) {
           dirty = false
-          yield snapshot(store, this.hosts, this.feedList(store), Date.now(), this.tokens.requests(), this.caughtUp(store))
+          yield snapshot(store, this.git.views, this.feedList(store), Date.now(), this.tokens.requests(), this.caughtUp(store))
           continue
         }
         await new Promise<void>((resolve) => { wake = resolve })
@@ -684,9 +681,10 @@ export class Superagent extends TypertRemoteService {
   @Remote
   async settingsView(): Promise<SettingsView> {
     const store = await this.store
-    await this.syncRepos().catch(() => {})
+    // 要联网的都不等，结果随推给页面的状态到：地址连不上时要等好几秒，不能让整页跟着等
+    void this.syncRepos().catch(() => {})
     void this.refreshHosts().catch(() => {})
-    const [models, repos] = await Promise.all([this.models(), this.repoCandidates()])
+    const [models, repos] = await Promise.all([this.models(), this.repoCandidates(host => this.git.knownPlatform(host))])
     return { settings: state(store).settings, repos, models }
   }
 
@@ -811,7 +809,7 @@ export class Superagent extends TypertRemoteService {
   @Remote
   async clearGitToken(host: string): Promise<GitHostView[]> {
     await this.git.clearToken(host)
-    return this.refreshHosts()
+    return [...await this.refreshHosts()]
   }
 
   private async models(): Promise<ModelOption[]> {
@@ -837,11 +835,12 @@ export class Superagent extends TypertRemoteService {
     return new Map(workspaces.filter(workspace => !existsSync(join(workspace.path, '.git'))).map(workspace => [workspace.path, workspace.title] as const))
   }
 
-  private async repoCandidates(): Promise<RepoCandidate[]> {
+  /** 应用里的项目与它们的远程；`platformOf` 默认会联网识别没见过的地址。 */
+  private async repoCandidates(platformOf = (host: string) => this.git.platformOf(host)): Promise<RepoCandidate[]> {
     const workspaces = await this.home.workspaceRegistry.list()
     return Promise.all(workspaces.map(async workspace => {
       const remote = await repoRemote(workspace.path)
-      const platform = remote ? await this.git.platformOf(remote.host) : null
+      const platform = remote ? await platformOf(remote.host) : null
       return { path: workspace.path, title: workspace.title, host: remote?.host ?? null, project: remote?.project ?? null, platform }
     }))
   }

@@ -25,7 +25,7 @@ import {
   IconChevronDown, IconChevronRight, IconExternalLink, IconGitBranch, IconInbox, IconLoader2, IconPlug, IconPlus, IconSearch,
 } from '@tabler/icons-react'
 import type { DefaultModels, FeedChoice, FeedOptionView, FeedView, GitHostView, ModelChoice, ModelOption, Platform, Settings, SettingsView } from '../../types.ts'
-import { localize, RemoteFailure, RETRY_DELAYS, splitFeeds, withOffers, type HostPort, type Runtime } from './runtime.ts'
+import { gitStatus, localize, RemoteFailure, RETRY_DELAYS, splitFeeds, withOffers, type HostPort, type Runtime } from './runtime.ts'
 
 export const FEATURE_ID = 'superagent'
 
@@ -185,19 +185,19 @@ const PLATFORM_UI: Record<Platform, { tokenPage(host: string): string; placehold
 
 /**
  * Git 选择框里一个托管地址的组标题：地址、连接状态（「@账号 · 令牌」，出问题时橙色写原因）与展开箭头。
- * 整行可点，原地展开下方的 {@link HostPanel}。宿主只探勾选了仓库的地址，没探过（`view` 为空）的只写地址、不能展开；
+ * 整行可点，原地展开下方的 {@link HostPanel}。宿主只探勾选了仓库的地址，没有结果（`view` 为空）的不能展开：勾选了的（`chosen`）写「连接中」，其余只写地址；
  * 不是 GitLab 或 GitHub 的地址没有可管的，也不能展开。
  */
-function HostHeader({ name, view, open, onToggle, messages }: { name: string; view: GitHostView | undefined; open: boolean; onToggle(): void; messages: MessageScope }) {
+function HostHeader({ name, view, chosen, open, onToggle, messages }: { name: string; view: GitHostView | undefined; chosen: boolean; open: boolean; onToggle(): void; messages: MessageScope }) {
   const { t } = useMessages(messages)
   const state = hostState(view)
-  const status = !view ? null : state === 'connected'
+  const status = !view ? chosen ? t('settings.connecting') : null : state === 'connected'
     ? t(view.source === 'cli' ? 'settings.viaCli' : 'settings.viaToken', { account: view.account ?? '', cli: view.platform ? PLATFORM_UI[view.platform].cli : '' })
     : t(`settings.hostShort.${state}`)
   const expandable = Boolean(view) && state !== 'unsupported'
   const body = <>
     <span className="min-w-0 flex-1 truncate font-medium">{name}</span>
-    {status && <span className={`shrink-0 text-xs ${state === 'connected' ? 'text-muted-foreground' : 'text-warning'}`}>{status}</span>}
+    {status && <span className={`shrink-0 text-xs ${!view || state === 'connected' ? 'text-muted-foreground' : 'text-warning'}`}>{status}</span>}
     {expandable && <IconChevronDown aria-hidden="true" className={`size-4 shrink-0 text-muted-foreground transition-transform ${open ? 'rotate-180' : ''}`} />}
   </>
   const className = 'flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm'
@@ -263,7 +263,7 @@ function HostPanel({ host, port, onDone, messages }: { host: GitHostView; port: 
 }
 
 const modelKey = (choice: ModelChoice | null) => choice ? `${choice.provider}\u0000${choice.model}` : ''
-/** 一个托管地址的连接状态：没校验过的地址（刚勾选、宿主还没探）按未连接。 */
+/** 一个托管地址的连接状态；没有原因的按未连接。 */
 const hostState = (host: GitHostView | undefined) => host?.account ? 'connected' : host?.error ?? 'no-token'
 
 /** 打开的来源弹窗：Git 用 `repos`，自定义来源没有选项 key。 */
@@ -283,7 +283,10 @@ export function useSettingsEditor(runtime: Runtime, messages: MessageScope) {
     let timer: ReturnType<typeof setTimeout> | undefined
     setView(undefined); setFailed(false)
     // 失败先按 RETRY_DELAYS 自动重试，都失败了才显示提示
-    const load = (attempt: number) => host?.settingsView().then(value => { if (current) setView(value) }, () => {
+    const load = (attempt: number) => host?.settingsView().then(value => {
+      // 后台勾上仓库的那次推送可能先到：以推来的设置为准，否则这里停在旧值，之后整份保存会盖掉它
+      if (current) setView({ ...value, settings: runtime.getSnapshot().snapshot?.setup.settings ?? value.settings })
+    }, () => {
       if (!current) return
       const delay = RETRY_DELAYS[attempt]
       if (delay === undefined) setFailed(true)
@@ -419,8 +422,10 @@ export function SourcesGroup({ editor, title = '', description, cards = false, m
     <SettingsLoadState editor={editor} label={t('settings.sourcesLoadFailed')} messages={messages} />
   </SettingsGroup>
 
-  const candidates = new Map(view.repos.map(repo => [repo.path, repo]))
-  // 连接状态随推来的状态走（宿主定时与改动后重校）；刚勾选、还没校验的地址按未连接
+  // 平台可能在读完设置之后才识别到，以推来的为准
+  const repos = view.repos.map(repo => ({ ...repo, platform: (repo.host && snapshot?.setup.platforms[repo.host]) || repo.platform }))
+  const candidates = new Map(repos.map(repo => [repo.path, repo]))
+  // 连接状态随推来的状态走（宿主定时与改动后重校）；勾选了、还没有结果的地址是连接中
   const hosts = snapshot?.setup.hosts ?? []
   const hostOf = (name: string | null | undefined) => hosts.find(entry => entry.host === name)
   const picked = (feed: string, key: string) => settings.feedOptions[feed]?.[key] ?? []
@@ -430,13 +435,15 @@ export function SourcesGroup({ editor, title = '', description, cards = false, m
   const toggle = (id: string, name: string, disabled = false) => <Switch size={cards ? 'sm' : 'md'} checked={isOn(id)} disabled={disabled} aria-label={name}
     onCheckedChange={on => save({ ...settings, feeds: { ...settings.feeds, [id]: on } })} />
 
-  // Git：勾选的仓库里有一个读得到就照常写读什么；一个都读不到（地址都没连上）才换成橙色「还没连接」
+  // Git：勾选的仓库里有一个读得到就照常写读什么；还没有读得到的、有地址没出结果时写「连接中」；地址都没连上才换成橙色「未连接」
   const chosenHosts = settings.repos.map(repo => candidates.get(repo.path)?.host).filter((item): item is string => Boolean(item))
-  const gitUnreadable = chosenHosts.length > 0 && !chosenHosts.some(item => hostOf(item)?.account)
+  const git = gitStatus(chosenHosts, hosts)
+  const gitUnreadable = git === 'failed'
   // 一个仓库都没勾：没有能勾的、还是没勾，写清楚；这不是出错，不用橙色
   const noRepos = settings.repos.length === 0
-  const usableRepos = view.repos.some(repo => repo.host && repo.platform !== 'unsupported')
-  const gitNote = t(noRepos ? usableRepos ? 'settings.reposNone' : 'settings.reposEmpty' : gitUnreadable ? 'settings.gitNotConnected' : 'settings.gitSummary')
+  const usableRepos = repos.some(repo => repo.host && repo.platform !== 'unsupported')
+  const gitConnecting = noRepos ? usableRepos && !!snapshot?.setup.reposPending : git === 'connecting'
+  const gitNote = t(gitConnecting ? 'settings.connecting' : noRepos ? usableRepos ? 'settings.reposNone' : 'settings.reposEmpty' : gitUnreadable ? 'settings.gitNotConnected' : 'settings.gitSummary')
   const openRepos = () => {
     setOrder(chosenFirst([...new Set([...settings.repos.map(repo => repo.path), ...view.repos.map(repo => repo.path)])], settings.repos.map(repo => repo.path)))
     setOpened({ feed: 'git', key: 'repos' })
@@ -460,7 +467,7 @@ export function SourcesGroup({ editor, title = '', description, cards = false, m
       const open = expandedHost === key && Boolean(hostView)
       return <SurfaceCard as="div" variant="inset" key={key}>
         {key && <div>
-          <HostHeader name={key} view={hostView} open={open} messages={messages} onToggle={() => setExpandedHost(open ? null : key)} />
+          <HostHeader name={key} view={hostView} chosen={chosenHosts.includes(key)} open={open} messages={messages} onToggle={() => setExpandedHost(open ? null : key)} />
           {hostView && hostState(hostView) !== 'unsupported' && <div {...open ? {} : { inert: '', 'aria-hidden': true as const }} className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none ${open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}>
             <div className="min-h-0 overflow-hidden">
               <HostPanel key={hostView.host} host={hostView} port={host} messages={messages} onDone={() => setExpandedHost(null)} />

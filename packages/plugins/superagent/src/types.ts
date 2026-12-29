@@ -37,7 +37,7 @@ export interface RepoCandidate {
   title: string
   host: string | null
   project: string | null
-  /** 托管平台：认不出的是 `unsupported`；没有远程或连不上时为 null。 */
+  /** 托管平台：认不出的是 `unsupported`；没有远程、连不上或还没识别时为 null，识别到后看 {@link SetupView.platforms}。 */
   platform: Platform | 'unsupported' | null
 }
 
@@ -238,8 +238,12 @@ export interface Snapshot {
 export interface SetupView {
   /** 勾选的仓库，按目录名显示。 */
   repos: string[]
-  /** 勾选仓库用到的 GitLab 地址与连接状态。 */
-  hosts: GitHostView[]
+  /** 勾选仓库用到的地址与连接状态；第一次检查还没出结果的不在里面。 */
+  hosts: readonly GitHostView[]
+  /** 识别过的自建地址是什么平台。 */
+  platforms: Record<string, Platform | 'unsupported'>
+  /** 还没认完一遍项目里的仓库：这时一个都没勾，不代表用户没选。 */
+  reposPending: boolean
   /** 来源与开关：内置的、收件箱的子来源、此刻注册着的，与注册过、现在不在的（`available` 为否，提示先打开提供它的插件）。 */
   feeds: FeedView[]
   /** 存着的整份设置，给开着的设置表单跟上别处的改动（后台勾上的仓库、对话里改的来源与选项）：表单整份保存，不跟上会用旧值盖掉。 */

@@ -116,6 +116,7 @@ export default {
     git: 'Git',
     gitSummary: 'To-dos, notifications and comments',
     gitNotConnected: 'Not connected',
+    connecting: 'Connecting…',
     viaCli: "{'@'}{account} · Local {cli}",
     viaToken: "{'@'}{account} · Token",
     hostShort: { 'no-token': 'Not connected', unauthorized: 'Token expired or revoked', unsupported: 'Not supported', unreachable: "Can't reach this host" },

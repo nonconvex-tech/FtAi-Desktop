@@ -90,6 +90,15 @@ export function splitFeeds(feeds: readonly FeedView[], offers: readonly MessageF
   return { added, addable: feeds.filter(feed => !added.includes(feed) && (feed.available || offerOf(feed))) }
 }
 
+/**
+ * Git 来源整体的连接状态。`chosen` 是勾选仓库的托管地址：有一个连上就算连上；没有连上的、还有没出结果的（不在 `hosts` 里）是连接中；
+ * 都没连上才算失败。
+ */
+export function gitStatus(chosen: readonly string[], hosts: readonly GitHostView[]): 'connected' | 'connecting' | 'failed' {
+  const views = chosen.map(name => hosts.find(host => host.host === name))
+  return !views.length || views.some(view => view?.account) ? 'connected' : views.includes(undefined) ? 'connecting' : 'failed'
+}
+
 /** 翻译用的一半：`t` 与当前语言（`useMessages` 的结果就是）。 */
 export interface Messages { t(key: string, named?: Record<string, unknown>, plural?: number): string; locale(): string }
 

@@ -116,6 +116,7 @@ export default {
     git: 'Git',
     gitSummary: '仓库的待办、通知和评论',
     gitNotConnected: '未连接',
+    connecting: '连接中',
     viaCli: "{'@'}{account} · 本机 {cli}",
     viaToken: "{'@'}{account} · 令牌",
     hostShort: { 'no-token': '未连接', unauthorized: '令牌已失效', unsupported: '暂不支持', unreachable: '无法访问该地址' },

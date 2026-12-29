@@ -13,7 +13,7 @@ const ENDED_SHOWN = 50
 /** 本机时区今天零点（毫秒）。 */
 const startOfDay = (now: number) => { const day = new Date(now); day.setHours(0, 0, 0, 0); return day.getTime() }
 
-export function snapshot(store: Store, hosts: GitHostView[], feeds: FeedView[], now: number, tokenRequests: TokenRequest[] = [], caughtUp = false): Snapshot {
+export function snapshot(store: Store, hosts: readonly GitHostView[], feeds: FeedView[], now: number, tokenRequests: TokenRequest[] = [], caughtUp = false): Snapshot {
   const triggers = store.table('triggers')
   const all = [...store.table('tickets').entries()].map(([, ticket]) => ticket).filter(ticket => !ticket.deleted).sort((a, b) => b.updatedAt - a.updatedAt)
   const shown = [...all.filter(isLive), ...all.filter(ticket => !isLive(ticket)).slice(0, ENDED_SHOWN)]
@@ -50,6 +50,6 @@ export function snapshot(store: Store, hosts: GitHostView[], feeds: FeedView[], 
   const idle = caughtUp && isRunning(current) && !lookback && !waiting && !all.some(isLive)
   const picked = all.filter(ticket => ticket.createdAt >= today).length
   return { tickets, ...tokenRequests.length ? { tokenRequests } : {},
-    setup: { repos: settings.repos.map(repo => basename(repo.path)), hosts, mode: settings.mode, feeds, settings, running: isRunning(current), today: { read, lastAt, picked }, idle, lookback: !lookback ? null : lookback.feeds?.length || (lookback.heldBefore ?? 0) - lookback.since >= CATCH_UP_MS ? 'day' : 'closed' },
+    setup: { repos: settings.repos.map(repo => basename(repo.path)), hosts, platforms: current.platforms, reposPending: current.knownRepos === null, mode: settings.mode, feeds, settings, running: isRunning(current), today: { read, lastAt, picked }, idle, lookback: !lookback ? null : lookback.feeds?.length || (lookback.heldBefore ?? 0) - lookback.since >= CATCH_UP_MS ? 'day' : 'closed' },
   }
 }
