@@ -71,6 +71,9 @@ describe("生命线页", () => {
     expect(installationOf("/Applications/FtAi Desktop.app/Contents/Resources/binaries/ftai-rust-host", "1.2.3")).toBe("/Applications/FtAi Desktop.app (1.2.3)");
     expect(installationOf("C:\\Programs\\FtAi Desktop\\resources\\binaries\\ftai-rust-host.exe", null)).toBe("C:\\Programs\\FtAi Desktop");
     expect(installationOf("/opt/ftai/bin/ftai-rust-host", null)).toBe("/opt/ftai/bin/ftai-rust-host");
+    // Windows 上登记的是扩展写法，显示时换回平常的
+    expect(installationOf("\\\\?\\C:\\Programs\\FtAi Desktop\\resources\\binaries\\ftai-rust-host.exe", "1.2.3")).toBe("C:\\Programs\\FtAi Desktop (1.2.3)");
+    expect(installationOf("\\\\?\\UNC\\server\\share\\FtAi Desktop\\resources\\binaries\\ftai-rust-host.exe", null)).toBe("\\\\server\\share\\FtAi Desktop");
   });
 
   it("安全模式的说明看过就不再出来", () => {

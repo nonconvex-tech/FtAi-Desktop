@@ -70,6 +70,8 @@ export interface LifelineState {
   /** 当前应用版本。 */
   version: string;
   scene: LifelineScene;
+  /** 窗口此刻是不是最大化：自绘的窗口按钮据此显示最大化或还原。 */
+  maximized: boolean;
   /** 引擎以安全模式启动，直到用户选择恢复正常启动。 */
   safeMode: boolean;
   update: LifelineUpdate;
@@ -104,6 +106,7 @@ export type LifelineAction =
   /** 在文件管理器里给用户看会随反馈发出的诊断日志。 */
   | "previewDiagnostics"
   | "minimizeWindow"
+  | "toggleMaximizeWindow"
   | "closeWindow";
 
 /**

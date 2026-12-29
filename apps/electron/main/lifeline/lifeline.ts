@@ -175,6 +175,10 @@ export class Lifeline {
       case "minimizeWindow":
         window?.minimize();
         return;
+      case "toggleMaximizeWindow":
+        if (window?.isMaximized()) window.unmaximize();
+        else window?.maximize();
+        return;
       case "closeWindow":
         window?.close();
         return;
@@ -206,6 +210,7 @@ export class Lifeline {
       platform: process.platform,
       version: app.getVersion(),
       scene: this.scene ?? { kind: "tools" },
+      maximized: this.options.getWindow()?.isMaximized() ?? false,
       safeMode: this.options.isSafeMode(),
       update: this.options.getUpdate(),
       exporting: this.exporting,
@@ -254,7 +259,10 @@ export class Lifeline {
     };
     fit();
     window.contentView.addChildView(page);
+    const maximizedChanged = (): void => { this.push(); };
     window.on("resize", fit);
+    window.on("maximize", maximizedChanged);
+    window.on("unmaximize", maximizedChanged);
     void contents.loadFile(join(__dirname, "../lifeline/index.html")).then(
       () => { if (window.isFocused()) contents.focus(); },
       (error: unknown) => {
@@ -268,6 +276,8 @@ export class Lifeline {
       detach: () => {
         if (!window.isDestroyed()) {
           window.off("resize", fit);
+          window.off("maximize", maximizedChanged);
+          window.off("unmaximize", maximizedChanged);
           window.contentView.removeChildView(page);
           if (window.isFocused()) window.webContents.focus();
         }

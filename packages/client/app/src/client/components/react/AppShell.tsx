@@ -118,19 +118,22 @@ function SidebarFooterAction({ label, active, onClick, children }: { label: stri
  */
 interface NavItem { key: string; tipAnchor: string; order: number; label: string; icon: FeatureIcon; activeIcon: FeatureIcon; active: boolean; internal?: boolean; badge?: string; open(): void; unpin?(): void }
 
-/** 界面自己出错、画不下去时的整页。Windows 上没有系统菜单，更新与反馈只能从这里去；它们在主进程的那一页，不依赖出错的界面。 */
-export function RuntimeFailure() {
+/** 界面自己出错、画不下去时的整页。Windows 上没有系统菜单与系统标题栏，窗口按钮、更新与反馈都要在这里给；后者在主进程的那一页，不依赖出错的界面。 */
+export function RuntimeFailure({ shell }: { shell: ReactShell }) {
   const { t } = useCoreMessages()
   const { lifeline } = useApplication()
-  return <WindowPage data-ftai-renderer="react" data-runtime-phase="failed">
-    <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-5 p-6">
-      <div role="alert" className="flex max-w-lg select-text flex-col gap-2 text-center"><p className="text-sm font-medium">{t('shell.startupFailed')}</p><p className="text-xs text-muted-foreground">{t('shell.startupFailedDescription')}</p></div>
-      {lifeline && <div className="flex flex-wrap justify-center gap-2">
-        <Button onClick={lifeline.reloadPage}>{t('shell.reload')}</Button>
-        <Button variant="outline" onClick={lifeline.checkForUpdates}>{t('onboarding.support')}</Button>
-      </div>}
-    </div>
-  </WindowPage>
+  return <>
+    {!isMac && <WindowControls shell={shell} />}
+    <WindowPage data-ftai-renderer="react" data-runtime-phase="failed">
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-5 p-6">
+        <div role="alert" className="flex max-w-lg select-text flex-col gap-2 text-center"><p className="text-sm font-medium">{t('shell.startupFailed')}</p><p className="text-xs text-muted-foreground">{t('shell.startupFailedDescription')}</p></div>
+        {lifeline && <div className="flex flex-wrap justify-center gap-2">
+          <Button onClick={lifeline.reloadPage}>{t('shell.reload')}</Button>
+          <Button variant="outline" onClick={lifeline.checkForUpdates}>{t('onboarding.support')}</Button>
+        </div>}
+      </div>
+    </WindowPage>
+  </>
 }
 
 // 切离首页时主对话区保留在 DOM 中但跳过样式/排版/绘制，切回时免去冷重建与滚动复位。
@@ -193,7 +196,7 @@ export function AppShell({ application, features, shell }: { application: ReactA
   // 非 macOS 的窗口控制覆盖所有页面：门户到 body，账号页隐藏外壳时也在右上角。
   const windowControls = !isMac && createPortal(<WindowControls shell={shell} />, document.body)
   // hook 都要在这次提前返回之前调用：运行失败时少调一个，React 会直接抛错、画不出失败页。
-  if (failed) return <>{windowControls}<RuntimeFailure /></>
+  if (failed) return <RuntimeFailure shell={shell} />
   const views = registrations.filter(registration => registration.feature.view?.rail && features.canOpen(registration)).sort((a, b) => a.feature.view!.rail!.order - b.feature.view!.rail!.order || a.feature.id.localeCompare(b.feature.id))
   const more = moreViews(features, pinned), moreActive = more.some(({ feature }) => showing(feature.id))
   const groups = settingsPages(features, messages, application), pages = [...groups.flatMap(group => group.items), ...settingsDetailPages(features)]
