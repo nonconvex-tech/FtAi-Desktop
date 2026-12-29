@@ -1025,7 +1025,7 @@ impl Text {
 
     pub fn turned_on(self, pairing_required: bool) -> String {
         let s = self.style;
-        let pair = s.accent("ftai remote pair");
+        let pair = s.accent("ftai pair");
         match (self.lang, pairing_required) {
             (Lang::Zh, true) => format!(
                 "{}。新设备连接时，运行 {pair} 并输入对方显示的 6 位验证码",
@@ -1214,8 +1214,8 @@ impl Text {
     }
 
     /// 状态里开机自动运行的一行。设置过时另说 linger 没开（重启后不会起来）、服务没在跑（没生效）。
-    pub fn autostart(self, state: &crate::autostart::State) -> String {
-        use crate::autostart::State;
+    pub fn autostart(self, state: &ftai_linux_setup::autostart::State) -> String {
+        use ftai_linux_setup::autostart::State;
         let s = self.style;
         let status = s.accent("systemctl --user status ftai.service");
         let state = match (self.lang, state) {
@@ -1354,6 +1354,129 @@ impl Text {
             self.style.dim("等新设备的配对请求，按 Ctrl-C 结束"),
             self.style
                 .dim("Waiting for pairing requests from new devices. Press Ctrl-C to stop"),
+        )
+    }
+
+    /// 有设备在等本机确认配对时，`ftai`、`ftai status` 与 `ftai remote status` 最上面的提醒；`now` 是毫秒时间戳。没有时
+    /// 为 None。
+    pub fn pairing_alert(
+        self,
+        requests: &[crate::flow::PairingRequest],
+        now: u64,
+    ) -> Option<String> {
+        if requests.is_empty() {
+            return None;
+        }
+        let s = self.style;
+        let heading = text!(self.lang, "! 待确认配对", "! Pairing request");
+        let mut lines: Vec<String> = requests
+            .iter()
+            .map(|request| {
+                let seconds = request.seconds_left(now);
+                let device = s.bold(&request.device.name);
+                text!(
+                    self.lang,
+                    format!("「{device}」正在请求配对（剩余 {seconds} 秒）"),
+                    format!("\"{device}\" asks to pair ({seconds}s left)"),
+                )
+            })
+            .collect();
+        let (direct, wait) = (
+            s.accent(text!(
+                self.lang,
+                "ftai pair <6位验证码>",
+                "ftai pair <6-digit code>"
+            )),
+            s.accent("ftai pair"),
+        );
+        lines.push(text!(
+            self.lang,
+            format!("运行 {direct} 或 {wait} 完成确认"),
+            format!("Run {direct} or {wait} to confirm"),
+        ));
+        let indent = " ".repeat(crate::help::display_width(heading) + 2);
+        Some(format!(
+            "{}  {}",
+            s.warn(heading),
+            lines.join(&format!("\n{indent}"))
+        ))
+    }
+
+    /// `ftai pair <验证码>` 核对的是哪台设备的请求。
+    pub fn pairing_requested(self, device: &str) -> String {
+        let device = self.style.bold(device);
+        text!(
+            self.lang,
+            format!("设备「{device}」请求配对"),
+            format!("Device \"{device}\" asks to pair"),
+        )
+    }
+
+    pub fn authorized(self, device: &str) -> String {
+        let s = self.style;
+        text!(
+            self.lang,
+            format!("{}「{}」", s.good("已授权"), s.bold(device)),
+            format!("{} \"{}\"", s.good("Authorized"), s.bold(device)),
+        )
+    }
+
+    pub fn no_pairing_request(self) -> String {
+        let s = self.style;
+        let pair = s.accent("ftai pair");
+        text!(
+            self.lang,
+            format!(
+                "{}。请在桌面端点击「重新连接」后重试，或运行 {pair} 等待",
+                s.warn("当前没有等待确认的配对请求")
+            ),
+            format!(
+                "{}. Click \"Reconnect\" in the desktop app and try again, or run {pair} to wait for one",
+                s.warn("No pairing request is waiting for confirmation")
+            ),
+        )
+    }
+
+    /// 有几台设备同时在请求配对，又问不了用户是哪一台。
+    pub fn pairing_ambiguous(self, count: usize) -> String {
+        let s = self.style;
+        text!(
+            self.lang,
+            format!(
+                "{}，请在终端里运行这条命令，选择要确认的设备",
+                s.warn(&format!("有 {count} 台设备正在请求配对"))
+            ),
+            format!(
+                "{}. Run this command in a terminal to choose the one to confirm",
+                s.warn(&format!("{count} devices are asking to pair"))
+            ),
+        )
+    }
+
+    fn pairing_device_question(self, count: usize) -> String {
+        text!(
+            self.lang,
+            format!("有 {count} 台设备正在请求配对，选择显示这个验证码的设备："),
+            format!("{count} devices are asking to pair. Choose the one showing this code:"),
+        )
+    }
+
+    /// 纯文本里选验证码属于哪一台设备：逐行列出，请用户输入序号。
+    pub fn pairing_device_prompt(self, devices: &[crate::flow::Device]) -> String {
+        let s = self.style;
+        let mut out = format!("{}\n", self.pairing_device_question(devices.len()));
+        for (index, device) in devices.iter().enumerate() {
+            out += &format!(
+                "  {}. {}  {}\n",
+                index + 1,
+                s.bold(&device.name),
+                s.dim(&device.id)
+            );
+        }
+        out + text!(
+            self.lang,
+            "输入序号后回车，直接回车取消：",
+            "Type its number and press Enter, or just press Enter to cancel: "
         )
     }
 
@@ -1725,6 +1848,24 @@ impl Text {
         )
     }
 
+    /// `ftai pair` 给的验证码不是 6 位数字。
+    pub fn bad_pairing_code(self, value: &str) -> String {
+        let s = self.style;
+        text!(
+            self.lang,
+            format!(
+                "{}：{}（应为 6 位数字）",
+                s.bad("验证码格式不正确"),
+                s.bold(value)
+            ),
+            format!(
+                "{}: {} (expected 6 digits)",
+                s.bad("Invalid pairing code"),
+                s.bold(value)
+            ),
+        )
+    }
+
     // ── 一键设置的总结（纯文本） ──────────────────────────────────────────
 
     /// 设置好的开机自动运行在纯文本里的说法；`AlreadyOn` 时也说一声。
@@ -1732,7 +1873,7 @@ impl Text {
         use crate::flow::Autostart;
         match outcome {
             Autostart::Unsupported => self.serve_hint(),
-            Autostart::AlreadyOn => self.autostart(&crate::autostart::State::On {
+            Autostart::AlreadyOn => self.autostart(&ftai_linux_setup::autostart::State::On {
                 linger: None,
                 running: true,
             }),
@@ -1893,6 +2034,7 @@ impl Text {
                 "选一台设备移除：".to_owned(),
                 "Choose a device to remove:".to_owned()
             ),
+            Prompt::PairingDevice { devices } => self.pairing_device_question(devices.len()),
             Prompt::Takeover {
                 executable,
                 version,
@@ -2006,7 +2148,7 @@ impl Text {
             Prompt::Takeover { .. } => {
                 two(["改用这一份", "取消"], ["Switch to this one", "Cancel"])
             }
-            Prompt::Device { devices } => {
+            Prompt::Device { devices } | Prompt::PairingDevice { devices } => {
                 devices.iter().map(|device| device.name.clone()).collect()
             }
             Prompt::Secret { .. } | Prompt::PairingCode { .. } => Vec::new(),
@@ -2049,7 +2191,9 @@ impl Text {
                 "↑↓ · Enter to confirm · Esc to skip · Ctrl-C to quit"
             )
             .to_owned(),
-            Some(Prompt::Revoke { .. } | Prompt::Takeover { .. }) => text!(
+            Some(
+                Prompt::Revoke { .. } | Prompt::Takeover { .. } | Prompt::PairingDevice { .. },
+            ) => text!(
                 self.lang,
                 "↑↓ 选择 · Enter 确认 · Esc 取消 · Ctrl-C 退出",
                 "↑↓ · Enter to confirm · Esc to cancel · Ctrl-C to quit"

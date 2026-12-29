@@ -39,6 +39,7 @@ impl Tone {
             | Note::CredentialSaved(_)
             | Note::TurnedOn { .. }
             | Note::Paired(_)
+            | Note::Authorized(_)
             | Note::Revoked { .. }
             | Note::LanguageSaved(_) => Tone::Good,
             Note::NotConnectedYet(_)
@@ -48,6 +49,8 @@ impl Tone {
             | Note::SignInCancelled
             | Note::CredentialSkipped(_)
             | Note::Sandbox(..)
+            | Note::NoPairingRequest
+            | Note::PairingAmbiguous(_)
             | Note::JoinFailed(_) => Tone::Warn,
             Note::SignInDenied(_)
             | Note::SignInExpired(_)
@@ -77,6 +80,7 @@ impl Tone {
             | Note::Switch { .. }
             | Note::Connection(_)
             | Note::PairWaiting
+            | Note::PairingRequested(_)
             | Note::SetupPairWaiting
             | Note::JoinWaiting { .. }
             | Note::SetupDone(_) => return None,

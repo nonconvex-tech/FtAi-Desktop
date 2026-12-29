@@ -1017,6 +1017,7 @@ mod tests {
         assert!(names.contains(&"run"));
         assert!(names.contains(&"models"));
         assert!(names.contains(&"remote"));
+        assert!(names.contains(&"pair"));
         assert!(names.contains(&"restart"));
         assert!(names.contains(&"telemetry"));
         assert!(!names.contains(&"serve"));

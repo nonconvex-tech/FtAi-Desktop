@@ -8,7 +8,7 @@
 |---|---|
 | `apps/electron/` | 主进程和 preload，由根脚本打包，不是 workspace 包 |
 | `apps/rust-host/` | 独立 Cargo 工作区。`ftai-rust-host` 自 0.13 起替代 0.12 的 dsh 宿主。`plugins/` 是静态编入的核心插件，`builtin/` 放内置 Skill 和能力包 |
-| `apps/rust-host/crates/` | `host` 负责入口和组合，`framework` 管插件框架，`ext` 定义扩展点，`remote` 管协议，`agent` 实现 Agent，`session` 管会话，`llm` 调模型，`plugin-host` 管 TS 插件进程，`cli` 提供 `ftai` |
+| `apps/rust-host/crates/` | `host` 负责入口和组合，`framework` 管插件框架，`ext` 定义扩展点，`remote` 管协议，`agent` 实现 Agent，`session` 管会话，`llm` 调模型，`plugin-host` 管 TS 插件进程，`cli` 提供 `ftai`，`linux-setup` 是命令行工具与远程控制共用的开机自启与沙箱安装判断 |
 | `apps/browser-extension/` | Chrome 扩展 `@ftai/browser-extension` 通过 `apps/browser-host/` 的 macOS 原生消息宿主 `ftai-browser-host` 操作当前对话的标签页。两档扩展 ID 在 `channels.json`，宿主和主进程编译时都读取。`pnpm build:browser-extension` 输出到 `dist/<档位>`，版本按[扩展说明](../../apps/browser-extension/README.md)独立管理 |
 | `packages/client/shell/` | 主进程入口页只引用启动壳 `@ftai/client-shell`。先装应用自己，再按宿主启动图在根上下文加载和激活界面插件，把 `#root` 交给 `uiRenderer`，开发时按依赖热替换。随应用分发的界面由 `scripts/lib/ui-bundle.mjs` 汇成静态文件 `dist-ui/`，主进程直接提供 |
 | `packages/client/app/`、`packages/client/react/` | 0.14 起使用 React。`@ftai/client-app` 的 `src/client/` 是渲染进程。`@ftai/client-react` 提供唯一的 React/ReactDOM 18.3.1 运行时及 JSX 等五个模块，插件不得另带一份 |

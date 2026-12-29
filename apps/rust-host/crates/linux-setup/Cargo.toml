@@ -1,0 +1,15 @@
+# 命令行安装的宿主在 Linux 上要系统配合的两件事：开机自启与命令沙箱用的 bubblewrap。命令行工具设置、诊断它们，远程控制把状况与
+# 修复命令报给控制端，两处用同一份判断与命令。不引用宿主与插件的代码，命令行工具才能依赖它。
+[package]
+name = "ftai-linux-setup"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+
+[target."cfg(unix)".dependencies]
+# 是不是 root：给出的命令要不要带 sudo
+libc = "0.2"

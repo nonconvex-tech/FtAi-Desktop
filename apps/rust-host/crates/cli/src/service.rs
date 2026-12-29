@@ -8,11 +8,11 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::autostart;
 use crate::desktop;
 use crate::host::{self, Launched};
 use crate::messages::{Lang, Text};
 use crate::style::Tone;
+use ftai_linux_setup::autostart;
 
 /// 通过 systemd 启动后等待宿主就绪的轮询上限。
 const START_WAIT: Duration = Duration::from_secs(5);

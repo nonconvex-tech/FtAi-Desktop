@@ -15,11 +15,14 @@
 //! - 设置过不等于开机就能起来：状态里另看 linger 开没开、服务此刻在不在跑（[`State::On`]）。
 //! - 没有 systemd 的机器（容器、未启用 systemd 的 WSL）不支持，开启远程控制时照旧提示重启后要重新拉起。
 
-// 流程的测试换掉了这里的入口（flow/remote.rs），测试构建里它们没人调用
-#![cfg_attr(test, allow(dead_code))]
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+/// 设置开机自动运行的命令：没设置过、或设置的是另一份安装时让用户运行它。
+pub const ENABLE_COMMAND: &str = "ftai remote on --autostart";
+
+/// 宿主给自己的子进程标的 pid（`ftai_host::HOST_PID_ENV`），每次启动都不同，不是启动设置，不写进服务。
+const HOST_PID_ENV: &str = "FTAI_HOST_PID";
 
 /// 服务名，也是 `~/.config/systemd/user/` 下的文件名。
 pub const UNIT: &str = "ftai.service";
@@ -64,14 +67,20 @@ pub fn state() -> State {
     }
 }
 
-/// 服务文件的位置，与现在这份安装会写进去的内容。
+/// 服务文件的位置，与现在这份安装会写进去的内容。命令行工具与宿主都会问，两者在同一个目录里，服务跑的总是那里的 `ftai`。
 fn desired() -> anyhow::Result<(PathBuf, String)> {
     let exe = std::env::current_exe()?;
-    let exe = exe.canonicalize().unwrap_or(exe);
-    let variables: Vec<(String, String)> = std::env::vars()
-        .filter(|(name, _)| name.starts_with("FTAI_"))
-        .collect();
-    Ok((unit_path()?, unit(&exe, &variables)))
+    let ftai = exe.canonicalize().unwrap_or(exe).with_file_name("ftai");
+    Ok((
+        unit_path()?,
+        unit(&ftai, &launch_variables(std::env::vars())),
+    ))
+}
+
+/// 启动环境里要照抄进服务的变量。
+fn launch_variables(all: impl Iterator<Item = (String, String)>) -> Vec<(String, String)> {
+    all.filter(|(name, _)| name.starts_with("FTAI_") && name != HOST_PID_ENV)
+        .collect()
 }
 
 /// 停掉服务（不删、不停用），返回它是不是启用着（下次开机还会起来）。服务里的 `ftai serve` 守着后台服务，不先停它，后台服务
@@ -252,6 +261,17 @@ mod tests {
         assert!(unit.contains("Environment=\"FTAI_HOST_HOME=/data/my ftai\"\n"));
         assert!(unit.contains("KillMode=process\n"));
         assert!(unit.contains("WantedBy=default.target\n"));
+    }
+
+    /// 宿主自己与它的子进程里多一个 FTAI_HOST_PID：不算启动设置，否则宿主总以为服务文件不是自己这份安装写的。
+    #[test]
+    fn the_host_pid_is_not_a_launch_setting() {
+        let variables = ["FTAI_HOST_HOME", "FTAI_HOST_PID", "PATH"]
+            .map(|name| (name.to_owned(), "x".to_owned()));
+        assert_eq!(
+            launch_variables(variables.into_iter()),
+            [("FTAI_HOST_HOME".to_owned(), "x".to_owned())]
+        );
     }
 
     #[test]

@@ -212,10 +212,10 @@ ftai run --preset read-only --json "分析近期提交"
 | --- | --- | --- |
 | `ftai login` | — | 登录 FtAi 账号（终端展示一次性验证码与链接，在任意浏览器确认即可） |
 | `ftai logout [-y\|--yes]` | — | 退出当前登录账号；非交互环境下加 `-y` 跳过确认 |
+| `ftai pair [验证码] [--watch]` | `ftai remote pair` | 确认新设备的配对。带验证码（6 位数字，可含空格）时核对后退出，多台设备同时请求时先选择设备；省略验证码时在终端里等待，配对完一台后退出。`--watch` 表示继续等待下一台 |
 | `ftai remote on [--pairing required\|none] [--autostart]` | — | 开启远程控制；`--pairing` 指定新设备配对策略（`required` 需确认 / `none` 同账号免确认），`--autostart` 同时在 Linux 上开启开机自启 |
 | `ftai remote off [-y\|--yes]` | — | 关闭远程控制并断开已连接设备 |
-| `ftai remote status` | — | 查看远程控制开关、连接状态与已配对设备数 |
-| `ftai remote pair` | — | 进入配对等待模式，输入手机或电脑显示的 6 位验证码确认新设备 |
+| `ftai remote status` | — | 查看远程控制开关、连接状态与已配对设备数，以及正在等待确认的配对请求 |
 | `ftai remote devices` | `ls` | 查看或交互式管理已配对设备 |
 | `ftai remote revoke [<设备ID> [-y\|--yes]]` | `rm` | 移除指定已配对设备；省略 ID 时在终端列表选择，`-y`/`--yes` 需与 `<设备ID>` 联用 |
 | `ftai remote qr <文件路径>` | — | 将微信小程序码保存为图片文件（例如 `ftai remote qr ftai-qr.png`） |

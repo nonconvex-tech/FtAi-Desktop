@@ -31,7 +31,7 @@ use std::sync::Arc;
 
 use futures::future::BoxFuture;
 use parking_lot::Mutex;
-use tokio::sync::{Notify, mpsc, oneshot};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
 
 use ftai_agent::interactions::{Answer, InteractionItem, Outcome, Question};
 use serde::Serialize;
@@ -92,6 +92,8 @@ struct Connection {
     host: Option<(u64, mpsc::UnboundedSender<String>)>,
     /// 虚拟连接上进行中的 `session.follow`：请求 id（JSON 原文）→ 会话。随虚拟连接换代清空。
     following: HashMap<String, String>,
+    /// 在答的那次 `initialize`：答完（发出应答，或这次请求没了）时发送端丢掉。
+    initializing: Option<watch::Receiver<()>>,
     /// `initialize` 里对方报的客户端名与版本。
     client_name: Option<String>,
     client_version: Option<String>,
@@ -110,6 +112,8 @@ enum Waiting {
 
 /// 控制端订阅会话事件流的方法：订阅着就算打开着这个会话。
 const FOLLOW: &str = "session.follow";
+
+const INITIALIZE: &str = "initialize";
 
 /// 手机与桌面之间搬宿主协议帧的通知。
 const HOST_FRAME: &str = "host/frame";
@@ -150,11 +154,20 @@ enum CoreAnswer {
     Answer(String, Option<Vec<Answer>>),
 }
 
+/// 手机端的一个请求。
+struct Request {
+    conn: ConnId,
+    id: Value,
+    method: String,
+    params: Map<String, Value>,
+    /// 是 `initialize` 时：答完之前一直拿着，见 [`Hub::initialized`]。
+    initializing: Option<watch::Sender<()>>,
+}
+
 /// 放开锁之后要做的事。
 #[derive(Default)]
 struct After {
-    /// 手机端的请求：连接、请求 id、方法与参数。
-    requests: Vec<(ConnId, Value, String, Map<String, Value>)>,
+    requests: Vec<Request>,
     answers: Vec<CoreAnswer>,
     /// 要请本机确认的设备。
     pairings: Vec<PairingTicket>,
@@ -242,9 +255,21 @@ impl State {
                     Some(Value::Object(params)) => params.clone(),
                     _ => Map::new(),
                 };
-                after
-                    .requests
-                    .push((conn, id.clone(), method.to_owned(), params));
+                // 各请求各起任务，先收到的不一定先答完：收到时就登记，后到的请求才等得到它
+                let initializing = (method == INITIALIZE).then(|| {
+                    let (answering, answered) = watch::channel(());
+                    if let Some(connection) = self.connections.get_mut(&conn) {
+                        connection.initializing = Some(answered);
+                    }
+                    answering
+                });
+                after.requests.push(Request {
+                    conn,
+                    id: id.clone(),
+                    method: method.to_owned(),
+                    params,
+                    initializing,
+                });
             } else if method == HOST_FRAME {
                 self.host_frame(conn, &message, after);
             } else if method == wire::SYNC {
@@ -511,11 +536,10 @@ impl<D: Desktop> Hub<D> {
     }
 
     fn finish(self: &Arc<Self>, after: After) {
-        for (conn, id, method, params) in after.requests {
+        for request in after.requests {
             let hub = self.clone();
-            self.desktop.spawn(Box::pin(async move {
-                hub.answer(conn, id, method, params).await
-            }));
+            self.desktop
+                .spawn(Box::pin(async move { hub.answer(request).await }));
         }
         for answer in after.answers {
             match answer {
@@ -564,10 +588,14 @@ impl<D: Desktop> Hub<D> {
     /// 保证客户端一定先收到成功响应、再收到重放的审批/提问请求，避免因帧序倒置再次回 `-32601`。
     async fn answer(
         self: Arc<Self>,
-        conn: ConnId,
-        id: Value,
-        method: String,
-        params: Map<String, Value>,
+        Request {
+            conn,
+            id,
+            method,
+            params,
+            // 应答发出之后（函数结束时）才丢掉
+            initializing: _initializing,
+        }: Request,
     ) {
         let (reply, post) = match dispatch_rpc(&self, conn, &method, &params).await {
             Ok((result, post)) => (json!({ "id": id, "result": result }), post),
@@ -666,6 +694,19 @@ impl<D: Desktop> Hub<D> {
                 .map_err(|error| RpcError::internal(error.to_string()))?;
         }
         Ok(public_key)
+    }
+
+    /// 等这条连接在答的 `initialize` 答完；没有时立即返回。
+    pub(crate) async fn initialized(&self, conn: ConnId) {
+        let answered = {
+            let state = self.state.lock();
+            let connection = state.connections.get(&conn);
+            connection.and_then(|connection| connection.initializing.clone())
+        };
+        if let Some(mut answered) = answered {
+            // 从不发送：等到的总是发送端丢掉
+            let _ = answered.changed().await;
+        }
     }
 
     /// 记录对端在 `initialize` 里报的客户端名称与版本，并触发状态快照刷新。

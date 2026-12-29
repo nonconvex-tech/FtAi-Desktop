@@ -30,6 +30,7 @@ pub mod controller;
 pub mod desktop;
 pub mod e2e;
 pub mod envelope;
+mod health;
 pub mod hub;
 pub mod interactions;
 pub mod join;
