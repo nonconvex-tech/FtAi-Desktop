@@ -34,6 +34,7 @@ export function createLifeline(service: LifelineService) {
     store,
     takeUpdateChecks,
     checkForUpdates: run('checkForUpdates', service.checkForUpdates),
+    reloadPage: run('reloadPage', service.reloadPage),
     exportDiagnostics: run('exportDiagnostics', service.exportDiagnostics),
     showSafeMode: run('showSafeMode', service.showSafeMode),
   }

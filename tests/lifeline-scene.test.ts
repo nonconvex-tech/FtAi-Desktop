@@ -60,6 +60,13 @@ describe("生命线页", () => {
     expect(kind({ unresponsive: true, tools: true })).toBe("tools");
   });
 
+  it("界面崩溃时照后台服务此刻的状况说", () => {
+    const crashed = (host: LifelineSituation["host"]) => sceneOf({ ...running, host, page: { kind: "crashed" } });
+    expect(crashed({ kind: "ready", safeMode: null })).toEqual({ kind: "pageCrashed", engineRunning: true });
+    expect(crashed({ kind: "starting" })).toEqual({ kind: "pageCrashed", engineRunning: false });
+    expect(crashed({ kind: "restarting", detail: "" })).toEqual({ kind: "pageCrashed", engineRunning: false });
+  });
+
   it("另一份安装说到应用为止", () => {
     expect(installationOf("/Applications/FtAi Desktop.app/Contents/Resources/binaries/ftai-rust-host", "1.2.3")).toBe("/Applications/FtAi Desktop.app (1.2.3)");
     expect(installationOf("C:\\Programs\\FtAi Desktop\\resources\\binaries\\ftai-rust-host.exe", null)).toBe("C:\\Programs\\FtAi Desktop");
@@ -70,6 +77,8 @@ describe("生命线页", () => {
     const host = { kind: "ready", safeMode: [] } as const;
     expect(kind({ host })).toBe("safeMode");
     expect(kind({ host, safeModeSeen: true })).toBeNull();
+    expect(sceneOf({ ...running, host })).toMatchObject({ chosen: false });
+    expect(sceneOf({ ...running, host: { ...host, safeModeChosen: true } })).toMatchObject({ chosen: true });
   });
 
   it("「检查更新」只在工作区照常在用时交给应用内的弹窗", () => {

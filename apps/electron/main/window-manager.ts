@@ -6,6 +6,7 @@ import { resolveAppIconPath } from "./icon-utils";
 import { getBrowserGuestManager } from "./browser/browser-runtime.js";
 import { APP_ORIGIN, APP_URL } from "./host/web-app";
 import { AuxWindows } from "./aux-windows";
+import { mainLog } from "./main-log";
 import type {
   StartupWindowPlan,
   StealthWindowSnapshot,
@@ -289,7 +290,7 @@ export class WindowManager {
         setImmediate(() => { if (!win.isDestroyed()) this.loadPage(win); });
         return;
       }
-      console.error("[WindowManager] the page is gone:", reason);
+      mainLog("error", `[WindowManager] the page is gone: ${reason}`);
       this.options.onPageGone?.(reason !== "clean-exit");
     });
     win.on("unresponsive", () => {
@@ -375,7 +376,7 @@ export class WindowManager {
 
   private loadPage(win: BrowserWindow): void {
     // 加载被下一次加载或关窗取消时也会拒绝；加载不出来由生命线页说明
-    win.loadURL(this.pageUrl).catch((error: unknown) => { console.warn("[WindowManager] loading the page failed:", error); });
+    win.loadURL(this.pageUrl).catch((error: unknown) => { mainLog("warn", "[WindowManager] loading the page failed:", error); });
   }
 
   /**

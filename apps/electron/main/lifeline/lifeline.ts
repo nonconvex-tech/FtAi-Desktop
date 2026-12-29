@@ -22,6 +22,8 @@ import {
 import type { HostStatus } from "../host/host-manager";
 import { emit, handle } from "../ipc/handle";
 import { preferredLocale } from "../locale";
+import { atBoundary } from "../failure-boundary";
+import { mainLog } from "../main-log";
 import { reportLifelineGone } from "../sentry";
 import { AnonymousFeedback } from "./feedback";
 import { sceneOf, workspaceTakesUpdates, type LifelineSituation, type PageStatus } from "./scene";
@@ -35,6 +37,8 @@ const UPDATE_UNDER_WAY: ReadonlySet<LifelineUpdate["state"]> = new Set(["checkin
 export interface LifelineOptions {
   getWindow: () => BrowserWindow | null;
   getUpdate: () => LifelineUpdate;
+  /** 引擎是不是以安全模式启动。 */
+  isSafeMode: () => boolean;
   /** 生命线页上的按钮；窗口按钮、反馈、收起与打开这一页由本模块自己处理。 */
   act: (action: LifelineAction) => void | Promise<void>;
   /** 反馈发不出去时存成文件。 */
@@ -112,6 +116,11 @@ export class Lifeline {
   async open(): Promise<void> {
     this.update({ tools: true });
     if (!UPDATE_UNDER_WAY.has(this.options.getUpdate().state)) await this.options.act("checkUpdate");
+  }
+
+  /** 用户换了启动方式、引擎正在重新启动：收起「更新与反馈」，换到安全模式的话重新说明停用了什么。 */
+  startingOver(): void {
+    this.update({ tools: false, unresponsive: false, safeModeSeen: false });
   }
 
   /** 让用户再看一次安全模式的说明。 */
@@ -197,6 +206,7 @@ export class Lifeline {
       platform: process.platform,
       version: app.getVersion(),
       scene: this.scene ?? { kind: "tools" },
+      safeMode: this.options.isSafeMode(),
       update: this.options.getUpdate(),
       exporting: this.exporting,
       feedback: this.feedback.status,
@@ -234,7 +244,7 @@ export class Lifeline {
     contents.on("will-navigate", (event) => { event.preventDefault(); });
     contents.on("render-process-gone", (_event, { reason, exitCode }) => {
       if (reason === "clean-exit") return;
-      console.error("[Lifeline] the lifeline page is gone:", reason);
+      mainLog("error", `[Lifeline] the lifeline page is gone: ${reason}`);
       reportLifelineGone(reason, exitCode);
       if (this.view?.page === page) this.hide();
     });
@@ -247,7 +257,10 @@ export class Lifeline {
     window.on("resize", fit);
     void contents.loadFile(join(__dirname, "../lifeline/index.html")).then(
       () => { if (window.isFocused()) contents.focus(); },
-      (error: unknown) => { console.error("[Lifeline] could not load the lifeline page:", error); },
+      (error: unknown) => {
+        mainLog("error", "[Lifeline] could not load the lifeline page:", error);
+        atBoundary("lifeline.load", error);
+      },
     );
     return {
       window,

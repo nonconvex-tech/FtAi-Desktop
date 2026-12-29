@@ -39,6 +39,17 @@ describe("引擎启动失败的计数", () => {
     expect(open("1.0.1").safeMode).toBe(false);
   });
 
+  it("用户自己选的安全模式一直用到他恢复正常启动，并与启动失败换过来的分得开", () => {
+    const starts = open();
+    starts.chooseSafeMode();
+    expect(open()).toMatchObject({ safeMode: true, safeModeChosen: true });
+    // 安全模式也起不来：不再是他选的了，照启动失败说
+    starts.failed();
+    expect(open()).toMatchObject({ safeMode: true, safeModeChosen: false });
+    starts.reset();
+    expect(open()).toMatchObject({ safeMode: false, safeModeChosen: false });
+  });
+
   it("文件坏了当作没有失败过", () => {
     writeFileSync(join(directory, "engine-starts.json"), "{");
     expect(open().safeMode).toBe(false);

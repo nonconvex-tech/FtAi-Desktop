@@ -17,6 +17,11 @@ export const lifelineService = {
   onUpdateCheck(handler: () => void): UnlistenFn {
     return subscribe(updaterIpc.menuCheck, handler);
   },
+  /** 重新加载整个界面，后台服务与进行中的对话不受影响。 */
+  reloadPage(): Promise<void> {
+    window.location.reload();
+    return Promise.resolve();
+  },
   /** 把诊断日志存成文件，位置由用户选。 */
   exportDiagnostics(): Promise<void> {
     return call(menuIpc.exportDiagnostics);

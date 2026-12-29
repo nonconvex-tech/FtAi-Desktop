@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { atBoundary, shouldReport } from "../apps/electron/main/failure-boundary";
-import { updaterFailure } from "../apps/electron/main/updater/updater-failure";
+import { lifelineFailure, updaterFailure } from "../apps/electron/main/updater/updater-failure";
 import { classifiedError, mayDegrade, readAppError, redact, redactEvent, reportingOf, type ErrorCategory } from "../packages/shared/errors";
 import policies from "../packages/shared/errors/policy-cases.json";
 import redactions from "../packages/shared/errors/redaction-cases.json";
@@ -44,6 +44,30 @@ describe("去掉个人信息", () => {
     expect(JSON.stringify(event)).not.toContain("alice");
     expect(event.extra?.count).toBe(1);
   });
+
+  it("面包屑的附加数据逐层处理，不是文字的原样留下", () => {
+    const event = redactEvent({
+      breadcrumbs: [
+        { message: "fetch" },
+        {
+          data: {
+            url: "https://bob:pw@example.com/v1/me?token=abc",
+            status_code: 500,
+            ok: false,
+            missing: null,
+            arguments: ["open /Users/alice/a", { path: "/home/alice/b", refreshToken: "plain-value" }],
+          },
+        },
+      ],
+    });
+    expect(event.breadcrumbs?.[1].data).toEqual({
+      url: "https://example.com/v1/me",
+      status_code: 500,
+      ok: false,
+      missing: null,
+      arguments: ["open ~/a", { path: "~/b", refreshToken: "[redacted]" }],
+    });
+  });
 });
 
 describe("离开主进程的失败", () => {
@@ -78,5 +102,24 @@ describe("更新失败归因", () => {
   ])("%s", (error, category) => {
     const failure = updaterFailure(error);
     expect(readAppError(failure.code, failure.details)?.category).toBe(category);
+  });
+
+  it.each([
+    [new Error("net::ERR_INTERNET_DISCONNECTED"), "offline"],
+    [new Error("net::ERR_CONNECTION_TIMED_OUT"), "offline"],
+    [new Error("net::ERR_CERT_AUTHORITY_INVALID"), "tls"],
+    [coded("HTTP_ERROR_503", "503"), "server"],
+    [coded("ENOSPC", "ENOSPC: no space left on device, write"), "diskFull"],
+    [coded("EACCES", "EACCES: permission denied, open"), "storage"],
+    [coded("ERR_CHECKSUM_MISMATCH", "sha512 checksum mismatch"), "untrusted"],
+    [new Error("something else"), "unknown"],
+  ])("生命线页说明的原因：%s", (error, reason) => {
+    expect(lifelineFailure(updaterFailure(error)).reason).toBe(reason);
+  });
+
+  it("展开看的技术细节去掉个人信息", () => {
+    const { detail } = lifelineFailure(updaterFailure(new Error("open /Users/alice/Library/a.zip failed")));
+    expect(detail).toContain("a.zip");
+    expect(detail).not.toContain("alice");
   });
 });

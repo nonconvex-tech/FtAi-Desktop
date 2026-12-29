@@ -6,6 +6,8 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { app } from "electron";
 import { resolveBinaryPath } from "../binaries";
+import { atBoundary } from "../failure-boundary";
+import { mainLog } from "../main-log";
 
 export interface ActiveBundle {
   /** 页面的静态文件：启动壳、应用自己与一方插件的界面一半。 */
@@ -35,7 +37,8 @@ function readInstall(hostBinary: string): { version?: string; paths?: { pluginRu
   try {
     return JSON.parse(readFileSync(resolve(dirname(hostBinary), INSTALL_FILE), "utf8")) as ReturnType<typeof readInstall>;
   } catch (error) {
-    console.error(`[BundleResolver] cannot read ${INSTALL_FILE}:`, error);
+    mainLog("error", `[BundleResolver] cannot read ${INSTALL_FILE}:`, error);
+    atBoundary("engine.install", error);
     return {};
   }
 }

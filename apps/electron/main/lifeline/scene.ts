@@ -53,12 +53,12 @@ export function sceneOf({ host, page, slow, unresponsive, tools, feedback, safeM
       return { kind: "engineFailed", detail: host.detail };
     default:
   }
-  if (page.kind === "crashed") return { kind: "pageCrashed" };
+  if (page.kind === "crashed") return { kind: "pageCrashed", engineRunning: host.kind === "ready" };
   // 界面还没起来过的，是启动没成功又在重试，照「正在启动」说
   if (host.kind === "restarting" && page.kind !== "loading" && slow) return { kind: "restarting", detail: host.detail };
   if (host.kind === "ready") {
     if (page.kind === "failed") return { kind: "pageFailed", detail: page.detail };
-    if (host.safeMode && !safeModeSeen) return { kind: "safeMode", disabled: host.safeMode };
+    if (host.safeMode && !safeModeSeen) return { kind: "safeMode", disabled: host.safeMode, chosen: host.safeModeChosen === true };
     if (page.kind === "running") return unresponsive ? { kind: "unresponsive" } : null;
   }
   return slow ? { kind: "starting" } : null;

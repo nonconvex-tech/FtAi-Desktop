@@ -9,10 +9,12 @@ import {
   type UpdaterEvent,
 } from "@shared/ipc/updater";
 import type { LifelineUpdate } from "@shared/ipc/lifeline";
+import type { IpcError } from "@shared/ipc/result";
 import { emit } from "../ipc/handle";
 import { appendMainProcessLog } from "../ipc/logger.ipc";
 import { atBoundary } from "../failure-boundary.js";
-import { updaterFailure } from "./updater-failure";
+import { mainLog } from "../main-log";
+import { lifelineFailure, updaterFailure } from "./updater-failure";
 import { fetchUpdateDecision, type UpdateDecision } from "./update-policy";
 import {
   autoUpdater as defaultAutoUpdater,
@@ -114,6 +116,7 @@ export class UpdaterManager {
   private downloadedVersion: string | null = null;
   private currentProgress?: UpdaterDownloadProgress;
   private lastErrorMessage?: string;
+  private lastFailure: IpcError | undefined;
   private quittingForUpdate = false;
   private onQuittingForUpdateChange?: (quitting: boolean) => void;
   private beforeInstall?: () => Promise<void>;
@@ -164,7 +167,7 @@ export class UpdaterManager {
       try {
         this.applyFeedUrl(this.defaultFeedUrl);
       } catch (error) {
-        console.warn("[UpdaterManager] 初始化更新源失败:", error);
+        mainLog("warn", "[UpdaterManager] 初始化更新源失败:", error);
       }
     }
   }
@@ -275,6 +278,7 @@ export class UpdaterManager {
       const message = error?.message || String(error);
       this.lastErrorMessage = message;
       const failure = updaterFailure(error);
+      this.lastFailure = failure;
       const category = atBoundary("updater", failure)?.category ?? "unknown";
       console.error("[UpdaterManager] 更新流程异常:", message);
       this.log(
@@ -366,7 +370,7 @@ export class UpdaterManager {
       case "downloaded":
         return { state: "ready", version };
       case "error":
-        return { state: "failed" };
+        return lifelineFailure(this.lastFailure ?? updaterFailure(this.lastErrorMessage));
       default:
         return { state: this.currentStatus };
     }

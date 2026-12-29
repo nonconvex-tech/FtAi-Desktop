@@ -51,6 +51,10 @@ struct Entry {
 
 static TABLE: OnceLock<Table> = OnceLock::new();
 
+pub(crate) fn identity(pid: u32) -> Option<String> {
+    started(pid).map(|started| started.id)
+}
+
 pub(crate) fn install(dir: &Path) -> anyhow::Result<()> {
     std::fs::create_dir_all(dir)?;
     let table = Table {

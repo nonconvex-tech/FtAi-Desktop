@@ -26,6 +26,7 @@ import {
   recordStealthAttempt,
   resolveStartupWindowPlan,
   writeStealthMarker,
+  type StealthOutcome,
 } from "./updater/stealth-relaunch";
 import {
   resolveStealthIdleDelayMs,
@@ -37,7 +38,9 @@ import { registerHostIpc } from "./ipc/host.ipc";
 import { getPreferencesStore } from "./ipc/preferences.ipc";
 import { resolveAppIconPath } from "./icon-utils";
 import { initMainSentry } from "./sentry";
+import { classifiedError } from "@shared/errors";
 import { atBoundary } from "./failure-boundary";
+import { mainLog } from "./main-log";
 import { guardConsoleStreams } from "./console-streams";
 import { appendMainProcessLog } from "./ipc/logger.ipc";
 
@@ -210,6 +213,7 @@ if (!gotTheLock) {
   lifeline = new Lifeline({
     getWindow: () => windowManager.getMainWindow(),
     getUpdate: () => updaterManager.lifelineStatus(),
+    isSafeMode: () => hostManager.startsSafely,
     saveFeedback: ({ content, email, diagnostics }) =>
       saveDiagnostics({ note: [content.trim(), email.trim()].filter(Boolean).join("\n\n"), withoutLogs: !diagnostics }),
     act: async (action) => {
@@ -221,7 +225,16 @@ if (!gotTheLock) {
           hostManager.start(true);
           return;
         case "startNormally":
+          lifeline.startingOver();
           await hostManager.startNormally();
+          return;
+        case "startSafely":
+          if (!(await quitFlow.confirm("restart"))) return;
+          lifeline.startingOver();
+          await hostManager.startSafely();
+          // 页面可能已经崩溃或卡死，不等引擎就绪就换掉；它会等着新的引擎，就绪时不用再加载一次
+          lastSafeMode = undefined;
+          windowManager.reloadApp();
           return;
         case "restartApp":
           app.relaunch();
@@ -241,7 +254,7 @@ if (!gotTheLock) {
           await updaterManager.downloadUpdate().catch(ignoreFailure);
           return;
         case "installUpdate":
-          if (await quitFlow.confirm("install")) await updaterManager.install();
+          if (await quitFlow.confirm("restart")) await updaterManager.install();
           return;
         case "exportDiagnostics":
           await saveDiagnostics();
@@ -376,9 +389,20 @@ if (!gotTheLock) {
     protocolManager.handleDeepLink(url);
   });
 
+  /** 磁盘满、目录不可写时记不下结果，只影响静默更新的计数：窗口、托盘与菜单都在它之后才建，不能被它拦住。 */
+  const stealthOutcomeOfLastRun = (): StealthOutcome => {
+    try {
+      return reconcileStealthOutcome(userDataDir, app.getVersion());
+    } catch (error) {
+      mainLog("error", "[stealth-relaunch] 静默更新的结果没能记下来:", error);
+      atBoundary("updater.stealth", classifiedError("storage/stealth-state", "storage", [], { message: String(error), cause: error }));
+      return { kind: "none" };
+    }
+  };
+
   app.whenReady().then(() => {
     // 核对上一次静默更新是否真正升到目标版本（未生效则累计失败次数，满 2 次自动熔断）
-    const stealthOutcome = reconcileStealthOutcome(userDataDir, app.getVersion());
+    const stealthOutcome = stealthOutcomeOfLastRun();
     const lastInstallFailedVersion =
       stealthOutcome.kind === "failed" ? stealthOutcome.toVersion : null;
     if (stealthOutcome.kind === "succeeded") {
@@ -455,7 +479,7 @@ if (!gotTheLock) {
     try {
       getPreferencesStore().recordFirstVersion(app.getVersion());
     } catch (error) {
-      console.warn("[Preferences] record_first_version_failed", error);
+      mainLog("warn", "[Preferences] record_first_version_failed", error);
       atBoundary("preferences", error);
     }
 

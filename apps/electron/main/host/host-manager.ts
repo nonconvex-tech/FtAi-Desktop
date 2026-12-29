@@ -5,10 +5,12 @@
  */
 
 import { app, protocol } from "electron";
-import type { ErrorCategory } from "@shared/errors";
+import { classifiedError, type ErrorCategory } from "@shared/errors";
 import type { SafeModeFeature } from "@shared/ipc/lifeline";
 import { appendHostLogs } from "../ipc/logger.ipc";
 import { CredentialBroker } from "../credentials/service";
+import { atBoundary } from "../failure-boundary";
+import { mainLog } from "../main-log";
 import { reportHostFailure } from "../sentry";
 import type { HostIdleResult } from "../updater/stealth-scheduler";
 import { BundleResolver } from "./bundle";
@@ -22,7 +24,10 @@ import { APP_SCHEME, forwardWebRequest, isRustClientPath, isWebDocumentPath, rus
 const HELLO_TIMEOUT_MS = 60_000;
 /** 打招呼到就绪：读登录 shell 的环境最多 10 秒，其余一般不到 1 秒。 */
 const READY_TIMEOUT_MS = 45_000;
-/** 等旧的后台服务退出：引擎自己最多等 90 秒（Rust 侧 `daemon::WAIT`），等到之后还要启动。 */
+/**
+ * 等旧的后台服务退出：引擎自己最多等 90 秒，到时强行结束它、再等 5 秒（Rust 侧 `daemon::WAIT` 与 `RELEASE_WAIT`），等到之后还要启动。
+ * 旧服务撤了登记、说不出是谁时，引擎 5 秒后也会说在等，不会耗光 {@link READY_TIMEOUT_MS} 被当成启动失败。
+ */
 const WAITING_TIMEOUT_MS = 95_000 + READY_TIMEOUT_MS;
 /** 就绪之后插件一直没启动完，运行满这么久也算启动成功：慢不等于会崩。 */
 const STARTED_AFTER_MS = 30_000;
@@ -47,8 +52,8 @@ export type HostStatus =
   | { kind: "starting" }
   /** 等升级之前留在后台的旧服务（或命令行起的后台服务）退出。 */
   | { kind: "waiting" }
-  /** `safeMode` 是安全模式下停用的功能；正常启动时为 null。 */
-  | { kind: "ready"; safeMode: readonly SafeModeFeature[] | null }
+  /** `safeMode` 是安全模式下停用的功能，正常启动时为 null；`safeModeChosen` 是用户自己选的安全模式。 */
+  | { kind: "ready"; safeMode: readonly SafeModeFeature[] | null; safeModeChosen?: boolean }
   | { kind: "occupied"; executable: string; version: string | null }
   /** 旧服务一直没退出。 */
   | { kind: "busy"; detail: string }
@@ -164,6 +169,14 @@ export class HostManager {
     this.start();
   }
 
+  /** 用户选择以安全模式重新启动。 */
+  async startSafely(): Promise<void> {
+    mainLog("info", "[HostManager] the user asked for safe mode");
+    this.starts.chooseSafeMode();
+    await this.halt("graceful", 0);
+    this.retry();
+  }
+
   /** 用户在安全模式下选择恢复正常启动。 */
   async startNormally(): Promise<void> {
     this.starts.reset();
@@ -176,7 +189,7 @@ export class HostManager {
     switch (event.event) {
       case "hello":
         if (event.shellApiVersion !== SHELL_API_VERSION || (app.isPackaged && event.appVersion !== app.getVersion())) {
-          console.warn(`[HostManager] the engine on disk is another version (${String(event.appVersion)}, api ${String(event.shellApiVersion)})`);
+          mainLog("warn", `[HostManager] the engine on disk is another version (${String(event.appVersion)}, api ${String(event.shellApiVersion)})`);
           run.declined = true;
           run.engine.refuse();
           this.options.onStatus({ kind: "outdated" });
@@ -187,21 +200,23 @@ export class HostManager {
         run.engine.welcome();
         return;
       case "waiting":
-        console.info(`[HostManager] waiting for the previous service to exit (pid ${String(event.pid)}, ${String(event.version)})`);
+        mainLog("info", `[HostManager] waiting for the previous service to exit (${event.pid === null ? "already unregistered" : `pid ${String(event.pid)}, ${String(event.version)}`})`);
         this.limit(run, WAITING_TIMEOUT_MS);
         this.options.onStatus({ kind: "waiting" });
         return;
       case "occupied":
-        console.warn(`[HostManager] another installation uses the data directory (${event.executable}, pid ${String(event.pid)})`);
+        mainLog("warn", `[HostManager] another installation uses the data directory (${event.executable}, pid ${String(event.pid)})`);
         run.declined = true;
         this.options.onStatus({ kind: "occupied", executable: event.executable, version: event.version });
         return;
       case "busy":
+        mainLog("error", `[HostManager] the previous service is stuck: ${event.message}`);
+        atBoundary("engine.claim", classifiedError("engine/previous-stuck", "engine", ["retry"], { message: event.message }));
         run.declined = true;
         this.options.onStatus({ kind: "busy", detail: event.message });
         return;
       case "ready":
-        console.info(`[HostManager] the engine is ready (pid ${String(run.engine.pid)}${run.safeMode ? ", safe mode" : ""})`);
+        mainLog("info", `[HostManager] the engine is ready (pid ${String(run.engine.pid)}${run.safeMode ? ", safe mode" : ""})`);
         run.phase = "ready";
         this.limit(run, STARTED_AFTER_MS);
         this.stableTimer = setTimeout(() => { this.exits = 0; }, STABLE_AFTER_MS);
@@ -209,7 +224,7 @@ export class HostManager {
         this.endpoint = event.endpoint;
         for (const waiter of this.waiters.splice(0)) waiter(event.endpoint);
         this.options.onEngine(run.engine.pid ?? null);
-        this.options.onStatus({ kind: "ready", safeMode: run.safeMode ? event.disabled : null });
+        this.options.onStatus({ kind: "ready", safeMode: run.safeMode ? event.disabled : null, safeModeChosen: run.safeMode && this.starts.safeModeChosen });
         return;
       case "started":
         this.succeeded(run);
@@ -277,12 +292,12 @@ export class HostManager {
     this.exits += 1;
     if (starting) this.failedStarts += 1;
     if (starting && this.failedStarts >= (exit.spawnError ? 1 + MAX_SPAWN_RETRIES : MAX_FAILED_STARTS)) {
-      console.error(`[HostManager] ${reason}; giving up after ${String(this.failedStarts)} attempts`);
+      mainLog("error", `[HostManager] ${reason}; giving up after ${String(this.failedStarts)} attempts`);
       this.options.onStatus({ kind: "failed", detail });
       return;
     }
     const delay = Math.min(RESTART_BASE_MS * 2 ** ((starting ? this.failedStarts : this.exits) - 1), RESTART_MAX_MS);
-    console.error(`[HostManager] ${reason}; restarting in ${String(delay)} ms`);
+    mainLog("error", `[HostManager] ${reason}; restarting in ${String(delay)} ms`);
     this.options.onStatus({ kind: "restarting", detail });
     this.restartTimer = setTimeout(() => { this.start(); }, delay);
   }
@@ -315,7 +330,8 @@ export class HostManager {
     clearTimeout(run.timer);
     await new Promise<void>((resolve) => {
       const kill = setTimeout(() => {
-        console.error("[HostManager] the engine did not exit in time; killing it");
+        mainLog("error", "[HostManager] the engine did not exit in time; killing it");
+        atBoundary("engine.stop", classifiedError("engine/exit-timeout", "engine", [], { message: `phase=${run.phase}` }));
         run.engine.kill();
       }, waitMs + WIND_DOWN_MS);
       this.stopped = () => {
@@ -345,6 +361,11 @@ export class HostManager {
   /** 此刻的引擎是以安全模式启动的。 */
   get safeMode(): boolean {
     return this.run?.safeMode === true;
+  }
+
+  /** 下一次启动会不会用安全模式：引擎此刻不在时也答得出。 */
+  get startsSafely(): boolean {
+    return this.starts.safeMode;
   }
 
   /** 引擎还在（包括正在启动、正在退出）。 */

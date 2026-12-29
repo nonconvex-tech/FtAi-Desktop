@@ -140,6 +140,9 @@ pre {
 .row h2 { font-size: 13px; line-height: 18px; font-weight: 500; }
 .row p { color: var(--muted); font-size: 12px; line-height: 16px; margin-top: 2px; }
 .row p.failed { color: var(--destructive); }
+.row button { flex-shrink: 0; }
+.row > div:first-child { min-width: 0; }
+.row details { margin-top: 4px; }
 .corner { position: fixed; top: 0; right: 0; display: flex; app-region: no-drag; }
 .corner > button { height: 24px; margin: 8px 8px 0 0; padding: 0 8px; border: 0; color: var(--muted); font-size: 12px; line-height: 16px; }
 .corner > button:hover { color: var(--foreground); }

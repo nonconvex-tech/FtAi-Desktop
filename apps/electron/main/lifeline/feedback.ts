@@ -10,6 +10,7 @@ import { classifiedError } from "@shared/errors";
 import type { LifelineFeedback, LifelineFeedbackDraft } from "@shared/ipc/lifeline";
 import { getDeviceId } from "../device-id";
 import { atBoundary } from "../failure-boundary";
+import { mainLog } from "../main-log";
 import { failureText, networkFailure } from "../network-failure";
 import { buildDiagnostics, revealDiagnostics } from "./diagnostics";
 import type { LifelineSituation } from "./scene";
@@ -86,7 +87,7 @@ export class AnonymousFeedback {
       if (signal.aborted) return { state: "editing" };
       const timedOut = error instanceof Error && error.name === "TimeoutError";
       const network = timedOut ? "timeout" : networkFailure(failureText(error));
-      console.warn("[Feedback] could not submit:", error);
+      mainLog("warn", "[Feedback] could not submit:", error);
       atBoundary("feedback.submit", network ? classifiedError(`feedback/${network}`, network, ["retry", "export_diagnostics"], { cause: error }) : error);
       return { state: "failed", reason: network === "offline" ? "offline" : "failed" };
     }

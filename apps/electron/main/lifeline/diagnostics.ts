@@ -11,6 +11,7 @@ import { redact } from "@shared/errors";
 import type { HostStatus } from "../host/host-manager";
 import { getAppLogDir, getDailyLogFilename } from "../ipc/logger.ipc";
 import { preferredLocale } from "../locale";
+import { mainLog } from "../main-log";
 import { newestWithin, zip, type ZipEntry } from "./zip";
 
 const LOG_DAYS = 3;
@@ -104,7 +105,7 @@ export async function exportDiagnostics(window: BrowserWindow | null, host: Host
     await writeFile(filePath, await buildDiagnostics(host, now, bundle), { mode: 0o600 });
     shell.showItemInFolder(filePath);
   } catch (error) {
-    console.error("[Diagnostics] could not write the bundle:", error);
+    mainLog("error", "[Diagnostics] could not write the bundle:", error);
     const failure = { type: "error" as const, message: copy.failed, detail: copy.failedDetail };
     await (window ? dialog.showMessageBox(window, failure) : dialog.showMessageBox(failure));
   }
