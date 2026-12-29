@@ -291,12 +291,53 @@ pub(crate) fn register_host_methods(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicBool;
+
+    use parking_lot::Mutex;
+    use tokio::sync::watch;
+
+    use crate::packages::tests::packages_with;
+    use crate::worker::Worker;
+    use crate::{Role, TsPlugin};
+
     use super::*;
 
     fn available(internal_only: bool) -> FeatureAvailability {
         FeatureAvailability {
             available: true,
             internal_only,
+        }
+    }
+
+    /// 只有清单、开关与可用性的插件宿主：不起插件进程，也没有界面与核心插件。
+    fn service(home: &Path, plugins: Vec<TsPlugin>) -> TsPlugins {
+        let engine = Arc::new(ftai_agent::engine::Engine::new(
+            ftai_framework::App::new().context().clone(),
+            home,
+            home,
+            home.to_owned(),
+            ftai_llm::http_client().unwrap(),
+            Default::default(),
+        ));
+        let worker = |role| {
+            let registry = engine.registry().clone();
+            Arc::new(Worker::new(role, engine.clone(), registry))
+        };
+        TsPlugins {
+            first: worker(Role::FirstParty),
+            third: worker(Role::ThirdParty),
+            packages: Some(Arc::new(packages_with(home, &[], plugins.clone()))),
+            plugins: Mutex::new(plugins),
+            skipped: Mutex::default(),
+            client: None,
+            leaving: Mutex::default(),
+            holding: AtomicBool::new(false),
+            core: None,
+            availability: watch::Sender::new(Availability::new()),
+            capability_keys: None,
+            trust: None,
+            dev: None,
+            list_revision: watch::Sender::new(0),
         }
     }
 
@@ -335,6 +376,32 @@ mod tests {
             initial(dir.path(), &["a".to_owned()]),
             Availability::from([("a".to_owned(), available(false))])
         );
+    }
+
+    /// 远程开放一行时用户的开关没有变，界面只能靠清单的通知重读；收到时读到的已经是新状态。
+    #[tokio::test]
+    async fn opening_a_row_remotely_asks_for_the_list_to_be_read_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let row = TsPlugin {
+            name: "a".into(),
+            first_party: true,
+            gated: true,
+            resident: true,
+            disabled: true,
+            withdrawn: true,
+            ..serde_json::from_value(serde_json::json!({ "name": "a" })).unwrap()
+        };
+        let service = service(dir.path(), vec![row]);
+        let mut changes = service.list_changes();
+        changes.mark_unchanged();
+        let served = Availability::from([("a".to_owned(), available(false))]);
+        service.set_availability(served.clone()).await;
+        assert!(changes.has_changed().unwrap());
+        assert!(!service.plugins()[0].disabled);
+
+        changes.mark_unchanged();
+        service.set_availability(served).await;
+        assert!(!changes.has_changed().unwrap());
     }
 
     #[test]

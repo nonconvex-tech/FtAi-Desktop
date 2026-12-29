@@ -156,6 +156,8 @@ impl TsPlugins {
             self.set_core(&plugin.core, true).await;
         }
         self.set_row_state(name, disabled, withdrawn);
+        // 远程可用性变了不经用户的开关，没有别的通知；界面一半出现之前就要读到新状态，否则刚开放的功能显示成未开启
+        self.list_changed();
         if leaving {
             self.publish_client();
         }
@@ -174,6 +176,8 @@ impl TsPlugins {
         if !leaving {
             self.publish_client();
         }
+        // 加载失败没有，到这里才知道
+        self.list_changed();
     }
 
     /// 启停绑定的核心插件：启用按组合顺序、等各自 apply 结束（失败的显示在插件页，见 [`TsPlugins::failures`]），停用按逆序。
@@ -1097,7 +1101,7 @@ pub(crate) fn register_host_methods(
             })
         })?;
     }
-    // 插件清单换了（装卸、开发插件进出、隔离）：界面据此重读列表，同 `watchSwitches` 先给一次当前的
+    // 插件清单换了（装卸、开发插件进出、隔离、行的状态变了）：界面据此重读列表，同 `watchSwitches` 先给一次当前的
     let watched = service.clone();
     remote.stream(ctx, "tsPlugins.watchList", move |_: Value| {
         let changes = watched.list_changes();
@@ -1284,7 +1288,7 @@ pub(crate) fn register_host_methods(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn packages(home: &std::path::Path, legacy_rows: &[(String, String)]) -> Packages {
@@ -1292,7 +1296,7 @@ mod tests {
     }
 
     /// 同 [`packages`]，随应用分发的是 `bundled`。
-    fn packages_with(
+    pub(crate) fn packages_with(
         home: &std::path::Path,
         legacy_rows: &[(String, String)],
         bundled: Vec<TsPlugin>,
