@@ -4,7 +4,7 @@
  * 收了之后又有互动时在原来的路径上重建（{@link TicketBranches.ensure}）。留着的分支记在存储的 `keptBranches` 里。git 命令本身在 `git.ts`。
  */
 import { existsSync } from 'node:fs'
-import { attachWorktree, commitAll, commitSubmodules, deleteBranch, hasBranch, isDirty, pruneWorktrees, removeSubmoduleWorktrees, removeWorktree, ticketBranches, unmergedCommits } from './git.ts'
+import { attachWorktree, commitAll, commitSubmodules, currentBranch, deleteBranch, hasBranch, isDirty, pruneWorktrees, removeSubmoduleWorktrees, removeWorktree, ticketBranches, unmergedCommits } from './git.ts'
 import { lastActive } from './routing.ts'
 import { patchState, state, type KeptBranch, type Store } from './store.ts'
 import type { LeftoverBranch, Ticket } from './types.ts'
@@ -40,11 +40,13 @@ export class TicketBranches {
   /**
    * 拆掉一张工单的 worktree，外层与子模块仓库里的工单分支记进 `keptBranches`。没提交的改动先提交，不会丢；
    * 没有改动、已合并的分支当场就删。失败只记日志，下一次再试。
+   * 不在任何分支上时（多半是变基遇到冲突停在半路）先不拆：提交了也没有分支记着，拆掉就找不回来，做到一半的变基也接不上。每分钟都会来看，不记日志。
    */
   async cleanup(ticket: Ticket): Promise<void> {
     const { worktree, repo } = ticket
     if (!worktree || !repo || !existsSync(worktree.path)) return
     try {
+      if (await currentBranch(worktree.path) === null) return
       // 先提交子模块里的改动，外层提交时再记下子模块的新指针；拆完子模块的 worktree 再拆外层。中途失败下一次接着来
       await commitSubmodules(repo, worktree.path, LEFTOVER_COMMIT)
       if (await isDirty(worktree.path)) await commitAll(worktree.path, LEFTOVER_COMMIT)

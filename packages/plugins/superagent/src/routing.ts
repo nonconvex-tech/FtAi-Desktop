@@ -140,10 +140,13 @@ export function relatedTickets(store: Store, now: number, match: (record: EndedR
 /** 能接新消息的工单。 */
 export const attachableTickets = (store: Store, now: number): Ticket[] => allTickets(store).filter(ticket => isAttachable(ticket, now))
 
-/** 用户说了不再跟进的事，90 天内的：同一件事的新消息忽略。 */
-export const mutedTickets = (store: Store, now: number): Ticket[] => allTickets(store)
+/** 用户说了不再跟进的事，90 天内的，最近的在前：同一件事的新消息忽略。 */
+const allMuted = (store: Store, now: number): Ticket[] => allTickets(store)
   .filter(ticket => ticket.status === 'dismissed' && now - lastActive(ticket) <= RECORD_KEEP_MS)
-  .sort((a, b) => lastActive(b) - lastActive(a)).slice(0, MUTED_MAX)
+  .sort((a, b) => lastActive(b) - lastActive(a))
+
+/** 其中给模型判断的，最多 {@link MUTED_MAX} 件。线程就是任务的按线程认、不经模型，不受件数限制（{@link admit}）。 */
+export const mutedTickets = (store: Store, now: number): Ticket[] => allMuted(store, now).slice(0, MUTED_MAX)
 
 /** 把事件转进工单：记到工单的待交付列表，由执行一侧交给会话。 */
 export async function attach(store: Store, trigger: Trigger, ticketId: string, now: number): Promise<void> {
@@ -175,7 +178,7 @@ export async function admit(store: Store, now: number, limit = Infinity): Promis
   const pending = [...triggers.entries()].map(([, trigger]) => trigger).filter(trigger => trigger.status === 'pending' && (trigger.retryAt ?? 0) <= now)
     .sort((a, b) => a.at - b.at)
   let tickets = attachableTickets(store, now)
-  const muted = new Set(mutedTickets(store, now).flatMap(ticket => ticket.threads))
+  const muted = new Set(allMuted(store, now).flatMap(ticket => ticket.threads))
   // 线程 → 候选（按时间先后，pending 已排序）
   const threads = new Map<string, Trigger[]>()
   for (const trigger of pending) {

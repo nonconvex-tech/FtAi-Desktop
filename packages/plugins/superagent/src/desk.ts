@@ -186,6 +186,8 @@ export class Desk {
       if (notice) {
         const result = await chat.say(noticeInput(notice.waiting, locale))
         if (result === 'later') return
+        // 没说成（多半是模型不可用）：留着，过会儿再说
+        if (result === 'failed') { this.retryAt = Date.now() + RETRY_MS; return }
         await patchState(this.store, { notice: null })
       }
       const told = new Set<string>()

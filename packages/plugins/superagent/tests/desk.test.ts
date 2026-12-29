@@ -23,7 +23,7 @@ type Message = { source: Record<string, unknown>; content: UserContent[] }
 
 /** 来源全关着的宿主；`turn` 是工单会话每一轮里模型做的事。 */
 function setup(turn: (tools: Map<string, Tool>) => Promise<void> | void = () => {}) {
-  const store = memoryStore(), sent: Message[] = []
+  const store = memoryStore(), sent: Message[] = [], deleted: string[] = []
   const open = async ({ resumeSessionId, setup: prepare }: { resumeSessionId?: string; setup(ctx: unknown): void }) => {
     const tools = new Map<string, Tool>()
     prepare({ tools: { register: (tool: Tool) => tools.set(tool.name, tool), restrict() {}, guard() {} }, systemPrompt: { section() {}, context() {} }, on() {} })
@@ -33,10 +33,11 @@ function setup(turn: (tools: Map<string, Tool>) => Promise<void> | void = () => 
   const home = {
     on() {}, logger: { warn() {} }, agents: { create: open, resume: open }, permissionPresets: { set: async () => {} }, ftaiConfiguredModels: { get: async () => null },
     sessionQuery: { readSession: async () => ({ events: [] }) }, workspaceRegistry: { archiveSession: async () => {}, unarchiveSession: async () => {} },
+    sessionLog: { delete: async (id: string) => { deleted.push(id) } },
   } as unknown as Context
   const executor = new Executor(home, store, { memory: async () => '', memoryTools: () => [], memoryRoot: '/none', git: async () => null, hints: () => [], blockedTools: () => new Map<string, string>(), repos: async () => new Map<string, string>(), projects: async () => new Map<string, string>(), appData: '/data/host', reassess() {}, changed() {} })
   const desk = new Desk(home, store, { executor: async () => executor, repos: async () => new Map([['/r', 'g/r']]) })
-  return { store, executor, desk, sent, get: (id: string) => store.table('tickets').get(id)!, seed: async (...items: Ticket[]) => { for (const item of items) await store.table('tickets').put(item.id, item) } }
+  return { store, executor, desk, sent, deleted, get: (id: string) => store.table('tickets').get(id)!, seed: async (...items: Ticket[]) => { for (const item of items) await store.table('tickets').put(item.id, item) } }
 }
 const file = { type: 'file', attachment: { attachmentId: 'f', name: 'a.pdf', bytes: 1 } } as unknown as UserContent
 /** 主对话里用户刚说了这句话的一轮；`kind` 换成别的就不是用户发起的。 */
@@ -159,6 +160,29 @@ describe('在主对话里说进展', () => {
     const { asked, a } = await run([], ({ store, get }) => store.table('tickets').put('a', { ...get('a'), news: { at: 9 } }) as never)
     expect(asked).toEqual(['a', 'c'])
     expect(a).toMatchObject({ news: { at: 9 }, toldAt: 1 })
+  })
+})
+
+describe('升级说明', () => {
+  it('没说成的留着，说成了才清掉', async () => {
+    const { desk, store } = setup()
+    const speak = (result: string, now: number) => desk.speak({ say: async () => result } as unknown as MainChat, now)
+    await patchState(store, { notice: { waiting: 2 } })
+    await speak('failed', Date.now())
+    expect(state(store).notice).toEqual({ waiting: 2 })
+    await speak('sent', Date.now() + 3600_000)
+    expect(state(store).notice).toBeNull()
+  })
+})
+
+describe('删掉正在做的工单', () => {
+  it('会话是这一轮里才建的也一起删，不留记录；由它自己的对话引起时不会卡住', async () => {
+    let remove = async () => {}
+    const { desk, executor, store, deleted } = setup(() => remove())
+    remove = async () => { for (const [id] of store.table('tickets').entries()) await executor.destroy(id) }
+    await desk.start({ title: '查登录', summary: '查明原因' }, says('查一下'))
+    await expect.poll(() => [...store.table('tickets').entries()]).toEqual([])
+    expect(deleted).toEqual(['fresh'])
   })
 })
 

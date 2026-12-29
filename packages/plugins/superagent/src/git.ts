@@ -120,14 +120,20 @@ export async function switchBase(worktree: { path: string; branch: string; head?
   return { base, head: await git(path, ['rev-parse', 'HEAD']) }
 }
 
+/** 助理自己的分支：给 git 的通配写法，与认完整引用名（本地与各远程上的）的写法。 */
+const OWN_BRANCHES = 'superagent/*'
+const OWN_REF = /^refs\/(?:heads|remotes\/[^/]+)\/superagent\//
+
 /** worktree 里有没有未提交的改动（含未跟踪的文件）。 */
 export async function isDirty(path: string): Promise<boolean> {
   return (await git(path, ['status', '--porcelain'])) !== ''
 }
 
 /**
- * 工单分支上还有多少提交没应用到别处：只算起点 `base` 之后的（工单自己的），别的本地分支与远程跟踪分支都算「别处」，不联网，
- * 远程按上次拉取时的样子。先用 `rev-list` 去掉已在别的分支里的（merge、快进），再按补丁去掉补丁相同的（cherry-pick、rebase 产生的新提交），
+ * 工单分支上还有多少提交没应用到别处：只算起点 `base` 之后的（工单自己的），别的本地分支与远程跟踪分支算「别处」，不联网，
+ * 远程按上次拉取时的样子。推送出去还没合并的不算应用了，所以两种不算「别处」：助理自己的分支（本地与远程的 `superagent/*`，别的工单可能以这个分支为起点）；
+ * 顶端就是工单自己提交的远程分支（换了名字推送的）。远程快进合并后、主分支还没有别的提交时也落在后一种里，等本地拉取了或主分支再有提交就认得出。
+ * 先用 `rev-list` 去掉已在别的分支里的（merge、快进），再按补丁去掉补丁相同的（cherry-pick、rebase 产生的新提交），
  * 最后看内容：合进某个分支后那边一个字都不变，说明改动已经全在那里了（多个提交压成一个的 squash）。
  * 不用 `branch -d` 的标准：它只认合进当前 HEAD 或上游，用户合进别的分支时会误判。
  * 补丁比较只看剩下的提交里最早的提交时间之后的提交：副本的提交时间不会早于原提交，顶端比这还早的分支整个跳过。不这样限定时，和工单分支
@@ -137,12 +143,14 @@ export async function isDirty(path: string): Promise<boolean> {
 export async function unmergedCommits(repo: string, branch: string, base?: string | null): Promise<number> {
   const ref = `refs/heads/${branch}`
   const start = base && await hasCommit(repo, base) ? [base] : []
-  // 配 --branches 的 --exclude 写不带 refs/heads/ 的分支名（git 的规定）；工单分支名里没有通配符
-  const left = new Set((await git(repo, ['rev-list', ref, '--not', ...start, `--exclude=${branch}`, '--branches', '--remotes'])).split('\n').filter(Boolean))
+  const pushed = (await git(repo, ['for-each-ref', '--format=%(refname)', '--merged', ref, ...start.flatMap(commit => ['--no-merged', commit]), 'refs/remotes'])).split('\n').filter(Boolean)
+  // 配 --branches、--remotes 的 --exclude 写不带 refs/heads/、refs/remotes/ 的分支名（git 的规定），只管紧跟着的那一个选项
+  const left = new Set((await git(repo, ['rev-list', ref, '--not', ...start, `--exclude=${OWN_BRANCHES}`, '--branches',
+    `--exclude=*/${OWN_BRANCHES}`, ...pushed.map(name => `--exclude=${name.slice('refs/remotes/'.length)}`), '--remotes'])).split('\n').filter(Boolean))
   if (!left.size) return 0
   const since = Math.min(...(await git(repo, ['log', '--no-walk', '--format=%ct', ...left])).split('\n').map(Number))
   const others = (await git(repo, ['for-each-ref', '--format=%(committerdate:unix) %(refname)', 'refs/heads', 'refs/remotes'])).split('\n')
-    .map(line => line.split(' ') as [string, string]).filter(([at, name]) => name && name !== ref && Number(at) >= since).map(([, name]) => name)
+    .map(line => line.split(' ') as [string, string]).filter(([at, name]) => name && !OWN_REF.test(name) && !pushed.includes(name) && Number(at) >= since).map(([, name]) => name)
   for (const other of others) {
     // 对 other 来说仍然没有对应副本的工单提交；不在里面的就是 other 上已有补丁相同的
     const rest = new Set((await git(repo, ['rev-list', '--right-only', '--cherry-pick', `--since=${since}`, `${other}...${ref}`])).split('\n').filter(Boolean))
@@ -193,7 +201,7 @@ export interface LocalCommit {
 }
 
 /** 助理自己的分支不算用户的提交。 */
-const USER_BRANCHES = ['--exclude=superagent/*', '--branches']
+const USER_BRANCHES = [`--exclude=${OWN_BRANCHES}`, '--branches']
 
 /**
  * 仓库与已初始化的子模块里，用户的本地分支（含别的 worktree 检出的）上 `since` 之后的新提交，从新到旧最多 `limit` 个。

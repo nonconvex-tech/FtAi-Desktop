@@ -112,6 +112,17 @@ describe('本地准入', () => {
     expect(store.table('tickets').get('recent')).toMatchObject({ inbox: ['r'], activeAt: now })
   })
 
+  it('不再跟进的按线程认时不限件数，超过 90 天的不算', async () => {
+    const store = memoryStore(), day = 24 * 3600_000, now = 200 * day
+    const git = (id: string, thread: string) => trigger(id, { source: 'git', threadIsTask: true, thread })
+    await seed(store, [git('early', 'git:h:p#0'), git('expired', 'git:h:p#99')], [
+      ...Array.from({ length: 30 }, (_, index) => ticket(`m${String(index)}`, { status: 'dismissed', activeAt: now - day + index, threads: [`git:h:p#${String(index)}`] })),
+      ticket('x', { status: 'dismissed', activeAt: now - 91 * day, threads: ['git:h:p#99'] }),
+    ])
+    expect((await admit(store, now)).map(item => item.id)).toEqual(['expired'])
+    expect(store.table('triggers').get('early')!.status).toBe('ignored')
+  })
+
   it('来源关掉后，之前读进来的待评估事件作废，不交评估也不转进工单', async () => {
     const store = memoryStore()
     await seed(store, [trigger('w1', { at: 1 }), trigger('g1', { source: 'git', threadIsTask: true, thread: 'git:h:p#1', at: 2 })], [ticket('t1', { threads: ['git:h:p#1'] })])

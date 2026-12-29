@@ -140,6 +140,8 @@ export class Executor {
   private readonly delayed = new Map<string, ReturnType<typeof setTimeout>>()
   /** 说明或后续事件连续几次没送进会话，送到了清零：据此拉长重试间隔。 */
   private readonly undelivered = new Map<string, number>()
+  /** 执行器正驱动时被删掉的工单，值是要不要留一行结果：那一轮退出时再删。 */
+  private readonly removing = new Map<string, boolean>()
   private disposed = false
   /** 会话的运行与空闲按到来的先后处理。 */
   private statusChain: Promise<void> = Promise.resolve()
@@ -222,11 +224,7 @@ export class Executor {
       if (error instanceof WorktreeFailed) await this.stall(id)
       else if (status === 'running' || status === 'queued') await this.block(id)
     }).finally(async () => {
-      this.active.delete(id)
-      this.steps.delete(id)
-      // 这一轮里收起的：跑完再放手会话（在它自己的工具调用里放手会取消这一轮）
-      await this.rest(id)
-      this.pump()
+      await this.finish(id)
       // 回复写完了：可以在主对话里说它的进展了
       this.deps.changed()
     })
@@ -765,13 +763,20 @@ export class Executor {
   /**
    * 删掉工单：先停下正在跑的，再删会话、worktree 与分支（没合并的改动也删），最后删记录。页面当场不再列出。
    * `remember`：用户删掉对话的留一行结果作前情，移除项目、来源的不留。中途失败的记录留着，下次启动接着删。
+   * 执行器正驱动它时只标记、停下，等那一轮退出再删（{@link finish}）：它可能正在建 worktree 或会话，现在删会漏掉。这里不等，删除可能就是它自己的对话引起的，等它会互相卡住。
    */
   async destroy(id: string, remember = false): Promise<void> {
     if (!this.tickets.get(id)) return
     for (const key of [id, `resume:${id}`]) { clearTimeout(this.delayed.get(key)); this.delayed.delete(key) }
-    const ticket = await this.update(id, { deleted: true, news: null })
+    await this.update(id, { deleted: true, news: null })
+    if (this.active.has(id)) this.removing.set(id, remember)
     await this.agents.get(id)?.then(({ agent }) => agent.cancel({ kind: 'user' }), () => {})
+    if (this.active.has(id) || !this.tickets.get(id)) return
+    this.removing.delete(id)
     await this.release(id)
+    // 现读：停下它的这会儿会话可能才建好
+    const ticket = this.tickets.get(id)
+    if (!ticket) return
     try {
       if (ticket.sessionId) await this.home.sessionLog.delete(ticket.sessionId)
       await this.branches.discard(ticket)
@@ -783,6 +788,15 @@ export class Executor {
       this.home.logger.warn(`superagent: delete ticket ${id} failed: ${String(error)}`)
     }
     this.deps.changed()
+  }
+
+  /** 执行器驱动的一轮退出了：期间被删掉的现在删，其余的该收起就收起（在它自己的工具调用里放手会取消这一轮）。 */
+  private async finish(id: string): Promise<void> {
+    this.active.delete(id)
+    this.steps.delete(id)
+    const remember = this.removing.get(id)
+    await (remember === undefined ? this.rest(id) : this.destroy(id, remember))
+    this.pump()
   }
 
   /** 一个项目里的工单。 */
@@ -901,10 +915,7 @@ export class Executor {
       if (error instanceof WorktreeFailed) await this.stall(id)
     } finally {
       this.revisiting = null
-      this.active.delete(id)
-      this.steps.delete(id)
-      await this.rest(id)
-      this.pump()
+      await this.finish(id)
     }
   }
 
