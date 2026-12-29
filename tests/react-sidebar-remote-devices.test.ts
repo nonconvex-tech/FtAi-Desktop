@@ -476,12 +476,21 @@ it('an unverified identity asks the user everywhere, even after the code dialog 
   // 「设备」页没有内联展示它的地方，照样弹
   await act(async () => { f.shell.openView('remote-control') })
   expect(asking()).toBe('d1')
-  // 关掉不等于同意；从设备中心点重连是回到确认框，不是重试
-  await act(async () => { f.shell.sidebar.dismissPairing() })
-  await f.setDevices([{ ...unconfirmed }])
-  expect(asking()).toBeNull()
-  await act(async () => { f.center.current!.retry('d1') })
-  expect(asking()).toBe('d1')
+  // 关掉不等于同意；从设备中心或侧栏的设备菜单点重连是回到确认框，不是重试
+  await act(async () => { f.shell.sidebar.setOrganization('device') })
+  const reconnectInSidebar = async () => {
+    const menu = f.element.querySelector(`[aria-label="${t(f, 'sidebar.remoteDevices.more', { device: 'server' })}"]`)!
+    await act(async () => { menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((entry) => entry.textContent === t(f, 'sidebar.remoteDevices.reconnect'))!
+    await act(async () => { item.click() })
+  }
+  for (const reconnect of [() => act(async () => { f.center.current!.retry('d1') }), reconnectInSidebar]) {
+    await act(async () => { f.shell.sidebar.dismissPairing() })
+    await f.setDevices([{ ...unconfirmed }])
+    expect(asking()).toBeNull()
+    await reconnect()
+    expect(asking()).toBe('d1')
+  }
   expect(f.remoteDevices.retry).not.toHaveBeenCalled()
   expect(f.remoteDevices.verify).not.toHaveBeenCalled()
   const confirm = [...document.querySelectorAll('[role="dialog"] button')].find((button) => button.textContent === t(f, 'sidebar.remoteDevices.verify.identityUnconfirmed.confirm'))!
