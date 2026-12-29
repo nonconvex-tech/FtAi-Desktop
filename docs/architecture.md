@@ -75,7 +75,8 @@
 - **接入**：宿主为每个进程发一张一次性票据，主进程经进程间消息交给它（不进命令行与环境变量），它拿着票据连宿主协议端口上的 `/runtime`。角色由宿主按票据认定，进程自己报的不算；它调用宿主时报的插件名必须是交给它的那些，否则断开、结束这个进程并按安全问题上报。
 - 各进程的监管状态各有一份：崩溃后的退避、加载失败的列表、拿着的 agent 与会话、留下的工具拦截点。一个进程反复崩溃不影响别的进程里的插件与进行中的会话。消息投影只有用户装的插件能登记，只看它们的进程。
 - 进程内用上游 `cordis`（4.x）管理作用域、effect 与服务，对宿主的调用经双向 IPC 协议转发。
-- 插件可使用 Node 全部能力，也可携带 Node-API 原生模块（napi-rs）或 WASM。
+- **安装包里的主程序不能当 Node 用**：打包时关掉 Electron 的三项 Node 开关（`scripts/lib/node-fuses.mjs`），`ELECTRON_RUN_AS_NODE`、`--inspect` 一类参数与 `NODE_OPTIONS`（连同 `NODE_EXTRA_CA_CERTS`）都不起作用，`child_process.fork()` 报错。开发版没有关。起 Node 进程只用 `utilityProcess`，写了别的由 `tests/architecture-guard.test.ts` 拦下。
+- 除此之外插件可使用 Node 的能力，也可携带 Node-API 原生模块（napi-rs）或 WASM。
 - 进程崩溃时宿主撤销其全部注册，进行中的拦截类调用按规则收尾（默认 fail-open，声明 `failClosed: true` 的按拒绝处理），随后重启进程并重新激活插件；进行中的会话可继续。
 - **外部应用进程（`ftai app --profile <名>`，`crates/plugin-host/src/apps.rs`）**：外部应用每次连接时另起一个进程，只加载 `profiles/<名>/plugins/` 中的插件，参数与 stdio 交给插件；不碰全宿主工具拦截点、消息投影与 Web 端口，崩溃不重启，连接断开即退出并撤销注册。其注册经 `Context::filtered` 按会话过滤，只作用于它建立、续上的会话及其子会话。
 

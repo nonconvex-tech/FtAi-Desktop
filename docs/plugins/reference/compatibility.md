@@ -148,6 +148,7 @@ FtAi 自带的插件与用户安装的插件分到了两个进程，对插件后
 - 监听 `tools/post-execute`、`tools/result` 时，FtAi 自带插件的工具结果不再带 `value`（只有同一进程里的才有），`content` 照常可以读取和替换。
 - 同一个扩展点上，FtAi 自带插件的监听器排在前面。
 - 后端的 `process.stdout` 与 `process.stderr` 都写进日志，`process.stdin` 始终是空的。
+- 不能再把 FtAi 的可执行文件当 Node.js 用：`child_process.fork()` 会报错，用 `process.execPath` 起的子进程会直接退出，`NODE_OPTIONS` 与 `NODE_EXTRA_CA_CERTS` 不起作用。要并行执行代码请用 `node:worker_threads`，要运行脚本请使用用户电脑上安装的程序。证书按操作系统的信任库检查。
 
 这个版本还统一了界面组件的尺寸档与字号，有不兼容的修改：
 
