@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SessionEvent } from '@ftai/plugin-sdk/host'
-import { checkQuotes, requestContent, userTurn } from '../src/quotes.ts'
+import { checkQuotes, requestContent, startedByUser } from '../src/quotes.ts'
 
 let seq = 0
 const said = (text: string, source: Record<string, unknown> = { kind: 'user' }, extra: unknown[] = []) => ({ type: 'user/message', seq: ++seq, time: seq, data: { id: `m${String(seq)}`, role: 'user', source, content: [{ type: 'text', text }, ...extra] } }) as unknown as SessionEvent
@@ -36,7 +36,7 @@ describe('转达给工单的原话', () => {
   })
 
   it('点选与转交来的也算用户发起的一轮，助理主动开口的不算', () => {
-    expect(userTurn([said('全部结束', { kind: 'user', picked: true })])).toBe(true)
-    expect(userTurn([said('结束它'), end(), said('变化', { kind: 'superagent-chat' })])).toBe(false)
+    expect(startedByUser([said('全部结束', { kind: 'user', picked: true })])).toBe(true)
+    expect(startedByUser([said('结束它'), end(), said('变化', { kind: 'superagent-chat' })])).toBe(false)
   })
 })

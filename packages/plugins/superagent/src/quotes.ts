@@ -41,7 +41,7 @@ export function checkQuotes(events: readonly SessionEvent[], quotes: readonly st
 }
 
 /** 这一轮是用户发起的：自己打字、点选选项或从别处转交来的都算。助理主动写汇总、插件发说明的轮次不算。 */
-export function userTurn(events: readonly SessionEvent[]): boolean {
+export function startedByUser(events: readonly SessionEvent[]): boolean {
   const ended = events.reduce((last, event, index) => event.type === 'turn/end' ? index : last, -1)
   return events.slice(ended + 1).some(event => event.type === 'user/message' && (event.data as { source?: { kind?: string } }).source?.kind === 'user')
 }

@@ -357,7 +357,6 @@ export function createSidebar(
     return app.chatNavigation.newChat(projectId, device)
   }
 
-  /** 要用侧栏服务（项目、文件、日程）的操作：没有这些服务时不做。 */
   /** 本机项目的目录；远程设备上的项目不归本机的功能管。 */
   function localPath(id: string) {
     const project = app.workspace.store.getState().projects.find(item => item.id === id)
@@ -378,6 +377,7 @@ export function createSidebar(
     }))
     return lines.filter((line): line is string => !!line)
   }
+  /** 要用侧栏服务（项目、文件、日程）的操作：没有这些服务时不做。 */
   async function run(work: () => Promise<void>, errorKey: string, options?: NoticeOptions, describe?: (error: unknown) => string | undefined) {
     if (!services) return false
     return guarded(work, errorKey, options, describe)

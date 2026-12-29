@@ -1,7 +1,7 @@
 /**
  * 在对话里办事的一面（主对话与普通对话共用）：查工单、交代与管理工单、查消息为什么没提醒，以及在主对话里主动告诉用户工单的进展。
  *
- * - 会改动工单的操作只在用户发起的一轮里能做（{@link userTurn}），由程序判断；助理自己挑的头一次调用一律拒绝，用户看过名单、下一轮回应之后才做。
+ * - 会改动工单的操作只在用户发起的一轮里能做（{@link startedByUser}），由程序判断；助理自己挑的头一次调用一律拒绝，用户看过名单、下一轮回应之后才做。
  * - 效果与用户在页面上点一样：走的是执行器的同一组方法。
  */
 import type { Context } from 'cordis'
@@ -9,7 +9,7 @@ import type { ToolExecution } from '@ftai/plugin-sdk/host'
 import type { MainChat } from './chat.ts'
 import { Paused, type Executor } from './executor.ts'
 import { localTime, newsInput, noticeInput, relayNote, STATUS, TICKET_BLOCK, UI_NAMES } from './prompts.ts'
-import { calledLastTurn, requestContent, userTurn } from './quotes.ts'
+import { calledLastTurn, requestContent, startedByUser } from './quotes.ts'
 import { storyLines, type StoryLine } from './revisit.ts'
 import { isHandled, lastActive, planSteps, RECORD_KEEP_MS, ticketsOf } from './routing.ts'
 import { patchState, state, type Store } from './store.ts'
@@ -139,7 +139,7 @@ export class Desk {
   /** 逐张操作，一张不成不影响其余的。 */
   async act(input: { action: TicketAct; chosen_by: 'user' | 'you'; ticket_ids: string[]; excerpts?: string[] | undefined; context?: string | undefined }, exec: ToolExecution) {
     const events = await exec.agent.session.readEvents()
-    if (!userTurn(events)) throw new Error('Tickets change only in a turn the user started.')
+    if (!startedByUser(events)) throw new Error('Tickets change only in a turn the user started.')
     const ids = [...new Set(input.ticket_ids)]
     if (!ids.length) throw new Error('ticket_ids is empty')
     // 助理自己挑的先给用户看名单：只靠提示词拦不住。上一轮没被这样拒过、也没给过选项就不动

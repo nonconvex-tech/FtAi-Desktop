@@ -201,8 +201,8 @@ export class Superagent extends TypertRemoteService {
           const name = this.subSource(id).config.name
           const answer = await this.confirm(exec, { 'zh-CN': `移除「${name}」？`, 'en-US': `Remove "${name}"?` }, { 'zh-CN': '移除', 'en-US': 'Remove' },
             await this.sourceRemoval(id)
-              ? { 'zh-CN': '相关事项和尚未合并的代码改动将一并删除，无法恢复。', 'en-US': 'Related items and code changes that are not merged yet are deleted too. This cannot be undone.' }
-              : { 'zh-CN': '相关事项将一并删除，无法恢复。', 'en-US': 'Related items are deleted too. This cannot be undone.' })
+              ? { 'zh-CN': '相关事项和尚未合并的代码改动将一并删除，无法恢复。', 'en-US': 'Related items and their unmerged code changes will also be deleted. This cannot be undone.' }
+              : { 'zh-CN': '相关事项将一并删除，无法恢复。', 'en-US': 'Related items will also be deleted. This cannot be undone.' })
           if (answer.agreed) await this.removeInbox(id)
           return answer
         },
@@ -769,7 +769,7 @@ export class Superagent extends TypertRemoteService {
   }
 
   /**
-   * 页面切到「对话」：打开当前账户的主对话，好了之后随状态推过去。
+   * 用户打开主动助理页：打开当前账户的主对话，好了之后随状态推过去。
    * @throws RemoteError `superagent/chat-failed`：会话起不来。
    */
   @Remote

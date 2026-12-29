@@ -8,17 +8,17 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { FeatureMarkdownBlock, MessageScope } from '@ftai/plugin-sdk/features'
 import {
-  Button, EmptyState, Notice, SegmentedControl, Skeleton, Spinner, Tooltip, TooltipContent, TooltipTrigger, useFeatureActions, useMessages, useShellNotice,
+  Button, EmptyState, Notice, Skeleton, Spinner, Tooltip, TooltipContent, TooltipTrigger, useFeatureActions, useMessages, useShellNotice,
 } from '@ftai/plugin-sdk/app'
 import { IconButton as AppIconButton, SessionChat, useFillComposer } from '@ftai/plugin-sdk-internal/app'
 import { IconArrowsDiagonal, IconArrowsDiagonalMinimize2, IconCheck, IconChevronDown, IconChevronRight, IconCircleCheck, IconListDetails, IconRadar, IconX } from '@tabler/icons-react'
-import type { Mode, SetupView, TicketAction, TicketView } from '../../types.ts'
+import type { SetupView, TicketAction, TicketView } from '../../types.ts'
 import { IconButton } from './IconButton.tsx'
+import { ModeSwitch } from './ModeSwitch.tsx'
 import { Panel } from './Panel.tsx'
 import { FEATURE_ID, SourcesGroup, useSettingsEditor } from './Settings.tsx'
 import { panelShown, RemoteFailure, selectedTicket, sourceLabel, ticketSession, type Bindings, type HostPort, type Runtime } from './runtime.ts'
 
-const MODES: readonly Mode[] = ['observe', 'auto']
 /** 面板能与对话并排的最小页宽：面板 320px，对话列至少 560px（同应用的摘要卡片）。 */
 const WIDE = 880
 /** 输入框上方状态卡里的一行，几何与字号照应用的状态行（28px、12px 字）。 */
@@ -197,7 +197,6 @@ function TicketWindow({ ticket, runtime, state, host, messages }: { ticket: Tick
 /** 第一次使用：主对话中间请用户选来源，模式切换与来源卡片都在这里；输入框照常可用。 */
 function ChooseSources({ runtime, host, setup, messages }: { runtime: Runtime; host: HostPort; setup: SetupView; messages: MessageScope }) {
   const { t } = useMessages(messages)
-  const { showNotice } = useShellNotice()
   const editor = useSettingsEditor(runtime, messages)
   return <div className="space-y-5 pb-6 pt-[8vh]">
     <div className="space-y-1.5 text-center">
@@ -205,8 +204,7 @@ function ChooseSources({ runtime, host, setup, messages }: { runtime: Runtime; h
       <p className="text-sm text-muted-foreground">{t('chat.chooseHint')}</p>
     </div>
     <div className="flex flex-wrap items-center gap-3">
-      <SegmentedControl label={t('settings.mode')} value={setup.mode} equalWidth options={MODES.map(mode => ({ value: mode, label: t(`settings.modes.${mode}`) }))}
-        onValueChange={mode => { host.setMode(mode).catch(() => { showNotice('error', t('settings.saveFailed')) }) }} />
+      <ModeSwitch mode={setup.mode} host={host} messages={messages} />
       <p className="min-w-0 flex-1 text-sm text-muted-foreground">{t(`modeHints.${setup.mode}`)}</p>
     </div>
     <SourcesGroup runtime={runtime} editor={editor} cards messages={messages} />

@@ -7,12 +7,12 @@ import type { MessageScope } from '@ftai/plugin-sdk/features'
 import { Button, ChatSummaryRow, ChatSummarySection, ColResizeHandle, EmptyState, Notice, openExternal, preferences, SearchInput, SegmentedControl, Spinner, StatusDot, Textarea, Tooltip, TooltipContent, TooltipTrigger, useColResize, useFeatureActions, useMessages, useShellNotice } from '@ftai/plugin-sdk/app'
 import { SidebarRow, SidebarSectionButton, useMessageFeedOffers } from '@ftai/plugin-sdk-internal/app'
 import { IconArrowLeft, IconArrowsDiagonalMinimize2, IconChevronRight, IconFolder, IconSearch, IconSettings } from '@tabler/icons-react'
-import type { Mode, SetupView, TicketView } from '../../types.ts'
+import type { SetupView, TicketView } from '../../types.ts'
 import { IconButton } from './IconButton.tsx'
+import { ModeSwitch } from './ModeSwitch.tsx'
 import { FEATURE_ID, sourceIcon, SourcesGroup, useSettingsEditor } from './Settings.tsx'
 import { activity, CHAT_RESERVE, PANEL_MIN, panelDrag, RemoteFailure, sourceLabel, sourcePlace, type Bindings, type DayGroup, type HostPort, type Runtime, type Tab, yearOf } from './runtime.ts'
 
-const MODES: readonly Mode[] = ['observe', 'auto']
 const TABS: readonly Tab[] = ['activity', 'custom']
 /** 说明的长度上限，同宿主一半的 MEMORY_MAX。 */
 const INSTRUCTIONS_MAX = 10_000
@@ -104,7 +104,7 @@ function Instructions({ value, host, messages }: { value: string; host: HostPort
   const finishRef = useRef(finish)
   finishRef.current = finish
   useEffect(() => () => { if (latest.current.draft !== null) void finishRef.current(latest.current.draft) }, [])
-  return <Textarea className="field-sizing-content min-h-24 resize-none text-sm" aria-label={t('panel.instructions')} placeholder={t('panel.instructionsPlaceholder')} value={draft ?? value}
+  return <Textarea className="field-sizing-content min-h-24 resize-none" aria-label={t('panel.instructions')} placeholder={t('panel.instructionsPlaceholder')} value={draft ?? value}
     onFocus={() => { setDraft(current => current ?? value); tell() }}
     onChange={event => { setDraft(event.target.value); if (Date.now() - latest.current.told > 30_000) tell() }}
     onBlur={() => { void finish(latest.current.draft) }} />
@@ -113,14 +113,12 @@ function Instructions({ value, host, messages }: { value: string; host: HostPort
 /** 「自定义」：模式、来源与说明；和设置页改的是同一份。 */
 function Custom({ runtime, host, state, messages }: { runtime: Runtime; host: HostPort; state: Bindings; messages: MessageScope }) {
   const { t } = useMessages(messages)
-  const { showNotice } = useShellNotice()
   const editor = useSettingsEditor(runtime, messages)
   const setup = state.snapshot?.setup, chat = state.snapshot?.chat
   return <div className="space-y-6 px-1 pt-4">
     {setup && <section className="space-y-2">
       <h3 className="text-sm font-medium">{t('settings.mode')}</h3>
-      <SegmentedControl label={t('settings.mode')} value={setup.mode} equalWidth options={MODES.map(mode => ({ value: mode, label: t(`settings.modes.${mode}`) }))}
-        onValueChange={mode => { host.setMode(mode).catch(() => { showNotice('error', t('settings.saveFailed')) }) }} />
+      <ModeSwitch mode={setup.mode} host={host} messages={messages} />
       <p className="text-xs text-muted-foreground">{t(`modeHints.${setup.mode}`)}</p>
     </section>}
     <SourcesGroup runtime={runtime} editor={editor} title={t('settings.sourcesGroup')} messages={messages} />
@@ -196,7 +194,7 @@ export function Panel({ runtime, state, host, ticket, messages }: { runtime: Run
   const closed = drag === 'closed', full = drag === null ? state.full : drag === 'full'
   const style = full ? undefined : closed ? { width: 0 } : { width: typeof drag === 'number' ? drag : state.panelWidth, maxWidth: `min(100%, max(${PANEL_MIN}px, 100% - ${CHAT_RESERVE}px))` }
   return <aside ref={aside} aria-label={t('panel.label')} style={style}
-    className={`flex shrink-0 flex-col border-border bg-background ${full ? 'absolute inset-0 z-40' : wide ? 'relative border-s' : 'absolute inset-y-0 end-0 z-40 border-s shadow-lg'}`}>
+    className={`flex shrink-0 flex-col border-border bg-background ${full ? 'absolute inset-0 z-40' : wide ? 'relative border-s' : 'absolute inset-y-0 end-0 z-40 border-s shadow-popover'}`}>
     {!state.full && <ColResizeHandle className="-left-px" tooltip={t('panel.resize')} onPointerDown={startResize} onPointerMove={resize} onPointerUp={finishResize} onPointerCancel={finishResize} />}
     <div className={closed ? 'hidden' : 'flex min-h-0 flex-1 flex-col'}>
     <div className="flex h-11 shrink-0 items-center gap-1 px-3">

@@ -6,7 +6,7 @@ import type { ToolExecution } from '@ftai/plugin-sdk/host'
 import type {} from '@ftai/plugin-sdk-internal/host'
 import { accountSlot, MemoryDamaged, type MemoryEdit, type MemoryResult, type MemoryStore } from './memory.ts'
 import { memoryContext } from './prompts.ts'
-import { userTurn } from './quotes.ts'
+import { startedByUser } from './quotes.ts'
 
 export class Account {
   private current: Promise<string> | null = null
@@ -47,7 +47,7 @@ export class Account {
   undo(exec: ToolExecution): Promise<{ instructions: string }> { return this.change(slot => this.memory.undo(slot, exec.agent.id), exec) }
 
   private async change(write: (slot: string) => Promise<MemoryResult>, exec: ToolExecution): Promise<{ instructions: string }> {
-    if (!userTurn(await exec.agent.session.readEvents())) throw new Error('The instructions change only in a turn the user started.')
+    if (!startedByUser(await exec.agent.session.readEvents())) throw new Error('The instructions change only in a turn the user started.')
     const { after } = await write(await this.slot())
     this.changed()
     return { instructions: after }

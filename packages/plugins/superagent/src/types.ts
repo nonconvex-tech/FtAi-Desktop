@@ -259,7 +259,7 @@ export interface TokenRequest {
 
 /** 当前账户的主对话。 */
 export interface ChatView {
-  /** 打开着的会话；页面切到「对话」时请宿主打开（`openChat`），工具挂好之前为 null。 */
+  /** 打开着的会话；打开主动助理页时请宿主打开（`openChat`），工具挂好之前为 null。 */
   sessionId: string | null
   /** 用户在里面说过话。 */
   used: boolean
