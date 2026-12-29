@@ -184,7 +184,7 @@ export function sourceTools(deps: SourceToolDeps): ToolDefinition[] {
 /** 「添加来源」用的 Skill：怎样接入新来源。工具各自的用法写在工具说明里，这里只写流程与文件格式。 */
 export const SOURCES_SKILL: SkillRegistration = {
   name: 'superagent-sources',
-  description: 'Connect a new message source to the proactive assistant, change or remove one, turn its sources on or off, or make the user\'s own plugin provide a source.',
+  description: 'Connect a new message source to the proactive assistant, change or remove one, turn its sources on or off, or make the user\'s own plugin provide a source. Not for what the proactive assistant should or should not bring up: that is a requirement for it, not a source setting.',
   source: 'superagent',
   content: `# Message sources of the proactive assistant
 
@@ -194,7 +194,7 @@ If the request does not say which case applies, ask. Then follow that section.
 
 ## Connect a new source
 
-1. Ask what to connect, which messages count as new, how often to check, and whether it needs a login or token. Do not invent filters, schedules or priority rules the user did not ask for: ask, or take the simplest choice and say which.
+1. When the user has not said what to follow, ask only that, with a few examples: updates of a website, a chat group, an app's notifications. Work out the rest yourself: which messages count as new, how often to check, whether it needs a login or token. Ask about one of these only when you cannot tell, and say what you chose. Do not invent filters or priority rules the user did not ask for.
 2. Choose how messages get in:
    - A program on this computer already produces them: with the user's agreement, change it to write message files into the folder. If it cannot be changed, a fetch script that runs it and converts its output, and nothing more.
    - Otherwise: a fetch script that gets them.
@@ -215,7 +215,7 @@ Message format, used by files and by the command output alike: one JSON object p
 ## Change an existing source
 
 1. Find it with superagent_sources. If several could be meant, ask which one.
-2. Read the files in its folder before you change anything. If the request leaves open what should change, ask. Change only what was asked, and keep the rest, including what the script has already read.
+2. Read its current configuration and the files in its folder first. Then, if the request leaves open what should change, say briefly how it works now and ask. Change only what was asked, and keep the rest, including what the script has already read.
 3. Save with superagent_inbox_source and the same folder. Give a new description when the old one no longer fits.
 4. Read once as a trial and show the user the first few messages. For a source that is on, always use superagent_source_try: it asks the user to agree to the change, so do not ask in text. Otherwise do as in step 5 above. If the service rejects the token, call superagent_source_token again with rejected set.
 5. If the source is on, say that the change is in effect, or, when the user declined, that the source is paused until they agree. If it is off, call superagent_source_enable, which asks the user whether to turn it on, so do not ask in text or with another tool.

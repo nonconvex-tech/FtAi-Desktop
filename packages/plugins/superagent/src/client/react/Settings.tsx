@@ -1,5 +1,5 @@
 /**
- * 设置页：「工作方式」与「来源」两个分组；来源分组（{@link SourcesGroup}）主动助理首页也用。来源列表只有一种行：名字、一行状态与开关，
+ * 设置页：「工作方式」与「来源」两个分组；来源分组（{@link SourcesGroup}）主动助理页也用。来源列表只有一种行：名字、一行状态与开关，
  * 先是始终列出的插件来源与 Git，再是用户添加的（收件箱的子来源、其他插件经 `ctx.messageFeeds` 注册的来源，{@link withOffers}），按添加的先后。来源没设过时一律关着，用户打开至少一个才开始干活。
  *
  * - 有选项时（Git 要读的仓库、插件声明的多选项），行里是一行可点的摘要（如「仓库的待办、通知和评论 ›」），点开是同一种选择框
@@ -20,7 +20,7 @@ import {
   DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, Input, Notice, openExternal, SegmentedControl, SettingsGroup, SettingsPage, SettingsRow, Skeleton, Spinner, SurfaceCard, Switch,
   useFeatureActions, useMessages, useShellNotice,
 } from '@ftai/plugin-sdk/app'
-import { InternalUserMark, RowFrame, useInternalFeatureMark, useMessageFeedOffers, useStartChat } from '@ftai/plugin-sdk-internal/app'
+import { InternalUserMark, RowFrame, useInternalFeatureMark, useMessageFeedOffers, type MessageFeedOffer } from '@ftai/plugin-sdk-internal/app'
 import {
   IconChevronDown, IconChevronRight, IconExternalLink, IconGitBranch, IconInbox, IconLoader2, IconPlug, IconPlus, IconSearch,
 } from '@tabler/icons-react'
@@ -68,8 +68,12 @@ function ProviderLink({ feature, label }: { feature: string; label: string }) {
 const CARD_GRID = 'grid grid-cols-1 gap-3 @sm:grid-cols-2 @lg:grid-cols-3'
 const CARD = 'relative flex h-28 flex-col justify-between rounded-xl border p-4'
 
+/** 来源的图标：设置页的卡片、添加菜单与事项详情共用。 */
+export const sourceIcon = (id: string, offers: readonly MessageFeedOffer[]) =>
+  id === 'git' ? IconGitBranch : id === 'inbox' || id.startsWith('inbox-') ? IconInbox : offers.find(offer => offer.id === id)?.icon ?? IconPlug
+
 /**
- * 首页的一张来源卡片：图标与开关一行，名字与一行小字在下。铺满整张的按钮打开设置，开关浮在它上面、各点各的；
+ * 第一次使用时的一张来源卡片：图标与开关一行，名字与一行小字在下。铺满整张的按钮打开设置，开关浮在它上面、各点各的；
  * 没有可打开的（如没有选项的插件来源）时只有开关。
  */
 function SourceCard({ icon: Icon, name, note, warn, on, available = true, action, onOpen, wrap = button => button }: {
@@ -247,7 +251,7 @@ function HostPanel({ host, port, onDone, messages }: { host: GitHostView; port: 
       <Button variant={host.cliLogin ? 'outline' : 'destructive'} size="sm" disabled={busy} onClick={() => { void run(() => port.clearGitToken(host.host)) }}>
         {host.cliLogin ? t('settings.useCli', { cli: ui?.cli ?? '' }) : t('settings.disconnect')}</Button>
     </> : connected ? <>
-      <p className="text-xs text-muted-foreground">{t('settings.useTokenHint', { cli: ui?.cli ?? '' })}</p>
+      <p className="text-xs text-muted-foreground">{t('settings.useTokenHint')}</p>
       {field(t('settings.tokenLabel'), t('settings.useToken'))}
     </> : platform && ui ? <>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
@@ -269,7 +273,7 @@ const hostState = (host: GitHostView | undefined) => host?.account ? 'connected'
 /** 打开的来源弹窗：Git 用 `repos`，自定义来源没有选项 key。 */
 type Opened = { feed: string; key: string | null } | null
 
-/** 设置的读写：设置页与主动助理首页共用。取不到时 `failed`；保存失败时提示并以宿主存着的为准还原。 */
+/** 设置的读写：设置页与主动助理页共用。取不到时 `failed`；保存失败时提示并以宿主存着的为准还原。 */
 export function useSettingsEditor(runtime: Runtime, messages: MessageScope) {
   const { t } = useMessages(messages)
   const { host, snapshot, retryWatch } = useSyncExternalStore(runtime.subscribe, runtime.getSnapshot)
@@ -295,7 +299,7 @@ export function useSettingsEditor(runtime: Runtime, messages: MessageScope) {
     void load(0)
     return () => { current = false; clearTimeout(timer) }
   }, [host, attempt])
-  // 设置也会在别处改：首页的模式、后台自动勾上的仓库、对话里接入的来源与改的选项。整份跟上推来的，否则这里之后整份保存会用旧值盖掉。
+  // 设置也会在别处改：页面上的模式、后台自动勾上的仓库、对话里接入的来源与改的选项。整份跟上推来的，否则这里之后整份保存会用旧值盖掉。
   // 按内容（含先后）比，免得每次推送都换
   const pushed = JSON.stringify(snapshot?.setup.settings)
   useEffect(() => {
@@ -361,15 +365,18 @@ export function SettingsLoadState({ editor, label, messages }: { editor: Setting
   </>
 }
 
+/** 右侧面板窄：开关不占设置行默认给操作留的宽度，说明不至于被挤成两行。 */
+const ROW = '[&>div>:last-child]:min-w-0'
+
 /**
- * 来源：设置页画成带标题的列表，首页（`cards`）画成卡片，开关、弹窗与保存共用一份。
- * 「添加来源」（列表在右上角，首页是最后一张虚线卡片）开一个新对话，输入框里预填提示词，用户读它就知道怎么接；需要令牌时对话里弹卡片填。
+ * 来源：设置页画成带标题的列表，第一次使用（`cards`）画成卡片，开关、弹窗与保存共用一份。
+ * 「添加来源」（列表在右上角，卡片里是最后一张虚线卡片）切到主对话，输入框里预填一句话；需要令牌时对话里弹卡片填。
  */
-export function SourcesGroup({ editor, title = '', description, cards = false, messages }: { editor: SettingsEditor; title?: string; description?: string; cards?: boolean; messages: MessageScope }) {
+export function SourcesGroup({ runtime, editor, title = '', description, cards = false, messages }: { runtime: Runtime; editor: SettingsEditor; title?: string; description?: string; cards?: boolean; messages: MessageScope }) {
   const m = useMessages(messages)
   const { t } = m
   const { host, snapshot, view, save, remove, approve } = editor
-  const startChat = useStartChat()
+  const actions = useFeatureActions(FEATURE_ID)
   const offers = useMessageFeedOffers()
   const { showNotice } = useShellNotice()
   // 打开着的选择框；内容随推来的状态更新
@@ -399,8 +406,8 @@ export function SourcesGroup({ editor, title = '', description, cards = false, m
     return () => { current = false }
   }, [choiceFeed, choiceKey, host])
   const settings = view?.settings
-  // 来源属于主动助理，在「对话」下开新对话，避免接入过程继承当前项目。
-  const chat = (prompt: string) => { if (!startChat(prompt, { projectId: null })) showNotice('error', t('settings.addSourceFailed')) }
+  // 接入与修改来源都在主对话里进行：切过去并把意图填进输入框，用户自己发送
+  const chat = (text: string) => { actions.openView(); runtime.showChat(text) }
   const addSource = () => chat(t('settings.addSourcePrompt'))
   const listed = splitFeeds(withOffers(snapshot?.setup, offers), offers, settings?.feeds ?? {})
   // 「添加来源」始终是菜单，没有可选的插件来源时也只剩「自定义来源」一项：点了每次都一样。添加只列出来、先不打开
@@ -408,7 +415,7 @@ export function SourcesGroup({ editor, title = '', description, cards = false, m
     <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
     <DropdownMenuContent align={cards ? 'start' : 'end'}>
       {settings && listed.addable.map(feed => {
-        const Icon = offers.find(offer => offer.id === feed.id)?.icon ?? IconPlug
+        const Icon = sourceIcon(feed.id, offers)
         return <DropdownMenuItem key={feed.id} onSelect={() => { void save({ ...settings, feeds: { ...settings.feeds, [feed.id]: false } }) }}><Icon />{localize(feed.name, m.locale())}</DropdownMenuItem>
       })}
       <DropdownMenuItem onSelect={addSource}><IconInbox />{t('settings.customSource')}</DropdownMenuItem>
@@ -517,7 +524,7 @@ export function SourcesGroup({ editor, title = '', description, cards = false, m
     const plain = removable(feed) && !links.length
     const description = plain || offer || (feed.inbox && !feed.error) ? null : summary
     return <SettingsRow key={feed.id} title={name} {...description ? { description } : {}}
-      {...!feed.available && { className: 'opacity-60' }} attention={feed.available && isOn(feed.id) && !!feed.error}
+      className={feed.available ? ROW : `${ROW} opacity-60`} attention={feed.available && isOn(feed.id) && !!feed.error}
       action={toggle(feed.id, name, !feed.available)}>
       {plain && <SummaryLink label={feedSummary(feed)} onClick={() => setOpened({ feed: feed.id, key: null })} />}
       {offer && !plain && <ProviderLink feature={offer.feature} label={t('settings.providerOff', { name: localize(offer.name, m.locale()) })} />}
@@ -527,12 +534,12 @@ export function SourcesGroup({ editor, title = '', description, cards = false, m
       </div>}
     </SettingsRow>
   }
-  /** 首页的卡片：小字只写一句，长的说明在弹窗里。ponytail: 插件来源有几个选项时卡片只开第一个，其余在设置页改；真有这样的来源再做。 */
+  /** 卡片：小字只写一句，长的说明在弹窗里。ponytail: 插件来源有几个选项时卡片只开第一个，其余在设置页改；真有这样的来源再做。 */
   const feedCard = (feed: FeedView) => {
     const name = localize(feed.name, m.locale())
     const offer = offers.find(item => item.id === feed.id)
     const option = feed.options[0]
-    const card = { name, on: isOn(feed.id), icon: feed.inbox ? IconInbox : offer?.icon ?? IconPlug, action: toggle(feed.id, name, !feed.available) }
+    const card = { name, on: isOn(feed.id), icon: sourceIcon(feed.id, offers), action: toggle(feed.id, name, !feed.available) }
     const details = removable(feed) ? () => setOpened({ feed: feed.id, key: null }) : undefined
     if (!feed.available) {
       return offer?.pinned
@@ -554,7 +561,7 @@ export function SourcesGroup({ editor, title = '', description, cards = false, m
       <SourceCard icon={IconPlus} name={t('settings.addSource')} on={false} note={t('settings.addSourceHint')} onOpen={() => {}} wrap={addMenu} />
     </div></div> : <SettingsGroup title={title} {...description ? { description } : {}} action={addButton}>
       {others.filter(pinned).map(feedRow)}
-      <SettingsRow title={t('settings.git')} action={toggle('git', t('settings.git'))}>
+      <SettingsRow className={ROW} title={t('settings.git')} action={toggle('git', t('settings.git'))}>
         <SummaryLink warn={gitUnreadable} label={gitNote} onClick={openRepos} />
       </SettingsRow>
       {others.filter(feed => !pinned(feed)).map(feedRow)}
@@ -655,8 +662,8 @@ export function createSettings(runtime: Runtime, messages: MessageScope) {
     }
     return page(<>
       <SettingsGroup title={t('settings.workGroup')}>
-        {/* 与首页同一个分段切换，说明随所选模式换 */}
-        <SettingsRow title={t('settings.mode')} description={t(`home.modeHints.${settings.mode}`)}
+        {/* 与页面同一个分段切换，说明随所选模式换 */}
+        <SettingsRow title={t('settings.mode')} description={t(`modeHints.${settings.mode}`)}
           action={<SegmentedControl label={t('settings.mode')} value={settings.mode} equalWidth
             options={(['observe', 'auto'] satisfies Settings['mode'][]).map(mode => ({ value: mode, label: t(`settings.modes.${mode}`) }))}
             onValueChange={mode => save({ ...settings, mode })} />} />
@@ -665,7 +672,7 @@ export function createSettings(runtime: Runtime, messages: MessageScope) {
         <SettingsRow title={t('settings.execModel')} description={t('settings.execModelDescription')}
           action={<Choice value={modelKey(settings.execModel)} options={models(defaults?.execute ?? null)} onChange={key => save({ ...settings, execModel: pickModel(key) })} />} />
       </SettingsGroup>
-      <SourcesGroup editor={editor} title={t('settings.sourcesGroup')} description={t('settings.sourcesDescription')} messages={messages} />
+      <SourcesGroup runtime={runtime} editor={editor} title={t('settings.sourcesGroup')} description={t('settings.sourcesDescription')} messages={messages} />
     </>)
   }
 }

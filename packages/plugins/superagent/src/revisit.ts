@@ -1,25 +1,25 @@
 /**
- * 回头看：用户切回应用时，在一个干净、不列出的会话里看一遍等着用户的工单与用户说过的话，最多挑三张，依次交给它们自己的会话接着推进
- * （`Executor.revisit`），并把学到的习惯记进账号记忆。提不提、隔多久再提由模型判断，下面几条只为控制用量。
+ * 回头看：用户来过应用之后，在后台的一个干净、不列出的会话里看一遍 7 天内有过互动、等着用户的工单，最多挑三张，依次交给它们自己的会话接着推进
+ * （`Executor.revisit`）。提不提、隔多久再提由模型判断，下面几条只为控制用量。核实出的变化由主对话告诉用户（`Desk.speak`）。
  *
- * - 两次至少隔 4 小时；同一天里再看，要有新动静（{@link Revisitor.worthLooking}），否则不调模型。
+ * - 两次至少隔 4 小时，上一次之后用户没来过就不再看；同一天里再看，要有新动静（{@link Revisitor.worthLooking}），否则不调模型。
  * - 同一张工单一天（本机时区）最多回去一次；连续两次回去都没有新进展就不再回去，直到它有了变化（用户说话、来了新消息）。
- * - 没有等着用户的工单、用户也没在工单里说过话时不调模型。
- * - 评估读的是不可信的事件，不能写记忆；这里能写，所以每次新开会话，只给工单的经过与用户的原话（起因的正文不给），工具只有挑工单与读写记忆。
- *   记忆只准写账号级：评估看不到各仓库自己的记忆，项目的习惯写明是哪个项目。
- * - 同时看用户自己有没有已经提交了解决办法（{@link Revisitor.settled}）：没执行的建议也看，也至少隔 4 小时，没有新提交时不调模型。
+ * - 没有等着用户的工单时不调模型。执行位置占满、或有工单在排队时先让一让。来源全关时也看，与来源无关。
+ * - 每次新开会话，只给工单的经过（起因的正文不给），工具只有挑工单与读主记忆。
+ * - 同时看用户自己有没有已经提交了解决办法（{@link Revisitor.settled}）：没执行的提议也看，也至少隔 4 小时，没有新提交时不调模型。
  * - 「回看」（`lookback`）是另一件事：补读最近 24 小时的来源。
  */
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Context } from 'cordis'
 import { createUserMessage, type SessionEvent } from '@ftai/plugin-sdk/host'
 import { agentOptions, modelOf } from './models.ts'
-import { COMMITS_PROMPT, commitsInput, revisitInput, revisitPrompt, type TicketStory } from './prompts.ts'
+import { COMMITS_PROMPT, commitsInput, revisitInput, REVISIT_PROMPT, type TicketStory } from './prompts.ts'
 import { commitDiff, headMovedAt, newCommits, type LocalCommit } from './git.ts'
-import { byPriority, isLive, retire } from './routing.ts'
+import { ACTIVE_MS, byPriority, lastActive, retire } from './routing.ts'
 import { patchState, state, type State, type Store } from './store.ts'
 import { commitTools, revisitTool } from './tools.ts'
-import type { Ticket } from './types.ts'
+import type { Account } from './account.ts'
+import { TICKET_PRIORITIES, type Ticket } from './types.ts'
 import { isRunning } from './feed-on.ts'
 
 const TIMEOUT_MS = 120_000
@@ -27,26 +27,29 @@ const TIMEOUT_MS = 120_000
 const INTERVAL_MS = 4 * 3600_000
 const PICK_LIMIT = 3
 const QUIET_LIMIT = 2
-/** 已结束的工单最多带几张、每张工单最多带几句往来、每句多少字（留一头一尾：助理问用户的话在末尾）。 */
-const ENDED_LIMIT = 20
+/** 没有可看的时隔多久再看有没有；等空位时多久看一次、最多等多久。 */
+const IDLE_MS = 30 * 60_000
+const ROOM_POLL_MS = 30_000
+const ROOM_WAIT_MS = 2 * 60 * 60_000
+/** 每张工单最多带几句往来、每句多少字（留一头一尾：助理问用户的话在末尾）。 */
 const LINES_LIMIT = 12
 const LINE_CHARS = 400
 /** 一次最多看几个新提交，一个提交的改动最多给模型多少字。 */
 const COMMIT_LIMIT = 20
 const DIFF_CHARS = 8000
 const COMMIT_TOOLS = ['superagent_commit_read', 'superagent_solved']
-const TOOLS = ['superagent_revisit', 'memory_read', 'memory_write']
+const TOOLS = ['superagent_revisit', 'memory_read']
 
 const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString()
 
-/** 能回头看的工单：在等用户、有会话。上一轮是被停下的（页面给「继续」）不算：那是用户停的，或已经自动续过。 */
-export const canRevisit = (ticket: Ticket) =>
-  (ticket.status === 'waiting' || ticket.status === 'ready' || ticket.status === 'blocked') && !!ticket.sessionId && !ticket.interrupted && !ticket.restored
+/** 能回头看的工单：在等用户、有会话、没有被放下（7 天内有互动）。上一轮是被停下的（页面给「继续」）不算：那是用户停的，或已经自动续过。 */
+export const canRevisit = (ticket: Ticket, now: number) =>
+  (ticket.status === 'waiting' || ticket.status === 'ready' || ticket.status === 'blocked') && !!ticket.sessionId && !ticket.interrupted && now - lastActive(ticket) <= ACTIVE_MS
 
-/** 这次能挑的：今天还没回去过，也没有连着几次白跑。没有新进展的回访不动 `updatedAt`，所以晚于它的那几次就是白跑的次数。 */
-export const dueRevisit = (ticket: Ticket, now: number) => canRevisit(ticket)
+/** 这次能挑的：今天还没回去过，也没有连着几次白跑。没有新进展的回访不算互动，所以晚于最后一次互动的那几次就是白跑的次数。 */
+export const dueRevisit = (ticket: Ticket, now: number) => canRevisit(ticket, now)
   && !(ticket.revisits ?? []).some(({ at }) => sameDay(at, now))
-  && (ticket.revisits ?? []).filter(({ at, spoke }) => !spoke && at > ticket.updatedAt).length < QUIET_LIMIT
+  && (ticket.revisits ?? []).filter(({ at, spoke }) => !spoke && at > lastActive(ticket)).length < QUIET_LIMIT
 
 export interface StoryLine {
   at: number
@@ -55,7 +58,7 @@ export interface StoryLine {
 }
 
 /** 会话里的往来：用户自己发的每一句，与助理每一轮最后的回复。插件发进去的说明、事件不算用户的话。 */
-export function storyLines(events: readonly SessionEvent[]): StoryLine[] {
+export function storyLines(events: readonly SessionEvent[], chars = LINE_CHARS): StoryLine[] {
   const lines: StoryLine[] = []
   let reply: StoryLine | null = null
   const flush = () => { if (reply) lines.push(reply); reply = null }
@@ -75,43 +78,60 @@ export function storyLines(events: readonly SessionEvent[]): StoryLine[] {
     }
   }
   flush()
-  return lines.slice(-LINES_LIMIT).map(line => line.text.length > LINE_CHARS ? { ...line, text: `${line.text.slice(0, LINE_CHARS / 2)}…${line.text.slice(-LINE_CHARS / 2)}` } : line)
+  return lines.slice(-LINES_LIMIT).map(line => line.text.length > chars ? { ...line, text: `${line.text.slice(0, chars / 2)}…${line.text.slice(-chars / 2)}` } : line)
 }
 
 export interface RevisitorDeps {
+  /** 说明按当前账户取。 */
+  account: Account
   /** 交给工单自己的会话接着推进。 */
   revisit(ticketId: string, reason: string): Promise<void>
-  /** 执行位置都占满了：这时不看，也不算看过，下次切回应用再看。 */
-  full(): Promise<boolean>
+  /** 处理中的工单占满了位置，或有工单在排队：这时不看，也不算看过，过会儿再看；看到一半时等有空位再接着核实。 */
+  busy(): Promise<boolean>
   /** 工单变了：推给页面。 */
   changed(): void
 }
 
 export class Revisitor {
   private running = false
+  /** 上一趟的时间：之后用户没再来过时，隔 {@link IDLE_MS} 才重新翻一遍记录。 */
+  private triedAt = -Infinity
   private readonly stop = new AbortController()
 
   constructor(private readonly home: Context, private readonly store: Store, private readonly deps: RevisitorDeps, private readonly timeoutMs = TIMEOUT_MS) {}
 
   dispose(): void { this.stop.abort() }
 
-  /** 用户切回应用时调用：先看新提交有没有解决开着的工单，再回头看。两件事各自 4 小时内看过的不再看；正在看、来源全关着、执行位置占满时什么也不做。 */
+  /**
+   * 每分钟与用户切回应用时调用：先看新提交有没有解决开着的工单，再回头看。两件事各自 4 小时内看过、或看过之后用户没来过的不再看；
+   * 正在看、处理中的工单占满位置时什么也不做。
+   */
   async run(now = Date.now()): Promise<void> {
-    const { revisitedAt, commitCheck } = state(this.store)
-    const due = (at: number | null | undefined) => at == null || now - at >= INTERVAL_MS
-    if (this.running || this.stop.signal.aborted || !isRunning(state(this.store)) || (!due(revisitedAt) && !due(commitCheck?.at))) return
+    const { revisitedAt, commitCheck, presentAt } = state(this.store)
+    const due = (at: number | null | undefined) => at == null || (now - at >= INTERVAL_MS && presentAt !== null && presentAt > at)
+    if (this.running || this.stop.signal.aborted || presentAt === null || (now - this.triedAt < IDLE_MS && presentAt <= this.triedAt) || (!due(revisitedAt) && !due(commitCheck?.at))) return
     this.running = true
     try {
-      if (await this.deps.full()) return
-      // 一张一张来：回头看只占 1 个执行位置
-      if (due(commitCheck?.at)) for (const { id, reason } of await this.settled(now)) if (!this.stop.signal.aborted) await this.deps.revisit(id, reason)
-      if (due(revisitedAt)) for (const { id, reason } of await this.look(now)) if (!this.stop.signal.aborted) await this.deps.revisit(id, reason)
+      if (await this.deps.busy()) return
+      this.triedAt = now
+      if (due(commitCheck?.at) && isRunning(state(this.store))) await this.goBack(await this.settled(now))
+      if (due(revisitedAt)) await this.goBack(await this.look(now))
     } catch (error) {
-      // 会话起不来（如没登录、模型清单还在加载）：没记下时间，下次切回来再试
+      // 会话起不来（如没登录、模型清单还在加载）：没记下时间，过会儿再试
       this.home.logger.warn(`superagent: revisit failed: ${String(error)}`)
     } finally {
       this.running = false
     }
+  }
+
+  /** 等到有空位；停用了或等太久了返回 false。 */
+  private async room(): Promise<boolean> {
+    for (let waited = 0; waited <= ROOM_WAIT_MS; waited += ROOM_POLL_MS) {
+      if (this.stop.signal.aborted) return false
+      if (!await this.deps.busy()) return true
+      await sleep(ROOM_POLL_MS, undefined, { signal: this.stop.signal }).catch(() => {})
+    }
+    return false
   }
 
   private async story(ticket: Ticket): Promise<TicketStory> {
@@ -121,13 +141,21 @@ export class Revisitor {
     return { ticket, origin, lines }
   }
 
+  /** 一张一张回去，只占 1 个执行位置。每核实完一张，排队的新工单先占位置（执行器收尾时排）；没空位就等。 */
+  private async goBack(picks: { id: string; reason: string }[]): Promise<void> {
+    for (const { id, reason } of picks) {
+      if (!await this.room()) break
+      await this.deps.revisit(id, reason)
+    }
+  }
+
   /**
-   * 值不值得开一次模型：第一次看，或当天头一次且有工单等着；否则要有新动静，即能挑的或已结束的工单在上次之后变过，
+   * 值不值得开一次模型：第一次看，或当天头一次且有工单等着；否则要有新动静，即能挑的工单在上次之后变过，
    * 或能挑的工单所在仓库的当前提交动过（`moved`；用户提交、拉取、切换分支，可能让修复不再适用）。
    */
-  private worthLooking(due: Ticket[], ended: Ticket[], moved: ReadonlySet<string>, now: number): boolean {
+  private worthLooking(due: Ticket[], moved: ReadonlySet<string>, now: number): boolean {
     const last = state(this.store).revisitedAt
-    return last === null || (due.length > 0 && !sameDay(last, now)) || moved.size > 0 || [...due, ...ended].some(ticket => ticket.updatedAt > last)
+    return due.length > 0 && (last === null || !sameDay(last, now) || moved.size > 0 || due.some(ticket => lastActive(ticket) > last))
   }
 
   /** 这些工单所在的仓库里，当前提交在上次看过之后动过的。 */
@@ -139,14 +167,12 @@ export class Revisitor {
     return new Set(repos.filter((_, index) => times[index]! > last))
   }
 
+  /** 看一遍，返回挑中的（优先级高的在前，同级按模型挑的先后）；没有可看的时不调模型。 */
   private async look(now: number): Promise<{ id: string; reason: string }[]> {
-    const all = [...this.store.table('tickets').entries()].map(([, ticket]) => ticket)
-    const due = all.filter(ticket => dueRevisit(ticket, now)).sort(byPriority)
+    const due = [...this.store.table('tickets').entries()].map(([, ticket]) => ticket).filter(ticket => !ticket.deleted && dueRevisit(ticket, now)).sort(byPriority)
     const moved = await this.movedRepos(due)
-    if (!this.worthLooking(due, all.filter(ticket => !isLive(ticket)), moved, now)) return []
+    if (!this.worthLooking(due, moved, now)) return []
     const open = await Promise.all(due.map(async ticket => ({ ...await this.story(ticket), moved: !!ticket.repo && moved.has(ticket.repo) })))
-    const ended = await Promise.all(all.filter(ticket => !isLive(ticket)).sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0)).slice(0, ENDED_LIMIT).map(ticket => this.story(ticket)))
-    if (!open.length && !ended.some(story => story.lines.some(line => line.who === 'user'))) return []
     const offered = new Set(open.map(story => story.ticket.id))
     const picked = new Map<string, string>()
     const finished = await this.ask(agentCtx => {
@@ -156,19 +182,19 @@ export class Revisitor {
         picked.set(id, reason)
       }))
       agentCtx.tools.restrict({ allow: TOOLS })
-      agentCtx.tools.guard(execution => execution.name === 'memory_write' && (execution.arguments as { scope?: string } | null)?.scope !== 'account'
-        ? 'Use scope account here; name the project in the memory when it is about one project.' : undefined, { failClosed: true })
-      agentCtx.systemPrompt.section({ name: 'superagent-revisit', order: 900, text: async () => revisitPrompt(await agentCtx.tools.get('memory_write') !== undefined) })
-    }, revisitInput(open, ended, now), { revisitedAt: now })
-    return finished ? due.flatMap(({ id }) => picked.has(id) ? [{ id, reason: picked.get(id)! }] : []) : []
+      agentCtx.systemPrompt.section({ name: 'superagent-revisit', order: 900, text: () => REVISIT_PROMPT })
+      agentCtx.systemPrompt.context({ name: 'superagent-memory', order: 900, text: () => this.deps.account.context() })
+    }, revisitInput(open, now), { revisitedAt: now })
+    const rank = new Map(due.map(({ id, priority }) => [id, TICKET_PRIORITIES.indexOf(priority ?? 'normal')]))
+    return finished ? [...picked].map(([id, reason]) => ({ id, reason })).sort((a, b) => rank.get(a.id)! - rank.get(b.id)!) : []
   }
 
   /**
    * 用户自己提交了的：没有新提交时不调模型；有时交给一个轻量会话，先凭标题与文件名粗看，对得上的才读那个提交的改动。
-   * 解决了的建议直接结束；开了工的返回给调用方，由它自己的会话核实那个提交后报完成。
+   * 解决了的提议直接收起；开了工的返回给调用方，由它自己的会话核实那个提交后报完成。
    */
   private async settled(now: number): Promise<{ id: string; reason: string }[]> {
-    const open = [...this.store.table('tickets').entries()].map(([, ticket]) => ticket).filter(ticket => ticket.repo && (ticket.status === 'suggested' || canRevisit(ticket)))
+    const open = [...this.store.table('tickets').entries()].map(([, ticket]) => ticket).filter(ticket => !ticket.deleted && ticket.repo && (ticket.status === 'suggested' || canRevisit(ticket, now)))
     const check = state(this.store).commitCheck
     const tips = { ...check?.tips }, found = new Map<string, { repo: string; commit: LocalCommit }>()
     for (const repo of new Set(open.map(ticket => ticket.repo!))) {
@@ -218,7 +244,7 @@ export class Revisitor {
   }
 
   /** 开一个不列出的只读会话问一次，返回跑没跑完。`mark` 在会话建好、开始问之前写：起不来的不算看过。 */
-  private async ask(setup: (agentCtx: Context) => void, text: string, mark: Partial<State>): Promise<boolean> {
+  private async ask(setup: (agentCtx: Context) => void | Promise<void>, text: string, mark: Partial<State>): Promise<boolean> {
     const options = agentOptions(await modelOf(this.home, state(this.store).settings.evalModel, 'assess'))
     const { agent, dispose } = await this.home.agents.create({ listed: false, ...options ? { agentOptions: options } : {}, setup })
     try {

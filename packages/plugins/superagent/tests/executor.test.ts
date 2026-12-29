@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { type Store } from '../src/store.ts'
-import { logLine, outboundGuard, quotesUser, readScopeGuard, replyOptions, userTurn } from '../src/tools.ts'
+import { outboundGuard, quotesUser, readScopeGuard, replyOptions, shortLine, userTurn } from '../src/tools.ts'
 import type { SessionEvent } from '@ftai/plugin-sdk/host'
 import { RESUME_INPUT } from '../src/prompts.ts'
-import { expired, keepUntil } from '../src/branches.ts'
-import { interruptedOnStart } from '../src/executor.ts'
+import { currentStep, interruptedOnStart, migrated, stoppedByUser } from '../src/executor.ts'
 import type { Ticket, Trigger } from '../src/types.ts'
 import { memoryStore } from './memory-store.ts'
 import { snapshot } from '../src/snapshot.ts'
@@ -80,24 +79,6 @@ describe('用户这一轮说的话', () => {
   })
 })
 
-describe('结束后留着的分支', () => {
-  const DAY = 86_400_000, ended = 10 * DAY
-
-  it('用户确认不要的马上到期，完成的不设期限，自己判断无需处理的 7 天', () => {
-    expect(keepUntil({ status: 'dropped', discard: true, endedAt: ended }, ended)).toBe(ended)
-    expect(keepUntil({ status: 'done', endedAt: ended }, ended)).toBeNull()
-    expect(keepUntil({ status: 'dropped', endedAt: ended }, ended + DAY)).toBe(ended + 7 * DAY)
-  })
-
-  it('到期才删；不设期限的、到期前有人接着提交了的不按期限删', () => {
-    const item = { tip: 'a', expiresAt: ended }
-    expect(expired(item, ended - 1, 'a')).toBe(false)
-    expect(expired(item, ended, 'a')).toBe(true)
-    expect(expired(item, ended, 'b')).toBe(false)
-    expect(expired({ tip: 'a', expiresAt: null }, ended, 'a')).toBe(false)
-  })
-})
-
 describe('读取范围的关口', () => {
   const blocked = (args: unknown, tool = 'bash') => Boolean(readScopeGuard(args, tool, '/Users/me/.ftai/harness', '/Users/me'))
 
@@ -121,8 +102,8 @@ describe('页面状态里的工单起因', () => {
   it('只带起因那一条的来源、作者、标题、时间、链接、类型与正文，GitLab 带上 Issue / MR 的引用', async () => {
     const store = memoryStore()
     await seed(store, [ticket('t1', { triggerIds: ['a'], inbox: [] })], [trigger('a', { ticketIds: ['t1'], at: 1 }), trigger('b', { ticketIds: ['t1'], at: 2 })])
-    const view = snapshot(store, [], [], Date.now()).tickets.find(item => item.id === 't1')!
-    expect(view.origin).toEqual({ source: 'git', author: '李四', title: 'p #1', at: 1, url: null, kind: 'assigned', text: '登录报错', git: { ref: 'p#1', target: 'issue', kind: 'todo' } })
+    const view = snapshot(store, [], [], {} as never, () => null).tickets.find(item => item.id === 't1')!
+    expect(view.origin).toEqual({ source: 'git', author: '李四', title: 'p #1', at: 1, url: null, kind: 'assigned', git: { ref: 'p#1', target: 'issue', kind: 'todo' } })
   })
 
   it('GitHub 的 PR 引用写 #，评论之外的事件算通知', async () => {
@@ -131,28 +112,50 @@ describe('页面状态里的工单起因', () => {
       trigger('git:gh:review:3', { ticketIds: ['t1'], thread: 'git:gh:o/r!7' }), trigger('git:gh:notification:n1:5', { ticketIds: ['t2'], thread: 'git:gh:o/r!7' }),
     ])
     const hosts = [{ host: 'gh', platform: 'github' as const, account: 'me', source: 'token' as const, cliLogin: false, error: null }]
-    const { tickets } = snapshot(store, hosts, [], Date.now())
+    const { tickets } = snapshot(store, hosts, [], {} as never, () => null)
     expect(tickets.find(item => item.id === 't1')!.origin!.git).toEqual({ ref: 'o/r#7', target: 'pr', kind: 'comment' })
     expect(tickets.find(item => item.id === 't2')!.origin!.git).toEqual({ ref: 'o/r#7', target: 'pr', kind: 'notification' })
   })
 })
 
 describe('启动时上次还在跑的工单', () => {
-  it('自动续一次；续过的、没有会话的、暂停时不自动续，交给用户并记汇报时间', () => {
+  it('自动续一次；续过的、没有会话的、暂停时不自动续，交给用户并说一声', () => {
     const running = ticket('t1', { status: 'running', sessionId: 's1' })
     expect(interruptedOnStart(running, true, 9)).toEqual({ auto: true, patch: { status: 'blocked', interrupted: true, autoResumed: true } })
-    for (const [item, active] of [[{ ...running, autoResumed: true }, true], [{ ...running, sessionId: null }, true], [{ ...running, restored: true }, true], [running, false]] as const) {
-      expect(interruptedOnStart(item, active, 9)).toEqual({ auto: false, patch: { status: 'blocked', interrupted: true, reportedAt: 9 } })
+    for (const [item, active] of [[{ ...running, autoResumed: true }, true], [{ ...running, sessionId: null }, true], [running, false]] as const) {
+      expect(interruptedOnStart(item, active, 9)).toEqual({ auto: false, patch: { status: 'blocked', interrupted: true, reportedAt: 9, subtitle: null, news: { at: 9 } } })
     }
   })
 })
 
-describe('日志短句', () => {
+describe('从会话记录里认的', () => {
+  const event = (type: string, data: object) => ({ type, data }) as unknown as SessionEvent
+  it('正在做的一步：待办清单里进行中的那条；别的调用不影响，都做完了就没有', () => {
+    const todos = (items: object[]) => event('tool/call', { name: 'todo_write', arguments: JSON.stringify({ todos: items }) })
+    expect(currentStep(todos([{ content: '查日志', status: 'completed' }, { content: '定位原因', status: 'in_progress' }]))).toBe('定位原因')
+    expect(currentStep(todos([{ content: '查日志', status: 'completed' }]))).toBeNull()
+    expect(currentStep(event('tool/call', { name: 'bash', arguments: '{}' }))).toBeUndefined()
+  })
+  it('最后一轮是不是用户自己停下的', () => {
+    const end = (reason: object) => event('turn/end', { reason })
+    expect(stoppedByUser([end({ kind: 'aborted', reason: { kind: 'user' } })])).toBe(true)
+    expect(stoppedByUser([end({ kind: 'aborted', reason: { kind: 'user' } }), end({ kind: 'error' })])).toBe(false)
+  })
+})
+
+describe('升级旧事项', () => {
+  it('副标题用原来的短句，都当作已经告诉过用户', () => {
+    expect(migrated(ticket('t', { status: 'ready', reportedAt: 5, updatedAt: 9, options: ['合到 main'], log: { at: 5, text: '修好了' }, done: ['查明原因'] }), 100))
+      .toMatchObject({ status: 'ready', activeAt: 5, subtitle: '修好了', options: ['合到 main'], news: null, toldAt: 100 })
+  })
+})
+
+describe('短句', () => {
   it('收成一行，过长的截断；没有时为 null', () => {
-    expect(logLine(' 修好了\n截断 ')).toBe('修好了 截断')
-    expect(logLine('x'.repeat(80))).toHaveLength(60)
-    expect(logLine('  ')).toBeNull()
-    expect(logLine(undefined)).toBeNull()
+    expect(shortLine(' 修好了\n截断 ', 60)).toBe('修好了 截断')
+    expect(shortLine('x'.repeat(80), 60)).toHaveLength(60)
+    expect(shortLine('  ', 60)).toBeNull()
+    expect(shortLine(undefined, 60)).toBeNull()
   })
 })
 

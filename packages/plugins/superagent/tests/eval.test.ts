@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { GIVE_UP_MS, unrouted } from '../src/eval.ts'
 import { batchInput } from '../src/prompts.ts'
-import { admit, applyRoute, byPriority, deleteTicket, dropClosed, ENDED_KEEP_MS, handedBack, purgeEnded, siblingTickets, type RouteDecision, RECENT_ENDED_MAX, RECORD_KEEP_MS, recentEnded } from '../src/routing.ts'
+import { ACTIVE_MS, admit, applyRoute, byPriority, deleteTicket, dropClosed, handedBack, pruneRecords, siblingTickets, type RouteDecision, RELATED_MAX, RECORD_KEEP_MS, relatedTickets } from '../src/routing.ts'
 import { DEFAULT_SETTINGS } from '../src/settings.ts'
 import { patchState, state, type Store } from '../src/store.ts'
 import type { Ticket, Trigger } from '../src/types.ts'
@@ -52,7 +52,7 @@ describe('本地准入', () => {
     expect(store.table('tickets').get('t1')!.inbox).toEqual(['g1'])
   })
 
-  it('建议的 Issue / MR 关闭或合并时直接撤掉，只留结束记录；开着会话的工单只转进去，重新打开不结束建议', async () => {
+  it('提议的 Issue / MR 关闭或合并时直接收起；开着会话的工单只转进去，重新打开不收起提议', async () => {
     const store = memoryStore()
     const state = (id: string, thread: string, text: string) => trigger(id, { source: 'git', threadIsTask: true, thread, kind: 'state', text, ...text === 'reopened' ? {} : { ends: true } })
     await seed(store, [
@@ -68,8 +68,7 @@ describe('本地准入', () => {
     ])
     await admit(store, 5)
     const tickets = store.table('tickets')
-    expect(tickets.get('t1')).toBeUndefined()
-    expect(recentEnded(store, 6, () => true)).toMatchObject([{ id: 't1', status: 'dropped', endedAt: 5, done: ['closed via merge request !3'] }])
+    expect(tickets.get('t1')).toMatchObject({ status: 'dropped', endedAt: 5, done: ['closed via merge request !3'], news: null })
     expect(tickets.get('t2')).toMatchObject({ status: 'ready', endedAt: null, inbox: ['s2'] })
     expect(tickets.get('t3')!.status).toBe('suggested')
     expect(tickets.get('t4')!.status).toBe('suggested')
@@ -100,6 +99,19 @@ describe('本地准入', () => {
     expect((await admit(store, 0)).map(item => item.id)).toEqual(['g1', 'g2'])
   })
 
+  it('不再跟进的线程上来的消息直接忽略；收起了的 7 天内接着做，再早的交给评估', async () => {
+    const store = memoryStore(), now = ACTIVE_MS * 2
+    const git = (id: string, thread: string) => trigger(id, { source: 'git', threadIsTask: true, thread })
+    await seed(store, [git('m', 'git:h:p#1'), git('r', 'git:h:p#2'), git('o', 'git:h:p#3')], [
+      ticket('muted', { status: 'dismissed', activeAt: now, threads: ['git:h:p#1'] }),
+      ticket('recent', { status: 'done', sessionId: 's', activeAt: now - ACTIVE_MS, threads: ['git:h:p#2'] }),
+      ticket('old', { status: 'ready', sessionId: 's', activeAt: now - ACTIVE_MS - 1, threads: ['git:h:p#3'] }),
+    ])
+    expect((await admit(store, now)).map(item => item.id)).toEqual(['o'])
+    expect(store.table('triggers').get('m')!.status).toBe('ignored')
+    expect(store.table('tickets').get('recent')).toMatchObject({ inbox: ['r'], activeAt: now })
+  })
+
   it('来源关掉后，之前读进来的待评估事件作废，不交评估也不转进工单', async () => {
     const store = memoryStore()
     await seed(store, [trigger('w1', { at: 1 }), trigger('g1', { source: 'git', threadIsTask: true, thread: 'git:h:p#1', at: 2 })], [ticket('t1', { threads: ['git:h:p#1'] })])
@@ -111,16 +123,16 @@ describe('本地准入', () => {
 })
 
 describe('同一线程有几个工单', () => {
-  it('后续讨论交给评估判断归哪个；线程结束时转进开了工的，建议直接撤掉', async () => {
+  it('后续讨论交给评估判断归哪个；线程结束时转进开了工的，提议直接收起', async () => {
     const store = memoryStore()
     const git = (id: string, extra: Partial<Trigger> = {}) => trigger(id, { source: 'git', threadIsTask: true, thread: 'git:h:p#1', ...extra })
     await seed(store, [git('n1')], [ticket('t1', { threads: ['git:h:p#1'] }), ticket('t2', { status: 'suggested', threads: ['git:h:p#1'] })])
     expect((await admit(store, 5)).map(item => item.id)).toEqual(['n1'])
     await store.table('triggers').put('s1', git('s1', { ends: true, at: 2 }))
     await admit(store, 6)
-    expect(store.table('triggers').get('s1')).toMatchObject({ status: 'routed', ticketIds: ['t1'] })
+    expect(store.table('triggers').get('s1')).toMatchObject({ status: 'routed', ticketIds: ['t1', 't2'] })
     expect(store.table('tickets').get('t1')).toMatchObject({ status: 'running', inbox: ['s1'] })
-    expect(store.table('tickets').get('t2')).toBeUndefined()
+    expect(store.table('tickets').get('t2')!.status).toBe('dropped')
   })
 })
 
@@ -163,7 +175,7 @@ describe('删掉工单的会话', () => {
   it('工单删掉，消息留着并记为无需处理（来源重读时不会再开）；还归别的工单的不动', async () => {
     const store = memoryStore()
     await seed(store, [trigger('a', { status: 'routed', ticketIds: ['t1'] }), trigger('b', { status: 'routed', ticketIds: ['t1', 't2'] })], [ticket('t1', { status: 'dismissed', endedAt: 1, triggerIds: ['a'] }), ticket('t2')])
-    await deleteTicket(store, 't1')
+    await deleteTicket(store, 't1', true)
     expect(store.table('tickets').get('t1')).toBeUndefined()
     expect(store.table('triggers').get('a')).toMatchObject({ status: 'ignored', ticketIds: [] })
     expect(store.table('triggers').get('b')).toMatchObject({ status: 'routed', ticketIds: ['t2'] })
@@ -261,21 +273,6 @@ describe('记录去向', () => {
     expect(store.table('tickets').get(results[0]!.ticket_id!)).toMatchObject({ status: 'queued' })
   })
 
-  it('结束超过 7 天的工单连同事件（含后来转进来的）删掉，没到期的和进行中的留着', async () => {
-    const store = memoryStore()
-    const now = ENDED_KEEP_MS * 2
-    await seed(store, [trigger('a', { status: 'routed', ticketIds: ['old'] }), trigger('c', { status: 'routed', ticketIds: ['old'] }), trigger('b', { status: 'routed', ticketIds: ['recent'] })], [
-      ticket('old', { status: 'done', endedAt: now - ENDED_KEEP_MS - 1, triggerIds: ['a'] }),
-      ticket('recent', { status: 'dismissed', endedAt: now - ENDED_KEEP_MS + 1, triggerIds: ['b'] }),
-      ticket('live', { status: 'waiting', updatedAt: 0 }),
-    ])
-    expect(await purgeEnded(store, now)).toBe(1)
-    expect([...store.table('tickets').entries()].map(([id]) => id).sort()).toEqual(['live', 'recent'])
-    expect(store.table('triggers').get('a')).toBeUndefined()
-    expect(store.table('triggers').get('c')).toBeUndefined()
-    expect(store.table('triggers').get('b')).toBeDefined()
-  })
-
   it('开工单要写明在本机靠什么做，没写的拒绝、事件留给下一次决定', async () => {
     const store = memoryStore()
     await seed(store, [trigger('a', { status: 'evaluating' })])
@@ -297,29 +294,27 @@ describe('记录去向', () => {
     expect(store.table('tickets').get('t1')!.inbox).toEqual([])
   })
 
-  it('不用做了的建议直接撤掉，留结束记录，消息不再重来；开了工的不由评估结束，消息照常转进去', async () => {
+  it('不用做了的提议直接收起；开了工的不由评估收起，消息照常转进去', async () => {
     const store = memoryStore()
     await seed(store, [trigger('a', { status: 'evaluating' }), trigger('b', { status: 'evaluating' })], [ticket('s1', { status: 'suggested' }), ticket('t1', { status: 'ready' })])
     await applyRoute(store, ON, batch('a', 'b'), [
       { trigger_id: 'a', kind: 'attach', reason: 'r', ticket_id: 's1', summary: '用户已自己回复', close: true },
       { trigger_id: 'b', kind: 'attach', reason: 'r', ticket_id: 't1', summary: 'x', close: true },
     ], 6)
-    expect(store.table('tickets').get('s1')).toBeUndefined()
-    expect(store.table('triggers').get('a')!.status).toBe('ignored')
-    expect(recentEnded(store, 7, () => true)).toMatchObject([{ id: 's1', status: 'dropped', endedAt: 6, done: ['用户已自己回复'] }])
+    expect(store.table('tickets').get('s1')).toMatchObject({ status: 'dropped', endedAt: 6, done: ['用户已自己回复'] })
     expect(store.table('tickets').get('t1')).toMatchObject({ status: 'ready', endedAt: null, inbox: ['b'] })
   })
 
-  it('一条消息撤掉一条建议、又新开一件：新开的照常记下', async () => {
+  it('一条消息收起一条提议、又新开一件：新开的照常记下', async () => {
     const store = memoryStore()
     await seed(store, [trigger('a', { status: 'evaluating' })], [ticket('s1', { status: 'suggested' })])
     await applyRoute(store, ON, batch('a'), [
       { trigger_id: 'a', kind: 'attach', reason: 'r', ticket_id: 's1', summary: '不做了', close: true },
       { trigger_id: 'a', kind: 'accept', reason: 'r', title: '改做 B', uses: 'message' },
     ], 6)
-    const [opened] = [...store.table('tickets').entries()].map(([, item]) => item)
-    expect(opened).toMatchObject({ title: '改做 B' })
-    expect(store.table('triggers').get('a')).toMatchObject({ status: 'routed', ticketIds: [opened!.id] })
+    const opened = [...store.table('tickets').entries()].map(([, item]) => item).find(item => item.title === '改做 B')!
+    expect(opened.status).toBe('suggested')
+    expect(store.table('triggers').get('a')!.ticketIds).toContain(opened.id)
   })
 
   it('转进建议要连同重写的说明与步骤一起给，否则拒绝；开工单记下说明与 1–3 步', async () => {
@@ -339,21 +334,17 @@ describe('记录去向', () => {
 })
 
 describe('前情', () => {
-  it('删工单时另存结束记录；与还在表里的已结束工单合在一起按结束时间取最近 5 件，超过 90 天的不给也不留', async () => {
-    const store = memoryStore()
-    const now = RECORD_KEEP_MS * 2
-    const ended = (id: string, endedAt: number) => ticket(id, { status: 'done', endedAt, threads: ['chat:c1'], done: [id] })
+  it('收起的、放下的与没了的合在一起，按时间取最近几件；超过 90 天的不给', async () => {
+    const store = memoryStore(), now = RECORD_KEEP_MS * 2, threads = ['chat:c1']
     await seed(store, [], [
-      ended('expired', now - ENDED_KEEP_MS - 1), ended('kept', now - 1),
-      ...Array.from({ length: RECENT_ENDED_MAX }, (_, i) => ended(`r${i}`, now - ENDED_KEEP_MS + 10 + i)),
-      ticket('live', { threads: ['chat:c1'] }),
+      ticket('done', { status: 'done', activeAt: now - 1, threads }), ticket('idle', { status: 'ready', activeAt: now - ACTIVE_MS - 1, threads }),
+      ticket('live', { status: 'ready', activeAt: now, threads }), ticket('other', { status: 'done', activeAt: now, threads: [] }),
     ])
-    await patchState(store, { endedRecords: [{ id: 'ancient', title: 'A', repo: null, threads: ['chat:c1'], source: 'chat', status: 'done', endedAt: now - RECORD_KEEP_MS - 1, done: null }] })
-    await purgeEnded(store, now)
-    expect(state(store).endedRecords.map(record => record.id)).toEqual(['expired'])
-    const onThread = (record: { threads: string[] }) => record.threads.includes('chat:c1')
-    expect(recentEnded(store, now, onThread).map(record => record.id)).toEqual(['kept', 'r4', 'r3', 'r2', 'r1'])
-    expect(recentEnded(store, now, onThread, 'kept')[0]!.id).toBe('r4')
-    expect(recentEnded(store, now + RECORD_KEEP_MS, record => record.id === 'expired')).toEqual([])
+    const record = (id: string, endedAt: number) => ({ id, title: id, repo: null, threads, source: 'chat', status: 'done' as const, endedAt, done: null })
+    await patchState(store, { endedRecords: [record('gone', now - 2), record('ancient', now - RECORD_KEEP_MS - 1), ...Array.from({ length: RELATED_MAX }, (_, i) => record(`r${i}`, now - ACTIVE_MS - 10 - i))] })
+    const related = () => relatedTickets(store, now, item => item.threads.includes('chat:c1'), new Set()).map(item => item.id)
+    expect(related()).toEqual(['done', 'gone', 'idle', 'r0', 'r1'])
+    await pruneRecords(store, now)
+    expect(state(store).endedRecords.map(item => item.id)).not.toContain('ancient')
   })
 })

@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import { activityLog, createRuntime, gitStatus, RETRY_DELAYS, sourceLabel, ticketSections, visibleTickets, splitFeeds, withOffers, type HostPort } from '../src/client/react/runtime.ts'
+import { activity, createRuntime, gitStatus, panelDrag, panelShown, RETRY_DELAYS, sourceLabel, sourcePlace, splitFeeds, withOffers, type HostPort } from '../src/client/react/runtime.ts'
 import type { Snapshot, TicketView } from '../src/types.ts'
 
 const view = (id: string, status: TicketView['status']) => ({ id, status }) as TicketView
-const snapshot = (tickets: TicketView[]): Snapshot => ({ tickets, setup: { repos: [], hosts: [], platforms: {}, reposPending: false, feeds: [], settings: { mode: 'observe', repos: [], feeds: {}, feedOptions: {}, evalModel: null, execModel: null }, mode: 'observe', running: true, today: { read: 0, lastAt: null, picked: 0 }, idle: false, lookback: null } })
+const snapshot = (tickets: TicketView[]): Snapshot => ({ tickets, handled: 0, chat: { sessionId: 'main', used: true, damaged: null, options: null, memory: '' }, setup: { repos: [], hosts: [], platforms: {}, reposPending: false, feeds: [], settings: { mode: 'observe', repos: [], feeds: {}, feedOptions: {}, evalModel: null, execModel: null }, mode: 'observe', running: true, lookback: null } })
 
 describe('界面运行时', () => {
   it('状态流失败先自动重试，都失败了才给手动重试；旧订阅不再覆盖新状态', () => {
@@ -46,37 +46,75 @@ describe('界面运行时', () => {
   })
 })
 
-describe('选中的工单', () => {
-  it('页面托管选中工单的会话；建议与清单里没有的工单不托管，选中或清单变了都通知', () => {
-    const changed = vi.fn()
-    const runtime = createRuntime(changed)
+describe('打开事项', () => {
+  function bound() {
+    const changed = vi.fn(), runtime = createRuntime(changed)
     let push!: (value: Snapshot) => void
     runtime.bindHost({ watch: (update: (value: Snapshot) => void) => { push = update; return () => {} } } as unknown as HostPort)
+    return { changed, runtime, push: (value: Snapshot) => push(value) }
+  }
+
+  it('页面托管打开着的事项的会话；没打开、还没有会话、会话刚建好没开始或事项没了时是主对话', () => {
+    const { changed, runtime, push } = bound()
     push(snapshot([{ ...view('a', 'waiting'), sessionId: 's-a' }, { ...view('b', 'suggested'), sessionId: null }]))
-    expect(runtime.session()).toBeNull()
+    expect(runtime.session()).toBe('main')
     changed.mockClear()
     runtime.select('a')
     expect(changed).toHaveBeenCalled()
     expect(runtime.session()).toBe('s-a')
     runtime.select('b')
-    expect(runtime.session()).toBeNull()
-    // 点了「执行」：会话建好后推来的清单带上会话，页面跟着托管它
-    push(snapshot([{ ...view('b', 'queued'), sessionId: 's-b' }]))
+    expect(runtime.session()).toBe('main')
+    push(snapshot([{ ...view('b', 'queued'), sessionId: 's-b', awaitingBrief: true }]))
+    expect(runtime.session()).toBe('main')
+    push(snapshot([{ ...view('b', 'running'), sessionId: 's-b' }]))
     expect(runtime.session()).toBe('s-b')
     push(snapshot([]))
-    expect(runtime.session()).toBeNull()
+    expect(runtime.session()).toBe('main')
   })
 
-  it('已完成默认收起，各段可以来回折叠', () => {
-    const runtime = createRuntime()
-    expect(runtime.getSnapshot().closed).toEqual({ needsMe: false, running: false, ended: true })
-    runtime.toggleSection('ended')
-    runtime.toggleSection('running')
-    expect(runtime.getSnapshot().closed).toEqual({ needsMe: false, running: true, ended: false })
+  it('换一件时只报最后停在哪件，不另报离开', async () => {
+    const seen: (string | null)[] = [], runtime = createRuntime()
+    runtime.bindHost({ watch: () => () => {}, viewing: async (id: string | null) => { seen.push(id) } } as unknown as HostPort)
+    runtime.watch(null)
+    runtime.watch('b')
+    await expect.poll(() => seen).toEqual(['b'])
+    runtime.watch(null)
+    await expect.poll(() => seen).toEqual(['b', null])
   })
 
-  it('页内再点导航栏图标回到默认页；从别处打开页面不动选中', () => {
-    const runtime = createRuntime()
+  it('上一次还没报完时换了几件：报完再报最新的一件', async () => {
+    const seen: (string | null)[] = [], runtime = createRuntime()
+    let release!: () => void
+    const first = new Promise<void>(resolve => { release = resolve })
+    runtime.bindHost({ watch: () => () => {}, viewing: async (id: string | null) => { seen.push(id); if (id === 'a') await first } } as unknown as HostPort)
+    runtime.watch('a')
+    await expect.poll(() => seen).toEqual(['a'])
+    runtime.watch(null)
+    runtime.watch('b')
+    expect(seen).toEqual(['a'])
+    release()
+    await expect.poll(() => seen).toEqual(['a', 'b'])
+  })
+
+  it('每次打开都从小窗开始', () => {
+    const { runtime } = bound()
+    runtime.select('a')
+    runtime.enlarge(true)
+    runtime.select('b')
+    expect(runtime.getSnapshot().enlarged).toBe(false)
+  })
+
+  it('填话时关上事项回到主对话，填好就清掉', () => {
+    const { runtime } = bound()
+    runtime.select('a')
+    runtime.showChat('提醒我流水线报错', ['/a.png'])
+    expect(runtime.getSnapshot()).toMatchObject({ selected: null, prefill: { text: '提醒我流水线报错', paths: ['/a.png'] } })
+    runtime.prefilled()
+    expect(runtime.getSnapshot().prefill).toBeNull()
+  })
+
+  it('页内再点导航栏图标关上事项；从别处打开页面不动它', () => {
+    const { runtime } = bound()
     runtime.select('t1')
     runtime.reopen()
     expect(runtime.getSnapshot().selected).toBe('t1')
@@ -85,56 +123,58 @@ describe('选中的工单', () => {
     expect(runtime.getSnapshot().selected).toBeNull()
     unmount()
   })
+
+  it('面板拖过头：太窄收起、太宽铺满，其余夹进范围；打开事项时让出对话', () => {
+    // 页宽 1000：最宽 648，对话剩不到 160 才铺满
+    expect([159, 160, 500, 700, 840, 841].map(size => panelDrag(size, 1000))).toEqual(['closed', 320, 500, 648, 648, 'full'])
+    const runtime = createRuntime()
+    runtime.setFull(true)
+    runtime.select('t1')
+    expect(runtime.getSnapshot()).toMatchObject({ full: false, panel: true, selected: 't1' })
+  })
+
+  it('右侧面板：够宽时默认开，正在选来源时先收着；用户开合过的听用户的，直到宽窄变了', () => {
+    const { runtime } = bound()
+    const shown = () => panelShown(runtime.getSnapshot())
+    expect(shown()).toBe(true)
+    runtime.setChoosing(true)
+    expect(shown()).toBe(false)
+    runtime.togglePanel()
+    expect(shown()).toBe(true)
+    runtime.setWide(false)
+    expect(shown()).toBe(false)
+    runtime.setChoosing(false)
+    runtime.togglePanel()
+    expect(shown()).toBe(true)
+  })
 })
 
-describe('列表与搜索', () => {
-  const ticket = (id: string, source: 'chat' | 'git', title: string, author: string, judgment = '') =>
-    ({ id, status: 'waiting', title, judgment, updatedAt: 0, reportedAt: null, endedAt: null, origin: { source, author, title: 'thread', at: 0 } }) as TicketView
-  const list = [ticket('a', 'chat', 'Draft a reply', 'Alice'), ticket('b', 'git', 'Fix pipeline', 'Bob', 'Rerun the flaky job')]
+describe('活动列表', () => {
+  const HOUR = 3_600_000, now = new Date(2026, 11, 28, 12).getTime()
+  const item = (id: string, status: TicketView['status'], ago: number, extra: Partial<TicketView> = {}) =>
+    ({ id, status, title: id, judgment: '', activeAt: now - ago, origin: null, ...extra }) as TicketView
+  const ids = (groups: { tickets: TicketView[] }[]) => groups.map(group => group.tickets.map(ticket => ticket.id))
 
-  it('搜索标题、起因的人与评估的打算，不分大小写', () => {
-    expect(visibleTickets(list, 'alice').map(item => item.id)).toEqual(['a'])
-    expect(visibleTickets(list, ' FLAKY ').map(item => item.id)).toEqual(['b'])
-    expect(visibleTickets(list, '').map(item => item.id)).toEqual(['a', 'b'])
+  it('按最后互动的日期从新到旧分组；7 天没互动的不列，正在处理的除外；已处理的单独一份', () => {
+    const list = [item('old-run', 'running', 9 * 24 * HOUR), item('yesterday', 'ready', 24 * HOUR), item('late', 'waiting', 2 * HOUR), item('now', 'suggested', HOUR),
+      item('stale', 'waiting', 8 * 24 * HOUR), item('gone', 'dismissed', HOUR), item('done', 'done', 40 * 24 * HOUR)]
+    const { open, handled } = activity(list, '', now)
+    expect(ids(open)).toEqual([['now', 'late'], ['yesterday'], ['old-run']])
+    expect(ids(handled)).toEqual([['gone'], ['done']])
   })
 
-  it('分三段：新进展（含建议）、处理中、已完成；前两段从新到旧，已完成按结束时间', () => {
-    const at = (id: string, status: TicketView['status'], updatedAt: number, extra: Partial<TicketView> = {}) => ({ ...ticket(id, 'chat', id, 'x'), status, updatedAt, ...extra }) as TicketView
-    const sections = ticketSections([at('run', 'running', 9), at('queue', 'queued', 4), at('old', 'waiting', 1), at('sug', 'suggested', 5), at('new', 'ready', 2, { reportedAt: 8 }),
-      at('e1', 'done', 0, { endedAt: 3 }), at('e2', 'dismissed', 0, { endedAt: 7 })])
-    expect(sections.needsMe.map(item => item.id)).toEqual(['new', 'sug', 'old'])
-    expect(sections.running.map(item => item.id)).toEqual(['run', 'queue'])
-    expect(sections.ended.map(item => item.id)).toEqual(['e2', 'e1'])
+  it('搜索不限时间，标题、起因的人、现状与打算都找，不分大小写', () => {
+    const origin = { source: 'git', author: 'Alice', title: 'thread', at: 0 } as TicketView['origin']
+    const list = [item('a', 'waiting', 30 * 24 * HOUR, { origin }), item('b', 'done', HOUR, { judgment: 'Rerun the FLAKY job' }), item('c', 'ready', HOUR, { subtitle: '等你确认合并' })]
+    expect(ids(activity(list, ' alice ', now).open)).toEqual([['a']])
+    expect(ids(activity(list, 'flaky', now).handled)).toEqual([['b']])
+    expect(ids(activity(list, '确认', now).open)).toEqual([['c']])
   })
 
-  it('从通知或标题栏选中时，被搜索藏起来的清掉搜索词、所在的段展开；在左栏点行不动', () => {
-    const runtime = createRuntime()
-    let push!: (value: Snapshot) => void
-    runtime.bindHost({ watch: (update: (value: Snapshot) => void) => { push = update; return () => {} } } as unknown as HostPort)
-    push(snapshot([...list, { ...ticket('c', 'chat', 'Old', 'Carol'), status: 'done' }]))
-    runtime.setSearch('pipeline')
-    runtime.select('a')
-    expect(runtime.getSnapshot()).toMatchObject({ selected: 'a', search: 'pipeline', closed: { ended: true } })
-    runtime.select('c', true)
-    expect(runtime.getSnapshot()).toMatchObject({ selected: 'c', search: '', closed: { ended: false } })
-  })
-
+  const m = { t: (key: string) => key, locale: () => 'zh-CN' }
   it('移除了的自定义来源不显示 id', () => {
-    const m = { t: (key: string) => key, locale: () => 'zh-CN' }
     expect(sourceLabel('inbox-gone', snapshot([]).setup, m)).toBe('settings.customSource')
     expect(sourceLabel('chat', snapshot([]).setup, m)).toBe('chat')
-  })
-
-  it('日志只列做好的与完成的、今天读了多少、开着的来源何时开始关注，从新到旧，超过 7 天的不列', () => {
-    const day = 86_400_000, now = 100 * day
-    const at = (id: string, status: TicketView['status'], extra: Partial<TicketView> = {}) => ({ ...ticket(id, 'chat', id, 'x'), status, ...extra }) as TicketView
-    const feed = { id: 'a', name: 'A', builtin: false, enabled: true, available: true, provider: null, options: [], error: null, inbox: null }
-    const entries = activityLog([
-      at('new', 'running', { log: { at: now - 5, text: '改好了' } }), at('old-ready', 'ready', { reportedAt: now - 4 }), at('old-done', 'done', { endedAt: now - 3 }),
-      at('ask', 'waiting', { reportedAt: now }), at('stuck', 'blocked', { reportedAt: now }), at('no', 'dismissed', { endedAt: now }), at('sug', 'suggested'),
-      at('stale', 'done', { endedAt: now - 8 * day }),
-    ], { today: { read: 3, lastAt: now - 2, picked: 0 }, feeds: [{ ...feed, enabledAt: now - 1 }, { ...feed, id: 'b' }, { ...feed, id: 'c', enabled: false, enabledAt: now }] }, now)
-    expect(entries.map(entry => entry.kind === 'ticket' ? entry.text : entry.kind)).toEqual(['started', 'read', 'old-done', 'old-ready', '改好了'])
   })
 
   it('没开启过的来源补成不可用的一行；已注册的以注册的为准，状态没到时不补', () => {
@@ -170,5 +210,18 @@ describe('Git 来源的连接状态', () => {
     expect(gitStatus(['a', 'b'], [host('a', 'me')])).toBe('connected')
     expect(gitStatus(['a', 'b'], [host('a', null), host('b', 'me')])).toBe('connected')
     expect(gitStatus(['a', 'b'], [host('a', null), host('b', null)])).toBe('failed')
+  })
+})
+
+describe('事项从哪来', () => {
+  const at = (source: string, title: string, ref?: string) => sourcePlace({ source, title, git: ref ? { ref, target: 'mr', kind: 'todo' } : null } as NonNullable<TicketView['origin']>, '来源名')
+
+  it('写群名、姓名或 Git 的项目与编号；没有标题、一行放不下、认不出编号时写来源名', () => {
+    expect(at('wecom', 'Demo 茶水间')).toBe('Demo 茶水间')
+    expect(at('git', 'group/demo !97 feat: long title', 'group/sub/demo!97')).toBe('demo !97')
+    expect(at('git', 'group/demo CI run failed')).toBe('来源名')
+    expect(at('inbox-a', ' ')).toBe('来源名')
+    expect(at('inbox-a', '字'.repeat(17))).toBe('字'.repeat(17))
+    expect(at('inbox-a', '字'.repeat(18))).toBe('来源名')
   })
 })

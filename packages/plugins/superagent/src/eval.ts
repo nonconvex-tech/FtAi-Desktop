@@ -15,7 +15,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import type { Context } from 'cordis'
 import { createUserMessage, type OwnedAgent } from '@ftai/plugin-sdk/host'
 import { assessorPrompt, batchInput, type SourceHint } from './prompts.ts'
-import { admit, applyRoute, liveTickets, recentEnded } from './routing.ts'
+import { admit, applyRoute, attachableTickets, mutedTickets, relatedTickets, SOURCE_OFF } from './routing.ts'
 import type { HostClient } from './sources/hosting.ts'
 import { patchState, state, type Store } from './store.ts'
 import { gitReadTool, routeTool, sourceOffGuard } from './tools.ts'
@@ -57,6 +57,8 @@ export function unrouted(trigger: Trigger, outcome: BatchOutcome, now: number): 
 }
 
 export interface EvaluatorDeps {
+  /** 当前账户的说明（`Account.context`）。 */
+  memory(): Promise<string>
   git(host: string): Promise<HostClient | null>
   /** 开着的来源声明的工具（排好序）。 */
   feedTools(): string[]
@@ -143,10 +145,11 @@ export class Evaluator {
     const assess = async (): Promise<BatchOutcome> => {
       if (paused()) return 'error'
       const { agent } = await this.session()
-      // 前情：这一批（一个线程）同一线程或同一来源最近结束的工单
+      // 前情：这一批（一个线程）同一线程或同一来源的旧工单
       const { thread, source } = candidates[0]!
-      const ended = recentEnded(this.store, Date.now(), record => record.threads.includes(thread) || record.source === source)
-      const text = batchInput(candidates, liveTickets(this.store), await this.deps.repos(), await this.deps.projects(), ended)
+      const now = Date.now(), open = attachableTickets(this.store, now), muted = mutedTickets(this.store, now)
+      const related = relatedTickets(this.store, now, record => record.threads.includes(thread) || record.source === source, new Set([...open, ...muted].map(ticket => ticket.id)))
+      const text = batchInput(candidates, open, await this.deps.repos(), await this.deps.projects(), related, muted)
       if (paused()) return 'error'
       const from = await agent.session.readSeq()
       await agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'superagent-batch' } }))
@@ -178,7 +181,7 @@ export class Evaluator {
       const current = triggers.get(trigger.id)
       if (current?.status !== 'evaluating') continue
       // 被打断的（应用退出、来源全关又打开）不计次；来源关掉了的作废
-      const next: Trigger = !isFeedOn(settings, current.source) ? { ...current, status: 'discarded' } : interrupted ? { ...current, status: 'pending' } : unrouted(current, outcome, now)
+      const next: Trigger = !isFeedOn(settings, current.source) ? { ...current, status: 'discarded', reason: SOURCE_OFF } : interrupted ? { ...current, status: 'pending' } : unrouted(current, outcome, now)
       // 不写正文：日志只给排查用的 id 与线程，原消息去存储里按 id 查
       if (next.status !== 'pending') this.home.logger.warn(`superagent: trigger ${trigger.id} (${trigger.thread}) got no route (${outcome}); ${next.status}`)
       await triggers.put(trigger.id, next)
@@ -220,6 +223,7 @@ export class Evaluator {
       agentCtx.tools.restrict({ allow: [...ASSESSOR_TOOLS, ...feedTools] })
       agentCtx.tools.guard(execution => sourceOffGuard(this.deps.blockedTools(), execution.name), { failClosed: true })
       agentCtx.systemPrompt.section({ name: 'superagent-assessor', order: 900, text: async () => assessorPrompt(this.deps.hints(), state(this.store).locale, await agentCtx.tools.get('memory_read') !== undefined) })
+      agentCtx.systemPrompt.context({ name: 'superagent-memory', order: 900, text: () => this.deps.memory() })
     }
     const id = state(this.store).mainSessionId
     if (id) {

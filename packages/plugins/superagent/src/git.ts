@@ -224,9 +224,6 @@ export async function ticketBranches(repo: string, branch: string, head: string 
 
 export const hasBranch = (repo: string, branch: string): Promise<boolean> => hasCommit(repo, `refs/heads/${branch}`)
 
-/** 分支此刻指向的提交；读不出时为 null。 */
-export const branchTip = (repo: string, branch: string): Promise<string | null> => git(repo, ['rev-parse', `refs/heads/${branch}`]).catch(() => null)
-
 /** 删掉工单分支，不管应用了没有。在别处检出着时 git 会拒绝。 */
 export async function deleteBranch(repo: string, branch: string): Promise<void> {
   await git(repo, ['branch', '-D', branch])
@@ -236,6 +233,22 @@ export async function deleteBranch(repo: string, branch: string): Promise<void> 
 export async function commitAll(path: string, message: string): Promise<void> {
   await git(path, ['add', '-A'])
   await git(path, ['commit', '--no-verify', '-q', '-m', message])
+}
+
+/**
+ * 在 `path` 上重建工单的 worktree：分支还在就从它接着，不在了从 `base`（认不出时用当前提交）新开一个同名分支。返回分支是不是原来那个。
+ * 不把分支从别处抢过来：用户正在自己的检出里用着它时 git 会拒绝，由调用方告诉用户。
+ */
+export async function attachWorktree(repo: string, path: string, branch: string, base: string | undefined): Promise<boolean> {
+  const exists = await hasBranch(repo, branch)
+  await git(repo, ['worktree', 'add', ...exists ? [path, branch] : ['--no-track', '-b', branch, path, base && await resolveBranch(repo, base) || 'HEAD']])
+  return exists
+}
+
+/** 把刚建好的 worktree 换到已有的分支 `branch` 上，删掉建它时临时用的分支。 */
+export async function moveToBranch(repo: string, path: string, branch: string, temporary: string): Promise<void> {
+  await git(path, ['switch', branch])
+  await deleteBranch(repo, temporary)
 }
 
 /** 让 git 忘掉目录已经不在的 worktree。 */

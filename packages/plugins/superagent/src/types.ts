@@ -1,4 +1,5 @@
 /** 宿主一半与界面一半之间的边界类型：只用 JSON。 */
+import type { UserContent } from '@ftai/plugin-sdk/host'
 import type { Platform } from './sources/hosting.ts'
 export type { Platform }
 
@@ -102,6 +103,8 @@ export interface Trigger {
   /** 线程已结束（Issue 关闭、MR 合并）。 */
   ends?: boolean
   status: TriggerStatus
+  /** 评估给出的去向理由（一句话）：用户追问「那条为什么没提醒我」时据此回答。旧记录没有。 */
+  reason?: string
   /** 归它的工单：一条消息可以开（或转给）几个工单。读它用 `ticketsOf`：旧记录只有 `ticketId`。 */
   ticketIds: string[]
   /** 旧版本的记录：只有一个工单。 */
@@ -119,11 +122,10 @@ export interface Trigger {
 }
 
 /**
- * 工单状态。分组：建议 = `suggested`；进行中 = `queued`、`running`；待我处理 = `waiting`（要我回答）、`ready`、`blocked`（卡住了：
- * 受阻、出错）；已结束 = `done`（执行模型核实目标已达成，不论谁做的）、`dropped`（无需处理：核实目标已不需要或用户说不做了；助理自己结束的建议不留工单，见 `retire`）、`dismissed`（已终止：
- * 忽略建议或页面上终止）。已结束的都归档，用户可以在页面上恢复（`Executor.restore`）。
- * 分组表宿主一半在 `routing.ts`（`ENDED`），界面一半在 `client/react/runtime.ts`（`GROUP`）。
- * 旧版本的 `failed`、`stopped` 在启动时改成 `blocked`（`Executor.resumeAll`）。
+ * 工单状态。工单就是一段对话，没有「完成」「结束」这种回不来的状态，用户回复就接着做。含义只有五种：还没同意的提议 = `suggested`；排队 = `queued`；
+ * 处理中 = `running`；停下、等用户 = `waiting`（有问题）、`ready`（有结果）、`blocked`（卡住）；停下、不用用户管（页面收进「已处理」）= `done`（目标已达成）、
+ * `dropped`（不需要做）、`dismissed`（用户说不用管了：不再跟进，同一件事的新消息也忽略）。
+ * 存的值沿用已发布版本认识的这几个，装回旧版也能显示。旧版本的 `failed`、`stopped` 在启动时改成 `blocked`（`Executor.resumeAll`）。
  */
 export type TicketStatus = 'suggested' | 'queued' | 'running' | 'waiting' | 'ready' | 'blocked' | 'done' | 'dropped' | 'dismissed'
 
@@ -135,7 +137,7 @@ export type TicketPriority = typeof TICKET_PRIORITIES[number]
 export type ReportState = 'ready' | 'question' | 'blocked' | 'dropped' | 'done'
 
 export interface Ticket {
-  /** 用户删掉了它的会话：页面不再列出，worktree 收尾后删掉记录（没收成的下次启动再试）。 */
+  /** 已从页面拿掉、正在删：worktree 与会话删完后删掉记录（没删成的下次启动再试）。 */
   deleted?: boolean
   /** 会话已建、工单说明还没发，区别于旧版有会话的继续操作。 */
   awaitingBrief?: boolean
@@ -150,43 +152,57 @@ export interface Ticket {
   status: TicketStatus
   createdAt: number
   updatedAt: number
+  /** 收进「已处理」的时间；没收起时为 null。 */
   endedAt: number | null
+  /** 最后一次互动：用户回复、同一件事有新消息、助理有了实际进展。助理回头看了却没有变化不算。列表按它排日期，清理与归档按它算。旧记录没有，读它用 `lastActive`。 */
+  activeAt?: number
   triggerIds: string[]
   threads: string[]
   /**
-   * 评估写的开场白：助理口吻的一两句，谁、在哪、什么事与打算。工单详情开头的卡片就是它；后续消息挂到建议上时评估重写它。
+   * 评估写的开场白：助理口吻的一两句，谁、在哪、什么事与打算。工单详情开头的卡片就是它；后续消息挂到提议上时评估重写它。
    * 旧记录里是一句打算。
    */
   judgment: string
-  /** 评估写的「我会这样做」，1–3 条；建议的详情列在开场白卡片下面。旧记录没有。 */
+  /** 评估写的「我会这样做」，1–3 条；提议的详情列在开场白卡片下面。旧记录没有。 */
   steps?: string[]
-  /** 执行模型最近一次交回状态时写的「处理结果」，2–4 条；等用户处理时显示在输入框上方，结束时存进结束记录。没给时为 null。 */
+  /** 执行模型最近一次交回状态时写的「处理结果」，2–4 条；等用户处理时显示在输入框上方。没给时为 null。 */
   done?: string[] | null
-  /** 首页日志的一行：最近一次交回 `ready`、`done` 的时间与短句（没写时为 null，显示标题）。之后状态再变也留着。旧记录没有。 */
+  /** 停下时的一句现状（12 个字以内），列表的副标题：结论、问题或卡在哪。没有时为 null，界面按状态写。 */
+  subtitle?: string | null
+  /** 事项有推进时追加一条，只答疑的回合不记；从旧到新，最多 {@link PROGRESS_MAX} 条。 */
+  progress?: { at: number; text: string }[]
+  /** 主对话还没告诉用户的进展；`at` 是哪一次，说的时候又变了就再说一次最新的。 */
+  news?: { at: number } | null
+  /** 上次让用户知道是什么时候（在主对话里说过，或用户当时正开着它）：没提过就查明不用处理的，不说。 */
+  toldAt?: number
+  /** 旧版本的首页日志：升级时把短句转成 `subtitle`。 */
   log?: { at: number; text: string | null }
   /** 评估给的执行先后：排队的先看它，同级按先来后到；不打断在做的，页面不显示。没给的与旧记录按 `normal`。与事件的 `priority`（先评估哪条）无关。 */
   priority?: TicketPriority
   /** 评估选的仓库（勾选仓库的路径）；不涉及代码时为 null。 */
   repo: string | null
   sessionId: string | null
-  /** 工单的 worktree。`base` 是起点（默认分支，或执行时模型换的），`head` 是起点那一刻的提交，用来判断开工了没有；旧记录没有这两项。 */
+  /** 工单的 worktree。目录过几天没有互动就拆掉，这里照留着，再做时在原来的路径上重建。`base` 是起点（默认分支，或执行时模型换的），`head` 是起点那一刻的提交，用来判断开工了没有；旧记录没有这两项。 */
   worktree: { path: string; branch: string; base?: string; head?: string } | null
   /** 上次按用户的要求推送或写托管平台的时间：读到本人的评论时据此认出是助理代发的。 */
   publishedAt?: number
-  /** 结束后又被用户恢复过：之后当普通对话，只由用户的话推动，不再转来新消息、不自己回头推进，在用户的项目目录里干活。 */
-  restored?: boolean
-  /** 用户看过提示、确认结束时连没应用的改动一起删。恢复时清掉。 */
-  discard?: boolean
-  /** 最近一次交回状态的时间（含插件自己记的失败、受阻）：列表按它排序。 */
+  /** 最近一次交回状态的时间（含插件自己记的失败、受阻）。 */
   reportedAt: number | null
   /** 转来、还没交给会话的后续事件。 */
   inbox: string[]
+  /** 用户在对话里交代的：没有来源，不受「只观察」与来源全关影响，直接开工，排在最前面。 */
+  byUser?: boolean
+  /** 用户在主对话里为它说的话与附件，还没交给它的会话的；开工时随第一条消息送达，送到后清掉。推给页面的状态里不带。 */
+  request?: UserContent[]
   /** 主动助理自己回头推进过几次（`Executor.revisit`）：时间，与有没有跟用户说。只给下次判断要不要再提。旧记录没有。 */
   revisits?: { at: number; spoke: boolean }[]
 }
 
+/** 进度最多留几条。 */
+export const PROGRESS_MAX = 50
+
 /**
- * 结束记录：工单按已结束保留期删除、或助理自己结束一条建议时另存的一行，只给评估与开工说明当前情（最近结束的相关工单），页面不显示、不能恢复。
+ * 一张工单的结果摘要，给评估与开工说明当前情。工单还在时现取；工单没了的（旧版本到期删掉的、用户删了对话的）另存一行，页面不显示。
  * 不存对话与消息原文。
  */
 export interface EndedRecord {
@@ -196,22 +212,39 @@ export interface EndedRecord {
   threads: string[]
   /** 起因（第一条事件）的来源；没有时为 null。 */
   source: SourceKind | null
-  status: Extract<TicketStatus, 'done' | 'dropped' | 'dismissed'>
+  status: TicketStatus
+  /** 最后一次互动或结束的时间。 */
   endedAt: number
   done: string[] | null
 }
 
 /** 页面上的一个工单：带上起因（第一条事件）里卡片要显示的几项。 */
-export interface TicketView extends Ticket {
+export interface TicketView extends Omit<Ticket, 'request' | 'log' | 'news' | 'toldAt' | 'activeAt'> {
+  activeAt: number
+  /** 处理中时正在做的一步（执行模型的待办清单里进行中的那条）；没有时为 null。 */
+  step: string | null
   /**
    * 起因：工单第一条事件。`git` 只在 Issue、MR、PR 的事件上有：`ref` 是 `项目#编号` 或 `项目!编号`（GitLab 的 MR），卡片上作链接文字，
    * 点了在内置浏览器打开 `url`；`target` 是哪一种，`kind` 是评论、待办（GitLab）还是通知（GitHub）。
    */
-  origin: (Pick<Trigger, 'source' | 'author' | 'title' | 'at' | 'url' | 'kind' | 'text'> & { git: { ref: string; target: 'issue' | 'mr' | 'pr'; kind: 'comment' | 'todo' | 'notification' } | null }) | null
+  origin: (Pick<Trigger, 'source' | 'author' | 'title' | 'at' | 'url' | 'kind'> & { git: { ref: string; target: 'issue' | 'mr' | 'pr'; kind: 'comment' | 'todo' | 'notification' } | null }) | null
 }
 
-/** 用户在页面上对工单的操作：执行、忽略建议，右键的结束（有没应用的改动时先被拒绝，用户确认后用 `discard` 连改动一起删），已结束的恢复，与中断后的继续。工单的完成由执行模型在会话里报 `done`。 */
-export type TicketAction = 'accept' | 'dismiss' | 'terminate' | 'discard' | 'restore' | 'resume'
+/** 用户在页面上对工单的操作：执行、忽略提议，与中断后的继续。没有「结束」：不用管了由用户在对话里说，助理记下。 */
+export type TicketAction = 'accept' | 'dismiss' | 'resume'
+
+/** 消息去向给模型看的说法；`not assessed` 是没评估就作废了，原因在 `reason` 里。 */
+export const OUTCOMES = ['ignored', 'ticket', 'not assessed yet', 'waiting for the user to choose whether to look back', 'not assessed'] as const
+export type MessageOutcome = typeof OUTCOMES[number]
+
+/** 主对话里给用户选项的工具。 */
+export const OPTIONS_TOOL = 'superagent_chat_options'
+/** 主对话里对工单做操作的工具。 */
+export const ACT_TOOL = 'superagent_ticket_act'
+
+/** 助理在对话里替用户对工单做的操作（`superagent_ticket_act`）：开始一条提议、不再跟进、继续中断的，`reply` 是转达用户的话。 */
+export const TICKET_ACTS = ['start', 'leave', 'continue', 'reply'] as const
+export type TicketAct = typeof TICKET_ACTS[number]
 
 /** 对话里替一个自定义来源要令牌：弹框的句子都是固定文案，模型只给几个短字段：令牌在那个服务里叫什么（`label`）、
  * 获取页面（没给时为 null）；`rejected` 是上一次填的被服务拒绝了。不含令牌本身。 */
@@ -224,12 +257,29 @@ export interface TokenRequest {
   rejected: boolean
 }
 
-/** 页面的状态：经 `watch` 推送。已结束的只带最近 50 个。 */
+/** 当前账户的主对话。 */
+export interface ChatView {
+  /** 打开着的会话；页面切到「对话」时请宿主打开（`openChat`），工具挂好之前为 null。 */
+  sessionId: string | null
+  /** 用户在里面说过话。 */
+  used: boolean
+  /** 记忆文件读不出来时是它的路径。 */
+  damaged: string | null
+  /** 最近一条回复下面给用户选的选项；没有时为 null。 */
+  options: string[] | null
+  /** 「指令」的全文；文件读不出来时为 null。 */
+  memory: string | null
+}
+
+/** 页面的状态：经 `watch` 推送。收进「已处理」的只带最近 200 个。 */
 export interface Snapshot {
   tickets: TicketView[]
+  /** 「已处理」一共多少件。 */
+  handled: number
   /** 等用户填的来源令牌，在发起的对话里弹框；没有时不带。 */
   tokenRequests?: TokenRequest[]
   setup: SetupView
+  chat: ChatView
 }
 
 /**
@@ -251,10 +301,6 @@ export interface SetupView {
   mode: Mode
   /** 在干活：至少开着一个来源（`isRunning`）。 */
   running: boolean
-  /** 今天（本机时区）评估过的消息条数、其中最近一条的时间与新开的工单数，给首页的日志。 */
-  today: { read: number; lastAt: number | null; picked: number }
-  /** 眼下没有要处理的：开着的来源都读过一轮（至少一个读得到），没有消息在等判断，没有没结束的工单，也没在问回看。 */
-  idle: boolean
   /** 要不要问用户回看：`day` 是最近 24 小时（第一次使用，或关了 24 小时以上），`closed` 是应用关闭期间；null 不问。点了任一按钮后不再问。 */
   lookback: 'day' | 'closed' | null
 }
@@ -324,7 +370,13 @@ declare module '@ftai/plugin-sdk/host'
     'superagent/source-approve': { id: string }
     /** 填的令牌不合规（空、过长或带换行）。 */
     'superagent/source-token': { reason: 'invalid' }
+    /** 主对话打不开（如没登录、模型不可用）。 */
+    'superagent/chat-failed': Record<string, never>
+    /** 说明过长或写不进去。 */
+    'superagent/memory': { reason: 'too-long' | 'failed' }
+    /** 主对话的选项已变或没送到。 */
+    'superagent/chat-answer': Record<string, never>
     /** 工单此刻不能做这个操作（状态变了）；`reason: 'paused'` 是来源全关着。 */
-    'superagent/action-failed': { action: string; reason?: 'paused' | 'unapplied' }
+    'superagent/action-failed': { action: string; reason?: 'paused' }
   }
 }

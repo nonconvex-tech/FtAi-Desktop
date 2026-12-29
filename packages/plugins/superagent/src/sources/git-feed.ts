@@ -14,7 +14,7 @@ import { GithubClient, ghToken, tokenRef as githubTokenRef } from './github.ts'
 import { GitlabClient, glabToken, tokenRef as gitlabTokenRef } from './gitlab.ts'
 import { HostError, parseThread, type Fetch, type HostClient, type HostUser, type Platform } from './hosting.ts'
 import { repoRemote } from '../repos.ts'
-import { liveTickets } from '../routing.ts'
+import { attachableTickets, lastActive } from '../routing.ts'
 import { patchState, state, type Store } from '../store.ts'
 import type { GitHostView } from '../types.ts'
 
@@ -134,11 +134,11 @@ export class GitFeed implements MessageFeed<GitCursor> {
       try {
         const since = Math.max(current.since - OVERLAP_MS, now - CATCH_UP_MS)
         const mine = await auth.client.events(projects, auth.user, since, signal)
-        // 进行中工单所在的线程：别人的 Issue 上不 @我 的后续评论、用户自己写的评论只能这样读到；最近动过的工单先读（每轮有上限）。
+        // 还能接消息的工单所在的线程：别人的 Issue 上不 @我 的后续评论、用户自己写的评论只能这样读到；最近动过的工单先读（每轮有上限）。
         // 与上一路重叠的不排除，同一条评论按事件 id 去重；落在工单线程上的事件由评估前的准入直接转给工单
         const projectSet = new Set(projects.map(project => project.toLowerCase()))
-        const live = liveTickets(store)
-        const threads = live.sort((a, b) => b.updatedAt - a.updatedAt).flatMap(ticket => ticket.threads)
+        const live = attachableTickets(store, now)
+        const threads = live.sort((a, b) => lastActive(b) - lastActive(a)).flatMap(ticket => ticket.threads)
           .filter(thread => { const parsed = parseThread(thread); return parsed?.host === host && projectSet.has(parsed.project.toLowerCase()) })
         const ticketNotes = await auth.client.threadNotes([...new Set(threads)], auth.user, since, signal)
         // 助理代发的评论也是用户的账号：不当成用户说的话

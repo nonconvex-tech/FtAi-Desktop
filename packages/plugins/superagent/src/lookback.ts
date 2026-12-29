@@ -3,7 +3,7 @@
  * 取舍本身在 `Feeds.ingest`，这里只改它依据的 `readFrom` 与 `lookback`。
  */
 import { CATCH_UP_MS, feedTimes, isFeedOn, isRunning } from './feed-on.ts'
-import { patchState, type State, type Store } from './store.ts'
+import { patchState, type Lookback, type State, type Store } from './store.ts'
 import type { Settings } from './types.ts'
 
 /** 应用关了多久才问要不要回看，不到的自动接着读（产品约束）。 */
@@ -42,6 +42,10 @@ export async function holdClosed(store: Store, now: number): Promise<void> {
   })
 }
 
+/** 这次回看写成「最近 24 小时」还是「应用关闭期间」。 */
+export const lookbackKind = (lookback: Lookback): 'day' | 'closed' =>
+  lookback.feeds?.length || (lookback.heldBefore ?? 0) - lookback.since >= CATCH_UP_MS ? 'day' : 'closed'
+
 /** 用户回答了回看：存着的消息交给评估或作废，返回要从 `at` 读起的来源。跳过的那段之后再读到也不收。 */
 export async function answerLookback(store: Store, go: boolean, now: number): Promise<{ ids: string[]; at: number }> {
   const at = now - CATCH_UP_MS
@@ -55,7 +59,7 @@ export async function answerLookback(store: Store, go: boolean, now: number): Pr
   })
   const triggers = store.table('triggers')
   for (const [id, trigger] of triggers.entries()) {
-    if (trigger.status === 'held') await triggers.put(id, { ...trigger, status: go ? 'pending' : 'discarded' })
+    if (trigger.status === 'held') await triggers.put(id, { ...trigger, ...go ? { status: 'pending' as const } : { status: 'discarded' as const, reason: 'Not assessed: the user skipped the messages from while the app was closed.' } })
   }
   return { ids, at }
 }

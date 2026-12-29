@@ -8,6 +8,17 @@ import { INBOX_PREFIX } from './feed-on.ts'
 import type { EndedRecord, Localized, Settings, Ticket, Trigger, UiLocale } from './types.ts'
 import type { Platform } from './sources/hosting.ts'
 
+/** 一个账户的主对话。 */
+export interface ChatRecord {
+  sessionId?: string
+  /** 用户在里面说过话：没说过时页面显示空对话的说明。 */
+  used?: boolean
+  /** 助理主动说过话：同样不再显示空对话的说明。 */
+  followedUpAt?: number
+  /** 最近一条回复给用户的选项；对话再跑起来时清掉。 */
+  options?: string[] | null
+}
+
 export interface State {
   settings: Settings
   /** 来源 id → 游标（`MessageFeed.poll` 返回的，原样交回）；从没读过的来源没有这一项。Git 是按地址的毫秒，见各自的来源。 */
@@ -39,24 +50,28 @@ export interface State {
   revisitedAt: number | null
   /** 上次看用户的新提交有没有解决开着的工单（`revisit.ts`）：时间，与各仓库（含子模块）那时本地分支指向的提交。 */
   commitCheck?: { at: number; tips: Record<string, string[]> }
+  /** 用户最近一次在用应用的时间（窗口获得焦点）：上次回头看之后没来过就不再看，免得没人时白耗用量。 */
+  presentAt: number | null
+  /** 从「结束」改成「一段对话」的那次升级是什么时候（没有旧工单的就是第一次启动）：旧工单的清理期限从这一刻算起。没转换过时没有。 */
+  migratedAt?: number
+  /** 升级后要在主对话里说一次的说明：「活动」里有几件事在等用户。说过就清掉。 */
+  notice?: { waiting: number } | null
   /**
-   * 结束记录（见 {@link EndedRecord}）：工单删除时存下，保留 90 天。量小（每件一行、不含对话），放在全局槽里，不另开表。
+   * 没了的工单留下的一行（见 {@link EndedRecord}），保留 90 天。量小（每件一行、不含对话），放在全局槽里，不另开表。
    */
   endedRecords: EndedRecord[]
-  /** 工单结束后先留着的分支（见 {@link KeptBranch}），每天复查。旧数据没有，那时留下的分支不动。 */
+  /** worktree 拆掉之后留着的分支（见 {@link KeptBranch}），每天复查。旧数据没有，那时留下的分支不动。 */
   keptBranches?: KeptBranch[]
+  /** 账户的槽（`accountSlot`）→ 它的主对话。工单与设置不分账户，主对话与 `user.md` 分。 */
+  chats: Record<string, ChatRecord>
 }
 
-/** 结束的工单留下的分支：提交还没应用到别处。应用了就删；到了 `expiresAt` 没应用也删，null 是一直留到应用为止；
- * 结束后有人在上面接着提交了（不再指向 `tip`）的不按期限删。 */
+/** worktree 拆掉之后留下的分支。没有改动或已合并的就删，没合并的一直留着；工单再做起来、重建了 worktree 就去掉这条。旧版本的记录里还有期限，不再看。 */
 export interface KeptBranch {
   ticketId: string
   repo: string
   branch: string
   base: string | null
-  /** 结束时分支指向的提交。 */
-  tip: string | null
-  expiresAt: number | null
 }
 
 /** 等用户决定的回看。两种可以同时有：第一次使用的卡片还没点，应用又关了一段时间。 */
@@ -75,7 +90,7 @@ const record = <T>(): RecordSchema<T> => ({
   safeParse: value => ({ success: typeof value === 'object' && value !== null }),
 })
 
-const INITIAL: State = { settings: DEFAULT_SETTINGS, cursors: {}, knownFeeds: {}, mainSessionId: null, locale: null, platforms: {}, approvedCommands: {}, feedsOnAt: {}, knownRepos: null, readFrom: {}, lastPollAt: null, lookback: null, revisitedAt: null, endedRecords: [] }
+const INITIAL: State = { settings: DEFAULT_SETTINGS, cursors: {}, knownFeeds: {}, mainSessionId: null, locale: null, platforms: {}, approvedCommands: {}, feedsOnAt: {}, knownRepos: null, readFrom: {}, lastPollAt: null, lookback: null, revisitedAt: null, presentAt: null, endedRecords: [], chats: {} }
 
 export const DOMAIN = defineDomain({
   name: 'superagent',
