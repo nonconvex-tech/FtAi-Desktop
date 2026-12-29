@@ -781,8 +781,11 @@ impl Desktop for EngineDesktop {
         })
     }
 
-    fn update_permission_mode(&self, mode: PermissionMode) {
-        self.shared.set_permission_mode(mode);
+    fn update_permission_mode(&self, mode: PermissionMode) -> Result<(), RpcError> {
+        self.shared
+            .set_permission_mode(mode)
+            .map(|_| ())
+            .map_err(internal)
     }
 
     async fn delete_session(&self, session_id: String) -> Result<(), RpcError> {

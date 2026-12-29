@@ -10,7 +10,8 @@
 //!   改成要配对时断开此刻连着、不在名单里的设备，它们重新握手时走配对；改成不要配对在下一次握手生效。
 //! - 换人或退出时断开全部手机端，按新账号重新登记。
 //! - 桌面端标识沿用旧版的 `$FTAI_HOME/installation_id`，服务端给的桌面端 id 因此不变，手机里记着的桌面端照样能用。
-//! - 默认权限模式存在界面的偏好里：界面启动与切换时经 `setPermissionMode` 告诉这里，手机改了经 `watch` 推回界面。
+//! - 默认权限模式存在界面的偏好里：界面启动与切换时经 `setPermissionMode` 告诉这里，手机改了经 `watch` 推回界面。无人值守的
+//!   宿主没有界面，自己存在 `storages/ftai_remote_control_permission.json`，从没设过时是替我审批；手机发消息时按它设置所在的对话。
 //! - 端到端加密与设备配对（[`crate::e2e`]、[`crate::pairing`]）：中转服务端只转发密文；新手机第一次连接要在本机核对验证码
 //!   并允许（`respondPairing`），已配对的手机按账号存在 `storages/ftai_remote_control_devices.json`，可以移除
 //!   （`revokeDevice`；移除时不在线的手机下次连上来被告知已移除）。桌面端的长期私钥在凭据里（`FTAI_REMOTE_CONTROL_E2E_KEY`，与 0.12 同一条目），第一次有手机握手时
@@ -162,20 +163,20 @@ impl Shared {
         *self.permission_mode.lock()
     }
 
-    /// 改默认权限模式并通知界面；无人值守宿主同时落盘持久化；返回是否变了。
-    pub fn set_permission_mode(&self, mode: PermissionMode) -> bool {
+    /// 改默认权限模式并通知界面，返回是否变了。无人值守的宿主先落盘：写失败时不变，错误交回调用方，不能让用户以为已经收紧了权限、
+    /// 重启后却回到原来的。
+    pub fn set_permission_mode(&self, mode: PermissionMode) -> anyhow::Result<bool> {
         let mut current = self.permission_mode.lock();
-        if current.replace(mode) == Some(mode) {
-            return false;
+        if *current == Some(mode) {
+            return Ok(false);
         }
-        if let Some(store) = &self.permission_store
-            && let Err(error) = store.set_global(&Some(mode))
-        {
-            tracing::warn!("remote-control: could not save permission mode: {error:#}");
+        if let Some(store) = &self.permission_store {
+            store.set_global(&Some(mode))?;
         }
+        *current = Some(mode);
         drop(current);
         self.changed();
-        true
+        Ok(true)
     }
 
     pub fn is_remote(&self, session_id: &str) -> bool {
@@ -856,13 +857,14 @@ impl RemoteControl {
     }
 
     /// 界面告诉这里桌面端的默认权限模式（启动时与用户在输入框切换时），同时告诉各台手机。
-    pub fn set_permission_mode(&self, mode: PermissionMode) {
-        if self.shared.set_permission_mode(mode) {
+    pub fn set_permission_mode(&self, mode: PermissionMode) -> anyhow::Result<()> {
+        if self.shared.set_permission_mode(mode)? {
             self.hub.broadcast(
                 "remoteControl/permissionMode/changed",
                 json!({ "permissionMode": mode }),
             );
         }
+        Ok(())
     }
 
     /// 启动时等登录恢复完再按条件连接：恢复之前还没有登录态。
@@ -1066,8 +1068,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(shared.permission_mode(), Some(PermissionMode::AutoReview));
-        assert!(shared.set_permission_mode(PermissionMode::Full));
-        assert!(!shared.set_permission_mode(PermissionMode::Full));
+        assert!(shared.set_permission_mode(PermissionMode::Full).unwrap());
+        assert!(!shared.set_permission_mode(PermissionMode::Full).unwrap());
         assert_eq!(shared.permission_mode(), Some(PermissionMode::Full));
 
         let reopened = Shared::new_unattended(

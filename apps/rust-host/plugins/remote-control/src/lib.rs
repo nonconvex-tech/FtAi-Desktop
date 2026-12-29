@@ -300,7 +300,7 @@ fn register_remote(ctx: &Context, service: &Arc<RemoteControl>) -> anyhow::Resul
                 // 认不出的模式不理（同 0.12）
                 if let (Some(service), Some(mode)) = (service, PermissionMode::parse(&params.mode))
                 {
-                    service.set_permission_mode(mode);
+                    service.set_permission_mode(mode)?;
                 }
                 Ok(())
             }
