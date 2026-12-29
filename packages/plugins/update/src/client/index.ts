@@ -51,5 +51,6 @@ export function apply(ctx: Context) {
     commands: [{ id: 'check', label: () => messages.t('checkForUpdates'), run: () => { void runtime.checkForUpdates(true) } }],
     settings: { label: () => messages.t('settings.navLabel'), icon: IconRefreshDot, group: 'personal', order: 50, component: Settings },
   })
+  ctx.effect(() => appUpdater?.onMenuCheck?.(() => { void runtime.checkForUpdates(true) }) ?? (() => {}), 'update: app menu')
   ctx.effect(() => () => { unwatchAttention(); runtime.dispose() }, 'update: React state')
 }

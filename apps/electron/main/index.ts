@@ -6,6 +6,7 @@ import { resolveExtensionDirectory } from "./browser/external/extension-director
 import { browserHostSocketPath } from "./browser/external/socket-path";
 import { getLocalServiceMonitor } from "./browser/browser-local-service-monitor";
 import { APP_INTERNAL_NAME } from "@shared/app-name";
+import { updaterIpc } from "@shared/ipc/updater";
 import { WindowManager } from "./window-manager";
 import { ProtocolManager, registerPrivilegedSchemes } from "./protocol";
 import { HostManager, type HostStatus } from "./host/host-manager";
@@ -31,6 +32,7 @@ import {
   StealthUpdateScheduler,
 } from "./updater/stealth-scheduler";
 import { registerAllIpc } from "./ipc";
+import { emit } from "./ipc/handle";
 import { registerHostIpc } from "./ipc/host.ipc";
 import { getPreferencesStore } from "./ipc/preferences.ipc";
 import { resolveAppIconPath } from "./icon-utils";
@@ -255,7 +257,11 @@ if (!gotTheLock) {
     getMainWindow: () => windowManager.getMainWindow(),
     isDev,
     onCheckForUpdates: () => {
-      windowManager.showMainWindow();
+      const window = windowManager.showMainWindow();
+      if (lifeline.workspaceTakesUpdates) {
+        emit(window.webContents, updaterIpc.menuCheck);
+        return;
+      }
       lifeline.open();
       void updaterManager.checkForUpdates().catch(ignoreFailure).then(() => { lifeline.refresh(); });
     },
@@ -437,6 +443,7 @@ if (!gotTheLock) {
       {
         getHostWorkStatus: () => hostManager.checkHostIdle(),
         setUnsavedFiles: (unsaved) => { stealthScheduler.setUnsavedFiles(unsaved); },
+        setMenuCheckReady: (ready) => { lifeline.setTakesUpdates(ready); },
         getStealthStatus: () => ({
           lastInstallFailedVersion,
           failedVersions: readStealthUpdateState(userDataDir).failedVersions,

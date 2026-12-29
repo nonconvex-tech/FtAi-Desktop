@@ -10,7 +10,12 @@ export interface LifelineSituation {
   page: PageStatus;
   /** 等得太久了。 */
   slow: boolean;
+  /** 页面没有响应，要问用户怎么办。 */
   unresponsive: boolean;
+  /** 页面没有响应；用户选了继续等也还算，恢复了或换了页面才清掉。 */
+  hung: boolean;
+  /** 页面说它能接应用菜单的「检查更新」：主界面在用，更新插件也在。 */
+  takesUpdates: boolean;
   /** 用户打开了「更新与诊断」。 */
   tools: boolean;
   /** 用户在写反馈。 */
@@ -23,6 +28,12 @@ export interface LifelineSituation {
 export function installationOf(executable: string, version: string | null): string {
   const location = executable.replace(/[\\/](Contents[\\/]Resources|resources)[\\/]binaries[\\/][^\\/]+$/, "");
   return version === null ? location : `${location} (${version})`;
+}
+
+/** 应用菜单的「检查更新」交给工作区自己的更新弹窗。工作区没有照常在用（含安全模式、停在登录页、生命线页显示着）时不交，由生命线页接。 */
+export function workspaceTakesUpdates(situation: LifelineSituation): boolean {
+  const { host, page, hung, takesUpdates } = situation;
+  return takesUpdates && !hung && page.kind === "running" && host.kind === "ready" && host.safeMode === null && sceneOf(situation) === null;
 }
 
 /** 该显示哪一种；不用显示时为 null。 */

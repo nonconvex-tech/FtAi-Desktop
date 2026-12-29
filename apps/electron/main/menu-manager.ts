@@ -18,7 +18,7 @@ import { preferredLocale } from "./locale";
 export interface MenuManagerOptions {
   getMainWindow: () => BrowserWindow | null;
   isDev: boolean;
-  /** 「检查更新」与「导出诊断日志」：由主进程自己处理，引擎与界面都坏了时也能用。 */
+  /** 「检查更新」与「导出诊断日志」：由主进程决定怎么办，引擎与界面都坏了时也能用。 */
   onCheckForUpdates: () => void;
   onExportDiagnostics: () => void;
 }

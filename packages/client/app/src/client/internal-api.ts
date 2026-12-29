@@ -14,6 +14,7 @@ import { hasDesktopBridge } from '@/lib/ipc'
 import { dialogService } from '@/services/dialog.service'
 import { updaterService } from '@/services/updater.service'
 import { logger } from '@/lib/logger'
+import { registerUpdateCheck } from '@/lib/update-check-registry'
 import { trackingService } from '@/services/tracking.service'
 import { windowChromeService } from '@/services/window-chrome.service'
 import { artifactExportService } from '@/services/artifact-export.service'
@@ -130,6 +131,7 @@ export const appUpdater: typeof Sdk.appUpdater = hasDesktopBridge() ? {
   async isMeteredNetwork() { return (await updaterService.getNetworkCostStatus()).isMetered },
   getHostWorkStatus: () => updaterService.getHostWorkStatus(),
   getStealthStatus: () => updaterService.getStealthStatus(),
+  onMenuCheck: registerUpdateCheck,
   onDownloadProgress: handler => updaterService.onDownloadProgress(({ total, transferred }) => handler({ total, transferred })),
 } : null
 

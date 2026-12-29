@@ -1,12 +1,14 @@
 /** 生命线页什么时候出来、显示哪一种。 */
 import { describe, expect, it } from "vitest";
-import { installationOf, sceneOf, type LifelineSituation } from "../apps/electron/main/lifeline/scene";
+import { installationOf, sceneOf, workspaceTakesUpdates, type LifelineSituation } from "../apps/electron/main/lifeline/scene";
 
 const running: LifelineSituation = {
   host: { kind: "ready", safeMode: null },
   page: { kind: "running" },
   slow: false,
   unresponsive: false,
+  hung: false,
+  takesUpdates: false,
   tools: false,
   feedback: false,
   safeModeSeen: false,
@@ -59,5 +61,22 @@ describe("生命线页", () => {
     const host = { kind: "ready", safeMode: [] } as const;
     expect(kind({ host })).toBe("safeMode");
     expect(kind({ host, safeModeSeen: true })).toBeNull();
+  });
+
+  it("「检查更新」只在工作区照常在用时交给应用内的弹窗", () => {
+    const takes = (change: Partial<LifelineSituation>) => workspaceTakesUpdates({ ...running, takesUpdates: true, ...change });
+    expect(takes({})).toBe(true);
+    // 停在登录页，或更新插件没加载上
+    expect(takes({ takesUpdates: false })).toBe(false);
+    expect(takes({ host: { kind: "starting" } })).toBe(false);
+    expect(takes({ host: { kind: "restarting", detail: "" } })).toBe(false);
+    expect(takes({ host: { kind: "failed", detail: "" } })).toBe(false);
+    expect(takes({ host: { kind: "ready", safeMode: [] }, safeModeSeen: true })).toBe(false);
+    expect(takes({ page: { kind: "loading" } })).toBe(false);
+    expect(takes({ page: { kind: "crashed" } })).toBe(false);
+    // 选了继续等，页面还是没有响应
+    expect(takes({ hung: true })).toBe(false);
+    // 已经在生命线页上
+    expect(takes({ tools: true })).toBe(false);
   });
 });

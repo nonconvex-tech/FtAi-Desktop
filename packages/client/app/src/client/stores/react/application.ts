@@ -283,6 +283,10 @@ export function createApplication(services: ApplicationServices) {
   const dataSourcesSettings = services.dataSourcesSettings ? createDataSourcesSettings(services.dataSourcesSettings, composer, personalSettings, () => identity.getState().account, services.tracking) : undefined
   lifetime.add(() => dataSourcesSettings?.dispose())
   const lifeline = services.lifeline ? createLifeline(services.lifeline) : undefined
+  if (lifeline) lifetime.add(lifeline.takeUpdateChecks(
+    () => store.getState().phase === 'ready' && (!accountFlow || accountFlow.store.getState().view === 'app'),
+    accountFlow ? [store, accountFlow.store] : [store],
+  ))
   const ftshareMigration = services.capabilities ? createFtshareMigration({
     persistence: services.foundation.persistence,
     data: services.composer.data,
