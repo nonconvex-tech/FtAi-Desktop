@@ -193,7 +193,7 @@ export default {
   },
   branches: {
     title: 'Idle branches',
-    description: 'Created by the proactive assistant for its items and not merged yet',
+    description: 'Created by the Proactive Assistant for its items and not merged yet',
     open: 'Open conversation',
     clear: 'Clean up',
     dialogTitle: 'Clean up idle branches',

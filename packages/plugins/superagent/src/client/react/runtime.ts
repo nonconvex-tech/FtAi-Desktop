@@ -164,6 +164,10 @@ export function sourcePlace(origin: NonNullable<TicketView['origin']>, name: str
 /** 收进「已处理」的：助理说解决了、不用处理，或用户说不用管了。 */
 export const isHandled = (ticket: Pick<TicketView, 'status'>): boolean => ticket.status === 'done' || ticket.status === 'dropped' || ticket.status === 'dismissed'
 
+/** 移除项目 `path` 会不会连带删掉事项。状态还没推来，或「已处理」的没带全时查不准，按会算：宁可多提醒一句。 */
+export const projectHasTickets = (snapshot: Snapshot | null, path: string): boolean =>
+  !snapshot || snapshot.handled > snapshot.tickets.filter(isHandled).length || snapshot.tickets.some(ticket => ticket.repo === path)
+
 /** 「活动」默认列多久以内有互动的（产品约束，同宿主一半的 ACTIVE_MS）；更早的用搜索找。 */
 const ACTIVE_MS = 7 * 86_400_000
 

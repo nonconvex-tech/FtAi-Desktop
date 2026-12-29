@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { activity, createRuntime, gitStatus, panelDrag, panelShown, RETRY_DELAYS, sourceLabel, sourcePlace, splitFeeds, withOffers, type HostPort } from '../src/client/react/runtime.ts'
+import { activity, createRuntime, gitStatus, panelDrag, panelShown, projectHasTickets, RETRY_DELAYS, sourceLabel, sourcePlace, splitFeeds, withOffers, type HostPort } from '../src/client/react/runtime.ts'
 import type { Snapshot, TicketView } from '../src/types.ts'
 
 const view = (id: string, status: TicketView['status']) => ({ id, status }) as TicketView
@@ -25,6 +25,14 @@ describe('界面运行时', () => {
     old(snapshot([]))
     expect(runtime.getSnapshot().snapshot).toBe(current)
     expect(runtime.getSnapshot().retryWatch).toBeNull()
+  })
+
+  it('移除项目：有它的事项或查不准时提醒，确定没有时不提醒', () => {
+    const inRepo = snapshot([{ ...view('a', 'done'), repo: '/a' }])
+    expect(projectHasTickets({ ...inRepo, handled: 1 }, '/a')).toBe(true)
+    expect(projectHasTickets({ ...inRepo, handled: 1 }, '/b')).toBe(false)
+    expect(projectHasTickets({ ...inRepo, handled: 2 }, '/b')).toBe(true)
+    expect(projectHasTickets(null, '/b')).toBe(true)
   })
 
   it('状态变了通知订阅者；旧代的解绑不撤新代', () => {

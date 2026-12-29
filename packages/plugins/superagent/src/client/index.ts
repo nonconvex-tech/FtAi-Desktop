@@ -14,7 +14,7 @@ import zhMeta from '../../locale/zh-CN.json'
 import enMeta from '../../locale/en.json'
 import { preferences } from '@ftai/plugin-sdk/app'
 import { PANEL_WIDTH_KEY } from './react/Panel.tsx'
-import { createRuntime, RemoteFailure } from './react/runtime.ts'
+import { createRuntime, projectHasTickets, RemoteFailure } from './react/runtime.ts'
 import { createSettings, FEATURE_ID } from './react/Settings.tsx'
 import { createPanelToggle, createTicketBlock, createView } from './react/View.tsx'
 import { createChatHeader, createSessionMark } from './react/Sessions.tsx'
@@ -56,7 +56,7 @@ export function apply(ctx: Context) {
     chatHeader: createChatHeader(runtime, messages),
     chatOverlay: createTokenDialog(runtime, messages),
     projectRemoval: {
-      notice: () => Promise.resolve(messages.t('sessions.projectNotice')),
+      notice: path => Promise.resolve(projectHasTickets(runtime.getSnapshot().snapshot, path) ? messages.t('sessions.projectNotice') : null),
       // 宿主自己也会定期核对，这里没告诉成也不会漏
       removed: () => { runtime.getSnapshot().host?.projectsChanged().catch(() => {}) },
     },
