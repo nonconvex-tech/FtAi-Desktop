@@ -432,6 +432,17 @@ pub fn start_handshake(
     params: &Value,
     is_trusted: impl FnOnce(&str) -> bool,
 ) -> Result<(PendingHandshake, JsonRpcMessage), E2eErrorCode> {
+    start_handshake_with_pairing(identity, params, true, is_trusted)
+}
+
+/// 同 [`start_handshake`]，并在 `e2e/hello` 响应中显式携带 `pairingRequired`，让控制端区分
+/// 「对方开启了免配对直连（`--pairing none`）」与「本地丢失历史配对指纹（`pinMissing`）」。
+pub fn start_handshake_with_pairing(
+    identity: &Key,
+    params: &Value,
+    pairing_required: bool,
+    is_trusted: impl FnOnce(&str) -> bool,
+) -> Result<(PendingHandshake, JsonRpcMessage), E2eErrorCode> {
     // 同 JS 的 `version !== 1`：只认数值 1
     if params.get("version").and_then(Value::as_f64) != Some(E2E_VERSION as f64) {
         return Err(E2eErrorCode::UnsupportedVersion);
@@ -465,6 +476,7 @@ pub fn start_handshake(
             "desktopEph": encode_key(&pending.desktop_eph),
             "nonce": encode_key(&pending.desktop_nonce),
             "deviceTrusted": pending.device_trusted,
+            "pairingRequired": pairing_required,
         }),
     );
     Ok((pending, reply))

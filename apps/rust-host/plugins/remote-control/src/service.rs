@@ -69,6 +69,12 @@ pub const DEVICES_DOMAIN: DomainSpec = DomainSpec {
     version: 1,
     tables: &[],
 };
+/// 无人值守（Linux CLI）宿主持久化默认权限模式的存储域；桌面端由界面偏好驱动，不读写它。
+pub const PERMISSION_DOMAIN: DomainSpec = DomainSpec {
+    name: "ftai_remote_control_permission",
+    version: 1,
+    tables: &[],
+};
 /// 桌面端端到端加密长期私钥在凭据里的引用（与 0.12 的 `credentialRef('FTAI_REMOTE_CONTROL_E2E_KEY')` 同一条目）。
 pub const IDENTITY_KEY_REF: &str = "FTAI_REMOTE_CONTROL_E2E_KEY";
 /// 存储域的全局槽，与 0.12 共用。这几项都已不再读写：`enabled` 是旧的开关（插件在即开启），`accessUserId`、`accessAllowed`
@@ -106,6 +112,7 @@ pub(crate) fn now_millis() -> u64 {
 pub struct Shared {
     domain: Domain<Global>,
     pairing: PairingStore,
+    permission_store: Option<Domain<Option<PermissionMode>>>,
     permission_mode: Mutex<Option<PermissionMode>>,
     changes: watch::Sender<u64>,
 }
@@ -115,9 +122,27 @@ impl Shared {
         Arc::new(Shared {
             domain,
             pairing,
+            permission_store: None,
             permission_mode: Mutex::new(None),
             changes: watch::Sender::new(0),
         })
+    }
+
+    /// 无人值守（命令行）宿主没有桌面渲染进程同步偏好：持久化默认权限模式，从未设置时默认「自动审查（guardian）」。
+    pub fn new_unattended(
+        domain: Domain<Global>,
+        pairing: PairingStore,
+        storages: &Path,
+    ) -> anyhow::Result<Arc<Shared>> {
+        let store = Domain::<Option<PermissionMode>>::open(storages, PERMISSION_DOMAIN, None)?;
+        let initial = store.global()?.unwrap_or(PermissionMode::AutoReview);
+        Ok(Arc::new(Shared {
+            domain,
+            pairing,
+            permission_store: Some(store),
+            permission_mode: Mutex::new(Some(initial)),
+            changes: watch::Sender::new(0),
+        }))
     }
 
     pub fn pairing(&self) -> PairingMode {
@@ -136,11 +161,18 @@ impl Shared {
         *self.permission_mode.lock()
     }
 
-    /// 改默认权限模式并通知界面；返回是否变了。
+    /// 改默认权限模式并通知界面；无人值守宿主同时落盘持久化；返回是否变了。
     pub fn set_permission_mode(&self, mode: PermissionMode) -> bool {
-        if self.permission_mode.lock().replace(mode) == Some(mode) {
+        let mut current = self.permission_mode.lock();
+        if current.replace(mode) == Some(mode) {
             return false;
         }
+        if let Some(store) = &self.permission_store
+            && let Err(error) = store.set_global(&Some(mode))
+        {
+            tracing::warn!("remote-control: could not save permission mode: {error:#}");
+        }
+        drop(current);
         self.changed();
         true
     }
@@ -960,5 +992,34 @@ impl RelayHost for RemoteControl {
         }
         drop(connected_at);
         self.shared.changed();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unattended_shared_defaults_and_persists_permission_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let storages = dir.path();
+        let shared = Shared::new_unattended(
+            Domain::open(storages, DOMAIN, Global::default()).unwrap(),
+            PairingStore::open(storages).unwrap(),
+            storages,
+        )
+        .unwrap();
+        assert_eq!(shared.permission_mode(), Some(PermissionMode::AutoReview));
+        assert!(shared.set_permission_mode(PermissionMode::Full));
+        assert!(!shared.set_permission_mode(PermissionMode::Full));
+        assert_eq!(shared.permission_mode(), Some(PermissionMode::Full));
+
+        let reopened = Shared::new_unattended(
+            Domain::open(storages, DOMAIN, Global::default()).unwrap(),
+            PairingStore::open(storages).unwrap(),
+            storages,
+        )
+        .unwrap();
+        assert_eq!(reopened.permission_mode(), Some(PermissionMode::Full));
     }
 }

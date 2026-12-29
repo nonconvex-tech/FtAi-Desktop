@@ -669,7 +669,12 @@ pub fn plugin() -> PluginSpec {
         };
         let storages = ftai_storage::storages_dir(&config.home);
         let domain = Domain::open(&storages, DOMAIN, Global::default())?;
-        let shared = Shared::new(domain, PairingStore::open(&storages)?);
+        let pairing_store = PairingStore::open(&storages)?;
+        let shared = if config.unattended {
+            Shared::new_unattended(domain, pairing_store, &storages)?
+        } else {
+            Shared::new(domain, pairing_store)
+        };
         let account = Arc::downgrade(&account) as Weak<dyn Account>;
         let pairing = pairing_registry(&storages, account.clone(), shared.clone())?;
         let capabilities = ctx
