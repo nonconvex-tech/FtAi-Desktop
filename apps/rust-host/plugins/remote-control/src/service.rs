@@ -23,6 +23,7 @@ use std::sync::{Arc, Weak};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use ftai_framework::Context;
+use ftai_plugin_credentials_keyring::store::StoreUnusable;
 use ftai_plugin_credentials_keyring::{CredentialProvider, CredentialRef};
 use ftai_plugin_ftai_account::FtaiAccount;
 use ftai_plugin_ftai_account::extension::JoinCredentialOutcome;
@@ -355,12 +356,21 @@ pub struct PhoneSecurity {
     account: Weak<dyn Account>,
     /// 备着的添加码（[`crate::join`]）。
     invitation: Arc<Invitation>,
-    /// 桌面端长期私钥；凭据里没有时为 None，第一次有手机握手时生成。
-    identity: Mutex<Option<Key>>,
+    identity: Mutex<Identity>,
+}
+
+/// 桌面端长期私钥。
+#[derive(Debug, Clone, Copy)]
+enum Identity {
+    Known(Key),
+    /// 凭据里没有，第一次有手机握手时生成。
+    Missing,
+    /// 凭据的存放处现在用不了，不知道有没有：不握手，也不生成。
+    Unreadable,
 }
 
 impl PhoneSecurity {
-    /// 读出凭据里的桌面端身份。存的值不合法时记日志、当作没有（第一次有手机握手时换新的）；读不了时报错：
+    /// 读出凭据里的桌面端身份。存放处整个用不了时先起着，等它恢复了再读（[`PhoneSecurity::reload`]）；只是这一条读不了时报错：
     /// 拿新身份覆盖读不出的旧身份，会让配对过的手机全部失效。
     pub async fn load(
         ctx: Context,
@@ -371,19 +381,7 @@ impl PhoneSecurity {
         invitation: Arc<Invitation>,
     ) -> anyhow::Result<PhoneSecurity> {
         let reference = CredentialRef::new(IDENTITY_KEY_REF)?;
-        let stored = credentials.resolve(&reference).await?;
-        let identity = stored.and_then(|stored| {
-            let decoded = STANDARD
-                .decode(&stored.value)
-                .ok()
-                .and_then(|bytes| Key::try_from(bytes).ok());
-            if decoded.is_none() {
-                tracing::warn!(
-                    "remote-control: the stored end-to-end identity is invalid; a new one will be created"
-                );
-            }
-            decoded
-        });
+        let identity = read_identity(&*credentials, &reference).await?;
         Ok(PhoneSecurity {
             ctx,
             credentials,
@@ -395,6 +393,44 @@ impl PhoneSecurity {
             identity: Mutex::new(identity),
         })
     }
+
+    /// 凭据的存放处恢复之后重读。
+    pub async fn reload(&self) {
+        match read_identity(&*self.credentials, &self.reference).await {
+            Ok(identity) => *self.identity.lock() = identity,
+            Err(error) => {
+                tracing::error!("remote-control: cannot read the end-to-end identity: {error:#}");
+            }
+        }
+    }
+}
+
+/// 存的值不合法时记日志、当作没有（第一次有手机握手时换新的）。
+async fn read_identity(
+    credentials: &dyn CredentialProvider,
+    reference: &CredentialRef,
+) -> anyhow::Result<Identity> {
+    let stored = match credentials.resolve(reference).await {
+        Ok(stored) => stored,
+        Err(error) if error.is::<StoreUnusable>() => return Ok(Identity::Unreadable),
+        Err(error) => return Err(error),
+    };
+    let Some(stored) = stored else {
+        return Ok(Identity::Missing);
+    };
+    let decoded = STANDARD
+        .decode(&stored.value)
+        .ok()
+        .and_then(|bytes| Key::try_from(bytes).ok());
+    Ok(match decoded {
+        Some(key) => Identity::Known(key),
+        None => {
+            tracing::warn!(
+                "remote-control: the stored end-to-end identity is invalid; a new one will be created"
+            );
+            Identity::Missing
+        }
+    })
 }
 
 impl StreamSecurity for PhoneSecurity {
@@ -402,11 +438,13 @@ impl StreamSecurity for PhoneSecurity {
     /// 要求重新配对。
     fn identity(&self) -> Option<Key> {
         let mut identity = self.identity.lock();
-        if let Some(key) = *identity {
-            return Some(key);
+        match *identity {
+            Identity::Known(key) => return Some(key),
+            Identity::Unreadable => return None,
+            Identity::Missing => {}
         }
         let created = random_secret().ok()?;
-        *identity = Some(created);
+        *identity = Identity::Known(created);
         let credentials = self.credentials.clone();
         let reference = self.reference.clone();
         self.ctx.spawn(async move {
@@ -587,6 +625,8 @@ pub struct RemoteControl {
     enabled: AtomicBool,
     /// 宿主有客户端连着（`ftai_ext::presence`）；没提供分级时一直为真。无人值守时不看。
     attended: AtomicBool,
+    /// 凭据存得下（`ftai_plugin_credentials_keyring::store`）。存不下时登录只在这次运行里有效，身份密钥也读不到，不让远程控制。
+    credentials_saved: AtomicBool,
     /// 命令行安装的宿主：不要求有客户端连着（见模块说明）。
     unattended: bool,
     /// 无人值守时连着期间拿着的 `presence::hold`。
@@ -626,6 +666,7 @@ impl RemoteControl {
             disposed: AtomicBool::new(false),
             enabled: AtomicBool::new(enabled),
             attended: AtomicBool::new(attended),
+            credentials_saved: AtomicBool::new(true),
             unattended,
             hold: Mutex::new(None),
         });
@@ -656,6 +697,14 @@ impl RemoteControl {
 
     pub fn state(&self) -> RemoteControlState {
         let connection = *self.connection.lock();
+        // 开着却因为凭据存不下而没连，要与「没开」分得出来
+        let paused =
+            self.enabled.load(Ordering::SeqCst) && !self.credentials_saved.load(Ordering::SeqCst);
+        let connection = if paused {
+            LinkStatus::Paused
+        } else {
+            connection
+        };
         let connected_at = *self.connected_at.lock();
         RemoteControlState {
             enabled: self.enabled.load(Ordering::SeqCst),
@@ -671,7 +720,7 @@ impl RemoteControl {
                 unattended: self.unattended,
             },
             server_id: match connection {
-                LinkStatus::Disabled => None,
+                LinkStatus::Disabled | LinkStatus::Paused => None,
                 _ => self.relay.server_id(),
             },
             permission_mode: self.shared.permission_mode(),
@@ -796,6 +845,12 @@ impl RemoteControl {
         self.reconcile();
     }
 
+    /// 凭据存不存得下：存不下时断开，恢复了按条件重连。
+    pub fn set_credentials_saved(&self, saved: bool) {
+        self.credentials_saved.store(saved, Ordering::SeqCst);
+        self.reconcile();
+    }
+
     /// 换人或退出：断开所有手机端（不能让前一位用户的手机继续控制），再按新账号重新登记、连接。
     pub fn user_changed(&self) {
         self.disconnect_all();
@@ -878,6 +933,7 @@ impl RemoteControl {
         }
         let ready = self.enabled.load(Ordering::SeqCst)
             && (self.unattended || self.attended.load(Ordering::SeqCst))
+            && self.credentials_saved.load(Ordering::SeqCst)
             && self.connection().is_some();
         if self.unattended {
             let mut hold = self.hold.lock();

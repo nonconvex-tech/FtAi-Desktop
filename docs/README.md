@@ -33,7 +33,7 @@
 | 配置与扩展 | [使用插件市场](configuration/plugins.md) | 插件与能力包安装更新、下载源设置、能力授权弹窗与插件开发入口 |
 | 配置与扩展 | [网络、代理与存储管理](configuration/network-and-storage.md) | 代理模式、绕过规则、生效范围、下载源配置与本地存储空间清理 |
 | 安全与权限 | [沙箱与权限分级](security/sandbox-and-permissions.md) | 三种权限模式、跨平台命令沙箱、命令规则与后台自动审批 |
-| 安全与权限 | [凭据、数据与隐私](security/privacy-and-credentials.md) | 系统钥匙串凭据存储、本地与云端数据边界、扩展信任模型与浏览器/远程隐私 |
+| 安全与权限 | [凭据、数据与隐私](security/privacy-and-credentials.md) | 本机凭据保护、本地与云端数据边界、扩展信任模型与浏览器/远程隐私 |
 | 平台指南 | [macOS 权限与环境](platforms/macos.md) | macOS 13+（Apple 芯片）系统要求、隐私权限授权、卸载清理、Shell 环境与常见问题 |
 | 平台指南 | [Windows 使用指南](platforms/windows.md) | 64 位 Windows 安装卸载、终端与 Shell、危险命令权限、Git 工作树与常见问题 |
 | 平台指南 | [Linux 服务器](linux.md) | 在无桌面环境的 Linux 服务器上安装与使用 `ftai` 命令行工具 |

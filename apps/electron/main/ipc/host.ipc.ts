@@ -1,11 +1,12 @@
 /**
- * 网页应用的启动失败与 Rust 宿主协议的地址（契约见 packages/shared/ipc/host.ts）。地址带宿主协议的令牌，
+ * 网页应用的启动结果、Rust 宿主协议的地址与安全模式（契约见 packages/shared/ipc/host.ts）。地址带宿主协议的令牌，
  * 所以只接受主窗口顶层、网页应用来源上的页面；其他窗口、子框架或被导航到别处的页面一律拒绝。
  */
 import type { BrowserWindow, IpcMainInvokeEvent } from "electron";
 import { hostIpc } from "@shared/ipc/host";
 import type { HostManager } from "../host/host-manager";
 import { APP_ORIGIN } from "../host/web-app";
+import type { Lifeline } from "../lifeline/lifeline";
 import { handle } from "./handle";
 
 function assertAppFrame(event: IpcMainInvokeEvent, getMainWindow: () => BrowserWindow | null): void {
@@ -15,10 +16,27 @@ function assertAppFrame(event: IpcMainInvokeEvent, getMainWindow: () => BrowserW
   }
 }
 
-export function registerHostIpc(hostManager: HostManager, getMainWindow: () => BrowserWindow | null): void {
+export function registerHostIpc(hostManager: HostManager, lifeline: Lifeline, getMainWindow: () => BrowserWindow | null): void {
+  handle(hostIpc.booted, (_payload, event) => {
+    assertAppFrame(event, getMainWindow);
+    lifeline.pageChanged({ kind: "running" });
+  });
   handle(hostIpc.bootFailed, (message, event) => {
     assertAppFrame(event, getMainWindow);
-    hostManager.bootFailed(message);
+    console.error("[Main] the web app did not start:", message);
+    lifeline.pageChanged({ kind: "failed", detail: message });
+  });
+  handle(hostIpc.bootDegraded, (message, event) => {
+    assertAppFrame(event, getMainWindow);
+    console.error("[Main] some bundled plugins did not load:", message);
+  });
+  handle(hostIpc.safeMode, (_payload, event) => {
+    assertAppFrame(event, getMainWindow);
+    return hostManager.safeMode;
+  });
+  handle(hostIpc.showSafeMode, (_payload, event) => {
+    assertAppFrame(event, getMainWindow);
+    lifeline.showSafeMode();
   });
   handle(hostIpc.rustEndpoint, (_payload, event) => {
     assertAppFrame(event, getMainWindow);

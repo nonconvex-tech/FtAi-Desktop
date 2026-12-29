@@ -2,6 +2,7 @@ import { createElement, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 import type { FeatureHost } from '@/stores/react/feature-host'
 import { logger } from '@/lib/logger'
+import { SlotErrorBoundary } from './SlotErrorBoundary'
 
 export type FeatureSlotKind = 'view' | 'settings' | 'overlay' | 'banner' | 'sidebarNotice' | 'railFooter' | 'chatHeader'
 
@@ -16,7 +17,7 @@ export function FeatureSlot({ host, kind, featureId }: { host: FeatureHost; kind
     if (kind === 'view' && !host.canOpen(registration)) return []
     if (kind === 'settings' && !host.canOpenSettings(registration)) return []
     const component = kind === 'view' ? feature.view?.component : kind === 'settings' ? feature.settings?.component : feature[kind]
-    return component ? [createElement(component, { key: registration.serial })] : []
+    return component ? [<SlotErrorBoundary key={registration.serial} feature={feature} slot={kind} page={kind === 'view' || kind === 'settings'}>{createElement(component)}</SlotErrorBoundary>] : []
   })}</>
 }
 
@@ -27,6 +28,7 @@ export function FeatureMarkdown({ host, lang, content, fallback }: { host: Featu
   let data: unknown = null
   try { data = block?.parse(content) ?? null } catch (error) { logger.error('[react:features] markdown parse failed', { lang, error }) }
   const registration = snapshot.registrations.find(({ feature }) => feature.markdownBlocks?.includes(block!))
-  if (!block || data === null || !registration) return <>{fallback ?? <pre className="text-chat-code"><code>{content}</code></pre>}</>
-  return createElement(block.component, { data, key: registration.serial })
+  const source = fallback ?? <pre className="text-chat-code"><code>{content}</code></pre>
+  if (!block || data === null || !registration) return <>{source}</>
+  return <SlotErrorBoundary key={registration.serial} feature={registration.feature} slot="markdown" fallback={source}>{createElement(block.component, { data })}</SlotErrorBoundary>
 }

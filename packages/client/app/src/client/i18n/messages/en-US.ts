@@ -31,6 +31,7 @@ const enUS = {
     starting: "Preparing the app…",
     startupFailed: "The app could not start",
     startupFailedDescription: "Restart the app. If the problem persists, share the app logs for investigation.",
+    featureFailed: "{name} can't be displayed right now",
     preferenceSaveFailed: "Your preference could not be saved. Please try again.",
     noticeActionFailed: "The action could not be completed. Please try again.",
   },
@@ -132,7 +133,37 @@ const enUS = {
     zoomIn: "Zoom In",
     zoomOut: "Zoom Out",
     actualSize: "Actual Size",
+    checkForUpdates: "Check for Updates",
+    exportDiagnostics: "Export Diagnostic Logs",
     about: "About",
+  },
+  safeMode: {
+    label: "Safe mode",
+    message: "Safe mode: some features are off.",
+    view: "View",
+  },
+  credentialStore: {
+    locked: "Your saved sign-in information can't be read",
+    system: "The system can't save sign-in information right now",
+    temporary: "Your current sign-in ends when you quit the app",
+    lockedBanner:
+      "Your saved sign-in information can't be read. Your current sign-in ends when you quit the app, and remote control is paused.",
+    systemBanner:
+      "The system can't save sign-in information right now. Your current sign-in ends when you quit the app, and remote control is paused.",
+    resolve: "Resolve",
+    restored: "Your saved sign-in information is back",
+    stillUnavailable: "Saved sign-in information is still unavailable",
+    failed: "That didn't finish. Try again",
+    startOver: {
+      title: "Save sign-in information again?",
+      description:
+        "Previously saved account sign-ins, model keys, and data source credentials will no longer be used, and you'll need to sign in or enter them again. Your current sign-in will be saved.",
+      kept: "{name} is not affected",
+      lost: "{name} can no longer be opened",
+      unknown: "{name} may no longer open",
+      retry: "Try reading again",
+      confirm: "Save again",
+    },
   },
   aboutDialog: {
     title: "About {app}",
@@ -501,6 +532,7 @@ const enUS = {
         deviceNotFound: "This device is no longer registered under your account",
         unsupportedVersion: "Target device version is outdated. Upgrade and try again",
         hostUnsupported: "Target device version does not support desktop remote control. Upgrade and try again",
+        credentialsNotSaved: "Can't connect to other devices because this sign-in is not saved",
         signedOut: "This device is not signed in to FtAi",
         unavailable: "Remote control is unavailable on this device",
         connectFailed: "Unable to connect to the FtAi remote service. Check your network",
@@ -1784,7 +1816,7 @@ const enUS = {
       enterpriseSso: {
         credentialTitle: "Identity key",
         notices: {
-          connected: "Enterprise SSO identity key saved to the system keychain",
+          connected: "Enterprise SSO identity key encrypted and saved on this device",
           disconnected: "Enterprise SSO identity key removed",
         },
         errors: {
@@ -2181,9 +2213,9 @@ const enUS = {
           authorizeFailed: "Authorization failed: {message}",
         },
         title: "Credentials",
-        description: "Credentials are stored only in this device's system keychain and attached automatically when querying this source; they are never written to the package or logs.",
-        descriptionOptional: "This source can be queried without credentials under its free quota; once configured they are attached automatically. Credentials are stored only in this device's system keychain and never written to the package or logs.",
-        descriptionFtshareAccount: "When signed in to FtAi, queries automatically use your account's FTShare API key by default; enter a value below to override it, or clear it to fall back to your account key. Manually saved credentials are stored only in this device's system keychain and never written to the package or logs.",
+        description: "Credentials are encrypted and stored only on this device and attached automatically when querying this source; they are never written to the package or logs.",
+        descriptionOptional: "This source can be queried without credentials under its free quota; once configured they are attached automatically. Credentials are encrypted and stored only on this device and never written to the package or logs.",
+        descriptionFtshareAccount: "When signed in to FtAi, queries automatically use your account's FTShare API key by default; enter a value below to override it, or clear it to fall back to your account key. Manually saved credentials are encrypted and stored only on this device and never written to the package or logs.",
         tokenLabel: "API token",
         placeholderConfigured: "Configured — enter a new value to replace it",
         placeholderAccountKey: "Using your FtAi account key — enter a value to override",
@@ -2428,7 +2460,7 @@ const enUS = {
         invalidUrl: "Invalid proxy address or unsupported scheme",
         unsupportedScheme: "SOCKS proxies are not supported. Enter a proxy address starting with http:// or https://.",
         saveFailed: "Failed to save",
-        keyringFailed: "Cannot access the system keychain",
+        keyringFailed: "Can't read or save sign-in information",
         // Review Minor #2: the probed origin and the proxy address are two
         // different inputs; a dedicated error code gets its own copy instead
         // of pointing people at proxy settings to troubleshoot.

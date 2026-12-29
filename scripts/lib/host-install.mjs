@@ -9,7 +9,7 @@
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, relative } from "node:path";
+import { join, relative } from "node:path";
 
 export const INSTALL_FILE = "ftai-rust-host.json";
 /** 应用内部名，决定 userData 与日志目录（packages/shared/app-name.ts 的 APP_INTERNAL_NAME，开发版也用它）。 */
@@ -30,14 +30,6 @@ function buildValues(version) {
     accountBaseUrl: process.env.VITE_ACCOUNT_BASE_URL || "https://account.ft.tech",
     ...(forced === undefined ? {} : { browserExtension: forced }),
   };
-}
-
-/** TS 插件运行时用的 Node：macOS 上是关掉了库校验的 `<名字> Helper (Plugin)`（理由见 scripts/package/mac-sign.cjs），没有时退回主程序。 */
-function pluginNode(app, platform, exists = existsSync) {
-  if (platform !== "darwin") return app;
-  const helper = `${basename(app)} Helper (Plugin)`;
-  const path = join(dirname(dirname(app)), "Frameworks", `${helper}.app`, "Contents", "MacOS", helper);
-  return exists(path) ? path : app;
 }
 
 function exe(name, platform) {
@@ -75,15 +67,6 @@ function computerUse(platform, app) {
 }
 
 /**
- * 钥匙串小助手与它加载的原生模块（apps/rust-host/crates/host/keyring-helper.cjs）。Windows 上没有这两项：宿主自己读写凭据管理器
- * （apps/rust-host/crates/host/src/windows_keyring.rs）。
- */
-function keyringHelper(platform) {
-  if (platform === "win32") return {};
-  return { keyringModule: "ftai-keyring.node", keyringHelper: "ftai-keyring-helper.cjs" };
-}
-
-/**
  * 仓库 binaries/ 里的开发版说明。
  * @param {string} root - 仓库根目录。
  * @param {string} electron - 开发用的 Electron 可执行文件（`require("electron")`）。
@@ -100,12 +83,10 @@ export function devInstall(root, electron, platform = process.platform, exists =
     ...buildValues(version),
     paths: {
       app: at(electron),
-      pluginNode: at(pluginNode(electron, platform)),
       pluginRuntime: at(join(root, "packages", "plugin-runtime")),
       skills: at(join(root, "apps", "rust-host", "builtin", "skills")),
       packs: at(join(root, "apps", "rust-host", "builtin", "packs")),
       officecli: exe("officecli", platform),
-      ...keyringHelper(platform),
       ...computerUse(platform, computerUseDev(platform, exists)),
     },
   };
@@ -118,7 +99,6 @@ export function devInstall(root, electron, platform = process.platform, exists =
  */
 export function packagedInstall({ platform, executable, version }) {
   const app = platform === "darwin" ? join("..", "..", "MacOS", executable) : join("..", "..", exe(executable, platform));
-  const helper = `${executable} Helper (Plugin)`;
   return {
     channel: "packaged",
     edition: "oss",
@@ -126,12 +106,10 @@ export function packagedInstall({ platform, executable, version }) {
     ...buildValues(version),
     paths: {
       app,
-      pluginNode: platform === "darwin" ? join("..", "..", "Frameworks", `${helper}.app`, "Contents", "MacOS", helper) : app,
       pluginRuntime: join("..", "host-runtime", "plugin-runtime"),
       skills: join("..", "builtin", "skills"),
       packs: join("..", "builtin", "packs"),
       officecli: exe("officecli", platform),
-      ...keyringHelper(platform),
       // 打包时一定打进了同一个 binaries 目录（electron-builder.yml 的 extraResources）。
       ...computerUse(platform, platform === "win32" ? "ftai-computer-use.exe" : "FtAi Computer Use.app"),
     },

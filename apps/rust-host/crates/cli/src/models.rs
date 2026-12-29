@@ -324,7 +324,7 @@ pub async fn fetch_now(client: &Client) -> Result<Catalog, CallError> {
 
 /// `ftai models [--json]` 入口。
 pub async fn list(text: Text, json_output: bool) -> anyhow::Result<ExitCode> {
-    let (_, client) = super::connect().await?;
+    let (_, client) = super::connect(text).await?;
     let (raw, catalog) = fetch(&client).await?;
     if json_output {
         say!("{}", serde_json::to_string_pretty(&raw)?);

@@ -8,7 +8,10 @@ import { getLocalServiceMonitor } from "./browser/browser-local-service-monitor"
 import { APP_INTERNAL_NAME } from "@shared/app-name";
 import { WindowManager } from "./window-manager";
 import { ProtocolManager, registerPrivilegedSchemes } from "./protocol";
-import { HostManager } from "./host/host-manager";
+import { HostManager, type HostStatus } from "./host/host-manager";
+import { exportDiagnostics } from "./lifeline/diagnostics";
+import { Lifeline } from "./lifeline/lifeline";
+import { QuitFlow } from "./quit-flow";
 import { TrayManager } from "./tray-manager";
 import { MenuManager } from "./menu-manager";
 import { UpdaterManager } from "./updater/updater-manager";
@@ -68,6 +71,8 @@ app.commandLine.appendSwitch("enable-features", "OverlayScrollbar");
 // 判断是否为开发模式
 const isDev = process.env.NODE_ENV === "development" || !app.isPackaged;
 const preloadPath = join(__dirname, "../preload/index.cjs");
+/** 装更新之前最多等在跑的对话多久。 */
+const UPDATE_WAIT_MS = 60_000;
 
 // 请求单实例锁，禁止多开
 const gotTheLock = app.requestSingleInstanceLock();
@@ -78,6 +83,10 @@ if (!gotTheLock) {
   let windowManager: WindowManager;
   let protocolManager: ProtocolManager;
   let hostManager: HostManager;
+  let lifeline: Lifeline;
+  let quitFlow: QuitFlow;
+  let hostStatus: HostStatus = { kind: "starting" };
+  let lastSafeMode: boolean | undefined;
   let trayManager: TrayManager;
   let menuManager: MenuManager;
   let updaterManager: UpdaterManager;
@@ -130,6 +139,7 @@ if (!gotTheLock) {
     if (isQuitting) return;
     isQuitting = true;
     stealthScheduler?.dispose();
+    lifeline.close();
     windowManager.setQuitting(true);
     trayManager.destroy();
   };
@@ -147,26 +157,94 @@ if (!gotTheLock) {
     onQuerySessionEnd: () => { hostManager.suspendForSessionEnd(); },
     onSessionEnd: () => {
       finishQuit();
-      hostManager.disconnect();
+      hostManager.endSession();
     },
     onFocusChange: (focused) => {
       if (focused) stealthScheduler?.reportWindowFocus();
       else stealthScheduler?.reportWindowBlur();
     },
     onFullScreenChange: () => { stealthScheduler?.reportWindowFullScreenChange(); },
-    // 页面没了，没保存的改动也不在了；不清掉会一直挡着静默更新。新页面启动时自己会再报
-    onPageGone: () => { stealthScheduler?.setUnsavedFiles(false); },
+    onPageGone: (crashed) => {
+      // 页面没了，没保存的改动也不在了；不清掉会一直挡着静默更新。新页面启动时自己会再报
+      stealthScheduler?.setUnsavedFiles(false);
+      lifeline?.pageChanged({ kind: crashed ? "crashed" : "loading" });
+    },
+    onResponsiveChange: (responsive) => { lifeline?.setUnresponsive(!responsive); },
   });
 
-  // 页面的界面插件由 Rust 宿主组合（现有渲染进程是其中固定的一行），宿主就绪或故障时切换窗口内容。
   hostManager = new HostManager({
-    onReady: (hostPid) => {
-      // 新标签页的「本机网页」只列这个宿主起的进程（含 agent 的命令、应用内终端与插件进程），见 browser-local-services.ts
-      getLocalServiceMonitor().setHostPid(hostPid);
-      windowManager.loadApp();
+    onStatus: (status) => {
+      // 换了启动方式，界面插件与能用的功能都不一样了：重新加载。只看就绪之间的变化，第一次就绪时页面正等着它
+      if (status.kind === "ready") {
+        const safeMode = status.safeMode !== null;
+        if (lastSafeMode !== undefined && lastSafeMode !== safeMode) windowManager.reloadApp();
+        lastSafeMode = safeMode;
+      }
+      hostStatus = status;
+      lifeline.hostChanged(status);
     },
-    onFailure: (pageUrl) => { windowManager.showFailure(pageUrl); },
-    onHostLost: () => { getLocalServiceMonitor().setHostPid(null); },
+    // 新标签页的「本机网页」只列引擎起的进程（含 agent 的命令、应用内终端与插件进程），见 browser-local-services.ts
+    onEngine: (pid) => { getLocalServiceMonitor().setHostPid(pid); },
+    onStopRequested: (restart) => { void quitFlow.requested(restart); },
+  });
+
+  quitFlow = new QuitFlow({
+    host: hostManager,
+    getWindow: () => windowManager.getMainWindow(),
+    onQuitting: finishQuit,
+  });
+
+  const saveDiagnostics = async () => {
+    lifeline.setExporting(true);
+    try {
+      await exportDiagnostics(windowManager.getMainWindow(), hostStatus);
+    } finally {
+      lifeline.setExporting(false);
+    }
+  };
+  // 失败已经由更新器上报，并经它的状态显示在生命线页上
+  const ignoreFailure = () => undefined;
+
+  lifeline = new Lifeline({
+    getWindow: () => windowManager.getMainWindow(),
+    getUpdate: () => updaterManager.lifelineStatus(),
+    act: async (action) => {
+      switch (action) {
+        case "retry":
+          hostManager.retry();
+          return;
+        case "takeOver":
+          hostManager.start(true);
+          return;
+        case "startNormally":
+          await hostManager.startNormally();
+          return;
+        case "restartApp":
+          app.relaunch();
+          quitFlow.quit();
+          return;
+        case "quit":
+          quitFlow.quit();
+          return;
+        case "reloadPage":
+          windowManager.reloadApp();
+          return;
+        case "checkUpdate":
+          await updaterManager.checkForUpdates().catch(ignoreFailure);
+          lifeline.refresh();
+          return;
+        case "downloadUpdate":
+          await updaterManager.downloadUpdate().catch(ignoreFailure);
+          return;
+        case "installUpdate":
+          if (await quitFlow.confirm("install")) await updaterManager.install();
+          return;
+        case "exportDiagnostics":
+          await saveDiagnostics();
+          return;
+        default:
+      }
+    },
   });
 
   protocolManager = new ProtocolManager(() => windowManager.getMainWindow());
@@ -174,6 +252,12 @@ if (!gotTheLock) {
   menuManager = new MenuManager({
     getMainWindow: () => windowManager.getMainWindow(),
     isDev,
+    onCheckForUpdates: () => {
+      windowManager.showMainWindow();
+      lifeline.open();
+      void updaterManager.checkForUpdates().catch(ignoreFailure).then(() => { lifeline.refresh(); });
+    },
+    onExportDiagnostics: () => { void saveDiagnostics(); },
   });
 
   updaterManager = new UpdaterManager({
@@ -183,6 +267,7 @@ if (!gotTheLock) {
     // 窗口永远关不掉，安装序列就卡死在「正在重新启动」。安装失败复位后恢复托盘行为。
     onQuittingForUpdateChange: (quitting) => {
       windowManager.setQuitting(quitting);
+      lifeline.refresh();
       // 安装失败、应用接着运行：装之前停掉的宿主、托盘与残留静默重启标记要一并清理复位，避免后续手动重启误读旧 marker
       if (!quitting) {
         const wasStealth = stealthInstallInFlight;
@@ -199,8 +284,9 @@ if (!gotTheLock) {
     // 先停后装：先释放外部浏览器原生宿主句柄（Windows 覆盖安装防 EBUSY），再等 Rust 宿主跑完在跑轮次并退出
     beforeInstall: async () => {
       await externalBrowser.stop().catch(() => undefined);
-      await hostManager.stopForUpdate();
+      await hostManager.stop("graceful", UPDATE_WAIT_MS);
     },
+    onProgress: () => { lifeline.refresh(); },
     onStateChange: () => { stealthScheduler?.reportUpdaterStateChange(); },
     onAutoDownloadChange: (enabled) => { stealthScheduler?.setAutoUpdateEnabled(enabled); },
   });
@@ -251,7 +337,7 @@ if (!gotTheLock) {
     log: (level, message) => appendMainProcessLog(level, message),
   });
 
-  // 托盘与系统信号的退出同菜单的「退出」一样交给 before-quit，由那里收起托盘、断开宿主；不先设 isQuitting，否则那里直接放行
+  // 托盘的退出同菜单的「退出」一样交给 before-quit
   trayManager = new TrayManager({
     getMainWindow: () => windowManager.getMainWindow(),
     onQuit: () => { app.quit(); },
@@ -260,7 +346,7 @@ if (!gotTheLock) {
   // 监听第二个实例启动事件（Windows / Linux 下常用于唤醒主窗口与接收 Deep Link）
   app.on("second-instance", (_event, argv) => {
     handleUserWakeDuringStealthQuit();
-    if (!stealthInstallInFlight) {
+    if (!stealthInstallInFlight && !quitFlow.reopened()) {
       windowManager.showMainWindow();
     }
 
@@ -277,7 +363,7 @@ if (!gotTheLock) {
     handleUserWakeDuringStealthQuit();
     // 冷启动时本事件会早于 whenReady 触发，此刻创建窗口会崩溃；
     // 链接由 ProtocolManager 积压，窗口就绪后前端会主动拉取。
-    if (app.isReady() && !stealthInstallInFlight) {
+    if (app.isReady() && !stealthInstallInFlight && !quitFlow.reopened()) {
       windowManager.showMainWindow();
     }
     protocolManager.handleDeepLink(url);
@@ -355,7 +441,7 @@ if (!gotTheLock) {
         }),
       },
     );
-    registerHostIpc(hostManager, () => windowManager.getMainWindow());
+    registerHostIpc(hostManager, lifeline, () => windowManager.getMainWindow());
 
     // 要在窗口加载前写好：界面一启动就按它判断是否升级用户；偏好文件写不了不影响启动，界面按全新安装处理。
     try {
@@ -378,22 +464,21 @@ if (!gotTheLock) {
     // 创建主窗口
     windowManager.createMainWindow();
 
-    // 托盘与激活入口先于宿主启动注册：即使宿主拉起异常（如 Windows 安全软件拦截 spawn UNKNOWN），用户仍能通过托盘或 Dock 操控与退出
+    // 托盘与激活入口先于引擎启动注册：引擎起不来时用户仍能通过托盘或 Dock 操控与退出
     trayManager.createTray();
 
     // macOS 点击 Dock 图标或重新激活时唤起主窗口
     app.on("activate", () => {
       handleUserWakeDuringStealthQuit();
-      if (!stealthInstallInFlight) {
+      if (!stealthInstallInFlight && !quitFlow.reopened()) {
         windowManager.showMainWindow();
       }
     });
 
-    try {
-      hostManager.start();
-    } catch (error) {
-      console.error("[Main] hostManager.start failed:", error);
-    }
+    // 系统在关机或注销：不问，尽快退出
+    powerMonitor.on("shutdown", () => { quitFlow.quit(); });
+
+    hostManager.start();
   });
 
   // 窗口全部关闭时的处理：保留托盘常驻，由托盘或显式退出控制生命周期
@@ -404,15 +489,15 @@ if (!gotTheLock) {
     }
   });
 
-  // 响应 POSIX 退出信号
-  const handleSignalQuit = () => { app.quit(); };
+  // 退出信号（开发时的 Ctrl+C、系统结束进程）：没有人在跟前答，不问
+  const handleSignalQuit = () => { quitFlow.quit(); };
   process.on("SIGINT", handleSignalQuit);
   process.on("SIGTERM", handleSignalQuit);
 
-  // 退出时收起托盘、断开宿主。宿主是后台服务，留在后台（用户的终端、在跑的对话都在宿主里）。装更新触发的退出在这之前已经停掉了
-  // 宿主（updaterManager 的 beforeInstall）；这里不得 preventDefault，否则会打断 macOS Squirrel.Mac (ShipIt) / Windows NSIS 的
-  // quitAndInstall 安装序列
-  app.on("before-quit", finishQuit);
-  // 窗口都关闭后再断开：主进程一断开，宿主就不再收页面的请求，页面卸载时发出的最后一次文件保存会丢
-  app.on("will-quit", () => { hostManager.disconnect(); });
+  app.on("before-quit", (event) => {
+    // 装更新的退出不能拦，否则会打断 macOS Squirrel.Mac (ShipIt) / Windows NSIS 的 quitAndInstall 安装序列；引擎已经在这之前停好了
+    if (updaterManager.isQuittingForUpdate()) quitFlow.allow();
+    quitFlow.beforeQuit(event);
+  });
+  app.on("will-quit", (event) => { quitFlow.willQuit(event); });
 }

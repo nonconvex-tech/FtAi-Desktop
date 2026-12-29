@@ -78,6 +78,8 @@ pub enum LinkStatus {
     Errored,
     /// 同一 server_id 的另一个实例拿着连接，这里等它让出来。
     Replaced,
+    /// 凭据这次存不下来（`ftai_plugin_credentials_keyring::store`），开着也不连。
+    Paused,
 }
 
 /// 长连接要宿主一侧做的事。

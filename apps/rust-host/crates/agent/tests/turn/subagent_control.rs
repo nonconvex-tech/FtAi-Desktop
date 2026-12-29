@@ -116,6 +116,7 @@ async fn spawn_child(app: &App, parent_id: &str, label: &str, task_prompt: &str)
         capabilities: Capabilities::ALL,
         first_party: true,
         app: None,
+        process: 1,
     };
     let mut stream = api.start_activation(
         &caller,

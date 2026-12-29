@@ -4,6 +4,7 @@ import type { Session } from '@/types'
 import { composerSessionOf } from '@/lib/composer-session'
 import { useChatFeatures } from './context'
 import { RemoteUnsupported } from './RemoteUnsupported'
+import { SlotErrorBoundary } from '../SlotErrorBoundary'
 
 /**
  * 插件挂在输入工具条上的控件，按注册顺序渲染，代际作为 key。
@@ -17,7 +18,7 @@ export function FeatureComposerToolbar({ session, unsupported }: { session: Pick
   const controls = snapshot.registrations.flatMap(({ feature, serial }) => {
     const component = feature.composer?.toolbar
     return component
-      ? [createElement(component, { key: serial, session: target })]
+      ? [<SlotErrorBoundary key={serial} feature={feature} slot="composerToolbar">{createElement(component, { session: target })}</SlotErrorBoundary>]
       : []
   })
   if (!controls.length) return null
@@ -38,11 +39,9 @@ export function FeatureChatOverlay({
       {snapshot.registrations.flatMap(({ feature, serial }) =>
         feature.chatOverlay
           ? [
-              createElement(feature.chatOverlay, {
-                key: serial,
-                sessionId,
-                blocked,
-              }),
+              <SlotErrorBoundary key={serial} feature={feature} slot="chatOverlay">
+                {createElement(feature.chatOverlay, { sessionId, blocked })}
+              </SlotErrorBoundary>,
             ]
           : [],
       )}

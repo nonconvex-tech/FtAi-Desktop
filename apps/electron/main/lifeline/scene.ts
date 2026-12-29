@@ -1,0 +1,51 @@
+/** 生命线页什么时候出来、显示哪一种：只看状况，不碰窗口（窗口见 lifeline.ts）。 */
+import type { LifelineScene } from "@shared/ipc/lifeline";
+import type { HostStatus } from "../host/host-manager";
+
+/** 工作区页面的状况。 */
+export type PageStatus = { kind: "loading" } | { kind: "running" } | { kind: "failed"; detail: string } | { kind: "crashed" };
+
+export interface LifelineSituation {
+  host: HostStatus;
+  page: PageStatus;
+  /** 等得太久了。 */
+  slow: boolean;
+  unresponsive: boolean;
+  /** 用户打开了「更新与诊断」。 */
+  tools: boolean;
+  /** 用户看过安全模式的说明了。 */
+  safeModeSeen: boolean;
+}
+
+/** 另一份安装怎么称呼：应用包或安装目录，不带里面那个可执行文件的位置；命令行的就是它自己。 */
+export function installationOf(executable: string, version: string | null): string {
+  const location = executable.replace(/[\\/](Contents[\\/]Resources|resources)[\\/]binaries[\\/][^\\/]+$/, "");
+  return version === null ? location : `${location} (${version})`;
+}
+
+/** 该显示哪一种；不用显示时为 null。 */
+export function sceneOf({ host, page, slow, unresponsive, tools, safeModeSeen }: LifelineSituation): LifelineScene | null {
+  switch (host.kind) {
+    case "waiting":
+    case "outdated":
+      return { kind: host.kind };
+    case "busy":
+      return { kind: "busy", detail: host.detail };
+    case "occupied":
+      return { kind: "occupied", installation: installationOf(host.executable, host.version) };
+    case "failed":
+      return { kind: "engineFailed", detail: host.detail };
+    default:
+  }
+  // 用户自己打开的那一页不被下面这些顶掉：每一页下面都有更新与诊断，这里只差说明
+  if (tools) return { kind: "tools" };
+  if (page.kind === "crashed") return { kind: "pageCrashed" };
+  // 界面还没起来过的，是启动没成功又在重试，照「正在启动」说
+  if (host.kind === "restarting" && page.kind !== "loading" && slow) return { kind: "restarting", detail: host.detail };
+  if (host.kind === "ready") {
+    if (page.kind === "failed") return { kind: "pageFailed", detail: page.detail };
+    if (host.safeMode && !safeModeSeen) return { kind: "safeMode", disabled: host.safeMode };
+    if (page.kind === "running") return unresponsive ? { kind: "unresponsive" } : null;
+  }
+  return slow ? { kind: "starting" } : null;
+}

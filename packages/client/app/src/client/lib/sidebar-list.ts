@@ -5,7 +5,7 @@
  * （{@link closedAncestors}）都从这份结构得出。纯函数，不读 store，也不依赖 React。
  */
 
-import type { FeatureSessionGroup, FeatureSessionGroups } from '@ftai/plugin-sdk/features'
+import type { FeatureDefinition, FeatureSessionGroup, FeatureSessionGroups } from '@ftai/plugin-sdk/features'
 import type { Project, Session } from '@/types'
 import { onRemoteDevice } from './session-location'
 import { orderPinnedItems, orderPinnedSessions, pinnedProjectKey, pinnedSessionKey, type PinnedItemKey } from './sidebar-order'
@@ -40,12 +40,13 @@ export const INITIAL_EXPANSION: SidebarExpansion = { limits: {}, allProjects: fa
 /** 一个给会话分组的功能；`serial` 是它的注册序号，用来区分不同功能里同名的组。 */
 export interface SessionGroupSource {
   serial: number
+  feature: Pick<FeatureDefinition, 'id' | 'name'>
   groups: FeatureSessionGroups
 }
 export function sessionGroupSources(
-  registrations: readonly { serial: number; feature: { sessionGroups?: FeatureSessionGroups } }[]
+  registrations: readonly { serial: number; feature: Pick<FeatureDefinition, 'id' | 'name' | 'sessionGroups'> }[]
 ): SessionGroupSource[] {
-  return registrations.flatMap(({ serial, feature }) => (feature.sessionGroups ? [{ serial, groups: feature.sessionGroups }] : []))
+  return registrations.flatMap(({ serial, feature }) => (feature.sessionGroups ? [{ serial, feature, groups: feature.sessionGroups }] : []))
 }
 
 export interface SessionEntry {

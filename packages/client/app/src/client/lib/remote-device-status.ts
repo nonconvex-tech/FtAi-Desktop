@@ -45,6 +45,7 @@ const DEVICE_ERRORS: Record<string, DeviceErrorRule> = {
   'unsupported-version': stop('unsupportedVersion', 'upgrade'),
   'host-unsupported': stop('hostUnsupported', 'upgrade'),
   'signed-out': stop('signedOut', 'signIn'),
+  'credentials-not-saved': stop('credentialsNotSaved', 'retry'),
   // 这台电脑的宿主上没有控制端的方法：远程控制被停用了，或这个账号不能用
   unknown_method: stop('unavailable', 'retry'),
 }

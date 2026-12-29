@@ -12,6 +12,7 @@ node_modules
 .pnpm-store
 dist
 dist-electron
+dist-ui
 dist-package
 dist-cli
 binaries

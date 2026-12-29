@@ -11,6 +11,7 @@ export const CONNECTION_TONE = {
   connected: 'success',
   errored: 'danger',
   replaced: 'warning',
+  paused: 'warning',
 } satisfies Record<RemoteControlConnection, StatusTone>
 
 /**

@@ -1,6 +1,6 @@
 /**
- * TS 插件进程的入口（docs/architecture.md「TS 插件进程」）：由 Rust 宿主用应用自带的 Electron 以 Node 方式拉起，
- * stdin/stdout 是插件协议（connection.ts），插件的日志改走 stderr。
+ * TS 插件进程的运行时（docs/architecture.md「TS 插件进程」）：由 main.ts 在连上宿主之后载入，经那条连接（host-link.ts）跑插件协议
+ * （connection.ts），插件的日志走 stderr。
  *
  * 进程里用上游的 cordis 管理插件的作用域、effect 与服务，插件照 0.12 的写法写（`@ftai/plugin-sdk/host`，实现在
  * `@ftai/plugin-host-api`）。插件对 cordis 与插件接口的引用一律解析到本进程的那一份（见下面的解析钩子）。跨进程的部分：
@@ -27,7 +27,6 @@ import { existsSync, readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { dirname, join } from 'node:path'
 import { inspect } from 'node:util'
-import { Readable } from 'node:stream'
 import { pathToFileURL } from 'node:url'
 import { Context, Service, type Fiber } from 'cordis'
 import {
@@ -72,10 +71,11 @@ import type { ToolExecution as WireExecution, ToolSettled } from '@ftai/plugin-h
 import { portingOf } from '@ftai/plugin-host-api/porting'
 import { INTERNAL_HOST_POINTS, INTERNAL_HOST_SERVICES, type InternalHostPoints, type InternalHostServices } from '@ftai/plugin-sdk-internal/host'
 import { AgentRuntime, agentsService } from './agents.js'
-import { AppReadiness, takeAppEntry } from './app-entry.js'
+import { AppReadiness, openAppEntry, takeStdin } from './app-entry.js'
 import { Connection, ProtocolError } from './connection.js'
 import { fsIntentListener, isFsIntentPoint } from './files.js'
 import { attachmentsService, fileSystemService, knownTarget, llmService } from './host-services.js'
+import { hostLink } from './host-link.js'
 import { compactionService, goalsService, scheduleService, workspaceRegistryService } from './platform-services.js'
 import { answerOf, commandsService, skillsService, userQuestionsService, webService } from './capability-services.js'
 import { presetOf } from './preset-scope.js'
@@ -85,7 +85,7 @@ import { sessionPersistenceService } from './session-history.js'
 import { sessionProjectionCacheService } from './session-projection-cache.js'
 import { CREDENTIAL_EVENTS, CredentialUpdates, credentialsService } from './credentials.js'
 import { jobsService } from './jobs.js'
-import { localInstallService, takeHostGivenEnv } from './local-install.js'
+import { hostEnvironment, localInstallService } from './local-install.js'
 import { downstream, freezeDeep, Iterations } from './llm-stream.js'
 import { OWN_EVENTS, PluginEvents } from './plugin-events.js'
 import { approvalService, sandboxPolicyService, sandboxService, shellService } from './permission-services.js'
@@ -141,25 +141,19 @@ const SERVICES = { ...HOST_SERVICES, ...INTERNAL_HOST_SERVICES }
 type Points = HostPoints & InternalHostPoints
 type Services = HostServices & InternalHostServices
 
-// stdin 与 stdout 只给协议用。全部插件共用这个进程，一个插件读 `process.stdin` 或写 `process.stdout`（0.12 的入口常这么写）
-// 就会拆散协议、连累别的插件：协议留着原来的流，插件看到的 stdin 是空的，stdout 走 stderr。外部应用的入口接了 stdio 时
-// （`FTAI_APP_STDIN`、`FTAI_APP_STDOUT`，见 app-entry.ts）stdin、stdout 是那两条连接。console 的方法一律走 stderr，日志不混进应用的协议
-const protocolInput = process.stdin
-const protocolOutput = process.stdout
-const appEntry = takeAppEntry(process.env)
-// 宿主只给这个进程设的 `FTAI_CLI`、`FTAI_WEB_PORT` 也摘掉，剩下的 `FTAI_*` 是后台服务的启动环境（`ctx.localInstall.cli.env`，见 local-install.ts）
-const hostGiven = takeHostGivenEnv(process.env)
-Object.defineProperty(process, 'stdin', { configurable: true, value: appEntry.stdin ?? Readable.from([]) })
+const { channel, welcome } = hostLink()
+// 这个进程自己没有 stdin，stdout 与 stderr 都是日志。外部应用的入口接了 stdio 时（app-entry.ts）插件看到的 stdin、stdout 是那两条
+// 连接；console 的方法一律走 stderr，日志不混进应用的协议
+const appEntry = openAppEntry(welcome.app)
+takeStdin(appEntry.stdin)
 Object.defineProperty(process, 'stdout', { configurable: true, value: appEntry.stdout ?? process.stderr })
 globalThis.console = new Console(process.stderr, process.stderr)
 // 插件没接住的拒绝（如没 await 的 `agent.followup()`）与回调里同步抛出、没人接住的异常（计时器、事件回调）只算它自己的错：
 // 记进日志，不带倒同一进程里的其他插件，也不让它们的注册随进程重启一起撤销（Q4）
 process.on('unhandledRejection', (reason) => { console.error('[plugin-runtime] unhandled rejection:', reason) })
 process.on('uncaughtException', (error) => { console.error('[plugin-runtime] uncaught exception:', error) })
-// 宿主不在了时写协议会 EPIPE：收尾时还有注册要撤销，不能让它变成未捕获的异常打断收尾
-protocolOutput.on('error', () => {})
 
-const connection = new Connection(protocolInput, protocolOutput)
+const connection = new Connection(channel)
 let nextRegistration = 1
 
 function fail(error: unknown): void {
@@ -785,7 +779,10 @@ connection.onNotify('app.ready', () => { appReadiness.commit() })
 
 const pluginEvents = new PluginEvents()
 const credentialUpdates = new CredentialUpdates(host, pluginEvents, () => provided.has('credentials'))
-const subprocesses = new SubprocessRuntime()
+const subprocesses = new SubprocessRuntime({
+  started: (pid) => { connection.notify('subprocess.started', { pid }) },
+  ended: (pid) => { connection.notify('subprocess.ended', { pid }) },
+})
 subprocesses.installExitHook()
 root.plugin(subprocesses.service)
 
@@ -810,7 +807,7 @@ root.plugin(storageDomain)
 root.plugin(storage)
 root.plugin(localInstallService(
   { pluginOf, dataDirOf: pluginDataDir, cacheDirOf: pluginCacheDir },
-  hostGiven.cli === undefined ? undefined : Object.freeze({ path: hostGiven.cli, env: hostGiven.cliEnv }),
+  welcome.cli === null ? undefined : Object.freeze({ path: welcome.cli, env: hostEnvironment(process.env) }),
 ))
 
 function settingsPlan(entry: LoadedPlugin): SettingsPlan {
@@ -827,12 +824,11 @@ const settings = new PluginSettings({
 })
 root.plugin(settings.service)
 
-// 插件的 HTTP：宿主给了对外端口才有（`FTAI_WEB_PORT`，宿主协议的端口）。路由在插件进程里分派，宿主把那个端口上宿主协议之外的
-// 路径转过来，开始监听后把内部端口与暗号报给宿主
-const webPort = Number(hostGiven.webPort)
-if (Number.isInteger(webPort) && webPort > 0) {
+// 插件的 HTTP：宿主给了对外端口（宿主协议的端口）才有。路由在插件进程里分派，宿主把那个端口上宿主协议之外的路径转过来，开始监听后
+// 把内部端口与暗号报给宿主
+if (welcome.webPort !== null) {
   const web = new WebRuntime({
-    port: webPort,
+    port: welcome.webPort,
     listening: (port, secret) => { connection.notify('web.listening', { port, secret }) },
     requireRoutes: (ctx, what) => { requireCapability(ctx, 'web.routes', what) },
   })
@@ -1251,5 +1247,6 @@ function windDown(): Promise<void> {
 
 connection.onRequest('exit', () => windDown())
 
-// stdin 结束说明宿主已经不在了（崩溃或被强杀）：没有人会来结束这个进程，收完尾自己退出，不留孤儿
-protocolInput.once('end', () => { void windDown().finally(() => { process.exit(0) }) })
+// 连接断了说明宿主已经不在（崩溃或被强杀）：收完尾自己退出，不等主进程来结束
+channel.onClose(() => { void windDown().finally(() => { process.exit(0) }) })
+connection.start()

@@ -1,9 +1,9 @@
 //! 凭据服务 `credentials`：插件与配置里只写凭据的引用（环境变量名）或记录的地址，值由提供方保管。
 //! 接口与 0.12 的 `CredentialProvider` 一致，提供方有两个，对应组合包原来的两行：
 //!
-//! - `credentials-keyring`（[`keyring`]）：打包版。值在系统钥匙串里，条目地址照 0.12 的 TS 插件，新旧版本读写同一条目。
-//!   读写经宿主可执行文件提供的服务 [`HOST_KEYRING`]：macOS 的钥匙串条目只信任创建它的应用，由应用主程序运行的钥匙串小助手
-//!   代办；Windows 上宿主自己读写凭据管理器（docs/architecture.md「进程模型」）。
+//! - `credentials-keyring`（[`keyring`]）：打包版。经宿主可执行文件提供的服务 [`HOST_KEYRING`] 读写：macOS 上由桌面端主进程加密成
+//!   数据目录下的一个文件，旧版本写在钥匙串里的条目搬过来（[`migrate`]）；Windows 上宿主自己读写凭据管理器，条目地址照 0.12
+//!   （docs/architecture.md「凭据」）。存放处用不了时改用只在内存里的（[`store`]）。
 //! - `credentials-file`（[`file`]）：开发版与走查（`FTAI_DEV_FILE_CREDENTIALS=1`）。值在 `$FTAI_HOST_HOME/.credentials.yaml`，
 //!   格式与 0.12 的 credentials-local 相同，写入与 0.12 宿主经同一把文件锁互斥。
 //!
@@ -15,6 +15,9 @@
 
 pub mod file;
 pub mod keyring;
+pub mod migrate;
+mod remote;
+pub mod store;
 mod types;
 
 use std::sync::Arc;
@@ -30,8 +33,11 @@ pub use types::{
 /// 凭据服务。名字沿用 0.12 的 `ctx.credentials`。
 pub const CREDENTIALS: ServiceKey<dyn CredentialProvider> = ServiceKey::new("credentials");
 
-/// 系统钥匙串（只有取、写、删三个原子操作）。由宿主可执行文件提供；测试里换成内存替身。
+/// 凭据的存放处。由宿主可执行文件提供；测试里换成内存替身。
 pub const HOST_KEYRING: ServiceKey<dyn keyring::HostKeyring> = ServiceKey::new("hostKeyring");
+
+/// 旧版本写在 macOS 钥匙串里的条目。由宿主可执行文件提供，其他平台上没有。
+pub const LEGACY_KEYRING: ServiceKey<dyn migrate::LegacyKeyring> = ServiceKey::new("legacyKeyring");
 
 /// TS 插件凭据空间所在的存储：与 [`CREDENTIALS`] 同一种后端，另一份存储（开发版是另一个文件，打包版是钥匙串里另一个
 /// service 与另一份索引）。FtAi 自己与 0.12 只读写 [`CREDENTIALS`] 那一份，插件的条目放在这里就永远碰不到它们，装回 0.12 也
@@ -183,3 +189,4 @@ async fn notify_record(ctx: &Context, space: Space, key: &CredentialKey) {
 
 pub use file::plugin as file_plugin;
 pub use keyring::plugin as keyring_plugin;
+pub use store::{CREDENTIAL_STORE, CredentialStore, StoreRestored, StoreState};

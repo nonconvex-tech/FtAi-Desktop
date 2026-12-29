@@ -82,7 +82,7 @@ fn tarball_path(package: &str) -> anyhow::Result<PathBuf> {
 
 /// 跑这个命令，返回退出码：成功 0，宿主报错或连不上 1。
 pub async fn plugin(text: Text, args: PluginArgs) -> anyhow::Result<ExitCode> {
-    let (_, client) = super::connect().await?;
+    let (_, client) = super::connect(text).await?;
     let profile = &args.profile;
     let called = match &args.action {
         Action::Add(package) if looks_like_tarball(package) => {

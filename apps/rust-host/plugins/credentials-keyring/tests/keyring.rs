@@ -11,12 +11,14 @@ use ftai_plugin_credentials_keyring::keyring::{
     Config, HostKeyring, KeyringEntry, KeyringProvider, LegacyRecordScope, PLUGIN_SPACE_SUFFIX,
     decode_legacy_account, default_service,
 };
+use ftai_plugin_credentials_keyring::store::Protected;
 use ftai_plugin_credentials_keyring::{
     CREDENTIALS, CredentialInfo, CredentialKey, CredentialProvider, CredentialRecord,
-    CredentialRecordEntry, CredentialRecordInfo, CredentialRef, Environment, HOST_KEYRING,
-    PLUGIN_CREDENTIALS, PluginSpaceUpdated, RecordKind, RecordUpdated, ReferenceUpdated,
-    ResolvedCredential,
+    CredentialRecordEntry, CredentialRecordInfo, CredentialRef, CredentialStore, Environment,
+    HOST_KEYRING, PLUGIN_CREDENTIALS, PluginSpaceUpdated, RecordKind, RecordUpdated,
+    ReferenceUpdated, ResolvedCredential,
 };
+use futures::FutureExt;
 use futures::future::BoxFuture;
 use parking_lot::Mutex;
 use serde_json::json;
@@ -105,13 +107,22 @@ impl Fixture {
         Arc::new(move |name| env.lock().get(name).cloned())
     }
 
-    fn provider(&self, config: Config) -> anyhow::Result<KeyringProvider> {
-        KeyringProvider::new(
-            self.app.context().clone(),
+    fn store(&self) -> Arc<CredentialStore> {
+        let ctx = self.app.context().clone();
+        let store = CredentialStore::new(
+            ctx,
             self.keyring.clone(),
-            config,
-            self.environment(),
-        )
+            None,
+            SERVICE,
+            Protected::default(),
+        );
+        store.start().now_or_never().expect("nothing to wait for");
+        store
+    }
+
+    fn provider(&self, config: Config) -> anyhow::Result<KeyringProvider> {
+        let ctx = self.app.context().clone();
+        KeyringProvider::new(ctx, self.store(), config, self.environment())
     }
 
     fn index(&self) -> String {
@@ -586,11 +597,10 @@ async fn the_plugin_space_is_a_separate_service_and_index() {
         });
     let space = KeyringProvider::plugin_space(
         fixture.app.context().clone(),
-        fixture.keyring.clone(),
+        fixture.store(),
         fixture.home.path(),
-        Some(SERVICE.into()),
-    )
-    .unwrap();
+        format!("{SERVICE}{PLUGIN_SPACE_SUFFIX}"),
+    );
     let key = CredentialKey::new("pabc", "r41").unwrap();
     space
         .modify_record(&key, replace_with(Some(api_key("v"))))

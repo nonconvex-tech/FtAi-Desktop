@@ -39,7 +39,7 @@ const bridge: ElectronBridge = {
 contextBridge.exposeInMainWorld("electronAPI", bridge);
 
 /**
- * 页面启动壳（packages/client/shell）的桌面接口：启动失败时交给主进程显示故障页（见 apps/electron/main/host/web-app.ts）。
+ * 页面启动壳（packages/client/shell）的桌面接口：把启动结果告诉主进程，由它决定要不要显示生命线页（main/lifeline/lifeline.ts）。
  * 只在主窗口顶层的网页应用页面上暴露，主进程另行校验来源。
  */
 if (location.protocol === "ftai-app:" && location.hostname === "app" && process.isMainFrame) {
@@ -49,6 +49,8 @@ if (location.protocol === "ftai-app:" && location.hostname === "app" && process.
     return result.data;
   };
   contextBridge.exposeInMainWorld("desktopBoot", {
+    ready: () => invokeHost(hostIpc.booted.channel),
     failed: (message: string) => invokeHost(hostIpc.bootFailed.channel, message),
+    degraded: (message: string) => invokeHost(hostIpc.bootDegraded.channel, message),
   });
 }

@@ -159,6 +159,8 @@ fn read_shell(shell: &str, home: &std::ffi::OsStr) -> Result<BTreeMap<String, St
         .spawn()
         .map_err(|error| error.to_string())?;
     let pid = child.id() as libc::pid_t;
+    // rc 文件可能起了后台进程，它们留在这一组里
+    let tracked = ftai_process_guard::track(child.id(), ftai_process_guard::Scope::Group);
     let mut stdout = child.stdout.take().expect("piped stdout");
     let (done, result) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -175,6 +177,7 @@ fn read_shell(shell: &str, home: &std::ffi::OsStr) -> Result<BTreeMap<String, St
                         let _ = done.send(Ok(output));
                         let _ = std::io::copy(&mut stdout, &mut std::io::sink());
                         let _ = child.wait();
+                        drop(tracked);
                         return;
                     }
                 }
@@ -189,6 +192,7 @@ fn read_shell(shell: &str, home: &std::ffi::OsStr) -> Result<BTreeMap<String, St
             }),
             Err(error) => Err(error.to_string()),
         };
+        drop(tracked);
         let _ = done.send(outcome);
     });
     match result.recv_timeout(TIMEOUT) {
@@ -270,7 +274,7 @@ mod tests {
                 ("PWD", "/Users/u"),
                 ("SHLVL", "2"),
                 ("FTAI_DEV_FILE_CREDENTIALS", "1"),
-                ("ELECTRON_RUN_AS_NODE", "1"),
+                ("ELECTRON_ENABLE_LOGGING", "1"),
                 ("DSH_AGENTS_HOME", "/x"),
                 ("ZSH_TMUX_AUTOSTART", "false"),
             ]

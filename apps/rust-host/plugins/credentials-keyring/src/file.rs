@@ -63,6 +63,7 @@ pub fn plugin() -> PluginSpec {
         |ctx: Context, config: Config| async move {
             let plugins = FileProvider::plugin_space(ctx.clone(), &config.home);
             let provider = FileProvider::new(ctx.clone(), config, process_environment());
+            crate::remote::register(&ctx, None)?;
             ctx.provide(
                 CREDENTIALS,
                 Arc::new(provider) as Arc<dyn CredentialProvider>,

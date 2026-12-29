@@ -1080,6 +1080,7 @@ dependencies = [
  "ftai-ext",
  "ftai-framework",
  "ftai-llm",
+ "ftai-process-guard",
  "ftai-profile",
  "ftai-remote",
  "ftai-session",
@@ -1136,6 +1137,7 @@ dependencies = [
  "base64 0.22.1",
  "clap",
  "crossterm",
+ "ftai-atomic-write",
  "futures",
  "libc",
  "parking_lot",
@@ -1145,6 +1147,7 @@ dependencies = [
  "tokio-tungstenite",
  "tui-big-text",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1221,6 +1224,7 @@ dependencies = [
  "ftai-plugin-web-search",
  "ftai-plugin-workspace",
  "ftai-plugin-workspace-changes",
+ "ftai-process-guard",
  "ftai-remote",
  "futures",
  "getrandom 0.3.4",
@@ -1231,6 +1235,7 @@ dependencies = [
  "libc",
  "parking_lot",
  "reqwest 0.12.28",
+ "security-framework",
  "sentry",
  "serde",
  "serde_json",
@@ -1415,7 +1420,9 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "ftai-atomic-write",
+ "ftai-ext",
  "ftai-framework",
+ "ftai-remote",
  "futures",
  "parking_lot",
  "serde",
@@ -1425,6 +1432,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+ "ts-rs",
 ]
 
 [[package]]
@@ -1578,6 +1586,7 @@ dependencies = [
  "ftai-plugin-packages",
  "ftai-plugin-packs",
  "ftai-plugin-storage-usage",
+ "ftai-process-guard",
  "ftai-profile",
  "ftai-remote",
  "futures",
@@ -1656,6 +1665,7 @@ dependencies = [
  "ftai-llm",
  "ftai-plugin-credentials-keyring",
  "ftai-plugin-network",
+ "ftai-process-guard",
  "ftai-remote",
  "ftai-session",
  "futures",
@@ -2011,6 +2021,7 @@ dependencies = [
  "ftai-ext",
  "ftai-framework",
  "ftai-plugin-workspace",
+ "ftai-process-guard",
  "ftai-remote",
  "futures",
  "libc",
@@ -2133,6 +2144,20 @@ dependencies = [
  "tokio",
  "tracing",
  "ts-rs",
+]
+
+[[package]]
+name = "ftai-process-guard"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

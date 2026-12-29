@@ -32,13 +32,13 @@
 use std::collections::HashSet;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures::future::BoxFuture;
 use futures::{FutureExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::process::Command;
 
 use crate::contract::CONTRACT_VERSION;
 use crate::gate::{
@@ -60,55 +60,34 @@ const OUTPUT_TAIL: usize = 2000;
 /// 本地包文件里 package.json 的大小上限：读之前就挡住解出来格外大的。
 const MAX_MANIFEST: u64 = 1024 * 1024;
 
-/// 随应用分发的 pnpm，以 Node 方式运行。
+/// 跑一次随应用分发的 pnpm 并等它退出：参数是工作目录与命令行。进程由谁起、怎么起由宿主给出（桌面端请主进程起一个任务进程），
+/// 环境里不带 node：pnpm 11 默认不跑依赖的安装脚本，不需要它。
+pub type RunPnpm =
+    Arc<dyn Fn(PathBuf, Vec<String>) -> BoxFuture<'static, anyhow::Result<PnpmExit>> + Send + Sync>;
+
+/// pnpm 退出时的样子。
 #[derive(Debug, Clone)]
-pub struct Pnpm {
-    /// 运行 pnpm 的可执行文件：打包后是应用自带的 Electron，开发与测试时可以是 node。
-    pub node: PathBuf,
-    /// pnpm 的入口脚本（`pnpm/bin/pnpm.mjs`）。
-    pub entry: PathBuf,
-    /// node 垫片所在的目录：pnpm 执行安装脚本时从 PATH 找 node，垫片转回 `node`（用户机器上未必装了 Node）。
-    pub shims: PathBuf,
+pub struct PnpmExit {
+    pub code: i32,
+    /// 标准输出与标准错误，按写出的先后。
+    pub output: String,
 }
 
-impl Pnpm {
-    async fn run(&self, cwd: &Path, args: &[&str]) -> anyhow::Result<()> {
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        let path = std::env::join_paths(
-            std::iter::once(self.shims.clone()).chain(std::env::split_paths(&path)),
-        )?;
-        let output = Command::new(&self.node)
-            .arg("--expose-internals")
-            .arg(&self.entry)
-            .args(args)
-            .current_dir(cwd)
-            .env("ELECTRON_RUN_AS_NODE", "1")
-            // 与宿主一样认系统信任库里的证书（crates/tls），Node 默认只认自带的
-            .env("NODE_USE_SYSTEM_CA", "1")
-            .env("FTAI_NODE_EXECUTABLE", &self.node)
-            .env("PATH", path)
-            .stdin(std::process::Stdio::null())
-            .output()
-            .await?;
-        if output.status.success() {
-            return Ok(());
-        }
-        let text =
-            String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
-        let tail: String = {
-            let chars: Vec<char> = text.trim().chars().collect();
-            chars[chars.len().saturating_sub(OUTPUT_TAIL)..]
-                .iter()
-                .collect()
-        };
-        // 完整命令与原始输出记入宿主日志，供排查；返回上层前再按类型归类并去掉内部路径与参数
-        tracing::warn!(
-            status = %output.status,
-            args = ?args,
-            "pnpm command failed:\n{tail}"
-        );
-        anyhow::bail!("pnpm {} failed ({}): {tail}", args.join(" "), output.status)
+async fn run_pnpm(run: &RunPnpm, cwd: &Path, args: &[&str]) -> anyhow::Result<()> {
+    let arguments = args.iter().map(|arg| (*arg).to_owned()).collect();
+    let PnpmExit { code, output } = run(cwd.to_owned(), arguments).await?;
+    if code == 0 {
+        return Ok(());
     }
+    let tail: String = {
+        let chars: Vec<char> = output.trim().chars().collect();
+        chars[chars.len().saturating_sub(OUTPUT_TAIL)..]
+            .iter()
+            .collect()
+    };
+    // 完整命令与原始输出记入宿主日志，供排查；返回上层前再按类型归类并去掉内部路径与参数
+    tracing::warn!(code, args = ?args, "pnpm command failed:\n{tail}");
+    anyhow::bail!("pnpm {} failed (exit code {code}): {tail}", args.join(" "))
 }
 
 /// 安装的失败。
@@ -629,7 +608,7 @@ const MAX_PACKUMENT_BYTES: usize = 8 * 1024 * 1024;
 /// 插件目录与安装策略。
 pub struct Installer {
     dir: PathBuf,
-    pnpm: Pnpm,
+    pnpm: RunPnpm,
     /// 门禁的策略：源、契约版本与组合提供的行。白名单不在其中（安装时现取，见 [`Self::allowlist`]）。源可以在运行中换
     /// （[`Self::set_registry`]），每次操作开始时取一份，操作期间不变。
     policy: parking_lot::RwLock<Policy>,
@@ -644,7 +623,7 @@ impl Installer {
     /// `registry` 是唯一允许的 npm 源（http(s) 地址），`app_rows` 是宿主组合里应用自己的行（[`Policy::app_rows`]）。
     pub fn new(
         dir: PathBuf,
-        pnpm: Pnpm,
+        pnpm: RunPnpm,
         registry: &str,
         allowlist_url: Option<String>,
         app_rows: Vec<String>,
@@ -1246,7 +1225,7 @@ impl Installer {
         if removed.is_ok() {
             self.prune_tarballs().await;
         }
-        // 完整命令与原始输出已在 Pnpm::run 记入宿主日志，返回给调用方前去掉内部参数与路径
+        // 完整命令与原始输出已在 run_pnpm 记入宿主日志，返回给调用方前去掉内部参数与路径
         removed.map_err(|error| anyhow::anyhow!("{}", sanitize_pnpm_output(&format!("{error:#}"))))
     }
 
@@ -1270,7 +1249,7 @@ impl Installer {
             &state,
             "--config.update-notifier=false",
         ]);
-        self.pnpm.run(cwd, &args).await
+        run_pnpm(&self.pnpm, cwd, &args).await
     }
 
     /// 建好目录，写入锁定源的 `.npmrc`（每次覆盖：源随桌面端版本可能变）；没有 package.json 时写一份空的。
@@ -1547,7 +1526,7 @@ fn extract_latest_release(output: &str, name: &str) -> Option<String> {
 /// 对兜底报错去噪：剥离 `pnpm <args> failed (...):` 的内部命令行与目录路径，过滤进度与 `.staging` 噪音行，
 /// 优先保留带 `ERR_` 的核心诊断行。
 fn sanitize_pnpm_output(raw: &str) -> String {
-    // 去掉 `Pnpm::run` 拼接的前缀 `pnpm ... failed (exit status: N): `
+    // 去掉 `run_pnpm` 拼接的前缀 `pnpm ... failed (exit code N): `
     let body = if raw.starts_with("pnpm ")
         && let Some(idx) = raw.find(" failed (")
         && let Some(colon) = raw[idx..].find("): ")
@@ -1679,11 +1658,7 @@ snapshots:
         std::fs::write(dir.path().join(LOCKFILE), LOCKED).unwrap();
         let installer = Installer::new(
             dir.path().to_path_buf(),
-            Pnpm {
-                node: "unused".into(),
-                entry: "unused".into(),
-                shims: "unused".into(),
-            },
+            Arc::new(|_, _| Box::pin(async { anyhow::bail!("unused") })),
             &registry,
             None,
             Vec::new(),

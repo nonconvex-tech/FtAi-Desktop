@@ -170,6 +170,9 @@ pub fn spawn_stdio(
     let (process, stderr) = TokioChildProcess::builder(command)
         .stderr(Stdio::piped())
         .spawn()?;
+    if let Some(pid) = process.id() {
+        ftai_process_guard::adopt(pid);
+    }
     let tail = StderrTail::default();
     if let Some(mut stderr) = stderr {
         let collected = tail.clone();

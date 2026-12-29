@@ -5,44 +5,80 @@
 ```text
 ┌──────────────────────── Electron 主进程（系统能力） ──────────────────────────────┐
 │ 窗口 / 托盘 / 菜单 / 更新 / 深链 / 内置浏览器与 Chrome 扩展宿主 / MCP App 沙箱       │
-│ 通知 / 对话框 / 剪贴板 / 日志与 Sentry / 连接宿主                                │
+│ 通知 / 对话框 / 剪贴板 / 日志与 Sentry / 监督宿主 / 生命线页                       │
 └──────┬─────────────────────────────────────────────────────┬────────────────────┘
-       │ 生命周期（ready、退出、导入时取旧令牌）                 │ preload IPC（packages/shared 契约）
+       │ Broker（起停、就绪、起插件进程、导入时取旧令牌）          │ preload IPC（packages/shared 契约）
 ┌──────▼──────────────────────────────┐     宿主协议      ┌──▼───────────────────────────┐
-│ Rust 宿主（后台服务）                  │◄────────────────►│ 渲染进程                       │
+│ Rust 宿主（跟随桌面端，或后台服务）      │◄────────────────►│ 渲染进程                       │
 │ 插件框架                               │                  │ React 应用                     │
 │ Agent 核心（Loop、会话、模型、工具）      │                  │ + 插槽注册表                    │
 │ 核心一方插件（静态编入）                 │                  │ + 界面插件加载器（自写）          │
 └──────▲──────────────────────────────┘                  │ + 各插件的界面一半（React）       │
-       │ 插件协议（IPC）                                     └───────────────────────────────┘
+       │ 插件协议（本机 WebSocket）                            └───────────────────────────────┘
 ┌──────┴──────────────────────────────┐
-│ TS 插件进程（Electron 的 Node 模式）    │
-│ 非核心一方插件 + 第三方插件               │
+│ TS 插件进程（主进程起的 utilityProcess） │
+│ 非核心一方插件 │ 用户装的插件 │ 外部应用    │
 └─────────────────────────────────────┘
 ```
 
-本文档介绍 **FtAi-开源金融终端**（FtAi Desktop）的整体架构。主进程与渲染进程的边界位于 `apps/electron/` 与 `packages/shared/` 的 IPC 契约；桌面端后端由 Rust 宿主（`apps/rust-host`）承担，按需拉起 TS 插件进程运行非核心一方插件与第三方插件。
+本文档介绍 **FtAi-开源金融终端**（FtAi Desktop）的整体架构。主进程与渲染进程的边界位于 `apps/electron/` 与 `packages/shared/` 的 IPC 契约；桌面端后端由 Rust 宿主（`apps/rust-host`）承担，非核心一方插件与用户装的插件各在一个 TS 插件进程里运行。
 
 ## 进程模型
 
 ### Rust 宿主
 
-- 每个数据目录一个、在后台常驻的服务（`crates/host/src/daemon.rs`）：数据目录下的 `daemon/` 里有持有者独占的锁与只给当前用户的登记（pid、端口与令牌、版本，以及起它的可执行文件的路径与文件身份）。客户端（桌面端主进程 `apps/electron/main/host/rust-host-connection.ts`）一律拉起宿主可执行文件、读它转来的一行消息。可执行文件起一个脱离客户端的 `--serve` 进程（Unix 上 `setsid`；Windows 上带无窗口的控制台，宿主再起的控制台程序不弹窗口），后者拿到锁就自己当宿主，否则按「有效的宿主不会被隐式替换」处理在跑的那个（见下文「谁来当宿主」）；登记在、健康检查却连续 10 秒不通过（卡死）时强行结束它（Unix 上 `SIGKILL`，Windows 上 `TerminateProcess`），自己接替，`--stop` 同样处理，没登记的（`--standalone`、还在启动或正在退出的）不动。`--find` 只看不动：有宿主就交出它（`ready` 或 `occupied`），没有时答 `not-running`，不拉起（`ftai status` 用）。退出桌面端只断开，宿主留在后台；宿主不在了（崩溃、被强杀）时桌面端展示故障并按退避重连，重连会拉起新的宿主。测试以 `--standalone` 起，宿主跟着拉起它的进程、不登记。
-  - **谁来当宿主**：宿主有效是指起它的可执行文件在磁盘上仍是同一个文件；文件被换掉或删掉（原地升级、重新编译、应用被替换或删除）即过期。拉起方看到的四种情况：没有宿主时自己当；有效且是同一可执行文件起的，连上它（`ready`）；过期时请它退出并接替；有效却是另一份安装起的，不动它，返回 `occupied`。要换人只能明确操作：`--stop`，或客户端在用户确认后带 `--takeover` 拉起。启动环境里的 `FTAI_*` 不算身份，要换设置先停再起（`pnpm dev:electron` 默认先停）。
+- 每个数据目录同一时刻只有一个宿主（`crates/host/src/daemon.rs`）：数据目录下的 `daemon/` 里有持有者独占的锁与只给当前用户的登记（pid、端口与令牌、版本、是不是桌面端起的，以及它的可执行文件的路径与文件身份）。有两种起法，业务代码相同：
+  - **桌面端起的（`--managed`）**：主进程的直接子进程，跟着它启动、退出，主进程侧在 `apps/electron/main/host/`（`engine-process.ts`、`host-manager.ts`）。两者之间是标准输入输出上一行一帧的 JSON（`crates/host/src/broker.rs`，下称 Broker）：宿主打招呼（带约定的版本与应用版本）、报告在等旧服务、被占用、就绪、启动完成；主进程答应或拒绝它继续、请它退出。标准输入一断（主进程崩溃、被强杀）宿主就自己退出。页面的票据只在就绪消息里给，不写进登记。同机的命令行照登记连上它。
+  - **桌面安装包里的 `ftai`**（`crates/cli/src/desktop.rs`）：连应用里的宿主，应用没开就打开它、等它就绪；`stop`、`restart` 请应用退出、重启。桌面安装里的宿主拒绝以后台服务的方式启动。
+  - **后台服务（`--serve`）**：命令行安装包里的 `ftai` 起的，没有桌面端的机器用。客户端拉起宿主可执行文件、读它转来的一行消息；可执行文件起一个脱离客户端的 `--serve` 进程（Unix 上 `setsid`；Windows 上带无窗口的控制台，宿主再起的控制台程序不弹窗口）。登记在、健康检查却连续 10 秒不通过（卡死）时强行结束它，自己接替，`--stop` 同样处理，没登记的（还在启动或正在退出的）不动。`--find` 只看不动：有宿主就交出它（`ready` 或 `occupied`），没有时答 `not-running`，不拉起（`ftai status` 用）。
+  - **监督**：宿主意外退出时主进程按退避重启它，页面自己重连、不重新加载。还没启动完就退出或超时算一次启动失败，连续两次之后用安全模式（`--safe-mode`，`crates/host/src/safe_mode.rs`）：只启用对话、登录与设置所必需的插件，按「启用哪些」列名单，新加的默认停用；只管这一次启动，不改用户的开关。计数存在 userData 的 `engine-starts.json`，正常启动成功、应用换版本或用户选择恢复正常启动后清零。安全模式也起不来时停止自动重试。
+  - **退出**：退出应用时宿主随之退出。有对话在进行时先问用户，等它们完成、立即退出或取消；系统关机与退出信号不问。装更新前最多等 60 秒。
+  - **进程清理（`crates/process-guard`）**：宿主把自己与它起的命令、终端、MCP 服务器、插件子进程按进程组（终端按会话）登记在 `daemon/processes/`，正常退出时结束它们。被强杀留下的由下一个宿主启动时清理，桌面端在宿主异常退出后立即跑一次 `--reap`。编号会复用，所以只结束核对过启动时间与开机标识、确认是自己的组，分不清时不动。Windows 上用随宿主关闭的作业对象，正常退出时留下开着可见窗口的程序（如模型替用户打开的文档）。自行脱离会话的程序（如 tmux）不在范围内。
+  - **谁来当宿主**：宿主有效是指起它的可执行文件在磁盘上仍是同一个文件；文件被换掉或删掉（原地升级、重新编译、应用被替换或删除）即过期。拉起方看到的四种情况：没有宿主时自己当；有效且是同一可执行文件起的，连上它（`ready`）；过期时请它退出并接替；有效却是另一份安装起的，不动它，返回 `occupied`。桌面端不接着用别人起的宿主：同一份安装的后台服务，请它等在跑的轮次结束后退出再自己起。要换人只能明确操作：`--stop`，或客户端在用户确认后带 `--takeover` 拉起。启动环境里的 `FTAI_*` 不算身份，要换设置先停再起（`pnpm dev:electron` 默认先停）。
   - **安装说明与环境**：应用其余部分的位置、版本与构建开关读可执行文件旁的 `ftai-rust-host.json`（`crates/host/src/install.rs`，打包时由 `scripts/package/after-pack.cjs` 写下；命令行安装包的来历是 `cli`，凭据存文件、日志写在数据目录里，见 [linux.md](linux.md)），登录 shell 的环境与 locale 自己读（`shell_env.rs`）。
-  - **日志、凭据与生命周期**：宿主自己写应用日志、报 Sentry（`log.rs`）；打包版钥匙串在 macOS 上由应用主程序以 Node 模式运行的小助手代办（`credentials.rs`、`keyring-helper.cjs`），在 Windows 上由宿主直接读写凭据管理器（`windows_keyring.rs`），不迁移条目。与客户端的生命周期通道在宿主协议同一端口的 `/lifecycle` 上；后台服务在收到退出请求或可执行文件被替换（每 10 秒核对一次）时退出，退出前先等在跑的轮次跑完（最多 60 秒）。请宿主退出走带令牌的 HTTP 请求：`POST /stop` 明确停止（`--stop`、`--takeover`），`POST /shutdown` 仅在宿主自查确已过期时退出（否则 409）。
-  - **分级（`tier.rs`，服务 `ftai_ext::presence`，仅核心插件）**：有生命周期通道连着（桌面端主进程、外部入口；页面与手机远程控制不算），或有人持有 `presence::hold`（命令行宿主开着远程控制、或 `ftai run` 经 `host.attend` 持有）时为 `Attended`；全断开但仍有轮次在跑为 `Draining`；否则为 `Idle`。离开 `Attended` 时定时任务停止投递（恢复时错过的重复任务不补投，过点的一次性任务立即投）、从外部采集数据的功能停止采集（不改用户设置）、远程控制断开、内置终端结束，审批与提问按无界面收尾；进入 `Idle` 后停掉 MCP 服务器。有客户端连上时恢复。`host.status` 返回当前分级与客户端数。
+  - **日志与生命周期**：宿主自己写应用日志、报 Sentry（`log.rs`）。后台服务在收到退出请求或可执行文件被替换（每 10 秒核对一次）时退出，退出前先等在跑的轮次跑完（最多 60 秒）。请宿主退出走带令牌的 HTTP 请求：`POST /stop` 明确停止（`--stop`、`--takeover`），桌面端起的宿主收到后请主进程退出整个应用；`POST /shutdown` 仅在宿主自查确已过期时退出（否则 409，桌面端起的一律 409）。
+  - **分级（`tier.rs`，服务 `ftai_ext::presence`，仅核心插件）**：桌面端起的宿主，或有人持有 `presence::hold`（命令行宿主开着远程控制、或 `ftai run` 与外部入口经 `host.attend` 持有）时为 `Attended`，连着的页面与手机远程控制不算；否则仍有轮次在跑为 `Draining`；否则为 `Idle`。离开 `Attended` 时定时任务停止投递（恢复时错过的重复任务不补投，过点的一次性任务立即投）、从外部采集数据的功能停止采集（不改用户设置）、远程控制断开、内置终端结束，审批与提问按无界面收尾；进入 `Idle` 后停掉 MCP 服务器。重新有人持有时恢复。`host.status` 返回当前分级。
 - 宿主包含三部分：插件框架、Agent 核心、静态编入的核心一方插件。核心插件与 Agent 核心同进程，核心插件里的 `unsafe` 仅限 FFI，导出边界捕获 panic。
 - 原生依赖（PTY、文件监听、沙箱）直接使用 Rust crate，不再经 Node 原生模块。
 - 出网一律认操作系统信任库里的证书：Rust 一侧的客户端都从 `crates/tls` 取，TS 插件进程与 pnpm 带 `NODE_USE_SYSTEM_CA=1`，主进程用 Electron 的 `net.fetch`，不用 Node 的 `fetch`（连本机宿主除外）。只有 Linux 上一份 CA 证书都没有时退回内置的 Mozilla 根证书并记警告；证书没通过时照实报错，不换规则再试。
 
+### 凭据
+
+业务插件只写凭据的引用或记录的地址，值由凭据服务（`plugins/credentials-keyring`）保管。存在哪里按平台分：
+
+| 构建 | 存放处 |
+|---|---|
+| macOS 打包版 | 数据目录下的 `credentials.enc`，由桌面端主进程用 Electron 的 `safeStorage` 整份加密（`apps/electron/main/credentials/`），宿主经 Broker 读写（`crates/host/src/credentials.rs`）。加密密钥在系统钥匙串里，只信任本应用 |
+| Windows 打包版 | 凭据管理器，宿主自己读写（`windows_keyring.rs`） |
+| 开发版、命令行安装包 | 数据目录下的 `.credentials.yaml`，只给当前用户 |
+
+- **先验证，后写入**：系统的加密不校验内容，密钥丢了还会不声不响地新建一把，所以文件自带标识与摘要，以现有文件能不能通过验证为准。主文件不行就用上一次写入之前的副本 `credentials.prev.enc` 恢复；两份都不行时一律不写。删除时副本里的一起删。
+- **存不下来不挡登录**（`store.rs`）：存放处整个用不了时改用只在内存里的凭据，退出就没了，界面上如实说明，远程控制停用，旧版数据这次不导入。插件自己生成、别处的数据靠它的密钥（远程控制的身份、下游发行版声明的 `irreplaceable`）这时读不到也不许新建，免得恢复之后盖掉原来的。用户可以重试，或者不要解不开的那份：旧文件改名留着、不再读回，这次的登录随即存下，之前先说明本机哪些内容会打不开。
+- **旧版本的 macOS 钥匙串条目**（`migrate.rs`）：拿到数据目录之后逐条搬进来，进度记在 `credentials-migration.json`。读不出不当作没有：那一条照旧从钥匙串读，下次再搬。全部搬完、之后又正常启动过一次才删旧条目；丢了无法再生成的那几条一直留着，只读。
+
+### 生命线页
+
+主进程自己的一页（`apps/electron/lifeline/`、`apps/electron/main/lifeline/`），盖在主窗口上，不依赖宿主、插件与应用的界面构建：启动过久、宿主起不来、被占用、安全模式、页面崩溃或没有响应时显示，说明现状与此刻能做的操作。每一页都能检查更新、导出诊断日志，原生菜单里也有这两项。诊断日志是最近三天的运行日志与基本信息，脱敏后存成文件，不自动发送。
+
 ### TS 插件进程
 
-- 由 Rust 宿主拉起，复用应用自带的 Electron 可执行文件以 `ELECTRON_RUN_AS_NODE=1` 运行，不另带 Node。装了 TS 插件（含非核心一方插件）时启动。
+- 主进程替宿主起（Electron 的 `utilityProcess`，`apps/electron/main/host/runtime-processes.ts`；宿主侧 `crates/plugin-host/src/runtime.rs`），不另带 Node。命令行起的后台服务没有桌面端，也就没有 TS 插件。起哪个、带什么环境由宿主经 Broker 请求；主进程只转交输出与退出，插件协议不经过它。
+- **按角色分进程**（`crates/plugin-host/src/worker.rs`）：
+
+  | 角色 | 里面是什么 | 说明 |
+  |---|---|---|
+  | `first-party` | 随应用分发的插件 | 能用标为内部的服务 |
+  | `third-party` | 用户装的插件与开发中的插件 | 有启用着的才起，全部停用后结束；排在一方插件之后激活。插件的 Web 路由在这里。允许加载别人签名的原生模块（macOS 上是单独签名的 `Helper (Plugin)`，见 `scripts/package/mac-sign.cjs`） |
+  | `external-app` | 一个外部应用的插件 | 每个应用一个，见下 |
+  | `package-manager` | 安装插件用的 pnpm | 跑完一条命令就退出，不连宿主 |
+
+- **接入**：宿主为每个进程发一张一次性票据，主进程经进程间消息交给它（不进命令行与环境变量），它拿着票据连宿主协议端口上的 `/runtime`。角色由宿主按票据认定，进程自己报的不算；它调用宿主时报的插件名必须是交给它的那些，否则断开、结束这个进程并按安全问题上报。
+- 各进程的监管状态各有一份：崩溃后的退避、加载失败的列表、拿着的 agent 与会话、留下的工具拦截点。一个进程反复崩溃不影响别的进程里的插件与进行中的会话。消息投影只有用户装的插件能登记，只看它们的进程。
 - 进程内用上游 `cordis`（4.x）管理作用域、effect 与服务，对宿主的调用经双向 IPC 协议转发。
-- 插件可使用 Node 全部能力，也可携带 Node-API 原生模块（napi-rs）或 WASM。
+- **安装包里的主程序不能当 Node 用**：打包时关掉 Electron 的三项 Node 开关（`scripts/lib/node-fuses.mjs`），`ELECTRON_RUN_AS_NODE`、`--inspect` 一类参数与 `NODE_OPTIONS`（连同 `NODE_EXTRA_CA_CERTS`）都不起作用，`child_process.fork()` 报错。开发版没有关。起 Node 进程只用 `utilityProcess`，写了别的由 `tests/architecture-guard.test.ts` 拦下。
+- 除此之外插件可使用 Node 的能力，也可携带 Node-API 原生模块（napi-rs）或 WASM。
 - 进程崩溃时宿主撤销其全部注册，进行中的拦截类调用按规则收尾（默认 fail-open，声明 `failClosed: true` 的按拒绝处理），随后重启进程并重新激活插件；进行中的会话可继续。
-- **外部应用进程（`ftai app --profile <名>`，`crates/plugin-host/src/apps.rs`）**：外部应用每次连接时宿主另起独立插件进程，只加载 `profiles/<名>/plugins/` 中的插件，参数与 stdio 交给插件；不碰全宿主工具拦截点、消息投影与 Web 端口，崩溃不重启，连接断开即退出并撤销注册。其注册经 `Context::filtered` 按会话过滤，只作用于它建立、续上的会话及其子会话。
+- **外部应用进程（`ftai app --profile <名>`，`crates/plugin-host/src/apps.rs`）**：外部应用每次连接时另起一个进程，只加载 `profiles/<名>/plugins/` 中的插件，参数与 stdio 交给插件；不碰全宿主工具拦截点、消息投影与 Web 端口，崩溃不重启，连接断开即退出并撤销注册。其注册经 `Context::filtered` 按会话过滤，只作用于它建立、续上的会话及其子会话。
 
 ### 脚本子进程
 
@@ -66,7 +102,7 @@
 - **事件**：通知（emit）、逐个询问直到有结果（bail）与瀑布（waterfall），监听者有序、支持 `prepend`。所有扩展点均为异步，核心等待监听者时不持有锁。
 - **会话过滤**：作用域可附带会话过滤器（`Context::filtered`，子作用域继承），按会话生效的注册只对匹配会话生效。
 - **启停与功能开关**：
-  - 核心插件支持运行中启用/停用（不卸载代码）；TS 插件支持运行中安装/升级/卸载（换版本时重启 TS 插件进程，宿主不重启）。
+  - 核心插件支持运行中启用/停用（不卸载代码）；TS 插件支持运行中安装/升级/卸载（换版本时重启用户插件的进程，宿主与一方插件的进程不重启）。
   - 「功能与插件」页的一行对应一个功能插件包。后端是核心插件的功能，核心插件在随应用分发的清单上绑定到该行；必达通道（更新、公告）与内置功能（自选、问题反馈、终端、对话来源）不可关闭也不列出；电脑操控（`computer-use`，仅 macOS ≥ 14 挂载）是唯一例外：不在「功能与插件」页列出，而在设置侧栏「集成」组单独占一格。
   - 开关存于插件目录 `disabled.json`（`crates/plugin-host/src/switches.rs`）。列出的一方功能为常驻行（`resident`）：插件常驻，开关仅启停工作作用域（核心插件经 `ftai_ext::switch` 跟随；TS 插件的宿主一半随开关启停），界面一半与核心插件只在远程停用时撤下。第三方插件关闭时两半连同绑定核心插件一起停用。
   - 停用顺序：先将界面一半移出启动图 → 停插件进程里的宿主一半 → 按组合逆序停核心插件；启用顺序相反。卸载时先移出启动图再删包；升级期间沿用旧启动图行，换完插件进程后再切新版本。
@@ -83,7 +119,7 @@
 | 运行位置 | 宿主进程内 | TS 插件进程 |
 | 能力 | 全部扩展点 | 全部扩展点；身份等内部能力只给一方插件 |
 | 延迟 | 进程内调用 | 每次跨进程多一次本机 IPC |
-| 崩溃范围 | 整个宿主 | 只影响 TS 插件 |
+| 崩溃范围 | 整个宿主 | 只影响同一个进程里的 TS 插件 |
 
 核心一方插件位于 `apps/rust-host/plugins/`，非核心一方 TS 插件位于 `packages/plugins/`。
 
@@ -114,7 +150,7 @@
 
 ### 安装与门禁
 
-- TS 插件装进宿主数据目录下的插件目录，由宿主调用随应用分发的 pnpm 安装；安装前由 Rust 宿主（`crates/plugin-packages`）执行三项门禁核对：来源（npm 官方源及完整性哈希）、白名单（开启时）、契约版本（`ftai.contract` 与 `ftai.client.external` 行检查）及能力声明合法性。
+- TS 插件装进宿主数据目录下的插件目录，用随应用分发的 pnpm 安装（主进程替宿主起的 `package-manager` 进程）；安装前由 Rust 宿主（`crates/plugin-packages`）执行三项门禁核对：来源（npm 官方源及完整性哈希）、白名单（开启时）、契约版本（`ftai.contract` 与 `ftai.client.external` 行检查）及能力声明合法性。
 - 下载源遵循设置页选择（npmmirror 或 npm 官方源，存于 `registry.json`），开发时 `FTAI_PLUGIN_REGISTRY` 优先。插件市场安装额外核对完整性哈希（见 [发布与安装](plugins/publish.md)）。
 - 外部应用 profile（`profiles/<名>/plugins/`，`ftai plugin --profile`）额外放行本地 `.tgz` 包文件。
 - 开发插件目录（`plugins-dev/`）同样放行本地 `.tgz`，由桌面端插件进程接在用户插件之后加载，对话第一次装卸前请用户本人确认；带着开发插件的一代插件进程激活失败或崩溃时隔离它们（`crates/plugin-host/src/dev.rs`，见 [在 FtAi 中开发插件](plugins/develop.md)）。
@@ -139,11 +175,12 @@
 
 - **渲染进程**：采用 React 18.3.1（0.14 起彻底移除 Vue），遵循「基础 → 服务 → 状态 → 组合 → 视图」单向分层。插槽注册表位于 `stores/react/features.ts`，公开组件与接口经 `@ftai/plugin-sdk/app` 暴露。
 - **宿主协议**：宿主与界面之间通过 WebSocket JSON 帧通信（令牌鉴权），支持请求/应答与流式方法。核心插件的边界类型由 Rust 经 ts-rs 生成到 `packages/client/app/src/client/types/host/<插件>.ts`（运行 `UPDATE_GENERATED=1 cargo test --manifest-path apps/rust-host/Cargo.toml -p <crate> --test typescript` 同步）。
-- **界面插件启动图与 `/client/events` 通道**（`crates/plugin-host/src/client.rs`、`crates/host/src/server.rs`、`apps/electron/main/host/web-app.ts`、`packages/client/shell/src/rust-source.ts`）：
-  - 插件前端在 `package.json` 中声明 `ftai.client: { "entry": "./lib/client.js", "external": [...] }`，行 id 为包名，revision 取入口产物内容的 SHA-256 前 16 位（文件 mtime/size 不变时不重读，内容不变的重建不触发换代）。
-  - 宿主在 HTTP 端口提供两条带 `Authorization: Bearer` 鉴权的路由：`GET /client/events`（SSE，连接即推送完整启动图，之后清单/开关/revision 变化时推送新整图；开发版 `FTAI_DEV_BUILD=1` 每 500ms 轮询文件变更）与 `GET /client/<包名>/<文件>?rev=<rev>`（仅提供图内声明的入口与 `.map`，revision 不符返回 404）。
-  - 主进程经页面同源 `ftai-app://app/client/...` 转发至 Rust 宿主：自动附加令牌（剥离页面自带的 Authorization/Cookie）、宿主未就绪时等待、响应一律 `cache-control: no-store`，确保令牌不进入渲染进程且 source map 同源可读。
-  - 启动壳（`@ftai/client-shell`）订阅 `client/events` 对账加载与热替换，仅固定保留 `@ftai/client-react` 与 `@ftai/client-app` 两个共享行。一方插件激活失败算启动失败；第三方插件标记为可选，激活失败仅记日志不阻塞应用启动。
+- **随应用分发的界面是静态文件**（`scripts/lib/ui-bundle.mjs`、`apps/electron/main/host/web-app.ts`）：启动壳、应用自己的两行（`@ftai/client-react` 与 `@ftai/client-app`）和一方插件的界面一半在构建时放进同一个目录，每个插件单独一块，另有清单 `assets/plugins.json`。主进程从 `ftai-app://app/assets/` 直接提供，不经过宿主。有哪些一方插件取自 TS 插件运行时的依赖，下游发行版经 `FTAI_PLUGIN_RUNTIME_DIR` 换成自己的。开发版持续跟随各插件的产物，页面每秒重读清单，就地换上。
+- **启动图由宿主说**（`crates/plugin-host/src/client.rs`、`crates/host/src/server.rs`、`packages/client/shell/src/`）：宿主经 `GET /client/events`（SSE）给出启用了哪些一方插件（只有包名）、装了哪些第三方插件（带产物地址）。连上即推整图，清单、开关或产物变化时推新的整图。第三方插件的产物经 `GET /client/<包名>/<文件>?rev=<rev>` 取，revision 是入口产物内容的 SHA-256 前 16 位，不符返回 404。
+  - 两条路由都要 `Authorization: Bearer`。主进程经页面同源 `ftai-app://app/client/...` 转发并附加令牌，宿主未就绪时等待，令牌不进渲染进程。
+- **启动与隔离**（`@ftai/client-shell`）：先装应用自己的两行，再按启动图加载其余的行，都激活后挂载应用。之后按图对账，停用即撤销插件的实例、登记与样式。第三方插件与一方插件用的是同一份 React 与 `@ftai/plugin-sdk/app`。
+  - 应用自己的行加载不了算启动失败，由生命线页接手。一方插件坏了或 10 秒内等不到它要的服务，只少它一个，应用照常并上报；晚到的照样就地出现。第三方插件不等。
+  - 插件画在应用里的每一块单独包一层 `SlotErrorBoundary`（`components/react/SlotErrorBoundary.tsx`），渲染出错时只换掉那一块。
 
 ### 一方插件的订阅模型接口
 

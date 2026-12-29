@@ -1,10 +1,10 @@
-//! 界面插件的启动图（docs/architecture.md 的「前端接入与界面插件启动图」）：TS 插件清单里启用且有界面一半的插件，每个一行，
-//! 最前面是宿主组合 APP_ROWS 列出的应用行（在随应用分发的清单里）。页面的启动壳（packages/client/shell）
-//! 经主进程转发的 `/client/events` 取得它；产物经 `/client/<包名>/<文件>` 取（宿主协议的 HTTP，crates/host 的 server.rs）。
+//! 界面插件的启动图（docs/architecture.md 的「前端接入与界面插件启动图」）：TS 插件清单里启用且有界面一半的插件，每个一行。
+//! 页面的启动壳（packages/client/shell）经主进程转发的 `/client/events` 取得它。
 //!
-//! - 行 id 是包名（SDK 的 Vite 预设写进产物的 id）；revision 是产物内容的哈希：预设只打一个文件，内容哈希足够，
-//!   跨宿主重启不变，内容没变的重建也不换代；
-//! - 第三方插件的行是可选的：启动壳不因它激活失败而报启动失败；
+//! - 应用自己与一方插件的产物是随应用分发的静态文件，由主进程直接提供，这里只说启用了哪些一方插件；
+//! - 用户装的插件另给产物的地址，经 `/client/<包名>/<文件>` 取（宿主协议的 HTTP，crates/host 的 server.rs）。行 id 是包名
+//!   （SDK 的 Vite 预设写进产物的 id）；revision 是产物内容的哈希：预设只打一个文件，内容哈希足够，跨宿主重启不变，
+//!   内容没变的重建也不换代；
 //! - 插件清单变了（装卸、开关）时重算；开发版另外定时重算，界面一半重建后页面就地换上。
 
 use std::collections::{BTreeMap, HashMap};
@@ -35,14 +35,28 @@ pub struct ClientGraph {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ClientRow {
     pub id: String,
+    /// 随应用分发的插件：产物不归宿主管。
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub bundled: bool,
+    #[serde(flatten)]
+    pub installed: Option<InstalledClient>,
+}
+
+impl ClientRow {
+    /// 产物的 revision；随应用分发的插件没有。
+    pub fn rev(&self) -> Option<&str> {
+        Some(&self.installed.as_ref()?.rev)
+    }
+}
+
+/// 用户装的插件的产物。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct InstalledClient {
     /// 相对页面的地址：`client/<包名>/<文件>?rev=<revision>`。
     pub url: String,
     pub rev: String,
     /// 引用的其他行（如 `@ftai/client-app`）。
     pub external: Vec<String>,
-    /// 第三方插件：激活失败或一直等不到服务不算启动失败。
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub optional: bool,
     #[serde(skip)]
     entry: PathBuf,
 }
@@ -214,8 +228,14 @@ impl ClientPlugins {
             .filter(|plugin| plugin.present())
             .filter_map(|plugin| {
                 let client = plugin.ui.client.as_ref()?;
+                if plugin.first_party {
+                    return Some(ClientRow {
+                        id: plugin.name.clone(),
+                        bundled: true,
+                        installed: None,
+                    });
+                }
                 if keep_installed
-                    && !plugin.first_party
                     && let Some(row) = current
                         .iter()
                         .flat_map(|graph| &graph.rows)
@@ -225,16 +245,18 @@ impl ClientPlugins {
                 }
                 let rev = self.revision_of(&client.entry);
                 Some(ClientRow {
-                    url: format!(
-                        "client/{}/{}?rev={rev}",
-                        plugin.name,
-                        file_name(&client.entry)
-                    ),
                     id: plugin.name.clone(),
-                    rev,
-                    external: client.external.clone(),
-                    optional: !plugin.first_party,
-                    entry: client.entry.clone(),
+                    bundled: false,
+                    installed: Some(InstalledClient {
+                        url: format!(
+                            "client/{}/{}?rev={rev}",
+                            plugin.name,
+                            file_name(&client.entry)
+                        ),
+                        rev,
+                        external: client.external.clone(),
+                        entry: client.entry.clone(),
+                    }),
                 })
             })
             .collect();
@@ -263,14 +285,15 @@ impl ClientPlugins {
         rev
     }
 
-    /// 图里一行的产物（`file` 是入口的文件名）或它的 source map（入口文件名加 `.map`）。给了 `rev` 而与产物当前的内容
+    /// 用户装的一个插件的产物（`file` 是入口的文件名）或它的 source map（入口文件名加 `.map`）。给了 `rev` 而与产物当前的内容
     /// 对不上时为 None：页面拿着旧图来取，宿主不拿新内容冒充旧版本，启动壳保留正在运行的、等下一份图。
     pub fn file(&self, id: &str, file: &str, rev: Option<&str>) -> Option<ClientFile> {
         let graph = self.graph()?;
         let row = graph.rows.iter().find(|row| row.id == id)?;
-        let name = file_name(&row.entry);
+        let installed = row.installed.as_ref()?;
+        let name = file_name(&installed.entry);
         if file == name {
-            let body = std::fs::read(&row.entry).ok()?;
+            let body = std::fs::read(&installed.entry).ok()?;
             if rev.is_some_and(|rev| rev != revision(&body)) {
                 return None;
             }
@@ -280,7 +303,7 @@ impl ClientPlugins {
             });
         }
         if file.strip_suffix(".map") == Some(name.as_str()) {
-            let mut map = row.entry.clone().into_os_string();
+            let mut map = installed.entry.clone().into_os_string();
             map.push(".map");
             return Some(ClientFile {
                 body: std::fs::read(map).ok()?,
@@ -328,13 +351,11 @@ mod tests {
     #[test]
     fn rows_follow_the_plugin_list_and_the_bundle_content() {
         let dir = tempfile::tempdir().unwrap();
+        // 随应用分发的：产物不归宿主管，不在也照样给出
         let first = dir.path().join("first/lib/client.js");
         let third = dir.path().join("third/lib/client.js");
-        for file in [&first, &third] {
-            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        }
-        std::fs::write(&first, "first v1").unwrap();
-        std::fs::write(&third, "third").unwrap();
+        std::fs::create_dir_all(third.parent().unwrap()).unwrap();
+        std::fs::write(&third, "v1").unwrap();
         let client = ClientPlugins::default();
         assert!(
             client.graph().is_none(),
@@ -353,23 +374,17 @@ mod tests {
         ];
         client.publish_plugins(&plugins);
         let graph = rows(&client);
-        let rev = revision(b"first v1");
+        let rev = revision(b"v1");
         assert_eq!(rev.len(), 16);
         assert_eq!(
             serde_json::to_value(&graph).unwrap(),
             serde_json::json!([
-                {
-                    "id": "@ftai/plugin-first",
-                    "url": format!("client/@ftai/plugin-first/client.js?rev={rev}"),
-                    "rev": rev,
-                    "external": ["@ftai/client-app"],
-                },
+                { "id": "@ftai/plugin-first", "bundled": true },
                 {
                     "id": "third",
-                    "url": format!("client/third/client.js?rev={}", revision(b"third")),
-                    "rev": revision(b"third"),
+                    "url": format!("client/third/client.js?rev={rev}"),
+                    "rev": rev,
                     "external": ["@ftai/client-app"],
-                    "optional": true,
                 },
             ])
         );
@@ -377,28 +392,26 @@ mod tests {
         // 内容没变的重写不换代、不通知；内容变了才换
         let mut graphs = client.watch();
         graphs.borrow_and_update();
-        std::fs::write(&first, "first v1").unwrap();
+        std::fs::write(&third, "v1").unwrap();
         client.publish_plugins(&plugins);
         assert!(!graphs.has_changed().unwrap());
-        std::fs::write(&first, "first v2 longer").unwrap();
+        std::fs::write(&third, "v2 longer").unwrap();
         client.publish_plugins(&plugins);
         assert!(graphs.has_changed().unwrap());
-        assert_eq!(rows(&client)[0].rev, revision(b"first v2 longer"));
-
-        // 停用即去掉
-        plugins[1].disabled = true;
-        client.publish_plugins(&plugins);
-        assert_eq!(rows(&client).len(), 1);
+        assert_eq!(rows(&client)[1].rev(), Some(&*revision(b"v2 longer")));
 
         // 产物不在时行照样给出，取产物时 404
-        std::fs::remove_file(&first).unwrap();
+        std::fs::remove_file(&third).unwrap();
         client.publish_plugins(&plugins);
-        assert_eq!(rows(&client)[0].rev, MISSING);
-        assert!(
-            client
-                .file("@ftai/plugin-first", "client.js", None)
-                .is_none()
-        );
+        assert_eq!(rows(&client)[1].rev(), Some(MISSING));
+        assert!(client.file("third", "client.js", None).is_none());
+
+        // 停用即去掉
+        for plugin in &mut plugins {
+            plugin.disabled = true;
+        }
+        client.publish_plugins(&plugins);
+        assert!(rows(&client).is_empty());
     }
 
     #[test]
@@ -409,7 +422,7 @@ mod tests {
         std::fs::write(dir.path().join("client.js.map"), "{}").unwrap();
         std::fs::write(dir.path().join("secret.txt"), "no").unwrap();
         let client = ClientPlugins::default();
-        client.publish_plugins(&[plugin("p", &entry, true)]);
+        client.publish_plugins(&[plugin("p", &entry, false)]);
         let rev = revision(b"bundle");
 
         let file = client.file("p", "client.js", Some(&rev)).unwrap();

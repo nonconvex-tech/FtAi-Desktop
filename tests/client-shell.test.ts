@@ -8,10 +8,11 @@ import { runInContext, createContext } from "node:vm";
 import { Context } from "cordis";
 import { describe, expect, it } from "vitest";
 import { cordisHost, RendererMount } from "../packages/client/shell/src/cordis.ts";
+import { coreGraph, composeGraph, parseBundled } from "../packages/client/shell/src/bundled.ts";
 import { Entries, type Page } from "../packages/client/shell/src/entries.ts";
-import { optionalRows, type Graph, type GraphRow } from "../packages/client/shell/src/graph.ts";
+import type { Graph, GraphRow } from "../packages/client/shell/src/graph.ts";
 import { ModuleSystem } from "../packages/client/shell/src/modules.ts";
-import { parseRustGraph } from "../packages/client/shell/src/rust-source.ts";
+import { parseEngineRows } from "../packages/client/shell/src/rust-source.ts";
 
 /**
  * 产物：与 SDK 的 Vite 预设一样包在 `window.__ModuleLoader__.load` 里，样式在 factory 执行时注入并标上 `data-plugin`；
@@ -127,7 +128,7 @@ const pluginB = bundle("plugin-b", `
   };`);
 
 function row(id: string, url: string, external: readonly string[] = []): GraphRow {
-  return { id, url, rev: url, external };
+  return { id, url, rev: url, external, role: "core" };
 }
 
 function graphOf(appUrl: string, withA = true): Graph {
@@ -140,14 +141,14 @@ function graphOf(appUrl: string, withA = true): Graph {
   };
 }
 
-function setup() {
+function setup(settleMs = { core: 2000, bundled: 2000 }) {
   const modules = new ModuleSystem({});
   const page = new FakePage(modules);
   const root = new Context();
   const container = { mounted: [] as number[], unmounted: [] as number[] };
   // 同入口：初次启动算一轮，测试在第一次对账之后 release
   const mount = new RendererMount(root, container as unknown as HTMLElement);
-  const entries = new Entries({ modules, host: cordisHost(root), page, mount, settleMs: 2000 });
+  const entries = new Entries({ modules, host: cordisHost(root), page, mount, settleMs });
   page.scripts.set("app@1", appBundle(1));
   page.scripts.set("plugin-a", pluginA);
   page.scripts.set("plugin-b", pluginB);
@@ -311,19 +312,53 @@ describe("页面启动壳", () => {
   });
 });
 
-describe("图的来源：Rust 宿主", () => {
-  it("一帧是整图，第三方插件的行标为可选，写错的行报错", () => {
-    const frame = {
-      rows: [
-        { id: "@ftai/plugin-watchlist", url: "client/@ftai/plugin-watchlist/client.js?rev=w", rev: "w", external: ["@ftai/client-app"] },
-        { id: "third", url: "client/third/client.js?rev=t", rev: "t", external: [], optional: true },
-      ],
-    };
-    const graph = parseRustGraph(JSON.stringify(frame));
-    expect(graph).toEqual(frame);
-    expect([...optionalRows(graph)]).toEqual(["third"]);
-    expect(() => parseRustGraph(JSON.stringify({ rows: [{ id: "x", url: "u", rev: "r" }] }))).toThrow(/invalid row/);
-    expect(() => parseRustGraph(JSON.stringify({ rows: [{ id: "x", url: "u", rev: "r", external: [], optional: "yes" }] }))).toThrow(/invalid row/);
-    expect(() => parseRustGraph("[]")).toThrow(/invalid graph/);
+describe("启动图的来源", () => {
+  const manifest = JSON.stringify({
+    watch: false,
+    rows: [
+      { id: "react", url: "assets/plugins/react/client.js", rev: "r", external: [], core: true },
+      { id: "app", url: "assets/plugins/app/client.js", rev: "a", external: ["react"], core: true },
+      { id: "bundled-a", url: "assets/plugins/bundled-a/client.js", rev: "1", external: ["app"], core: false },
+      { id: "bundled-b", url: "assets/plugins/bundled-b/client.js", rev: "2", external: ["app"], core: false },
+    ],
+  });
+  const installed = { id: "third", url: "client/third/client.js?rev=t", rev: "t", external: ["app"] };
+
+  it("宿主的一帧：一方插件只有名字，用户装的带产物，写错的行报错", () => {
+    expect(parseEngineRows(JSON.stringify({ rows: [{ id: "bundled-a", bundled: true }, installed] })))
+      .toEqual([{ id: "bundled-a", bundled: true }, { ...installed, role: "installed" }]);
+    expect(() => parseEngineRows(JSON.stringify({ rows: [{ id: "x", url: "u", rev: "r" }] }))).toThrow(/invalid row/);
+    expect(() => parseEngineRows(JSON.stringify({ rows: [{ bundled: true }] }))).toThrow(/invalid row/);
+    expect(() => parseEngineRows("[]")).toThrow(/invalid graph/);
+  });
+
+  it("应用自己的行总在最前面，一方插件只加载宿主启用了的，清单里没有的报出来", () => {
+    const bundled = parseBundled(manifest);
+    expect(coreGraph(bundled).rows.map(({ id, role }) => [id, role])).toEqual([["react", "core"], ["app", "core"]]);
+    const engine = parseEngineRows(JSON.stringify({ rows: [{ id: "bundled-b", bundled: true }, installed, { id: "gone", bundled: true }] }));
+    const { graph, missing } = composeGraph(bundled, engine);
+    expect(graph.rows.map(({ id, url, role }) => [id, url, role])).toEqual([
+      ["react", "assets/plugins/react/client.js?rev=r", "core"],
+      ["app", "assets/plugins/app/client.js?rev=a", "core"],
+      ["bundled-b", "assets/plugins/bundled-b/client.js?rev=2", "bundled"],
+      ["third", "client/third/client.js?rev=t", "installed"],
+    ]);
+    expect(missing).toEqual(["gone"]);
+  });
+
+  it("一方插件坏了、等不到服务或取不到产物，都只少它一个；用户装的插件不等", async () => {
+    const { page, entries } = setup({ core: 2000, bundled: 0 });
+    page.scripts.set("broken", bundle("broken", `throw new Error("boom");`));
+    page.scripts.set("waiting", bundle("waiting", `exports.default = { name: "waiting", inject: ["nobody"], apply() {} };`));
+    page.scripts.set("third", bundle("third", `exports.default = { name: "third", inject: ["nobody"], apply() {} };`));
+    const failures = await entries.sync({ rows: [
+      ...graphOf("app@1").rows,
+      { ...row("broken", "broken"), role: "bundled" },
+      { ...row("missing", "missing"), role: "bundled" },
+      { ...row("waiting", "waiting"), role: "bundled" },
+      { ...row("third", "third"), role: "installed" },
+    ] });
+    expect(failures.map(({ id, role }) => [id, role]).sort()).toEqual([["broken", "bundled"], ["missing", "bundled"], ["waiting", "bundled"]]);
+    expect([...page.probe.features[1] ?? []].sort()).toEqual(["a", "b"]);
   });
 });

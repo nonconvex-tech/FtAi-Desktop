@@ -100,7 +100,7 @@ async fn settled_connection(client: &Client) -> String {
                     return last;
                 };
                 last = state["connection"].as_str().unwrap_or_default().to_owned();
-                if matches!(last.as_str(), "connected" | "errored" | "replaced") {
+                if matches!(last.as_str(), "connected" | "errored" | "replaced" | "paused") {
                     return last;
                 }
             }

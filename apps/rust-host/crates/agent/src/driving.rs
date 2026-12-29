@@ -22,7 +22,7 @@ use tokio::sync::watch;
 
 use crate::attachments::ATTACHMENTS;
 use crate::catalog::{APP_RECORD, SessionApp};
-use crate::engine::{Engine, LiveSession, new_session_id};
+use crate::engine::{Engine, HeldAgent, LiveSession, new_session_id};
 use crate::inbox::Target;
 use crate::turn;
 
@@ -175,7 +175,9 @@ async fn checked(engine: &Engine, message: UserMessage) -> anyhow::Result<Value>
 struct Holding {
     engine: Arc<Engine>,
     id: String,
-    /// 这次调用才开始持有；之前就被持有（再次 `resume`）时失败也不解除。
+    /// 发起的插件进程。
+    process: u64,
+    /// 这个进程这次调用才开始持有；之前就持有（再次 `resume`）时失败也不解除。
     fresh: bool,
     /// 正在发 `agent/created` 的会话：没发完就被丢掉时下一次运行再发。
     announcing: Option<Arc<LiveSession>>,
@@ -184,7 +186,12 @@ struct Holding {
 
 impl Holding {
     /// 持有关系不能成环：放手沿着它级联，持有者要先于被持有者。环只会由 `resume` 造成。
-    fn start(engine: &Arc<Engine>, id: &str, parent: Option<String>) -> anyhow::Result<Holding> {
+    fn start(
+        engine: &Arc<Engine>,
+        id: &str,
+        process: u64,
+        parent: Option<String>,
+    ) -> anyhow::Result<Holding> {
         let mut holders = engine.plugin_agents.lock();
         let mut owner = parent.as_deref();
         while let Some(current) = owner {
@@ -193,13 +200,20 @@ impl Holding {
                     "agent {id} cannot be owned by itself or by an agent it owns"
                 )));
             }
-            owner = holders.get(current).and_then(Option::as_deref);
+            owner = holders.get(current).and_then(|held| held.parent.as_deref());
         }
-        let fresh = !holders.contains_key(id);
-        holders.entry(id.to_owned()).or_insert(parent);
+        let fresh = holders
+            .entry(id.to_owned())
+            .or_insert_with(|| HeldAgent {
+                parent,
+                processes: Default::default(),
+            })
+            .processes
+            .insert(process);
         Ok(Holding {
             engine: engine.clone(),
             id: id.to_owned(),
+            process,
             fresh,
             announcing: None,
             kept: false,
@@ -218,13 +232,27 @@ impl Drop for Holding {
         if !self.fresh {
             return;
         }
-        self.engine.plugin_agents.lock().remove(&self.id);
-        if let Some(session) = self.engine.live(&self.id)
+        if release(&self.engine, &self.id, self.process)
+            && let Some(session) = self.engine.live(&self.id)
             && session.unannounced_fresh()
         {
             self.engine.discard(&session);
         }
     }
+}
+
+/// 插件进程 `process` 不再拿着这个 agent，返回还有没有别的进程拿着：没有了为真。
+fn release(engine: &Engine, id: &str, process: u64) -> bool {
+    let mut holders = engine.plugin_agents.lock();
+    let Some(held) = holders.get_mut(id) else {
+        return true;
+    };
+    held.processes.remove(&process);
+    if !held.processes.is_empty() {
+        return false;
+    }
+    holders.remove(id);
+    true
 }
 
 /// 给 agent 定请求配置。`model/selection` 落盘，但不改新对话的默认模型：那是用户的设置，插件要改走 `agentDefaultModel`。
@@ -275,6 +303,7 @@ fn options_for_new(engine: &Engine, options: Option<AgentOptions>) -> anyhow::Re
 /// `first_party` 是用户插件进程里的一方插件（`Caller::plugin` 为插件名）。
 async fn create(
     engine: Arc<Engine>,
+    process: u64,
     app: Option<String>,
     first_party: Option<String>,
     options: CreateAgent,
@@ -367,7 +396,7 @@ async fn create(
         .await;
     let requested = options_for_new(&engine, options.agent_options)?;
     let env = options.env.map(checked_env).transpose()?;
-    let mut holding = Holding::start(&engine, &id, options.parent_agent)?;
+    let mut holding = Holding::start(&engine, &id, process, options.parent_agent)?;
     let records = app.iter().map(|app| (APP_RECORD, app.record())).collect();
     let session = engine
         .create_with(
@@ -384,7 +413,7 @@ async fn create(
     }
     // 建成了才记：失败时持有随之解除，不留下没人拿着的环境变量
     if let Some(env) = env {
-        engine.set_command_env(&id, env);
+        engine.set_command_env(&id, process, env);
     }
     holding.kept = true;
     // 挂进工作区放在最后。挂不上不报错：会话已经建好、调用方随即持有它，报错会让调用方重试、再建一个重复的会话；
@@ -420,11 +449,15 @@ fn checked_env(env: AgentCommandEnv) -> anyhow::Result<AgentCommandEnv> {
     Ok(env)
 }
 
-async fn resume(engine: Arc<Engine>, options: ResumeAgent) -> anyhow::Result<AgentRef> {
+async fn resume(
+    engine: Arc<Engine>,
+    process: u64,
+    options: ResumeAgent,
+) -> anyhow::Result<AgentRef> {
     let id = options.resume_session_id;
     let session = existing(&engine, &id)?;
     let env = options.env.map(checked_env).transpose()?;
-    let mut holding = Holding::start(&engine, &id, options.parent_agent)?;
+    let mut holding = Holding::start(&engine, &id, process, options.parent_agent)?;
     // 这个宿主进程里第一次用到它：在这里发 agent/created，不等第一步。监听者失败或调用被取消时报错，下一次运行再发
     if let Some(source) = session.take_announcement() {
         holding.announcing = Some(session.clone());
@@ -445,27 +478,28 @@ async fn resume(engine: Arc<Engine>, options: ResumeAgent) -> anyhow::Result<Age
         apply_options(&engine, &session, options)?;
     }
     if let Some(env) = env {
-        engine.set_command_env(&id, env);
+        engine.set_command_env(&id, process, env);
     }
     holding.kept = true;
     Ok(session.agent_ref())
 }
 
-/// 放手：先放手它持有的 agent，再停下它在跑的一轮（待处理的输入留着）并等它停下。之后让它在下一次核对时卸下：放手之后没有
-/// 理由再留在内存里，有人在跟随或还在跑时那一次核对会留下它。
-async fn dispose(engine: Arc<Engine>, id: String) {
-    engine.clear_command_env(&id);
-    let children: Vec<String> = {
-        let mut holders = engine.plugin_agents.lock();
-        holders.remove(&id);
-        holders
-            .iter()
-            .filter(|(_, parent)| parent.as_deref() == Some(id.as_str()))
-            .map(|(child, _)| child.clone())
-            .collect()
-    };
+/// 插件进程 `process` 放手：先放手这个 agent 持有的 agent，再停下它在跑的一轮（待处理的输入留着）并等它停下。之后让它在下一次
+/// 核对时卸下：放手之后没有理由再留在内存里，有人在跟随或还在跑时那一次核对会留下它。别的插件进程还拿着它时只放开自己的，不停。
+async fn dispose(engine: Arc<Engine>, id: String, process: u64) {
+    engine.clear_command_env(&id, process);
+    if !release(&engine, &id, process) {
+        return;
+    }
+    let children: Vec<String> = engine
+        .plugin_agents
+        .lock()
+        .iter()
+        .filter(|(_, held)| held.parent.as_deref() == Some(id.as_str()))
+        .map(|(child, _)| child.clone())
+        .collect();
     for child in children {
-        Box::pin(dispose(engine.clone(), child)).await;
+        Box::pin(dispose(engine.clone(), child, process)).await;
     }
     if let Some(session) = engine.live(&id) {
         turn::cancel_turn(
@@ -491,24 +525,27 @@ impl AgentsApi for Service {
     ) -> BoxFuture<'static, anyhow::Result<AgentRef>> {
         let app = caller.app.clone();
         let first_party = caller.plugin.clone().filter(|_| caller.first_party);
-        self.with(|engine| create(engine, app, first_party, options))
+        let process = caller.process;
+        self.with(move |engine| create(engine, process, app, first_party, options))
     }
 
     fn resume(
         &self,
-        _caller: &Caller,
+        caller: &Caller,
         options: ResumeAgent,
     ) -> BoxFuture<'static, anyhow::Result<AgentRef>> {
-        self.with(|engine| resume(engine, options))
+        let process = caller.process;
+        self.with(move |engine| resume(engine, process, options))
     }
 
     fn dispose(
         &self,
-        _caller: &Caller,
+        caller: &Caller,
         session_id: String,
     ) -> BoxFuture<'static, anyhow::Result<()>> {
-        self.with(|engine| async move {
-            dispose(engine, session_id).await;
+        let process = caller.process;
+        self.with(move |engine| async move {
+            dispose(engine, session_id, process).await;
             Ok(())
         })
     }
@@ -524,7 +561,11 @@ impl AgentsApi for Service {
                 .into_iter()
                 .filter(|session| {
                     !engine.subagents.lock().owned(&session.id)
-                        && !matches!(engine.plugin_agents.lock().get(&session.id), Some(Some(_)))
+                        && !engine
+                            .plugin_agents
+                            .lock()
+                            .get(&session.id)
+                            .is_some_and(|held| held.parent.is_some())
                 })
                 .collect();
             Ok(in_order(sessions))
@@ -538,13 +579,17 @@ impl AgentsApi for Service {
         owner: String,
     ) -> BoxFuture<'static, anyhow::Result<bool>> {
         self.with(|engine| async move {
-            let by_plugin = engine.plugin_agents.lock().get(&session_id).cloned();
+            let by_plugin = engine
+                .plugin_agents
+                .lock()
+                .get(&session_id)
+                .and_then(|held| held.parent.clone());
             let by_subagent = engine
                 .subagents
                 .lock()
                 .parent_of(&session_id)
                 .map(str::to_owned);
-            Ok(by_plugin.flatten().or(by_subagent).as_deref() == Some(owner.as_str()))
+            Ok(by_plugin.or(by_subagent).as_deref() == Some(owner.as_str()))
         })
     }
 }

@@ -148,7 +148,9 @@ export function WindowMenuBar({ application, shell, features, children }: { appl
     ] },
   ]
   // 功能的应用菜单命令与原生 Windows 菜单一样放进帮助菜单；「关于」随账号服务提供。
-  if (help.length || personal) groups.push({ key: 'help', items: [
+  const { lifeline } = application
+  if (help.length || personal || lifeline) groups.push({ key: 'help', items: [
+    ...(lifeline ? [{ key: 'checkForUpdates', run: lifeline.checkForUpdates }, { key: 'exportDiagnostics', run: lifeline.exportDiagnostics }] : []),
     ...help.map(command => ({ key: command.key, label: command.label(), run: () => { keybindings.run(command.key) } })),
     ...(personal ? ['separator' as const, { key: 'about', run: () => { void personal.openAbout() } }] : []),
   ] })

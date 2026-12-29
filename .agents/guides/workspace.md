@@ -10,17 +10,17 @@
 | `apps/rust-host/` | 独立 Cargo 工作区。`ftai-rust-host` 自 0.13 起替代 0.12 的 dsh 宿主。`plugins/` 是静态编入的核心插件，`builtin/` 放内置 Skill 和能力包 |
 | `apps/rust-host/crates/` | `host` 负责入口和组合，`framework` 管插件框架，`ext` 定义扩展点，`remote` 管协议，`agent` 实现 Agent，`session` 管会话，`llm` 调模型，`plugin-host` 管 TS 插件进程，`cli` 提供 `ftai` |
 | `apps/browser-extension/` | Chrome 扩展 `@ftai/browser-extension` 通过 `apps/browser-host/` 的 macOS 原生消息宿主 `ftai-browser-host` 操作当前对话的标签页。两档扩展 ID 在 `channels.json`，宿主和主进程编译时都读取。`pnpm build:browser-extension` 输出到 `dist/<档位>`，版本按[扩展说明](../../apps/browser-extension/README.md)独立管理 |
-| `packages/client/shell/` | 主进程入口页只引用启动壳 `@ftai/client-shell`。按宿主启动图在根上下文加载和激活界面插件，把 `#root` 交给 `uiRenderer`，开发时按依赖热替换 |
+| `packages/client/shell/` | 主进程入口页只引用启动壳 `@ftai/client-shell`。先装应用自己，再按宿主启动图在根上下文加载和激活界面插件，把 `#root` 交给 `uiRenderer`，开发时按依赖热替换。随应用分发的界面由 `scripts/lib/ui-bundle.mjs` 汇成静态文件 `dist-ui/`，主进程直接提供 |
 | `packages/client/app/`、`packages/client/react/` | 0.14 起使用 React。`@ftai/client-app` 的 `src/client/` 是渲染进程。`@ftai/client-react` 提供唯一的 React/ReactDOM 18.3.1 运行时及 JSX 等五个模块，插件不得另带一份 |
 | `packages/shared/`、`packages/market-data/` | 前者供主进程、渲染进程和浏览器扩展共享契约与纯逻辑，不是 workspace 包。后者是行情卡片与自选共用的浏览器纯库 `@ftai/market-data` |
-| `packages/plugin-runtime/` | Rust 宿主以 Electron 的 Node 模式启动 `@ftai/plugin-runtime`，加载 TS 插件宿主侧。随应用分发的一方 TS 插件和应用的两行均为其依赖 |
+| `packages/plugin-runtime/` | 主进程替 Rust 宿主以 `utilityProcess` 启动 `@ftai/plugin-runtime`（入口 `main.ts`，安装插件的 pnpm 是 `pnpm.ts`），加载 TS 插件宿主侧。随应用分发的一方 TS 插件和应用的两行均为其依赖 |
 | `packages/plugin-sdk/`、`packages/plugin-host-api/`、`packages/plugin-sdk-internal/` | 分别提供插件开发接口、宿主服务契约和一方插件专用接口。包结构与 SDK 约束见[插件接入](plugins.md) |
 
 ## 宿主连接
 
-`apps/rust-host/crates/host/src/daemon.rs` 管理每个数据目录的后台宿主。主进程启动可执行文件，连接已有或新起的服务。`apps/electron/main/host/rust-host-connection.ts` 与宿主 `lifecycle.rs` 只通过 stdout 的 `ready`、`fatal` 和宿主协议同端口的 `/lifecycle` 处理生命周期。桌面运行期间保持连接，可请求退出或在导入时取旧登录令牌。宿主 `install.rs` 从可执行文件旁的安装说明取位置和版本。
+`apps/rust-host/crates/host/src/daemon.rs` 保证每个数据目录同一时刻只有一个宿主。桌面主进程以 `--managed` 直接起它，经标准输入输出上的 JSON 帧管理起停，主进程侧是 `apps/electron/main/host/engine-process.ts` 与 `host-manager.ts`，宿主侧是 `broker.rs` 与 `lifecycle.rs`。两侧的帧要一起改，不兼容时提高 `SHELL_API_VERSION`。宿主起的长期进程都要在 `crates/process-guard` 登记，否则强杀后会残留。宿主 `install.rs` 从可执行文件旁的安装说明取位置和版本。
 
-`ftai` CLI 随桌面端安装在宿主旁，也可独立安装。它以相同方式连接宿主，只用生命周期和宿主协议。`ftai run` 在用户的后台服务上运行一次性任务，`ftai app` 为外部应用启动仅加载指定 profile 插件的进程。见 [Linux 与 CLI](../../docs/linux.md)。
+`ftai` CLI 随桌面端安装在宿主旁，也可独立安装。它按登记连接已在运行的宿主，之后只用宿主协议。没有在运行的时，命令行安装包起一个后台服务，桌面安装包打开应用。`ftai run` 在这个宿主上运行一次性任务，`ftai app` 为外部应用启动仅加载指定 profile 插件的进程。见 [Linux 与 CLI](../../docs/linux.md)。
 
 ## TypeScript 与构建
 
@@ -63,6 +63,7 @@
 |---|---|
 | 文案 | `tests/i18n-messages.test.ts`、`tests/react-plugin-messages.test.ts` |
 | UI 风格 | `tests/ui-style-guard.test.ts` |
+| 主程序不当 Node 用、打包时关的 Node 开关、不用标准库的锁、不让用户自己排查系统、不直接覆写会再读的文件 | `tests/architecture-guard.test.ts` |
 | 内部 SDK 依赖者 | `tests/plugin-sdk-internal.test.ts` |
 | 模型可见文本 | `apps/rust-host/crates/host/tests/model_visible.rs`，按[专门步骤](model-visible.md)手动执行 |
 | 生成文件与开放清单 | 各 crate 的 `typescript.rs`、`controller_methods.rs` |

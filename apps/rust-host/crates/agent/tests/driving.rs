@@ -50,6 +50,7 @@ fn caller() -> Caller {
         first_party: false,
         app: None,
         capabilities: ftai_ext::Capabilities::ALL,
+        process: 1,
     }
 }
 
@@ -105,11 +106,44 @@ async fn plugin_process_exit_releases_held_agents() {
     let home = tempfile::tempdir().unwrap();
     let (app, engine) = engine(home.path()).await;
     create(&app, "session-held", None).await.unwrap();
-    engine.release_plugin_agents();
-    assert_eq!(
-        engine.unload_idle(Instant::now() + IDLE_UNLOAD * 2),
-        ["session-held"]
-    );
+    // 别的进程退出不影响它拿着的
+    engine.release_plugin_process(caller().process + 1);
+    let later = Instant::now() + IDLE_UNLOAD * 2;
+    assert!(engine.unload_idle(later).is_empty());
+    // 空闲时长从最后一次核对时还占着算起
+    engine.release_plugin_process(caller().process);
+    assert_eq!(engine.unload_idle(later + IDLE_UNLOAD), ["session-held"]);
+}
+
+/// 两个插件进程都拿着同一个 agent：一个放手（或退出）不停下它，都放手了才卸下。
+#[tokio::test]
+async fn an_agent_held_by_two_processes_stays_until_both_let_go() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, engine) = engine(home.path()).await;
+    create(&app, "session-shared", None).await.unwrap();
+    let agents = app.context().get(AGENTS_API).unwrap();
+    let other = Caller {
+        process: caller().process + 1,
+        ..caller()
+    };
+    agents
+        .resume(
+            &other,
+            ResumeAgent {
+                resume_session_id: "session-shared".to_owned(),
+                ..ResumeAgent::default()
+            },
+        )
+        .await
+        .unwrap();
+    agents
+        .dispose(&caller(), "session-shared".to_owned())
+        .await
+        .unwrap();
+    let later = Instant::now() + IDLE_UNLOAD * 2;
+    assert!(engine.unload_idle(later).is_empty());
+    engine.release_plugin_process(other.process);
+    assert_eq!(engine.unload_idle(later + IDLE_UNLOAD), ["session-shared"]);
 }
 
 #[tokio::test]

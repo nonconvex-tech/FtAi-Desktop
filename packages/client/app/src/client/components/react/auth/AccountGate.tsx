@@ -16,6 +16,7 @@ import {
 } from "@/lib/login-subject";
 import type { User } from "@/types";
 import { LoginSubjects } from "./LoginSubjects";
+import { CredentialStoreDialog, CredentialStoreNotice } from "../CredentialStoreNotice";
 import { Button } from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import { Spinner } from "../ui/Spinner";
@@ -45,6 +46,7 @@ function Gate({ children }: { children: ReactNode }) {
         {children}
       </div>
       {!main && <AccountView />}
+      <CredentialStoreDialog />
     </>
   );
 }
@@ -97,6 +99,7 @@ function AccountView() {
           </div>
         </div>
         <div className="flex flex-col gap-3 px-12 pb-12">
+          <CredentialStoreNotice place="page" />
           {state.errorKey && (
             <Notice
               tone="danger"

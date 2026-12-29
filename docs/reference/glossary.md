@@ -183,6 +183,6 @@ Agent 在对话回答中直接生成并流式渲染的数据图表、矢量示�
 
 存放在 `~/.ftai/rules/*.rules` 的自定义命令前缀策略文件，支持 `allow`（允许）、`prompt`（每次询问）与 `forbidden`（强制禁止）三种决策，修改后即时生效；在审批卡片上点击「始终允许」也会自动向 `default.rules` 追加对应前缀规则。详见 [沙箱与权限分级](../security/sandbox-and-permissions.md)。
 
-### 系统钥匙串凭据存储
+### 凭据存储
 
-桌面端保存 FtAi 账号登录令牌、自定义模型 API Key、代理密码与数据源凭证的安全托管方式——macOS 存入系统 Keychain（钥匙串），Windows 存入系统凭据管理器，不以明文混写在普通业务配置文件里。详见 [凭据、数据与隐私](../security/privacy-and-credentials.md)。
+桌面端保存 FtAi 账号登录令牌、自定义模型 API Key、代理密码与数据源凭证的安全托管方式——macOS 加密后保存在本机，密钥由系统钥匙串保管；Windows 存入系统凭据管理器，不以明文混写在普通业务配置文件里。详见 [凭据、数据与隐私](../security/privacy-and-credentials.md)。

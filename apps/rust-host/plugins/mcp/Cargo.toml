@@ -21,6 +21,7 @@ ftai-ext = { path = "../../crates/ext" }
 ftai-framework = { path = "../../crates/framework" }
 ftai-plugin-credentials-keyring = { path = "../credentials-keyring" }
 ftai-plugin-network = { path = "../network" }
+ftai-process-guard = { path = "../../crates/process-guard" }
 ftai-remote = { path = "../../crates/remote" }
 futures.workspace = true
 http = "1"

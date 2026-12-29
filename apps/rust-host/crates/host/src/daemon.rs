@@ -1,5 +1,5 @@
-//! 一个数据目录一个宿主：宿主是在后台常驻的服务，客户端（桌面端主进程，以后的外部入口）有就连、没有就拉起。宿主数据目录下的
-//! `daemon/` 里有两个文件：
+//! 一个数据目录一个宿主。桌面端主进程直接起它（`--managed`），跟着应用退出；没有桌面端时它是命令行 `ftai` 起的后台服务，有就连、没有
+//! 就拉起。两种都在这里认领数据目录，下面讲拉起与替换的部分只说后台服务。宿主数据目录下的 `daemon/` 里有两个文件：
 //!
 //! - `host.lock`：在跑的宿主一直持有它的独占锁（Unix 的 flock、Windows 的 LockFileEx），进程结束（包括被强杀）时系统自动释放。
 //!   拿到锁的才是这个数据目录的宿主，同一个数据目录不会有两个宿主。
@@ -31,8 +31,8 @@
 //! `--find`（[`find`]）只看不动：有宿主在跑就交出它的地址，另一份安装的占着就说是谁，没有就说没有；不拉起、不接替、不结束谁。
 //! `ftai status` 用它，查状态不该把没在跑的服务拉起来。
 //!
-//! 几个客户端同时拉起时只有一个拿到锁，其余的等它就绪后转交，拉起因此按数据目录串行。以 `--standalone` 起的宿主（测试）
-//! 也持锁，但不登记，别人连不上它，也不会被强行结束。`--stop` 请在跑的宿主退出并等到锁释放，不响应的同样
+//! 几个客户端同时拉起时只有一个拿到锁，其余的等它就绪后转交，拉起因此按数据目录串行。桌面端起的宿主
+//! （`--managed`）照样持锁、登记，同机的命令行因此连得上它，但它跟着桌面端启动、退出，认领的规则另写（[`claim_managed`]）。`--stop` 请在跑的宿主退出并等到锁释放，不响应的同样
 //! 强行结束（[`stop`]）。
 //!
 //! 后台服务退出时（被请退出：过期、`--stop`、被接管、桌面端装更新前；或可执行文件被换掉，见 [`replaced`]）先撤登记，再等此刻在跑的
@@ -59,6 +59,8 @@ pub const WAIT: Duration = Duration::from_secs(TURN_WAIT.as_secs() + 30);
 /// 多久核对一次可执行文件有没有被换掉（[`replaced`]）。
 const INSTALL_CHECK: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(100);
+/// 桌面端起的宿主在桌面端没了之后多久内应当已经退出。
+const MANAGED_EXIT: Duration = Duration::from_secs(5);
 /// 健康检查与请宿主退出的连接、读写上限。
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 /// 登记在、锁也还被持有，健康检查却一直不通过多久算宿主不响应、强行结束它（[`Waiting::next`]）。留几次探测的余量：一次探测最多
@@ -80,6 +82,9 @@ pub struct Registry {
     /// 起这个宿主的可执行文件。这一版之前的宿主写下的登记里没有，读出来是 None（按过期处理，见模块说明）。
     #[serde(default)]
     pub executable: Option<Executable>,
+    /// 桌面端起的宿主，跟着桌面端启动、退出。
+    #[serde(default)]
+    pub managed: bool,
 }
 
 impl Registry {
@@ -183,10 +188,10 @@ impl Executable {
     }
 }
 
-/// 本进程当宿主时起它的可执行文件，认领时记下（[`claim`]）；`--standalone` 的宿主不记。
+/// 本进程当宿主时起它的可执行文件，认领时记下（[`claim`]）；桌面端起的不记，它跟着桌面端，不自己判断过期。
 static STARTED_FROM: OnceLock<Executable> = OnceLock::new();
 
-/// 本宿主过期了没有：起它的可执行文件已被换掉或删掉。没记下可执行文件的（`--standalone`）不算过期。
+/// 本宿主过期了没有：起它的可执行文件已被换掉或删掉。没记下可执行文件的（桌面端起的）不算过期。
 pub fn stale() -> bool {
     STARTED_FROM
         .get()
@@ -249,7 +254,7 @@ impl FileIdentity {
 /// 等到本进程的可执行文件被换掉或删掉：应用更新整包换掉（macOS 的 ShipIt）、用户拖入新版或删掉应用、开发版重新编译。
 /// 照着旧文件跑下去，之后起的插件进程与读到的资源都是新包里的、跟宿主不配套（实测），所以后台服务随后退出，下一个
 /// 客户端拉起新版本。每 [`INSTALL_CHECK`] 按启动时的路径看一次文件身份；Windows 上运行中的可执行文件换不掉，装更新前由
-/// 安装器先停宿主（resources/installer.nsh）。没记下启动时的可执行文件（`--standalone`）就不核对。
+/// 安装器先停宿主（resources/installer.nsh）。没记下启动时的可执行文件（桌面端起的）就不核对。
 pub async fn replaced() {
     if STARTED_FROM.get().is_none() {
         return std::future::pending().await;
@@ -385,6 +390,8 @@ pub fn claim(data_home: &Path, me: &Executable, takeover: bool) -> anyhow::Resul
             Holder::Healthy(_) if waiting.asked.is_some() => {}
             Holder::Healthy(running) => match standing(&running, me) {
                 Standing::Same => return Ok(Claim::Running(running)),
+                // 桌面端开着时应用被换成了新版：宿主跟着桌面端，等用户重开应用时一起换
+                Standing::Stale if running.managed => return Ok(Claim::Running(running)),
                 Standing::Stale => {
                     // 它不认为自己过期（两边看到的文件身份不一致）：照有效的对待，不硬来
                     if !running.retire() {
@@ -402,6 +409,71 @@ pub fn claim(data_home: &Path, me: &Executable, takeover: bool) -> anyhow::Resul
         }
         if Instant::now() >= deadline {
             return Err(waiting.timed_out(data_home));
+        }
+        std::thread::sleep(POLL);
+    }
+}
+
+/// 桌面端认领数据目录的结果。
+pub enum ManagedClaim {
+    Host {
+        hold: Hold,
+        /// 请它退出的上一个宿主。
+        replaced: Option<u32>,
+        /// 因不响应而强行结束的上一个宿主。
+        killed: Option<u32>,
+    },
+    /// 另一份安装在用这个数据目录，没动它。
+    Occupied(Registry),
+    /// 等到时限，占着数据目录的宿主还没退出。
+    Busy(anyhow::Error),
+    /// 等的途中主进程不要宿主了。
+    Abandoned,
+}
+
+/// 桌面端认领 `data_home`。与 [`claim`] 不同，桌面端的宿主要由它自己起，不连别人的：过期的（升级之前留在后台的旧版本）与本安装
+/// 起的后台服务都请退出；另一份安装的宿主不动，除非用户确认改用这一份（`takeover`）。开始等一个宿主退出时调一次 `waiting`；
+/// 等的途中 `wanted` 答否就放弃。
+pub fn claim_managed(
+    data_home: &Path,
+    me: &Executable,
+    takeover: bool,
+    waiting_for: impl Fn(&Registry),
+    mut wanted: impl FnMut() -> bool,
+) -> anyhow::Result<ManagedClaim> {
+    let (dir, lock) = open(data_home)?;
+    let started = Instant::now();
+    let mut waiting = Waiting::default();
+    loop {
+        match waiting.next(&dir, &lock)? {
+            Holder::Free => {
+                remove_registry(&dir);
+                return Ok(ManagedClaim::Host {
+                    hold: Hold { lock, dir },
+                    replaced: waiting.asked,
+                    killed: waiting.killed,
+                });
+            }
+            Holder::Healthy(_) if waiting.asked.is_some() => {}
+            // 上一次运行的宿主可能正在退出（应用崩溃后马上重开）：稍等，还在就是另一个开着的桌面端
+            Holder::Healthy(running)
+                if running.managed && !takeover && started.elapsed() < MANAGED_EXIT => {}
+            Holder::Healthy(running) => {
+                let ours = !running.managed && standing(&running, me) != Standing::Other;
+                if !ours && !takeover {
+                    return Ok(ManagedClaim::Occupied(running));
+                }
+                running.stop();
+                waiting_for(&running);
+                waiting.asked = Some(running.pid);
+            }
+            Holder::Busy => {}
+        }
+        if !wanted() {
+            return Ok(ManagedClaim::Abandoned);
+        }
+        if started.elapsed() >= WAIT {
+            return Ok(ManagedClaim::Busy(waiting.timed_out(data_home)));
         }
         std::thread::sleep(POLL);
     }
@@ -545,7 +617,7 @@ impl Waiting {
                 data_home.display()
             ),
             (None, None, None) => anyhow::anyhow!(
-                "another host holds {} and has not become ready within {wait}s (a standalone host, or one that cannot start or exit)",
+                "another host holds {} and has not become ready within {wait}s (it cannot start or exit)",
                 data_home.display()
             ),
         }
@@ -596,8 +668,8 @@ fn kill(pid: u32) -> std::io::Result<()> {
     }
 }
 
-/// 以 `--standalone` 认领 `data_home`：拿不到锁（别的宿主在用这个数据目录）就失败，不登记。
-pub fn standalone(data_home: &Path) -> anyhow::Result<Hold> {
+/// 没有宿主在用 `data_home` 时独占它，做一件事就放手；有宿主在用时失败。
+pub fn exclusive(data_home: &Path) -> anyhow::Result<Hold> {
     let (dir, lock) = open(data_home)?;
     if !try_lock(&lock)? {
         anyhow::bail!("another host is using {}", data_home.display());
@@ -854,6 +926,7 @@ mod tests {
             token: "t".to_owned(),
             version: Some("1.0.0".to_owned()),
             executable: None,
+            managed: false,
         }
     }
 
@@ -861,11 +934,11 @@ mod tests {
     #[test]
     fn the_lock_decides_who_hosts_and_stale_registries_are_removed() {
         let home = tempfile::tempdir().unwrap();
-        let first = standalone(home.path()).unwrap();
-        assert!(standalone(home.path()).is_err());
+        let first = exclusive(home.path()).unwrap();
+        assert!(exclusive(home.path()).is_err());
         first.publish(&registry(1)).unwrap();
         drop(first);
-        let second = standalone(home.path()).unwrap();
+        let second = exclusive(home.path()).unwrap();
         assert!(read_registry(&home.path().join("daemon")).is_none());
         drop(second);
     }
@@ -875,7 +948,7 @@ mod tests {
     fn the_registry_is_private() {
         use std::os::unix::fs::PermissionsExt;
         let home = tempfile::tempdir().unwrap();
-        let hold = standalone(home.path()).unwrap();
+        let hold = exclusive(home.path()).unwrap();
         hold.publish(&registry(1)).unwrap();
         let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
         let dir = home.path().join("daemon");
@@ -892,7 +965,7 @@ mod tests {
     #[test]
     fn the_registry_is_private() {
         let home = tempfile::tempdir().unwrap();
-        let hold = standalone(home.path()).unwrap();
+        let hold = exclusive(home.path()).unwrap();
         hold.publish(&registry(1)).unwrap();
         let dir = home.path().join("daemon");
         let sid = windows_acl::current_user_sid().unwrap();
@@ -912,7 +985,7 @@ mod tests {
         // 再认领一次（目录已在）照样设好
         hold.withdraw();
         drop(hold);
-        drop(standalone(home.path()).unwrap());
+        drop(exclusive(home.path()).unwrap());
         assert_eq!(aces(&dir), format!("(A;OICI;FA;;;{sid})"));
     }
 

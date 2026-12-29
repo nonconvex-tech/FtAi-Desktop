@@ -668,14 +668,14 @@ fn update_phase(phase: &mut String, event: &Value, lang: Lang) {
 pub async fn run(text: Text, args: RunArgs, task: String) -> u8 {
     let started = Instant::now();
     let mut stops = Stops::new(args.timeout, super::interruption());
-    let connected = stops.guard(super::connect()).await;
+    let connected = stops.guard(super::connect(text)).await;
     let show_progress =
         !args.json && io::stderr().is_terminal() && std::env::var("TERM").as_deref() != Ok("dumb");
     let mut console = Terminal::new(show_progress);
     let mut turn = Turn::new(text, &args, &mut console, started);
     match connected {
         Ok(Ok((_, client))) => turn.drive(&client, &task, &mut stops).await,
-        Ok(Err(error)) => turn.fail(format!("{error:#}")),
+        Ok(Err(error)) => turn.fail(super::failure_reason(text, &error)),
         Err(Stop::TimedOut) => turn.timed_out(None).await,
         Err(Stop::Interrupted) => STOPPED,
     }

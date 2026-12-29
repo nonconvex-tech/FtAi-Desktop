@@ -9,4 +9,7 @@ export function registerMenuIpc(menuManager: MenuManager): void {
   handle(menuIpc.sync, ({ labels, commands }) => menuManager.sync(labels, commands));
 
   handle(menuIpc.setSettingsAccelerator, ({ accelerator }) => menuManager.setSettingsAccelerator(accelerator));
+
+  handle(menuIpc.checkForUpdates, () => { menuManager.checkForUpdates(); });
+  handle(menuIpc.exportDiagnostics, () => { menuManager.exportDiagnostics(); });
 }

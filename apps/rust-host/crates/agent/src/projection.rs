@@ -7,6 +7,7 @@
 //! - fail-closed：超时、插件进程不在、抛错或改写不合规时派生失败，这一步失败，不能按原文发给模型。插件进程还没起好时登记表是空的，
 //!   分不清「没有这项登记」与「还没登记」：正在起（[`PluginProcess::Starting`]）时带第三方记录的会话先等它起好；崩溃后在退避、
 //!   要过一阵才重启（[`PluginProcess::BackingOff`]）时直接失败，不让每次派生都等到上限。
+//! - 只看第三方插件的进程：一方插件的记录都是 [`RESERVED_PREFIX`] 开头的，不能登记投影，一方进程在不在与这里无关。
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -74,10 +75,10 @@ impl From<ProjectionFailure> for LlmError {
     }
 }
 
-/// 插件进程的状态，定下派生遇到表里没有的第三方记录时怎么办（[`MessageProjections::resolve`]）。
+/// 第三方插件进程的状态，定下派生遇到表里没有的第三方记录时怎么办（[`MessageProjections::resolve`]）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PluginProcess {
-    /// 没有插件进程，或它已经激活完：登记表可信，表里没有就是没有投影。
+    /// 没有这个进程，或它已经激活完：登记表可信，表里没有就是没有投影。
     Ready,
     /// 正在拉起或激活（第一次、装卸插件换进程、退避结束后的重启）：等它起好。
     Starting,
@@ -138,7 +139,7 @@ impl MessageProjections {
         Ok(())
     }
 
-    /// 插件进程的状态：进程退出时在撤销它的登记之前离开 [`PluginProcess::Ready`]，激活完回到它。
+    /// 第三方插件进程的状态：进程退出时在撤销它的登记之前离开 [`PluginProcess::Ready`]，激活完回到它。
     pub fn set_process(&self, process: PluginProcess) {
         self.process.send_replace(process);
     }

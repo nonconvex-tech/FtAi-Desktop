@@ -12,7 +12,7 @@ use std::sync::Arc;
 use ftai_ext::ModelRoute;
 use ftai_framework::{Context, PluginSpec};
 use ftai_llm::routes::LLM;
-use ftai_plugin_credentials_keyring::PLUGIN_CREDENTIALS;
+use ftai_plugin_credentials_keyring::{PLUGIN_CREDENTIALS, StoreRestored};
 use ftai_plugin_network::FTAI_NETWORK;
 use ftai_remote::{REMOTE, Remote, RemoteError};
 use serde::Deserialize;
@@ -136,6 +136,13 @@ pub fn plugin() -> PluginSpec {
             },
             source.clone(),
         )?;
+        // 凭据的存放处又能用了：重读登录记录
+        let returning = send.clone();
+        ctx.on::<StoreRestored, _, _>(move |()| {
+            let (reply, _) = oneshot::channel();
+            let _ = returning.send(Message::Action(Action::Refresh, reply));
+            async {}
+        });
         register(&ctx, &remote, send, snapshots)?;
         let session = Session::new(
             ctx.clone(),

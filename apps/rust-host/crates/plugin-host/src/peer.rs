@@ -1,4 +1,4 @@
-//! 插件协议的一端：子进程 stdin/stdout 上每行一条 JSON，双向都能发请求。
+//! 插件协议的一端：插件进程的连接（[`Link`]）上每帧一条 JSON，双向都能发请求。
 //!
 //! - 请求 `{"id", "method", "params"}`，应答 `{"id", "result"}` 或 `{"id", "error": {"code", "message", "details"?}}`；通知没有
 //!   `id`。
@@ -6,18 +6,20 @@
 //! - 顺序：对端发来的消息按到达顺序处理，同步的处理（注册、监听、插件记录）就地完成再读下一条；
 //!   所以 TS 插件在钩子里做的注册一定先于这个钩子的答复生效（docs/rust-host 的跨进程规则：调用顺序 FIFO）。
 //!   可能等待的处理（`next` 要回到宿主的监听链里，其中可能又调用 TS）另起任务，不阻塞读取。
-//! - 对端退出时，等待中的请求全部以 `disconnected` 失败。
+//! - 连接断开（对端退出）时，等待中的请求全部以 `disconnected` 失败。
 
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use futures::StreamExt;
 use futures::future::BoxFuture;
 use parking_lot::Mutex;
 use serde::Serialize;
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, oneshot, watch};
+
+use crate::runtime::Link;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PeerError {
@@ -72,27 +74,12 @@ impl Drop for CloseOnExit {
 }
 
 impl Peer {
-    /// 在一对流上开一个端点：`handler` 处理对端的请求与通知；返回端点与读取任务（对端关闭时结束）。
-    pub fn start<R, W>(
-        reader: R,
-        writer: W,
-        handler: Handler,
-    ) -> (Arc<Peer>, tokio::task::JoinHandle<()>)
-    where
-        R: AsyncRead + Unpin + Send + 'static,
-        W: AsyncWrite + Unpin + Send + 'static,
-    {
-        let (out, mut to_write) = mpsc::unbounded_channel::<String>();
-        tokio::spawn(async move {
-            let mut writer = writer;
-            while let Some(mut line) = to_write.recv().await {
-                line.push('\n');
-                if writer.write_all(line.as_bytes()).await.is_err() || writer.flush().await.is_err()
-                {
-                    break;
-                }
-            }
-        });
+    /// 在一条连接上开一个端点：`handler` 处理对端的请求与通知；返回端点与读取任务（对端关闭时结束）。
+    pub fn start(link: Link, handler: Handler) -> (Arc<Peer>, tokio::task::JoinHandle<()>) {
+        let Link {
+            mut incoming,
+            outgoing: out,
+        } = link;
         let peer = Arc::new(Peer {
             out,
             pending: Mutex::new(HashMap::new()),
@@ -103,9 +90,8 @@ impl Peer {
         let task = tokio::spawn(async move {
             // 读循环因为 panic 退出时也要关：否则等答复的调用都挂住，宿主也不知道要换进程
             let closing = CloseOnExit(reading);
-            let mut lines = BufReader::new(reader).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                closing.0.receive(&line, &handler);
+            while let Some(frame) = incoming.next().await {
+                closing.0.receive(&frame, &handler);
             }
         });
         (peer, task)
@@ -115,9 +101,9 @@ impl Peer {
         let _ = self.out.send(message.to_string());
     }
 
-    fn receive(self: &Arc<Self>, line: &str, handler: &Handler) {
-        let Ok(message) = serde_json::from_str::<Value>(line) else {
-            tracing::warn!("ignored invalid plugin protocol line");
+    fn receive(self: &Arc<Self>, frame: &str, handler: &Handler) {
+        let Ok(message) = serde_json::from_str::<Value>(frame) else {
+            tracing::warn!("ignored an invalid plugin protocol frame");
             return;
         };
         let id = message.get("id").and_then(Value::as_u64);

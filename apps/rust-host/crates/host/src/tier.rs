@@ -1,15 +1,17 @@
-//! 宿主的分级（`ftai_ext::presence`）：有生命周期通道连着（桌面端主进程、启动入口），或有人拿着（`presence::hold`：命令行
+//! 宿主的分级（`ftai_ext::presence`）：是桌面端起的（桌面端不在了宿主也就退出），或有人拿着（`presence::hold`：命令行
 //! 安装的宿主开着远程控制时由远程控制拿着，外部入口经宿主协议的 `host.attend` 拿着）就是 Attended；否则还有会话在跑就是
-//! Draining，再否则 Idle。客户端只数生命周期通道：渲染进程、手机远程控制、`POST /shutdown` 都不算。
+//! Draining，再否则 Idle。连着宿主协议的客户端（渲染进程、命令行、手机远程控制）本身不算。
 //!
 //! 切换时记日志。插件按分级启停自己的后台活动；离开 Attended 时审批与提问按没有界面处理（Agent 核心的
-//! `Interactions::set_attended`）。宿主协议上的 `host.status` 给出当前的分级与客户端数，供走查读取；另带命令沙箱的状况
+//! `Interactions::set_attended`）。宿主协议上的 `host.status` 给出当前的分级，供走查读取；另带命令沙箱的状况
 //! （`commandSandbox`：`ready`、`missing`、`unusable`、`unsupported`，见 `ftai_agent::sandbox::runner::Availability`），
 //! 命令行据此提示 Linux 上安装 bubblewrap。
 //!
+//! `host.restartApp` 请桌面端退出后重新打开（`ftai restart`），等在跑的对话的规则同退出。没有桌面端的后台服务没有这个方法，命令行
+//! 自己停了再起。
+//!
 //! `host.attend` 是流式方法：订阅着就拿着一份，先推一条 null 表示已经拿着，之后不再推；取消订阅或连接断开时放下。给命令行的
-//! `ftai run` 用：它在跑时宿主照常运行（定时任务、远程控制、MCP 等），同桌面端开着。不让它连
-//! 生命周期通道，是因为通道上有只有主进程答得了的请求（导入时取旧登录令牌），发给最早连上的那条。
+//! `ftai run` 用：它在跑时宿主照常运行（定时任务、远程控制、MCP 等），同桌面端开着。
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -32,7 +34,6 @@ const DRAINING_CHECK: Duration = Duration::from_secs(5);
 #[serde(rename_all = "camelCase")]
 struct Status {
     tier: Tier,
-    clients: usize,
     command_sandbox: &'static str,
 }
 
@@ -40,10 +41,17 @@ struct Status {
 pub fn keep(ctx: &Context, lifecycle: Arc<Lifecycle>) -> anyhow::Result<()> {
     let presence = Arc::new(Presence::new());
     ctx.provide(PRESENCE, presence.clone())?;
+    let managed = lifecycle.managed();
     if let Some(remote) = ctx.get(REMOTE) {
-        let (presence, lifecycle) = (presence.clone(), lifecycle.clone());
+        let presence = presence.clone();
+        if managed {
+            remote.call(ctx, "host.restartApp", |(): ()| async {
+                crate::broker::emit(&crate::broker::Event::StopRequested { restart: true });
+                Ok::<_, RemoteError>(())
+            })?;
+        }
         remote.call(ctx, "host.status", move |_: serde_json::Value| {
-            let (tier, clients) = (presence.tier(), lifecycle.clients());
+            let tier = presence.tier();
             async move {
                 // 宿主启动时已探测（核心的 `tool-bash`），一般是缓存；还没探测时在阻塞任务里探测
                 let command_sandbox =
@@ -53,7 +61,6 @@ pub fn keep(ctx: &Context, lifecycle: Arc<Lifecycle>) -> anyhow::Result<()> {
                         .as_str();
                 Ok::<_, RemoteError>(Status {
                     tier,
-                    clients,
                     command_sandbox,
                 })
             }
@@ -81,12 +88,12 @@ pub fn keep(ctx: &Context, lifecycle: Arc<Lifecycle>) -> anyhow::Result<()> {
     let root = ctx.clone();
     ctx.spawn(async move {
         loop {
-            // `--standalone` 的宿主在退出：分级停在原处，在跑的轮次由退出流程取消（见 Lifecycle::attending）
-            let Some(clients) = lifecycle.attending() else {
+            // 开始收尾了：分级停在原处，在跑的轮次由退出流程取消（见 Lifecycle::attending）
+            let Some(desktop) = lifecycle.attending() else {
                 return;
             };
             let held = presence.held();
-            let tier = if clients > 0 || held {
+            let tier = if desktop || held {
                 Tier::Attended
             } else if root.get(ENGINE).is_some_and(|engine| {
                 engine
@@ -99,7 +106,7 @@ pub fn keep(ctx: &Context, lifecycle: Arc<Lifecycle>) -> anyhow::Result<()> {
                 Tier::Idle
             };
             if presence.set(tier) {
-                tracing::info!(?tier, clients, held, "host tier changed");
+                tracing::info!(?tier, desktop, held, "host tier changed");
             }
             let check = async {
                 if tier == Tier::Draining {

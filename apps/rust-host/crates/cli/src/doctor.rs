@@ -25,6 +25,19 @@ struct Fix {
     command: String,
 }
 
+fn restart_title(text: Text) -> String {
+    if text.desktop() {
+        pick(text.lang(), "重启 FtAi Desktop", "Restart FtAi Desktop").into()
+    } else {
+        pick(
+            text.lang(),
+            "重启后台服务",
+            "Restart the background service",
+        )
+        .into()
+    }
+}
+
 /// 运行完整诊断并输出检查报告与修复建议。只读操作，不会自动拉起未运行的服务。
 pub async fn run(text: Text, version: &str) -> anyhow::Result<ExitCode> {
     let lang = text.lang();
@@ -58,7 +71,7 @@ pub async fn run(text: Text, version: &str) -> anyhow::Result<ExitCode> {
     match host::find().await {
         Ok(Some(Launched::Ready(ep))) => {
             rows.push(CheckRow {
-                label: pick(lang, "后台服务", "Background service"),
+                label: text.service(),
                 tone: Tone::Good,
                 detail: pick(lang, "运行中", "running").to_owned() + &format!(" (PID {})", ep.pid),
             });
@@ -71,7 +84,7 @@ pub async fn run(text: Text, version: &str) -> anyhow::Result<ExitCode> {
                         detail: format!("{err}"),
                     });
                     fixes.push(Fix {
-                        title: pick(lang, "重启后台服务", "Restart the background service").into(),
+                        title: restart_title(text),
                         command: "ftai restart".into(),
                     });
                 }
@@ -79,7 +92,7 @@ pub async fn run(text: Text, version: &str) -> anyhow::Result<ExitCode> {
         }
         Ok(Some(Launched::Occupied(occ))) => {
             rows.push(CheckRow {
-                label: pick(lang, "后台服务", "Background service"),
+                label: text.service(),
                 tone: Tone::Warn,
                 detail: match lang {
                     Lang::Zh => format!("数据目录正由另一份安装使用（{}）", occ.executable),
@@ -89,25 +102,32 @@ pub async fn run(text: Text, version: &str) -> anyhow::Result<ExitCode> {
                     ),
                 },
             });
-            fixes.push(Fix {
-                title: pick(lang, "切换到当前安装", "Switch to this installation").into(),
-                command: "ftai setup".into(),
-            });
+            // 桌面端不在命令行里换手，退出另一份即可
+            if !text.desktop() {
+                fixes.push(Fix {
+                    title: pick(lang, "切换到当前安装", "Switch to this installation").into(),
+                    command: "ftai setup".into(),
+                });
+            }
         }
         Ok(None) => {
             rows.push(CheckRow {
-                label: pick(lang, "后台服务", "Background service"),
+                label: text.service(),
                 tone: Tone::Warn,
                 detail: pick(lang, "未运行", "not running").into(),
             });
             fixes.push(Fix {
-                title: pick(lang, "启动后台服务", "Start the background service").into(),
+                title: if text.desktop() {
+                    pick(lang, "打开 FtAi Desktop", "Open FtAi Desktop").into()
+                } else {
+                    pick(lang, "启动后台服务", "Start the background service").into()
+                },
                 command: "ftai start".into(),
             });
         }
         Err(err) => {
             rows.push(CheckRow {
-                label: pick(lang, "后台服务", "Background service"),
+                label: text.service(),
                 tone: Tone::Bad,
                 detail: format!("{err:#}"),
             });
@@ -247,6 +267,7 @@ pub async fn run(text: Text, version: &str) -> anyhow::Result<ExitCode> {
                             )
                             .into(),
                         ),
+                        "paused" => (Tone::Warn, text.remote_paused().into()),
                         _ => (
                             Tone::Bad,
                             pick(lang, "未连接（将自动重试）", "disconnected (retrying)").into(),

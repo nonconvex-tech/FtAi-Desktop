@@ -3,14 +3,13 @@
 //!
 //! 放置宿主可执行文件的脚本在它旁边写下 [`INSTALL_FILE`]：打包版由 `scripts/package/after-pack.cjs` 写进 `Resources/binaries/`，开发版由
 //! `scripts/package/prepare-rust-host.mjs` 写进仓库的 `binaries/`，命令行安装包由 `scripts/package/package-cli.mjs` 写在宿主旁。里面是构建时才知道的值（版本、服务端地址、浏览器扩展开关）与应用其余
-//! 部分相对这个文件的位置。没有这个文件的宿主（cargo 直接起的、测试起的）没有 TS 插件进程、内置 Skill 与钥匙串小助手，也不写
+//! 部分相对这个文件的位置。没有这个文件的宿主（cargo 直接起的、测试起的）没有 TS 插件进程与内置 Skill，也不写
 //! 日志文件、不报 Sentry。
 //!
 //! 下面几个环境变量照旧生效，给测试、开发工具与隔离的走查用；打包版的桌面端只在以 `--user-data-dir` 隔离时给出第一个：
 //! - `FTAI_DESKTOP_USER_DATA`：桌面端的 userData（旧版偏好、设备标识；Windows 上日志也在里面）；
 //! - `FTAI_DESKTOP_LOG_DIR`：应用日志目录；
-//! - `FTAI_PLUGIN_RUNTIME`、`FTAI_NODE_EXECUTABLE`：TS 插件运行时与以 Node 方式运行它的可执行文件；
-//! - `FTAI_APP_EXECUTABLE`、`FTAI_KEYRING_HELPER`：以 Node 方式运行钥匙串小助手的主程序与小助手脚本（Windows 上没有小助手，不用）；
+//! - `FTAI_PLUGIN_RUNTIME`：TS 插件运行时；
 //! - `FTAI_IMPORTER`：`1` 打开、`0` 关掉旧版数据导入，没给时只有打包版导入；
 //! - `FTAI_SENTRY_ENABLED`：`1` 打开、`0` 关掉 Sentry，没给时只有发给用户的构建（打包版、命令行安装包）上报（同主进程）。
 
@@ -57,13 +56,10 @@ struct InstallFile {
 #[serde(rename_all = "camelCase")]
 struct InstallPaths {
     app: Option<PathBuf>,
-    plugin_node: Option<PathBuf>,
     plugin_runtime: Option<PathBuf>,
     skills: Option<PathBuf>,
     packs: Option<PathBuf>,
     officecli: Option<PathBuf>,
-    keyring_module: Option<PathBuf>,
-    keyring_helper: Option<PathBuf>,
     computer_use: Option<PathBuf>,
 }
 
@@ -82,14 +78,10 @@ pub struct Install {
     /// Chrome 扩展的强制开关（能力键 `@ftai/browser-extension`）：None 时跟随管理端开关，`Some(true)` / `Some(false)` 固定开 / 关
     /// （开发与走查用的 `FTAI_BROWSER_EXTENSION=1` / `=0`）。
     pub browser_extension: Option<bool>,
-    /// 应用主程序，以 Node 方式运行钥匙串小助手（Windows 上没有小助手，下面两项也没有）。
+    /// 应用主程序：应用没开时命令行拉起它。命令行安装包没有。
     pub app_executable: Option<PathBuf>,
-    /// 钥匙串小助手脚本与它加载的 `@napi-rs/keyring` 原生模块。
-    pub keyring_helper: Option<PathBuf>,
-    pub keyring_module: Option<PathBuf>,
-    /// TS 插件运行时目录（`@ftai/plugin-runtime`）与以 Node 方式运行它的可执行文件。
+    /// TS 插件运行时目录（`@ftai/plugin-runtime`）。
     pub plugin_runtime: Option<PathBuf>,
-    pub plugin_node: Option<PathBuf>,
     /// 应用自带的 Skill 与能力包。
     pub skills_dir: Option<PathBuf>,
     pub packs_dir: Option<PathBuf>,
@@ -106,6 +98,11 @@ pub struct Install {
 }
 
 impl Install {
+    /// 桌面端的安装：宿主只跟着应用运行，不另起后台服务。
+    pub fn is_desktop(&self) -> bool {
+        matches!(self.channel, Some(Channel::Packaged | Channel::Dev))
+    }
+
     /// 读宿主可执行文件旁的安装说明，再叠上环境变量的覆盖。没有说明文件时只有环境变量给的那些；说明文件坏了时报错，宿主起不来，
     /// 免得带着一半的配置跑起来。
     pub fn load() -> anyhow::Result<Install> {
@@ -158,11 +155,8 @@ impl Install {
             ftai_base_url: file.ftai_base_url,
             account_base_url: file.account_base_url,
             browser_extension: file.browser_extension,
-            app_executable: given("FTAI_APP_EXECUTABLE").or_else(|| path(paths.app)),
-            keyring_helper: given("FTAI_KEYRING_HELPER").or_else(|| path(paths.keyring_helper)),
-            keyring_module: path(paths.keyring_module),
+            app_executable: path(paths.app),
             plugin_runtime: given("FTAI_PLUGIN_RUNTIME").or_else(|| path(paths.plugin_runtime)),
-            plugin_node: given("FTAI_NODE_EXECUTABLE").or_else(|| path(paths.plugin_node)),
             skills_dir: path(paths.skills),
             packs_dir: path(paths.packs),
             officecli: path(paths.officecli),
@@ -356,17 +350,17 @@ mod tests {
     #[test]
     fn the_environment_overrides_the_install_file() {
         let install = resolve(
-            r#"{ "channel": "dev", "productName": "FtAi Desktop", "paths": { "pluginNode": "node" } }"#,
+            r#"{ "channel": "dev", "productName": "FtAi Desktop", "paths": { "pluginRuntime": "runtime" } }"#,
             &[
                 ("HOME", "/Users/u"),
                 ("FTAI_DESKTOP_USER_DATA", "/tmp/walk/userData"),
-                ("FTAI_NODE_EXECUTABLE", "/usr/bin/node"),
+                ("FTAI_PLUGIN_RUNTIME", "/tmp/runtime"),
             ],
         );
         assert!(install.dev());
         assert_eq!(
-            install.plugin_node.as_deref(),
-            Some(Path::new("/usr/bin/node"))
+            install.plugin_runtime.as_deref(),
+            Some(Path::new("/tmp/runtime"))
         );
         assert_eq!(
             install.preferences_file().unwrap(),

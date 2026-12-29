@@ -2,20 +2,19 @@
 /**
  * Electron 开发环境：Rust 宿主、界面插件与主进程，一条命令拉起。
  *
- * - 页面挂在固定来源 ftai-app://app 上，入口页由主进程提供、插件产物由 Rust 宿主提供（见 apps/electron/main/host/），不经 Vite 开发服务器。
+ * - 页面挂在固定来源 ftai-app://app 上，入口页与随应用分发的界面由主进程提供（见 apps/electron/main/host/），不经 Vite 开发服务器。
  * - 宿主凭据存在 FTAI_HOST_HOME 下的文件里，不用系统钥匙串（FTAI_DEV_FILE_CREDENTIALS=1）；打包版始终用钥匙串。
  * - 数据目录与打包版分开：FTAI_HOST_HOME 默认 `~/.ftai/harness-dev`，Electron userData 默认是系统应用数据目录下的
  *   「FtAi Desktop Dev」，开发版与打包版可以同时运行、互不读写对方的会话与登录状态。显式给出 FTAI_HOST_HOME 或
  *   `--user-data-dir` 时以给出的为准。
- * - 前端（@ftai/client-app，源码在 packages/client/app/src/client/）以开发模式持续构建；产物一变，Rust 宿主经 `/client/events`
- *   通知页面，页面的启动壳（packages/client/shell）把它与引用它的插件界面一并换成新代码：页面不刷新，当前框架的应用重新挂载
- *   （内存里的状态重置，localStorage 里的保留）。插件的界面一半同样就地换上：在插件目录里 `vite build --watch`
- *   （docs/architecture.md 第 4 步）。
+ * - 前端（@ftai/client-app，源码在 packages/client/app/src/client/）以开发模式持续构建；产物一变，页面的静态文件 dist-ui/ 随之换上
+ *   （scripts/lib/ui-bundle.mjs），启动壳（packages/client/shell）把它与引用它的插件界面一并换成新代码：页面不刷新，应用重新挂载
+ *   （内存里的状态重置，localStorage 里的保留）。一方插件的界面一半同样就地换上：在插件目录里 `vite build --watch`。
  * - 共享 React/ReactDOM 同样构建为开发版，让 StrictMode 的重复 effect 与开发诊断实际生效。
- * - Rust 宿主、TS 插件与启动壳（apps/rust-host、packages/plugins/*、packages/client/vue、packages/client/react、packages/client/shell）只在启动时构建一次，
- *   改动后重跑本命令。宿主是后台服务，Electron 退出后还留在后台：本命令每次启动先停掉这个数据目录上的宿主（stopRunningHost），
- *   构建完再拉起新的。
- * - 主进程、preload 变更后重启 Electron，重启后连回同一个宿主。
+ * - Rust 宿主、TS 插件与启动壳（apps/rust-host、packages/plugins/*、packages/client/react、packages/client/shell）只在启动时构建一次，
+ *   改动后重跑本命令。宿主跟着 Electron 启动、退出；命令行 `ftai` 起的后台服务可能还占着这个数据目录，本命令启动时先停掉它
+ *   （stopRunningHost）。
+ * - 主进程、preload、生命线页变更后重启 Electron，宿主随之重启。
  *
  * 命令行上多给的参数原样交给 Electron，例如 `pnpm dev:electron --user-data-dir=<目录> --remote-debugging-port=0`（端口由系统选，见 AGENTS.md「e2e 与走查」）。
  */
@@ -31,7 +30,9 @@ import { build as viteBuild } from "vite";
 import { prepareRustHost, rustHostBinary } from "../package/prepare-rust-host.mjs";
 import { copyMcpAppVendor } from "../build/copy-mcp-app-vendor.mjs";
 import { copyArtifactRuntime } from "../build/copy-artifact-runtime.mjs";
+import { watchUiBundle } from "../lib/ui-bundle.mjs";
 import { browserExtensionDefines } from "../lib/browser-extension-build.mjs";
+import { lifelineOptions, preloadOptions } from "../lib/electron-build.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -70,9 +71,8 @@ let isShuttingDown = false;
 let initialBuildDone = false;
 
 /**
- * 停掉这个数据目录上还留在后台的宿主（上一次开发留下的）。可执行文件没变时，下次拉起连上的还是它
- * （apps/rust-host/crates/host/src/daemon.rs 的构建标识），重新构建的 TS 插件与插件运行时不会被加载；Windows 上运行中的
- * 可执行文件也换不掉。所以每次启动都先停，宿主与插件进程都从这一次的构建起。
+ * 停掉这个数据目录上还留在后台的宿主（命令行 `ftai` 起的后台服务，或上一次没退干净的）。Windows 上运行中的可执行文件换不掉，
+ * 构建之前就要先停。
  *
  * `--stop` 等在跑的轮次跑完（最多 60 秒）、宿主退出完才返回（最多 90 秒），没有宿主在跑时立即返回；停不掉时退出码非 0，
  * 这里抛错、不再往下启动（拉起新宿主同样会等到超时）。stdin 给空设备：后台服务之前编出的可执行文件不认 `--stop`，会照常起
@@ -144,7 +144,7 @@ function buildWorkspace() {
 
 /**
  * 以开发模式持续构建 client-app 的浏览器一半，首次构建完成后返回监听器。
- * 构建出错时保留上一份产物（宿主照旧提供），修好后的下一次构建会被宿主换上。
+ * 构建出错时保留上一份产物，修好后的下一次构建照样换上。
  */
 async function watchClientApp() {
   console.log("[DevRunner] 正在构建前端（client-app，开发模式）...");
@@ -241,23 +241,17 @@ async function startDev() {
     process.exit(1);
   }
   const clientWatcher = await watchClientApp();
+  const stopUiBundle = watchUiBundle(resolve(rootDir, "dist-ui"));
   // Rust 宿主（docs/architecture.md）；改动后重跑本命令
   prepareRustHost({ debug: true });
 
-  // 2. 编译 Preload 模块并监听
-  const preloadCtx = await context({
-    entryPoints: [resolve(rootDir, "apps/electron/preload/index.ts")],
-    tsconfig: resolve(rootDir, "apps/electron/tsconfig.json"),
-    outfile: resolve(rootDir, "dist-electron/preload/index.cjs"),
-    bundle: true,
-    platform: "node",
-    format: "cjs",
-    target: "node22",
-    external: ["electron"],
-    sourcemap: true,
-  });
-  await preloadCtx.watch();
-  await preloadCtx.rebuild();
+  // 2. 编译 Preload 与生命线页并监听
+  const preloadCtx = await context(preloadOptions(resolve(rootDir, "dist-electron")));
+  const lifelineCtx = await context(lifelineOptions(resolve(rootDir, "dist-electron")));
+  for (const watching of [preloadCtx, lifelineCtx]) {
+    await watching.watch();
+    await watching.rebuild();
+  }
 
   // 3. 准备沙箱同源离线静态库与文档产物舞台运行时，编译 Main 模块并监听热重启
   copyMcpAppVendor();
@@ -333,6 +327,8 @@ async function startDev() {
     }
     await mainCtx.dispose();
     await preloadCtx.dispose();
+    await lifelineCtx.dispose();
+    stopUiBundle();
     await clientWatcher.close();
     process.exit(0);
   };
