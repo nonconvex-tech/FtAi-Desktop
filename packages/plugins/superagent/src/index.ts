@@ -34,7 +34,7 @@ import { DOMAIN, patchState, state, type Store } from './store.ts'
 import { snapshot } from './snapshot.ts'
 import { answerLookback, holdClosed, switched } from './lookback.ts'
 import { deskTools, memoryTools } from './tools.ts'
-import { UI_LOCALES, type DefaultModels, type FeedChoice, type FeedView, type Localized, type Mode, type GitHostView, type ModelChoice, type ModelOption, type RepoCandidate, type Settings, type SettingsView, type Snapshot, type TicketAction, type Trigger, type UiLocale } from './types.ts'
+import { UI_LOCALES, type DefaultModels, type FeedChoice, type FeedView, type Localized, type Mode, type GitHostView, type ModelChoice, type ModelOption, type RepoCandidate, type Settings, type SettingsView, type LeftoverBranch, type Snapshot, type TicketAction, type Trigger, type UiLocale } from './types.ts'
 import { CATCH_UP_MS, isFeedOn, isRunning } from './feed-on.ts'
 
 export type * from './types.ts'
@@ -639,6 +639,20 @@ export class Superagent extends TypertRemoteService {
   /** 移除这个来源会不会删掉没合并的改动，给确认框用。 */
   @Remote
   async sourceRemoval(id: string): Promise<boolean> { return this.anyUnapplied(await this.onlyFrom(id)) }
+
+  /** 闲置的分支（没合并，worktree 已经拆了，对话也归档了），给设置页清理。 */
+  @Remote
+  async leftoverBranches(): Promise<LeftoverBranch[]> { return (await this.executor).branches.leftovers(new Set(await this.home.workspaceRegistry.archivedSessionIds())) }
+
+  /** 删掉这些事项留下的分支，没合并的也删；返回没删成的事项。 */
+  @Remote
+  async clearBranches(ticketIds: string[]): Promise<string[]> {
+    const { branches } = await this.executor
+    const failed: string[] = []
+    // 一个一个来：同一个仓库里同时删分支会争 git 的锁
+    for (const id of ticketIds) if (!await branches.clear(id)) failed.push(id)
+    return failed
+  }
 
   private async anyUnapplied(tickets: Parameters<Executor['branches']['hasUnapplied']>[0][]): Promise<boolean> {
     const { branches } = await this.executor

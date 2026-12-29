@@ -2,14 +2,15 @@
  * 右侧面板：平时是「活动」（正在处理的与等用户决定的事项，底部折着「已处理」）与「自定义」（模式、来源与说明）两个标签；
  * 打开一个事项时换成它的进度、来源与项目。
  */
-import { useEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { MessageScope } from '@ftai/plugin-sdk/features'
 import { Button, ChatSummaryRow, ChatSummarySection, ColResizeHandle, EmptyState, Notice, openExternal, preferences, SearchInput, SegmentedControl, Spinner, StatusDot, Textarea, Tooltip, TooltipContent, TooltipTrigger, useColResize, useFeatureActions, useMessages, useShellNotice } from '@ftai/plugin-sdk/app'
 import { SidebarRow, SidebarSectionButton, useMessageFeedOffers } from '@ftai/plugin-sdk-internal/app'
 import { IconArrowLeft, IconArrowsDiagonalMinimize2, IconChevronRight, IconFolder, IconSearch, IconSettings } from '@tabler/icons-react'
 import type { Mode, SetupView, TicketView } from '../../types.ts'
+import { IconButton } from './IconButton.tsx'
 import { FEATURE_ID, sourceIcon, SourcesGroup, useSettingsEditor } from './Settings.tsx'
-import { activity, CHAT_RESERVE, PANEL_MIN, panelDrag, RemoteFailure, sourceLabel, sourcePlace, type Bindings, type DayGroup, type HostPort, type Runtime, type Tab } from './runtime.ts'
+import { activity, CHAT_RESERVE, PANEL_MIN, panelDrag, RemoteFailure, sourceLabel, sourcePlace, type Bindings, type DayGroup, type HostPort, type Runtime, type Tab, yearOf } from './runtime.ts'
 
 const MODES: readonly Mode[] = ['observe', 'auto']
 const TABS: readonly Tab[] = ['activity', 'custom']
@@ -17,13 +18,6 @@ const TABS: readonly Tab[] = ['activity', 'custom']
 const INSTRUCTIONS_MAX = 10_000
 
 type Scope = ReturnType<typeof useMessages>
-
-/** 一个图标按钮：带 tooltip 与可访问名称。 */
-export function IconButton({ label, children, ...props }: { label: string; children: ReactNode } & ComponentPropsWithoutRef<'button'>) {
-  return <Tooltip><TooltipTrigger asChild>
-    <Button variant="ghost" size="icon-sm" aria-label={label} {...props}>{children}</Button>
-  </TooltipTrigger><TooltipContent side="bottom">{label}</TooltipContent></Tooltip>
-}
 
 /** 悬停时显示补充信息。触发区域只有文字那么宽，提示才会正对文字，不会落到行尾的空白处。 */
 function Hint({ text, children }: { text: string; children: ReactNode }) {
@@ -36,9 +30,6 @@ function subtitle(ticket: TicketView, t: Scope['t']): string {
   if (ticket.status === 'queued') return t('status.queued')
   return ticket.interrupted ? t('status.interrupted') : ticket.subtitle ?? t(`status.${ticket.status}`)
 }
-
-/** 往年的日期带上年份，今年的省掉。 */
-const yearOf = (at: number) => new Date(at).getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' as const }
 
 /** 日期标题：今天、昨天，再早的写月日。 */
 function dayLabel(day: number, { t, d }: Scope): string {

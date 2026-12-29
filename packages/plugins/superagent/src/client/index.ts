@@ -82,6 +82,8 @@ export function apply(ctx: Context) {
       saveSettings: settings => unwrap(host.saveSettings(settings)),
       removeSource: id => unwrap(host.removeSource(id)),
       sourceRemoval: id => unwrap(host.sourceRemoval(id)),
+      leftoverBranches: () => unwrap(host.leftoverBranches()),
+      clearBranches: ids => unwrap(host.clearBranches(ids)),
       projectsChanged: () => unwrap(host.projectsChanged()),
       viewing: id => unwrap(host.viewing(id)),
       saveInstructions: text => unwrap(host.saveInstructions(text)),

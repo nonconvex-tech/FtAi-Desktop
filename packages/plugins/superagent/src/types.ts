@@ -272,6 +272,16 @@ export interface ChatView {
 }
 
 /** 页面的状态：经 `watch` 推送。收进「已处理」的只带最近 200 个。 */
+/** 一件事项留下的没合并的分支（worktree 已经拆了，对话也归档了），给设置页清理。 */
+export interface LeftoverBranch {
+  ticketId: string
+  /** 事项标题；事项已经不在了的旧记录用分支名。 */
+  title: string
+  /** 仓库目录。 */
+  repo: string
+  /** 最近互动的时间；事项已经不在了时为 null。 */
+  activeAt: number | null
+}
 export interface Snapshot {
   tickets: TicketView[]
   /** 「已处理」一共多少件。 */

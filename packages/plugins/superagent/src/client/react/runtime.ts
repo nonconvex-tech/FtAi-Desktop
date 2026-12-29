@@ -3,7 +3,7 @@
  * 页面与设置据此显示读取中的样子。快照只在变化时换新引用，供 useSyncExternalStore 订阅。
  */
 import type { MessageFeedOffer } from '@ftai/plugin-sdk-internal/app'
-import type { DefaultModels, FeedChoice, FeedView, GitHostView, Localized, Mode, Settings, SettingsView, SetupView, Snapshot, SourceKind, TicketAction, TicketView } from '../../types.ts'
+import type { DefaultModels, FeedChoice, FeedView, GitHostView, LeftoverBranch, Localized, Mode, Settings, SettingsView, SetupView, Snapshot, SourceKind, TicketAction, TicketView } from '../../types.ts'
 
 export interface HostPort {
   settingsView(): Promise<SettingsView>
@@ -13,6 +13,10 @@ export interface HostPort {
   removeSource(id: string): Promise<void>
   /** 移除这个来源会不会删掉没合并的代码改动。 */
   sourceRemoval(id: string): Promise<boolean>
+  /** 闲置的分支：没合并，worktree 已经拆了，对话也归档了。 */
+  leftoverBranches(): Promise<LeftoverBranch[]>
+  /** 删掉这些事项留下的分支，返回没删成的事项。 */
+  clearBranches(ticketIds: string[]): Promise<string[]>
   /** 应用里的项目变了：清掉已移除项目的事项。 */
   projectsChanged(): Promise<void>
   /** 用户正开着哪个事项；关上时为 null。 */
@@ -80,6 +84,9 @@ export interface Bindings {
 
 /** 内置来源：名字按 id 翻译（`filters.<id>`），注册的来源显示自己给的名字。 */
 export const BUILTIN_SOURCES: readonly SourceKind[] = ['git', 'inbox']
+
+/** 往年的日期带上年份，今年的省掉。 */
+export const yearOf = (at: number) => new Date(at).getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' as const }
 
 /** 来源给的文案按界面语言取（只给了一个字符串的名字两种语言都用它）。 */
 export const localize = (text: string | Localized, locale: string): string =>

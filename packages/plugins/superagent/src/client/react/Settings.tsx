@@ -25,6 +25,7 @@ import {
   IconChevronDown, IconChevronRight, IconExternalLink, IconGitBranch, IconInbox, IconLoader2, IconPlug, IconPlus, IconSearch,
 } from '@tabler/icons-react'
 import type { DefaultModels, FeedChoice, FeedOptionView, FeedView, GitHostView, ModelChoice, ModelOption, Platform, Settings, SettingsView } from '../../types.ts'
+import { BranchesGroup } from './Branches.tsx'
 import { gitStatus, localize, RemoteFailure, RETRY_DELAYS, splitFeeds, withOffers, type HostPort, type Runtime } from './runtime.ts'
 
 export const FEATURE_ID = 'superagent'
@@ -675,6 +676,7 @@ export function createSettings(runtime: Runtime, messages: MessageScope) {
           action={<Choice value={modelKey(settings.execModel)} options={models(defaults?.execute ?? null)} onChange={key => save({ ...settings, execModel: pickModel(key) })} />} />
       </SettingsGroup>
       <SourcesGroup runtime={runtime} editor={editor} title={t('settings.sourcesGroup')} description={t('settings.sourcesDescription')} messages={messages} />
+      <BranchesGroup host={host} runtime={runtime} onOpen={id => { actions.openView(); runtime.select(id) }} messages={messages} />
     </>)
   }
 }

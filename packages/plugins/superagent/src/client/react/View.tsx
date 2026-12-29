@@ -13,7 +13,8 @@ import {
 import { IconButton as AppIconButton, SessionChat, useFillComposer } from '@ftai/plugin-sdk-internal/app'
 import { IconArrowsDiagonal, IconArrowsDiagonalMinimize2, IconCheck, IconChevronDown, IconChevronRight, IconCircleCheck, IconListDetails, IconRadar, IconX } from '@tabler/icons-react'
 import type { Mode, SetupView, TicketAction, TicketView } from '../../types.ts'
-import { IconButton, Panel } from './Panel.tsx'
+import { IconButton } from './IconButton.tsx'
+import { Panel } from './Panel.tsx'
 import { FEATURE_ID, SourcesGroup, useSettingsEditor } from './Settings.tsx'
 import { panelShown, RemoteFailure, selectedTicket, sourceLabel, ticketSession, type Bindings, type HostPort, type Runtime } from './runtime.ts'
 

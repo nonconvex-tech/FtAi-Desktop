@@ -1,12 +1,13 @@
 /**
  * 工单的 worktree 与分支什么时候收、收了之后怎么接着用。工单没有「结束」，按多久没有互动来收：
- * 3 天拆 worktree（没提交的改动先提交到工单分支上），没有改动或已合并的分支每天检查、发现就删，没合并的一直留着，直到用户删掉对话、项目或来源。
+ * 3 天拆 worktree（没提交的改动先提交到工单分支上），没有改动或已合并的分支每天检查、发现就删，没合并的一直留着，直到用户删掉对话、项目或来源，或在设置页清理（{@link TicketBranches.leftovers}）。
  * 收了之后又有互动时在原来的路径上重建（{@link TicketBranches.ensure}）。留着的分支记在存储的 `keptBranches` 里。git 命令本身在 `git.ts`。
  */
 import { existsSync } from 'node:fs'
 import { attachWorktree, commitAll, commitSubmodules, deleteBranch, hasBranch, isDirty, pruneWorktrees, removeSubmoduleWorktrees, removeWorktree, ticketBranches, unmergedCommits } from './git.ts'
+import { lastActive } from './routing.ts'
 import { patchState, state, type KeptBranch, type Store } from './store.ts'
-import type { Ticket } from './types.ts'
+import type { LeftoverBranch, Ticket } from './types.ts'
 
 const DAY_MS = 24 * 3600_000
 /** 多久没有互动就拆 worktree（产品约束）。 */
@@ -96,6 +97,44 @@ export class TicketBranches {
     await this.reuse(ticket.id)
   }
 
+  /**
+   * 可以清理的：worktree 已经拆了、对话也归档了（`archived`）、还没合并的，每件事项一条，最近互动的在前。对话还在左侧栏的用户可能还要处理，不列；
+   * 只认自己记过的，不按分支前缀去找，免得碰到用户自己建的。
+   */
+  async leftovers(archived: ReadonlySet<string>): Promise<LeftoverBranch[]> {
+    const items = new Map((state(this.store).keptBranches ?? []).map(item => [item.ticketId, item]))
+    const found = await Promise.all([...items.values()].map(async ({ ticketId, repo, branch }): Promise<LeftoverBranch | null> => {
+      const ticket = this.store.table('tickets').get(ticketId)
+      if (ticket?.deleted || (ticket?.worktree && existsSync(ticket.worktree.path)) || (ticket?.sessionId && !archived.has(ticket.sessionId))) return null
+      const kept = this.kept(ticketId).filter(item => existsSync(item.repo))
+      // 一个仓库读不出来时照样列出其余的；读不出来的这件也列，删不掉会报出来
+      if (!(await Promise.all(kept.map(item => this.unapplied([item], item.branch).catch(() => true)))).includes(true)) return null
+      return { ticketId, title: ticket?.title ?? branch, repo: ticket?.repo ?? repo, activeAt: ticket ? lastActive(ticket) : null }
+    }))
+    return found.filter(item => item !== null).sort((a, b) => (b.activeAt ?? 0) - (a.activeAt ?? 0))
+  }
+
+  /** 用户要清理一件事项的分支，没合并的也删；事项与对话不动。列出之后又做起来了的、在别处检出着的不删，返回 false。 */
+  async clear(ticketId: string): Promise<boolean> {
+    const worktree = this.store.table('tickets').get(ticketId)?.worktree
+    if (worktree && existsSync(worktree.path)) return false
+    let cleared = true
+    for (const item of this.kept(ticketId)) {
+      try {
+        if (existsSync(item.repo) && await hasBranch(item.repo, item.branch)) await deleteBranch(item.repo, item.branch)
+        await this.forget(item)
+      } catch (error) {
+        this.warn(`superagent: delete branch ${item.branch} failed: ${String(error)}`)
+        cleared = false
+      }
+    }
+    return cleared
+  }
+
+  private async forget(item: KeptBranch): Promise<void> {
+    await patchState(this.store, current => ({ keptBranches: (current.keptBranches ?? []).filter(other => other.repo !== item.repo || other.branch !== item.branch) }))
+  }
+
   /** 每天复查留着的分支（启动后第一次也查）。 */
   async sweep(now: number): Promise<void> {
     if (now - this.sweptAt < DAY_MS) return
@@ -111,7 +150,7 @@ export class TicketBranches {
           if (await unmergedCommits(item.repo, item.branch, item.base)) continue
           await deleteBranch(item.repo, item.branch)
         }
-        await patchState(this.store, current => ({ keptBranches: (current.keptBranches ?? []).filter(other => other.repo !== item.repo || other.branch !== item.branch) }))
+        await this.forget(item)
       } catch (error) {
         this.warn(`superagent: delete branch ${item.branch} failed: ${String(error)}`)
       }
