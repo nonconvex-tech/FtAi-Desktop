@@ -364,6 +364,7 @@ const enUS = {
   onboarding: {
     title: "FtAi Desktop",
     getStarted: "Sign in to get started",
+    support: "Updates and feedback",
     continueWithoutSignIn: "Continue without signing in",
     continueWithCustomModels: "Continue with custom models",
     continueWithOwnModels: "Continue with your own models",

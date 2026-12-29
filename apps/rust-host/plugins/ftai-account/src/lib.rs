@@ -18,6 +18,7 @@ pub mod ftai_api;
 pub mod http;
 pub mod login;
 pub mod models;
+mod sign_ins;
 mod snapshot;
 pub mod types;
 
@@ -52,6 +53,7 @@ use crate::models::{
     DEFAULT_MODEL_CONFIG_KEY, FTAI_FINANCE_ROUTE, FTAI_ROUTE, FtaiModelRoutes, GatewayAuth,
     ORCHESTRATOR_CONFIG_KEY, configured_default_model, configured_orchestrators, route_models,
 };
+use crate::sign_ins::SignIns;
 use crate::snapshot::Snapshot;
 use crate::types::{
     AccountState, CreditOverviewQuery, CreditRecordsQuery, DeviceEnrollment,
@@ -294,6 +296,8 @@ pub struct FtaiAccount {
     state: Mutex<State>,
     /// 最近一次有效的登录者、清单与配置。
     snapshot: Snapshot,
+    /// 登录过没有，退出登录之后也记得。
+    sign_ins: SignIns,
     /// 每次变化加一，`watch` 据此推送快照。
     changes: watch::Sender<u64>,
     /// 启动时的令牌校验与模型清单拉取完成后为 true；之前 `watch` 不推送，界面停在加载态。
@@ -381,6 +385,7 @@ impl FtaiAccount {
             ),
             state: Mutex::new(State::default()),
             snapshot: Snapshot::open(&config.home),
+            sign_ins: SignIns::open(&config.home),
             changes: watch::Sender::new(0),
             restored: watch::Sender::new(false),
             identity: tokio::sync::Mutex::new(()),
@@ -777,7 +782,7 @@ impl FtaiAccount {
         }
     }
 
-    /// 导入旧版本的登录令牌（数据导入插件调用）：经服务端校验后保存并登录。新版里已经登录过的不覆盖。
+    /// 导入旧版本的登录令牌（数据导入插件调用）：经服务端校验后保存并登录。新版里登录着、或登录过后来退出的都不导入。
     pub async fn import_legacy_token(&self, token: &str) -> Result<LegacyTokenImport, RemoteError> {
         {
             let _serial = self.identity.lock().await;
@@ -787,7 +792,7 @@ impl FtaiAccount {
                 .await
                 .map_err(RemoteError::from)?
                 .configured;
-            if self.token().is_some() || configured {
+            if self.token().is_some() || configured || self.sign_ins.any()? {
                 return Ok(LegacyTokenImport::Exists);
             }
             let Some(verified) = self.account_api.current_user(token).await? else {
@@ -851,6 +856,10 @@ impl FtaiAccount {
     /// 继续。`grace` 是记得上次的登录者时最多等多久。
     async fn verify(&self, grace: Option<Duration>) -> Result<(), RemoteError> {
         let token = self.resolve(&self.token_ref).await?;
+        if token.is_some() {
+            // 还不记这件事的版本留下的登录，在它被退出或否定之前补记
+            self.sign_ins.remember();
+        }
         // 请求不占身份队列：网络不通时用户照样能立即退出登录
         let verified = match &token {
             None => None,
@@ -988,6 +997,7 @@ impl FtaiAccount {
                 .await
                 .map_err(keyring_error)?;
         }
+        self.sign_ins.remember();
         self.snapshot
             .keep_user(&verified.token, &verified.user, saved.as_deref());
         self.set_session(Some(FtaiSession::new(verified.token, verified.user)), None)

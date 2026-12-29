@@ -70,6 +70,8 @@ export interface AppUpdater {
   getHostWorkStatus?(): Promise<AppUpdateHostWorkStatus>
   /** 查询静默更新失败状态摘要（缺省视为无失败记录）。 */
   getStealthStatus?(): Promise<AppUpdateStealthStatus>
+  /** 接应用菜单的「检查更新」。只在主界面在用时交过来，其余时候由主进程自己的「更新与反馈」接。@returns 撤销。 */
+  onMenuCheck?(handler: () => void): () => void
   /** @returns 取消订阅。 */
   onDownloadProgress(handler: (progress: AppUpdateProgress) => void): () => void
 }

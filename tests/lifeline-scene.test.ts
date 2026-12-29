@@ -1,12 +1,14 @@
 /** 生命线页什么时候出来、显示哪一种。 */
 import { describe, expect, it } from "vitest";
-import { installationOf, sceneOf, type LifelineSituation } from "../apps/electron/main/lifeline/scene";
+import { installationOf, sceneOf, workspaceTakesUpdates, type LifelineSituation } from "../apps/electron/main/lifeline/scene";
 
 const running: LifelineSituation = {
   host: { kind: "ready", safeMode: null },
   page: { kind: "running" },
   slow: false,
   unresponsive: false,
+  hung: false,
+  takesUpdates: false,
   tools: false,
   feedback: false,
   safeModeSeen: false,
@@ -28,11 +30,20 @@ describe("生命线页", () => {
     expect(kind({ host: { kind: "waiting" }, page: { kind: "loading" } })).toBe("waiting");
   });
 
-  it("引擎起不来时立即出来，盖过用户打开的那一页", () => {
-    expect(kind({ host: { kind: "failed", detail: "" }, tools: true })).toBe("engineFailed");
+  it("引擎起不来时立即出来", () => {
+    expect(kind({ host: { kind: "failed", detail: "" } })).toBe("engineFailed");
     expect(kind({ host: { kind: "occupied", executable: "/a", version: null } })).toBe("occupied");
     expect(kind({ host: { kind: "busy", detail: "" } })).toBe("busy");
     expect(kind({ host: { kind: "outdated" } })).toBe("outdated");
+  });
+
+  it("用户打开的「更新与反馈」不被顶掉，返回后回到当时的状况", () => {
+    const failed = { host: { kind: "failed", detail: "" } } as const;
+    expect(kind({ tools: true, ...failed })).toBe("tools");
+    expect(kind({ tools: true, host: { kind: "ready", safeMode: [] } })).toBe("tools");
+    expect(kind({ tools: true, page: { kind: "crashed" } })).toBe("tools");
+    expect(kind({ tools: true })).toBe("tools");
+    expect(kind({ tools: false, ...failed })).toBe("engineFailed");
   });
 
   it("写到一半的反馈不被顶掉，应用恢复了也不收起", () => {
@@ -59,5 +70,22 @@ describe("生命线页", () => {
     const host = { kind: "ready", safeMode: [] } as const;
     expect(kind({ host })).toBe("safeMode");
     expect(kind({ host, safeModeSeen: true })).toBeNull();
+  });
+
+  it("「检查更新」只在工作区照常在用时交给应用内的弹窗", () => {
+    const takes = (change: Partial<LifelineSituation>) => workspaceTakesUpdates({ ...running, takesUpdates: true, ...change });
+    expect(takes({})).toBe(true);
+    // 停在登录页，或更新插件没加载上
+    expect(takes({ takesUpdates: false })).toBe(false);
+    expect(takes({ host: { kind: "starting" } })).toBe(false);
+    expect(takes({ host: { kind: "restarting", detail: "" } })).toBe(false);
+    expect(takes({ host: { kind: "failed", detail: "" } })).toBe(false);
+    expect(takes({ host: { kind: "ready", safeMode: [] }, safeModeSeen: true })).toBe(false);
+    expect(takes({ page: { kind: "loading" } })).toBe(false);
+    expect(takes({ page: { kind: "crashed" } })).toBe(false);
+    // 选了继续等，页面还是没有响应
+    expect(takes({ hung: true })).toBe(false);
+    // 已经在生命线页上
+    expect(takes({ tools: true })).toBe(false);
   });
 });

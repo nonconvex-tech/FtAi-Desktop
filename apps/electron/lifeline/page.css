@@ -27,8 +27,7 @@
   }
 }
 * { box-sizing: border-box; margin: 0; }
-html { height: 100%; }
-/* 没有别的地方能拖动窗口，整页都能拖；能点、能选的各自退出 */
+html { height: 100%; scroll-padding-top: 40px; }
 body {
   min-height: 100%;
   display: grid;
@@ -40,9 +39,18 @@ body {
   -webkit-font-smoothing: antialiased;
   cursor: default;
   user-select: none;
-  app-region: drag;
 }
 body.over { background: var(--scrim); }
+/* 只有顶部这一条能拖动窗口；内容滚到它下面时被盖住，不会有看得见却点不了的按钮 */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  height: 40px;
+  background: var(--background);
+  app-region: drag;
+}
+body.over::before { background: none; }
 main { width: 100%; }
 .page { max-width: 480px; }
 .dialog {
@@ -51,7 +59,6 @@ main { width: 100%; }
   border-radius: 16px;
   background: var(--card);
   box-shadow: 0 0 0 0.5px var(--border), 0 16px 48px -12px rgb(0 0 0 / 35%);
-  app-region: no-drag;
 }
 .page > svg { display: block; margin-bottom: 20px; }
 h1 { font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; }
@@ -83,14 +90,13 @@ textarea, input[type="email"] {
   font: inherit;
   user-select: text;
   cursor: text;
-  app-region: no-drag;
 }
 textarea { min-height: 128px; resize: vertical; }
 ::placeholder { color: var(--muted); }
 textarea:focus, input[type="email"]:focus { outline: 2px solid color-mix(in oklab, var(--primary) 55%, transparent); outline-offset: -1px; }
 textarea:disabled, input:disabled { opacity: 0.6; }
 .check { display: flex; align-items: center; gap: 12px; }
-.check label { display: flex; align-items: center; gap: 8px; app-region: no-drag; }
+.check label { display: flex; align-items: center; gap: 8px; }
 .check input { width: 14px; height: 14px; margin: 0; accent-color: var(--primary); }
 .note { color: var(--muted); font-size: 12px; line-height: 16px; }
 /* 总占着一行，出现提示时按钮不跳 */
@@ -108,7 +114,6 @@ button {
   font: inherit;
   font-weight: 500;
   white-space: nowrap;
-  app-region: no-drag;
 }
 button:hover { background: var(--fill); }
 button:active { background: var(--fill-strong); }
@@ -118,7 +123,7 @@ button:disabled { opacity: 0.45; }
 button.link { height: auto; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--primary); }
 button.link:hover { text-decoration: underline; }
 button:focus-visible, summary:focus-visible, input[type="checkbox"]:focus-visible { outline: 2px solid color-mix(in oklab, var(--primary) 55%, transparent); outline-offset: 2px; }
-details { margin-top: 20px; color: var(--muted); font-size: 12px; app-region: no-drag; }
+details { margin-top: 20px; color: var(--muted); font-size: 12px; }
 pre {
   max-height: 180px;
   margin-top: 8px;
@@ -135,6 +140,10 @@ pre {
 .row h2 { font-size: 13px; line-height: 18px; font-weight: 500; }
 .row p { color: var(--muted); font-size: 12px; line-height: 16px; margin-top: 2px; }
 .row p.failed { color: var(--destructive); }
-.window-controls { position: fixed; top: 0; right: 0; display: flex; }
+.corner { position: fixed; top: 0; right: 0; display: flex; app-region: no-drag; }
+.corner > button { height: 24px; margin: 8px 8px 0 0; padding: 0 8px; border: 0; color: var(--muted); font-size: 12px; line-height: 16px; }
+.corner > button:hover { color: var(--foreground); }
+/* 入口与登录页的对齐，那里的窗口按钮有三个 */
+.window-controls { display: flex; padding-left: 46px; }
 .window-controls button { width: 46px; height: 32px; padding: 0; border: 0; border-radius: 0; display: grid; place-items: center; }
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }

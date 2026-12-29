@@ -37,7 +37,7 @@ export const menuIpc = {
   /** 「设置…」菜单项的原生加速键；null 表示不绑定。 */
   setSettingsAccelerator: defineInvoke<{ accelerator: string | null }, boolean>("ftai_settings_menu_set_accelerator"),
 
-  /** Windows、Linux 上应用自己画的菜单栏里的这两项，同原生菜单的：由主进程处理。 */
+  /** Windows、Linux 上应用自己画的菜单栏里的这两项，同原生菜单的：由主进程决定怎么办。 */
   checkForUpdates: defineInvoke("ftai_app_menu_check_for_updates"),
   exportDiagnostics: defineInvoke("ftai_app_menu_export_diagnostics"),
 

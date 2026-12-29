@@ -10,8 +10,13 @@ export interface LifelineSituation {
   page: PageStatus;
   /** 等得太久了。 */
   slow: boolean;
+  /** 页面没有响应，要问用户怎么办。 */
   unresponsive: boolean;
-  /** 用户打开了「更新与诊断」。 */
+  /** 页面没有响应；用户选了继续等也还算，恢复了或换了页面才清掉。 */
+  hung: boolean;
+  /** 页面说它能接应用菜单的「检查更新」：主界面在用，更新插件也在。 */
+  takesUpdates: boolean;
+  /** 用户打开了「更新与反馈」。 */
   tools: boolean;
   /** 用户在写反馈。 */
   feedback: boolean;
@@ -25,10 +30,17 @@ export function installationOf(executable: string, version: string | null): stri
   return version === null ? location : `${location} (${version})`;
 }
 
+/** 应用菜单的「检查更新」交给工作区自己的更新弹窗。工作区没有照常在用（含安全模式、停在登录页、生命线页显示着）时不交，由生命线页接。 */
+export function workspaceTakesUpdates(situation: LifelineSituation): boolean {
+  const { host, page, hung, takesUpdates } = situation;
+  return takesUpdates && !hung && page.kind === "running" && host.kind === "ready" && host.safeMode === null && sceneOf(situation) === null;
+}
+
 /** 该显示哪一种；不用显示时为 null。 */
 export function sceneOf({ host, page, slow, unresponsive, tools, feedback, safeModeSeen }: LifelineSituation): LifelineScene | null {
-  // 写到一半的反馈不被任何状况顶掉，包括应用自己恢复了
+  // 用户自己打开的两页不被任何状况顶掉，包括应用自己恢复了；返回时再看当时的状况。反馈是从「更新与反馈」进来的，先看它
   if (feedback) return { kind: "feedback" };
+  if (tools) return { kind: "tools" };
   switch (host.kind) {
     case "waiting":
     case "outdated":
@@ -41,8 +53,6 @@ export function sceneOf({ host, page, slow, unresponsive, tools, feedback, safeM
       return { kind: "engineFailed", detail: host.detail };
     default:
   }
-  // 用户自己打开的那一页不被下面这些顶掉：每一页下面都有更新与诊断，这里只差说明
-  if (tools) return { kind: "tools" };
   if (page.kind === "crashed") return { kind: "pageCrashed" };
   // 界面还没起来过的，是启动没成功又在重试，照「正在启动」说
   if (host.kind === "restarting" && page.kind !== "loading" && slow) return { kind: "restarting", detail: host.detail };

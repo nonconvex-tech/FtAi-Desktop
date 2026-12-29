@@ -76,7 +76,6 @@ function SidebarNavRow({ label, active, internal, badge, tipAnchor, onClick, onU
       active={active}
       aria-label={ariaLabel}
       data-feature-tip={tipAnchor}
-      className="window-no-drag"
       onClick={onClick}
     >
       {children}
@@ -120,7 +119,7 @@ interface NavItem { key: string; tipAnchor: string; order: number; label: string
 export function RuntimeFailure() {
   const { t } = useCoreMessages()
   return <WindowPage data-ftai-renderer="react" data-runtime-phase="failed">
-    <div className="flex min-h-0 flex-1 items-center justify-center p-6"><div role="alert" className="window-no-drag flex max-w-lg select-text flex-col gap-2 text-center"><p className="text-sm font-medium">{t('shell.startupFailed')}</p><p className="text-xs text-muted-foreground">{t('shell.startupFailedDescription')}</p></div></div>
+    <div className="flex min-h-0 flex-1 items-center justify-center p-6"><div role="alert" className="flex max-w-lg select-text flex-col gap-2 text-center"><p className="text-sm font-medium">{t('shell.startupFailed')}</p><p className="text-xs text-muted-foreground">{t('shell.startupFailedDescription')}</p></div></div>
   </WindowPage>
 }
 
@@ -217,7 +216,7 @@ export function AppShell({ application, features, shell }: { application: ReactA
   const sidebarFooter = (
     <>
       <FeatureSlot host={features} kind="sidebarNotice" />
-      <div className="app-shell-sidebar-footer window-no-drag flex shrink-0 items-center gap-1 px-1 pt-1">
+      <div className="app-shell-sidebar-footer flex shrink-0 items-center gap-1 px-1 pt-1">
         {application.personalSettings ? <AccountMenu /> : <div className="flex-1" />}
         <div className="app-shell-sidebar-footer-actions flex shrink-0 items-center gap-0.5">
           <FeatureSlot host={features} kind="railFooter" />

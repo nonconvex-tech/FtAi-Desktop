@@ -28,9 +28,9 @@ export type LifelineScene =
   | { kind: "pageCrashed" }
   /** 工作区没有响应：盖在它上面问用户，不替用户切走。 */
   | { kind: "unresponsive" }
-  /** 用户从菜单打开的「更新与诊断」。 */
+  /** 用户从菜单、登录页或上面任何一页右上角打开的「更新与反馈」，盖过上面所有的。 */
   | { kind: "tools" }
-  /** 用户在写反馈，盖过上面所有的。 */
+  /** 用户在写反馈，从「更新与反馈」进来，盖过它。 */
   | { kind: "feedback" };
 
 export type LifelineUpdate =
@@ -78,9 +78,11 @@ export type LifelineAction =
   | "reloadPage"
   | "keepWaiting"
   | "openTools"
+  /** 回到打开「更新与反馈」之前的那一页，或工作区。 */
+  | "closeTools"
   | "startNormally"
-  /** 回到工作区。 */
-  | "dismiss"
+  /** 看过安全模式的说明了，进入工作区。 */
+  | "enterSafeMode"
   | "checkUpdate"
   | "downloadUpdate"
   | "installUpdate"

@@ -5,7 +5,7 @@
 ## 核心原则
 
 1. **旧数据只读**：所有读取经 `src/legacy_files.rs` 进行，从不改写或删除 `~/.ftai` 中的旧版文件。
-2. **台账幂等与可中断重入**：台账存于 `$FTAI_HOST_HOME/storages/ftai_import/`，记录每个单元的结果与 `IMPORTER_VERSION`（现为 `2`）。每次启动在后台跑一轮，跳过已完成项（仅显式标记的旧版本错误项会补跑），不阻塞应用启动与使用。
+2. **台账幂等与可中断重入**：台账存于 `$FTAI_HOST_HOME/storages/ftai_import/`，记录每个单元的结果与 `IMPORTER_VERSION`（现为 `2`）。每次启动在后台跑一轮，跳过已完成项（仅显式标记的旧版本错误项会补跑），不阻塞应用启动与使用。登录令牌只用来省去第一次登录：新版里登录着或登录过时跳过，并就此了结，退出登录后不再导入。
 3. **来源可追溯**：每个导入会话开头写入 `ignorable` 插件记录 `plugin:ftai/import/origin`（含旧 session id、thread id、rollout 路径与导入器版本）。
 4. **旧钥匙串条目不由导入器处理**：抓取代理密码与数据源凭据在 Windows 上沿用原来的条目，在 macOS 上由 `credentials-keyring` 搬进加密文件；原明文存储的 FTAI 登录令牌（旧 `file://` localStorage，由主进程 `apps/electron/main/host/legacy-user-token.ts` 隐藏窗读取）、第三方 API Key 与 MCP OAuth 令牌导入后均改存宿主的凭据存储；商业扩展可经 `EXTRA_IMPORTERS` 挂入额外凭据迁移。
 5. **埋点汇总**：第一轮完成后经 `ftai-account` 上报一次 `desktop.import.summary`（不含用户键名与内容）；未登录时暂存 `$FTAI_HOST_HOME/storages/ftai_import_telemetry/`，后续某轮结束且已登录时补报。
