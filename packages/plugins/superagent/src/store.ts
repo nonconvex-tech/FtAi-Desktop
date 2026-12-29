@@ -76,6 +76,8 @@ export interface KeptBranch {
   repo: string
   branch: string
   base: string | null
+  /** 事项标题，事项删掉之后列给用户看。旧记录没有。 */
+  title?: string
 }
 
 /** 等用户决定的回看。两种可以同时有：第一次使用的卡片还没点，应用又关了一段时间。 */

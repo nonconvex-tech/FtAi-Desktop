@@ -178,6 +178,11 @@ export interface FeatureSessionMark {
   label(): string
   /** 永久删除 `marks` 认领的会话会连带删掉功能自己的数据时，确认框里加的一句说明，已按当前语言；`sessionIds` 是这次要删的会话里认领的那些。 */
   deleteNotice?(sessionIds: readonly string[]): string
+  /**
+   * 用户在写着 `deleteNotice` 的确认框里点了删除、还没开始删时调用，`sessionIds` 同上；出错或 3 秒没答时照常删除。
+   * 从别的设备上删除时没有这个确认框，也不会调用：功能据此分辨用户有没有见过说明。
+   */
+  deleting?(sessionIds: readonly string[]): Promise<void>
 }
 /** 用户从应用移除本机项目时，功能连带清掉自己的数据。 */
 export interface FeatureProjectRemoval {

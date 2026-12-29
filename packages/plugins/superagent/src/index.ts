@@ -77,6 +77,8 @@ export class Superagent extends TypertRemoteService {
   private readonly desk: Promise<Desk>
   /** 正在核对项目列表。 */
   private checkingProjects = false
+  /** 用户在本机的确认框里见过说明、确认移除的项目。 */
+  private readonly confirmedProjects = new Set<string>()
   /** 记录变了时通知（界面的状态流）。 */
   private readonly listeners = new Set<() => void>()
   /** 收件箱的子来源（id → 文件夹、读到的配置与撤销函数），随子文件夹增删，见 {@link syncInbox}。 */
@@ -606,11 +608,14 @@ export class Superagent extends TypertRemoteService {
   }
 
   /**
-   * 核对应用里的项目：比上次少了的就是用户移除了，删掉它的工单（连对话、worktree 与没合并的改动），并从勾选的仓库里去掉；再添加时从头开始。
+   * 核对应用里的项目：比上次少了的就是用户移除了，删掉它的工单，并从勾选的仓库里去掉；再添加时从头开始。
+   * `confirmed` 是用户刚在本机移除、确认框里提示过的项目：连对话与没合并的改动一起删。其余的（从别的设备上移除、插件停用时移除）没提示过，
+   * 对话归档，没合并的分支留着。定时核对抢在前面时也按没提示过算，只会多留不会多删。
    * 移除项目之后界面会来叫一次，启动时与每分钟也核对（应用关着、插件停用时移除的）。读不出项目列表时什么也不做。
    */
   @Remote
-  async projectsChanged(): Promise<void> {
+  async projectsChanged(confirmed: string | null = null): Promise<void> {
+    if (confirmed) this.confirmedProjects.add(confirmed)
     if (this.checkingProjects) return
     this.checkingProjects = true
     try {
@@ -625,7 +630,7 @@ export class Superagent extends TypertRemoteService {
           ...current.knownRepos ? { knownRepos: current.knownRepos.filter(path => !removed.has(path)) } : {},
         }))
         const executor = await this.executor
-        for (const path of removed) for (const ticket of executor.inProject(path)) await executor.destroy(ticket.id)
+        for (const path of removed) for (const ticket of executor.inProject(path)) await executor.destroy(ticket.id, false, !this.confirmedProjects.has(path))
         this.changed()
       }
       await patchState(store, { projects: present })
@@ -633,8 +638,13 @@ export class Superagent extends TypertRemoteService {
       this.home.logger.warn(`superagent: check projects failed: ${String(error)}`)
     } finally {
       this.checkingProjects = false
+      this.confirmedProjects.clear()
     }
   }
+
+  /** 用户在本机的确认框里见过说明，马上要删这些会话：连没合并的改动一起删。 */
+  @Remote
+  async confirmDeletion(sessionIds: string[]): Promise<void> { (await this.executor).confirmDeletion(sessionIds) }
 
   /** 移除这个来源会不会删掉没合并的改动，给确认框用。 */
   @Remote

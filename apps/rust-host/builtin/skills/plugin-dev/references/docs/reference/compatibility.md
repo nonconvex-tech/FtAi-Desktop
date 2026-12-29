@@ -158,7 +158,7 @@ FtAi 自带的插件与用户安装的插件分到了两个进程，对插件后
 - 菜单的单选项、勾选项一律在右侧显示对勾。
 - `ctx.messageFeeds.register` 不再当场抛出 id 不可用的错误，改为由返回值的 `ready` 拒绝；`since` 可以返回 Promise，见[消息来源](./host-services.md#消息来源)。
 
-新增的接口：`Checkbox`、`Badge`、`StatusDot`、`Spinner`、`Notice`、`EmptyState`、`Progress`、`Skeleton`、`cn`、`DropdownMenuCheckboxItem`；`Switch`、`Input` 的 `size`，`DialogContent` 的 `size`，菜单项的 `variant`（`warning`、`destructive`）；`sessionMark` 的 `deleteNotice`、`projectRemoval`、`toolbar` 的 `actions`，见[挂载点](./slots.md)；`view` 的 `contextLayout` 与 `rail.badge`，让页面的列表占满侧边栏、在导航入口显示状态圆点，见[`view`](./slots.md#view)；`mode` 声明一个顶层模式，自带侧边栏列表与主页面，在窗口顶部切换，配合它的有 `rail`、`more` 的 `modes` 和 `useFeatureActions()` 的 `openMode()`，见[`mode`](./slots.md#mode)。
+新增的接口：`Checkbox`、`Badge`、`StatusDot`、`Spinner`、`Notice`、`EmptyState`、`Progress`、`Skeleton`、`cn`、`DropdownMenuCheckboxItem`；`Switch`、`Input` 的 `size`，`DialogContent` 的 `size`，菜单项的 `variant`（`warning`、`destructive`）；`sessionMark` 的 `deleteNotice` 与 `deleting`、`projectRemoval`、`toolbar` 的 `actions`，见[挂载点](./slots.md)；`view` 的 `contextLayout` 与 `rail.badge`，让页面的列表占满侧边栏、在导航入口显示状态圆点，见[`view`](./slots.md#view)；`mode` 声明一个顶层模式，自带侧边栏列表与主页面，在窗口顶部切换，配合它的有 `rail`、`more` 的 `modes` 和 `useFeatureActions()` 的 `openMode()`，见[`mode`](./slots.md#mode)。
 
 ## 插件前端的运行时
 

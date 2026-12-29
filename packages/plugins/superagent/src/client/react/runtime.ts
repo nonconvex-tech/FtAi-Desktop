@@ -17,8 +17,10 @@ export interface HostPort {
   leftoverBranches(): Promise<LeftoverBranch[]>
   /** 删掉这些事项留下的分支，返回没删成的事项。 */
   clearBranches(ticketIds: string[]): Promise<string[]>
-  /** 应用里的项目变了：清掉已移除项目的事项。 */
-  projectsChanged(): Promise<void>
+  /** 应用里的项目变了：清掉已移除项目的事项。`confirmed` 是确认框里提示过的项目，没合并的改动也删。 */
+  projectsChanged(confirmed: string | null): Promise<void>
+  /** 用户见过说明、确认要删这些会话了：没合并的改动也删。 */
+  confirmDeletion(sessionIds: string[]): Promise<void>
   /** 用户正开着哪个事项；关上时为 null。 */
   viewing(id: string | null): Promise<void>
   /** 存下用户改的说明；失败时抛 {@link RemoteFailure}。 */

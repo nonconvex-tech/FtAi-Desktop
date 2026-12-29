@@ -1,6 +1,6 @@
 /**
  * 工单的 worktree 与分支什么时候收、收了之后怎么接着用。工单没有「结束」，按多久没有互动来收：
- * 3 天拆 worktree（没提交的改动先提交到工单分支上），没有改动或已合并的分支每天检查、发现就删，没合并的一直留着，直到用户删掉对话、项目或来源，或在设置页清理（{@link TicketBranches.leftovers}）。
+ * 3 天拆 worktree（没提交的改动先提交到工单分支上），没有改动或已合并的分支每天检查、发现就删，没合并的一直留着，直到用户删掉对话、项目或来源（确认框里提示过才算，没提示过的见 {@link TicketBranches.retire}），或在设置页清理（{@link TicketBranches.leftovers}）。
  * 收了之后又有互动时在原来的路径上重建（{@link TicketBranches.ensure}）。留着的分支记在存储的 `keptBranches` 里。git 命令本身在 `git.ts`。
  */
 import { existsSync } from 'node:fs'
@@ -52,12 +52,32 @@ export class TicketBranches {
       if (await isDirty(worktree.path)) await commitAll(worktree.path, LEFTOVER_COMMIT)
       await removeSubmoduleWorktrees(repo, worktree.path, worktree.branch)
       await removeWorktree(repo, worktree.path)
-      const entries = (await ticketBranches(repo, worktree.branch, worktree.head ?? null)).map((item): KeptBranch => ({ ticketId: ticket.id, branch: worktree.branch, ...item }))
-      await patchState(this.store, current => ({ keptBranches: [...(current.keptBranches ?? []).filter(item => item.ticketId !== ticket.id), ...entries] }))
-      await this.collect(entries)
+      await this.keep(ticket)
     } catch (error) {
       this.warn(`superagent: clean up worktree of ticket ${ticket.id} failed: ${String(error)}`)
     }
+  }
+
+  /** 记下工单留着的分支，没有改动、已合并的当场就删。 */
+  private async keep({ id, title, worktree, repo }: Ticket): Promise<void> {
+    if (!worktree || !repo) return
+    const entries = (await ticketBranches(repo, worktree.branch, worktree.head ?? null)).map((item): KeptBranch => ({ ticketId: id, branch: worktree.branch, title, ...item }))
+    await patchState(this.store, current => ({ keptBranches: [...(current.keptBranches ?? []).filter(item => item.ticketId !== id), ...entries] }))
+    await this.collect(entries)
+  }
+
+  /**
+   * 工单要删、但用户没见过「没合并的改动也会删」的提示：拆掉 worktree，没合并的分支留给用户在设置页清理。
+   * worktree 拆不掉（如变基停在半路）就抛错，工单的记录留着下次再试，不能让里面的改动没人管。
+   */
+  async retire(ticket: Ticket): Promise<void> {
+    const { worktree, repo } = ticket
+    if (!worktree || !repo || !existsSync(repo)) return
+    await this.cleanup(ticket)
+    if (existsSync(worktree.path)) throw new Error(`worktree ${worktree.path} still has work that could not be put on its branch`)
+    // worktree 早就拆了、或被用户删了的也在这里记下（补上标题）
+    await pruneWorktrees(repo)
+    await this.keep(ticket)
   }
 
   kept(ticketId: string): KeptBranch[] {
@@ -104,14 +124,15 @@ export class TicketBranches {
    * 只认自己记过的，不按分支前缀去找，免得碰到用户自己建的。
    */
   async leftovers(archived: ReadonlySet<string>): Promise<LeftoverBranch[]> {
-    const items = new Map((state(this.store).keptBranches ?? []).map(item => [item.ticketId, item]))
-    const found = await Promise.all([...items.values()].map(async ({ ticketId, repo, branch }): Promise<LeftoverBranch | null> => {
+    // 一件事项有几个仓库的分支时按外层仓库列：它记在最前面
+    const items = new Map((state(this.store).keptBranches ?? []).toReversed().map(item => [item.ticketId, item]))
+    const found = await Promise.all([...items.values()].map(async ({ ticketId, repo, branch, title }): Promise<LeftoverBranch | null> => {
       const ticket = this.store.table('tickets').get(ticketId)
       if (ticket?.deleted || (ticket?.worktree && existsSync(ticket.worktree.path)) || (ticket?.sessionId && !archived.has(ticket.sessionId))) return null
       const kept = this.kept(ticketId).filter(item => existsSync(item.repo))
       // 一个仓库读不出来时照样列出其余的；读不出来的这件也列，删不掉会报出来
       if (!(await Promise.all(kept.map(item => this.unapplied([item], item.branch).catch(() => true)))).includes(true)) return null
-      return { ticketId, title: ticket?.title ?? branch, repo: ticket?.repo ?? repo, activeAt: ticket ? lastActive(ticket) : null }
+      return { ticketId, title: ticket?.title ?? title ?? branch, repo: ticket?.repo ?? repo, activeAt: ticket ? lastActive(ticket) : null }
     }))
     return found.filter(item => item !== null).sort((a, b) => (b.activeAt ?? 0) - (a.activeAt ?? 0))
   }

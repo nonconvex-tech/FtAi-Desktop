@@ -33,6 +33,8 @@ export function apply(ctx: Context) {
   const messages = ctx.ftaiFeatures.createMessageScope({ 'zh-CN': zhCN, 'en-US': enUS })
   // 状态变了：托管的会话与侧栏标记跟着变
   const runtime = createRuntime(() => ctx.ftaiFeatures.invalidate())
+  /** 移除项目的确认框里写过说明的项目。 */
+  const toldProjects = new Set<string>()
   void preferences(FEATURE_ID).get(PANEL_WIDTH_KEY, null).then(width => { runtime.setPanelWidth(width) }).catch(() => {})
   const meta = () => (messages.locale() === 'zh-CN' ? zhMeta : enMeta).meta
   // 给谁用由远程开关决定（不可用时宿主停掉整行）；注册不等宿主一半，关着时入口、页面与设置照常
@@ -56,9 +58,14 @@ export function apply(ctx: Context) {
     chatHeader: createChatHeader(runtime, messages),
     chatOverlay: createTokenDialog(runtime, messages),
     projectRemoval: {
-      notice: path => Promise.resolve(projectHasTickets(runtime.getSnapshot().snapshot, path) ? messages.t('sessions.projectNotice') : null),
-      // 宿主自己也会定期核对，这里没告诉成也不会漏
-      removed: () => { runtime.getSnapshot().host?.projectsChanged().catch(() => {}) },
+      notice: path => {
+        const told = projectHasTickets(runtime.getSnapshot().snapshot, path)
+        if (told) toldProjects.add(path)
+        else toldProjects.delete(path)
+        return Promise.resolve(told ? messages.t('sessions.projectNotice') : null)
+      },
+      // 宿主自己也会定期核对，这里没告诉成也不会漏，只是按没提示过处理：没合并的分支留着
+      removed: path => { runtime.getSnapshot().host?.projectsChanged(toldProjects.delete(path) ? path : null).catch(() => {}) },
     },
   })
   ctx.effect(() => () => { runtime.dispose() }, 'superagent: React state')
@@ -84,7 +91,8 @@ export function apply(ctx: Context) {
       sourceRemoval: id => unwrap(host.sourceRemoval(id)),
       leftoverBranches: () => unwrap(host.leftoverBranches()),
       clearBranches: ids => unwrap(host.clearBranches(ids)),
-      projectsChanged: () => unwrap(host.projectsChanged()),
+      projectsChanged: confirmed => unwrap(host.projectsChanged(confirmed)),
+      confirmDeletion: ids => unwrap(host.confirmDeletion(ids)),
       viewing: id => unwrap(host.viewing(id)),
       saveInstructions: text => unwrap(host.saveInstructions(text)),
       editingInstructions: on => unwrap(host.editingInstructions(on)),

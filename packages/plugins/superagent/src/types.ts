@@ -139,6 +139,8 @@ export type ReportState = 'ready' | 'question' | 'blocked' | 'dropped' | 'done'
 export interface Ticket {
   /** 已从页面拿掉、正在删：worktree 与会话删完后删掉记录（没删成的下次启动再试）。 */
   deleted?: boolean
+  /** 正在删，但删之前没提示过用户：没合并的分支留着，还在的会话只归档。 */
+  keepCode?: boolean
   /** 会话已建、工单说明还没发，区别于旧版有会话的继续操作。 */
   awaitingBrief?: boolean
   /** 上一轮没交回状态就结束了（应用退出、被停止，或模型没报就停了）：页面给「继续」。交回状态或用户再发消息时清掉。 */
@@ -275,7 +277,7 @@ export interface ChatView {
 /** 一件事项留下的没合并的分支（worktree 已经拆了，对话也归档了），给设置页清理。 */
 export interface LeftoverBranch {
   ticketId: string
-  /** 事项标题；事项已经不在了的旧记录用分支名。 */
+  /** 事项标题；没记下标题的旧记录用分支名。 */
   title: string
   /** 仓库目录。 */
   repo: string

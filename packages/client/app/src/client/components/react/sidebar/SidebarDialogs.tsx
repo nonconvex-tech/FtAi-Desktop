@@ -234,6 +234,12 @@ export function SidebarDialogs({ app, shell }: { app: ReactApplication; shell: R
       const marked = sessionMark?.deleteNotice ? ids.filter((id) => sessionMark.marks(id)) : []
       return marked.length ? [sessionMark!.deleteNotice!(marked)] : []
     })
+  // 确认框里写过说明的，动手删之前告诉功能一声；出错或 3 秒没答的不等，不能拦着用户删
+  const tellDeleting = (ids: readonly string[]) =>
+    Promise.all(shell.features.registry.store.getState().registrations.map(async ({ feature: { sessionMark } }) => {
+      const marked = sessionMark?.deleteNotice && sessionMark.deleting ? ids.filter((id) => sessionMark.marks(id)) : []
+      if (marked.length) await Promise.race([sessionMark!.deleting!(marked), new Promise((resolve) => { setTimeout(resolve, 3000) })]).catch(() => {})
+    }))
   const [deleteNotice, setDeleteNotice] = useState<{ prompt: typeof deletePrompt; lines: string[] }>({ prompt: null, lines: [] })
   if (deletePrompt && deletePrompt !== deleteNotice.prompt)
     setDeleteNotice({ prompt: deletePrompt, lines: deleteNotices([deletePrompt.sessionId]) })
@@ -326,7 +332,7 @@ export function SidebarDialogs({ app, shell }: { app: ReactApplication; shell: R
             busy={state.busy}
             onCancel={sidebar.dismissDialog}
             onConfirm={() => {
-              void sidebar.confirmBatchDelete()
+              void tellDeleting(shown.ids).then(() => sidebar.confirmBatchDelete())
             }}
           />
         )}
@@ -425,7 +431,9 @@ export function SidebarDialogs({ app, shell }: { app: ReactApplication; shell: R
             busy={deletePending}
             onCancel={app.sessionOperations.dismissDeletePrompt}
             onConfirm={() => {
-              void app.sessionOperations.confirmDeletePrompt()
+              // 打开时没写说明的（这会儿才归了功能）不算见过
+              void (deleteNotice.lines.length ? tellDeleting([shownDeletePrompt.sessionId]) : Promise.resolve())
+                .then(() => app.sessionOperations.confirmDeletePrompt())
             }}
           />
         )}

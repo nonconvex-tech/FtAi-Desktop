@@ -21,6 +21,7 @@ export function createSessionMark(runtime: Runtime, messages: MessageScope): Fea
     label: () => messages.t('sessions.mark'),
     // 没涉及代码的，只说事项
     deleteNotice: ids => messages.t(ids.some(id => { const ticket = ticketOf(runtime, id); return ticket?.worktree && ticket.repo }) ? 'sessions.deleteCodeNotice' : 'sessions.deleteNotice'),
+    deleting: async ids => { await runtime.getSnapshot().host?.confirmDeletion([...ids]) },
   }
 }
 

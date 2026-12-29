@@ -8,7 +8,8 @@
  * - 用户交代的工单（`byUser`）不看模式与来源开关：来源全关时也照常开工、接着跑。
  * - 收起：收进「已处理」、或 7 天没有互动的，放手并归档会话，从应用左侧栏拿走（`rest`）；3 天没有互动的拆掉 worktree（`TicketBranches`）。
  *   用户再打开、再回复或有新消息时取消归档、重建 worktree（`wake`）。
- * - 用户在侧栏删掉工单的会话就是删掉这个工单；移除项目或来源也会删掉它的工单（`destroy`），连没合并的改动一起。
+ * - 用户在侧栏删掉工单的会话就是删掉这个工单；移除项目或来源也会删掉它的工单（`destroy`）。本机的确认框里提示过的连没合并的改动一起删；
+ *   没提示过的（从别的设备上删、插件停用时删）分支留着，还在的会话只归档。
  */
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -67,6 +68,8 @@ const NEEDS_ME: readonly TicketStatus[] = ['waiting', 'ready', 'blocked']
 /** 启动时续不上工单会话时最多试几次，每次隔多久。 */
 export const MAX_RESUME_ATTEMPTS = 5
 const RETRY_MS = 60_000
+/** 用户在本机确认删除对话之后多久之内收到的删除算这一次的；删除没成的确认不能一直有效。 */
+const CONFIRMED_MS = 10 * 60_000
 /** 模型改标题时最多多少字。 */
 const TITLE_CHARS = 60
 
@@ -142,6 +145,8 @@ export class Executor {
   private readonly undelivered = new Map<string, number>()
   /** 执行器正驱动时被删掉的工单，值是要不要留一行结果：那一轮退出时再删。 */
   private readonly removing = new Map<string, boolean>()
+  /** 用户在本机的确认框里见过说明、确认要删的会话，值是确认的时间。 */
+  private readonly confirmed = new Map<string, number>()
   private disposed = false
   /** 会话的运行与空闲按到来的先后处理。 */
   private statusChain: Promise<void> = Promise.resolve()
@@ -608,7 +613,8 @@ export class Executor {
       if (ticket.deleted) { await this.destroy(id, true); continue }
       if (!ticket.sessionId || !await this.sessionGone(ticket.sessionId)) continue
       if (ticket.awaitingBrief) await this.update(id, { sessionId: null })
-      else await this.destroy(id, true)
+      // 当时插件没在跑，确认框里没有说明
+      else await this.destroy(id, true, true)
     }
     for (const [id, ticket] of [...this.tickets.entries()]) {
       if (ticket.sessionId && !this.resting(ticket, Date.now())) await this.reattach(id)
@@ -752,10 +758,18 @@ export class Executor {
     return this.home.sessionQuery.readTitle(sessionId).then(() => false, (error: unknown) => (error as { code?: unknown } | null)?.code === 'session/not-found')
   }
 
-  /** 用户删掉了会话：归它们的工单一并删掉（确认框里写明了没合并的改动也会删）。 */
+  /** 用户在本机的确认框里见过说明，马上要删这些会话。 */
+  confirmDeletion(sessionIds: readonly string[]): void {
+    for (const id of sessionIds) this.confirmed.set(id, Date.now())
+  }
+
+  /** 会话被删掉了：归它们的工单一并删掉。没在本机确认过的（如从别的设备上删的）留着没合并的分支。 */
   async forgetSessions(sessionIds: readonly string[]): Promise<void> {
+    const now = Date.now()
+    const told = new Set(sessionIds.filter(id => now - (this.confirmed.get(id) ?? -Infinity) <= CONFIRMED_MS))
+    for (const id of sessionIds) this.confirmed.delete(id)
     for (const [id, ticket] of [...this.tickets.entries()]) {
-      if (ticket.sessionId && !ticket.deleted && sessionIds.includes(ticket.sessionId)) await this.destroy(id, true)
+      if (ticket.sessionId && !ticket.deleted && sessionIds.includes(ticket.sessionId)) await this.destroy(id, true, !told.has(ticket.sessionId))
     }
     this.pump()
   }
@@ -763,14 +777,16 @@ export class Executor {
   /**
    * 删掉工单：先停下正在跑的，再删会话、worktree 与分支（没合并的改动也删），最后删记录。页面当场不再列出。
    * `remember`：用户删掉对话的留一行结果作前情，移除项目、来源的不留。中途失败的记录留着，下次启动接着删。
+   * `keepCode`：删之前没提示过用户，没合并的分支留着，还在的会话只归档；记在工单上，接着删时照旧。
    * 执行器正驱动它时只标记、停下，等那一轮退出再删（{@link finish}）：它可能正在建 worktree 或会话，现在删会漏掉。这里不等，删除可能就是它自己的对话引起的，等它会互相卡住。
    */
-  async destroy(id: string, remember = false): Promise<void> {
+  async destroy(id: string, remember = false, keepCode = false): Promise<void> {
     if (!this.tickets.get(id)) return
     for (const key of [id, `resume:${id}`]) { clearTimeout(this.delayed.get(key)); this.delayed.delete(key) }
-    await this.update(id, { deleted: true, news: null })
+    await this.update(id, { deleted: true, news: null, ...keepCode ? { keepCode } : {} })
     if (this.active.has(id)) this.removing.set(id, remember)
-    await this.agents.get(id)?.then(({ agent }) => agent.cancel({ kind: 'user' }), () => {})
+    // 用户删掉的就是它的对话时，这里已经没有会话可停，会报错；照样往下删
+    await this.agents.get(id)?.then(({ agent }) => agent.cancel({ kind: 'user' })).catch(() => {})
     if (this.active.has(id) || !this.tickets.get(id)) return
     this.removing.delete(id)
     await this.release(id)
@@ -778,8 +794,15 @@ export class Executor {
     const ticket = this.tickets.get(id)
     if (!ticket) return
     try {
-      if (ticket.sessionId) await this.home.sessionLog.delete(ticket.sessionId)
-      await this.branches.discard(ticket)
+      if (ticket.keepCode) {
+        const left = ticket.sessionId && !await this.sessionGone(ticket.sessionId)
+        if (left) await this.home.workspaceRegistry.archiveSession(ticket.sessionId!, { stopActivity: true })
+        await this.branches.retire(ticket)
+        if (left) await this.leaveWorktree(ticket)
+      } else {
+        if (ticket.sessionId) await this.home.sessionLog.delete(ticket.sessionId)
+        await this.branches.discard(ticket)
+      }
       this.undelivered.delete(id)
       this.stalled.delete(id)
       this.steps.delete(id)
