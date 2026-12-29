@@ -4,15 +4,8 @@
  */
 import type { LifelineAction, LifelineScene, LifelineState, LifelineUpdate } from "@shared/ipc/lifeline";
 import { COPY, type LifelineCopy } from "./copy";
-
-/** preload 暴露的接口（apps/electron/preload/lifeline.ts）。 */
-interface LifelineBridge {
-  state(): Promise<LifelineState>;
-  onChange(listener: (state: LifelineState) => void): void;
-  act(action: LifelineAction): void;
-}
-
-const lifeline = (globalThis as unknown as { lifeline: LifelineBridge }).lifeline;
+import { button, el, lifeline, logo, type Child } from "./dom";
+import { createFeedbackPage } from "./feedback";
 
 interface Button {
   label: string;
@@ -30,8 +23,8 @@ interface View {
   buttons: readonly Button[];
 }
 
-/** 各种状态各自显示什么。「更新与诊断」两行在除对话框外的每一页下面都有，不在这里写。 */
-function viewOf(scene: LifelineScene, copy: LifelineCopy, locale: LifelineState["locale"]): View {
+/** 各种状态各自显示什么。更新、反馈与诊断三行在除对话框外的每一页下面都有，不在这里写。反馈那一页见 feedback.ts。 */
+function viewOf(scene: Exclude<LifelineScene, { kind: "feedback" }>, copy: LifelineCopy, locale: LifelineState["locale"]): View {
   switch (scene.kind) {
     case "starting":
       return { ...copy.starting, busy: true, buttons: [] };
@@ -96,21 +89,8 @@ function updateRow(update: LifelineUpdate, version: string, { update: copy }: Li
   }
 }
 
-type Child = Node | string | false | undefined;
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, ...children: Child[]): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  node.append(...children.filter((child): child is Node | string => Boolean(child)));
-  return node;
-}
-
-function button({ label, action, primary }: Button): HTMLButtonElement {
-  const node = el("button", primary ? "primary" : "", label);
-  node.type = "button";
-  node.dataset.action = action;
-  node.addEventListener("click", () => { lifeline.act(action); });
-  return node;
+function actionButton({ label, action, primary }: Button): HTMLButtonElement {
+  return button(label, action, () => { lifeline.act(action); }, primary ? "primary" : "");
 }
 
 function row(label: string, text: string, action: Child, failed = false): HTMLElement {
@@ -119,10 +99,26 @@ function row(label: string, text: string, action: Child, failed = false): HTMLEl
   return el("div", "row", el("div", "", el("h2", "", label), status), action);
 }
 
-const LOGO = document.getElementById("logo") as HTMLTemplateElement;
+let feedbackPage: ReturnType<typeof createFeedbackPage> | undefined;
+
+function renderFeedback(state: LifelineState, copy: LifelineCopy): void {
+  feedbackPage ??= createFeedbackPage(copy, state.locale);
+  feedbackPage.update(state.feedback);
+  if (feedbackPage.node.isConnected) return;
+  document.documentElement.lang = state.locale;
+  document.title = copy.feedback.title;
+  document.body.className = "";
+  document.body.replaceChildren(feedbackPage.node);
+  if (state.platform !== "darwin") document.body.append(windowControls(copy));
+  feedbackPage.focus();
+}
 
 function render(state: LifelineState): void {
   const copy = COPY[state.locale];
+  if (state.scene.kind === "feedback") {
+    renderFeedback(state, copy);
+    return;
+  }
   const view = viewOf(state.scene, copy, state.locale);
   const dialog = state.scene.kind === "unresponsive";
   const update = updateRow(state.update, state.version, copy);
@@ -137,21 +133,22 @@ function render(state: LifelineState): void {
   const content = el(
     "main",
     dialog ? "dialog" : "page",
-    !dialog && LOGO.content.cloneNode(true),
+    !dialog && logo(),
     heading,
     view.body && el("p", "body", view.body),
     view.items && view.items.length > 0 && el("p", "items", new Intl.ListFormat(state.locale).format(view.items)),
     view.busy && el("div", "spinner"),
-    view.buttons.length > 0 && el("div", "buttons", ...view.buttons.map(button)),
+    view.buttons.length > 0 && el("div", "buttons", ...view.buttons.map(actionButton)),
     details,
     !dialog && el(
       "section",
       "card",
-      row(copy.update.label, update.text, update.button && button(update.button), update.failed),
+      row(copy.update.label, update.text, update.button && actionButton(update.button), update.failed),
+      row(copy.feedback.title, copy.feedback.body, actionButton({ label: copy.feedback.open, action: "openFeedback" })),
       row(
         copy.diagnostics.label,
         state.exporting ? copy.diagnostics.exporting : copy.diagnostics.body,
-        !state.exporting && button({ label: copy.diagnostics.export, action: "exportDiagnostics" }),
+        !state.exporting && actionButton({ label: copy.diagnostics.export, action: "exportDiagnostics" }),
       ),
     ),
   );
@@ -173,7 +170,7 @@ function render(state: LifelineState): void {
 /** Windows、Linux 上窗口没有系统标题栏，平时由应用的界面画这两个按钮。 */
 function windowControls(copy: LifelineCopy): HTMLElement {
   const control = (label: string, action: LifelineAction, path: string): HTMLElement => {
-    const node = button({ label: "", action });
+    const node = actionButton({ label: "", action });
     node.setAttribute("aria-label", label);
     node.title = label;
     node.innerHTML = `<svg width="10" height="10" viewBox="0 0 10 10" stroke="currentColor" fill="none"><path d="${path}"/></svg>`;

@@ -29,13 +29,34 @@ export type LifelineScene =
   /** 工作区没有响应：盖在它上面问用户，不替用户切走。 */
   | { kind: "unresponsive" }
   /** 用户从菜单打开的「更新与诊断」。 */
-  | { kind: "tools" };
+  | { kind: "tools" }
+  /** 用户在写反馈，盖过上面所有的。 */
+  | { kind: "feedback" };
 
 export type LifelineUpdate =
   | { state: "idle" | "checking" | "latest" | "installing" }
   | { state: "available" | "ready"; version: string }
   | { state: "downloading"; percent: number }
   | { state: "failed" };
+
+/** 用户写的反馈。发送失败时原样留在页面上。 */
+export interface LifelineFeedbackDraft {
+  content: string;
+  /** 不留时是空串。 */
+  email: string;
+  /** 附上诊断日志。 */
+  diagnostics: boolean;
+}
+
+/** 没有发出去的原因。`failed` 是其余的，说不清是网络还是服务器。 */
+export type LifelineFeedbackFailure =
+  | { reason: "offline" | "closed" | "content" | "email" | "failed" }
+  | { reason: "tooMany"; retryAfterMinutes: number };
+
+export type LifelineFeedback =
+  | { state: "editing" | "sending" }
+  | { state: "sent"; reference: string }
+  | ({ state: "failed" } & LifelineFeedbackFailure);
 
 export interface LifelineState {
   locale: "zh-CN" | "en-US";
@@ -46,6 +67,7 @@ export interface LifelineState {
   update: LifelineUpdate;
   /** 正在写诊断包。 */
   exporting: boolean;
+  feedback: LifelineFeedback;
 }
 
 export type LifelineAction =
@@ -63,15 +85,25 @@ export type LifelineAction =
   | "downloadUpdate"
   | "installUpdate"
   | "exportDiagnostics"
+  | "openFeedback"
+  | "closeFeedback"
+  /** 不等结果了；服务器可能已经收到，再发同样的内容仍是同一条。 */
+  | "cancelFeedback"
+  /** 在文件管理器里给用户看会随反馈发出的诊断日志。 */
+  | "previewDiagnostics"
   | "minimizeWindow"
   | "closeWindow";
 
 /**
- * 生命线页（apps/electron/lifeline）：引擎与工作区之外独立的一页，启动不起来、界面崩溃时也能更新应用、导出诊断。
- * `state`、`act` 只接受生命线页自己的调用。
+ * 生命线页（apps/electron/lifeline）：引擎与工作区之外独立的一页，启动不起来、界面崩溃时也能更新应用、导出诊断、不登录提交反馈。
+ * 除 `changed` 外都只接受生命线页自己的调用。
  */
 export const lifelineIpc = {
   state: defineInvoke<void, LifelineState>("ftai_lifeline_state"),
   act: defineInvoke<LifelineAction, void>("ftai_lifeline_act"),
+  /** 结果经 `changed` 给。 */
+  sendFeedback: defineInvoke<LifelineFeedbackDraft, void>("ftai_lifeline_send_feedback"),
+  /** 发不出去时把反馈连同诊断日志存成文件。 */
+  saveFeedback: defineInvoke<LifelineFeedbackDraft, void>("ftai_lifeline_save_feedback"),
   changed: defineEvent<LifelineState>("lifeline:changed"),
 } as const satisfies IpcContractGroup;

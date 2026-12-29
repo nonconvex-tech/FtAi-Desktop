@@ -1,6 +1,6 @@
-/** 生命线页（apps/electron/lifeline）的 preload：只有它自己那三个通道。主进程另核对调用来自生命线页。 */
+/** 生命线页（apps/electron/lifeline）的 preload：只有它自己的几个通道。主进程另核对调用来自生命线页。 */
 import { contextBridge, ipcRenderer } from "electron";
-import { lifelineIpc, type LifelineAction, type LifelineState } from "@shared/ipc/lifeline";
+import { lifelineIpc, type LifelineAction, type LifelineFeedbackDraft, type LifelineState } from "@shared/ipc/lifeline";
 import type { IpcResult } from "@shared/ipc/result";
 
 async function invoke<T>(channel: string, payload?: unknown): Promise<T> {
@@ -15,4 +15,6 @@ contextBridge.exposeInMainWorld("lifeline", {
     ipcRenderer.on(lifelineIpc.changed.channel, (_event, state: LifelineState) => { listener(state); });
   },
   act: (action: LifelineAction) => { void invoke(lifelineIpc.act.channel, action); },
+  sendFeedback: (draft: LifelineFeedbackDraft) => { void invoke(lifelineIpc.sendFeedback.channel, draft); },
+  saveFeedback: (draft: LifelineFeedbackDraft) => { void invoke(lifelineIpc.saveFeedback.channel, draft); },
 });

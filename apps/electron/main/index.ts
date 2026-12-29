@@ -9,7 +9,7 @@ import { APP_INTERNAL_NAME } from "@shared/app-name";
 import { WindowManager } from "./window-manager";
 import { ProtocolManager, registerPrivilegedSchemes } from "./protocol";
 import { HostManager, type HostStatus } from "./host/host-manager";
-import { exportDiagnostics } from "./lifeline/diagnostics";
+import { exportDiagnostics, type BundleOptions } from "./lifeline/diagnostics";
 import { Lifeline } from "./lifeline/lifeline";
 import { QuitFlow } from "./quit-flow";
 import { TrayManager } from "./tray-manager";
@@ -194,10 +194,10 @@ if (!gotTheLock) {
     onQuitting: finishQuit,
   });
 
-  const saveDiagnostics = async () => {
+  const saveDiagnostics = async (bundle?: BundleOptions) => {
     lifeline.setExporting(true);
     try {
-      await exportDiagnostics(windowManager.getMainWindow(), hostStatus);
+      await exportDiagnostics(windowManager.getMainWindow(), hostStatus, bundle);
     } finally {
       lifeline.setExporting(false);
     }
@@ -208,6 +208,8 @@ if (!gotTheLock) {
   lifeline = new Lifeline({
     getWindow: () => windowManager.getMainWindow(),
     getUpdate: () => updaterManager.lifelineStatus(),
+    saveFeedback: ({ content, email, diagnostics }) =>
+      saveDiagnostics({ note: [content.trim(), email.trim()].filter(Boolean).join("\n\n"), withoutLogs: !diagnostics }),
     act: async (action) => {
       switch (action) {
         case "retry":

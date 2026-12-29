@@ -1,17 +1,25 @@
 /**
  * 生命线页：盖在主窗口上的独立一页（apps/electron/lifeline），与工作区不同进程、不共用页面。引擎启动不起来、工作区的界面加载
- * 失败或崩溃时自动出现，好了自动收起；平时由系统菜单的「检查更新」「导出诊断日志」打开。更新与导出诊断都在主进程里做，不需要
- * 引擎与登录。
+ * 失败或崩溃时自动出现，好了自动收起；平时由系统菜单的「检查更新」「导出诊断日志」打开。更新、导出诊断与提交反馈都在主进程里做，
+ * 不需要引擎与登录。
  *
  * 工作区没有响应时只在它上面问用户，不替用户切走：可能还有没保存的内容。
  */
 import { join } from "node:path";
 import { app, nativeTheme, WebContentsView, type BrowserWindow, type Rectangle } from "electron";
-import { lifelineIpc, type LifelineAction, type LifelineScene, type LifelineState, type LifelineUpdate } from "@shared/ipc/lifeline";
+import {
+  lifelineIpc,
+  type LifelineAction,
+  type LifelineFeedbackDraft,
+  type LifelineScene,
+  type LifelineState,
+  type LifelineUpdate,
+} from "@shared/ipc/lifeline";
 import type { HostStatus } from "../host/host-manager";
 import { emit, handle } from "../ipc/handle";
 import { preferredLocale } from "../locale";
 import { reportLifelineGone } from "../sentry";
+import { AnonymousFeedback } from "./feedback";
 import { sceneOf, type LifelineSituation, type PageStatus } from "./scene";
 
 /** 启动（或中途崩溃后的重启）多久还没好就出来说明；平时启动不到一秒，不闪这一页。 */
@@ -21,8 +29,10 @@ const SLOW_RESTART_MS = 3_000;
 export interface LifelineOptions {
   getWindow: () => BrowserWindow | null;
   getUpdate: () => LifelineUpdate;
-  /** 生命线页上的按钮；窗口按钮、收起与打开这一页由本模块自己处理。 */
+  /** 生命线页上的按钮；窗口按钮、反馈、收起与打开这一页由本模块自己处理。 */
   act: (action: LifelineAction) => void | Promise<void>;
+  /** 反馈发不出去时存成文件。 */
+  saveFeedback: (draft: LifelineFeedbackDraft) => Promise<void>;
 }
 
 export class Lifeline {
@@ -32,8 +42,10 @@ export class Lifeline {
     slow: false,
     unresponsive: false,
     tools: false,
+    feedback: false,
     safeModeSeen: false,
   };
+  private readonly feedback = new AnonymousFeedback({ situation: () => this.situation, changed: () => { this.push(); } });
   private scene: LifelineScene | null = null;
   private exporting = false;
   private view: { window: BrowserWindow; page: WebContentsView; detach: () => void } | undefined;
@@ -51,6 +63,14 @@ export class Lifeline {
     handle(lifelineIpc.act, (action, event) => {
       own(event.sender);
       return this.act(action);
+    });
+    handle(lifelineIpc.sendFeedback, (draft, event) => {
+      own(event.sender);
+      return this.feedback.send(draft);
+    });
+    handle(lifelineIpc.saveFeedback, (draft, event) => {
+      own(event.sender);
+      return this.options.saveFeedback(draft);
     });
   }
 
@@ -91,6 +111,7 @@ export class Lifeline {
   /** 应用在退出：收起来，之后不再出现。 */
   close(): void {
     this.closed = true;
+    this.feedback.reset();
     clearTimeout(this.slowTimer);
     this.hide();
   }
@@ -106,6 +127,17 @@ export class Lifeline {
         return;
       case "keepWaiting":
         this.update({ unresponsive: false });
+        return;
+      case "openFeedback":
+      case "closeFeedback":
+        this.feedback.reset();
+        this.update({ feedback: action === "openFeedback" });
+        return;
+      case "cancelFeedback":
+        this.feedback.cancel();
+        return;
+      case "previewDiagnostics":
+        await this.feedback.preview();
         return;
       case "minimizeWindow":
         window?.minimize();
@@ -143,6 +175,7 @@ export class Lifeline {
       scene: this.scene ?? { kind: "tools" },
       update: this.options.getUpdate(),
       exporting: this.exporting,
+      feedback: this.feedback.status,
     };
   }
 

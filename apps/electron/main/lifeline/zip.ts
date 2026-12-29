@@ -57,3 +57,14 @@ export async function zip(entries: readonly ZipEntry[], at: Date): Promise<Buffe
   end.writeUInt32LE(offset, 16);
   return Buffer.concat([...files, listing, end]);
 }
+
+/** 从最新的日志往回留，压缩前总共不超过 `budget` 字节；放不下的那一份只留末尾。`logs` 从新到旧。 */
+export function newestWithin(logs: readonly ZipEntry[], budget: number): ZipEntry[] {
+  let left = budget;
+  return logs.flatMap(({ name, data }) => {
+    if (left <= 0) return [];
+    const kept = data.subarray(Math.max(0, data.length - left));
+    left -= kept.length;
+    return [{ name, data: kept }];
+  });
+}
