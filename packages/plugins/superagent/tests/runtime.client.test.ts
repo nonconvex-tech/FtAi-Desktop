@@ -154,6 +154,16 @@ describe('打开事项', () => {
     runtime.setChoosing(false)
     runtime.togglePanel()
     expect(shown()).toBe(true)
+    // 窄的时候面板盖在对话上：打开事项时收起，之后还能再打开看详情；够宽时不动
+    runtime.select('t1')
+    expect(shown()).toBe(false)
+    runtime.togglePanel()
+    expect(shown()).toBe(true)
+    runtime.setWide(true)
+    runtime.togglePanel()
+    runtime.togglePanel()
+    runtime.select('t2')
+    expect(shown()).toBe(true)
   })
 })
 

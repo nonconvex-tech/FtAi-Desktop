@@ -240,9 +240,9 @@ export function createRuntime(onChange: () => void = () => {}) {
     for (const listener of listeners) listener()
     onChange()
   }
-  /** 打开一个事项（null 是关上），每次都从小窗开始。它的小窗在对话那一侧，铺满的面板要让开。 */
+  /** 打开一个事项（null 是关上），每次都从小窗开始。它的小窗在对话那一侧，铺满的面板要让开；窄的时候面板盖在对话上，收起来。 */
   function select(id: string | null) {
-    if (id !== bindings.selected || (id && bindings.full)) publish({ selected: id, enlarged: false, ...id ? { full: false } : {} })
+    if (id !== bindings.selected || (id && bindings.full)) publish({ selected: id, enlarged: false, ...id ? { full: false, ...bindings.wide ? {} : { panel: null } } : {} })
   }
   return {
     getSnapshot: () => bindings,
