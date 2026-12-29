@@ -1170,7 +1170,7 @@ export class RunTranslator {
         }
         const reminders = scheduleNoteOf(event);
         if (reminders !== undefined && this.turn !== undefined) {
-          events.push({ type: "schedule-note", itemId: scheduleNoteId(event.seq), turnId: chatTurnId(this.sessionId, this.turn), reminders });
+          events.push({ type: "schedule-note", itemId: scheduleNoteId(event.seq), turnId: chatTurnId(this.sessionId, this.turn), deliveryId: event.data.id, reminders });
           break;
         }
         if (isOrchestratorReviewRequest(event)) {

@@ -179,22 +179,19 @@ it("新建会话期间销毁不会发送迟到的消息", async () => {
   expect(f.services.chat.streamMessage).not.toHaveBeenCalled();
   expect(f.a.store.getState().editor).toBeNull();
 });
-it("选中的任务被筛掉、搜不到或从目录删掉时回到工作建议，不自动选别的", async () => {
+it("筛选和搜索不影响选中的任务，从目录删掉时才取消选中，不自动选别的", async () => {
   const f = await fixture();
   const second = scheduledTask("second", { sessionId: "b", status: "paused" });
   const third = scheduledTask("third");
   f.setTasks([scheduledTask(), second, third]);
   await f.a.refresh();
-  // 首次进入不自动选中，右侧显示工作建议。
+  // 首次进入不自动选中，显示全宽列表。
   expect(f.a.store.getState().selected).toBeNull();
   f.a.select(f.a.task("task-a")!);
   f.a.setFilter("paused");
-  expect(f.a.store.getState().selected).toBeNull();
-  f.a.setFilter("all");
-  expect(f.a.store.getState().selected).toBeNull();
-  f.a.select(f.a.task("task-a")!);
+  expect(f.a.store.getState().selected?.taskId).toBe("task-a");
   f.a.setSearch("no-such-task");
-  expect(f.a.store.getState().selected).toBeNull();
+  expect(f.a.store.getState().selected?.taskId).toBe("task-a");
   f.a.setSearch("");
   f.a.select(f.a.task("third")!);
   f.a.setFilter("active");
@@ -210,7 +207,7 @@ it("在已安排页再点左侧入口取消选中，之后的目录刷新也不�
   f.a.select(f.a.task("second")!);
   // 选中状态归应用实例：离开页面再回来（页面重挂）仍是这条。
   expect(f.a.store.getState().selected).toEqual({ taskId: "second", sessionId: "b" });
-  f.a.showSuggestions();
+  f.a.showList();
   await f.a.refresh();
   expect(f.a.store.getState().selected).toBeNull();
 });
@@ -342,8 +339,53 @@ it("点任务完成的系统通知回到已安排页，选中那次投递的会�
   await settle();
   f.events.notificationClick.emit({ tag: notify.mock.calls[0]![0].tag! });
   expect(shell.store.getState()).toEqual({ page: { kind: "automations" }, settings: null });
-  expect(f.a.store.getState().selected).toEqual({ taskId: "task-a", sessionId: "b" });
+  expect(f.a.store.getState().selected).toEqual({ taskId: "task-a", sessionId: "b", messageId: "run" });
   expect(f.app.workspace.store.getState().currentSessionId).toBe("a");
+});
+it("立即运行后等目录里出现新的一次才切过去，期间换了任务就不切", async () => {
+  const f = await fixture();
+  const task = scheduledTask("task-a", { newChatPerRun: true, lastDelivery: { ...delivery("run-1"), sessionId: "a" } });
+  const other = scheduledTask("other", { sessionId: "b" });
+  const second = { ...task, lastDelivery: { ...delivery("run-2"), sessionId: "b" } };
+  f.setTasks([task, other]);
+  await f.a.refresh();
+  f.a.select(task);
+  await f.a.runNow(task);
+  expect(f.a.store.getState().selected).toEqual({ taskId: "task-a", sessionId: "a" });
+  f.setTasks([second, other]);
+  await f.a.refresh();
+  expect(f.a.store.getState().selected).toEqual({ taskId: "task-a", sessionId: "b", messageId: "run-2" });
+  // 不是点出来的运行不打断正在看的内容。
+  f.setTasks([{ ...task, lastDelivery: { ...delivery("run-3"), sessionId: "a" } }, other]);
+  await f.a.refresh();
+  expect(f.a.store.getState().selected?.messageId).toBe("run-2");
+  await f.a.runNow(task);
+  f.a.select(other);
+  f.setTasks([second, other]);
+  await f.a.refresh();
+  expect(f.a.store.getState().selected?.taskId).toBe("other");
+});
+it("正在看的运行聊天被删除时改看最近一次运行，那条也不在时看创建任务的聊天", async () => {
+  const f = await fixture();
+  f.events.sessions.emit({ ready: true, sessions: ["a", "b", "c"].map(id => hostSession(id)), sideChats: [] });
+  const task = scheduledTask("task-a", { newChatPerRun: true, lastDelivery: { ...delivery("run-2"), sessionId: "c" } });
+  f.setTasks([task]);
+  await f.a.refresh();
+  f.a.select(task, "b");
+  f.app.workspace.removeSession("b");
+  expect(f.a.store.getState().selected).toEqual({ taskId: "task-a", sessionId: "c" });
+  f.app.workspace.removeSession("c");
+  expect(f.a.store.getState().selected).toEqual({ taskId: "task-a", sessionId: "a" });
+});
+it("在某次运行的聊天里编辑重发，选中跟到接替它的新聊天", async () => {
+  const f = await fixture();
+  f.events.sessions.emit({ ready: true, sessions: ["a", "b", "c"].map(id => hostSession(id)), sideChats: [] });
+  const task = scheduledTask("task-a", { newChatPerRun: true, lastDelivery: { ...delivery("run"), sessionId: "b" } });
+  f.setTasks([task]);
+  await f.a.refresh();
+  f.a.select(task);
+  expect(await f.app.replacements.replace("b", "c")).toBe(true);
+  expect(f.a.store.getState().selected).toEqual({ taskId: "task-a", sessionId: "c" });
 });
 it("账号切换导致开启中任务的模型不可用时亮红点且拒绝立即运行，换回可用模型后红点消失", async () => {
   const f = await fixture();

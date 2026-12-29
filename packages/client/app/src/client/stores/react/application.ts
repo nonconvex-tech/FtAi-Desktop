@@ -255,7 +255,8 @@ export function createApplication(services: ApplicationServices) {
   const workbench = services.workbench ? createWorkbench(services.workbench, workspace) : undefined
   lifetime.add(() => workbench?.dispose())
   const automations = services.automations ? createAutomations(services.automations, workspace, foundation.messages, foundation.notices, foundation.notifications,
-    async (id, text) => composer.requestSubmit(id, { content: text }), id => chat.ensureHistory(id), id => threads.requestFocus(id)) : undefined
+    async (id, text) => composer.requestSubmit(id, { content: text }), id => chat.ensureHistory(id), id => threads.requestFocus(id),
+    (sessionId, deliveryId) => chatNavigation.locate({ sessionId, deliveryId, terms: [] })) : undefined
   lifetime.add(() => automations?.dispose())
   if (automations) lifetime.add(automations.store.subscribe((next, previous) => {
     if (next.tasks === previous.tasks && next.creationSessionId === previous.creationSessionId) return
@@ -472,6 +473,7 @@ export function createApplication(services: ApplicationServices) {
       subAgents.moveParent(oldId, newId, [...workspace.messages.get(newId), ...sideChats.tabsFor(newId).flatMap(tab => tab.sessionId ? workspace.messages.get(tab.sessionId) : [])])
       completed = true
       } finally { finish?.(completed) }
+      automations?.follow(oldId, newId)
     },
     archived(id) { services.sessionOperations.releaseChromeGroup(id); browserRuntime.closeAgentTabs(id) },
     t: foundation.messages.t,

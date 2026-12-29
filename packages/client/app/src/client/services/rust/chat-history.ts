@@ -139,13 +139,13 @@ function questionBlock(callId: string, call: ToolCallRecord, result: SessionEven
 
 
 /** 定时任务投递来的提醒：一行提示，记在它开始的那一轮上（与实时的 `schedule-note` 一致）。 */
-export function scheduleNoteMessage(sessionId: string, event: { seq: number; time: number }, turnId: string, reminders: ScheduleReminder[]): Message {
+export function scheduleNoteMessage(sessionId: string, event: Pick<SessionEvent<"user/message">, "seq" | "time" | "data">, turnId: string, reminders: ScheduleReminder[]): Message {
   return {
     id: scheduleNoteId(event.seq),
     sessionId,
     role: "system",
     content: reminders.map((reminder) => reminder.prompt).join("\n\n"),
-    systemNote: { kind: "schedule", scheduleIds: reminders.map((reminder) => reminder.scheduleId) },
+    systemNote: { kind: "schedule", scheduleIds: reminders.map((reminder) => reminder.scheduleId), deliveryId: event.data.id },
     createdAt: event.time,
     status: "done",
     turnId,
