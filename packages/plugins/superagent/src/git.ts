@@ -127,11 +127,12 @@ export async function isDirty(path: string): Promise<boolean> {
 
 /**
  * 工单分支上还有多少提交没应用到别处：只算起点 `base` 之后的（工单自己的），别的本地分支与远程跟踪分支都算「别处」，不联网，
- * 远程按上次拉取时的样子。先用 `rev-list` 去掉已在别的分支里的（merge、快进），再按补丁去掉补丁相同的（cherry-pick、rebase 产生的新提交）。
+ * 远程按上次拉取时的样子。先用 `rev-list` 去掉已在别的分支里的（merge、快进），再按补丁去掉补丁相同的（cherry-pick、rebase 产生的新提交），
+ * 最后看内容：合进某个分支后那边一个字都不变，说明改动已经全在那里了（多个提交压成一个的 squash）。
  * 不用 `branch -d` 的标准：它只认合进当前 HEAD 或上游，用户合进别的分支时会误判。
  * 补丁比较只看剩下的提交里最早的提交时间之后的提交：副本的提交时间不会早于原提交，顶端比这还早的分支整个跳过。不这样限定时，和工单分支
  * 岔开几千个提交的老分支每个都要算几千个补丁，用户的仓库里要一分多钟，页面上的「结束」要等这么久。
- * ponytail: 用 --committer-date-is-author-date 之类改过提交时间的副本、多个提交压成一个的合并（squash）认不出来，按没应用算（只会多留分支）
+ * ponytail: 用 --committer-date-is-author-date 之类改过提交时间的副本、合并时改动过内容的（解决冲突）、合并后同一处又被改过的 squash 认不出来，按没应用算（只会多留分支）
  */
 export async function unmergedCommits(repo: string, branch: string, base?: string | null): Promise<number> {
   const ref = `refs/heads/${branch}`
@@ -146,9 +147,19 @@ export async function unmergedCommits(repo: string, branch: string, base?: strin
     // 对 other 来说仍然没有对应副本的工单提交；不在里面的就是 other 上已有补丁相同的
     const rest = new Set((await git(repo, ['rev-list', '--right-only', '--cherry-pick', `--since=${since}`, `${other}...${ref}`])).split('\n').filter(Boolean))
     for (const commit of left) if (!rest.has(commit)) left.delete(commit)
-    if (!left.size) break
+    if (!left.size) return 0
   }
+  for (const other of others) if (await addsNothing(repo, ref, other)) return 0
   return left.size
+}
+
+/** 把 `ref` 合进 `other` 后内容与 `other` 完全一样。只在对象库里算，不动检出；有冲突、或 git 早于 2.38 没有这个命令时当作不一样。 */
+async function addsNothing(repo: string, ref: string, other: string): Promise<boolean> {
+  try {
+    return await git(repo, ['merge-tree', '--write-tree', other, ref]) === await git(repo, ['rev-parse', `${other}^{tree}`])
+  } catch {
+    return false
+  }
 }
 
 /**
