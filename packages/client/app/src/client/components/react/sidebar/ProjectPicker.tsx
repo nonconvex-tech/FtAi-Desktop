@@ -1,11 +1,11 @@
 import { onRemoteDevice } from '@/lib/session-location'
 import { useState } from 'react'
+import { displayWorkspaceFilePath } from '@/lib/path-display'
 import { cn } from '@/lib/utils'
 import { useStore } from 'zustand'
 import {
   IconCircleXFilled,
   IconFolder,
-  IconServer,
   IconFolderOpen,
   IconFolderPlus,
   IconFolderX,
@@ -26,12 +26,14 @@ import {
 } from '../ui/DropdownMenu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import { Placeholder } from '../ui/Placeholder'
+import { deviceHealthKey } from '../remote/DeviceStatus'
+import { DevicePicker } from './DevicePicker'
 import { WorktreeLaunchControls } from './WorktreeLaunchControls'
-import { DeviceTag } from './SidebarParts'
-import { useRemoteDevicesState } from '@/composables/react/useSessionStates'
+import { deviceHealth } from '@/lib/remote-device-status'
+import { useDeviceName, useRemoteDevice } from '@/composables/react/useRemoteDevice'
 
 /**
- * 新对话页的项目栏：左侧项目选择器，右侧工作树启动与分支选择。
+ * 新对话页的项目栏：依次是设备选择器（接入过远程设备才有）、项目选择器、工作树启动与分支选择。
  * 选择器只允许修改尚未提交的目标草稿；已有宿主会话不被本机选择悄悄改写。
  *
  * 菜单向上弹出，按「搜索框 / 项目列表 / 底部操作」三段弹性列排布，只有中间列表滚动：
@@ -46,14 +48,21 @@ export function ProjectPicker({ sessionId }: { sessionId: string }) {
     [tipOpen, setTipOpen] = useState(false)
   const session = useStore(app.workspace.store, (state) => state.sessions.get(sessionId)),
     projects = useStore(app.workspace.store, (state) => state.projects),
-    devices = useRemoteDevicesState(app, (state) => state.devices)
+    device = useRemoteDevice(session),
+    deviceName = useDeviceName(device)
   if (!shell || !session?.pending || session.ephemeralKind) return null
   // 绑定判断看 projectId 本身：目录里暂时查不到项目时仍可解绑。
   const bound = !!session.projectId,
     current = projects.find((p) => p.id === session.projectId)
   const keyword = query.trim().toLowerCase()
-  // 已安排页的引导聊天只能放在本机项目里（见 workspace 的 detachedDrafts）。
-  const choosable = app.workspace.isDetachedChat(sessionId) ? projects.filter((p) => p.device === undefined) : projects
+  // 只列草稿所在设备上的项目，两台机器的不混在一起；换设备在左边的设备选择器里换。
+  const choosable = projects.filter((p) => p.device === session.device),
+    remote = onRemoteDevice(session)
+  // 远程设备没连上时，它的项目选不了、也加不了，写明状态
+  const unavailable = remote && device?.status.kind !== 'ready' ? t(deviceHealthKey(deviceHealth(device?.status ?? { kind: 'failed' }))) : null
+  // 不进项目也能聊，命令在哪个目录里跑要说清楚；那台设备不在用户眼前。旧版宿主不报，就不写
+  const { defaultDir, homeDir } = device?.hostInfo ?? {},
+    runsIn = remote && !bound && defaultDir ? displayWorkspaceFilePath(defaultDir, { homeDir: homeDir ?? undefined }) : null
   const filtered = keyword ? choosable.filter((p) => p.name.toLowerCase().includes(keyword)) : choosable
   const unbind = () => {
     app.workspace.setPendingProject(sessionId, null)
@@ -63,6 +72,7 @@ export function ProjectPicker({ sessionId }: { sessionId: string }) {
     <div className="relative z-0 mx-3.25 -mb-4 rounded-t-2xl bg-code-block px-1 pb-4">
       {/* 项目名、分支名可能很长：整行不换行，放不下时横向滚动（不画滚动条，与 Codex 一致）。 */}
       <div className="flex min-w-0 items-center gap-2 overflow-x-auto overflow-y-hidden py-1.25 [scrollbar-width:none]">
+        {!app.workspace.isDetachedChat(sessionId) && <DevicePicker sessionId={sessionId} device={session.device} />}
         <DropdownMenu
           open={menuOpen}
           onOpenChange={(open) => {
@@ -132,67 +142,64 @@ export function ProjectPicker({ sessionId }: { sessionId: string }) {
               />
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1">
-              {filtered.map((project) => {
-                // 远程项目标出设备；设备没连上时不能选，说明为什么
-                const offline = project.device !== undefined && !devices.some((d) => d.serverId === project.device && d.status.kind === 'ready')
-                return (
-                  <DropdownMenuItem
-                    key={project.id}
-                    disabled={offline}
-                    onSelect={() => {
-                      app.workspace.setPendingProject(sessionId, project.id)
-                    }}
-                  >
-                    {project.device === undefined ? (
-                      <IconFolderOpen />
-                    ) : (
-                      <IconServer />
-                    )}
-                    <span className="min-w-0 truncate">{project.name}</span>
-                    {project.device !== undefined && (
-                      <span className="ml-auto flex shrink-0 items-center gap-1.5 pl-2">
-                        {offline && <span className="text-xs">{t('sidebar.remoteDevices.health.offline')}</span>}
-                        <DeviceTag device={project.device} />
-                      </span>
-                    )}
-                  </DropdownMenuItem>
-                )
-              })}
+              {filtered.map((project) => (
+                <DropdownMenuItem
+                  key={project.id}
+                  disabled={unavailable !== null}
+                  onSelect={() => {
+                    app.workspace.setPendingProject(sessionId, project.id)
+                  }}
+                >
+                  <IconFolderOpen />
+                  <span className="min-w-0 truncate">{project.name}</span>
+                  {unavailable !== null && <span className="ml-auto shrink-0 pl-2 text-xs">{unavailable}</span>}
+                </DropdownMenuItem>
+              ))}
               {!filtered.length && (
-                <Placeholder plain>{t('sidebar.noMatchingProjects')}</Placeholder>
+                <Placeholder plain>
+                  {remote && !choosable.length ? t('sidebar.devicePicker.noProjects', { device: deviceName }) : t('sidebar.noMatchingProjects')}
+                </Placeholder>
               )}
             </div>
             <div className="shrink-0 p-1 pt-0">
               <DropdownMenuSeparator />
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger>
+              {session.device !== undefined ? (
+                // 远程设备上的目录在它自己的弹窗里选，本机的文件夹选择框选不到
+                <DropdownMenuItem disabled={unavailable !== null} onSelect={() => shell.sidebar.openRemoteProject(session.device!)}>
                   <IconFolderPlus />
-                  <span>{t('sidebar.newProject')}</span>
-                </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent
-                  className="w-44"
-                  style={{
-                    background: 'var(--popover)',
-                    WebkitBackdropFilter: 'none',
-                    backdropFilter: 'none'
-                  }}
-                >
-                  <DropdownMenuItem
-                    onSelect={() => shell.sidebar.openCreate(sessionId)}
-                  >
+                  <span className="min-w-0 truncate">{t('sidebar.remoteDevices.newProjectTitle', { device: deviceName })}</span>
+                </DropdownMenuItem>
+              ) : (
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger>
                     <IconFolderPlus />
-                    <span>{t('sidebar.newBlankProject')}</span>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onSelect={() => {
-                      void shell.sidebar.chooseFolder(sessionId)
+                    <span>{t('sidebar.newProject')}</span>
+                  </DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent
+                    className="w-44"
+                    style={{
+                      background: 'var(--popover)',
+                      WebkitBackdropFilter: 'none',
+                      backdropFilter: 'none'
                     }}
                   >
-                    <IconFolderOpen />
-                    <span>{t('sidebar.useExistingFolder')}</span>
-                  </DropdownMenuItem>
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
+                    <DropdownMenuItem
+                      onSelect={() => shell.sidebar.openCreate(sessionId)}
+                    >
+                      <IconFolderPlus />
+                      <span>{t('sidebar.newBlankProject')}</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        void shell.sidebar.chooseFolder(sessionId)
+                      }}
+                    >
+                      <IconFolderOpen />
+                      <span>{t('sidebar.useExistingFolder')}</span>
+                    </DropdownMenuItem>
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+              )}
               {/* 解除绑定：仅已选项目时显示，与触发行 hover 叉号等效。 */}
               {bound && (
                 <DropdownMenuItem onSelect={unbind}>
@@ -203,8 +210,13 @@ export function ProjectPicker({ sessionId }: { sessionId: string }) {
             </div>
           </DropdownMenuContent>
         </DropdownMenu>
+        {runsIn !== null && (
+          <span className="max-w-80 shrink-0 truncate px-1 text-xs text-muted-foreground" title={defaultDir ?? undefined} data-default-directory>
+            {t('sidebar.devicePicker.defaultDirectory', { path: runsIn })}
+          </span>
+        )}
         {/* 工作树启动与分支选择：仅当项目是 git 仓库时由它自己渲染。远程设备上的草稿没有（读的是本机的 Git）。 */}
-        {shell.sidebar.launch && !onRemoteDevice(session) && (
+        {shell.sidebar.launch && !remote && (
           <WorktreeLaunchControls app={app} launch={shell.sidebar.launch} sessionId={sessionId} />
         )}
       </div>

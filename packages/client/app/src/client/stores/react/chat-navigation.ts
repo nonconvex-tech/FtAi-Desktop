@@ -58,14 +58,18 @@ export function createChatNavigation(workspace: ReactWorkspace, sides: ReactSide
     store, openSession, routeNotification,
     finishTarget(target: SessionMessageTarget) { if (store.getState().target === target) store.setState({ target: null }) },
     attachOpener(opener: typeof open) { open = opener; return () => { if (open === opener) open = selectOnly } },
-    /** `device` 只在不进项目时用：在那台远程设备上开无项目对话；进项目时跟着项目的设备。 */
+    /**
+     * 两项都不给时（全局的「新对话」）接着当前会话的项目；它没有项目时留在它所在的设备上，在哪台机器上干活就继续在哪台。
+     * `projectId` 为 null 是不进项目，这时 `device` 是远程设备，不给就在本机；进项目时跟着项目的设备。
+     */
     newChat(projectId?: string | null, device?: string) {
       const current = workspace.getSession(workspace.store.getState().currentSessionId)
       const fallback = normalizeSessionProjectId(current?.projectId)
       const target = projectId === undefined ? fallback : normalizeSessionProjectId(projectId, fallback)
+      const place = projectId === undefined && device === undefined ? current?.device : device
       if (lifetime.disposed || !ready()) return false
       return open(() => {
-        if (!workspace.newChat(target, target === null ? device : undefined)) return false
+        if (!workspace.newChat(target, target === null ? place : undefined)) return false
         focusOpened(workspace.store.getState().currentSessionId)
         return true
       })

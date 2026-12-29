@@ -2,6 +2,7 @@ import { useCallback, useMemo } from 'react'
 import { useStore } from 'zustand'
 import type { AppChat } from '@ftai/plugin-sdk/app'
 import type { StartChatOptions } from '@ftai/plugin-sdk-internal/app'
+import { onRemoteDevice } from '@/lib/session-location'
 import { useApplication } from './useApplication'
 import { useShell } from './useShell'
 import { useMainSessionId } from './useMainSessionId'
@@ -29,12 +30,17 @@ export function usePluginChat(): AppChat {
   return useMemo(() => ({ sessionId, hostSessionId, ...actions }), [sessionId, hostSessionId, actions])
 }
 
-/** 从功能页新建一个还没发消息的对话并切过去。 */
+/**
+ * 从功能页新建一个还没发消息的对话并切过去。没给项目时沿用当前会话的项目；当前会话在远程设备上时（不论在不在项目里）
+ * 不跟过去，新对话在本机、不带项目：功能页的数据与工具在本机。
+ */
 export function usePluginNewChat() {
   const app = useApplication(), shell = useShell(), mounted = useLive()
   return useCallback((projectId?: string | null) => {
-    if (!mounted.current || app.store.getState().phase !== 'ready' || !app.chatNavigation.newChat(projectId)) return null
-    return app.workspace.store.getState().currentSessionId
+    const { getSession, store } = app.workspace, current = getSession(store.getState().currentSessionId)
+    const project = projectId !== undefined ? projectId : onRemoteDevice(current) ? null : current?.projectId ?? null
+    if (!mounted.current || app.store.getState().phase !== 'ready' || !app.chatNavigation.newChat(project)) return null
+    return store.getState().currentSessionId
   }, [app, shell])
 }
 

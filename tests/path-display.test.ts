@@ -6,6 +6,7 @@ import {
   filePathKey,
   isFilePathOutsideRoots,
   normalizeAbsolutePath,
+  pathCrumbs,
 } from "@/lib/path-display.ts";
 
 test("工作区内绝对路径显示为相对路径", () => {
@@ -66,4 +67,16 @@ test("同一文件的键：Windows 路径不分大小写与斜杠，POSIX 路径
   expect(same("/repo/A.ts", "/repo/a.ts")).toBe(false);
   // POSIX 上反斜杠是文件名的一部分，不能当成目录分隔符
   expect(same("/repo/a\\b.ts", "/repo/a/b.ts")).toBe(false);
+});
+
+test("路径逐级拆开，主目录里的从 ~ 开始，每级的路径都能原样打开", () => {
+  const crumbs = (path: string, home?: string | null) => pathCrumbs(path, home).map(({ label, path }) => [label, path]);
+  expect(crumbs("/home/me/code/app", "/home/me")).toEqual([["~", "/home/me"], ["code", "/home/me/code"], ["app", "/home/me/code/app"]]);
+  expect(crumbs("/home/me", "/home/me")).toEqual([["~", "/home/me"]]);
+  // 名字只是前缀相同的不算在主目录里
+  expect(crumbs("/home/me2", "/home/me")).toEqual([["/", "/"], ["home", "/home"], ["me2", "/home/me2"]]);
+  expect(crumbs("/", null)).toEqual([["/", "/"]]);
+  expect(crumbs("C:\\Users\\me\\app", "C:\\Users\\me")).toEqual([["~", "C:\\Users\\me"], ["app", "C:\\Users\\me\\app"]]);
+  expect(crumbs("D:\\work", "C:\\Users\\me")).toEqual([["D:\\", "D:\\"], ["work", "D:\\work"]]);
+  expect(crumbs("\\\\nas\\share\\app")).toEqual([["\\\\nas\\share", "\\\\nas\\share"], ["app", "\\\\nas\\share\\app"]]);
 });

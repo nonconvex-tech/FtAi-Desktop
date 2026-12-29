@@ -1,5 +1,5 @@
 import { onRemoteDevice } from '@/lib/session-location'
-import { useRemoteUnsupported } from '@/composables/react/useRemoteDevice'
+import { useDeviceName, useRemoteDevice, useRemoteUnsupported } from '@/composables/react/useRemoteDevice'
 import {
   memo,
   useCallback,
@@ -85,6 +85,7 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
   const covered = useRef(false)
   if (interacting) covered.current = true
   const unsupported = useRemoteUnsupported(session), remote = onRemoteDevice(session)
+  const deviceName = useDeviceName(useRemoteDevice(session)), blocked = BLOCKED_PLACEHOLDERS[submitStatus]
   const openMcp = useCallback(() => setMcp(true), []), closeMcp = useCallback(() => setMcp(false), [])
   const suggestions = useSuggestions(composer, session.id, editor, MENUS)
   useEffect(() => {
@@ -238,7 +239,7 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
                 input={composer}
                 sessionId={session.id}
                 label={t('chat.composer.inputLabel')}
-                placeholder={t(BLOCKED_PLACEHOLDERS[submitStatus] ?? 'chat.composer.inputPlaceholder')}
+                placeholder={blocked ? t(blocked) : remote ? t('chat.composer.remotePlaceholder', { device: deviceName }) : t('chat.composer.inputPlaceholder')}
                 attributes={{ 'data-composer-editor': 'true', ...suggestions.attributes }}
                 className="max-h-[25dvh] min-h-15 [--draft-editor-inset:0.75rem]"
                 autoFocus={covered.current ? 'unclaimed' : undefined}

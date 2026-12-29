@@ -1,12 +1,15 @@
 import { memo, useId, useState } from "react";
 import { cn } from "@/lib/utils";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
+import { useDeviceName, useRemoteDevice } from "@/composables/react/useRemoteDevice";
+import { DeviceIcon, DeviceStatusDot } from "../remote/DeviceStatus";
 
 /**
  * 品牌分片点击后播一次动画；无全局监听或计时器，卸载即可释放。
  * 舞台随会话常驻挂载，`visible` 切换淡入上移，隐藏时退出焦点序列。
+ * `device` 是新对话所在的远程设备，标题下写明是哪台；在本机时不写。
  */
-export const ChatIntro = memo(function ChatIntro({ visible = true }: { visible?: boolean }) {
+export const ChatIntro = memo(function ChatIntro({ visible = true, device }: { visible?: boolean; device?: string }) {
   const { t } = useCoreMessages(),
     clip = useId();
   const [playing, setPlaying] = useState(false),
@@ -91,8 +94,11 @@ export const ChatIntro = memo(function ChatIntro({ visible = true }: { visible?:
               />
             </svg>
           </button>
-          <div className="react-chat-intro-title">
-            {t("chat.view.introTitle")}
+          <div className="flex w-full flex-col items-center gap-1.5">
+            <div className="react-chat-intro-title">
+              {t("chat.view.introTitle")}
+            </div>
+            {device !== undefined && <IntroDevice device={device} />}
           </div>
         </div>
       </div>
@@ -103,3 +109,20 @@ export const ChatIntro = memo(function ChatIntro({ visible = true }: { visible?:
     </div>
   );
 });
+
+/** 新对话的目标设备：图标、连接状态与名字。没连上的原因与重试在输入框上方的状态行。 */
+function IntroDevice({ device }: { device: string }) {
+  const { t } = useCoreMessages(), target = useRemoteDevice({ device }), name = useDeviceName(target);
+  return (
+    <div
+      role="group"
+      aria-label={t("sidebar.devicePicker.current", { device: name })}
+      className="flex max-w-full items-center gap-1.5 text-sm text-foreground"
+      data-intro-device={device}
+    >
+      <DeviceIcon device={target} className="size-4 shrink-0 text-muted-foreground" />
+      <DeviceStatusDot status={target?.status ?? { kind: "connecting" }} />
+      <span className="min-w-0 truncate font-medium">{name}</span>
+    </div>
+  );
+}

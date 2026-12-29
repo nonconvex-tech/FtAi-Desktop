@@ -15,7 +15,7 @@ import {
 import { useFeatureViewActive } from '@ftai/plugin-sdk-internal/app'
 import type { MessageScope } from '@ftai/plugin-sdk/features'
 import type { RemotePairingRequest } from '../host-types.ts'
-import { useRemoteControl } from './binding.ts'
+import { incomingPairings, useRemoteControl } from './binding.ts'
 import type { RemoteControlRuntime } from './runtime.ts'
 
 const CODE_LENGTH = 6
@@ -99,7 +99,7 @@ export function ApproveButton({ form, scope, type }: { form: PairingForm; scope:
 /**
  * 新设备的配对确认（全局安全浮层）：
  * - 用户在首页聊天、设置等其他页面时必须即时拦截，防止陌生设备静默等待或被漏看；
- * - 用户正在「设备」专属页时，让位给页内「本机」卡片顶部的内联配对卡片，做到在设备页内零弹窗处理；
+ * - 用户正在「设备」页时，让位给页面顶部的内联配对区（每个标签与子页都有，见 IncomingPairing.tsx），在设备页内不弹窗；
  * - 只有点「拒绝」才拒绝；关掉弹窗（Esc、遮罩、右上角）是稍后处理，过期前可在设备页找回。
  */
 export function createPairingDialog(runtime: RemoteControlRuntime, scope: MessageScope) {
@@ -158,9 +158,8 @@ export function createPairingDialog(runtime: RemoteControlRuntime, scope: Messag
     // 正在「设备」专属页时由页内内联卡片承载输入，避免遮罩打断
     if (inDevicesPage) return null
 
-    const request = state.identity === identity ? state.currentPairing : null
+    const { request, queued } = incomingPairings(state, host)
     if (!request) return null
-    const queued = host?.pairingRequests.filter(other => other.requestId !== request.requestId).length ?? 0
     return <PairingRequestDialog key={request.requestId} request={request} queued={queued} />
   }
 }

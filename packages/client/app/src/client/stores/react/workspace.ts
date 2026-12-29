@@ -395,6 +395,23 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
    */
   const detachedDrafts = new Set<string>()
   /**
+   * 把待发草稿放到某个项目与设备上（`device` 为 undefined 是本机；有项目时须是项目所在的那台）。
+   * 换了设备，模型跟着换成那台的默认：两台的模型路由各不相同。工作树计划只对原来的项目有效，一并撤掉。
+   */
+  function placeDraft(draft: Session, projectId: string | null, device: string | undefined) {
+    if (draft.projectId === projectId && draft.device === device) return
+    const { selection } = modelsOn(store.getState(), device)
+    const moved = draft.device === device ? {} : { selectedProviderName: selection.providerName || undefined, selectedModel: selection.model || undefined }
+    updateSession(draft.id, { projectId, device, ...moved, worktreePlan: undefined })
+    if (store.getState().currentSessionId === draft.id) void persistCurrent().catch(() => {})
+  }
+  /** 此刻能不能改这份草稿的项目或设备：还没发出、没在建工作树，原项目也没在归档或移除。 */
+  function movableDraft(id: string) {
+    const state = store.getState(), session = state.sessions.get(id)
+    if (lifetime.disposed || !session?.pending || state.operatingSessionIds.has(id) || (session.projectId && state.blockedProjects.has(session.projectId))) return null
+    return session
+  }
+  /**
    * 新对话：有项目时在项目所在的设备上，否则在 `device`（远程设备）或本机。草稿只有一份，再点新对话时换到新的项目与设备。
    */
   function newChat(projectId: string | null = null, automaticFallback = false, device?: string) {
@@ -403,15 +420,11 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
     if (lifetime.disposed || !state.ready || (!automaticFallback && projectId && state.blockedProjects.has(projectId)) || (projectId !== null && !project)) return false
     const target = project ? project.device : device
     const existing = state.sessionIds.map(id => state.sessions.get(id)!).find(s => s.pending && !detachedDrafts.has(s.id))
-    const { selection } = modelsOn(state, target)
     if (existing) {
-      const switched = state.currentSessionId !== existing.id
-      // 草稿换到另一台设备时，模型换成那台的默认：两台的模型路由各不相同
-      const moved = existing.device !== target ? { selectedProviderName: selection.providerName || undefined, selectedModel: selection.model || undefined } : {}
-      updateSession(existing.id, { projectId, device: target, ...moved, ...(existing.projectId !== projectId || existing.device !== target ? { worktreePlan: undefined } : {}) })
+      placeDraft(existing, projectId, target)
       selectSession(existing.id)
-      if (!switched) void persistCurrent().catch(() => {})
     } else {
+      const { selection } = modelsOn(state, target)
       const session: Session = {
         id: `session-${crypto.randomUUID()}`, title: t('session.newChat'), projectId, updatedAt: Date.now(), pending: true,
         ...(target === undefined ? {} : { device: target }),
@@ -683,7 +696,7 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
       store.setState({ sessions: new Map(state.sessions).set(session.id, session), sessionIds: [session.id, ...state.sessionIds] })
       return session.id
     },
-    /** 是否首页之外的待发新对话：项目选择器据此只列本机项目。 */
+    /** 是否首页之外的待发新对话：只在本机，不给选设备。 */
     isDetachedChat(id: string) { return detachedDrafts.has(id) },
     adoptCreatedChat(session: Session) {
       // 宿主已建好；目录推送可能还没到。不借用首页的 pending 草稿或选中位置。
@@ -701,12 +714,20 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
       return () => { if (released) return; released = true; const blockedProjects = new Set(store.getState().blockedProjects); blockedProjects.delete(id); store.setState({ blockedProjects }) }
     },
     setPendingProject(id: string, projectId: string | null) {
-      const session = store.getState().sessions.get(id)
-      if (lifetime.disposed || !session?.pending || (session.projectId && store.getState().blockedProjects.has(session.projectId)) || (projectId && store.getState().blockedProjects.has(projectId)) || store.getState().operatingSessionIds.has(id) || (projectId && !store.getState().projects.some(p => p.id === projectId && (p.device === undefined || !detachedDrafts.has(id))))) return false
+      const draft = movableDraft(id), project = projectId === null ? null : store.getState().projects.find(p => p.id === projectId)
+      if (!draft || project === undefined || (project && (store.getState().blockedProjects.has(project.id) || (project.device !== undefined && detachedDrafts.has(id))))) return false
       // 换到项目时跟着项目的设备；换成无项目时留在原来的设备上
-      const device = projectId === null ? session.device : store.getState().projects.find(p => p.id === projectId)?.device
-      updateSession(id, { projectId, device, ...(session.projectId !== projectId ? { worktreePlan: undefined } : {}) })
-      if (store.getState().currentSessionId === id && session.projectId !== projectId) void persistCurrent().catch(() => {})
+      placeDraft(draft, projectId, project ? project.device : draft.device)
+      return true
+    },
+    /**
+     * 把草稿换到另一台设备（`undefined` 是本机）。原来的项目不在那台设备上，换过去就不再归它；已写的内容不动。
+     * 首页之外的待发新对话只在本机（见 {@link detachedDrafts}），不能换。
+     */
+    setPendingDevice(id: string, device: string | undefined) {
+      const draft = movableDraft(id)
+      if (!draft || detachedDrafts.has(id)) return false
+      if (draft.device !== device) placeDraft(draft, null, device)
       return true
     },
     async setProjectPinned(id: string, pinned: boolean) {

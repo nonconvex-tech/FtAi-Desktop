@@ -249,7 +249,7 @@ Get-Content "$env:APPDATA\FtAi Desktop\logs\$(Get-Date -Format 'yyyy-MM-dd').log
   - Linux 服务器重启后未开启 `linger`，无人登录时后台服务没有自动拉起。
 - **排查与解决**：
   1. **桌面端**：确认目标电脑处于开机联网状态、FtAi Desktop 正在运行、已登录同一账号且远程控制已开启；在「设置 → 网络」测试外网连通性。
-  2. **Linux 服务器**：登录服务器运行 `ftai doctor` 和 `ftai remote status`。如果提示「已配置，但重启无人登录时不会自动拉起」，按提示执行 `loginctl enable-linger <用户名>`；若服务未运行，执行 `ftai start`。
+  2. **Linux 服务器**：登录服务器运行 `ftai status` 查看服务与连接状态，再用 `ftai doctor` 检查具体原因。如果提示「已配置，但重启无人登录时不会自动拉起」，按提示执行 `loginctl enable-linger <用户名>`；若服务未运行，执行 `ftai start`。
 
 ### 2. 显示「已由另一 FtAi 实例接管」
 
@@ -267,9 +267,17 @@ Get-Content "$env:APPDATA\FtAi Desktop\logs\$(Get-Date -Format 'yyyy-MM-dd').log
 
 ### 4. 在远程设备上添加项目报错
 
-- **现象**：添加远程项目时提示「不支持 `~` 与相对路径」或「不存在此目录」。
-- **原因**：远程添加项目要求传入目标设备上已存在的完整绝对路径，且目标设备必须处于在线状态。
-- **排查与解决**：确认设备在线后，填写类似 `/home/me/project` 或 `C:\Users\me\project` 的完整绝对路径再重试。
+- **现象**：添加远程项目时提示「不存在此目录」「无法打开此目录」或「不支持 ~ 与相对路径」。
+- **原因**：
+  - 目录在目标设备上不存在，或运行 FtAi 的用户没有访问权限。
+  - 目标设备上的 FtAi 为 0.16.10 及更早的版本，不支持浏览目录和 `~`。
+- **排查与解决**：确认设备在线后，用「浏览目录」逐级选择，或填写 `/home/me/project`、`C:\Users\me\project` 这样的完整路径。Linux 服务器可运行 `ftai upgrade` 升级。
+
+### 5. 设备页提示服务器设置需要处理
+
+- **现象**：「设备」页的 Linux 服务器下方提示未启用命令沙箱或未设置开机自启。
+- **原因**：服务器缺少 bubblewrap，或 systemd 用户服务未设置、无人登录时不启动。
+- **排查与解决**：展开提示，复制其中的命令到服务器终端运行。各项说明见[远程控制与多端协作](../capabilities/remote-control.md)。
 
 ---
 

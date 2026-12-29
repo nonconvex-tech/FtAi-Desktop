@@ -1,7 +1,7 @@
 import { createStore } from 'zustand/vanilla'
 import { createLifetime } from '@/lib/lifetime'
 import { logger } from '@/lib/logger'
-import { ProjectNameConflictError, type ProjectService } from '@/services/project.service'
+import { ProjectNameConflictError, type ProjectService, type RemoteDirectory } from '@/services/project.service'
 import type { LayoutPreferencesService } from '@/services/layout-preferences.service'
 import type { workspaceFilesService } from '@/services/workspace-files.service'
 import type { NoticeOptions } from '@/types/notice'
@@ -37,7 +37,7 @@ import {
 } from '@/lib/sidebar-list'
 
 export interface SidebarServices {
-  project: Pick<ProjectService, 'create' | 'rename' | 'remove' | 'reorder'>
+  project: Pick<ProjectService, 'create' | 'listDirectories' | 'rename' | 'remove' | 'reorder'>
   files: Pick<typeof workspaceFilesService, 'createProjectDir'>
   homeDirectory(): Promise<string | undefined>
   chooseDirectory(title: string): Promise<string | undefined>
@@ -50,7 +50,7 @@ type ProjectDialog =
   | { kind: 'create'; target?: string }
   | { kind: 'rename'; id: string; name: string }
   | { kind: 'archive' | 'remove'; id: string; taskCount: number; worktreeCount: number }
-  /** 在远程设备上按那台设备上的路径登记项目（远程设备没有本机的文件夹选择框）。 */
+  /** 在远程设备上登记项目：点选那台设备上的目录或填路径（本机的文件夹选择框选不到它）。 */
   | { kind: 'remoteProject'; device: string }
   /** 选一台同账号的设备加进侧栏。 */
   | { kind: 'addDevice' }
@@ -510,6 +510,19 @@ export function createSidebar(
     openRemoteProject(device: string) {
       if (active() && services && !store.getState().busy)
         store.setState({ dialog: { kind: 'remoteProject', device }, error: '' })
+    },
+    /** 列出远程设备上一个目录的子目录，给「添加远程项目」点选；失败时给出可以直接显示的说法。 */
+    async listRemoteDirectories(device: string, path: string | undefined, showHidden: boolean): Promise<{ directory: RemoteDirectory } | { error: string }> {
+      try {
+        if (!services) throw new Error('sidebar services are unavailable')
+        return { directory: await services.project.listDirectories(device, path, showHidden) }
+      } catch (error) {
+        logger.warn('[react:sidebar] listing remote directories failed', error)
+        const name = app.remoteDevices?.nameOf(device) || t('sidebar.remoteDevices.unnamed')
+        return { error: (error as { code?: unknown } | null)?.code === 'workspace/invalid-path'
+          ? t('sidebar.remoteDevices.browse.openFailed', { path: path ?? '~' })
+          : t('sidebar.remoteDevices.browse.failed', { device: name }) }
+      }
     },
     /**
      * 移除一台远程设备，先确认：断开，它的项目与会话从侧栏消失（设备上的不动）。侧栏的设备菜单、状态行与设备中心都经这里，

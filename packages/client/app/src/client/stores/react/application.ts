@@ -825,9 +825,11 @@ export function createApplication(services: ApplicationServices) {
   const serverSetup = startServerSetup
     ? {
         store: serverSetupStore,
+        /** 进行中的那一轮；没有，或上一轮已经接入完成时新开一轮。 */
         ensure() {
           const existing = serverSetupStore.getState().active
-          if (existing) return existing
+          if (existing && existing.store.getState().phase !== 'done') return existing
+          existing?.dispose()
           const created = startServerSetup()
           serverSetupStore.setState({ active: created })
           return created

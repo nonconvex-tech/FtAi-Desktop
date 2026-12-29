@@ -15,13 +15,13 @@ import {
 } from '@ftai/plugin-sdk-internal/app'
 import type { MessageScope } from '@ftai/plugin-sdk/features'
 import { IconDevices } from '@tabler/icons-react'
-import { CONNECTION_TONE, useRemoteControl } from './binding.ts'
+import { CONNECTION_TONE, incomingPairings, useRemoteControl } from './binding.ts'
 import type { RemoteControlRuntime } from './runtime.ts'
 
 /**
  * 导航栏底部「设备」常驻入口（与设置齿轮对称）：
  * - 点击直接打开「设备」专属页面，不再弹出 320px 浮层卡片；
- * - 若当前已在「设备」页的子视图（如添加设备 / 添加服务器）中再次点击，回到设备主页；
+ * - 若当前已在「设备」页的子页或另一个标签中再次点击，回到「我控制的设备」；
  * - 右下角状态点与 tooltip 实时反映本机远程连接态、待确认配对数及远程设备数量。
  */
 export function createRailEntry(runtime: RemoteControlRuntime, scope: MessageScope) {
@@ -38,7 +38,7 @@ export function createRailEntry(runtime: RemoteControlRuntime, scope: MessageSco
     if (identity && !host) return null
 
     const live = host?.enabled ? host : null
-    const pendingPairings = state.deferredPairings + (state.currentPairing ? 1 : 0)
+    const pendingPairings = incomingPairings(state, host).count
     const entryStatus = t(live ? `connection.${live.connection}` : 'connection.off')
     const remoteCount = connected.supported ? connected.devices.length : 0
 
@@ -56,7 +56,6 @@ export function createRailEntry(runtime: RemoteControlRuntime, scope: MessageSco
         runtime.setPageView('main')
         return
       }
-      runtime.leaveAddPage()
       actions.openView()
     }
 
