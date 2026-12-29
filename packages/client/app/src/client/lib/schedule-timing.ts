@@ -6,6 +6,7 @@
  * 模型经工具建的任务可能用表单没有的写法（如 90 秒的间隔、任意 cron），表单按最接近的方式显示，
  * 编辑器只在用户改了频率时才把规则发给宿主，没改时原规则不动。
  */
+import { formatShortDateTime } from "@/lib/time";
 import type { ScheduleRecord, ScheduleTimingChange } from "@/types/host/schedule";
 
 export type ScheduleRepeat = "interval" | "hourly" | "daily" | "weekdays" | "weekly" | "once" | "cron";
@@ -230,12 +231,11 @@ export function scheduleFrequencyLabel(record: ScheduleRecord, locale: string, t
       break;
     case "once":
       label = t("automations.frequency.once", {
-        time: new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
-          .format(Date.parse(record.scheduledAt)),
+        time: formatShortDateTime(Date.parse(record.scheduledAt), locale),
       });
       break;
     case "cron":
-      label = t("automations.frequency.cron", { expression: form.cron });
+      label = t("automations.frequency.cron");
       break;
   }
   const zone = scheduleTimeZoneOf(record);

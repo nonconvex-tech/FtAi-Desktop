@@ -1,30 +1,30 @@
 import { memo, useLayoutEffect, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
-import { IconAdjustmentsHorizontal, IconAlertCircle, IconBell, IconClock, IconDots, IconFileSearch, IconFilter, IconNotebook, IconPlus, IconSparkles, IconX } from "@tabler/icons-react";
+import { IconAdjustmentsHorizontal, IconAlertCircle, IconBell, IconChevronDown, IconClock, IconDots, IconFileSearch, IconFilter, IconHistory, IconNotebook, IconPencil, IconPlus, IconSparkles, IconX } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useColResize } from "@/composables/react/useColResize";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { useSessionStates } from "@/composables/react/useSessionStates";
 import { useShell } from "@/composables/react/useShell";
 import { createMessages as createCoreMessages } from "@/i18n/core";
-import { EFFORT_LABELS, modelLabel } from "@/lib/model-selection";
 import { scheduleFrequencyLabel, systemTimeZone } from "@/lib/schedule-timing";
 import type { SessionStatus } from "@/lib/sidebar-sessions";
+import { formatShortDateTime } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { automationSuggestions, unscheduledAutomationSuggestions, type AutomationSuggestionId } from "@/prompts/automation-suggestions";
 import type { ScheduleCatalogEntry, ScheduleDeliveryRecord, ScheduleHistoryPage } from "@/services/schedule.service";
-import { isTaskModelUnavailable, sharedSessionStatusOwners, shownSessionId, visibleTasks, type AutomationFilter } from "@/stores/react/automations";
+import { isTaskModelUnavailable, sharedSessionStatusOwners, shownSessionId, visibleTasks, AUTOMATION_SORTS, type AutomationFilter, type AutomationSort } from "@/stores/react/automations";
 import { SettingsGroup } from "../settings/SettingsGroup";
 import { StatusMark } from "../sidebar/SidebarParts";
 import { Button } from "../ui/Button";
 import { ColResizeHandle } from "../ui/ColResizeHandle";
-import { DetailItem } from "../ui/DetailList";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/DropdownMenu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/DropdownMenu";
 import { EmptyState } from "../ui/EmptyState";
 import { IconButton } from "../ui/IconButton";
+import { LoadingRow } from "../ui/LoadingRow";
 import { PageHeading } from "../ui/PageHeading";
-import { Popover, PopoverContent, PopoverTrigger } from "../ui/Popover";
+import { Placeholder } from "../ui/Placeholder";
 import { RowFrame } from "../ui/RowFrame";
 import { SearchInput } from "../ui/SearchInput";
 import { Spinner } from "../ui/Spinner";
@@ -55,7 +55,6 @@ function suggestionNamesFor(id: AutomationSuggestionId): readonly string[] {
   return cachedSuggestionNames.get(id) ?? [];
 }
 
-const dateOptions = { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" } as const;
 const filters = { all: "all", active: "enabled", paused: "paused", inactive: "completed" } as const;
 /** 列表最窄 240，聊天至少留 480；两列放不下时右侧盖住列表。 */
 const LIST_MIN = 240, CHAT_MIN = 480;
@@ -85,7 +84,7 @@ function useTaskSummary(task: ScheduleCatalogEntry, ownsStatus: boolean) {
   return {
     status: statusId ? statusOf(statusId) : null,
     modelUnavailable,
-    time: messages.d(Date.parse(task.scheduledAt), dateOptions),
+    time: formatShortDateTime(Date.parse(task.scheduledAt), messages.locale()),
     frequency: scheduleFrequencyLabel(task, messages.locale(), t, systemTimeZone()),
   };
 }
@@ -97,7 +96,7 @@ function TaskRow({ task, ownsStatus, wide, active }: { task: ScheduleCatalogEntr
     : task.status === "active" ? time : t(`automations.filters.${filters[task.status]}`);
   const mark = modelUnavailable ? <IconAlertCircle className="size-4 shrink-0 text-destructive" aria-hidden="true" /> : status && <StatusMark status={status} />;
   return <button type="button" aria-current={active || undefined} data-active={active || undefined} onClick={() => automation.select(task)}
-    className={cn("focus-ring w-full border-b border-border/60 px-3 py-2.5 text-start text-sm -outline-offset-2 hover:bg-fill data-active:bg-fill-strong", wide ? COLUMNS : "flex items-center gap-2")}>
+    className={cn("focus-ring w-full border-b border-border-subtle px-3 py-2.5 text-start text-sm -outline-offset-2 hover:bg-fill data-active:bg-fill-strong", wide ? COLUMNS : "flex items-center gap-2")}>
     {wide ? <>
       <span className="flex min-w-0 items-center gap-2"><span className="truncate font-medium">{task.title}</span>{mark}</span>
       <span className="truncate text-muted-foreground">{timing}</span>
@@ -114,14 +113,21 @@ function TaskRow({ task, ownsStatus, wide, active }: { task: ScheduleCatalogEntr
 const COLUMNS = "grid grid-cols-[minmax(0,4fr)_minmax(0,2fr)_minmax(0,3fr)] items-center gap-4";
 
 function FilterMenu() {
-  const automation = useApplication().automations!, { t } = useCoreMessages(), filter = useStore(automation.store, state => state.filter);
+  const automation = useApplication().automations!, { t } = useCoreMessages();
+  const { filter, sort } = useStore(automation.store, useShallow(({ filter, sort }) => ({ filter, sort })));
   return <DropdownMenu>
     <Tooltip><DropdownMenuTrigger asChild><TooltipTrigger asChild>
-      <IconButton aria-label={t("automations.filters.label")}><IconFilter /></IconButton>
+      <IconButton size="lg" aria-label={t("automations.filters.label")}><IconFilter /></IconButton>
     </TooltipTrigger></DropdownMenuTrigger><TooltipContent>{t("automations.filters.label")}</TooltipContent></Tooltip>
     <DropdownMenuContent align="end">
+      <DropdownMenuLabel>{t("automations.filters.status")}</DropdownMenuLabel>
       <DropdownMenuRadioGroup value={filter} onValueChange={value => automation.setFilter(value as AutomationFilter)}>
         {(Object.keys(filters) as AutomationFilter[]).map(key => <DropdownMenuRadioItem key={key} value={key}>{t(`automations.filters.${filters[key]}`)}</DropdownMenuRadioItem>)}
+      </DropdownMenuRadioGroup>
+      <DropdownMenuSeparator />
+      <DropdownMenuLabel>{t("automations.sort.label")}</DropdownMenuLabel>
+      <DropdownMenuRadioGroup value={sort} onValueChange={value => automation.setSort(value as AutomationSort)}>
+        {AUTOMATION_SORTS.map(key => <DropdownMenuRadioItem key={key} value={key}>{t(`automations.sort.${key}`)}</DropdownMenuRadioItem>)}
       </DropdownMenuRadioGroup>
     </DropdownMenuContent>
   </DropdownMenu>;
@@ -130,7 +136,7 @@ function FilterMenu() {
 function NewTaskMenu() {
   const automation = useApplication().automations!, { t } = useCoreMessages(), busy = useStore(automation.store, state => !!state.busy);
   return <DropdownMenu>
-    <DropdownMenuTrigger asChild><Button disabled={busy}><IconPlus />{t("automations.actions.newTask")}</Button></DropdownMenuTrigger>
+    <DropdownMenuTrigger asChild><Button disabled={busy}><IconPlus />{t("common.add")}<IconChevronDown /></Button></DropdownMenuTrigger>
     <DropdownMenuContent align="end">
       <DropdownMenuItem onSelect={() => void automation.startGuided()}><IconSparkles />{t("automations.actions.createWithFtAi")}</DropdownMenuItem>
       <DropdownMenuItem onSelect={() => automation.open({ mode: "create" })}><IconAdjustmentsHorizontal />{t("automations.actions.manualSetup")}</DropdownMenuItem>
@@ -140,25 +146,25 @@ function NewTaskMenu() {
 
 function TaskList({ wide }: { wide: boolean }) {
   const automation = useApplication().automations!, { t } = useCoreMessages();
-  const { tasks, filter, search, status, activeDeliveries, selected } = useStore(automation.store);
-  const entries = visibleTasks(tasks, filter, search);
+  const { tasks, filter, sort, search, status, activeDeliveries, selected } = useStore(automation.store);
+  const entries = visibleTasks(tasks, filter, search, sort);
   // 多个非「每次运行另开新聊天」任务共享同一会话时，只把会话状态标归属给当前在途或最近一次投递的任务，避免全员转圈。
   const owners = useMemo(() => sharedSessionStatusOwners(tasks, activeDeliveries), [tasks, activeDeliveries]);
   const tools = tasks.length > 0 && <>
     <FilterMenu />
-    <div className={wide ? "w-52" : "min-w-0 flex-1"}><SearchInput value={search} onValueChange={automation.setSearch} aria-label={t("automations.search.label")} placeholder={t("automations.search.placeholder")} /></div>
+    <div className={wide ? "w-52" : "min-w-0 flex-1"}><SearchInput variant="surface" size="md" value={search} onValueChange={automation.setSearch} aria-label={t("automations.search.label")} placeholder={t("automations.search.placeholder")} /></div>
   </>;
-  return <div className={cn("mx-auto flex h-full min-h-0 w-full flex-col pt-4", wide ? "max-w-200 px-6 lg:px-8" : "px-4")}>
+  return <div className="flex h-full min-h-0 flex-col px-4 pt-4">
     <PageHeading title={t("automations.title")} className={wide ? undefined : "flex-nowrap items-center"} actions={<>{wide && tools}<NewTaskMenu /></>} />
     {!wide && <div className="mt-3 flex items-center gap-1.5">{tools}</div>}
     <div className="mt-3 min-h-0 flex-1 overflow-y-auto pb-4">
-      {wide && entries.length > 0 && <div className={cn(COLUMNS, "border-b border-border/60 px-3 py-2 text-xs text-muted-foreground")}>
+      {wide && entries.length > 0 && <div className={cn(COLUMNS, "border-b border-border-subtle px-3 py-2 text-xs text-muted-foreground")}>
         <span>{t("automations.columns.task")}</span><span>{t("automations.columns.nextRun")}</span><span>{t("automations.columns.frequency")}</span>
       </div>}
       {entries.map(task => <TaskRow key={task.id} task={task} ownsStatus={owners.has(task.id)} wide={wide} active={selected?.taskId === task.id} />)}
-      {status === "loading" ? <div className="flex justify-center p-6 text-muted-foreground" role="status"><Spinner size="md" /><span className="sr-only">{t("automations.loading")}</span></div>
+      {status === "loading" ? <LoadingRow label={t("automations.loading")} />
         : !tasks.length ? <Start />
-          : !entries.length && <p className="px-3 py-3 text-sm text-muted-foreground">{t(search ? "automations.search.empty" : "automations.filters.empty")}</p>}
+          : !entries.length && <Placeholder plain>{t(search ? "automations.search.empty" : "automations.filters.empty")}</Placeholder>}
     </div>
   </div>;
 }
@@ -211,52 +217,22 @@ function RunItems({ task, taskStatus }: { task: ScheduleCatalogEntry; taskStatus
   const item = (record: ScheduleDeliveryRecord) => {
     const status = record.sessionId ? statusOf(record.sessionId) : record.messageId === latest && !task.newChatPerRun ? taskStatus : null;
     return <DropdownMenuRadioItem key={record.messageId} value={record.messageId} onSelect={() => automation.select(task, record.sessionId ?? sessionId, record.messageId)}>
-      <span className="min-w-0 flex-1 truncate tabular-nums">{messages.d(Date.parse(record.deliveredAt), dateOptions)}</span>{status && <StatusMark status={status} />}
+      <span className="min-w-0 flex-1 truncate tabular-nums">{formatShortDateTime(Date.parse(record.deliveredAt), messages.locale())}</span>{status && <StatusMark status={status} />}
     </DropdownMenuRadioItem>;
   };
-  const note = failed ? "failed" : !page ? "loading" : !page.nextBefore && !runs.length ? "empty" : null;
-  return <>
+    return <>
     <DropdownMenuRadioGroup value={current ?? ""}>{runs.map(item)}</DropdownMenuRadioGroup>
-    {note && <p role="status" className="px-2 py-1.5 text-sm text-muted-foreground">{t(`automations.history.${note}`)}</p>}
+    {failed ? <Placeholder plain tone="destructive">{t("automations.history.failed")}</Placeholder>
+      : !page ? <LoadingRow label={t("automations.history.loading")} />
+        : !page.nextBefore && !runs.length && <Placeholder plain>{t("automations.history.empty")}</Placeholder>}
     {page?.nextBefore && <DropdownMenuItem disabled={more} onSelect={event => { event.preventDefault(); loadMore(); }}>{t("automations.history.more")}</DropdownMenuItem>}
   </>;
-}
-
-function TaskDetails({ task, frequency, time }: { task: ScheduleCatalogEntry; frequency: string; time: string }) {
-  const app = useApplication(), automation = app.automations!, { t } = useCoreMessages();
-  const [open, setOpen] = useState(false);
-  const session = useStore(app.workspace.store, state => state.sessions.get(task.sessionId));
-  const providers = useStore(app.workspace.store, state => state.models.providers);
-  const project = useStore(app.workspace.store, state => state.projects.find(item => item.id === session?.projectId)?.name);
-  const close = (action: () => void) => () => { setOpen(false); action(); };
-  return <Popover open={open} onOpenChange={setOpen}>
-    <PopoverTrigger asChild><Button variant="ghost" size="sm">{t("automations.details.title")}</Button></PopoverTrigger>
-    <PopoverContent align="end" className="flex max-h-(--radix-popover-content-available-height) w-90 flex-col gap-3 overflow-y-auto p-4">
-      <section>
-        <h3 className="text-xs text-muted-foreground">{t("automations.fields.prompt")}</h3>
-        <p className="mt-1 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{task.prompt}</p>
-      </section>
-      <dl>
-        <DetailItem label={t("automations.columns.frequency")}>{frequency}</DetailItem>
-        <DetailItem label={t("automations.columns.nextRun")}>{task.status === "active" ? time : t(`automations.filters.${filters[task.status]}`)}</DetailItem>
-        <DetailItem label={t("automations.details.runMode")}>{t(task.newChatPerRun ? "automations.fields.newChatPerRun" : "automations.details.sameChat")}</DetailItem>
-        {task.newChatPerRun && <DetailItem label={t("automations.fields.archiveSuccessfulRuns")}>{t(task.archiveSuccessfulRuns ? "automations.details.on" : "automations.details.off")}</DetailItem>}
-        <DetailItem label={t("automations.fields.model")}>{session?.selectedModel && session.selectedProviderName && modelLabel(providers, { providerName: session.selectedProviderName, model: session.selectedModel })}</DetailItem>
-        <DetailItem label={t("automations.fields.reasoningEffort")}>{session?.reasoningEffort && t(EFFORT_LABELS[session.reasoningEffort])}</DetailItem>
-        <DetailItem label={t("automations.fields.project")}>{project ?? t("automations.fields.noProject")}</DetailItem>
-        {task.newChatPerRun && <DetailItem label={t("automations.details.creationChat")}>
-          <Button variant="link" size="sm" className="px-0" onClick={close(() => automation.select(task, task.sessionId))}>{t("automations.details.open")}</Button>
-        </DetailItem>}
-      </dl>
-      {task.status !== "inactive" && <Button variant="outline" className="self-start" onClick={close(() => automation.open({ mode: "edit", automationId: task.id }))}>{t("automations.details.edit")}</Button>}
-    </PopoverContent>
-  </Popover>;
 }
 
 /** 右侧页头。正在用 FtAi 新建任务时还没有任务，只有名称和关闭。 */
 function TaskHeader({ task, shown }: { task: ScheduleCatalogEntry | undefined; shown: string }) {
   const automation = useApplication().automations!, { t } = useCoreMessages();
-  return <header className="flex shrink-0 items-center gap-1 border-b border-border/60 py-2 ps-4 pe-2">
+  return <header className="flex shrink-0 items-center gap-1 border-b border-border-subtle py-2 ps-4 pe-2">
     {task ? <TaskHeading key={task.id} task={task} shown={shown} /> : <h2 className="min-w-0 flex-1 truncate text-base font-semibold">{t("automations.actions.newTask")}</h2>}
     <Tooltip><TooltipTrigger asChild><IconButton aria-label={t("common.close")} onClick={automation.showList}><IconX /></IconButton></TooltipTrigger><TooltipContent>{t("common.close")}</TooltipContent></Tooltip>
   </header>;
@@ -282,18 +258,16 @@ function TaskHeading({ task, shown }: { task: ScheduleCatalogEntry; shown: strin
       </p>
     </div>
     <DropdownMenu>
-      <DropdownMenuTrigger asChild><Button variant="ghost" size="sm">{t("automations.history.title")}{unseen && <StatusMark status={unseen} />}</Button></DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-60"><RunItems task={task} taskStatus={status} /></DropdownMenuContent>
+      <Tooltip><DropdownMenuTrigger asChild><TooltipTrigger asChild><IconButton wide={!!unseen} aria-label={t("automations.history.title")}><IconHistory />{unseen && <StatusMark status={unseen} />}</IconButton></TooltipTrigger></DropdownMenuTrigger><TooltipContent>{t("automations.history.title")}</TooltipContent></Tooltip>
+      <DropdownMenuContent align="end"><RunItems task={task} taskStatus={status} /></DropdownMenuContent>
     </DropdownMenu>
-    <TaskDetails task={task} frequency={frequency} time={time} />
+    {task.status !== "inactive" && <Tooltip><TooltipTrigger asChild><IconButton aria-label={t("common.edit")} disabled={busy} onClick={() => automation.open({ mode: "edit", automationId: task.id })}><IconPencil /></IconButton></TooltipTrigger><TooltipContent>{t("common.edit")}</TooltipContent></Tooltip>}
     <DropdownMenu>
       <Tooltip><DropdownMenuTrigger asChild><TooltipTrigger asChild><IconButton aria-label={more}><IconDots /></IconButton></TooltipTrigger></DropdownMenuTrigger><TooltipContent>{more}</TooltipContent></Tooltip>
       <DropdownMenuContent align="end">
         <DropdownMenuItem disabled={busy} onSelect={() => void automation.runNow(task)}>{t("automations.actions.runNow")}</DropdownMenuItem>
-        {task.status !== "inactive" && <>
-          <DropdownMenuItem disabled={busy} onSelect={() => void automation.toggle(task)}>{t(task.status === "paused" ? "automations.actions.continue" : "automations.actions.pause")}</DropdownMenuItem>
-          <DropdownMenuItem disabled={busy} onSelect={() => automation.open({ mode: "edit", automationId: task.id })}>{t("automations.details.edit")}</DropdownMenuItem>
-        </>}
+        {task.status !== "inactive" && <DropdownMenuItem disabled={busy} onSelect={() => void automation.toggle(task)}>{t(task.status === "paused" ? "automations.actions.continue" : "automations.actions.pause")}</DropdownMenuItem>}
+        {task.newChatPerRun && <DropdownMenuItem disabled={shown === task.sessionId} onSelect={() => automation.select(task, task.sessionId)}>{t("automations.actions.openCreationChat")}</DropdownMenuItem>}
         <DropdownMenuSeparator />
         <DropdownMenuItem variant="destructive" disabled={busy} onSelect={() => automation.requestDelete(task)}>{t("common.delete")}</DropdownMenuItem>
       </DropdownMenuContent>

@@ -90,12 +90,23 @@ type Pending =
 export type AutomationFilter = "all" | ScheduleCatalogEntry["status"];
 /** 列表的先后：已开启、已暂停、已完成。 */
 const STATUS_ORDER = ["active", "paused", "inactive"] as const satisfies readonly ScheduleCatalogEntry["status"][];
-/** 按状态的先后排好，同一状态保持目录顺序。 */
-export function visibleTasks(tasks: readonly ScheduleCatalogEntry[], filter: AutomationFilter, search: string) {
+const byStatus = (a: ScheduleCatalogEntry, b: ScheduleCatalogEntry) => STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status);
+const lastRun = (task: ScheduleCatalogEntry) => Date.parse(task.lastDelivery?.deliveredAt ?? "") || 0;
+export const AUTOMATION_SORTS = ["default", "nextRun", "recentRun", "name"] as const;
+export type AutomationSort = typeof AUTOMATION_SORTS[number];
+const COMPARE: Record<AutomationSort, (a: ScheduleCatalogEntry, b: ScheduleCatalogEntry) => number> = {
+  default: byStatus,
+  // 暂停和已完成的没有下次运行，排在后面。
+  nextRun: (a, b) => byStatus(a, b) || (a.status === "active" ? Date.parse(a.scheduledAt) - Date.parse(b.scheduledAt) : 0),
+  recentRun: (a, b) => lastRun(b) - lastRun(a),
+  name: (a, b) => a.title.localeCompare(b.title),
+};
+/** 筛选、搜索后按所选方式排好；比不出先后的保持目录顺序。 */
+export function visibleTasks(tasks: readonly ScheduleCatalogEntry[], filter: AutomationFilter, search: string, sort: AutomationSort = "default") {
   const query = search.trim().toLocaleLowerCase();
   return tasks.filter(task => (filter === "all" || task.status === filter)
     && (!query || task.title.toLocaleLowerCase().includes(query) || task.prompt.toLocaleLowerCase().includes(query)))
-    .sort((a, b) => STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status));
+    .sort(COMPARE[sort]);
 }
 /** 已安排页右栏显示的会话：正在创建的那条聊天优先，否则是选中的任务或运行会话。 */
 export function shownSessionId(state: { creationSessionId: string | null; selected: { sessionId: string } | null }) {
@@ -215,6 +226,7 @@ export function createAutomations(
     status: "loading" as "loading" | "ready" | "unavailable",
     catalogError: false,
     filter: "all" as AutomationFilter,
+    sort: "default" as AutomationSort,
     /** `messageId` 是选中的那次投递；没指定哪一次时没有。 */
     selected: null as { taskId: string; sessionId: string; messageId?: string } | null,
     creationSessionId: null as string | null,
@@ -589,7 +601,8 @@ export function createAutomations(
     close(true);
     const text = automationCreateMessage(messages.locale(), {
       prompt,
-      frequency: scheduleFrequencyLabel(record, messages.locale(), t, systemTimeZone()),
+      // 列表上只写「自定义」，这里要让模型知道具体时间。
+      frequency: record.kind === "cron" ? `Cron ${record.expression}` : scheduleFrequencyLabel(record, messages.locale(), t, systemTimeZone()),
       newChatPerRun,
       archiveSuccessfulRuns,
     });
@@ -691,6 +704,7 @@ export function createAutomations(
     setFilter(filter: AutomationFilter) {
       if (!lifetime.disposed) store.setState({ filter });
     },
+    setSort(sort: AutomationSort) { store.setState({ sort }); },
     setListWidth(listWidth: number) { store.setState({ listWidth }); },
     setSearch(search: string) {
       if (!lifetime.disposed) store.setState({ search });

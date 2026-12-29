@@ -9,7 +9,7 @@ import { deferred, hostSession } from "./helpers/react-application";
 import { createShell } from "@/stores/react/shell";
 import { createFeatureHost } from "@/stores/react/feature-host";
 import { createFeatureRegistry } from "@/stores/react/features";
-import { hasUnavailableActiveTask } from "@/stores/react/automations";
+import { hasUnavailableActiveTask, visibleTasks, type AutomationSort } from "@/stores/react/automations";
 import { subscriptionFixture } from "./helpers/subscription-provider";
 import type {
   ScheduleCatalogEntry,
@@ -199,6 +199,19 @@ it("筛选和搜索不影响选中的任务，从目录删掉时才取消选中�
   f.setTasks([scheduledTask(), second]);
   await f.a.refresh();
   expect(f.a.store.getState().selected).toBeNull();
+});
+it("按下次运行、最近运行和名称排序", () => {
+  const ran = (deliveredAt: string) => ({ lastDelivery: { deliveredAt, scheduledAt: deliveredAt, messageId: deliveredAt } });
+  const tasks = [
+    scheduledTask("paused", { title: "C", status: "paused", scheduledAt: "2026-01-01T00:00:00.000Z", ...ran("2026-01-03T00:00:00.000Z") }),
+    scheduledTask("later", { title: "B", scheduledAt: "2027-01-02T00:00:00.000Z" }),
+    scheduledTask("soon", { title: "A", scheduledAt: "2026-12-31T00:00:00.000Z", ...ran("2026-01-02T00:00:00.000Z") }),
+  ];
+  const order = (sort?: AutomationSort) => visibleTasks(tasks, "all", "", sort).map(task => task.id);
+  expect(order()).toEqual(["later", "soon", "paused"]);
+  expect(order("nextRun")).toEqual(["soon", "later", "paused"]);
+  expect(order("recentRun")).toEqual(["paused", "soon", "later"]);
+  expect(order("name")).toEqual(["soon", "later", "paused"]);
 });
 it("在已安排页再点左侧入口取消选中，之后的目录刷新也不自动选中", async () => {
   const f = await fixture();
