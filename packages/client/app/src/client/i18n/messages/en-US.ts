@@ -550,7 +550,29 @@ const enUS = {
           failed: "Setup could not be completed. Please try again.",
         },
       },
+      verify: {
+        open: "Verify identity",
+        failed: "Your confirmation could not be saved. Try again.",
+        identityUnconfirmed: {
+          title: "Did pairing succeed on “{device}”?",
+          description: "Go by what that device shows. If it reported an incorrect code or a failed pairing, or you have not entered the code yet, do not continue. Someone may be impersonating it.",
+          confirm: "Yes, connect",
+        },
+        identityUnverified: {
+          title: "Trust “{device}” and connect?",
+          description: "This computer has not verified the device before, and the device did not ask for a code. Make sure it is yours: chats and files will be sent to it once connected.",
+          confirm: "Trust and connect",
+        },
+        identityChanged: {
+          title: "The identity of “{device}” has changed",
+          description: "If you have not reinstalled FtAi on this device, do not continue. Someone may be impersonating it.",
+          confirm: "Pair again",
+        },
+      },
       errors: {
+        identityUnconfirmed: "Confirm that pairing succeeded on the device",
+        identityUnverified: "Verify the device’s identity before connecting for the first time",
+        identityChanged: "The device’s identity has changed, so the connection was stopped",
         disconnected: "Connection lost",
         deviceOffline: "Device is offline. Verify power, network connectivity, and remote control status",
         serverDisconnected: "Connection to the server was lost. If it does not recover, run ftai status on the server to find out why",

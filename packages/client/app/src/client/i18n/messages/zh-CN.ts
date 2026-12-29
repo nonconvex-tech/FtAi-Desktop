@@ -542,7 +542,29 @@ const zhCN = {
           failed: "添加未能完成，请重试。",
         },
       },
+      verify: {
+        open: "核对身份",
+        failed: "未能保存确认结果，请重试",
+        identityUnconfirmed: {
+          title: "「{device}」上已配对成功了吗？",
+          description: "请以该设备上的提示为准。如果它提示验证码错误或配对失败，或者你还没有输入验证码，请不要继续，可能有人在冒充它。",
+          confirm: "已成功，继续连接",
+        },
+        identityUnverified: {
+          title: "信任「{device}」并连接？",
+          description: "本机尚未核对过这台设备的身份，它也没有要求输入验证码。请确认它是你的设备，连接后对话与文件会发送给它。",
+          confirm: "信任并连接",
+        },
+        identityChanged: {
+          title: "「{device}」的身份已变化",
+          description: "如果你没有在这台设备上重新安装过 FtAi，请不要继续，可能有人在冒充它。",
+          confirm: "重新配对",
+        },
+      },
       errors: {
+        identityUnconfirmed: "请先确认该设备上已配对成功",
+        identityUnverified: "首次连接前需要核对设备身份",
+        identityChanged: "设备身份已变化，已停止连接",
         disconnected: "连接已断开",
         deviceOffline: "设备不在线，请检查设备电源、网络及远程控制状态",
         serverDisconnected: "与服务器的连接已断开，未自动恢复时可在服务器上运行 ftai status 查看原因",

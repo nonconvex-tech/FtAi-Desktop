@@ -6,7 +6,7 @@ import { logger } from '@/lib/logger'
 import { isPending } from '@/lib/sidebar-sessions'
 import type { RemoteDevice } from '@/services/remote-devices.service'
 import { deviceErrorKey, deviceIssues } from '@/lib/remote-device-status'
-import { openDeviceChat } from '@/stores/react/device-chats'
+import { openDeviceChat, reconnectDevice } from '@/stores/react/device-chats'
 import { useApplication } from './useApplication'
 import { useCoreMessages } from './useCoreMessages'
 import { useRemoteDevicesState, useSessionStates } from './useSessionStates'
@@ -45,7 +45,7 @@ export function usePluginConnectedDevices(): ConnectedDevices {
     () => ({
       add: () => shell.sidebar.openAddDevice(),
       addServer: () => shell.sidebar.openAddServer(),
-      retry: (id: string) => remote?.retry(id),
+      retry: (id: string) => reconnectDevice(app, shell, id),
       // 与侧栏同一个确认框，确认与结果提示都在应用里
       remove: (id: string) => shell.sidebar.removeDevice(id),
       reload: () => remote?.reload(),

@@ -11,9 +11,10 @@ import { isNewerVersion } from './plugin-spec'
  * - `retry`：再连一次（配对被拒、过期这类要用户重新发起的）；
  * - `remove`：这台设备回不来了（被对方移除、登记没了），移除它；
  * - `signIn`：这台电脑没登录，去登录，登录后自动重连；
- * - `upgrade`：对方的版本太旧，到那台设备上升级后重试。
+ * - `upgrade`：对方的版本太旧，到那台设备上升级后重试；
+ * - `verify`：对方的身份没核对上，由用户在确认框里决定要不要信任它（{@link needsVerification}）。
  */
-export type DeviceAction = 'retry' | 'remove' | 'signIn' | 'upgrade'
+export type DeviceAction = 'retry' | 'remove' | 'signIn' | 'upgrade' | 'verify'
 
 interface DeviceErrorRule {
   /** 文案键的后缀（`sidebar.remoteDevices.errors.*`）。 */
@@ -48,6 +49,10 @@ const DEVICE_ERRORS: Record<string, DeviceErrorRule> = {
   'device-not-found': stop('deviceNotFound', 'remove'),
   'unsupported-version': stop('unsupportedVersion', 'upgrade'),
   'host-unsupported': stop('hostUnsupported', 'upgrade'),
+  // 对方可能是冒充的：不自动重连，也不给一点就过的「重试」
+  'identity-unconfirmed': stop('identityUnconfirmed', 'verify'),
+  'identity-unverified': stop('identityUnverified', 'verify'),
+  'identity-changed': stop('identityChanged', 'verify'),
   'signed-out': stop('signedOut', 'signIn'),
   'credentials-not-saved': stop('credentialsNotSaved', 'retry'),
   // 这台电脑的宿主上没有控制端的方法：远程控制被停用了，或这个账号不能用
@@ -60,6 +65,11 @@ const UNKNOWN: DeviceErrorRule = auto('generic')
 /** 一个连接失败的错误码怎么说、要不要自动重连、给什么出路。 */
 export function deviceError(code: string): DeviceErrorRule {
   return DEVICE_ERRORS[code] ?? UNKNOWN
+}
+
+/** 停在身份没核对上：要用户在确认框里决定。 */
+export function needsVerification(status: { kind: string; code?: string }): boolean {
+  return status.kind === 'failed' && status.code !== undefined && deviceError(status.code).action === 'verify'
 }
 
 /**

@@ -15,6 +15,7 @@
 //!   这个命名空间只在本机的宿主协议上，手机经中转调不到。
 //! - 当控制端（[`controller`]）：`devices`（同账号登记的被控端）、`deleteDevice {serverId}`（注销同账号下的离线/测试设备登记）、
 //!   `connect {serverId}`（流：配对验证码、就绪、被控端的帧，断开或失败时以错误结束）、`send {connection, frame}`（发一帧给就绪的连接）。
+//!   对方的身份要用户确认（[`host_keys`]）：`trustHostKey {serverId, hostKey}` 记下、`forgetHostKey {serverId}` 忘掉。
 //! - 用添加码接入新机器（[`join`]）：桌面端一侧是 `startJoin`（生成添加码并登记）、`watchJoin {joinId}`（流：跟到新机器
 //!   上线），之后 `connect` 带上 `joinId` 与 `shareCredential`（是否把本机附加凭据共享给它）；新机器一侧是 `join {joinCode}`（命令行的 `ftai setup --join`：
 //!   发起挂在那次添加上的设备登录并备好自动配对），进展在 `watch` 状态的 `join` 里。错误码多一个 `join-code-invalid`。
@@ -31,6 +32,7 @@ pub mod desktop;
 pub mod e2e;
 pub mod envelope;
 mod health;
+pub mod host_keys;
 pub mod hub;
 pub mod interactions;
 pub mod join;
@@ -67,6 +69,7 @@ use crate::api::DesktopIdentity;
 use crate::clients::StreamSecurity;
 use crate::controller::{Controller, Joining};
 use crate::desktop::EngineDesktop;
+use crate::host_keys::HostKeys;
 use crate::hub::Hub;
 use crate::join::Invitation;
 use crate::peer::consumer::{PeerChannel, PeerConsumer};
@@ -130,6 +133,19 @@ struct ConnectParams {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct DeleteDeviceParams {
+    server_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TrustHostKeyParams {
+    server_id: String,
+    host_key: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ForgetHostKeyParams {
     server_id: String,
 }
 
@@ -394,6 +410,32 @@ fn register_controller(
                     .ok_or_else(gone)?
                     .delete_device(&params.server_id)
                     .await
+            }
+        },
+    )?;
+    let weak = Arc::downgrade(controller);
+    remote.call(
+        ctx,
+        "ftaiRemoteControl.trustHostKey",
+        move |params: TrustHostKeyParams| {
+            let controller = weak.upgrade();
+            async move {
+                controller
+                    .ok_or_else(gone)?
+                    .trust_host_key(&params.server_id, &params.host_key)
+            }
+        },
+    )?;
+    let weak = Arc::downgrade(controller);
+    remote.call(
+        ctx,
+        "ftaiRemoteControl.forgetHostKey",
+        move |params: ForgetHostKeyParams| {
+            let controller = weak.upgrade();
+            async move {
+                controller
+                    .ok_or_else(gone)?
+                    .forget_host_key(&params.server_id)
             }
         },
     )?;
@@ -711,6 +753,7 @@ pub fn plugin() -> PluginSpec {
             credentials.clone(),
             controller::JoinTiming::default(),
             provider.clone(),
+            HostKeys::open(&storages)?,
         )?;
         let consumer = PeerConsumer::new(ctx.clone(), engine.registry().clone());
         consumer.guard_calls(&engine);

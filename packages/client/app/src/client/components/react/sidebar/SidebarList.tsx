@@ -15,6 +15,7 @@ import {
 } from '@tabler/icons-react'
 import type { ReactApplication } from '@/stores/react/application'
 import type { ReactShell } from '@/stores/react/shell'
+import { reconnectDevice } from '@/stores/react/device-chats'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useDeviceName } from '@/composables/react/useRemoteDevice'
 import { useRemoteDevicesState } from '@/composables/react/useSessionStates'
@@ -411,7 +412,7 @@ function DeviceSection({
                 {!ready && <span className="ml-auto pl-3 text-xs">{t(deviceHealthKey(deviceHealth(device.status)))}</span>}
               </DropdownMenuItem>
               {!ready && (
-                <DropdownMenuItem onSelect={() => app.remoteDevices?.retry(device.serverId)}>
+                <DropdownMenuItem onSelect={() => reconnectDevice(app, shell, device.serverId)}>
                   <IconRefresh />
                   {t('sidebar.remoteDevices.reconnect')}
                 </DropdownMenuItem>

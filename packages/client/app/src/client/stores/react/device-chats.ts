@@ -1,3 +1,4 @@
+import { needsVerification } from '@/lib/remote-device-status'
 import type { RemoteDeviceState } from '@/services/remote-devices.service'
 import type { ReactApplication } from './application'
 import type { ReactShell } from './shell'
@@ -36,8 +37,15 @@ export function startDeviceChat(app: ReactApplication, shell: ReactShell, server
   else if (!shell.layout.store.getState().open) shell.layout.setOpen(true)
 }
 
-/** 去处理一台没连上的设备：等配对的重新打开验证码，其余去「设备」页看原因、重连；没有那一页时在侧栏里定位到它。 */
+/** 用户点「重新连接」：身份没核对上的重连多少次都一样，打开确认框；其余重连。侧栏与「设备」页共用。 */
+export function reconnectDevice(app: ReactApplication, shell: ReactShell, serverId: string) {
+  const device = app.remoteDevices?.store.getState().devices.find(device => device.serverId === serverId)
+  if (device && needsVerification(device.status)) shell.sidebar.openPairing(serverId)
+  else app.remoteDevices?.retry(serverId)
+}
+
+/** 去处理一台没连上的设备：等配对的重新打开验证码，身份没核对上的打开确认框，其余去「设备」页看原因、重连；没有那一页时在侧栏里定位到它。 */
 export function resolveDevice(shell: ReactShell, device: RemoteDeviceState) {
-  if (device.status.kind === 'pairing') shell.sidebar.openPairing(device.serverId)
+  if (device.status.kind === 'pairing' || needsVerification(device.status)) shell.sidebar.openPairing(device.serverId)
   else if (!shell.openView('remote-control')) revealDevice(shell, device.serverId)
 }

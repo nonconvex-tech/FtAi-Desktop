@@ -54,6 +54,7 @@ async function fixture(options: { availability?: boolean; project?: Partial<Side
     onJoinEvent: vi.fn((_joinId: string, handler: (event: RemoteJoinEvent) => void, _signal: AbortSignal) => { pushJoin = handler; return new Promise<void>(() => {}) }),
     remove: vi.fn(async () => {}),
     retry: vi.fn(),
+    verify: vi.fn(async () => {}),
     resume: vi.fn(),
     setAvailable: vi.fn(),
   }
@@ -459,6 +460,42 @@ it('the pairing dialog stays closed while the Devices page is visible and opens 
   expect(f.shell.sidebar.store.getState().pairing).toBe('d1')
   await act(async () => { f.shell.closeSettings() })
   expect(f.shell.sidebar.store.getState().pairing).toBeNull()
+})
+
+it('an unverified identity asks the user everywhere, even after the code dialog was closed, and connects only on confirmation', async () => {
+  const f = await fixture()
+  f.shell.features.registry.register(viewFeature('remote-control'))
+  const asking = () => f.shell.sidebar.store.getState().pairing
+  await f.setDevices([device({ kind: 'pairing', code: '123456', expiresAt: Date.now() + 60_000 })])
+  // 关掉验证码去那台设备上输入：回来仍要确认
+  await act(async () => { f.shell.sidebar.dismissPairing() })
+  expect(asking()).toBeNull()
+  const unconfirmed = device({ kind: 'failed', code: 'identity-unconfirmed', retrying: false })
+  await f.setDevices([unconfirmed])
+  expect(asking()).toBe('d1')
+  // 「设备」页没有内联展示它的地方，照样弹
+  await act(async () => { f.shell.openView('remote-control') })
+  expect(asking()).toBe('d1')
+  // 关掉不等于同意；从设备中心或侧栏的设备菜单点重连是回到确认框，不是重试
+  await act(async () => { f.shell.sidebar.setOrganization('device') })
+  const reconnectInSidebar = async () => {
+    const menu = f.element.querySelector(`[aria-label="${t(f, 'sidebar.remoteDevices.more', { device: 'server' })}"]`)!
+    await act(async () => { menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((entry) => entry.textContent === t(f, 'sidebar.remoteDevices.reconnect'))!
+    await act(async () => { item.click() })
+  }
+  for (const reconnect of [() => act(async () => { f.center.current!.retry('d1') }), reconnectInSidebar]) {
+    await act(async () => { f.shell.sidebar.dismissPairing() })
+    await f.setDevices([{ ...unconfirmed }])
+    expect(asking()).toBeNull()
+    await reconnect()
+    expect(asking()).toBe('d1')
+  }
+  expect(f.remoteDevices.retry).not.toHaveBeenCalled()
+  expect(f.remoteDevices.verify).not.toHaveBeenCalled()
+  const confirm = [...document.querySelectorAll('[role="dialog"] button')].find((button) => button.textContent === t(f, 'sidebar.remoteDevices.verify.identityUnconfirmed.confirm'))!
+  await act(async () => { (confirm as HTMLButtonElement).click() })
+  expect(f.remoteDevices.verify).toHaveBeenCalledWith('d1')
 })
 
 /** 「添加远程项目」弹窗：一台主目录是 /home/me 的服务器；`tree` 是各目录的子目录。 */

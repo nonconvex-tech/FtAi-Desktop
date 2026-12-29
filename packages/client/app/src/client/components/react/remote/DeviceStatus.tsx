@@ -101,7 +101,7 @@ function PairingStatus({ device, name, code, expiresAt, compact }: { device: Rem
 
 /**
  * 没连上时的说明与出路：连接中转圈；等配对给验证码；失败时说原因，再按错误码表给主操作。自动重连的显示倒计时与
- * 「立即重试」；停下的按原因给「重试」「移除这台设备」「去登录」。已连接时什么也不画。
+ * 「立即重试」；停下的按原因给「重试」「移除这台设备」「去登录」「核对身份」。已连接时什么也不画。
  *
  * 外层的排版（行距、对齐、字号）由调用方给，这里只出内容，侧栏的说明行与输入框上方的状态行共用。
  */
@@ -143,9 +143,11 @@ export function DeviceProblem({
           { label: t('sidebar.remoteDevices.remove'), run: () => shell.sidebar.removeDevice(device.serverId) },
           { label: t('sidebar.remoteDevices.retry'), run: retry }
         ]
-      : rule.action === 'signIn' && app.personalSettings
-        ? [{ label: t('sidebar.remoteDevices.signIn'), run: () => void app.personalSettings?.startLogin() }]
-        : [{ label: t('sidebar.remoteDevices.retry'), run: retry }]
+      : rule.action === 'verify' && shell
+        ? [{ label: t('sidebar.remoteDevices.verify.open'), run: () => shell.sidebar.openPairing(device.serverId) }]
+        : rule.action === 'signIn' && app.personalSettings
+          ? [{ label: t('sidebar.remoteDevices.signIn'), run: () => void app.personalSettings?.startLogin() }]
+          : [{ label: t('sidebar.remoteDevices.retry'), run: retry }]
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-x-2">
       <span className={cn('min-w-0', compact && 'truncate')} title={compact ? reason : undefined}>{reason}</span>
