@@ -857,3 +857,27 @@ fn rejects_weekly_exhaustion_using_the_actual_acceptance_clock() {
         &json!({ "code": "time_out_of_range" }),
     );
 }
+
+/// UTC 已是第二天时，给模型的当地日期与星期仍是任务时区里的那一天。
+#[test]
+fn view_states_the_local_date_and_weekday_when_utc_is_already_the_next_day() {
+    let now =
+        ftai_plugin_schedule::time::parse_canonical_instant("2026-12-29T23:00:00.000Z").unwrap();
+    let record = ftai_plugin_schedule::rules::create_weekly(
+        "weekly",
+        "report",
+        &serde_json::json!({ "time": "18:00:00", "time_zone": "America/Los_Angeles", "weekdays": [1, 3, 5] }),
+        now,
+        "report",
+    )
+    .unwrap();
+    let view = ftai_plugin_schedule::rules::schedule_view(&record, now);
+    assert_eq!(view["scheduledAt"], "2026-12-31T02:00:00.000Z");
+    assert_eq!(view["scheduledLocal"], "2026-12-30 18:00:00 Wednesday");
+    // 允许的最后一刻也写得出来
+    let last = ftai_plugin_schedule::time::MAX_FOUR_DIGIT_YEAR_MS;
+    assert_eq!(
+        ftai_plugin_schedule::time::local_label(last, &jiff::tz::TimeZone::UTC),
+        "9999-12-31 23:59:59 Friday"
+    );
+}

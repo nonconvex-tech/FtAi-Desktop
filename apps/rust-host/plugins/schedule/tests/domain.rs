@@ -475,7 +475,15 @@ fn derives_an_at_view_and_model_framing_without_persisting_input_interpretation(
     let mut expected = record.to_json();
     expected.insert("state".into(), "scheduled".into());
     expected.insert("deliveryMode".into(), "host".into());
-    assert_eq!(schedule_view(&record, now), Value::Object(expected));
+    // 没有时区的规则按本机时区写，值随运行测试的机器而变，这里只看有没有
+    let mut view = schedule_view(&record, now);
+    assert!(
+        view.as_object_mut()
+            .unwrap()
+            .remove("scheduledLocal")
+            .is_some()
+    );
+    assert_eq!(view, Value::Object(expected));
     assert!(
         reminder_framing(&record, &record.scheduled_at)
             .contains("occurrence_at: 2026-08-06T01:00:00.000Z")

@@ -15,7 +15,7 @@ use ts_rs::TS;
 
 use crate::time::{
     Date, MAX_FOUR_DIGIT_YEAR_MS, MAX_SAFE_INTEGER, MIN_FOUR_DIGIT_YEAR_MS, Time, iso, local_date,
-    local_instant, local_time, parse_canonical_instant, safe_integer, zone,
+    local_instant, local_label, local_time, parse_canonical_instant, safe_integer, zone,
 };
 
 /// 重复任务的最短间隔（秒）。
@@ -1999,7 +1999,8 @@ fn latest_cron_occurrence(
 
 // ── 给模型的文本 ────────────────────────────────────────────────────────────
 
-/// 工具结果里的任务视图：记录加上 `state`（到没到期）与 `deliveryMode`。
+/// 工具结果里的任务视图：记录加上 `state`（到没到期）、`deliveryMode` 与
+/// `scheduledLocal`：下一次的当地时间与星期，按任务的时区（没有时区的规则按本机），模型据此答复用户，不必自己从 UTC 换算。
 pub fn schedule_view(record: &ScheduleRecord, now: i64) -> Value {
     let mut view = record.to_json();
     let state = if now >= record.scheduled_ms() {
@@ -2009,6 +2010,18 @@ pub fn schedule_view(record: &ScheduleRecord, now: i64) -> Value {
     };
     view.insert("state".into(), state.into());
     view.insert("deliveryMode".into(), "host".into());
+    let zone = match &record.rule {
+        Rule::Daily { time_zone, .. }
+        | Rule::Weekly { time_zone, .. }
+        | Rule::Cron { time_zone, .. } => {
+            zone(time_zone).expect("decoded records carry valid zones")
+        }
+        Rule::After { .. } | Rule::At | Rule::Every { .. } => TimeZone::system(),
+    };
+    view.insert(
+        "scheduledLocal".into(),
+        local_label(record.scheduled_ms(), &zone).into(),
+    );
     Value::Object(view)
 }
 

@@ -216,10 +216,11 @@ async fn creates_and_lists_a_lossless_daily_json_rule_rather_than_a_one_shot() {
         json!({
             "id": id, "kind": "daily", "title": "Daily", "prompt": "Daily\n\"quoted\"", "time": "23:00:00.120",
             "timeZone": "Asia/Shanghai", "scheduledAt": "2026-09-16T15:00:00.120Z", "state": "scheduled", "deliveryMode": "host",
+            "scheduledLocal": "2026-09-16 23:00:00 Wednesday",
         })
     );
     let view = format!(
-        r#"{{"id":"{id}","kind":"daily","title":"Daily","prompt":"Daily\n\"quoted\"","time":"23:00:00.120","timeZone":"Asia/Shanghai","scheduledAt":"2026-09-16T15:00:00.120Z","state":"scheduled","deliveryMode":"host"}}"#
+        r#"{{"id":"{id}","kind":"daily","title":"Daily","prompt":"Daily\n\"quoted\"","time":"23:00:00.120","timeZone":"Asia/Shanghai","scheduledAt":"2026-09-16T15:00:00.120Z","state":"scheduled","deliveryMode":"host","scheduledLocal":"2026-09-16 23:00:00 Wednesday"}}"#
     );
     assert_eq!(text(&created), view);
     let listed = host.execute("schedule_list", json!({})).await;
@@ -253,12 +254,13 @@ async fn creates_a_weekly_json_rule_with_normalized_weekdays_and_a_distinct_next
             "id": id, "kind": "weekly", "title": "Weekly", "prompt": "Weekly\n\"quoted\"", "time": "09:00:00.120",
             "timeZone": "Asia/Shanghai", "weekdays": [1, 3], "scheduledAt": "2026-09-16T01:00:00.120Z",
             "state": "scheduled", "deliveryMode": "host",
+            "scheduledLocal": "2026-09-16 09:00:00 Wednesday",
         })
     );
     assert_eq!(
         text(&created),
         format!(
-            r#"{{"id":"{id}","kind":"weekly","title":"Weekly","prompt":"Weekly\n\"quoted\"","time":"09:00:00.120","timeZone":"Asia/Shanghai","weekdays":[1,3],"scheduledAt":"2026-09-16T01:00:00.120Z","state":"scheduled","deliveryMode":"host"}}"#
+            r#"{{"id":"{id}","kind":"weekly","title":"Weekly","prompt":"Weekly\n\"quoted\"","time":"09:00:00.120","timeZone":"Asia/Shanghai","weekdays":[1,3],"scheduledAt":"2026-09-16T01:00:00.120Z","state":"scheduled","deliveryMode":"host","scheduledLocal":"2026-09-16 09:00:00 Wednesday"}}"#
         )
     );
     let listed = host.execute("schedule_list", json!({})).await;
@@ -380,12 +382,13 @@ async fn creates_a_cron_json_rule_with_a_canonical_expression_and_a_distinct_nex
         json!({
             "id": id, "kind": "cron", "title": "Cron", "prompt": "Cron\n\"quoted\"", "expression": "0 9 * * 1-5",
             "timeZone": "Asia/Shanghai", "scheduledAt": "2026-09-16T01:00:00.000Z", "state": "scheduled", "deliveryMode": "host",
+            "scheduledLocal": "2026-09-16 09:00:00 Wednesday",
         })
     );
     assert_eq!(
         text(&created),
         format!(
-            r#"{{"id":"{id}","kind":"cron","title":"Cron","prompt":"Cron\n\"quoted\"","expression":"0 9 * * 1-5","timeZone":"Asia/Shanghai","scheduledAt":"2026-09-16T01:00:00.000Z","state":"scheduled","deliveryMode":"host"}}"#
+            r#"{{"id":"{id}","kind":"cron","title":"Cron","prompt":"Cron\n\"quoted\"","expression":"0 9 * * 1-5","timeZone":"Asia/Shanghai","scheduledAt":"2026-09-16T01:00:00.000Z","state":"scheduled","deliveryMode":"host","scheduledLocal":"2026-09-16 09:00:00 Wednesday"}}"#
         )
     );
     assert_eq!(
