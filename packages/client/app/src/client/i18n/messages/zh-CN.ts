@@ -546,9 +546,9 @@ const zhCN = {
         open: "核对身份",
         failed: "未能保存确认结果，请重试",
         identityUnconfirmed: {
-          title: "已在「{device}」上输入验证码了吗？",
-          description: "如果还没有输入就看到此提示，请不要继续，可能有人在冒充这台设备。",
-          confirm: "已输入，继续连接",
+          title: "「{device}」上已配对成功了吗？",
+          description: "请以该设备上的提示为准。如果它提示验证码错误或配对失败，或者你还没有输入验证码，请不要继续，可能有人在冒充它。",
+          confirm: "已成功，继续连接",
         },
         identityUnverified: {
           title: "信任「{device}」并连接？",
@@ -562,7 +562,7 @@ const zhCN = {
         },
       },
       errors: {
-        identityUnconfirmed: "请先确认已在该设备上输入验证码",
+        identityUnconfirmed: "请先确认该设备上已配对成功",
         identityUnverified: "首次连接前需要核对设备身份",
         identityChanged: "设备身份已变化，已停止连接",
         disconnected: "连接已断开",

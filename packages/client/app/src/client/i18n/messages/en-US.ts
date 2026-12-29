@@ -554,8 +554,8 @@ const enUS = {
         open: "Verify identity",
         failed: "Your confirmation could not be saved. Try again.",
         identityUnconfirmed: {
-          title: "Did you enter the code on “{device}”?",
-          description: "If you see this before entering the code, do not continue. Someone may be impersonating this device.",
+          title: "Did pairing succeed on “{device}”?",
+          description: "Go by what that device shows. If it reported an incorrect code or a failed pairing, or you have not entered the code yet, do not continue. Someone may be impersonating it.",
           confirm: "Yes, connect",
         },
         identityUnverified: {
@@ -570,7 +570,7 @@ const enUS = {
         },
       },
       errors: {
-        identityUnconfirmed: "Confirm that you entered the code on the device",
+        identityUnconfirmed: "Confirm that pairing succeeded on the device",
         identityUnverified: "Verify the device’s identity before connecting for the first time",
         identityChanged: "The device’s identity has changed, so the connection was stopped",
         disconnected: "Connection lost",
