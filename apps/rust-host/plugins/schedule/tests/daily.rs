@@ -102,6 +102,11 @@ fn creation_selects_the_strictly_future_shanghai_date() {
         let mut view = expected.clone();
         view["state"] = "scheduled".into();
         view["deliveryMode"] = "host".into();
+        view["scheduledLocal"] = match scheduled_at {
+            "2026-09-16T15:00:00.000Z" => "2026-09-16 23:00:00 Wednesday",
+            _ => "2026-09-17 23:00:00 Thursday",
+        }
+        .into();
         assert_eq!(schedule_view(&record, ms(now)), view, "now {now}");
         assert_eq!(
             schedule_view(&record, ms(scheduled_at))["state"],
