@@ -31,10 +31,7 @@ export default {
     damagedHint: '指令暂不生效且无法修改，请修复或移走此文件：{path}',
     choose: '选择要关注的来源',
     chooseHint: '从新消息中筛选需要你处理的事项。',
-    watching: '正在关注新消息',
-    watchingHint: '需要处理的事项将显示在此处',
     lookback: { day: '回看最近 24 小时的消息？', closed: '回看应用关闭期间的消息？' },
-    lookbackHint: '找出需要你处理的事项',
     review: {
       running: { day: '正在回看最近 24 小时的消息', closed: '正在回看应用关闭期间的消息' },
       empty: { day: '最近 24 小时没有需要处理的事项', closed: '应用关闭期间没有需要处理的事项' },

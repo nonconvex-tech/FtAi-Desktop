@@ -52,14 +52,14 @@ describe('应用关闭期间的消息', () => {
 })
 
 describe('回看的反馈', () => {
-  const review = (store: Store, used = false) => snapshot(store, [], [], { ...chat, used }, () => null).setup.review
-  const start = async (used = false) => {
+  const review = (store: Store) => snapshot(store, [], [], chat, () => null).setup.review
+  const start = async () => {
     const store = memoryStore()
     await patchState(store, { settings: on('git', 'inbox-a'), lastPollAt: NOW - 3 * HOUR })
     await holdClosed(store, NOW)
     await read(store, [{ id: 'old', text: 'x', at: NOW - HOUR }])
     expect(review(store)).toBeNull()
-    await answerLookback(store, true, NOW + 5, used)
+    await answerLookback(store, true, NOW + 5)
     return store
   }
   const settle = async (store: Store, status: 'ignored' | 'routed' | 'discarded') => {
@@ -80,12 +80,11 @@ describe('回看的反馈', () => {
     }
   })
 
-  it('没用过的主对话开始用了就不再写；用过的由用户收起', async () => {
-    expect(review(await start(), true)).toBeNull()
-    const store = await start(true)
-    expect(review(store, true)).toEqual({ kind: 'closed', state: 'running' })
+  it('由用户收起', async () => {
+    const store = await start()
+    expect(review(store)).toEqual({ kind: 'closed', state: 'running' })
     await answerLookback(store, false, NOW + 9)
-    expect(review(store, true)).toBeNull()
+    expect(review(store)).toBeNull()
   })
 })
 

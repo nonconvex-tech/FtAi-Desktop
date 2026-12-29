@@ -70,7 +70,7 @@ export interface Bindings {
   /** 小窗铺满。每次打开都从小窗开始。 */
   enlarged: boolean
   tab: Tab
-  /** 用户自己开合的右侧面板；null 时按窗口宽窄与是否在选来源决定。只在内存里。 */
+  /** 用户自己开合的右侧面板；null 时按窗口宽窄与对话有没有内容决定。只在内存里。 */
   panel: boolean | null
   /** 面板铺满整页，对话被盖住（拖到最宽以外）。只在内存里。 */
   full: boolean
@@ -78,7 +78,7 @@ export interface Bindings {
   panelWidth: number
   /** 页面够宽，面板能与对话并排。 */
   wide: boolean
-  /** 主对话中间正在请用户选来源（第一次使用）：面板先收着。 */
+  /** 主对话还没有内容，中间是来源卡片：面板先收着。 */
   choosing: boolean
   /** 等主对话打开后填进输入框的话与附件（添加、修改来源，示例）；填好就清掉。 */
   prefill: { text: string; paths: readonly string[] } | null

@@ -47,9 +47,9 @@ export const lookbackKind = (lookback: Lookback): 'day' | 'closed' =>
   lookback.feeds?.length || (lookback.heldBefore ?? 0) - lookback.since >= CATCH_UP_MS ? 'day' : 'closed'
 
 /** 回看进行到哪了，见 {@link SetupView.review}。不确定看全了的（来源读不到、有消息没评估成）不说没有事项。 */
-export function reviewView(store: Store, feeds: readonly FeedView[], used: boolean): SetupView['review'] {
+export function reviewView(store: Store, feeds: readonly FeedView[]): SetupView['review'] {
   const { review, settings } = state(store)
-  if (!review || (used && !review.used)) return null
+  if (!review) return null
   const waiting = review.waiting.filter(id => isFeedOn(settings, id))
   const stuck = waiting.filter(id => feeds.some(feed => feed.id === id && (!feed.available || feed.error)))
   const statuses = new Set([...store.table('triggers').entries()].filter(([, trigger]) => trigger.at >= review.since && trigger.at <= review.until).map(([, trigger]) => trigger.status))
@@ -58,7 +58,7 @@ export function reviewView(store: Store, feeds: readonly FeedView[], used: boole
 }
 
 /** 用户回答了回看：存着的消息交给评估或作废，返回要从 `at` 读起的来源。跳过的那段之后再读到也不收。没在问时（用户收起回看的结果）只清掉 `review`。 */
-export async function answerLookback(store: Store, go: boolean, now: number, used = false): Promise<{ ids: string[]; at: number }> {
+export async function answerLookback(store: Store, go: boolean, now: number): Promise<{ ids: string[]; at: number }> {
   const at = now - CATCH_UP_MS
   let ids: string[] = []
   await patchState(store, current => {
@@ -68,7 +68,7 @@ export async function answerLookback(store: Store, go: boolean, now: number, use
     const skipped = before === undefined ? {} : Object.fromEntries(Object.keys(settings.feeds).filter(id => isFeedOn(settings, id)).map(id => [id, Math.max(readFrom[id] ?? 0, before)]))
     // 应用关闭期间的多半已经读进来存着；还没读过一轮的也等它读完，免得早早写没有事项
     const review = go && lookback ? {
-      kind: lookbackKind(lookback), since: ids.length ? Math.min(at, lookback.since) : lookback.since, until: lookback.heldBefore ?? now, used,
+      kind: lookbackKind(lookback), since: ids.length ? Math.min(at, lookback.since) : lookback.since, until: lookback.heldBefore ?? now,
       waiting: ids.length ? ids : Object.keys(settings.feeds).filter(id => isFeedOn(settings, id)),
     } : null
     return { lookback: null, review, readFrom: { ...readFrom, ...skipped } }

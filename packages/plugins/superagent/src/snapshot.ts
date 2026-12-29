@@ -40,6 +40,6 @@ export function snapshot(store: Store, hosts: readonly GitHostView[], feeds: Fee
   })
   const current = state(store), { settings, lookback } = current
   return { tickets, chat, ...tokenRequests.length ? { tokenRequests } : {},
-    setup: { repos: settings.repos.map(repo => basename(repo.path)), hosts, platforms: current.platforms, reposPending: current.knownRepos === null, mode: settings.mode, feeds, settings, running: isRunning(current), lookback: lookback && lookbackKind(lookback), review: reviewView(store, feeds, chat.used) },
+    setup: { repos: settings.repos.map(repo => basename(repo.path)), hosts, platforms: current.platforms, reposPending: current.knownRepos === null, mode: settings.mode, feeds, settings, running: isRunning(current), lookback: lookback && lookbackKind(lookback), review: reviewView(store, feeds) },
   }
 }

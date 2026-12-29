@@ -8,10 +8,10 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { FeatureMarkdownBlock, MessageScope } from '@ftai/plugin-sdk/features'
 import {
-  Button, EmptyState, Notice, Skeleton, Spinner, Tooltip, TooltipContent, TooltipTrigger, useFeatureActions, useMessages, useShellNotice,
+  Button, Notice, Skeleton, Spinner, Tooltip, TooltipContent, TooltipTrigger, useFeatureActions, useMessages, useShellNotice,
 } from '@ftai/plugin-sdk/app'
 import { IconButton as AppIconButton, SessionChat, useFillComposer } from '@ftai/plugin-sdk-internal/app'
-import { IconArrowsDiagonal, IconArrowsDiagonalMinimize2, IconCheck, IconChevronDown, IconChevronRight, IconCircleCheck, IconListDetails, IconRadar, IconX } from '@tabler/icons-react'
+import { IconArrowsDiagonal, IconArrowsDiagonalMinimize2, IconCheck, IconChevronDown, IconChevronRight, IconCircleCheck, IconListDetails, IconX } from '@tabler/icons-react'
 import type { SetupView, TicketAction, TicketView } from '../../types.ts'
 import { IconButton } from './IconButton.tsx'
 import { ModeSwitch } from './ModeSwitch.tsx'
@@ -194,7 +194,7 @@ function TicketWindow({ ticket, runtime, state, host, messages }: { ticket: Tick
   </>
 }
 
-/** 第一次使用：主对话中间请用户选来源，模式切换与来源卡片都在这里；输入框照常可用。 */
+/** 主对话还没有内容时：中间请用户选来源，模式切换与来源卡片都在这里；输入框照常可用。 */
 function ChooseSources({ runtime, host, setup, messages }: { runtime: Runtime; host: HostPort; setup: SetupView; messages: MessageScope }) {
   const { t } = useMessages(messages)
   const editor = useSettingsEditor(runtime, messages)
@@ -211,18 +211,6 @@ function ChooseSources({ runtime, host, setup, messages }: { runtime: Runtime; h
   </div>
 }
 
-/** 来源开着、还没聊过：先问要不要回看，回看时写正在做，看完没有事项也写明，其余时候说明在关注新消息。 */
-function Welcome({ setup, host, messages }: { setup: SetupView; host: HostPort; messages: MessageScope }) {
-  const { t } = useMessages(messages)
-  const { lookback, review } = setup, running = !lookback && review?.state === 'running'
-  // 几种状态版式相同，换的时候图标与标题不跳动
-  return <div role="status"><EmptyState tone="intro" className="justify-start pt-[20vh]"
-    icon={running ? <Spinner size="md" className="size-7" /> : <IconRadar />}
-    title={lookback ? t(`chat.lookback.${lookback}`) : review ? t(`chat.review.${review.state}.${review.kind}`) : t('chat.watching')}
-    description={lookback ? t('chat.lookbackHint') : running ? undefined : review ? t('chat.watching') : t('chat.watchingHint')}
-    action={lookback && <div className="flex gap-2"><LookbackButtons host={host} messages={messages} /></div>} /></div>
-}
-
 /** 回看提示的两个按钮；点哪个提示都消失。 */
 function LookbackButtons({ host, messages }: { host: HostPort; messages: MessageScope }) {
   const { t } = useMessages(messages)
@@ -234,7 +222,7 @@ function LookbackButtons({ host, messages }: { host: HostPort; messages: Message
   </>
 }
 
-/** 聊过之后的回看提示、进展与结果，在输入框上方；没有要写的时为 null。 */
+/** 回看提示、进展与结果，在输入框上方；没有要写的时不给。 */
 function lookbackStatus(setup: SetupView, host: HostPort, messages: MessageScope) {
   return setup.running && (setup.lookback || setup.review) ? <Lookback setup={setup} host={host} messages={messages} /> : undefined
 }
@@ -267,10 +255,8 @@ function MainChat({ runtime, host, state, messages }: { runtime: Runtime; host: 
     host.openChat().catch(() => { if (current) setFailed(true) })
     return () => { current = false }
   }, [host, ready, sessionId, attempt])
-  // 用户可能连着开几个来源：开了第一个不马上换掉选择来源的画面，离开页面再回来（重新挂载）或发出消息后才换
-  const [chose, setChose] = useState<boolean | null>(null)
-  if (setup && chose === null) setChose(!setup.running)
-  const choosing = !!chat && !!setup && !chat.used && (!!chose || !setup.running)
+  // 还没有内容时始终是来源卡片，开没开来源都一样
+  const choosing = !!chat && !chat.used
   useEffect(() => { runtime.setChoosing(choosing) }, [runtime, choosing])
   // 会话 id 推来时应用的会话目录可能还没有它：填不进就隔一会儿再试
   const fill = useFillComposer(), { prefill } = state
@@ -291,8 +277,8 @@ function MainChat({ runtime, host, state, messages }: { runtime: Runtime; host: 
       : <div role="status" aria-label={t('chat.opening')} className="space-y-3"><Skeleton className="h-4 w-56" /><Skeleton className="h-4 w-80" /></div>}
   </div></div>
   return <div className="min-h-0 flex-1"><SessionChat key={sessionId} sessionId={sessionId} summary={false} timestamps
-    header={choosing ? <ChooseSources runtime={runtime} host={host} setup={setup} messages={messages} /> : chat.used ? undefined : <Welcome setup={setup} host={host} messages={messages} />}
-    status={chat.used ? lookbackStatus(setup, host, messages) : undefined}
+    header={choosing ? <ChooseSources runtime={runtime} host={host} setup={setup} messages={messages} /> : undefined}
+    status={lookbackStatus(setup, host, messages)}
     replyFooter={chat.options?.length ? <ReplyOptions options={chat.options} answer={index => host.chatAnswer(index)} messages={messages} /> : undefined} /></div>
 }
 

@@ -98,8 +98,6 @@ export interface Review {
   until: number
   /** 还没从这一段读过一轮的来源；读成功一轮去掉一个。 */
   waiting: string[]
-  /** 选的时候主对话已经用过：结果写在输入框上方，由用户收起；没用过的写在画面中间，开始对话后就不再写。 */
-  used: boolean
 }
 
 // ponytail: 记录只校验是对象，不逐字段校验；字段变了再加版本与迁移

@@ -677,7 +677,7 @@ export class Superagent extends TypertRemoteService {
   @Remote
   async lookback(go: boolean): Promise<void> {
     const store = await this.store
-    const { ids, at } = await answerLookback(store, go, Date.now(), (await this.chat).view().used)
+    const { ids, at } = await answerLookback(store, go, Date.now())
     const rewound = ids.length ? this.feeds.rewind(at, ids) : null
     // 马上再读一轮，读完才知道有没有事项
     if (go && !ids.length) this.feeds.tick()
