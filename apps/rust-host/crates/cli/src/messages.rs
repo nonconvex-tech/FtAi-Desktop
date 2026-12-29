@@ -67,11 +67,52 @@ macro_rules! text {
 pub struct Text {
     lang: Lang,
     style: Style,
+    /// 桌面安装包里的 `ftai`：宿主在应用里，没有后台服务。
+    desktop: bool,
 }
 
 impl Text {
     pub const fn new(lang: Lang, style: Style) -> Text {
-        Text { lang, style }
+        Text {
+            lang,
+            style,
+            desktop: false,
+        }
+    }
+
+    pub const fn of_desktop(self, desktop: bool) -> Text {
+        Text { desktop, ..self }
+    }
+
+    pub fn desktop(self) -> bool {
+        self.desktop
+    }
+
+    /// 命令连的是谁：后台服务，桌面安装包里是应用。句首与单独成项时用。
+    pub fn service(self) -> &'static str {
+        match (self.desktop, self.lang) {
+            (true, _) => "FtAi Desktop",
+            (false, Lang::Zh) => "后台服务",
+            (false, Lang::En) => "Background service",
+        }
+    }
+
+    /// 说到后台服务的整句，桌面安装包里换成应用的名字，与两边的汉字之间留空格。
+    fn said(self, sentence: &str) -> String {
+        if !self.desktop {
+            return sentence.to_owned();
+        }
+        let said = [
+            "The background service",
+            "the background service",
+            "Background service",
+        ]
+        .iter()
+        .fold(
+            sentence.replace("后台服务", " FtAi Desktop "),
+            |said, name| said.replace(name, "FtAi Desktop"),
+        );
+        said.trim().to_owned()
     }
 
     pub fn style(self) -> Style {
@@ -118,57 +159,106 @@ impl Text {
     pub fn telemetry_disable_failed(self) -> String {
         self.style.marked(
             crate::style::Tone::Bad,
-            text!(
+            &self.said(text!(
                 self.lang,
                 "未能关闭匿名活跃统计。若后台服务正在运行，请在桌面端设置中关闭，或先停止后台服务再试。",
-                "Could not disable anonymous activity statistics. If the background service is running, opt out in the desktop app's settings or stop the service and retry.",
-            ),
+                "Could not disable anonymous activity statistics. If the background service is running, opt out in the desktop app's settings or stop the background service and retry.",
+            )),
         )
     }
 
     // ── 后台服务生命周期 ──────────────────────────────────────────────────
 
     pub fn service_already_running(self, pid: u32) -> String {
-        let s = self.style;
-        text!(
+        let state = text!(
             self.lang,
-            s.marked(
-                crate::style::Tone::Good,
-                &format!("后台服务已在运行 (PID {pid})")
-            ),
-            s.marked(
-                crate::style::Tone::Good,
-                &format!("Background service is already running (PID {pid})")
-            ),
-        )
+            format!("后台服务已在运行 (PID {pid})"),
+            format!("Background service is already running (PID {pid})"),
+        );
+        self.style
+            .marked(crate::style::Tone::Good, &self.said(&state))
     }
 
     pub fn service_started(self, pid: u32) -> String {
-        let s = self.style;
-        text!(
+        let state = match (self.desktop, self.lang) {
+            (true, Lang::Zh) => "FtAi Desktop 已打开".to_owned(),
+            (true, Lang::En) => "FtAi Desktop is open".to_owned(),
+            (false, Lang::Zh) => format!("后台服务已启动 (PID {pid})"),
+            (false, Lang::En) => format!("Background service started (PID {pid})"),
+        };
+        self.style.marked(crate::style::Tone::Good, &state)
+    }
+
+    pub fn service_restarted(self, pid: u32) -> String {
+        let state = text!(
             self.lang,
-            s.marked(
-                crate::style::Tone::Good,
-                &format!("后台服务已启动 (PID {pid})")
-            ),
-            s.marked(
-                crate::style::Tone::Good,
-                &format!("Background service started (PID {pid})")
+            format!("后台服务已重启 (PID {pid})"),
+            format!("Background service restarted (PID {pid})"),
+        );
+        self.style
+            .marked(crate::style::Tone::Good, &self.said(&state))
+    }
+
+    // ── 桌面安装包里的 ftai ───────────────────────────────────────────────
+
+    pub fn opening_app(self) -> String {
+        self.style.dim(text!(
+            self.lang,
+            "FtAi Desktop 未运行，正在打开…",
+            "FtAi Desktop is not running. Opening it…"
+        ))
+    }
+
+    pub fn app_not_running(self) -> String {
+        self.style.marked(
+            crate::style::Tone::Dim,
+            text!(
+                self.lang,
+                "FtAi Desktop 未运行",
+                "FtAi Desktop is not running"
             ),
         )
     }
 
-    pub fn service_restarted(self, pid: u32) -> String {
-        let s = self.style;
+    pub fn app_quit(self) -> String {
+        self.style.marked(
+            crate::style::Tone::Good,
+            text!(self.lang, "FtAi Desktop 已退出", "FtAi Desktop has quit"),
+        )
+    }
+
+    /// 没连上应用的原因。
+    pub fn app_unreached(self, reason: &crate::desktop::Unreached) -> String {
+        use crate::desktop::Unreached;
+        match reason {
+            Unreached::DevNotRunning => text!(
+                self.lang,
+                "开发版没有在运行，请先在仓库里运行 pnpm dev:electron".to_owned(),
+                "The development app is not running. Run pnpm dev:electron in the repository first"
+                    .to_owned(),
+            ),
+            Unreached::Open(error) => text!(
+                self.lang,
+                format!("无法打开 FtAi Desktop：{error}"),
+                format!("Could not open FtAi Desktop: {error}"),
+            ),
+            Unreached::NotReady => text!(
+                self.lang,
+                "FtAi Desktop 还没有准备好。请查看应用窗口里的说明，准备好后重新运行这条命令"
+                    .to_owned(),
+                "FtAi Desktop is not ready yet. Check the app window, then run this command again once it is ready"
+                    .to_owned(),
+            ),
+        }
+    }
+
+    pub fn serve_not_for_desktop(self) -> String {
+        let start = self.style.accent("ftai start");
         text!(
             self.lang,
-            s.marked(
-                crate::style::Tone::Good,
-                &format!("后台服务已重启 (PID {pid})")
-            ),
-            s.marked(
-                crate::style::Tone::Good,
-                &format!("Background service restarted (PID {pid})")
+            format!("这条命令只用于没有桌面端的服务器。这台电脑上运行 {start} 打开 FtAi Desktop"),
+            format!(
+                "This command is only for servers without the desktop app. On this computer, run {start} to open FtAi Desktop"
             ),
         )
     }
@@ -178,8 +268,8 @@ impl Text {
     pub fn upgrade_desktop(self) -> String {
         text!(
             self.lang,
-            "桌面端里的 ftai 随桌面端一起更新，不用单独升级。".to_owned(),
-            "The ftai in the desktop app is updated together with the app.".to_owned(),
+            "这份 ftai 随 FtAi Desktop 一起更新。请在应用的「设置 → 软件更新」中更新。".to_owned(),
+            "This ftai is updated together with FtAi Desktop. Update it in the app under Settings → Software Update.".to_owned(),
         )
     }
 
@@ -564,11 +654,11 @@ impl Text {
                 format!("{seconds} 秒到了，已取消这一轮（会话 {session}）"),
                 format!("Timed out after {seconds} s; the turn was cancelled (session {session})"),
             ),
-            None => text!(
+            None => self.said(&text!(
                 self.lang,
                 format!("{seconds} 秒到了，还没连上后台服务"),
                 format!("Timed out after {seconds} s before reaching the background service"),
-            ),
+            )),
         }
     }
 
@@ -619,20 +709,20 @@ impl Text {
         )
     }
 
-    pub fn host_restarted(self) -> &'static str {
-        text!(
+    pub fn host_restarted(self) -> String {
+        self.said(text!(
             self.lang,
             "后台服务中途重启了，请重新运行这条命令",
             "The background service restarted midway. Run the command again"
-        )
+        ))
     }
 
-    pub fn disconnected(self) -> &'static str {
-        text!(
+    pub fn disconnected(self) -> String {
+        self.said(text!(
             self.lang,
             "与后台服务的连接断了",
             "The connection to the background service was lost"
-        )
+        ))
     }
 
     // ── 登录 ──────────────────────────────────────────────────────────────
@@ -769,16 +859,21 @@ impl Text {
     pub fn host_not_running(self) -> String {
         let s = self.style;
         let start = s.accent("ftai start");
+        let verb = if self.desktop {
+            "打开"
+        } else {
+            "启动服务"
+        };
         text!(
             self.lang,
             format!(
-                "{}{}（运行 {start} 启动服务）",
-                s.bold("后台服务："),
+                "{}{}（运行 {start} {verb}）",
+                s.bold(&format!("{}：", self.service())),
                 s.warn("未运行")
             ),
             format!(
                 "{} {} (run {start} to start it)",
-                s.bold("Background service:"),
+                s.bold(&format!("{}:", self.service())),
                 s.warn("not running")
             ),
         )
@@ -825,6 +920,7 @@ impl Text {
             (Lang::Zh, "connected") => s.good("已连接"),
             (Lang::Zh, "errored") => s.bad("连接出错，稍后重试"),
             (Lang::Zh, "replaced") => s.warn("同一台设备的另一个实例占着连接，等它让出"),
+            (Lang::Zh, "paused") => s.warn(self.remote_paused()),
             (Lang::En, "disabled") => s.dim("not connected"),
             (Lang::En, "connecting") => s.warn("connecting"),
             (Lang::En, "connected") => s.good("connected"),
@@ -832,12 +928,22 @@ impl Text {
             (Lang::En, "replaced") => {
                 s.warn("another instance of this device holds the connection")
             }
+            (Lang::En, "paused") => s.warn(self.remote_paused()),
             (_, other) => other.to_owned(),
         };
         text!(
             self.lang,
             format!("{}{status}", s.bold("连接：")),
             format!("{} {status}", s.bold("Connection:")),
+        )
+    }
+
+    /// 这次的登录存不下来，远程控制停用着。
+    pub fn remote_paused(self) -> &'static str {
+        text!(
+            self.lang,
+            "暂时停用：本次登录信息没有保存",
+            "paused: this sign-in is not saved"
         )
     }
 
@@ -919,7 +1025,7 @@ impl Text {
 
     pub fn turned_on(self, pairing_required: bool) -> String {
         let s = self.style;
-        let pair = s.accent("ftai remote pair");
+        let pair = s.accent("ftai pair");
         match (self.lang, pairing_required) {
             (Lang::Zh, true) => format!(
                 "{}。新设备连接时，运行 {pair} 并输入对方显示的 6 位验证码",
@@ -957,6 +1063,7 @@ impl Text {
             (Lang::Zh, "disabled") => {
                 format!("{}：先运行 {login} 登录", s.warn("还没连上"))
             }
+            (_, "paused") => s.warn(&self.connection(status)),
             (Lang::Zh, _) => format!("{}，稍后用 {check} 查看", s.warn("还在连接")),
             (Lang::En, "errored") => format!(
                 "{}; it keeps retrying. Run {check} to check",
@@ -1107,8 +1214,8 @@ impl Text {
     }
 
     /// 状态里开机自动运行的一行。设置过时另说 linger 没开（重启后不会起来）、服务没在跑（没生效）。
-    pub fn autostart(self, state: &crate::autostart::State) -> String {
-        use crate::autostart::State;
+    pub fn autostart(self, state: &ftai_linux_setup::autostart::State) -> String {
+        use ftai_linux_setup::autostart::State;
         let s = self.style;
         let status = s.accent("systemctl --user status ftai.service");
         let state = match (self.lang, state) {
@@ -1247,6 +1354,129 @@ impl Text {
             self.style.dim("等新设备的配对请求，按 Ctrl-C 结束"),
             self.style
                 .dim("Waiting for pairing requests from new devices. Press Ctrl-C to stop"),
+        )
+    }
+
+    /// 有设备在等本机确认配对时，`ftai`、`ftai status` 与 `ftai remote status` 最上面的提醒；`now` 是毫秒时间戳。没有时
+    /// 为 None。
+    pub fn pairing_alert(
+        self,
+        requests: &[crate::flow::PairingRequest],
+        now: u64,
+    ) -> Option<String> {
+        if requests.is_empty() {
+            return None;
+        }
+        let s = self.style;
+        let heading = text!(self.lang, "! 待确认配对", "! Pairing request");
+        let mut lines: Vec<String> = requests
+            .iter()
+            .map(|request| {
+                let seconds = request.seconds_left(now);
+                let device = s.bold(&request.device.name);
+                text!(
+                    self.lang,
+                    format!("「{device}」正在请求配对（剩余 {seconds} 秒）"),
+                    format!("\"{device}\" asks to pair ({seconds}s left)"),
+                )
+            })
+            .collect();
+        let (direct, wait) = (
+            s.accent(text!(
+                self.lang,
+                "ftai pair <6位验证码>",
+                "ftai pair <6-digit code>"
+            )),
+            s.accent("ftai pair"),
+        );
+        lines.push(text!(
+            self.lang,
+            format!("运行 {direct} 或 {wait} 完成确认"),
+            format!("Run {direct} or {wait} to confirm"),
+        ));
+        let indent = " ".repeat(crate::help::display_width(heading) + 2);
+        Some(format!(
+            "{}  {}",
+            s.warn(heading),
+            lines.join(&format!("\n{indent}"))
+        ))
+    }
+
+    /// `ftai pair <验证码>` 核对的是哪台设备的请求。
+    pub fn pairing_requested(self, device: &str) -> String {
+        let device = self.style.bold(device);
+        text!(
+            self.lang,
+            format!("设备「{device}」请求配对"),
+            format!("Device \"{device}\" asks to pair"),
+        )
+    }
+
+    pub fn authorized(self, device: &str) -> String {
+        let s = self.style;
+        text!(
+            self.lang,
+            format!("{}「{}」", s.good("已授权"), s.bold(device)),
+            format!("{} \"{}\"", s.good("Authorized"), s.bold(device)),
+        )
+    }
+
+    pub fn no_pairing_request(self) -> String {
+        let s = self.style;
+        let pair = s.accent("ftai pair");
+        text!(
+            self.lang,
+            format!(
+                "{}。请在桌面端点击「重新连接」后重试，或运行 {pair} 等待",
+                s.warn("当前没有等待确认的配对请求")
+            ),
+            format!(
+                "{}. Click \"Reconnect\" in the desktop app and try again, or run {pair} to wait for one",
+                s.warn("No pairing request is waiting for confirmation")
+            ),
+        )
+    }
+
+    /// 有几台设备同时在请求配对，又问不了用户是哪一台。
+    pub fn pairing_ambiguous(self, count: usize) -> String {
+        let s = self.style;
+        text!(
+            self.lang,
+            format!(
+                "{}，请在终端里运行这条命令，选择要确认的设备",
+                s.warn(&format!("有 {count} 台设备正在请求配对"))
+            ),
+            format!(
+                "{}. Run this command in a terminal to choose the one to confirm",
+                s.warn(&format!("{count} devices are asking to pair"))
+            ),
+        )
+    }
+
+    fn pairing_device_question(self, count: usize) -> String {
+        text!(
+            self.lang,
+            format!("有 {count} 台设备正在请求配对，选择显示这个验证码的设备："),
+            format!("{count} devices are asking to pair. Choose the one showing this code:"),
+        )
+    }
+
+    /// 纯文本里选验证码属于哪一台设备：逐行列出，请用户输入序号。
+    pub fn pairing_device_prompt(self, devices: &[crate::flow::Device]) -> String {
+        let s = self.style;
+        let mut out = format!("{}\n", self.pairing_device_question(devices.len()));
+        for (index, device) in devices.iter().enumerate() {
+            out += &format!(
+                "  {}. {}  {}\n",
+                index + 1,
+                s.bold(&device.name),
+                s.dim(&device.id)
+            );
+        }
+        out + text!(
+            self.lang,
+            "输入序号后回车，直接回车取消：",
+            "Type its number and press Enter, or just press Enter to cancel: "
         )
     }
 
@@ -1618,6 +1848,24 @@ impl Text {
         )
     }
 
+    /// `ftai pair` 给的验证码不是 6 位数字。
+    pub fn bad_pairing_code(self, value: &str) -> String {
+        let s = self.style;
+        text!(
+            self.lang,
+            format!(
+                "{}：{}（应为 6 位数字）",
+                s.bad("验证码格式不正确"),
+                s.bold(value)
+            ),
+            format!(
+                "{}: {} (expected 6 digits)",
+                s.bad("Invalid pairing code"),
+                s.bold(value)
+            ),
+        )
+    }
+
     // ── 一键设置的总结（纯文本） ──────────────────────────────────────────
 
     /// 设置好的开机自动运行在纯文本里的说法；`AlreadyOn` 时也说一声。
@@ -1625,7 +1873,7 @@ impl Text {
         use crate::flow::Autostart;
         match outcome {
             Autostart::Unsupported => self.serve_hint(),
-            Autostart::AlreadyOn => self.autostart(&crate::autostart::State::On {
+            Autostart::AlreadyOn => self.autostart(&ftai_linux_setup::autostart::State::On {
                 linger: None,
                 running: true,
             }),
@@ -1786,6 +2034,7 @@ impl Text {
                 "选一台设备移除：".to_owned(),
                 "Choose a device to remove:".to_owned()
             ),
+            Prompt::PairingDevice { devices } => self.pairing_device_question(devices.len()),
             Prompt::Takeover {
                 executable,
                 version,
@@ -1826,6 +2075,17 @@ impl Text {
     /// 普通命令遇到另一份安装占着数据目录：不动它，说明是谁、怎么换过来。
     pub fn occupied(self, executable: &str, version: Option<&str>) -> String {
         let other = self.other_installation(executable, version);
+        if self.desktop {
+            return text!(
+                self.lang,
+                format!(
+                    "这台电脑上另一份 FtAi（{other}）正在使用这里的数据。请先退出它，再运行这条命令"
+                ),
+                format!(
+                    "Another FtAi installation ({other}) on this computer is using this data. Quit it first, then run this command again"
+                ),
+            );
+        }
         let setup = self.style.accent("ftai setup");
         text!(
             self.lang,
@@ -1888,7 +2148,7 @@ impl Text {
             Prompt::Takeover { .. } => {
                 two(["改用这一份", "取消"], ["Switch to this one", "Cancel"])
             }
-            Prompt::Device { devices } => {
+            Prompt::Device { devices } | Prompt::PairingDevice { devices } => {
                 devices.iter().map(|device| device.name.clone()).collect()
             }
             Prompt::Secret { .. } | Prompt::PairingCode { .. } => Vec::new(),
@@ -1931,7 +2191,9 @@ impl Text {
                 "↑↓ · Enter to confirm · Esc to skip · Ctrl-C to quit"
             )
             .to_owned(),
-            Some(Prompt::Revoke { .. } | Prompt::Takeover { .. }) => text!(
+            Some(
+                Prompt::Revoke { .. } | Prompt::Takeover { .. } | Prompt::PairingDevice { .. },
+            ) => text!(
                 self.lang,
                 "↑↓ 选择 · Enter 确认 · Esc 取消 · Ctrl-C 退出",
                 "↑↓ · Enter to confirm · Esc to cancel · Ctrl-C to quit"
@@ -2084,6 +2346,25 @@ mod tests {
     }
 
     /// 先看 LC_ALL，再看 LC_MESSAGES、LANG；空值不算；没有或不是中文时是英文。
+    /// 桌面安装包里没有后台服务，说到它的句子换成应用的名字。
+    #[test]
+    fn the_desktop_app_stands_in_for_the_background_service() {
+        let text = |lang, desktop| Text::new(lang, Style::PLAIN).of_desktop(desktop);
+        assert_eq!(text(Lang::Zh, false).disconnected(), "与后台服务的连接断了");
+        assert_eq!(
+            text(Lang::Zh, true).disconnected(),
+            "与 FtAi Desktop 的连接断了"
+        );
+        assert_eq!(
+            text(Lang::Zh, true).timed_out(3.0, None),
+            "3 秒到了，还没连上 FtAi Desktop"
+        );
+        assert_eq!(
+            text(Lang::En, true).disconnected(),
+            "The connection to FtAi Desktop was lost"
+        );
+    }
+
     #[test]
     fn the_language_follows_the_locale() {
         assert!(detect(&[("LANG", "zh_CN.UTF-8")]) == Lang::Zh);

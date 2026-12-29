@@ -12,7 +12,7 @@ use clap::{Arg, ArgAction, Command as ClapCommand};
 
 use crate::app::{self, AppArgs};
 use crate::complete::{CompletionArgs, Shell};
-use crate::flow::{PAIRING_NONE, PAIRING_REQUIRED};
+use crate::flow::{PAIRING_NONE, PAIRING_REQUIRED, pairing_code};
 use crate::help;
 use crate::messages::{Lang, Text};
 use crate::plugin::{self, PluginArgs};
@@ -35,6 +35,7 @@ pub enum Command {
         json: bool,
     },
     Remote(RemoteCommand),
+    Pair(PairArgs),
     Login,
     Logout {
         yes: bool,
@@ -64,6 +65,15 @@ pub enum Command {
     },
 }
 
+/// `ftai pair [验证码] [--watch]`（`ftai remote pair` 同）。
+#[derive(Debug, PartialEq, Eq)]
+pub struct PairArgs {
+    /// 设备上显示的验证码，已去掉空白，一定是 6 位数字。没给时在终端里等配对请求、逐个问。
+    pub code: Option<String>,
+    /// 配对完一台不退出，接着等下一台。
+    pub watch: bool,
+}
+
 #[derive(Debug)]
 pub enum RemoteCommand {
     On {
@@ -74,7 +84,6 @@ pub enum RemoteCommand {
         yes: bool,
     },
     Status,
-    Pair,
     Devices,
     Revoke {
         id: Option<String>,
@@ -90,7 +99,8 @@ impl Command {
             Command::Setup { .. } => Screen::Setup,
             Command::Login => Screen::Login,
             Command::Remote(RemoteCommand::On { .. }) => Screen::TurnOn,
-            Command::Remote(RemoteCommand::Pair) => Screen::Pair,
+            // 带验证码的是一步命令，不先问语言
+            Command::Pair(PairArgs { code: None, .. }) => Screen::Pair,
             Command::Remote(RemoteCommand::Devices | RemoteCommand::Revoke { id: None, .. }) => {
                 Screen::Devices
             }
@@ -144,6 +154,7 @@ pub enum FailureKind {
         value: String,
     },
     BadLanguage(String),
+    BadPairingCode(String),
     Run(run::BadArgs),
     App(app::BadArgs),
     Plugin(plugin::BadArgs),
@@ -247,6 +258,7 @@ impl ParseFailure {
                 Lang::En => format!("{}: {}", s.bad("Unexpected argument"), s.bold(value)),
             },
             FailureKind::BadLanguage(value) => text.bad_language(value),
+            FailureKind::BadPairingCode(value) => text.bad_pairing_code(value),
             FailureKind::Run(bad) => text.bad_run_args(bad),
             FailureKind::App(bad) => text.bad_app_args(bad),
             FailureKind::Plugin(bad) => text.bad_plugin_args(bad),
@@ -567,6 +579,12 @@ fn build_clap() -> ClapCommand {
             .long("yes")
             .action(ArgAction::SetTrue)
     };
+    let pair = || {
+        ClapCommand::new("pair")
+            // 桌面端按「836 587」分组显示验证码，照着输入时中间有空格，收成几段再拼起来
+            .arg(Arg::new("code").num_args(0..).action(ArgAction::Append))
+            .arg(Arg::new("watch").long("watch").action(ArgAction::SetTrue))
+    };
 
     ClapCommand::new("ftai")
         .disable_help_flag(true)
@@ -574,8 +592,14 @@ fn build_clap() -> ClapCommand {
         .disable_version_flag(true)
         .subcommand_required(true)
         .subcommand(
-            ClapCommand::new("setup")
-                .arg(Arg::new("join").long("join").num_args(1).value_name("code")),
+            ClapCommand::new("setup").arg(
+                // 添加码是随机的 base64url，可能以 `-` 开头，不能当成下一个选项
+                Arg::new("join")
+                    .long("join")
+                    .num_args(1)
+                    .value_name("code")
+                    .allow_hyphen_values(true),
+            ),
         )
         .subcommand(ClapCommand::new("status").visible_alias("st"))
         .subcommand(ClapCommand::new("doctor"))
@@ -635,6 +659,7 @@ fn build_clap() -> ClapCommand {
             ClapCommand::new("models")
                 .arg(Arg::new("json").long("json").action(ArgAction::SetTrue)),
         )
+        .subcommand(pair())
         .subcommand(
             ClapCommand::new("remote")
                 .visible_alias("rc")
@@ -655,7 +680,7 @@ fn build_clap() -> ClapCommand {
                 )
                 .subcommand(ClapCommand::new("off").arg(yes_arg()))
                 .subcommand(ClapCommand::new("status"))
-                .subcommand(ClapCommand::new("pair"))
+                .subcommand(pair())
                 .subcommand(ClapCommand::new("devices").visible_alias("ls"))
                 .subcommand(
                     ClapCommand::new("revoke")
@@ -786,7 +811,7 @@ fn dispatch(
                 yes: m.get_flag("yes"),
             })),
             Some(("status", _)) => Ok(Command::Remote(RemoteCommand::Status)),
-            Some(("pair", _)) => Ok(Command::Remote(RemoteCommand::Pair)),
+            Some(("pair", m)) => pair_args(m, lang_override, ("remote", Some("pair"))),
             Some(("devices", _)) => Ok(Command::Remote(RemoteCommand::Devices)),
             Some(("revoke", m)) => Ok(Command::Remote(RemoteCommand::Revoke {
                 id: m.get_one::<String>("id").cloned(),
@@ -797,6 +822,7 @@ fn dispatch(
             )))),
             _ => unreachable!(),
         },
+        "pair" => pair_args(sub, lang_override, ("pair", None)),
         "login" => Ok(Command::Login),
         "logout" => Ok(Command::Logout {
             yes: sub.get_flag("yes"),
@@ -862,6 +888,34 @@ fn dispatch(
         }
         _ => unreachable!(),
     }
+}
+
+/// `pair` 的参数。验证码不是 6 位数字时当场报错：交上去就是答错，那台设备的配对会随之结束，还计入输错次数。
+fn pair_args(
+    matches: &clap::ArgMatches,
+    lang_override: Option<Lang>,
+    help_topic: (&'static str, Option<&'static str>),
+) -> Result<Command, ParseFailure> {
+    let words: Vec<&str> = matches
+        .get_many::<String>("code")
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .collect();
+    let code = if words.is_empty() {
+        None
+    } else {
+        let given = words.join(" ");
+        Some(pairing_code(&given).ok_or(ParseFailure {
+            lang_override,
+            kind: FailureKind::BadPairingCode(given),
+            help_topic: Some(help_topic),
+        })?)
+    };
+    Ok(Command::Pair(PairArgs {
+        code,
+        watch: matches.get_flag("watch"),
+    }))
 }
 
 /// 将 `clap::Error` 翻译为双语友好的 [`ParseFailure`]（保留拼写建议与可选值）。

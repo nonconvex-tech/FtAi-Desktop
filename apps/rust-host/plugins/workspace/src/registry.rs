@@ -16,6 +16,7 @@ use ftai_storage::{Domain, DomainSpec, storages_dir};
 use parking_lot::Mutex;
 use serde_json::json;
 
+use crate::dirs::{expand_home, home_dir};
 use crate::types::{
     PendingMutation, ReadState, RegistrySnapshot, SessionActivityRequest, WorkspaceChanged,
     WorkspaceDomainState, WorkspaceRecord, WorkspaceSessionActivity, WorkspaceSessionStop,
@@ -339,7 +340,7 @@ impl WorkspaceRegistry {
         self.ctx.emit::<WorkspaceChanged>(()).await;
     }
 
-    /// 为一个已存在的目录登记工作区，或取回已登记的同一目录（按真实路径）。新登记的排到最前。`title` 只在新建时用（数据导入带上
+    /// 为一个已存在的目录登记工作区，或取回已登记的同一目录（按真实路径，开头的 `~` 是这台机器的主目录）。新登记的排到最前。`title` 只在新建时用（数据导入带上
     /// 旧项目名，同 0.12 的 `create(path, title)`），不给时取目录名。返回工作区与这次是否新建。
     pub async fn create(
         &self,
@@ -353,7 +354,9 @@ impl WorkspaceRegistry {
                 json!({ "path": path }),
             )
         };
-        let canonical = realpath_normalize(path).map_err(|error| invalid(error.to_string()))?;
+        let expanded = expand_home(path, home_dir().as_deref());
+        let canonical = realpath_normalize(&expanded.to_string_lossy())
+            .map_err(|error| invalid(error.to_string()))?;
         if !Path::new(&canonical).is_dir() {
             return Err(invalid(format!(
                 "cannot create a workspace at '{canonical}': path is not a directory"

@@ -523,7 +523,7 @@ export const PORTING_TABLE: readonly PortingEntry[] = [
   { legacy: 'workspace/session-stop', status: 'same', sdk: 'workspace/session-stop', note: '写法同 0.12：`({ sessionId })`，监听者同时跑，失败或超时（30 秒）只记日志，不撤销归档' },
   { legacy: 'ctx.subprocess', status: 'changed', sdk: 'ctx.subprocess', todo: false, note: '`spawn`、`resolveExecutable`、`terminalEnvironment` 形状与语义同 0.12：环境清洗、进程组的宽限终止（POSIX；Windows 见 `spawn` 一行的 `taskkill`）、`waitForExit`、`collected`，进程随调用方的作用域撤销被杀掉。不是权限边界，不经沙箱与审批。没有 `spawnTerminal`，见下一行' },
   { legacy: 'ctx.subprocess.spawnTerminal', status: 'pending', note: '尚未提供：插件进程没有 node-pty（原生模块要按 Electron 的 ABI 编译、随应用分发），PTY 现在只在宿主的终端插件里；普通子进程用 `ctx.subprocess.spawn`' },
-  { legacy: 'ctx.subprocess.spawn', status: 'changed', sdk: 'ctx.subprocess', todo: false, note: '同 0.12，差别：`stdio.control` 报错（子进程那头的 `openInheritedControlChannel` 也不提供，只有脚本运行时用它）；`stdout: \'inherit\'` 接到插件进程的 stderr（stdout 是协议）；环境还去掉 `FTAI_*` 与 `ELECTRON_RUN_AS_NODE`；只有进程组（Windows 是 `taskkill /T`），没有 0.12 的 systemd scope 与 Job 对象，逃出进程组的后代收不到' },
+  { legacy: 'ctx.subprocess.spawn', status: 'changed', sdk: 'ctx.subprocess', todo: false, note: '同 0.12，差别：`stdio.control` 报错（子进程那头的 `openInheritedControlChannel` 也不提供，只有脚本运行时用它）；`stdout: \'inherit\'` 接到插件进程的 stderr（日志）；环境还去掉 `FTAI_*`；只有进程组（Windows 是 `taskkill /T`），没有 0.12 的 systemd scope 与 Job 对象，逃出进程组的后代收不到' },
   { legacy: 'ctx.sandboxPolicy', status: 'changed', sdk: 'ctx.sandboxPolicy', note: `${SANDBOX_POLICY}。dsh 0.2.2-rc.1 起的 \`additionalWritableRoots\` 不提供` },
   { legacy: 'ctx.sandboxPolicy.resolve', status: 'changed', sdk: 'ctx.sandboxPolicy', awaited: 'call', note: SANDBOX_POLICY },
   { legacy: 'ctx.sandboxPolicy.overrideOf', status: 'changed', sdk: 'ctx.sandboxPolicy', awaited: 'call', note: '返回 Promise，加 `await`；参数是会话 id' },

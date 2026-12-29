@@ -313,8 +313,8 @@ fn choices(
     let first = selected.saturating_sub(ROOM - 1);
     let shown = choices.len().saturating_sub(first).min(ROOM);
     // 设备列表：编号是移除时认的，整个留在看得见的范围里；名字只用剩下的宽度（箭头与名字后的空隙各 2 列），过长的截断
-    let name_column = match prompt {
-        Prompt::Device { devices } => {
+    let name_column = match prompt.devices() {
+        Some(devices) => {
             let id_column = devices
                 .iter()
                 .map(|device| columns(&device.id))
@@ -328,10 +328,10 @@ fn choices(
                 .unwrap_or_default()
                 .min(room)
         }
-        _ => 0,
+        None => 0,
     };
     // 滚动时上下的「还有几台」各占一行，没有更多时留空，列表不随滚动上下跳
-    let scrolls = matches!(prompt, Prompt::Device { .. }) && choices.len() > ROOM;
+    let scrolls = prompt.devices().is_some() && choices.len() > ROOM;
     let more = |count: usize, up: bool| match count {
         0 => Line::default(),
         count => Line::styled(text.more_devices(count, up), palette.tone(Tone::Dim)),
@@ -346,8 +346,8 @@ fn choices(
         } else {
             ("  ", Style::new())
         };
-        match prompt {
-            Prompt::Device { devices } => {
+        match prompt.devices() {
+            Some(devices) => {
                 let name = truncate(choice, name_column);
                 lines.push(Line::from(vec![
                     Span::styled(format!("{mark}{name}"), style),
@@ -355,7 +355,7 @@ fn choices(
                     Span::styled(devices[index].id.clone(), palette.tone(Tone::Dim)),
                 ]));
             }
-            _ => {
+            None => {
                 for (row, line) in para(choice, style, width.saturating_sub(2), 0)
                     .into_iter()
                     .enumerate()

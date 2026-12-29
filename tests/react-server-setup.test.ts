@@ -71,6 +71,37 @@ it('the command carries the join code; the server is confirmed in the browser, t
   expect(f.setup.store.getState()).toMatchObject({ phase: 'done', sharedKey: 'stored' })
 })
 
+it('a server that already has ftai gets the setup command with the same join code, and the choice survives a new round', async () => {
+  const f = fixture()
+  await f.settle()
+  f.setup.setMode('installed')
+  expect(f.setup.store.getState()).toMatchObject({ phase: 'command', mode: 'installed', command: 'ftai setup --join=CODE1' })
+  // 换的只是命令的写法：不重新要添加码，这一轮照旧往下走
+  expect(f.service.startJoin).toHaveBeenCalledTimes(1)
+  f.setup.setMode('install')
+  expect(f.setup.store.getState().command).toBe('curl -fsSL https://ftai.chat/desktop/install.sh | sh -s -- --join CODE1')
+
+  f.setup.setMode('installed')
+  f.joins[0]!.push({ type: 'expired' })
+  f.setup.restart()
+  await f.settle()
+  expect(f.setup.store.getState()).toMatchObject({ phase: 'command', mode: 'installed', command: 'ftai setup --join=CODE2' })
+  // 服务器已经运行了命令之后不再改写
+  f.joins[1]!.push(pending)
+  f.setup.setMode('install')
+  expect(f.setup.store.getState()).toMatchObject({ phase: 'verify', mode: 'installed' })
+})
+
+it('the version listed for the server goes along when it is added', async () => {
+  const f = fixture()
+  await f.settle()
+  f.joins[0]!.push(pending)
+  f.service.available.mockResolvedValue([{ serverId: 'srv', name: 'build-01', os: 'linux', arch: 'x86_64', appVersion: '0.16.10', online: true, lastOnlineAt: null, current: false }])
+  f.joins[0]!.push({ type: 'online', serverId: 'srv' })
+  await f.settle()
+  expect(f.service.add).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ serverId: 'srv', appVersion: '0.16.10' }), expect.anything())
+})
+
 it('the key is shared only when this computer has one and the user left sharing on', async () => {
   for (const [canShareKey, shareKey, expected] of [[true, false, false], [false, true, false], [true, true, true]] as const) {
     const f = fixture({ canShareKey })

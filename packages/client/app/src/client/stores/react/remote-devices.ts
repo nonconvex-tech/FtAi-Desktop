@@ -17,6 +17,8 @@ export interface RemoteDevicesServices {
   onJoinEvent(joinId: string, handler: (event: RemoteJoinEvent) => void, signal: AbortSignal): Promise<void>
   remove(serverId: string): Promise<void>
   retry(serverId: string): void
+  /** 用户确认了这台设备的身份，接着连。 */
+  verify(serverId: string): Promise<void>
   /** 停在这个错误码上的设备都重连（它对应的条件解除了）。 */
   resume(code: string): void
   /** 这个账号能不能用远程控制（管理端的远程开关）；不能用时全部断开、不再列出。 */
@@ -63,20 +65,21 @@ export function createRemoteDevices(service: RemoteDevicesServices) {
       const added = new Set(store.getState().devices.map(device => device.serverId))
       return (await service.available()).filter(device => !device.current && !added.has(device.serverId))
     },
-    add(device: RemoteDevice) { return service.add({ serverId: device.serverId, name: device.name, os: device.os }) },
+    add(device: RemoteDevice) { return service.add({ serverId: device.serverId, name: device.name, os: device.os, appVersion: device.appVersion }) },
     startJoin() { return service.startJoin() },
     onJoinEvent(joinId: string, handler: (event: RemoteJoinEvent) => void, signal: AbortSignal) { return service.onJoinEvent(joinId, handler, signal) },
     /**
-     * 把刚用添加码接进来的那台加进来（加过的带着这次添加重连）。名字与系统取设备列表里的；一时取不到时用它自报的机器名，
+     * 把刚用添加码接进来的那台加进来（加过的带着这次添加重连）。名字、系统与版本取设备列表里的；一时取不到时用它自报的机器名，
      * 系统按 Linux（添加码只给 Linux 服务器用）。
      */
     async addJoined(serverId: string, name: string, join: DeviceJoin) {
       const listed = await service.available().then(devices => devices.find(device => device.serverId === serverId)).catch(() => undefined)
-      await service.add({ serverId, name: listed?.name || name, os: listed?.os || 'linux' }, join)
+      await service.add({ serverId, name: listed?.name || name, os: listed?.os || 'linux', appVersion: listed?.appVersion }, join)
     },
     remove(serverId: string) { return service.remove(serverId) },
     deleteServer(serverId: string) { return service.deleteServer(serverId) },
     retry(serverId: string) { service.retry(serverId) },
+    verify(serverId: string) { return service.verify(serverId) },
     reload() { if (!lifetime.disposed) service.reload() },
     /** 这台电脑登录了：因为没登录停下的设备重连。 */
     signedIn() { if (!lifetime.disposed) service.resume('signed-out') },

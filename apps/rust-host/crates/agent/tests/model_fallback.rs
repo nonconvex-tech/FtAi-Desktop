@@ -360,6 +360,7 @@ async fn queued_desktop_input_cannot_be_joined_by_plugins_or_a_different_account
         first_party: false,
         app: None,
         capabilities: ftai_ext::Capabilities::ALL,
+        process: 1,
     };
     let plugin = app.context().get(ftai_ext::TURN_API).unwrap();
     let spoofed = ftai_ext::UserMessage {

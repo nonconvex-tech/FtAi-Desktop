@@ -7,7 +7,7 @@
 - `apps/rust-host/crates/framework` 借用 Cordis 的作用域、撤销时释放 effect、等待服务与依赖、有序事件和瀑布等概念，按需实现。Agent 行为扩展点查[宿主服务](../../docs/plugins/reference/host-services.md)。
 - 在 `apps/rust-host/crates/host/src/lib.rs` 核对核心插件注册 `register_plugins`、配置 `composition` 和随应用分发的 TS 清单。每行包含插件两半。移除纯 TS 或无后端的插件时删掉清单行。若绑定 `core`，还要移除对应注册和配置，否则后台仍会运行。
 - `packages/plugins/<id>/` 的包名为 `@ftai/plugin-<id>`。插件与模板的宿主侧在 `src/`，界面侧在 `src/client/`（若有）。公告、终端、远程控制等以核心插件为后端，TS 包只有界面。`packages/client/*` 也只有界面。
-- 所有 TS 插件的宿主侧在同一个进程内运行。服务经 `inject` 协作。注册必须绑定作用域，TS 用 `ctx.effect()`、`ctx.on()` 等，Rust 用 `Context` 的 `effect`、`spawn`、`provide`、`hold`、`remote.call`、`remote.stream`，不自行持有撤销函数。
+- 一方 TS 插件的宿主侧在一个进程内运行，用户装的插件在另一个（见[架构](../../docs/architecture.md#ts-插件进程)）。同一进程内的服务经 `inject` 协作，两边都要用的服务放在宿主。注册必须绑定作用域，TS 用 `ctx.effect()`、`ctx.on()` 等，Rust 用 `Context` 的 `effect`、`spawn`、`provide`、`hold`、`remote.call`、`remote.stream`，不自行持有撤销函数。
 
 ## remote 接口
 

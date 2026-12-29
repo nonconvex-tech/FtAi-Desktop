@@ -46,6 +46,7 @@ const REMOTE_CLIENTS = `${RENDERER}services/rust/rust-client\\.ts$`;
 const MAIN_SYSTEM_PROCESS_IO = [
   `${ELECTRON}main/host/`, // 拉起并连接宿主
   `${ELECTRON}main/updater/`, // 安装更新
+  `${ELECTRON}main/lifeline/feedback\\.ts$`, // 引擎与登录都不可用时提交反馈
   `${ELECTRON}main/network-cost-manager\\.ts$`, // 读取系统网络计费状态
   `${ELECTRON}main/ipc/launcher\\.ipc\\.ts$`, // 用外部应用打开
   `${ELECTRON}main/browser/`, // 内置浏览器的本地服务探测与 Chrome 扩展宿主

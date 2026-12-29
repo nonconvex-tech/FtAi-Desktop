@@ -89,22 +89,32 @@ export function MainWindowTitlebar({ shell, children, style }: { shell: ReactShe
       if (event.detail !== 2 || !dragEvent(event)) return
       event.stopPropagation()
       if (previous?.x === event.clientX && previous.y === event.clientY) shell.windowChrome.toggleMaximize()
-    }}>{children}</header>
+    }}>{children}<CornerEntry /></header>
 }
 
 /**
- * 没有主界面顶栏的整页（判断登录态、登录流程、运行失败）。窗口里只有这一页，整页都能拖窗：
- * 页面里的控件、滚动列表与要能选中的文字各自退出拖窗，顶部留一条窄标题栏的高度放可选的返回。
+ * 没有主界面顶栏的整页（判断登录态、登录流程、运行失败）。只有顶部这条窄标题栏能拖窗，左边放可选的返回，右边放可选的入口
+ * （让开非 macOS 的窗口控制）。
  */
-export function WindowPage({ back, children, ...props }: ComponentPropsWithoutRef<'main'> & { back?: () => void }) {
+export function WindowPage({ back, action, children, ...props }: ComponentPropsWithoutRef<'main'> & { back?: () => void; action?: ReactNode }) {
   const { t } = useCoreMessages()
-  return <main {...props} className="window-drag-region flex h-screen flex-col bg-background text-foreground">
-    <header className="relative z-20 shrink-0" style={{ height: WINDOW_TITLEBAR_HEIGHT }}>
+  return <main {...props} className="flex h-screen select-none flex-col bg-background text-foreground">
+    <header className="window-drag-region relative z-20 shrink-0" style={{ height: WINDOW_TITLEBAR_HEIGHT }}>
       {back && <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon-xs" className="window-no-drag absolute" style={{ left: WINDOW_TITLEBAR_BUTTON_LEFT, top: WINDOW_TITLEBAR_BUTTON_TOP }} aria-label={t('common.back')} onClick={back}><IconArrowLeft /></Button></TooltipTrigger><TooltipContent side="bottom">{t('common.back')}</TooltipContent></Tooltip>}
+      <CornerEntry>{action}</CornerEntry>
       {!isMac && <WindowControlsInset />}
     </header>
     {children}
   </main>
+}
+
+/**
+ * 顶部右上角「更新与反馈」的位置，让开非 macOS 的窗口控制。没有内容时也留着：主进程的生命线页盖上来时，它的入口就在同一处，而下面
+ * 页面的拖窗区照样算数（见 apps/electron/main/lifeline/lifeline.ts），这一块不退出拖窗，那个入口就点不了。竖直方向与窗口按钮对齐：
+ * macOS 是红绿灯，其余平台是自绘的那一排。
+ */
+function CornerEntry({ children }: { children?: ReactNode }) {
+  return <div className={`window-no-drag pointer-events-none absolute ${isMac ? 'top-2' : 'top-[calc((var(--window-controls-height)-1.5rem)/2)]'} right-[calc(var(--window-controls-width)+8px)] flex h-6 w-38 justify-end *:pointer-events-auto`}>{children}</div>
 }
 
 /** 为窗口控制让位：非 macOS 的窗口控制是门户到 body 的浮层，no-drag 只能在拖窗区域的后代里挖洞，兄弟浮层穿不透命中测试。 */
@@ -148,7 +158,9 @@ export function WindowMenuBar({ application, shell, features, children }: { appl
     ] },
   ]
   // 功能的应用菜单命令与原生 Windows 菜单一样放进帮助菜单；「关于」随账号服务提供。
-  if (help.length || personal) groups.push({ key: 'help', items: [
+  const { lifeline } = application
+  if (help.length || personal || lifeline) groups.push({ key: 'help', items: [
+    ...(lifeline ? [{ key: 'checkForUpdates', run: lifeline.checkForUpdates }, { key: 'exportDiagnostics', run: lifeline.exportDiagnostics }] : []),
     ...help.map(command => ({ key: command.key, label: command.label(), run: () => { keybindings.run(command.key) } })),
     ...(personal ? ['separator' as const, { key: 'about', run: () => { void personal.openAbout() } }] : []),
   ] })
@@ -156,6 +168,7 @@ export function WindowMenuBar({ application, shell, features, children }: { appl
     {children}<div className="window-no-drag flex min-w-0 items-center">{groups.map(group => <DropdownMenu key={group.key}><DropdownMenuTrigger asChild><button type="button" className="window-no-drag rounded-md px-2.5 py-1 text-base text-foreground hover:bg-fill data-[state=open]:bg-fill">{t(`appMenu.${group.key}`)}</button></DropdownMenuTrigger>
       <DropdownMenuContent align="start" side="bottom" sideOffset={4}>{group.items.map((item, index) => item === 'separator' ? <DropdownMenuSeparator key={index} />
         : <DropdownMenuItem key={item.key} onSelect={item.run}>{item.label ?? t(`appMenu.${item.key}`)}{item.shortcut && <DropdownMenuShortcut>{formatShortcut(item.shortcut)}</DropdownMenuShortcut>}</DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu>)}</div>
+    <CornerEntry />
     <WindowControlsInset />
   </div>
 }

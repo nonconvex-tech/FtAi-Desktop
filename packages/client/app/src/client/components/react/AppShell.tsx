@@ -1,6 +1,8 @@
 import { ActivityConsent } from './ActivityConsent'
 import { SettingsBreadcrumbs } from './settings/SettingsBreadcrumbs'
 import { ImportBanner } from './settings/ImportSettings'
+import { SafeModeBanner } from './SafeModeBanner'
+import { CredentialStoreNotice } from './CredentialStoreNotice'
 import { FtshareMigrationBanner } from './FtshareMigrationBanner'
 import { AccountMenu, AccountDialogs } from './settings/AccountMenu'
 import { InternalUserMark } from './settings/AccountSettings'
@@ -13,7 +15,8 @@ import { createPortal } from 'react-dom'
 import { useStore } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { IconArrowLeft, IconPinnedOff, IconSettings, IconSettingsFilled } from '@tabler/icons-react'
-import type { FeatureIcon } from '@ftai/plugin-sdk/features'
+import type { FeatureIcon, FeatureRailBadge } from '@ftai/plugin-sdk/features'
+import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { featureKey } from '@/lib/feature-ids'
 import type { ReactApplication } from '@/stores/react/application'
@@ -22,6 +25,7 @@ import { coreSettingsAvailable, computerUseListed } from '@/stores/react/setting
 import { hasUnavailableActiveTask } from '@/stores/react/automations'
 import type { ReactShell } from '@/stores/react/shell'
 import { FeatureSlot } from './FeatureSlot'
+import { SlotErrorBoundary } from './SlotErrorBoundary'
 import { NoticeToast } from './NoticeToast'
 import { FeatureTipLayer } from './feature-tips/FeatureTipLayer'
 import { settingsDetailPages, settingsPages } from './settings/settings-pages'
@@ -30,6 +34,7 @@ import { Toolbar, ToolbarContent, ToolbarPath } from './ui/Toolbar'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/Tooltip'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from './ui/ContextMenu'
 import { isMac } from '@/lib/platform-info'
+import { cn } from '@/lib/utils'
 import { isHomeShown, isShowing } from '@/lib/shell-place'
 import { useShellLayout } from '@/composables/react/useShellLayout'
 import { Sidebar } from './sidebar/Sidebar'
@@ -41,6 +46,7 @@ import { ChatWorkspace, HostedChatActions, useWorkspaceView, WorkspaceViewHost, 
 import { WindowPage, MainWindowTitlebar, WindowNavigation, WindowMenuBar, WindowControls, NewChatButton, windowTitlebarGeometry, NON_MACOS_MENU_HEIGHT } from './layout/WindowTitlebar'
 import { SidebarResizer } from './layout/SidebarResizer'
 import { RailMoreMenu, hasMoreViews, moreViews, pinnedViews } from './layout/RailMoreMenu'
+import { Button } from './ui/Button'
 import { IconButton } from './ui/IconButton'
 import { SidebarHeader } from './sidebar/SidebarHeader'
 import { SidebarRow } from './sidebar/SidebarRow'
@@ -63,30 +69,30 @@ function useOptionalStore<T>(store: { subscribe(listener: () => void): () => voi
 /**
  * 统一侧栏顶部的一级导航行（与「新对话」同构竖排）。
  * 给了 `onUnpin` 的是用户从「更多」固定过来的功能页：右键给「从侧边栏移除」；
- * 有 `badge` 时在行尾显示克制红点并在悬停提示里说明原因。
+ * 有 `badge` 时在行尾显示克制圆点（未读等提醒是蓝点，要处理的问题是红点）并在悬停提示里说明原因。
  */
-function SidebarNavRow({ label, active, internal, badge, tipAnchor, onClick, onUnpin, children }: { label: string; active: boolean; internal?: boolean; badge?: string; tipAnchor?: string; onClick(): void; onUnpin?(): void; children: ReactNode }) {
+function SidebarNavRow({ label, active, internal, badge, tipAnchor, onClick, onUnpin, children }: { label: string; active: boolean; internal?: boolean; badge?: FeatureRailBadge | null; tipAnchor?: string; onClick(): void; onUnpin?(): void; children: ReactNode }) {
   const { t } = useCoreMessages()
-  const ariaLabel = badge ? `${label} (${badge})` : undefined
+  const ariaLabel = badge ? `${label} (${badge.label})` : undefined
+  const tone = badge?.tone ?? 'info'
   const button = (
     <SidebarRow
       active={active}
       aria-label={ariaLabel}
       data-feature-tip={tipAnchor}
-      className="window-no-drag"
       onClick={onClick}
     >
       {children}
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {internal && <InternalUserMark />}
-      {badge && <StatusDot tone="danger" />}
+      {badge && <StatusDot tone={tone} />}
     </SidebarRow>
   )
   const trigger = onUnpin ? <ContextMenuTrigger asChild>{button}</ContextMenuTrigger> : button
   const wrapped = badge ? (
     <Tooltip>
       <TooltipTrigger asChild>{trigger}</TooltipTrigger>
-      <TooltipContent side="right"><span className="text-xs text-destructive">{badge}</span></TooltipContent>
+      <TooltipContent side="right"><span className={cn('text-xs', tone === 'danger' && 'text-destructive')}>{badge.label}</span></TooltipContent>
     </Tooltip>
   ) : trigger
   if (!onUnpin) return wrapped
@@ -112,13 +118,24 @@ function SidebarFooterAction({ label, active, onClick, children }: { label: stri
  * 一级入口：插件 20、自动化 30，功能取 `view.rail.order`（「新对话」固定在最前，不参与 order 排序）。
  * tipAnchor 是新功能引导指向它时用的名字（`rail:<入口>`，功能入口是 `rail:feature:<功能 id>`），见 feature-tips/tips.ts。
  */
-interface NavItem { key: string; tipAnchor: string; order: number; label: string; icon: FeatureIcon; activeIcon: FeatureIcon; active: boolean; internal?: boolean; badge?: string; open(): void; unpin?(): void }
+interface NavItem { key: string; tipAnchor: string; order: number; label: string; icon: FeatureIcon; activeIcon: FeatureIcon; active: boolean; internal?: boolean; badge?: FeatureRailBadge | null; open(): void; unpin?(): void }
 
-export function RuntimeFailure() {
+/** 界面自己出错、画不下去时的整页。Windows 上没有系统菜单与系统标题栏，窗口按钮、更新与反馈都要在这里给；后者在主进程的那一页，不依赖出错的界面。 */
+export function RuntimeFailure({ shell }: { shell: ReactShell }) {
   const { t } = useCoreMessages()
-  return <WindowPage data-ftai-renderer="react" data-runtime-phase="failed">
-    <div className="flex min-h-0 flex-1 items-center justify-center p-6"><div role="alert" className="window-no-drag flex max-w-lg select-text flex-col gap-2 text-center"><p className="text-sm font-medium">{t('shell.startupFailed')}</p><p className="text-xs text-muted-foreground">{t('shell.startupFailedDescription')}</p></div></div>
-  </WindowPage>
+  const { lifeline } = useApplication()
+  return <>
+    {!isMac && <WindowControls shell={shell} />}
+    <WindowPage data-ftai-renderer="react" data-runtime-phase="failed">
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-5 p-6">
+        <div role="alert" className="flex max-w-lg select-text flex-col gap-2 text-center"><p className="text-sm font-medium">{t('shell.startupFailed')}</p><p className="text-xs text-muted-foreground">{t('shell.startupFailedDescription')}</p></div>
+        {lifeline && <div className="flex flex-wrap justify-center gap-2">
+          <Button onClick={lifeline.reloadPage}>{t('shell.reload')}</Button>
+          <Button variant="outline" onClick={lifeline.checkForUpdates}>{t('onboarding.support')}</Button>
+        </div>}
+      </div>
+    </WindowPage>
+  </>
 }
 
 // 切离首页时主对话区保留在 DOM 中但跳过样式/排版/绘制，切回时免去冷重建与滚动复位。
@@ -181,7 +198,7 @@ export function AppShell({ application, features, shell }: { application: ReactA
   // 非 macOS 的窗口控制覆盖所有页面：门户到 body，账号页隐藏外壳时也在右上角。
   const windowControls = !isMac && createPortal(<WindowControls shell={shell} />, document.body)
   // hook 都要在这次提前返回之前调用：运行失败时少调一个，React 会直接抛错、画不出失败页。
-  if (failed) return <>{windowControls}<RuntimeFailure /></>
+  if (failed) return <RuntimeFailure shell={shell} />
   const views = registrations.filter(registration => registration.feature.view?.rail && features.canOpen(registration)).sort((a, b) => a.feature.view!.rail!.order - b.feature.view!.rail!.order || a.feature.id.localeCompare(b.feature.id))
   const more = moreViews(features, pinned), moreActive = more.some(({ feature }) => showing(feature.id))
   const groups = settingsPages(features, messages, application), pages = [...groups.flatMap(group => group.items), ...settingsDetailPages(features)]
@@ -193,10 +210,10 @@ export function AppShell({ application, features, shell }: { application: ReactA
   const automationsActive = isShowing(place, { kind: 'automations' })
   const navItems: NavItem[] = [
     ...(application.capabilities ? [{ key: 'core:plugins', tipAnchor: 'rail:plugins', order: 20, label: t('sidebar.plugins'), icon: IconPuzzle, activeIcon: IconPuzzleFilled, active: isShowing(place, { kind: 'capabilities' }), open: () => shell.openCapabilities() }] : []),
-    ...(application.automations ? [{ key: 'core:automations', tipAnchor: 'rail:automations', order: 30, label: t('sidebar.automations'), icon: IconClock, activeIcon: IconClockFilled, active: automationsActive, badge: automationsModelUnavailable ? t('automations.railModelUnavailable') : undefined, open: () => { if (automationsActive) application.automations!.showSuggestions(); shell.openAutomations() } }] : []),
+    ...(application.automations ? [{ key: 'core:automations', tipAnchor: 'rail:automations', order: 30, label: t('sidebar.automations'), icon: IconClock, activeIcon: IconClockFilled, active: automationsActive, badge: automationsModelUnavailable ? { label: t('automations.railModelUnavailable'), tone: 'danger' as const } : null, open: () => { if (automationsActive) application.automations!.showSuggestions(); shell.openAutomations() } }] : []),
     ...views.map(({ serial, feature, owner }) => {
       const entry = feature.view!.rail!
-      return { key: `feature:${serial}`, tipAnchor: `rail:${featureKey(feature.id)}`, order: entry.order, label: entry.label(), icon: entry.icon, activeIcon: entry.activeIcon, active: showing(feature.id), internal: feature.view!.internal || availability.internalMark(owner), open: () => shell.openView(feature.id) }
+      return { key: `feature:${serial}`, tipAnchor: `rail:${featureKey(feature.id)}`, order: entry.order, label: entry.label(), icon: entry.icon, activeIcon: entry.activeIcon, active: showing(feature.id), internal: feature.view!.internal || availability.internalMark(owner), badge: entry.badge?.() ?? null, open: () => shell.openView(feature.id) }
     }),
   ].sort((a, b) => a.order - b.order)
   // 用户固定的功能页排在原有入口之后、「更多」之前，按固定的先后排列，不参与上面的 order 排序。
@@ -214,7 +231,7 @@ export function AppShell({ application, features, shell }: { application: ReactA
   const sidebarFooter = (
     <>
       <FeatureSlot host={features} kind="sidebarNotice" />
-      <div className="app-shell-sidebar-footer window-no-drag flex shrink-0 items-center gap-1 px-1 pt-1">
+      <div className="app-shell-sidebar-footer flex shrink-0 items-center gap-1 px-1 pt-1">
         {application.personalSettings ? <AccountMenu /> : <div className="flex-1" />}
         <div className="app-shell-sidebar-footer-actions flex shrink-0 items-center gap-0.5">
           <FeatureSlot host={features} kind="railFooter" />
@@ -268,7 +285,9 @@ export function AppShell({ application, features, shell }: { application: ReactA
               application={application}
               shell={shell}
               primaryNav={primaryNav}
-              contextPane={!settingsOpen && ContextPane ? <ContextPane /> : null}
+              // 独占侧栏的列表渲染出错时，会话列表也是隐藏的，不能只留空白：按整页给出说明与重试。
+              contextPane={!settingsOpen && ContextPane ? <ViewPart view={workspaceView} slot="viewContext" page={workspaceView.contextLayout === 'replace'}><ContextPane /></ViewPart> : null}
+              contextLayout={workspaceView.contextLayout}
               footer={sidebarFooter}
             />
           </div>
@@ -282,7 +301,7 @@ export function AppShell({ application, features, shell }: { application: ReactA
         {settingsOpen && <div className="flex min-h-0 flex-1 flex-col overflow-hidden overscroll-none px-(--settings-content-padding-inline) pt-7 pb-8 text-selectable" key={selectedPage.id + ":" + place.settings?.revision}>{selectedPage.content}</div>}
         {/* 设置只接管展示：工作区保活隐藏而不是 display:none，隐藏内容同时退出键盘导航。 */}
         <div {...(settingsOpen ? { inert: '' } : {})} className={`react-shell-workspace flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${settingsOpen ? KEEPALIVE_HIDDEN : ''}`}>
-          <ImportBanner/><FtshareMigrationBanner/><FeatureSlot host={features} kind="banner" />
+          <SafeModeBanner/><CredentialStoreNotice place="banner"/><ImportBanner/><FtshareMigrationBanner/><FeatureSlot host={features} kind="banner" />
           <PanelWorkspace hidden={settingsOpen}>{phase === 'starting' ? <p role="status" className="p-6 text-sm text-muted-foreground">{t('shell.starting')}</p> : <>
             {/* 主对话常驻挂载：切到定时任务、插件等一级视图时隐藏并跳过渲染，返回首页直接复用现有 DOM 与滚动状态。 */}
             <div
@@ -292,7 +311,7 @@ export function AppShell({ application, features, shell }: { application: ReactA
             >
               <ChatWorkspace active={workspaceView.key === 'chat'} />
             </div>
-            {workspaceView.key !== 'chat' && createElement(workspaceView.component, { key: workspaceView.key })}
+            {workspaceView.key !== 'chat' && <ViewPart key={workspaceView.key} view={workspaceView} slot="view" page>{createElement(workspaceView.component)}</ViewPart>}
           </>}</PanelWorkspace>
         </div>
         <McpAppLayer visible={!settingsOpen && authMain} />
@@ -310,11 +329,16 @@ export function AppShell({ application, features, shell }: { application: ReactA
   </WorkspaceViewHost></ShellProvider>
 }
 
+/** 视图里的一块：插件画的单独包一层，应用自己的照常交给整个应用的边界。 */
+function ViewPart({ view, slot, page, children }: { view: WorkspaceView; slot: string; page?: boolean; children: ReactNode }) {
+  return view.feature ? <SlotErrorBoundary feature={view.feature} slot={slot} page={page ?? false}>{children}</SlotErrorBoundary> : <>{children}</>
+}
+
 function WorkspaceToolbar({ view, settings, newChat }: { view: WorkspaceView; settings: { label: string; parent: { id: string; label: string } | undefined } | null; newChat: ReactNode }) {
   const toolbar = view.toolbar
   // 设置打开时顶栏只显示设置路径；新对话入口此时不显示。
   if (settings) return <Toolbar size={isMac ? 'window' : 'page'} divided={isMac}><ToolbarContent><SettingsBreadcrumbs label={settings.label} parent={settings.parent}/></ToolbarContent></Toolbar>
   // 纯展示标题保持拖窗（UI 规范「标题与标签的统一位置」），内部标记有悬浮说明，单独退出拖窗。
   return <SplitToolbar view={view}>{newChat}{toolbar && ('title' in toolbar ? <><ToolbarPath><span className="min-w-0 truncate font-medium text-foreground">{toolbar.title}</span>{toolbar.internal && <span className="window-no-drag inline-flex shrink-0"><InternalUserMark /></span>}</ToolbarPath>{view.sidePanel?.usage === 'session' && <HostedChatActions />}</>
-    : 'tabs' in toolbar ? <ToolbarPath>{createElement(toolbar.tabs)}</ToolbarPath> : createElement(toolbar.component))}</SplitToolbar>
+    : 'tabs' in toolbar ? <ToolbarPath><ViewPart key={view.key} view={view} slot="viewToolbar">{createElement(toolbar.tabs)}</ViewPart></ToolbarPath> : createElement(toolbar.component))}</SplitToolbar>
 }

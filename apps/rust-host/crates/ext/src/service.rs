@@ -38,6 +38,8 @@ pub struct Caller {
     pub app: Option<String>,
     /// 插件声明的能力（[`crate::Capabilities`]）：契约早于 2.3.0 的插件与不归属插件的调用是全部能力。
     pub capabilities: crate::Capabilities,
+    /// 发起调用的插件进程，每起一个换一个编号；宿主自己是 0。插件拿着的 agent 与会话按它记，进程没了只放开它自己拿着的。
+    pub process: u64,
 }
 
 impl Caller {
@@ -48,6 +50,7 @@ impl Caller {
             first_party: true,
             app: None,
             capabilities: crate::Capabilities::ALL,
+            process: 0,
         }
     }
 }
@@ -446,6 +449,7 @@ mod tests {
                 first_party,
                 app: None,
                 capabilities: crate::Capabilities::ALL,
+                process: 0,
             },
             register: &no_registration,
         }

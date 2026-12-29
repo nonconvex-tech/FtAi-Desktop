@@ -25,6 +25,7 @@ ftai-plugin-packs = { path = "../../plugins/packs" }
 # 设置页按插件统计缓存与数据：与「存储空间」同一套统计规则
 ftai-plugin-storage-usage = { path = "../../plugins/storage-usage" }
 ftai-plugin-packages = { path = "../plugin-packages" }
+ftai-process-guard = { path = "../process-guard" }
 ftai-profile = { path = "../profile" }
 ftai-remote = { path = "../remote" }
 futures.workspace = true

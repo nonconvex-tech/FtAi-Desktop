@@ -33,8 +33,37 @@ export type RemoteHostMethod = { name: string, stream: boolean, };
 
 /**
  * 被控端在 `initialize` 响应里附带的环境摘要（经端到端加密通道传给控制端，不经中转服务端明文暴露）。
+ *
+ * 新加的项一律 `default`：两端版本常常不同，旧版被控端不报。取值会增加的（沙箱、开机自启的状况）用字符串：枚举遇到不认识的
+ * 取值时整份都解析不出来，连版本与系统也丢了。
  */
-export type RemoteHostInfo = { appVersion: string, os: string, arch: string, localIp: string | null, unattended: boolean, };
+export type RemoteHostInfo = { appVersion: string, os: string, arch: string, localIp: string | null, unattended: boolean, 
+/**
+ * 主目录，控制端据此把路径缩写成 `~`。
+ */
+homeDir: string | null, 
+/**
+ * 不在项目里的新对话在哪个目录运行。
+ */
+defaultDir: string | null, 
+/**
+ * 命令沙箱的状况（只有 Linux 报）：`ready`、`missing`（没装 bubblewrap）、`unusable`（装了但系统不让用）。不是 `ready`
+ * 时对话里的命令都要逐条批准。
+ */
+commandSandbox: string | null, 
+/**
+ * 装好沙箱并让它生效的命令；`missing` 时才有。
+ */
+sandboxInstallCommand: string | null, 
+/**
+ * 开机自启的状况（只有命令行安装在 Linux 上的报）：`enabled`、`needsLinger`（设置过，但没人登录时不会起来）、`off`、
+ * `unsupported`（没有用户级 systemd）。
+ */
+autostart: string | null, 
+/**
+ * 让开机自启生效的命令；`needsLinger`、`off` 时才有。
+ */
+autostartFixCommand: string | null, };
 
 /**
  * `ftaiRemoteControl.connect` 的推送。

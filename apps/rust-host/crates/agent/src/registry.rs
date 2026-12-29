@@ -557,8 +557,8 @@ pub struct ToolRegistry {
     /// 发 `system-prompt/change` 用的上下文（Agent 核心的）：注册者撤销时通知也要发得出去，不能用注册者自己的作用域。
     notifier: OnceLock<Context>,
     guards: Mutex<Vec<Entry<Guard>>>,
-    /// 插件进程不在、注册的拦截点跟着撤销了（见 [`ToolRegistry::hold_hooks`]）。
-    held: Mutex<HeldHooks>,
+    /// 插件进程不在、注册的拦截点跟着撤销了：哪个进程 → 它的拦截点（见 [`ToolRegistry::hold_hooks`]）。
+    held: Mutex<HashMap<&'static str, HeldHooks>>,
     notice: OnceLock<ChangeNotice>,
 }
 
@@ -810,20 +810,29 @@ impl ToolRegistry {
             .collect()
     }
 
-    /// 插件进程不在了：它留下的拦截点到 [`ToolRegistry::release_hooks`] 之前都算数。可以累加（激活前又崩溃）。
-    pub fn hold_hooks(&self, hooks: HeldHooks) {
+    /// 插件进程 `holder` 不在了：它留下的拦截点到同一个 `holder` 的 [`ToolRegistry::release_hooks`] 之前都算数。可以累加（激活前
+    /// 又崩溃）。
+    pub fn hold_hooks(&self, holder: &'static str, hooks: HeldHooks) {
         let mut held = self.held.lock();
+        let held = held.entry(holder).or_default();
         held.dispatch |= hooks.dispatch;
         held.results |= hooks.results;
     }
 
-    /// 插件进程重新激活了：拦截点由它重新注册的为准。
-    pub fn release_hooks(&self) {
-        *self.held.lock() = HeldHooks::default();
+    /// 插件进程 `holder` 重新激活了：它的拦截点由重新注册的为准。别的进程留下的照旧算数。
+    pub fn release_hooks(&self, holder: &'static str) {
+        self.held.lock().remove(holder);
     }
 
+    /// 此刻不在的各个进程留下的拦截点，合在一起。
     pub(crate) fn held_hooks(&self) -> HeldHooks {
-        *self.held.lock()
+        self.held
+            .lock()
+            .values()
+            .fold(HeldHooks::default(), |all, held| HeldHooks {
+                dispatch: all.dispatch || held.dispatch,
+                results: all.results || held.results,
+            })
     }
 
     /// 按 agent 收起全局工具（多个限制取交集；agent 自己注册的工具不受影响）。

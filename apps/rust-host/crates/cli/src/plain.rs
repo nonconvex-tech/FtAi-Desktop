@@ -5,7 +5,7 @@ use std::io::Write;
 
 use tokio::sync::watch;
 
-use crate::flow::{Answer, Note, Prompt, Ui, UiEvent};
+use crate::flow::{Answer, Note, Prompt, Ui, UiEvent, pairing_code};
 use crate::input::{Hidden, Input};
 use crate::messages::Text;
 use crate::style::Tone;
@@ -25,9 +25,18 @@ pub struct Plain {
 
 impl Plain {
     pub fn new(text: Text, interruption: watch::Receiver<bool>) -> Plain {
+        Plain::with_input(text, Input::new(), interruption)
+    }
+
+    /// 只报告、不要输入的界面（[`Input::none`]）。
+    pub fn output_only(text: Text, interruption: watch::Receiver<bool>) -> Plain {
+        Plain::with_input(text, Input::none(), interruption)
+    }
+
+    fn with_input(text: Text, input: Input, interruption: watch::Receiver<bool>) -> Plain {
         Plain {
             text,
-            input: Input::new(),
+            input,
             interruption,
             prompt: None,
             asking: false,
@@ -50,7 +59,8 @@ impl Plain {
                 "{} [Y/n] ",
                 text.takeover_question(executable, version.as_deref())
             ),
-            // 列表与语言只在行内界面里问
+            Prompt::PairingDevice { devices } => text.pairing_device_prompt(devices),
+            // 移除设备的列表与语言只在行内界面里问
             Prompt::Language { .. } | Prompt::Device { .. } | Prompt::Revoke { .. } => {
                 return None;
             }
@@ -82,7 +92,14 @@ impl Plain {
     fn answer(&self, line: String) -> Option<Answer> {
         let choice = |yes: bool| Answer::Choice(if yes { 0 } else { 1 });
         match self.prompt.as_ref()? {
-            Prompt::Secret { .. } | Prompt::PairingCode { .. } => Some(Answer::Text(line)),
+            Prompt::Secret { .. } => Some(Answer::Text(line)),
+            Prompt::PairingCode { .. } => typed_code(&line).map(Answer::Text),
+            Prompt::PairingDevice { devices } => {
+                let number: usize = line.trim().parse().ok()?;
+                (1..=devices.len())
+                    .contains(&number)
+                    .then(|| Answer::Choice(number - 1))
+            }
             Prompt::Pairing { required } => yes_no(&line, *required).map(choice),
             Prompt::Autostart | Prompt::Takeover { .. } => yes_no(&line, true).map(choice),
             Prompt::Language { .. } | Prompt::Device { .. } | Prompt::Revoke { .. } => None,
@@ -92,7 +109,7 @@ impl Plain {
     /// 读到的一行在当前问题下交不得时的提醒（随后再问一遍）：验证码不是 6 位数字（空行是拒绝，照常交）。
     fn reminder(&self, line: &str) -> Option<String> {
         match self.prompt.as_ref()? {
-            Prompt::PairingCode { .. } if !pairing_code(line) => {
+            Prompt::PairingCode { .. } if typed_code(line).is_none() => {
                 Some(self.text.pairing_code_invalid())
             }
             _ => None,
@@ -100,10 +117,17 @@ impl Plain {
     }
 }
 
-/// 一行能不能作验证码交上去：6 位数字，或空着（拒绝）。半截的码交上去就是答错，这次配对随之结束。
-fn pairing_code(line: &str) -> bool {
-    let code = line.trim();
-    code.is_empty() || (code.len() == 6 && code.bytes().all(|byte| byte.is_ascii_digit()))
+/// 问验证码时读到的一行：6 位数字，或空串（空行，拒绝）；别的为 None，要再问，半截的码交上去就是答错，这次配对随之结束。
+/// 桌面端给 Linux 的是整条命令 `ftai pair <验证码>`，用户会把它粘到正在等验证码的 `ftai setup` 里，同样认得。
+fn typed_code(line: &str) -> Option<String> {
+    let line = line.trim();
+    if line.is_empty() {
+        return Some(String::new());
+    }
+    let code = ["ftai pair ", "ftai remote pair "]
+        .iter()
+        .find_map(|command| line.strip_prefix(command));
+    pairing_code(code.unwrap_or(line))
 }
 
 /// 是非题的回答：空行取默认，y、yes、是为是，n、no、否为否；认不出时为 None。
@@ -132,17 +156,31 @@ mod tests {
         assert_eq!(yes_no("ok", true), None);
     }
 
-    /// 验证码只收 6 位数字或空行（拒绝），前后的空白不算。
+    /// 验证码只收 6 位数字或空行（拒绝），空白不算；整条 `ftai pair <验证码>` 粘进来也认，光有命令不算拒绝。
     #[test]
     fn pairing_codes_are_checked() {
-        assert!(pairing_code(""));
-        assert!(pairing_code("  "));
-        assert!(pairing_code("123456"));
-        assert!(pairing_code(" 123456 "));
-        assert!(!pairing_code("12345"));
-        assert!(!pairing_code("1234567"));
-        assert!(!pairing_code("12a456"));
-        assert!(!pairing_code("１２３４５６"));
+        for rejected in ["", "  "] {
+            assert_eq!(typed_code(rejected).as_deref(), Some(""));
+        }
+        for code in [
+            "123456",
+            " 123456 ",
+            "123 456",
+            "ftai pair 123456",
+            "ftai remote pair 123 456",
+        ] {
+            assert_eq!(typed_code(code).as_deref(), Some("123456"), "{code}");
+        }
+        for invalid in [
+            "12345",
+            "1234567",
+            "12a456",
+            "１２３４５６",
+            "ftai pair",
+            "ftai pair 12345",
+        ] {
+            assert_eq!(typed_code(invalid), None, "{invalid}");
+        }
     }
 }
 
@@ -199,6 +237,10 @@ impl Ui for Plain {
             Note::PairingEnded => (text.pairing_ended(), false),
             Note::PairingAnswer(answer) => (text.pairing_answer(&answer), false),
             Note::PairWaiting => (text.pair_waiting(), false),
+            Note::PairingRequested(device) => (text.pairing_requested(&device), false),
+            Note::Authorized(device) => (text.authorized(&device), false),
+            Note::NoPairingRequest => (text.no_pairing_request(), true),
+            Note::PairingAmbiguous(count) => (text.pairing_ambiguous(count), true),
             Note::SetupPairWaiting => (format!("\n{}", text.setup_pair_waiting()), false),
             Note::JoinWaiting { device } => (format!("\n{}", text.join_waiting(&device)), false),
             Note::JoinFailed(status) => (text.join_failed(&status), true),
@@ -279,7 +321,12 @@ impl Ui for Plain {
             self.asking = false;
             // 粘贴 Key 时直接回车是跳过（同行内界面的 Esc）。不用 Ctrl-D：读到结尾后再也读不到输入，`ftai setup` 接下来的
             // 配对就没法输入验证码了；Windows 上它也不是结尾
-            if matches!(self.prompt, Some(Prompt::Secret { .. })) && line.trim().is_empty() {
+            // 选设备时直接回车是取消
+            if matches!(
+                self.prompt,
+                Some(Prompt::Secret { .. } | Prompt::PairingDevice { .. })
+            ) && line.trim().is_empty()
+            {
                 return UiEvent::Ended;
             }
             if let Some(reminder) = self.reminder(&line) {

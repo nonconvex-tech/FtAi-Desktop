@@ -5,7 +5,9 @@
 import type * as Sdk from '@ftai/plugin-sdk-internal/app'
 import type * as Self from './internal-api.ts'
 import { useCallback, useMemo } from 'react'
-import { useStore } from 'zustand'
+import { useStore, type StoreApi } from 'zustand'
+import { createStore } from 'zustand/vanilla'
+import type { ServerSetup, ServerSetupPhase } from '@/stores/react/server-setup'
 import { useApplication } from '@/composables/react/useApplication'
 import { useFeatureAvailability } from '@/composables/react/useFeatureAvailability'
 import { useShell } from '@/composables/react/useShell'
@@ -14,6 +16,7 @@ import { hasDesktopBridge } from '@/lib/ipc'
 import { dialogService } from '@/services/dialog.service'
 import { updaterService } from '@/services/updater.service'
 import { logger } from '@/lib/logger'
+import { registerUpdateCheck } from '@/lib/update-check-registry'
 import { trackingService } from '@/services/tracking.service'
 import { windowChromeService } from '@/services/window-chrome.service'
 import { artifactExportService } from '@/services/artifact-export.service'
@@ -40,6 +43,7 @@ export { RecordDialog } from '@/components/react/settings/RecordDialog'
 export { RecordList, RecordRow } from '@/components/react/settings/RecordList'
 export { resolveDateRange } from '@/lib/date-range'
 export { RowFrame } from '@/components/react/ui/RowFrame'
+export { CommandBox, DevicePairing } from '@/components/react/remote/DevicePairing'
 export { ServerSetupPanel } from '@/components/react/sidebar/AddServerDialog'
 export { ChromeExtensionSection as ChromeExtensionGroup } from '@/components/react/settings/BrowserExtensionSettings'
 export { openFullDiskAccessSettings } from '@/services/external-link.service'
@@ -47,6 +51,20 @@ export { AuxWindow, focusAuxWindow } from '@/components/react/ui/AuxWindow'
 export { IconButton } from '@/components/react/ui/IconButton'
 export { HostedChat as SessionChat } from '@/components/react/layout/workspace-view'
 export { SessionStatusMark } from '@/components/react/sidebar/SidebarParts'
+export { PluginMarkdown } from '@/components/react/chat/Markdown'
+export { UserMessageBubble } from '@/components/react/chat/UserMessageBubble'
+export {
+  TranscriptFlow,
+  TranscriptRow,
+  TranscriptRowDetails,
+  TranscriptRowHost,
+  TranscriptRowIcon,
+  TranscriptRowList,
+  TranscriptRowMeta,
+  TranscriptRowTitle,
+  TranscriptRowVerb,
+} from '@/components/react/chat/TranscriptRow'
+export { TranscriptCard, TranscriptCardLabel, TranscriptCardSection, TranscriptCode, TranscriptText } from '@/components/react/chat/TranscriptCard'
 export { SidebarHeader } from '@/components/react/sidebar/SidebarHeader'
 export { SidebarRow } from '@/components/react/sidebar/SidebarRow'
 export { SidebarSectionButton } from '@/components/react/sidebar/SidebarSectionTitle'
@@ -67,12 +85,8 @@ function ownerOfFeature(shell: ReturnType<typeof useShell>, featureId: string) {
   return shell.features.registry.store.getState().registrations.find(registration => registration.feature.id === featureId)?.owner
 }
 
-const NO_ACTIVE_SERVER_SETUP = {
-  getState: () => ({ active: null as unknown }),
-  getInitialState: () => ({ active: null as unknown }),
-  setState: () => {},
-  subscribe: () => () => {},
-}
+const NO_ACTIVE_SERVER_SETUP = createStore(() => ({ active: null as ServerSetup | null }))
+const NO_SERVER_SETUP_PHASE = createStore(() => ({ phase: 'done' as ServerSetupPhase }))
 
 export const useInternalFeatureMark: typeof Sdk.useInternalFeatureMark = featureId => {
   const shell = useShell(), availability = useFeatureAvailability()
@@ -95,10 +109,9 @@ export const chooseDirectory: typeof Sdk.chooseDirectory = title => dialogServic
 export const useServerSetupSession: typeof Sdk.useServerSetupSession = () => {
   const app = useApplication()
   const manager = app.serverSetup
-  const active = useStore(
-    manager?.store ?? NO_ACTIVE_SERVER_SETUP,
-    (state) => state.active !== null,
-  )
+  const setup = useStore(manager?.store ?? NO_ACTIVE_SERVER_SETUP, (state) => state.active)
+  // 接入完成的那一轮留着给面板显示结果，但已经不算进行中
+  const active = useStore<StoreApi<{ phase: ServerSetupPhase }>, boolean>(setup?.store ?? NO_SERVER_SETUP_PHASE, (state) => state.phase !== 'done')
   return useMemo(
     () => ({
       active,
@@ -130,6 +143,7 @@ export const appUpdater: typeof Sdk.appUpdater = hasDesktopBridge() ? {
   async isMeteredNetwork() { return (await updaterService.getNetworkCostStatus()).isMetered },
   getHostWorkStatus: () => updaterService.getHostWorkStatus(),
   getStealthStatus: () => updaterService.getStealthStatus(),
+  onMenuCheck: registerUpdateCheck,
   onDownloadProgress: handler => updaterService.onDownloadProgress(({ total, transferred }) => handler({ total, transferred })),
 } : null
 

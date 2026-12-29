@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::messages::Lang;
 
-/// 语言的覆盖：环境变量。不以 `FTAI_` 开头：那一族会被抄进开机自动运行的服务文件（autostart.rs），宿主也按它们比对构建。
+/// 语言的覆盖：环境变量。不以 `FTAI_` 开头：那一族会被抄进开机自动运行的服务文件（`ftai_linux_setup::autostart`），宿主也按它们比对构建。
 pub const LANG_VARIABLE: &str = "FTAICLI_LANG";
 
 fn file() -> Option<PathBuf> {

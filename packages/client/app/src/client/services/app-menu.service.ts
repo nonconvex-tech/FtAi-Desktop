@@ -47,6 +47,8 @@ export const appMenuService = {
             zoom_in: translate("appMenu.zoomIn"),
             zoom_out: translate("appMenu.zoomOut"),
             zoom_reset: translate("appMenu.actualSize"),
+            check_for_updates: translate("appMenu.checkForUpdates"),
+            export_diagnostics: translate("appMenu.exportDiagnostics"),
           },
         }),
       "未找到原生应用菜单，无法同步文案",

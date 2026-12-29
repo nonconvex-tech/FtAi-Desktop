@@ -2,6 +2,7 @@
 //! 数据目录可由环境变量指定，应用其余部分的位置、版本与构建开关来自本机的安装
 //! （[`install`]），见各项的说明。
 
+mod broker;
 #[cfg(not(windows))]
 mod credentials;
 mod daemon;
@@ -12,6 +13,7 @@ mod launch;
 mod lifecycle;
 mod log;
 mod runtime;
+mod safe_mode;
 mod server;
 mod shell_env;
 mod tier;
@@ -75,13 +77,15 @@ impl Paths {
 fn data_home() -> anyhow::Result<PathBuf> {
     match std::env::var_os("FTAI_HOST_HOME").filter(|home| !home.is_empty()) {
         Some(home) => Ok(PathBuf::from(home)),
-        None => {
-            let home = std::env::var_os("HOME")
-                .or_else(|| std::env::var_os("USERPROFILE"))
-                .ok_or_else(|| anyhow::anyhow!("cannot locate the home directory"))?;
-            Ok(PathBuf::from(home).join(".ftai").join("harness"))
-        }
+        None => default_data_home(),
     }
+}
+
+fn default_data_home() -> anyhow::Result<PathBuf> {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .ok_or_else(|| anyhow::anyhow!("cannot locate the home directory"))?;
+    Ok(PathBuf::from(home).join(".ftai").join("harness"))
 }
 
 /// 旧版与主进程共用的数据目录：启动时给出的 `FTAI_HOME`，没有时同主进程的默认值 `~/.ftai`。
@@ -124,14 +128,13 @@ fn agents_home() -> anyhow::Result<PathBuf> {
     }
 }
 
-/// 应用自己的行（包名）：迁移期共享的 Vue、React 与应用本身（提供挂载界面的 uiRenderer），只有界面一半，排在随应用分发的插件的
-/// 最前面。插件的界面一半只能引用这些行（`ftai.client.external`），插件门禁据此拒绝引用别的行的插件
-/// （`plugin_client_unavailable`）：组合撤掉一行（如删掉 client-vue）时，引用它的已装插件在执行界面之前就被拒绝、插件页
-/// 提示升级，不等加载时缺模块。门禁只认这里写明的一组，不从清单里的其他字段推断。
+/// 应用自己的行（包名）：共享的 React 与应用本身，随应用分发、由页面的启动壳直接加载，不在插件清单里，也没有开关。插件的界面一半
+/// 只能引用这些行（`ftai.client.external`），插件门禁据此拒绝引用别的行的插件（`plugin_client_unavailable`）：组合撤掉一行时，
+/// 引用它的已装插件在执行界面之前就被拒绝、插件页提示升级，不等加载时缺模块。同名的包不装。
 pub const APP_ROWS: &[&str] = &["@ftai/client-react", "@ftai/client-app"];
 
-/// 随应用分发的一方 TS 插件：插件运行时（`@ftai/plugin-runtime`）的依赖，装在它的 `node_modules/` 下，界面一半也由本宿主
-/// 组合进启动图（docs/architecture.md 第 4 步）。应用自己的行（[`APP_ROWS`]）也在这里，排在最前面。
+/// 随应用分发的一方 TS 插件：插件运行时（`@ftai/plugin-runtime`）的依赖，装在它的 `node_modules/` 下。界面一半的产物是应用的
+/// 静态文件（scripts/lib/ui-bundle.mjs），这里的清单决定启用哪些。
 pub struct Bundled {
     /// 包名。
     pub name: &'static str,
@@ -140,7 +143,7 @@ pub struct Bundled {
     /// 后端是核心插件的功能：绑在这一行上的核心插件（组合名）。非常驻的行随「功能」页的开关一起停用、启用，插件自己不用
     /// 处理开关；常驻行（[`Bundled::resident`]）只在远程停用时停用，开关由核心插件自己跟随（[`ftai_ext::switch`]）。
     pub core: &'static [&'static str],
-    /// 不能关的行：应用的两行、必达通道（更新、公告）与内置功能（自选、问题反馈、终端、对话来源）。「功能」页不列，宿主也拒绝关，
+    /// 不能关的行：必达通道（更新、公告）与内置功能（自选、问题反馈、终端、对话来源）。「功能」页不列，宿主也拒绝关，
     /// 停用记录里有它们也不算。
     pub always_on: bool,
     /// 受远程开关管控的行：服务端说不可用时整行停用，「功能」页不列。只给「FtAi 功能」里的
@@ -191,14 +194,7 @@ pub fn bundled_ts_plugins_with_extensions(
         "logDir": install.log_dir,
         "auditFile": paths.ftai_home.join("audit").join("guardian-approvals.jsonl"),
     });
-    // 应用的行：其余插件的界面一半都引用它们，所以排在启动图的最前面；包里没有显示信息，「功能」页不列，也不能关
-    let mut rows: Vec<Bundled> = APP_ROWS
-        .iter()
-        .map(|name| Bundled {
-            always_on: true,
-            ..Bundled::new(name, None, Value::Null)
-        })
-        .collect();
+    let mut rows: Vec<Bundled> = Vec::new();
     // 内置功能：常开、「功能」页不列。0.12 与 0.14 里关掉过的用户升级后它们重新出现，所以也不沿用 0.12 的开关
     let built_in = |name, config| Bundled {
         always_on: true,
@@ -403,9 +399,9 @@ pub fn provide_capability_availability(
     Ok(())
 }
 
-/// TS 插件进程：安装里有插件运行时目录（`@ftai/plugin-runtime`）与以 Node 方式运行它的可执行文件（应用自带的 Electron）
-/// 时启用，没有安装说明的宿主没有。runner、安装插件用的 pnpm 与 node 垫片在运行时目录里的固定位置；用户安装的插件
-/// 在数据目录的 `plugins/`，源与白名单同组合包的 package-policy 行（只认 npm 官方源，不核对白名单）。
+/// TS 插件进程：安装里有插件运行时目录（`@ftai/plugin-runtime`）时启用，没有安装说明的宿主没有。进程与安装插件用的 pnpm 都由
+/// 桌面端主进程按同一个目录起（crates/plugin-host 的 `runtime`）；用户安装的插件在数据目录的 `plugins/`，源与白名单同组合包的
+/// package-policy 行（只认 npm 官方源，不核对白名单）。
 /// `FTAI_PLUGIN_REGISTRY` 换掉这个源，是本地联调固定插件源的逃生口（走查在签名构建上装本机源里的样例插件），同更新源的
 /// `FTAI_UPDATE_FEED_URL`：打包版同样生效，宿主不让登录 shell 的 rc 里的 `FTAI_*` 带进来，只有启动时给出才算。
 pub fn ts_plugins(paths: &Paths) -> anyhow::Result<Option<Value>> {
@@ -417,8 +413,7 @@ pub fn ts_plugins_with_extensions(
     extensions: &HostExtensions,
 ) -> anyhow::Result<Option<Value>> {
     let data_home = &paths.data_home;
-    let (Some(runtime), Some(node)) = (&paths.install.plugin_runtime, &paths.install.plugin_node)
-    else {
+    let Some(runtime) = &paths.install.plugin_runtime else {
         return Ok(None);
     };
     // 开发用的源（本机 npm 源）：给了时以它为准；不给时用设置页选的插件下载源（默认 npmmirror，见 plugin-host 的 registry）
@@ -428,8 +423,6 @@ pub fn ts_plugins_with_extensions(
     Ok(Some(json!({
         // 开发版定时重算界面插件的启动图：界面一半重建后页面就地换上
         "watchClient": paths.install.dev(),
-        "node": node,
-        "runner": runtime.join("lib").join("runner.js"),
         "cli": paths.install.cli,
         "bundled": bundled_ts_plugins_with_extensions(paths, extensions)?
             .into_iter()
@@ -447,8 +440,6 @@ pub fn ts_plugins_with_extensions(
             .collect::<Vec<_>>(),
         "packages": {
             "dir": data_home.join("plugins"),
-            "pnpm": runtime.join("node_modules").join("pnpm").join("bin").join("pnpm.mjs"),
-            "shims": runtime.join("bin"),
             "registry": registry,
             "profileHome": data_home,
             "appRows": APP_ROWS,
@@ -849,8 +840,8 @@ pub fn composition_with_extensions(
     Ok(rows)
 }
 
-/// 组合里的凭据一行（对应 0.12 组合包的凭据两行）：打包版用 `credentials-keyring`，钥匙串在 macOS 与 Linux 上经钥匙串小助手
-/// 代办（credentials.rs），在 Windows 上由宿主自己读写（windows_keyring.rs）；开发版与走查设 `FTAI_DEV_FILE_CREDENTIALS=1`，用
+/// 组合里的凭据一行（对应 0.12 组合包的凭据两行）：打包版用 `credentials-keyring`，在 macOS 上由桌面端主进程代办
+/// （credentials.rs），在 Windows 上由宿主自己读写凭据管理器（windows_keyring.rs）；开发版与走查设 `FTAI_DEV_FILE_CREDENTIALS=1`，用
 /// FTAI_HOST_HOME 下的文件凭据 `credentials-file`。这个变量由开发脚本给出，宿主不会从用户的 rc 文件里带进来（shell_env.rs）。
 /// 命令行安装包装在没有桌面会话的机器上，没有钥匙串可用，同样用文件凭据。
 fn credentials(paths: &Paths, extensions: &HostExtensions) -> (&'static str, Value) {
@@ -876,12 +867,23 @@ fn credentials(paths: &Paths, extensions: &HostExtensions) -> (&'static str, Val
         "credentials-keyring",
         json!({
             "home": home,
-            // 旧版本写在钥匙串里的条目原样共用，新旧版本读写同一条目
+            // 旧版本单独放的条目：Windows 上原样共用，macOS 上搬过来
             "legacyRefs": legacy_refs,
             // 数据源凭据：旧版每个源一条「Ftai Data Source Credentials / 源 id」，记录 id 是源 id 的十六进制编码
             "legacyRecordScopes": {
                 "ftai-data-source": { "service": "Ftai Data Source Credentials" },
             },
+            "irreplaceable": extensions
+                .irreplaceable_credentials
+                .map(|list| list(paths))
+                .unwrap_or_default(),
+            // 远程控制的两把身份密钥；订阅登录记录的加密密钥
+            "protected": [
+                format!("ref:{}", ftai_plugin_remote_control::service::IDENTITY_KEY_REF),
+                format!("ref:{}", ftai_plugin_remote_control::controller::CONTROLLER_KEY_REF),
+                "record:chatgpt/vault",
+            ],
+            "ownsSharedEntries": default_data_home().is_ok_and(|default| default == *home),
         }),
     )
 }
@@ -911,23 +913,7 @@ mod tests {
         assert_eq!(config, json!({ "home": paths.data_home }));
     }
 
-    /// 应用与唯一 React 共享运行时排在最前面、不能关：其余插件的界面一半都引用它们，「功能」页的开关也碰不到它们。
-    #[test]
-    fn the_application_rows_come_first_and_stay_on() {
-        let root = tempfile::tempdir().unwrap();
-        let bundled = bundled_ts_plugins(&paths(root.path())).unwrap();
-        let first: Vec<(&str, bool)> = bundled
-            .iter()
-            .take(2)
-            .map(|plugin| (plugin.name, plugin.always_on))
-            .collect();
-        assert_eq!(
-            first,
-            [("@ftai/client-react", true), ("@ftai/client-app", true)]
-        );
-    }
-
-    /// 随应用分发的插件（含应用的行自己）的界面一半只引用应用的行：组合撤掉一行（如删掉 client-vue）而漏改了引用它的一方
+    /// 随应用分发的插件的界面一半只引用应用的行：组合撤掉一行（如删掉 client-vue）而漏改了引用它的一方
     /// 插件时，这里当场失败，不等装进用户机器后被门禁拒绝。插件包按包名在仓库的 packages/client/ 与 packages/plugins/ 里找。
     #[test]
     fn bundled_client_halves_reference_only_the_application_rows() {

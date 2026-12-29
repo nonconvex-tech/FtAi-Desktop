@@ -61,13 +61,13 @@ export const AutomationSidebar = memo(function AutomationSidebar() {
   const entries = visibleTasks(tasks, filter, search);
   // 多个非「每次运行另开新聊天」任务共享同一会话时，只把会话状态标归属给当前在途或最近一次投递的任务，避免全员转圈。
   const sharedStatusOwners = useMemo(() => sharedSessionStatusOwners(tasks, activeDeliveries), [tasks, activeDeliveries]);
-  return <aside className="window-drag-region flex h-full min-h-0 flex-col px-1 pb-1 text-sidebar-foreground" aria-label={t("automations.listTitle")}>
+  return <aside className="flex h-full min-h-0 select-none flex-col px-1 pb-1 text-sidebar-foreground" aria-label={t("automations.listTitle")}>
     <div className="px-1 pb-1">
       <SidebarHeader compact>
         <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{t("automations.listTitle")}</h2>
         <DropdownMenu>
           <Tooltip><TooltipTrigger asChild><DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon-sm" className="window-no-drag" aria-label={t("automations.filters.label")}><IconFilter /></Button>
+            <Button variant="ghost" size="icon-sm" aria-label={t("automations.filters.label")}><IconFilter /></Button>
           </DropdownMenuTrigger></TooltipTrigger><TooltipContent>{t("automations.filters.label")}</TooltipContent></Tooltip>
           <DropdownMenuContent align="end">
             <DropdownMenuRadioGroup value={filter} onValueChange={value => automation.setFilter(value as AutomationFilter)}>
@@ -75,14 +75,14 @@ export const AutomationSidebar = memo(function AutomationSidebar() {
             </DropdownMenuRadioGroup>
           </DropdownMenuContent>
         </DropdownMenu>
-        <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon-sm" className="window-no-drag" aria-label={t("automations.search.label")} aria-expanded={searchOpen} onClick={() => {
+        <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon-sm" aria-label={t("automations.search.label")} aria-expanded={searchOpen} onClick={() => {
           setSearchOpen(!searchOpen);
           if (searchOpen) automation.setSearch("");
         }}><IconSearch /></Button></TooltipTrigger><TooltipContent>{t("automations.search.label")}</TooltipContent></Tooltip>
       </SidebarHeader>
-      {searchOpen && <Input autoFocus type="search" className="window-no-drag mb-1" aria-label={t("automations.search.label")} placeholder={t("automations.search.placeholder")} value={search} onChange={event => automation.setSearch(event.target.value)} />}
+      {searchOpen && <Input autoFocus type="search" className="mb-1" aria-label={t("automations.search.label")} placeholder={t("automations.search.placeholder")} value={search} onChange={event => automation.setSearch(event.target.value)} />}
       <DropdownMenu>
-        <DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="lg" className="window-no-drag w-full justify-start" disabled={!!busy}>
+        <DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="lg" className="w-full justify-start" disabled={!!busy}>
           <IconPlus />{t("automations.actions.newTask")}
         </Button></DropdownMenuTrigger>
         {/* 菜单与「新建任务」按钮同宽，不再缩成默认最小宽度挂在按钮左下角。 */}
@@ -92,7 +92,7 @@ export const AutomationSidebar = memo(function AutomationSidebar() {
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
-    <div className="window-no-drag min-h-0 flex-1 overflow-y-auto px-1">
+    <div className="min-h-0 flex-1 overflow-y-auto px-1">
       {status === "loading" ? <div className="flex justify-center p-3 text-muted-foreground" role="status"><Spinner size="md" /><span className="sr-only">{t("automations.loading")}</span></div>
         : !entries.length && tasks.length > 0 ? <p className="px-2 py-3 text-xs text-muted-foreground">{t(search ? "automations.search.empty" : "automations.filters.empty")}</p> : null}
       {automationGroups.map(group => {

@@ -82,6 +82,22 @@ pub struct CommandHelp {
     pub examples: &'static [Example],
 }
 
+/// `ftai pair` 与 `ftai remote pair` 是同一条命令，说明只写一份。
+const PAIR_SUMMARY: (&str, &str) = (
+    "用 6 位验证码确认新设备的配对",
+    "Confirm a new device with its 6-digit code",
+);
+const PAIR_WATCH: OptionHelp = OptionHelp {
+    spec: ("--watch", "--watch"),
+    long: "--watch",
+    short: None,
+    takes_value: false,
+    about: (
+        "配对完一台后继续等待下一台",
+        "Keep waiting for more devices after pairing one",
+    ),
+};
+
 /// 顶层全部命令元数据，按帮助中的展示顺序排列。
 pub const COMMANDS: &[CommandHelp] = &[
     // ── 常用命令 ──────────────────────────────────────────────────────────
@@ -351,6 +367,37 @@ pub const COMMANDS: &[CommandHelp] = &[
     },
     // ── 远程控制与账号 ────────────────────────────────────────────────────
     CommandHelp {
+        name: "pair",
+        aliases: &[],
+        group: Group::Remote,
+        hidden: false,
+        summary: PAIR_SUMMARY,
+        usage: &[("ftai pair [验证码] [--watch]", "ftai pair [code] [--watch]")],
+        subcommands: &[],
+        options: &[PAIR_WATCH],
+        notes: Some((
+            "验证码是请求配对的设备上显示的 6 位数字，中间可以有空格。\n多台设备同时请求配对时，会先请你选择要确认的设备。\n不带验证码时在终端里等待配对请求，完成一台后退出。",
+            "The code is the 6 digits shown on the device asking to pair; spaces are fine.\nWhen several devices ask at once, you choose which one to confirm.\nWithout a code, waits for a request in the terminal and exits after pairing one device.",
+        )),
+        examples: &[
+            Example {
+                command: ("ftai pair 836587", "ftai pair 836587"),
+                about: ("用验证码确认新设备", "Confirm a device with its code"),
+            },
+            Example {
+                command: ("ftai pair", "ftai pair"),
+                about: ("等待新设备请求配对", "Wait for a device to ask"),
+            },
+            Example {
+                command: ("ftai pair --watch", "ftai pair --watch"),
+                about: (
+                    "连续确认多台设备（按 Ctrl-C 结束）",
+                    "Confirm several devices until Ctrl-C",
+                ),
+            },
+        ],
+    },
+    CommandHelp {
         name: "remote",
         aliases: &["rc", "remote-control"],
         group: Group::Remote,
@@ -451,17 +498,17 @@ pub const COMMANDS: &[CommandHelp] = &[
             SubcommandHelp {
                 name: "pair",
                 aliases: &[],
-                summary: (
-                    "等待并确认新设备的 6 位配对码",
-                    "Confirm new devices with their 6-digit pairing code",
-                ),
-                usage: &[("ftai remote pair", "ftai remote pair")],
-                options: &[],
+                summary: PAIR_SUMMARY,
+                usage: &[(
+                    "ftai remote pair [验证码] [--watch]",
+                    "ftai remote pair [code] [--watch]",
+                )],
+                options: &[PAIR_WATCH],
                 examples: &[Example {
-                    command: ("ftai remote pair", "ftai remote pair"),
+                    command: ("ftai pair 836587", "ftai pair 836587"),
                     about: (
-                        "进入配对等待模式（按 Ctrl-C 退出）",
-                        "Wait for pairing requests",
+                        "简写形式，用验证码确认新设备",
+                        "Short form: confirm a device with its code",
                     ),
                 }],
             },
@@ -534,8 +581,8 @@ pub const COMMANDS: &[CommandHelp] = &[
                 about: ("开启远程控制", "Turn on remote control"),
             },
             Example {
-                command: ("ftai remote pair", "ftai remote pair"),
-                about: ("输入新设备上的 6 位验证码完成配对", "Pair a new device"),
+                command: ("ftai pair <验证码>", "ftai pair <code>"),
+                about: ("用验证码确认新设备", "Confirm a device with its code"),
             },
             Example {
                 command: ("ftai remote devices", "ftai remote devices"),
@@ -599,8 +646,8 @@ pub const COMMANDS: &[CommandHelp] = &[
         subcommands: &[],
         options: &[],
         notes: Some((
-            "服务已在运行时不会重复启动。Linux 上若已开启开机自启，会通过 systemd 用户服务启动。",
-            "No-op if already running. Uses the systemd user service on Linux when autostart is enabled.",
+            "服务已在运行时不会重复启动。Linux 上若已开启开机自启，会通过 systemd 用户服务启动。在 macOS / Windows 上打开 FtAi Desktop。",
+            "No-op if already running. Uses the systemd user service on Linux when autostart is enabled. On macOS/Windows, opens FtAi Desktop.",
         )),
         examples: &[Example {
             command: ("ftai start", "ftai start"),
@@ -617,8 +664,8 @@ pub const COMMANDS: &[CommandHelp] = &[
         subcommands: &[],
         options: &[],
         notes: Some((
-            "若有正在进行的对话，会等待当前轮次结束后优雅退出。如已开启开机自启，下次重启仍会自动启动。",
-            "Waits for active turns to finish before stopping. If autostart is enabled, it will still start on next boot.",
+            "若有正在进行的对话，会等待当前轮次结束后优雅退出。如已开启开机自启，下次重启仍会自动启动。在 macOS / Windows 上退出 FtAi Desktop。",
+            "Waits for active turns to finish before stopping. If autostart is enabled, it will still start on next boot. On macOS/Windows, quits FtAi Desktop.",
         )),
         examples: &[Example {
             command: ("ftai stop", "ftai stop"),
@@ -635,8 +682,8 @@ pub const COMMANDS: &[CommandHelp] = &[
         subcommands: &[],
         options: &[],
         notes: Some((
-            "安装命令沙箱或修改环境配置后，可运行此命令使改动生效。",
-            "Use after installing the command sandbox or changing environment settings.",
+            "安装命令沙箱或修改环境配置后，可运行此命令使改动生效。在 macOS / Windows 上重启 FtAi Desktop。",
+            "Use after installing the command sandbox or changing environment settings. On macOS/Windows, restarts FtAi Desktop.",
         )),
         examples: &[Example {
             command: ("ftai restart", "ftai restart"),
@@ -880,8 +927,8 @@ pub const COMMANDS: &[CommandHelp] = &[
         subcommands: &[],
         options: &[],
         notes: Some((
-            "此命令会阻塞当前终端并持续守护后台服务，普通用户请使用 ftai start / ftai restart。",
-            "Blocks the foreground to supervise the background service. For everyday use, prefer ftai start / ftai restart.",
+            "此命令会阻塞当前终端并持续守护后台服务，普通用户请使用 ftai start / ftai restart。仅适用于 Linux 命令行安装包。",
+            "Blocks the foreground to supervise the background service. For everyday use, prefer ftai start / ftai restart. For standalone Linux CLI installs only.",
         )),
         examples: &[],
     },
@@ -1117,6 +1164,7 @@ pub fn render_overview(text: Text, show_all: bool) -> String {
     let quick: &[(&str, &str)] = match lang {
         Lang::Zh => &[
             ("ftai setup", "首次登录并配置远程控制"),
+            ("ftai pair <验证码>", "用 6 位验证码确认新设备的配对"),
             ("ftai status", "查看当前运行状态"),
             (
                 "ftai run \"总结当前目录的报错日志\"",
@@ -1126,6 +1174,10 @@ pub fn render_overview(text: Text, show_all: bool) -> String {
         ],
         Lang::En => &[
             ("ftai setup", "Sign in and set up remote control"),
+            (
+                "ftai pair <code>",
+                "Confirm a new device with its 6-digit code",
+            ),
             ("ftai status", "Check current status"),
             (
                 "ftai run \"Summarize recent errors\"",
@@ -1307,8 +1359,13 @@ pub fn render_subcommand(text: Text, cmd: &CommandHelp, sub: &SubcommandHelp) ->
     out.trim_end().to_owned()
 }
 
-/// 无参数直接运行 `ftai` 时的终端快捷引导。
-pub fn render_bare_guide(text: Text, status_lines: &[String], needs_setup: bool) -> String {
+/// 无参数直接运行 `ftai` 时的终端快捷引导。`alert` 是有设备在等确认配对时的提醒，放在最上面。
+pub fn render_bare_guide(
+    text: Text,
+    alert: Option<&str>,
+    status_lines: &[String],
+    needs_setup: bool,
+) -> String {
     let s = text.style();
     let lang = text.lang();
     let mut out = String::new();
@@ -1319,6 +1376,7 @@ pub fn render_bare_guide(text: Text, status_lines: &[String], needs_setup: bool)
             Lang::En => "FtAi CLI",
         })
     );
+    push_alert(&mut out, alert);
     for line in status_lines {
         out += &format!("  {line}\n");
     }
@@ -1369,6 +1427,16 @@ pub fn render_bare_guide(text: Text, status_lines: &[String], needs_setup: bool)
     };
     render_aligned_rows(&mut out, actions, |k| s.accent(k));
     out.trim_end().to_owned()
+}
+
+/// 状态上方的提醒，缩进与状态行对齐，后面空一行。
+pub fn push_alert(out: &mut String, alert: Option<&str>) {
+    if let Some(alert) = alert {
+        for line in alert.lines() {
+            *out += &format!("  {line}\n");
+        }
+        *out += "\n";
+    }
 }
 
 /// 渲染示例区块：较短时左右对齐，包含较长命令时改为「# 说明 / 命令」两行格式，避免 80 列终端里出现难读的大段空白折行。

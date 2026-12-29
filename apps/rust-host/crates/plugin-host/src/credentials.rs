@@ -1096,6 +1096,7 @@ mod tests {
             first_party: false,
             app: None,
             capabilities: ftai_ext::Capabilities::ALL,
+            process: 1,
         }
     }
 
@@ -1105,6 +1106,7 @@ mod tests {
             first_party: true,
             app: None,
             capabilities: ftai_ext::Capabilities::ALL,
+            process: 1,
         }
     }
 
@@ -1339,6 +1341,7 @@ mod tests {
             first_party: true,
             app: None,
             capabilities: ftai_ext::Capabilities::ALL,
+            process: 1,
         };
         assert!(
             api.resolve(&anonymous, "GITHUB_TOKEN".into())

@@ -3,9 +3,9 @@
  *
  * 宿主每次启动的端口都可能不同。页面若直接用宿主地址，来源随端口变化，localStorage 等按来源存放的
  * 界面状态在每次启动、每次故障重启后都会丢。所以页面挂在自定义协议上：
- * - 入口页与启动壳的脚本由主进程提供，不依赖宿主：入口页是我们自己的（entry-page.ts），脚本取自启动壳
- *   （packages/client/shell）的 dist；
- * - `/client/` 下是 Rust 宿主组合的界面插件（启动图与产物，docs/architecture.md 第 4 步），带上它宿主协议的令牌
+ * - 入口页、启动壳、应用自己与一方插件的界面由主进程提供，不依赖宿主：入口页是我们自己的（entry-page.ts），其余是随应用分发的
+ *   静态文件（scripts/lib/ui-bundle.mjs）；
+ * - `/client/` 下是 Rust 宿主说的启动图（启用哪些一方插件、装了哪些第三方插件）与第三方插件的产物，带上它宿主协议的令牌
  *   转发给它，令牌不进页面；
  * - 其余路径是 TS 插件注册的 HTTP 路由（0.12 的 `ctx.webServer`），同样带上令牌转发给宿主（换一个请求头，页面自己的
  *   `Authorization` 原样交给插件），宿主据此认出是应用自己的页面（apps/rust-host/crates/host/src/server.rs 的 `plugin_web`）；
@@ -23,12 +23,13 @@ export const APP_URL = `${APP_ORIGIN}/`;
 const MIME: Readonly<Record<string, string>> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
   ".map": "application/json; charset=utf-8",
   ".txt": "text/plain; charset=utf-8",
 };
 
 /**
- * 入口页与启动壳的脚本不缓存：脚本名不带内容哈希，开发时重建、应用升级后都要拿到新的，读本地文件也不值得缓存。
+ * 入口页与静态文件不缓存：文件名不带内容哈希，开发时重建、应用升级后都要拿到新的，读本地文件也不值得缓存。
  */
 const DOCUMENT_CACHE_CONTROL = "no-store";
 
@@ -36,12 +37,12 @@ function isEntryPagePath(pathname: string): boolean {
   return pathname === "/" || pathname === "/index.html";
 }
 
-/** 由主进程直接提供的路径（入口页与启动壳的脚本）。 */
+/** 由主进程直接提供的路径（入口页与静态文件）。 */
 export function isWebDocumentPath(pathname: string): boolean {
   return isEntryPagePath(pathname) || pathname.startsWith("/assets/");
 }
 
-/** 转发给 Rust 宿主的路径：它组合的界面插件的启动图（`/client/events`）与产物。 */
+/** 转发给 Rust 宿主的路径：启动图（`/client/events`）与第三方插件的产物。 */
 export function isRustClientPath(pathname: string): boolean {
   return pathname.startsWith("/client/");
 }
@@ -68,9 +69,9 @@ export function rustPluginWebHost(endpoint: string): WebHost {
 }
 
 /**
- * 提供入口页与启动壳的脚本。
+ * 提供入口页与静态文件。
  * @param request - 页面来源上的请求。
- * @param root - 启动壳的 dist 目录。
+ * @param root - 静态文件的目录（{@link ActiveBundle.uiDir}）。
  */
 export async function serveWebDocument(request: Request, root: string): Promise<Response> {
   if (!["GET", "HEAD"].includes(request.method)) return new Response(null, { status: 405 });

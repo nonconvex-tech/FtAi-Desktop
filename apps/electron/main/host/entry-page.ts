@@ -1,7 +1,7 @@
 /**
  * 网页应用的入口页：页面标题、图标与启动画面，加上启动壳（packages/client/shell，加载界面插件、把 #root 交给渲染器）的脚本。
  * 启动画面在 #root 里：应用挂载时清空 #root，启动画面随之消失，不需要另外通知。
- * 启动失败由启动壳经 preload 交给主进程显示故障页（见 failure-page.ts）。界面样式全部由应用与插件自己提供。
+ * 启动失败由启动壳经 preload 告诉主进程，显示生命线页（见 lifeline/lifeline.ts）。界面样式全部由应用与插件自己提供。
  */
 
 import { APP_DISPLAY_NAME } from "@shared/app-name";
@@ -17,10 +17,12 @@ const FTAI_MARK = `<svg width="24" height="24" viewBox="0 0 24.0702 24" fill="no
 
 /**
  * 启动画面的样式。底色取应用主内容区的背景（packages/client/app/src/client/styles/index.css 的 --background），明暗跟随系统：
- * 此时应用还没读到用户的主题偏好，窗口的原生材质也跟随系统。窗口显示时只有这一页，整页都能拖窗。
+ * 此时应用还没读到用户的主题偏好，窗口的原生材质也跟随系统。只有顶部一条能拖窗，右上角除外：启动不起来时生命线页盖在它上面，入口与窗口按钮在那里（见 lifeline/lifeline.ts）。
  */
 const STYLE = `
-#ftai-splash { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 24px; background: oklch(1 0 0); -webkit-app-region: drag; }
+#ftai-splash { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 24px; background: oklch(1 0 0); }
+#ftai-splash::before { content: ""; position: absolute; inset: 0 0 auto; height: 32px; -webkit-app-region: drag; }
+#ftai-splash::after { content: ""; position: absolute; top: 0; right: 0; width: ${process.platform === "darwin" ? 160 : 298}px; height: 32px; -webkit-app-region: no-drag; }
 #ftai-splash svg { width: 48px; height: 48px; }
 #ftai-splash .spinner { width: 16px; height: 16px; border-radius: 50%; border: 2px solid rgb(0 0 0 / 10%); border-top-color: rgb(0 0 0 / 45%); animation: ftai-splash-spin 0.8s linear infinite; }
 @media (prefers-color-scheme: dark) {

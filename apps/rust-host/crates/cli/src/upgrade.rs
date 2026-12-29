@@ -34,7 +34,7 @@ const NO_DOWNLOADER: i32 = 92;
 
 pub fn upgrade(text: Text, lang: Lang, version: &str) -> anyhow::Result<ExitCode> {
     // 桌面安装包里的 ftai 随桌面端更新；从源码编出来的没有安装说明，也不是安装脚本装的
-    if !cfg!(target_os = "linux") {
+    if crate::desktop::current().is_some() || !cfg!(target_os = "linux") {
         eprintln!("{}", text.upgrade_desktop());
         return Ok(ExitCode::FAILURE);
     }

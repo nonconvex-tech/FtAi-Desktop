@@ -6,7 +6,7 @@
 //! - 每个 `app.open` 起一个进程，互不相干。进程崩了不重启，订阅以退出码 1 结束；订阅被取消（`ftai` 退出或被杀、连接断开）
 //!   时结束进程，它的注册随之撤销。
 //! - stdio：宿主开两个只有本用户连得上的端点，一个给应用的 stdin、一个给 stdout（Unix 套接字放在 0700 的临时目录里；Windows 是
-//!   命名管道），插件运行时按 `FTAI_APP_STDIN`、`FTAI_APP_STDOUT` 连上来（packages/plugin-runtime/src/app-entry.ts）。插件写出的经
+//!   命名管道），插件运行时照 `welcome` 里给的连上来（packages/plugin-runtime/src/app-entry.ts）。插件写出的经
 //!   推送交给 `ftai`，`ftai` 的 stdin 经 `app.input` 写进去，`app.closeInput` 整个关掉 stdin 那个端点：插件读到结尾，还能接着往
 //!   stdout 写完。分成两个是因为 Windows 的命名管道不能只关一半。插件进程的 stderr 同样推给 `ftai`。
 //! - 插件注册的全宿主共用的名字（remote 命名空间等）与已有的撞了：那一项注册失败、记为加载失败，这个应用以 1 退出，先开的
@@ -43,7 +43,9 @@ use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinHandle;
 
 use crate::profiles::Profiles;
-use crate::{AppEntry, Config, LoadFailure, TsPlugins, run};
+use crate::runtime::{Role, RuntimeProcesses};
+use crate::worker::{Launch, Worker, run};
+use crate::{AppEntry, Config, LoadFailure};
 
 /// 进程退出之后，等 stdio 与 stderr 上剩下的字节读完的上限：端点随进程关闭，正常很快就读到结尾。
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
@@ -77,21 +79,42 @@ pub(crate) struct AppLaunch {
     pub(crate) entry: Arc<dyn AppEntry>,
     /// 它的会话（[`Owned`]）。
     pub(crate) owned: Arc<Owned>,
+    /// 再核对没通过、没交给进程的插件：同样算启动失败。
+    rejected: Vec<LoadFailure>,
+    /// 核心插件：算启动成功之前等它们都有结果。
+    core: Option<Arc<Plugins>>,
     output: Output,
-    /// 转 stderr 的任务：进程退出后等它读完。
-    stderr: Mutex<Option<JoinHandle<()>>>,
+    /// 转进程输出的任务：进程退出后等它读完。
+    forwarding: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl AppLaunch {
-    /// 把插件进程的 stderr 原样推给 `ftai app`。不挂在插件进程的作用域上：进程退出、作用域撤销之后还要读完剩下的。
-    pub(crate) fn forward_stderr(&self, stderr: tokio::process::ChildStderr) {
+    /// 把插件进程的输出原样推给 `ftai app`。不挂在插件进程的作用域上：进程退出、作用域撤销之后还要读完剩下的。
+    pub(crate) fn forward_output(&self, mut received: mpsc::UnboundedReceiver<Vec<u8>>) {
         let output = self.output.clone();
-        let task = tokio::spawn(pump(stderr, output, |data| Item::Stderr { data }));
-        *self.stderr.lock() = Some(task);
+        let task = tokio::spawn(async move {
+            while let Some(chunk) = received.recv().await {
+                let data = STANDARD.encode(chunk);
+                if output.send(Ok(Item::Stderr { data })).is_err() {
+                    return;
+                }
+            }
+        });
+        *self.forwarding.lock() = Some(task);
     }
 
-    async fn stderr_done(&self) {
-        let task = self.stderr.lock().take();
+    /// 进程里的插件激活完了，`failed` 是没加载起来的：报给入口，返回算不算启动成功。
+    pub(crate) async fn activated(&self, failed: &[LoadFailure]) -> bool {
+        if let Some(core) = &self.core {
+            core.all_settled().await;
+        }
+        let failures = [&self.rejected, failed].concat();
+        self.entry.started(&failures);
+        failures.is_empty()
+    }
+
+    async fn output_done(&self) {
+        let task = self.forwarding.lock().take();
         if let Some(task) = task {
             let _ = tokio::time::timeout(DRAIN_TIMEOUT, task).await;
         }
@@ -217,10 +240,6 @@ impl Owned {
             .upgrade()
             .ok_or_else(|| anyhow::anyhow!("the agent core is gone"))?;
         engine.set_preset_from_entry(session, preset)
-    }
-
-    fn ids(&self) -> Vec<String> {
-        self.sessions.lock().iter().cloned().collect()
     }
 
     /// 测试用：已经登记了这些会话。
@@ -402,6 +421,8 @@ pub(crate) struct Launcher {
     pub(crate) engine: Arc<Engine>,
     pub(crate) registry: Arc<ToolRegistry>,
     pub(crate) core: Option<Arc<Plugins>>,
+    /// 起进程的一方；没有桌面端时为 None，打不开应用。
+    pub(crate) processes: Option<Arc<RuntimeProcesses>>,
     pub(crate) apps: Arc<Apps>,
     /// profile 的插件目录；宿主没给插件目录时为 None，打不开应用。
     pub(crate) profiles: Option<Arc<Profiles>>,
@@ -517,6 +538,12 @@ async fn open(launcher: &Launcher, scope: &Context, id: u64, params: OpenParams,
             ),
         );
     }
+    let Some(processes) = &launcher.processes else {
+        return fail(RemoteError::new(
+            "unavailable",
+            "external apps need the desktop app",
+        ));
+    };
     // 再核对与用户的插件目录相同（同一个门禁与锁文件规则），只是换了目录、没有随应用分发的插件
     let Some(profiles) = &launcher.profiles else {
         return fail(RemoteError::new(
@@ -524,7 +551,7 @@ async fn open(launcher: &Launcher, scope: &Context, id: u64, params: OpenParams,
             "this installation has no plugin directory",
         ));
     };
-    let (plugins, skipped) = match profiles.load(&params.profile).await {
+    let (plugins, rejected) = match profiles.load(&params.profile).await {
         Ok(loaded) => loaded,
         Err(error) => return fail(error),
     };
@@ -555,8 +582,6 @@ async fn open(launcher: &Launcher, scope: &Context, id: u64, params: OpenParams,
         reported: AtomicBool::new(false),
         exiting: Notify::new(),
     });
-    // 再核对没通过的插件不交给进程：同样算启动失败
-    let rejected = skipped;
     let owned = Arc::new(Owned::new(
         &launcher.engine,
         params.profile.clone(),
@@ -570,23 +595,23 @@ async fn open(launcher: &Launcher, scope: &Context, id: u64, params: OpenParams,
         env: params.env,
         entry: events.clone(),
         owned: owned.clone(),
+        rejected: rejected.clone(),
+        core: launcher.core.clone(),
         output: output.clone(),
-        stderr: Mutex::new(None),
+        forwarding: Mutex::new(None),
     };
-    let service = Arc::new(TsPlugins::for_app(
-        plugins,
-        rejected.clone(),
+    let worker = Arc::new(Worker::new(
+        Role::ExternalApp,
         launcher.engine.clone(),
         launcher.registry.clone(),
-        launcher.core.clone(),
     ));
     // 收尾：插件要退出或启动失败时，先请插件进程收尾（插件的清理得以运行），再结束它
     let winding = {
-        let (events, service) = (events.clone(), service.clone());
+        let (events, worker) = (events.clone(), worker.clone());
         tokio::spawn(async move {
             events.exiting.notified().await;
-            service.exit().await;
-            service.kill();
+            worker.exit().await;
+            worker.kill();
         })
     };
     // 进程的注册都挂在带会话过滤的作用域下：只在它自己的会话上生效
@@ -595,7 +620,22 @@ async fn open(launcher: &Launcher, scope: &Context, id: u64, params: OpenParams,
         SessionFilter::new(move |session| owned.admits(session))
     };
     let process = scope.filtered("process", filter);
-    let ran = run(&process, &launcher.config, &service, 1, Some(&launch)).await;
+    let ran = run(
+        &worker,
+        Launch {
+            process: &process,
+            config: &launcher.config,
+            processes,
+            plugins: plugins
+                .into_iter()
+                .filter(|plugin| plugin.entry.is_some())
+                .collect(),
+            trust: None,
+            generation: 1,
+            app: Some(&launch),
+        },
+    )
+    .await;
     if let Err(error) = ran {
         tracing::warn!(app = id, "app process ended: {error:#}");
         let mut failures = rejected;
@@ -610,12 +650,11 @@ async fn open(launcher: &Launcher, scope: &Context, id: u64, params: OpenParams,
         events.fail(failures);
     }
     winding.abort();
-    // 进程的注册到此撤销：之后不会再有它的回调；它拿着的 agent 放开，回到普通的空闲卸下（在跑的轮次照常跑完）
+    // 进程的注册到此撤销：之后不会再有它的回调
     process.dispose();
-    launcher.engine.release_plugin_agents_of(&owned.ids());
-    // 进程不在了，stdio 与 stderr 读到结尾为止
+    // 进程不在了，stdio 与它的输出读到结尾为止
     let _ = tokio::time::timeout(DRAIN_TIMEOUT, relay).await;
-    launch.stderr_done().await;
+    launch.output_done().await;
     let code = events.code.lock().unwrap_or(1);
     let _ = output.send(Ok(Item::Exit { code }));
     drop(cleanup);

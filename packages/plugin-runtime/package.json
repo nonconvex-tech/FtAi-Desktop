@@ -1,17 +1,17 @@
 {
   "name": "@ftai/plugin-runtime",
-  "description": "Rust 宿主的 TS 插件进程（docs/architecture.md）：runner 与插件共用的那一份插件接口（@ftai/plugin-host-api、内部接口与 cordis）、宿主安装插件用的 pnpm，以及随应用分发的一方 TS 插件、应用与唯一共享 React 运行时（@ftai/client-react、@ftai/client-app）",
+  "description": "Rust 宿主的 TS 插件进程（docs/architecture.md）：入口与插件共用的那一份插件接口（@ftai/plugin-host-api、内部接口与 cordis）、宿主安装插件用的 pnpm，以及随应用分发的一方 TS 插件、应用与唯一共享 React 运行时（@ftai/client-react、@ftai/client-app）",
   "version": "0.0.0",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "exports": {
-    "./runner": "./lib/runner.js",
+    "./main": "./lib/main.js",
+    "./pnpm": "./lib/pnpm.js",
     "./package.json": "./package.json"
   },
   "files": [
-    "lib",
-    "bin"
+    "lib"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json && tsc -p conformance/tsconfig.json && tsc -p conformance/remote/tsconfig.json && ftai-plugin-remote conformance/remote",

@@ -30,10 +30,7 @@ export function createSettings(runtime: RemoteControlRuntime, scope: MessageScop
         action={
           <Button
             variant="outline"
-            onClick={() => {
-              runtime.leaveAddPage()
-              actions.openView()
-            }}
+            onClick={() => runtime.openAccess(actions.openView)}
           >
             {t('settings.openDevicesPage')}
           </Button>

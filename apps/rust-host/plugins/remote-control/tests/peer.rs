@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use ftai_agent::interactions::{Answer, Outcome};
 use ftai_agent::peer_capabilities::{LocalizedText, PeerCapabilities, PeerTool, PeerToolset};
@@ -22,16 +23,16 @@ use ftai_plugin_remote_control::e2e::{
 };
 use ftai_plugin_remote_control::envelope::{ServerBody, parse_client_envelope};
 use ftai_plugin_remote_control::hub::Hub;
+use ftai_plugin_remote_control::known_hosts::KnownHosts;
 use ftai_plugin_remote_control::pairing::{PairingCandidate, PairingOutcome};
 use ftai_plugin_remote_control::peer::consumer::{PeerChannel, PeerConsumer};
 use ftai_plugin_remote_control::peer::provider::{
     Link, MAX_CALLS, MAX_RUNNING, PeerCallRecord, PeerCallStatus, PeerProvider,
 };
-use ftai_plugin_remote_control::peer::shares::PeerShares;
 use ftai_plugin_remote_control::peer::wire;
 use ftai_plugin_remote_control::rpc::{
-    Desktop, DesktopIndex, ModelChoice, PermissionMode, RemoteModels, RpcError, ThreadInfo,
-    TurnInput, WatchSeed,
+    Desktop, DesktopIndex, HostInfo, ModelChoice, PermissionMode, RemoteModels, RpcError,
+    ThreadInfo, TurnInput, WatchSeed,
 };
 use ftai_plugin_remote_control::service::Account;
 use ftai_plugin_remote_control::translate::Turn;
@@ -143,6 +144,7 @@ struct Controller {
     _storage: tempfile::TempDir,
     user: Arc<User>,
     capabilities: Arc<PeerCapabilities>,
+    hosts: Arc<KnownHosts>,
     provider: Arc<PeerProvider>,
     notes: Arc<Notes>,
     identity: Key,
@@ -156,9 +158,10 @@ impl Controller {
         let user = Arc::new(User(Mutex::new(Some("alice".into()))));
         let capabilities = Arc::new(PeerCapabilities::default());
         let account: Arc<dyn Account> = user.clone();
+        let hosts = Arc::new(KnownHosts::open(storage.path()).unwrap());
         let provider = PeerProvider::new(
             capabilities.clone(),
-            PeerShares::open(storage.path()).unwrap(),
+            hosts.clone(),
             Arc::downgrade(&account),
         );
         let notes = Arc::new(Notes {
@@ -181,6 +184,7 @@ impl Controller {
             _storage: storage,
             user,
             capabilities,
+            hosts,
             provider,
             notes,
             identity: random_secret().unwrap(),
@@ -190,6 +194,13 @@ impl Controller {
 
     fn public_key(&self) -> String {
         encode_key(&public_key_of(&self.identity))
+    }
+
+    /// 连上一台身份核对过的设备。
+    fn connect(&self, server_id: &str, host_key: &str, supported: bool) -> Link {
+        self.hosts.trust("alice", server_id, host_key).unwrap();
+        self.provider
+            .connect("alice", server_id, host_key, supported)
     }
 
     /// 之后的调用停在执行里，直到 [`Controller::release`]。
@@ -230,6 +241,9 @@ impl Controller {
 
 struct Machine {
     consumer: Arc<PeerConsumer>,
+    remote: Arc<ftai_remote::Remote>,
+    /// 查环境摘要要先占一个名额，据此控制它什么时候查完。
+    describing: Arc<Semaphore>,
     /// 起过的任务：各请求的处理，测试据此等它们跑完。
     tasks: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>>,
 }
@@ -237,6 +251,13 @@ struct Machine {
 impl Desktop for Machine {
     fn app_version(&self) -> &str {
         "1.0.0"
+    }
+    async fn host_info(&self) -> Option<HostInfo> {
+        self.describing.acquire().await.unwrap().forget();
+        None
+    }
+    fn host_protocol(&self) -> Option<Arc<ftai_remote::Remote>> {
+        Some(self.remote.clone())
     }
     fn peer_tools(&self) -> Option<Arc<PeerConsumer>> {
         Some(self.consumer.clone())
@@ -331,6 +352,7 @@ struct Host {
     tasks: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>>,
     unpairing: Arc<watch::Sender<bool>>,
     saving: Arc<Semaphore>,
+    describing: Arc<Semaphore>,
     /// 各条连接收被控端发来的消息的一头。
     inboxes: Arc<Mutex<HashMap<String, Inbox>>>,
     /// 每交给被控端一帧加一：状态随帧同步更新，据此等到想要的样子，不用轮询。
@@ -346,11 +368,14 @@ impl Host {
         let tasks: Arc<Mutex<Vec<_>>> = Arc::default();
         let unpairing = Arc::new(watch::Sender::new(false));
         let saving = Arc::new(Semaphore::new(0));
+        let describing = Arc::new(Semaphore::new(Semaphore::MAX_PERMITS));
         let inboxes: Arc<Mutex<HashMap<String, Inbox>>> = Arc::default();
         let outboxes = inboxes.clone();
         let hub = Hub::new(
             Arc::new(Machine {
                 consumer: consumer.clone(),
+                remote: Arc::default(),
+                describing: describing.clone(),
                 tasks: tasks.clone(),
             }),
             Some(Arc::new(Security {
@@ -375,6 +400,7 @@ impl Host {
             tasks,
             unpairing,
             saving,
+            describing,
             inboxes,
             delivered: Arc::new(watch::Sender::new(0)),
         }
@@ -401,12 +427,8 @@ impl Host {
             .initialize(json!({ "capabilities": wire::declared() }))
             .await;
         assert!(wire::declares_in(&reply["capabilities"]));
-        let mut link = controller.provider.connect(
-            "alice",
-            SERVER,
-            &encode_key(&public_key_of(&self.identity)),
-            true,
-        );
+        let host_key = encode_key(&public_key_of(&self.identity));
+        let mut link = controller.connect(SERVER, &host_key, true);
         let pump = tokio::spawn(async move {
             loop {
                 tokio::select! {
@@ -825,9 +847,11 @@ async fn two_controllers_with_the_same_capability_get_separate_tools() {
 
 /// 直接向一条连接要一次调用，返回拒绝的错误码；开始执行时为 None。
 fn refused(link: &mut Link) -> Option<String> {
+    // 每次换一个号：以前那次还在执行时，同一个号会被当成重复的
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
     let replies = link
         .receive(&json!({
-            "id": 7,
+            "id": NEXT.fetch_add(1, Ordering::SeqCst),
             "method": wire::CALL,
             "params": { "capabilityId": CAPABILITY, "tool": "notes_search", "arguments": "{}" },
         }))
@@ -842,29 +866,37 @@ async fn calls_are_checked_against_the_account_the_host_key_and_the_share_every_
     let provider = &controller.provider;
     let unauthorized = Some("peer/unauthorized".to_owned());
 
-    let mut link = provider.connect("alice", SERVER, "key-1", true);
+    let mut link = controller.connect(SERVER, "key-1", true);
     assert_eq!(refused(&mut link), unauthorized);
     assert_eq!(controller.calls()[0].status, PeerCallStatus::Denied);
     provider.set_share(SERVER, CAPABILITY, true).unwrap();
     assert_eq!(refused(&mut link), None);
 
-    // 另一台设备、同一编号但换了身份的设备，都用不了
-    let mut other = provider.connect("alice", "server-2", "key-1", true);
+    // 另一台设备、同一编号但公钥不是记着的那一把的，都用不了，也不能给它打开共享
+    let mut other = controller.connect("server-2", "key-1", true);
     assert_eq!(refused(&mut other), unauthorized);
-    drop(link);
     let mut impostor = provider.connect("alice", SERVER, "key-2", true);
     assert_eq!(refused(&mut impostor), unauthorized);
-    let device = provider
-        .state()
-        .devices
-        .into_iter()
-        .find(|device| device.server_id == SERVER)
-        .unwrap();
-    assert!(device.identity_changed && device.shared.is_empty());
+    assert_eq!(
+        provider
+            .set_share(SERVER, CAPABILITY, true)
+            .unwrap_err()
+            .code,
+        "ftai-remote-control/not-connected"
+    );
     drop(impostor);
 
+    // 用户确认了新的身份：给旧身份的共享作废，两边都用不了，要重新打开
+    let mut renewed = controller.connect(SERVER, "key-2", true);
+    assert_eq!(refused(&mut link), unauthorized);
+    assert_eq!(refused(&mut renewed), unauthorized);
+    provider.set_share(SERVER, CAPABILITY, true).unwrap();
+    assert_eq!(refused(&mut link), unauthorized);
+    assert_eq!(refused(&mut renewed), None);
+    drop(link);
+
     // 换了账号：以上一个账号连着的不再作数
-    let mut link = provider.connect("alice", SERVER, "key-1", true);
+    let mut link = renewed;
     *controller.user.0.lock() = Some("bob".into());
     assert_eq!(refused(&mut link), unauthorized);
 }
@@ -878,29 +910,28 @@ async fn sharing_needs_a_connected_device_that_supports_it() {
         code(provider.set_share(SERVER, CAPABILITY, true)),
         "ftai-remote-control/not-connected"
     );
-    let link = provider.connect("alice", SERVER, "key", false);
+    let link = controller.connect(SERVER, "key", false);
     assert_eq!(
         code(provider.set_share(SERVER, CAPABILITY, true)),
         "ftai-remote-control/peer-unsupported"
     );
     drop(link);
-    let _link = provider.connect("alice", SERVER, "key", true);
+    let _link = controller.connect(SERVER, "key", true);
     assert_eq!(
         code(provider.set_share(SERVER, "nope", true)),
         "ftai-remote-control/unknown-capability"
     );
     provider.set_share(SERVER, CAPABILITY, true).unwrap();
-    provider.forget(SERVER).unwrap();
+    provider.forget("alice", SERVER).unwrap();
     assert!(provider.state().devices[0].shared.is_empty());
 }
 
 #[tokio::test]
 async fn each_device_keeps_only_its_latest_call_records() {
     let controller = Controller::new("Mac");
-    let provider = &controller.provider;
-    let mut quiet = provider.connect("alice", "server-2", "key", true);
+    let mut quiet = controller.connect("server-2", "key", true);
     refused(&mut quiet);
-    let mut busy = provider.connect("alice", SERVER, "key", true);
+    let mut busy = controller.connect(SERVER, "key", true);
     for _ in 0..MAX_CALLS + 5 {
         refused(&mut busy);
     }
@@ -1032,4 +1063,23 @@ async fn the_sessions_permission_preset_decides_whether_a_peer_tool_runs() {
         assert_eq!(code(&run(session.id.clone()).await), Some("PEER_OFFLINE"));
     }
     assert_eq!(answering.0.load(Ordering::SeqCst), 1);
+}
+
+/// 控制端收到 `host/open` 的应答就算连好了，环境摘要与能力声明却在 `initialize` 的应答里：前者要查系统状态、答得慢时，后者
+/// 也得等着，否则控制端这一次连接里一直没有它们。
+#[tokio::test(start_paused = true)]
+async fn the_connection_is_ready_only_after_initialize_is_answered() {
+    let (host, controller) = (Host::new(), Controller::new("Alice's Mac"));
+    host.describing.forget_permits(Semaphore::MAX_PERMITS);
+    let mut wire = host.wire("c1");
+    wire.handshake(&controller);
+    wire.send(&json!({ "id": 1, "method": "initialize", "params": {} }));
+    wire.send(&json!({ "id": 2, "method": "host/open", "params": {} }));
+    // 时钟停着，别的任务都没事可做了才会走到超时
+    let early = tokio::time::timeout(Duration::from_secs(1), wire.next()).await;
+    assert!(early.is_err(), "answered before initialize: {early:?}");
+
+    host.describing.add_permits(1);
+    assert_eq!(wire.next().await["id"], 1);
+    assert_eq!(wire.next().await["id"], 2);
 }

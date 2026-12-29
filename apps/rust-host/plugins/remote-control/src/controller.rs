@@ -8,6 +8,9 @@
 //!   「未受信任」时把验证码交给界面显示，用户到被控端上输入，等它就绪。就绪后 `initialize`、`host/open`，之后被控端的
 //!   `host/frame` 原样交给界面，界面的帧经 `send` 发过去。
 //! - 身份：控制端自己的长期私钥另存一条凭据（[`CONTROLLER_KEY_REF`]），不与被控身份共用；第一次连接时生成。
+//! - 核对对方：被控端的长期公钥记在 [`crate::known_hosts`]。与记着的不同以 `identity-changed` 结束；没记过的走完握手后以
+//!   `identity-unconfirmed`（显示过验证码）或 `identity-unverified`（对方没要验证码）结束，`details.hostKey` 是这把公钥，
+//!   用户确认后经 `trustHostKey` 记下再连。核对通过之前不发任何业务内容。
 //! - 一次连接是 `ftaiRemoteControl.connect` 的一条流：界面取消或丢掉它就断开，断开、握手失败、被控端拒绝都以错误结束这条流，
 //!   不自动重连（界面决定要不要再连）。
 //! - 添加新机器（[`crate::join`]）：`startJoin` 生成添加码并向账号服务登记，界面把它放进安装命令；`watchJoin` 跟着这次
@@ -22,6 +25,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use ftai_framework::Context;
+use ftai_plugin_credentials_keyring::store::StoreUnusable;
 use ftai_plugin_credentials_keyring::{CredentialProvider, CredentialRef};
 use ftai_plugin_ftai_account::types::{DeviceEnrollmentStatus, FtaiConnection};
 use ftai_remote::RemoteError;
@@ -47,6 +51,7 @@ use crate::e2e::{
 use crate::envelope::REASSEMBLED_MAX_BYTES;
 use crate::hub::HOST_KEEPALIVE;
 use crate::join::{JOIN_TTL, JoinCode, JoinKey, Side, proof};
+use crate::known_hosts::KnownHosts;
 use crate::peer::provider::{Link, PeerProvider};
 use crate::peer::wire;
 use crate::relay::{Failure, Io, dial};
@@ -212,6 +217,12 @@ fn error(code: &str, message: impl Into<String>) -> RemoteError {
     RemoteError::new(format!("ftai-remote-control/{code}"), message.into()).with_details(json!({}))
 }
 
+/// 被控端的身份没核对上；`details.hostKey` 是它这次出示的长期公钥，用户确认时原样交回，记下的就是用户看到的这一把。
+fn identity_error(code: &str, host_key: &str) -> RemoteError {
+    error(code, "the device's identity is not confirmed")
+        .with_details(json!({ "hostKey": host_key }))
+}
+
 /// 构造控制端直连中转的 WebSocket 配置，同时放宽单帧与整条消息接收上限。
 pub(crate) fn controller_ws_config() -> WebSocketConfig {
     WebSocketConfig::default()
@@ -255,6 +266,8 @@ pub struct Controller {
     keepalive_ms: AtomicU64,
     /// 把本机能力共享给连着的被控端（[`crate::peer`]）。
     peer: Arc<PeerProvider>,
+    /// 用户确认过的被控端。
+    known_hosts: Arc<KnownHosts>,
     /// 登录的账号变了：连着的按新账号核对，不是同一个就断开。
     account_changes: watch::Sender<u64>,
     weak: Weak<Controller>,
@@ -305,6 +318,7 @@ impl Controller {
         credentials: Arc<dyn CredentialProvider>,
         timing: JoinTiming,
         peer: Arc<PeerProvider>,
+        known_hosts: Arc<KnownHosts>,
     ) -> anyhow::Result<Arc<Controller>> {
         let direct = ftai_tls::http_client()
             .redirect(reqwest::redirect::Policy::none())
@@ -322,6 +336,7 @@ impl Controller {
             timing,
             keepalive_ms: AtomicU64::new(KEEPALIVE_INTERVAL.as_millis() as u64),
             peer,
+            known_hosts,
             account_changes: watch::Sender::new(0),
             weak: weak.clone(),
         }))
@@ -405,7 +420,26 @@ impl Controller {
         api::delete_server(&http, &connection, server_id)
             .await
             .map_err(|failure| error("request-failed", failure.message))?;
-        self.peer.forget(server_id)
+        self.peer.forget(&connection.user_id, server_id)
+    }
+
+    /// 用户确认了这台被控端：记下它的长期公钥，之后的连接都要对得上。
+    pub fn trust_host_key(&self, server_id: &str, host_key: &str) -> Result<(), RemoteError> {
+        decode_key(Some(&json!(host_key)))
+            .map_err(|_| error("invalid-params", "hostKey is not a public key"))?;
+        self.trust(&self.connection()?.user_id, server_id, host_key)
+    }
+
+    /// 换了公钥时给旧公钥的共享随之作废，叫醒还连着的那条去停掉。
+    fn trust(&self, user_id: &str, server_id: &str, host_key: &str) -> Result<(), RemoteError> {
+        self.known_hosts.trust(user_id, server_id, host_key)?;
+        self.peer.policy_changed();
+        Ok(())
+    }
+
+    /// 不再认得这台被控端：给它的共享一起删掉，下一次连接按第一次处理，要用户重新确认。
+    pub fn forget_host_key(&self, server_id: &str) -> Result<(), RemoteError> {
+        self.peer.forget(&self.connection()?.user_id, server_id)
     }
 
     /// 开始添加一台新机器：生成添加码并以这台电脑的登录身份向账号服务登记，顶掉上一次没做完的添加。
@@ -619,7 +653,12 @@ impl Controller {
             .credentials
             .resolve(&reference)
             .await
-            .map_err(RemoteError::from)?
+            .map_err(|failure| {
+                if failure.is::<StoreUnusable>() {
+                    return error("credentials-not-saved", failure.to_string());
+                }
+                RemoteError::from(failure)
+            })?
             .and_then(|stored| STANDARD.decode(&stored.value).ok())
             .and_then(|bytes| Key::try_from(bytes).ok());
         let found = match stored {
@@ -697,7 +736,17 @@ impl Controller {
         let connection = self.connection()?;
         let socket = self.open(&connection, server_id).await?;
         let pairing_key = join.as_ref().map(|(join, _)| join.code.pairing_key());
-        let (mut channel, joined, host_key) = self.handshake(socket, pairing_key, events).await?;
+        let known = self
+            .known_hosts
+            .get(&connection.user_id, server_id)?
+            .map(|host| host.host_key);
+        let (mut channel, joined, host_key) = self
+            .handshake(socket, pairing_key, known.as_deref(), events)
+            .await?;
+        // 添加码的证明只有真的那台机器给得出，不用再问用户；重装后又添加一次的，旧公钥随之换掉
+        if joined {
+            self.trust(&connection.user_id, server_id, &encode_key(&host_key))?;
+        }
         channel
             .send_sealed(&json!({
                 "id": INITIALIZE_ID,
@@ -835,11 +884,13 @@ impl Controller {
 
     /// 控制端一侧的握手，见 [`crate::e2e`] 的模块说明。被控端要配对时推验证码，等到就绪或被拒。`pairing_key` 是添加码
     /// 派生的配对密钥（[`crate::join`]）：带着它时在 reveal 里出示证明，返回的布尔值是被控端在 ready 里的证明对不对得上。
+    /// `known` 是记着的公钥：对不上、或没记过又没有添加码的证明时失败，见模块说明。
     /// 一并返回被控端的长期公钥：握手把它绑进了会话密钥，能走到就绪就说明对方持有它的私钥。
     async fn handshake(
         &self,
         socket: Socket,
         pairing_key: Option<Key>,
+        known: Option<&str>,
         events: &mpsc::UnboundedSender<Result<ConnectEvent, RemoteError>>,
     ) -> Result<(Channel, bool, Key), RemoteError> {
         let failed = |_| error("handshake-failed", "no randomness");
@@ -886,6 +937,11 @@ impl Controller {
             client_eph: public_key_of(&eph),
             client_nonce: nonce,
         };
+        let host_key = encode_key(&transcript.desktop_static);
+        // 带着添加码的等看过证明再说：重装过的机器公钥本来就会变
+        if pairing_key.is_none() && known.is_some_and(|known| known != host_key) {
+            return Err(identity_error("identity-changed", &host_key));
+        }
         let keys = derive_client_session(&key, &eph, &transcript).map_err(bad)?;
         let mut reveal = json!({
             "clientEph": encode_key(&transcript.client_eph),
@@ -910,7 +966,8 @@ impl Controller {
             opener: FrameOpener::new(&keys.desktop_to_client, Direction::DesktopToClient),
         };
         // 被控端说没受信任：把验证码交给界面。带着添加码时先等一会儿（见 JoinTiming::reply_grace）
-        let mut code = (params["deviceTrusted"] != true).then_some(keys.verification_code);
+        let paired = params["deviceTrusted"] != true;
+        let mut code = paired.then_some(keys.verification_code);
         let grace = match pairing_key {
             Some(_) => self.timing.reply_grace,
             None => Duration::ZERO,
@@ -927,6 +984,16 @@ impl Controller {
                                 same_bytes(&shown, &proof(&pairing_key, &keys.binding, Side::Host))
                             })
                         });
+                        match known {
+                            _ if joined => {}
+                            Some(known) if known == host_key => {}
+                            Some(_) => return Err(identity_error("identity-changed", &host_key)),
+                            // 就绪是对方自己说的，不证明用户真在那台设备上输过验证码
+                            None if paired => {
+                                return Err(identity_error("identity-unconfirmed", &host_key));
+                            }
+                            None => return Err(identity_error("identity-unverified", &host_key)),
+                        }
                         return Ok((channel, joined, transcript.desktop_static));
                     }
                     Incoming::Sealed(_) => {}
@@ -1046,10 +1113,7 @@ fn parse_host_info(result: &Value) -> Option<HostInfo> {
         .filter(|ver| !ver.is_empty())?;
     Some(HostInfo {
         app_version: version.to_owned(),
-        os: String::new(),
-        arch: String::new(),
-        local_ip: None,
-        unattended: false,
+        ..HostInfo::default()
     })
 }
 

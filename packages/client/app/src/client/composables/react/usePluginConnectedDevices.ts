@@ -5,7 +5,8 @@ import type { AddableDevice, AddableDevices, ConnectedDevice, ConnectedDevices }
 import { logger } from '@/lib/logger'
 import { isPending } from '@/lib/sidebar-sessions'
 import type { RemoteDevice } from '@/services/remote-devices.service'
-import { deviceErrorKey } from '@/lib/remote-device-status'
+import { deviceErrorKey, deviceIssues } from '@/lib/remote-device-status'
+import { openDeviceChat, reconnectDevice } from '@/stores/react/device-chats'
 import { useApplication } from './useApplication'
 import { useCoreMessages } from './useCoreMessages'
 import { useRemoteDevicesState, useSessionStates } from './useSessionStates'
@@ -44,16 +45,11 @@ export function usePluginConnectedDevices(): ConnectedDevices {
     () => ({
       add: () => shell.sidebar.openAddDevice(),
       addServer: () => shell.sidebar.openAddServer(),
-      retry: (id: string) => remote?.retry(id),
+      retry: (id: string) => reconnectDevice(app, shell, id),
       // 与侧栏同一个确认框，确认与结果提示都在应用里
       remove: (id: string) => shell.sidebar.removeDevice(id),
       reload: () => remote?.reload(),
-      // 设备组在聊天页的侧栏里：先回到聊天、展开侧栏，再切到「按设备」并滚过去
-      reveal(id: string) {
-        shell.openHome()
-        if (!shell.layout.store.getState().open) shell.layout.setOpen(true)
-        shell.sidebar.revealDevice(id)
-      },
+      openChat: (id: string) => openDeviceChat(app, shell, id),
       openProject(id: string) {
         shell.sidebar.openRemoteProject(id)
       },
@@ -61,7 +57,7 @@ export function usePluginConnectedDevices(): ConnectedDevices {
         shell.sidebar.newChat(null, id)
       }
     }),
-    [shell, remote]
+    [app, shell, remote]
   )
   const list = useMemo(
     () =>
@@ -79,9 +75,11 @@ export function usePluginConnectedDevices(): ConnectedDevices {
           name: deviceDisplayName(device, devices, t),
           os: hostInfo?.os || device.os,
           arch: hostInfo?.arch || '',
-          appVersion: hostInfo?.appVersion || null,
+          appVersion: device.appVersion ?? null,
           localIp: hostInfo?.localIp ?? null,
           unattended: hostInfo?.unattended ?? false,
+          // 没连上时记着的是上次连接时的，可能已经处理过了
+          issues: status.kind === 'ready' && hostInfo ? deviceIssues(hostInfo) : [],
           connectedAt: device.connectedAt ?? null,
           projectCount,
           sessionCount: deviceSessions.length,
@@ -89,7 +87,7 @@ export function usePluginConnectedDevices(): ConnectedDevices {
             status.kind === 'failed'
               ? {
                   kind: 'failed',
-                  reason: t(deviceErrorKey(status.code)),
+                  reason: t(deviceErrorKey(status.code, { os: device.os, unattended: hostInfo?.unattended })),
                   retrying: status.retrying,
                   ...(status.retryAt === undefined ? {} : { retryAt: status.retryAt })
                 }

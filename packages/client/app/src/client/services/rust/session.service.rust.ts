@@ -10,7 +10,7 @@
  * placement.ts，之后带它们 id 的调用就转到那台设备。远程设备上没有侧聊（侧聊记录在本机的 sessions 插件里，不对控制端放开）。
  * 远程设备的目录还没到、或断开时，它的会话与项目先不出现，不影响本机的目录就绪。
  */
-import { ProjectNameConflictError, type ProjectCatalog, type ProjectService } from "@/services/project.service";
+import { ProjectNameConflictError, type ProjectCatalog, type ProjectService, type RemoteDirectory } from "@/services/project.service";
 import type { HostSession, SessionCatalog, SessionService } from "@/services/session.service";
 import { readStateOf, toHostProject, workspaceMembership } from "./session-catalog";
 import { logger } from "@/lib/logger";
@@ -306,6 +306,10 @@ export const projectServiceRust: ProjectService = {
     } catch (error) {
       throw projectError(error);
     }
+  },
+
+  listDirectories(device, path, showHidden) {
+    return rustRequest<RemoteDirectory>("workspace.listDirs", { ...(path === undefined ? {} : { path }), showHidden }, undefined, device);
   },
 
   async rename(projectId, name) {

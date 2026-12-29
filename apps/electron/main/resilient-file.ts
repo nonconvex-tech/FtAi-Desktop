@@ -54,14 +54,14 @@ export function loadResilient<T>(filePath: string, parse: (text: string) => T): 
 }
 
 /** 整份替换：写临时文件、刷到磁盘、改名，再刷目录。失败时原文件不变。 */
-export function replaceFile(filePath: string, text: string, mode: number): void {
+export function replaceFile(filePath: string, content: string | Uint8Array, mode: number): void {
   const dir = path.dirname(filePath);
   const nonce = `${process.pid}.${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const tempPath = path.join(dir, `.${path.basename(filePath)}.${nonce}.tmp`);
   try {
     const fd = fs.openSync(tempPath, "wx", mode);
     try {
-      fs.writeFileSync(fd, text, "utf-8");
+      fs.writeFileSync(fd, content);
       fs.fsyncSync(fd);
     } finally {
       fs.closeSync(fd);

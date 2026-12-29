@@ -14,6 +14,8 @@ export interface UpdaterIpcHooks {
   getHostWorkStatus?: () => Promise<UpdaterHostWorkStatus>;
   /** 页面里有没有没保存的文件改动，供空闲静默重启判断。 */
   setUnsavedFiles?: (unsaved: boolean) => void;
+  /** 页面此刻能不能接应用菜单的「检查更新」。 */
+  setMenuCheckReady?: (ready: boolean) => void;
   /** 查询静默更新失败状态，用于跳过延迟直接提示重试。 */
   getStealthStatus?: () => UpdaterStealthStatus;
 }
@@ -54,6 +56,8 @@ export function registerUpdaterIpc(
   });
 
   handle(updaterIpc.setUnsavedFiles, (unsaved) => { hooks.setUnsavedFiles?.(unsaved === true); });
+
+  handle(updaterIpc.setMenuCheckReady, (ready) => { hooks.setMenuCheckReady?.(ready === true); });
 
   handle(updaterIpc.download, () => updaterManager.downloadUpdate());
 

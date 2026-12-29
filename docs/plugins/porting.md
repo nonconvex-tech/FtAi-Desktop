@@ -27,7 +27,7 @@ description: 把按插件契约 1.x 编写的插件迁移到契约 2.x（当前�
 
 | 项目            | 契约 1.x                                                       | 契约 2.x                                                        |
 | --------------- | -------------------------------------------------------------- | --------------------------------------------------------------- |
-| 后端运行环境    | 后台服务中的 dsh 插件                                          | 插件进程中的 Cordis 插件，所有插件共用一个进程                  |
+| 后端运行环境    | 后台服务中的 dsh 插件                                          | 插件进程中的 Cordis 插件，用户安装的插件共用一个进程            |
 | 后端依赖        | `@deepseek-ai/cordis`、`@deepseek-ai/dsh-*`，写入 peer 和 dev  | `cordis`、`@ftai/plugin-sdk`，只写入 `devDependencies`          |
 | 后端声明        | `dsh.bundle` 和 `cordis.patch.yml`                             | `ftai.host`，同一个包中的其他插件写进 `ftai.plugins`            |
 | 前端声明        | `dsh.client`（`platform`、`external`、`inject`）               | `ftai.client`（`entry`、`external`）                            |

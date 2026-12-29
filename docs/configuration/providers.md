@@ -87,6 +87,6 @@ FtAi Desktop 支持两类模型来源：**登录 FtAi 账号后直接使用的�
 
 ## API Key 安全存储
 
-在桌面端，自定义提供方的 API Key 保存在本机操作系统的凭据存储（macOS 钥匙串 / Windows 凭据管理器；Linux 命令行安装则保存于本机凭据文件）中，不会上传到 FtAi 服务器；保存后界面只显示占位符，不会明文回显。
+在桌面端，自定义提供方的 API Key 由操作系统保护、保存在本机（macOS 加密存放在数据目录，Windows 存放在凭据管理器；Linux 命令行安装则保存于本机凭据文件）中，不会上传到 FtAi 服务器；保存后界面只显示占位符，不会明文回显。
 
 请勿将 API Key 分享给他人或写入公开仓库。关于凭据存储机制与数据边界，请参阅 [凭据、数据与隐私](../security/privacy-and-credentials.md)；遇到网络代理或连接异常，可查看 [常见问题与故障排查](../reference/troubleshooting.md)。

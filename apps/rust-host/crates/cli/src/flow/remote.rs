@@ -7,11 +7,11 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::{
-    Answer, Autostart, Device, Flow, INTERRUPTED, Note, PAIRING_NONE, PAIRING_REQUIRED, Prompt, Ui,
-    UiEvent, entries, signed_in_name,
+    Answer, Autostart, Device, Flow, INTERRUPTED, Note, PAIRING_NONE, PAIRING_REQUIRED,
+    PairingRequest, Prompt, Ui, UiEvent, entries, signed_in_name,
 };
-use crate::autostart;
 use crate::host::{CallError, Client};
+use ftai_linux_setup::{autostart, bubblewrap};
 
 // 测试里不碰这台机器的 systemd：流程照常走，开机自动运行按用不了算
 #[cfg(not(test))]
@@ -100,7 +100,7 @@ async fn settled_connection(client: &Client) -> String {
                     return last;
                 };
                 last = state["connection"].as_str().unwrap_or_default().to_owned();
-                if matches!(last.as_str(), "connected" | "errored" | "replaced") {
+                if matches!(last.as_str(), "connected" | "errored" | "replaced" | "paused") {
                     return last;
                 }
             }
@@ -108,7 +108,7 @@ async fn settled_connection(client: &Client) -> String {
     }
 }
 
-/// 开机自动运行（autostart.rs）：远程控制要后台服务一直在，重启后没人拉起它就断了。已经设置过的不再设置；没设置的要用户同意
+/// 开机自动运行（`ftai_linux_setup::autostart`）：远程控制要后台服务一直在，重启后没人拉起它就断了。已经设置过的不再设置；没设置的要用户同意
 /// 才设置：`flag`（用了 `--autostart`，或 `ftai setup`），或问了、答了要。不在终端里又没 `flag` 时不设置。Ctrl-C 时结束流程。
 pub async fn offer_autostart<U: Ui>(ui: &mut U, flag: bool) -> Flow<Autostart> {
     let consent = match tokio::task::spawn_blocking(autostart_state).await {
@@ -150,56 +150,7 @@ pub async fn sandbox(client: &Client) -> Option<(String, String)> {
     if !matches!(state, "missing" | "unusable") {
         return None;
     }
-    let os_release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
-    Some((state.to_owned(), install_bubblewrap(&os_release, is_root())))
-}
-
-/// 装 bubblewrap 的命令：按 `/etc/os-release` 的 `ID` 与 `ID_LIKE` 选包管理器，认不出时用 apt（服务器上最常见）；root 不加
-/// sudo（精简的系统里常常没有它）。
-pub fn install_bubblewrap(os_release: &str, root: bool) -> String {
-    let ids: Vec<String> = os_release
-        .lines()
-        .filter_map(|line| {
-            line.strip_prefix("ID=")
-                .or_else(|| line.strip_prefix("ID_LIKE="))
-        })
-        .flat_map(|value| {
-            value
-                .trim_matches('"')
-                .split_whitespace()
-                .map(str::to_owned)
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    let has = |names: &[&str]| ids.iter().any(|id| names.contains(&id.as_str()));
-    let command = if has(&["fedora", "rhel", "centos", "rocky", "almalinux", "amzn"]) {
-        "dnf install -y bubblewrap"
-    } else if has(&["suse", "opensuse", "sles"]) {
-        "zypper install -y bubblewrap"
-    } else if has(&["arch"]) {
-        "pacman -S --noconfirm bubblewrap"
-    } else if has(&["alpine"]) {
-        "apk add bubblewrap"
-    } else {
-        "apt install -y bubblewrap"
-    };
-    if root {
-        command.to_owned()
-    } else {
-        format!("sudo {command}")
-    }
-}
-
-fn is_root() -> bool {
-    #[cfg(unix)]
-    {
-        // SAFETY: geteuid 没有前置条件，总是成功
-        unsafe { libc::geteuid() == 0 }
-    }
-    #[cfg(not(unix))]
-    {
-        false
-    }
+    Some((state.to_owned(), bubblewrap::install_command()))
 }
 
 // ── 配对 ──────────────────────────────────────────────────────────────────
@@ -320,8 +271,10 @@ fn apply<U: Ui>(ui: &mut U, out: Vec<Out>) {
 /// 等配对要等到什么时候。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Until {
-    /// 一直等到用户结束（`ftai remote-control pair`）。
+    /// 一直等到用户结束（`ftai pair --watch`）。
     Stopped,
+    /// 在这里允许了一台，或在别处配对上一台（`ftai pair`）。
+    Approved,
     /// 第一台新设备配对上（`ftai setup`）。
     FirstPaired,
     /// 带添加码的 `ftai setup`：先等桌面端自动配对（状态里的 `join`），没成就改为手动输入，等第一台新设备。
@@ -407,6 +360,10 @@ pub async fn answer_pairing<U: Ui>(
                     approved |= answer == "approved";
                     ui.note(Note::PairingAnswer(answer));
                     shown.answered.insert(request);
+                    // 允许了就做完，不等它出现在已配对名单里：换过密钥重新配对的设备本来就在名单里，等不到「新配对」
+                    if approved && until == Until::Approved {
+                        return Ok(Pairing::Paired { credential: None });
+                    }
                 }
                 // 读到输入的结尾：之后的配对请求只能在别处答
                 UiEvent::Answer(Answer::Choice(_)) | UiEvent::Ended => {}
@@ -415,16 +372,74 @@ pub async fn answer_pairing<U: Ui>(
     }
 }
 
-/// `ftai remote-control pair`：在终端里确认新设备的配对，直到 Ctrl-C（返回 true）；与后台服务的连接断了时返回 false。
-pub async fn pair<U: Ui>(ui: &mut U, client: &Client) -> anyhow::Result<bool> {
+/// `ftai pair`：在终端里等新设备的配对请求并确认，配对完一台就结束；`watch` 时接着等下一台，直到 Ctrl-C。
+pub async fn pair<U: Ui>(ui: &mut U, client: &Client, watch: bool) -> anyhow::Result<ExitCode> {
     if let Some((state, install)) = sandbox(client).await {
         ui.note(Note::Sandbox(state, install));
     }
     ui.note(Note::PairWaiting);
-    Ok(!matches!(
-        answer_pairing(ui, client, &mut Shown::default(), Until::Stopped).await?,
-        Pairing::Lost
-    ))
+    let until = if watch {
+        Until::Stopped
+    } else {
+        Until::Approved
+    };
+    match answer_pairing(ui, client, &mut Shown::default(), until).await? {
+        Pairing::Paired { .. } => Ok(ExitCode::SUCCESS),
+        // 一直等着的用 Ctrl-C 正常结束；只配一台的这时还没配上
+        Pairing::Interrupted if watch => Ok(ExitCode::SUCCESS),
+        Pairing::Interrupted => Ok(ExitCode::from(INTERRUPTED)),
+        Pairing::Lost => Err(CallError::Disconnected.into()),
+    }
+}
+
+/// `ftai pair <验证码>`：核对这个验证码并授权对应的设备，不等待。`requests` 是此刻等确认的请求。
+///
+/// 只有一条请求时直接核对。不止一条时不逐条去试：每试错一次都会结束那台设备的配对、计入输错次数，还可能放行用户没打算
+/// 确认的设备。所以先请用户选出是哪一台；不在终端里、问不了时什么都不做。
+pub async fn pair_with_code<U: Ui>(
+    ui: &mut U,
+    client: &Client,
+    requests: &[PairingRequest],
+    code: &str,
+) -> anyhow::Result<ExitCode> {
+    let request = match requests {
+        [] => {
+            ui.note(Note::NoPairingRequest);
+            return Ok(ExitCode::FAILURE);
+        }
+        [only] => only,
+        several if !ui.interactive() => {
+            ui.note(Note::PairingAmbiguous(several.len()));
+            return Ok(ExitCode::FAILURE);
+        }
+        several => {
+            ui.prompt(Some(Prompt::PairingDevice {
+                devices: several.iter().map(|item| item.device.clone()).collect(),
+            }));
+            let picked = ui.next().await;
+            ui.prompt(None);
+            match picked {
+                UiEvent::Interrupted => return Ok(ExitCode::from(INTERRUPTED)),
+                UiEvent::Answer(Answer::Choice(index)) if index < several.len() => &several[index],
+                // 没选：哪一台都不答复
+                _ => return Ok(ExitCode::FAILURE),
+            }
+        }
+    };
+    ui.note(Note::PairingRequested(request.device.name.clone()));
+    let answer = client
+        .call(
+            "ftaiRemoteControl.respondPairing",
+            json!({ "requestId": request.id, "code": code }),
+        )
+        .await?;
+    let answer = answer.as_str().unwrap_or_default();
+    if answer == "approved" {
+        ui.note(Note::Authorized(request.device.name.clone()));
+        return Ok(ExitCode::SUCCESS);
+    }
+    ui.note(Note::PairingAnswer(answer.to_owned()));
+    Ok(ExitCode::FAILURE)
 }
 
 /// 已配对的设备，从列表里选一台、确认后移除，直到用户结束；`once` 时移除一台就结束（`revoke` 不带编号）。只在行内界面里用。

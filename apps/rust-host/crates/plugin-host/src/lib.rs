@@ -1,7 +1,7 @@
 //! TS 插件进程（docs/architecture.md 的「TS 插件进程」与「跨进程的扩展点」）。
 //!
-//! 宿主用应用自带的 Electron 以 Node 方式（`ELECTRON_RUN_AS_NODE=1`）拉起 `@ftai/plugin-runtime` 的 runner，
-//! 让它加载 TS 插件，再把插件的注册与监听接进插件框架：
+//! 桌面端主进程替宿主起 `@ftai/plugin-runtime` 的进程（[`runtime`]），一方插件与用户装的插件各一个（[`worker`]），外部应用另有自己的
+//! （[`apps`]）。宿主让它们加载 TS 插件，再把插件的注册与监听接进插件框架：
 //!
 //! - 宿主服务（扩展点表的 `services!`）：插件进程的 `service.call` 经表生成的分派交给提供方；声明式注册（工具、提示词段、
 //!   按 agent 收起工具）就地生效，插件工具的执行与插件 remote 的调用经注册时留下的回调（`callback`，流式的逐条经
@@ -11,7 +11,7 @@
 //! - 监听宿主的扩展点：瀑布是带嵌套 `next` 的请求/应答，超时或进程不在时按拒绝；等待类是请求/应答；观察类是单向通知。
 //!
 //! 每个插件进程是一个作用域，它的每项注册是其中的子作用域：进程退出时整棵撤销，正在等待的拦截按拒绝回到 Agent 循环，
-//! 随后按退避重启进程、重新激活插件，进行中的会话照常继续。
+//! 随后按退避重启进程、重新激活插件，进行中的会话与别的插件进程照常继续。
 
 mod api;
 mod apps;
@@ -31,12 +31,14 @@ pub mod peer;
 mod profiles;
 mod pull;
 mod registry;
+pub mod runtime;
 mod storage;
 mod switches;
 mod trust;
 mod web;
+mod worker;
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -47,19 +49,18 @@ use std::time::Duration;
 pub use availability::{FeatureAvailability, cached_unavailable};
 pub use capability_keys::{CAPABILITY_KEYS, CapabilityKeys};
 pub use client::{CLIENT_PLUGINS, ClientGraph, ClientPlugins, ClientRow, PluginUi};
-use ftai_agent::engine::Engine;
 use ftai_agent::projection::PluginProcess;
-use ftai_agent::registry::{HeldHooks, TOOLS, ToolRegistry};
+use ftai_agent::registry::{HeldHooks, TOOLS};
 use ftai_agent::remote::ENGINE;
 use ftai_ext::{
     ApiError, CAPABILITY_NOT_DECLARED, Callback, Caller, Capabilities, Capability, Dispatched,
     Event, FS_WATCH_API, FTAI_ACCOUNT_API, FTAI_MCP_API, FTAI_NETWORK_API, FTAI_PACKS_API,
     FTSHARE_API, FailClosed, FsWatchApi, FtaiAccountApi, FtaiMcpApi, FtaiNetworkApi, FtaiPacksApi,
     FtshareApi, Invocation, LLM_API, LlmAdaptersUpdated, LlmApi, MESSAGE_FEED_REGISTRY_API,
-    MESSAGE_FEEDS_API, MessageFeedRegistryApi, MethodKind, PLUGIN_REMOTE_API, PluginRemoteApi,
-    PointVisitor, Registration, SESSION_LOG_API, SESSION_PERSISTENCE_API, SESSIONS_API,
-    SYSTEM_PROMPT_API, SessionLogApi, SessionPersistenceApi, SessionsApi, StreamCallback,
-    SystemPromptApi, TOOLS_API, ToolsApi, Waterfall,
+    MessageFeedRegistryApi, MethodKind, PLUGIN_REMOTE_API, PluginRemoteApi, PointVisitor,
+    Registration, SESSION_LOG_API, SESSION_PERSISTENCE_API, SESSIONS_API, SYSTEM_PROMPT_API,
+    SessionLogApi, SessionPersistenceApi, SessionsApi, StreamCallback, SystemPromptApi, TOOLS_API,
+    ToolsApi, Waterfall,
 };
 use ftai_framework::{
     Context, PLUGINS, PluginSpec, PluginStatus, Plugins, ServiceKey, SessionFilter,
@@ -71,7 +72,7 @@ use ftai_plugin_mcp::FTAI_MCP;
 use ftai_plugin_network::FTAI_NETWORK;
 use ftai_plugin_packages::HostRow;
 use ftai_plugin_packs::FTAI_PACKS;
-use ftai_remote::{REMOTE, RemoteError};
+use ftai_remote::{ErrorCategory, REMOTE, RemoteError};
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use futures::{FutureExt, Stream, StreamExt};
@@ -84,17 +85,19 @@ pub use packages::{
     disabled_rows_with_defaults,
 };
 use parking_lot::Mutex;
-use peer::{Handler, Handling, Peer, PeerError};
+use peer::{Handling, Peer, PeerError};
 pub use registry::PluginRegistry;
+use runtime::Role;
+pub use runtime::{RUNTIME_PROCESSES, RuntimeProcesses};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 pub use storage::{PluginStorage, StorageOwner};
 pub use switches::{SWITCHES, Switches};
-use tokio::process::Command;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
 pub use trust::{GrantAnswer, GrantRequest, PluginGrant, PluginTrust};
 pub use web::{HostPattern, PLUGIN_WEB, PluginWeb, Upstream, is_loopback_host, split_authority};
+use worker::Worker;
 
 /// 拦截类调用等 TS 监听者的上限，超时按拒绝。
 const WATERFALL_TIMEOUT: Duration = Duration::from_secs(60);
@@ -102,15 +105,9 @@ const WATERFALL_TIMEOUT: Duration = Duration::from_secs(60);
 const WAIT_TIMEOUT: Duration = Duration::from_secs(30);
 /// 激活全部插件的上限。
 const ACTIVATE_TIMEOUT: Duration = Duration::from_secs(60);
-/// 结束插件进程之前等它收尾的上限（通知 `exit`、撤销各插件）：应用退出时不能被一个不返回的插件拖住，到时硬杀。
-/// 插件进程自己的时限要比它短（`EXIT_LISTENERS_MS` 加 `EXIT_DISPOSE_MS`，packages/plugin-runtime/src/runner.ts），留出答复的时间。
-const EXIT_TIMEOUT: Duration = Duration::from_secs(3);
 /// 停用一个插件时等它收尾（撤销作用域、停掉自己起的进程）最多多久；到时宿主照常往下走，插件的收尾在插件进程里接着跑。
 /// 卸载在这之后才删包、删目录（packages.rs 的 `tsPlugins.uninstall`）。产品约束，见 docs/plugins/index.md。
 const STOP_TIMEOUT: Duration = Duration::from_secs(20);
-const RESTART_BASE: Duration = Duration::from_millis(500);
-const RESTART_MAX: Duration = Duration::from_secs(30);
-
 /// 一个 TS 插件：包的后端入口与它的配置（配置在 TS 进程里按插件自己的 schema 校验），以及界面一半。
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct TsPlugin {
@@ -174,11 +171,7 @@ impl TsPlugin {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Config {
-    /// 运行 runner 的可执行文件：打包后是应用自带的 Electron（以 Node 方式），开发与测试时可以是 node。
-    pub node: String,
-    /// `@ftai/plugin-runtime` 的 runner 脚本。
-    pub runner: String,
-    /// 宿主旁边的命令行 `ftai`：经 `FTAI_CLI` 交给插件进程，插件经 `ctx.localInstall.cli` 拿到（插件运行时读出后从环境里摘掉）。
+    /// 宿主旁边的命令行 `ftai`：交给插件进程，插件经 `ctx.localInstall.cli` 拿到。
     #[serde(default)]
     pub cli: Option<String>,
     /// 直接给出入口的插件（测试用）。
@@ -349,6 +342,12 @@ struct AppExit {
     code: i32,
 }
 
+/// `subprocess.started`、`subprocess.ended`：插件经 `ctx.subprocess` 起的进程树，与整棵树都退出了。
+#[derive(Deserialize)]
+struct Subprocess {
+    pid: u32,
+}
+
 /// `web.listening`：插件进程里那台 `node:http` 开始监听（见 [`web`]）。
 #[derive(Deserialize)]
 struct WebListening {
@@ -356,23 +355,9 @@ struct WebListening {
     secret: String,
 }
 
-/// 插件进程的状态，测试与界面用。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProcessState {
-    Starting,
-    /// 第 `generation` 个进程的插件全部激活了。
-    Active {
-        generation: u64,
-    },
-    /// 进程退出，等待重启。
-    Down {
-        generation: u64,
-    },
-}
-
 pub const TS_PLUGINS: ServiceKey<TsPlugins> = ServiceKey::new("tsPlugins");
 
-/// 应用进程（[`apps`]）的入口：插件的启动结果与退出请求报给它。主进程没有入口，插件要退出时只记日志，不关用户的应用。
+/// 应用进程（[`apps`]）的入口：插件的启动结果与退出请求报给它。别的插件进程没有入口，插件要退出时只记日志，不关用户的应用。
 pub trait AppEntry: Send + Sync {
     /// 插件全部激活完了；`failed` 是没加载起来的插件。
     fn started(&self, failed: &[LoadFailure]);
@@ -380,21 +365,14 @@ pub trait AppEntry: Send + Sync {
     fn exit(&self, code: i32);
 }
 
-/// TS 插件进程的监管者。
+/// 全部 TS 插件与跑它们的两个进程。
 pub struct TsPlugins {
-    /// 只有主插件进程负责跨代保留全局消息投影与工具拦截点。一次性应用进程没有下一代。
-    manages_shared_registrations: bool,
-    state: watch::Sender<ProcessState>,
-    /// 结束当前进程：模拟崩溃，或装卸插件后换新进程。
-    kill: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
-    /// 当前进程的协议端点；进程不在时为 None。
-    peer: Mutex<Option<Arc<Peer>>>,
+    /// 一方插件的进程。
+    first: Arc<Worker>,
+    /// 用户装的插件的进程：有启用着的才起。
+    third: Arc<Worker>,
     /// 装着的插件；每次（重新）拉起进程时按它激活。
     plugins: Mutex<Vec<TsPlugin>>,
-    /// 这次退出是装卸插件要求的换进程，不按崩溃退避。
-    replacing: std::sync::atomic::AtomicBool,
-    /// 当前进程里加载失败的插件；其余插件照常激活。
-    failures: Arc<Mutex<Vec<LoadFailure>>>,
     /// 宿主启动或装卸时再核对没通过、没交给插件进程的已装插件。
     skipped: Mutex<Vec<LoadFailure>>,
     /// 界面插件的启动图；宿主没提供时（测试）不给出。
@@ -409,64 +387,47 @@ pub struct TsPlugins {
     core: Option<Arc<Plugins>>,
     /// 受管控行与宿主登记的能力键的远程可用性（[`availability`]），每项一个；没有插件目录时为空。强制开关已盖在上面。
     availability: watch::Sender<availability::Availability>,
-    /// 宿主登记的能力键（[`capability_keys`]）：远程结果写进这一份给核心插件跟随。宿主没提供时（应用进程、测试）为 None。
+    /// 宿主登记的能力键（[`capability_keys`]）：远程结果写进这一份给核心插件跟随。宿主没提供时（测试）为 None。
     capability_keys: Option<Arc<CapabilityKeys>>,
-    /// 当前进程注册着的工具拦截点（注册 id → 它拦的是什么）：进程崩溃时要记得它们（[`ftai_agent::registry::ToolRegistry::hold_hooks`]）。
-    hooks: Arc<Mutex<HashMap<u64, HeldHooks>>>,
-    engine: Arc<Engine>,
-    registry: Arc<ToolRegistry>,
-    /// 「插件权限」：用户的插件进程桥合并代答审批的结论时查授权。应用进程没有：命令行装的插件声明了就算授权。
+    /// 「插件权限」：插件进程桥合并代答审批的结论时查授权。应用进程不用它：命令行装的插件声明了就算授权。
     trust: Option<Arc<trust::Trust>>,
-    /// 开发插件目录（[`dev`]）：接在清单后面。没有插件目录时与应用进程没有。
+    /// 开发插件目录（[`dev`]）：接在清单后面。没有插件目录时没有。
     dev: Option<Arc<dev::DevPlugins>>,
-    /// 插件进程 stderr 最近的行（跨代保留），开发工具查看状态时带上。应用进程的 stderr 交给 `ftai app`，不记。
-    recent_log: Arc<Mutex<VecDeque<String>>>,
-    /// 插件清单换了就加一（装卸、开发插件进出、隔离）：插件页据此重读列表，Agent 在对话里装的插件也及时出现。
+    /// 插件清单换了就加一（装卸、开发插件进出、隔离、行的状态变了）：插件页据此重读列表，Agent 在对话里装的插件也及时出现。
     list_revision: watch::Sender<u64>,
 }
 
 impl TsPlugins {
-    /// 一个应用进程（`ftai app`，[`apps`]）的监管状态：只装给定的插件，没有插件目录、界面与开关。
-    fn for_app(
-        plugins: Vec<TsPlugin>,
-        skipped: Vec<LoadFailure>,
-        engine: Arc<Engine>,
-        registry: Arc<ToolRegistry>,
-        core: Option<Arc<Plugins>>,
-    ) -> TsPlugins {
-        TsPlugins {
-            manages_shared_registrations: false,
-            state: watch::channel(ProcessState::Starting).0,
-            kill: Mutex::new(None),
-            peer: Mutex::new(None),
-            plugins: Mutex::new(plugins),
-            replacing: AtomicBool::new(false),
-            failures: Arc::default(),
-            skipped: Mutex::new(skipped),
-            client: None,
-            leaving: Mutex::new(HashSet::new()),
-            holding: AtomicBool::new(false),
-            packages: None,
-            core,
-            availability: watch::Sender::new(availability::Availability::new()),
-            capability_keys: None,
-            hooks: Arc::default(),
-            engine,
-            registry,
-            trust: None,
-            dev: None,
-            recent_log: Arc::default(),
-            list_revision: watch::Sender::new(0),
-        }
+    /// 这个插件的宿主一半跑在哪个进程里；没有后端的没有。
+    fn worker_of(&self, name: &str) -> Option<&Arc<Worker>> {
+        let plugins = self.plugins.lock();
+        let plugin = plugins
+            .iter()
+            .find(|plugin| plugin.name == name && plugin.entry.is_some())?;
+        Some(if plugin.first_party {
+            &self.first
+        } else {
+            &self.third
+        })
     }
 
-    /// 插件进程 stderr 最近的 `count` 行，从早到晚。
-    pub(crate) fn recent_log(&self, count: usize) -> Vec<String> {
-        let log = self.recent_log.lock();
-        log.iter()
-            .skip(log.len().saturating_sub(count))
+    /// 交给这个角色的进程的插件（含停用的）；只有界面一半的不交。
+    fn hosted_by(&self, role: Role) -> Vec<TsPlugin> {
+        self.plugins
+            .lock()
+            .iter()
+            .filter(|plugin| plugin.entry.is_some())
+            .filter(|plugin| plugin.first_party == (role == Role::FirstParty))
             .cloned()
             .collect()
+    }
+
+    /// 清单或开关变了：两个进程各自还有没有插件要跑。
+    fn refresh_wanted(&self) {
+        for worker in [&self.first, &self.third] {
+            let hosted = self.hosted_by(worker.role);
+            worker.set_wanted(hosted.iter().any(|plugin| !plugin.disabled));
+        }
     }
 
     /// 这一代插件进程失败了（激活失败或崩溃）：带着开发插件时隔离它们、从清单里拿掉，下一代不带（[`dev`] 的隔离）。
@@ -487,7 +448,13 @@ impl TsPlugins {
                 .iter()
                 .map(|name| dev::failure(name, dev::QUARANTINED, reason.clone())),
         );
+        self.refresh_wanted();
         self.publish_client();
+        self.list_changed();
+    }
+
+    /// 清单里有东西变了（多了少了、开没开、加载失败没有），请界面重读。
+    pub(crate) fn list_changed(&self) {
         self.list_revision.send_modify(|revision| *revision += 1);
     }
 
@@ -496,14 +463,12 @@ impl TsPlugins {
         self.list_revision.subscribe()
     }
 
-    pub fn state(&self) -> watch::Receiver<ProcessState> {
-        self.state.subscribe()
-    }
-
     /// 加载失败的插件：再核对没通过的、当前进程里加载失败的，以及绑定的核心插件没起来的（启用着的行）。
     pub fn failures(&self) -> Vec<LoadFailure> {
         let mut failures = self.skipped.lock().clone();
-        failures.extend(self.failures.lock().iter().cloned());
+        for worker in [&self.first, &self.third] {
+            failures.extend(worker.failures.lock().iter().cloned());
+        }
         if let Some(core) = &self.core {
             for plugin in self.plugins.lock().iter() {
                 // 绑定的核心插件在这一行在的时候启用（常驻行用户关上时也在）
@@ -534,68 +499,9 @@ impl TsPlugins {
         self.plugins.lock().clone()
     }
 
-    /// 等第 `generation` 个进程激活完毕。
-    pub async fn activated(&self, generation: u64) {
-        let mut state = self.state.subscribe();
-        let _ = state.wait_for(|state| matches!(state, ProcessState::Active { generation: current } if *current >= generation)).await;
-    }
-
-    /// 请插件进程收尾：它通知插件 `exit`、撤销各插件（`ctx.effect` 的清理得以运行，存储的写链落盘）。最多等 [`EXIT_TIMEOUT`]；
-    /// 进程崩了、挂住了或根本不在都到此为止，之后由调用方结束它（应用退出时撤销作用域，换进程时 [`TsPlugins::kill`]）。
+    /// 应用退出：请两个插件进程收尾，随后撤销作用域时结束它们。
     pub async fn exit(&self) {
-        let peer = self.peer.lock().clone();
-        let Some(peer) = peer else { return };
-        // 收尾时插件自己撤销注册，这一段空档与崩溃一样不能放行：先记住，下一代激活之前都算数
-        self.hold_until_next_generation();
-        match tokio::time::timeout(EXIT_TIMEOUT, peer.request("exit", Value::Null)).await {
-            Ok(Ok(_)) => {}
-            Ok(Err(error)) => tracing::warn!("ts plugin process did not wind down: {error}"),
-            Err(_) => tracing::warn!("ts plugin process did not wind down in time; killing it"),
-        }
-    }
-
-    /// 这一代的注册要没了，下一代激活之前：消息投影的登记没了不等于插件卸载了，不能让记录被当成没有投影；工具拦截点继续算数，
-    /// 调用与结果不能趁机绕过它们。
-    fn hold_until_next_generation(&self) {
-        if !self.manages_shared_registrations {
-            return;
-        }
-        self.engine
-            .message_projections()
-            .set_process(PluginProcess::Starting);
-        let held = std::mem::take(&mut *self.hooks.lock());
-        self.registry
-            .hold_hooks(
-                held.into_values()
-                    .fold(HeldHooks::default(), |held, hook| HeldHooks {
-                        dispatch: held.dispatch || hook.dispatch,
-                        results: held.results || hook.results,
-                    }),
-            );
-    }
-
-    /// 杀掉当前进程（不是正常关停：模拟崩溃）。
-    pub fn kill(&self) {
-        if let Some(kill) = self.kill.lock().take() {
-            let _ = kill.send(());
-        }
-    }
-
-    fn generation(&self) -> u64 {
-        match *self.state.borrow() {
-            ProcessState::Starting => 0,
-            ProcessState::Active { generation } | ProcessState::Down { generation } => generation,
-        }
-    }
-
-    /// 插件进程不在时不发：停用状态记在插件清单里，进程重启后照它激活。
-    async fn request(&self, method: &str, params: Value) -> anyhow::Result<()> {
-        let peer = self.peer.lock().clone();
-        let Some(peer) = peer else { return Ok(()) };
-        peer.request(method, params)
-            .await
-            .map_err(|error| anyhow::anyhow!("{error}"))?;
-        Ok(())
+        tokio::join!(self.first.exit(), self.third.exit());
     }
 
     /// 按插件清单重算界面插件的启动图，正在卸载的不算。
@@ -636,26 +542,29 @@ impl TsPlugins {
         }
     }
 
-    /// 改一行的状态（[`TsPlugin::disabled`]、[`TsPlugin::withdrawn`]），返回插件有没有后端（没有后端的不在插件进程里）。
-    /// 不重算启动图：撤下时界面先走，出现时界面最后来。
-    fn set_row_state(&self, name: &str, disabled: bool, withdrawn: bool) -> bool {
+    /// 改一行的状态（[`TsPlugin::disabled`]、[`TsPlugin::withdrawn`]）。不重算启动图：撤下时界面先走，出现时界面最后来。
+    fn set_row_state(&self, name: &str, disabled: bool, withdrawn: bool) {
         let mut plugins = self.plugins.lock();
         let Some(plugin) = plugins.iter_mut().find(|plugin| plugin.name == name) else {
-            return false;
+            return;
         };
         plugin.disabled = disabled;
         plugin.withdrawn = withdrawn;
-        plugin.entry.is_some()
+        drop(plugins);
+        self.refresh_wanted();
     }
 
-    /// 在插件进程里停掉一个插件的宿主一半（撤销它的作用域，注册随之撤销）；进程与宿主都不重启。等插件收尾最多
+    /// 在插件进程里停掉一个插件的宿主一半（撤销它的作用域，注册随之撤销）；进程里还有别的插件时进程不停。等插件收尾最多
     /// [`STOP_TIMEOUT`]：插件在收尾里停掉自己起的进程（如外部应用），卸载要等它停下才删文件。没有后端的不用停。
     async fn stop_host(&self, name: &str) {
-        if !self.has_host(name) {
+        let Some(worker) = self.worker_of(name).cloned() else {
             return;
-        }
-        self.failures.lock().retain(|failure| failure.name != name);
-        let stopping = self.request("plugins.disable", json!({ "name": name }));
+        };
+        worker
+            .failures
+            .lock()
+            .retain(|failure| failure.name != name);
+        let stopping = worker.request("plugins.disable", json!({ "name": name }));
         match tokio::time::timeout(STOP_TIMEOUT, stopping).await {
             Ok(Ok(())) => {}
             Ok(Err(error)) => {
@@ -663,18 +572,29 @@ impl TsPlugins {
             }
             Err(_) => tracing::warn!(plugin = name, "ts plugin did not wind down in time"),
         }
+        if self
+            .hosted_by(worker.role)
+            .iter()
+            .all(|plugin| plugin.disabled)
+        {
+            worker.retire().await;
+        }
     }
 
-    /// 在插件进程里重新加载一个插件的宿主一半。加载失败时记进加载失败，插件保持启用（下次启动再试）。
+    /// 在插件进程里重新加载一个插件的宿主一半，没有进程时先等它起来。加载失败时记进加载失败，插件保持启用（下次启动再试）。
     async fn start_host(&self, name: &str) -> anyhow::Result<()> {
-        if !self.has_host(name) {
+        let Some(worker) = self.worker_of(name).cloned() else {
             return Ok(());
-        }
-        let started = self
+        };
+        worker.started().await;
+        // 刚起来的进程激活时已经带上它了，这里再请求一次只是取结果
+        let started = worker
             .request("plugins.enable", json!({ "name": name }))
             .await;
+        let mut failures = worker.failures.lock();
+        failures.retain(|failure| failure.name != name);
         if let Err(error) = &started {
-            self.failures.lock().push(LoadFailure {
+            failures.push(LoadFailure {
                 name: name.to_owned(),
                 code: "load_failed".into(),
                 message: format!("{error:#}"),
@@ -683,14 +603,8 @@ impl TsPlugins {
                 rows: None,
             });
         }
+        drop(failures);
         started
-    }
-
-    fn has_host(&self, name: &str) -> bool {
-        self.plugins
-            .lock()
-            .iter()
-            .any(|plugin| plugin.name == name && plugin.entry.is_some())
     }
 
     /// 停用一个插件（卸载前，不记开关）：界面一半先从启动图里去掉（启动壳随后撤下它），再停宿主一半。
@@ -725,8 +639,8 @@ impl TsPlugins {
         started
     }
 
-    /// 换一组插件（装卸、升级之后）：Node 不会在同一进程里重新执行已加载过的模块，所以换一个插件进程；宿主不重启。
-    /// `skipped` 是再核对没通过、不交给插件进程的。新进程激活完毕后兑现。
+    /// 换一组插件（装卸、升级之后）：换一个用户插件的进程，宿主与一方插件的进程不动。`skipped` 是再核对没通过、不交给插件进程的。
+    /// 新进程激活完毕后兑现。
     pub async fn set_plugins(
         &self,
         plugins: Vec<TsPlugin>,
@@ -734,22 +648,12 @@ impl TsPlugins {
     ) -> anyhow::Result<()> {
         *self.plugins.lock() = plugins;
         *self.skipped.lock() = skipped;
+        self.refresh_wanted();
         self.publish_client();
-        let replaced = self.replace().await;
+        let replaced = self.third.replace().await;
         // 换完进程再通知：界面重读时加载失败已经记下了
-        self.list_revision.send_modify(|revision| *revision += 1);
+        self.list_changed();
         replaced
-    }
-
-    async fn replace(&self) -> anyhow::Result<()> {
-        let next = self.generation() + 1;
-        self.exit().await;
-        self.replacing.store(true, Ordering::Release);
-        self.kill();
-        tokio::time::timeout(ACTIVATE_TIMEOUT, self.activated(next))
-            .await
-            .map_err(|_| anyhow::anyhow!("plugin process did not restart"))?;
-        Ok(())
     }
 }
 
@@ -803,6 +707,8 @@ pub fn plugin() -> PluginSpec {
         let remote = ctx
             .get(REMOTE)
             .ok_or_else(|| anyhow::anyhow!("host protocol is gone"))?;
+        let processes = ctx.get(RUNTIME_PROCESSES);
+        let pnpm = runtime::pnpm(processes.clone());
         // 随应用分发的插件按包解析出入口；插件目录里装着的插件先再核对一遍，再拉起插件进程
         let mut shipped = config.plugins.clone();
         let mut unresolved = Vec::new();
@@ -827,11 +733,17 @@ pub fn plugin() -> PluginSpec {
             .iter()
             .map(|plugin| plugin.name.clone())
             .chain(unresolved.iter().map(|failure| failure.name.clone()))
+            .chain(
+                config
+                    .packages
+                    .iter()
+                    .flat_map(|packages| packages.app_rows.clone()),
+            )
             .collect();
         let packages = match &config.packages {
             Some(packages) => Some(Arc::new(
                 packages::Packages::new(
-                    &config.node,
+                    pnpm.clone(),
                     packages,
                     shipped.clone(),
                     unresolved.clone(),
@@ -873,7 +785,7 @@ pub fn plugin() -> PluginSpec {
         let dev = match &config.packages {
             Some(packages) => Some(Arc::new(dev::DevPlugins::new(
                 &engine.data_home(),
-                &config.node,
+                pnpm.clone(),
                 packages,
                 reserved.clone(),
             )?)),
@@ -893,15 +805,11 @@ pub fn plugin() -> PluginSpec {
         // 「插件权限」：授权交给 Agent 核心与插件进程桥，可信 Host 交给插件 HTTP 的去处；插件撤销时收回
         let trust = trust::Trust::load(&ctx, engine.clone(), ctx.get(PLUGIN_WEB));
         trust::register_host_methods(&ctx, &remote, &trust)?;
-        let (state, _) = watch::channel(ProcessState::Starting);
+        let worker = |role| Arc::new(Worker::new(role, engine.clone(), registry.clone()));
         let service = Arc::new(TsPlugins {
-            manages_shared_registrations: true,
-            state,
-            kill: Mutex::new(None),
-            peer: Mutex::new(None),
+            first: worker(Role::FirstParty),
+            third: worker(Role::ThirdParty),
             plugins: Mutex::new(plugins),
-            replacing: std::sync::atomic::AtomicBool::new(false),
-            failures: Arc::default(),
             skipped: Mutex::new(skipped),
             client: ctx.get(CLIENT_PLUGINS),
             leaving: Mutex::new(HashSet::new()),
@@ -910,14 +818,11 @@ pub fn plugin() -> PluginSpec {
             core: ctx.get(PLUGINS),
             availability: watch::Sender::new(initial),
             capability_keys,
-            hooks: Arc::default(),
-            engine: engine.clone(),
-            registry: registry.clone(),
             trust: Some(trust.clone()),
             dev: dev.clone(),
-            recent_log: Arc::default(),
             list_revision: watch::Sender::new(0),
         });
+        service.refresh_wanted();
         // 界面一半不等插件进程：清单定了就给出启动图
         service.publish_client();
         if config.watch_client && service.client.is_some() {
@@ -951,7 +856,7 @@ pub fn plugin() -> PluginSpec {
         let profiles = config.packages.as_ref().map(|packages| {
             Arc::new(profiles::Profiles::new(
                 &engine.data_home(),
-                &config.node,
+                pnpm.clone(),
                 packages,
                 reserved,
             ))
@@ -995,6 +900,7 @@ pub fn plugin() -> PluginSpec {
                 engine: engine.clone(),
                 registry: registry.clone(),
                 core: ctx.get(PLUGINS),
+                processes: processes.clone(),
                 apps: Arc::default(),
                 profiles,
             },
@@ -1113,460 +1019,20 @@ pub fn plugin() -> PluginSpec {
                 tracing::error!("cannot provide ftaiPacks to ts plugins: {error:#}");
             }
         });
-        let supervisor = ctx.clone();
-        ctx.spawn(async move { supervise(supervisor, config, service).await });
+        let processes = processes
+            .ok_or_else(|| anyhow::anyhow!("ts plugins need the desktop app to run them"))?;
+        for worker in [service.first.clone(), service.third.clone()] {
+            ctx.spawn(worker::supervise(
+                ctx.clone(),
+                config.clone(),
+                processes.clone(),
+                service.clone(),
+                worker,
+            ));
+        }
         Ok(())
     })
     .inject(&[TOOLS.name(), ENGINE.name(), LLM.name(), REMOTE.name()])
-}
-
-/// 激活阶段收集的子进程 stderr 尾部上限（超过后保留末尾，防止长输出占内存）。
-const MAX_ACTIVATION_STDERR_BYTES: usize = 4 * 1024;
-/// 激活期间 stdout 管道先于 `child.wait()` 到达 EOF 时，回收子进程真实退出码的等待上限。
-const CHILD_EXIT_COLLECT_TIMEOUT: Duration = Duration::from_secs(2);
-/// Windows 注销/关机终止码（0x40010004 = DBG_TERMINATE_PROCESS）。
-const WINDOWS_EXIT_LOGOFF: u32 = 0x4001_0004;
-/// Windows 会话关闭期间子进程 DLL 初始化失败（0xC0000142 = STATUS_DLL_INIT_FAILED）。
-const WINDOWS_EXIT_DLL_INIT_FAILED: u32 = 0xC000_0142;
-
-fn is_windows_shutdown_code(code: i32) -> bool {
-    matches!(
-        code as u32,
-        WINDOWS_EXIT_LOGOFF | WINDOWS_EXIT_DLL_INIT_FAILED
-    )
-}
-
-fn format_exit_code(code: i32) -> String {
-    let raw = code as u32;
-    if raw >= 0x10000 {
-        format!("code 0x{raw:08X} ({raw})")
-    } else {
-        format!("code {code}")
-    }
-}
-
-fn format_exit_status(status: &std::process::ExitStatus) -> (String, String, bool) {
-    if let Some(code) = status.code() {
-        let formatted = format_exit_code(code);
-        let raw = code as u32;
-        let sig = if raw >= 0x10000 {
-            format!("exit:0x{raw:08X}")
-        } else {
-            format!("exit:{code}")
-        };
-        (formatted, sig, is_windows_shutdown_code(code))
-    } else {
-        let debug = format!("{status:?}");
-        (debug.clone(), format!("exit:{debug}"), false)
-    }
-}
-
-fn append_stderr_tail(buffer: &mut String, line: &str) {
-    if !buffer.is_empty() {
-        buffer.push('\n');
-    }
-    buffer.push_str(line);
-    if buffer.len() > MAX_ACTIVATION_STDERR_BYTES {
-        let mut cut = buffer.len() - MAX_ACTIVATION_STDERR_BYTES;
-        while cut < buffer.len() && !buffer.is_char_boundary(cut) {
-            cut += 1;
-        }
-        buffer.drain(..cut);
-    }
-}
-
-#[derive(Debug)]
-struct ActivationFailure {
-    message: String,
-    signature: String,
-    is_windows_shutdown: bool,
-}
-
-impl std::fmt::Display for ActivationFailure {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
-    }
-}
-
-impl std::error::Error for ActivationFailure {}
-
-fn build_exit_failure(
-    status: Option<std::process::ExitStatus>,
-    stderr_buf: Option<&Arc<Mutex<String>>>,
-) -> ActivationFailure {
-    let (status_desc, signature, is_windows_shutdown) = match status {
-        Some(status) => format_exit_status(&status),
-        None => (
-            "disconnected (exit status unavailable)".to_owned(),
-            "exit:unknown".to_owned(),
-            false,
-        ),
-    };
-    let tail = stderr_buf
-        .map(|buf| buf.lock().trim().to_owned())
-        .filter(|s| !s.is_empty());
-    let message = match tail {
-        Some(tail) => format!("plugin process exited during activation ({status_desc}): {tail}"),
-        None => format!("plugin process exited during activation ({status_desc})"),
-    };
-    ActivationFailure {
-        message,
-        signature,
-        is_windows_shutdown,
-    }
-}
-
-async fn collect_child_exit_failure(
-    child: &mut tokio::process::Child,
-    stderr_buf: Option<&Arc<Mutex<String>>>,
-) -> ActivationFailure {
-    let status = match tokio::time::timeout(CHILD_EXIT_COLLECT_TIMEOUT, child.wait()).await {
-        Ok(Ok(status)) => Some(status),
-        Ok(Err(_)) => None,
-        Err(_) => {
-            let _ = child.kill().await;
-            tokio::time::timeout(Duration::from_millis(500), child.wait())
-                .await
-                .ok()
-                .and_then(Result::ok)
-        }
-    };
-    // 给 stderr 读取任务极短窗口把最后几行写进环形缓冲
-    tokio::time::sleep(Duration::from_millis(30)).await;
-    build_exit_failure(status, stderr_buf)
-}
-
-async fn supervise(ctx: Context, config: Config, service: Arc<TsPlugins>) {
-    let mut delay = RESTART_BASE;
-    let mut last_reported_signature: Option<String> = None;
-    for generation in 1.. {
-        let process = ctx.child(&format!("ts-process#{generation}"));
-        let started = std::time::Instant::now();
-        let mut windows_shutdown_exit = false;
-        match run(&process, &config, &service, generation, None).await {
-            Ok(()) => {
-                last_reported_signature = None;
-            }
-            Err(error) => {
-                let activation = error.downcast_ref::<ActivationFailure>();
-                if activation.is_some_and(|failure| failure.is_windows_shutdown) {
-                    windows_shutdown_exit = true;
-                    tracing::warn!(
-                        generation,
-                        "ts plugin process exited during windows session shutdown: {error:#}"
-                    );
-                } else {
-                    // 装卸要求的换进程不算这一代失败
-                    if !service.replacing.load(Ordering::Acquire) {
-                        service.quarantine_dev(&error);
-                    }
-                    let signature = activation
-                        .map(|failure| failure.signature.clone())
-                        .unwrap_or_else(|| format!("{error:#}"));
-                    if last_reported_signature.as_deref() != Some(signature.as_str()) {
-                        last_reported_signature = Some(signature);
-                        tracing::error!(generation, "ts plugin process failed: {error:#}");
-                    } else {
-                        tracing::warn!(
-                            generation,
-                            "ts plugin process retry still failing: {error:#}"
-                        );
-                    }
-                }
-            }
-        }
-        // 先记住再撤销：撤销之后就不知道它注册过什么了
-        service.hold_until_next_generation();
-        // 进程的全部注册随之撤销：工具、监听、提示词段与收起工具
-        process.dispose();
-        // 插件的 HTTP 随进程没了：重启期间转发答 503，新进程报了 `web.listening` 才恢复
-        if let Some(web) = ctx.get(PLUGIN_WEB) {
-            web.set(None);
-        }
-        // 持有者随进程没了：插件建的 agent 回到普通的空闲卸下，在跑的轮次不停（工具调用自然失败）
-        if let Some(engine) = ctx.get(ENGINE) {
-            engine.release_plugin_agents();
-        }
-        *service.peer.lock() = None;
-        service
-            .state
-            .send_replace(ProcessState::Down { generation });
-        // 装卸插件要求的换进程立即拉起；崩溃按退避，稳定运行一分钟后退避归零
-        if service.replacing.swap(false, Ordering::AcqRel) {
-            last_reported_signature = None;
-            continue;
-        }
-        if started.elapsed() > Duration::from_secs(60) {
-            delay = RESTART_BASE;
-            last_reported_signature = None;
-        }
-        if windows_shutdown_exit {
-            delay = delay.max(Duration::from_secs(5));
-        }
-        // 退避期间派生遇到这个进程的记录直接失败，不等到重启；重启时回到「正在起」，照常等它激活
-        let projections = service.engine.message_projections();
-        projections.set_process(PluginProcess::BackingOff);
-        tokio::time::sleep(delay).await;
-        projections.set_process(PluginProcess::Starting);
-        delay = (delay * 2).min(RESTART_MAX);
-    }
-}
-
-/// 拉起一个插件进程并激活插件，等它退出。`app` 给出时是应用进程（[`apps`]）：参数与 stdio 交给插件，启动结果与退出请求报给
-/// 它；只撤销自己的注册，不碰全宿主的拦截点与消息投影（主进程照常在用），也不接对外的 Web 端口（只有一个，归主进程）。
-async fn run(
-    process: &Context,
-    config: &Config,
-    service: &TsPlugins,
-    generation: u64,
-    app: Option<&apps::AppLaunch>,
-) -> anyhow::Result<()> {
-    let mut command = Command::new(&config.node);
-    // 应用进程用调用方的环境（同 dsh 进程继承调用方的），宿主要设的几项在它之后设、以宿主的为准
-    if let Some(env) = app.and_then(|app| app.env.as_ref()) {
-        command.env_clear().envs(env);
-    }
-    command
-        .arg(&config.runner)
-        .env("ELECTRON_RUN_AS_NODE", "1")
-        // 与宿主一样认系统信任库里的证书（crates/tls），Node 默认只认自带的
-        .env("NODE_USE_SYSTEM_CA", "1");
-    if let Some(cli) = &config.cli {
-        command.env("FTAI_CLI", cli);
-    }
-    match app {
-        // 插件运行时按这两个环境变量交出参数与 stdio（packages/plugin-runtime/src/app-entry.ts）
-        Some(app) => {
-            command
-                .env("FTAI_APP_ARGS", serde_json::to_string(&app.args)?)
-                .env("FTAI_APP_STDIN", &app.stdin)
-                .env("FTAI_APP_STDOUT", &app.stdout)
-                .current_dir(&app.cwd);
-        }
-        // 插件的 `ctx.webServer.port` 是对外的端口；宿主没有对外端口时（测试）插件进程不提供 `webServer`
-        None => {
-            if let Some(web) = process.get(PLUGIN_WEB) {
-                command.env("FTAI_WEB_PORT", web.port().to_string());
-            }
-        }
-    }
-    // 主进程的日志与未捕获异常走 stderr：始终管道接住，逐行转到宿主 `stderr` 日志，同时在激活阶段保留末尾用于失败诊断；
-    // 应用进程的 stderr 交给拉起它的 `ftai app`（同 dsh 进程的 stderr）
-    let mut child = command
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()?;
-    let stdin = child.stdin.take().expect("piped stdin");
-    let stdout = child.stdout.take().expect("piped stdout");
-    let activation_stderr: Option<(Arc<Mutex<String>>, Arc<AtomicBool>)> =
-        match (app, child.stderr.take()) {
-            (Some(app), Some(stderr)) => {
-                app.forward_stderr(stderr);
-                None
-            }
-            (None, Some(stderr)) => {
-                let buf = Arc::new(Mutex::new(String::new()));
-                let collecting = Arc::new(AtomicBool::new(true));
-                let buf_task = buf.clone();
-                let collecting_task = collecting.clone();
-                let recent = service.recent_log.clone();
-                tokio::spawn(async move {
-                    use tokio::io::AsyncBufReadExt;
-                    let mut lines = tokio::io::BufReader::new(stderr).lines();
-                    while let Ok(Some(line)) = lines.next_line().await {
-                        let trimmed = line.trim_end();
-                        if !trimmed.is_empty() {
-                            tracing::warn!(target: "stderr", "{trimmed}");
-                            dev::push_log(&recent, trimmed);
-                            if collecting_task.load(Ordering::Relaxed) {
-                                append_stderr_tail(&mut buf_task.lock(), trimmed);
-                            }
-                        }
-                    }
-                });
-                Some((buf, collecting))
-            }
-            _ => None,
-        };
-    // 只有界面一半的插件不交给插件进程
-    let plugins: Vec<TsPlugin> = service
-        .plugins
-        .lock()
-        .iter()
-        .filter(|plugin| plugin.entry.is_some())
-        .cloned()
-        .collect();
-    let cfg = ftai_ext::ts_config();
-    let services = ftai_ext::services(&cfg);
-    let bridge = Arc::new(Bridge {
-        process: process.clone(),
-        peer: OnceLock::new(),
-        registrations: Mutex::new(HashMap::new()),
-        chains: Mutex::new(HashMap::new()),
-        next_chain: AtomicU64::new(1),
-        calls: Arc::default(),
-        streams: Arc::default(),
-        served: Arc::default(),
-        aborts: Arc::default(),
-        stream_chains: Arc::default(),
-        hooks: service.hooks.clone(),
-        failures: service.failures.clone(),
-        app: app.map(|app| app.entry.clone()),
-        owned: app.map(|app| app.owned.clone()),
-        methods: services
-            .iter()
-            .flat_map(|service| {
-                service.methods.iter().map(|method| {
-                    (
-                        (service.name.to_owned(), method.name.to_owned()),
-                        method.kind,
-                    )
-                })
-            })
-            .collect(),
-        first_party: plugins
-            .iter()
-            .filter(|plugin| plugin.first_party)
-            .map(|plugin| plugin.name.clone())
-            .collect(),
-        capabilities: plugins
-            .iter()
-            .map(|plugin| {
-                (
-                    plugin.name.clone(),
-                    plugin.capabilities.unwrap_or(Capabilities::ALL),
-                )
-            })
-            .collect(),
-        trust: service.trust.clone(),
-        presets: service.engine.presets().clone(),
-    });
-    let handling = bridge.clone();
-    let handler: Handler = Arc::new(move |method, params| handling.handle(method, params));
-    let (peer, reader) = Peer::start(stdout, stdin, handler);
-    let _ = bridge.peer.set(peer.clone());
-    *service.peer.lock() = Some(peer.clone());
-
-    // 服务的提供方出现、撤销时通知插件进程。在激活之前登记：已经在的服务先于 `activate` 通知到，
-    // 插件激活时它依赖的服务已经就绪
-    for meta in &services {
-        // 外部应用不能登记消息来源：不告诉它有这个服务，依赖它的插件照旧等着
-        if app.is_some() && meta.key == MESSAGE_FEEDS_API.name() {
-            continue;
-        }
-        let (peer, name) = (peer.clone(), meta.name);
-        process.inject(&[meta.key], move |scope| {
-            peer.notify(
-                "service.state",
-                json!({ "service": name, "available": true }),
-            );
-            let peer = peer.clone();
-            scope.effect(move || {
-                peer.notify(
-                    "service.state",
-                    json!({ "service": name, "available": false }),
-                )
-            });
-        });
-    }
-
-    let (kill, mut killed) = tokio::sync::oneshot::channel();
-    *service.kill.lock() = Some(kill);
-    let plugin_data = data_dir::plugin_data_root(service.engine.data_home());
-    let plugin_cache = data_dir::plugin_cache_root(service.engine.data_home());
-    let activating: Vec<Activating> = plugins
-        .iter()
-        .map(|plugin| Activating {
-            plugin,
-            data_dir: data_dir::plugin_data_dir(&plugin_data, &plugin.name),
-            cache_dir: data_dir::plugin_data_dir(&plugin_cache, &plugin.name),
-        })
-        .collect();
-    // 上一代的失败到此为止；这一代的由激活的答复与 `plugin.loaded` 记下
-    service.failures.lock().clear();
-    let activation = tokio::time::timeout(
-        ACTIVATE_TIMEOUT,
-        peer.request("activate", json!({ "plugins": activating })),
-    );
-    let stderr_buf = activation_stderr.as_ref().map(|(buf, _)| buf);
-    tokio::select! {
-        activated = activation => {
-            let reply = match activated {
-                Ok(Ok(reply)) => reply,
-                Ok(Err(error)) if error.code == "disconnected" => {
-                    // Windows 上 stdout 管道 EOF 往往早于 child.wait() 返回：显式收割真实退出码与 stderr 尾部
-                    return Err(collect_child_exit_failure(&mut child, stderr_buf).await.into());
-                }
-                Ok(Err(error)) => return Err(anyhow::anyhow!("{error}")),
-                Err(_) => return Err(anyhow::anyhow!("plugin activation timed out")),
-            };
-            if let Some((buf, collecting)) = &activation_stderr {
-                collecting.store(false, Ordering::Relaxed);
-                let mut buf = buf.lock();
-                buf.clear();
-                buf.shrink_to_fit();
-            }
-            // 个别插件加载失败不影响其余插件：记下来给插件页，进程照常算作激活
-            let failed = serde_json::from_value::<Activated>(reply).map(|reply| reply.failed).unwrap_or_default();
-            for failure in &failed {
-                tracing::warn!(plugin = failure.name, code = failure.code, "ts plugin failed to load: {}", failure.message);
-            }
-            // 合并而不是覆盖：激活期间改配置触发的重新加载可能已经报过失败（`plugin.loaded`）
-            {
-                let mut failures = service.failures.lock();
-                for failure in failed {
-                    failures.retain(|existing| existing.name != failure.name);
-                    failures.push(failure);
-                }
-            }
-            // 算不算启动成功由这里定：插件进程不知道它之外的失败。应用进程的要全部加载起来（同 0.12），核心插件可能还在启动，等它们有结果才算得全；
-            // 用户的应用里一个第三方插件失败不影响别的插件
-            if let Some(app) = app {
-                if let Some(core) = &service.core {
-                    core.all_settled().await;
-                }
-                let failures = service.failures();
-                app.entry.started(&failures);
-                if failures.is_empty() {
-                    peer.notify("app.ready", Value::Null);
-                }
-                service.state.send_replace(ProcessState::Active { generation });
-            } else {
-                peer.notify("app.ready", Value::Null);
-            }
-            if app.is_none() {
-                // 拦截点从此以这一代注册的为准
-                if let Some(registry) = process.get(TOOLS) {
-                    registry.release_hooks();
-                }
-                service.state.send_replace(ProcessState::Active { generation });
-                if let Some(engine) = process.get(ENGINE) {
-                    engine
-                        .message_projections()
-                        .set_process(PluginProcess::Ready);
-                }
-            }
-        }
-        status = child.wait() => {
-            let status = status.ok();
-            tokio::time::sleep(Duration::from_millis(30)).await;
-            return Err(build_exit_failure(status, stderr_buf).into());
-        }
-        _ = &mut killed => {
-            let _ = child.kill().await;
-            anyhow::bail!("plugin process was stopped during activation");
-        }
-    }
-    tokio::select! {
-        status = child.wait() => tracing::warn!(generation, "ts plugin process exited: {status:?}"),
-        _ = killed => {
-            let _ = child.kill().await;
-        }
-    }
-    let _ = reader.await;
-    Ok(())
 }
 
 /// 瀑布这一环的 `next`：这一环结束或被丢掉时摘掉（[`ChainGuard`]）。能调用几次由扩展点定（`FailClosed::repeatable_next`）。
@@ -1589,24 +1055,57 @@ struct Bridge {
     aborts: Arc<Mutex<HashMap<u64, oneshot::Sender<()>>>>,
     /// 进行中的流式瀑布这一环（[`pull`]）：监听者的 `next()` 据此回到宿主的监听链。
     stream_chains: pull::StreamChains,
-    /// 这个进程注册着的工具拦截点（[`TsPlugins::hooks`]）。
+    /// 插件经 `ctx.subprocess` 起的进程树。
+    subprocesses: Subprocesses,
+    /// 这个进程注册着的工具拦截点（[`Worker`] 里的那一份）。
     hooks: Arc<Mutex<HashMap<u64, HeldHooks>>>,
-    /// 加载失败的插件（[`TsPlugins::failures`]）。
+    /// 加载失败的插件（同上）。
     failures: Arc<Mutex<Vec<LoadFailure>>>,
-    /// 应用进程（[`apps`]）的启动结果与退出请求报给它；主进程为 None，插件要退出时只记日志。
+    /// 应用进程（[`apps`]）的启动结果与退出请求报给它；别的进程为 None，插件要退出时只记日志。
     app: Option<Arc<dyn AppEntry>>,
-    /// 应用进程的会话（它建的、续上的）：按会话的扩展点只在这些会话上调它的监听者；主进程为 None，对全部会话。
+    /// 应用进程的会话（它建的、续上的）：按会话的扩展点只在这些会话上调它的监听者；别的进程为 None，对全部会话。
     owned: Option<Arc<apps::Owned>>,
     /// 扩展点表里每个服务方法的交互方式。
     methods: HashMap<(String, String), MethodKind>,
-    /// 这个进程里的一方插件。
-    first_party: HashSet<String>,
-    /// 这个进程里每个插件声明的能力（[`TsPlugin::capabilities`]）。
+    /// 这个进程的编号（[`runtime`]），随每次调用交给提供方（`Caller::process`）。
+    id: u64,
+    /// 宿主起它时定下的角色：是不是一方插件只看它，进程自己报的不算。
+    role: Role,
+    /// 交给这个进程的插件与各自声明的能力（[`TsPlugin::capabilities`]）：它只能以这些名字调用宿主。
     capabilities: HashMap<String, Capabilities>,
+    /// 它用了不归它的插件名：监管的一方随之结束它。
+    violated: Notify,
     /// 「插件权限」（[`TsPlugins::trust`]）。
     trust: Option<Arc<trust::Trust>>,
     /// Agent 预设：做在预设上的注册与监听据此只对这个预设的会话生效。
     presets: Arc<ftai_agent::presets::Presets>,
+}
+
+/// 建 [`Bridge`] 要的。
+struct BridgeSetup<'a> {
+    process: Context,
+    id: u64,
+    role: Role,
+    plugins: &'a [TsPlugin],
+    services: &'a [ftai_ext::ServiceMeta],
+    hooks: Arc<Mutex<HashMap<u64, HeldHooks>>>,
+    failures: Arc<Mutex<Vec<LoadFailure>>>,
+    app: Option<Arc<dyn AppEntry>>,
+    owned: Option<Arc<apps::Owned>>,
+    trust: Option<Arc<trust::Trust>>,
+    presets: Arc<ftai_agent::presets::Presets>,
+}
+
+/// 插件经 `ctx.subprocess` 起的进程树：各自成组，由插件进程负责结束。插件进程不在了（崩溃、被停掉）就没人管了，这里强行结束。
+#[derive(Default)]
+struct Subprocesses(Mutex<HashMap<u32, ftai_process_guard::Tracked>>);
+
+impl Drop for Subprocesses {
+    fn drop(&mut self) {
+        for (_, tracked) in self.0.get_mut().drain() {
+            tracked.kill();
+        }
+    }
 }
 
 /// 插件能不能替用户批准（代答审批，docs/plugins/capabilities.md）。
@@ -1740,6 +1239,71 @@ struct Id {
 }
 
 impl Bridge {
+    fn new(setup: BridgeSetup<'_>) -> Bridge {
+        Bridge {
+            process: setup.process,
+            peer: OnceLock::new(),
+            registrations: Mutex::default(),
+            chains: Mutex::default(),
+            next_chain: AtomicU64::new(1),
+            calls: Arc::default(),
+            streams: Arc::default(),
+            served: Arc::default(),
+            aborts: Arc::default(),
+            stream_chains: Arc::default(),
+            subprocesses: Subprocesses::default(),
+            hooks: setup.hooks,
+            failures: setup.failures,
+            app: setup.app,
+            owned: setup.owned,
+            methods: setup
+                .services
+                .iter()
+                .flat_map(|service| {
+                    service.methods.iter().map(|method| {
+                        (
+                            (service.name.to_owned(), method.name.to_owned()),
+                            method.kind,
+                        )
+                    })
+                })
+                .collect(),
+            id: setup.id,
+            role: setup.role,
+            capabilities: setup
+                .plugins
+                .iter()
+                .map(|plugin| {
+                    (
+                        plugin.name.clone(),
+                        plugin.capabilities.unwrap_or(Capabilities::ALL),
+                    )
+                })
+                .collect(),
+            violated: Notify::new(),
+            trust: setup.trust,
+            presets: setup.presets,
+        }
+    }
+
+    /// 这个插件名归不归这个进程。不归它的（冒充一方插件或别的进程里的插件）拒绝这次调用，并结束这个进程。
+    fn owns(&self, plugin: Option<&str>) -> Result<(), PeerError> {
+        let Some(plugin) = plugin.filter(|plugin| !self.capabilities.contains_key(*plugin)) else {
+            return Ok(());
+        };
+        let refused = RemoteError::new(
+            "plugins/not-hosted",
+            format!(
+                "a {} process called the host as `{plugin}`, which it does not host",
+                self.role.name()
+            ),
+        )
+        .classified(ErrorCategory::SecurityViolation, &[])
+        .at_boundary("plugins.link");
+        self.violated.notify_one();
+        Err(PeerError::new(&refused.code, refused.message))
+    }
+
     fn peer(&self) -> Arc<Peer> {
         self.peer
             .get()
@@ -1808,7 +1372,7 @@ impl Bridge {
         }
     }
 
-    /// 要不要在这次触发上调这个进程的监听者：主进程一律调；应用进程只在它自己的会话上调（[`apps::session_of`]），全宿主的
+    /// 要不要在这次触发上调这个进程的监听者：别的进程一律调；应用进程只在它自己的会话上调（[`apps::session_of`]），全宿主的
     /// 扩展点照常调。
     fn admits<T: Serialize>(&self, point: &str, input: &T) -> bool {
         let Some(owned) = &self.owned else {
@@ -1832,6 +1396,9 @@ impl Bridge {
             abort,
             preset,
         } = call;
+        if let Err(refused) = self.owns(plugin.as_deref()) {
+            return Handling::Done(Err(refused));
+        }
         // 应用进程：登记它建的、续上的会话；入口给了预设时，调用成功之后、答复之前把会话切过去
         let entry_preset = self.owned.as_ref().and_then(|owned| {
             owned
@@ -1863,9 +1430,7 @@ impl Bridge {
                 format!("stream id {id} is already in use"),
             )));
         }
-        let first_party = plugin
-            .as_ref()
-            .is_some_and(|plugin| self.first_party.contains(plugin));
+        let first_party = self.role == Role::FirstParty && plugin.is_some();
         // 声明了失败即拒绝的关口（`tools.guard` 的第二个参数）：插件进程重启期间照样算数
         let fail_closed_guard = (service.as_str(), method.as_str()) == ("tools", "guard")
             && args.get(1).and_then(Value::as_bool) == Some(true);
@@ -1875,6 +1440,7 @@ impl Bridge {
             first_party,
             // 应用进程里的调用带上它的 profile：建会话、分叉时据此记下来源
             app: self.owned.as_ref().map(|owned| owned.profile().to_owned()),
+            process: self.id,
         };
         // 要声明的服务方法：没声明就拒绝（docs/plugins/capabilities.md）。注册类的连同这项注册一起撤销
         if let Some(capability) = Capability::for_method(&service, &method)
@@ -2058,6 +1624,7 @@ impl Bridge {
                     fail_closed,
                     preset,
                 } = params(value)?;
+                self.owns(plugin.as_deref())?;
                 // 要声明的扩展点：没声明就拒绝，不登记（插件进程按同一份声明在注册时已经报错）
                 if let Some(capability) = Capability::for_point(&point)
                     && !self.declared(plugin.as_deref()).has(capability)
@@ -2122,6 +1689,17 @@ impl Bridge {
                 }
                 Ok(Value::Null)
             }
+            "subprocess.started" => {
+                let Subprocess { pid } = params(value)?;
+                let tracked = ftai_process_guard::track(pid, ftai_process_guard::Scope::Group);
+                self.subprocesses.0.lock().insert(pid, tracked);
+                Ok(Value::Null)
+            }
+            "subprocess.ended" => {
+                let Subprocess { pid } = params(value)?;
+                self.subprocesses.0.lock().remove(&pid);
+                Ok(Value::Null)
+            }
             "app.exit" => {
                 let AppExit { code } = params(value)?;
                 match &self.app {
@@ -2135,9 +1713,9 @@ impl Bridge {
             }
             "web.listening" => {
                 let WebListening { port, secret } = params(value)?;
-                // 对外的 Web 端口只有一个，归主进程；应用进程不给端口（见 [`run`]），这里只防万一
-                if self.app.is_some() {
-                    tracing::warn!("ignored web.listening from an app process");
+                // 对外的 Web 端口只有一个，归用户装的插件的进程；别的进程没给端口，这里只防万一
+                if self.role != Role::ThirdParty {
+                    tracing::warn!(role = self.role.name(), "ignored web.listening");
                     return Ok(Value::Null);
                 }
                 if let Some(web) = self.process.get(PLUGIN_WEB) {
@@ -2150,6 +1728,7 @@ impl Bridge {
             }
             "plugin.loaded" => {
                 let PluginLoaded { name, failure } = params(value)?;
+                self.owns(Some(&name))?;
                 let mut failures = self.failures.lock();
                 failures.retain(|existing| existing.name != name);
                 if let Some(failure) = failure {
@@ -2178,8 +1757,7 @@ impl Bridge {
         if !self.declared(Some(plugin)).has(Capability::ApprovalAnswer) {
             return Answering::Undeclared;
         }
-        let granted = self.first_party.contains(plugin)
-            || self.owned.is_some()
+        let granted = self.role != Role::ThirdParty
             || self
                 .trust
                 .as_ref()
@@ -2635,70 +2213,87 @@ impl Stream for CallStream {
 mod tests {
     use std::sync::atomic::AtomicBool;
 
+    use ftai_agent::engine::Engine;
     use ftai_framework::App;
-    use tokio::io::{
-        AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines, ReadHalf, WriteHalf,
-    };
+
+    use crate::peer::Handler;
 
     use super::*;
 
-    /// 插件进程那一头：读宿主发来的行，写给宿主的行。
+    /// 插件进程那一头：读宿主发来的帧，写给宿主的帧。
     struct Plugin {
-        lines: Lines<BufReader<ReadHalf<DuplexStream>>>,
-        write: WriteHalf<DuplexStream>,
+        received: mpsc::UnboundedReceiver<String>,
+        write: mpsc::UnboundedSender<String>,
     }
 
     impl Plugin {
         async fn read(&mut self) -> Value {
-            serde_json::from_str(&self.lines.next_line().await.unwrap().unwrap()).unwrap()
+            serde_json::from_str(&self.received.recv().await.unwrap()).unwrap()
         }
 
         async fn send(&mut self, message: Value) {
-            let line = format!("{message}\n");
-            self.write.write_all(line.as_bytes()).await.unwrap();
+            self.write.send(message.to_string()).unwrap();
         }
     }
 
     fn connect(app: &App) -> (Arc<Bridge>, Plugin) {
-        connect_owning(app, None)
+        // 测试里作答的插件按一方插件算：代答不要授权（docs/plugins/capabilities.md），这里只测合并规则
+        connect_as(app, Role::FirstParty, None)
     }
 
-    /// 同 [`connect`]；`owned` 给出时扮演应用进程（只管这些会话）。
-    fn connect_owning(app: &App, owned: Option<Arc<apps::Owned>>) -> (Arc<Bridge>, Plugin) {
-        let (host, plugin) = tokio::io::duplex(1 << 16);
-        let (host_read, host_write) = tokio::io::split(host);
-        let (plugin_read, plugin_write) = tokio::io::split(plugin);
+    /// 同 [`connect`]，扮演这个角色的进程，里面只有插件 `answering`；`owned` 是应用进程的会话。
+    fn connect_as(app: &App, role: Role, owned: Option<Arc<apps::Owned>>) -> (Arc<Bridge>, Plugin) {
+        let (outgoing, received) = mpsc::unbounded_channel();
+        let (write, mut written) = mpsc::unbounded_channel();
         let bridge = Arc::new(Bridge {
-            process: app.context().clone(),
-            peer: OnceLock::new(),
-            registrations: Mutex::new(HashMap::new()),
-            chains: Mutex::new(HashMap::new()),
-            next_chain: AtomicU64::new(1),
-            calls: Arc::default(),
-            streams: Arc::default(),
-            served: Arc::default(),
-            aborts: Arc::default(),
-            stream_chains: Arc::default(),
-            hooks: Arc::default(),
-            failures: Arc::default(),
-            app: None,
-            owned,
             methods: HashMap::from([(("demo".to_owned(), "count".to_owned()), MethodKind::Stream)]),
-            // 测试里作答的插件按一方插件算：代答不要授权（docs/plugins/capabilities.md），这里只测合并规则
-            first_party: HashSet::from(["answering".to_owned()]),
             capabilities: HashMap::from([("answering".to_owned(), Capabilities::ALL)]),
-            trust: None,
-            presets: Arc::new(ftai_agent::presets::Presets::new(&std::env::temp_dir())),
+            ..Bridge::new(BridgeSetup {
+                process: app.context().clone(),
+                id: 1,
+                role,
+                plugins: &[],
+                services: &[],
+                hooks: Arc::default(),
+                failures: Arc::default(),
+                app: None,
+                owned,
+                trust: None,
+                presets: Arc::new(ftai_agent::presets::Presets::new(&std::env::temp_dir())),
+            })
         });
         let handling = bridge.clone();
         let handler: Handler = Arc::new(move |method, params| handling.handle(method, params));
-        let (peer, _reader) = Peer::start(host_read, host_write, handler);
-        let _ = bridge.peer.set(peer);
-        let plugin = Plugin {
-            lines: BufReader::new(plugin_read).lines(),
-            write: plugin_write,
+        let link = runtime::Link {
+            incoming: futures::stream::poll_fn(move |cx| written.poll_recv(cx)).boxed(),
+            outgoing,
         };
-        (bridge, plugin)
+        let (peer, _reader) = Peer::start(link, handler);
+        let _ = bridge.peer.set(peer);
+        (bridge, Plugin { received, write })
+    }
+
+    /// 以不归它的插件名调用宿主：拒绝，并请监管的一方结束这个进程。
+    #[tokio::test]
+    async fn a_process_cannot_speak_for_plugins_it_does_not_host() {
+        let app = App::new();
+        for (method, params) in [
+            (
+                "service.call",
+                json!({ "service": "demo", "method": "count", "args": [], "stream": 1, "plugin": "@ftai/plugin-superagent" }),
+            ),
+            (
+                "listen",
+                json!({ "listener": 1, "point": "tools/change", "plugin": "@ftai/plugin-superagent" }),
+            ),
+        ] {
+            let (bridge, mut plugin) = connect_as(&app, Role::ThirdParty, None);
+            plugin
+                .send(json!({ "id": 1, "method": method, "params": params }))
+                .await;
+            assert_eq!(plugin.read().await["error"]["code"], "plugins/not-hosted");
+            bridge.violated.notified().await;
+        }
     }
 
     /// 应用退出后，其他会话的消息投影不应等待这个应用的下一代。
@@ -2716,16 +2311,10 @@ mod tests {
             Default::default(),
         ));
         let other = engine.create("other", None).await.unwrap();
-        let service = TsPlugins::for_app(
-            vec![],
-            vec![],
-            engine.clone(),
-            engine.registry().clone(),
-            None,
-        );
+        let worker = Worker::new(Role::ExternalApp, engine.clone(), engine.registry().clone());
         let (bridge, mut plugin) = connect(&app);
-        *service.peer.lock() = bridge.peer.get().cloned();
-        tokio::join!(service.exit(), async {
+        worker.attach(bridge.peer());
+        tokio::join!(worker.exit(), async {
             let req = plugin.read().await;
             assert_eq!(req["method"], "exit");
             plugin.send(json!({"id": req["id"], "result": null})).await;
@@ -2741,7 +2330,11 @@ mod tests {
     #[tokio::test]
     async fn an_app_process_hears_only_its_own_sessions() {
         let app = App::new();
-        let (bridge, mut plugin) = connect_owning(&app, Some(Arc::new(apps::Owned::of(&["mine"]))));
+        let (bridge, mut plugin) = connect_as(
+            &app,
+            Role::ExternalApp,
+            Some(Arc::new(apps::Owned::of(&["mine"]))),
+        );
         for (listener, point) in [(1, "session/event"), (2, "tools/change")] {
             assert!(
                 bridge
@@ -3269,32 +2862,5 @@ mod tests {
             .await;
         assert_eq!(passed.await.unwrap(), Ok(()));
         assert!(later.load(Ordering::SeqCst));
-    }
-
-    #[test]
-    fn windows_shutdown_codes_and_exit_formatting() {
-        assert!(is_windows_shutdown_code(0xC000_0142u32 as i32));
-        assert!(is_windows_shutdown_code(0x4001_0004u32 as i32));
-        assert!(!is_windows_shutdown_code(0xC000_0005u32 as i32));
-        assert!(!is_windows_shutdown_code(1));
-        assert_eq!(
-            format_exit_code(0xC000_0142u32 as i32),
-            "code 0xC0000142 (3221225794)"
-        );
-        assert_eq!(
-            format_exit_code(0xC000_0005u32 as i32),
-            "code 0xC0000005 (3221225477)"
-        );
-        assert_eq!(format_exit_code(1), "code 1");
-    }
-
-    #[test]
-    fn stderr_tail_keeps_newest_utf8_bytes() {
-        let mut buf = String::new();
-        for i in 0..300 {
-            append_stderr_tail(&mut buf, &format!("错误行-{i:03}-abcdef"));
-        }
-        assert!(buf.len() <= MAX_ACTIVATION_STDERR_BYTES);
-        assert!(buf.ends_with("错误行-299-abcdef"));
     }
 }

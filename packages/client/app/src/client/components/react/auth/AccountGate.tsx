@@ -1,9 +1,10 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { useStore } from "zustand";
 import { IconExternalLink } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { useInternalSsoAvailable } from "@/lib/internal-sso-registry";
+import { cn } from "@/lib/utils";
 import { useManagedModelExtension } from "@/lib/managed-provider-registry";
 import { subscriptionAvailable, useSubscriptionProviders } from "@/lib/subscription-providers";
 import {
@@ -16,6 +17,7 @@ import {
 } from "@/lib/login-subject";
 import type { User } from "@/types";
 import { LoginSubjects } from "./LoginSubjects";
+import { CredentialStoreDialog, CredentialStoreNotice } from "../CredentialStoreNotice";
 import { Button } from "../ui/Button";
 import { Notice } from "../ui/Notice";
 import { Spinner } from "../ui/Spinner";
@@ -45,7 +47,33 @@ function Gate({ children }: { children: ReactNode }) {
         {children}
       </div>
       {!main && <AccountView />}
+      <CredentialStoreDialog />
     </>
+  );
+}
+/**
+ * 登录流程的一页。右上角的「更新与反馈」打开主进程自己的那一页：登录不了时也能检查更新、提交反馈、导出诊断日志。
+ * `slow` 用于平时一闪而过的页，等得久了（同生命线页的启动时限）才出现，免得每次启动都闪一下。
+ */
+function AccountPage({ slow = false, ...props }: ComponentProps<typeof WindowPage> & { slow?: boolean }) {
+  const { lifeline } = useApplication(),
+    { t } = useCoreMessages();
+  return (
+    <WindowPage
+      {...props}
+      action={
+        lifeline && (
+          <Button
+            variant="ghost"
+            size="xs"
+            className={cn("text-muted-foreground", slow && "animate-in fade-in fill-mode-backwards delay-[8s]")}
+            onClick={lifeline.checkForUpdates}
+          >
+            {t("onboarding.support")}
+          </Button>
+        )
+      }
+    />
   );
 }
 function AccountView() {
@@ -65,26 +93,26 @@ function AccountView() {
   if (state.view === "loading")
     // 启动判断登录态时只有圆环，不带文案。
     return (
-      <WindowPage data-account-view="loading">
+      <AccountPage data-account-view="loading" slow>
         <div className="flex flex-1 items-center justify-center">
           <Spinner size="md" label={t("shell.starting")} />
         </div>
-      </WindowPage>
+      </AccountPage>
     );
   if (state.view === "signing-in")
     return (
-      <WindowPage data-account-view="signing-in">
+      <AccountPage data-account-view="signing-in">
         <div className="flex flex-1 flex-col items-center justify-center gap-4 p-8">
           <Spinner size="md" />
           <p className="text-sm text-muted-foreground">
             {t("onboarding.signingIn")}
           </p>
         </div>
-      </WindowPage>
+      </AccountPage>
     );
   if (state.view === "onboarding")
     return (
-      <WindowPage data-account-view="onboarding">
+      <AccountPage data-account-view="onboarding">
         <div className="flex flex-1 flex-col items-center justify-center gap-14 px-12 pt-14">
           <img src={mark} alt="" className="size-20" />
           <div className="flex flex-col items-center gap-2 text-center">
@@ -97,16 +125,17 @@ function AccountView() {
           </div>
         </div>
         <div className="flex flex-col gap-3 px-12 pb-12">
+          <CredentialStoreNotice place="page" />
           {state.errorKey && (
             <Notice
               tone="danger"
               title={t(state.errorKey)}
-              className="window-no-drag select-text"
+              className="select-text"
             />
           )}
           <Button
             size="xl"
-            className="window-no-drag w-full"
+            className="w-full"
             onClick={() => {
               void flow.startLogin();
             }}
@@ -117,7 +146,7 @@ function AccountView() {
             <Button
               variant="ghost"
               size="lg"
-              className="window-no-drag w-full"
+              className="w-full"
               onClick={() => {
                 flow.skipLogin();
               }}
@@ -126,13 +155,13 @@ function AccountView() {
             </Button>
           )}
         </div>
-      </WindowPage>
+      </AccountPage>
     );
   if (state.view === "login") {
     // 打开中与等待浏览器完成登录都算进行中：主按钮禁用并转圈。
     const pending = state.opening || state.waiting;
     return (
-      <WindowPage
+      <AccountPage
         data-account-view="login"
         back={() => {
           void flow.cancel();
@@ -154,7 +183,7 @@ function AccountView() {
           <div className="flex shrink-0 flex-col gap-2">
             <Button
               size="xl"
-              className="window-no-drag w-full"
+              className="w-full"
               disabled={pending}
               onClick={() => {
                 void flow.startLogin();
@@ -174,7 +203,6 @@ function AccountView() {
               <Button
                 variant="ghost"
                 size="lg"
-                className="window-no-drag"
                 onClick={() => {
                   void flow.cancel(false);
                 }}
@@ -184,7 +212,7 @@ function AccountView() {
             )}
           </div>
         </div>
-      </WindowPage>
+      </AccountPage>
     );
   }
   if (state.view === "select-subject") return <SelectSubject />;
@@ -223,7 +251,7 @@ function SubjectPicker({ user }: { user: User | null }) {
   }, [personal]);
   const subject = subjects.find((subject) => subject.id === selected);
   return (
-    <WindowPage data-account-view="select-subject">
+    <AccountPage data-account-view="select-subject">
       <div className="flex min-h-0 flex-1 flex-col px-6 pb-10">
         <div className="flex min-h-0 flex-1 flex-col justify-center gap-3 pb-8">
           <img
@@ -235,7 +263,6 @@ function SubjectPicker({ user }: { user: User | null }) {
             {t("selectSubject.title")}
           </h1>
           <LoginSubjects
-            className="window-no-drag-clip"
             subjects={subjects}
             selected={selected}
             onSelect={setSelected}
@@ -245,7 +272,7 @@ function SubjectPicker({ user }: { user: User | null }) {
         </div>
         <Button
           size="xl"
-          className="window-no-drag w-full shrink-0"
+          className="w-full shrink-0"
           disabled={!subject || switching}
           onClick={async () => {
             if (!subject) return;
@@ -261,7 +288,7 @@ function SubjectPicker({ user }: { user: User | null }) {
           {t(switching ? "selectSubject.entering" : "selectSubject.confirm")}
         </Button>
       </div>
-    </WindowPage>
+    </AccountPage>
   );
 }
 /** 登录后补充授权门禁：由已注册的托管模型扩展接管页面内容，主应用只提供窗口外壳与企业 SSO 桥接。 */
@@ -276,7 +303,7 @@ function ExtensionAuthorization() {
   const PostAuthGate = ext?.PostAuthGate;
   if (!PostAuthGate) return null;
   return (
-    <WindowPage data-account-view="authorize-extension">
+    <AccountPage data-account-view="authorize-extension">
       <PostAuthGate
         onContinue={() => flow.continue()}
         onSignOut={() => {
@@ -301,6 +328,6 @@ function ExtensionAuthorization() {
           },
         }}
       />
-    </WindowPage>
+    </AccountPage>
   );
 }

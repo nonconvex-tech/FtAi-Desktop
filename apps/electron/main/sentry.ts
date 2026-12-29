@@ -82,3 +82,17 @@ export function reportHostFailure(category: ErrorCategory, message: string, diag
     extra: { diagnostic: diagnostic.slice(-MAX_HOST_DIAGNOSTIC_CHARS) },
   });
 }
+
+/**
+ * 生命线页自己的进程没了：它是别的都坏了时的退路，它也坏了用户就看不到说明。进程崩溃的转储由默认集成另外捕获，这里补上是哪一页、
+ * 因为什么（被系统结束、没能拉起时没有转储）。
+ */
+export function reportLifelineGone(reason: string, exitCode: number): void {
+  if (!isCrashReportingEnabled()) return;
+  captureMessage(`lifeline page is gone: ${reason}`, {
+    level: "fatal",
+    tags: { process: "lifeline", category: "unknown" satisfies ErrorCategory, lifeline_exit_reason: reason },
+    fingerprint: ["lifeline-gone", reason],
+    extra: { exitCode },
+  });
+}

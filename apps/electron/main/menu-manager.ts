@@ -13,10 +13,14 @@ import {
   type AppMenuLabels,
 } from "@shared/ipc/menu";
 import { emit } from "./ipc/handle";
+import { preferredLocale } from "./locale";
 
 export interface MenuManagerOptions {
   getMainWindow: () => BrowserWindow | null;
   isDev: boolean;
+  /** 「检查更新」与「导出诊断日志」：由主进程决定怎么办，引擎与界面都坏了时也能用。 */
+  onCheckForUpdates: () => void;
+  onExportDiagnostics: () => void;
 }
 
 const DEFAULT_LABELS: Record<string, string> = {
@@ -31,13 +35,19 @@ const DEFAULT_LABELS: Record<string, string> = {
   zoom_reset: "实际大小",
 };
 
+/** 这两项在界面加载不出来、没有人下发文案时也要用，按语言自带。 */
+const LIFELINE_LABELS = {
+  "zh-CN": { check_for_updates: "检查更新", export_diagnostics: "导出诊断日志" },
+  "en-US": { check_for_updates: "Check for Updates", export_diagnostics: "Export Diagnostic Logs" },
+};
+
 /**
  * 原生应用菜单管理器：
  * 负责构建 macOS / Windows / Linux 原生菜单体系、热更新多语言文案与快捷键，并向渲染层广播菜单事件。
  */
 export class MenuManager {
   private options: MenuManagerOptions;
-  private labels: Record<string, string> = { ...DEFAULT_LABELS };
+  private labels: Record<string, string>;
   /** 功能模块的菜单命令，由渲染进程整份下发；未下发前为空。 */
   private commands: AppMenuCommand[] = [];
   private settingsAccelerator: string | null =
@@ -45,6 +55,15 @@ export class MenuManager {
 
   constructor(options: MenuManagerOptions) {
     this.options = options;
+    this.labels = { ...DEFAULT_LABELS, ...LIFELINE_LABELS[preferredLocale()] };
+  }
+
+  checkForUpdates(): void {
+    this.options.onCheckForUpdates();
+  }
+
+  exportDiagnostics(): void {
+    this.options.onExportDiagnostics();
   }
 
   /**
@@ -124,6 +143,14 @@ export class MenuManager {
       })));
   }
 
+  private checkForUpdatesItem(): MenuItemConstructorOptions {
+    return { id: "check_for_updates", label: this.labels.check_for_updates, click: this.options.onCheckForUpdates };
+  }
+
+  private exportDiagnosticsItem(): MenuItemConstructorOptions {
+    return { id: "export_diagnostics", label: this.labels.export_diagnostics, click: this.options.onExportDiagnostics };
+  }
+
   /**
    * 根据平台构建标准原生菜单模板。
    */
@@ -141,6 +168,7 @@ export class MenuManager {
           label: appName,
           submenu: [
             { role: "about", label: `关于 ${appName}` },
+            this.checkForUpdatesItem(),
             ...this.commandItems(["app"]),
             { type: "separator" },
             {
@@ -269,7 +297,7 @@ export class MenuManager {
         {
           label: "帮助",
           role: "help",
-          submenu: this.commandItems(["help"]),
+          submenu: [...this.commandItems(["help"]), this.exportDiagnosticsItem()],
         },
       ];
     }
@@ -375,17 +403,16 @@ export class MenuManager {
         label: "帮助(&H)",
         role: "help",
         submenu: [
-          // Windows / Linux 没有应用菜单，两种位置的命令都放在帮助菜单里；没有命令时不留分隔线
-          ...withTrailingSeparator(this.commandItems(["app", "help"])),
+          // Windows / Linux 没有应用菜单，两种位置的命令都放在帮助菜单里
+          this.checkForUpdatesItem(),
+          ...this.commandItems(["app", "help"]),
+          this.exportDiagnosticsItem(),
+          { type: "separator" },
           { role: "about", label: `关于 ${appName}` },
         ],
       },
     ];
   }
-}
-
-function withTrailingSeparator(items: MenuItemConstructorOptions[]): MenuItemConstructorOptions[] {
-  return items.length > 0 ? [...items, { type: "separator" }] : [];
 }
 
 const COMMAND_PLACEMENTS = new Set<string>(["app", "help"] satisfies AppMenuCommandPlacement[]);

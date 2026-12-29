@@ -23,6 +23,15 @@ export const REMOTE_UNSUPPORTED = {
 export type RemoteUnsupported = keyof typeof REMOTE_UNSUPPORTED
 
 /**
+ * 远程设备能不能列目录（同一版宿主也认 `~`）：旧版没有这个方法，添加项目只能填完整路径。没连上时还不知道，为 undefined。
+ */
+export function remoteListsDirectories(
+  device: { status: { kind: string; methods?: readonly string[] } } | undefined,
+): boolean | undefined {
+  return device?.status.kind === 'ready' ? device.status.methods?.includes('workspace.listDirs') === true : undefined
+}
+
+/**
  * 远程被控端是否支持接收附件：新版宿主开放 `session.importRemoteAttachment` 后照常可用，
  * 仅在已就绪但未声明该方法的旧版宿主上视为不支持。
  */

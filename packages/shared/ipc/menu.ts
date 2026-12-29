@@ -10,7 +10,9 @@ export type AppMenuLabelKey =
   | "edit_delete"
   | "zoom_in"
   | "zoom_out"
-  | "zoom_reset";
+  | "zoom_reset"
+  | "check_for_updates"
+  | "export_diagnostics";
 
 /** 未给出或为空白的文案保留主进程当前值。 */
 export type AppMenuLabels = Partial<Record<AppMenuLabelKey, string>>;
@@ -34,6 +36,10 @@ export const menuIpc = {
   sync: defineInvoke<{ labels: AppMenuLabels; commands: AppMenuCommand[] }, boolean>("ftai_app_menu_sync"),
   /** 「设置…」菜单项的原生加速键；null 表示不绑定。 */
   setSettingsAccelerator: defineInvoke<{ accelerator: string | null }, boolean>("ftai_settings_menu_set_accelerator"),
+
+  /** Windows、Linux 上应用自己画的菜单栏里的这两项，同原生菜单的：由主进程决定怎么办。 */
+  checkForUpdates: defineInvoke("ftai_app_menu_check_for_updates"),
+  exportDiagnostics: defineInvoke("ftai_app_menu_export_diagnostics"),
 
   openSettings: defineEvent("open-settings"),
   /** 功能菜单命令被点击，载荷是命令 key。 */

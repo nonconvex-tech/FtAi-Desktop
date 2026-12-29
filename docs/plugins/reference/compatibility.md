@@ -142,7 +142,15 @@ FtAi 在两个时机进行核对。安装时，版本不满足就拒绝安装，
 
 ### 3.0.0（未发布）
 
-这个版本统一了界面组件的尺寸档与字号，有不兼容的修改：
+FtAi 自带的插件与用户安装的插件分到了两个进程，对插件后端有以下影响，所有契约版本的插件都是这样：
+
+- 用户安装的插件崩溃时，只重启它们自己的进程，FtAi 自带的功能不再受影响。
+- 监听 `tools/post-execute`、`tools/result` 时，FtAi 自带插件的工具结果不再带 `value`（只有同一进程里的才有），`content` 照常可以读取和替换。
+- 同一个扩展点上，FtAi 自带插件的监听器排在前面。
+- 后端的 `process.stdout` 与 `process.stderr` 都写进日志，`process.stdin` 始终是空的。
+- 不能再把 FtAi 的可执行文件当 Node.js 用：`child_process.fork()` 会报错，用 `process.execPath` 起的子进程会直接退出，`NODE_OPTIONS` 与 `NODE_EXTRA_CA_CERTS` 不起作用。要并行执行代码请用 `node:worker_threads`，要运行脚本请使用用户电脑上安装的程序。证书按操作系统的信任库检查。
+
+这个版本还统一了界面组件的尺寸档与字号，有不兼容的修改：
 
 - `Button` 的 `size` 改为四档：`xs`（24px）、`sm`（28px）、`md`（32px，默认）、`lg`（36px），另有 `xl`（44px）只用于整窗引导、登录、授权页的全宽主操作，图标按钮为 `icon-xs`、`icon-sm`、`icon`、`icon-lg`。原来的 `default`、`2xs`、`3xs`、`icon-2xs` 已删除，其余名字对应的高度也有变化。
 - 字号工具类只剩 `text-xs`（12px）、`text-sm`（13px）、`text-base`（14px）、`text-lg`（16px），`text-2xs`、`text-3xs`、`text-nav`、`text-composer` 已删除。
@@ -150,7 +158,7 @@ FtAi 在两个时机进行核对。安装时，版本不满足就拒绝安装，
 - 菜单的单选项、勾选项一律在右侧显示对勾。
 - `ctx.messageFeeds.register` 不再当场抛出 id 不可用的错误，改为由返回值的 `ready` 拒绝；`since` 可以返回 Promise，见[消息来源](./host-services.md#消息来源)。
 
-新增的接口：`Checkbox`、`Badge`、`StatusDot`、`Spinner`、`Notice`、`EmptyState`、`Progress`、`Skeleton`、`cn`、`DropdownMenuCheckboxItem`；`Switch`、`Input` 的 `size`，`DialogContent` 的 `size`，菜单项的 `variant`（`warning`、`destructive`）；`sessionMark` 的 `deleteNotice`，见[挂载点](./slots.md#sessionmark)。
+新增的接口：`Checkbox`、`Badge`、`StatusDot`、`Spinner`、`Notice`、`EmptyState`、`Progress`、`Skeleton`、`cn`、`DropdownMenuCheckboxItem`；`Switch`、`Input` 的 `size`，`DialogContent` 的 `size`，菜单项的 `variant`（`warning`、`destructive`）；`sessionMark` 的 `deleteNotice`，见[挂载点](./slots.md#sessionmark)；`view` 的 `contextLayout` 与 `rail.badge`，让页面的列表占满侧边栏、在导航入口显示状态圆点，见[`view`](./slots.md#view)。
 
 ## 插件前端的运行时
 

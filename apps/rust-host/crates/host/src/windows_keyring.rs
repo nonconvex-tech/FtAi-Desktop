@@ -1,7 +1,7 @@
-//! Windows 的钥匙串（[`WindowsKeyring`]）：宿主自己读写凭据管理器，不经钥匙串小助手（credentials.rs，macOS 与 Linux 用）。
+//! Windows 的凭据（[`WindowsKeyring`]）：宿主自己读写凭据管理器，不经桌面端主进程（credentials.rs，macOS 用）。
 //!
-//! 凭据管理器的条目属于登录用户，不像 macOS 的钥匙串条目那样只信任创建它的应用，由哪个可执行文件读写都一样。小助手加载的
-//! `@napi-rs/keyring` 原生模块还动态依赖 VCRUNTIME140.dll，没装 Visual C++ 运行库的系统上加载不了，登录随之失败；宿主静态链接
+//! 凭据管理器的条目属于登录用户，不像 macOS 的钥匙串条目那样只信任创建它的应用，由哪个可执行文件读写都一样。旧版本用的
+//! `@napi-rs/keyring` 原生模块动态依赖 VCRUNTIME140.dll，没装 Visual C++ 运行库的系统上加载不了，登录随之失败；宿主静态链接
 //! C 运行库，没有这层依赖。
 //!
 //! 已有的条目由 `@napi-rs/keyring` 2.1.0 写下，它在 Windows 上用的就是 `windows-native-keyring-store` 的默认配置。这里用同一个
@@ -10,6 +10,7 @@
 use std::sync::Arc;
 
 use ftai_plugin_credentials_keyring::keyring::{HostKeyring, KeyringEntry};
+use ftai_plugin_credentials_keyring::store::{StoreUnusable, Unusable};
 use futures::future::BoxFuture;
 use keyring_core::api::CredentialStoreApi;
 use keyring_core::{Entry, Error};
@@ -42,7 +43,19 @@ impl WindowsKeyring {
             })
             .await?
             // 只留说明文字：编码错误的错误值里带着条目的原始内容，不能随错误链传出去
-            .map_err(|error| anyhow::anyhow!("keyring {op} failed: {error}"))
+            .map_err(|error| {
+                let detail = format!("keyring {op} failed: {error}");
+                match error {
+                    // 系统的凭据服务整个用不了（如没有登录会话、服务停了），不是这一条的问题
+                    Error::PlatformFailure(_) | Error::NoStorageAccess(_) => {
+                        anyhow::Error::new(StoreUnusable {
+                            why: Unusable::System,
+                            detail,
+                        })
+                    }
+                    _ => anyhow::anyhow!(detail),
+                }
+            })
         })
     }
 }

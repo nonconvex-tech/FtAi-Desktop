@@ -2491,6 +2491,7 @@ fn plugin_caller() -> ftai_ext::Caller {
         first_party: true,
         app: None,
         capabilities: ftai_ext::Capabilities::ALL,
+        process: 1,
     }
 }
 

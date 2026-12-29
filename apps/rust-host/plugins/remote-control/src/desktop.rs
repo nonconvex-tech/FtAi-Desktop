@@ -29,9 +29,11 @@ use ftai_agent::turn::{self, Mode, Prompt, PromptAttachment};
 use ftai_agent::uploads::AttachmentInvalid;
 use ftai_framework::Context;
 use ftai_plugin_sessions::side_chat::SideChats;
+use ftai_plugin_workspace::dirs::home_dir;
 use ftai_plugin_workspace::registry::{WorkspaceRegistry, realpath_normalize};
 use futures::future::BoxFuture;
 
+use crate::health;
 use crate::peer::consumer::PeerConsumer;
 use crate::rpc::{
     Desktop, DesktopIndex, HostInfo, IndexProject, IndexSession, ModelChoice, PermissionMode,
@@ -533,14 +535,21 @@ impl Desktop for EngineDesktop {
         &self.app_version
     }
 
-    fn host_info(&self) -> Option<HostInfo> {
-        Some(HostInfo {
+    async fn host_info(&self) -> Option<HostInfo> {
+        let info = HostInfo {
             app_version: self.app_version.clone(),
             os: self.os.clone(),
             arch: self.arch.clone(),
             local_ip: crate::api::detect_local_ip(),
             unattended: self.unattended,
-        })
+            home_dir: home_dir().map(|home| home.to_string_lossy().into_owned()),
+            default_dir: self
+                .engine()
+                .ok()
+                .map(|engine| engine.default_cwd().to_string_lossy().into_owned()),
+            ..HostInfo::default()
+        };
+        Some(health::describe(info).await)
     }
 
     fn peer_tools(&self) -> Option<Arc<PeerConsumer>> {

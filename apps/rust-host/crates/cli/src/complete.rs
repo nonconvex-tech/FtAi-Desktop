@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
+use anyhow::Context as _;
+
 use crate::flow::{self, PAIRING_NONE, PAIRING_REQUIRED, remote};
 use crate::help::{self, CommandHelp, OptionHelp};
 use crate::host::{self, Client, Launched};
@@ -753,6 +755,34 @@ fn rc_block(shell: Shell) -> String {
     }
 }
 
+/// 改用户自己的 shell 配置，返回有没有改动。读不了（没有权限、不是 UTF-8）就报错，不能当成空文件写回去；写入是整份替换，中途断了
+/// 原来的还在。它常是指向别处的符号链接，换的是指向的那个文件，权限照旧。
+fn edit_rc(path: &Path, edit: impl FnOnce(&str) -> Option<String>) -> anyhow::Result<bool> {
+    let existing = match std::fs::read_to_string(path) {
+        Ok(existing) => existing,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(error).with_context(|| format!("read {}", path.display())),
+    };
+    let Some(updated) = edit(&existing) else {
+        return Ok(false);
+    };
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    #[cfg(unix)]
+    let mode = {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(&target).map_or(0o644, |found| found.permissions().mode() & 0o7777)
+    };
+    #[cfg(not(unix))]
+    let mode = 0o644;
+    let options = ftai_atomic_write::WriteOptions {
+        mode,
+        dir_mode: None,
+    };
+    ftai_atomic_write::write_file_atomic(&target, updated.as_bytes(), options)
+        .with_context(|| format!("write {}", target.display()))?;
+    Ok(true)
+}
+
 /// 幂等写入带起止标记的配置块（已存在则原地替换，不重复追加）。
 fn upsert_marked_block(existing: &str, block: &str) -> String {
     if let (Some(start), Some(end_pos)) = (existing.find(BLOCK_START), existing.find(BLOCK_END))
@@ -836,9 +866,9 @@ fn install(text: Text, explicit: Option<Shell>) -> anyhow::Result<ExitCode> {
             std::fs::write(&path, format!("{}\n", script(Shell::Fish)))?;
         }
         Shell::Bash | Shell::Zsh => {
-            let existing = std::fs::read_to_string(&path).unwrap_or_default();
-            let updated = upsert_marked_block(&existing, &rc_block(shell));
-            std::fs::write(&path, updated)?;
+            edit_rc(&path, |existing| {
+                Some(upsert_marked_block(existing, &rc_block(shell)))
+            })?;
         }
     }
 
@@ -908,17 +938,10 @@ fn uninstall(text: Text, explicit: Option<Shell>) -> anyhow::Result<ExitCode> {
                 false
             }
         }
-        Shell::Bash | Shell::Zsh => {
-            if let Ok(existing) = std::fs::read_to_string(&path) {
-                let (updated, changed) = remove_marked_block(&existing);
-                if changed {
-                    std::fs::write(&path, updated)?;
-                }
-                changed
-            } else {
-                false
-            }
-        }
+        Shell::Bash | Shell::Zsh => edit_rc(&path, |existing| {
+            let (updated, changed) = remove_marked_block(existing);
+            changed.then_some(updated)
+        })?,
     };
 
     if removed {
@@ -994,6 +1017,7 @@ mod tests {
         assert!(names.contains(&"run"));
         assert!(names.contains(&"models"));
         assert!(names.contains(&"remote"));
+        assert!(names.contains(&"pair"));
         assert!(names.contains(&"restart"));
         assert!(names.contains(&"telemetry"));
         assert!(!names.contains(&"serve"));
@@ -1033,5 +1057,25 @@ mod tests {
         assert_eq!(removed.trim(), original.trim());
         let (_, changed_again) = remove_marked_block(&removed);
         assert!(!changed_again);
+    }
+
+    /// 读不出来的配置原样留着，不当成空文件覆盖；改动写进符号链接指向的文件，链接还在。
+    #[cfg(unix)]
+    #[test]
+    fn shell_configs_are_never_replaced_blindly() {
+        let dir = std::env::temp_dir().join(format!("ftai-rc-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (real, link) = (dir.join("real"), dir.join(".zshrc"));
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        std::fs::write(&real, b"# \xff\n").unwrap();
+        assert!(edit_rc(&link, |_| Some("new".into())).is_err());
+        assert_eq!(std::fs::read(&real).unwrap(), b"# \xff\n");
+
+        std::fs::write(&real, "old").unwrap();
+        assert!(edit_rc(&link, |old| Some(format!("{old} new"))).unwrap());
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "old new");
+        assert!(link.is_symlink());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -10,6 +10,7 @@ import { ReviewPanel } from './ReviewPanel'
 import { SideChatPanel } from './SideChatPanel'
 import { SubAgentPanel } from './SubAgentPanel'
 import { mayTakeFocus } from './tab-focus'
+import { SlotErrorBoundary } from '../SlotErrorBoundary'
 
 /** 固定树位置的内容宿主：面板开合与切换完整视图只改外壳几何，不换 portal 容器或 key；memo 隔离避免外壳尺寸变动重渲染内部重内容。 */
 export const TabContent = memo(function TabContent({ tab, visible }: { tab: PanelTab; visible: boolean }) {
@@ -42,7 +43,7 @@ function FeatureContent({ tab, visible }: { tab: Extract<PanelTab, { registratio
       logger.warn('[react:panels] feature focus failed', { kind: tab.kind, error })
     }
   }, [tab.id, visible, focusRevision])
-  return createElement(spec.component, { tab: featureTabValue(tab) })
+  return <SlotErrorBoundary feature={tab.registration.feature} slot="sidePanelTab" page>{createElement(spec.component, { tab: featureTabValue(tab) })}</SlotErrorBoundary>
 }
 function McpContent({ appKey, visible }: { appKey: string; visible: boolean }) {
   const { mcpApps } = useApplication(),

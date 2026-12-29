@@ -114,7 +114,7 @@ export type PermissionMode = "request" | "autoReview" | "full";
 /**
  * 到服务端的长连接状态（界面显示）。
  */
-export type RemoteControlConnection = "disabled" | "connecting" | "connected" | "errored" | "replaced";
+export type RemoteControlConnection = "disabled" | "connecting" | "connected" | "errored" | "replaced" | "paused";
 
 export type RemoteJoinState = { status: RemoteJoinStatus, 
 /**
@@ -182,17 +182,13 @@ export type RemotePeerCapability = { id: string, label: LocalizedText,
 available: boolean, };
 
 /**
- * 一台被控端的共享情况：此刻连着的，与以前打开过共享的。
+ * 一台被控端的共享情况：此刻连着的，与开着共享的。
  */
 export type RemotePeerDevice = { serverId: string, connected: boolean, 
 /**
  * 对方认得跨端工具；没连着时不知道，为 false。
  */
 supported: boolean, 
-/**
- * 对方的身份与打开共享时不同：共享已停用，要重新打开。
- */
-identityChanged: boolean, 
 /**
  * 用户打开了共享的能力。
  */

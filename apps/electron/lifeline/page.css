@@ -1,0 +1,155 @@
+/* 取值同应用的 styles/index.css，自带一份：应用的样式坏了时这一页还要能看。 */
+:root {
+  color-scheme: light dark;
+  --background: oklch(1 0 0);
+  --card: oklch(1 0 0);
+  --foreground: oklch(0.205 0 0);
+  --muted: oklch(0.52 0 0);
+  --border: rgb(0 0 0 / 8%);
+  --fill: rgb(0 0 0 / 4.5%);
+  --fill-strong: rgb(0 0 0 / 7.5%);
+  --primary: oklch(0.585 0.2 257);
+  --destructive: oklch(0.55 0.21 26);
+  --scrim: rgb(0 0 0 / 20%);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: oklch(0.185 0 0);
+    --card: oklch(0.24 0 0);
+    --foreground: oklch(0.89 0 0);
+    --muted: oklch(0.68 0 0);
+    --border: rgb(255 255 255 / 8%);
+    --fill: rgb(255 255 255 / 6%);
+    --fill-strong: rgb(255 255 255 / 10%);
+    --primary: oklch(0.62 0.2 257);
+    --destructive: oklch(0.7 0.19 26);
+    --scrim: rgb(0 0 0 / 50%);
+  }
+}
+* { box-sizing: border-box; margin: 0; }
+html { height: 100%; scroll-padding-top: 40px; }
+body {
+  min-height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 56px 24px 32px;
+  background: var(--background);
+  color: var(--foreground);
+  font: 13px/20px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  cursor: default;
+  user-select: none;
+}
+body.over { background: var(--scrim); }
+/* 只有顶部这一条能拖动窗口；内容滚到它下面时被盖住，不会有看得见却点不了的按钮 */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  height: 40px;
+  background: var(--background);
+  app-region: drag;
+}
+body.over::before { background: none; }
+main { width: 100%; }
+.page { max-width: 480px; }
+.dialog {
+  max-width: 400px;
+  padding: 24px;
+  border-radius: 16px;
+  background: var(--card);
+  box-shadow: 0 0 0 0.5px var(--border), 0 16px 48px -12px rgb(0 0 0 / 35%);
+}
+.page > svg { display: block; margin-bottom: 20px; }
+h1 { font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; }
+.dialog h1 { font-size: 16px; line-height: 24px; }
+.body { margin-top: 6px; color: var(--muted); overflow-wrap: anywhere; }
+.items { margin-top: 12px; }
+.spinner {
+  width: 16px;
+  height: 16px;
+  margin-top: 20px;
+  border-radius: 50%;
+  border: 2px solid var(--fill-strong);
+  border-top-color: var(--muted);
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+[hidden] { display: none !important; }
+.form { display: grid; gap: 6px; margin-top: 20px; }
+.form > label { font-weight: 500; }
+.form > input { margin-bottom: 10px; }
+.form > textarea { margin-bottom: 10px; }
+textarea, input[type="email"] {
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--fill);
+  color: inherit;
+  font: inherit;
+  user-select: text;
+  cursor: text;
+}
+textarea { min-height: 128px; resize: vertical; }
+::placeholder { color: var(--muted); }
+textarea:focus, input[type="email"]:focus { outline: 2px solid color-mix(in oklab, var(--primary) 55%, transparent); outline-offset: -1px; }
+textarea:disabled, input:disabled { opacity: 0.6; }
+.check { display: flex; align-items: center; gap: 12px; }
+.check label { display: flex; align-items: center; gap: 8px; }
+.check input { width: 14px; height: 14px; margin: 0; accent-color: var(--primary); }
+.note { color: var(--muted); font-size: 12px; line-height: 16px; }
+/* 总占着一行，出现提示时按钮不跳 */
+.status { min-height: 20px; margin: 12px 0 -8px; color: var(--muted); }
+.status.failed { color: var(--destructive); }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+button {
+  flex-shrink: 0;
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 9999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  white-space: nowrap;
+}
+button:hover { background: var(--fill); }
+button:active { background: var(--fill-strong); }
+button.primary { border-color: transparent; background: var(--primary); color: #fff; }
+button.primary:hover { background: color-mix(in oklab, var(--primary) 90%, black); }
+button:disabled { opacity: 0.45; }
+button.link { height: auto; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--primary); }
+button.link:hover { text-decoration: underline; }
+button:focus-visible, summary:focus-visible, input[type="checkbox"]:focus-visible { outline: 2px solid color-mix(in oklab, var(--primary) 55%, transparent); outline-offset: 2px; }
+details { margin-top: 20px; color: var(--muted); font-size: 12px; }
+pre {
+  max-height: 180px;
+  margin-top: 8px;
+  overflow: auto;
+  font: 12px/18px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  cursor: text;
+}
+.card { margin-top: 32px; border: 1px solid var(--border); border-radius: 16px; background: var(--card); }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 60px; padding: 10px 16px; }
+.row + .row { border-top: 1px solid var(--border); }
+.row h2 { font-size: 13px; line-height: 18px; font-weight: 500; }
+.row p { color: var(--muted); font-size: 12px; line-height: 16px; margin-top: 2px; }
+.row p.failed { color: var(--destructive); }
+.row button { flex-shrink: 0; }
+.row > div:first-child { min-width: 0; }
+.row details { margin-top: 4px; }
+.corner { position: fixed; top: 0; right: 0; display: flex; app-region: no-drag; }
+.corner > button { height: 24px; margin: 8px 8px 0 0; padding: 0 8px; border: 0; color: var(--muted); font-size: 12px; line-height: 16px; }
+.corner > button:hover { color: var(--foreground); }
+/* 窗口按钮的位置、大小与图标同应用自己画的（client-app 的 WindowControls），换到这一页时不跳；入口与它们的中线对齐 */
+.corner:has(.window-controls) > button { margin-top: 6px; }
+.window-controls { display: flex; }
+.window-controls button { width: 46px; height: 36px; padding: 0; border: 0; border-radius: 0; display: grid; place-items: center; color: var(--muted); }
+.window-controls button:hover { color: var(--foreground); }
+.window-controls button.close:hover { background: var(--destructive); color: #fff; }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }

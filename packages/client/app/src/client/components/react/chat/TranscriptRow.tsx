@@ -1,5 +1,6 @@
 import type { ComponentPropsWithoutRef, ReactNode } from 'react'
-import { IconChevronRight, type Icon } from '@tabler/icons-react'
+import { IconChevronRight } from '@tabler/icons-react'
+import type { FeatureIcon } from '@ftai/plugin-sdk/features'
 import { cn } from '@/lib/utils'
 
 /**
@@ -48,7 +49,7 @@ export function TranscriptRow({ kind = 'item', running = false, error = false, o
  * 行首图标：颜色随行。行内文字按基线对齐、贴着行顶排，行框（1lh）比行的最小高度矮，图标按整行居中会比文字低一点；
  * 所以贴顶后按一个行框的高度居中，与文字中线对齐。
  */
-export function TranscriptRowIcon({ icon: Glyph, spinning = false, ...props }: { icon: Icon; spinning?: boolean; 'data-activity-icon'?: string }) {
+export function TranscriptRowIcon({ icon: Glyph, spinning = false, ...props }: { icon: FeatureIcon; spinning?: boolean; 'data-activity-icon'?: string }) {
   return <Glyph
     className={cn('mt-[calc((1lh-0.875rem)/2)] size-3.5 shrink-0 self-start group-data-error/transcript-row:text-(--transcript-error-foreground)', spinning && 'animate-spin motion-reduce:animate-none')}
     aria-hidden="true"

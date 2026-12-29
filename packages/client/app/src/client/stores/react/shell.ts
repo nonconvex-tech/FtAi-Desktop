@@ -38,9 +38,10 @@ export function createShell(application: ReactApplication, features: FeatureHost
   // 登录、引导页盖着主界面时，快捷键与菜单不能在背后操作它。
   const shellAvailable = () => active() && (!application.accountFlow || application.accountFlow.store.getState().view === 'app')
   const chatAvailable = () => shellAvailable() && application.store.getState().phase === 'ready'
+  // 不随 lifetime 释放：应用出错时外壳的其余部分都停下，界面出错页上的窗口按钮还要能用。
   const windowChrome = createWindowChrome(services.window)
+  const dispose = () => { lifetime.dispose(); windowChrome.dispose() }
   const layout = createShellLayout(services.layoutPreferences)
-  lifetime.add(() => windowChrome.dispose())
   lifetime.add(() => layout.dispose())
   const sidebar = createSidebar(application, features, navigation, services.layoutPreferences, services.sidebar)
   lifetime.add(() => sidebar.dispose())
@@ -160,7 +161,10 @@ export function createShell(application: ReactApplication, features: FeatureHost
     lifetime.add(application.foundation.attachChatMenu({
       newChat() { if (chatAvailable()) sidebar.newChat() }, closeTab,
     }))
-    lifetime.add(application.store.subscribe(state => { if (state.phase === 'failed' || state.phase === 'disposed') lifetime.dispose() }))
+    lifetime.add(application.store.subscribe(state => {
+      if (state.phase === 'failed') lifetime.dispose()
+      else if (state.phase === 'disposed') dispose()
+    }))
   }
   /**
    * 蓝卡提示：新功能引导优先，其次不推荐模型提示，共用一个槽位（stores/react/shell-tips.ts）。只在用户能看见、也没在处理别的事时出：
@@ -196,7 +200,7 @@ export function createShell(application: ReactApplication, features: FeatureHost
   }
   showScheduledNotice()
   const shell = {
-    ...navigation, features, layout, windowChrome, sidebar, panels, chatSummary, railPins, tips, closeTab, dispose: () => lifetime.dispose(),
+    ...navigation, features, layout, windowChrome, sidebar, panels, chatSummary, railPins, tips, closeTab, dispose,
   }
   return shell
 }

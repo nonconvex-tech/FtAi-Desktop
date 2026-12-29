@@ -37,6 +37,7 @@ export { PluginManagerError } from "./plugin-manager.service";
 export { pluginManagerServiceRust as pluginManagerService } from "./rust/plugin-manager.rust";
 // 插件读别人保管的凭据要用户允许：提示与「功能与插件」页的允许、撤销
 export { credentialAccessServiceRust as credentialAccessService } from "./rust/credential-access.rust";
+export { credentialStoreServiceRust as credentialStoreService } from "./rust/credential-store.rust";
 // 「插件权限」：插件能否切到完全访问、插件网页接口收的可信 Host
 export { pluginTrustServiceRust as pluginTrustService } from "./rust/plugin-trust.rust";
 // Agent 预设：名册与默认预设
@@ -123,3 +124,4 @@ export { appearanceService } from "./appearance.service";
 
 export { browserToolBridge } from './browser-tool-bridge.service'
 export { appMenuService } from './app-menu.service'
+export { lifelineService } from './lifeline.service'

@@ -93,4 +93,8 @@ export const updaterIpc = {
   /** 读取主进程记录的静默更新失败与熔断状态。 */
   getStealthStatus: defineInvoke<void, UpdaterStealthStatus>("app_updater_stealth_status"),
   event: defineEvent<UpdaterEvent>("app-updater:event"),
+  /** 页面此刻能不能接应用菜单的「检查更新」，变化时报；没报过、页面换过都算不能。 */
+  setMenuCheckReady: defineInvoke<boolean, void>("app_updater_set_menu_check_ready"),
+  /** 用户点了应用菜单的「检查更新」，由页面打开自己的更新弹窗。 */
+  menuCheck: defineEvent("app-updater:menu-check"),
 } as const satisfies IpcContractGroup;

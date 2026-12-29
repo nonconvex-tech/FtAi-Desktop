@@ -1,5 +1,6 @@
 # 命令行工具 `ftai`：和宿主放在同一个目录里分发，命令行安装包（scripts/package/package-cli.mjs）与桌面安装包（scripts/package/prepare-rust-host.mjs）
-# 里都有。它是宿主的又一个客户端：拉起同目录的宿主，经宿主协议调用；不引用宿主与插件的代码。
+# 里都有。它是宿主的又一个客户端：拉起同目录的宿主，经宿主协议调用；不引用宿主与插件的代码（Linux 上的开机自启与沙箱安装命令
+# 和远程控制共用 linux-setup）。
 [package]
 name = "ftai-cli"
 version.workspace = true
@@ -19,6 +20,8 @@ base64 = "0.22"
 clap = { version = "4", default-features = false, features = ["std", "suggestions"] }
 # 交互命令的行内界面（src/tui）：读按键要异步的事件流，与宿主的推送一起等
 crossterm = { version = "0.29", features = ["event-stream"] }
+ftai-atomic-write = { path = "../atomic-write" }
+ftai-linux-setup = { path = "../linux-setup" }
 futures.workspace = true
 parking_lot.workspace = true
 # `--json` 的记录照宿主给的字段顺序写出
@@ -37,3 +40,7 @@ uuid = { version = "1", features = ["v4"] }
 # 粘贴扩展凭据密钥时关掉终端回显（src/input.rs）
 libc = "0.2"
 
+
+[target."cfg(windows)".dependencies]
+# 打开桌面端时不让它继承这条命令的标准句柄（src/desktop.rs）
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }

@@ -1,8 +1,10 @@
 /** `parseCmdline`、`exitOnStdinEnd` 与 `ctx.appReady`：这里用假的 program，不依赖 commander。 */
+import { Readable } from 'node:stream'
+import { text } from 'node:stream/consumers'
 import { Context } from 'cordis'
 import { describe, expect, it, vi } from 'vitest'
 import { parseCmdline, type CmdlineProgram } from '@ftai/plugin-host-api'
-import { AppReadiness, takeAppEntry } from '../src/app-entry.ts'
+import { AppReadiness, openAppEntry, refill } from '../src/app-entry.ts'
 
 function host(args: string[]): { ctx: Context; exit: ReturnType<typeof vi.fn> } {
   const ctx = new Context()
@@ -74,34 +76,29 @@ describe('AppReadiness', () => {
   })
 })
 
-describe('takeAppEntry', () => {
-  it('reads the launcher arguments, freezes them and takes them out of the environment', () => {
-    const env: NodeJS.ProcessEnv = { FTAI_APP_ARGS: '["a","b"]', PATH: '/bin' }
-    const entry = takeAppEntry(env)
+describe('openAppEntry', () => {
+  it('gives the launcher arguments, frozen', () => {
+    const entry = openAppEntry({ args: ['a', 'b'], stdin: '/nonexistent/in', stdout: '/nonexistent/out' })
     expect(entry.launched).toBe(true)
     expect(entry.args.get()).toEqual(['a', 'b'])
     expect(Object.isFrozen(entry.args.get())).toBe(true)
-    expect(env).toEqual({ PATH: '/bin' })
-  })
-
-  it('without a launcher there are no arguments and no connection', () => {
-    expect(takeAppEntry({})).toMatchObject({ launched: false, stdin: undefined, stdout: undefined })
-    expect(takeAppEntry({}).args.get()).toEqual([])
-  })
-
-  it('takes the stdio variables out of the environment and keeps stdin and stdout apart', () => {
-    const env: NodeJS.ProcessEnv = { FTAI_APP_ARGS: '[]', FTAI_APP_STDIN: '/nonexistent/in', FTAI_APP_STDOUT: '/nonexistent/out' }
-    const entry = takeAppEntry(env)
-    expect(env).toEqual({})
-    expect(entry.stdin).toBeDefined()
-    expect(entry.stdout).toBeDefined()
-    expect(entry.stdin).not.toBe(entry.stdout)
     entry.stdin?.destroy()
     entry.stdout?.destroy()
   })
 
-  it('rejects anything but a list of strings', () => {
-    expect(() => takeAppEntry({ FTAI_APP_ARGS: '[1]' })).toThrow('JSON array of strings')
-    expect(() => takeAppEntry({ FTAI_APP_ARGS: '{}' })).toThrow('JSON array of strings')
+  it('without a launcher there are no arguments and no connection', () => {
+    const entry = openAppEntry(null)
+    expect(entry).toMatchObject({ launched: false, stdin: undefined, stdout: undefined })
+    expect(entry.args.get()).toEqual([])
+  })
+})
+
+describe('refill', () => {
+  it('an ended stream reads what the source has, to its end', async () => {
+    const ended = new Readable()
+    ended.push(null)
+    const long = 'x'.repeat(200_000)
+    refill(ended, Readable.from([Buffer.from('first\n'), Buffer.from(long)]))
+    expect(await text(ended)).toBe(`first\n${long}`)
   })
 })

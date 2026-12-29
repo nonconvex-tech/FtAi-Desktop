@@ -7,10 +7,12 @@ import { createRequire } from "node:module";
 import { copyMcpAppVendor } from "./copy-mcp-app-vendor.mjs";
 import { copyArtifactRuntime } from "./copy-artifact-runtime.mjs";
 import { browserExtensionDefines } from "../lib/browser-extension-build.mjs";
+import { lifelineOptions, preloadOptions } from "../lib/electron-build.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const rootDir = resolve(__dirname, "../..");
+const outDir = resolve(rootDir, "dist-electron");
 const { version } = createRequire(import.meta.url)("../../package.json");
 
 // 更新决策接口在主进程调用（检查更新发生在登录之前，拿不到渲染层的配置），
@@ -79,25 +81,17 @@ export async function buildMain() {
 }
 
 export async function buildPreload() {
-  await build({
-    entryPoints: [resolve(rootDir, "apps/electron/preload/index.ts")],
-    // @shared 别名与编译选项以主进程 tsconfig 为准，和 scripts/dev/typecheck.mjs 检查的是同一份配置。
-    tsconfig: resolve(rootDir, "apps/electron/tsconfig.json"),
-    outfile: resolve(rootDir, "dist-electron/preload/index.cjs"),
-    bundle: true,
-    platform: "node",
-    format: "cjs",
-    target: "node22",
-    external: ["electron"],
-    sourcemap: true,
-    plugins: sentryPlugins,
-  });
+  await build({ ...preloadOptions(outDir), plugins: sentryPlugins });
+}
+
+export async function buildLifeline() {
+  await build({ ...lifelineOptions(outDir), plugins: sentryPlugins });
 }
 
 export async function buildElectron() {
   const startTime = Date.now();
-  console.log("[Electron Build] 正在编译 Main 与 Preload 模块...");
-  await Promise.all([buildMain(), buildPreload()]);
+  console.log("[Electron Build] 正在编译 Main、Preload 与生命线页...");
+  await Promise.all([buildMain(), buildPreload(), buildLifeline()]);
   console.log(`[Electron Build] 编译完成 (耗时 ${Date.now() - startTime}ms)`);
 }
 

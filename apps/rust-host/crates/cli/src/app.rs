@@ -82,12 +82,12 @@ pub fn from_matches(matches: &clap::ArgMatches) -> Result<AppArgs, BadArgs> {
 pub async fn app(text: Text, args: AppArgs) -> u8 {
     let mut interruption = super::interruption();
     let connected = tokio::select! {
-        connected = super::connect() => connected,
+        connected = super::connect(text) => connected,
         () = super::interrupted(&mut interruption) => return STOPPED,
     };
     let client = match connected {
         Ok((_, client)) => client,
-        Err(error) => return fail(text, &format!("{error:#}")),
+        Err(error) => return fail(text, &super::failure_reason(text, &error)),
     };
     let cwd = match std::env::current_dir() {
         Ok(cwd) => cwd,
@@ -119,7 +119,7 @@ async fn drive(text: Text, client: &Client, args: &AppArgs, cwd: &std::path::Pat
     match attend.next().await {
         Some(Ok(_)) => {}
         Some(Err(error)) => return fail(text, &super::explain(text, &error)),
-        None => return fail(text, text.disconnected()),
+        None => return fail(text, &text.disconnected()),
     }
     // 环境交给应用的插件进程，同 dsh 进程继承调用方的：外部应用经它告诉插件运行的参数（如 Open Design 的 `OD_*`）
     let mut params = json!({
@@ -136,7 +136,7 @@ async fn drive(text: Text, client: &Client, args: &AppArgs, cwd: &std::path::Pat
         Some(Ok(item)) if item["type"] == "opened" => item["id"].clone(),
         Some(Ok(item)) => return fail(text, &format!("unexpected {item}")),
         Some(Err(error)) => return fail(text, &opening_failed(text, &args.profile, &error)),
-        None => return fail(text, text.disconnected()),
+        None => return fail(text, &text.disconnected()),
     };
     let input = forward_stdin(client, &id);
     tokio::pin!(input);
@@ -152,7 +152,7 @@ async fn drive(text: Text, client: &Client, args: &AppArgs, cwd: &std::path::Pat
         let item = match item {
             Some(Ok(item)) => item,
             Some(Err(error)) => return fail(text, &super::explain(text, &error)),
-            None => return fail(text, text.disconnected()),
+            None => return fail(text, &text.disconnected()),
         };
         match item["type"].as_str() {
             Some("stdout") => {

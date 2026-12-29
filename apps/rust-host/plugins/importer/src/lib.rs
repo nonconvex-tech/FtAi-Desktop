@@ -42,6 +42,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use ftai_framework::{Context, PLUGINS, PluginSpec, ServiceKey};
+use ftai_plugin_credentials_keyring::{CREDENTIAL_STORE, StoreState};
 use ftai_profile::ProfilePatch;
 use ftai_remote::{REMOTE, RemoteError};
 use futures::StreamExt;
@@ -242,6 +243,17 @@ impl FtaiImport {
         // 等待可选导入扩展插件注册完成后再构建导入步骤。
         if let Some(plugins) = self.ctx.get(PLUGINS) {
             plugins.all_settled().await;
+        }
+        // 凭据这次存不下：导进来的退出就没了，却会记成已导入。等能存下的那次启动再导
+        if let Some(store) = self.ctx.get(CREDENTIAL_STORE)
+            && store.checked().await != StoreState::Saved
+        {
+            tracing::warn!("ftai-import: credentials cannot be saved; importing next time");
+            self.status.send_replace(ImportStatus {
+                state: ImportState::Idle,
+                steps: Vec::new(),
+            });
+            return;
         }
         *self.results.lock() = ReportBuilder::default();
         let steps = self.steps();

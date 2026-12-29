@@ -121,6 +121,31 @@ export function displayWorkspaceFilePath(
   return normalized;
 }
 
+export interface PathCrumb {
+  label: string;
+  path: string;
+}
+
+/**
+ * 绝对路径逐级拆开，每级带自己的完整路径；主目录里的从 `~` 开始。路径可能是别的机器上的，按它自己的写法（POSIX、盘符、UNC）
+ * 拆，不看本机系统。
+ */
+export function pathCrumbs(path: string, home?: string | null): PathCrumb[] {
+  const windows = /^(?:[A-Za-z]:|\\\\)/.test(path),
+    separator = windows ? "\\" : "/";
+  const inHome = !!home && pathWithinRoot(path, home);
+  const root = inHome
+    ? path.slice(0, home.length)
+    : (/^(?:[A-Za-z]:\\?|\\\\[^\\]+\\[^\\]+|\/)/.exec(path)?.[0] ?? "");
+  const crumbs: PathCrumb[] = [{ label: inHome ? "~" : root, path: root }];
+  let current = root;
+  for (const name of path.slice(root.length).split(separator).filter(Boolean)) {
+    current = current.endsWith(separator) ? current + name : current + separator + name;
+    crumbs.push({ label: name, path: current });
+  }
+  return crumbs;
+}
+
 /**
  * 把协议/工具返回的路径转换为稳定展示路径。原始路径继续供文件操作使用，
  * UI 一律使用本函数的结果，确保不会因为 cwd 丢失而回退显示绝对路径。

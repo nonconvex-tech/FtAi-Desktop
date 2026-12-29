@@ -30,6 +30,7 @@ import { ARTIFACT_ICONS, ArtifactOpenMenu } from './ArtifactOpen'
 import { ChatSummaryRow, ChatSummaryRowButton, ChatSummarySection } from './ChatSummaryParts'
 import { useOpenSubAgent, useSessionBackground, useSessionSubAgents } from './SubAgent'
 import { useChatFeatures } from './context'
+import { SlotErrorBoundary } from '../SlotErrorBoundary'
 
 /** 顶栏的开关，按下态表示卡片正在显示。 */
 export function ChatSummaryToggle() {
@@ -393,6 +394,6 @@ export function ChatSummaryCard({ session }: { session: Session }) {
     <SubAgentsSection session={session} />
     <BackgroundJobsSection session={session} />
     <OutputsSection session={session} />
-    {registrations.flatMap(({ feature, serial }) => feature.chatSummary ? [createElement(feature.chatSummary, { key: serial, sessionId: session.id })] : [])}
+    {registrations.flatMap(({ feature, serial }) => feature.chatSummary ? [<SlotErrorBoundary key={serial} feature={feature} slot="chatSummary">{createElement(feature.chatSummary, { sessionId: session.id })}</SlotErrorBoundary>] : [])}
   </aside>
 }

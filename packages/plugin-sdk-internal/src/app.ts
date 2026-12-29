@@ -70,6 +70,8 @@ export interface AppUpdater {
   getHostWorkStatus?(): Promise<AppUpdateHostWorkStatus>
   /** 查询静默更新失败状态摘要（缺省视为无失败记录）。 */
   getStealthStatus?(): Promise<AppUpdateStealthStatus>
+  /** 接应用菜单的「检查更新」。只在主界面在用时交过来，其余时候由主进程自己的「更新与反馈」接。@returns 撤销。 */
+  onMenuCheck?(handler: () => void): () => void
   /** @returns 取消订阅。 */
   onDownloadProgress(handler: (progress: AppUpdateProgress) => void): () => void
 }
@@ -225,7 +227,7 @@ export declare const useCapabilityAvailable: (key: string) => boolean
 export declare const useOpenFeatureDetail: () => (featureId: string) => void
 
 export interface StartChatOptions {
-  /** 省略时沿用当前对话的项目，传 `null` 在本机「对话」下新建。 */
+  /** 省略时沿用当前对话的项目；当前对话没有项目，或在远程设备上时，在本机「对话」下新建。传 `null` 一律在本机「对话」下新建。 */
   readonly projectId?: string | null
   /**
    * 是否跳过用户确认直接发出这段话，默认 `false`。
@@ -253,6 +255,69 @@ export declare const SessionChat: ComponentType<{ header?: ReactNode; replyFoote
 
 /** 一条会话此刻的状态标（运行中、待输入、待审批、出错、未读），与首页侧栏这条会话的标记一致；空闲时不画。 */
 export declare const SessionStatusMark: ComponentType<{ sessionId: string }>
+
+// ── 对话正文与过程行（给内容不是本机会话的页面）──────────────────────────────
+//
+// 本机会话用上面的 `SessionChat`。下面这些只画传入的内容，不读会话、不存状态，展开与否由调用方给；
+// 外观与首页对话共用一套实现，行高、灰度、圆角不在插件里另写。
+
+/**
+ * 公开的 `MarkdownView` 加上对话正文要的两项，净化与链接处理相同，不读本机图片。
+ * `streaming`：正文还在生成，未写完的代码块先不高亮，表格按钮隐藏但占位，生成结束后传 `false`；
+ * `tableActions`：表格带复制、下载按钮，缺省不带；
+ * `onLinkClick`：点链接（含中键）时先调用，参数是链接原文，可能是网址，也可能是本机路径。返回 `true` 表示已接管，
+ * 应用不再打开；其余返回值照常走应用的链接处理。正文不是在本机写的时，应拦下指向本机文件的链接。
+ */
+export declare const PluginMarkdown: ComponentType<{ source: string; allowRemoteImages?: boolean; streaming?: boolean; tableActions?: boolean; className?: string; onLinkClick?(href: string): boolean | void }>
+
+/** 用户消息的气泡。`collapsed` 限高并在底部渐隐；`footer` 放展开按钮，不受限高影响。 */
+export declare const UserMessageBubble: ComponentType<{ collapsed?: boolean; footer?: ReactNode; children: ReactNode }>
+
+/** 一条回复里依次排开的正文与过程行，相邻的过程行自动收紧。 */
+export declare const TranscriptFlow: ComponentType<{ children: ReactNode }>
+
+/** 一个过程行连同它的展开区：先放 `TranscriptRow`，展开时后面接 `TranscriptRowDetails` 或 `TranscriptRowList`。 */
+export declare const TranscriptRowHost: ComponentType<Omit<ComponentPropsWithoutRef<'div'>, 'className'>>
+
+export interface TranscriptRowProps {
+  /** 收起的一组步骤用 `group`：进行中不额外变淡。 */
+  kind?: 'item' | 'group'
+  running?: boolean
+  /** 失败时只有图标与动词标红。 */
+  error?: boolean
+  /** 给了就是可展开的行，行尾带箭头；只给 `onClick` 不带箭头；都不给则不可点。 */
+  open?: boolean
+  onClick?(): void
+  /** 箭头平时只在指针经过或键盘聚焦时出现；为 `true` 时常显。 */
+  chevronVisible?: boolean
+  title?: string
+  children: ReactNode
+}
+/** 过程行（思考、搜索、调用工具，或收起的一组步骤）。内容用下面的图标、动词、标题与元信息拼。 */
+export declare const TranscriptRow: ComponentType<TranscriptRowProps>
+/** 行首图标，颜色随行。 */
+export declare const TranscriptRowIcon: ComponentType<{ icon: ComponentType<{ className?: string | undefined }>; spinning?: boolean }>
+/** 动词前缀（「已读取」「运行失败」）。 */
+export declare const TranscriptRowVerb: ComponentType<{ children: ReactNode }>
+/** 行的主文字，超长省略。`code` 用于命令、工具名等标识符；`sentence` 把英文摘要的句首字母大写。 */
+export declare const TranscriptRowTitle: ComponentType<{ code?: boolean; sentence?: boolean; children: ReactNode }>
+/** 步数、耗时等元信息：默认在指针经过或键盘聚焦整行时显现，始终占位；`visible` 常显。 */
+export declare const TranscriptRowMeta: ComponentType<{ visible?: boolean; children: ReactNode }>
+/** 单个过程行的展开区：左侧一条细轨。 */
+export declare const TranscriptRowDetails: ComponentType<{ children: ReactNode }>
+/** 一组步骤的展开区：各步骤行依次排列。 */
+export declare const TranscriptRowList: ComponentType<{ children: ReactNode }>
+
+/** 展开区里的凹槽卡片，里面放若干 `TranscriptCardSection`；`error` 描红边。 */
+export declare const TranscriptCard: ComponentType<ComponentPropsWithoutRef<'div'> & { error?: boolean }>
+/** 卡片里的一段；内容可能很长时由 `className` 限高并在段内滚动。 */
+export declare const TranscriptCardSection: ComponentType<{ className?: string; children: ReactNode }>
+/** 段落小标题（「参数」「结果」）。 */
+export declare const TranscriptCardLabel: ComponentType<{ children: ReactNode }>
+/** 参数、返回内容等原文，等宽字体。 */
+export declare const TranscriptCode: ForwardRefExoticComponent<ComponentPropsWithoutRef<'pre'> & { error?: boolean } & RefAttributes<HTMLPreElement>>
+/** 给人看的说明：`error` 是失败原因，`hint` 是无输出、已截断这类提示。 */
+export declare const TranscriptText: ComponentType<ComponentPropsWithoutRef<'p'> & { tone?: 'error' | 'hint' }>
 
 export interface SidebarRowProps extends ComponentPropsWithoutRef<'button'> {
   /** 当前选中的条目：强档底色，并标 `aria-current="page"`。 */
@@ -287,11 +352,18 @@ export declare const SidebarSectionButton: ForwardRefExoticComponent<ComponentPr
 /** 这台电脑当控制端连着的一台设备的连接状态。 */
 export type ConnectedDeviceStatus =
   | { kind: 'connecting' }
-  /** 等对方确认：把验证码给用户，到那台设备上输入。 */
-  | { kind: 'pairing'; code: string }
+  /** 等对方确认：把验证码给用户，到那台设备上输入；`expiresAt` 是它失效的毫秒时间戳。用 {@link DevicePairing} 显示。 */
+  | { kind: 'pairing'; code: string; expiresAt: number }
   | { kind: 'ready' }
   /** `reason` 是应用按当前语言写好的失败原因；`retrying` 为真时正在自动重连，`retryAt` 为下次重连的毫秒时间戳。 */
   | { kind: 'failed'; reason: string; retrying: boolean; retryAt?: number }
+
+/** 设备上要用户处理的一个问题：命令沙箱没装或用不了、开机自启没设置或无人登录时不生效。 */
+export interface ConnectedDeviceIssue {
+  readonly kind: 'sandboxMissing' | 'sandboxUnusable' | 'autostartNeedsLinger' | 'autostartOff'
+  /** 在那台设备的终端里运行的修复命令，用 {@link CommandBox} 显示；没有一条命令能修好的为 null。 */
+  readonly command: string | null
+}
 
 export interface ConnectedDevice {
   readonly id: string
@@ -301,12 +373,14 @@ export interface ConnectedDevice {
   readonly os: string
   /** 设备的架构名（`aarch64`、`x86_64`）；不知道时为空串。 */
   readonly arch: string
-  /** 被控端宿主版本号；连上前或旧版本未报时为 null。 */
+  /** 被控端宿主版本号：连上前是账号登记里的，连上后是它自己报的；都没有时为 null。 */
   readonly appVersion: string | null
   /** 被控端局域网 IP（经 E2E 通道传回）；未知时为 null。 */
   readonly localIp: string | null
   /** 是否以无界面命令行守护进程（unattended）方式运行。 */
   readonly unattended: boolean
+  /** 要用户处理的问题（只有 Linux 服务器会报）；没有问题、没连上或对方是旧版时为空。 */
+  readonly issues: readonly ConnectedDeviceIssue[]
   /** 最近一次连接就绪的毫秒时间戳；未就绪时为 null。 */
   readonly connectedAt: number | null
   /** 该设备上已登记的项目数。 */
@@ -333,17 +407,30 @@ export interface ConnectedDevices {
   add(): void
   /** 打开应用的「添加新的 Linux 服务器」引导。 */
   addServer(): void
-  /** 立即重连（停下的与正在退避的都是）。 */
+  /** 立即重连（停下的与正在退避的都是）；等配对的重新发起，换新的验证码；连着的断开重来，重新读取它的状况。 */
   retry(id: string): void
   /** 移除这台设备：先弹应用的确认框，确认后断开，它的项目与对话从侧栏消失（那台设备上的不动），结果由应用提示。 */
   remove(id: string): void
-  /** 回到聊天页，侧栏切到「按设备」并滚到这台设备。 */
-  reveal(id: string): void
+  /** 回到聊天页，打开这台设备上最近的一条对话，没有时新建一条；侧栏切到「按设备」并滚到这台设备。 */
+  openChat(id: string): void
   /** 在这台远程设备上打开「添加远程项目」路径输入框。 */
   openProject(id: string): void
   /** 回到聊天页并在这台远程设备上新建一条对话。 */
   newChat(id: string): void
 }
+
+/**
+ * 等一台设备确认配对时的说明：验证码、剩余时间与怎么确认，与侧栏、接入服务器的向导同一份。Linux 与后台服务没有界面，
+ * 给出可以复制的终端命令（按 `appVersion` 选它认得的那一条）；其余请用户在那台设备上输入验证码并允许。
+ */
+export declare const DevicePairing: ComponentType<{
+  device: { name: string; os: string; unattended?: boolean; appVersion?: string | null }
+  code: string
+  expiresAt: number
+}>
+
+/** 要用户在终端里运行的一条命令，带复制按钮；复制失败时在下面说明。 */
+export declare const CommandBox: ComponentType<{ command: string }>
 
 /** 订阅这台电脑连着的远程设备（侧栏的设备分组同一份），以及添加、重试、移除、定位、项目与新建对话操作。 */
 export declare const useConnectedDevices: () => ConnectedDevices
@@ -388,11 +475,12 @@ export declare const useAddableDevices: () => AddableDevices
 /** 「设备」专属页内嵌的保活「添加 Linux 服务器」向导面板。 */
 export interface ServerSetupPanelProps {
   onSwitchToAccountDevices?: () => void
-  onDoneReveal?: (serverId: string) => void
+  /** 接入完成后，用户去那台服务器上对话了（面板已经打开新对话）。 */
+  onDone?: () => void
 }
 export declare const ServerSetupPanel: ComponentType<ServerSetupPanelProps>
 
-/** 订阅页内「添加 Linux 服务器」向导是否正处于进行中，以及取消该轮向导的方法。 */
+/** 订阅页内「添加 Linux 服务器」向导是否正处于进行中（接入完成后不算），以及取消该轮向导的方法。 */
 export declare const useServerSetupSession: () => { readonly active: boolean; cancel(): void }
 
 /**

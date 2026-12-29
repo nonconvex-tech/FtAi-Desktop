@@ -30,8 +30,8 @@ const ALIVE_POLL_MS = 15
 
 /** 带凭据的名字不交给子进程（同 0.12、同宿主的 shell）。 */
 const SENSITIVE_ENV = /KEY|PASSWORD|SECRET|TOKEN/i
-/** 宿主自己的变量（`FTAI_*`、旧名 `DSH_*`）不漏给子进程；`ELECTRON_RUN_AS_NODE` 是拉起插件进程用的，漏下去子进程里的 Electron 应用就不是应用了。 */
-const HOST_ENV = /^(FTAI_|DSH_|ELECTRON_RUN_AS_NODE$)/i
+/** 宿主自己的变量（`FTAI_*`、旧名 `DSH_*`）不漏给子进程。 */
+const HOST_ENV = /^(FTAI_|DSH_)/i
 
 /** 清洗过的环境加上调用方给的。Windows 的变量名不分大小写，调用方的要顶掉同名的。 */
 function childEnv(extra?: Readonly<NodeJS.ProcessEnv>): NodeJS.ProcessEnv {
@@ -195,6 +195,8 @@ function validateSpec(spec: SubprocessSpawnSpec): void {
 }
 
 interface ManagedProcess extends SubprocessHandle {
+  /** 没起来时为 undefined。 */
+  readonly pid: number | undefined
   /** 同步强杀：进程要退出了，不能等也不能起定时器。 */
   killNow(): void
 }
@@ -350,6 +352,7 @@ function startProcess(spec: SubprocessSpawnSpec): ManagedProcess {
   })
 
   return {
+    pid,
     stdin: spec.stdio.stdin === 'pipe' ? child.stdin ?? undefined : undefined,
     stdout: spec.stdio.stdout === 'pipe' ? child.stdout ?? undefined : undefined,
     stderr: spec.stdio.stderr === 'pipe' ? child.stderr ?? undefined : undefined,
@@ -375,12 +378,19 @@ function startProcess(spec: SubprocessSpawnSpec): ManagedProcess {
   }
 }
 
+/** 把起了的进程树报给宿主：本进程崩溃或被强行结束时跑不到自己的收尾，由宿主接着结束。 */
+export interface SubprocessRegistry {
+  started(pid: number): void
+  /** 整棵树都退出了。 */
+  ended(pid: number): void
+}
+
 export class SubprocessRuntime {
   /** 整组还没确认退出的进程：幸存的孙进程也要收得到最后的强杀。 */
   private readonly live = new Set<ManagedProcess>()
   readonly service: ServiceClass
 
-  constructor() {
+  constructor(private readonly registry: SubprocessRegistry) {
     this.service = this.serviceClass()
   }
 
@@ -410,7 +420,10 @@ export class SubprocessRuntime {
   }
 
   private serviceClass(): ServiceClass {
-    const live = this.live
+    const { live, registry } = this
+    const forget = (handle: ManagedProcess): void => {
+      if (live.delete(handle) && handle.pid !== undefined) registry.ended(handle.pid)
+    }
     return class Subprocess extends Service implements SubprocessService {
       constructor(ctx: Context) {
         super(ctx, 'subprocess')
@@ -459,16 +472,17 @@ export class SubprocessRuntime {
         const release = this.ctx.effect(() => {
           handle = startProcess(spec)
           live.add(handle)
+          if (handle.pid !== undefined) registry.started(handle.pid)
           return async () => {
             handle.terminate()
             await Promise.allSettled([handle.done, handle.waitForExit()])
-            live.delete(handle)
+            forget(handle)
           }
         }, `subprocess.spawn(${spec.argv[0] as string})`)
         // 整组都退出了才放手：扛着 SIGTERM 的孙进程还要能被升级成 SIGKILL
         const gone = (): void => {
           void handle.waitForExit().then(() => {
-            live.delete(handle)
+            forget(handle)
             void release()
           })
         }

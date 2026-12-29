@@ -51,7 +51,10 @@ impl RpcError {
 }
 
 /// 被控端在 `initialize` 响应里附带的环境摘要（经端到端加密通道传给控制端，不经中转服务端明文暴露）。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+///
+/// 新加的项一律 `default`：两端版本常常不同，旧版被控端不报。取值会增加的（沙箱、开机自启的状况）用字符串：枚举遇到不认识的
+/// 取值时整份都解析不出来，连版本与系统也丢了。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(rename = "RemoteHostInfo")]
 pub struct HostInfo {
@@ -62,6 +65,26 @@ pub struct HostInfo {
     pub local_ip: Option<String>,
     #[serde(default)]
     pub unattended: bool,
+    /// 主目录，控制端据此把路径缩写成 `~`。
+    #[serde(default)]
+    pub home_dir: Option<String>,
+    /// 不在项目里的新对话在哪个目录运行。
+    #[serde(default)]
+    pub default_dir: Option<String>,
+    /// 命令沙箱的状况（只有 Linux 报）：`ready`、`missing`（没装 bubblewrap）、`unusable`（装了但系统不让用）。不是 `ready`
+    /// 时对话里的命令都要逐条批准。
+    #[serde(default)]
+    pub command_sandbox: Option<String>,
+    /// 装好沙箱并让它生效的命令；`missing` 时才有。
+    #[serde(default)]
+    pub sandbox_install_command: Option<String>,
+    /// 开机自启的状况（只有命令行安装在 Linux 上的报）：`enabled`、`needsLinger`（设置过，但没人登录时不会起来）、`off`、
+    /// `unsupported`（没有用户级 systemd）。
+    #[serde(default)]
+    pub autostart: Option<String>,
+    /// 让开机自启生效的命令；`needsLinger`、`off` 时才有。
+    #[serde(default)]
+    pub autostart_fix_command: Option<String>,
 }
 
 /// 界面的三种权限模式，桌面端与手机端共用一份（存在界面的偏好里）。
@@ -201,9 +224,9 @@ pub struct TurnsSnapshot {
 /// 手机端方法在宿主上的操作，以及集线器要宿主做的事。
 pub trait Desktop: Send + Sync + 'static {
     fn app_version(&self) -> &str;
-    /// 被控端环境摘要：在 `initialize` 响应里附带，控制端用来展示版本、系统架构与局域网地址。
-    fn host_info(&self) -> Option<HostInfo> {
-        None
+    /// 被控端环境摘要：在 `initialize` 响应里附带，控制端用来展示版本、系统架构、局域网地址与要处理的问题。
+    fn host_info(&self) -> impl Future<Output = Option<HostInfo>> + Send {
+        async { None }
     }
     fn start_thread(
         &self,
@@ -446,7 +469,7 @@ pub(crate) async fn dispatch_rpc<D: Desktop>(
             }
             let user_agent = format!("FtAi Desktop/{}", desktop.app_version());
             let mut reply = json!({ "userAgent": user_agent });
-            if let Some(host_info) = desktop.host_info() {
+            if let Some(host_info) = desktop.host_info().await {
                 reply["hostInfo"] = json!(host_info);
             }
             // 对方声明了才回：小程序与旧版桌面端收到的应答不变
@@ -547,6 +570,8 @@ pub(crate) async fn dispatch_rpc<D: Desktop>(
             return Ok((json!({}), Some(PostDispatch::CloseUnpaired(public_key))));
         }
         "host/open" => {
+            // 控制端以 `host/open` 的应答为就绪，那时就要用上 `initialize` 应答里的环境摘要与能力声明
+            hub.initialized(conn).await;
             let methods = hub.open_host(conn)?;
             json!({ "methods": methods })
         }

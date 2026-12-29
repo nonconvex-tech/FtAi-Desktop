@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 import { IconChevronDown, IconDevices, IconServer } from '@tabler/icons-react'
 import { AddServerContent } from './AddServerDialog'
+import { RemoteProjectContent } from './RemoteProjectDialog'
 import type { RemoteDevice } from '@/services/remote-devices.service'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import type { ReactApplication } from '@/stores/react/application'
@@ -20,16 +21,9 @@ import { Input } from '../ui/Input'
 import { Notice } from '../ui/Notice'
 import { Spinner } from '../ui/Spinner'
 import { cn } from '@/lib/utils'
-import { deviceHealth, formatPairingCode } from '@/lib/remote-device-status'
+import { deviceError, deviceHealth, needsVerification, pairingMethod } from '@/lib/remote-device-status'
+import { DevicePairing, pairingTarget, usePairingHint } from '../remote/DevicePairing'
 import { DeviceProblem, deviceHealthKey } from '../remote/DeviceStatus'
-
-/**
- * 远程项目的目录要写完整路径：那台设备的宿主不展开 `~`、不认相对路径。本机先挡掉明显不对的，省一次往返。
- * 接受 POSIX 绝对路径与 Windows 的盘符、UNC 路径（被控端也可能是 Windows）。
- */
-function fullPath(value: string): boolean {
-  return value.startsWith('/') || /^[A-Za-z]:[\\/]/.test(value) || value.startsWith('\\\\')
-}
 
 /**
  * 单值输入弹窗：打开时聚焦并全选原值；空值点确认提示必填并标红，
@@ -291,23 +285,7 @@ export function SidebarDialogs({ app, shell }: { app: ReactApplication; shell: R
           />
         )}
         {shown?.kind === 'remoteProject' && (
-          <PromptContent
-            key={view.generation}
-            title={t('sidebar.remoteDevices.newProjectTitle', {
-              device: app.remoteDevices?.nameOf(shown.device) || t('sidebar.remoteDevices.unnamed')
-            })}
-            label={t('sidebar.remoteDevices.newProjectLabel')}
-            initial=""
-            placeholder={t('sidebar.remoteDevices.newProjectPlaceholder')}
-            confirmText={t('sidebar.remoteDevices.addAction')}
-            validate={(value) => !value.trim() || fullPath(value.trim()) ? '' : t('sidebar.remoteDevices.projectErrors.notAbsolute')}
-            error={state.error}
-            busy={state.busy}
-            onCancel={sidebar.dismissDialog}
-            onConfirm={(text) => {
-              void sidebar.confirmName(text)
-            }}
-          />
+          <RemoteProjectContent key={view.generation} shell={shell} device={shown.device} />
         )}
         {shown?.kind === 'addDevice' && <AddDeviceContent key={view.generation} app={app} shell={shell} />}
         {shown?.kind === 'addServer' && <AddServerContent key={view.generation} app={app} shell={shell} />}
@@ -455,10 +433,14 @@ export function SidebarDialogs({ app, shell }: { app: ReactApplication; shell: R
   )
 }
 
+/** 验证码区的最小高度：在终端里确认的多一行命令，旧版的再多一行升级提示。 */
+const PAIRING_HEIGHT = { screen: 'min-h-14', command: 'min-h-24', legacyCommand: 'min-h-30' }
+
 /**
  * 远程设备的配对验证码对话框：何时弹出、关掉后何时再弹由侧栏状态决定（stores/react/sidebar.ts 的 syncPairing）。
  * 框里那台设备连上就自动关；连接中、过期后的自动重连与失败也接着在框里显示，停下的给重试。
- * 验证码区在各状态下同一块底色、同一最小高度，换状态时对话框不跳动。关闭动画期间沿用最后一台设备。
+ * 对方的身份没核对上时换成确认框，用户确认了才接着连。
+ * 验证码区在各状态下同一最小高度，换状态时对话框不跳动。关闭动画期间沿用最后一台设备。
  */
 function DevicePairingDialog({ app, remote, shell }: { app: ReactApplication; remote: ReactRemoteDevices; shell: ReactShell }) {
   const { t } = useCoreMessages()
@@ -468,6 +450,24 @@ function DevicePairingDialog({ app, remote, shell }: { app: ReactApplication; re
   const device = devices.find((d) => d.serverId === shownPairing)
   const name = device?.name || t('sidebar.remoteDevices.unnamed'),
     status = device?.status
+  const target = device ? pairingTarget(device, name) : { name, os: '' }
+  const pairingHint = usePairingHint(target)
+  // 对方的身份没核对上：说清风险，由用户决定要不要信任它
+  if (device && status?.kind === 'failed' && needsVerification(status)) {
+    const verify = `sidebar.remoteDevices.verify.${deviceError(status.code).key}`
+    return (
+      <Dialog open={!!pairing} onOpenChange={(open) => { if (!open) shell.sidebar.dismissPairing() }}>
+        <ConfirmDialogContent
+          title={t(`${verify}.title`, { device: name })}
+          lines={[t(`${verify}.description`)]}
+          confirmText={t(`${verify}.confirm`)}
+          destructive={status.code === 'identity-changed'}
+          onCancel={shell.sidebar.dismissPairing}
+          onConfirm={() => void shell.sidebar.verifyDevice(device.serverId)}
+        />
+      </Dialog>
+    )
+  }
   return (
     <Dialog open={!!pairing} onOpenChange={(open) => { if (!open) shell.sidebar.dismissPairing() }}>
       <DialogContent>
@@ -475,17 +475,15 @@ function DevicePairingDialog({ app, remote, shell }: { app: ReactApplication; re
           <DialogTitle>{t('sidebar.remoteDevices.pairingTitle', { device: name })}</DialogTitle>
           {/* 说明跟着状态走：只有显示验证码时才让用户去那台设备上输入 */}
           <DialogDescription>
-            {status?.kind === 'pairing' ? t('sidebar.remoteDevices.pairingDescription', { device: name }) : t(deviceHealthKey(deviceHealth(status ?? { kind: 'connecting' })))}
+            {status?.kind === 'pairing' ? pairingHint : t(deviceHealthKey(deviceHealth(status ?? { kind: 'connecting' })))}
           </DialogDescription>
         </DialogHeader>
         <div
           role="status"
-          className="flex min-h-14 flex-wrap items-center justify-center gap-x-2 rounded-md bg-muted px-3 py-3 text-sm text-muted-foreground"
+          className={cn('flex flex-col justify-center text-sm text-muted-foreground', PAIRING_HEIGHT[pairingMethod(target)])}
         >
           {status?.kind === 'pairing' ? (
-            <span className="font-mono text-2xl font-semibold tabular-nums tracking-widest text-foreground">
-              {formatPairingCode(status.code)}
-            </span>
+            <DevicePairing device={target} code={status.code} expiresAt={status.expiresAt} hint={false} />
           ) : device ? (
             <DeviceProblem app={app} shell={shell} device={device} name={name} />
           ) : null}

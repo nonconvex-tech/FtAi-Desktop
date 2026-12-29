@@ -8,10 +8,13 @@ import {
   type UpdaterDownloadProgress,
   type UpdaterEvent,
 } from "@shared/ipc/updater";
+import type { LifelineUpdate } from "@shared/ipc/lifeline";
+import type { IpcError } from "@shared/ipc/result";
 import { emit } from "../ipc/handle";
 import { appendMainProcessLog } from "../ipc/logger.ipc";
 import { atBoundary } from "../failure-boundary.js";
-import { updaterFailure } from "./updater-failure";
+import { mainLog } from "../main-log";
+import { lifelineFailure, updaterFailure } from "./updater-failure";
 import { fetchUpdateDecision, type UpdateDecision } from "./update-policy";
 import {
   autoUpdater as defaultAutoUpdater,
@@ -48,6 +51,8 @@ export interface UpdaterManagerOptions {
   beforeInstall?: () => Promise<void>;
   /** 更新器状态或策略变化通知（供空闲静默更新调度器重评门禁）。 */
   onStateChange?: () => void;
+  /** 有了新进展（同时也推给了界面），供生命线页刷新。 */
+  onProgress?: () => void;
   /** 渲染层推送「自动下载更新」偏好变化时的通知。 */
   onAutoDownloadChange?: (enabled: boolean) => void;
 }
@@ -111,10 +116,12 @@ export class UpdaterManager {
   private downloadedVersion: string | null = null;
   private currentProgress?: UpdaterDownloadProgress;
   private lastErrorMessage?: string;
+  private lastFailure: IpcError | undefined;
   private quittingForUpdate = false;
   private onQuittingForUpdateChange?: (quitting: boolean) => void;
   private beforeInstall?: () => Promise<void>;
   private onStateChange?: () => void;
+  private onProgress?: () => void;
   private onAutoDownloadChange?: (enabled: boolean) => void;
   private log: UpdaterLogFn;
   /** 懒计算并缓存：Intel 判定要起 sysctl 子进程，一次检查会问两遍。 */
@@ -128,6 +135,7 @@ export class UpdaterManager {
     this.onQuittingForUpdateChange = options.onQuittingForUpdateChange;
     this.beforeInstall = options.beforeInstall;
     this.onStateChange = options.onStateChange;
+    this.onProgress = options.onProgress;
     this.onAutoDownloadChange = options.onAutoDownloadChange;
     this.log = options.log ?? ((level, message) => appendMainProcessLog(level, message));
 
@@ -159,7 +167,7 @@ export class UpdaterManager {
       try {
         this.applyFeedUrl(this.defaultFeedUrl);
       } catch (error) {
-        console.warn("[UpdaterManager] 初始化更新源失败:", error);
+        mainLog("warn", "[UpdaterManager] 初始化更新源失败:", error);
       }
     }
   }
@@ -270,6 +278,7 @@ export class UpdaterManager {
       const message = error?.message || String(error);
       this.lastErrorMessage = message;
       const failure = updaterFailure(error);
+      this.lastFailure = failure;
       const category = atBoundary("updater", failure)?.category ?? "unknown";
       console.error("[UpdaterManager] 更新流程异常:", message);
       this.log(
@@ -320,6 +329,7 @@ export class UpdaterManager {
    * 向主渲染窗口广播更新事件
    */
   private broadcast(payload: UpdaterEvent): void {
+    this.onProgress?.();
     const win = this.getMainWindow();
     if (win && !win.isDestroyed()) {
       emit(win.webContents, updaterIpc.event, payload);
@@ -344,6 +354,26 @@ export class UpdaterManager {
       progress: this.currentProgress,
       errorMessage: this.lastErrorMessage,
     };
+  }
+
+  /** 生命线页显示的更新状态。 */
+  public lifelineStatus(): LifelineUpdate {
+    if (this.quittingForUpdate) return { state: "installing" };
+    const version = this.latestUpdateInfo?.version ?? this.getCurrentVersion();
+    switch (this.currentStatus) {
+      case "not-available":
+        return { state: "latest" };
+      case "available":
+        return { state: "available", version };
+      case "downloading":
+        return { state: "downloading", percent: Math.floor(this.currentProgress?.percent ?? 0) };
+      case "downloaded":
+        return { state: "ready", version };
+      case "error":
+        return lifelineFailure(this.lastFailure ?? updaterFailure(this.lastErrorMessage));
+      default:
+        return { state: this.currentStatus };
+    }
   }
 
   /** 已下载就绪、等待安装的版本号；尚未下载完成时返回 null。 */
@@ -472,6 +502,10 @@ export class UpdaterManager {
    * 触发新版本下载
    */
   public async downloadUpdate(): Promise<string[]> {
+    // 第一条进度到之前就算在下载了
+    this.currentStatus = "downloading";
+    this.currentProgress = undefined;
+    this.onProgress?.();
     try {
       return await this.autoUpdater.downloadUpdate();
     } catch (error) {

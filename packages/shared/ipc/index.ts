@@ -24,6 +24,7 @@ import { preferencesIpc } from "./preferences";
 import { mcpAppIpc } from "./mcp-app";
 import { deepLinkIpc } from "./deep-link";
 import { hostIpc } from "./host";
+import { lifelineIpc } from "./lifeline";
 import { auxWindowIpc } from "./aux-window";
 import { artifactIpc } from "./artifact";
 
@@ -50,6 +51,7 @@ export const IPC_CONTRACT_GROUPS = [
   mcpAppIpc,
   deepLinkIpc,
   hostIpc,
+  lifelineIpc,
   auxWindowIpc,
   artifactIpc,
 ] as const;

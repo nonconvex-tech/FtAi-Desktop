@@ -246,6 +246,59 @@ it('远程会话用那台设备的模型目录：选择、默认与新对话都�
   app.dispose()
 })
 
+it('草稿换设备：不在那台设备上的项目不再归它，工作树计划撤掉，模型换成那台的默认；换到别的设备上的项目时模型同样跟着换', async () => {
+  const f = await fixture(), { workspace } = f
+  const remote = { providers: [{ name: 'q', displayName: 'Remote', models: [{ id: 'rm', name: 'RM', reasoningEfforts: [] }] }], defaultSelection: { providerName: 'q', model: 'rm' } }
+  workspace.applyDeviceModels('d1', remote)
+  f.events.projects.emit({ ready: true, projects: [project('w1'), { ...project('r1'), device: 'd1' }] })
+  const local = { selectedProviderName: 'p', selectedModel: 'm' }, onRemote = { device: 'd1', selectedProviderName: 'q', selectedModel: 'rm' }
+  workspace.newChat('w1')
+  const id = workspace.store.getState().currentSessionId!, draft = () => workspace.getSession(id)!
+  workspace.updateLocal(id, { draft: '写了一半' })
+  workspace.setWorktreePlan(id, { mode: 'worktree' } as never)
+
+  expect(workspace.setPendingDevice(id, 'd1')).toBe(true)
+  expect(draft()).toMatchObject({ projectId: null, ...onRemote })
+  expect(draft().worktreePlan).toBeUndefined()
+  expect(workspace.drafts.get(id).draft).toBe('写了一半')
+  // 选同一台设备不解绑它上面的项目
+  expect(workspace.setPendingProject(id, 'r1')).toBe(true)
+  expect(workspace.setPendingDevice(id, 'd1')).toBe(true)
+  expect(draft()).toMatchObject({ projectId: 'r1', ...onRemote })
+  // 直接换到另一台设备上的项目，模型也换
+  expect(workspace.setPendingProject(id, 'w1')).toBe(true)
+  expect(draft()).toMatchObject({ projectId: 'w1', device: undefined, ...local })
+  expect(workspace.setPendingProject(id, 'r1')).toBe(true)
+  expect(draft()).toMatchObject({ projectId: 'r1', ...onRemote })
+  expect(workspace.setPendingDevice(id, undefined)).toBe(true)
+  expect(draft()).toMatchObject({ projectId: null, device: undefined, ...local })
+
+  // 已经建好的会话、首页之外的草稿不能换
+  expect(workspace.setPendingDevice('a', 'd1')).toBe(false)
+  const detached = workspace.detachedChat()!
+  expect(workspace.setPendingDevice(detached, 'd1')).toBe(false)
+  expect(workspace.setPendingProject(detached, 'r1')).toBe(false)
+  expect(workspace.getSession(detached)!.device).toBeUndefined()
+  f.app.dispose()
+})
+
+it('全局「新对话」留在当前会话所在的设备上；说了不进项目、或给了设备时按给的来', async () => {
+  const f = await fixture({}, [hostSession('a'), hostSession('r', { device: 'd1' }), hostSession('p', { device: 'd1', projectId: 'r1' })]), { chatNavigation, workspace } = f.app
+  f.events.projects.emit({ ready: true, projects: [project('w1'), { ...project('r1'), device: 'd1' }] })
+  const place = () => { const { device, projectId } = workspace.getSession(workspace.store.getState().currentSessionId)!; return { device, projectId } }
+  const from = (id: string, ...args: Parameters<typeof chatNavigation.newChat>) => { chatNavigation.openSession(id); expect(chatNavigation.newChat(...args)).toBe(true); return place() }
+  expect(from('r')).toEqual({ device: 'd1', projectId: null })
+  // 已经在远程草稿里再点一次，还在那台设备上
+  chatNavigation.newChat()
+  expect(place()).toEqual({ device: 'd1', projectId: null })
+  expect(from('p')).toEqual({ device: 'd1', projectId: 'r1' })
+  expect(from('a')).toEqual({ device: undefined, projectId: null })
+  expect(from('r', null)).toEqual({ device: undefined, projectId: null })
+  expect(from('r', 'w1')).toEqual({ device: undefined, projectId: 'w1' })
+  expect(from('a', null, 'd1')).toEqual({ device: 'd1', projectId: null })
+  f.app.dispose()
+})
+
 it('从已有会话切到新对话后重启仍停在新对话页，并保留仍存在的项目归属', async () => {
   const persisted = new Map<string, unknown>()
   const hosts = [hostSession('a', { updatedAt: 10 }), hostSession('b', { updatedAt: 20 })]

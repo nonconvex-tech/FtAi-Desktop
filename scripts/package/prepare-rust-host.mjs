@@ -55,42 +55,34 @@ function buildExecutable(pkg, bin, target, debug) {
 export function prepareRustHost({ debug = false } = {}) {
   buildExecutable("ftai-host", "ftai-rust-host", rustHostBinary, debug);
   buildExecutable("ftai-cli", "ftai", cliBinary, debug);
-  prepareKeyringHelper();
+  prepareLegacyKeyring();
   const electron = createRequire(join(root, "package.json"))("electron");
   writeInstallFile(join(root, "binaries"), devInstall(root, electron));
 }
 
-/** napi-rs 平台包的后缀，与 `@napi-rs/keyring` 的 optionalDependencies 同名。 */
-function napiPlatform() {
-  switch (process.platform) {
-    case "darwin": return `darwin-${process.arch}`;
-    case "linux": return `linux-${process.arch}-gnu`;
-    default: throw new Error(`keyring_platform_unsupported: ${process.platform}-${process.arch}`);
-  }
-}
-
 /**
- * 钥匙串小助手（apps/rust-host/crates/host/keyring-helper.cjs）与它用的 `@napi-rs/keyring` 原生模块：
- * app.asar 不收 node_modules，所以把当前平台的 `.node` 拷成 binaries/ftai-keyring.node，由小助手按路径加载；
- * macOS 上由 electron-builder 按 mac.binaries 签名。版本由根 package.json 锁定，与 0.12 宿主插件用的相同。
+ * 读旧版本钥匙串条目的 `@napi-rs/keyring` 原生模块，只有 macOS 用（主进程的 apps/electron/main/credentials/legacy-keychain.ts）。
+ * app.asar 不收 node_modules，所以拷成 binaries/ftai-keyring.node，由主进程按路径加载，由 electron-builder 按 mac.binaries 签名。
+ * 版本由根 package.json 锁定，与当初写下那些条目的相同。
  *
- * Windows 上宿主自己读写凭据管理器，不用这两个文件：不准备，并删掉以前的构建留下的，免得随 electron-builder.yml 的 filter 进包。
+ * 其他平台不用：不准备，并删掉以前的构建留下的，免得随 electron-builder.yml 的 filter 进包。
  */
-function prepareKeyringHelper() {
-  if (process.platform === "win32") {
-    for (const name of ["ftai-keyring.node", "ftai-keyring-helper.cjs"]) rmSync(join(root, "binaries", name), { force: true });
+function prepareLegacyKeyring() {
+  // 以前的构建留下的小助手，已经不用
+  rmSync(join(root, "binaries", "ftai-keyring-helper.cjs"), { force: true });
+  if (process.platform !== "darwin") {
+    rmSync(join(root, "binaries", "ftai-keyring.node"), { force: true });
     return;
   }
   const require = createRequire(join(root, "package.json"));
   const fromKeyring = createRequire(require.resolve("@napi-rs/keyring/package.json"));
-  const platformDir = dirname(fromKeyring.resolve(`@napi-rs/keyring-${napiPlatform()}/package.json`));
+  const platformDir = dirname(fromKeyring.resolve(`@napi-rs/keyring-darwin-${process.arch}/package.json`));
   const module = readdirSync(platformDir).find((name) => name.endsWith(".node"));
   if (!module) throw new Error(`keyring_module_missing: ${platformDir}`);
   mkdirSync(join(root, "binaries"), { recursive: true });
   const target = join(root, "binaries", "ftai-keyring.node");
   replaceFile(join(platformDir, module), target);
-  replaceFile(join(root, "apps", "rust-host", "crates", "host", "keyring-helper.cjs"), join(root, "binaries", "ftai-keyring-helper.cjs"));
-  console.log(`钥匙串小助手已就绪：${target}`);
+  console.log(`旧钥匙串条目的读取模块已就绪：${target}`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
