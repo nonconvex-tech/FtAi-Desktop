@@ -89,6 +89,17 @@ export function formatDateTime(timestamp: number, locale: AppLocale): string {
   }).format(timestamp);
 }
 
+/** 定时任务的运行时间：短月份、日期与时刻，不是今年的带年份。 */
+export function formatShortDateTime(timestamp: number, locale: string): string {
+  return new Intl.DateTimeFormat(locale, {
+    year: new Date(timestamp).getFullYear() === new Date().getFullYear() ? undefined : "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(timestamp);
+}
+
 /**
  * 消息发送时间的分级展示（最近时间范围内只显示更简短的格式）：
  * - 今天：HH:mm

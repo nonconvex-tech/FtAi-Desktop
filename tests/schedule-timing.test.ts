@@ -1,3 +1,4 @@
+import { formatShortDateTime } from "@/lib/time";
 import { describe, expect, it } from "vitest";
 import {
   defaultScheduleForm,
@@ -119,4 +120,10 @@ describe("回答下方的任务卡片", () => {
     ] as unknown as Pick<Message, "blocks">[];
     expect(chatCreateSessionIds(messages)).toEqual(["s1", "s2"]);
   });
+});
+
+it("运行时间不是今年的带年份", () => {
+  const year = new Date().getFullYear();
+  expect(formatShortDateTime(new Date(year, 5, 1, 9).getTime(), "zh-CN")).toBe("6月1日 9:00");
+  expect(formatShortDateTime(new Date(year - 1, 5, 1, 9).getTime(), "zh-CN")).toBe(`${year - 1}年6月1日 9:00`);
 });
