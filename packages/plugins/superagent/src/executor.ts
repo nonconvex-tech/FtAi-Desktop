@@ -150,8 +150,8 @@ export class Executor {
   private disposed = false
   /** 会话的运行与空闲按到来的先后处理。 */
   private statusChain: Promise<void> = Promise.resolve()
-  /** 正在重建的 worktree：同一步里并发的几个工具调用只建一次。 */
-  private rebuilding: Promise<void> | null = null
+  /** 正在重建 worktree 的工单：同一步里并发的几个工具调用只建一次，各工单互不相干。 */
+  private readonly rebuilding = new Map<string, Promise<void>>()
   /** worktree 没能重建的工单：不再交付后续事件（每次都会失败），等用户回复时再试；重启后重新检查。 */
   private readonly stalled = new Set<string>()
   /** 用户在会话里开口之前的状态：这一轮只答了问题、没交回状态时放回去。 */
@@ -506,8 +506,9 @@ export class Executor {
     const owned = await this.agents.get(id)
     if (!owned) return undefined
     try {
-      this.rebuilding ??= this.enterWorktree(ticket, owned).finally(() => { this.rebuilding = null })
-      await this.rebuilding
+      const rebuilding = this.rebuilding.get(id) ?? this.enterWorktree(ticket, owned).finally(() => { this.rebuilding.delete(id) })
+      this.rebuilding.set(id, rebuilding)
+      await rebuilding
       return 'This ticket\'s worktree had been cleaned up and was just set up again; you are in it now. Nothing was run: repeat the call.'
     } catch (error) {
       return `${error instanceof Error ? error.message : String(error)}. Do not work in the user's own checkout: explain the cause in your reply and report blocked.`

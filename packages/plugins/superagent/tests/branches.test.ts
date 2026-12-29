@@ -94,3 +94,41 @@ describe('删工单时没合并的改动', () => {
     expect(branches()).toContain('superagent/t1')
   })
 })
+
+describe('拆掉很久没动的 worktree', () => {
+  it('合并冲突停在半路的不拆、不提交冲突标记；解决之后再拆', async () => {
+    const { executor, store, path, branch } = await setup()
+    const write = (cwd: string, text: string) => { writeFileSync(join(cwd, 'a.txt'), text); git(cwd, 'add', '.'); git(cwd, 'commit', '-qm', text.trim()) }
+    write(path, 'ours\n')
+    write(repo, 'theirs\n')
+    expect(() => git(path, 'merge', 'main')).toThrow()
+    const ticket = store.table('tickets').get('t1')!, before = git(repo, 'rev-parse', branch)
+    await executor.branches.cleanup(ticket)
+    expect(existsSync(path)).toBe(true)
+    expect(git(repo, 'rev-parse', branch)).toBe(before)
+    writeFileSync(join(path, 'a.txt'), 'both\n')
+    git(path, 'add', '.')
+    await executor.branches.cleanup(ticket)
+    expect(existsSync(path)).toBe(false)
+    expect(git(repo, 'show', `${branch}:a.txt`)).toBe('both')
+  })
+})
+
+describe('在拆掉 worktree 的对话里接着说话', () => {
+  it('两件事项同时重建互不影响：一件失败，另一件照常；同一件只建一次', async () => {
+    const { executor, store, path } = await setup()
+    const internals = executor as unknown as { agents: Map<string, unknown>; missingWorktree(id: string, tool: string): Promise<string | undefined> }
+    const other = join(root, 'wt2')
+    await store.table('tickets').put('t2', { ...store.table('tickets').get('t1')!, id: 't2', sessionId: 's2', worktree: { path: other, branch: 'superagent/t2', base: 'main' } })
+    for (const id of ['t1', 't2']) internals.agents.set(id, Promise.resolve({ agent: { id, inject: async () => {} }, dispose: async () => {} }))
+    // t1 的分支被用户在自己的仓库里检出着，重建不了
+    git(path, 'add', '.')
+    git(path, 'commit', '-qm', 'fix')
+    git(repo, 'worktree', 'remove', path)
+    git(repo, 'switch', '-q', 'superagent/t1')
+    const [failed, first, second] = await Promise.all([internals.missingWorktree('t1', 'bash'), internals.missingWorktree('t2', 'bash'), internals.missingWorktree('t2', 'bash')])
+    expect(failed).toContain('report blocked')
+    expect([first, second]).toEqual([expect.stringContaining('set up again'), expect.stringContaining('set up again')])
+    expect(existsSync(other)).toBe(true)
+  })
+})

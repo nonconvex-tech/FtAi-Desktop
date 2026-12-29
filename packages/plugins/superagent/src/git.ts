@@ -324,6 +324,14 @@ export async function commitSubmodules(repo: string, worktree: string, message: 
   }
 }
 
+/** 工单的 worktree 或里面的子模块检出有没有没解决的冲突（合并、拣选停在半路）。 */
+export async function hasConflicts(repo: string, worktree: string): Promise<boolean> {
+  for (const dir of [worktree, ...(await submoduleCheckouts(repo, worktree)).map(checkout => checkout.dir)]) {
+    if (await git(dir, ['ls-files', '--unmerged'])) return true
+  }
+  return false
+}
+
 /** 用户仓库里没被占用的分支名：`name`，被占了加 `-2`、`-3`…… */
 async function freeBranch(module: string, name: string): Promise<string> {
   for (let n = 1; ; n++) {
