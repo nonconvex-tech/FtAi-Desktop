@@ -647,14 +647,16 @@ export class Superagent extends TypertRemoteService {
   }
 
   /**
-   * 回看提示的两个按钮，都让提示消失；`go`：应用关闭期间读进来、先存着的消息交给评估；第一次使用时打开的来源从 24 小时前读起（按 id 去重）。
+   * 回看提示的两个按钮，都让提示消失；没有提示时 `go` 为否是收起回看的结果。`go`：应用关闭期间读进来、先存着的消息交给评估；第一次使用时打开的来源从 24 小时前读起（按 id 去重）。
    * 跳过：存着的作废，之后才读到的关闭期间的消息也不收。
    */
   @Remote
   async lookback(go: boolean): Promise<void> {
     const store = await this.store
-    const { ids, at } = await answerLookback(store, go, Date.now())
+    const { ids, at } = await answerLookback(store, go, Date.now(), (await this.chat).view().used)
     const rewound = ids.length ? this.feeds.rewind(at, ids) : null
+    // 马上再读一轮，读完才知道有没有事项
+    if (go && !ids.length) this.feeds.tick()
     this.changed()
     await rewound
     void this.evaluator.then(evaluator => evaluator.kick(), () => {})

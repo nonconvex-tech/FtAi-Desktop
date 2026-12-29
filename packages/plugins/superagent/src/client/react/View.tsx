@@ -8,7 +8,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { FeatureMarkdownBlock, MessageScope } from '@ftai/plugin-sdk/features'
 import {
-  Button, EmptyState, Notice, SegmentedControl, Skeleton, Tooltip, TooltipContent, TooltipTrigger, useFeatureActions, useMessages, useShellNotice,
+  Button, EmptyState, Notice, SegmentedControl, Skeleton, Spinner, Tooltip, TooltipContent, TooltipTrigger, useFeatureActions, useMessages, useShellNotice,
 } from '@ftai/plugin-sdk/app'
 import { IconButton as AppIconButton, SessionChat, useFillComposer } from '@ftai/plugin-sdk-internal/app'
 import { IconArrowsDiagonal, IconArrowsDiagonalMinimize2, IconCheck, IconChevronDown, IconChevronRight, IconCircleCheck, IconListDetails, IconRadar, IconX } from '@tabler/icons-react'
@@ -212,15 +212,15 @@ function ChooseSources({ runtime, host, setup, messages }: { runtime: Runtime; h
   </div>
 }
 
-/** 来源开着、还没聊过：先问要不要回看，其余时候说明在关注新消息。 */
+/** 来源开着、还没聊过：先问要不要回看，回看时写正在做，看完没有事项也写明，其余时候说明在关注新消息。 */
 function Welcome({ setup, host, messages }: { setup: SetupView; host: HostPort; messages: MessageScope }) {
   const { t } = useMessages(messages)
-  const { lookback } = setup
+  const { lookback, review } = setup, running = !lookback && review?.state === 'running'
   // 几种状态版式相同，换的时候图标与标题不跳动
   return <div role="status"><EmptyState tone="intro" className="justify-start pt-[20vh]"
-    icon={<IconRadar />}
-    title={lookback ? t(`chat.lookback.${lookback}`) : t('chat.watching')}
-    description={lookback ? t('chat.lookbackHint') : t('chat.watchingHint')}
+    icon={running ? <Spinner size="md" className="size-7" /> : <IconRadar />}
+    title={lookback ? t(`chat.lookback.${lookback}`) : review ? t(`chat.review.${review.state}.${review.kind}`) : t('chat.watching')}
+    description={lookback ? t('chat.lookbackHint') : running ? undefined : review ? t('chat.watching') : t('chat.watchingHint')}
     action={lookback && <div className="flex gap-2"><LookbackButtons host={host} messages={messages} /></div>} /></div>
 }
 
@@ -235,16 +235,19 @@ function LookbackButtons({ host, messages }: { host: HostPort; messages: Message
   </>
 }
 
-/** 聊过之后的回看提示，在输入框上方；没有要写的时为 null。 */
+/** 聊过之后的回看提示、进展与结果，在输入框上方；没有要写的时为 null。 */
 function lookbackStatus(setup: SetupView, host: HostPort, messages: MessageScope) {
-  return setup.running && setup.lookback ? <Lookback lookback={setup.lookback} host={host} messages={messages} /> : undefined
+  return setup.running && (setup.lookback || setup.review) ? <Lookback setup={setup} host={host} messages={messages} /> : undefined
 }
 
-function Lookback({ lookback, host, messages }: { lookback: NonNullable<SetupView['lookback']>; host: HostPort; messages: MessageScope }) {
+function Lookback({ setup: { lookback, review }, host, messages }: { setup: SetupView; host: HostPort; messages: MessageScope }) {
   const { t } = useMessages(messages)
+  const running = !lookback && review?.state === 'running'
   return <div role="status" className="flex min-h-10 flex-wrap items-center gap-2 py-1.5 ps-3.5 pe-2 text-sm">
-    <span className="min-w-0 flex-1">{t(`chat.lookback.${lookback}`)}</span>
-    <LookbackButtons host={host} messages={messages} />
+    {running && <Spinner size="sm" className="text-tertiary" />}
+    <span className="min-w-0 flex-1">{lookback ? t(`chat.lookback.${lookback}`) : review && t(`chat.review.${review.state}.${review.kind}`)}</span>
+    {lookback ? <LookbackButtons host={host} messages={messages} />
+      : !running && <Button size="sm" variant="outline" onClick={() => { host.lookback(false).catch(() => {}) }}>{t('chat.reviewDismiss')}</Button>}
   </div>
 }
 

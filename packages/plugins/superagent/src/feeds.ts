@@ -237,7 +237,11 @@ export class Feeds {
     }
     if (Object.keys(cursors).length) {
       const from = Object.fromEntries(Object.keys(cursors).map(id => [id, at]))
-      await patchState(store, current => ({ cursors: { ...current.cursors, ...cursors }, readFrom: { ...current.readFrom, ...from } }))
+      await patchState(store, current => ({
+        cursors: { ...current.cursors, ...cursors }, readFrom: { ...current.readFrom, ...from },
+        // 换游标之前跑完的一轮读的不是这一段，不算读过
+        ...current.review ? { review: { ...current.review, waiting: [...new Set([...current.review.waiting, ...Object.keys(cursors)])] } } : {},
+      }))
     }
     this.tick()
   }
@@ -276,6 +280,12 @@ export class Feeds {
       // 只在游标还是这一轮读时的那个才写：这一轮跑着时回看换了游标的，留着回看的，下一轮从那里读
       if (JSON.stringify(cursor) !== JSON.stringify(previous)) {
         await patchState(store, current => JSON.stringify(current.cursors[id] ?? null) === JSON.stringify(previous) ? { cursors: { ...current.cursors, [id]: cursor } } : {})
+      }
+      if (state(store).review?.waiting.includes(id)) {
+        // 这一轮跑着时换了游标的，读的不是要回看的那一段，等下一轮
+        await patchState(store, ({ review, cursors }) => review && [previous, cursor].some(item => JSON.stringify(item) === JSON.stringify(cursors[id] ?? null))
+          ? { review: { ...review, waiting: review.waiting.filter(item => item !== id) } } : {})
+        this.onChange()
       }
       this.settle(entry, null)
     } catch (error) {

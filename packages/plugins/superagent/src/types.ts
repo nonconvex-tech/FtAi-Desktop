@@ -303,6 +303,8 @@ export interface SetupView {
   running: boolean
   /** 要不要问用户回看：`day` 是最近 24 小时（第一次使用，或关了 24 小时以上），`closed` 是应用关闭期间；null 不问。点了任一按钮后不再问。 */
   lookback: 'day' | 'closed' | null
+  /** 选了回看之后：`running` 还在读或评估；`empty` 看完了，没有事项。有事项的由主对话告诉用户，不在这里写；没读全、说不准的也为 null。 */
+  review: { kind: 'day' | 'closed'; state: 'running' | 'empty' } | null
 }
 
 /** 设置页的文案：中英两份（同 SDK 的 `LocalizedText`）。 */

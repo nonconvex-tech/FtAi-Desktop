@@ -51,6 +51,44 @@ describe('应用关闭期间的消息', () => {
   })
 })
 
+describe('回看的反馈', () => {
+  const review = (store: Store, used = false) => snapshot(store, [], [], { ...chat, used }, () => null).setup.review
+  const start = async (used = false) => {
+    const store = memoryStore()
+    await patchState(store, { settings: on('git', 'inbox-a'), lastPollAt: NOW - 3 * HOUR })
+    await holdClosed(store, NOW)
+    await read(store, [{ id: 'old', text: 'x', at: NOW - HOUR }])
+    expect(review(store)).toBeNull()
+    await answerLookback(store, true, NOW + 5, used)
+    return store
+  }
+  const settle = async (store: Store, status: 'ignored' | 'routed' | 'discarded') => {
+    for (const [id, trigger] of store.table('triggers').entries()) await store.table('triggers').put(id, { ...trigger, status })
+  }
+
+  it('来源读过一轮、消息都评估完才算看完；没有事项的写出来，有事项或没评估成的不写', async () => {
+    for (const status of ['ignored', 'routed', 'discarded'] as const) {
+      const store = await start()
+      await settle(store, status)
+      // 来源还没再读过一轮
+      expect(review(store)).toEqual({ kind: 'closed', state: 'running' })
+      await read(store, [{ id: 'late', text: 'x', at: NOW - 1 }])
+      expect(state(store).review?.waiting).toEqual([])
+      expect(review(store)).toEqual({ kind: 'closed', state: 'running' })
+      await settle(store, status)
+      expect(review(store)).toEqual(status === 'ignored' ? { kind: 'closed', state: 'empty' } : null)
+    }
+  })
+
+  it('没用过的主对话开始用了就不再写；用过的由用户收起', async () => {
+    expect(review(await start(), true)).toBeNull()
+    const store = await start(true)
+    expect(review(store, true)).toEqual({ kind: 'closed', state: 'running' })
+    await answerLookback(store, false, NOW + 9)
+    expect(review(store, true)).toBeNull()
+  })
+})
+
 describe('来源关掉再打开', () => {
   it('从打开时读起，关着期间的不收；关掉的不再等回看', async () => {
     const store = memoryStore()

@@ -35,6 +35,11 @@ export default {
     watchingHint: 'Items that need your attention appear here',
     lookback: { day: 'Review the last 24 hours?', closed: 'Review messages from while the app was closed?' },
     lookbackHint: 'Finds what needs your attention',
+    review: {
+      running: { day: 'Reviewing the last 24 hours', closed: 'Reviewing messages from while the app was closed' },
+      empty: { day: 'Nothing from the last 24 hours needs you', closed: 'Nothing from while the app was closed needs you' },
+    },
+    reviewDismiss: 'Close',
     lookbackGo: 'Review',
     lookbackSkip: 'Skip',
   },

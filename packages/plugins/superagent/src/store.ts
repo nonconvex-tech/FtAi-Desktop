@@ -46,6 +46,8 @@ export interface State {
   lastPollAt: number | null
   /** 首页在问的回看，见 {@link Lookback}；没在问时为 null。 */
   lookback: Lookback | null
+  /** 用户选了回看之后的进展，见 {@link Review}；没回看过或用户看过结果后为 null。 */
+  review?: Review | null
   /** 上次回头看等着用户的工单的时间（`revisit.ts`，两次至少隔 4 小时）；从没看过为 null。 */
   revisitedAt: number | null
   /** 上次看用户的新提交有没有解决开着的工单（`revisit.ts`）：时间，与各仓库（含子模块）那时本地分支指向的提交。 */
@@ -84,6 +86,18 @@ export interface Lookback {
   heldBefore?: number
   /** 第一次使用时打开的来源：回看时把它们的游标退回 24 小时前。 */
   feeds?: string[]
+}
+
+/** 用户选了的回看：页面据此写「正在回看」与看完没有事项的结果（`lookback.ts` 的 `reviewView`）。 */
+export interface Review {
+  kind: 'day' | 'closed'
+  /** 回看的是这一段里发生的消息。 */
+  since: number
+  until: number
+  /** 还没从这一段读过一轮的来源；读成功一轮去掉一个。 */
+  waiting: string[]
+  /** 选的时候主对话已经用过：结果写在输入框上方，由用户收起；没用过的写在画面中间，开始对话后就不再写。 */
+  used: boolean
 }
 
 // ponytail: 记录只校验是对象，不逐字段校验；字段变了再加版本与迁移

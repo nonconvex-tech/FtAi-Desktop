@@ -3,7 +3,7 @@ import { activity, createRuntime, gitStatus, panelDrag, panelShown, RETRY_DELAYS
 import type { Snapshot, TicketView } from '../src/types.ts'
 
 const view = (id: string, status: TicketView['status']) => ({ id, status }) as TicketView
-const snapshot = (tickets: TicketView[]): Snapshot => ({ tickets, handled: 0, chat: { sessionId: 'main', used: true, damaged: null, options: null, memory: '' }, setup: { repos: [], hosts: [], platforms: {}, reposPending: false, feeds: [], settings: { mode: 'observe', repos: [], feeds: {}, feedOptions: {}, evalModel: null, execModel: null }, mode: 'observe', running: true, lookback: null } })
+const snapshot = (tickets: TicketView[]): Snapshot => ({ tickets, handled: 0, chat: { sessionId: 'main', used: true, damaged: null, options: null, memory: '' }, setup: { repos: [], hosts: [], platforms: {}, reposPending: false, feeds: [], settings: { mode: 'observe', repos: [], feeds: {}, feedOptions: {}, evalModel: null, execModel: null }, mode: 'observe', running: true, lookback: null, review: null } })
 
 describe('界面运行时', () => {
   it('状态流失败先自动重试，都失败了才给手动重试；旧订阅不再覆盖新状态', () => {

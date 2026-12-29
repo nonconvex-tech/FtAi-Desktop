@@ -5,7 +5,7 @@ import { parseThread } from './sources/hosting.ts'
 import { state, type Store } from './store.ts'
 import type { ChatView, FeedView, GitHostView, Snapshot, TicketView, TokenRequest } from './types.ts'
 import { isRunning } from './feed-on.ts'
-import { lookbackKind } from './lookback.ts'
+import { lookbackKind, reviewView } from './lookback.ts'
 
 /** 「已处理」的工单在页面上最多带几个（产品约束）。 */
 const HANDLED_SHOWN = 200
@@ -31,6 +31,6 @@ export function snapshot(store: Store, hosts: readonly GitHostView[], feeds: Fee
   })
   const current = state(store), { settings, lookback } = current
   return { tickets, handled: handled.length, chat, ...tokenRequests.length ? { tokenRequests } : {},
-    setup: { repos: settings.repos.map(repo => basename(repo.path)), hosts, platforms: current.platforms, reposPending: current.knownRepos === null, mode: settings.mode, feeds, settings, running: isRunning(current), lookback: lookback && lookbackKind(lookback) },
+    setup: { repos: settings.repos.map(repo => basename(repo.path)), hosts, platforms: current.platforms, reposPending: current.knownRepos === null, mode: settings.mode, feeds, settings, running: isRunning(current), lookback: lookback && lookbackKind(lookback), review: reviewView(store, feeds, chat.used) },
   }
 }
