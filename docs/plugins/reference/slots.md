@@ -91,6 +91,8 @@ description: 插件前端的功能定义 FeatureDefinition：所有挂载点的�
 | `toolbar`           | `FeatureToolbar \| (() => FeatureToolbar)` | 顶栏左侧的内容：`{ title: () => string }` 或 `{ tabs: ComponentType }`。写成函数时，结果变化后要调用 `invalidate()` |
 | `rail?`             | `FeatureRailEntry`                         | 导航栏入口。不提供时不显示在导航栏，也没有右侧栏                                                                    |
 | `more?`             | `FeatureMoreEntry`                         | 导航栏「更多」菜单中的入口，把页面作为功能页列出。已提供 `rail` 时不生效。2.1.0 起                                  |
+| `context?`          | `ComponentType`                            | 页面自己的列表，打开页面时显示在侧边栏的导航下方，不接收 props。根元素用 `<aside>` |
+| `contextLayout?`    | `'above' \| 'replace'`                     | `context` 在侧边栏中的位置，默认 `'above'`，见[下文](#侧边栏中的列表)。3.0.0 起 |
 | `sidePanel?`        | `'browser' \| 'tab'`                       | 右侧栏的用法，默认没有右侧栏。只在提供了 `rail` 时生效                                                              |
 | `sidePanelVisible?` | `() => boolean`                            | 返回 `false` 时暂时隐藏右侧栏，标签保持不变，例如让正文占满宽度                                                     |
 | `session?`          | `() => string \| null`                     | 主列显示页面托管的会话，右侧栏显示该会话的标签。返回 `null` 表示此刻没有会话，这时按 `sidePanel` 使用页面自己的右侧栏；结果变化后要调用 `invalidate()`。2.7.0 起 |
@@ -107,6 +109,14 @@ description: 插件前端的功能定义 FeatureDefinition：所有挂载点的�
 | `icon`       | `FeatureIcon`  | 未选中时的线框图标，`@tabler/icons-react` 的图标可以直接使用 |
 | `activeIcon` | `FeatureIcon`  | 选中时的实心图标，形状要与 `icon` 相同                       |
 | `order`      | `number`       | 与应用自带的入口一起按升序排列                               |
+| `badge?`     | `() => FeatureRailBadge \| null` | 入口行尾的状态圆点，返回 `null` 时不显示。3.0.0 起 |
+
+`badge` 返回 `{ label, tone? }`。`label` 说明出现圆点的原因，悬停入口时显示，读屏会随入口名称一起朗读，请返回当前语言的文字。`tone` 的取值：
+
+- `'info'`（默认）：蓝点，用于有未读内容等提醒。
+- `'danger'`：红点，用于需要用户处理的问题。
+
+结果变化后要调用 `invalidate()`。侧边栏收起时入口和圆点都不可见。
 
 `rail` 和 `more` 都不提供的页面不出现在导航栏中，只能由功能自己通过 `useFeatureActions(id).openView()` 打开，例如从设置页中的按钮进入。这时导航栏不高亮任何入口，前进、后退和历史恢复照常工作。
 
@@ -119,6 +129,17 @@ description: 插件前端的功能定义 FeatureDefinition：所有挂载点的�
 | `order` | `number`       | 与其他功能页一起按升序排列 |
 
 「更多」菜单只在有功能页时出现。一个功能只占一个导航位置，所以同时提供 `rail` 和 `more` 时以 `rail` 为准。插件没有设置页而有功能页时，插件详情中的按钮是「打开」，点击后打开这个页面。功能页的布局见[增加功能页](../ui.md#增加功能页)。
+
+### 侧边栏中的列表
+
+`contextLayout` 决定 `context` 与会话列表的关系：
+
+- `'above'`（默认）：放在会话列表上方，高度随内容变化，最高占这一区域的 45%，超出后在内部滚动。会话列表照常显示。
+- `'replace'`：占满导航下方的整个区域，适合自带完整会话或条目列表的页面。会话列表隐藏，返回后滚动位置不变；侧边栏顶部的「需要处理」按钮和多选操作栏只作用于会话列表，随它一起隐藏，已有的多选会清空。
+
+使用 `'replace'` 时，用户在这个页面里看不到会话列表。离开页面的途径是导航栏、搜索，以及前进和后退。
+
+### 右侧栏与历史
 
 `sidePanel` 的取值决定右侧栏的行为。两种取值下，右侧栏的作用域都固定为 `feature:<id>`，不随当前聊天变化。提供了 `session` 的页面只在它返回 `null` 时按 `sidePanel` 使用右侧栏，有会话时右侧栏属于那个会话：
 

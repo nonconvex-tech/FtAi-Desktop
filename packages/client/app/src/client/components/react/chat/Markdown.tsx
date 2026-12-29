@@ -188,23 +188,44 @@ const CodeHtml = memo(function CodeHtml({ html, segment, allowRemoteImages = fal
   }} />
 })
 
-/** 普通插件正文不解析业务代码块；异步渲染代际与链接操作沿用核心资源服务。 */
-export const MarkdownView = memo(function MarkdownView({ source, allowRemoteImages = false, className = '' }: { source: string; allowRemoteImages?: boolean; className?: string }) {
+/**
+ * 插件给的正文：不解析业务代码块，不读本机图片；异步渲染代际与链接操作沿用核心资源服务。
+ * 与 {@link Markdown} 不同，它不认识会话：没有引用回跳、消息锚点、行情快照与链接右键菜单。
+ * streaming：正文还在生成，未写完的代码块先不高亮，表格按钮隐藏（占位保留）；tableActions：表格带复制、下载按钮。
+ * onLinkClick：点链接时先问调用方，返回 true 表示已接管；正文不是在本机写的时，用它拦下指向本机文件的链接。
+ */
+export const PluginMarkdown = memo(function PluginMarkdown({ source, allowRemoteImages = false, streaming = false, tableActions = false, className = '', onLinkClick }: {
+  source: string; allowRemoteImages?: boolean; streaming?: boolean; tableActions?: boolean; className?: string; onLinkClick?(href: string): boolean | void
+}) {
   const messages = useCoreMessages(), application = useApplication(), locale = messages.locale()
-  const sourceGeneration = useRef(0), linkTooltip = useMarkdownTooltip(source)
+  const sourceGeneration = useRef(0), linkTooltip = useMarkdownTooltip(source), tables = useTableActions(linkTooltip.root, streaming)
   useEffect(() => { sourceGeneration.current++; return () => { sourceGeneration.current++ } }, [application, source, allowRemoteImages])
   const renderer = useMemo(() => createMarkdown(messages.t), [messages.t])
-  const prepared = useMemo(() => renderer.prepare(source, { allowRemoteImages, tableActions: false, locale, readImage: async () => undefined }), [renderer, source, allowRemoteImages, locale])
+  const prepared = useMemo(() => renderer.prepare(source, { allowRemoteImages, tableActions, locale, cache: !streaming, streaming, readImage: async () => undefined }), [renderer, source, allowRemoteImages, tableActions, locale, streaming])
   const nodes = useMarkdownNodes(prepared)
-  function openLink(event: MouseEvent<HTMLDivElement>) {
+  function click(event: MouseEvent<HTMLDivElement>) {
     if (event.button !== 0 && event.button !== 1) return
-    const link = event.target instanceof Element ? event.target.closest<HTMLElement>('a[data-resource-href]') : null
+    const target = event.target instanceof Element ? event.target : null
+    const tableAction = target?.closest<HTMLElement>('[data-table-action]')
+    if (tableAction) { event.preventDefault(); event.stopPropagation(); linkTooltip.clear(); if (event.type === 'click') tables.run(tableAction, event.detail === 0); return }
+    const link = target?.closest<HTMLElement>('a[data-resource-href]')
     if (!link) return
     event.preventDefault(); event.stopPropagation(); linkTooltip.clear()
+    const href = link.dataset.resourceHref ?? ''
+    if (onLinkClick?.(href) === true) return
     const generation = sourceGeneration.current
-    void application.content.requestLink(link.dataset.resourceHref ?? '', undefined, undefined, () => sourceGeneration.current === generation)
+    void application.content.requestLink(href, undefined, undefined, () => sourceGeneration.current === generation)
   }
-  return <div ref={linkTooltip.root} className={`markdown-view text-selectable relative ${className}`} onClick={openLink} onAuxClick={openLink} {...linkTooltip.handlers}>{nodes.map(node => node.type !== 'stock-card' && <CodeHtml key={node.key} html={node.html} allowRemoteImages={allowRemoteImages} />)}{linkTooltip.tooltip}</div>
+  return <div ref={linkTooltip.root} className={`markdown-view text-selectable relative ${className}`} data-streaming={streaming || undefined} onClick={click} onAuxClick={click} {...linkTooltip.handlers}>
+    {nodes.map(node => node.type !== 'stock-card' && <CodeHtml key={node.key} html={node.html} allowRemoteImages={allowRemoteImages} />)}
+    {linkTooltip.tooltip}
+    {tables.menu}
+  </div>
+})
+
+/** 公开 SDK 的 `MarkdownView`：只给契约里的参数，流式与表格操作不对第三方插件开放。 */
+export const MarkdownView = memo(function MarkdownView({ source, allowRemoteImages, className }: { source: string; allowRemoteImages?: boolean; className?: string }) {
+  return <PluginMarkdown source={source} allowRemoteImages={allowRemoteImages} className={className} />
 })
 
 type Anchor = { left: number; top: number; width: number; height: number }

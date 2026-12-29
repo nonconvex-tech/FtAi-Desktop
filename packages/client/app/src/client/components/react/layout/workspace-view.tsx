@@ -40,8 +40,10 @@ export interface WorkspaceView {
   component: ComponentType
   /** 由插件画的视图：各块出错时只换掉那一块。 */
   feature?: FeatureDefinition
-  /** 左侧上下文栏：'chat' 是会话侧栏；给组件时用它替换会话侧栏（会话侧栏仍挂载，只隐藏）；null 不显示。 */
+  /** 侧栏里的专属列表：'chat' 只有会话列表；给组件时按 `contextLayout` 与会话列表一起摆；null 没有专属列表。 */
   context: 'chat' | ComponentType | null
+  /** 专属列表的摆法，同 SDK 的 `FeatureView.contextLayout`；缺省放在会话列表上方。 */
+  contextLayout?: 'above' | 'replace' | undefined
   toolbar: WorkspaceToolbar | null
   sidePanel?: { usage: 'session' | 'tab' | 'browser'; suspended?: boolean; mainTab: { title: string; icon: FeatureIcon } }
 }
@@ -169,7 +171,7 @@ export function useWorkspaceView(application: ReactApplication, features: Featur
       : view.session ? { usage: 'session', mainTab: { title: view.rail.label(), icon: view.rail.icon } }
       : view.sidePanel ? { usage: view.sidePanel, suspended: !(view.sidePanelVisible?.() ?? true), mainTab: { title: view.rail.label(), icon: view.rail.icon } } : undefined
     return {
-      key: `feature:${feature.id}:${serial}`, feature, component: view.component, context: view.context ?? null,
+      key: `feature:${feature.id}:${serial}`, feature, component: view.component, context: view.context ?? null, contextLayout: view.contextLayout,
       toolbar: 'tabs' in toolbar ? { tabs: toolbar.tabs } : { title: toolbar.title(), internal },
       sidePanel,
     }

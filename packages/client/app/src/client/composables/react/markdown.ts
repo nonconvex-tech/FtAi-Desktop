@@ -43,7 +43,7 @@ function setCachedNodes(key: string, nodes: MarkdownNode[]): void {
 }
 
 /** quoteLinks：把指回引用原文的链接画成可点的标记，只有对话里的回复打开；关掉时只显示链接文字。
- * tableActions：表格包进带复制、下载按钮的卡片，默认开；插件与更新说明用的 MarkdownView 关掉，渲染结果不变。 */
+ * tableActions：表格包进带复制、下载按钮的卡片，默认开；插件与更新说明用的 MarkdownView 关掉，一方插件可经内部的 PluginMarkdown 打开。 */
 type MarkdownOptions = { cwd?: string; allowRemoteImages?: boolean; stockCards?: boolean; tableActions?: boolean; locale?: string; cache?: boolean; streaming?: boolean; quoteLinks?: boolean; skills?: readonly ResolvedInlineSkill[]; readImage: (path: string) => Promise<string | undefined> }
 type MarkdownRenderEnv = { tableActions: boolean; quoteLinks?: boolean; t: MessageScope['t']; skipHighlight?: boolean; skills?: ReadonlyMap<string, ResolvedInlineSkill> }
 

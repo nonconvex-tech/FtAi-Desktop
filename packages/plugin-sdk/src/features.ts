@@ -18,7 +18,20 @@ export interface MessageScope {
   subscribe(listener: () => void): () => void
 }
 export type FeatureIcon = ComponentType<{ className?: string | undefined }>
-export interface FeatureRailEntry { label(): string; icon: FeatureIcon; activeIcon: FeatureIcon; order: number }
+export interface FeatureRailEntry {
+  label(): string
+  icon: FeatureIcon
+  activeIcon: FeatureIcon
+  order: number
+  /** 入口行尾的状态圆点（3.0 起）；返回 null 不显示，变化时 invalidate。侧栏收起时看不到，要在收起时也提示用 `sidebarAttention`。 */
+  badge?(): FeatureRailBadge | null
+}
+/** 导航入口的状态圆点：`label` 说明原因，悬停时显示，读屏随入口名称一起朗读。 */
+export interface FeatureRailBadge {
+  label: string
+  /** `info` 是未读等提醒（蓝点，缺省），`danger` 是要用户处理的问题（红点）。 */
+  tone?: 'info' | 'danger'
+}
 /** 导航栏「更多」菜单里的一项，按 order 升序排列。 */
 export interface FeatureMoreEntry {
   label(): string
@@ -38,8 +51,14 @@ export interface FeatureView {
   internal?: boolean
   sidePanel?: 'browser' | 'tab'
   sidePanelVisible?(): boolean
-  /** 视图自己的左栏，打开视图时替换会话侧栏（会话侧栏仍挂载，只隐藏）；不接收 props。 */
+  /** 视图自己的列表，打开视图时显示在侧栏的导航下方，摆法见 `contextLayout`；根元素用 `<aside>`，不接收 props。 */
   context?: ComponentType
+  /**
+   * `context` 在侧栏里的摆法（3.0 起）：
+   * - `above`（缺省）：放在会话列表上方，按内容收缩，最高占 45%，下方照常显示会话列表；
+   * - `replace`：占满导航下方，会话列表仍挂载、只隐藏，只作用于它的「需要处理」开关与多选批量栏一并收起，已有的多选清空。
+   */
+  contextLayout?: 'above' | 'replace'
   /**
    * 视图托管的会话：主列显示的会话，右栏、子 agent 与作用于主列的快捷键都跟着它，首页的当前会话保持不变（同已安排页）。
    * 返回 null 表示此刻没有会话；变化时 invalidate。有会话时按会话使用右栏，不看 `sidePanel`；

@@ -51,6 +51,20 @@ export { AuxWindow, focusAuxWindow } from '@/components/react/ui/AuxWindow'
 export { IconButton } from '@/components/react/ui/IconButton'
 export { HostedChat as SessionChat } from '@/components/react/layout/workspace-view'
 export { SessionStatusMark } from '@/components/react/sidebar/SidebarParts'
+export { PluginMarkdown } from '@/components/react/chat/Markdown'
+export { UserMessageBubble } from '@/components/react/chat/UserMessageBubble'
+export {
+  TranscriptFlow,
+  TranscriptRow,
+  TranscriptRowDetails,
+  TranscriptRowHost,
+  TranscriptRowIcon,
+  TranscriptRowList,
+  TranscriptRowMeta,
+  TranscriptRowTitle,
+  TranscriptRowVerb,
+} from '@/components/react/chat/TranscriptRow'
+export { TranscriptCard, TranscriptCardLabel, TranscriptCardSection, TranscriptCode, TranscriptText } from '@/components/react/chat/TranscriptCard'
 export { SidebarHeader } from '@/components/react/sidebar/SidebarHeader'
 export { SidebarRow } from '@/components/react/sidebar/SidebarRow'
 export { SidebarSectionButton } from '@/components/react/sidebar/SidebarSectionTitle'

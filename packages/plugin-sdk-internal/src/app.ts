@@ -256,6 +256,69 @@ export declare const SessionChat: ComponentType<{ header?: ReactNode; replyFoote
 /** 一条会话此刻的状态标（运行中、待输入、待审批、出错、未读），与首页侧栏这条会话的标记一致；空闲时不画。 */
 export declare const SessionStatusMark: ComponentType<{ sessionId: string }>
 
+// ── 对话正文与过程行（给内容不是本机会话的页面）──────────────────────────────
+//
+// 本机会话用上面的 `SessionChat`。下面这些只画传入的内容，不读会话、不存状态，展开与否由调用方给；
+// 外观与首页对话共用一套实现，行高、灰度、圆角不在插件里另写。
+
+/**
+ * 公开的 `MarkdownView` 加上对话正文要的两项，净化与链接处理相同，不读本机图片。
+ * `streaming`：正文还在生成，未写完的代码块先不高亮，表格按钮隐藏但占位，生成结束后传 `false`；
+ * `tableActions`：表格带复制、下载按钮，缺省不带；
+ * `onLinkClick`：点链接（含中键）时先调用，参数是链接原文，可能是网址，也可能是本机路径。返回 `true` 表示已接管，
+ * 应用不再打开；其余返回值照常走应用的链接处理。正文不是在本机写的时，应拦下指向本机文件的链接。
+ */
+export declare const PluginMarkdown: ComponentType<{ source: string; allowRemoteImages?: boolean; streaming?: boolean; tableActions?: boolean; className?: string; onLinkClick?(href: string): boolean | void }>
+
+/** 用户消息的气泡。`collapsed` 限高并在底部渐隐；`footer` 放展开按钮，不受限高影响。 */
+export declare const UserMessageBubble: ComponentType<{ collapsed?: boolean; footer?: ReactNode; children: ReactNode }>
+
+/** 一条回复里依次排开的正文与过程行，相邻的过程行自动收紧。 */
+export declare const TranscriptFlow: ComponentType<{ children: ReactNode }>
+
+/** 一个过程行连同它的展开区：先放 `TranscriptRow`，展开时后面接 `TranscriptRowDetails` 或 `TranscriptRowList`。 */
+export declare const TranscriptRowHost: ComponentType<Omit<ComponentPropsWithoutRef<'div'>, 'className'>>
+
+export interface TranscriptRowProps {
+  /** 收起的一组步骤用 `group`：进行中不额外变淡。 */
+  kind?: 'item' | 'group'
+  running?: boolean
+  /** 失败时只有图标与动词标红。 */
+  error?: boolean
+  /** 给了就是可展开的行，行尾带箭头；只给 `onClick` 不带箭头；都不给则不可点。 */
+  open?: boolean
+  onClick?(): void
+  /** 箭头平时只在指针经过或键盘聚焦时出现；为 `true` 时常显。 */
+  chevronVisible?: boolean
+  title?: string
+  children: ReactNode
+}
+/** 过程行（思考、搜索、调用工具，或收起的一组步骤）。内容用下面的图标、动词、标题与元信息拼。 */
+export declare const TranscriptRow: ComponentType<TranscriptRowProps>
+/** 行首图标，颜色随行。 */
+export declare const TranscriptRowIcon: ComponentType<{ icon: ComponentType<{ className?: string | undefined }>; spinning?: boolean }>
+/** 动词前缀（「已读取」「运行失败」）。 */
+export declare const TranscriptRowVerb: ComponentType<{ children: ReactNode }>
+/** 行的主文字，超长省略。`code` 用于命令、工具名等标识符；`sentence` 把英文摘要的句首字母大写。 */
+export declare const TranscriptRowTitle: ComponentType<{ code?: boolean; sentence?: boolean; children: ReactNode }>
+/** 步数、耗时等元信息：默认在指针经过或键盘聚焦整行时显现，始终占位；`visible` 常显。 */
+export declare const TranscriptRowMeta: ComponentType<{ visible?: boolean; children: ReactNode }>
+/** 单个过程行的展开区：左侧一条细轨。 */
+export declare const TranscriptRowDetails: ComponentType<{ children: ReactNode }>
+/** 一组步骤的展开区：各步骤行依次排列。 */
+export declare const TranscriptRowList: ComponentType<{ children: ReactNode }>
+
+/** 展开区里的凹槽卡片，里面放若干 `TranscriptCardSection`；`error` 描红边。 */
+export declare const TranscriptCard: ComponentType<ComponentPropsWithoutRef<'div'> & { error?: boolean }>
+/** 卡片里的一段；内容可能很长时由 `className` 限高并在段内滚动。 */
+export declare const TranscriptCardSection: ComponentType<{ className?: string; children: ReactNode }>
+/** 段落小标题（「参数」「结果」）。 */
+export declare const TranscriptCardLabel: ComponentType<{ children: ReactNode }>
+/** 参数、返回内容等原文，等宽字体。 */
+export declare const TranscriptCode: ForwardRefExoticComponent<ComponentPropsWithoutRef<'pre'> & { error?: boolean } & RefAttributes<HTMLPreElement>>
+/** 给人看的说明：`error` 是失败原因，`hint` 是无输出、已截断这类提示。 */
+export declare const TranscriptText: ComponentType<ComponentPropsWithoutRef<'p'> & { tone?: 'error' | 'hint' }>
+
 export interface SidebarRowProps extends ComponentPropsWithoutRef<'button'> {
   /** 当前选中的条目：强档底色，并标 `aria-current="page"`。 */
   active?: boolean
