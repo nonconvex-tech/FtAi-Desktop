@@ -41,14 +41,17 @@ export const Sidebar = memo(function Sidebar({
   shell,
   primaryNav,
   contextPane,
+  contextLayout = 'above',
   footer
 }: {
   application: ReactApplication
   shell: ReactShell
   /** 紧跟在「新对话」下方的应用一级入口（插件、已安排、自选、更多等），与「新对话」同构竖排。 */
   primaryNav?: ReactNode
-  /** 当已安排、主动助理等视图自带专属列表时，置顶自适应展示（超出 45% 上限内部滚动），下方顺延保留「项目 / 对话」。 */
+  /** 当前视图自带的专属列表（如已安排），摆法见 contextLayout。 */
   contextPane?: ReactNode
+  /** `above`：置顶自适应展示（超出 45% 上限内部滚动），下方顺延保留「项目 / 对话」；`replace`：占满导航下方，会话列表保活隐藏。 */
+  contextLayout?: 'above' | 'replace' | undefined
   /** 固定在侧栏底部的常驻栏（账号 + 远程设备/更新 + 设置）。 */
   footer?: ReactNode
 }) {
@@ -70,6 +73,8 @@ export const Sidebar = memo(function Sidebar({
   const devicesUnreadable = useRemoteDevicesState(app, (state) => state.loadFailed)
   const attentionOn = useStore(sidebar.store, (state) => state.attention),
     selecting = useStore(sidebar.store, (state) => state.selection.size > 0)
+  // 专属列表独占侧栏：会话列表看不见，只作用于它的控件（「需要处理」开关、多选批量栏）也一并收起。
+  const replaced = !!contextPane && contextLayout === 'replace'
 
   // 定位到远程设备组（sidebar.revealDevice）：切到「按设备」的那次渲染提交后再滚，组头才在 DOM 里。
   // 少滚 8px：滚动后列表顶部有 10px 的淡出遮罩，组头贴着顶边会被遮淡。找不到那一组（设备刚被移除）时只清掉请求。
@@ -108,6 +113,11 @@ export const Sidebar = memo(function Sidebar({
     if (offset < covered.top || offset + height > viewport.clientHeight - covered.bottom)
       viewport.scrollTo({ top: viewport.scrollTop + offset + height / 2 - viewport.clientHeight / 2, behavior: 'instant' })
   }, [ready, currentId, away, revealing, list, attentionOn, sidebar])
+
+  // 会话列表被换下时清空多选：选中的行已经看不见，不能留到回来后再被批量归档、删除。
+  useEffect(() => {
+    if (replaced) sidebar.clearSelection()
+  }, [replaced, sidebar])
 
   // Esc 清空多选；侧栏常驻挂载，不在首页聊天上下文或有菜单/弹窗优先消费 Esc 时不清空。
   useEffect(() => {
@@ -157,7 +167,7 @@ export const Sidebar = memo(function Sidebar({
             )}
           </div>
           <div className="flex shrink-0 items-center gap-0.5">
-            <AttentionToggle shell={shell} count={list.attentionCount} />
+            {!replaced && <AttentionToggle shell={shell} count={list.attentionCount} />}
             <Tip label={t('sidebar.search')} side="bottom">
               <IconButton aria-label={t('sidebar.search')} onClick={sidebar.openSearch}>
                 <IconSearch />
@@ -180,18 +190,19 @@ export const Sidebar = memo(function Sidebar({
       {/* 列表保留滚动与行交互，只占实际内容高度。
           滚动条用覆盖式（ScrollArea）。外层是纵向 flex：滚动区按内容高度收缩、以剩余高度为上限，
           收缩后的高度是确定值，视口的 h-full 才能取到它并滚动（只写 max-h 时视口会撑到内容高度而滚不动）。
-          当 contextPane（已安排、主动助理）激活时，置顶按内容自适应展示（超出 45% 上限内部滚动），
-          中间以 1px 纯静发丝线分隔，原项目与对话列表顺延保持可见与可交互。 */}
+          视图自带专属列表（contextPane）时：缺省置顶按内容自适应展示（超出 45% 上限内部滚动），
+          中间以 1px 纯静发丝线分隔，原项目与对话列表顺延保持可见与可交互；
+          `replace` 时专属列表占满这一块，会话列表与打开设置时一样保活隐藏，返回后滚动位置不变。 */}
       <div className="relative flex min-h-0 flex-1 flex-col">
         {contextPane && (
           <>
-            <div className="react-shell-context-pane flex min-h-0 flex-col overflow-hidden">
+            <div className="react-shell-context-pane flex min-h-0 flex-col overflow-hidden" data-layout={replaced ? 'replace' : 'above'}>
               {contextPane}
             </div>
-            <div aria-hidden="true" data-sidebar-context-divider className="mx-2 my-1 h-px shrink-0 bg-border/60" />
+            {!replaced && <div aria-hidden="true" data-sidebar-context-divider className="mx-2 my-1 h-px shrink-0 bg-border/60" />}
           </>
         )}
-        <div className="react-shell-sidebar-keepalive flex min-h-0 flex-1 flex-col">
+        <div className="react-shell-sidebar-keepalive flex min-h-0 flex-1 flex-col" hidden={replaced} {...(replaced ? { inert: '', 'aria-hidden': true as const } : {})}>
           <ScrollArea
             className="sidebar-scroll-mask -mr-1 min-h-0"
             viewportRef={listViewport}
@@ -218,7 +229,7 @@ export const Sidebar = memo(function Sidebar({
           </ScrollArea>
         </div>
       </div>
-      <SelectionBar app={app} shell={shell} />
+      {!replaced && <SelectionBar app={app} shell={shell} />}
       {/* 远程设备的入口在底部常驻栏的设备入口。只在有设备等配对时，侧栏底部、滚动区之外固定一行
           「N 台设备等待配对」，关掉配对对话框后从这里找回验证码；上方列表底部常驻的淡出遮罩已把它与列表分开，不另画分隔线。
           读不出加过的设备时也在这里说一声并给重试：这时侧栏没有设备组，不说的话像是设备都没了。 */}

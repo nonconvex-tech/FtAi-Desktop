@@ -719,7 +719,7 @@ body.app-window-resizing.sidebar-layout-motion [data-sidebar="shell"] {
 }
 .react-shell { --window-controls-height: var(--app-shell-titlebar-height); }
 
-/* 已安排、主动助理等自带上下文列表的视图嵌入统一侧栏中部时：
+/* 已安排等自带专属列表的视图嵌入统一侧栏中部时：
    置顶按实际内容自适应收缩，软上限 45%，超出后在自身内部滚动，下方顺延保留「项目 / 对话」。 */
 .react-shell-context-pane {
   flex: 0 1 auto;
@@ -740,6 +740,14 @@ body.app-window-resizing.sidebar-layout-motion [data-sidebar="shell"] {
   padding-bottom: 10px;
   -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 10px), transparent 100%);
   mask-image: linear-gradient(to bottom, black calc(100% - 10px), transparent 100%);
+}
+/* 视图声明独占侧栏（contextLayout: 'replace'）：会话列表隐藏，专属列表占满导航下方。 */
+.react-shell-context-pane[data-layout="replace"] {
+  flex: 1 1 auto;
+  max-height: none;
+}
+.react-shell-context-pane[data-layout="replace"] > aside {
+  flex: 1 1 auto;
 }
 /* 主画布铺满侧栏以右的窗口，与侧栏之间只留一条细分隔线（内置浏览器同步读取本节点的几何与圆角作为裁剪路径）。 */
 .app-shell-page-surface {

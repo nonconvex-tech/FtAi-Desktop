@@ -15,7 +15,7 @@ import { createPortal } from 'react-dom'
 import { useStore } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { IconArrowLeft, IconPinnedOff, IconSettings, IconSettingsFilled } from '@tabler/icons-react'
-import type { FeatureIcon } from '@ftai/plugin-sdk/features'
+import type { FeatureIcon, FeatureRailBadge } from '@ftai/plugin-sdk/features'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { featureKey } from '@/lib/feature-ids'
@@ -34,6 +34,7 @@ import { Toolbar, ToolbarContent, ToolbarPath } from './ui/Toolbar'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/Tooltip'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from './ui/ContextMenu'
 import { isMac } from '@/lib/platform-info'
+import { cn } from '@/lib/utils'
 import { isHomeShown, isShowing } from '@/lib/shell-place'
 import { useShellLayout } from '@/composables/react/useShellLayout'
 import { Sidebar } from './sidebar/Sidebar'
@@ -68,11 +69,12 @@ function useOptionalStore<T>(store: { subscribe(listener: () => void): () => voi
 /**
  * 统一侧栏顶部的一级导航行（与「新对话」同构竖排）。
  * 给了 `onUnpin` 的是用户从「更多」固定过来的功能页：右键给「从侧边栏移除」；
- * 有 `badge` 时在行尾显示克制红点并在悬停提示里说明原因。
+ * 有 `badge` 时在行尾显示克制圆点（未读等提醒是蓝点，要处理的问题是红点）并在悬停提示里说明原因。
  */
-function SidebarNavRow({ label, active, internal, badge, tipAnchor, onClick, onUnpin, children }: { label: string; active: boolean; internal?: boolean; badge?: string; tipAnchor?: string; onClick(): void; onUnpin?(): void; children: ReactNode }) {
+function SidebarNavRow({ label, active, internal, badge, tipAnchor, onClick, onUnpin, children }: { label: string; active: boolean; internal?: boolean; badge?: FeatureRailBadge | null; tipAnchor?: string; onClick(): void; onUnpin?(): void; children: ReactNode }) {
   const { t } = useCoreMessages()
-  const ariaLabel = badge ? `${label} (${badge})` : undefined
+  const ariaLabel = badge ? `${label} (${badge.label})` : undefined
+  const tone = badge?.tone ?? 'info'
   const button = (
     <SidebarRow
       active={active}
@@ -83,14 +85,14 @@ function SidebarNavRow({ label, active, internal, badge, tipAnchor, onClick, onU
       {children}
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {internal && <InternalUserMark />}
-      {badge && <StatusDot tone="danger" />}
+      {badge && <StatusDot tone={tone} />}
     </SidebarRow>
   )
   const trigger = onUnpin ? <ContextMenuTrigger asChild>{button}</ContextMenuTrigger> : button
   const wrapped = badge ? (
     <Tooltip>
       <TooltipTrigger asChild>{trigger}</TooltipTrigger>
-      <TooltipContent side="right"><span className="text-xs text-destructive">{badge}</span></TooltipContent>
+      <TooltipContent side="right"><span className={cn('text-xs', tone === 'danger' && 'text-destructive')}>{badge.label}</span></TooltipContent>
     </Tooltip>
   ) : trigger
   if (!onUnpin) return wrapped
@@ -116,7 +118,7 @@ function SidebarFooterAction({ label, active, onClick, children }: { label: stri
  * 一级入口：插件 20、自动化 30，功能取 `view.rail.order`（「新对话」固定在最前，不参与 order 排序）。
  * tipAnchor 是新功能引导指向它时用的名字（`rail:<入口>`，功能入口是 `rail:feature:<功能 id>`），见 feature-tips/tips.ts。
  */
-interface NavItem { key: string; tipAnchor: string; order: number; label: string; icon: FeatureIcon; activeIcon: FeatureIcon; active: boolean; internal?: boolean; badge?: string; open(): void; unpin?(): void }
+interface NavItem { key: string; tipAnchor: string; order: number; label: string; icon: FeatureIcon; activeIcon: FeatureIcon; active: boolean; internal?: boolean; badge?: FeatureRailBadge | null; open(): void; unpin?(): void }
 
 /** 界面自己出错、画不下去时的整页。Windows 上没有系统菜单，更新与反馈只能从这里去；它们在主进程的那一页，不依赖出错的界面。 */
 export function RuntimeFailure() {
@@ -205,10 +207,10 @@ export function AppShell({ application, features, shell }: { application: ReactA
   const automationsActive = isShowing(place, { kind: 'automations' })
   const navItems: NavItem[] = [
     ...(application.capabilities ? [{ key: 'core:plugins', tipAnchor: 'rail:plugins', order: 20, label: t('sidebar.plugins'), icon: IconPuzzle, activeIcon: IconPuzzleFilled, active: isShowing(place, { kind: 'capabilities' }), open: () => shell.openCapabilities() }] : []),
-    ...(application.automations ? [{ key: 'core:automations', tipAnchor: 'rail:automations', order: 30, label: t('sidebar.automations'), icon: IconClock, activeIcon: IconClockFilled, active: automationsActive, badge: automationsModelUnavailable ? t('automations.railModelUnavailable') : undefined, open: () => { if (automationsActive) application.automations!.showSuggestions(); shell.openAutomations() } }] : []),
+    ...(application.automations ? [{ key: 'core:automations', tipAnchor: 'rail:automations', order: 30, label: t('sidebar.automations'), icon: IconClock, activeIcon: IconClockFilled, active: automationsActive, badge: automationsModelUnavailable ? { label: t('automations.railModelUnavailable'), tone: 'danger' as const } : null, open: () => { if (automationsActive) application.automations!.showSuggestions(); shell.openAutomations() } }] : []),
     ...views.map(({ serial, feature, owner }) => {
       const entry = feature.view!.rail!
-      return { key: `feature:${serial}`, tipAnchor: `rail:${featureKey(feature.id)}`, order: entry.order, label: entry.label(), icon: entry.icon, activeIcon: entry.activeIcon, active: showing(feature.id), internal: feature.view!.internal || availability.internalMark(owner), open: () => shell.openView(feature.id) }
+      return { key: `feature:${serial}`, tipAnchor: `rail:${featureKey(feature.id)}`, order: entry.order, label: entry.label(), icon: entry.icon, activeIcon: entry.activeIcon, active: showing(feature.id), internal: feature.view!.internal || availability.internalMark(owner), badge: entry.badge?.() ?? null, open: () => shell.openView(feature.id) }
     }),
   ].sort((a, b) => a.order - b.order)
   // 用户固定的功能页排在原有入口之后、「更多」之前，按固定的先后排列，不参与上面的 order 排序。
@@ -280,7 +282,9 @@ export function AppShell({ application, features, shell }: { application: ReactA
               application={application}
               shell={shell}
               primaryNav={primaryNav}
-              contextPane={!settingsOpen && ContextPane ? <ViewPart view={workspaceView} slot="viewContext"><ContextPane /></ViewPart> : null}
+              // 独占侧栏的列表渲染出错时，会话列表也是隐藏的，不能只留空白：按整页给出说明与重试。
+              contextPane={!settingsOpen && ContextPane ? <ViewPart view={workspaceView} slot="viewContext" page={workspaceView.contextLayout === 'replace'}><ContextPane /></ViewPart> : null}
+              contextLayout={workspaceView.contextLayout}
               footer={sidebarFooter}
             />
           </div>
