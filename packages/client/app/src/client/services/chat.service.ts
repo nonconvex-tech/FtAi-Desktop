@@ -80,7 +80,7 @@ export type ChatStreamEvent =
    */
   | { type: "subagent-note"; itemId: string; turnId: string; subAgentSessionId: string; event: "message" | "settled"; text: string }
   /** 宿主把定时任务的提醒投递进会话、开始了这一轮：显示成一行提示，之后的输出回应它。 */
-  | { type: "schedule-note"; itemId: string; turnId: string; reminders: { scheduleId: string; prompt: string }[] }
+  | { type: "schedule-note"; itemId: string; turnId: string; deliveryId: string; reminders: { scheduleId: string; prompt: string }[] }
   /** Orchestrator 模式的交接：交给了执行模型，或执行模型交回。`text` 是交回时的报告，`requested` 表示交回是宿主要求的。 */
   | { type: "orchestrator-note"; itemId: string; turnId: string; form: "handoff" | "handback"; text: string; requested?: boolean }
 

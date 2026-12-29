@@ -4847,11 +4847,21 @@ const enUS = {
     },
   },
   automations: {
-    rowTiming: "{time} · {frequency}",
-    listTitle: "Scheduled tasks",
     title: "Scheduled tasks",
+    resize: "Drag to resize the task list",
+    columns: { task: "Task", nextRun: "Next run", frequency: "Frequency" },
+    details: {
+      title: "Details",
+      runMode: "Run mode",
+      sameChat: "Use the same chat for every run",
+      on: "On",
+      off: "Off",
+      creationChat: "Setup chat",
+      open: "Open",
+      edit: "Edit",
+    },
     subtitle: "Let FtAi schedule tasks, set reminders, or monitor updates",
-    loading: "Loading automations",
+    loading: "Loading scheduled tasks",
     search: {
       placeholder: "Search scheduled tasks",
       label: "Search scheduled tasks",
@@ -4863,7 +4873,7 @@ const enUS = {
     modelUnavailableHint: "The original model is currently unavailable. This task won't run automatically until you switch models.",
     railModelUnavailable: "Some scheduled tasks need a different model",
     nextRun: "Next {time}",
-    endedAt: "Ended: {time}",
+    endedAt: "Completed: {time}",
     chatCard: {
       label: "Automation: {name}",
       openLabel: "Open automation “{name}”",
@@ -4873,14 +4883,11 @@ const enUS = {
       unnamed: "Scheduled task",
     },
     history: {
+      title: "Run history",
       loading: "Loading run history",
       failed: "Could not load run history. Please retry.",
       empty: "No runs yet.",
-      open: "Open chat (run at {time})",
-      openWithStatus: "Open chat (run at {time}, {status})",
       more: "Load earlier runs",
-      expand: "Expand",
-      collapse: "Collapse",
     },
     actions: {
       newTask: "New task",
@@ -4894,11 +4901,9 @@ const enUS = {
       resume: "Enable",
       openChat: "Open chat",
     },
-    // 任务侧栏的分组标题
-    groups: { active: "Enabled", paused: "Paused", inactive: "Ended" },
     filters: {
       completed: "Completed",
-      label: "Filter automations",
+      label: "Filter scheduled tasks",
       all: "All",
       enabled: "Enabled",
       paused: "Paused",

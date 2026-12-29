@@ -8,9 +8,7 @@ import type { ReactSideChats } from './side-chats'
 import type { createNotifications } from './notifications'
 
 /** 打开会话后要滚到的消息；由那个会话的消息列表在历史读完后执行，执行过就清掉。 */
-export interface SessionMessageTarget extends MessageTarget {
-  sessionId: string
-}
+export type SessionMessageTarget = MessageTarget & { sessionId: string }
 
 /** 聊天的显式定位入口；不等待历史再切页，避免旧读取完成时夺回用户后来选择的会话。 */
 export function createChatNavigation(workspace: ReactWorkspace, sides: ReactSideChats, notifications: ReturnType<typeof createNotifications>, ready: () => boolean, visible?: (id: string) => boolean) {
@@ -56,6 +54,8 @@ export function createChatNavigation(workspace: ReactWorkspace, sides: ReactSide
   lifetime.add(notifications.store.subscribe(routeNotification))
   return {
     store, openSession, routeNotification,
+    /** 只定位、不切页：会话由托管它的页面（定时任务）自己显示。 */
+    locate(target: SessionMessageTarget) { store.setState({ target }) },
     finishTarget(target: SessionMessageTarget) { if (store.getState().target === target) store.setState({ target: null }) },
     attachOpener(opener: typeof open) { open = opener; return () => { if (open === opener) open = selectOnly } },
     /**
