@@ -258,8 +258,9 @@ export declare const useNewChat: () => () => string | null
  * `header` 画在对话开头、第一条消息之前，`replyFooter` 画在最后一条回复的正文之后，`footer` 画在最后一条消息之后，都随对话滚动；`interruptedAction` 跟在最后一条消息的中断标记
  * （「已停止生成」等）后面；`status` 是输入框上方状态卡里的一行，不随对话滚动，给了时代替这条会话的待办清单。都只出现在这条会话里。
  * 给 `sessionId` 时画指定的会话，可以与托管的那条同时显示；右栏与主列快捷键仍跟着托管的那条。`summary` 为 false 时不画摘要卡片（视图自己有侧栏时）。
+ * `timestamps` 在消息上方居中常显发送时间，紧跟提问的回复不重复写。
  */
-export declare const SessionChat: ComponentType<{ sessionId?: string; summary?: boolean; header?: ReactNode; replyFooter?: ReactNode; footer?: ReactNode; interruptedAction?: ReactNode; status?: ReactNode }>
+export declare const SessionChat: ComponentType<{ sessionId?: string; summary?: boolean; header?: ReactNode; replyFooter?: ReactNode; footer?: ReactNode; interruptedAction?: ReactNode; status?: ReactNode; timestamps?: boolean }>
 
 /** 一条会话此刻的状态标（运行中、待输入、待审批、出错、未读），与首页侧栏这条会话的标记一致；空闲时不画。 */
 export declare const SessionStatusMark: ComponentType<{ sessionId: string }>
