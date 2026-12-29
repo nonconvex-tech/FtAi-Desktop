@@ -49,7 +49,8 @@ export interface FeatureMoreEntry {
   /** 入口出现在哪些顶层模式里（3.0 起），见 `FeatureEntryModes`。 */
   modes?: FeatureEntryModes
 }
-export type FeatureToolbar = { title(): string } | { tabs: ComponentType }
+/** `actions` 是标题右侧的按钮（如开关页面自己的侧栏），不接收 props。 */
+export type FeatureToolbar = { title(): string; actions?: ComponentType } | { tabs: ComponentType }
 export interface FeatureView {
   component: ComponentType
   /** 缺省不显示导航入口；经本功能操作打开，且不提供右栏主标签。 */
@@ -175,8 +176,15 @@ export interface FeatureSessionMark {
   marks(sessionId: string): boolean
   icon: FeatureIcon
   label(): string
-  /** 永久删除 `marks` 认领的会话会连带删掉功能自己的数据时，确认框里加的一句说明，已按当前语言。 */
-  deleteNotice?(): string
+  /** 永久删除 `marks` 认领的会话会连带删掉功能自己的数据时，确认框里加的一句说明，已按当前语言；`sessionIds` 是这次要删的会话里认领的那些。 */
+  deleteNotice?(sessionIds: readonly string[]): string
+}
+/** 用户从应用移除本机项目时，功能连带清掉自己的数据。 */
+export interface FeatureProjectRemoval {
+  /** 打开确认框前调用：要加的一句说明，已按当前语言，不加时为 null；出错或太久没答时不加。 */
+  notice(path: string): Promise<string | null>
+  /** 项目已经移除；`path` 是它的目录。 */
+  removed(path: string): void
 }
 export interface FeatureSettingsPage {
   label(): string
@@ -331,6 +339,8 @@ export interface FeatureDefinition {
   sessionDriver?: FeatureSessionDriver
   /** 侧栏会话行的标记：`marks` 认领的会话空闲时在行尾画 `icon`（有状态时让位给状态）；变化时显式 invalidate。 */
   sessionMark?: FeatureSessionMark
+  /** 移除项目时在确认框里加说明，移除后清掉功能自己的数据。 */
+  projectRemoval?: FeatureProjectRemoval
   /** 这个功能是哪个外部应用在桌面端的一半；应用声明不列出的会话在桌面端打开时只读，提示里写功能名称，「打开」进它的视图。 */
   externalApp?: FeatureExternalApp
   /** 全局浮层；随功能撤销卸载。 */

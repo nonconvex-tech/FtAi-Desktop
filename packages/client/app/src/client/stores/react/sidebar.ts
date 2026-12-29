@@ -50,7 +50,8 @@ export interface SidebarServices {
 type ProjectDialog =
   | { kind: 'create'; target?: string }
   | { kind: 'rename'; id: string; name: string }
-  | { kind: 'archive' | 'remove'; id: string; taskCount: number; worktreeCount: number }
+  /** `notices` 是各功能加的说明（移除项目会连带删掉它们的数据）。 */
+  | { kind: 'archive' | 'remove'; id: string; taskCount: number; worktreeCount: number; notices: readonly string[] }
   /** 在远程设备上登记项目：点选那台设备上的目录或填路径（本机的文件夹选择框选不到它）。 */
   | { kind: 'remoteProject'; device: string }
   /** 选一台同账号的设备加进侧栏。 */
@@ -357,6 +358,26 @@ export function createSidebar(
   }
 
   /** 要用侧栏服务（项目、文件、日程）的操作：没有这些服务时不做。 */
+  /** 本机项目的目录；远程设备上的项目不归本机的功能管。 */
+  function localPath(id: string) {
+    const project = app.workspace.store.getState().projects.find(item => item.id === id)
+    return project && !project.device ? project.folderPath : null
+  }
+  /** 移除项目的确认框里各功能要加的说明；出错或 3 秒没答的不加，不能拦着用户移除。 */
+  async function removalNotices(id: string): Promise<string[]> {
+    const path = localPath(id)
+    if (!path) return []
+    const lines = await Promise.all(features.registry.store.getState().registrations.map(async ({ feature }) => {
+      if (!feature.projectRemoval) return null
+      try {
+        return await Promise.race([feature.projectRemoval.notice(path), new Promise<null>(resolve => { setTimeout(() => resolve(null), 3000) })])
+      } catch (error) {
+        logger.warn('[react:sidebar] project removal notice failed', error)
+        return null
+      }
+    }))
+    return lines.filter((line): line is string => !!line)
+  }
   async function run(work: () => Promise<void>, errorKey: string, options?: NoticeOptions, describe?: (error: unknown) => string | undefined) {
     if (!services) return false
     return guarded(work, errorKey, options, describe)
@@ -729,10 +750,11 @@ export function createSidebar(
       return run(
         async () => {
           const sessions = projectSessions()
-          const tasks = await services!.schedules.catalog()
+          const [tasks, notices] = await Promise.all([services!.schedules.catalog(), remove ? removalNotices(id) : []])
           if (active())
             store.setState({
               dialog: {
+                notices,
                 kind: remove ? 'remove' : 'archive',
                 id,
                 taskCount: tasks.filter(
@@ -792,7 +814,11 @@ export function createSidebar(
                 )
               )
                 throw new Error(t('sidebar.archiveBusy'))
+              const path = localPath(dialog.id)
               await services!.project.remove(dialog.id)
+              if (path) for (const { feature } of features.registry.store.getState().registrations) {
+                try { feature.projectRemoval?.removed(path) } catch (error) { logger.warn('[react:sidebar] project removal hook failed', error) }
+              }
               if (active()) app.workspace.forgetProject(dialog.id)
             }
           } finally {

@@ -23,7 +23,7 @@ import { artifactExportService } from '@/services/artifact-export.service'
 
 export { usePluginHostSession as useEnsureHostSession } from '@/composables/react/usePluginWorkspace'
 export { usePluginAccount as useAccount, usePluginPermission as usePermissionPreference } from '@/composables/react/usePluginAccount'
-export { usePluginNewChat as useNewChat, usePluginStartChat as useStartChat } from '@/composables/react/usePluginChat'
+export { usePluginFillComposer as useFillComposer, usePluginNewChat as useNewChat, usePluginStartChat as useStartChat } from '@/composables/react/usePluginChat'
 export { usePluginAddableDevices as useAddableDevices, usePluginConnectedDevices as useConnectedDevices } from '@/composables/react/usePluginConnectedDevices'
 export {
   usePluginAttachFiles as useAttachFiles,

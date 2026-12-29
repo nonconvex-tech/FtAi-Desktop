@@ -230,9 +230,10 @@ export function SidebarDialogs({ app, shell }: { app: ReactApplication; shell: R
   )
   // 功能建的会话删掉会连带删掉功能自己的数据：确认框里写明。打开时取一次，删完淡出时会话已不归功能，说明不跟着跳没
   const deleteNotices = (ids: readonly string[]) =>
-    shell.features.registry.store.getState().registrations.flatMap(({ feature: { sessionMark } }) =>
-      sessionMark?.deleteNotice && ids.some((id) => sessionMark.marks(id)) ? [sessionMark.deleteNotice()] : []
-    )
+    shell.features.registry.store.getState().registrations.flatMap(({ feature: { sessionMark } }) => {
+      const marked = sessionMark?.deleteNotice ? ids.filter((id) => sessionMark.marks(id)) : []
+      return marked.length ? [sessionMark!.deleteNotice!(marked)] : []
+    })
   const [deleteNotice, setDeleteNotice] = useState<{ prompt: typeof deletePrompt; lines: string[] }>({ prompt: null, lines: [] })
   if (deletePrompt && deletePrompt !== deleteNotice.prompt)
     setDeleteNotice({ prompt: deletePrompt, lines: deleteNotices([deletePrompt.sessionId]) })
@@ -257,7 +258,8 @@ export function SidebarDialogs({ app, shell }: { app: ReactApplication; shell: R
         : '',
       shown.worktreeCount
         ? t('sidebar.removeProjectWorktreeNotice', { count: shown.worktreeCount })
-        : ''
+        : '',
+      ...shown.notices
     ]
       .filter(Boolean)
       .join(' ')

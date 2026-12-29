@@ -2655,13 +2655,15 @@ services! {
         call "tunnel" fn tunnel(url: String) -> Option<FtaiTunnel>;
     }
 
-    /// 导出会话日志（0.12 的 `session-log-export` 包），与换掉自己起的会话标题。只给一方插件。
+    /// 导出会话日志（0.12 的 `session-log-export` 包），换掉自己起的会话标题，与删掉自己建的会话。只给一方插件。
     "sessionLog" => SessionLogApi as SESSION_LOG_API, internal {
         /// 会话日志的规范 JSONL 正文（会话头与事件各一行，同 0.12 的会话导出），从磁盘现读；没有这个会话时为 null。
         call "read" fn read(session_id: String) -> Option<String>;
         /// 会话此刻的标题还是 `expected` 时换成 `title`，返回换了没有：插件给自己建的会话换标题，用户改过的不覆盖。没有这个会话时
         /// 为 false；`title` 规整后没有可见字符时报 `session/title-invalid`。
         call "retitle" fn retitle(session_id: String, expected: String, title: String) -> bool;
+        /// 永久删除插件自己建的会话，先停下它的工作（同界面的删除，会发 `session/deleted`）。没有这个会话时直接返回。
+        call "delete" fn delete(session_id: String) -> ();
     }
 
     /// 插件登记的 MCP 服务器（0.12 写法里的 `ctx.ftaiMcp.provideServer`），如经 FtAi 后端转发、要带登录身份的 MCP。

@@ -69,3 +69,22 @@ export function usePluginStartChat() {
     return true
   }, [app, newChat])
 }
+
+/** 往指定会话的输入框里接一句话并聚焦，不发送。用户已写的内容不动，另起一行接在后面。 */
+export function usePluginFillComposer() {
+  const app = useApplication(), mounted = useLive()
+  return useCallback((sessionId: string, text: string, paths: readonly string[] = []) => {
+    if (!mounted.current || app.store.getState().phase !== 'ready' || !text.trim()) return false
+    const session = app.workspace.getSession(sessionId)
+    if (!session || session.archived) return false
+    const draft = app.composer.draft(sessionId)?.draft ?? ''
+    if (!draft.endsWith(text) && !app.composer.setText(sessionId, draft.trim() ? `${draft.trimEnd()}\n${text}` : text)) return false
+    if (paths.length) {
+      const { notices, messages } = app.foundation
+      void app.composer.addPaths(sessionId, paths).then(notice => { if (notice) notices.showNotice('error', notice) })
+        .catch(() => notices.showNotice('error', messages.t('chat.attachments.addFailed')))
+    }
+    app.threads.requestFocus(sessionId)
+    return true
+  }, [app])
+}
