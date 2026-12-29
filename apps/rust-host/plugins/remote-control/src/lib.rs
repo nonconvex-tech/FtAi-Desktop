@@ -15,13 +15,12 @@
 //!   这个命名空间只在本机的宿主协议上，手机经中转调不到。
 //! - 当控制端（[`controller`]）：`devices`（同账号登记的被控端）、`deleteDevice {serverId}`（注销同账号下的离线/测试设备登记）、
 //!   `connect {serverId}`（流：配对验证码、就绪、被控端的帧，断开或失败时以错误结束）、`send {connection, frame}`（发一帧给就绪的连接）。
-//!   对方的身份要用户确认（[`host_keys`]）：`trustHostKey {serverId, hostKey}` 记下、`forgetHostKey {serverId}` 忘掉。
+//!   对方的身份要用户确认（[`known_hosts`]）：`trustHostKey {serverId, hostKey}` 记下、`forgetHostKey {serverId}` 忘掉（给它的共享一起删掉）。
 //! - 用添加码接入新机器（[`join`]）：桌面端一侧是 `startJoin`（生成添加码并登记）、`watchJoin {joinId}`（流：跟到新机器
 //!   上线），之后 `connect` 带上 `joinId` 与 `shareCredential`（是否把本机附加凭据共享给它）；新机器一侧是 `join {joinCode}`（命令行的 `ftai setup --join`：
 //!   发起挂在那次添加上的设备登录并备好自动配对），进展在 `watch` 状态的 `join` 里。错误码多一个 `join-code-invalid`。
 //! - 跨端工具（[`peer`]）：当控制端时把本机插件的能力共享给连着的被控端，当被控端时把它们登记成本机会话能用的工具。界面用
-//!   `watchPeerTools`（流：本机能力、各设备的共享情况、最近的调用）、`setPeerShare {serverId, capabilityId, enabled}` 与
-//!   `forgetPeer {serverId}`（移除设备时把授权一起删掉）。
+//!   `watchPeerTools`（流：本机能力、各设备的共享情况、最近的调用）与 `setPeerShare {serverId, capabilityId, enabled}`。
 //! - 界面一半随插件运行时分发（宿主入口的 `bundled_ts_plugins`）；连接条件见 [`service`]。
 
 pub mod api;
@@ -32,10 +31,10 @@ pub mod desktop;
 pub mod e2e;
 pub mod envelope;
 mod health;
-pub mod host_keys;
 pub mod hub;
 pub mod interactions;
 pub mod join;
+pub mod known_hosts;
 pub mod pairing;
 pub mod peer;
 pub mod relay;
@@ -69,12 +68,11 @@ use crate::api::DesktopIdentity;
 use crate::clients::StreamSecurity;
 use crate::controller::{Controller, Joining};
 use crate::desktop::EngineDesktop;
-use crate::host_keys::HostKeys;
 use crate::hub::Hub;
 use crate::join::Invitation;
+use crate::known_hosts::KnownHosts;
 use crate::peer::consumer::{PeerChannel, PeerConsumer};
 use crate::peer::provider::PeerProvider;
-use crate::peer::shares::PeerShares;
 use crate::relay::{Relay, RelayTiming};
 use crate::rpc::{Desktop, PermissionMode};
 use crate::service::{
@@ -155,12 +153,6 @@ struct PeerShareParams {
     server_id: String,
     capability_id: String,
     enabled: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ForgetPeerParams {
-    server_id: String,
 }
 
 #[derive(Deserialize)]
@@ -553,15 +545,6 @@ fn register_peer(ctx: &Context, provider: &Arc<PeerProvider>) -> anyhow::Result<
             }
         },
     )?;
-    let weak = Arc::downgrade(provider);
-    remote.call(
-        ctx,
-        "ftaiRemoteControl.forgetPeer",
-        move |params: ForgetPeerParams| {
-            let provider = weak.upgrade();
-            async move { provider.ok_or_else(gone)?.forget(&params.server_id) }
-        },
-    )?;
     Ok(())
 }
 
@@ -743,8 +726,8 @@ pub fn plugin() -> PluginSpec {
         let capabilities = ctx
             .get(PEER_CAPABILITIES)
             .ok_or_else(|| anyhow::anyhow!("peer capabilities is not provided"))?;
-        let provider =
-            PeerProvider::new(capabilities, PeerShares::open(&storages)?, account.clone());
+        let known_hosts = Arc::new(KnownHosts::open(&storages)?);
+        let provider = PeerProvider::new(capabilities, known_hosts.clone(), account.clone());
         ctx.spawn(provider.follow_capabilities());
         let controller = Controller::new(
             ctx.clone(),
@@ -753,7 +736,7 @@ pub fn plugin() -> PluginSpec {
             credentials.clone(),
             controller::JoinTiming::default(),
             provider.clone(),
-            HostKeys::open(&storages)?,
+            known_hosts,
         )?;
         let consumer = PeerConsumer::new(ctx.clone(), engine.registry().clone());
         consumer.guard_calls(&engine);

@@ -235,8 +235,6 @@ const zhCN = {
     pausedHint: '本机的「{capability}」当前不可用，恢复后自动继续共享',
     offline: '「{device}」未连接，连接后可打开共享',
     unsupported: '「{device}」上的 FtAi 版本过低，更新后可打开共享',
-    identityChanged: '设备身份已变化，共享已停止',
-    identityChangedHint: '「{device}」与打开共享时不是同一身份，可能重装过 FtAi。确认是自己的设备后，可重新打开共享。',
     failed: '无法更改共享设置，请重试',
     calls: '最近使用',
     noCalls: '暂无使用记录',

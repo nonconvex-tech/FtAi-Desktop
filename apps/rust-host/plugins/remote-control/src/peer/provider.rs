@@ -1,7 +1,7 @@
 //! 控制端一侧：把本机声明的能力（[`ftai_agent::peer_capabilities`]）按用户的授权共享给连着的被控端，并执行它们发来的调用。
 //!
-//! - **授权**：每次同步与每次调用都现算（[`PeerProvider::lend`]）：登录的还是连接时的账号、对方的公钥与授权时的相同、用户
-//!   开着这一项、能力此刻可用。被控端说什么都不作数。
+//! - **授权**：每次同步与每次调用都现算（[`PeerProvider::lend`]）：登录的还是连接时的账号、对方的公钥还是记着的那一把、用户
+//!   开着这一项、能力此刻可用。被控端说什么都不作数。授权与公钥一起记在 [`crate::known_hosts`]，换了公钥就作废。
 //! - **一条连接**是一个 [`Link`]，由连接的循环驱动：它给出要发的消息，自己不碰网络。授权或能力变了时，先结束不再允许的调用，
 //!   再发新的一份能力。连接结束时进行中的调用随 [`Link`] 一起停。
 //! - **上限**：一条连接同时执行 [`MAX_RUNNING`] 个，多的排队（模型一次最多并行十个调用，直接拒绝会让正常的并行失败）；
@@ -24,10 +24,10 @@ use tokio::task::{Id, JoinSet};
 use ts_rs::TS;
 
 use super::consumer::CALL_TIMEOUT;
-use super::shares::PeerShares;
 use super::wire::{
     CALL, CANCEL, Call, CallError, CallResult, SYNC, SharedCapability, SharedTool, Sync,
 };
+use crate::known_hosts::KnownHosts;
 use crate::service::{Account, now_millis};
 
 /// 一条连接同时执行的调用数。
@@ -50,7 +50,7 @@ pub struct PeerCapabilityState {
     pub available: bool,
 }
 
-/// 一台被控端的共享情况：此刻连着的，与以前打开过共享的。
+/// 一台被控端的共享情况：此刻连着的，与开着共享的。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(rename = "RemotePeerDevice")]
@@ -59,8 +59,6 @@ pub struct PeerDeviceState {
     pub connected: bool,
     /// 对方认得跨端工具；没连着时不知道，为 false。
     pub supported: bool,
-    /// 对方的身份与打开共享时不同：共享已停用，要重新打开。
-    pub identity_changed: bool,
     /// 用户打开了共享的能力。
     pub shared: Vec<String>,
 }
@@ -122,7 +120,7 @@ struct State {
 
 pub struct PeerProvider {
     capabilities: Arc<PeerCapabilities>,
-    shares: PeerShares,
+    hosts: Arc<KnownHosts>,
     account: Weak<dyn Account>,
     state: Mutex<State>,
     next: AtomicU64,
@@ -165,12 +163,12 @@ fn summary_of(arguments: &str) -> String {
 impl PeerProvider {
     pub fn new(
         capabilities: Arc<PeerCapabilities>,
-        shares: PeerShares,
+        hosts: Arc<KnownHosts>,
         account: Weak<dyn Account>,
     ) -> Arc<PeerProvider> {
         Arc::new(PeerProvider {
             capabilities,
-            shares,
+            hosts,
             account,
             state: Mutex::default(),
             next: AtomicU64::new(1),
@@ -214,15 +212,15 @@ impl PeerProvider {
     }
 
     pub fn state(&self) -> PeerToolsState {
-        let shares = self
+        let sharing = self
             .user_id()
-            .map(|user| self.shares.of_user(&user))
+            .map(|user| self.hosts.sharing(&user))
             .unwrap_or_default();
         let state = self.state.lock();
         let mut servers: Vec<&String> = state
             .connected
             .keys()
-            .chain(shares.iter().map(|share| &share.server_id))
+            .chain(sharing.iter().map(|host| &host.server_id))
             .collect();
         servers.sort();
         servers.dedup();
@@ -230,21 +228,15 @@ impl PeerProvider {
             .into_iter()
             .map(|server_id| {
                 let connected = state.connected.get(server_id);
-                let share = shares.iter().find(|share| share.server_id == *server_id);
-                let identity_changed = connected
-                    .zip(share)
-                    .is_some_and(|(connected, share)| connected.host_key != share.host_key);
                 PeerDeviceState {
                     server_id: server_id.clone(),
                     connected: connected.is_some(),
                     supported: connected.is_some_and(|connected| connected.supported),
-                    identity_changed,
-                    shared: match share {
-                        Some(share) if !identity_changed => {
-                            share.capabilities.iter().cloned().collect()
-                        }
-                        _ => Vec::new(),
-                    },
+                    shared: sharing
+                        .iter()
+                        .find(|host| host.server_id == *server_id)
+                        .map(|host| host.shared.iter().cloned().collect())
+                        .unwrap_or_default(),
                 }
             })
             .collect();
@@ -266,7 +258,7 @@ impl PeerProvider {
         }
     }
 
-    /// 打开或关上一项共享。打开要对方此刻连着：授权绑在它的公钥上。关上随时都行。
+    /// 打开或关上一项共享。打开要对方此刻连着、公钥还是记着的那一把；关上随时都行。
     pub fn set_share(
         &self,
         server_id: &str,
@@ -299,22 +291,19 @@ impl PeerProvider {
                 }
                 connected.host_key.clone()
             };
-            self.shares.enable(&user, server_id, &host_key, capability)
+            if !self.hosts.share(&user, server_id, &host_key, capability)? {
+                return Err(error("not-connected", "the device's identity has changed"));
+            }
         } else {
-            self.shares.disable(&user, server_id, capability)
+            self.hosts.unshare(&user, server_id, capability)?;
         }
-        .map_err(RemoteError::from)?;
         self.policy_changed();
         Ok(())
     }
 
-    /// 用户移除了这台设备：授权与记录一起删掉，以后再添加从全关开始。
-    pub fn forget(&self, server_id: &str) -> Result<(), RemoteError> {
-        if let Some(user) = self.user_id() {
-            self.shares
-                .forget(&user, server_id)
-                .map_err(RemoteError::from)?;
-        }
+    /// 不再认得这台设备：公钥、授权与调用记录一起删掉，以后再连按第一次处理、共享从全关开始。
+    pub fn forget(&self, user_id: &str, server_id: &str) -> Result<(), RemoteError> {
+        self.hosts.forget(user_id, server_id)?;
         self.state.lock().calls.remove(server_id);
         self.policy_changed();
         Ok(())
@@ -361,13 +350,13 @@ impl PeerProvider {
         if self.user_id().as_deref() != Some(&link.user_id) {
             return Vec::new();
         }
-        let Some(share) = self.shares.get(&link.user_id, &link.server_id) else {
-            return Vec::new();
-        };
+        let shared = self
+            .hosts
+            .shared_with(&link.user_id, &link.server_id, &link.host_key);
         self.capabilities
             .snapshot()
             .into_iter()
-            .filter(|capability| share.allows(&link.host_key, &capability.id))
+            .filter(|capability| shared.contains(&capability.id))
             .collect()
     }
 

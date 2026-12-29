@@ -282,12 +282,7 @@ function RemoteDeviceRow({
           <DeviceDetailHoverCard
             name={name}
             icon={systemIcon(device.os, device.unattended)}
-            sub={failure || (peer?.identityChanged && (
-              <div className="mt-0.5 flex items-center gap-1.5 text-xs text-warning">
-                <IconAlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
-                <span className="min-w-0 truncate">{t('sharing.identityChanged')}</span>
-              </div>
-            ))}
+            sub={failure}
             badge={<Badge tone={REMOTE_STATUS[status.kind].tone}>{statusText}</Badge>}
             rows={detailRows}
           />

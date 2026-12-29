@@ -14,9 +14,9 @@ use ftai_plugin_remote_control::controller::{ConnectEvent, Controller, JoinTimin
 use ftai_plugin_remote_control::e2e::{
     Key, encode_key, finish_handshake, public_key_of, random_secret, start_handshake,
 };
-use ftai_plugin_remote_control::host_keys::HostKeys;
 use ftai_plugin_remote_control::join::{JoinCode, Side, proof};
-use ftai_plugin_remote_control::peer::{provider::PeerProvider, shares::PeerShares};
+use ftai_plugin_remote_control::known_hosts::KnownHosts;
+use ftai_plugin_remote_control::peer::provider::PeerProvider;
 use ftai_plugin_remote_control::service::Account;
 use ftai_remote::RemoteError;
 use futures::future::BoxFuture;
@@ -153,9 +153,10 @@ async fn desk(claims_trusted: bool) -> Desk {
         app.context().clone(),
         storage.path(),
     ));
+    let known_hosts = Arc::new(KnownHosts::open(storage.path()).unwrap());
     let peer = PeerProvider::new(
         Arc::default(),
-        PeerShares::open(storage.path()).unwrap(),
+        known_hosts.clone(),
         Arc::downgrade(&account),
     );
     let controller = Controller::new(
@@ -171,7 +172,7 @@ async fn desk(claims_trusted: bool) -> Desk {
         credentials,
         JoinTiming::default(),
         peer,
-        HostKeys::open(storage.path()).unwrap(),
+        known_hosts,
     )
     .unwrap();
     Desk {
@@ -223,13 +224,8 @@ async fn a_host_that_asks_for_no_code_is_reached_only_after_the_user_trusts_it()
 
 #[tokio::test]
 async fn a_host_that_declares_itself_paired_is_not_taken_at_its_word() {
+    // 对方立即自称就绪时验证码来不及显示，有没有显示过不作数，停在哪个错误上才算
     let desk = desk(false).await;
-    let (paired, result) = desk.connect(None).await;
-    assert!(paired);
-    assert_eq!(
-        result.unwrap_err().code,
-        "ftai-remote-control/identity-unconfirmed"
-    );
     desk.refused("identity-unconfirmed").await;
 }
 
