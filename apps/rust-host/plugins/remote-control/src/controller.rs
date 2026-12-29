@@ -1052,10 +1052,7 @@ fn parse_host_info(result: &Value) -> Option<HostInfo> {
         .filter(|ver| !ver.is_empty())?;
     Some(HostInfo {
         app_version: version.to_owned(),
-        os: String::new(),
-        arch: String::new(),
-        local_ip: None,
-        unattended: false,
+        ..HostInfo::default()
     })
 }
 

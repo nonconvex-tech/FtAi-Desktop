@@ -27,6 +27,11 @@ impl Input {
         Input { lines: Some(lines) }
     }
 
+    /// 不读标准输入。读输入的线程一起来就会把终端里提前敲好的内容（如一起粘贴的下一条命令）读走，用不着输入的命令不该起它。
+    pub fn none() -> Input {
+        Input { lines: None }
+    }
+
     pub fn interactive(&self) -> bool {
         self.lines.is_some()
     }

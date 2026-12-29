@@ -365,6 +365,10 @@ impl Ui for Tui {
             Note::PairWaiting => {
                 self.view.panel = Panel::Message(text.pair_heading().to_owned());
             }
+            Note::PairingRequested(device) => self.log(tone, &text.pairing_requested(&device)),
+            Note::Authorized(device) => self.log(tone, &text.authorized(&device)),
+            Note::NoPairingRequest => self.log(tone, &text.no_pairing_request()),
+            Note::PairingAmbiguous(count) => self.log(tone, &text.pairing_ambiguous(count)),
             Note::SetupPairWaiting => {
                 self.view.panel = Panel::Message(text.setup_pair_heading().to_owned());
             }

@@ -1138,6 +1138,7 @@ dependencies = [
  "clap",
  "crossterm",
  "ftai-atomic-write",
+ "ftai-linux-setup",
  "futures",
  "libc",
  "parking_lot",
@@ -1266,6 +1267,14 @@ dependencies = [
  "tokio",
  "url",
  "zip",
+]
+
+[[package]]
+name = "ftai-linux-setup"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "libc",
 ]
 
 [[package]]
@@ -1859,6 +1868,7 @@ dependencies = [
  "ftai-agent",
  "ftai-ext",
  "ftai-framework",
+ "ftai-linux-setup",
  "ftai-llm",
  "ftai-plugin-credentials-keyring",
  "ftai-plugin-ftai-account",
@@ -2112,6 +2122,7 @@ dependencies = [
  "ftai-session",
  "ftai-storage",
  "futures",
+ "libc",
  "parking_lot",
  "serde",
  "serde_json",

@@ -1,4 +1,4 @@
-//! 交互命令的流程（`setup`、`login`、`remote-control on | pair | devices | revoke`）：调用宿主、看宿主推来的状态、向用户要
+//! 交互命令的流程（`setup`、`login`、`pair`、`remote on | devices | revoke`）：调用宿主、看宿主推来的状态、向用户要
 //! 输入，决定下一步做什么。流程不写终端，只经 [`Ui`] 报告发生了什么（[`Note`]）、要什么输入（[`Prompt`]），再等用户的回答
 //! （[`UiEvent`]）。界面有两种：行内界面（tui.rs）与纯文本（plain.rs），同一个流程两边都能跑，测试里换成脚本化的界面与假宿主
 //! （tests.rs）。
@@ -46,7 +46,7 @@ pub enum StepState {
     Failed,
 }
 
-/// 开机自动运行的结果（autostart.rs）。
+/// 开机自动运行的结果（`ftai_linux_setup::autostart`）。
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Autostart {
     /// 这台机器用不了用户级 systemd。
@@ -141,8 +141,16 @@ pub enum Note {
     PairingEnded,
     /// `respondPairing` 的结论。
     PairingAnswer(String),
-    /// `ftai remote-control pair` 开始等配对请求。
+    /// `ftai pair` 开始等配对请求。
     PairWaiting,
+    /// `ftai pair <验证码>`：要核对的是这台设备的请求。
+    PairingRequested(String),
+    /// `ftai pair <验证码>`：核对通过，这台设备已授权。
+    Authorized(String),
+    /// `ftai pair <验证码>`：此刻没有等待确认的配对请求。
+    NoPairingRequest,
+    /// `ftai pair <验证码>`：有几台设备同时在等待，又不在终端里，没法问是哪一台。
+    PairingAmbiguous(usize),
     /// `ftai setup` 开始等桌面端或手机发起配对，要用户输入数字。
     SetupPairWaiting,
     /// 带添加码时等桌面端自动配对。
@@ -185,6 +193,8 @@ pub enum Prompt {
     Language { default: Lang },
     /// 从已配对的设备里选一台。
     Device { devices: Vec<Device> },
+    /// `ftai pair <验证码>` 时不止一台设备在请求配对：选出验证码属于哪一台。
+    PairingDevice { devices: Vec<Device> },
     /// 确认移除：0 是移除，1 是取消。
     Revoke { name: String },
     /// 这台机器上另一份安装的后台服务在用这里的数据（宿主的 daemon.rs）：要不要改用现在这一份。0 是改用，1 是取消。
@@ -193,6 +203,16 @@ pub enum Prompt {
         executable: String,
         version: Option<String>,
     },
+}
+
+impl Prompt {
+    /// 选项是设备时的那些设备：界面在名字旁边另画编号。
+    pub fn devices(&self) -> Option<&[Device]> {
+        match self {
+            Prompt::Device { devices } | Prompt::PairingDevice { devices } => Some(devices),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -259,6 +279,51 @@ pub fn entries<'a>(list: &'a Value, id: &str) -> Vec<(&'a str, &'a str)> {
             ))
         })
         .collect()
+}
+
+/// 一条等本机确认的配对请求。
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct PairingRequest {
+    pub id: String,
+    pub device: Device,
+    /// 过期时刻（毫秒时间戳）。
+    pub expires_at: u64,
+}
+
+impl PairingRequest {
+    /// `now`（毫秒时间戳）时还剩几秒；过期了是 0。
+    pub fn seconds_left(&self, now: u64) -> u64 {
+        self.expires_at.saturating_sub(now).div_ceil(1000)
+    }
+}
+
+/// 远程控制状态里等本机确认的配对请求，按到达顺序；`now`（毫秒时间戳）时已过期、宿主还没来得及去掉的不算。没有名字的设备
+/// 用编号称呼。
+pub fn pairing_requests(remote: &Value, now: u64) -> Vec<PairingRequest> {
+    remote["pairingRequests"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let device_id = entry["deviceId"].as_str().unwrap_or_default();
+            let name = entry["deviceName"].as_str().unwrap_or_default();
+            Some(PairingRequest {
+                id: entry["requestId"].as_str()?.to_owned(),
+                device: Device {
+                    id: device_id.to_owned(),
+                    name: if name.is_empty() { device_id } else { name }.to_owned(),
+                },
+                expires_at: entry["expiresAt"].as_u64().unwrap_or_default(),
+            })
+        })
+        .filter(|request| request.seconds_left(now) > 0)
+        .collect()
+}
+
+/// 把用户给的验证码收成 6 位数字：去掉空白（设备上按 3 位一组显示），不是 6 位数字时为 None。
+pub fn pairing_code(given: &str) -> Option<String> {
+    let code: String = given.split_whitespace().collect();
+    (code.len() == 6 && code.bytes().all(|byte| byte.is_ascii_digit())).then_some(code)
 }
 
 /// 本机名：宿主登记远程控制设备时用的就是它，桌面端按它找到这台服务器。取不到时为空。

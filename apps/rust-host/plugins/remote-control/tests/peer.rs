@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use ftai_agent::interactions::{Answer, Outcome};
 use ftai_agent::peer_capabilities::{LocalizedText, PeerCapabilities, PeerTool, PeerToolset};
@@ -30,8 +31,8 @@ use ftai_plugin_remote_control::peer::provider::{
 use ftai_plugin_remote_control::peer::shares::PeerShares;
 use ftai_plugin_remote_control::peer::wire;
 use ftai_plugin_remote_control::rpc::{
-    Desktop, DesktopIndex, ModelChoice, PermissionMode, RemoteModels, RpcError, ThreadInfo,
-    TurnInput, WatchSeed,
+    Desktop, DesktopIndex, HostInfo, ModelChoice, PermissionMode, RemoteModels, RpcError,
+    ThreadInfo, TurnInput, WatchSeed,
 };
 use ftai_plugin_remote_control::service::Account;
 use ftai_plugin_remote_control::translate::Turn;
@@ -230,6 +231,9 @@ impl Controller {
 
 struct Machine {
     consumer: Arc<PeerConsumer>,
+    remote: Arc<ftai_remote::Remote>,
+    /// 查环境摘要要先占一个名额，据此控制它什么时候查完。
+    describing: Arc<Semaphore>,
     /// 起过的任务：各请求的处理，测试据此等它们跑完。
     tasks: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>>,
 }
@@ -237,6 +241,13 @@ struct Machine {
 impl Desktop for Machine {
     fn app_version(&self) -> &str {
         "1.0.0"
+    }
+    async fn host_info(&self) -> Option<HostInfo> {
+        self.describing.acquire().await.unwrap().forget();
+        None
+    }
+    fn host_protocol(&self) -> Option<Arc<ftai_remote::Remote>> {
+        Some(self.remote.clone())
     }
     fn peer_tools(&self) -> Option<Arc<PeerConsumer>> {
         Some(self.consumer.clone())
@@ -331,6 +342,7 @@ struct Host {
     tasks: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>>,
     unpairing: Arc<watch::Sender<bool>>,
     saving: Arc<Semaphore>,
+    describing: Arc<Semaphore>,
     /// 各条连接收被控端发来的消息的一头。
     inboxes: Arc<Mutex<HashMap<String, Inbox>>>,
     /// 每交给被控端一帧加一：状态随帧同步更新，据此等到想要的样子，不用轮询。
@@ -346,11 +358,14 @@ impl Host {
         let tasks: Arc<Mutex<Vec<_>>> = Arc::default();
         let unpairing = Arc::new(watch::Sender::new(false));
         let saving = Arc::new(Semaphore::new(0));
+        let describing = Arc::new(Semaphore::new(Semaphore::MAX_PERMITS));
         let inboxes: Arc<Mutex<HashMap<String, Inbox>>> = Arc::default();
         let outboxes = inboxes.clone();
         let hub = Hub::new(
             Arc::new(Machine {
                 consumer: consumer.clone(),
+                remote: Arc::default(),
+                describing: describing.clone(),
                 tasks: tasks.clone(),
             }),
             Some(Arc::new(Security {
@@ -375,6 +390,7 @@ impl Host {
             tasks,
             unpairing,
             saving,
+            describing,
             inboxes,
             delivered: Arc::new(watch::Sender::new(0)),
         }
@@ -1032,4 +1048,23 @@ async fn the_sessions_permission_preset_decides_whether_a_peer_tool_runs() {
         assert_eq!(code(&run(session.id.clone()).await), Some("PEER_OFFLINE"));
     }
     assert_eq!(answering.0.load(Ordering::SeqCst), 1);
+}
+
+/// 控制端收到 `host/open` 的应答就算连好了，环境摘要与能力声明却在 `initialize` 的应答里：前者要查系统状态、答得慢时，后者
+/// 也得等着，否则控制端这一次连接里一直没有它们。
+#[tokio::test(start_paused = true)]
+async fn the_connection_is_ready_only_after_initialize_is_answered() {
+    let (host, controller) = (Host::new(), Controller::new("Alice's Mac"));
+    host.describing.forget_permits(Semaphore::MAX_PERMITS);
+    let mut wire = host.wire("c1");
+    wire.handshake(&controller);
+    wire.send(&json!({ "id": 1, "method": "initialize", "params": {} }));
+    wire.send(&json!({ "id": 2, "method": "host/open", "params": {} }));
+    // 时钟停着，别的任务都没事可做了才会走到超时
+    let early = tokio::time::timeout(Duration::from_secs(1), wire.next()).await;
+    assert!(early.is_err(), "answered before initialize: {early:?}");
+
+    host.describing.add_permits(1);
+    assert_eq!(wire.next().await["id"], 1);
+    assert_eq!(wire.next().await["id"], 2);
 }

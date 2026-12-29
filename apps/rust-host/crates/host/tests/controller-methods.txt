@@ -45,6 +45,7 @@ workspace.create
 workspace.delete
 workspace.insertBefore
 workspace.insertSessionBefore
+workspace.listDirs
 workspace.markSessionRead
 workspace.markSessionUnread
 workspace.pinSession

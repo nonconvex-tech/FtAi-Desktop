@@ -1,7 +1,7 @@
 //! 流程对着假的后台服务跑：本机 WebSocket，按宿主协议的帧收发（crates/remote）。假宿主记着账号与远程控制的状态，调用交给
 //! 测试给的处理函数改状态、给应答，两个 watch 流在状态变了时推最新的一份。界面换成脚本：按顺序给出回答，记下流程报告的事
 //! 与要过的输入。场景：一键设置（带与不带添加码、自动配对没成、添加码失效、Key 由桌面端共享或没共享上）、登录码过期、
-//! Ctrl-C、粘贴 Key、开启远程控制时的选择、从列表里移除设备。
+//! Ctrl-C、粘贴 Key、开启远程控制时的选择、从列表里移除设备、确认配对（带与不带验证码）。
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -15,7 +15,7 @@ use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::Message;
 
 use super::account::{Entry, ensure_account_credential, signed_in};
-use super::remote::{Out, Shown, install_bubblewrap, manage_devices, turn_on};
+use super::remote::{Out, Shown, manage_devices, pair, pair_with_code, turn_on};
 use super::setup::setup;
 use super::*;
 use crate::host::{Client, Endpoint};
@@ -834,6 +834,200 @@ async fn a_device_is_picked_and_revoked() {
     );
 }
 
+// ── 确认配对 ──────────────────────────────────────────────────────────────
+
+/// 开着远程控制、有这些设备在请求配对：(请求, 设备, 名字)。
+fn asking(requests: &[(&str, &str, &str)]) -> Value {
+    let mut state = remote("connected", &[], &[]);
+    state["pairingRequests"] = requests
+        .iter()
+        .map(|(id, device, name)| {
+            json!({ "requestId": id, "deviceId": device, "deviceName": name, "expiresAt": 120_000 })
+        })
+        .collect();
+    state
+}
+
+/// 按 `answer` 答复配对的假宿主：答过的请求从状态里去掉，允许的设备进名单（已经在名单里的不重复加）。
+async fn pairing_host(state: Value, answer: &'static str) -> (FakeHost, Client) {
+    let handler: Handler = Box::new(move |method, params, state| match method {
+        "host.status" => Ok(json!({ "commandSandbox": "ready" })),
+        "ftaiRemoteControl.respondPairing" => {
+            let requests = state.remote["pairingRequests"].as_array_mut().unwrap();
+            let index = requests
+                .iter()
+                .position(|item| item["requestId"] == params["requestId"])
+                .expect("an unknown request was answered");
+            let request = requests.remove(index);
+            let devices = state.remote["trustedDevices"].as_array_mut().unwrap();
+            if answer == "approved"
+                && !devices
+                    .iter()
+                    .any(|item| item["deviceId"] == request["deviceId"])
+            {
+                devices.push(request);
+            }
+            Ok(json!(answer))
+        }
+        _ => panic!("unexpected {method}"),
+    });
+    FakeHost::start(signed_in_as(false), state, handler).await
+}
+
+async fn requests_of(client: &Client) -> Vec<PairingRequest> {
+    pairing_requests(&super::remote::state(client).await.unwrap(), 0)
+}
+
+/// 只有一条请求：不问、不要终端，直接核对，按结论决定退出码。
+#[tokio::test]
+async fn a_code_answers_the_only_request_and_finishes() {
+    for (answer, exit, note) in [
+        (
+            "approved",
+            std::process::ExitCode::SUCCESS,
+            Note::Authorized("张三的 MacBook".to_owned()),
+        ),
+        (
+            "mismatch",
+            std::process::ExitCode::FAILURE,
+            Note::PairingAnswer("mismatch".to_owned()),
+        ),
+        (
+            "locked",
+            std::process::ExitCode::FAILURE,
+            Note::PairingAnswer("locked".to_owned()),
+        ),
+    ] {
+        let (host, client) = pairing_host(asking(&[("r1", "d1", "张三的 MacBook")]), answer).await;
+        let requests = requests_of(&client).await;
+        let mut ui = Script::new(false, []).piped();
+        let code = timed(pair_with_code(&mut ui, &client, &requests, "836587"))
+            .await
+            .unwrap();
+        assert_eq!(code, exit, "{answer}");
+        assert_eq!(ui.prompts, []);
+        assert_eq!(
+            host.params("ftaiRemoteControl.respondPairing"),
+            json!({ "requestId": "r1", "code": "836587" })
+        );
+        assert_eq!(
+            ui.notes,
+            [Note::PairingRequested("张三的 MacBook".to_owned()), note]
+        );
+    }
+}
+
+/// 没有等确认的请求：什么也不答复，说明怎么办。
+#[tokio::test]
+async fn a_code_without_a_request_says_so() {
+    let (host, client) = pairing_host(asking(&[]), "approved").await;
+    let mut ui = Script::new(true, []);
+    let code = timed(pair_with_code(&mut ui, &client, &[], "836587"))
+        .await
+        .unwrap();
+    assert_eq!(code, std::process::ExitCode::FAILURE);
+    assert_eq!(ui.notes, [Note::NoPairingRequest]);
+    assert_eq!(host.calls(), Vec::<String>::new());
+}
+
+/// 不止一条请求：只答复用户选中的那一台；没选、问不了时哪一台都不答复。
+#[tokio::test]
+async fn a_code_with_several_requests_needs_the_device_chosen() {
+    let both = [("r1", "d1", "设备甲"), ("r2", "d2", "设备乙")];
+    let (host, client) = pairing_host(asking(&both), "approved").await;
+    let requests = requests_of(&client).await;
+
+    let mut piped = Script::new(false, []).piped();
+    let code = timed(pair_with_code(&mut piped, &client, &requests, "836587"))
+        .await
+        .unwrap();
+    assert_eq!(code, std::process::ExitCode::FAILURE);
+    assert_eq!(piped.notes, [Note::PairingAmbiguous(2)]);
+
+    for (event, exit) in [
+        (UiEvent::Ended, std::process::ExitCode::FAILURE),
+        (
+            UiEvent::Interrupted,
+            std::process::ExitCode::from(INTERRUPTED),
+        ),
+    ] {
+        let mut ui = Script::new(true, [event]);
+        let code = timed(pair_with_code(&mut ui, &client, &requests, "836587"))
+            .await
+            .unwrap();
+        assert_eq!(code, exit);
+        assert_eq!(ui.notes, []);
+    }
+    assert_eq!(host.calls(), Vec::<String>::new());
+
+    let mut ui = Script::new(true, [choice(1)]);
+    let code = timed(pair_with_code(&mut ui, &client, &requests, "836587"))
+        .await
+        .unwrap();
+    assert_eq!(code, std::process::ExitCode::SUCCESS);
+    assert!(matches!(
+        ui.prompts.as_slice(),
+        [Prompt::PairingDevice { devices }] if devices.len() == 2
+    ));
+    assert_eq!(host.calls(), ["ftaiRemoteControl.respondPairing"]);
+    assert_eq!(
+        host.params("ftaiRemoteControl.respondPairing"),
+        json!({ "requestId": "r2", "code": "836587" })
+    );
+    assert!(ui.noted(&Note::Authorized("设备乙".to_owned())));
+}
+
+/// 不带验证码：允许一台就结束，换过密钥、本来就在名单里的设备也算；`watch` 时接着问下一台，直到 Ctrl-C。
+#[tokio::test]
+async fn waiting_ends_after_one_device_unless_watching() {
+    let mut state = asking(&[("r1", "d1", "设备甲"), ("r2", "d2", "设备乙")]);
+    state["trustedDevices"] = json!([{ "deviceId": "d1", "deviceName": "设备甲" }]);
+
+    let (host, client) = pairing_host(state.clone(), "approved").await;
+    let mut ui = Script::new(true, [text("123456")]);
+    let code = timed(pair(&mut ui, &client, false)).await.unwrap();
+    assert_eq!(code, std::process::ExitCode::SUCCESS);
+    assert_eq!(
+        host.params("ftaiRemoteControl.respondPairing")["requestId"],
+        "r1"
+    );
+    assert_eq!(host.state.lock().calls.len(), 2);
+
+    let (host, client) = pairing_host(state, "approved").await;
+    let mut ui = Script::new(true, [text("123456"), text("654321"), UiEvent::Interrupted]);
+    let code = timed(pair(&mut ui, &client, true)).await.unwrap();
+    assert_eq!(code, std::process::ExitCode::SUCCESS);
+    let answered = host.calls();
+    let answered = answered
+        .iter()
+        .filter(|method| *method == "ftaiRemoteControl.respondPairing");
+    assert_eq!(answered.count(), 2);
+}
+
+/// 状态里的请求按到达顺序读出，没有名字的用设备编号称呼；剩余秒数不足一秒算一秒，过期是 0。过期的不读出来：刚过期、宿主还
+/// 没去掉的那条不会让 `ftai pair <验证码>` 去问是哪台设备。
+#[test]
+fn pairing_requests_are_read_from_the_state() {
+    let mut state = asking(&[("r1", "d1", "设备甲"), ("r2", "d2", "")]);
+    let requests = pairing_requests(&state, 0);
+    let names: Vec<_> = requests
+        .iter()
+        .map(|request| (request.id.as_str(), request.device.name.as_str()))
+        .collect();
+    assert_eq!(names, [("r1", "设备甲"), ("r2", "d2")]);
+    assert_eq!(requests[0].seconds_left(0), 120);
+    assert_eq!(requests[0].seconds_left(119_001), 1);
+    assert_eq!(requests[0].seconds_left(120_000), 0);
+    assert_eq!(requests[0].seconds_left(130_000), 0);
+    assert_eq!(pairing_requests(&Value::Null, 0), []);
+
+    state["pairingRequests"][0]["expiresAt"] = json!(5_000);
+    let left = pairing_requests(&state, 5_000);
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].id, "r2");
+    assert_eq!(pairing_requests(&state, 120_000), []);
+}
+
 // ── 看着状态时说什么 ──────────────────────────────────────────────────────
 
 fn remote(connection: &str, requests: &[(&str, &str)], devices: &[(&str, &str)]) -> Value {
@@ -938,28 +1132,6 @@ fn the_account_is_said_when_it_changes() {
         [Out::Note(Note::Account(Some("张三".to_owned())))]
     );
     assert_eq!(shown.account(&signed_in), []);
-}
-
-/// 安装命令按发行版选包管理器（先看 ID，再看 ID_LIKE），认不出时用 apt；root 不加 sudo。
-#[test]
-fn bubblewrap_is_installed_with_the_distribution_package_manager() {
-    assert_eq!(
-        install_bubblewrap("NAME=\"Ubuntu\"\nID=ubuntu\nID_LIKE=debian\n", false),
-        "sudo apt install -y bubblewrap"
-    );
-    assert_eq!(
-        install_bubblewrap("ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"\n", false),
-        "sudo dnf install -y bubblewrap"
-    );
-    assert_eq!(
-        install_bubblewrap("ID=\"opensuse-leap\"\nID_LIKE=\"suse opensuse\"\n", true),
-        "zypper install -y bubblewrap"
-    );
-    assert_eq!(
-        install_bubblewrap("ID=alpine\n", true),
-        "apk add bubblewrap"
-    );
-    assert_eq!(install_bubblewrap("", true), "apt install -y bubblewrap");
 }
 
 /// 名字为空时用邮箱，再用 id；没有会话时是未登录。

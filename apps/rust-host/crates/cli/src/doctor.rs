@@ -3,9 +3,9 @@
 
 use std::process::ExitCode;
 
+use ftai_linux_setup::{autostart, bubblewrap};
 use serde_json::{Value, json};
 
-use crate::autostart;
 use crate::complete;
 use crate::flow::{self, account, remote};
 use crate::help::display_width;
@@ -299,8 +299,6 @@ pub async fn run(text: Text, version: &str) -> anyhow::Result<ExitCode> {
                     detail: pick(lang, "已启用", "enabled").into(),
                 }),
                 "missing" => {
-                    let os_release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
-                    let install_cmd = remote::install_bubblewrap(&os_release, is_root());
                     rows.push(CheckRow {
                         label: pick(lang, "命令沙箱", "Command sandbox"),
                         tone: Tone::Warn,
@@ -318,7 +316,7 @@ pub async fn run(text: Text, version: &str) -> anyhow::Result<ExitCode> {
                             "Install command sandbox (bubblewrap) and restart",
                         )
                         .into(),
-                        command: format!("{install_cmd} && ftai restart"),
+                        command: bubblewrap::fix_command(),
                     });
                 }
                 "unusable" => {
@@ -507,17 +505,5 @@ fn pick(lang: Lang, zh: &'static str, en: &'static str) -> &'static str {
     match lang {
         Lang::Zh => zh,
         Lang::En => en,
-    }
-}
-
-fn is_root() -> bool {
-    #[cfg(unix)]
-    {
-        // SAFETY: geteuid 无前置条件
-        unsafe { libc::geteuid() == 0 }
-    }
-    #[cfg(not(unix))]
-    {
-        false
     }
 }

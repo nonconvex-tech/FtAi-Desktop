@@ -9,6 +9,7 @@
 //! - 归档会话后经 [`types::WorkspaceSessionStop`] 请各方停下它的工作（轮次、后台任务、子 agent、终端等）。
 //! - TS 插件经服务 `workspaceRegistry` 改同一份登记（[`service`]）。
 
+pub mod dirs;
 pub mod registry;
 mod service;
 pub mod types;
@@ -42,6 +43,16 @@ struct Config {
 #[derive(Deserialize)]
 struct PathParams {
     path: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ListDirsParams {
+    /// 不给时是主目录。
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    show_hidden: bool,
 }
 
 #[derive(Deserialize)]
@@ -170,6 +181,21 @@ pub fn plugin() -> PluginSpec {
                 Ok::<Value, RemoteError>(json!({ "workspace": workspace, "created": created }))
             }
         );
+        remote.call(
+            &ctx,
+            "workspace.listDirs",
+            |params: ListDirsParams| async move {
+                tokio::task::spawn_blocking(move || {
+                    dirs::list(
+                        params.path.as_deref(),
+                        params.show_hidden,
+                        dirs::home_dir().as_deref(),
+                    )
+                })
+                .await
+                .map_err(RemoteError::internal)?
+            },
+        )?;
         method!(
             remote,
             ctx,
@@ -281,10 +307,11 @@ pub fn plugin() -> PluginSpec {
                 Ok::<Value, RemoteError>(json!({ "readState": read }))
             }
         );
-        // 对远程控制的控制端放开项目与会话列表。删除只撤销登记，目录与会话日志都不动
+        // 对远程控制的控制端放开项目与会话列表。删除只撤销登记，目录与会话日志都不动；列目录只给目录名（见 dirs）
         remote.open_to_controllers(&[
             "workspace.watch",
             "workspace.create",
+            "workspace.listDirs",
             "workspace.rename",
             "workspace.delete",
             "workspace.insertBefore",

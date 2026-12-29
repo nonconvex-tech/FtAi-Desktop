@@ -8,6 +8,7 @@
 //! - `doctor`：一站式环境体检，输出可直接复制的修复命令。
 //! - `run`：让 AI 执行一次任务后退出（自动使用默认模型，支持 `-m` / `-p` / `--preset` / `--json`）。
 //! - `models`：列出可用模型与当前默认模型。
+//! - `pair [验证码] [--watch]`（同 `remote pair`）：确认新设备的配对；带验证码时核对后退出，不带时等一台配对完退出。
 //! - `remote`（`rc` / 兼容 `remote-control`）：`on | off | status | pair | devices (ls) | revoke (rm) | qr`。
 //! - `login` / `logout`：登录与退出 FtAi 账号。
 //! - `start` / `stop` / `restart`：后台服务（桌面安装包里是应用）的启动、停止与重启。
@@ -22,7 +23,7 @@
 //! - `plugin --profile <名> add | remove | list`：管理外部应用 profile 的插件。
 //! - `version` / `__complete`。
 //!
-//! 交互命令（`setup`、`login`、`remote on | pair | devices | revoke`、`language`）在终端里用行内界面（tui），
+//! 交互命令（`setup`、`login`、`pair`、`remote on | devices | revoke`、`language`）在终端里用行内界面（tui），
 //! 不在终端里、`TERM=dumb` 或终端太窄时自动降级为纯文本（plain.rs）。
 
 /// 写一行到 stdout（各子命令共用，定义在模块之前它们才看得到）。下游先走了（`ftai status | head -1`）不算程序错：安静地以 1 退出，不像 `println!` 那样 panic。
@@ -36,7 +37,6 @@ macro_rules! say {
 }
 
 mod app;
-mod autostart;
 mod cli;
 mod complete;
 mod desktop;
@@ -62,10 +62,11 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use base64::Engine;
+use ftai_linux_setup::autostart;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
-use cli::{Command, RemoteCommand};
+use cli::{Command, PairArgs, RemoteCommand};
 use flow::account::{self, Entry};
 use flow::{Answer, Note, PAIRING_NONE, Prompt, Step, Ui, UiEvent, remote};
 use help::display_width;
@@ -182,12 +183,12 @@ async fn main() -> ExitCode {
             }
             RemoteCommand::Off { yes } => turn_off(text, yes).await,
             RemoteCommand::Status => remote_status(text).await,
-            RemoteCommand::Pair => pair(lang, text).await,
             RemoteCommand::Devices => devices(lang, text).await,
             RemoteCommand::Revoke { id: Some(id), yes } => revoke(text, &id, yes).await,
             RemoteCommand::Revoke { id: None, .. } => pick_and_revoke(lang, text).await,
             RemoteCommand::Qr(file) => qr(text, &file).await,
         },
+        Command::Pair(args) => pair(lang, text, args).await,
         Command::Login => login(lang, text).await,
         Command::Logout { yes } => logout(text, yes).await,
         Command::Start => service::start(text).await,
@@ -258,6 +259,7 @@ async fn bare(text: Text, terminal: bool) -> anyhow::Result<ExitCode> {
     let s = text.style();
     let lang = text.lang();
     let mut lines = Vec::new();
+    let mut alert = None;
     let mut needs_setup = true;
 
     match connect_running().await {
@@ -292,6 +294,7 @@ async fn bare(text: Text, terminal: bool) -> anyhow::Result<ExitCode> {
                 });
             }
             if let Ok(rc) = remote::state(&client).await {
+                alert = pairing_alert(text, &rc);
                 let enabled = rc["enabled"].as_bool().unwrap_or_default();
                 let conn = rc["connection"].as_str().unwrap_or_default();
                 let count = rc["trustedDevices"].as_array().map_or(0, Vec::len);
@@ -331,7 +334,10 @@ async fn bare(text: Text, terminal: bool) -> anyhow::Result<ExitCode> {
         }
     }
 
-    say!("{}", help::render_bare_guide(text, &lines, needs_setup));
+    say!(
+        "{}",
+        help::render_bare_guide(text, alert.as_deref(), &lines, needs_setup)
+    );
     Ok(ExitCode::SUCCESS)
 }
 
@@ -690,12 +696,13 @@ async fn status(text: Text) -> anyhow::Result<ExitCode> {
                 "ftai setup".into(),
             ));
         }
-        say!("{}", render_status_card(text, &rows, &actions));
+        say!("{}", render_status_card(text, None, &rows, &actions));
         return Ok(ExitCode::FAILURE);
     };
 
     let mut rows: Vec<(String, Tone, String)> = Vec::new();
     let mut actions: Vec<(String, String)> = Vec::new();
+    let mut alert = None;
 
     // 1. 后台服务
     let host = client.call("host.status", Value::Null).await?;
@@ -785,6 +792,7 @@ async fn status(text: Text) -> anyhow::Result<ExitCode> {
     // 3. 远程控制（将开关、连接状态与已配对设备数汇总为清晰的一行）
     match remote::state(&client).await {
         Ok(rc) => {
+            alert = pairing_alert(text, &rc);
             let enabled = rc["enabled"].as_bool().unwrap_or_default();
             let pairing_req = rc["pairing"].as_str() != Some(PAIRING_NONE);
             let conn = rc["connection"].as_str().unwrap_or_default();
@@ -905,8 +913,24 @@ async fn status(text: Text) -> anyhow::Result<ExitCode> {
         _ => {}
     }
 
-    say!("{}", render_status_card(text, &rows, &actions));
+    say!(
+        "{}",
+        render_status_card(text, alert.as_deref(), &rows, &actions)
+    );
     Ok(ExitCode::SUCCESS)
+}
+
+/// 此刻有设备在等这台机器确认配对时的提醒（[`Text::pairing_alert`]）：配对请求只等两分钟，用户查状态时多半就是在找从哪里输码。
+fn pairing_alert(text: Text, remote: &Value) -> Option<String> {
+    let now = now();
+    text.pairing_alert(&flow::pairing_requests(remote, now), now)
+}
+
+/// 此刻的毫秒时间戳。
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as u64)
 }
 
 fn format_autostart_compact(lang: Lang, state: &autostart::State) -> (Tone, String) {
@@ -940,12 +964,14 @@ fn format_autostart_compact(lang: Lang, state: &autostart::State) -> (Tone, Stri
 
 fn render_status_card(
     text: Text,
+    alert: Option<&str>,
     rows: &[(String, Tone, String)],
     actions: &[(String, String)],
 ) -> String {
     let s = text.style();
     let lang = text.lang();
     let mut out = format!("{}\n\n", s.bold(pick(lang, "FtAi 状态", "FtAi Status")));
+    help::push_alert(&mut out, alert);
 
     let label_col = rows
         .iter()
@@ -1045,25 +1071,39 @@ async fn remote_status(text: Text) -> anyhow::Result<ExitCode> {
         say_autostart(text).await;
         return Ok(ExitCode::FAILURE);
     };
-    say_remote_control(text, &remote::state(&client).await?).await;
+    let state = remote::state(&client).await?;
+    if let Some(alert) = pairing_alert(text, &state) {
+        say!("{alert}\n");
+    }
+    say_remote_control(text, &state).await;
     Ok(ExitCode::SUCCESS)
 }
 
-/// 在终端里确认新设备的配对，直到 Ctrl-C；与后台服务的连接断了时以失败结束。
-async fn pair(lang: Lang, text: Text) -> anyhow::Result<ExitCode> {
+/// 确认新设备的配对。带验证码时核对完就结束，不在终端里也能用；否则在终端里等配对请求（flow/remote.rs）。
+async fn pair(lang: Lang, text: Text, args: PairArgs) -> anyhow::Result<ExitCode> {
+    let PairArgs { code, watch } = args;
     anyhow::ensure!(
-        std::io::stdin().is_terminal(),
+        std::io::stdin().is_terminal() || (code.is_some() && !watch),
         "{}",
         text.pair_needs_terminal()
     );
     let (_, client) = connect(text).await?;
-    let mut ui = AnyUi::open(lang, text, Screen::Pair);
-    anyhow::ensure!(
-        remote::pair(&mut ui, &client).await?,
-        "{}",
-        text.disconnected()
-    );
-    Ok(ExitCode::SUCCESS)
+    let Some(code) = code else {
+        let mut ui = AnyUi::open(lang, text, Screen::Pair);
+        return remote::pair(&mut ui, &client, watch).await;
+    };
+    let requests = flow::pairing_requests(&remote::state(&client).await?, now());
+    // 只有要选设备、或之后还要等下一台时才需要输入
+    let mut ui = if requests.len() > 1 || watch {
+        AnyUi::open(lang, text, Screen::Pair)
+    } else {
+        AnyUi::Plain(plain::Plain::output_only(text, interruption()))
+    };
+    let done = remote::pair_with_code(&mut ui, &client, &requests, &code).await?;
+    if !watch || done == ExitCode::from(flow::INTERRUPTED) {
+        return Ok(done);
+    }
+    remote::pair(&mut ui, &client, watch).await
 }
 
 /// 已配对的设备：行内界面里是可以选中移除的列表，纯文本里逐行列出编号与设备名。
@@ -1347,6 +1387,13 @@ mod tests {
             cli::parse(&args("setup --join=abc_123")).unwrap().command,
             Command::Setup { join: Some(code) } if code == "abc_123"
         ));
+        // 添加码以 `-` 开头时，两种写法都原样取到
+        for line in ["setup --join -p8_a-b", "setup --join=-p8_a-b"] {
+            assert!(matches!(
+                cli::parse(&args(line)).unwrap().command,
+                Command::Setup { join: Some(code) } if code == "-p8_a-b"
+            ));
+        }
         assert!(matches!(
             cli::parse(&args("lang zh")).unwrap().command,
             Command::Language(Some(v)) if v == "zh"
@@ -1392,6 +1439,81 @@ mod tests {
                 .command,
             Command::Plugin(_)
         ));
+    }
+
+    /// `ftai pair` 与 `ftai remote pair` 是同一条命令；验证码中间可以有空格，不是 6 位数字时当场报错。
+    #[test]
+    fn pair_takes_a_code_with_spaces_or_waits() {
+        let parsed = |line: &str| cli::parse(&args(line)).map(|parsed| parsed.command);
+        for (line, code, watch) in [
+            ("pair", None, false),
+            ("pair --watch", None, true),
+            ("pair 836587", Some("836587"), false),
+            ("pair 836 587", Some("836587"), false),
+            ("pair 836587 --watch", Some("836587"), true),
+            ("pair --watch 836 587", Some("836587"), true),
+            ("remote pair", None, false),
+            ("rc pair 836 587", Some("836587"), false),
+            ("remote-control pair --watch", None, true),
+        ] {
+            assert!(
+                matches!(
+                    parsed(line),
+                    Ok(Command::Pair(ref given))
+                        if given.code.as_deref() == code && given.watch == watch
+                ),
+                "{line}"
+            );
+        }
+        // 整个用引号括起来的
+        assert!(matches!(
+            cli::parse(&["pair".to_owned(), "836 587".to_owned()]).unwrap().command,
+            Command::Pair(PairArgs { code: Some(code), .. }) if code == "836587"
+        ));
+        for line in ["pair 12345", "pair 8365870", "remote pair 83a587"] {
+            assert!(
+                matches!(
+                    cli::parse(&args(line)),
+                    Err(cli::ParseFailure {
+                        kind: cli::FailureKind::BadPairingCode(_),
+                        ..
+                    })
+                ),
+                "{line}"
+            );
+        }
+        // 带验证码的一步命令不进行内界面，也就不会先问语言
+        assert_eq!(parsed("pair").unwrap().screen(), Some(Screen::Pair));
+        assert_eq!(parsed("pair 836587").unwrap().screen(), None);
+    }
+
+    /// 有设备在等确认时，`ftai` 与 `ftai status` 最上面给出设备名、剩余时间与要运行的命令；没有或都过期了时不出现。
+    #[test]
+    fn pending_pairings_are_shown_first() {
+        let state = json!({ "pairingRequests": [
+            { "requestId": "r1", "deviceId": "d1", "deviceName": "MacBook-A", "expiresAt": 92_000 },
+            { "requestId": "r2", "deviceId": "d2", "deviceName": "MacBook-B", "expiresAt": 5_000 },
+        ] });
+        let alert_at =
+            |text: Text, now| text.pairing_alert(&flow::pairing_requests(&state, now), now);
+        let rows = [("ROW".to_owned(), Tone::Good, "detail".to_owned())];
+        for lang in [Lang::Zh, Lang::En] {
+            let text = Text::new(lang, Style::PLAIN);
+            let alert = alert_at(text, 0).unwrap();
+            for part in ["MacBook-A", "92", "MacBook-B", "ftai pair"] {
+                assert!(alert.contains(part), "{alert}");
+            }
+            // 过期的不提
+            let alert = alert_at(text, 6_000).unwrap();
+            assert!(!alert.contains("MacBook-B"), "{alert}");
+            assert_eq!(alert_at(text, 92_000), None);
+            assert_eq!(text.pairing_alert(&[], 0), None);
+
+            let card = render_status_card(text, Some(&alert), &rows, &[]);
+            assert!(card.find("MacBook-A") < card.find("ROW"), "{card}");
+            let guide = help::render_bare_guide(text, Some(&alert), &["ROW".to_owned()], false);
+            assert!(guide.find("MacBook-A") < guide.find("ROW"), "{guide}");
+        }
     }
 
     #[test]
