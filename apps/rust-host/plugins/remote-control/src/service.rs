@@ -10,7 +10,8 @@
 //!   改成要配对时断开此刻连着、不在名单里的设备，它们重新握手时走配对；改成不要配对在下一次握手生效。
 //! - 换人或退出时断开全部手机端，按新账号重新登记。
 //! - 桌面端标识沿用旧版的 `$FTAI_HOME/installation_id`，服务端给的桌面端 id 因此不变，手机里记着的桌面端照样能用。
-//! - 默认权限模式存在界面的偏好里：界面启动与切换时经 `setPermissionMode` 告诉这里，手机改了经 `watch` 推回界面。
+//! - 默认权限模式存在界面的偏好里：界面启动与切换时经 `setPermissionMode` 告诉这里，手机改了经 `watch` 推回界面。无人值守的
+//!   宿主没有界面，自己存在 `storages/ftai_remote_control_permission.json`，从没设过时是替我审批；手机发消息时按它设置所在的对话。
 //! - 端到端加密与设备配对（[`crate::e2e`]、[`crate::pairing`]）：中转服务端只转发密文；新手机第一次连接要在本机核对验证码
 //!   并允许（`respondPairing`），已配对的手机按账号存在 `storages/ftai_remote_control_devices.json`，可以移除
 //!   （`revokeDevice`；移除时不在线的手机下次连上来被告知已移除）。桌面端的长期私钥在凭据里（`FTAI_REMOTE_CONTROL_E2E_KEY`，与 0.12 同一条目），第一次有手机握手时
@@ -70,6 +71,12 @@ pub const DEVICES_DOMAIN: DomainSpec = DomainSpec {
     version: 1,
     tables: &[],
 };
+/// 无人值守（Linux CLI）宿主持久化默认权限模式的存储域；桌面端由界面偏好驱动，不读写它。
+pub const PERMISSION_DOMAIN: DomainSpec = DomainSpec {
+    name: "ftai_remote_control_permission",
+    version: 1,
+    tables: &[],
+};
 /// 桌面端端到端加密长期私钥在凭据里的引用（与 0.12 的 `credentialRef('FTAI_REMOTE_CONTROL_E2E_KEY')` 同一条目）。
 pub const IDENTITY_KEY_REF: &str = "FTAI_REMOTE_CONTROL_E2E_KEY";
 /// 存储域的全局槽，与 0.12 共用。这几项都已不再读写：`enabled` 是旧的开关（插件在即开启），`accessUserId`、`accessAllowed`
@@ -107,6 +114,7 @@ pub(crate) fn now_millis() -> u64 {
 pub struct Shared {
     domain: Domain<Global>,
     pairing: PairingStore,
+    permission_store: Option<Domain<Option<PermissionMode>>>,
     permission_mode: Mutex<Option<PermissionMode>>,
     changes: watch::Sender<u64>,
 }
@@ -116,9 +124,27 @@ impl Shared {
         Arc::new(Shared {
             domain,
             pairing,
+            permission_store: None,
             permission_mode: Mutex::new(None),
             changes: watch::Sender::new(0),
         })
+    }
+
+    /// 无人值守（命令行）宿主没有桌面渲染进程同步偏好：持久化默认权限模式，从未设置时默认「自动审查（guardian）」。
+    pub fn new_unattended(
+        domain: Domain<Global>,
+        pairing: PairingStore,
+        storages: &Path,
+    ) -> anyhow::Result<Arc<Shared>> {
+        let store = Domain::<Option<PermissionMode>>::open(storages, PERMISSION_DOMAIN, None)?;
+        let initial = store.global()?.unwrap_or(PermissionMode::AutoReview);
+        Ok(Arc::new(Shared {
+            domain,
+            pairing,
+            permission_store: Some(store),
+            permission_mode: Mutex::new(Some(initial)),
+            changes: watch::Sender::new(0),
+        }))
     }
 
     pub fn pairing(&self) -> PairingMode {
@@ -137,13 +163,20 @@ impl Shared {
         *self.permission_mode.lock()
     }
 
-    /// 改默认权限模式并通知界面；返回是否变了。
-    pub fn set_permission_mode(&self, mode: PermissionMode) -> bool {
-        if self.permission_mode.lock().replace(mode) == Some(mode) {
-            return false;
+    /// 改默认权限模式并通知界面，返回是否变了。无人值守的宿主先落盘：写失败时不变，错误交回调用方，不能让用户以为已经收紧了权限、
+    /// 重启后却回到原来的。
+    pub fn set_permission_mode(&self, mode: PermissionMode) -> anyhow::Result<bool> {
+        let mut current = self.permission_mode.lock();
+        if *current == Some(mode) {
+            return Ok(false);
         }
+        if let Some(store) = &self.permission_store {
+            store.set_global(&Some(mode))?;
+        }
+        *current = Some(mode);
+        drop(current);
         self.changed();
-        true
+        Ok(true)
     }
 
     pub fn is_remote(&self, session_id: &str) -> bool {
@@ -824,13 +857,14 @@ impl RemoteControl {
     }
 
     /// 界面告诉这里桌面端的默认权限模式（启动时与用户在输入框切换时），同时告诉各台手机。
-    pub fn set_permission_mode(&self, mode: PermissionMode) {
-        if self.shared.set_permission_mode(mode) {
+    pub fn set_permission_mode(&self, mode: PermissionMode) -> anyhow::Result<()> {
+        if self.shared.set_permission_mode(mode)? {
             self.hub.broadcast(
                 "remoteControl/permissionMode/changed",
                 json!({ "permissionMode": mode }),
             );
         }
+        Ok(())
     }
 
     /// 启动时等登录恢复完再按条件连接：恢复之前还没有登录态。
@@ -1016,5 +1050,34 @@ impl RelayHost for RemoteControl {
         }
         drop(connected_at);
         self.shared.changed();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unattended_shared_defaults_and_persists_permission_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let storages = dir.path();
+        let shared = Shared::new_unattended(
+            Domain::open(storages, DOMAIN, Global::default()).unwrap(),
+            PairingStore::open(storages).unwrap(),
+            storages,
+        )
+        .unwrap();
+        assert_eq!(shared.permission_mode(), Some(PermissionMode::AutoReview));
+        assert!(shared.set_permission_mode(PermissionMode::Full).unwrap());
+        assert!(!shared.set_permission_mode(PermissionMode::Full).unwrap());
+        assert_eq!(shared.permission_mode(), Some(PermissionMode::Full));
+
+        let reopened = Shared::new_unattended(
+            Domain::open(storages, DOMAIN, Global::default()).unwrap(),
+            PairingStore::open(storages).unwrap(),
+            storages,
+        )
+        .unwrap();
+        assert_eq!(reopened.permission_mode(), Some(PermissionMode::Full));
     }
 }

@@ -300,7 +300,7 @@ fn register_remote(ctx: &Context, service: &Arc<RemoteControl>) -> anyhow::Resul
                 // 认不出的模式不理（同 0.12）
                 if let (Some(service), Some(mode)) = (service, PermissionMode::parse(&params.mode))
                 {
-                    service.set_permission_mode(mode);
+                    service.set_permission_mode(mode)?;
                 }
                 Ok(())
             }
@@ -720,7 +720,12 @@ pub fn plugin() -> PluginSpec {
         };
         let storages = ftai_storage::storages_dir(&config.home);
         let domain = Domain::open(&storages, DOMAIN, Global::default())?;
-        let shared = Shared::new(domain, PairingStore::open(&storages)?);
+        let pairing_store = PairingStore::open(&storages)?;
+        let shared = if config.unattended {
+            Shared::new_unattended(domain, pairing_store, &storages)?
+        } else {
+            Shared::new(domain, pairing_store)
+        };
         let account = Arc::downgrade(&account) as Weak<dyn Account>;
         let pairing = pairing_registry(&storages, account.clone(), shared.clone())?;
         let capabilities = ctx

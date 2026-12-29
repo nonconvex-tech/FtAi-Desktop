@@ -285,7 +285,9 @@ impl Desktop for Machine {
     async fn models(&self) -> Result<RemoteModels, RpcError> {
         unreachable!()
     }
-    fn update_permission_mode(&self, _: PermissionMode) {}
+    fn update_permission_mode(&self, _: PermissionMode) -> Result<(), RpcError> {
+        unreachable!()
+    }
     async fn delete_session(&self, _: String) -> Result<(), RpcError> {
         unreachable!()
     }

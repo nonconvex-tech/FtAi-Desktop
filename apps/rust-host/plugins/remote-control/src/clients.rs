@@ -26,7 +26,7 @@ use tokio_util::sync::CancellationToken;
 use crate::e2e::{
     E2E_FEATURE_PAIRING_MISMATCH, E2E_JOIN_PROOF, E2E_MSG, E2E_READY, E2E_REVEAL, E2eErrorCode,
     FrameOpener, FrameSealer, Key, PendingHandshake, decode_key, encode_key, error_frame,
-    finish_handshake, is_e2e_hello, is_notification, notification, start_handshake,
+    finish_handshake, is_e2e_hello, is_notification, notification, start_handshake_with_pairing,
 };
 use crate::envelope::{
     Assembled, ChunkAssembler, ClientBody, ClientEnvelope, Head, JsonRpcMessage, PongStatus,
@@ -666,9 +666,10 @@ impl RemoteClients {
             };
             // hello 的回复告诉手机它受不受信任：在名单里，或这台机器不要求配对
             let mut listed = false;
-            match start_handshake(&identity, &params, |public_key| {
+            let pairing_required = security.pairing_required();
+            match start_handshake_with_pairing(&identity, &params, pairing_required, |public_key| {
                 listed = security.is_trusted(public_key);
-                listed || !security.pairing_required()
+                listed || !pairing_required
             }) {
                 Ok((pending, reply)) => {
                     self.set_phase(key, Phase::AwaitingReveal { pending, listed });

@@ -759,7 +759,9 @@ async fn without_pairing_an_unpaired_phone_is_ready_until_pairing_is_required_ag
     let mut h = harness(Vec::new());
     h.require_pairing(false);
     let mut phone = Phone::new();
-    assert!(phone.handshake(&mut h));
+    assert!(phone.hello(&mut h));
+    assert_eq!(h.last()["params"]["pairingRequired"], json!(false));
+    phone.reveal(&mut h);
     assert_eq!(phone.decrypt(&h.last()), ready());
     assert!(h.pairing.pending_requests().is_empty());
     h.deliver(phone.encrypt(initialize()));
@@ -773,7 +775,9 @@ async fn without_pairing_an_unpaired_phone_is_ready_until_pairing_is_required_ag
     h.require_pairing(true);
     assert_eq!(h.last(), e2e_error("handshakeFailed"));
     assert!(h.closed(opened[0]));
-    assert!(!phone.handshake(&mut h));
+    assert!(!phone.hello(&mut h));
+    assert_eq!(h.last()["params"]["pairingRequired"], json!(true));
+    phone.reveal(&mut h);
     assert_eq!(h.pairing.pending_requests().len(), 1);
 }
 

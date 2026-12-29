@@ -6,7 +6,7 @@
 //! 握手（三条报文，都伪装成 JSON-RPC 通知，中转服务端原样转发、看不到内容）：
 //!
 //! 1. 手机 → 桌面 `e2e/hello`：设备标识、长期公钥 C、对临时公钥 c 与随机数 nc 的承诺 H(c ‖ nc)；
-//! 2. 桌面 → 手机 `e2e/hello`：桌面端长期公钥 D、临时公钥 d、随机数 nd、该设备是否已受信任；
+//! 2. 桌面 → 手机 `e2e/hello`：桌面端长期公钥 D、临时公钥 d、随机数 nd、该设备是否已受信任、本机要不要配对；
 //! 3. 手机 → 桌面 `e2e/reveal`：揭示 c 与 nc，桌面端校验承诺。
 //!
 //! 手机的 hello 可带 `features`（字符串数组）声明它认得的新能力，旧版手机不带。它不进握手哈希：中转删掉它只会让
@@ -432,6 +432,17 @@ pub fn start_handshake(
     params: &Value,
     is_trusted: impl FnOnce(&str) -> bool,
 ) -> Result<(PendingHandshake, JsonRpcMessage), E2eErrorCode> {
+    start_handshake_with_pairing(identity, params, true, is_trusted)
+}
+
+/// 同 [`start_handshake`]，并在 `e2e/hello` 响应中显式携带 `pairingRequired`，让控制端区分
+/// 「对方开启了免配对直连（`--pairing none`）」与「本地丢失历史配对指纹（`pinMissing`）」。
+pub fn start_handshake_with_pairing(
+    identity: &Key,
+    params: &Value,
+    pairing_required: bool,
+    is_trusted: impl FnOnce(&str) -> bool,
+) -> Result<(PendingHandshake, JsonRpcMessage), E2eErrorCode> {
     // 同 JS 的 `version !== 1`：只认数值 1
     if params.get("version").and_then(Value::as_f64) != Some(E2E_VERSION as f64) {
         return Err(E2eErrorCode::UnsupportedVersion);
@@ -465,6 +476,7 @@ pub fn start_handshake(
             "desktopEph": encode_key(&pending.desktop_eph),
             "nonce": encode_key(&pending.desktop_nonce),
             "deviceTrusted": pending.device_trusted,
+            "pairingRequired": pairing_required,
         }),
     );
     Ok((pending, reply))

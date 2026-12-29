@@ -263,8 +263,8 @@ pub trait Desktop: Send + Sync + 'static {
     fn desktop_index(&self) -> impl Future<Output = Result<DesktopIndex, RpcError>> + Send;
     /// 手机端的模型选择项，与桌面模型选择器列的一致；每次调用先按桌面的节流刷新账号清单。
     fn models(&self) -> impl Future<Output = Result<RemoteModels, RpcError>> + Send;
-    /// 手机改了默认权限模式：记下并推给界面。广播给各台手机由集线器做。
-    fn update_permission_mode(&self, mode: PermissionMode);
+    /// 手机改了默认权限模式：记下并推给界面，存不下时报错、不改。广播给各台手机由集线器做。
+    fn update_permission_mode(&self, mode: PermissionMode) -> Result<(), RpcError>;
     fn delete_session(
         &self,
         session_id: String,
@@ -552,7 +552,7 @@ pub(crate) async fn dispatch_rpc<D: Desktop>(
                         "permissionMode must be request, autoReview or full",
                     )
                 })?;
-            desktop.update_permission_mode(mode);
+            desktop.update_permission_mode(mode)?;
             // 广播给所有手机端（含改的那台）
             hub.broadcast(
                 "remoteControl/permissionMode/changed",
