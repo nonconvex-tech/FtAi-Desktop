@@ -140,6 +140,38 @@ describe("remote devices", () => {
     expect(states()[0]!.status).toEqual({ kind: "connecting" });
   });
 
+  test("an unverified identity stops until the user confirms, and trusts exactly the key that was shown", async () => {
+    const stopped = async (code: string, hostKey: string) => {
+      connectStream("d1").reject(new client.RustHostError(`ftai-remote-control/${code}`, "", { hostKey }));
+      await settle();
+      expect(states()[0]!.status).toEqual({ kind: "failed", code, retrying: false });
+      host.requests.length = 0;
+    };
+    await stopped("identity-unverified", "key-1");
+    // 记不下时仍停着，不连
+    const before = host.streams.length;
+    host.failures.set("ftaiRemoteControl.trustHostKey", new Error("disk full"));
+    await expect(remoteDeviceService.verify("d1")).rejects.toThrow("disk full");
+    await settle();
+    expect(host.streams.length).toBe(before);
+    host.requests.length = 0;
+    await remoteDeviceService.verify("d1");
+    await settle();
+    expect(host.requests).toEqual([{ method: "ftaiRemoteControl.trustHostKey", params: { serverId: "d1", hostKey: "key-1" } }]);
+    expect(host.streams.length).toBe(before + 1);
+
+    // 身份变了：只忘掉旧的，新的那把还要再确认一次
+    await stopped("identity-changed", "key-2");
+    await remoteDeviceService.verify("d1");
+    await settle();
+    expect(host.requests).toEqual([{ method: "ftaiRemoteControl.forgetHostKey", params: { serverId: "d1" } }]);
+    expect(states()[0]!.status).toEqual({ kind: "connecting" });
+    // 没停在身份核对上时什么也不做
+    host.requests.length = 0;
+    await remoteDeviceService.verify("d1");
+    expect(host.requests).toEqual([]);
+  });
+
   test("retrying while waiting to pair drops that request and asks for a new code", async () => {
     const first = connectStream("d1");
     first.onItem({ type: "pairing", code: "111111" });

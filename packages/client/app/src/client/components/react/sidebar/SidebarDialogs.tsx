@@ -21,7 +21,7 @@ import { Input } from '../ui/Input'
 import { Notice } from '../ui/Notice'
 import { Spinner } from '../ui/Spinner'
 import { cn } from '@/lib/utils'
-import { deviceHealth, pairingMethod } from '@/lib/remote-device-status'
+import { deviceError, deviceHealth, needsVerification, pairingMethod } from '@/lib/remote-device-status'
 import { DevicePairing, pairingTarget, usePairingHint } from '../remote/DevicePairing'
 import { DeviceProblem, deviceHealthKey } from '../remote/DeviceStatus'
 
@@ -439,6 +439,7 @@ const PAIRING_HEIGHT = { screen: 'min-h-14', command: 'min-h-24', legacyCommand:
 /**
  * 远程设备的配对验证码对话框：何时弹出、关掉后何时再弹由侧栏状态决定（stores/react/sidebar.ts 的 syncPairing）。
  * 框里那台设备连上就自动关；连接中、过期后的自动重连与失败也接着在框里显示，停下的给重试。
+ * 对方的身份没核对上时换成确认框，用户确认了才接着连。
  * 验证码区在各状态下同一最小高度，换状态时对话框不跳动。关闭动画期间沿用最后一台设备。
  */
 function DevicePairingDialog({ app, remote, shell }: { app: ReactApplication; remote: ReactRemoteDevices; shell: ReactShell }) {
@@ -451,6 +452,22 @@ function DevicePairingDialog({ app, remote, shell }: { app: ReactApplication; re
     status = device?.status
   const target = device ? pairingTarget(device, name) : { name, os: '' }
   const pairingHint = usePairingHint(target)
+  // 对方的身份没核对上：说清风险，由用户决定要不要信任它
+  if (device && status?.kind === 'failed' && needsVerification(status)) {
+    const verify = `sidebar.remoteDevices.verify.${deviceError(status.code).key}`
+    return (
+      <Dialog open={!!pairing} onOpenChange={(open) => { if (!open) shell.sidebar.dismissPairing() }}>
+        <ConfirmDialogContent
+          title={t(`${verify}.title`, { device: name })}
+          lines={[t(`${verify}.description`)]}
+          confirmText={t(`${verify}.confirm`)}
+          destructive={status.code === 'identity-changed'}
+          onCancel={shell.sidebar.dismissPairing}
+          onConfirm={() => void shell.sidebar.verifyDevice(device.serverId)}
+        />
+      </Dialog>
+    )
+  }
   return (
     <Dialog open={!!pairing} onOpenChange={(open) => { if (!open) shell.sidebar.dismissPairing() }}>
       <DialogContent>

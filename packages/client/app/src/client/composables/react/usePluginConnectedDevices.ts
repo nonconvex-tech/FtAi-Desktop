@@ -5,7 +5,7 @@ import type { AddableDevice, AddableDevices, ConnectedDevice, ConnectedDevices }
 import { logger } from '@/lib/logger'
 import { isPending } from '@/lib/sidebar-sessions'
 import type { RemoteDevice } from '@/services/remote-devices.service'
-import { deviceErrorKey, deviceIssues } from '@/lib/remote-device-status'
+import { deviceErrorKey, deviceIssues, needsVerification } from '@/lib/remote-device-status'
 import { openDeviceChat } from '@/stores/react/device-chats'
 import { useApplication } from './useApplication'
 import { useCoreMessages } from './useCoreMessages'
@@ -45,7 +45,12 @@ export function usePluginConnectedDevices(): ConnectedDevices {
     () => ({
       add: () => shell.sidebar.openAddDevice(),
       addServer: () => shell.sidebar.openAddServer(),
-      retry: (id: string) => remote?.retry(id),
+      // 身份没核对上的重连多少次都一样，先打开应用的确认框
+      retry(id: string) {
+        const status = remote?.store.getState().devices.find((device) => device.serverId === id)?.status
+        if (status && needsVerification(status)) shell.sidebar.openPairing(id)
+        else remote?.retry(id)
+      },
       // 与侧栏同一个确认框，确认与结果提示都在应用里
       remove: (id: string) => shell.sidebar.removeDevice(id),
       reload: () => remote?.reload(),

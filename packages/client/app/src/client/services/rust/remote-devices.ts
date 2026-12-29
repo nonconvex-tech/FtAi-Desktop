@@ -4,6 +4,8 @@
  *
  * - 用户加过的设备记在本机偏好（{@link DEVICES_KEY}），启动时自动连；断开后按退避重连（已配对的免确认）。哪些失败停下、
  *   等用户操作，由 lib/remote-device-status.ts 的错误码表决定（配对被拒或过期、被对方移除、版本太旧、没登录等）。
+ * - 对方的身份没核对上时（第一次连、或长期公钥变了）停下，用户确认后才连（{@link remoteDeviceService.verify}）：设备编号由中转
+ *   给出，只凭它与对方自己的说法，分不清是不是用户的那台机器。
  * - 偏好读不出来时不当作没加过设备：报「读取失败」、给重试（{@link remoteDeviceService.reload}），读成功之前拒绝改动，
  *   免得新加的一台把原有的设备覆盖掉。改动先写盘、写成功了才改内存（{@link commit}），失败时界面与偏好一致。
  * - 管理端判为这个账号不能用远程控制时（{@link remoteDeviceService.setAvailable}）全部断开、不再列出，加过的设备仍留在偏好里，
@@ -20,7 +22,7 @@ import { persistenceServiceElectron as persistence } from "@/services/impl/persi
 import { RemoteJoinError, type RemoteJoinErrorCode } from "@/services/remote-devices.service";
 import type { RemoteConnectEvent, RemoteDevice, RemoteHostInfo, RemoteJoinEvent, RemoteJoinKey, RemoteJoinStart } from "@/types/host/remote-control";
 import { logger } from "@/lib/logger";
-import { deviceError } from "@/lib/remote-device-status";
+import { deviceError, needsVerification } from "@/lib/remote-device-status";
 import { forgetDevice } from "./placement";
 import { RustHostError, abortReason, pause, rustRequest, rustStream, useRemoteTransport } from "./rust-client";
 
@@ -111,6 +113,8 @@ class Link {
   /** 这一次连接尝试；{@link restart} 中止它，好立刻重来。 */
   private attempt = new AbortController();
   private restarting = false;
+  /** 上一次连接因身份没核对上而停下时，对方出示的长期公钥；{@link verify} 记下的就是这一把。 */
+  private shownKey: string | undefined;
   private readonly pending = new Map<number, Pending>();
   private nextId = 1;
   private readonly stopping = new AbortController();
@@ -164,6 +168,18 @@ class Link {
     else this.wake?.();
   }
 
+  /**
+   * 用户确认了对方的身份，接着连。第一次连的记下它出示的公钥；身份变了的只忘掉旧的，重新走一遍第一次连接的核对：
+   * 用户这时确认的是「设备重装过」，还没核对新的这一把。
+   */
+  async verify(): Promise<void> {
+    if (this.status.kind !== "failed" || !needsVerification(this.status)) return;
+    const { serverId } = this.device;
+    if (this.status.code === "identity-changed") await rustRequest("ftaiRemoteControl.forgetHostKey", { serverId });
+    else await rustRequest("ftaiRemoteControl.trustHostKey", { serverId, hostKey: this.shownKey });
+    this.wake?.();
+  }
+
   /** 停在这个错误码上时重连（条件解除了，例如这台电脑登录了）；别的状态不动。 */
   resume(code: string): void {
     if (this.status.kind === "failed" && this.status.code === code) this.wake?.();
@@ -200,6 +216,7 @@ class Link {
         if (error instanceof RustHostError) {
           code = error.code.startsWith(ERROR_PREFIX) ? error.code.slice(ERROR_PREFIX.length) : error.code;
           detail = error.message;
+          this.shownKey = (error.details as { hostKey?: string } | undefined)?.hostKey;
         }
       }
       const wasReady = this.connection !== undefined;
@@ -540,6 +557,9 @@ export const remoteDeviceService = {
     await rustRequest("ftaiRemoteControl.forgetPeer", { serverId }).catch((error: unknown) => {
       logger.warn("failed to forget what was shared with a removed device", error);
     });
+    await rustRequest("ftaiRemoteControl.forgetHostKey", { serverId }).catch((error: unknown) => {
+      logger.warn("failed to forget the identity of a removed device", error);
+    });
     publish();
   },
 
@@ -558,6 +578,11 @@ export const remoteDeviceService = {
   /** 立即重连（停下的与正在退避的都是）；等配对的重新发起，换新的验证码。 */
   retry(serverId: string): void {
     links.get(serverId)?.retry();
+  },
+
+  /** 用户确认了这台设备的身份，接着连；没停在身份核对上时什么也不做。记不下时抛错，设备仍停着。 */
+  async verify(serverId: string): Promise<void> {
+    await links.get(serverId)?.verify();
   },
 
   /** 停在这个错误码上的设备都重连：它对应的条件解除了（例如这台电脑登录了，`signed-out`）。 */

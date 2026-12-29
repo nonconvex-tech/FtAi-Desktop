@@ -26,6 +26,7 @@ import {
   type SidebarOrganization
 } from '@/lib/sidebar-sessions'
 import { resolveProjectInsertBefore, type PinnedItemKey } from '@/lib/sidebar-order'
+import { needsVerification } from '@/lib/remote-device-status'
 import { isShowing } from '@/lib/shell-place'
 import {
   INITIAL_EXPANSION,
@@ -81,7 +82,7 @@ export function createSidebar(
     error: '',
     tasks: [] as readonly ScheduleCatalogEntry[],
     homeDir: '',
-    /** 配对验证码对话框里的那台远程设备（serverId），没开时为 null；何时开关见 syncPairing。 */
+    /** 配对验证码（或确认身份）对话框里的那台远程设备（serverId），没开时为 null；何时开关见 syncPairing。 */
     pairing: null as string | null,
     /** 组织方式只记在本机；存着认不出的值时按项目。 */
     organization: readOrganization(),
@@ -152,24 +153,24 @@ export function createSidebar(
   //   底部的「等待配对」行（openPairing）可以随时重新打开。
   // - 同时有几台等配对时一次只开一台，关掉一台再弹下一台。
   // - 「添加新的 Linux 服务器」开着、或正看着「设备」页时不弹：页面内会直接内联展示那台设备的 6 位配对码；离开或被设置盖住后还在等配对的照常提示。
+  // - 对方身份没核对上时也用这个框，换成确认的内容；页面内没有内联展示它的地方，所以在哪儿都弹。
   const dismissedPairings = new Set<string>()
+  // 关掉验证码与关掉身份确认分开记：关掉验证码去那台设备上输入的，回来仍要看到确认
+  const dismissal = (d: { serverId: string; status: { kind: string; code?: string } }) => (needsVerification(d.status) ? `verify:${d.serverId}` : d.serverId)
   function syncPairing() {
     if (lifetime.disposed || !app.remoteDevices) return
     const inDevicesPage = isShowing(navigation.store.getState(), { kind: 'feature', id: 'remote-control' })
-    if (store.getState().dialog?.kind === 'addServer' || inDevicesPage) {
-      if (store.getState().pairing !== null) store.setState({ pairing: null })
-      return
-    }
+    const inline = store.getState().dialog?.kind === 'addServer' || inDevicesPage
     const devices = app.remoteDevices.store.getState().devices
-    for (const id of dismissedPairings) {
-      const device = devices.find((d) => d.serverId === id)
-      if (!device || device.status.kind === 'ready') dismissedPairings.delete(id)
+    for (const key of dismissedPairings) {
+      const device = devices.find((d) => key === d.serverId || key === `verify:${d.serverId}`)
+      if (!device || device.status.kind === 'ready') dismissedPairings.delete(key)
     }
     const shown = devices.find((d) => d.serverId === store.getState().pairing)
     const next =
-      shown && shown.status.kind !== 'ready' && !dismissedPairings.has(shown.serverId)
+      shown && (inline ? needsVerification(shown.status) : shown.status.kind !== 'ready') && !dismissedPairings.has(dismissal(shown))
         ? shown
-        : devices.find((d) => d.status.kind === 'pairing' && !dismissedPairings.has(d.serverId))
+        : devices.find((d) => ((d.status.kind === 'pairing' && !inline) || needsVerification(d.status)) && !dismissedPairings.has(dismissal(d)))
     const pairing = next?.serverId ?? null
     if (pairing !== store.getState().pairing) store.setState({ pairing })
   }
@@ -567,8 +568,8 @@ export function createSidebar(
     },
     /** 关掉配对验证码对话框：这台设备不再自动弹，直到它连上或被移除。 */
     dismissPairing() {
-      const id = store.getState().pairing
-      if (id) dismissedPairings.add(id)
+      const id = store.getState().pairing, device = app.remoteDevices?.store.getState().devices.find((d) => d.serverId === id)
+      if (device) dismissedPairings.add(dismissal(device))
       syncPairing()
     },
     /**
@@ -595,8 +596,18 @@ export function createSidebar(
     openPairing(serverId: string) {
       if (lifetime.disposed) return
       dismissedPairings.delete(serverId)
+      dismissedPairings.delete(`verify:${serverId}`)
       store.setState({ pairing: serverId })
       syncPairing()
+    },
+    /** 用户在确认框里信任了这台设备；接着连的进展与失败仍在框里显示。 */
+    async verifyDevice(serverId: string) {
+      try {
+        await app.remoteDevices?.verify(serverId)
+      } catch (error) {
+        logger.warn('[react:sidebar] trusting a remote device failed', { serverId, error })
+        if (active()) app.foundation.notices.showNotice('error', t('sidebar.remoteDevices.verify.failed'))
+      }
     },
     dismissDialog() {
       if (!lifetime.disposed && !store.getState().busy) store.setState({ dialog: null, error: '' })

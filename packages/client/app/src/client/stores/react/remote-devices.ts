@@ -17,6 +17,8 @@ export interface RemoteDevicesServices {
   onJoinEvent(joinId: string, handler: (event: RemoteJoinEvent) => void, signal: AbortSignal): Promise<void>
   remove(serverId: string): Promise<void>
   retry(serverId: string): void
+  /** 用户确认了这台设备的身份，接着连。 */
+  verify(serverId: string): Promise<void>
   /** 停在这个错误码上的设备都重连（它对应的条件解除了）。 */
   resume(code: string): void
   /** 这个账号能不能用远程控制（管理端的远程开关）；不能用时全部断开、不再列出。 */
@@ -77,6 +79,7 @@ export function createRemoteDevices(service: RemoteDevicesServices) {
     remove(serverId: string) { return service.remove(serverId) },
     deleteServer(serverId: string) { return service.deleteServer(serverId) },
     retry(serverId: string) { service.retry(serverId) },
+    verify(serverId: string) { return service.verify(serverId) },
     reload() { if (!lifetime.disposed) service.reload() },
     /** 这台电脑登录了：因为没登录停下的设备重连。 */
     signedIn() { if (!lifetime.disposed) service.resume('signed-out') },
