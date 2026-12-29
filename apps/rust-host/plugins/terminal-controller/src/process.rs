@@ -65,7 +65,7 @@ pub struct SpawnSpec {
     pub cwd: String,
     pub cols: u16,
     pub rows: u16,
-    pub env: Vec<(String, Option<String>)>,
+    pub env: Vec<(String, String)>,
     /// 结束进程时从温和信号到强制结束之间的宽限。
     pub grace: Duration,
 }
@@ -218,10 +218,7 @@ fn spawn_pty(spec: SpawnSpec) -> Result<ProcessHandle, String> {
     command.cwd(&spec.cwd);
     command.env("TERM", "xterm-256color");
     for (name, value) in &spec.env {
-        match value {
-            Some(value) => command.env(name, value),
-            None => command.env_remove(name),
-        }
+        command.env(name, value);
     }
     let mut child = pty.slave.spawn_command(command).map_err(describe)?;
     let tracked = child

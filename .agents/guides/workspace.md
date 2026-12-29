@@ -63,6 +63,7 @@
 |---|---|
 | 文案 | `tests/i18n-messages.test.ts`、`tests/react-plugin-messages.test.ts` |
 | UI 风格 | `tests/ui-style-guard.test.ts` |
+| 主程序不当 Node 用、打包时关的 Node 开关、不用标准库的锁、不让用户自己排查系统、不直接覆写会再读的文件 | `tests/architecture-guard.test.ts` |
 | 内部 SDK 依赖者 | `tests/plugin-sdk-internal.test.ts` |
 | 模型可见文本 | `apps/rust-host/crates/host/tests/model_visible.rs`，按[专门步骤](model-visible.md)手动执行 |
 | 生成文件与开放清单 | 各 crate 的 `typescript.rs`、`controller_methods.rs` |

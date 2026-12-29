@@ -477,18 +477,11 @@ impl TerminalController {
                     )
                 })?,
         };
-        let mut env: Vec<(String, Option<String>)> = self
-            .config
-            .env
-            .iter()
-            .map(|(name, value)| (name.clone(), Some(value.clone())))
-            .collect();
+        let mut env: Vec<(String, String)> = self.config.env.clone().into_iter().collect();
         // 会话 id 交给 shell：`FTAI_SESSION_ID`，另给 0.12 的旧名 `DSH_SESSION_ID`（用户在终端里的脚本可能在用，等更新说明
-        // 提示改用新名后的版本再删）；宿主自己的 ELECTRON_RUN_AS_NODE 不交出去：
-        // 用户在终端里起的 Electron 应用（包括 `pnpm dev` 起的开发版）继承它会退化成 Node
-        env.push(("FTAI_SESSION_ID".into(), Some(session_id.to_owned())));
-        env.push(("DSH_SESSION_ID".into(), Some(session_id.to_owned())));
-        env.push(("ELECTRON_RUN_AS_NODE".into(), None));
+        // 提示改用新名后的版本再删）
+        env.push(("FTAI_SESSION_ID".into(), session_id.to_owned()));
+        env.push(("DSH_SESSION_ID".into(), session_id.to_owned()));
         let mut argv = vec![shell.path.clone()];
         argv.extend(shell.args.iter().cloned());
         let handle = self

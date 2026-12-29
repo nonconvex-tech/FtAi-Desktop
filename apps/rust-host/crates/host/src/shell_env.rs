@@ -274,7 +274,7 @@ mod tests {
                 ("PWD", "/Users/u"),
                 ("SHLVL", "2"),
                 ("FTAI_DEV_FILE_CREDENTIALS", "1"),
-                ("ELECTRON_RUN_AS_NODE", "1"),
+                ("ELECTRON_ENABLE_LOGGING", "1"),
                 ("DSH_AGENTS_HOME", "/x"),
                 ("ZSH_TMUX_AUTOSTART", "false"),
             ]

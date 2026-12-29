@@ -96,8 +96,8 @@ pub async fn ready(previous: Option<u32>) -> anyhow::Result<Launched> {
     Err(Unreached::NotReady.into())
 }
 
-/// 打开应用，窗口到前面。已经开着的只会切到前面。应用沿用这里的环境（数据目录等要与这条命令看的是同一处），去掉会让它以 Node
-/// 方式运行、或改变它启动参数的变量：编辑器的终端里可能带着。
+/// 打开应用，窗口到前面。已经开着的只会切到前面。应用沿用这里的环境（数据目录等要与这条命令看的是同一处），去掉编辑器的终端里
+/// 可能带着的 Node 变量：应用自己不认它们，但会传给它起的命令。
 fn open(app: &Path) -> Result<(), Unreached> {
     let app = app.canonicalize().unwrap_or_else(|_| app.to_owned());
     let failed = |error: std::io::Error| Unreached::Open(error.to_string());
