@@ -215,7 +215,7 @@ pub enum DeviceEnrollmentStatus {
     Expired,
 }
 
-/// 导入旧登录令牌的结论（同 0.12）。
+/// 导入旧登录令牌的结论（同 0.12）。`Exists` 是新版里登录着，或登录过。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum LegacyTokenImport {

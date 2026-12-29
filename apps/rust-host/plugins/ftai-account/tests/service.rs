@@ -13,7 +13,9 @@ use ftai_framework::{App, PluginStatus};
 use ftai_llm::routes::{LLM, ModelRoutes};
 use ftai_plugin_credentials_keyring::file::{Config as FileConfig, FileProvider};
 use ftai_plugin_credentials_keyring::{CREDENTIALS, CredentialProvider, CredentialRef};
-use ftai_plugin_ftai_account::types::{DeviceEnrollment, DeviceEnrollmentStatus, SignInPhase};
+use ftai_plugin_ftai_account::types::{
+    DeviceEnrollment, DeviceEnrollmentStatus, LegacyTokenImport, SignInPhase,
+};
 use ftai_plugin_ftai_account::{
     FTAI_ACCOUNT, FtaiAccount, FtaiUserChange, SubjectChanged, UserChanged, UserChanging,
 };
@@ -441,6 +443,74 @@ mod owner {
         let account = fixture.start().await;
         assert_eq!(account.current_user_id(), None);
         assert_eq!(fixture.token().await, None);
+    }
+
+    /// 旧版的登录令牌只用来省去第一次登录：这个数据目录上登录过就不再导入，退出登录、令牌失效、重启之后都一样。
+    #[tokio::test]
+    async fn a_legacy_token_never_replaces_an_earlier_sign_in() {
+        let fixture = Fixture::new().await;
+        fixture.users.lock().push(("current", "u1", false));
+        fixture.users.lock().push(("legacy", "u0", false));
+        fixture
+            .credentials
+            .set(&reference("FTAI_USER_TOKEN"), "current")
+            .await
+            .unwrap();
+        let account = fixture.start().await;
+        assert_eq!(account.current_user_id().as_deref(), Some("u1"));
+        account.sign_out().await.unwrap();
+        assert_eq!(
+            account.import_legacy_token("legacy").await.unwrap(),
+            LegacyTokenImport::Exists
+        );
+
+        let fixture = fixture.restarted();
+        let account = fixture.start().await;
+        assert_eq!(
+            account.import_legacy_token("legacy").await.unwrap(),
+            LegacyTokenImport::Exists
+        );
+        assert_eq!(account.current_user_id(), None);
+        assert_eq!(fixture.token().await, None);
+    }
+
+    #[tokio::test]
+    async fn a_legacy_token_signs_in_once_and_not_again_after_signing_out() {
+        let fixture = Fixture::new().await;
+        fixture.users.lock().push(("legacy", "u0", false));
+        let account = fixture.start().await;
+        assert_eq!(
+            account.import_legacy_token("unknown").await.unwrap(),
+            LegacyTokenImport::Rejected
+        );
+        assert_eq!(
+            account.import_legacy_token("legacy").await.unwrap(),
+            LegacyTokenImport::Imported
+        );
+        assert_eq!(account.current_user_id().as_deref(), Some("u0"));
+        account.sign_out().await.unwrap();
+        assert_eq!(
+            account.import_legacy_token("legacy").await.unwrap(),
+            LegacyTokenImport::Exists
+        );
+    }
+
+    /// 保存的令牌被服务端否定也算登录过。
+    #[tokio::test]
+    async fn an_expired_sign_in_still_counts_as_an_earlier_one() {
+        let fixture = Fixture::new().await;
+        fixture.users.lock().push(("legacy", "u0", false));
+        fixture
+            .credentials
+            .set(&reference("FTAI_USER_TOKEN"), "stale")
+            .await
+            .unwrap();
+        let account = fixture.start().await;
+        assert_eq!(fixture.token().await, None);
+        assert_eq!(
+            account.import_legacy_token("legacy").await.unwrap(),
+            LegacyTokenImport::Exists
+        );
     }
 
     #[tokio::test]

@@ -1,7 +1,7 @@
 //! 导入执行器（同 0.12 的 `runImport`）：按类别的先后逐项导入，结果记进台账。
 //!
 //! - 已完成（done）的项不再执行，除非单元显式要求补跑旧导入器版本的完成记录。按规则不导入（skipped）与失败（failed）的
-//!   每一轮都重新判断：规则判断很快，失败也可能只是暂时的（文件被占用）。重复运行因此不重做已完成的项，又能捡起用户回退
+//!   每一轮都重新判断，除非单元说明了某个跳过的原因就是结论（[`ImportUnit::with_final_skip`]）：规则判断很快，失败也可能只是暂时的（文件被占用）。重复运行因此不重做已完成的项，又能捡起用户回退
 //!   旧版期间新增的数据。
 //! - 单元执行完才记台账。进程可能恰好在两者之间退出，重跑时同一单元会再执行一次，所以单元必须可重入：新目标的标识由旧数据
 //!   确定性地算出，执行前先看目标是否已经存在，存在就核对或续写，不重复建。
@@ -68,6 +68,8 @@ pub struct ImportUnit {
     pub key: String,
     /// 低于此导入器版本的完成记录需补跑；只用于修复旧版本误记完成的单元，其他完成项仍跳过。
     pub minimum_importer_version: u64,
+    /// 上次因为这个原因跳过的不再判断：新版里已经有了用户自己的，之后用户删掉它，旧的也不能补回来。
+    pub final_skip: Option<&'static str>,
     /// 报告里给人看的名字（会话标题、项目名等）；键本身就能看懂的不给。不记进台账，每一轮从旧数据重新取。
     pub label: Option<String>,
     /// 执行导入。预期的失败返回 [`ImportError`]；必须可重入（见文件头）。中止时尽快停下。
@@ -83,6 +85,7 @@ impl ImportUnit {
         ImportUnit {
             key: key.into(),
             minimum_importer_version: 0,
+            final_skip: None,
             label: None,
             run: Box::new(move |signal| Box::pin(run(signal))),
         }
@@ -96,6 +99,22 @@ impl ImportUnit {
     pub fn with_minimum_importer_version(mut self, version: u64) -> ImportUnit {
         self.minimum_importer_version = version;
         self
+    }
+
+    pub fn with_final_skip(mut self, reason: &'static str) -> ImportUnit {
+        self.final_skip = Some(reason);
+        self
+    }
+
+    /// 以前的结果就是结论，不必再执行。
+    fn settled_by(&self, previous: &UnitRecord) -> bool {
+        match previous.status {
+            UnitStatus::Done => previous.importer >= self.minimum_importer_version,
+            UnitStatus::Skipped => {
+                self.final_skip.is_some() && previous.reason.as_deref() == self.final_skip
+            }
+            UnitStatus::Failed => false,
+        }
     }
 }
 
@@ -150,7 +169,7 @@ pub struct RunOptions<'a> {
     pub on_progress: &'a mut (dyn FnMut(ImportStatus) + Send),
     /// 失败的一项（`key` 为 None 时是整类读不了），供记日志。
     pub on_failure: &'a mut (dyn FnMut(&str, Option<&str>, &ImportFailure) + Send),
-    /// 每一项这一轮的结果，以前几轮已完成、这一轮没再执行的给台账里的记录；供导入报告。
+    /// 每一项这一轮的结果，以前几轮已有结论、这一轮没再执行的给台账里的记录；供导入报告。
     pub on_result: &'a mut (dyn FnMut(&str, &str, Option<&str>, &UnitRecord) + Send),
     pub now: &'a (dyn Fn() -> u64 + Send + Sync),
 }
@@ -210,20 +229,19 @@ pub async fn run_import(
             if signal.is_cancelled() {
                 return Ok(snapshot(ImportState::Stopped, &progress));
             }
-            let ImportUnit {
-                key,
-                minimum_importer_version,
-                label,
-                run,
-            } = unit;
-            if let Some(previous) = ledger.unit(&step.kind, &key)?
-                && previous.status == UnitStatus::Done
-                && previous.importer >= minimum_importer_version
+            if let Some(previous) = ledger.unit(&step.kind, &unit.key)?
+                && unit.settled_by(&previous)
             {
-                progress[current].done += 1;
-                on_result(&step.kind, &key, label.as_deref(), &previous);
+                match previous.status {
+                    UnitStatus::Done => progress[current].done += 1,
+                    _ => progress[current].skipped += 1,
+                }
+                on_result(&step.kind, &unit.key, unit.label.as_deref(), &previous);
                 continue;
             }
+            let ImportUnit {
+                key, label, run, ..
+            } = unit;
             let outcome = run(signal.clone()).await;
             // 记完成之前的 id 对应与记录写不进去（如同一个旧 id 算出了不同的新 id）时，这一项记为失败（同 0.12）
             let settled = match outcome {

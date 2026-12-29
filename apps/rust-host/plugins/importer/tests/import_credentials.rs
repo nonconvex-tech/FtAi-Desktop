@@ -6,11 +6,12 @@ mod common;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use common::targets::{FakeHost, MemoryDataSources, legacy_home, run_fresh};
+use common::targets::{FakeHost, MemoryDataSources, legacy_home, run_fresh, run_round};
 use ftai_plugin_ftai_account::types::LegacyTokenImport;
 use ftai_plugin_importer::import_credentials::{
     CredentialTarget, McpOAuthTarget, credential_step, mcp_oauth_step,
 };
+use ftai_plugin_importer::ledger::Ledger;
 use ftai_plugin_importer::legacy::credential_files::{LegacyMcpToken, usable_mcp_token};
 use ftai_plugin_importer::legacy_files::LegacyFiles;
 use ftai_plugin_importer::runner::{ImportUnit, UnitOutcome};
@@ -105,6 +106,32 @@ async fn the_legacy_token_is_verified_by_the_account_unless_already_signed_in() 
         json!(["login-token", { "status": "skipped", "reason": "signed-in" }])
     );
     assert_eq!(host.desktop.reads.load(Ordering::SeqCst), reads);
+}
+
+/// 新版里登录着时跳过的旧令牌就此了结：退出登录、重启之后不会又把旧账号登回来。没有登录过的照旧每次重新判断。
+#[tokio::test]
+async fn a_token_skipped_while_signed_in_stays_out_after_signing_out() {
+    let root = tempfile::tempdir().unwrap();
+    let legacy = legacy(root.path(), None, &[], None);
+    let host = FakeHost::default();
+    let steps = [credential_step(legacy, target(&host, None))];
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = Arc::new(Ledger::open(dir.path()).unwrap());
+
+    assert_eq!(
+        run_round(&steps, &ledger).await.outcomes()[0],
+        json!(["login-token", { "status": "skipped", "reason": "legacy-token-missing" }])
+    );
+    *host.desktop.token.lock() = Some("legacy-token".into());
+    *host.account.user_id.lock() = Some("u1".into());
+    let signed_in = json!(["login-token", { "status": "skipped", "reason": "signed-in" }]);
+    assert_eq!(run_round(&steps, &ledger).await.outcomes()[0], signed_in);
+
+    *host.account.user_id.lock() = None;
+    let round = run_round(&steps, &ledger).await;
+    assert_eq!(round.outcomes()[0], signed_in);
+    assert_eq!(round.status.steps[0].skipped, 1);
+    assert!(host.account.tokens.lock().is_empty());
 }
 
 #[tokio::test]
