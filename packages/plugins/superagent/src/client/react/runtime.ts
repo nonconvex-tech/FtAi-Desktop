@@ -3,7 +3,7 @@
  * 页面与设置据此显示读取中的样子。快照只在变化时换新引用，供 useSyncExternalStore 订阅。
  */
 import type { MessageFeedOffer } from '@ftai/plugin-sdk-internal/app'
-import type { DefaultModels, FeedChoice, FeedView, GitHostView, LeftoverBranch, Localized, Mode, Settings, SettingsView, SetupView, Snapshot, SourceKind, TicketAction, TicketView } from '../../types.ts'
+import type { DefaultModels, FeedChoice, FeedView, GitHostView, LeftoverBranch, Localized, Mode, Settings, SettingsView, SetupView, Snapshot, SnapshotUpdate, SourceKind, TicketAction, TicketView } from '../../types.ts'
 
 export interface HostPort {
   settingsView(): Promise<SettingsView>
@@ -166,9 +166,20 @@ export function sourcePlace(origin: NonNullable<TicketView['origin']>, name: str
 /** 收进「已处理」的：助理说解决了、不用处理，或用户说不用管了。 */
 export const isHandled = (ticket: Pick<TicketView, 'status'>): boolean => ticket.status === 'done' || ticket.status === 'dropped' || ticket.status === 'dismissed'
 
-/** 移除项目 `path` 会不会连带删掉事项。状态还没推来，或「已处理」的没带全时查不准，按会算：宁可多提醒一句。 */
+/** 把推来的变化并进手里的清单，得到完整的状态。清单不保证顺序，列出时按 {@link byDay} 排。 */
+export function applyChanges(): (update: SnapshotUpdate) => Snapshot {
+  let tickets = new Map<string, TicketView>()
+  return ({ removed, ...state }) => {
+    if (!removed) tickets = new Map()
+    for (const ticket of state.tickets) tickets.set(ticket.id, ticket)
+    for (const id of removed ?? []) tickets.delete(id)
+    return { ...state, tickets: [...tickets.values()] }
+  }
+}
+
+/** 移除项目 `path` 会不会连带删掉事项。状态还没推来时查不准，按会算：宁可多提醒一句。 */
 export const projectHasTickets = (snapshot: Snapshot | null, path: string): boolean =>
-  !snapshot || snapshot.handled > snapshot.tickets.filter(isHandled).length || snapshot.tickets.some(ticket => ticket.repo === path)
+  !snapshot || snapshot.tickets.some(ticket => ticket.repo === path)
 
 /** 「活动」默认列多久以内有互动的（产品约束，同宿主一半的 ACTIVE_MS）；更早的用搜索找。 */
 const ACTIVE_MS = 7 * 86_400_000
@@ -191,6 +202,17 @@ export function byDay(tickets: readonly TicketView[]): DayGroup[] {
     else groups.push({ day, tickets: [ticket] })
   }
   return groups
+}
+
+/** 前 `count` 件，仍按日期分组。 */
+export function firstOf(groups: readonly DayGroup[], count: number): DayGroup[] {
+  const shown: DayGroup[] = []
+  for (const { day, tickets } of groups) {
+    if (count <= 0) break
+    shown.push({ day, tickets: tickets.slice(0, count) })
+    count -= tickets.length
+  }
+  return shown
 }
 
 /** 「活动」的两部分：正在处理与等用户决定的（默认最近 7 天，正在处理的不论多久），与「已处理」。搜索时都不限时间。 */

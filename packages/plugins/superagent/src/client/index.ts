@@ -14,12 +14,12 @@ import zhMeta from '../../locale/zh-CN.json'
 import enMeta from '../../locale/en.json'
 import { preferences } from '@ftai/plugin-sdk/app'
 import { PANEL_WIDTH_KEY } from './react/Panel.tsx'
-import { createRuntime, projectHasTickets, RemoteFailure } from './react/runtime.ts'
+import { applyChanges, createRuntime, projectHasTickets, RemoteFailure } from './react/runtime.ts'
 import { createSettings, FEATURE_ID } from './react/Settings.tsx'
 import { createPanelToggle, createTicketBlock, createView } from './react/View.tsx'
 import { createChatHeader, createSessionMark } from './react/Sessions.tsx'
 import { createTokenDialog } from './react/TokenDialog.tsx'
-import type { Snapshot } from '../types.ts'
+import type { SnapshotUpdate } from '../types.ts'
 
 async function unwrap<T>(pending: Promise<RemoteResult<T>>): Promise<T> {
   const result = await pending
@@ -108,12 +108,13 @@ export function apply(ctx: Context) {
       lookback: go => unwrap(host.lookback(go)),
       feedChoices: (feed, key) => unwrap(host.feedChoices(feed, key)),
       watch(update, failed) {
-        const stream = (scope.get('remote') as unknown as ClientRemote).$stream<Snapshot>({ name: 'superagent-state', open: signal => host.watch(signal), ended: () => new Error('superagent state stream ended') })
+        const stream = (scope.get('remote') as unknown as ClientRemote).$stream<SnapshotUpdate>({ name: 'superagent-state', open: signal => host.watch(signal), ended: () => new Error('superagent state stream ended') })
+        const whole = applyChanges()
         let disposed = false
         void (async () => {
           for await (const frame of stream) {
             if (disposed) return
-            update(frame.value)
+            update(whole(frame.value))
             if (!disposed) frame.accept()
           }
         })().catch(() => { if (!disposed) failed() })

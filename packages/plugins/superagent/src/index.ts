@@ -31,10 +31,10 @@ import { basename, dirname, join } from 'node:path'
 import { repoRemote } from './repos.ts'
 import { validateSettings, withAdded } from './settings.ts'
 import { DOMAIN, patchState, state, type Store } from './store.ts'
-import { snapshot } from './snapshot.ts'
+import { changesOnly, snapshot } from './snapshot.ts'
 import { answerLookback, holdClosed, switched } from './lookback.ts'
 import { deskTools, memoryTools } from './tools.ts'
-import { UI_LOCALES, type DefaultModels, type FeedChoice, type FeedView, type Localized, type Mode, type GitHostView, type ModelChoice, type ModelOption, type RepoCandidate, type Settings, type SettingsView, type LeftoverBranch, type Snapshot, type TicketAction, type Trigger, type UiLocale } from './types.ts'
+import { UI_LOCALES, type DefaultModels, type FeedChoice, type FeedView, type Localized, type Mode, type GitHostView, type ModelChoice, type ModelOption, type RepoCandidate, type Settings, type SettingsView, type LeftoverBranch, type SnapshotUpdate, type TicketAction, type Trigger, type UiLocale } from './types.ts'
 import { CATCH_UP_MS, isFeedOn, isRunning } from './feed-on.ts'
 
 export type * from './types.ts'
@@ -755,9 +755,10 @@ export class Superagent extends TypertRemoteService {
    * @param signal - 流的生命周期。
    */
   @Remote({ mode: 'stream' })
-  async *watch(signal: AbortSignal): AsyncIterable<Snapshot> {
+  async *watch(signal: AbortSignal): AsyncIterable<SnapshotUpdate> {
     const store = await this.store
     const chat = await this.chat, executor = await this.executor
+    const changes = changesOnly()
     let dirty = true
     let wake: (() => void) | undefined
     const changed = (): void => { dirty = true; wake?.() }
@@ -767,7 +768,7 @@ export class Superagent extends TypertRemoteService {
       while (!signal.aborted) {
         if (dirty) {
           dirty = false
-          yield snapshot(store, this.git.views, this.feedList(store), chat.view(), id => executor.step(id), this.tokens.requests())
+          yield changes(snapshot(store, this.git.views, this.feedList(store), chat.view(), id => executor.step(id), this.tokens.requests()))
           continue
         }
         await new Promise<void>((resolve) => { wake = resolve })

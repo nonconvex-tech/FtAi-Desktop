@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import { activity, createRuntime, gitStatus, panelDrag, panelShown, projectHasTickets, RETRY_DELAYS, sourceLabel, sourcePlace, splitFeeds, withOffers, type HostPort } from '../src/client/react/runtime.ts'
+import { activity, createRuntime, firstOf, gitStatus, panelDrag, panelShown, projectHasTickets, RETRY_DELAYS, sourceLabel, sourcePlace, splitFeeds, withOffers, type HostPort } from '../src/client/react/runtime.ts'
 import type { Snapshot, TicketView } from '../src/types.ts'
 
 const view = (id: string, status: TicketView['status']) => ({ id, status }) as TicketView
-const snapshot = (tickets: TicketView[]): Snapshot => ({ tickets, handled: 0, chat: { sessionId: 'main', used: true, damaged: null, options: null, memory: '' }, setup: { repos: [], hosts: [], platforms: {}, reposPending: false, feeds: [], settings: { mode: 'observe', repos: [], feeds: {}, feedOptions: {}, evalModel: null, execModel: null }, mode: 'observe', running: true, lookback: null, review: null } })
+const snapshot = (tickets: TicketView[]): Snapshot => ({ tickets, chat: { sessionId: 'main', used: true, damaged: null, options: null, memory: '' }, setup: { repos: [], hosts: [], platforms: {}, reposPending: false, feeds: [], settings: { mode: 'observe', repos: [], feeds: {}, feedOptions: {}, evalModel: null, execModel: null }, mode: 'observe', running: true, lookback: null, review: null } })
 
 describe('界面运行时', () => {
   it('状态流失败先自动重试，都失败了才给手动重试；旧订阅不再覆盖新状态', () => {
@@ -27,11 +27,18 @@ describe('界面运行时', () => {
     expect(runtime.getSnapshot().retryWatch).toBeNull()
   })
 
+  it('分批列出：取前几件，跨日期时仍按日期分组', () => {
+    const group = (day: number, ...ids: string[]) => ({ day, tickets: ids.map(id => view(id, 'done')) })
+    const groups = [group(2, 'a', 'b'), group(1, 'c', 'd')]
+    expect(firstOf(groups, 2)).toEqual([group(2, 'a', 'b')])
+    expect(firstOf(groups, 3)).toEqual([group(2, 'a', 'b'), group(1, 'c')])
+    expect(firstOf(groups, 50)).toEqual(groups)
+  })
+
   it('移除项目：有它的事项或查不准时提醒，确定没有时不提醒', () => {
     const inRepo = snapshot([{ ...view('a', 'done'), repo: '/a' }])
-    expect(projectHasTickets({ ...inRepo, handled: 1 }, '/a')).toBe(true)
-    expect(projectHasTickets({ ...inRepo, handled: 1 }, '/b')).toBe(false)
-    expect(projectHasTickets({ ...inRepo, handled: 2 }, '/b')).toBe(true)
+    expect(projectHasTickets(inRepo, '/a')).toBe(true)
+    expect(projectHasTickets(inRepo, '/b')).toBe(false)
     expect(projectHasTickets(null, '/b')).toBe(true)
   })
 

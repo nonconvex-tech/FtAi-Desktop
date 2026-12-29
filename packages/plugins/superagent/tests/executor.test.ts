@@ -6,7 +6,8 @@ import { RESUME_INPUT } from '../src/prompts.ts'
 import { currentStep, interruptedOnStart, migrated, stoppedByUser } from '../src/executor.ts'
 import type { Ticket, Trigger } from '../src/types.ts'
 import { memoryStore } from './memory-store.ts'
-import { snapshot } from '../src/snapshot.ts'
+import { applyChanges } from '../src/client/react/runtime.ts'
+import { changesOnly, snapshot } from '../src/snapshot.ts'
 
 const trigger = (id: string, extra: Partial<Trigger> = {}): Trigger => ({
   id, source: 'git', thread: 'git:h:p#1', at: 1, author: '李四', title: 'p #1', text: '登录报错', url: null, kind: 'assigned', priority: 'high', threadIsTask: true,
@@ -98,7 +99,29 @@ describe('读取范围的关口', () => {
   })
 })
 
-describe('页面状态里的工单起因', () => {
+describe('页面状态里的工单', () => {
+  it('第一次推全部，之后只推新增、改动与删除的，界面拼回来的始终是全部；重开的流从全部开始', async () => {
+    const store = memoryStore(), whole = applyChanges()
+    let changes = changesOnly()
+    await seed(store, [...Array.from({ length: 300 }, (_, i) => ticket(`d${i}`, { status: 'done' })), ticket('open')], [])
+    const push = () => {
+      const full = snapshot(store, [], [], {} as never, () => null), update = JSON.parse(JSON.stringify(changes(full))) as ReturnType<typeof changes>
+      const byId = (a: { id: string }, b: { id: string }) => a.id.localeCompare(b.id)
+      expect([...whole(update).tickets].sort(byId)).toEqual(JSON.parse(JSON.stringify([...full.tickets].sort(byId))))
+      return [update.tickets.length > 5 ? update.tickets.length : update.tickets.map(item => item.id), update.removed]
+    }
+    expect(push()).toEqual([301, undefined])
+    expect(push()).toEqual([[], []])
+    await store.table('tickets').update('open', item => ({ ...item, status: 'running' }))
+    await store.table('tickets').put('new', ticket('new'))
+    await store.table('tickets').delete('d299')
+    await store.table('tickets').update('d298', item => ({ ...item, deleted: true }))
+    expect(push()).toEqual([['open', 'new'], ['d299', 'd298']].map(ids => expect.arrayContaining(ids)))
+    changes = changesOnly()
+    await store.table('tickets').delete('d0')
+    expect(push()).toEqual([299, undefined])
+  })
+
   it('只带起因那一条的来源、作者、标题、时间、链接、类型与正文，GitLab 带上 Issue / MR 的引用', async () => {
     const store = memoryStore()
     await seed(store, [ticket('t1', { triggerIds: ['a'], inbox: [] })], [trigger('a', { ticketIds: ['t1'], at: 1 }), trigger('b', { ticketIds: ['t1'], at: 2 })])

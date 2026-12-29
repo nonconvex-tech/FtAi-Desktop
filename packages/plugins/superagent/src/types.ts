@@ -286,12 +286,15 @@ export interface LeftoverBranch {
 }
 export interface Snapshot {
   tickets: TicketView[]
-  /** 「已处理」一共多少件。 */
-  handled: number
   /** 等用户填的来源令牌，在发起的对话里弹框；没有时不带。 */
   tokenRequests?: TokenRequest[]
   setup: SetupView
   chat: ChatView
+}
+/** 推给界面的一条状态，界面拼回完整的 {@link Snapshot}。带 `removed` 时 `tickets` 只有新增与改动的，不带时是全部。 */
+export interface SnapshotUpdate extends Snapshot {
+  /** 上一次之后没了的工单。 */
+  removed?: string[]
 }
 
 /**

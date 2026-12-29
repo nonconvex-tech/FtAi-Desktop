@@ -2,7 +2,7 @@
  * 右侧面板：平时是「活动」（正在处理的与等用户决定的事项，底部折着「已处理」）与「自定义」（模式、来源与说明）两个标签；
  * 打开一个事项时换成它的进度、来源与项目。
  */
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import type { MessageScope } from '@ftai/plugin-sdk/features'
 import { Button, ChatSummaryRow, ChatSummarySection, ColResizeHandle, EmptyState, Notice, openExternal, preferences, SearchInput, SegmentedControl, Spinner, StatusDot, Textarea, Tooltip, TooltipContent, TooltipTrigger, useColResize, useFeatureActions, useMessages, useShellNotice } from '@ftai/plugin-sdk/app'
 import { SidebarRow, SidebarSectionButton, useMessageFeedOffers } from '@ftai/plugin-sdk-internal/app'
@@ -11,7 +11,7 @@ import type { SetupView, TicketView } from '../../types.ts'
 import { IconButton } from './IconButton.tsx'
 import { ModeSwitch } from './ModeSwitch.tsx'
 import { FEATURE_ID, sourceIcon, SourcesGroup, useSettingsEditor } from './Settings.tsx'
-import { activity, CHAT_RESERVE, PANEL_MIN, panelDrag, RemoteFailure, sourceLabel, sourcePlace, type Bindings, type DayGroup, type HostPort, type Runtime, type Tab, yearOf } from './runtime.ts'
+import { activity, CHAT_RESERVE, firstOf, PANEL_MIN, panelDrag, RemoteFailure, sourceLabel, sourcePlace, type Bindings, type DayGroup, type HostPort, type Runtime, type Tab, yearOf } from './runtime.ts'
 
 const TABS: readonly Tab[] = ['activity', 'custom']
 /** 说明的长度上限，同宿主一半的 MEMORY_MAX。 */
@@ -53,25 +53,50 @@ function Days({ groups, runtime, m }: { groups: DayGroup[]; runtime: Runtime; m:
   </section>)}</>
 }
 
+/** 列表一次画多少件（产品约束）。 */
+const PAGE = 50
+
+const total = (groups: readonly DayGroup[]): number => groups.reduce((sum, group) => sum + group.tickets.length, 0)
+
+/** 分批画的事项：先画最近的 {@link PAGE} 件，滑到底部附近接着画下一批。一次画几千行要等大半秒。 */
+function Paged({ groups, runtime, m, scroller }: { groups: DayGroup[]; runtime: Runtime; m: Scope; scroller: RefObject<HTMLElement | null> }) {
+  const [count, setCount] = useState(PAGE)
+  const end = useRef<HTMLDivElement>(null)
+  const more = total(groups) > count
+  // 每画一批重新观察一次：还没铺满时底部一直可见，不会再触发
+  useEffect(() => {
+    if (!more || !end.current) return
+    const observer = new IntersectionObserver(entries => { if (entries.some(entry => entry.isIntersecting)) setCount(count + PAGE) }, { root: scroller.current, rootMargin: '240px 0px' })
+    observer.observe(end.current)
+    return () => observer.disconnect()
+  }, [more, count, scroller])
+  return <>
+    <Days groups={firstOf(groups, count)} runtime={runtime} m={m} />
+    {more && <div ref={end} aria-hidden="true" className="h-px" />}
+  </>
+}
+
 /** 「活动」：按最后一次互动的日期排；「已处理」收在底部，点开后在原位按日期列出，搜索时直接展开。 */
-function Activity({ state, search, runtime, messages }: { state: Bindings; search: string; runtime: Runtime; messages: MessageScope }) {
+function Activity({ state, search, runtime, messages, scroller }: { state: Bindings; search: string; runtime: Runtime; messages: MessageScope; scroller: RefObject<HTMLElement | null> }) {
   const m = useMessages(messages)
   const { t, n } = m
   const [unfolded, setUnfolded] = useState(false)
+  // 换了搜索词从头看起
+  useEffect(() => { scroller.current?.scrollTo(0, 0) }, [search, scroller])
   const { snapshot } = state
   if (!snapshot) return null
   const searching = !!search.trim()
   const { open, handled } = activity(snapshot.tickets, search, Date.now())
   if (searching && !open.length && !handled.length) return <EmptyState title={t('search.empty')} />
-  const expanded = searching || unfolded
+  const expanded = searching || unfolded, count = total(handled)
   return <>
-    {open.length > 0 ? <Days groups={open} runtime={runtime} m={m} /> : !searching && <p className="py-8 text-center text-sm text-muted-foreground">{t('panel.empty')}</p>}
+    {open.length > 0 ? <Paged key={search} groups={open} runtime={runtime} m={m} scroller={scroller} /> : !searching && <p className="py-8 text-center text-sm text-muted-foreground">{t('panel.empty')}</p>}
     {handled.length > 0 && <div className="pt-4">
       {!searching && <SidebarSectionButton aria-expanded={expanded} onClick={() => setUnfolded(!unfolded)}>
-        <span className="text-xs font-normal">{t('panel.handled', { count: n(snapshot.handled) }, snapshot.handled)}</span>
+        <span className="text-xs font-normal">{t('panel.handled', { count: n(count) }, count)}</span>
         <IconChevronRight className={`size-3.5 shrink-0 ${expanded ? 'rotate-90' : ''}`} aria-hidden="true" />
       </SidebarSectionButton>}
-      {expanded && <Days groups={handled} runtime={runtime} m={m} />}
+      {expanded && <Paged key={search} groups={handled} runtime={runtime} m={m} scroller={scroller} />}
     </div>}
   </>
 }
@@ -167,7 +192,7 @@ export function Panel({ runtime, state, host, ticket, messages }: { runtime: Run
   const actions = useFeatureActions(FEATURE_ID)
   // null 是没在搜索
   const [search, setSearch] = useState<string | null>(null)
-  const aside = useRef<HTMLElement>(null)
+  const aside = useRef<HTMLElement>(null), scroller = useRef<HTMLDivElement>(null)
   // 拖动中的样子只重画面板，松手才写进页面状态。拖到收起时也不卸下面板：手柄还接着指针，拖回来能重新展开
   const dragged = useRef<ReturnType<typeof panelDrag> | null>(null)
   const [drag, setDrag] = useState<ReturnType<typeof panelDrag> | null>(null)
@@ -213,9 +238,9 @@ export function Panel({ runtime, state, host, ticket, messages }: { runtime: Run
     {!ticket && tab === 'activity' && search !== null && <div className="shrink-0 px-3 pb-1 pt-1">
       <SearchInput variant="surface" size="sm" autoFocus aria-label={t('search.label')} placeholder={t('search.placeholder')} value={search} onValueChange={setSearch} />
     </div>}
-    <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+    <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
       {ticket ? <Details ticket={ticket} setup={state.snapshot?.setup} messages={messages} />
-        : tab === 'activity' ? <Activity state={state} search={search ?? ''} runtime={runtime} messages={messages} />
+        : tab === 'activity' ? <Activity state={state} search={search ?? ''} runtime={runtime} messages={messages} scroller={scroller} />
         : <Custom runtime={runtime} host={host} state={state} messages={messages} />}
     </div>
     </div>
