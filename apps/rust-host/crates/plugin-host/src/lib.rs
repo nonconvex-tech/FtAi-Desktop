@@ -393,7 +393,7 @@ pub struct TsPlugins {
     trust: Option<Arc<trust::Trust>>,
     /// 开发插件目录（[`dev`]）：接在清单后面。没有插件目录时没有。
     dev: Option<Arc<dev::DevPlugins>>,
-    /// 插件清单换了就加一（装卸、开发插件进出、隔离）：插件页据此重读列表，Agent 在对话里装的插件也及时出现。
+    /// 插件清单换了就加一（装卸、开发插件进出、隔离、行的状态变了）：插件页据此重读列表，Agent 在对话里装的插件也及时出现。
     list_revision: watch::Sender<u64>,
 }
 
@@ -450,6 +450,11 @@ impl TsPlugins {
         );
         self.refresh_wanted();
         self.publish_client();
+        self.list_changed();
+    }
+
+    /// 清单里有东西变了（多了少了、开没开、加载失败没有），请界面重读。
+    pub(crate) fn list_changed(&self) {
         self.list_revision.send_modify(|revision| *revision += 1);
     }
 
@@ -647,7 +652,7 @@ impl TsPlugins {
         self.publish_client();
         let replaced = self.third.replace().await;
         // 换完进程再通知：界面重读时加载失败已经记下了
-        self.list_revision.send_modify(|revision| *revision += 1);
+        self.list_changed();
         replaced
     }
 }
