@@ -23,6 +23,8 @@ describe("引擎发来的帧", () => {
 
   it("没有版本的旧服务照样认得", () => {
     expect(event("waiting", { pid: 7, version: null })).toEqual({ event: "waiting", pid: 7, version: null });
+    // 占着的一方已经撤了登记，说不出是谁
+    expect(event("waiting", { pid: null, version: null })).toEqual({ event: "waiting", pid: null, version: null });
     expect(event("occupied", { pid: 7, executable: "/opt/ftai/ftai-rust-host", version: "0.16.10" }))
       .toEqual({ event: "occupied", pid: 7, executable: "/opt/ftai/ftai-rust-host", version: "0.16.10" });
   });

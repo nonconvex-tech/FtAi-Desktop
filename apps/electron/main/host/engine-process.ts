@@ -9,19 +9,22 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { statSync } from "node:fs";
 import { basename } from "node:path";
 import { createInterface } from "node:readline";
+import { classifiedError, redact } from "@shared/errors";
 import type { SafeModeFeature } from "@shared/ipc/lifeline";
+import { atBoundary } from "../failure-boundary";
+import { mainLog } from "../main-log";
 
 /** 与引擎之间的约定的版本，只跟同一版的引擎一起工作（broker.rs 的 `SHELL_API_VERSION`）。 */
-export const SHELL_API_VERSION = 3;
+export const SHELL_API_VERSION = 4;
 
 /** 引擎发来的通知。 */
 export type EngineEvent =
   | { event: "hello"; shellApiVersion: number; appVersion: string | null }
-  /** 数据目录还被这个后台服务占着，已经请它退出，正在等。 */
-  | { event: "waiting"; pid: number; version: string | null }
+  /** 数据目录还被上一个宿主占着，正在等它退出。它已经撤了登记时说不出是谁，`pid` 为 null。 */
+  | { event: "waiting"; pid: number | null; version: string | null }
   /** 另一份安装在用数据目录，没动它；引擎随即退出。 */
   | { event: "occupied"; pid: number; executable: string; version: string | null }
-  /** 占着数据目录的后台服务一直没退出；引擎随即退出。 */
+  /** 占着数据目录的后台服务一直没退出，也没能强行结束它；引擎随即退出。 */
   | { event: "busy"; message: string }
   /** `endpoint` 是页面连的宿主协议地址，带令牌与页面的票据；`disabled` 是安全模式下停用的功能。 */
   | { event: "ready"; endpoint: string; disabled: SafeModeFeature[] }
@@ -87,7 +90,7 @@ function readEvent(name: unknown, params: Record<string, unknown>): EngineEvent 
         ? { event: name, shellApiVersion: params.shellApiVersion, appVersion: text("appVersion") }
         : undefined;
     case "waiting":
-      return typeof pid === "number" ? { event: name, pid, version: text("version") } : undefined;
+      return { event: name, pid: typeof pid === "number" ? pid : null, version: text("version") };
     case "occupied":
       return typeof pid === "number" ? { event: name, pid, executable: text("executable") ?? "", version: text("version") } : undefined;
     case "busy":
@@ -204,7 +207,10 @@ export class EngineProcess {
     const frame = parseEngineFrame(line);
     if (frame === undefined) {
       // 主进程与引擎是同一个安装包里的一套，读不懂就是坏了
-      console.error("[EngineProcess] the engine sent an invalid frame:", line.slice(0, 200));
+      // 帧里可能带着宿主协议的令牌
+      const message = `[EngineProcess] the engine sent an invalid frame: ${redact(line.slice(0, 200))}`;
+      mainLog("error", message);
+      atBoundary("engine.frame", classifiedError("engine/invalid-frame", "engine", [], { message }));
       this.kill();
     } else if (frame.kind === "event") {
       this.options.onEvent(frame.event);
@@ -238,7 +244,7 @@ export function reapEngine(binary: string, env: NodeJS.ProcessEnv): Promise<void
   return new Promise((resolve) => {
     const child = spawn(binary, ["--reap"], { env, stdio: "ignore", timeout: 10_000 });
     child.once("error", (error) => {
-      console.warn("[EngineProcess] could not clean up after the engine:", error.message);
+      mainLog("warn", `[EngineProcess] could not clean up after the engine: ${error.message}`);
       resolve();
     });
     child.once("exit", () => { resolve(); });

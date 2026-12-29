@@ -1,11 +1,13 @@
 //! 一个数据目录一个宿主。桌面端主进程直接起它（`--managed`），跟着应用退出；没有桌面端时它是命令行 `ftai` 起的后台服务，有就连、没有
-//! 就拉起。两种都在这里认领数据目录，下面讲拉起与替换的部分只说后台服务。宿主数据目录下的 `daemon/` 里有两个文件：
+//! 就拉起。两种都在这里认领数据目录，下面讲拉起与替换的部分只说后台服务。宿主数据目录下的 `daemon/` 里有三个文件：
 //!
 //! - `host.lock`：在跑的宿主一直持有它的独占锁（Unix 的 flock、Windows 的 LockFileEx），进程结束（包括被强杀）时系统自动释放。
 //!   拿到锁的才是这个数据目录的宿主，同一个数据目录不会有两个宿主。
 //! - `host.json`：登记（[`Registry`]）：pid、宿主协议的端口与令牌、版本，以及起它的可执行文件（路径与文件身份，
 //!   [`Executable`]）。宿主就绪后写下（只给当前用户读写），开始退出时删掉；新拿到锁的宿主先删掉上一个留下的。所以锁被人持有时，
 //!   登记要么不在（持锁的宿主还在启动或正在退出），要么就是它的。
+//! - `exiting.json`：撤掉登记的同时写下的退出记录（[`Leaving`]）。登记撤掉之后，等锁的一方靠它知道占着的是谁：退出途中卡住的宿主
+//!   满 [`WAIT`] 还不放锁时才能强行结束它，否则重开多少次都接管不了。
 //!
 //! 一条规则贯穿始终：**有效的宿主不会被隐式替换。** 宿主有效，是说起它的那个可执行文件在磁盘上还是同一个文件；文件被换掉或
 //! 删掉（原地升级、重新编译、应用被替换或删除），它就过期了，自己会退出（[`replaced`]），谁来拉起也可以催它退出。两个有效的
@@ -22,7 +24,8 @@
 //!   （`--takeover`：`ftai setup` 里用户确认、桌面端的对话框里用户确认）时才请它退出；
 //! - 登记在、健康检查却一直不通过（卡死，或宿主协议已经停了），满 [`UNRESPONSIVE`]：强行结束它（[`kill`]），等锁释放后自己当
 //!   宿主。以前退出应用就能让卡住的宿主重来，后台服务不随应用退出，由这里接替这件事；
-//! - 其余情况（宿主还在启动、正在退出）：等，最多 [`WAIT`]。
+//! - 其余情况（宿主还在启动、正在退出）：等，最多 [`WAIT`]。到时还没放锁，而占着的是请退出过的、或自己写下退出记录的那个进程
+//!   （按启动时刻核对，不会误认复用了 pid 的别人），强行结束它、再等 [`RELEASE_WAIT`]；说不清是谁时不动手，报错。
 //!
 //! 请宿主退出有两种（server.rs）：`POST /stop` 是明确要它停（`--stop`、`--takeover`），一定照办；`POST /shutdown` 是「你过期了」，
 //! 宿主自己核对过确实过期才退出，否则拒绝。这一版之前的宿主只认 `/shutdown`、一律照办，登记里也没有可执行文件：它们按过期
@@ -56,6 +59,9 @@ pub const TURN_WAIT: Duration = Duration::from_secs(60);
 /// 等数据目录的上限：在跑的宿主启动完（读登录 shell 最多 10 秒），或退出完（等轮次跑完最多 [`TURN_WAIT`]，再收尾、
 /// 结束插件进程，留 30 秒）。
 pub const WAIT: Duration = Duration::from_secs(TURN_WAIT.as_secs() + 30);
+/// 强行结束占着数据目录的宿主之后，最多等它放锁多久。桌面端主进程等的时限要比 [`WAIT`] 加上它长（host-manager.ts 的
+/// `WAITING_TIMEOUT_MS`）。
+const RELEASE_WAIT: Duration = Duration::from_secs(5);
 /// 多久核对一次可执行文件有没有被换掉（[`replaced`]）。
 const INSTALL_CHECK: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(100);
@@ -338,6 +344,7 @@ pub struct Hold {
 
 impl Drop for Hold {
     fn drop(&mut self) {
+        let _ = std::fs::remove_file(self.dir.join(EXITING));
         // 显式解锁：仅靠 close(fd) 在多线程进程里遇到其他线程正处于 fork->exec 窗口时，
         // 子进程尚未触发 CLOEXEC 会短暂共享同一个打开文件描述，导致 flock 延迟释放。
         let _ = self.lock.unlock();
@@ -359,25 +366,62 @@ impl Hold {
         Ok(())
     }
 
-    /// 删掉登记：宿主开始退出，新来的客户端改为等锁释放后拉起新的宿主。
+    /// 删掉登记：宿主开始退出，新来的客户端改为等锁释放后拉起新的宿主。先写退出记录，中间没有说不清是谁占着的空档。
     pub fn withdraw(&self) {
+        if let Err(error) = self.announce_exit() {
+            tracing::warn!("could not record that this host is exiting: {error:#}");
+        }
         remove_registry(&self.dir);
+    }
+
+    fn announce_exit(&self) -> anyhow::Result<()> {
+        let Some(me) = Leaving::of(std::process::id()) else {
+            return Ok(());
+        };
+        write_file_atomic(
+            &self.dir.join(EXITING),
+            &serde_json::to_vec(&me)?,
+            WriteOptions {
+                mode: 0o600,
+                dir_mode: Some(0o700),
+            },
+        )?;
+        Ok(())
+    }
+}
+
+/// 应当退出的宿主进程：请它退出过，或它自己写下了退出记录（`daemon/exiting.json`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Leaving {
+    pid: u32,
+    /// 进程的启动时刻（[`ftai_process_guard::identity`]）。
+    started: String,
+}
+
+impl Leaving {
+    fn of(pid: u32) -> Option<Leaving> {
+        ftai_process_guard::identity(pid).map(|started| Leaving { pid, started })
+    }
+
+    /// 还是那个进程，还没退出。
+    fn alive(&self) -> bool {
+        Leaving::of(self.pid).as_ref() == Some(self)
     }
 }
 
 const LOCK: &str = "host.lock";
 const REGISTRY: &str = "host.json";
+const EXITING: &str = "exiting.json";
 
 /// 以守护方式认领 `data_home`，见本模块的说明。`me` 是本进程的可执行文件；`takeover` 是客户端明确要改用这一份安装：
 /// 另一份安装起的有效宿主也请它退出。
 pub fn claim(data_home: &Path, me: &Executable, takeover: bool) -> anyhow::Result<Claim> {
     let (dir, lock) = open(data_home)?;
-    let deadline = Instant::now() + WAIT;
-    let mut waiting = Waiting::default();
+    let mut waiting = Waiting::new();
     loop {
         match waiting.next(&dir, &lock)? {
             Holder::Free => {
-                remove_registry(&dir);
+                forget_previous(&dir);
                 // 之后的过期核对（[`stale`]、[`replaced`]）都照这一份
                 let _ = STARTED_FROM.set(me.clone());
                 return Ok(Claim::Host {
@@ -393,22 +437,24 @@ pub fn claim(data_home: &Path, me: &Executable, takeover: bool) -> anyhow::Resul
                 // 桌面端开着时应用被换成了新版：宿主跟着桌面端，等用户重开应用时一起换
                 Standing::Stale if running.managed => return Ok(Claim::Running(running)),
                 Standing::Stale => {
+                    let leaving = Leaving::of(running.pid);
                     // 它不认为自己过期（两边看到的文件身份不一致）：照有效的对待，不硬来
                     if !running.retire() {
                         return Ok(Claim::Occupied(running));
                     }
-                    waiting.asked = Some(running.pid);
+                    waiting.asked(running.pid, leaving);
                 }
                 Standing::Other if takeover => {
+                    let leaving = Leaving::of(running.pid);
                     running.stop();
-                    waiting.asked = Some(running.pid);
+                    waiting.asked(running.pid, leaving);
                 }
                 Standing::Other => return Ok(Claim::Occupied(running)),
             },
             Holder::Busy => {}
         }
-        if Instant::now() >= deadline {
-            return Err(waiting.timed_out(data_home));
+        if let Some(error) = waiting.overdue(data_home, &dir) {
+            return Err(error);
         }
         std::thread::sleep(POLL);
     }
@@ -432,22 +478,24 @@ pub enum ManagedClaim {
 }
 
 /// 桌面端认领 `data_home`。与 [`claim`] 不同，桌面端的宿主要由它自己起，不连别人的：过期的（升级之前留在后台的旧版本）与本安装
-/// 起的后台服务都请退出；另一份安装的宿主不动，除非用户确认改用这一份（`takeover`）。开始等一个宿主退出时调一次 `waiting`；
-/// 等的途中 `wanted` 答否就放弃。
+/// 起的后台服务都请退出；另一份安装的宿主不动，除非用户确认改用这一份（`takeover`）。开始等一个宿主退出时调一次 `waiting_for`，
+/// 主进程据此改用更长的时限：请它退出时，或它占着锁却没有登记（多半正在退出）满 [`MANAGED_EXIT`] 时，后者说不出是谁。等的途中
+/// `wanted` 答否就放弃。
 pub fn claim_managed(
     data_home: &Path,
     me: &Executable,
     takeover: bool,
-    waiting_for: impl Fn(&Registry),
+    waiting_for: impl Fn(Option<&Registry>),
     mut wanted: impl FnMut() -> bool,
 ) -> anyhow::Result<ManagedClaim> {
     let (dir, lock) = open(data_home)?;
     let started = Instant::now();
-    let mut waiting = Waiting::default();
+    let mut waiting = Waiting::new();
+    let mut told = false;
     loop {
         match waiting.next(&dir, &lock)? {
             Holder::Free => {
-                remove_registry(&dir);
+                forget_previous(&dir);
                 return Ok(ManagedClaim::Host {
                     hold: Hold { lock, dir },
                     replaced: waiting.asked,
@@ -463,17 +511,23 @@ pub fn claim_managed(
                 if !ours && !takeover {
                     return Ok(ManagedClaim::Occupied(running));
                 }
+                let leaving = Leaving::of(running.pid);
                 running.stop();
-                waiting_for(&running);
-                waiting.asked = Some(running.pid);
+                waiting_for(Some(&running));
+                told = true;
+                waiting.asked(running.pid, leaving);
+            }
+            Holder::Busy if !told && started.elapsed() >= MANAGED_EXIT => {
+                waiting_for(None);
+                told = true;
             }
             Holder::Busy => {}
         }
         if !wanted() {
             return Ok(ManagedClaim::Abandoned);
         }
-        if started.elapsed() >= WAIT {
-            return Ok(ManagedClaim::Busy(waiting.timed_out(data_home)));
+        if let Some(error) = waiting.overdue(data_home, &dir) {
+            return Ok(ManagedClaim::Busy(error));
         }
         std::thread::sleep(POLL);
     }
@@ -482,8 +536,7 @@ pub fn claim_managed(
 /// `--stop`：请 `data_home` 的宿主退出（不响应的强行结束），等到它退出、锁释放。
 pub fn stop(data_home: &Path) -> anyhow::Result<Stopped> {
     let (dir, lock) = open(data_home)?;
-    let deadline = Instant::now() + WAIT;
-    let mut waiting = Waiting::default();
+    let mut waiting = Waiting::new();
     loop {
         match waiting.next(&dir, &lock)? {
             // 拿得到锁就说明没有宿主在跑；锁随 `lock` 关闭放掉
@@ -496,14 +549,15 @@ pub fn stop(data_home: &Path) -> anyhow::Result<Stopped> {
             }
             Holder::Healthy(running) => {
                 if waiting.asked.is_none() {
+                    let leaving = Leaving::of(running.pid);
                     running.stop();
-                    waiting.asked = Some(running.pid);
+                    waiting.asked(running.pid, leaving);
                 }
             }
             Holder::Busy => {}
         }
-        if Instant::now() >= deadline {
-            return Err(waiting.timed_out(data_home));
+        if let Some(error) = waiting.overdue(data_home, &dir) {
+            return Err(error);
         }
         std::thread::sleep(POLL);
     }
@@ -547,18 +601,67 @@ enum Holder {
     Busy,
 }
 
-/// 等锁期间对持锁的宿主做过的事，[`claim`] 与 [`stop`] 共用。
-#[derive(Default)]
+/// 等锁期间对持锁的宿主做过的事，[`claim`]、[`claim_managed`] 与 [`stop`] 共用。
 struct Waiting {
+    /// 等到什么时候。
+    deadline: Instant,
     /// 请退出过的宿主。
     asked: Option<u32>,
-    /// 因不响应强行结束过的宿主。一次等待只结束一个：结束之后还拿不到锁，就等到 [`WAIT`] 报错。
+    /// 请退出过的宿主的进程，动手之前据此核对。
+    leaving: Option<Leaving>,
+    /// 因不响应、或到时不退出强行结束过的宿主。一次等待只结束一个：结束之后还拿不到锁，就等到时限报错。
     killed: Option<u32>,
     /// 登记在、健康检查不通过：这份登记，与它从何时起一直不通过。
     failing: Option<(Registry, Instant)>,
 }
 
 impl Waiting {
+    fn new() -> Waiting {
+        Waiting {
+            deadline: Instant::now() + WAIT,
+            asked: None,
+            leaving: None,
+            killed: None,
+            failing: None,
+        }
+    }
+
+    /// 记下请 `pid` 退出过。`leaving` 要在请它退出之前取：它可能立刻就不在了，pid 又被别人用上。
+    fn asked(&mut self, pid: u32, leaving: Option<Leaving>) {
+        self.asked = Some(pid);
+        self.leaving = leaving;
+    }
+
+    /// 到时还占着数据目录、又说得清是谁的宿主：自己写下退出记录的，或请退出过的。已经结束过一个就不再找。
+    fn overstaying(&self, dir: &Path) -> Option<Leaving> {
+        if self.killed.is_some() {
+            return None;
+        }
+        [read_exiting(dir), self.leaving.clone()]
+            .into_iter()
+            .flatten()
+            .find(Leaving::alive)
+    }
+
+    /// 等得太久了没有。到时先强行结束说得清是谁的那个宿主，多等 [`RELEASE_WAIT`]；说不清，或结束了它还拿不到锁，返回报错。
+    fn overdue(&mut self, data_home: &Path, dir: &Path) -> Option<anyhow::Error> {
+        if Instant::now() < self.deadline {
+            return None;
+        }
+        let Some(holder) = self.overstaying(dir) else {
+            return Some(self.timed_out(data_home));
+        };
+        if let Err(error) = kill(holder.pid) {
+            let pid = holder.pid;
+            return Some(anyhow::anyhow!(
+                "cannot end the host (pid {pid}) that did not exit in time: {error}"
+            ));
+        }
+        self.killed = Some(holder.pid);
+        self.deadline = Instant::now() + RELEASE_WAIT;
+        None
+    }
+
     /// 一轮：先试锁；拿不到就看登记与健康检查，不响应满 [`UNRESPONSIVE`] 时强行结束持锁的宿主。
     fn next(&mut self, dir: &Path, lock: &File) -> anyhow::Result<Holder> {
         if try_lock(lock)? {
@@ -598,12 +701,12 @@ impl Waiting {
         Ok(Holder::Busy)
     }
 
-    /// 等满 [`WAIT`] 还没拿到锁。
+    /// 等到时限还没拿到锁。
     fn timed_out(&self, data_home: &Path) -> anyhow::Error {
         let wait = WAIT.as_secs();
         match (self.killed, self.asked, &self.failing) {
             (Some(pid), _, _) => anyhow::anyhow!(
-                "the unresponsive host (pid {pid}) was killed but did not release {} within {wait}s",
+                "the unresponsive host (pid {pid}) was killed but did not release {}",
                 data_home.display()
             ),
             (None, Some(pid), _) => {
@@ -674,7 +777,7 @@ pub fn exclusive(data_home: &Path) -> anyhow::Result<Hold> {
     if !try_lock(&lock)? {
         anyhow::bail!("another host is using {}", data_home.display());
     }
-    remove_registry(&dir);
+    forget_previous(&dir);
     Ok(Hold { lock, dir })
 }
 
@@ -773,6 +876,17 @@ fn read_registry(dir: &Path) -> Option<Registry> {
 
 fn remove_registry(dir: &Path) {
     let _ = std::fs::remove_file(dir.join(REGISTRY));
+}
+
+/// 读退出记录，同 [`read_registry`]。
+fn read_exiting(dir: &Path) -> Option<Leaving> {
+    serde_json::from_slice(&std::fs::read(dir.join(EXITING)).ok()?).ok()
+}
+
+/// 刚拿到锁：上一个宿主没来得及删的登记与退出记录都作废。
+fn forget_previous(dir: &Path) {
+    remove_registry(dir);
+    let _ = std::fs::remove_file(dir.join(EXITING));
 }
 
 /// Windows 上 `daemon/` 的 ACL：同 Unix 的 0700。按用户的 SID 给（不用「所有者」）：以管理员身份运行时新建对象的所有者是
@@ -941,6 +1055,46 @@ mod tests {
         let second = exclusive(home.path()).unwrap();
         assert!(read_registry(&home.path().join("daemon")).is_none());
         drop(second);
+    }
+
+    /// 撤登记之后，等锁的一方仍说得清占着的是谁；放锁之后不留下。
+    #[test]
+    fn an_exiting_host_stays_identifiable_until_it_lets_go() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("daemon");
+        let hold = exclusive(home.path()).unwrap();
+        hold.publish(&registry(1)).unwrap();
+        assert_eq!(Waiting::new().overstaying(&dir), None);
+        hold.withdraw();
+        let me = Leaving::of(std::process::id()).unwrap();
+        assert_eq!(Waiting::new().overstaying(&dir), Some(me));
+        drop(hold);
+        assert_eq!(Waiting::new().overstaying(&dir), None);
+    }
+
+    /// 只有还是当初那个进程才动它：pid 被复用、进程已经不在、已经结束过一个的都不动。
+    #[test]
+    fn only_the_very_process_that_should_have_left_is_ended() {
+        let home = tempfile::tempdir().unwrap();
+        let me = Leaving::of(std::process::id()).unwrap();
+        let reused = Leaving {
+            started: "another time".to_owned(),
+            ..me.clone()
+        };
+        let mut waiting = Waiting::new();
+        waiting.asked(me.pid, Some(reused.clone()));
+        assert_eq!(waiting.overstaying(home.path()), None);
+        waiting.asked(me.pid, Some(me.clone()));
+        assert_eq!(waiting.overstaying(home.path()), Some(me.clone()));
+        // 上一个宿主崩溃时留下的退出记录不算数，照样认得出请退出过的
+        std::fs::write(
+            home.path().join(EXITING),
+            serde_json::to_vec(&reused).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(waiting.overstaying(home.path()), Some(me));
+        waiting.killed = Some(1);
+        assert_eq!(waiting.overstaying(home.path()), None);
     }
 
     #[cfg(unix)]

@@ -27,8 +27,9 @@ const zhCN = {
   },
   shell: {
     starting: "正在准备应用…",
-    startupFailed: "应用未能启动",
-    startupFailedDescription: "请重启应用；如问题仍然存在，请提供应用日志以便排查。",
+    startupFailed: "界面出错了",
+    startupFailedDescription: "对话和设置都在。重新加载后仍然出错时，可以检查更新，或把问题反馈给我们。",
+    reload: "重新加载",
     featureFailed: "{name}暂时无法显示",
     preferenceSaveFailed: "偏好设置未能保存，请重试。",
     noticeActionFailed: "操作未能完成，请重试。",

@@ -5,7 +5,7 @@ use std::path::Path;
 use std::ptr::null;
 use std::sync::OnceLock;
 
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM};
+use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, HWND, LPARAM, WAIT_TIMEOUT};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     JOBOBJECT_BASIC_PROCESS_ID_LIST, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
@@ -13,8 +13,8 @@ use windows_sys::Win32::System::JobObjects::{
     SetInformationJobObject,
 };
 use windows_sys::Win32::System::Threading::{
-    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
-    TerminateProcess,
+    GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
+    PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetWindowThreadProcessId, IsWindowVisible,
@@ -33,6 +33,27 @@ unsafe impl Send for Job {}
 unsafe impl Sync for Job {}
 
 static JOB: OnceLock<Job> = OnceLock::new();
+
+/// 退出了、还有人拿着句柄的进程照样打得开，要另外看它是不是还在跑。
+pub(crate) fn identity(pid: u32) -> Option<String> {
+    const EMPTY: FILETIME = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    // SAFETY: 句柄在本函数内打开、关闭；四个时间都是本函数里的变量
+    unsafe {
+        let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE;
+        let process = OpenProcess(access, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        let (mut created, mut exited, mut kernel, mut user) = (EMPTY, EMPTY, EMPTY, EMPTY);
+        let known = WaitForSingleObject(process, 0) == WAIT_TIMEOUT
+            && GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user) != 0;
+        CloseHandle(process);
+        known.then(|| format!("{}.{}", created.dwHighDateTime, created.dwLowDateTime))
+    }
+}
 
 pub(crate) fn install(_dir: &Path) -> anyhow::Result<()> {
     // SAFETY: 句柄不设继承，子进程拿不到，本进程结束时它是最后一个

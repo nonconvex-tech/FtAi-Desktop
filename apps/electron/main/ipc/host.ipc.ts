@@ -3,9 +3,12 @@
  * 所以只接受主窗口顶层、网页应用来源上的页面；其他窗口、子框架或被导航到别处的页面一律拒绝。
  */
 import type { BrowserWindow, IpcMainInvokeEvent } from "electron";
+import { classifiedError } from "@shared/errors";
 import { hostIpc } from "@shared/ipc/host";
 import type { HostManager } from "../host/host-manager";
 import { APP_ORIGIN } from "../host/web-app";
+import { atBoundary } from "../failure-boundary";
+import { mainLog } from "../main-log";
 import type { Lifeline } from "../lifeline/lifeline";
 import { handle } from "./handle";
 
@@ -23,12 +26,15 @@ export function registerHostIpc(hostManager: HostManager, lifeline: Lifeline, ge
   });
   handle(hostIpc.bootFailed, (message, event) => {
     assertAppFrame(event, getMainWindow);
-    console.error("[Main] the web app did not start:", message);
+    // 这时渲染进程的日志与上报都还没接上，只有这里能留下记录
+    mainLog("error", `[Main] the web app did not start: ${message}`);
+    atBoundary("page.boot", classifiedError("page/boot-failed", "engine", ["retry", "send_feedback"], { message }));
     lifeline.pageChanged({ kind: "failed", detail: message });
   });
   handle(hostIpc.bootDegraded, (message, event) => {
     assertAppFrame(event, getMainWindow);
-    console.error("[Main] some bundled plugins did not load:", message);
+    mainLog("error", `[Main] some bundled plugins did not load: ${message}`);
+    atBoundary("page.boot", classifiedError("page/boot-degraded", "engine", [], { message }));
   });
   handle(hostIpc.safeMode, (_payload, event) => {
     assertAppFrame(event, getMainWindow);

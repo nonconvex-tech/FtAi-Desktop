@@ -15,7 +15,7 @@ const REQUESTED_WAIT_MS = 60_000;
 const COPY = {
   "zh-CN": {
     quit: { message: (count: number) => `还有 ${String(count)} 个对话正在进行`, detail: "退出 FtAi 会中断它们。中断的对话下次打开后可以继续。", wait: "完成后退出", now: "立即退出" },
-    install: { message: (count: number) => `还有 ${String(count)} 个对话正在进行`, detail: "重启会中断它们。中断的对话下次打开后可以继续。", wait: "完成后重启", now: "立即重启" },
+    restart: { message: (count: number) => `还有 ${String(count)} 个对话正在进行`, detail: "重启会中断它们。中断的对话下次打开后可以继续。", wait: "完成后重启", now: "立即重启" },
     cancel: "取消",
   },
   "en-US": {
@@ -25,7 +25,7 @@ const COPY = {
       wait: "Quit When Finished",
       now: "Quit Now",
     },
-    install: {
+    restart: {
       message: (count: number) => (count === 1 ? "1 conversation is still running" : `${String(count)} conversations are still running`),
       detail: "Restarting interrupts them. You can continue interrupted conversations afterwards.",
       wait: "Restart When Finished",
@@ -80,7 +80,7 @@ export class QuitFlow {
   /**
    * 有对话在进行时问用户，没有就直接答是。用户选了等，就等到它们都完成再答是；期间应用照常使用，再次触发退出时重新问。
    */
-  async confirm(what: "quit" | "install"): Promise<boolean> {
+  async confirm(what: "quit" | "restart"): Promise<boolean> {
     if (this.asking) return false;
     this.asking = true;
     try {

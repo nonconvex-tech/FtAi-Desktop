@@ -22,10 +22,12 @@ export type LifelineScene =
   | { kind: "engineFailed"; detail: string }
   /** 应用在运行中被换成了另一版。 */
   | { kind: "outdated" }
-  | { kind: "safeMode"; disabled: readonly SafeModeFeature[] }
+  /** `chosen`：用户自己选的，不是连续启动失败换过来的。 */
+  | { kind: "safeMode"; disabled: readonly SafeModeFeature[]; chosen: boolean }
   /** 工作区的页面没能加载，或加载之后崩溃。 */
   | { kind: "pageFailed"; detail: string }
-  | { kind: "pageCrashed" }
+  /** `engineRunning`：此刻引擎在不在运行；崩溃时它也可能正在重启。 */
+  | { kind: "pageCrashed"; engineRunning: boolean }
   /** 工作区没有响应：盖在它上面问用户，不替用户切走。 */
   | { kind: "unresponsive" }
   /** 用户从菜单、登录页或上面任何一页右上角打开的「更新与反馈」，盖过上面所有的。 */
@@ -33,11 +35,15 @@ export type LifelineScene =
   /** 用户在写反馈，从「更新与反馈」进来，盖过它。 */
   | { kind: "feedback" };
 
+/** 更新没有完成的原因。`storage` 是空间够、但写不进去；`unknown` 是其余的，说不清。 */
+export type LifelineUpdateFailure = "offline" | "tls" | "server" | "diskFull" | "storage" | "untrusted" | "unknown";
+
 export type LifelineUpdate =
   | { state: "idle" | "checking" | "latest" | "installing" }
   | { state: "available" | "ready"; version: string }
   | { state: "downloading"; percent: number }
-  | { state: "failed" };
+  /** `detail` 是可以展开看的技术细节，已去掉个人信息。 */
+  | { state: "failed"; reason: LifelineUpdateFailure; detail: string };
 
 /** 用户写的反馈。发送失败时原样留在页面上。 */
 export interface LifelineFeedbackDraft {
@@ -64,6 +70,8 @@ export interface LifelineState {
   /** 当前应用版本。 */
   version: string;
   scene: LifelineScene;
+  /** 引擎以安全模式启动，直到用户选择恢复正常启动。 */
+  safeMode: boolean;
   update: LifelineUpdate;
   /** 正在写诊断包。 */
   exporting: boolean;
@@ -80,6 +88,8 @@ export type LifelineAction =
   | "openTools"
   /** 回到打开「更新与反馈」之前的那一页，或工作区。 */
   | "closeTools"
+  /** 停用插件与扩展功能重新启动引擎：界面一加载就卡死、反复崩溃时，用户进不了设置去停用插件。 */
+  | "startSafely"
   | "startNormally"
   /** 看过安全模式的说明了，进入工作区。 */
   | "enterSafeMode"

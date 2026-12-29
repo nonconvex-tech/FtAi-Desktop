@@ -32,7 +32,7 @@ use crate::safe_mode::Feature;
 
 /// 本通道与页面取宿主地址的约定，主进程只跟同一版的宿主一起工作（engine-process.ts 的 `SHELL_API_VERSION`）。改了消息的形状或
 /// 顺序就加一。
-pub const SHELL_API_VERSION: u32 = 3;
+pub const SHELL_API_VERSION: u32 = 4;
 /// 宿主协议（`crates/remote`）的版本。
 pub const ENGINE_PROTOCOL_VERSION: u32 = 1;
 /// 数据目录的格式版本。
@@ -59,15 +59,18 @@ pub enum Event<'a> {
         app_version: Option<&'a str>,
         safe_mode: bool,
     },
-    /// 数据目录还被这个后台服务占着，已经请它退出，正在等。
-    Waiting { pid: u32, version: Option<&'a str> },
+    /// 数据目录还被上一个宿主占着，正在等它退出。它已经撤了登记时说不出是谁，没有 `pid`。
+    Waiting {
+        pid: Option<u32>,
+        version: Option<&'a str>,
+    },
     /// 另一份安装在用这个数据目录，没动它；宿主随即退出。
     Occupied {
         pid: u32,
         executable: &'a str,
         version: Option<&'a str>,
     },
-    /// 等了很久，占着数据目录的后台服务还没退出；宿主随即退出。
+    /// 等了很久，占着数据目录的后台服务还没退出，也没能强行结束它；宿主随即退出。
     Busy { message: &'a str },
     /// 宿主协议已在 `url` 上就绪（带令牌）。`ticket` 是应用页面的票据：带着它、又来自应用页面的连接才有桌面端的权限。令牌也写在
     /// 登记里给同机的命令行用，票据只在这里给。`disabled` 是安全模式下停用的功能，正常启动时为空。

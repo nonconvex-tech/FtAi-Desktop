@@ -762,9 +762,10 @@ export function createApplication(services: ApplicationServices) {
 
   function fail(error: unknown) {
     if (lifetime.disposed) return
+    // 先记录并上报：界面已经画不下去了，收尾再出错的话就什么都留不下
+    logger.error('[react:application] failed', error)
     lifetime.dispose()
     store.setState({ phase: 'failed', error })
-    logger.error('[react:application] failed', error)
   }
 
   const ready = Promise.race([initialize(), lifetime.ended]).catch(fail)

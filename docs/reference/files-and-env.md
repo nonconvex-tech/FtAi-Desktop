@@ -13,7 +13,7 @@ FtAi Desktop 采用本机优先的数据布局：对话记录、规则、自动�
 | **用户共用数据目录** | `~/.ftai/` | `%USERPROFILE%\.ftai\` | `~/.ftai/` | `FTAI_HOME` |
 | **后台服务运行数据目录** | `~/.ftai/harness/` | `%USERPROFILE%\.ftai\harness\` | `~/.ftai/harness/` | `FTAI_HOST_HOME` |
 | **共享 Agents 目录** | `~/.agents/` | `%USERPROFILE%\.agents\` | `~/.agents/` | `FTAI_AGENTS_HOME` |
-| **默认对话工作区**（不绑定项目时） | `~/FtAi/` | `%USERPROFILE%\FtAi\` | `~/FtAi/`（`ftai run` 默认使用当前目录，可通过 `-C` 指定） | — |
+| **默认对话工作区**（不绑定项目时；用不了时改用后台服务运行数据目录下的 `workspace`） | `~/FtAi/` | `%USERPROFILE%\FtAi\` | `~/FtAi/`（`ftai run` 默认使用当前目录，可通过 `-C` 指定） | — |
 | **桌面端应用数据目录** | `~/Library/Application Support/FtAi Desktop/` | `%APPDATA%\FtAi Desktop\` | — | — |
 | **应用运行日志目录** | `~/Library/Logs/FtAi Desktop/` | `%APPDATA%\FtAi Desktop\logs\` | `~/.ftai/harness/logs/` | — |
 

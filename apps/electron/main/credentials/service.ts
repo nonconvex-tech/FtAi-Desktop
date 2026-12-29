@@ -5,6 +5,7 @@
 import { safeStorage } from "electron";
 import { classifiedError } from "@shared/errors";
 import { atBoundary } from "../failure-boundary";
+import { mainLog } from "../main-log";
 import { LegacyKeychain, type LegacyAddress } from "./legacy-keychain";
 import { CredentialVault, VaultClosedError, type Cipher } from "./vault";
 
@@ -58,7 +59,7 @@ export class CredentialBroker {
     try {
       await vault.open();
     } catch (error) {
-      console.error("[Credentials]", error instanceof Error ? error.message : error);
+      mainLog("error", `[Credentials] ${error instanceof Error ? error.message : String(error)}`);
       if (error instanceof VaultClosedError) atBoundary("credentials.open", classifiedError(error.code, "os_unavailable", ["retry"], { message: error.message }));
       throw error;
     }

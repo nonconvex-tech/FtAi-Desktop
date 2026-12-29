@@ -9,6 +9,7 @@
 //! 宿主与渲染进程、命令行之间是宿主协议（server.rs）。环境、日志、Sentry 与钥匙串都由宿主自己办，按本机的安装
 //! （[`crate::install`]）找应用的其余部分，谁拉起它都一样。
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -95,7 +96,7 @@ enum Role {
 struct Previous {
     /// 请它退出的。
     replaced: Option<u32>,
-    /// 因不响应而强行结束的。
+    /// 因不响应、或到时不退出而强行结束的。
     killed: Option<u32>,
     /// 上一个桌面端宿主没来得及结束、这次清理掉的进程树有几棵。
     reaped: usize,
@@ -218,8 +219,8 @@ fn claim_managed(safe_mode: bool, takeover: bool) -> anyhow::Result<Option<Claim
         takeover,
         |running| {
             broker::emit(&broker::Event::Waiting {
-                pid: running.pid,
-                version: running.version.as_deref(),
+                pid: running.map(|running| running.pid),
+                version: running.and_then(|running| running.version.as_deref()),
             });
         },
         || commands.still_wanted(),
@@ -414,18 +415,51 @@ pub(crate) fn fail(error: &anyhow::Error) -> ! {
 /// 不沿用继承来的当前目录：从 Finder、资源管理器或命令行入口拉起时它是 `/`、安装目录或随便哪里，沙箱的可写范围随之错位；
 /// 也不用用户主目录——太大，且系统临时目录在它里面，沙箱要求临时目录在工作区之外；也不放在「文稿」下：macOS 上它受系统保护，
 /// 以它为当前目录一起来就要等用户在授权框里点允许。没有安装说明的宿主（测试、cargo 直接起的）沿用当前目录。
+///
+/// `FtAi` 用不了时（指向没挂载的磁盘、被同名文件占着、没有权限）改用数据目录下的 `workspace`，不因此起不来：安全模式也要经过
+/// 这里。它同样是专用的空目录，沙箱的可写范围仍然只有它。
 fn default_workspace(paths: &Paths) -> anyhow::Result<()> {
     if paths.install.channel.is_none() {
         return Ok(());
     }
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
-        .filter(|home| !home.is_empty())
-        .ok_or_else(|| anyhow::anyhow!("cannot locate the home directory"))?;
-    let dir = std::path::PathBuf::from(home).join("FtAi");
-    std::fs::create_dir_all(&dir)?;
-    std::env::set_current_dir(&dir)?;
+        .filter(|home| !home.is_empty());
+    let usual = home.map(|home| PathBuf::from(home).join("FtAi"));
+    let candidates: Vec<PathBuf> = usual
+        .into_iter()
+        .chain([paths.data_home.join("workspace")])
+        .collect();
+    let (entered, failures) = first_usable(&candidates, |dir| {
+        std::fs::create_dir_all(dir)?;
+        std::env::set_current_dir(dir)
+    });
+    let failures = failures.join("; ");
+    let Some(entered) = entered else {
+        anyhow::bail!("no usable default working directory: {failures}");
+    };
+    if !failures.is_empty() {
+        tracing::warn!(
+            "default working directory unavailable, using {} instead: {failures}",
+            entered.display()
+        );
+    }
     Ok(())
+}
+
+/// 第一个能进入的目录，连同排在它前面的各自为什么不行（带路径与系统给的原因）。
+fn first_usable<'a>(
+    candidates: &'a [PathBuf],
+    enter: impl Fn(&Path) -> std::io::Result<()>,
+) -> (Option<&'a Path>, Vec<String>) {
+    let mut failures = Vec::new();
+    for dir in candidates {
+        match enter(dir) {
+            Ok(()) => return (Some(dir), failures),
+            Err(error) => failures.push(format!("{}: {error}", dir.display())),
+        }
+    }
+    (None, failures)
 }
 
 /// `hold` 由 [`host`] 持有到进程结束：插件的后台任务收尾完之前，别的宿主拿不到这个数据目录。
@@ -802,4 +836,26 @@ fn clear_windows_ctrl_handler() {
         );
     }
     *WINDOWS_SHUTDOWN_LIFECYCLE.lock() = None;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 默认工作目录被同名文件占着时用下一个，并说清是哪个路径、为什么。
+    #[test]
+    fn an_unusable_default_workspace_falls_back_and_says_why() {
+        let root = tempfile::tempdir().unwrap();
+        let (taken, spare) = (root.path().join("FtAi"), root.path().join("data/workspace"));
+        std::fs::write(&taken, "a file").unwrap();
+        let candidates = [taken.clone(), spare.clone()];
+        let create = |dir: &Path| std::fs::create_dir_all(dir);
+        let (entered, failures) = first_usable(&candidates, create);
+        assert_eq!(entered, Some(spare.as_path()));
+        assert_eq!(failures.len(), 1);
+        assert!(failures[0].starts_with(&taken.display().to_string()));
+
+        let (entered, failures) = first_usable(&candidates[..1], create);
+        assert_eq!((entered, failures.len()), (None, 1));
+    }
 }

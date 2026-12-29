@@ -23,8 +23,10 @@ interface View {
   buttons: readonly Button[];
 }
 
-/** 各种状态各自显示什么。更新、反馈与诊断三行只在「更新与反馈」里，不在这里写。反馈那一页见 feedback.ts。 */
-function viewOf(scene: Exclude<LifelineScene, { kind: "feedback" }>, copy: LifelineCopy, locale: LifelineState["locale"]): View {
+/** 各种状态各自显示什么。更新、反馈、诊断与安全模式几行只在「更新与反馈」里，不在这里写。反馈那一页见 feedback.ts。 */
+function viewOf(scene: Exclude<LifelineScene, { kind: "feedback" }>, copy: LifelineCopy, { locale, safeMode }: LifelineState): View {
+  // 界面起不来时的退路：插件弄坏了界面，用户进不了设置去停用它。已经是安全模式就没有这一步了
+  const reload: Button[] = [{ label: copy.reload, action: "reloadPage", primary: true }, ...(safeMode ? [] : [{ label: copy.startSafely, action: "startSafely" as const }])];
   switch (scene.kind) {
     case "starting":
       return { ...copy.starting, busy: true, buttons: [] };
@@ -46,14 +48,15 @@ function viewOf(scene: Exclude<LifelineScene, { kind: "feedback" }>, copy: Lifel
       return { ...copy.outdated, buttons: [{ label: copy.reopen, action: "restartApp", primary: true }] };
     case "safeMode":
       return {
-        ...copy.safeMode,
+        title: copy.safeMode.title,
+        body: scene.chosen ? copy.safeMode.chosen : copy.safeMode.body,
         items: scene.disabled.map((feature) => (locale === "zh-CN" ? feature.zhCN : feature.enUS)),
         buttons: [{ label: copy.enter, action: "enterSafeMode", primary: true }, { label: copy.startNormally, action: "startNormally" }],
       };
     case "pageFailed":
-      return { ...copy.pageFailed, detail: scene.detail, buttons: [{ label: copy.reload, action: "reloadPage", primary: true }] };
+      return { ...copy.pageFailed, detail: scene.detail, buttons: reload };
     case "pageCrashed":
-      return { ...copy.pageCrashed, buttons: [{ label: copy.reload, action: "reloadPage", primary: true }] };
+      return { title: copy.pageCrashed.title, body: scene.engineRunning ? copy.pageCrashed.body : copy.pageCrashed.engineStarting, buttons: reload };
     case "unresponsive":
       return {
         ...copy.unresponsive,
@@ -68,7 +71,7 @@ function viewOf(scene: Exclude<LifelineScene, { kind: "feedback" }>, copy: Lifel
   }
 }
 
-function updateRow(update: LifelineUpdate, version: string, { update: copy }: LifelineCopy): { text: string; button?: Button; failed?: boolean } {
+function updateRow(update: LifelineUpdate, version: string, { update: copy }: LifelineCopy): { text: string; button?: Button; failed?: boolean; detail?: string } {
   switch (update.state) {
     case "idle":
       return { text: copy.current(version), button: { label: copy.check, action: "checkUpdate" } };
@@ -85,7 +88,7 @@ function updateRow(update: LifelineUpdate, version: string, { update: copy }: Li
     case "installing":
       return { text: copy.installing };
     case "failed":
-      return { text: copy.failed, failed: true, button: { label: copy.check, action: "checkUpdate" } };
+      return { text: copy.failures[update.reason], failed: true, detail: update.detail, button: { label: copy.check, action: "checkUpdate" } };
   }
 }
 
@@ -93,10 +96,18 @@ function actionButton({ label, action, primary }: Button): HTMLButtonElement {
   return button(label, action, () => { lifeline.act(action); }, primary ? "primary" : "");
 }
 
-function row(label: string, text: string, action: Child, failed = false): HTMLElement {
+function row(label: string, text: string, action: Child, { failed = false, details }: { failed?: boolean; details?: Child } = {}): HTMLElement {
   const status = el("p", failed ? "failed" : "", text);
   status.setAttribute("role", "status");
-  return el("div", "row", el("div", "", el("h2", "", label), status), action);
+  return el("div", "row", el("div", "", el("h2", "", label), status, details), action);
+}
+
+/** 可以展开看的技术细节，重画时保持展开。 */
+function detailsOf(detail: string | undefined, copy: LifelineCopy): HTMLElement | undefined {
+  if (!detail) return undefined;
+  const node = el("details", "", el("summary", "", copy.detail), el("pre", "", detail));
+  if (document.querySelector("details")?.open) node.open = true;
+  return node;
 }
 
 let feedbackPage: ReturnType<typeof createFeedbackPage> | undefined;
@@ -118,16 +129,13 @@ function render(state: LifelineState): void {
     renderFeedback(state, copy);
     return;
   }
-  const view = viewOf(state.scene, copy, state.locale);
+  const view = viewOf(state.scene, copy, state);
   const dialog = state.scene.kind === "unresponsive";
   const tools = state.scene.kind === "tools";
   const update = updateRow(state.update, state.version, copy);
   document.documentElement.lang = state.locale;
   document.title = view.title;
 
-  const details = view.detail ? el("details", "", el("summary", "", copy.detail), el("pre", "", view.detail)) : undefined;
-  // 重画时保持展开
-  if (details && document.querySelector("details")?.open) details.open = true;
   const heading = el("h1", "", view.title);
   heading.id = "title";
   const content = el(
@@ -139,16 +147,21 @@ function render(state: LifelineState): void {
     view.items && view.items.length > 0 && el("p", "items", new Intl.ListFormat(state.locale).format(view.items)),
     view.busy && el("div", "spinner"),
     view.buttons.length > 0 && el("div", "buttons", ...view.buttons.map(actionButton)),
-    details,
+    detailsOf(view.detail, copy),
     tools && el(
       "section",
       "card",
-      row(copy.update.label, update.text, update.button && actionButton(update.button), update.failed),
+      row(copy.update.label, update.text, update.button && actionButton(update.button), { failed: update.failed, details: detailsOf(update.detail, copy) }),
       row(copy.feedback.title, copy.feedback.body, actionButton({ label: copy.feedback.open, action: "openFeedback" })),
       row(
         copy.diagnostics.label,
         state.exporting ? copy.diagnostics.exporting : copy.diagnostics.body,
         !state.exporting && actionButton({ label: copy.diagnostics.export, action: "exportDiagnostics" }),
+      ),
+      row(
+        copy.safeModeRow.label,
+        state.safeMode ? copy.safeModeRow.active : copy.safeModeRow.body,
+        actionButton(state.safeMode ? { label: copy.startNormally, action: "startNormally" } : { label: copy.startSafely, action: "startSafely" }),
       ),
     ),
   );

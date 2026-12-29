@@ -41,6 +41,11 @@ pub fn dir(data_home: &Path) -> PathBuf {
     data_home.join("daemon").join("processes")
 }
 
+/// 在跑的进程的身份：启动时刻，pid 被别的进程复用之后就不同。进程不在了、读不到时为 None。
+pub fn identity(pid: u32) -> Option<String> {
+    platform::identity(pid)
+}
+
 /// 从现在起登记本进程起的进程树。只在持有数据目录锁的宿主里调用一次；要先 [`reap`] 掉上一个留下的，本进程也要已经自成一组。
 pub fn install(dir: &Path) -> anyhow::Result<()> {
     platform::install(dir)
