@@ -1288,7 +1288,7 @@ pub(crate) fn register_host_methods(
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
 
     fn packages(home: &std::path::Path, legacy_rows: &[(String, String)]) -> Packages {
@@ -1296,7 +1296,7 @@ pub(crate) mod tests {
     }
 
     /// 同 [`packages`]，随应用分发的是 `bundled`。
-    pub(crate) fn packages_with(
+    fn packages_with(
         home: &std::path::Path,
         legacy_rows: &[(String, String)],
         bundled: Vec<TsPlugin>,

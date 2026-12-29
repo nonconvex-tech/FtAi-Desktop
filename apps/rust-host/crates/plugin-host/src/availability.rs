@@ -296,7 +296,7 @@ mod tests {
     use parking_lot::Mutex;
     use tokio::sync::watch;
 
-    use crate::packages::tests::packages_with;
+    use crate::packages::Packages;
     use crate::worker::Worker;
     use crate::{Role, TsPlugin};
 
@@ -323,10 +323,19 @@ mod tests {
             let registry = engine.registry().clone();
             Arc::new(Worker::new(role, engine.clone(), registry))
         };
+        let config = serde_json::from_value(serde_json::json!({
+            "dir": home.join("plugins"),
+            "registry": "https://registry.npmjs.org/",
+            "profileHome": home,
+            "appRows": [],
+        }))
+        .unwrap();
+        let pnpm = crate::runtime::pnpm(None);
+        let packages = Packages::new(pnpm, &config, plugins.clone(), Vec::new(), &[], &[]).unwrap();
         TsPlugins {
             first: worker(Role::FirstParty),
             third: worker(Role::ThirdParty),
-            packages: Some(Arc::new(packages_with(home, &[], plugins.clone()))),
+            packages: Some(Arc::new(packages)),
             plugins: Mutex::new(plugins),
             skipped: Mutex::default(),
             client: None,
