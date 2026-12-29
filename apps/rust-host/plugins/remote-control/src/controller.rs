@@ -8,7 +8,7 @@
 //!   「未受信任」时把验证码交给界面显示，用户到被控端上输入，等它就绪。就绪后 `initialize`、`host/open`，之后被控端的
 //!   `host/frame` 原样交给界面，界面的帧经 `send` 发过去。
 //! - 身份：控制端自己的长期私钥另存一条凭据（[`CONTROLLER_KEY_REF`]），不与被控身份共用；第一次连接时生成。
-//! - 核对对方：被控端的长期公钥记在 [`crate::host_keys`]。与记着的不同以 `identity-changed` 结束；没记过的走完握手后以
+//! - 核对对方：被控端的长期公钥记在 [`crate::known_hosts`]。与记着的不同以 `identity-changed` 结束；没记过的走完握手后以
 //!   `identity-unconfirmed`（显示过验证码）或 `identity-unverified`（对方没要验证码）结束，`details.hostKey` 是这把公钥，
 //!   用户确认后经 `trustHostKey` 记下再连。核对通过之前不发任何业务内容。
 //! - 一次连接是 `ftaiRemoteControl.connect` 的一条流：界面取消或丢掉它就断开，断开、握手失败、被控端拒绝都以错误结束这条流，
@@ -49,9 +49,9 @@ use crate::e2e::{
     sanitize_device_field,
 };
 use crate::envelope::REASSEMBLED_MAX_BYTES;
-use crate::host_keys::HostKeys;
 use crate::hub::HOST_KEEPALIVE;
 use crate::join::{JOIN_TTL, JoinCode, JoinKey, Side, proof};
+use crate::known_hosts::KnownHosts;
 use crate::peer::provider::{Link, PeerProvider};
 use crate::peer::wire;
 use crate::relay::{Failure, Io, dial};
@@ -266,8 +266,8 @@ pub struct Controller {
     keepalive_ms: AtomicU64,
     /// 把本机能力共享给连着的被控端（[`crate::peer`]）。
     peer: Arc<PeerProvider>,
-    /// 用户确认过的被控端公钥。
-    host_keys: HostKeys,
+    /// 用户确认过的被控端。
+    known_hosts: Arc<KnownHosts>,
     /// 登录的账号变了：连着的按新账号核对，不是同一个就断开。
     account_changes: watch::Sender<u64>,
     weak: Weak<Controller>,
@@ -318,7 +318,7 @@ impl Controller {
         credentials: Arc<dyn CredentialProvider>,
         timing: JoinTiming,
         peer: Arc<PeerProvider>,
-        host_keys: HostKeys,
+        known_hosts: Arc<KnownHosts>,
     ) -> anyhow::Result<Arc<Controller>> {
         let direct = ftai_tls::http_client()
             .redirect(reqwest::redirect::Policy::none())
@@ -336,7 +336,7 @@ impl Controller {
             timing,
             keepalive_ms: AtomicU64::new(KEEPALIVE_INTERVAL.as_millis() as u64),
             peer,
-            host_keys,
+            known_hosts,
             account_changes: watch::Sender::new(0),
             weak: weak.clone(),
         }))
@@ -420,22 +420,26 @@ impl Controller {
         api::delete_server(&http, &connection, server_id)
             .await
             .map_err(|failure| error("request-failed", failure.message))?;
-        self.forget_host_key(server_id)?;
-        self.peer.forget(server_id)
+        self.peer.forget(&connection.user_id, server_id)
     }
 
     /// 用户确认了这台被控端：记下它的长期公钥，之后的连接都要对得上。
     pub fn trust_host_key(&self, server_id: &str, host_key: &str) -> Result<(), RemoteError> {
         decode_key(Some(&json!(host_key)))
             .map_err(|_| error("invalid-params", "hostKey is not a public key"))?;
-        let user_id = self.connection()?.user_id;
-        Ok(self.host_keys.trust(&user_id, server_id, host_key)?)
+        self.trust(&self.connection()?.user_id, server_id, host_key)
     }
 
-    /// 不再认得这台被控端：下一次连接按第一次处理，要用户重新确认。
+    /// 换了公钥时给旧公钥的共享随之作废，叫醒还连着的那条去停掉。
+    fn trust(&self, user_id: &str, server_id: &str, host_key: &str) -> Result<(), RemoteError> {
+        self.known_hosts.trust(user_id, server_id, host_key)?;
+        self.peer.policy_changed();
+        Ok(())
+    }
+
+    /// 不再认得这台被控端：给它的共享一起删掉，下一次连接按第一次处理，要用户重新确认。
     pub fn forget_host_key(&self, server_id: &str) -> Result<(), RemoteError> {
-        let user_id = self.connection()?.user_id;
-        Ok(self.host_keys.forget(&user_id, server_id)?)
+        self.peer.forget(&self.connection()?.user_id, server_id)
     }
 
     /// 开始添加一台新机器：生成添加码并以这台电脑的登录身份向账号服务登记，顶掉上一次没做完的添加。
@@ -732,14 +736,16 @@ impl Controller {
         let connection = self.connection()?;
         let socket = self.open(&connection, server_id).await?;
         let pairing_key = join.as_ref().map(|(join, _)| join.code.pairing_key());
-        let known = self.host_keys.get(&connection.user_id, server_id)?;
+        let known = self
+            .known_hosts
+            .get(&connection.user_id, server_id)?
+            .map(|host| host.host_key);
         let (mut channel, joined, host_key) = self
             .handshake(socket, pairing_key, known.as_deref(), events)
             .await?;
         // 添加码的证明只有真的那台机器给得出，不用再问用户；重装后又添加一次的，旧公钥随之换掉
         if joined {
-            self.host_keys
-                .trust(&connection.user_id, server_id, &encode_key(&host_key))?;
+            self.trust(&connection.user_id, server_id, &encode_key(&host_key))?;
         }
         channel
             .send_sealed(&json!({

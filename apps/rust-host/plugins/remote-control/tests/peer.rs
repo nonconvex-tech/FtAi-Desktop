@@ -23,12 +23,12 @@ use ftai_plugin_remote_control::e2e::{
 };
 use ftai_plugin_remote_control::envelope::{ServerBody, parse_client_envelope};
 use ftai_plugin_remote_control::hub::Hub;
+use ftai_plugin_remote_control::known_hosts::KnownHosts;
 use ftai_plugin_remote_control::pairing::{PairingCandidate, PairingOutcome};
 use ftai_plugin_remote_control::peer::consumer::{PeerChannel, PeerConsumer};
 use ftai_plugin_remote_control::peer::provider::{
     Link, MAX_CALLS, MAX_RUNNING, PeerCallRecord, PeerCallStatus, PeerProvider,
 };
-use ftai_plugin_remote_control::peer::shares::PeerShares;
 use ftai_plugin_remote_control::peer::wire;
 use ftai_plugin_remote_control::rpc::{
     Desktop, DesktopIndex, HostInfo, ModelChoice, PermissionMode, RemoteModels, RpcError,
@@ -144,6 +144,7 @@ struct Controller {
     _storage: tempfile::TempDir,
     user: Arc<User>,
     capabilities: Arc<PeerCapabilities>,
+    hosts: Arc<KnownHosts>,
     provider: Arc<PeerProvider>,
     notes: Arc<Notes>,
     identity: Key,
@@ -157,9 +158,10 @@ impl Controller {
         let user = Arc::new(User(Mutex::new(Some("alice".into()))));
         let capabilities = Arc::new(PeerCapabilities::default());
         let account: Arc<dyn Account> = user.clone();
+        let hosts = Arc::new(KnownHosts::open(storage.path()).unwrap());
         let provider = PeerProvider::new(
             capabilities.clone(),
-            PeerShares::open(storage.path()).unwrap(),
+            hosts.clone(),
             Arc::downgrade(&account),
         );
         let notes = Arc::new(Notes {
@@ -182,6 +184,7 @@ impl Controller {
             _storage: storage,
             user,
             capabilities,
+            hosts,
             provider,
             notes,
             identity: random_secret().unwrap(),
@@ -191,6 +194,13 @@ impl Controller {
 
     fn public_key(&self) -> String {
         encode_key(&public_key_of(&self.identity))
+    }
+
+    /// 连上一台身份核对过的设备。
+    fn connect(&self, server_id: &str, host_key: &str, supported: bool) -> Link {
+        self.hosts.trust("alice", server_id, host_key).unwrap();
+        self.provider
+            .connect("alice", server_id, host_key, supported)
     }
 
     /// 之后的调用停在执行里，直到 [`Controller::release`]。
@@ -417,12 +427,8 @@ impl Host {
             .initialize(json!({ "capabilities": wire::declared() }))
             .await;
         assert!(wire::declares_in(&reply["capabilities"]));
-        let mut link = controller.provider.connect(
-            "alice",
-            SERVER,
-            &encode_key(&public_key_of(&self.identity)),
-            true,
-        );
+        let host_key = encode_key(&public_key_of(&self.identity));
+        let mut link = controller.connect(SERVER, &host_key, true);
         let pump = tokio::spawn(async move {
             loop {
                 tokio::select! {
@@ -841,9 +847,11 @@ async fn two_controllers_with_the_same_capability_get_separate_tools() {
 
 /// 直接向一条连接要一次调用，返回拒绝的错误码；开始执行时为 None。
 fn refused(link: &mut Link) -> Option<String> {
+    // 每次换一个号：以前那次还在执行时，同一个号会被当成重复的
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
     let replies = link
         .receive(&json!({
-            "id": 7,
+            "id": NEXT.fetch_add(1, Ordering::SeqCst),
             "method": wire::CALL,
             "params": { "capabilityId": CAPABILITY, "tool": "notes_search", "arguments": "{}" },
         }))
@@ -858,29 +866,37 @@ async fn calls_are_checked_against_the_account_the_host_key_and_the_share_every_
     let provider = &controller.provider;
     let unauthorized = Some("peer/unauthorized".to_owned());
 
-    let mut link = provider.connect("alice", SERVER, "key-1", true);
+    let mut link = controller.connect(SERVER, "key-1", true);
     assert_eq!(refused(&mut link), unauthorized);
     assert_eq!(controller.calls()[0].status, PeerCallStatus::Denied);
     provider.set_share(SERVER, CAPABILITY, true).unwrap();
     assert_eq!(refused(&mut link), None);
 
-    // 另一台设备、同一编号但换了身份的设备，都用不了
-    let mut other = provider.connect("alice", "server-2", "key-1", true);
+    // 另一台设备、同一编号但公钥不是记着的那一把的，都用不了，也不能给它打开共享
+    let mut other = controller.connect("server-2", "key-1", true);
     assert_eq!(refused(&mut other), unauthorized);
-    drop(link);
     let mut impostor = provider.connect("alice", SERVER, "key-2", true);
     assert_eq!(refused(&mut impostor), unauthorized);
-    let device = provider
-        .state()
-        .devices
-        .into_iter()
-        .find(|device| device.server_id == SERVER)
-        .unwrap();
-    assert!(device.identity_changed && device.shared.is_empty());
+    assert_eq!(
+        provider
+            .set_share(SERVER, CAPABILITY, true)
+            .unwrap_err()
+            .code,
+        "ftai-remote-control/not-connected"
+    );
     drop(impostor);
 
+    // 用户确认了新的身份：给旧身份的共享作废，两边都用不了，要重新打开
+    let mut renewed = controller.connect(SERVER, "key-2", true);
+    assert_eq!(refused(&mut link), unauthorized);
+    assert_eq!(refused(&mut renewed), unauthorized);
+    provider.set_share(SERVER, CAPABILITY, true).unwrap();
+    assert_eq!(refused(&mut link), unauthorized);
+    assert_eq!(refused(&mut renewed), None);
+    drop(link);
+
     // 换了账号：以上一个账号连着的不再作数
-    let mut link = provider.connect("alice", SERVER, "key-1", true);
+    let mut link = renewed;
     *controller.user.0.lock() = Some("bob".into());
     assert_eq!(refused(&mut link), unauthorized);
 }
@@ -894,29 +910,28 @@ async fn sharing_needs_a_connected_device_that_supports_it() {
         code(provider.set_share(SERVER, CAPABILITY, true)),
         "ftai-remote-control/not-connected"
     );
-    let link = provider.connect("alice", SERVER, "key", false);
+    let link = controller.connect(SERVER, "key", false);
     assert_eq!(
         code(provider.set_share(SERVER, CAPABILITY, true)),
         "ftai-remote-control/peer-unsupported"
     );
     drop(link);
-    let _link = provider.connect("alice", SERVER, "key", true);
+    let _link = controller.connect(SERVER, "key", true);
     assert_eq!(
         code(provider.set_share(SERVER, "nope", true)),
         "ftai-remote-control/unknown-capability"
     );
     provider.set_share(SERVER, CAPABILITY, true).unwrap();
-    provider.forget(SERVER).unwrap();
+    provider.forget("alice", SERVER).unwrap();
     assert!(provider.state().devices[0].shared.is_empty());
 }
 
 #[tokio::test]
 async fn each_device_keeps_only_its_latest_call_records() {
     let controller = Controller::new("Mac");
-    let provider = &controller.provider;
-    let mut quiet = provider.connect("alice", "server-2", "key", true);
+    let mut quiet = controller.connect("server-2", "key", true);
     refused(&mut quiet);
-    let mut busy = provider.connect("alice", SERVER, "key", true);
+    let mut busy = controller.connect(SERVER, "key", true);
     for _ in 0..MAX_CALLS + 5 {
         refused(&mut busy);
     }

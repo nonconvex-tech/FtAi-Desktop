@@ -29,7 +29,7 @@ export function textOf(text: LocalizedText, locale: string) {
 /** 还没打开过共享、也没连着的设备宿主不列出，按没有共享处理。 */
 export function deviceOf(tools: RemotePeerTools, serverId: string): RemotePeerDevice {
   return tools.devices.find((device) => device.serverId === serverId)
-    ?? { serverId, connected: false, supported: false, identityChanged: false, shared: [] }
+    ?? { serverId, connected: false, supported: false, shared: [] }
 }
 
 /**

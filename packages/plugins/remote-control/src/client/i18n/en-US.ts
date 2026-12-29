@@ -237,8 +237,6 @@ const enUS = {
     pausedHint: '“{capability}” is unavailable on this computer. Sharing resumes when it is back.',
     offline: '“{device}” is not connected. Connect it to turn on sharing.',
     unsupported: 'FtAi on “{device}” is out of date. Update it to turn on sharing.',
-    identityChanged: 'Device identity changed. Sharing has stopped.',
-    identityChangedHint: '“{device}” no longer has the identity it had when you turned on sharing. FtAi may have been reinstalled there. Turn sharing on again once you have confirmed it is your device.',
     failed: 'Couldn’t change sharing. Please try again.',
     calls: 'Recent use',
     noCalls: 'No recent use',

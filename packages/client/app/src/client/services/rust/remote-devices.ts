@@ -553,12 +553,9 @@ export const remoteDeviceService = {
     if (!removed) return;
     await links.get(serverId)?.unpair();
     disconnect(serverId);
-    // 共享给它的本机能力一并收回：设备不在列表里之后用户看不到、也改不了这份授权
-    await rustRequest("ftaiRemoteControl.forgetPeer", { serverId }).catch((error: unknown) => {
-      logger.warn("failed to forget what was shared with a removed device", error);
-    });
+    // 它的身份与共享给它的本机能力一并忘掉：设备不在列表里之后用户看不到、也改不了这份授权
     await rustRequest("ftaiRemoteControl.forgetHostKey", { serverId }).catch((error: unknown) => {
-      logger.warn("failed to forget the identity of a removed device", error);
+      logger.warn("failed to forget a removed device", error);
     });
     publish();
   },

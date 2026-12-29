@@ -82,7 +82,6 @@ function SharingDialog({ sharing, tools, serverId, saving, failed, name, scope }
           <DialogDescription>{t('sharing.description', { device: name })}</DialogDescription>
         </DialogHeader>
         {failed && <Notice tone="danger" title={t('sharing.failed')} />}
-        {device.identityChanged && <Notice tone="warning" title={t('sharing.identityChanged')}>{t('sharing.identityChangedHint', { device: name })}</Notice>}
         {blocked && <Notice tone="info" title={t(blocked, { device: name })} />}
         <SurfaceCard as="div" variant="inset">
           {tools.capabilities.map((capability) => {
