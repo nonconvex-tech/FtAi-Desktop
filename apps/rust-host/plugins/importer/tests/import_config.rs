@@ -202,7 +202,9 @@ command = "other"
         .disabled_skills
         .lock()
         .remove("builtin:skill-creator");
+    // 用户自己加的同名服务器删掉之后，旧的也不补进来
     plugins.servers.lock().shift_remove("map");
+    plugins.servers.lock().shift_remove("mine");
     assert_eq!(
         run_round(&steps(&host, &legacy, &ftai_home), &ledger)
             .await
@@ -216,7 +218,7 @@ command = "other"
             .lock()
             .contains("builtin:skill-creator")
     );
-    assert!(!plugins.servers.lock().contains_key("map"));
+    assert!(plugins.servers.lock().is_empty());
 }
 
 #[tokio::test]

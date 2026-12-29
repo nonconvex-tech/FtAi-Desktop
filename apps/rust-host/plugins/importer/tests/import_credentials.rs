@@ -4,7 +4,7 @@
 mod common;
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use common::targets::{FakeHost, MemoryDataSources, legacy_home, run_fresh, run_round};
 use ftai_plugin_ftai_account::types::LegacyTokenImport;
@@ -106,6 +106,38 @@ async fn the_legacy_token_is_verified_by_the_account_unless_already_signed_in() 
         json!(["login-token", { "status": "skipped", "reason": "signed-in" }])
     );
     assert_eq!(host.desktop.reads.load(Ordering::SeqCst), reads);
+}
+
+/// 用户自己配过的数据源，清空之后旧凭据也不补进来。
+#[tokio::test]
+async fn a_data_source_configured_by_the_user_stays_cleared() {
+    let root = tempfile::tempdir().unwrap();
+    let legacy = legacy(
+        root.path(),
+        None,
+        &[(
+            ".data-source-credentials.json",
+            json!({ "source": { "token": "old" } }),
+        )],
+        None,
+    );
+    let host = FakeHost::default();
+    let data_sources = Arc::new(MemoryDataSources::default());
+    let steps = [credential_step(
+        legacy,
+        target(&host, Some(data_sources.clone())),
+    )];
+    let ledger = Arc::new(Ledger::open(&root.path().join("ledger")).unwrap());
+    let set = json!(["data-source:source", { "status": "skipped", "reason": "data-source-credential-set" }]);
+
+    data_sources
+        .configured
+        .lock()
+        .insert("source".into(), vec!["X-Key".into()]);
+    assert_eq!(run_round(&steps, &ledger).await.outcomes()[1], set);
+    data_sources.configured.lock().clear();
+    assert_eq!(run_round(&steps, &ledger).await.outcomes()[1], set);
+    assert!(data_sources.saved.lock().is_empty());
 }
 
 /// 新版里登录着时跳过的旧令牌就此了结：退出登录、重启之后不会又把旧账号登回来。没有登录过的照旧每次重新判断。
@@ -318,10 +350,11 @@ fn usable_mcp_tokens_follow_the_legacy_rules() {
     ));
 }
 
-/// mcp 插件：`remote` 只有新地址的那份能导，`other` 已有令牌，其余没有这个服务器；记下交来的令牌。
+/// mcp 插件：`remote` 只有新地址的那份能导，`other` 已有令牌（退出授权后没有），其余没有这个服务器；记下交来的令牌。
 #[derive(Default)]
 struct OAuthMcp {
     calls: Mutex<Vec<(String, LegacyOAuthGrant)>>,
+    other_signed_out: AtomicBool,
 }
 
 impl Mcp for OAuthMcp {
@@ -344,7 +377,11 @@ impl Mcp for OAuthMcp {
     ) -> BoxFuture<'a, Result<LegacyOAuthImport, RemoteError>> {
         self.calls.lock().push((name.to_owned(), grant.clone()));
         let result = if name == "other" {
-            LegacyOAuthImport::Exists
+            if self.other_signed_out.load(Ordering::SeqCst) {
+                LegacyOAuthImport::Imported
+            } else {
+                LegacyOAuthImport::Exists
+            }
         } else if name == "remote" && grant.url == "https://mcp.example/v1" {
             LegacyOAuthImport::Imported
         } else {
@@ -385,23 +422,21 @@ async fn mcp_tokens_are_matched_by_the_current_server_address() {
         None,
     );
     let mcp = Arc::new(OAuthMcp::default());
-    let round = run_fresh(&[mcp_oauth_step(
+    let steps = [mcp_oauth_step(
         legacy,
         McpOAuthTarget {
             mcp: mcp.clone(),
             now: || NOW,
         },
-    )])
-    .await;
-    assert_eq!(
-        round.outcomes(),
-        [
-            json!(["remote", { "status": "done" }]),
-            json!(["expired", { "status": "skipped", "reason": "mcp-oauth-unusable" }]),
-            json!(["other", { "status": "skipped", "reason": "mcp-oauth-exists" }]),
-            json!(["gone", { "status": "skipped", "reason": "mcp-oauth-server-missing" }]),
-        ]
-    );
+    )];
+    let ledger = Arc::new(Ledger::open(&root.path().join("ledger")).unwrap());
+    let expected = [
+        json!(["remote", { "status": "done" }]),
+        json!(["expired", { "status": "skipped", "reason": "mcp-oauth-unusable" }]),
+        json!(["other", { "status": "skipped", "reason": "mcp-oauth-exists" }]),
+        json!(["gone", { "status": "skipped", "reason": "mcp-oauth-server-missing" }]),
+    ];
+    assert_eq!(run_round(&steps, &ledger).await.outcomes(), expected);
     // 不是字符串的范围丢掉；旧版不存令牌类型与回调地址，由 mcp 插件补上
     assert_eq!(
         mcp.calls.lock()[1],
@@ -416,4 +451,8 @@ async fn mcp_tokens_are_matched_by_the_current_server_address() {
             }
         )
     );
+
+    // 用户退出这个服务器的授权之后，旧令牌也不补进来
+    mcp.other_signed_out.store(true, Ordering::SeqCst);
+    assert_eq!(run_round(&steps, &ledger).await.outcomes(), expected);
 }

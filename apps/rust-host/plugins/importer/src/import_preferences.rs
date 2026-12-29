@@ -4,7 +4,7 @@
 //! 正式版新旧两版读写同一个 `preferences.json`，语言、快捷键、侧栏外观、新会话的默认强度、权限与数据源勾选，新界面按同样的键
 //! 直接读，不用导入；改了名的 `updater:*` 由主进程读偏好时复制。这里只导新版存在别处的：
 //! - 默认模型：新版存在 profile 补丁的 `agent-default-model` 行（界面启动时取它作初始选择），旧版存在偏好的
-//!   `provider:selected-provider`、`provider:selected-model`。新版里已经选过模型（这一行的配置里有值）时不覆盖。
+//!   `provider:selected-provider`、`provider:selected-model`。新版里已经选过模型（这一行的配置里有值）时不覆盖，就此了结。
 //! - 关掉的功能（`features:disabled`）：经插件管理停用对应的插件，与设置「功能」页的开关同一条路径。每个功能一个单元，做完记
 //!   台账，用户之后在新版里重新打开的不会再被关掉。
 //! - 远程控制没有单独的开关要导（同 main 的 `7231e066`）：插件启用即开启，是否可用看服务端白名单。
@@ -54,6 +54,9 @@ fn text(value: Option<&Value>) -> &str {
     value.and_then(Value::as_str).map(trim).unwrap_or("")
 }
 
+/// 新版里选过默认模型。
+const DEFAULT_MODEL_SET: &str = "default-model-set";
+
 async fn import_default_model(
     target: &PreferenceTarget,
     prefs: &Map<String, Value>,
@@ -81,7 +84,7 @@ async fn import_default_model(
             {
                 UnitOutcome::done()
             } else {
-                UnitOutcome::skipped("default-model-set")
+                UnitOutcome::skipped(DEFAULT_MODEL_SET)
             },
         );
     }
@@ -129,9 +132,12 @@ pub fn preference_step(legacy: Arc<LegacyFiles>, target: PreferenceTarget) -> Im
                 && !text(prefs.get("provider:selected-model")).is_empty()
             {
                 let (target, prefs) = (target.clone(), prefs.clone());
-                units.push(ImportUnit::new("default-model", move |_| async move {
-                    import_default_model(&target, &prefs).await
-                }));
+                units.push(
+                    ImportUnit::new("default-model", move |_| async move {
+                        import_default_model(&target, &prefs).await
+                    })
+                    .with_final_skip(DEFAULT_MODEL_SET),
+                );
             }
             let disabled: IndexSet<&str> = prefs
                 .get("features:disabled")
