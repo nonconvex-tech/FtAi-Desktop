@@ -67,6 +67,7 @@ export default {
     mark: '由主动助理创建',
     deleteNotice: '对应的主动助理事项将一并删除。',
     deleteCodeNotice: '对应的主动助理事项和尚未合并的代码改动将一并删除。',
+    projectNotice: '主动助理在此项目中的事项和尚未合并的代码改动将一并删除。',
   },
   ticket: {
     resume: '继续',
@@ -126,7 +127,8 @@ export default {
     editSourcePrompt: '修改来源「{name}」：',
     remove: '移除',
     removeTitle: '移除「{name}」？',
-    removeHint: '移除后无法恢复，已有的事项会保留。',
+    removeHint: '相关事项将一并删除，无法恢复。',
+    removeCodeHint: '相关事项和尚未合并的代码改动将一并删除，无法恢复。',
     removeFailed: '移除失败，请稍后重试',
     feedErrors: {
       failing: '多次读取失败，可在对话中要求主动助理检查。',

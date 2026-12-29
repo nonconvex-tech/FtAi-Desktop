@@ -67,6 +67,7 @@ export default {
     mark: 'Created by the Proactive Assistant',
     deleteNotice: 'The related Proactive Assistant item will also be deleted.',
     deleteCodeNotice: 'The related Proactive Assistant item and its unmerged code changes will also be deleted.',
+    projectNotice: 'Proactive Assistant items in this project and their unmerged code changes will also be deleted.',
   },
   ticket: {
     resume: 'Continue',
@@ -126,7 +127,8 @@ export default {
     editSourcePrompt: 'Change the source "{name}": ',
     remove: 'Remove',
     removeTitle: 'Remove "{name}"?',
-    removeHint: 'This cannot be undone. Existing items are kept.',
+    removeHint: 'Related items will also be deleted. This cannot be undone.',
+    removeCodeHint: 'Related items and their unmerged code changes will also be deleted. This cannot be undone.',
     removeFailed: 'Could not remove. Try again later.',
     feedErrors: {
       failing: 'Reading failed repeatedly. Ask the Proactive Assistant in the chat to check it.',

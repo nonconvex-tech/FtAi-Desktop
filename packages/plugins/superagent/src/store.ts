@@ -56,6 +56,8 @@ export interface State {
   migratedAt?: number
   /** 升级后要在主对话里说一次的说明：「活动」里有几件事在等用户。说过就清掉。 */
   notice?: { waiting: number } | null
+  /** 上次看到应用里有哪些项目（路径）：少了的就是用户移除了，据此删掉它的工单。没记过时没有，那一次只记下。 */
+  projects?: string[]
   /**
    * 没了的工单留下的一行（见 {@link EndedRecord}），保留 90 天。量小（每件一行、不含对话），放在全局槽里，不另开表。
    */

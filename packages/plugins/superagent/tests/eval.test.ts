@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { GIVE_UP_MS, unrouted } from '../src/eval.ts'
 import { batchInput } from '../src/prompts.ts'
-import { ACTIVE_MS, admit, applyRoute, byPriority, deleteTicket, dropClosed, handedBack, pruneRecords, siblingTickets, type RouteDecision, RELATED_MAX, RECORD_KEEP_MS, relatedTickets } from '../src/routing.ts'
+import { ACTIVE_MS, admit, applyRoute, byPriority, deleteTicket, dropClosed, handedBack, pruneRecords, siblingTickets, type RouteDecision, RELATED_MAX, RECORD_KEEP_MS, relatedTickets, ticketsOnlyFrom } from '../src/routing.ts'
 import { DEFAULT_SETTINGS } from '../src/settings.ts'
 import { patchState, state, type Store } from '../src/store.ts'
 import type { Ticket, Trigger } from '../src/types.ts'
@@ -346,5 +346,16 @@ describe('前情', () => {
     expect(related()).toEqual(['done', 'gone', 'idle', 'r0', 'r1'])
     await pruneRecords(store, now)
     expect(state(store).endedRecords.map(item => item.id)).not.toContain('ancient')
+  })
+})
+
+describe('移除来源', () => {
+  it('消息全部来自移除了的来源才删；还剩一个来源的、用户交代的留着', async () => {
+    const store = memoryStore()
+    await seed(store, [trigger('a', { source: 'x', ticketIds: ['one', 'both', 'mine'] }), trigger('b', { source: 'git', ticketIds: ['both'] })], [ticket('one'), ticket('both'), ticket('mine', { byUser: true })])
+    expect(ticketsOnlyFrom(store, 'x', new Set(['git'])).map(item => item.id)).toEqual(['one'])
+    // 另一个来源也已经移除了
+    expect(ticketsOnlyFrom(store, 'x', new Set()).map(item => item.id)).toEqual(['one', 'both'])
+    expect(ticketsOnlyFrom(store, 'git', new Set(['x']))).toEqual([])
   })
 })

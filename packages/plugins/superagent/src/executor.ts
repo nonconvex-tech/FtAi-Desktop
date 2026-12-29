@@ -785,6 +785,9 @@ export class Executor {
     this.deps.changed()
   }
 
+  /** 一个项目里的工单。 */
+  inProject(path: string): Ticket[] { return [...this.tickets.entries()].map(([, ticket]) => ticket).filter(ticket => ticket.repo === path && !ticket.deleted) }
+
   // ── 用户在页面上的操作 ──────────────────────────────────────────────
 
   /** 用户在对话里交代的一件事：直接排队开工，不先列为提议。`request` 是用户的原话与附件。 */

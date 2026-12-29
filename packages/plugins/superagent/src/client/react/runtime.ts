@@ -9,8 +9,12 @@ export interface HostPort {
   settingsView(): Promise<SettingsView>
   defaultModels(): Promise<DefaultModels>
   saveSettings(settings: Settings): Promise<Settings>
-  /** 移除一个收件箱子来源，连同它的文件。 */
+  /** 移除一个来源，连同只来自它的事项；收件箱子来源的文件一起删。 */
   removeSource(id: string): Promise<void>
+  /** 移除这个来源会不会删掉没合并的代码改动。 */
+  sourceRemoval(id: string): Promise<boolean>
+  /** 应用里的项目变了：清掉已移除项目的事项。 */
+  projectsChanged(): Promise<void>
   /** 用户正开着哪个事项；关上时为 null。 */
   viewing(id: string | null): Promise<void>
   /** 存下用户改的说明；失败时抛 {@link RemoteFailure}。 */

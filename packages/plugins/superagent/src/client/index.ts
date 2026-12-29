@@ -55,6 +55,11 @@ export function apply(ctx: Context) {
     sessionMark: createSessionMark(runtime, messages),
     chatHeader: createChatHeader(runtime, messages),
     chatOverlay: createTokenDialog(runtime, messages),
+    projectRemoval: {
+      notice: () => Promise.resolve(messages.t('sessions.projectNotice')),
+      // 宿主自己也会定期核对，这里没告诉成也不会漏
+      removed: () => { runtime.getSnapshot().host?.projectsChanged().catch(() => {}) },
+    },
   })
   ctx.effect(() => () => { runtime.dispose() }, 'superagent: React state')
 
@@ -76,6 +81,8 @@ export function apply(ctx: Context) {
       defaultModels: () => unwrap(host.defaultModels()),
       saveSettings: settings => unwrap(host.saveSettings(settings)),
       removeSource: id => unwrap(host.removeSource(id)),
+      sourceRemoval: id => unwrap(host.sourceRemoval(id)),
+      projectsChanged: () => unwrap(host.projectsChanged()),
       viewing: id => unwrap(host.viewing(id)),
       saveInstructions: text => unwrap(host.saveInstructions(text)),
       editingInstructions: on => unwrap(host.editingInstructions(on)),

@@ -7,7 +7,7 @@
  * - Git 一行合并了本机项目与托管平台：仓库从项目里自动带出、默认勾上；本机有 gh / glab 的登录就直接用。所有勾选的仓库都读不到时
  *   摘要才换成橙色「还没连接」。选择框里仓库按托管地址分组，地址与连接状态只写在组标题上（同一地址的仓库共用一个连接）；
  *   点组标题在原地展开这个地址的连接管理（填、换令牌或断开），不叠第二层弹窗。读不了的仓库（没有认得的远程、不在 GitLab 或 GitHub 上）不列。
- * - 添加与打开分开：插件来源先从「添加来源」里选了才列出（{@link splitFeeds}），开关只管读不读；`pinned` 的与 Git 始终列出。
+ * - 添加与打开分开：插件来源先从「添加来源」里选了才列出（{@link splitFeeds}），开关只管读不读；`pinned` 的与 Git 始终列出。移除会连带删掉只来自它的事项，先确认。
  * - 已添加、提供它的插件却关着的来源照样列出，开关置灰并提示先打开那个插件；选过的值照样记着，移除后再添加也还在。
  *
  * 「添加来源」是菜单，列出还没添加的插件来源与「自定义来源」；自定义来源开一个新对话，输入框里填好调用 Skill `superagent-sources` 的话，由 FtAi 搭好来源
@@ -322,7 +322,7 @@ export function useSettingsEditor(runtime: Runtime, messages: MessageScope) {
       reload()
     }
   }
-  /** 移除自定义来源；本地的设置里一起去掉，免得之后整份保存又把它的开关写回去。 */
+  /** 移除来源，连同只来自它的事项；本地的设置里一起去掉，免得之后整份保存又把它的开关写回去。 */
   async function remove(id: string): Promise<boolean> {
     if (!host) return false
     try {
@@ -381,8 +381,8 @@ export function SourcesGroup({ runtime, editor, title = '', description, cards =
   const { showNotice } = useShellNotice()
   // 打开着的选择框；内容随推来的状态更新
   const [opened, setOpened] = useState<Opened>(null)
-  // 自定义来源弹窗的「移除」：先换成确认，再等宿主删完
-  const [removing, setRemoving] = useState<'confirm' | 'busy' | null>(null)
+  // 「移除」：先换成确认（写明会不会删掉没合并的改动），再等宿主删完
+  const [removing, setRemoving] = useState<{ id: string; name: string; code: boolean; busy: boolean } | null>(null)
   // 插件来源选项的候选：打开选择框时现取，取的时候为 null，取不到时为 'failed'
   const [choices, setChoices] = useState<FeedChoice[] | 'failed' | null>(null)
   // 选择框里清单的顺序，打开或取到候选时按「已选在前」定下，之后勾选不挪位置
@@ -488,10 +488,12 @@ export function SourcesGroup({ runtime, editor, title = '', description, cards =
 
   // 设置页只列收件箱子来源，旧版根来源留给已有投递继续使用。
   const others = listed.added.filter(feed => feed.id !== 'inbox')
-  // 插件来源的移除只是不再列出、不再读：选过的值留着，随时能再添加，所以不用确认
   const pinned = (feed: FeedView) => !!offers.find(offer => offer.id === feed.id)?.pinned
   const removable = (feed: FeedView) => !feed.inbox && !pinned(feed)
-  const drop = (id: string) => { close(); void save({ ...settings, feeds: Object.fromEntries(Object.entries(settings.feeds).filter(([key]) => key !== id)) }) }
+  /** 问清楚会删掉什么再弹确认；查不出时按有没合并的改动说。 */
+  const askRemove = (feed: FeedView) => {
+    void host.sourceRemoval(feed.id).catch(() => true).then(code => { setOpened(null); setRemoving({ id: feed.id, name: localize(feed.name, m.locale()), code, busy: false }) })
+  }
   const optionSummary = (feed: FeedView, option: FeedOptionView) => {
     const count = picked(feed.id, option.key).length
     return t('settings.optionSummary', { title: localize(option.title, m.locale()), value: count ? t('settings.optionCount', { count: m.n(count) }, count) : t('settings.optionNone') })
@@ -574,14 +576,14 @@ export function SourcesGroup({ runtime, editor, title = '', description, cards =
           <DialogDescription>{feedSummary(openFeed)}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          {removable(openFeed) && <Button variant="destructive" className="me-auto" onClick={() => drop(openFeed.id)}>{t('settings.remove')}</Button>}
+          {removable(openFeed) && <Button variant="destructive" className="me-auto" onClick={() => askRemove(openFeed)}>{t('settings.remove')}</Button>}
           <Button variant="outline" onClick={close}>{t('actions.close')}</Button>
           {!openFeed.available && openOffer && <ProviderButton feature={openOffer.feature} label={t('settings.openProvider', { name: localize(openOffer.name, m.locale()) })} onOpen={close} />}
         </DialogFooter>
       </DialogContent>
     </Dialog>}
 
-    {openFeed && openInbox && !removing && <Dialog open onOpenChange={value => { if (!value) close() }}>
+    {openFeed && openInbox && <Dialog open onOpenChange={value => { if (!value) close() }}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{inboxName}</DialogTitle>
@@ -590,7 +592,7 @@ export function SourcesGroup({ runtime, editor, title = '', description, cards =
         <p className="break-words text-base">{openInbox.description ?? t('settings.noDescription')}</p>
         {isOn(openFeed.id) && openFeed.error && <Notice tone="warning" title={t(`settings.feedErrors.${openFeed.error}`)} />}
         <DialogFooter>
-          <Button variant="destructive" className="me-auto" onClick={() => setRemoving('confirm')}>{t('settings.remove')}</Button>
+          <Button variant="destructive" className="me-auto" onClick={() => askRemove(openFeed)}>{t('settings.remove')}</Button>
           {!pendingApproval && <Button variant="outline" onClick={close}>{t('actions.close')}</Button>}
           {/* 改过待确认时主按钮是「继续使用」 */}
           <Button {...pendingApproval ? { variant: 'outline' as const } : { autoFocus: true }} onClick={() => { close(); chat(t('settings.editSourcePrompt', { name: inboxName })) }}>{t('settings.editInChat')}</Button>
@@ -599,15 +601,15 @@ export function SourcesGroup({ runtime, editor, title = '', description, cards =
       </DialogContent>
     </Dialog>}
 
-    {openFeed && openInbox && removing && <Dialog open onOpenChange={value => { if (!value && removing !== 'busy') close() }}>
+    {removing && <Dialog open onOpenChange={value => { if (!value && !removing.busy) close() }}>
       <DialogContent size="sm">
         <DialogHeader>
-          <DialogTitle>{t('settings.removeTitle', { name: inboxName })}</DialogTitle>
-          <DialogDescription>{t('settings.removeHint')}</DialogDescription>
+          <DialogTitle>{t('settings.removeTitle', { name: removing.name })}</DialogTitle>
+          <DialogDescription>{t(removing.code ? 'settings.removeCodeHint' : 'settings.removeHint')}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <Button variant="outline" disabled={removing === 'busy'} onClick={() => setRemoving(null)}>{t('actions.cancel')}</Button>
-          <Button variant="destructive" disabled={removing === 'busy'} onClick={() => { setRemoving('busy'); void remove(openFeed.id).then(close) }}>{t('settings.remove')}</Button>
+          <Button variant="outline" disabled={removing.busy} onClick={close}>{t('actions.cancel')}</Button>
+          <Button variant="destructive" disabled={removing.busy} onClick={() => { setRemoving({ ...removing, busy: true }); void remove(removing.id).then(close) }}>{t('settings.remove')}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>}
@@ -621,7 +623,7 @@ export function SourcesGroup({ runtime, editor, title = '', description, cards =
     <ChoicesDialog open={openFeed !== null && openOption !== null} title={openOption ? localize(openOption.title, m.locale()) : ''}
       description={openOption?.description ? localize(openOption.description, m.locale()) : null} items={choiceItems}
       chosen={openFeed && openOption ? picked(openFeed.id, openOption.key) : []} empty={t('settings.choicesEmpty')} messages={messages} onClose={close}
-      onRemove={openFeed && removable(openFeed) ? () => drop(openFeed.id) : undefined}
+      onRemove={openFeed && removable(openFeed) ? () => askRemove(openFeed) : undefined}
       onToggle={id => {
         if (!openFeed || !openOption) return
         const chosen = picked(openFeed.id, openOption.key)

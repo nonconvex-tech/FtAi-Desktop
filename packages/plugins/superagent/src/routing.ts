@@ -91,6 +91,15 @@ export function sourcesOf(store: Store, id: string): string[] {
   return [...new Set([...store.table('triggers').entries()].flatMap(([, trigger]) => ticketsOf(trigger).includes(id) ? [trigger.source] : []))]
 }
 
+/** 移除来源 `removed` 之后要删掉的工单：消息全部来自移除了的来源；还剩任意一个来源、或用户亲自交代的留着。`present` 是还列着的来源。 */
+export function ticketsOnlyFrom(store: Store, removed: string, present: ReadonlySet<string>): Ticket[] {
+  return [...store.table('tickets').entries()].map(([, ticket]) => ticket).filter(ticket => {
+    if (ticket.byUser || ticket.deleted) return false
+    const sources = sourcesOf(store, ticket.id)
+    return sources.includes(removed) && sources.every(source => source === removed || !present.has(source))
+  })
+}
+
 /** 关着的来源里排队的、等用户决定回看的消息一律作废：再打开时只看打开之后的，不补评。最后一个来源关掉时也一样。 */
 export async function dropClosed(store: Store): Promise<void> {
   const triggers = store.table('triggers')

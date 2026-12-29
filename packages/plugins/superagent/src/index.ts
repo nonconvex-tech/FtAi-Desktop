@@ -16,7 +16,7 @@ import { Evaluator } from './eval.ts'
 import { Executor, Paused } from './executor.ts'
 import { MEMORY_MAX, MemoryStore } from './memory.ts'
 import { Revisitor } from './revisit.ts'
-import { dropClosed, pruneRecords, ticketsOf } from './routing.ts'
+import { dropClosed, pruneRecords, ticketsOf, ticketsOnlyFrom } from './routing.ts'
 import { defaultModel } from './models.ts'
 import { collectFeeds, FEED_POLL_MS, Feeds } from './feeds.ts'
 import { HostError } from './sources/hosting.ts'
@@ -75,6 +75,8 @@ export class Superagent extends TypertRemoteService {
   private readonly account: Account
   private readonly chat: Promise<MainChat>
   private readonly desk: Promise<Desk>
+  /** 正在核对项目列表。 */
+  private checkingProjects = false
   /** 记录变了时通知（界面的状态流）。 */
   private readonly listeners = new Set<() => void>()
   /** 收件箱的子来源（id → 文件夹、读到的配置与撤销函数），随子文件夹增删，见 {@link syncInbox}。 */
@@ -141,8 +143,8 @@ export class Superagent extends TypertRemoteService {
       busy: async () => (await this.executor).busy,
       changed: () => this.changed(),
     }))
-    // 启动时续上开着的工单、接着评估上次留下的候选
-    void this.executor.then(async executor => executor.resumeAll()).catch((error: unknown) => ctx.logger.warn(`superagent: resume failed: ${String(error)}`))
+    // 启动时续上开着的工单、接着评估上次留下的候选；应用关着时移除的项目在续上之前清理
+    void this.executor.then(async executor => { await this.projectsChanged(); await executor.resumeAll() }).catch((error: unknown) => ctx.logger.warn(`superagent: resume failed: ${String(error)}`))
     void this.evaluator.then(evaluator => evaluator.kick(), () => {})
     ctx.on('ftai-account/user-changed', userId => {
       account.switched(userId)
@@ -198,7 +200,9 @@ export class Superagent extends TypertRemoteService {
         remove: async (id, exec) => {
           const name = this.subSource(id).config.name
           const answer = await this.confirm(exec, { 'zh-CN': `移除「${name}」？`, 'en-US': `Remove "${name}"?` }, { 'zh-CN': '移除', 'en-US': 'Remove' },
-            { 'zh-CN': '移除后无法恢复，已有的事项会保留。', 'en-US': 'This cannot be undone. Existing items are kept.' })
+            await this.sourceRemoval(id)
+              ? { 'zh-CN': '相关事项和尚未合并的代码改动将一并删除，无法恢复。', 'en-US': 'Related items and code changes that are not merged yet are deleted too. This cannot be undone.' }
+              : { 'zh-CN': '相关事项将一并删除，无法恢复。', 'en-US': 'Related items are deleted too. This cannot be undone.' })
           if (answer.agreed) await this.removeInbox(id)
           return answer
         },
@@ -434,7 +438,7 @@ export class Superagent extends TypertRemoteService {
   }
 
   /**
-   * 移除收件箱子来源：关掉、停下在跑的一轮，再删文件夹；其余记录由 `syncInbox` 清掉。已有的工单不动。
+   * 移除收件箱子来源：关掉、停下在跑的一轮，再删文件夹；其余记录由 `syncInbox` 清掉。来源都移除了的工单一起删（{@link dropTickets}）。
    * 先等在跑的一轮停下：它会往文件夹里建 `done/`，迟到了会把刚删的来源又建出来。删不掉时来源仍在（关着），错误抛给调用方。
    */
   private async removeInbox(id: string): Promise<void> {
@@ -451,6 +455,18 @@ export class Superagent extends TypertRemoteService {
       await this.syncInbox()
       this.changed()
     }
+    await this.dropTickets(id)
+  }
+
+  /** 移除来源 `id` 时会一起删掉的工单：消息全部来自移除了的来源。 */
+  private async onlyFrom(id: string) {
+    const store = await this.store
+    return ticketsOnlyFrom(store, id, new Set(Object.keys(state(store).settings.feeds)))
+  }
+
+  private async dropTickets(id: string): Promise<void> {
+    const executor = await this.executor
+    for (const ticket of await this.onlyFrom(id)) await executor.destroy(ticket.id)
   }
 
   /** 读写说明的工具；`own` 见 `memoryTools`。 */
@@ -577,6 +593,7 @@ export class Superagent extends TypertRemoteService {
       ;(await this.evaluator).tick()
     }
     await pruneRecords(store, Date.now())
+    await this.projectsChanged()
     await (await this.executor).tidy()
     // 用户来过之后回头看一轮；有进展就在主对话里说。两件都自己判断该不该做
     void (await this.revisitor).run()
@@ -586,6 +603,47 @@ export class Superagent extends TypertRemoteService {
   /** 工单有进展时在主对话里说一声；用户正聊着时等下一次（每分钟与每次记录变化都会来问）。 */
   private speak(): void {
     void Promise.all([this.desk, this.chat]).then(([desk, chat]) => desk.speak(chat)).catch(() => {})
+  }
+
+  /**
+   * 核对应用里的项目：比上次少了的就是用户移除了，删掉它的工单（连对话、worktree 与没合并的改动），并从勾选的仓库里去掉；再添加时从头开始。
+   * 移除项目之后界面会来叫一次，启动时与每分钟也核对（应用关着、插件停用时移除的）。读不出项目列表时什么也不做。
+   */
+  @Remote
+  async projectsChanged(): Promise<void> {
+    if (this.checkingProjects) return
+    this.checkingProjects = true
+    try {
+      const store = await this.store
+      const present = (await this.home.workspaceRegistry.list()).map(workspace => workspace.path)
+      const before = state(store).projects
+      if (before?.length === present.length && before.every(path => present.includes(path))) return
+      const removed = new Set(before?.filter(path => !present.includes(path)))
+      if (removed.size) {
+        await patchState(store, current => ({
+          settings: { ...current.settings, repos: current.settings.repos.filter(repo => !removed.has(repo.path)) },
+          ...current.knownRepos ? { knownRepos: current.knownRepos.filter(path => !removed.has(path)) } : {},
+        }))
+        const executor = await this.executor
+        for (const path of removed) for (const ticket of executor.inProject(path)) await executor.destroy(ticket.id)
+        this.changed()
+      }
+      await patchState(store, { projects: present })
+    } catch (error) {
+      this.home.logger.warn(`superagent: check projects failed: ${String(error)}`)
+    } finally {
+      this.checkingProjects = false
+    }
+  }
+
+  /** 移除这个来源会不会删掉没合并的改动，给确认框用。 */
+  @Remote
+  async sourceRemoval(id: string): Promise<boolean> { return this.anyUnapplied(await this.onlyFrom(id)) }
+
+  private async anyUnapplied(tickets: Parameters<Executor['branches']['hasUnapplied']>[0][]): Promise<boolean> {
+    const { branches } = await this.executor
+    // 查不出时按有算：宁可多提醒一句
+    return (await Promise.all(tickets.map(ticket => branches.hasUnapplied(ticket).catch(() => true)))).includes(true)
   }
 
   /**
@@ -824,13 +882,20 @@ export class Superagent extends TypertRemoteService {
   }
 
   /**
-   * 页面上移除一个收件箱子来源（用户已确认）。
+   * 页面上移除一个来源（用户已确认）：收件箱子来源连文件夹一起删，插件来源不再列出、不再读，可以再添加。
    * @throws RemoteError `superagent/source-remove`：来源不在，或文件删不掉。
    */
   @Remote
   async removeSource(id: string): Promise<void> {
     try {
-      await this.removeInbox(id)
+      if (this.subSources.has(id)) await this.removeInbox(id)
+      else {
+        const store = await this.store, was = isRunning(state(store))
+        await patchState(store, current => ({ settings: { ...current.settings, feeds: Object.fromEntries(Object.entries(current.settings.feeds).filter(([key]) => key !== id)) } }))
+        this.changed()
+        await this.runningChanged(store, was)
+        await this.dropTickets(id)
+      }
     } catch (error) {
       this.home.logger.warn(`superagent: remove ${id} failed: ${String(error)}`)
       throw new RemoteError('superagent/source-remove', `could not remove ${id}`, { id })
