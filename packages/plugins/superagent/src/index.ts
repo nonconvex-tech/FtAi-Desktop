@@ -33,7 +33,7 @@ import { validateSettings, withAdded } from './settings.ts'
 import { DOMAIN, patchState, state, type Store } from './store.ts'
 import { snapshot } from './snapshot.ts'
 import { answerLookback, holdClosed, switched } from './lookback.ts'
-import { memoryTools } from './tools.ts'
+import { deskTools, memoryTools } from './tools.ts'
 import { UI_LOCALES, type DefaultModels, type FeedChoice, type FeedView, type Localized, type Mode, type GitHostView, type ModelChoice, type ModelOption, type RepoCandidate, type Settings, type SettingsView, type Snapshot, type TicketAction, type Trigger, type UiLocale } from './types.ts'
 import { CATCH_UP_MS, isFeedOn, isRunning } from './feed-on.ts'
 
@@ -123,7 +123,7 @@ export class Superagent extends TypertRemoteService {
     }))
     this.executor = this.store.then(store => new Executor(ctx, store, {
       memory: () => account.context(),
-      memoryTools: () => this.memoryTools(),
+      memoryTools: () => this.memoryTools(true),
       memoryRoot: account.memory.root,
       git: async host => this.git.clientForRepos(host, (await this.localRepos(store)).keys()),
       hints: () => this.feeds.hints(state(store).settings),
@@ -208,8 +208,12 @@ export class Superagent extends TypertRemoteService {
         options: (id, query) => this.sourceOptions(id, query),
         setOption: (id, key, values) => this.setSourceOption(id, key, values),
       }).map(tool => scope.tools.register(tool)),
-      scope.tools.describe({ purpose: 'The user wants to see, connect, change, remove, turn on or off, or configure the message sources of the proactive assistant' })]
-      scope.effect(() => () => { for (const dispose of disposers) dispose() }, 'superagent: source tools')
+      ...this.memoryTools(false).map(tool => scope.tools.register(tool)),
+      // 一个插件只有一行说明，几类用途合在一起写
+      scope.tools.describe({ purpose: 'The user names or clearly means the proactive assistant: tells it what to bring up, leave alone, ask about or handle on its own from now on, gives it a task, asks about or acts on its tickets, asks why it did not bring something up, or wants to see, connect, change, remove, turn on or off, or configure its message sources. Work asked for without naming it is done in this conversation; when unclear, ask' })]
+      let gone = false
+      void this.desk.then(desk => { if (!gone) disposers.push(...deskTools(desk).map(tool => scope.tools.register(tool))) }, () => {})
+      scope.effect(() => () => { gone = true; for (const dispose of disposers) dispose() }, 'superagent: source tools')
     })
     ctx.inject(['skills'], scope => { scope.skills.register(SOURCES_SKILL) })
   }
@@ -449,12 +453,17 @@ export class Superagent extends TypertRemoteService {
     }
   }
 
-  /** 改说明的工具。 */
-  private memoryTools() {
+  /** 读写说明的工具；`own` 见 `memoryTools`。 */
+  private memoryTools(own: boolean) {
     const { account } = this
     return memoryTools({
+      read: async () => {
+        const text = await account.read()
+        if (text === null) throw new Error('The file with the instructions cannot be read.')
+        return text
+      },
       edit: (edits, exec) => account.edit(edits, exec), undo: exec => account.undo(exec),
-    })
+    }, own)
   }
 
   /**

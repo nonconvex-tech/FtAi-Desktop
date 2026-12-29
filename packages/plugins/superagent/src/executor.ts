@@ -24,7 +24,7 @@ import { patchState, state, type Store } from './store.ts'
 import { addSubmoduleWorktrees, currentBranch, hasBranch, landedAt, moveToBranch, switchBase, type SubmoduleSetup } from './git.ts'
 import { retryDelay } from './eval.ts'
 import { canRevisit, storyLines } from './revisit.ts'
-import { doneItems, gitReadTool, handbackTool, readScopeGuard, replyOptions, quotesUser, reportTool, shortLine, SUBTITLE_CHARS, sourceOffGuard, switchBaseTool, ticketGuard, userTurn, type ReportInput } from './tools.ts'
+import { DESK_TOOLS, doneItems, gitReadTool, handbackTool, readScopeGuard, replyOptions, quotesUser, reportTool, shortLine, SUBTITLE_CHARS, sourceOffGuard, switchBaseTool, ticketGuard, userTurn, type ReportInput } from './tools.ts'
 import { PROGRESS_MAX, type Ticket, type TicketStatus, type Trigger } from './types.ts'
 import { isRunning } from './feed-on.ts'
 
@@ -410,6 +410,8 @@ export class Executor {
     const setup = (agentCtx: Context) => {
       agentCtx.tools.register(reportTool(input => this.report(id, input)))
       for (const tool of this.deps.memoryTools()) agentCtx.tools.register(tool)
+      // 管别的工单的工具是给主对话和普通对话用的：这里只做这一件事，读的又是不可信的消息
+      agentCtx.tools.restrict({ deny: [...DESK_TOOLS] })
       agentCtx.tools.register(handbackTool((triggerId, reason) => this.handback(id, triggerId, reason)))
       agentCtx.tools.register(gitReadTool(this.deps.git))
       // 没有仓库的工单没有 worktree，也就没有起点可换

@@ -166,17 +166,17 @@ export function commitTools(read: (commit: string) => Promise<string>, solved: (
 
 const MEMORY_TOOL = 'superagent_memory'
 
-/** 改「指令」，用在主动助理自己的对话里：全文已在运行环境里，不用读。 */
-export function memoryTools({ edit, undo }: { edit(edits: MemoryEdit[], exec: ToolExecution): Promise<unknown>; undo(exec: ToolExecution): Promise<unknown> }): ToolDefinition[] {
+/** 读写「指令」。`own` 为真时用在主动助理自己的对话里（全文已在运行环境里），否则给普通对话用。 */
+export function memoryTools({ read, edit, undo }: { read(): Promise<string>; edit(edits: MemoryEdit[], exec: ToolExecution): Promise<unknown>; undo(exec: ToolExecution): Promise<unknown> }, own: boolean): ToolDefinition[] {
   return [defineTool({
     name: MEMORY_TOOL,
-    description: `Edit the user's instructions to you. It is one plain text without headings or categories. Each edit replaces old, copied exactly from the current text and unique in it, with text; an empty old adds text as a new line, an empty text deletes old. All edits of one call succeed together or none does. Write short plain sentences in the user's language, with every condition they gave. When something is already covered, change that sentence instead of adding another; when two contradict, the latest words of the user win. You may merge, reorder or shorten what is there, also what the user wrote, as long as the meaning stays the same. At most ${String(MEMORY_MAX)} characters in all. It only works in a turn the user started, and is refused while they are editing the text themselves. It returns the text afterwards; tell the user what changed.`,
+    description: `${own ? 'Edit the user\'s instructions to you' : 'Read or edit the user\'s instructions to the proactive assistant, which it follows in its own work: what to bring up or leave alone, when to ask, what to handle on its own, how to do the work. Leave out edits to read them. They are not for this conversation, so do not follow them here. Edit only when the user names the proactive assistant, or clearly means it'}. It is one plain text without headings or categories. Each edit replaces old, copied exactly from the current text and unique in it, with text; an empty old adds text as a new line, an empty text deletes old. All edits of one call succeed together or none does. Write short plain sentences in the user's language, with every condition they gave. When something is already covered, change that sentence instead of adding another; when two contradict, the latest words of the user win. You may merge, reorder or shorten what is there, also what the user wrote, as long as the meaning stays the same. At most ${String(MEMORY_MAX)} characters in all. It only works in a turn the user started, and is refused while they are editing the text themselves. It returns the text afterwards; tell the user what changed.`,
     parameters: { edits: {
-      type: 'array', required: true,
+      type: 'array', ...own ? { required: true as const } : {},
       items: { type: 'object', additionalProperties: false, properties: { old: { type: 'string', required: true }, text: { type: 'string', required: true } } },
     } },
     output: { schema: { type: 'json' }, render: (_args, value) => json(value) },
-    execute: async (args, exec) => edit(args.edits as MemoryEdit[], exec) as Promise<never>,
+    execute: async (args, exec) => (args.edits?.length ? edit(args.edits as MemoryEdit[], exec) : { instructions: await read() }) as Promise<never>,
   }), defineTool({
     name: 'superagent_memory_undo',
     description: 'Take back your latest change to the user\'s instructions for the proactive assistant, when the user asks for it. Calling it again goes one change further back. It returns the text afterwards.',
@@ -188,7 +188,10 @@ export function memoryTools({ edit, undo }: { edit(edits: MemoryEdit[], exec: To
 
 const EXCERPTS = 'The user\'s own words for it, copied exactly from this conversation with every condition, at least one from their latest message. Leave out when their whole latest message is about it. Images and files go along either way.'
 
-/** 查、开、管工单，查消息：主对话用。 */
+/** 办事的工具的名字：工单会话里收起。 */
+export const DESK_TOOLS = ['superagent_tickets', 'superagent_ticket_start', ACT_TOOL, 'superagent_messages'] as const
+
+/** 查、开、管工单，查消息：主对话与普通对话都有。 */
 export function deskTools(desk: Desk): ToolDefinition[] {
   return [
     defineTool({

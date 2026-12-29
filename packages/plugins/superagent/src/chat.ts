@@ -183,8 +183,9 @@ export class MainChat {
     // 模型这一轮给的选项：等回复写完再显示，免得先出现在上一条回复下面
     let offered: string[] | null = null
     const setup = (agentCtx: Context) => {
+      const read = async () => await this.account.read() ?? ''
       for (const tool of [
-        ...memoryTools({ edit: (edits, exec) => this.account.edit(edits, exec), undo: exec => this.account.undo(exec) }),
+        ...memoryTools({ read, edit: (edits, exec) => this.account.edit(edits, exec), undo: exec => this.account.undo(exec) }, true),
         ...deskTools(this.deps.desk), optionsTool(options => { offered = options }),
       ]) agentCtx.tools.register(tool)
       // 主记忆只读
