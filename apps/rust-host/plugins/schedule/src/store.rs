@@ -133,6 +133,12 @@ impl Task {
             .filter(|receipt| receipt.session_id.is_some())
     }
 
+    /// 这个会话是不是某次运行另开的聊天。
+    pub(crate) fn ran_in(&self, session_id: &str) -> bool {
+        self.run_receipts()
+            .any(|receipt| receipt.session_id.as_deref() == Some(session_id))
+    }
+
     pub(crate) fn has_run(&self, session_id: &str, message_id: &str) -> bool {
         self.run_receipts().any(|receipt| {
             receipt.session_id.as_deref() == Some(session_id) && receipt.message_id == message_id
