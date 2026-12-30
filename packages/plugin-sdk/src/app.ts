@@ -233,6 +233,8 @@ export interface ColResize {
 export interface FeatureActions {
   openView(): boolean
   openSettings(): boolean
+  /** 切到一个顶层模式（`FeatureMode.id`，应用自带的是 `'work'`）并打开它的主页面；此刻没有这个模式时返回 false。 */
+  openMode(modeId: string): boolean
   /** 已归档来源只读打开并保留归档状态；缺失或不归当前主体时返回 false。 */
   openSession(sessionId: string): Promise<boolean>
   openInSidePanel(url: string): Promise<void>

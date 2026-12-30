@@ -2,12 +2,19 @@ import { createStore } from 'zustand/vanilla'
 import { createLifetime } from '@/lib/lifetime'
 import { isMac } from '@/lib/platform-info'
 import { isValidCombo } from '@/lib/keybinding-utils'
+import { WORK_MODE } from '@/lib/shell-place'
 import { logger } from '@/lib/logger'
 import { latestTurnScheduled } from '@/lib/agent-view/agent-view-source'
 import type { ReactApplication } from './application'
 import { connectFeatureViewSources } from './agent-view-features'
 import { connectFeatureTrayMenus } from './tray-features'
+import type { FeatureMode } from '@ftai/plugin-sdk/features'
 import type { FeatureRegistry, FeatureRegistration, InstalledCommand } from './features'
+
+/** 声明了顶层模式的注册项。 */
+export type ModeRegistration = FeatureRegistration & { feature: { mode: FeatureMode } }
+/** 应用自带的「工作」模式在切换器里的位置，插件的模式按各自的 order 排在它前后。 */
+const WORK_MODE_ORDER = 100
 
 /** 应用拥有启动钩子与命令的实际资源；StrictMode 的组件 effect 不创建或撤销它们。 */
 export function createFeatureHost(registry: FeatureRegistry, application: ReactApplication) {
@@ -25,8 +32,25 @@ export function createFeatureHost(registry: FeatureRegistry, application: ReactA
   const viewOf = (id: string) => registry.store.getState().registrations.find(registration => registration.feature.id === id && registration.feature.view && canOpen(registration))
   /** 此刻打得开设置的注册项。 */
   const settingsOf = (id: string) => registry.store.getState().registrations.find(registration => registration.feature.id === id && canOpenSettings(registration))
+  /** 一方功能的开关关着；插件常驻，注册项还在。列表还没读到时按开着。 */
+  const isOff = (owner: string | undefined) => !!application.pluginManagement?.store.getState().features.some(plugin => plugin.name === owner && !plugin.enabled)
+  const isMode = (registration: FeatureRegistration): registration is ModeRegistration => {
+    const view = registration.feature.mode?.view
+    return !!view && (!view.internal || internal()) && (!!view.renderWhenOff || !isOff(registration.owner))
+  }
+  /** 此刻能进的、功能声明的模式。 */
+  const modes = () => registry.store.getState().registrations.filter(isMode)
+  /** 功能声明的模式；`work`、没有权限、功能关着或已经撤掉时为 undefined。 */
+  const modeOf = (id: string) => modes().find(({ feature }) => feature.mode.id === id)
   function guarded(action: () => void, id: string) {
     try { action() } catch (error) { logger.error('[react:features] lifecycle failed', { id, error }) }
+  }
+  /** 打开页面前通知它的 onOpen，再确认它没有在回调里撤掉自己。 */
+  function enter<R extends FeatureRegistration>(find: () => R | undefined, onOpen: (registration: R) => void): boolean {
+    const registration = lifetime.disposed ? undefined : find()
+    if (!registration) return false
+    guarded(() => onOpen(registration), registration.feature.id)
+    return find() === registration
   }
   function sync() {
     if (lifetime.disposed) return
@@ -86,7 +110,10 @@ export function createFeatureHost(registry: FeatureRegistry, application: ReactA
     store.setState({ revision: store.getState().revision + 1 })
   }
   return {
-    registry, store, canOpen, canOpenSettings, viewOf, settingsOf,
+    registry, store, canOpen, canOpenSettings, viewOf, settingsOf, modes, modeOf,
+    /** 此刻全部模式的 id，含应用自带的 `work`，按切换器里从左到右的顺序。只有一个时没有切换器。 */
+    modeIds: () => [{ id: WORK_MODE, order: WORK_MODE_ORDER }, ...modes().map(({ feature }) => feature.mode)]
+      .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id)).map(({ id }) => id),
     /** 由真实 DOM 的首次挂载通知；重复 ref、StrictMode 与普通状态更新均不重复启动。 */
     start() {
       if (started || lifetime.disposed) return
@@ -102,16 +129,15 @@ export function createFeatureHost(registry: FeatureRegistry, application: ReactA
       lifetime.add(application.store.subscribe(state => { if (state.phase === 'failed' || state.phase === 'disposed') dispose() }))
       lifetime.add(registry.store.subscribe(sync))
       lifetime.add(application.identity.subscribe(sync))
+      // 开关一关，这个功能的模式随之消失；开关只在这里影响导航，其余由各自的界面订阅。
+      if (application.pluginManagement) lifetime.add(application.pluginManagement.store.subscribe((state, before) => { if (state.features !== before.features) store.setState({ revision: store.getState().revision + 1 }) }))
       lifetime.add(application.foundation.messages.subscribe(sync))
       sync()
     },
     /** 将要停到这个功能的页面上：通知它的 onOpen，再确认它没有在回调里撤掉自己。返回能不能打开，换页由 navigation 做。 */
-    enterView(id: string): boolean {
-      const registration = lifetime.disposed ? undefined : viewOf(id)
-      if (!registration) return false
-      guarded(() => registration.feature.view?.onOpen?.(), id)
-      return viewOf(id) === registration
-    },
+    enterView: (id: string) => enter(() => viewOf(id), ({ feature }) => feature.view?.onOpen?.()),
+    /** 将要打开这个模式的主页面，同 enterView。 */
+    enterMode: (id: string) => enter(() => modeOf(id), ({ feature }) => feature.mode.view.onOpen?.()),
     /**
      * 声明了这个外部应用（`externalApp.profile`）的功能：名称，与能打开时它的视图 id（没有视图或打不开时为 null）。
      * 没有功能声明它、或取名称抛错时为 null，界面改用 profile 名。同一 profile 有几个功能声明时取先注册的。

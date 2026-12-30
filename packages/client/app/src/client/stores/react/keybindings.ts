@@ -26,7 +26,7 @@ export function createKeybindings(persistence: PersistenceService) {
 
   function rebuild(overrides = store.getState().overrides) {
     const bindings = [
-      ...CORE_KEYBINDINGS,
+      ...CORE_KEYBINDINGS.filter(binding => !binding.conditional || actions.has(binding.id)),
       ...[...actions].flatMap(([id, action]) => isFeatureKeybinding(id) && (action.defaultKeys || overrides[id]) ? [{ id, defaultKeys: action.defaultKeys ?? '' }] : []),
     ]
     const effective = new Map<KeybindingId, string>()

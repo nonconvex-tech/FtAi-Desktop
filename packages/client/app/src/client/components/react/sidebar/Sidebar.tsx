@@ -13,10 +13,11 @@ import {
   IconX
 } from '@tabler/icons-react'
 import { SHOW_BETA_TAG } from '@shared/app-name'
-import { featurePageOf, isHomeShown } from '@/lib/shell-place'
+import { featurePageOf, homeOf, isHomeShown, isShowing, WORK_MODE } from '@/lib/shell-place'
 import ftaiLogo from '@/assets/ftai-logo.svg'
 import type { ReactApplication } from '@/stores/react/application'
 import type { ReactShell } from '@/stores/react/shell'
+import type { ModeRegistration } from '@/stores/react/feature-host'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useRemoteDevicesState, useSidebarList } from '@/composables/react/useSessionStates'
 import { Button } from '../ui/Button'
@@ -28,6 +29,9 @@ import { SidebarHeader } from './SidebarHeader'
 import { SidebarList, finishCollapses } from './SidebarList'
 import { Tip } from './SidebarParts'
 import { SidebarRow } from './SidebarRow'
+import { SlotErrorBoundary } from '../SlotErrorBoundary'
+
+const NO_MODES: readonly ModeRegistration[] = Object.freeze([])
 
 function escapeAttrValue(value: string): string {
   return typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
@@ -42,6 +46,7 @@ export const Sidebar = memo(function Sidebar({
   primaryNav,
   contextPane,
   contextLayout = 'above',
+  modes = NO_MODES,
   footer
 }: {
   application: ReactApplication
@@ -52,6 +57,8 @@ export const Sidebar = memo(function Sidebar({
   contextPane?: ReactNode
   /** `above`：置顶自适应展示（超出 45% 上限内部滚动），下方顺延保留「项目 / 对话」；`replace`：占满导航下方，会话列表保活隐藏。 */
   contextLayout?: 'above' | 'replace' | undefined
+  /** 进过的、功能声明的模式；它们的列表占会话列表的位置，离开后仍挂着、只隐藏。 */
+  modes?: readonly ModeRegistration[]
   /** 固定在侧栏底部的常驻栏（账号 + 远程设备/更新 + 设置）。 */
   footer?: ReactNode
 }) {
@@ -63,8 +70,11 @@ export const Sidebar = memo(function Sidebar({
   const pendingNewChat = useStore(app.workspace.store, (state) =>
     state.currentSessionId ? !!state.sessions.get(state.currentSessionId)?.pending : false
   )
-  const newChatActive = useStore(shell.store, isHomeShown) && pendingNewChat
-  const away = useStore(shell.store, (place) => !!place.settings || featurePageOf(place) !== null)
+  const modeId = useStore(shell.store, (place) => place.mode)
+  const mode = modes.find(({ feature }) => feature.mode.id === modeId)?.feature.mode
+  const homeShown = useStore(shell.store, (place) => isShowing(place, homeOf(modeId)))
+  const newChatActive = homeShown && (mode ? !!mode.isNewChat?.() : pendingNewChat)
+  const away = useStore(shell.store, (place) => !!place.settings || place.mode !== WORK_MODE || featurePageOf(place) !== null)
   const list = useSidebarList(app, shell)
   const listViewport = useRef<HTMLDivElement>(null)
   const [scrolled, setScrolled] = useState(false)
@@ -75,6 +85,8 @@ export const Sidebar = memo(function Sidebar({
     selecting = useStore(sidebar.store, (state) => state.selection.size > 0)
   // 专属列表独占侧栏：会话列表看不见，只作用于它的控件（「需要处理」开关、多选批量栏）也一并收起。
   const replaced = !!contextPane && contextLayout === 'replace'
+  // 在功能声明的模式里也一样，那里列的是模式自己的列表。
+  const listHidden = replaced || !!mode
 
   // 定位到远程设备组（sidebar.revealDevice）：切到「按设备」的那次渲染提交后再滚，组头才在 DOM 里。
   // 少滚 8px：滚动后列表顶部有 10px 的淡出遮罩，组头贴着顶边会被遮淡。找不到那一组（设备刚被移除）时只清掉请求。
@@ -116,8 +128,8 @@ export const Sidebar = memo(function Sidebar({
 
   // 会话列表被换下时清空多选：选中的行已经看不见，不能留到回来后再被批量归档、删除。
   useEffect(() => {
-    if (replaced) sidebar.clearSelection()
-  }, [replaced, sidebar])
+    if (listHidden) sidebar.clearSelection()
+  }, [listHidden, sidebar])
 
   // Esc 清空多选；侧栏常驻挂载，不在首页聊天上下文或有菜单/弹窗优先消费 Esc 时不清空。
   useEffect(() => {
@@ -167,19 +179,21 @@ export const Sidebar = memo(function Sidebar({
             )}
           </div>
           <div className="flex shrink-0 items-center gap-0.5">
-            {!replaced && <AttentionToggle shell={shell} count={list.attentionCount} />}
-            <Tip label={t('sidebar.search')} side="bottom">
-              <IconButton aria-label={t('sidebar.search')} onClick={sidebar.openSearch}>
-                <IconSearch />
-              </IconButton>
-            </Tip>
+            {!listHidden && <AttentionToggle shell={shell} count={list.attentionCount} />}
+            {(!mode || mode.openSearch) && (
+              <Tip label={t('sidebar.search')} side="bottom">
+                <IconButton aria-label={t('sidebar.search')} onClick={shell.openSearch}>
+                  <IconSearch />
+                </IconButton>
+              </Tip>
+            )}
           </div>
         </SidebarHeader>
         <nav aria-label={t('sidebar.appNavigation')} className="flex flex-col gap-0.5">
           <SidebarRow
             active={newChatActive}
             data-feature-tip="rail:home"
-            onClick={() => sidebar.newChat()}
+            onClick={shell.newChat}
           >
             <IconEdit aria-hidden="true" />
             <span>{t('sidebar.newChat')}</span>
@@ -192,7 +206,8 @@ export const Sidebar = memo(function Sidebar({
           收缩后的高度是确定值，视口的 h-full 才能取到它并滚动（只写 max-h 时视口会撑到内容高度而滚不动）。
           视图自带专属列表（contextPane）时：缺省置顶按内容自适应展示（超出 45% 上限内部滚动），
           中间以 1px 纯静发丝线分隔，原项目与对话列表顺延保持可见与可交互；
-          `replace` 时专属列表占满这一块，会话列表与打开设置时一样保活隐藏，返回后滚动位置不变。 */}
+          `replace` 时专属列表占满这一块，会话列表与打开设置时一样保活隐藏，返回后滚动位置不变。
+          在功能声明的模式里，会话列表的位置换成模式自己的列表，两边都保活。 */}
       <div className="relative flex min-h-0 flex-1 flex-col">
         {contextPane && (
           <>
@@ -202,7 +217,17 @@ export const Sidebar = memo(function Sidebar({
             {!replaced && <div aria-hidden="true" data-sidebar-context-divider className="mx-2 my-1 h-px shrink-0 bg-border/60" />}
           </>
         )}
-        <div className="react-shell-sidebar-keepalive flex min-h-0 flex-1 flex-col" hidden={replaced} {...(replaced ? { inert: '', 'aria-hidden': true as const } : {})}>
+        {modes.map(({ serial, feature }) => {
+          const hidden = replaced || feature.mode.id !== modeId, List = feature.mode.sidebar
+          return (
+            <div key={serial} className="react-shell-sidebar-keepalive flex min-h-0 flex-1 flex-col" hidden={hidden} {...(hidden ? { inert: '', 'aria-hidden': true as const } : {})}>
+              <div className="react-shell-context-pane flex min-h-0 flex-col overflow-hidden" data-layout="replace">
+                <SlotErrorBoundary feature={feature} slot="modeSidebar" page><List /></SlotErrorBoundary>
+              </div>
+            </div>
+          )
+        })}
+        <div className="react-shell-sidebar-keepalive flex min-h-0 flex-1 flex-col" hidden={listHidden} {...(listHidden ? { inert: '', 'aria-hidden': true as const } : {})}>
           <ScrollArea
             className="sidebar-scroll-mask -mr-1 min-h-0"
             viewportRef={listViewport}
@@ -229,7 +254,7 @@ export const Sidebar = memo(function Sidebar({
           </ScrollArea>
         </div>
       </div>
-      {!replaced && <SelectionBar app={app} shell={shell} />}
+      {!listHidden && <SelectionBar app={app} shell={shell} />}
       {/* 远程设备的入口在底部常驻栏的设备入口。只在有设备等配对时，侧栏底部、滚动区之外固定一行
           「N 台设备等待配对」，关掉配对对话框后从这里找回验证码；上方列表底部常驻的淡出遮罩已把它与列表分开，不另画分隔线。
           读不出加过的设备时也在这里说一声并给重试：这时侧栏没有设备组，不说的话像是设备都没了。 */}

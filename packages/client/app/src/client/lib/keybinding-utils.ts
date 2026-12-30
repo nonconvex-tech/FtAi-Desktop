@@ -17,6 +17,8 @@ export type KeybindingActionId =
   | "toggleSettings"
   | "goBack"
   | "goForward"
+  | "previousMode"
+  | "nextMode"
   | "newChat"
   | "openSearch"
   | "openSideChat"
@@ -49,6 +51,8 @@ export interface KeybindingDefinition {
   category: KeybindingCategory;
   /** 核心动作的稳定语义键；翻译由消费方完成。 */
   labelKey: string;
+  /** 只在此刻有这个动作时才占键位、列进设置页；其余核心动作始终占着。 */
+  conditional?: boolean;
 }
 
 /** 核心动作的名称取 `shortcuts.actions.<id>`。 */
@@ -71,6 +75,9 @@ export const CORE_KEYBINDINGS: readonly KeybindingDefinition[] = [
   core("toggleSettings", "mod+,", "general"),
   core("goBack", "mod+[", "general"),
   core("goForward", "mod+]", "general"),
+  // 顶层模式：切到左边、右边相邻的一个；只有一个模式时没有这两个动作
+  { ...core("previousMode", "mod+alt+arrowleft", "general"), conditional: true },
+  { ...core("nextMode", "mod+alt+arrowright", "general"), conditional: true },
   core("newChat", "mod+n", "session"),
   core("openSearch", "mod+k", "session"),
   core("openSideChat", "mod+alt+s", "session"),

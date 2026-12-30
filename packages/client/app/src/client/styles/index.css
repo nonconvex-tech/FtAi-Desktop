@@ -628,6 +628,7 @@ body.app-window-resizing.sidebar-layout-motion [data-sidebar="shell"] {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .app-shell-mode-switcher,
   .app-shell-workspace-titlebar,
   .react-shell .app-shell-window-titlebar::before {
     transition: none;
@@ -645,6 +646,16 @@ body.app-window-resizing.sidebar-layout-motion [data-sidebar="shell"] {
   position: fixed;
   z-index: 40;
   transform: translateY(-50%);
+}
+
+/* macOS 的模式切换器：侧栏展开时贴着侧栏右缘跟着它走，收起时并到导航按钮后面。位置由 AppShell 算好。 */
+.app-shell-mode-switcher {
+  position: fixed;
+  z-index: 40;
+  top: var(--app-shell-window-control-center);
+  left: var(--app-shell-mode-switcher-left);
+  transform: translateY(-50%);
+  transition: left var(--sidebar-layout-motion-duration) var(--app-motion-ease);
 }
 
 .app-shell-window-navigation,

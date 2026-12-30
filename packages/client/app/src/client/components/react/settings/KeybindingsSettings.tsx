@@ -34,7 +34,7 @@ export function KeybindingsSettings() {
       { kind: "needModifier" } | { kind: "conflict"; id: KeybindingId } | null
     >(null);
   const bindings = [
-    ...CORE_KEYBINDINGS.map((binding) => ({
+    ...CORE_KEYBINDINGS.filter((binding) => state.effective.has(binding.id)).map((binding) => ({
       ...binding,
       label: () => t(binding.labelKey),
     })),

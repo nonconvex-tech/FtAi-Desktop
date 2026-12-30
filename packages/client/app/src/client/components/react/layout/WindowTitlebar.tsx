@@ -18,17 +18,23 @@ import { StatusDot, type StatusDotTone } from '../ui/StatusDot'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from '../ui/DropdownMenu'
 import { ShortcutHint } from '../common/ShortcutHint'
+import { ModeSwitcher } from './ModeSwitcher'
 
 export const NON_MACOS_MENU_HEIGHT = 36
 const TRAFFIC_LIGHT_TRAILING_GAP = 22
+/** 有模式切换器时，导航按钮与红绿灯、按钮之间都收紧，最窄的侧栏才放得下（`navigationSidebarMinWidthFor`）。 */
+const COMPACT_TRAFFIC_LIGHT_TRAILING_GAP = 14
+export const COMPACT_WINDOW_CONTROL_GAP = 2
+export const hasModeSwitcher = (shell: ReactShell) => shell.features.modeIds().length > 1
 const HIDDEN_CHROME_LEFT = 8
 
 /** 组件里传入订阅得到的 state，读取与重渲染同源；非响应式调用方省略即读当前值。 */
 export function windowTitlebarGeometry(shell: ReactShell, state = shell.windowChrome.store.getState()) {
   const top = resolveMainWindowTitlebarControlTop(state.geometry, state.fullscreen)
+  const trailingGap = hasModeSwitcher(shell) ? COMPACT_TRAFFIC_LIGHT_TRAILING_GAP : TRAFFIC_LIGHT_TRAILING_GAP
   return {
     top, center: top + MAIN_WINDOW_TITLEBAR_CONTROL_HEIGHT / 2,
-    left: state.fullscreen ? HIDDEN_CHROME_LEFT : state.geometry ? Math.round(state.geometry.trailingX + TRAFFIC_LIGHT_TRAILING_GAP) : WINDOW_TITLEBAR_BUTTON_LEFT,
+    left: state.fullscreen ? HIDDEN_CHROME_LEFT : state.geometry ? Math.round(state.geometry.trailingX + trailingGap) : WINDOW_TITLEBAR_BUTTON_LEFT,
     height: Math.max(MAIN_WINDOW_TITLEBAR_HEIGHT, top + MAIN_WINDOW_TITLEBAR_CONTROL_HEIGHT + MAIN_WINDOW_TITLEBAR_BOTTOM_PADDING),
   }
 }
@@ -43,7 +49,7 @@ function WindowButton(props: { label: string; shortcut: KeybindingId; onClick():
 /** window：macOS 窗口栏导航组里的 32px 控件；page：非 macOS 页面顶栏标题前的 24px 控件（窗口栏是菜单行，放不下它）。 */
 export function NewChatButton({ application, placement }: { application: ReactApplication; placement: 'window' | 'page' }) {
   const { t } = useCoreMessages(), shell = useOptionalShell()
-  const start = () => { if (shell) shell.sidebar.newChat(); else application.chatNavigation.newChat() }
+  const start = () => { if (shell) shell.newChat(); else application.chatNavigation.newChat() }
   return placement === 'window' ? <WindowButton label={t('sidebar.newChat')} shortcut="newChat" onClick={start}><IconEdit /></WindowButton>
     : <ShortcutIconButton label={t('sidebar.newChat')} shortcut="newChat" size="sm" onClick={start}><IconEdit /></ShortcutIconButton>
 }
@@ -71,6 +77,7 @@ export function WindowNavigation({ application, shell, mac, showNewChat }: { app
       {collapsedAttention && <StatusDot tone={ATTENTION_DOT[collapsedAttention.tone ?? 'accent']} className="absolute top-1 right-1" />}
     </WindowButton>}
     {mac && showNewChat && <NewChatButton application={application} placement="window" />}
+    {!mac && hasModeSwitcher(shell) && <ModeSwitcher application={application} shell={shell} mac={false} />}
   </div>
 }
 export function MainWindowTitlebar({ shell, children, style }: { shell: ReactShell; children: ReactNode; style?: CSSProperties }) {
@@ -139,7 +146,7 @@ export function WindowMenuBar({ application, shell, features, children }: { appl
   const help = commands.filter(command => command.appMenu && (command.available?.() ?? true)).sort((a, b) => (a.appMenu === 'app' ? 0 : 1) - (b.appMenu === 'app' ? 0 : 1))
   const groups: { key: string; items: MenuEntry[] }[] = [
     { key: 'file', items: [
-      { key: 'newChat', shortcut: bound('newChat'), run: () => { shell.sidebar.newChat() } },
+      { key: 'newChat', shortcut: bound('newChat'), run: () => { shell.newChat() } },
       { key: 'openFolder', shortcut: bound('openFolder'), run: () => { void shell.sidebar.chooseFolder() } },
       'separator',
       ...(personal ? [{ key: 'logOut', run: () => { void personal.logout() } }, 'separator' as const] : []),

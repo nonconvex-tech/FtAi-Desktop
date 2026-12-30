@@ -23,6 +23,7 @@ description: 插件前端的功能定义 FeatureDefinition：所有挂载点的�
 | `name`            | `() => string`                              | 功能名称，切换语言后会重新调用                                                            |
 | `description`     | `() => string`                              | 一句话说明，切换语言后会重新调用                                                          |
 | `view?`           | [`FeatureView`](#view)                      | 与聊天并列的页面                                                                          |
+| `mode?`           | [`FeatureMode`](#mode)                      | 一个顶层模式，自带侧边栏列表与主页面，在窗口顶部切换。3.0.0 起                            |
 | `settings?`       | [`FeatureSettingsPage`](#settings)          | 插件的设置页，入口在插件详情中                                                            |
 | `sidePanelTab?`   | [`FeatureSidePanelTab`](#sidepaneltab)      | 右侧栏中的一种标签                                                                        |
 | `markdownBlocks?` | [`FeatureMarkdownBlock[]`](#markdownblocks) | 把回复中的代码块显示成组件                                                                |
@@ -55,6 +56,7 @@ description: 插件前端的功能定义 FeatureDefinition：所有挂载点的�
 | -------------------------------------------------------------------------------------------------------------------------- | -------------- |
 | `id` 格式不正确或者重名                                                                                                    | 整个功能被拒绝 |
 | 代码块的语言标识重名                                                                                                       | 只跳过这一项   |
+| 模式的 id 格式不正确、是 `work`，或者与先注册的模式重名                                                                    | 只跳过这个模式 |
 | 命令 id 格式不正确或者在功能内重复                                                                                         | 只跳过这一条   |
 | 斜杠命令的 id 或名称不合法，或者名称与应用的命令（`/goal`、`/compact`、`/mcp`、`/init`）、先注册的命令重名（不区分大小写） | 只跳过这一条   |
 
@@ -110,6 +112,7 @@ description: 插件前端的功能定义 FeatureDefinition：所有挂载点的�
 | `activeIcon` | `FeatureIcon`  | 选中时的实心图标，形状要与 `icon` 相同                       |
 | `order`      | `number`       | 与应用自带的入口一起按升序排列                               |
 | `badge?`     | `() => FeatureRailBadge \| null` | 入口行尾的状态圆点，返回 `null` 时不显示。3.0.0 起 |
+| `modes?`     | `'all' \| readonly string[]` | 入口出现在哪些顶层模式里，默认 `'all'`，见 [`mode`](#mode)。3.0.0 起 |
 
 `badge` 返回 `{ label, tone? }`。`label` 说明出现圆点的原因，悬停入口时显示，读屏会随入口名称一起朗读，请返回当前语言的文字。`tone` 的取值：
 
@@ -127,6 +130,7 @@ description: 插件前端的功能定义 FeatureDefinition：所有挂载点的�
 | `label` | `() => string` | 菜单项的名称               |
 | `icon`  | `FeatureIcon`  | 菜单项的图标               |
 | `order` | `number`       | 与其他功能页一起按升序排列 |
+| `modes?` | `'all' \| readonly string[]` | 入口出现在哪些顶层模式里，默认 `'all'`，见 [`mode`](#mode)。3.0.0 起 |
 
 「更多」菜单只在有功能页时出现。一个功能只占一个导航位置，所以同时提供 `rail` 和 `more` 时以 `rail` 为准。插件没有设置页而有功能页时，插件详情中的按钮是「打开」，点击后打开这个页面。功能页的布局见[增加功能页](../ui.md#增加功能页)。
 
@@ -153,6 +157,49 @@ description: 插件前端的功能定义 FeatureDefinition：所有挂载点的�
 | `current()`         | `() => string`             | 当前位置的 key。返回值变化后调用 `invalidate()` 就会记录一条历史    |
 | `restore(key)`      | `(key: string) => void`    | 前进、后退时切换到 key 对应的位置，在 `onOpen` 之后调用             |
 | `isRestorable(key)` | `(key: string) => boolean` | key 对应的位置是否还在。返回 `false` 时跳过这一条，不调用 `restore` |
+
+## `mode`
+
+`FeatureMode` 声明一个顶层模式（3.0.0 起），与应用自带的「工作」模式并列。用户在窗口顶部的切换器中选择模式。没有功能声明模式时，应用不显示切换器。
+
+模式适合自带一整套会话或条目列表、用户会长时间停留的场景。只有一个页面时请使用 [`view`](#view)。
+
+| 字段           | 类型                             | 说明                                                                                                    |
+| -------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `id`           | `string`                         | 模式标识，格式与功能 id 相同，不能是 `work`                                                             |
+| `label`        | `() => string`                   | 模式的名称，悬停切换器时显示                                                                            |
+| `description?` | `() => string`                   | 一句说明，显示在名称下方                                                                                |
+| `icon`         | `FeatureIcon`                    | 切换器中的图标                                                                                          |
+| `activeIcon?`  | `FeatureIcon`                    | 选中时的图标，默认沿用 `icon`                                                                           |
+| `order`        | `number`                         | 在切换器中从左到右升序排列，应用自带的「工作」是 100                                                    |
+| `view`         | `FeatureView` 的一部分           | 模式的主页面，字段与 [`view`](#view) 相同，但没有 `rail`、`more`、`context` 和 `contextLayout`          |
+| `sidebar`      | `ComponentType`                  | 侧边栏导航下方的列表，代替会话列表，不接收 props。根元素用 `<aside>`                                    |
+| `newChat`      | `() => void`                     | 用户点击「新对话」或使用对应的快捷键、菜单时调用。应用会先打开模式的主页面                              |
+| `isNewChat?`   | `() => boolean`                  | 主页面是否是空白的新对话，返回 `true` 时侧边栏的「新对话」高亮                                          |
+| `openSearch?`  | `() => void`                     | 用户点击侧边栏的搜索按钮或使用对应的快捷键时调用。应用会先展开侧边栏。不提供时，这个模式没有搜索按钮    |
+| `badge?`       | `() => FeatureRailBadge \| null` | 用户停在别的模式时，切换器中这个模式的状态圆点。取值与 `rail` 的 `badge` 相同，返回 `null` 时不显示     |
+
+`isNewChat`、`badge` 等取值函数的结果变化后，要调用 `invalidate()`。
+
+### 页面与模式
+
+- 插件、定时任务和各个功能页在每个模式中都可以打开，打开后仍停留在当前模式，侧边栏显示的是当前模式的列表。
+- 应用会记住每个模式离开时停在哪一页，切换回来时恢复，不会调用页面的 `onOpen`。
+- 模式第一次打开后，主页面和侧边栏列表会一直挂载，切换到别的模式时只是隐藏，组件的状态和滚动位置都会保留。
+- 本机会话只在「工作」模式中。从别的模式打开本机会话时，应用会切换到「工作」。
+- 功能关闭、停用或卸载后，模式随之消失。用户正停留在这个模式时，应用会回到「工作」。`view.renderWhenOff` 为 `true` 的模式在功能关闭时仍然保留。
+- 前进和后退会连同模式一起恢复。应用重新启动后会回到上次所在的模式。
+
+用户在侧边栏列表中选中一项时，主内容区可能正显示别的页面。这时请调用 `useFeatureActions(id).openMode(modeId)` 回到模式的主页面，点击系统通知后也用同样的方法。
+
+### 只出现在部分模式中的入口
+
+`rail` 和 `more` 的 `modes` 决定入口出现在哪些模式中：
+
+- `'all'`（默认）：每个模式都有。
+- 数组：只出现在列出的模式中，写模式的 id，应用自带的模式是 `'work'`。例如页面以本机会话为主时，可以写 `modes: ['work']`。
+
+从别处打开不属于当前模式的页面时，应用会先切换到它所在的模式。
 
 ## `settings`
 

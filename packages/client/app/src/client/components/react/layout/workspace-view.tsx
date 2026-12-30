@@ -12,7 +12,7 @@ import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useDeviceName } from '@/composables/react/useRemoteDevice'
 import { useFeatureAvailability } from '@/composables/react/useFeatureAvailability'
 import type { ReactApplication } from '@/stores/react/application'
-import type { FeatureHost } from '@/stores/react/feature-host'
+import type { FeatureHost, ModeRegistration } from '@/stores/react/feature-host'
 import { FeatureSlot } from '../FeatureSlot'
 import { FeatureOffView } from '../FeatureOffView'
 import type { FeaturePlugin } from '@/services/plugin-manager.service'
@@ -146,6 +146,9 @@ export function AgentViewIndicator({ sessionId }: { sessionId: string }) {
 /** 没有插件管理时（测试、只读的组合）：没有关着的一方功能。 */
 const NO_FEATURES = createStore<{ features: readonly FeaturePlugin[] }>(() => ({ features: [] }))
 
+/** 模式主页面的视图键；它离开后仍挂着，外壳按这个键认出现在露着的是哪一个。 */
+export const modeViewKey = ({ feature, serial }: ModeRegistration) => `mode:${feature.mode.id}:${serial}`
+
 /** 所有主视图只有这一份描述；设置是独立覆盖层，不让外壳按业务视图添加分支。 */
 export function useWorkspaceView(application: ReactApplication, features: FeatureHost, shell: import('@/stores/react/shell').ReactShell): WorkspaceView {
   const { t } = useCoreMessages()
@@ -156,11 +159,21 @@ export function useWorkspaceView(application: ReactApplication, features: Featur
   const id = useStore(application.workspace.store, state => state.currentSessionId)
   const title = useStore(application.workspace.store, state => id ? state.sessions.get(id)?.title : undefined)
   const hasMessages = useStore(application.workspace.messages.store, state => id ? (state.messages.get(id)?.length ?? 0) > 0 : false)
+  const mode = page.kind === 'mode' ? features.modeOf(page.id) : undefined
   const registration = page.kind === 'feature' ? registrations.find(registration => registration.feature.id === page.id && registration.feature.view && features.canOpen(registration)) : undefined
   // 一方功能关着时插件常驻、入口还在，主列换成应用画的关闭页；列表还没读到时按开着
   const off = useStore(application.pluginManagement?.store ?? NO_FEATURES, state => !!registration && state.features.some(plugin => plugin.name === registration.owner && !plugin.enabled))
   if (page.kind === 'automations') return { key: 'automations', component: ScheduledWorkspace, context: AutomationSidebar, toolbar: { title: t('automations.title') }, sidePanel: { usage: 'session', mainTab: { title: t('sidebar.automations'), icon: IconClock } } }
   if (page.kind === 'capabilities') return { key: 'capabilities', component: CapabilityCenter, context: null, toolbar: { component: CapabilityToolbar } }
+  if (mode) {
+    const { feature, owner } = mode, { view, label, icon } = feature.mode
+    const toolbar = typeof view.toolbar === 'function' ? view.toolbar() : view.toolbar, mainTab = { title: label(), icon }
+    return {
+      key: modeViewKey(mode), feature, component: view.component, context: null,
+      toolbar: 'tabs' in toolbar ? { tabs: toolbar.tabs } : { title: toolbar.title(), internal: view.internal || availability.internalMark(owner) },
+      sidePanel: view.session ? { usage: 'session', mainTab } : view.sidePanel ? { usage: view.sidePanel, suspended: !(view.sidePanelVisible?.() ?? true), mainTab } : undefined,
+    }
+  }
   if (registration?.feature.view) {
     const { feature, serial, owner } = registration, view = feature.view!
     const toolbar = typeof view.toolbar === 'function' ? view.toolbar() : view.toolbar

@@ -41,7 +41,7 @@ it('一次导航只变化一次：从盖着设置的功能页去首页，不经�
   f.shell.openView('hosted')
   f.shell.openSettings('general')
   const seen = watch(f, () => f.shell.openHome())
-  expect(seen.places).toEqual([{ page: { kind: 'chat' }, settings: null }])
+  expect(seen.places).toEqual([{ mode: 'work', page: { kind: 'chat' }, settings: null }])
   expect(seen.sessions).toEqual(['a'])
 })
 
@@ -69,7 +69,7 @@ it('功能在 onOpen 里撤掉自己时不换页', async () => {
   const f = await panelsFixture(cleanup)
   const remove = f.registry.register(viewFeature('gone', { onOpen: () => remove() }))
   expect(f.shell.openView('gone')).toBe(false)
-  expect(f.shell.store.getState()).toEqual({ page: { kind: 'chat' }, settings: null })
+  expect(f.shell.store.getState()).toEqual({ mode: 'work', page: { kind: 'chat' }, settings: null })
 })
 
 it('后退回到功能页时恢复它自己的内部位置，关掉的位置跳过', async () => {
@@ -97,7 +97,7 @@ it('后退只是揭开设置时，功能页不算重新打开；页内位置变�
   f.shell.openSettings('general')
   onOpen.mockClear()
   f.shell.history.back()
-  expect(f.shell.store.getState()).toEqual({ page: { kind: 'feature', id: 'tabs' }, settings: null })
+  expect(f.shell.store.getState()).toEqual({ mode: 'work', page: { kind: 'feature', id: 'tabs' }, settings: null })
   expect(tab).toBe('乙')
   expect(onOpen).not.toHaveBeenCalled()
   f.shell.history.back()
@@ -165,7 +165,7 @@ it('从设置跳到去过的页面：后退先回到设置，底下仍是原来�
   f.shell.history.back()
   expect(f.shell.store.getState()).toMatchObject({ page: { kind: 'capabilities' }, settings: { page: 'general' } })
   f.shell.closeSettings()
-  expect(f.shell.store.getState()).toEqual({ page: { kind: 'capabilities' }, settings: null })
+  expect(f.shell.store.getState()).toEqual({ mode: 'work', page: { kind: 'capabilities' }, settings: null })
   f.shell.history.back()
   expect(f.shell.store.getState().page).toEqual({ kind: 'feature', id: 'hosted' })
 })
@@ -180,7 +180,7 @@ it('关掉设置回到打开前那一条：后退不再进设置，前进可以'
   expect(f.shell.store.getState()).toMatchObject({ page: { kind: 'automations' }, settings: { page: 'general' } })
   f.shell.closeSettings()
   f.shell.history.back()
-  expect(f.shell.store.getState()).toEqual({ page: { kind: 'chat' }, settings: null })
+  expect(f.shell.store.getState()).toEqual({ mode: 'work', page: { kind: 'chat' }, settings: null })
 })
 
 it.each([

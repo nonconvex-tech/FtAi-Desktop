@@ -45,7 +45,7 @@ export function apply(ctx: Context) {
       sidePanel: 'browser',
       // 同一入口再点一次回到默认页；先 openView 再选中的调用方（聊天标题栏）不受影响
       onOpen: () => { runtime.reopen() },
-      rail: { label: () => messages.t('page.title'), icon: IconRadar, activeIcon: IconRadarFilled, order: 40 },
+      rail: { label: () => messages.t('page.title'), icon: IconRadar, activeIcon: IconRadarFilled, order: 40, modes: ['work'] },
       toolbar: { title: () => messages.t('page.title') },
     },
     settings: { label: () => messages.t('settings.navLabel'), icon: IconRadar, group: 'integrations', order: 40, component: createSettings(runtime, messages) },

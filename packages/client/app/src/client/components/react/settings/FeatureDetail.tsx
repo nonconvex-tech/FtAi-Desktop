@@ -123,7 +123,7 @@ export function FeatureDetail({
     ),
     notice = row.kind === "plugin" || row.plugin.enabled ? [] : (localized(row.plugin.enableNotice ?? null, locale()) ?? []),
     disableNotice = row.kind === "feature" ? localized(row.plugin.disableNotice ?? null, locale()) : undefined,
-    internal = registrations.some(({ feature }) => feature.view?.internal || feature.settings?.internal)
+    internal = registrations.some(({ feature }) => feature.view?.internal || feature.mode?.view.internal || feature.settings?.internal)
       || availability.internalMark(plugin.name);
   // 上一步是这个插件的功能页时退回功能页，其余回到「功能与插件」的列表。
   const back = () => shell.backFromFeatureSettings(registrations.map(({ feature }) => feature.id));

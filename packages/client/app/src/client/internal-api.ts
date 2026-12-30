@@ -123,7 +123,8 @@ export const useServerSetupSession: typeof Sdk.useServerSetupSession = () => {
 
 export const useFeatureViewActive: typeof Sdk.useFeatureViewActive = featureId => {
   const shell = useShell()
-  return useStore(shell.store, (place) => isShowing(place, { kind: 'feature', id: featureId }))
+  return useStore(shell.store, (place) => isShowing(place, { kind: 'feature', id: featureId })
+    || !place.settings && place.page.kind === 'mode' && shell.features.modeOf(place.page.id)?.feature.id === featureId)
 }
 
 export const useOpenHome: typeof Sdk.useOpenHome = () => {

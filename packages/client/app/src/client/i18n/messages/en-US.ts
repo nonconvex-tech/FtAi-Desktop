@@ -335,6 +335,8 @@ const enUS = {
       toggleSettings: "Open/close settings",
       goBack: "Go back",
       goForward: "Go forward",
+      previousMode: "Switch to the mode on the left",
+      nextMode: "Switch to the mode on the right",
       newChat: "New chat",
       openSearch: "Search chats",
       openSideChat: "New side chat",
@@ -427,6 +429,11 @@ const enUS = {
     openSession: "Open chat: {title}",
   },
   sidebar: {
+    modes: {
+      label: "Switch mode",
+      work: "Work",
+      workDescription: "Chats and projects on this computer and your remote devices",
+    },
     drivenBy: "Accessed from another device via {feature}",
     remoteDevices: {
       addTitle: "Add remote device",

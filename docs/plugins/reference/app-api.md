@@ -328,6 +328,7 @@ KLineChart 的 `drawingTool` 支持以下线段和形状。锚点按绘制顺序
 | ----------------------------------- | ------------------------------------------------------------------------------ |
 | `openView()`                        | 打开本功能的页面，无法打开时返回 `false`                                       |
 | `openSettings()`                    | 打开本功能的设置页，无法打开时返回 `false`                                     |
+| `openMode(modeId)`                  | 切换到一个[顶层模式](./slots.md#mode)并打开它的主页面，应用自带的模式是 `'work'`。没有这个模式时返回 `false`。3.0.0 起 |
 | `openSession(sessionId)`            | 定位到会话。已归档的会话以只读方式打开；不存在或者不属于当前用户时返回 `false` |
 | `openInSidePanel(url)`              | 在聊天的右侧栏浏览器中打开链接，只接受 http(s) 地址                            |
 | `notify({ title, body, onClick? })` | 发送一条系统通知，返回 `Promise<boolean>`                                      |

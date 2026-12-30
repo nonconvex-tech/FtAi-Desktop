@@ -27,7 +27,7 @@
 ## 功能注册与生命周期
 
 1. 插件激活时通过 `ctx.ftaiFeatures.register(definition)` 注册。插槽类型在 `packages/plugin-sdk/src/features.ts`，核心注册表 `packages/client/app/src/client/stores/react/features.ts` 直接引用。变更插槽按 SDK 契约处理，不为尚无使用方的能力预留字段。
-2. 按需声明一级视图、导航、标题栏、右栏及标签、侧栏会话分组、Markdown 代码块、聊天标题栏、菜单与快捷键、设置页、导航栏底部按钮、全局浮层、横幅、外部驱动端和启动钩子。导航、`AppShell.tsx` 等只读注册表。
+2. 按需声明一级视图、导航、顶层模式、标题栏、右栏及标签、侧栏会话分组、Markdown 代码块、聊天标题栏、菜单与快捷键、设置页、导航栏底部按钮、全局浮层、横幅、外部驱动端和启动钩子。导航、`AppShell.tsx` 等只读注册表。
 3. 聊天、已安排、能力中心等核心视图与插件视图统一由 `packages/client/app/src/client/components/react/layout/workspace-view.tsx` 描述主列组件、顶栏左侧和右栏用法。新核心视图在此登记，不在 `AppShell.tsx` 加分支。主列和顶栏组件不接收 props，从 store 取状态，用 `useShellNotice` 提示。
 4. 每次 `apply` 内创建独立状态，用 `useSyncExternalStore` 或本地 React 状态，快照引用保持稳定。用 `ctx.effect` 和组件 effect 清理订阅、计时器与 remote。停用、卸载、热替换时撤销 UI，旧代结果不得写入新代。应用移除右栏标签时不调用 `dispose`，插件自行回收 xterm 等实例与全局监听。
 5. 应用样式表扫描一方插件的 Tailwind 类。功能专属 token 与类放插件自身样式内。
@@ -36,7 +36,7 @@
 
 - 派生自功能 id 的导航、右栏作用域与标签 kind、菜单命令 key（也是快捷键 id）、设置页 tab 统一加 `feature:` 前缀。`preferences(featureId)` 自动添加 `feature:<id>:`。重复 id 拒绝后注册者并上报。
 - Markdown 语言名会写进模型输出和历史会话，不加前缀。重名只跳过该语言并上报。一方插件埋点用 `@ftai/plugin-sdk-internal/app` 的 `track(featureId, name)`，事件名为 `<功能 id>.<name>`，不在核心登记专属事件。
-- 导航可见性写在功能定义中（如 `view.internal`），由导航统一处理。受远程开关控制的「FtAi 功能」在清单标 `gated`，先在服务端配置包名。不可用时宿主停掉整行，不在插件中重复判断内部身份。
+- 导航可见性写在功能定义中（如 `view.internal`、入口的 `modes`），由导航统一处理。以本机会话为主的页面声明 `modes: ['work']`，只在「工作」模式里有入口。顶层模式（`mode`）在功能关着时不出现，不画关闭页，其余入口关着时照常。受远程开关控制的「FtAi 功能」在清单标 `gated`，先在服务端配置包名。不可用时宿主停掉整行，不在插件中重复判断内部身份。
 
 ## 设置与开关
 

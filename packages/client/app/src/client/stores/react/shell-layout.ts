@@ -22,6 +22,8 @@ export function createShellLayout(preferences?: LayoutPreferencesService) {
   const store = createStore(() => ({
     preferredWidth: initial.width === null ? NAVIGATION_SIDEBAR_DEFAULT_WIDTH : contextualSidebarWidthFromStored(initial.width),
     rootWidth: 0,
+    /** 用户能拖到的最窄宽度；窗口顶部有模式切换器时更宽，见 `navigationSidebarMinWidthFor`。 */
+    minWidth: NAVIGATION_SIDEBAR_MIN_WIDTH,
     available: true, open: initial.open, autoCollapsed: false, peeking: false,
   }))
   // Codex 的左栏开合不落盘、每次启动都开着；我们记住了上次关着，把它当成用户的选择，
@@ -29,8 +31,8 @@ export function createShellLayout(preferences?: LayoutPreferencesService) {
   let disposed = false, manual = !initial.open
   let drag: { x: number; width: number; preferred: number } | undefined
   // 上限由窗口宽度派生，不另存一份。
-  const widthLimit = () => navigationSidebarWidthLimitFor(store.getState().rootWidth)
-  const width = () => Math.min(store.getState().preferredWidth, widthLimit())
+  const widthLimit = () => Math.max(store.getState().minWidth, navigationSidebarWidthLimitFor(store.getState().rootWidth))
+  const width = () => Math.max(store.getState().minWidth, Math.min(store.getState().preferredWidth, widthLimit()))
   function persist(run: () => void) {
     try { run() } catch (error) { logger.warn('[react:layout] saving preference failed', error) }
   }
@@ -60,11 +62,11 @@ export function createShellLayout(preferences?: LayoutPreferencesService) {
       // 过阈值是关闭意图，恢复手势开始前的偏好，不能把临时最小宽度落盘。
       store.setState({ preferredWidth: drag.preferred }); drag = undefined; setOpen(false); return false
     }
-    store.setState({ preferredWidth: Math.max(NAVIGATION_SIDEBAR_MIN_WIDTH, Math.min(next, widthLimit())) })
+    store.setState({ preferredWidth: Math.max(store.getState().minWidth, Math.min(next, widthLimit())) })
     return true
   }
   return {
-    store, width,
+    store, width, widthLimit,
     configure(available: boolean) {
       if (disposed) return
       if (!available) finishResize()
@@ -76,6 +78,8 @@ export function createShellLayout(preferences?: LayoutPreferencesService) {
       if (store.getState().rootWidth === rootWidth) return
       store.setState({ rootWidth })
     },
+    /** 抬高或放回最窄宽度：只影响显示，不改用户的首选宽度。 */
+    setMinWidth(minWidth: number) { if (!disposed && store.getState().minWidth !== minWidth) store.setState({ minWidth }) },
     setOpen, toggle() { setOpen(!store.getState().open) },
     /** 窗口越过阈值时自动开合：不写偏好，也不算用户手动开合；自动收起的可以贴边窥视。 */
     setAutoOpen(open: boolean) {

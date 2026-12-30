@@ -1,5 +1,6 @@
 import { createChatSummary, type ChatSummaryGit } from './chat-summary'
-import { isHomeShown } from '@/lib/shell-place'
+import { isHomeShown, WORK_MODE } from '@/lib/shell-place'
+import { isMac } from '@/lib/platform-info'
 import { createLifetime } from '@/lib/lifetime'
 import { logger } from '@/lib/logger'
 import type { ReactApplication } from './application'
@@ -16,7 +17,7 @@ import { createFeatureTips, type FeatureTip } from './feature-tips'
 import { createDeprecatedModelTip } from './deprecated-model-tip'
 import { createShellTips } from './shell-tips'
 import { openDialogs } from '@/lib/open-dialogs'
-import { resolveWindowResizeLayout, type WindowResizeMemory } from '@/lib/app-layout'
+import { navigationSidebarMinWidthFor, resolveWindowResizeLayout, type WindowResizeMemory } from '@/lib/app-layout'
 import type { PersistenceService } from '@/types/persistence'
 import type { PanelPreferencesService } from '@/services/panel-preferences.service'
 
@@ -32,9 +33,9 @@ export interface ShellServices {
 export function createShell(application: ReactApplication, features: FeatureHost, closeWindow: () => Promise<void> = async () => {}, services: ShellServices = {}) {
   const lifetime = createLifetime(error => logger.error('[react:shell] cleanup failed', error))
   // 当前在哪个页面：侧栏、右栏与快捷键都读它，所以最先创建、最后释放。
-  const navigation = createNavigation(application, features, services.tracking)
+  const navigation = createNavigation(application, features, services.tracking, services.layoutPreferences)
   lifetime.add(() => navigation.dispose())
-  const { active, history, openHome, openAutomations, openSettings, closeSettings } = navigation, place = navigation.store.getState
+  const { active, history, openHome, openMode, openAutomations, openSettings, closeSettings } = navigation, place = navigation.store.getState
   // 登录、引导页盖着主界面时，快捷键与菜单不能在背后操作它。
   const shellAvailable = () => active() && (!application.accountFlow || application.accountFlow.store.getState().view === 'app')
   const chatAvailable = () => shellAvailable() && application.store.getState().phase === 'ready'
@@ -78,7 +79,7 @@ export function createShell(application: ReactApplication, features: FeatureHost
   lifetime.add(panels.store.subscribe((next, previous) => { if (next.mainSessionId !== previous.mainSessionId) application.mainSessionChanged() }))
   lifetime.add(application.attachPanelVisibility(id => {
     const { page, settings } = place()
-    if (settings || page.kind === 'capabilities' || (page.kind === 'feature' && !panels.hosting())) return false
+    if (settings || page.kind === 'capabilities' || ((page.kind === 'feature' || page.kind === 'mode') && !panels.hosting())) return false
     const view = panels.view()
     if (id === panels.mainSessionId()) return view.main
     return view.tabs && !!view.active && application.sideChats.store.getState().tabs.get(view.active)?.sessionId === id
@@ -104,9 +105,33 @@ export function createShell(application: ReactApplication, features: FeatureHost
   lifetime.add(application.chatNavigation.attachOpener(openHome))
   if (application.automations) lifetime.add(application.automations.attachOpener(openAutomations))
   lifetime.add(application.sessionOperations.attachArchivedOpener(() => openSettings('archivedProjects')))
+  /** 功能声明的当前模式；在「工作」模式里为 undefined。 */
+  const currentMode = () => features.modeOf(place().mode)?.feature.mode
+  function runMode(what: string, action: () => void) {
+    try { action() } catch (error) { logger.error('[react:shell] mode action failed', { mode: place().mode, what, error }) }
+  }
+  /** 「新对话」：由当前模式新建，先打开它的主页面。 */
+  function newChat() {
+    const mode = currentMode()
+    if (mode) openMode(mode.id, () => runMode('newChat', mode.newChat))
+    else sidebar.newChat()
+  }
+  /** 搜索：「工作」模式打开搜索框；别的模式在自己的侧栏列表里搜，要先让那一列露出来。 */
+  function openSearch() {
+    const mode = currentMode()
+    if (!mode) { sidebar.openSearch(); return }
+    if (!mode.openSearch) return
+    const { page } = place(), view = page.kind === 'feature' ? features.viewOf(page.id)?.feature.view : undefined
+    // 这一页的列表占着整个侧栏，模式自己的列表看不见
+    if (view?.context && view.contextLayout === 'replace') openMode(mode.id)
+    closeSettings()
+    if (!layout.store.getState().open) layout.setOpen(true)
+    runMode('openSearch', mode.openSearch)
+  }
   // 会话的快捷键按作用对象分三类：
-  // 去别的会话（新对话、上下切换、第几条）：侧栏在哪个页面都在，只要没被设置盖着就可用；
+  // 去别的会话（上下切换、第几条）：侧栏的会话列表在哪个页面都在，只要没被设置盖着就可用；别的模式里没有这份列表。
   const workspaceAvailable = () => chatAvailable() && !place().settings
+  const sessionListAvailable = () => workspaceAvailable() && place().mode === WORK_MODE
   // 改首页的当前会话（置顶、归档、标为未读）：只在正看着它时可用，免得改了看不见的会话；
   const homeSessionAvailable = () => chatAvailable() && isHomeShown(place())
   // 作用于主列会话（右栏面板、文件、审阅、侧边对话）：托管会话的页面（已安排页等）也可用，对象是那个页面的会话。
@@ -142,24 +167,24 @@ export function createShell(application: ReactApplication, features: FeatureHost
     }))
     lifetime.add(application.foundation.keybindings.registerAction('goBack', history.back, undefined, () => shellAvailable() && history.store.getState().canGoBack))
     lifetime.add(application.foundation.keybindings.registerAction('goForward', history.forward, undefined, () => shellAvailable() && history.store.getState().canGoForward))
-    lifetime.add(application.foundation.keybindings.registerAction('openSearch', sidebar.openSearch, undefined, chatAvailable))
+    lifetime.add(application.foundation.keybindings.registerAction('openSearch', openSearch, undefined, () => chatAvailable() && (place().mode === WORK_MODE || !!currentMode()?.openSearch)))
     lifetime.add(application.foundation.keybindings.registerAction('openFolder', () => { void sidebar.chooseFolder() }, undefined, () => chatAvailable() && sidebar.available))
-    lifetime.add(application.foundation.keybindings.registerAction('newChat', () => { sidebar.newChat() }, undefined, workspaceAvailable))
+    lifetime.add(application.foundation.keybindings.registerAction('newChat', newChat, undefined, workspaceAvailable))
     lifetime.add(application.foundation.keybindings.registerAction('openSideChat', () => {
       const id = panels.mainSessionId()
       // 对话页先收起功能视图；托管会话的视图（已安排页等）留在原地，侧边对话开在它的会话上。
       if (id) { if (!panels.hosting()) openHome(); void application.sideChats.open(id) }
-    }, undefined, () => mainSessionAvailable() && application.sideChats.parentAvailable(panels.mainSessionId() ?? '')))
-    lifetime.add(application.foundation.keybindings.registerAction('previousSession', () => sidebar.openRelative(-1), undefined, workspaceAvailable))
-    lifetime.add(application.foundation.keybindings.registerAction('nextSession', () => sidebar.openRelative(1), undefined, workspaceAvailable))
-    lifetime.add(application.foundation.keybindings.registerAction('nextAttentionSession', sidebar.openNextAttention, undefined, workspaceAvailable))
+    }, undefined, () => mainSessionAvailable() && (place().mode === WORK_MODE || panels.hosting()) && application.sideChats.parentAvailable(panels.mainSessionId() ?? '')))
+    lifetime.add(application.foundation.keybindings.registerAction('previousSession', () => sidebar.openRelative(-1), undefined, sessionListAvailable))
+    lifetime.add(application.foundation.keybindings.registerAction('nextSession', () => sidebar.openRelative(1), undefined, sessionListAvailable))
+    lifetime.add(application.foundation.keybindings.registerAction('nextAttentionSession', sidebar.openNextAttention, undefined, sessionListAvailable))
     for (const n of [1, 2, 3, 4, 5, 6, 7, 8, 9] as const)
-      lifetime.add(application.foundation.keybindings.registerAction(`openSession${n}`, () => sidebar.openNth(n), undefined, workspaceAvailable))
+      lifetime.add(application.foundation.keybindings.registerAction(`openSession${n}`, () => sidebar.openNth(n), undefined, sessionListAvailable))
     lifetime.add(application.foundation.keybindings.registerAction('togglePinSession', sidebar.togglePinCurrent, undefined, homeSessionAvailable))
     lifetime.add(application.foundation.keybindings.registerAction('archiveSession', sidebar.archiveCurrent, undefined, homeSessionAvailable))
     lifetime.add(application.foundation.keybindings.registerAction('markSessionUnread', sidebar.markCurrentUnread, undefined, homeSessionAvailable))
     lifetime.add(application.foundation.attachChatMenu({
-      newChat() { if (chatAvailable()) sidebar.newChat() }, closeTab,
+      newChat() { if (chatAvailable()) newChat() }, closeTab,
     }))
     lifetime.add(application.store.subscribe(state => {
       if (state.phase === 'failed') lifetime.dispose()
@@ -199,8 +224,24 @@ export function createShell(application: ReactApplication, features: FeatureHost
     return scheduler
   }
   showScheduledNotice()
+  // 有切换器时才有切换模式的快捷键；macOS 上切换器占着侧栏顶部一截，侧栏随之不能太窄。
+  let modeKeys: (() => void)[] = []
+  function syncModes() {
+    const count = features.modeIds().length, keybindings = application.foundation.keybindings
+    layout.setMinWidth(navigationSidebarMinWidthFor(isMac ? count : 1))
+    if ((count > 1) === (modeKeys.length > 0) || !active()) return
+    if (count > 1) modeKeys = [
+      keybindings.registerAction('previousMode', () => navigation.stepMode(-1), undefined, chatAvailable),
+      keybindings.registerAction('nextMode', () => navigation.stepMode(1), undefined, chatAvailable),
+    ]
+    else for (const remove of modeKeys.splice(0)) remove()
+  }
+  syncModes()
+  lifetime.add(features.registry.store.subscribe(syncModes))
+  lifetime.add(features.store.subscribe(syncModes))
+  lifetime.add(() => { for (const remove of modeKeys.splice(0)) remove() })
   const shell = {
-    ...navigation, features, layout, windowChrome, sidebar, panels, chatSummary, railPins, tips, closeTab, dispose,
+    ...navigation, newChat, openSearch, features, layout, windowChrome, sidebar, panels, chatSummary, railPins, tips, closeTab, dispose,
   }
   return shell
 }

@@ -1,6 +1,7 @@
 import { createStore } from 'zustand/vanilla'
 import type { FeatureCommand, FeatureDefinition, FeatureMarkdownBlock } from '@ftai/plugin-sdk/features'
 import { featureCommandKey, validFeatureId } from '@/lib/feature-ids'
+import { WORK_MODE } from '@/lib/shell-place'
 import { CORE_SLASH_COMMAND_NAMES, isValidSlashCommandName } from '@/lib/slash-command'
 import { logger } from '@/lib/logger'
 
@@ -56,11 +57,15 @@ export function createFeatureRegistry() {
         }
         slashNames.add(name); return true
       })
+      const { mode } = definition
+      const modeTaken = !!mode && (!validFeatureId(mode.id) || mode.id === WORK_MODE || current.registrations.some(({ feature }) => feature.mode?.id === mode.id))
+      if (modeTaken) logger.error('[react:features] invalid or duplicate mode id; skipped', { id: definition.id, mode: mode.id })
       // 复制集合，外部修改原数组不能绕过冲突检查；延迟取值函数仍由所属插件管理。
       const registration: FeatureRegistration = {
         serial: ++serial, owner,
         feature: {
           ...definition,
+          mode: mode && !modeTaken ? { ...mode } : undefined,
           slashCommands: slashCommands.map(command => ({ ...command })),
           commands: commands.map(command => ({ ...command, ...(command.shortcut ? { shortcut: { ...command.shortcut } } : {}) })),
           markdownBlocks: markdownBlocks.map(block => ({ ...block })),

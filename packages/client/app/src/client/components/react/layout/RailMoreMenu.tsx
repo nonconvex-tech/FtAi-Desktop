@@ -7,29 +7,30 @@ import { useShell } from '@/composables/react/useShell'
 import { SidebarRow } from '../sidebar/SidebarRow'
 import type { FeatureRegistration } from '@/stores/react/features'
 import type { FeatureHost } from '@/stores/react/feature-host'
+import { inMode, WORK_MODE } from '@/lib/shell-place'
 import { InternalUserMark } from '../settings/AccountSettings'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../ui/DropdownMenu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 
 type Registration = FeatureRegistration
 
-/** 「更多」能列出的功能页：声明了 `view.more`、没有 `view.rail`、账号打得开、功能自己说列出。核心不认识具体功能，只读注册表。 */
-function listedMore(registration: Registration, features: FeatureHost) {
+/** 「更多」能列出的功能页：声明了 `view.more`、没有 `view.rail`、出现在当前模式里、账号打得开、功能自己说列出。核心不认识具体功能，只读注册表。 */
+function listedMore(registration: Registration, features: FeatureHost, mode: string) {
   const { feature } = registration
-  return !!feature.view?.more && !feature.view.rail && features.canOpen(registration) && (feature.listed?.() ?? true)
+  return !!feature.view?.more && !feature.view.rail && inMode(feature.view.more.modes, mode) && features.canOpen(registration) && (feature.listed?.() ?? true)
 }
 
 /** 还没固定到图标栏的功能页，按 order 升序。 */
-export function moreViews(features: FeatureHost, pinned: readonly string[] = []) {
+export function moreViews(features: FeatureHost, pinned: readonly string[] = [], mode = WORK_MODE) {
   return features.registry.store.getState().registrations
-    .filter(registration => listedMore(registration, features) && !pinned.includes(registration.feature.id))
+    .filter(registration => listedMore(registration, features, mode) && !pinned.includes(registration.feature.id))
     .sort((a, b) => a.feature.view!.more!.order - b.feature.view!.more!.order || a.feature.id.localeCompare(b.feature.id))
 }
 
 /** 已固定到图标栏的功能页，按用户固定的先后排列，不按 order 重排。 */
-export function pinnedViews(features: FeatureHost, pinned: readonly string[]) {
+export function pinnedViews(features: FeatureHost, pinned: readonly string[], mode = WORK_MODE) {
   // 注册表里暂时没有的 id（插件还没激活或已停用）跳过，但保留在偏好里，恢复后回到原来的位置。
-  const listed = features.registry.store.getState().registrations.filter(registration => listedMore(registration, features))
+  const listed = features.registry.store.getState().registrations.filter(registration => listedMore(registration, features, mode))
   return pinned.flatMap(id => {
     const registration = listed.find(item => item.feature.id === id)
     return registration ? [registration] : []
@@ -37,8 +38,8 @@ export function pinnedViews(features: FeatureHost, pinned: readonly string[]) {
 }
 
 /** 是否还有任何可列的功能页（不论有没有固定）；没有时整枚「更多」按钮都不画。 */
-export function hasMoreViews(features: FeatureHost) {
-  return features.registry.store.getState().registrations.some(registration => listedMore(registration, features))
+export function hasMoreViews(features: FeatureHost, mode = WORK_MODE) {
+  return features.registry.store.getState().registrations.some(registration => listedMore(registration, features, mode))
 }
 
 /** 侧栏一级导航中的「更多」行（与新对话、插件等同构）：只在有功能页时出现，底部留「功能与插件」，关掉的插件不在菜单里，要从那里重新打开。 */
