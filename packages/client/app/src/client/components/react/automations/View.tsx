@@ -7,12 +7,11 @@ import { useColResize } from "@/composables/react/useColResize";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { useSessionStates } from "@/composables/react/useSessionStates";
 import { useShell } from "@/composables/react/useShell";
-import { createMessages as createCoreMessages } from "@/i18n/core";
-import { scheduleFrequencyLabel, systemTimeZone } from "@/lib/schedule-timing";
+import { clockFrequencyLabel, scheduleFrequencyLabel, systemTimeZone } from "@/lib/schedule-timing";
 import type { SessionStatus } from "@/lib/sidebar-sessions";
 import { formatShortDateTime } from "@/lib/time";
 import { cn } from "@/lib/utils";
-import { automationSuggestions, unscheduledAutomationSuggestions, type AutomationSuggestionId } from "@/prompts/automation-suggestions";
+import { automationSuggestions } from "@/prompts/automation-suggestions";
 import type { ScheduleCatalogEntry, ScheduleDeliveryRecord, ScheduleHistoryPage } from "@/services/schedule.service";
 import { isTaskModelUnavailable, sharedSessionStatusOwners, shownSessionId, visibleTasks, AUTOMATION_SORTS, type AutomationFilter, type AutomationSort } from "@/stores/react/automations";
 import { SettingsGroup } from "../settings/SettingsGroup";
@@ -29,31 +28,6 @@ import { RowFrame } from "../ui/RowFrame";
 import { SearchInput } from "../ui/SearchInput";
 import { Spinner } from "../ui/Spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
-
-/**
- * 建议项按中英双语标题共同去重；两份固定文案在模块级惰性读取并缓存，
- * 避免每次渲染都构造并销毁多份 Intlify 上下文（不修改全局语言）。
- */
-let cachedSuggestionNames: Map<AutomationSuggestionId, readonly string[]> | null = null;
-function suggestionNamesFor(id: AutomationSuggestionId): readonly string[] {
-  if (!cachedSuggestionNames) {
-    cachedSuggestionNames = new Map();
-    const scopes = (["zh-CN", "en-US"] as const).map((locale) =>
-      createCoreMessages(locale),
-    );
-    try {
-      for (const item of automationSuggestions("zh-CN")) {
-        cachedSuggestionNames.set(
-          item.id,
-          scopes.map((m) => m.t(`automations.suggestions.${item.id}.name`)),
-        );
-      }
-    } finally {
-      for (const m of scopes) m.dispose();
-    }
-  }
-  return cachedSuggestionNames.get(id) ?? [];
-}
 
 const filters = { all: "all", active: "enabled", paused: "paused", inactive: "completed" } as const;
 /** 列表最窄 240，聊天至少留 480；两列放不下时右侧盖住列表。 */
@@ -169,21 +143,20 @@ function TaskList({ wide }: { wide: boolean }) {
   </div>;
 }
 
-/** 还没有任务时给工作建议；读不到目录时说明原因。 */
+const SUGGESTION_ICONS = { dailyBrief: IconBell, weeklyReview: IconNotebook, blockerCheck: IconFileSearch };
+/** 还没有任务时给三条默认推荐；读不到目录时说明原因。 */
 function Start() {
-  const automation = useApplication().automations!, messages = useCoreMessages(), { t } = messages;
+  const automation = useApplication().automations!, messages = useCoreMessages(), { t } = messages, locale = messages.locale();
   const unavailable = useStore(automation.store, state => state.status === "unavailable");
   if (unavailable) return <EmptyState icon={<IconClock />} title={t("automations.unavailable.title")} description={t("automations.unavailable.description")} />;
-  const suggestions = unscheduledAutomationSuggestions(automationSuggestions(messages.locale()), [], suggestionNamesFor, Date.now(), systemTimeZone());
-  const icons = { dailyBrief: IconBell, weeklyReview: IconNotebook, blockerCheck: IconFileSearch };
   return <div className="mx-auto w-full max-w-lg py-10">
     <EmptyState tone="intro" icon={<IconClock />} title={t("automations.start.title")} description={t("automations.start.description")} className="px-0 pt-0 pb-8" />
-    {suggestions.length > 0 && <SettingsGroup title={t("automations.suggestions.title")}>
-      {suggestions.map(item => { const Icon = icons[item.id]; return <RowFrame as="button" key={item.id} className="justify-start gap-3" onClick={() => automation.open({ mode: "create", suggestionId: item.id })}>
+    <SettingsGroup>
+      {automationSuggestions(locale).map(({ id, schedule }) => { const Icon = SUGGESTION_ICONS[id]; return <RowFrame as="button" key={id} className="justify-start gap-3" onClick={() => automation.open({ mode: "create", suggestionId: id })}>
         <Icon className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <span className="min-w-0"><span className="block text-sm font-medium">{t(`automations.suggestions.${item.id}.name`)}</span><span className="mt-0.5 block text-xs text-muted-foreground">{t(`automations.suggestions.${item.id}.description`)}</span></span>
+        <span className="min-w-0"><span className="block text-sm font-medium">{t(`automations.suggestions.${id}.name`)}</span><span className="mt-0.5 block text-xs text-muted-foreground">{clockFrequencyLabel(schedule, locale, t)} · {t(`automations.suggestions.${id}.description`)}</span></span>
       </RowFrame>; })}
-    </SettingsGroup>}
+    </SettingsGroup>
   </div>;
 }
 

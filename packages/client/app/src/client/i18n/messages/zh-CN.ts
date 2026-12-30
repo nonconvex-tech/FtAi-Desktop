@@ -4894,21 +4894,20 @@ const zhCN = {
     },
     start: {
       title: "安排任务",
-      description: "让 FtAi 按时替你做事：从下面的工作建议开始，或新建一个任务。",
+      description: "让 FtAi 按时替你做事：从下面选一个开始，或新建一个任务。",
     },
     suggestions: {
-      title: "工作建议",
       dailyBrief: {
         name: "每日工作简报",
-        description: "工作日 08:00 · 汇总最新进展、未完成事项与今日优先级",
+        description: "汇总最新进展、未完成事项与今日优先级",
       },
       weeklyReview: {
         name: "每周回顾",
-        description: "每周五 16:00 · 生成包含完成事项、阻塞项和下周计划的周报",
+        description: "生成包含完成事项、阻塞项和下周计划的周报",
       },
       blockerCheck: {
         name: "阻塞项巡检",
-        description: "工作日 09:00 · 标出错误、风险、待跟进事项与建议动作",
+        description: "标出错误、风险、待跟进事项与建议动作",
       },
     },
     frequency: {

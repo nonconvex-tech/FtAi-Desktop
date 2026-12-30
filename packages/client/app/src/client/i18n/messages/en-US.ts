@@ -4912,18 +4912,17 @@ const enUS = {
       description: "Have FtAi do work on a schedule: start from a suggestion below, or create a new task.",
     },
     suggestions: {
-      title: "Work suggestions",
       dailyBrief: {
         name: "Daily work brief",
-        description: "Weekdays at 8:00 AM · Summarize progress, unfinished work, and today's priorities",
+        description: "Summarize progress, unfinished work, and today's priorities",
       },
       weeklyReview: {
         name: "Weekly review",
-        description: "Fridays at 4:00 PM · Report completed work, blockers, and next week's plan",
+        description: "Report completed work, blockers, and next week's plan",
       },
       blockerCheck: {
         name: "Blocker check",
-        description: "Weekdays at 9:00 AM · Flag errors, risks, follow-ups, and recommended actions",
+        description: "Flag errors, risks, follow-ups, and recommended actions",
       },
     },
     frequency: {
