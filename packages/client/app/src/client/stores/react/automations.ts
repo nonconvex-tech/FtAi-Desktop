@@ -24,6 +24,7 @@ import {
   applySuggestionSchedule,
   type AutomationSuggestionId,
 } from "@/prompts/automation-suggestions";
+import type { ScheduleSuggestion } from "@/types/host/schedule";
 import type {
   scheduleService,
   ScheduleCatalogEntry,
@@ -31,6 +32,7 @@ import type {
 import type { SessionService } from "@/services/session.service";
 import type { TrackingService } from "@/services/tracking.service";
 import type { ReactWorkspace } from "./workspace";
+import { createScheduleSuggestions, type ScheduleSuggestionServices } from "./schedule-suggestions";
 import type { createNotifications } from "./notifications";
 import type { createMessages } from "@/i18n/react";
 import type { NoticeController } from "./notices";
@@ -38,7 +40,8 @@ import type { ActiveChatReasoningEffort, Session } from "@/types";
 import type { ProviderEntry } from "@/types/provider";
 
 export type AutomationSource =
-  | { mode: "create"; suggestionId?: AutomationSuggestionId }
+  /** 新建；从默认推荐或个性化推荐点进来时预填。 */
+  | { mode: "create"; suggestionId?: AutomationSuggestionId; suggestion?: ScheduleSuggestion }
   | { mode: "edit"; automationId: string };
 export interface AutomationDraft {
   name: string;
@@ -82,6 +85,8 @@ export interface AutomationServices {
     | "trackScheduleRunNow"
     | "trackScheduleDelete"
   >;
+  /** 个性化推荐；没给时只有默认推荐。 */
+  suggestions?: ScheduleSuggestionServices;
 }
 type Pending =
   | { kind: "open"; source: AutomationSource }
@@ -217,6 +222,7 @@ export function createAutomations(
   ensureHistory: (id: string) => Promise<boolean>,
   focusComposer: (id: string) => void = () => {},
   locate: (sessionId: string, deliveryId: string) => void = () => {},
+  account: () => string | null = () => null,
 ) {
   const lifetime = createLifetime((error) =>
     logger.warn("[react:automations] cleanup failed", error),
@@ -255,11 +261,12 @@ export function createAutomations(
     primed = false;
   const deliveries = new Map<string, string>(),
     following = new Set<string>();
-  /** 从任务页新建、还没在目录里出现任务的聊天 → 建它时用的工作建议（埋点用）。 */
-  const createdHere = new Map<string, AutomationSuggestionId | undefined>();
+  /** 从任务页新建、还没在目录里出现任务的聊天 → 建它时用的推荐（埋点用，个性化的不记标题与内容）。 */
+  const createdHere = new Map<string, AutomationSuggestionId | "personalized" | undefined>();
   /** 这里新建、没起名的任务所在的会话：名字由宿主跟随会话标题，不能把会话改成占位名（改名会定住标题）。 */
   const untitled = new Set<string>();
   const t = messages.t;
+  const suggestions = services.suggestions && createScheduleSuggestions(services.suggestions, workspace, account, t, messages.locale);
   /** 去已安排页并做页内的改动。外壳接上后两者是同一次导航（attachOpener）；没有外壳时只做页内的改动。 */
   const insideOnly = (inside: () => void) => inside();
   let openPage = insideOnly;
@@ -425,15 +432,19 @@ export function createAutomations(
       timeZone = current
         ? scheduleTimeZoneOf(current) ?? systemTimeZone()
         : systemTimeZone();
-    const suggestion =
+    const personal = source.mode === "create" ? source.suggestion : undefined;
+    // 推荐只带项目名；对不上本机项目时留空，由用户选。
+    const personalProject = personal?.project && workspace.store.getState().projects.find((project) => !project.device && project.name === personal.project)?.id;
+    const preset =
       source.mode === "create"
         ? automationSuggestions(messages.locale()).find(
             (item) => item.id === source.suggestionId,
           )
         : undefined;
-    const name =
-      current?.title ??
-      (suggestion ? t(`automations.suggestions.${suggestion.id}.name`) : "");
+    const suggestion = personal
+      ? { name: personal.title, prompt: personal.content, schedule: personal.schedule }
+      : preset && { name: t(`automations.suggestions.${preset.id}.name`), prompt: preset.prompt, schedule: preset.schedule };
+    const name = current?.title ?? suggestion?.name ?? "";
     const bound = current ? workspace.getSession(current.sessionId) : undefined;
     // 只在会话从未选择模型时采用非订阅默认值；旧记录的两项必须成对使用，不从另一条路由拼接。
     const choice = bound && (bound.selectedProviderName !== undefined || bound.selectedModel !== undefined)
@@ -444,7 +455,7 @@ export function createAutomations(
       newChatPerRun: current?.newChatPerRun === true,
       archiveSuccessfulRuns: current?.archiveSuccessfulRuns === true,
       session: {
-        projectId: bound?.projectId ?? null,
+        projectId: bound?.projectId ?? (personalProject || null),
         ...choice,
         reasoningEffort: bound?.reasoningEffort ?? workspace.store.getState().defaultEffort,
       },
@@ -561,7 +572,7 @@ export function createAutomations(
    * 手动表单的创建：在所选项目建好聊天、写入运行设置，由界面直接建任务（输入不对时在这里报错，不打开聊天），
    * 再发一条用户口吻的确认消息。没起名时先用说明的首行占位，宿主在会话第一次由模型起好标题时改用那个标题。
    */
-  async function startChat(draft: AutomationDraft, suggestionId?: AutomationSuggestionId) {
+  async function startChat(draft: AutomationDraft, { suggestionId, suggestion }: Extract<AutomationSource, { mode: "create" }>) {
     const sessionId = `session-${crypto.randomUUID()}`;
     const settings = draft.session;
     const choice = modelChoice(settings);
@@ -578,7 +589,7 @@ export function createAutomations(
       await services.session.setDataSourceSelections(sessionId, []);
       // 建任务前先登记：目录刷新可能在 create 返回前就带上新任务，晚登记会漏掉统计与改名。
       if (!name) untitled.add(sessionId);
-      createdHere.set(sessionId, suggestionId);
+      createdHere.set(sessionId, suggestion ? "personalized" : suggestionId);
       record = await services.schedules.create(sessionId, {
         title: name || placeholderTitle(prompt),
         prompt,
@@ -593,6 +604,7 @@ export function createAutomations(
       void services.session.archive?.(sessionId).catch(() => {});
       throw error;
     }
+    if (suggestion) suggestions?.remove(suggestion);
     if (lifetime.disposed) return;
     if (!workspace.adoptCreatedChat({ id: sessionId, title: t("session.newChat"), projectId: settings.projectId,
       selectedProviderName: choice.providerName, selectedModel: choice.model, reasoningEffort: choice.reasoningEffort,
@@ -639,8 +651,8 @@ export function createAutomations(
           }
           await services.session.selectModel(expected.sessionId, modelChoice(draft.session));
         }
-      } else {
-        await startChat(draft, editor.source.mode === "create" ? editor.source.suggestionId : undefined);
+      } else if (editor.source.mode === "create") {
+        await startChat(draft, editor.source);
       }
     }, expected ? "automations.notices.saved" : undefined);
     if (ok && expected) { services.tracking?.trackScheduleUpdate(); close(true); }
@@ -648,6 +660,7 @@ export function createAutomations(
   }
   return {
     store,
+    suggestions,
     task,
     dirty,
     refresh,

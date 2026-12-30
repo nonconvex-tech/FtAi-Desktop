@@ -1,5 +1,5 @@
 import { memo, useLayoutEffect, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useStore } from "zustand";
+import { createStore, useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { IconAdjustmentsHorizontal, IconAlertCircle, IconBell, IconChevronDown, IconClock, IconDots, IconFileSearch, IconFilter, IconHistory, IconNotebook, IconPencil, IconPlus, IconSparkles, IconX } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
@@ -12,6 +12,7 @@ import type { SessionStatus } from "@/lib/sidebar-sessions";
 import { formatShortDateTime } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { automationSuggestions } from "@/prompts/automation-suggestions";
+import type { ScheduleSuggestion } from "@/types/host/schedule";
 import type { ScheduleCatalogEntry, ScheduleDeliveryRecord, ScheduleHistoryPage } from "@/services/schedule.service";
 import { isTaskModelUnavailable, sharedSessionStatusOwners, shownSessionId, visibleTasks, AUTOMATION_SORTS, type AutomationFilter, type AutomationSort } from "@/stores/react/automations";
 import { SettingsGroup } from "../settings/SettingsGroup";
@@ -107,13 +108,26 @@ function FilterMenu() {
   </DropdownMenu>;
 }
 
+/** 打开页面时取到的个性化推荐；看着的时候不换。 */
+const NO_SUGGESTIONS = createStore(() => ({ shown: [] as readonly ScheduleSuggestion[] }));
+function useSuggestions() {
+  return useStore(useApplication().automations!.suggestions?.store ?? NO_SUGGESTIONS, state => state.shown);
+}
+
 function NewTaskMenu() {
   const automation = useApplication().automations!, { t } = useCoreMessages(), busy = useStore(automation.store, state => !!state.busy);
+  // 还没有任务时首页已经列出推荐，菜单不重复。
+  const hasTasks = useStore(automation.store, state => state.tasks.length > 0), personal = useSuggestions();
   return <DropdownMenu>
     <DropdownMenuTrigger asChild><Button disabled={busy}><IconPlus />{t("common.add")}<IconChevronDown /></Button></DropdownMenuTrigger>
     <DropdownMenuContent align="end">
       <DropdownMenuItem onSelect={() => void automation.startGuided()}><IconSparkles />{t("automations.actions.createWithFtAi")}</DropdownMenuItem>
       <DropdownMenuItem onSelect={() => automation.open({ mode: "create" })}><IconAdjustmentsHorizontal />{t("automations.actions.manualSetup")}</DropdownMenuItem>
+      {hasTasks && personal.length > 0 && <>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel>{t("automations.suggestions.title")}</DropdownMenuLabel>
+        {personal.map((item, index) => <DropdownMenuItem key={index} onSelect={() => automation.open({ mode: "create", suggestion: item })}><IconClock />{item.title}</DropdownMenuItem>)}
+      </>}
     </DropdownMenuContent>
   </DropdownMenu>;
 }
@@ -143,19 +157,26 @@ function TaskList({ wide }: { wide: boolean }) {
   </div>;
 }
 
+const MAX_SUGGESTIONS = 3;
 const SUGGESTION_ICONS = { dailyBrief: IconBell, weeklyReview: IconNotebook, blockerCheck: IconFileSearch };
-/** 还没有任务时给三条默认推荐；读不到目录时说明原因。 */
+/** 还没有任务时给三条推荐：个性化的在前，不够的用默认的补；读不到目录时说明原因。 */
 function Start() {
   const automation = useApplication().automations!, messages = useCoreMessages(), { t } = messages, locale = messages.locale();
-  const unavailable = useStore(automation.store, state => state.status === "unavailable");
+  const unavailable = useStore(automation.store, state => state.status === "unavailable"), personal = useSuggestions();
   if (unavailable) return <EmptyState icon={<IconClock />} title={t("automations.unavailable.title")} description={t("automations.unavailable.description")} />;
+  const rows = [
+    ...personal.map((item, index) => ({ key: `personal-${index}`, icon: IconClock, name: item.title, description: item.description, schedule: item.schedule,
+      source: { mode: "create" as const, suggestion: item } })),
+    ...automationSuggestions(locale).map(({ id, schedule }) => ({ key: id, icon: SUGGESTION_ICONS[id], name: t(`automations.suggestions.${id}.name`), description: t(`automations.suggestions.${id}.description`), schedule,
+      source: { mode: "create" as const, suggestionId: id } })),
+  ].slice(0, MAX_SUGGESTIONS);
   return <div className="mx-auto w-full max-w-lg py-10">
     <EmptyState tone="intro" icon={<IconClock />} title={t("automations.start.title")} description={t("automations.start.description")} className="px-0 pt-0 pb-8" />
     <SettingsGroup>
-      {automationSuggestions(locale).map(({ id, schedule }) => { const Icon = SUGGESTION_ICONS[id]; return <RowFrame as="button" key={id} className="justify-start gap-3" onClick={() => automation.open({ mode: "create", suggestionId: id })}>
+      {rows.map(({ key, icon: Icon, name, description, schedule, source }) => <RowFrame as="button" key={key} className="justify-start gap-3" onClick={() => automation.open(source)}>
         <Icon className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <span className="min-w-0"><span className="block text-sm font-medium">{t(`automations.suggestions.${id}.name`)}</span><span className="mt-0.5 block text-xs text-muted-foreground">{clockFrequencyLabel(schedule, locale, t)} · {t(`automations.suggestions.${id}.description`)}</span></span>
-      </RowFrame>; })}
+        <span className="min-w-0"><span className="block text-sm font-medium">{name}</span><span className="mt-0.5 block text-xs text-muted-foreground">{clockFrequencyLabel(schedule, locale, t)} · {description}</span></span>
+      </RowFrame>)}
     </SettingsGroup>
   </div>;
 }
@@ -254,6 +275,7 @@ export const AutomationsView = memo(function AutomationsView({ children }: { chi
   const state = useStore(automation.store), shown = shownSessionId(state);
   const task = state.creationSessionId ? undefined : state.tasks.find(item => item.id === state.selected?.taskId);
   const root = useRef<HTMLElement>(null);
+  useLayoutEffect(() => automation.suggestions?.show(), [automation]);
   const [available, setAvailable] = useState(0);
   useLayoutEffect(() => {
     // 视图切走时宽度为 0，不量。

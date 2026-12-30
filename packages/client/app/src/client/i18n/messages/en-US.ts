@@ -4912,6 +4912,7 @@ const enUS = {
       description: "Have FtAi do work on a schedule: start from a suggestion below, or create a new task.",
     },
     suggestions: {
+      title: "Suggested",
       dailyBrief: {
         name: "Daily work brief",
         description: "Summarize progress, unfinished work, and today's priorities",

@@ -11,6 +11,8 @@ import type {
   ScheduleDeliveryHistoryRequest,
   ScheduleDeliveryHistoryResult,
   SchedulePauseResult,
+  ScheduleSuggestion,
+  ScheduleSuggestRequest,
   ScheduleTaskRequest,
   ScheduleTransferRequest,
   ScheduleTransferResult,
@@ -31,6 +33,7 @@ export const ftaiSchedule = {
   transfer: (request: ScheduleTransferRequest): Promise<ScheduleTransferResult> => rustRequest("ftaiSchedule.transfer", request),
   history: (request: ScheduleDeliveryHistoryRequest): Promise<ScheduleDeliveryHistoryResult> =>
     rustRequest("ftaiSchedule.history", request),
+  suggest: (request: ScheduleSuggestRequest): Promise<ScheduleSuggestion[]> => rustRequest("ftaiSchedule.suggest", request),
 };
 
 /** 常驻订阅任务的变化：订阅时（含宿主重启后重订）先推一次，之后每次改动推一次。返回停止订阅。 */

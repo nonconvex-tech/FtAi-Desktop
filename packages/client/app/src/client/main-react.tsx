@@ -71,6 +71,7 @@ import {
   trackingService,
 } from '@/services'
 import { scheduleService } from '@/services/schedule.service'
+import { ftaiSchedule } from '@/services/rust/schedule.rust'
 import { releaseChromeGroup } from '@/services/chrome-group-release'
 import { fileViewerService } from '@/services/file-viewer.service'
 import { updaterService } from '@/services/updater.service'
@@ -139,7 +140,14 @@ export function createAppRenderer(platform: FeaturePlatform) {
           market: () => pluginManagerService.market(),
         },
         personalSettings: { auth: authService, memory: autoMemoryService, quota: fetchAiQuotaUsage, creditRecords: { page: fetchCreditRecords, overview: fetchCreditOverview }, plans: fetchLoginSubjectSubscriptions, version: () => appService.getVersion(), openExternal: openInSystemBrowser, probe: url => networkProxyService.probe(url), getSso: getInternalSso },
-        automations: { schedules: scheduleService, session: sessionService, tracking: trackingService },
+        automations: {
+          schedules: scheduleService, session: sessionService, tracking: trackingService,
+          suggestions: {
+            persistence: persistenceService,
+            suggest: ftaiSchedule.suggest,
+            memories: async () => await autoMemoryService.isEnabled() ? autoMemoryService.list({ scope: 'account' }) : [],
+          },
+        },
         capabilityLinks: {
           onUrls: onDeepLinkUrls,
           takePending: takePendingDeepLinks,

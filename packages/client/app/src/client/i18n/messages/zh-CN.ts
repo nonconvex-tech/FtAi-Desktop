@@ -4897,6 +4897,7 @@ const zhCN = {
       description: "让 FtAi 按时替你做事：从下面选一个开始，或新建一个任务。",
     },
     suggestions: {
+      title: "推荐",
       dailyBrief: {
         name: "每日工作简报",
         description: "汇总最新进展、未完成事项与今日优先级",

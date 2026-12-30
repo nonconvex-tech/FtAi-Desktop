@@ -256,7 +256,7 @@ export function createApplication(services: ApplicationServices) {
   lifetime.add(() => workbench?.dispose())
   const automations = services.automations ? createAutomations(services.automations, workspace, foundation.messages, foundation.notices, foundation.notifications,
     async (id, text) => composer.requestSubmit(id, { content: text }), id => chat.ensureHistory(id), id => threads.requestFocus(id),
-    (sessionId, deliveryId) => chatNavigation.locate({ sessionId, deliveryId, terms: [] })) : undefined
+    (sessionId, deliveryId) => chatNavigation.locate({ sessionId, deliveryId, terms: [] }), () => identity.getState().account?.user?.id ?? null) : undefined
   lifetime.add(() => automations?.dispose())
   if (automations) lifetime.add(automations.store.subscribe((next, previous) => {
     if (next.tasks === previous.tasks && next.creationSessionId === previous.creationSessionId) return
@@ -694,6 +694,7 @@ export function createApplication(services: ApplicationServices) {
       autoArchive?.start()
       logger.info('[react:application] foundation ready')
       void importSettings?.connect()
+      void automations?.suggestions?.start()
       const foregroundServices = () => {
         if (accountFlow && accountFlow.store.getState().view !== 'app') return
         dataSourcesSettings?.connect(); void ftshareMigration?.connect(); void worktreeSettings?.enforce()
