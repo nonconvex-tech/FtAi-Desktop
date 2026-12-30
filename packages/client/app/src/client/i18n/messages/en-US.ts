@@ -2677,6 +2677,7 @@ const enUS = {
         enable: "Turn on this feature",
         enableLabel: "Turn on {name}",
         enableDescription: "When it's off, it stops working. Its entry points, settings, and data are kept.",
+        enableModeDescription: "When it's off, it stops working and its mode is hidden from the top of the window. Its settings and data are kept.",
         noticeTitle: "When it's on:",
         disable: "Turn off this feature",
         disableDescription: "When it's off, its entry and pages are hidden. Its data is kept.",
