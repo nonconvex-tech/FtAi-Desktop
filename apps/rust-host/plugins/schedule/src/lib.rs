@@ -45,7 +45,8 @@ pub const SCHEDULE: ServiceKey<Schedule> = ServiceKey::new("schedule");
 /// 发送记录默认保留 30 天、200 条（同 0.12）。
 /// 定时任务工具在索引表里的组与用途。
 const GROUP: &str = "schedule";
-const PURPOSE: &str = "Create, list, update, or delete reminders and scheduled tasks";
+// 用户常只说任务名，不提「定时」：不写明的话，模型会把「停一停写周报」当成写周报，去翻文件
+const PURPOSE: &str = "Create reminders and scheduled tasks, or see, change, pause, resume, or delete those of any chat. Their titles read like chores, so when the user asks to change, stop, resume, or delete a chore this chat does not mention (\"hold off on the standup notes\"), list them before looking in files";
 const DEFAULT_DELIVERY_HISTORY_DAYS: i64 = 30;
 const DEFAULT_DELIVERY_HISTORY_RECORDS: i64 = 200;
 

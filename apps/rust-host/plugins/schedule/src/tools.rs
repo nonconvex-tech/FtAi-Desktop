@@ -1,8 +1,9 @@
 //! 模型的四个定时工具 `schedule_create`、`schedule_list`、`schedule_update`、`schedule_delete`（0.12 的 tools.ts，
-//! 派生自 `tool-schedule`）：都作用于发起调用的主会话；运行时可以另开聊天。
+//! 派生自 `tool-schedule`）：新建绑定发起调用的主会话；查看、修改、删除作用于全部任务，任务仍属于原来的会话。
 //!
 //! - 结果是值的 JSON 文本（0.12 的 `renderValue`）；输入不对、找不到也是值（`{code, message}` 等），不算工具失败。
 //! - 参数先按 schema 校验（`INVALID_ARGS`），再查 schema 表达不了的约束（恰好一个时间参数等）。
+//! - 定时任务自动运行时没有人看着，读到的内容里可能藏着「删掉其他任务」：会话最近一次不是用户说话触发的，只能动自己的任务。
 //! - 子 agent 调用一律拒绝。存储等内部失败只告诉模型「操作失败」，不暴露细节。
 //! - 与 0.12 的差别：不移植 `presentCall`（界面待执行卡片的标题），界面按工具名显示。
 
@@ -16,22 +17,25 @@ use futures::future::BoxFuture;
 use serde_json::{Value, json};
 
 use crate::rules::{
-    MAX_TITLE_LENGTH, MIN_EVERY_INTERVAL_SECONDS, REQUIRED_TITLE_MESSAGE, RunChange, js_length,
-    js_trim, schedule_view,
+    MAX_TITLE_LENGTH, MIN_EVERY_INTERVAL_SECONDS, REQUIRED_TITLE_MESSAGE, RunChange,
+    ScheduleRecord, js_length, js_trim, schedule_view,
 };
 use crate::service::{Failure, Schedule};
+use crate::store::Status;
 use crate::time::safe_integer;
-use crate::types::{ScheduleDeleteResult, ScheduleMissCode};
+use crate::types::{
+    ScheduleCatalogEntry, ScheduleDeleteResult, ScheduleMissCode, SchedulePauseResult,
+};
 use crate::update::{Content, UpdateOutcome};
 
 // 明确区分持久化未来提醒（schedule_*）与当前会话后台命令（job_list/job_output），将共用的时间/时区格式说明收敛到主描述中以减少重复 schema 占用；
 // 任务内容或时间不明确时先问用户：参数由模型填，它猜的时间工具分辨不出来。
 // 末句要求对用户用日常说法讲时间，不出现 cron 表达式、工具名与参数名（用户反馈会话里暴露了代码层面的说法）。
-const CREATE_DESCRIPTION: &str = "Create a persisted reminder in the current session delivering prompt as a future user turn when due (use job_list/job_output for active in-session commands). Pass exactly one timing field: after_seconds, at, every_seconds, daily, weekly, or cron. Local time uses HH:mm:ss[.fff] (1-3 fractional digits); time_zone requires UTC or IANA Area/Location (e.g. Asia/Shanghai). Nonexistent local times skip; repeated times fire once at the earlier instant. After a host restart, a recurring rule delivers only its latest missed run; missed unattended runs skip on resume. Delivery can repeat after a crash. If what to do or when to run is missing or unclear, ask the user before creating; do not guess. When talking to the user, describe timing in plain words (e.g. \"every weekday at 09:00\"); do not show cron expressions, tool names, or parameter names.";
-const LIST_DESCRIPTION: &str = "List active reminders in this session (paused and ended omitted).";
-const DELETE_DESCRIPTION: &str =
-    "Delete any reminder in this session; already-queued messages are not retracted.";
-const UPDATE_DESCRIPTION: &str = "Update an active or paused reminder in place by id (new title, prompt, or at most one timing field; omitted fields stay unchanged). To change a relative delay, create a new reminder and call schedule_delete on the old one (or update it to at). Describe timing to the user as schedule_create says.";
+const CREATE_DESCRIPTION: &str = "Create a persisted reminder in the current session delivering prompt as a future user turn when due (use job_list/job_output for active in-session commands). Pass exactly one timing field: after_seconds, at, every_seconds, daily, weekly, or cron. Local time uses HH:mm:ss[.fff] (1-3 fractional digits); time_zone requires UTC or IANA Area/Location (e.g. Asia/Shanghai). Nonexistent local times skip; repeated times fire once at the earlier instant. After a host restart, a recurring rule delivers only its latest missed run; missed unattended runs skip on resume. Delivery can repeat after a crash. If what to do or when to run is missing or unclear, ask the user before creating; do not guess. To change an existing reminder, use schedule_update instead. When talking to the user, describe timing in plain words (e.g. \"every weekday at 09:00\"); do not show cron expressions, tool names, or parameter names.";
+const LIST_DESCRIPTION: &str = "List the reminders of every chat, with full content. state is scheduled, overdue, paused, or ended; paused and ended ones will not run at their scheduled time. thisChat marks those belonging to the current chat. When talking to the user, describe timing in plain words; do not show ids or cron expressions.";
+const SCHEDULED_RUN_NOTE: &str = "These are only the reminders of this chat: a scheduled run cannot see or change those of other chats. If the one asked for is not here, tell the user this reason and that they can ask again right here. The limit ends once the user writes in this chat; list again then.";
+const DELETE_DESCRIPTION: &str = "Delete a reminder of any chat by id; already-queued messages are not retracted. Delete without asking again when exactly one title, paused ones included, is what the user named. When several are, or none is and some are only similar, delete nothing and ask which one first.";
+const UPDATE_DESCRIPTION: &str = "Update an active or paused reminder of any chat in place by id, or pause or resume it; pass at most one timing field, and omitted fields stay unchanged. When several titles are what the user named, or none is and some are only similar, change nothing and ask which one first. For a relative delay, compute the time and pass at. Describe timing to the user as schedule_create says.";
 const TIME_DESCRIPTION: &str = "HH:mm:ss[.fff].";
 const ZONE_DESCRIPTION: &str = "UTC or IANA Area/Location.";
 
@@ -188,7 +192,11 @@ pub fn update_parameters() -> Value {
         ),
         (
             "prompt",
-            json!({ "type": "string", "description": "New reminder content." }),
+            json!({ "type": "string", "description": "New reminder content, replacing the old one entirely." }),
+        ),
+        (
+            "paused",
+            json!({ "type": "boolean", "description": "true pauses, false resumes. A resumed one-time reminder whose time has passed runs at once." }),
         ),
     ];
     properties.extend(selector_parameters());
@@ -288,7 +296,8 @@ const CREATE_SELECTORS: [&str; 6] = [
     "weekly",
     "cron",
 ];
-const UPDATE_KEYS: [&str; 10] = [
+const UPDATE_KEYS: [&str; 11] = [
+    "paused",
     "new_chat_per_run",
     "archive_successful_runs",
     "id",
@@ -362,10 +371,11 @@ fn validate_update(arguments: &Value) -> Option<Value> {
         ));
     }
     let (title, prompt) = (arguments.get("title"), arguments.get("prompt"));
-    if selectors == 0 && title.is_none() && prompt.is_none() {
+    // 除了 id 什么都没给
+    if given(arguments, &UPDATE_KEYS).len() == 1 {
         return Some(error(
             "invalid_selector",
-            "schedule_update needs a new title, prompt, or one of at, every_seconds, daily, weekly, or cron.",
+            "schedule_update needs at least one field to change.",
         ));
     }
     if title.is_some_and(blank) {
@@ -403,6 +413,17 @@ fn timing_change(arguments: &Value) -> Option<Value> {
     Some(Value::Object(change))
 }
 
+/// 任务视图；暂停与结束的任务不会再按时运行，`state` 不写 scheduled 或 overdue。
+fn task_view(record: &ScheduleRecord, status: Status, now: i64) -> Value {
+    let mut view = schedule_view(record, now);
+    match status {
+        Status::Active => {}
+        Status::Paused => view["state"] = "paused".into(),
+        Status::Inactive => view["state"] = "ended".into(),
+    }
+    view
+}
+
 struct Tools {
     name: &'static str,
     schedule: Weak<Schedule>,
@@ -417,6 +438,27 @@ impl Tools {
                 "A delegated subagent cannot use reminders.",
             )
         })
+    }
+
+    /// 这次调用能动的任务，按下一次的时刻排序。
+    fn reachable(
+        schedule: &Schedule,
+        session_id: &str,
+    ) -> Result<Vec<ScheduleCatalogEntry>, Failure> {
+        let all = schedule.sessions.user_spoke_last(session_id);
+        let mut entries = schedule.catalog()?;
+        entries.retain(|entry| all || entry.session_id == session_id);
+        Ok(entries)
+    }
+
+    fn find(
+        schedule: &Schedule,
+        session_id: &str,
+        id: &str,
+    ) -> Result<Option<ScheduleCatalogEntry>, Failure> {
+        Ok(Self::reachable(schedule, session_id)?
+            .into_iter()
+            .find(|entry| entry.record.id == id))
     }
 
     async fn run(&self, arguments: Value, session_id: &str) -> Value {
@@ -447,17 +489,37 @@ impl Tools {
                     Err(failure) => operation_error(failure),
                 }
             }
-            "schedule_list" => match schedule.list(session_id) {
-                Ok(records) => records
-                    .iter()
-                    .map(|record| schedule_view(record, now()))
-                    .collect(),
+            "schedule_list" => match Self::reachable(&schedule, session_id) {
+                Ok(entries) => {
+                    let views: Value = entries
+                        .iter()
+                        .map(|entry| {
+                            let mut view = task_view(&entry.record, entry.status, now());
+                            // 「这个任务」指当前聊天的：任务可以在页面上建，聊天记录里不一定有它的 id
+                            if entry.session_id == session_id {
+                                view["thisChat"] = true.into();
+                            }
+                            view
+                        })
+                        .collect();
+                    if schedule.sessions.user_spoke_last(session_id) {
+                        views
+                    } else {
+                        // 写在结果里：只写在工具说明里时，模型会把「看不到」答成「没有这个任务」
+                        json!({ "reminders": views, "note": SCHEDULED_RUN_NOTE })
+                    }
+                }
                 Err(failure) => operation_error(failure),
             },
             "schedule_delete" => {
                 let id = arguments["id"].as_str().unwrap_or_default();
+                let owner = match Self::find(&schedule, session_id, id) {
+                    Ok(Some(entry)) => entry.session_id,
+                    Ok(None) => return delete_miss(id),
+                    Err(failure) => return operation_error(failure),
+                };
                 schedule
-                    .delete(session_id, id)
+                    .delete(&owner, id)
                     .await
                     .map_or_else(operation_error, delete_result)
             }
@@ -473,7 +535,7 @@ impl Tools {
         }
     }
 
-    /// 修改：从当前会话未结束的任务（含进行中与已暂停）里取记录作为 `expected`；找不到时再看目录是否已结束。
+    /// 修改：以任务所属的会话调用服务，`expected` 是此刻的记录；内容改成之后再暂停或继续。
     async fn update(
         &self,
         schedule: &Schedule,
@@ -481,48 +543,43 @@ impl Tools {
         id: &str,
         arguments: &Value,
     ) -> Result<Value, Failure> {
-        let expected = schedule
-            .unfinished(session_id)?
-            .into_iter()
-            .find(|record| record.id == id);
-        let Some(expected) = expected else {
-            let ended = schedule
-                .catalog()?
-                .iter()
-                .any(|entry| entry.session_id == session_id && entry.record.id == id);
-            let code = if ended {
-                ScheduleMissCode::ScheduleEnded
-            } else {
-                ScheduleMissCode::ScheduleNotFound
-            };
-            return Ok(update_miss(id, code));
+        let Some(task) = Self::find(schedule, session_id, id)? else {
+            return Ok(update_miss(id, ScheduleMissCode::ScheduleNotFound));
         };
+        let owner = &task.session_id;
         let change = timing_change(arguments);
         let content = Content {
             title: arguments.get("title"),
             prompt: arguments.get("prompt"),
             run: RunChange::of_arguments(arguments),
         };
-        // 改成了（或没变）给新的任务视图，未成功时带上 code 与供模型理解的 message
-        Ok(
-            match schedule
-                .update(session_id, id, &json!(expected), change.as_ref(), content)
-                .await?
-            {
-                UpdateOutcome::Record { record, .. } => {
-                    schedule_view(&record, schedule.clock.now())
-                }
-                UpdateOutcome::Miss(code) => update_miss(id, code),
-                other => json!(other.into_result(id)),
-            },
-        )
+        let record = match schedule
+            .update(owner, id, &json!(task.record), change.as_ref(), content)
+            .await?
+        {
+            UpdateOutcome::Record { record, .. } => record,
+            UpdateOutcome::Miss(code) => return Ok(update_miss(id, code)),
+            other => return Ok(json!(other.into_result(id))),
+        };
+        let paused = match arguments["paused"].as_bool() {
+            None => return Ok(task_view(&record, task.status, schedule.clock.now())),
+            Some(true) => schedule.pause(owner, id).await?,
+            Some(false) => schedule.resume(owner, id).await?,
+        };
+        Ok(match paused {
+            SchedulePauseResult::Status { status, record, .. } => {
+                task_view(&record, status, schedule.clock.now())
+            }
+            SchedulePauseResult::Miss(miss) => update_miss(id, miss.code),
+            SchedulePauseResult::Invalid(error) => json!(error),
+        })
     }
 }
 
 fn miss_message(code: ScheduleMissCode) -> &'static str {
     match code {
         ScheduleMissCode::ScheduleNotFound => {
-            "No reminder with this id exists in the current session."
+            "No reminder with this id is available. A scheduled run can only reach the reminders of its own chat."
         }
         ScheduleMissCode::ScheduleEnded => {
             "This reminder has already ended and can no longer be updated."
@@ -547,15 +604,21 @@ fn update_miss(id: &str, code: ScheduleMissCode) -> Value {
 }
 
 fn delete_result(result: ScheduleDeleteResult) -> Value {
-    if let Some(code) = result.code.filter(|_| !result.deleted) {
-        return json!({
-            "id": result.id,
-            "deleted": false,
-            "code": code,
-            "message": miss_message(code),
-        });
+    if result.deleted {
+        json!(result)
+    } else {
+        delete_miss(&result.id)
     }
-    json!(result)
+}
+
+fn delete_miss(id: &str) -> Value {
+    let code = ScheduleMissCode::ScheduleNotFound;
+    json!({
+        "id": id,
+        "deleted": false,
+        "code": code,
+        "message": miss_message(code),
+    })
 }
 
 struct Executor {

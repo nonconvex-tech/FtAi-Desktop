@@ -63,6 +63,8 @@ pub struct FakeSessions {
     pub resolved: Mutex<Vec<String>>,
     pub missing: Mutex<HashSet<String>>,
     pub delegated: Mutex<HashSet<String>>,
+    /// 最近一次由定时投递触发的会话；其余的都当作用户刚说过话。
+    pub scheduled: Mutex<HashSet<String>>,
     pub unavailable_models: Mutex<HashSet<String>>,
     pub on_resolve: Mutex<Option<Hook>>,
     pub on_deliver: Mutex<Option<Hook>>,
@@ -133,6 +135,10 @@ impl Sessions for FakeSessions {
 
     fn delegated(&self, session_id: &str) -> bool {
         self.delegated.lock().contains(session_id)
+    }
+
+    fn user_spoke_last(&self, session_id: &str) -> bool {
+        !self.scheduled.lock().contains(session_id)
     }
 
     fn resolve(&self, session_id: &str) -> anyhow::Result<()> {
