@@ -752,8 +752,8 @@ impl Schedule {
 pub fn resumed_record(record: &ScheduleRecord, now: i64) -> Result<ScheduleRecord, ScheduleError> {
     use rules::Rule;
     let (id, prompt, title) = (&record.id, &record.prompt, &record.title);
-    match &record.rule {
-        Rule::After { .. } | Rule::At => Ok(record.clone()),
+    let resumed = match &record.rule {
+        Rule::After { .. } | Rule::At => return Ok(record.clone()),
         Rule::Every { every_seconds } => {
             rules::create_every(id, prompt, *every_seconds as f64, now, title)
         }
@@ -785,5 +785,10 @@ pub fn resumed_record(record: &ScheduleRecord, now: i64) -> Result<ScheduleRecor
             now,
             title,
         ),
-    }
+    }?;
+    // 重建的记录不带两个开关，沿用原来的
+    Ok(ScheduleRecord {
+        run: record.run,
+        ..resumed
+    })
 }
