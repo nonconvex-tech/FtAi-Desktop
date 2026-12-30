@@ -16,12 +16,16 @@ export interface LayoutPreferencesService {
   /** 侧栏的组织方式；没存过或认不出时为 null，由侧栏取默认的按项目。只记本机，不跟账号走。 */
   readSidebarOrganization?(): string | null
   writeSidebarOrganization?(organization: string): void
+  /** 上次所在的顶层模式；没存过时为 null。只记本机。 */
+  readMode?(): string | null
+  writeMode?(mode: string): void
 }
 
 const COLLAPSED_KEY = 'ftai.sidebar-collapsed-sections'
 const PINNED_RAIL_KEY = 'ftai.rail-pinned-features'
 const CHAT_SUMMARY_OPEN_KEY = 'ftai.chat-summary-open'
 const SIDEBAR_ORGANIZATION_KEY = 'ftai.sidebar-organization'
+const MODE_KEY = 'ftai.workspace-mode'
 
 /** 没有本机存储（非浏览器环境）时读不到、写不进，调用方按「没存过」处理。 */
 function readItem(key: string): string | null {
@@ -55,6 +59,8 @@ export const layoutPreferencesService: LayoutPreferencesService = {
   writeChatSummaryOpen: open => writeItem(CHAT_SUMMARY_OPEN_KEY, String(open)),
   readSidebarOrganization: () => readItem(SIDEBAR_ORGANIZATION_KEY),
   writeSidebarOrganization: organization => writeItem(SIDEBAR_ORGANIZATION_KEY, organization),
+  readMode: () => readItem(MODE_KEY),
+  writeMode: mode => writeItem(MODE_KEY, mode),
   read() {
     return {
       width: readItem(NAVIGATION_WIDTH_KEY),

@@ -25,7 +25,14 @@ export interface FeatureRailEntry {
   order: number
   /** 入口行尾的状态圆点（3.0 起）；返回 null 不显示，变化时 invalidate。侧栏收起时看不到，要在收起时也提示用 `sidebarAttention`。 */
   badge?(): FeatureRailBadge | null
+  /** 入口出现在哪些顶层模式里（3.0 起），见 `FeatureEntryModes`。 */
+  modes?: FeatureEntryModes
 }
+/**
+ * 导航入口出现在哪些顶层模式里：`'all'`（缺省）是每个模式都有，数组列出模式 id，应用自带的模式是 `'work'`。
+ * 从别处打开不属于当前模式的页面时，先切到它所在的模式；不限定模式的页面留在当前模式里打开。
+ */
+export type FeatureEntryModes = 'all' | readonly string[]
 /** 导航入口的状态圆点：`label` 说明原因，悬停时显示，读屏随入口名称一起朗读。 */
 export interface FeatureRailBadge {
   label: string
@@ -39,6 +46,8 @@ export interface FeatureMoreEntry {
   /** 用户把它固定到图标栏后，当前入口的图标；不给时沿用 icon（没有同形 filled 版图标的功能）。 */
   activeIcon?: FeatureIcon
   order: number
+  /** 入口出现在哪些顶层模式里（3.0 起），见 `FeatureEntryModes`。 */
+  modes?: FeatureEntryModes
 }
 export type FeatureToolbar = { title(): string } | { tabs: ComponentType }
 export interface FeatureView {
@@ -83,6 +92,34 @@ export interface FeatureViewHistory {
   restore(key: string): void
   /** key 对应的位置是否还在（如标签已关掉）；不在时前进、后退跳过这条，不调用 restore。 */
   isRestorable(key: string): boolean
+}
+/**
+ * 一个顶层模式（3.0 起），与应用自带的「工作」模式并列，由窗口顶部的切换器选择；没有功能声明模式时不显示切换器。
+ * 每个模式有自己的侧栏列表与主页面，各自记住停在哪一页；切走后两者仍挂载、只隐藏，草稿与滚动位置都在。
+ */
+export interface FeatureMode {
+  /** 模式标识，规则同功能 id；`'work'` 是应用自带的，重名时跳过这个模式。 */
+  id: string
+  label(): string
+  /** 悬停切换器时显示在名称下面的一句说明。 */
+  description?(): string
+  icon: FeatureIcon
+  /** 选中时的图标；不给时沿用 icon。 */
+  activeIcon?: FeatureIcon
+  /** 在切换器里从左到右的位置；应用自带的「工作」是 100。 */
+  order: number
+  /** 模式的主页面。功能开关关着时整个模式不出现，除非声明了 `renderWhenOff`；`internal` 同功能页。 */
+  view: Omit<FeatureView, 'rail' | 'more' | 'context' | 'contextLayout'>
+  /** 这个模式里侧栏导航下方的列表，占会话列表的位置；根元素用 `<aside>`，不接收 props。 */
+  sidebar: ComponentType
+  /** 侧栏的「新对话」、快捷键与菜单在这个模式里调用它；应用先打开模式的主页面。 */
+  newChat(): void
+  /** 主页面此刻是不是空白的新对话：是时侧栏的「新对话」高亮，变化时 invalidate。 */
+  isNewChat?(): boolean
+  /** 侧栏的搜索按钮与快捷键在这个模式里调用它，应用先展开侧栏；不给时这个模式没有搜索按钮。 */
+  openSearch?(): void
+  /** 停在别的模式时，切换器上这个模式的状态圆点；返回 null 不显示，变化时 invalidate。 */
+  badge?(): FeatureRailBadge | null
 }
 export type FeatureMenuPlacement = 'app' | 'help'
 export interface FeatureCommand {
@@ -266,6 +303,8 @@ export interface FeatureDefinition {
   listed?: () => boolean
   /** 一级视图、导航及顶栏；主列组件不接收 props。 */
   view?: FeatureView
+  /** 顶层模式（3.0 起）：自带侧栏列表与主页面，用户在窗口顶部切换。 */
+  mode?: FeatureMode
   /** 命令、菜单及快捷键；状态影响 label/available 时显式 invalidate。 */
   commands?: readonly FeatureCommand[]
   /** 设置页；入口在能力中心「插件」Tab 的插件详情里（一方功能在「功能与插件」页这一行），使用公开的设置页组件组合。 */

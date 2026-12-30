@@ -37,6 +37,9 @@ export function createFeatureActions(
       if (!active() || !registration || !shell.features.canOpenSettings(registration)) return false
       return shell.openSettings(registration.feature.id)
     },
+    openMode(id) {
+      return active() && shell.openMode(id)
+    },
     async openSession(id) {
       if (!active()) return false
       const account = identity()

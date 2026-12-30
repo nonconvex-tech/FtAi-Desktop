@@ -14,6 +14,17 @@ export const CHANGE_PANEL_CHAT_RESERVE = 352;
  */
 export const NAVIGATION_SIDEBAR_MIN_WIDTH = 220;
 export const NAVIGATION_SIDEBAR_DEFAULT_WIDTH = 256;
+/**
+ * macOS 上模式切换器与红绿灯、导航按钮挤在侧栏顶部同一行，侧栏要够宽才不互相盖住：两个模式时 252px
+ * （红绿灯与三个按钮占到 184px，切换器 60px，离侧栏右缘 8px），每多一个模式加一格。只有一个模式时没有切换器。
+ */
+export const MODE_SWITCHER_CELL = 28;
+export const MODE_SWITCHER_PADDING = 2;
+export const MODE_SWITCHER_INSET = 8;
+const WINDOW_NAVIGATION_END = 184;
+export const modeSwitcherWidth = (modes: number) => modes * MODE_SWITCHER_CELL + MODE_SWITCHER_PADDING * 2;
+export const navigationSidebarMinWidthFor = (modes: number) =>
+  modes > 1 ? WINDOW_NAVIGATION_END + modeSwitcherWidth(modes) + MODE_SWITCHER_INSET : NAVIGATION_SIDEBAR_MIN_WIDTH;
 export const NAVIGATION_SIDEBAR_MAX_WIDTH = 468;
 export const NAVIGATION_SIDEBAR_COLLAPSE_THRESHOLD = 150;
 /** 左栏最宽也给窗口其余部分留的宽度（照 Codex 左栏的 240）。 */

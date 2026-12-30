@@ -3,11 +3,13 @@ import type { CapabilityLocation } from './capabilities'
 
 /** 主列停在的位置：哪一页，以及那一页里面的位置。 */
 export type PageLocation =
-  | { kind: 'automations' }
-  | { kind: 'capability'; location: CapabilityLocation }
+  // mode 是停在这一页时的顶层模式，在「工作」模式里不记；主页面（chat、mode）自己就说明了模式。
+  | { kind: 'automations'; mode?: string }
+  | { kind: 'capability'; location: CapabilityLocation; mode?: string }
   | { kind: 'chat'; sessionId: string; readOnlyArchived?: boolean }
-  // state 是声明了 view.history 的功能报的视图内部位置；没有时与未声明的功能同一个键。
-  | { kind: 'feature'; id: string; state?: string }
+  // state 是声明了 view.history 的视图报的内部位置；没有时与未声明的同一个键。
+  | { kind: 'feature'; id: string; state?: string; mode?: string }
+  | { kind: 'mode'; id: string; state?: string }
 /** 盖在主列上的设置。底下是哪一页不另记：它就是这组设置前面那一条。 */
 export type SettingsLocation = { kind: 'settings'; id: string; detail?: string }
 export type ShellLocation = PageLocation | SettingsLocation

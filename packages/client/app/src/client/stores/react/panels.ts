@@ -229,9 +229,13 @@ export function createPanels(
   function toggleFlag(key: string | null, flag: 'treeOpen' | 'reviewTreeOpen') {
     if (key) patchScope(key, { [flag]: !scopeAt(key)[flag] })
   }
-  /** 主列停在哪个功能的页面上；不是功能页时为 undefined。 */
+  /** 主列停在哪个功能的页面上：功能页，或它声明的模式的主页面；都不是时为 undefined。 */
   function pageFeature() {
     const { page } = navigation.store.getState()
+    if (page.kind === 'mode') {
+      const feature = features.modeOf(page.id)?.feature
+      return feature && { id: feature.id, view: feature.mode.view }
+    }
     return page.kind === 'feature' ? features.registry.store.getState().registrations.find((r) => r.feature.id === page.id)?.feature : undefined
   }
   /**

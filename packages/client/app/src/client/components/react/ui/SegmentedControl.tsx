@@ -1,10 +1,15 @@
 import type { KeyboardEvent, ReactNode } from 'react'
 import { cn } from '@/lib/utils'
+import { Tooltip, TooltipContent, TooltipTrigger } from './Tooltip'
 
 export interface SegmentedControlOption<T extends string = string> {
   value: T
   label: ReactNode
   icon?: ReactNode
+  /** 悬停说明；`iconOnly` 时必给，看不到名称。 */
+  tip?: ReactNode
+  /** 叠在这一段右上角的标记，如状态圆点。 */
+  mark?: ReactNode
   disabled?: boolean
   /** 关联内容区 id（用于 tablist 或 group 的 `aria-controls`）。 */
   controls?: string
@@ -34,6 +39,8 @@ export interface SegmentedControlProps<T extends string = string> {
   role?: 'group' | 'radiogroup' | 'tablist'
   /** 各段按最宽项等宽排列，适合短标签二选一/三选一。 */
   equalWidth?: boolean
+  /** 只画图标，各段 28px 宽、紧挨着；名称留给读屏，另给 `tip`。 */
+  iconOnly?: boolean
   disabled?: boolean
   className?: string
 }
@@ -61,6 +68,7 @@ export function SegmentedControl<T extends string>({
   size = 'md',
   role = 'group',
   equalWidth = false,
+  iconOnly = false,
   disabled = false,
   className,
 }: SegmentedControlProps<T>) {
@@ -91,7 +99,8 @@ export function SegmentedControl<T extends string>({
       aria-label={label}
       data-segmented
       className={cn(
-        'shrink-0 gap-0.5 rounded-full bg-(--settings-segmented-track-bg)',
+        'shrink-0 rounded-full bg-(--settings-segmented-track-bg)',
+        !iconOnly && 'gap-0.5',
         equalWidth ? 'inline-grid auto-cols-[minmax(max-content,1fr)] grid-flow-col' : 'inline-flex',
         SIZE[size].track,
         className,
@@ -100,7 +109,7 @@ export function SegmentedControl<T extends string>({
     >
       {options.map((option) => {
         const selected = option.value === value
-        return (
+        const segment = (
           <button
             key={option.value}
             id={option.id}
@@ -112,8 +121,8 @@ export function SegmentedControl<T extends string>({
             disabled={disabled || option.disabled}
             data-segmented-value={option.value}
             className={cn(
-              'focus-ring inline-flex min-w-0 items-center justify-center rounded-full whitespace-nowrap disabled:opacity-50 [&>svg]:shrink-0',
-              SIZE[size].item,
+              'focus-ring relative inline-flex min-w-0 items-center justify-center rounded-full whitespace-nowrap disabled:opacity-50 [&>svg]:shrink-0',
+              iconOnly ? 'w-7 [&>svg]:size-4' : SIZE[size].item,
               selected
                 ? 'bg-(--settings-segmented-thumb-bg) font-medium text-foreground shadow-(--settings-segmented-thumb-shadow)'
                 : 'text-muted-foreground enabled:hover:text-foreground',
@@ -123,9 +132,11 @@ export function SegmentedControl<T extends string>({
             }}
           >
             {option.icon}
-            <span className="min-w-0 truncate">{option.label}</span>
+            <span className={iconOnly ? 'sr-only' : 'min-w-0 truncate'}>{option.label}</span>
+            {option.mark && <span aria-hidden className="absolute end-0.5 top-0.5 flex">{option.mark}</span>}
           </button>
         )
+        return option.tip ? <Tooltip key={option.value}><TooltipTrigger asChild>{segment}</TooltipTrigger><TooltipContent side="bottom">{option.tip}</TooltipContent></Tooltip> : segment
       })}
     </div>
   )

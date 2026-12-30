@@ -61,7 +61,7 @@ export function PluginManagement() {
         alwaysOn: known.some((feature) => feature.alwaysOn),
         internal:
           known.some(
-            (feature) => feature.view?.internal || feature.settings?.internal,
+            (feature) => feature.view?.internal || feature.mode?.view.internal || feature.settings?.internal,
           ) || availability.internalMark(row.plugin.name),
         // 功能自己说当前不列出的（如远程控制只对白名单账号开放）不列；关掉的插件没有定义，照常列出、可以重新打开。
         listed: known.every((feature) => feature.listed?.() ?? true),

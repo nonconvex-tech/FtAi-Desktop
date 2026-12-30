@@ -119,6 +119,7 @@
 | 需求场景 | 必须使用 | 禁止写法 |
 |---|---|---|
 | 通用全胶囊分段切换（筛选/周期/Tab） | `SegmentedControl`（应用 `components/react/ui/SegmentedControl` 与 `@ftai/plugin-sdk/app` 均有导出；`size="xs" \| "sm" \| "md"`、`role="group" \| "radiogroup" \| "tablist"`、`equalWidth`） | 手写 `rounded-md bg-muted/60 p-0.5` 方角分段或重复拼接轨道/滑块样式 |
+| 窗口顶部的模式切换 | `layout/ModeSwitcher`，用 `SegmentedControl` 的 `iconOnly`：只画图标，每段 28px 宽，名称、快捷键与说明写在 `tip` 里，提醒用 `mark` 放 `StatusDot`。只有一个模式时不画 | 只有图标却没有提示的分段；为它另写一套轨道与滑块 |
 | 设置页整页 / 分组 / 设置行 | `SettingsPage` + `SettingsGroup` + `SettingsRow`；行内单选用 `SegmentedControl` 的 `role="radiogroup"`，要用户处理的行传 `attention`，行首另有布局的行（如设备行）用 `RowFrame` | 手写 `h2.text-2xl`、`max-w-4xl`、`rounded-surface border bg-card`、`border-t border-border/60` |
 | 插件功能页（说明、统计、步骤、亮点） | `@ftai/plugin-sdk/app` 的 `FeaturePage`、`FeatureIntro`、`FeatureStats`、`FeatureTiles`、`FeatureSteps`、`FeatureStatus`；一方插件自己接管关闭页时用 `@ftai/plugin-sdk-internal/app` 的 `FeatureOffCard` | 自造页面头部、白卡内套灰框、把主按钮孤立换行落左下角 |
 | 域 B 表面卡片与对话底部产出卡 | `SurfaceCard`（`variant="section"` 16px 分组卡、`"inset"` 12px 弹窗列表，两者自动在直接子项之间画 `--border-subtle` 分隔线，不成行的内容先包一层；`"form"` 表单卡；`"output"` 12px 对话产出卡；应用与 `@ftai/plugin-sdk/app` 均有导出） | 旧版 `surface-card rounded-surface bg-card` 或 `bg-background`（深色融底）、手写零散卡片边框 |

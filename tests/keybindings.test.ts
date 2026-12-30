@@ -14,7 +14,9 @@ it('功能命令的快捷键排在核心之后，无默认键且无覆盖的菜�
   const f = await fixture()
   f.registry.register({...featureMeta('probe'),commands:[{id:'open',label:()=>'Open probe',run:vi.fn(),shortcut:{mac:'ctrl+shift+p',other:'mod+shift+p'}},{id:'menuOnly',label:()=>'Menu only',run:vi.fn()}]})
   const ids = [...f.keys.store.getState().effective.keys()]
-  expect(ids.slice(0,CORE_KEYBINDINGS.length)).toEqual(CORE_KEYBINDINGS.map(binding=>binding.id)); expect(ids.slice(CORE_KEYBINDINGS.length)).toEqual(['feature:probe:open'])
+  // 条件动作（切换模式）此刻没有，不占键
+  const core = CORE_KEYBINDINGS.filter(binding=>!binding.conditional).map(binding=>binding.id)
+  expect(ids).toEqual([...core,'feature:probe:open'])
   const combo = f.keys.store.getState().effective.get('feature:probe:open')!; expect(['ctrl+shift+p','mod+shift+p']).toContain(combo); expect(f.keys.store.getState().byCombo.get(combo)).toBe('feature:probe:open')
   expect(f.registry.store.getState().commands.find(command=>command.id==='open')?.label()).toBe('Open probe')
 })

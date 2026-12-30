@@ -327,6 +327,8 @@ const zhCN = {
       toggleSettings: "打开/关闭设置",
       goBack: "后退",
       goForward: "前进",
+      previousMode: "切换到左侧的模式",
+      nextMode: "切换到右侧的模式",
       newChat: "新建会话",
       openSearch: "搜索会话",
       openSideChat: "新建侧边对话",
@@ -419,6 +421,11 @@ const zhCN = {
     openSession: "打开对话：{title}",
   },
   sidebar: {
+    modes: {
+      label: "切换模式",
+      work: "工作",
+      workDescription: "本机与远程设备上的对话和项目",
+    },
     drivenBy: "另一台设备正通过{feature}访问此对话",
     remoteDevices: {
       addTitle: "添加远程设备",

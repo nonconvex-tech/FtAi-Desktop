@@ -341,7 +341,7 @@ it("点任务完成的系统通知回到已安排页，选中那次投递的会�
   await f.a.refresh();
   await settle();
   f.events.notificationClick.emit({ tag: notify.mock.calls[0]![0].tag! });
-  expect(shell.store.getState()).toEqual({ page: { kind: "automations" }, settings: null });
+  expect(shell.store.getState()).toEqual({ mode: "work", page: { kind: "automations" }, settings: null });
   expect(f.a.store.getState().selected).toEqual({ taskId: "task-a", sessionId: "b" });
   expect(f.app.workspace.store.getState().currentSessionId).toBe("a");
 });

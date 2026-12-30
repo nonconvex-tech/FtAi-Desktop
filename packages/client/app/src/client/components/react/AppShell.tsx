@@ -10,7 +10,7 @@ import { useFeatureAvailability } from '@/composables/react/useFeatureAvailabili
 import { IconClock, IconClockFilled } from '@tabler/icons-react'
 import { CapabilityDeepLinks } from './capabilities/DeepLinks'
 import { IconPuzzle, IconPuzzleFilled } from '@tabler/icons-react'
-import { createElement, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
+import { createElement, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useStore } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
@@ -20,7 +20,7 @@ import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { featureKey } from '@/lib/feature-ids'
 import type { ReactApplication } from '@/stores/react/application'
-import type { FeatureHost } from '@/stores/react/feature-host'
+import type { FeatureHost, ModeRegistration } from '@/stores/react/feature-host'
 import { coreSettingsAvailable, computerUseListed } from '@/stores/react/settings-pages'
 import { hasUnavailableActiveTask } from '@/stores/react/automations'
 import type { ReactShell } from '@/stores/react/shell'
@@ -35,15 +35,17 @@ import { Tooltip, TooltipContent, TooltipTrigger } from './ui/Tooltip'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from './ui/ContextMenu'
 import { isMac } from '@/lib/platform-info'
 import { cn } from '@/lib/utils'
-import { isHomeShown, isShowing } from '@/lib/shell-place'
+import { homeOf, inMode, isHomeShown, isShowing } from '@/lib/shell-place'
+import { MODE_SWITCHER_INSET, modeSwitcherWidth } from '@/lib/app-layout'
 import { useShellLayout } from '@/composables/react/useShellLayout'
 import { Sidebar } from './sidebar/Sidebar'
 import { SidebarDialogs } from './sidebar/SidebarDialogs'
 import { SearchDialog } from './sidebar/SearchDialog'
 import { GrantRequestPrompt } from './capabilities/PluginCapabilities'
 import { ShellProvider } from '@/composables/react/useShell'
-import { ChatWorkspace, HostedChatActions, useWorkspaceView, WorkspaceViewHost, type WorkspaceView } from './layout/workspace-view'
-import { WindowPage, MainWindowTitlebar, WindowNavigation, WindowMenuBar, WindowControls, NewChatButton, windowTitlebarGeometry, NON_MACOS_MENU_HEIGHT } from './layout/WindowTitlebar'
+import { ChatWorkspace, HostedChatActions, modeViewKey, useWorkspaceView, WorkspaceViewHost, type WorkspaceView } from './layout/workspace-view'
+import { WindowPage, MainWindowTitlebar, WindowNavigation, WindowMenuBar, WindowControls, NewChatButton, windowTitlebarGeometry, COMPACT_WINDOW_CONTROL_GAP, NON_MACOS_MENU_HEIGHT } from './layout/WindowTitlebar'
+import { ModeSwitcher } from './layout/ModeSwitcher'
 import { SidebarResizer } from './layout/SidebarResizer'
 import { RailMoreMenu, hasMoreViews, moreViews, pinnedViews } from './layout/RailMoreMenu'
 import { Button } from './ui/Button'
@@ -142,6 +144,24 @@ export function RuntimeFailure({ shell }: { shell: ReactShell }) {
 const HIDDEN_CHAT_STYLE: CSSProperties = { contentVisibility: 'hidden' }
 const EMPTY_AUTOMATION_TASKS: readonly never[] = []
 
+/** 主列里常驻挂载的一页：不露出来时隐藏并跳过渲染，回来直接复用现有 DOM 与滚动状态。 */
+function KeptPage({ active, children }: { active: boolean; children: ReactNode }) {
+  return <div
+    className={`flex min-h-0 min-w-0 flex-col overflow-hidden ${active ? 'flex-1' : KEEPALIVE_HIDDEN}`}
+    style={active ? undefined : HIDDEN_CHAT_STYLE}
+    {...(active ? {} : { inert: '', 'aria-hidden': true as const })}
+  >{children}</div>
+}
+
+/** 这次运行里进过、现在还有的模式：第一次进去时才挂载，之后一直挂着。 */
+function useKeptModes(features: FeatureHost, mode: string): readonly ModeRegistration[] {
+  const [visited, setVisited] = useState<ReadonlySet<ModeRegistration>>(new Set())
+  const modes = features.modes(), current = modes.find(({ feature }) => feature.mode.id === mode)
+  const kept = modes.filter(registration => registration === current || visited.has(registration))
+  if (current && !visited.has(current)) setVisited(new Set(kept))
+  return kept
+}
+
 /** 外壳只消费统一视图描述；业务运行与持久资源继续归应用实例。 */
 export function AppShell({ application, features, shell }: { application: ReactApplication; features: FeatureHost; shell: ReactShell }) {
   const phase = useStore(application.store, state => state.phase), messages = useCoreMessages(), { t } = messages
@@ -162,6 +182,9 @@ export function AppShell({ application, features, shell }: { application: ReactA
   const registrations = useStore(features.registry.store, state => state.registrations)
   // 注册表内容就地变化时 registrations 引用不变，订阅 revision 才能让导航与设置页重新计算。
   useStore(features.registry.store, state => state.revision)
+  // 功能开关与身份变了，此刻有哪些模式也跟着变。
+  useStore(features.store, state => state.revision)
+  const keptModes = useKeptModes(features, place.mode), mode = features.modeOf(place.mode)?.feature.mode
   const workspaceView = useWorkspaceView(application, features, shell)
   const availability = useFeatureAvailability()
   // 顶层外壳只订阅布局开关；左栏宽度在拖拽、窗口缩放时逐帧变化，由下面的 layout effect 直接写到根节点，不重渲染整个外壳。
@@ -199,14 +222,15 @@ export function AppShell({ application, features, shell }: { application: ReactA
   const windowControls = !isMac && createPortal(<WindowControls shell={shell} />, document.body)
   // hook 都要在这次提前返回之前调用：运行失败时少调一个，React 会直接抛错、画不出失败页。
   if (failed) return <RuntimeFailure shell={shell} />
-  const views = registrations.filter(registration => registration.feature.view?.rail && features.canOpen(registration)).sort((a, b) => a.feature.view!.rail!.order - b.feature.view!.rail!.order || a.feature.id.localeCompare(b.feature.id))
-  const more = moreViews(features, pinned), moreActive = more.some(({ feature }) => showing(feature.id))
+  const views = registrations.filter(registration => registration.feature.view?.rail && inMode(registration.feature.view.rail.modes, place.mode) && features.canOpen(registration)).sort((a, b) => a.feature.view!.rail!.order - b.feature.view!.rail!.order || a.feature.id.localeCompare(b.feature.id))
+  const more = moreViews(features, pinned, place.mode), moreActive = more.some(({ feature }) => showing(feature.id))
   const groups = settingsPages(features, messages, application), pages = [...groups.flatMap(group => group.items), ...settingsDetailPages(features)]
   const selectedPage = pages.find(page => page.id === place.settings?.page) ?? pages.find(page => page.id === 'general')!
   // 二级页不占侧栏，高亮它的父页。
   const parentPage = pages.find(page => page.id === selectedPage.parent), activePageId = parentPage?.id ?? selectedPage.id
   // 收起侧栏时在顶栏左上补一个新对话入口；当前已在新对话空页时不再重复提供。
-  const showNewChat = !settingsOpen && !expanded && !(isHomeShown(place) && pending)
+  const onNewChat = mode ? isShowing(place, homeOf(mode.id)) && !!mode.isNewChat?.() : isHomeShown(place) && !!pending
+  const showNewChat = !settingsOpen && !expanded && !onNewChat
   const automationsActive = isShowing(place, { kind: 'automations' })
   const navItems: NavItem[] = [
     ...(application.capabilities ? [{ key: 'core:plugins', tipAnchor: 'rail:plugins', order: 20, label: t('sidebar.plugins'), icon: IconPuzzle, activeIcon: IconPuzzleFilled, active: isShowing(place, { kind: 'capabilities' }), open: () => shell.openCapabilities() }] : []),
@@ -217,7 +241,7 @@ export function AppShell({ application, features, shell }: { application: ReactA
     }),
   ].sort((a, b) => a.order - b.order)
   // 用户固定的功能页排在原有入口之后、「更多」之前，按固定的先后排列，不参与上面的 order 排序。
-  navItems.push(...pinnedViews(features, pinned).map(({ serial, feature, owner }) => {
+  navItems.push(...pinnedViews(features, pinned, place.mode).map(({ serial, feature, owner }) => {
     const entry = feature.view!.more!
     return { key: `pinned:${serial}`, tipAnchor: `rail:${featureKey(feature.id)}`, order: 0, label: entry.label(), icon: entry.icon, activeIcon: entry.activeIcon ?? entry.icon, active: showing(feature.id), internal: feature.view!.internal || availability.internalMark(owner), open: () => shell.openView(feature.id), unpin: () => shell.railPins.unpin(feature.id) }
   }))
@@ -226,7 +250,7 @@ export function AppShell({ application, features, shell }: { application: ReactA
       const Icon = item.active ? item.activeIcon : item.icon
       return <SidebarNavRow key={item.key} label={item.label} active={item.active} internal={item.internal} badge={item.badge} tipAnchor={item.tipAnchor} onClick={item.open} onUnpin={item.unpin}><Icon aria-hidden="true" /></SidebarNavRow>
     })}
-    {hasMoreViews(features) && <RailMoreMenu items={more} active={moreActive} />}
+    {hasMoreViews(features, place.mode) && <RailMoreMenu items={more} active={moreActive} />}
   </>
   const sidebarFooter = (
     <>
@@ -243,20 +267,28 @@ export function AppShell({ application, features, shell }: { application: ReactA
     </>
   )
   const geometry = windowTitlebarGeometry(shell)
-  const controlCount = 3 + (showNewChat ? 1 : 0)
+  const controlCount = 3 + (showNewChat ? 1 : 0), modeCount = features.modeIds().length
+  // macOS 的模式切换器：侧栏展开时贴着侧栏右缘，收起时接在导航按钮后面、顶栏内容再往后让。
+  const switcher = isMac && modeCount > 1, buttonsEnd = `${geometry.left}px + (var(--app-shell-window-control-size) + var(--app-shell-window-control-gap)) * ${controlCount}`
+  const switcherWidth = modeSwitcherWidth(modeCount), afterButtons = `${buttonsEnd} + 4px`
   const style = {
+    ...(switcher ? {
+      '--app-shell-window-control-gap': `${COMPACT_WINDOW_CONTROL_GAP}px`,
+      '--app-shell-mode-switcher-left': expanded ? `calc(var(--app-shell-context-width) - ${switcherWidth + MODE_SWITCHER_INSET}px)` : `calc(${afterButtons})`,
+    } : {}),
     '--window-chrome-top': isMac ? '0px' : `${NON_MACOS_MENU_HEIGHT}px`,
     '--app-shell-titlebar-height': `${isMac ? geometry.height : NON_MACOS_MENU_HEIGHT}px`,
     '--app-shell-window-control-center': `${geometry.center}px`,
-    '--app-shell-window-navigation-end': `calc(${geometry.left}px + (var(--app-shell-window-control-size) + var(--app-shell-window-control-gap)) * ${controlCount})`,
+    '--app-shell-window-navigation-end': switcher && !expanded ? `calc(${afterButtons} + ${switcherWidth + 6}px)` : `calc(${buttonsEnd})`,
   } as CSSProperties
   const toolbar = <WorkspaceToolbar view={workspaceView} settings={settingsOpen ? { label: selectedPage.label, parent: parentPage } : null} newChat={!isMac && showNewChat ? <NewChatButton application={application} placement="page" /> : null} />
   // 只认主界面的真实点击和按键，不把启动、窗口激活、登录页或切换统计开关本身算作使用。
   function interact(event: { isTrusted: boolean }) {
+    if (event.isTrusted) shell.stayInMode()
     if (event.isTrusted && phase === 'ready' && authMain && !settingsOpen) application.activity.interact()
   }
   return <ShellProvider shell={shell}><WorkspaceViewHost features={features} active={!settingsOpen && authMain}><div ref={root} onClickCapture={interact} onKeyDownCapture={interact} data-sidebar="window-shell" data-ftai-renderer="react" data-runtime-phase={phase} data-runtime-locale={messages.locale()} data-window-focused={chrome.focused} className="app-shell react-shell flex text-foreground" style={style}>
-    {isMac ? <><MainWindowTitlebar shell={shell}><div className="app-shell-workspace-titlebar">{toolbar}</div></MainWindowTitlebar><WindowNavigation application={application} shell={shell} mac showNewChat={showNewChat} /></>
+    {isMac ? <><MainWindowTitlebar shell={shell}><div className="app-shell-workspace-titlebar">{toolbar}</div></MainWindowTitlebar><WindowNavigation application={application} shell={shell} mac showNewChat={showNewChat} />{switcher && <ModeSwitcher application={application} shell={shell} mac />}</>
       : <WindowMenuBar application={application} shell={shell} features={features}><WindowNavigation application={application} shell={shell} mac={false} showNewChat={false} /></WindowMenuBar>}
     <div className="app-shell-body" data-sidebar-expanded={expanded}>
       <div className="react-shell-context" data-state={expanded ? 'expanded' : 'collapsed'} data-peeking={layout.peeking}>
@@ -288,6 +320,7 @@ export function AppShell({ application, features, shell }: { application: ReactA
               // 独占侧栏的列表渲染出错时，会话列表也是隐藏的，不能只留空白：按整页给出说明与重试。
               contextPane={!settingsOpen && ContextPane ? <ViewPart view={workspaceView} slot="viewContext" page={workspaceView.contextLayout === 'replace'}><ContextPane /></ViewPart> : null}
               contextLayout={workspaceView.contextLayout}
+              modes={keptModes}
               footer={sidebarFooter}
             />
           </div>
@@ -304,14 +337,12 @@ export function AppShell({ application, features, shell }: { application: ReactA
           <SafeModeBanner/><CredentialStoreNotice place="banner"/><ImportBanner/><FtshareMigrationBanner/><FeatureSlot host={features} kind="banner" />
           <PanelWorkspace hidden={settingsOpen}>{phase === 'starting' ? <p role="status" className="p-6 text-sm text-muted-foreground">{t('shell.starting')}</p> : <>
             {/* 主对话常驻挂载：切到定时任务、插件等一级视图时隐藏并跳过渲染，返回首页直接复用现有 DOM 与滚动状态。 */}
-            <div
-              className={`flex min-h-0 min-w-0 flex-col overflow-hidden ${workspaceView.key === 'chat' ? 'flex-1' : KEEPALIVE_HIDDEN}`}
-              style={workspaceView.key === 'chat' ? undefined : HIDDEN_CHAT_STYLE}
-              {...(workspaceView.key === 'chat' ? {} : { inert: '', 'aria-hidden': true as const })}
-            >
-              <ChatWorkspace active={workspaceView.key === 'chat'} />
-            </div>
-            {workspaceView.key !== 'chat' && <ViewPart key={workspaceView.key} view={workspaceView} slot="view" page>{createElement(workspaceView.component)}</ViewPart>}
+            <KeptPage active={workspaceView.key === 'chat'}><ChatWorkspace active={workspaceView.key === 'chat'} /></KeptPage>
+            {/* 功能声明的模式也一样，两边的草稿与滚动位置都在。 */}
+            {keptModes.map(registration => <KeptPage key={registration.serial} active={workspaceView.key === modeViewKey(registration)}>
+              <SlotErrorBoundary feature={registration.feature} slot="mode" page>{createElement(registration.feature.mode.view.component)}</SlotErrorBoundary>
+            </KeptPage>)}
+            {place.page.kind !== 'chat' && place.page.kind !== 'mode' && <ViewPart key={workspaceView.key} view={workspaceView} slot="view" page>{createElement(workspaceView.component)}</ViewPart>}
           </>}</PanelWorkspace>
         </div>
         <McpAppLayer visible={!settingsOpen && authMain} />
