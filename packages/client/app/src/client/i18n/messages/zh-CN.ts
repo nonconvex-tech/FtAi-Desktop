@@ -2664,6 +2664,7 @@ const zhCN = {
         enable: "开启此功能",
         enableLabel: "开启{name}",
         enableDescription: "关闭后它会停止工作，入口、设置与已有数据都保留。",
+        enableModeDescription: "关闭后它会停止工作，窗口顶部不再显示这个模式，设置与已有数据都保留。",
         noticeTitle: "开启后：",
         disable: "停用此功能",
         disableDescription: "停用后入口与页面会隐藏，已有数据保留。",

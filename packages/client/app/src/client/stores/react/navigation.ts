@@ -32,8 +32,8 @@ export function createNavigation(
   /** 离开每个模式时停在哪一页，切回来时恢复。 */
   const lastPages = new Map<string, Page>()
   /**
-   * 上次退出时所在的模式：声明它的插件启动时才注册，注册后切过去一次。已经有过跳转，或用户在界面上动过（`stayInMode`），
-   * 就不再等它，不能在用户用着的时候换掉界面。
+   * 等着切回去的模式，它一注册就切过去一次：上次退出时所在的（声明它的插件启动时才注册），或刚撤掉的（换组织时功能会撤掉
+   * 再装回）。已经有过跳转，或用户在界面上动过（`stayInMode`），就不再等它，不能在用户用着的时候换掉界面。
    */
   let restoring: string | null = null
   try { restoring = preferences?.readMode?.() ?? null }
@@ -223,7 +223,7 @@ export function createNavigation(
   lifetime.add(features.registry.store.subscribe(moved))
   lifetime.add(features.store.subscribe(() => {
     // 撤权或卸载：停着的功能页退回所在模式的主页面，模式没了退回「工作」里离开时的那一页，开着的功能设置退回常规，
-    // 一次写下。重新获权不会自动恢复旧页面。
+    // 一次写下。重新获权不会自动恢复旧页面；模式马上又有了的会切回去，见 `restoring`。
     const { mode, page, settings } = store.getState()
     const lostMode = mode !== WORK_MODE && !features.modeOf(mode), nextMode = lostMode ? WORK_MODE : mode
     const view = page.kind === 'feature' ? features.viewOf(page.id)?.feature.view : undefined
@@ -239,15 +239,17 @@ export function createNavigation(
           ...(lostSettings ? { settings: { ...settings, page: 'general', detail: null } } : {}),
         })
       } finally { lapsing = false }
+      if (lostMode) restoring = mode
     } else {
       restoreMode()
       moved()
     }
   }))
   function restoreMode() {
-    const mode = restoring
-    // 启动时自己切过去的，不在后退路径上留一条
-    if (mode && mode !== WORK_MODE && features.modeOf(mode)) history.replace(() => switchMode(mode))
+    const mode = restoring, { settings } = store.getState()
+    if (!mode || mode === WORK_MODE || !features.modeOf(mode)) return
+    // 不是用户要去的：不在后退路径上留一条，盖在上面的设置也照旧开着
+    history.replace(() => go({}, () => { if (switchMode(mode)) go({ settings }) }))
   }
   restoreMode()
   // 功能宿主要等主界面露出来才开始通知，模式在那之前就注册了：先切好，不让用户看到再换一次

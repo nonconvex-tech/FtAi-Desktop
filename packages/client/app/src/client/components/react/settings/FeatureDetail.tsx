@@ -124,7 +124,9 @@ export function FeatureDetail({
     notice = row.kind === "plugin" || row.plugin.enabled ? [] : (localized(row.plugin.enableNotice ?? null, locale()) ?? []),
     disableNotice = row.kind === "feature" ? localized(row.plugin.disableNotice ?? null, locale()) : undefined,
     internal = registrations.some(({ feature }) => feature.view?.internal || feature.mode?.view.internal || feature.settings?.internal)
-      || availability.internalMark(plugin.name);
+      || availability.internalMark(plugin.name),
+    // 顶层模式在功能关着时不出现，不能说入口还在
+    modeOnly = registrations.some(({ feature }) => feature.mode && !feature.mode.view.renderWhenOff && !feature.view);
   // 上一步是这个插件的功能页时退回功能页，其余回到「功能与插件」的列表。
   const back = () => shell.backFromFeatureSettings(registrations.map(({ feature }) => feature.id));
   // 打开之后等列表读到开着再打开功能页（开关失败或离开这一页就作罢）
@@ -241,7 +243,7 @@ export function FeatureDetail({
       ) : (
         <SettingsRow
           title={t("settings.features.detail.enable")}
-          description={notice.length ? t("settings.features.detail.noticeTitle") : t("settings.features.detail.enableDescription")}
+          description={t(notice.length ? "settings.features.detail.noticeTitle" : modeOnly ? "settings.features.detail.enableModeDescription" : "settings.features.detail.enableDescription")}
           action={
             <Switch
               checked={plugin.enabled}

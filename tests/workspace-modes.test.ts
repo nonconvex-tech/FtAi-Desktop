@@ -171,6 +171,8 @@ it('功能开关关掉时它的模式随之消失、回到「工作」，再打�
   await flip(false)
   expect(f.features.modeIds()).toEqual(['kept', 'work'])
   expect(f.shell.store.getState().mode).toBe('work')
+  // 拨开关是用户的操作
+  f.shell.stayInMode()
   await flip(true)
   expect(f.features.modeIds()).toEqual(['research', 'kept', 'work'])
   expect(f.shell.store.getState().mode).toBe('work')
@@ -230,6 +232,21 @@ it('启动时回到上次的模式，不留后退；用户动过之后才出现�
   late.shell.stayInMode()
   late.registry.register(research())
   expect(late.place()).toEqual(['work', 'chat'])
+})
+
+it('模式撤掉后马上又有了，切回离开时的那一页，开着的设置不关；期间用户动过就留在「工作」', async () => {
+  const f = await fixture()
+  let remove = f.registry.register(research())
+  f.registry.register(page('tasks'))
+  f.shell.switchMode('research'); f.shell.openView('tasks'); f.shell.openSettings('general')
+  const again = () => { remove(); expect(f.place()[0]).toBe('work'); remove = f.registry.register(research()) }
+  again()
+  expect(f.place()).toEqual(['research', 'feature:tasks'])
+  expect(f.shell.store.getState().settings?.page).toBe('general')
+  f.shell.closeSettings()
+
+  remove(); f.shell.stayInMode(); f.registry.register(research())
+  expect(f.place()[0]).toBe('work')
 })
 
 it('模式 id 不能是 work、不能重名，只跳过模式，功能的其余部分照常', async () => {
