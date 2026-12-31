@@ -6,8 +6,8 @@ import { toPayload, type InputDraft } from '@/lib/input-draft'
 import { createLifetime } from '@/lib/lifetime'
 import { logger } from '@/lib/logger'
 import { appOnly } from '@/lib/session-app'
-import { modelPermission, resolveModelSelection } from '@/lib/model-selection'
-import { modelsOn, type ReactWorkspace } from './workspace'
+import { modelPermission } from '@/lib/model-selection'
+import { modelsOn, sessionSelectionOf, type ReactWorkspace } from './workspace'
 import type { ComposerSnapshot } from './composer'
 import { createInputActions } from './input-actions'
 import type { NoticeController } from './notices'
@@ -92,9 +92,9 @@ export function createThreadOps(workspace: ReactWorkspace, services: ThreadServi
     notices.showNotice('error', error instanceof Error ? error.message : String(error))
   }
   function modelConfig(id: string): ComposerSnapshot['config'] {
-    const session = workspace.getSession(id)!, state = workspace.store.getState(), { models, selection } = modelsOn(state, session.device, id)
-    // 显式选择已失效时不回退；等待之前冻结，等待期间若模型目录变更只验证这同一份选择。
-    const choice = resolveModelSelection(models.providers, { providerName: session.selectedProviderName, model: session.selectedModel }, selection)
+    const session = workspace.getSession(id)!, state = workspace.store.getState(), { models } = modelsOn(state, session.device, id)
+    // 与输入框显示的是同一个；等待之前冻结，等待期间若模型目录变更只验证这同一份选择。
+    const choice = sessionSelectionOf(state, id)
     return { ...choice, reasoningEffort: session.reasoningEffort ?? state.defaultEffort,
       permissionMode: modelPermission(models.providers.find(item => item.name === choice.providerName), session.permissionMode) }
   }

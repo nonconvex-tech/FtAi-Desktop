@@ -4,20 +4,20 @@ import { createStore } from 'zustand/vanilla'
 import type { ChatService, ChatMessageRequest, ChatStreamEvent } from '@/services/chat.service'
 import type { GoalService } from '@/services/goal.service'
 import type { ComposerSnapshot } from './composer'
-import { modelsOn, type ReactWorkspace } from './workspace'
+import { modelsOn, sessionSelectionOf, type ReactWorkspace } from './workspace'
 import { editMessage } from './chat-messages'
 import type { createComposer } from './composer'
 import type { createChat } from './chat'
 import { createSendWorktree, type SendWorktreeService } from './send-worktree'
 import { createSubmitStatus, type AvailabilityHost } from './submit-status'
-import { modelPermission, supportedEffort } from '@/lib/model-selection'
+import { modelPermission, NO_MODEL, resolveModelSelection, supportedEffort } from '@/lib/model-selection'
 import { knownError, chatErrorOf, isDeviceNotConnected, isMessageBlocked, type ChatErrorInfo } from '@/lib/chat-error'
 import { resolveSessionWorkspace } from '@/lib/workspace'
 import { getInitProjectPrompt } from '@/prompts/init-project'
 import { genId } from '@/lib/utils'
 import { logger } from '@/lib/logger'
 import type { AppLocale } from '@/i18n/locale'
-import type { ChatGoal, Message, Session, WorktreeCreationRequest } from '@/types'
+import type { ChatGoal, Message, WorktreeCreationRequest } from '@/types'
 import type { ComposerSendRequest } from '@ftai/plugin-sdk/features'
 import type { NoticeOptions } from '@/types/notice'
 import type { ReactHostCommands } from './host-commands'
@@ -296,7 +296,7 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
         if (!await cleared(id, hold, kind)) return false
       } while (next() !== kind)
       if (!message) host.clearCancelled(id)
-      if (kind === 'followUp') return followUp(snapshot, hold, session, onSuccess)
+      if (kind === 'followUp') return followUp(snapshot, hold, onSuccess)
       let prepared: string | undefined
       if (session.worktreePlan && !session.worktree) {
         prepared = appendUser(snapshot)
@@ -308,12 +308,14 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
     })
   }
   /** 运行中追加一条，按「跟进行为」排队或插话。 */
-  async function followUp(snapshot: ComposerSnapshot, hold: Hold, chosen: Session, onSuccess?: () => void) {
-    const { sessionId: id, payload, config: { delegated } } = snapshot, clientUserMessageId = genId('m-')
+  async function followUp(snapshot: ComposerSnapshot, hold: Hold, onSuccess?: () => void) {
+    const { sessionId: id, payload, config: { delegated, providerName, model: modelId } } = snapshot, clientUserMessageId = genId('m-')
     await workspace.hostWritesSettled(id)
-    // 追加请求不带模型，宿主沿用当前轮。等待写入期间改选模型或撤销订阅，不能按新通道消耗旧请求。
-    const current = workspace.getSession(id)
-    if (!stillActive(id, hold) || !model(snapshot) || current?.selectedProviderName !== chosen.selectedProviderName || current?.selectedModel !== chosen.selectedModel) return false
+    // 追加请求不带模型，宿主沿用会话记着的。等待写入期间改选模型、切换组织或撤销订阅，不能按新通道消耗旧请求。
+    const current = sessionSelectionOf(workspace.store.getState(), id)
+    if (!stillActive(id, hold) || !model(snapshot) || current.providerName !== providerName || current.model !== modelId) return false
+    // 运行中切换了组织：会话记着的托管模型已失效，先换成输入框显示的这个，这一轮的下一次请求和排队的都用它
+    if (!await workspace.commitModel(id) || !stillActive(id, hold)) return false
     // 队列推送可能早于回包，先留下这份输入
     chat.rememberPayload(id, clientUserMessageId, payload, onSuccess, delegated ? undefined : () => composer.putBack(id, payload))
     const { editorContent: _, ...input } = structuredClone(payload)
@@ -368,6 +370,7 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
       if (!await worktreeReady(id)) return false
       await workspace.hostWritesSettled(id)
       if (!stillActive(id, hold) || mode(id) !== 'send' || !hasSelectedModel(id)) return false
+      if (!await workspace.commitModel(id) || !stillActive(id, hold) || mode(id) !== 'send') return false
       // 流开始后释放准备占用，让压缩期间的输入直接进入宿主队列，不另排前端任务。
       release(id, hold)
       let done = false
@@ -390,7 +393,12 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
       return false
     }
     return occupy(id, { goalAction: action }, async () => {
-      if (action === 'resume') host.clearCancelled(id)
+      // 恢复会让宿主接着跑，用的是会话记着的模型，换不过去就不恢复。编辑进行中的目标也会接着跑，但编辑本身不依赖模型，换不过去照样保存
+      if (action === 'edit') await workspace.commitModel(id)
+      if (action === 'resume') {
+        if (!await workspace.commitModel(id)) return false
+        host.clearCancelled(id)
+      }
       // 原样交出界面捕获的 id/revision；过期由宿主拒绝，绝不读新版本后悄悄重试。
       if (action === 'edit') await services.goal.edit(id, structuredClone(goal), objective!.trim())
       else await services.goal[action](id, structuredClone(goal))
@@ -433,6 +441,8 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
       if (queueUpdates.has(key)) return false
       queueUpdates.add(key)
       try {
+        // 空闲时改成插话会直接开始新的一轮，用的是会话记着的模型
+        if (action === 'steer') await workspace.commitModel(id)
         // 点击前后都可能出队。只有宿主确认撤回成功，才能清掉原输入并让界面回填草稿。
         if (!item || !await services.chat.updateQueuedPrompt(id, itemId, action)) {
           if (!disposed && host.visible?.(id) !== false) host.notice?.('error', host.t('chat.composer.queue.noLongerQueued'), { page: true })
@@ -467,10 +477,12 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
         if (!await worktree.create(id, failure.plan, original, failure, () => stillActive(id, hold))) return false
         if (!original) return true
         const session = workspace.getSession(id)
-        const provider = modelsOn(workspace.store.getState(), session?.device, id).models.providers.find(item => item.name === original.providerName)
+        // 失败到重试之间可能切换过组织：留着的选择按同一规则重新算
+        const { models } = modelsOn(workspace.store.getState(), session?.device, id), choice = resolveModelSelection(models, original, NO_MODEL)
+        const provider = models.providers.find(item => item.name === choice.providerName)
         const snapshot: ComposerSnapshot = { sessionId: id, payload: { content: original.content, editorContent: original.content,
           attachments: original.attachments ?? [], references: original.references ?? [], reviewComments: original.reviewComments ?? [], skills: original.skills ?? [] },
-          config: { providerName: original.providerName, model: original.model, permissionMode: modelPermission(provider, session?.permissionMode),
+          config: { ...choice, permissionMode: modelPermission(provider, session?.permissionMode),
             ...(original.delegated ? { delegated: true } : {}), reasoningEffort: original.reasoningEffort } }
         return run(snapshot, hold, { prepared: original.userMessageId, onSuccess })
       })

@@ -32,7 +32,7 @@ import {
   withoutSent,
   type InputDraft,
 } from '@/lib/input-draft'
-import { modelPermission, resolveModelSelection } from '@/lib/model-selection'
+import { modelPermission } from '@/lib/model-selection'
 import { createInputActions } from './input-actions'
 import {
   WORKSPACE_MENTION_LIMIT,
@@ -40,7 +40,7 @@ import {
   type WorkspaceMention,
 } from '@/lib/workspace-mentions'
 import { logger } from '@/lib/logger'
-import { modelsOn, type ReactWorkspace } from './workspace'
+import { modelsOn, sessionSelectionOf, type ReactWorkspace } from './workspace'
 
 export interface ComposerServices {
   attachments: Pick<
@@ -328,15 +328,7 @@ export function createComposer(
     if (!session || !draft) return null
     const payload = toPayload(message ? { draft: message.content } : draft)
     if (!payload) return null
-    const scope = modelsOn(state, session.device, id)
-    const selection = resolveModelSelection(
-      scope.models.providers,
-      {
-        providerName: session.selectedProviderName,
-        model: session.selectedModel,
-      },
-      scope.selection,
-    )
+    const selection = sessionSelectionOf(state, id), { providers } = modelsOn(state, session.device, id).models
     return {
       sessionId: id,
       payload,
@@ -345,7 +337,7 @@ export function createComposer(
         // 由调用方提供独立正文的是代发，只有直接提交当前输入框才是用户手动发送。
         ...(message ? { delegated: true } : {}),
         reasoningEffort: session.reasoningEffort ?? state.defaultEffort,
-        permissionMode: modelPermission(scope.models.providers.find(item => item.name === selection.providerName), session.permissionMode),
+        permissionMode: modelPermission(providers.find(item => item.name === selection.providerName), session.permissionMode),
       },
     }
   }

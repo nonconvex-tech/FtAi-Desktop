@@ -120,6 +120,30 @@ describe("createSubAgents 轻量后台订阅与防重入控制", () => {
     subAgents.dispose();
   });
 
+  it("恢复子 Agent 先让主对话换到可用的模型，换好之后才请求恢复", async () => {
+    const steps: string[] = [];
+    const workspace = {
+      ...makeWorkspace("s1"),
+      commitModel: async (id: string) => {
+        await Promise.resolve();
+        steps.push(`commit:${id}`);
+        return true;
+      },
+    } as unknown as ReactWorkspace;
+    const service: SubAgentService = {
+      watchStatus: () => () => {},
+      watchSession: () => () => {},
+      resume: async (parentId) => {
+        steps.push(`resume:${parentId}`);
+        return [{ sessionId: "child-1", status: "resumed" }];
+      },
+    };
+    const subAgents = createSubAgents(workspace, service);
+    expect(await subAgents.resume("s1", ["child-1"])).toEqual([{ sessionId: "child-1", status: "resumed" }]);
+    expect(steps).toEqual(["commit:s1", "resume:s1"]);
+    subAgents.dispose();
+  });
+
   it("moveParent 同步迁移所有保留在新会话消息里的子面板归属", () => {
     const service: SubAgentService = {
       watchStatus: () => () => {},

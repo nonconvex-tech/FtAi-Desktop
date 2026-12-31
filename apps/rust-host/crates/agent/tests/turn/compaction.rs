@@ -143,6 +143,86 @@ async fn manual_compact_passes_custom_focus_and_retains_last_two_human_turns() {
     session_shapes::check(home.path());
 }
 
+/// 最后一次请求用的路由撤下（切换登录主体）之后压缩：会话还没换模型时报不可用、不替用户找别的路由；换过之后用换的那个，
+/// 不等先发一条消息。原路由还在时照旧用最后一次请求的，换模型不改它（接着用前缀缓存）。
+#[tokio::test]
+async fn compaction_follows_the_selected_model_once_the_last_requested_one_is_gone() {
+    let home = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let (url, gateway) = start_gateway().await;
+    let (app, engine) = engine(
+        home.path(),
+        workspace.path(),
+        &url,
+        ModelApi::OpenaiCompletions,
+    )
+    .await;
+    let routes = app.context().get(LLM).unwrap();
+    let spec = routes.resolve("ftai", MODEL).unwrap().model;
+    let register = |provider: &str| {
+        routes
+            .register(
+                app.context(),
+                ModelRoute {
+                    provider: provider.into(),
+                    display_name: provider.into(),
+                    models: vec![ModelSpec {
+                        id: format!("{provider}-model"),
+                        ..spec.clone()
+                    }],
+                },
+                Arc::new(GatewayRoute(url.clone())),
+            )
+            .unwrap()
+    };
+    let (company, _personal) = (register("company"), register("personal"));
+    let id = "session-switched-owner";
+    let session = engine.create(id, None).await.unwrap();
+    let requested = || gateway.requests.lock().last().unwrap()["model"].clone();
+    for request in 1..=3 {
+        gateway.then(Scripted::Sse(text_reply(&"alpha ".repeat(400), "stop")));
+        let mut follow = session.follow(session.events_json().len() as i64 - 1);
+        let mut prompt = prompt(id);
+        prompt.request_id = format!("r{request}");
+        let setup = prompt.setup.as_mut().unwrap();
+        (setup.provider, setup.model) = ("company".into(), "company-model".into());
+        turn::prompt(&engine, prompt).await.unwrap();
+        follow_until_idle(&mut follow).await;
+    }
+
+    engine
+        .select_model(&session, "personal", "personal-model", None)
+        .unwrap();
+    gateway.then(Scripted::Sse(text_reply("first summary", "stop")));
+    let outcome = compaction::compact_now(&engine, id).await.unwrap();
+    assert_eq!(outcome.kind, "success", "{}", outcome.text);
+    assert_eq!(requested(), "company-model");
+
+    engine
+        .select_model(&session, "company", "company-model", None)
+        .unwrap();
+    gateway.then(Scripted::Sse(text_reply(&"beta ".repeat(400), "stop")));
+    let mut follow = session.follow(session.events_json().len() as i64 - 1);
+    turn::prompt(&engine, follow_up(id, "r4", "go on", Mode::Queue))
+        .await
+        .unwrap();
+    follow_until_idle(&mut follow).await;
+    company.replace(Vec::new());
+    let sent = gateway.requests.lock().len();
+    let outcome = compaction::compact_now(&engine, id).await.unwrap();
+    assert_eq!(outcome.error_code.as_deref(), Some("MODEL_UNAVAILABLE"));
+    assert_eq!(gateway.requests.lock().len(), sent);
+
+    engine
+        .select_model(&session, "personal", "personal-model", None)
+        .unwrap();
+    gateway.then(Scripted::Sse(text_reply("second summary", "stop")));
+    let outcome = compaction::compact_now(&engine, id).await.unwrap();
+    assert_eq!(outcome.kind, "success", "{}", outcome.text);
+    assert_eq!(requested(), "personal-model");
+    session_shapes::check(home.path());
+}
+
 #[tokio::test]
 async fn oversized_user_paste_is_bounded_and_compacts_without_deadlock() {
     let home = tempfile::tempdir().unwrap();

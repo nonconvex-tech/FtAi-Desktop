@@ -105,6 +105,7 @@ function makeHarness(options: {
     store: workspaceStore,
     messages: { store: messagesStore, get: (id: string) => messagesMap.get(id) ?? [] },
     drafts: { store: draftsStore },
+    commitModel: async () => true,
   }
 
   let pushBg: ((next: BackgroundState) => void) | undefined

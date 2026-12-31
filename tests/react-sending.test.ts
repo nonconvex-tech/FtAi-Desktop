@@ -13,6 +13,7 @@ import { mergeHistory } from '@/stores/react/chat-messages'
 import type { ChatGoal, SessionWorktree } from '@/types'
 import type { AppLocale } from '@/i18n/locale'
 import { subscriptionFixture } from './helpers/subscription-provider'
+import { managedExtensionFixture } from './helpers/managed-extension'
 
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
 const disposers: (() => void)[] = []
@@ -312,6 +313,108 @@ it('模型等待期间失效时不发送、不清草稿', async () => {
   await vi.waitFor(() => expect(f.services.session.setWebSearchEnabled).toHaveBeenCalled())
   f.workspace.applyModels({ providers: [], defaultSelection: models.defaultSelection }); write.resolve(); await writing
   expect(await sending).toBe(false); expect(f.workspace.drafts.get('a').draft).toBe('valid')
+})
+
+/** 会话 a 用企业席位的托管路由聊过，随后切到个人账号：目录里只剩个人的托管路由与它的默认模型。 */
+async function switchedOrganization() {
+  const f = await fixture()
+  disposers.push(managedExtensionFixture())
+  const route = (name: string) => ({ name, displayName: name, models: [{ id: 'm', name: 'M', reasoningEfforts: ['high' as const] }] })
+  const company = { providers: [route('managed-ext')], defaultSelection: null, routeDefaultSelection: { providerName: 'managed-ext', model: 'm' } }
+  f.workspace.applyModels(company)
+  f.workspace.applyCatalog({ ready: true, sessions: [hostSession('a', { model: { providerName: 'managed-ext', model: 'm' } }), hostSession('b')], sideChats: [] })
+  const personal = { providers: [route('ftai')], defaultSelection: { providerName: 'managed-ext', model: 'm' }, routeDefaultSelection: { providerName: 'ftai', model: 'm' } }
+  f.workspace.applyModels(personal)
+  return { ...f, company, personal, recorded: () => f.workspace.getSession('a')?.selectedProviderName, written: () => f.services.session.selectModel.mock.calls.at(-1) }
+}
+
+it('切换组织后已有会话直接能发，请求带的是新主体的默认模型；没发之前不改会话的记录', async () => {
+  const f = await switchedOrganization()
+  f.composer.setText('a', 'hi')
+  expect(f.sending.status('a')).toBe('send')
+  expect(f.recorded()).toBe('managed-ext')
+  expect(await f.composer.requestSubmit('a')).toBe(true)
+  expect(f.services.chat.streamMessage.mock.calls[0]?.[0]).toMatchObject({ providerName: 'ftai', model: 'm', effort: undefined })
+  f.workspace.applyModels(f.company)
+  expect(f.composer.capture('a', { content: 'x' })?.config).toMatchObject({ providerName: 'managed-ext', model: 'm' })
+})
+
+it('待发草稿切换组织后首发，建会话与请求都用新主体的默认模型', async () => {
+  const f = await switchedOrganization()
+  f.workspace.applyModels(f.company); f.workspace.newChat()
+  const id = f.workspace.store.getState().currentSessionId!
+  await f.chat.ensureHistory(id)
+  f.workspace.applyModels(f.personal); f.composer.setText(id, 'first')
+  expect(await f.composer.requestSubmit(id)).toBe(true)
+  expect(f.written()).toMatchObject([id, { providerName: 'ftai', model: 'm' }])
+  expect(f.services.chat.streamMessage.mock.calls[0]?.[0]).toMatchObject({ providerName: 'ftai', model: 'm' })
+})
+
+it('压缩、恢复目标、运行中追加、排队转插话不带模型：交给宿主之前先把会话换到显示的那个', async () => {
+  const goal = chatGoal('g'), input = { content: 'queued', attachments: [], references: [], reviewComments: [], skills: [] }
+  type Switched = Awaited<ReturnType<typeof switchedOrganization>>
+  const requests: [string, (f: Switched, reached: () => void) => Promise<unknown>][] = [
+    ['compact', (f, reached) => {
+      f.services.chat.streamCompact.mockImplementation(async function* () { reached(); yield { type: 'done', messageId: 'c' } })
+      return f.sending.compact('a')
+    }],
+    ['resume', (f, reached) => { f.services.goal.resume.mockImplementation(async () => reached()); return f.sending.changeGoal('a', goal, 'resume') }],
+    ['followUp', (f, reached) => {
+      f.services.chat.submitFollowUp.mockImplementation(async () => reached())
+      f.queues.get('a')!.emit({ running: true, items: [] }); f.composer.setText('a', 'more')
+      return f.composer.requestSubmit('a')
+    }],
+    ['steer', (f, reached) => {
+      f.services.chat.updateQueuedPrompt.mockImplementation(async () => { reached(); return true })
+      f.queues.get('a')!.emit({ running: false, items: [{ id: '1', steering: false, input }] })
+      return f.sending.updateQueue('a', '1', 'steer')
+    }],
+  ]
+  for (const [name, request] of requests) {
+    const f = await switchedOrganization()
+    let hostModel: unknown
+    expect(await request(f, () => { hostModel = f.written()?.[1] }), name).toBe(true)
+    expect(hostModel, name).toMatchObject({ providerName: 'ftai', model: 'm' })
+    expect(f.recorded(), name).toBe('ftai')
+  }
+})
+
+it('建工作树失败后切换了组织，重试按新主体的默认模型发出', async () => {
+  const f = await switchedOrganization()
+  f.workspace.applyModels(f.company); f.workspace.newChat('repo')
+  const id = f.workspace.store.getState().currentSessionId!
+  await f.chat.ensureHistory(id); f.workspace.setWorktreePlan(id, { baseBranch: 'main' }); f.composer.setText(id, 'task')
+  f.services.sending.worktree.create.mockResolvedValueOnce({ ...created, status: 'copyFailed', copyFailures: [{ kind: 'file', path: '.env', detail: 'denied' }] })
+  expect(await f.composer.requestSubmit(id)).toBe(false)
+  f.workspace.applyModels(f.personal)
+  f.services.sending.worktree.retryCopy.mockResolvedValueOnce(created)
+  expect(await f.sending.retryWorktree(id)).toBe(true)
+  expect(f.services.chat.streamMessage.mock.calls[0]?.[0]).toMatchObject({ providerName: 'ftai', model: 'm' })
+})
+
+it('会话记着的模型还可用时，压缩不另写会话的选择', async () => {
+  const f = await switchedOrganization()
+  f.workspace.applyModels(f.company)
+  f.services.chat.streamCompact.mockImplementation(async function* () { yield { type: 'done', messageId: 'c' } })
+  expect(await f.sending.compact('a')).toBe(true)
+  expect(f.services.session.selectModel).not.toHaveBeenCalled()
+})
+
+it('会话换不到可用的模型时不恢复目标，编辑照样保存', async () => {
+  const f = await switchedOrganization(), goal = chatGoal('g')
+  vi.spyOn(f.workspace, 'commitModel').mockResolvedValue(false)
+  expect(await f.sending.changeGoal('a', goal, 'resume')).toBe(false)
+  expect(f.services.goal.resume).not.toHaveBeenCalled()
+  expect(await f.sending.changeGoal('a', goal, 'edit', 'next')).toBe(true)
+  expect(f.services.goal.edit).toHaveBeenCalledWith('a', goal, 'next')
+})
+
+it('宿主没收下换过去的模型时不压缩', async () => {
+  const f = await switchedOrganization()
+  f.services.session.selectModel.mockRejectedValueOnce(new Error('unavailable'))
+  expect(await f.sending.compact('a')).toBe(false)
+  expect(f.services.chat.streamCompact).not.toHaveBeenCalled()
+  expect(f.recorded()).toBe('managed-ext')
 })
 
 it('worktree 只在首发创建，复制失败认领目录；重试只复制并复用原用户消息续发', async () => {
