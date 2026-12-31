@@ -14,11 +14,11 @@ use crate::prompted::{
 };
 use crate::system::ax_code;
 use crate::system::{
-    AxError, AxNode, CapturedImage, ClipboardItem, ClipboardSnapshot, DRAG_STEP_INTERVAL,
-    DRAG_STEPS, InputKind, InstalledApp, KeyModifier, KeyName, MENU_WINDOW_LAYER, NodeInfo,
-    RawClick, RawWheel, RunningApp, System, SystemError, TextRange, USER_ACTIVE_SECONDS,
-    WindowAtPoint, classify_hit, input_target, on_menu_bar, pointer_owner, visible_subset,
-    without_cursor_windows,
+    AttachedSheet, AxError, AxNode, CapturedImage, ClipboardItem, ClipboardSnapshot,
+    DRAG_STEP_INTERVAL, DRAG_STEPS, InputKind, InstalledApp, KeyModifier, KeyName,
+    MENU_WINDOW_LAYER, NodeInfo, RawClick, RawWheel, RunningApp, SHEET_ROLE, System, SystemError,
+    TextRange, USER_ACTIVE_SECONDS, WindowAtPoint, classify_hit, innermost_sheet, input_target,
+    on_menu_bar, pointer_owner, visible_subset, without_cursor_windows,
 };
 use core_foundation::array::{CFArray, CFArrayRef};
 use core_foundation::attributed_string::CFAttributedString;
@@ -1863,6 +1863,27 @@ impl System for MacSystem {
         Ok(MacNode::new(element, focus_target(pid)))
     }
 
+    fn attached_sheet(
+        &self,
+        pid: i32,
+        window_id: u32,
+        deadline: Instant,
+    ) -> Option<AttachedSheet<MacNode>> {
+        let root = self.window_root(pid, window_id, deadline).ok()?;
+        let (node, frame) = innermost_sheet(&root)?;
+        let sheet_id = sheet_window_id(&frame, window_id, &cg_windows(pid, None));
+        if sheet_id.is_none() {
+            log::warn!(
+                "pid={pid}: the sheet on window {window_id} at {frame:?} could not be matched to a window id"
+            );
+        }
+        Some(AttachedSheet {
+            node,
+            frame,
+            window_id: sheet_id,
+        })
+    }
+
     fn capture_window(
         &self,
         window_id: u32,
@@ -2563,6 +2584,7 @@ impl System for MacSystem {
             );
             CGEventSetIntegerValueField(event.as_CFTypeRef(), CG_FIELD_GESTURE, gesture);
         }
+        place_in_window(&event, wheel.window_id, wheel.point);
         post_to_pid(wheel.pid, &moved);
         thread::sleep(RAW_MOVE_SETTLE);
         post_to_pid(wheel.pid, &event);
@@ -3116,7 +3138,58 @@ fn raw_mouse_event(
         );
         CGEventSetIntegerValueField(event.as_CFTypeRef(), CG_FIELD_GESTURE, gesture);
     }
+    place_in_window(&event, window_id, point);
     Ok(event)
+}
+
+/// `void CGEventSetWindowLocation(CGEventRef, CGPoint)`，未公开。
+type SetWindowLocationFn = unsafe extern "C" fn(CFTypeRef, CGPoint);
+
+/// 给写了窗口号的鼠标事件补上它在那个窗口里的位置（左上角为原点），`point` 是屏幕坐标。
+///
+/// macOS 27 实测：只写窗口号不写它，应用读到的窗口内坐标恒为左上角，后台点击、滚轮不论落点在哪都打在窗口左上角。
+/// macOS 15 实测不写也准，原样不动。没有对应的事件字段，只能用未公开的函数，照 `carbon_front_pid` 按名字查找：
+/// 查不到、或读不到窗口位置时照旧投。
+fn place_in_window(event: &CFType, window_id: u32, point: Point) {
+    static SET_LOCATION: std::sync::OnceLock<Option<SetWindowLocationFn>> =
+        std::sync::OnceLock::new();
+    let set_location = *SET_LOCATION.get_or_init(|| {
+        let version = sysctl_string("kern.osproductversion").unwrap_or_default();
+        if !needs_window_location(&version) {
+            return None;
+        }
+        // SAFETY: 按名字在已加载的映像里查全局符号，查不到返回空指针。
+        let symbol =
+            unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"CGEventSetWindowLocation".as_ptr()) };
+        if symbol.is_null() {
+            log::warn!("CGEventSetWindowLocation is unavailable; background clicks may miss");
+            return None;
+        }
+        // SAFETY: 符号就是这个 C 函数：收事件与按值传的坐标，没有返回值。
+        Some(unsafe { std::mem::transmute::<*mut c_void, SetWindowLocationFn>(symbol) })
+    });
+    let Some(set_location) = set_location else {
+        return;
+    };
+    let Some(window) = cg_window_facts(window_id) else {
+        log::info!("no bounds for window {window_id}; the click location in it is left unset");
+        return;
+    };
+    let location = CGPoint {
+        x: point.x - window.bounds.x,
+        y: point.y - window.bounds.y,
+    };
+    // SAFETY: 事件有效；只改本对象上的窗口内坐标。
+    unsafe { set_location(event.as_CFTypeRef(), location) };
+}
+
+/// 这个系统上写了窗口号的鼠标事件要不要另写窗口内坐标：主版本在 15 之后，或认不出版本。
+fn needs_window_location(os_version: &str) -> bool {
+    let major = os_version
+        .split('.')
+        .next()
+        .and_then(|major| major.parse::<u32>().ok());
+    major.is_none_or(|major| major > 15)
 }
 
 /// 一次原始点击或滚轮用的手势编号（字段 58）。同一次投递共用一个，每次换一个新的：
@@ -3794,6 +3867,34 @@ fn focused_attribute(pid: i32, name: &str) -> Option<AxElement> {
     AxElement::from_value(&value)
 }
 
+/// 这个元素是不是弹窗（sheet）。只读一个属性：读状态时窗口的每个直接子元素都要问一次。
+fn is_sheet(element: &AxElement) -> bool {
+    element
+        .attribute("AXRole")
+        .ok()
+        .and_then(|value| cf_string(&value))
+        .is_some_and(|role| role == SHEET_ROLE)
+}
+
+/// 弹窗（sheet）所属的窗口：沿 `AXParent` 走出弹窗（可能叠了几层）。不是弹窗、或读不到上层时原样返回。
+fn sheet_owner(window: AxElement) -> AxElement {
+    let mut current = window.clone();
+    for _ in 0..MAX_WINDOW_ANCESTORS {
+        if !is_sheet(&current) {
+            return current;
+        }
+        let parent = current
+            .attribute("AXParent")
+            .ok()
+            .and_then(|value| AxElement::from_value(&value));
+        match parent {
+            Some(parent) => current = parent,
+            None => break,
+        }
+    }
+    window
+}
+
 /// 只含一个元素的读取（如命中测试得到的节点）用的焦点目标：照样问一次应用的焦点，
 /// 这样它的 `info().focused` 才不会一律报 false。
 fn focus_target(pid: i32) -> Arc<FocusTarget> {
@@ -3886,6 +3987,10 @@ impl MacNode {
 }
 
 impl AxNode for MacNode {
+    fn is_sheet(&self) -> bool {
+        is_sheet(&self.element)
+    }
+
     fn info(&self) -> Result<NodeInfo, AxError> {
         let values = self
             .element
@@ -4374,7 +4479,11 @@ fn ax_windows(pid: i32) -> Result<Vec<AxWindow<AxElement>>, SystemError> {
     // 「有键盘焦点」以应用的 AXFocusedWindow 为准，只认一个。
     const WINDOW_ATTRIBUTES: [&str; 5] =
         ["AXTitle", "AXPosition", "AXSize", "AXMinimized", "AXMain"];
-    let focus = FocusTarget::new(focused_attribute(pid, "AXFocusedWindow"));
+    //
+    // 窗口上挂着弹窗时，焦点窗口报的是弹窗，它不在 `AXWindows` 里：算到它所属的窗口头上。否则所属窗口一直不是
+    // 「焦点窗口」，投键盘前的核对（`raise_before_keyboard`）过不去，弹窗里打字、按键全被拒绝。
+    // 键盘事件进的是应用此刻的 key window，也就是弹窗，不会落到被它锁住的内容上。
+    let focus = FocusTarget::new(focused_attribute(pid, "AXFocusedWindow").map(sheet_owner));
     let mut windows = Vec::new();
     for element in elements_of(&list) {
         let values = match element.attributes(&WINDOW_ATTRIBUTES) {
@@ -4645,6 +4754,19 @@ fn match_windows<E>(ax: Vec<AxWindow<E>>, cg: &[CgWindow]) -> WindowMatch<E> {
         result.kept.push((info, window.element));
     }
     result
+}
+
+/// 弹窗（sheet）的窗口号：同一进程里在屏、位置尺寸与它相同、又不是所属窗口的那一个。
+///
+/// 弹窗不在应用的 `AXWindows` 里，`match_windows` 配不到它；同样只用公开接口。对上不止一个时不猜，回 `None`。
+fn sheet_window_id(frame: &Rect, parent: u32, cg: &[CgWindow]) -> Option<u32> {
+    let mut candidates = cg.iter().filter(|window| {
+        window.id != parent && window.on_screen && same_frame(frame, &window.bounds)
+    });
+    match (candidates.next(), candidates.next()) {
+        (Some(window), None) => Some(window.id),
+        _ => None,
+    }
 }
 
 /// 窗口匹配的结果。
@@ -5365,6 +5487,48 @@ mod tests {
     }
 
     #[test]
+    fn 弹窗按位置尺寸配上自己的窗口号_认不准时不猜() {
+        const PARENT: u32 = 7;
+        let sheet = rect(210.0, 158.0, 640.0, 560.0);
+        let on_screen = |id: u32, bounds: Rect, on_screen: bool| CgWindow {
+            on_screen,
+            ..cg(id, None, bounds)
+        };
+        let parent = rect(0.0, 25.0, 1059.0, 826.0);
+
+        assert_eq!(
+            sheet_window_id(
+                &sheet,
+                PARENT,
+                &[on_screen(9, sheet, true), on_screen(PARENT, parent, true)]
+            ),
+            Some(9)
+        );
+        // 弹窗铺满所属窗口：位置一样也不能认成所属窗口。
+        assert_eq!(
+            sheet_window_id(&parent, PARENT, &[on_screen(PARENT, parent, true)]),
+            None
+        );
+        // 收起后留在屏外的旧弹窗不算；在屏的对上两个时不猜。
+        assert_eq!(
+            sheet_window_id(
+                &sheet,
+                PARENT,
+                &[on_screen(8, sheet, false), on_screen(9, sheet, true)]
+            ),
+            Some(9)
+        );
+        assert_eq!(
+            sheet_window_id(
+                &sheet,
+                PARENT,
+                &[on_screen(8, sheet, true), on_screen(9, sheet, true)]
+            ),
+            None
+        );
+    }
+
+    #[test]
     fn 位置尺寸撞车时两边都有标题就按标题分开_否则都报不可用() {
         let frame = rect(0.0, 25.0, 800.0, 600.0);
         // 有屏幕录制权限：CG 一侧有标题，按标题分得开。
@@ -5417,6 +5581,18 @@ mod tests {
             &[cg(1382, Some("about:blank"), frame)],
         );
         assert_eq!(result, [("Chrome", 1382)]);
+    }
+
+    #[test]
+    fn 只有_15_之后的系统才另写窗口内坐标() {
+        // 14 及以下不走后台原始投递；15 实测不写也准，不动它
+        for version in ["14.7", "15.0", "15.3.1"] {
+            assert!(!needs_window_location(version), "{version}");
+        }
+        // 认不出版本时照写：写对了没有坏处，不写则可能恒打在窗口左上角
+        for version in ["26.0", "27.0.1", "", "未知"] {
+            assert!(needs_window_location(version), "{version:?}");
+        }
     }
 
     #[test]

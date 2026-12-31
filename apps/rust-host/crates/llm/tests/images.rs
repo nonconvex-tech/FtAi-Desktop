@@ -148,6 +148,49 @@ fn responses_keeps_tool_images_in_the_output() {
 }
 
 #[test]
+fn a_new_tool_image_only_appends_to_the_request() {
+    // 提示缓存按前缀命中：读一张图不能改写之前已经发过的任何内容，否则整段历史要重算
+    for (api, list) in [
+        (ModelApi::OpenaiCompletions, "messages"),
+        (ModelApi::OpenaiResponses, "input"),
+    ] {
+        let mut request = request(api, true);
+        let before = request.body("http://gateway/api/v1/llm");
+        request.context.messages.extend([
+            Message::Assistant(Assistant {
+                api: api.as_str().into(),
+                provider: "managed-ext".into(),
+                model: "m".into(),
+                stop_reason: "toolUse".into(),
+                blocks: vec![Block::ToolCall {
+                    id: "c4".into(),
+                    name: "read_image".into(),
+                    arguments: "{}".into(),
+                    signature: None,
+                }],
+            }),
+            Message::ToolResult {
+                call_id: "c4".into(),
+                content: Content::Parts(vec![
+                    Part::Text("截图".into()),
+                    Part::Image {
+                        mime_type: "image/jpeg".into(),
+                        data: "DDDD".into(),
+                    },
+                ]),
+                is_error: false,
+            },
+        ]);
+        let mut after = request.body("http://gateway/api/v1/llm");
+        let sent = before[list].as_array().unwrap().len();
+        let items = after[list].as_array_mut().unwrap();
+        assert!(items.len() > sent, "{list}：新的一步要在后面");
+        items.truncate(sent);
+        assert_eq!(after, before, "{list}：之前发过的内容与其余字段都不变");
+    }
+}
+
+#[test]
 fn images_count_as_4800_characters_in_the_estimate() {
     let with = request(ModelApi::OpenaiCompletions, true);
     let mut without = request(ModelApi::OpenaiCompletions, true);

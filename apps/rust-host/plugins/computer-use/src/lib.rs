@@ -82,7 +82,9 @@ use serde_json::{Map, Value, json};
 use tokio::sync::broadcast;
 
 use crate::catalog::AppClass;
-use crate::gate::{DenyReason, Gate, GateFacts, GrantBook, GrantStore, decide};
+use crate::gate::{
+    DenyReason, Gate, GateFacts, GrantBook, GrantStore, ReviewedReads, decide, read_scope,
+};
 use crate::grants::AppPermissionStore;
 use crate::helper::{Delivery, HelperClient, HelperError, not_sent};
 use crate::occupancy::{
@@ -318,6 +320,8 @@ pub fn plugin() -> PluginSpec {
             names: Arc::new(AppNames::default()),
             pending: Mutex::new(HashMap::new()),
             denials: Mutex::new(HashMap::new()),
+            reviewing_reads: Mutex::new(HashMap::new()),
+            reviewed_reads: Mutex::new(ReviewedReads::default()),
             grant_changes: broadcast::channel(GRANT_CHANGES_CAPACITY).0,
             screenshot_scales: Mutex::new(HashMap::new()),
             views,
@@ -816,6 +820,10 @@ struct ComputerUse {
     /// 授权拒绝已经定好、等 `tools/post-execute` 换上去的结构化结果：调用 id → 条目（会话、轮次、JSON 文本）。
     /// 只存一次调用，换掉即移除；轮末与 [`ComputerUse::pending`] 一起按轮次清。
     denials: Mutex<HashMap<String, TurnEntry>>,
+    /// 「替我审批」下送审中的只读调用：调用 id → 条目（会话、轮次、包名）。审查放行之后调用才会执行，执行时据此记进
+    /// [`ComputerUse::reviewed_reads`]；没放行的随这一轮一起清。
+    reviewing_reads: Mutex<HashMap<String, TurnEntry>>,
+    reviewed_reads: Mutex<ReviewedReads>,
     /// 对话里已允许的应用列表可能变了：会话的授权与撤销由 `session/event` 的监听发出，「始终允许」名单的改动由写
     /// 名单的地方发出（[`HostGrants::grant_always`]、[`ComputerUse::revoke_app_permission`]）。`watchSessionGrants`
     /// 的流各自订阅。
@@ -931,6 +939,14 @@ impl ComputerUse {
             return invalid_arguments("bundle_id is required");
         };
         let bundle_id = bundle_id.to_string();
+
+        // 送过审的只读调用执行到这里，就是审查放行了：同一会话里这个应用的同类读取不再重复送审。
+        let reviewed = self.reviewing_reads.lock().remove(&exec.call_id);
+        if let (Some(entry), Some(scope)) = (reviewed, read_scope(action_for(name))) {
+            self.reviewed_reads
+                .lock()
+                .record(&entry.session_id, &entry.value, scope);
+        }
 
         // 看不到截图的模型给的坐标只能是猜的（走查里模型说「按截图定位」，实际点在
         // 画布中央）。当前模型的路由明确说不收图时，按坐标的点击、悬停与拖拽在这里拒绝，不连小程序。
@@ -2020,18 +2036,34 @@ impl ComputerUse {
             names: self.names.clone(),
             grant_changes: self.grant_changes.clone(),
         };
+        let read = read_scope(action);
         let gate_facts = GateFacts {
             bundle_id: &bundle_id,
             class,
             allowed_session: grants.allows_session(&exec.agent.id, &bundle_id),
             preset,
             unattended: facts.unattended(),
+            reviewed_read: read.is_some_and(|scope| {
+                self.reviewed_reads
+                    .lock()
+                    .covers(&exec.agent.id, &bundle_id, scope)
+            }),
         };
         match decide(&grants, &gate_facts).await {
             Gate::Allow => Authorization::Pass,
             Gate::Ask => {
                 // 「替我审批」走 Guardian 审查，审批策略为 `never` 时核心直接拒绝：两者都不弹卡。
                 // 不弹卡就不会有「本会话记住」的答复，记下待答复的调用只会有害（`chooseGrant` 会误记账）。
+                if preset == GUARDIAN_PRESET && read.is_some() {
+                    self.reviewing_reads.lock().insert(
+                        exec.call_id.clone(),
+                        TurnEntry {
+                            session_id: exec.agent.id.clone(),
+                            turn: facts.turn,
+                            value: bundle_id.clone(),
+                        },
+                    );
+                }
                 let shows_card = preset != GUARDIAN_PRESET
                     && permissions
                         .as_ref()
@@ -2183,7 +2215,7 @@ impl ComputerUse {
         state
     }
 
-    /// 会话归档：丢掉这个会话所有还在等答复的审批与备好的拒绝结果，免得 `call_id` 一直被记着。
+    /// 会话归档：丢掉这个会话所有还在等答复的审批、备好的拒绝结果与审过的读，免得一直被记着。
     fn forget_pending(&self, session_id: &str) {
         self.pending
             .lock()
@@ -2191,6 +2223,10 @@ impl ComputerUse {
         self.denials
             .lock()
             .retain(|_, entry| entry.session_id != session_id);
+        self.reviewing_reads
+            .lock()
+            .retain(|_, entry| entry.session_id != session_id);
+        self.reviewed_reads.lock().forget_session(session_id);
     }
 
     /// 一轮结束：只丢掉这一轮及更早的条目。新一轮已经登记的留着——上一轮的结束通知可能迟到。
@@ -2199,6 +2235,7 @@ impl ComputerUse {
         let ended = |entry: &TurnEntry| entry.session_id == session_id && entry.turn <= turn;
         self.pending.lock().retain(|_, entry| !ended(entry));
         self.denials.lock().retain(|_, entry| !ended(entry));
+        self.reviewing_reads.lock().retain(|_, entry| !ended(entry));
     }
 
     /// 授权判定给出的拒绝：原因给模型看，错误名与错误码记在 `tool/result` 的 `error` 上；

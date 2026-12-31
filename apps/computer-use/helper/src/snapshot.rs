@@ -3,7 +3,7 @@
 //! 为什么要裁剪：原型实测访达一个窗口的完整 AX 树约 2.7 万 token，
 //! 大部分是没有文字、没有动作的中间分组层，对模型没有用。
 
-use crate::system::{AxError, AxNode, NodeInfo};
+use crate::system::{AxError, AxNode, NodeInfo, SHEET_ROLE};
 use cu_protocol::{
     Element, ElementChange, MAX_LISTED_CHANGES, Rect, StateChanges, Truncation, truncate_value,
 };
@@ -67,12 +67,18 @@ pub struct Snapshot<N: AxNode> {
     /// 遍历时见过加载迹象（进度条、忙碌转圈，见 [`LOADING_ROLES`]）：等界面稳定时据此多等一段。
     /// 转圈通常没有文字、没有动作，不进编号表，所以在遍历时记，不从编号表里找。
     pub loading: bool,
+    /// 窗口上挂着的弹窗（sheet）在编号表里各占哪一段（下标，从 0 起），外层在前。它们画在窗口内容上面，
+    /// 编号却排在最前，按坐标对元素时要单独看（见 service 的 `table_element_over`）。
+    pub sheets: Vec<std::ops::Range<usize>>,
 }
 
 /// 算作「还在加载」的角色：进度条与忙碌转圈。
 pub const LOADING_ROLES: [&str; 2] = ["AXProgressIndicator", "AXBusyIndicator"];
 
 /// 遍历并编号，同时留下每个编号的元素引用。裁剪规则与 `build_table` 相同。
+///
+/// 窗口上挂着弹窗时先读弹窗、再读窗口自己的内容：弹窗开着时能操作的只有它，AX 树里它却排在最后，内容多的窗口
+/// 列出的前几十个全是被它挡住的，「确定」这类按钮列不出来；读到节点数、时长上限时甚至根本读不到它。
 pub fn build_snapshot<N: AxNode>(
     window: &N,
     limits: &TraversalLimits,
@@ -97,15 +103,23 @@ pub fn build_snapshot<N: AxNode>(
 
     // 用显式栈做先序遍历：网页内容的 AX 树可能很深，递归会有栈溢出的风险。
     // 栈里放（节点，它若被编号时的深度）；子节点倒序压栈，弹出时就是原来的顺序。
-    let mut stack: Vec<(N, u32)> = window
-        .children()?
+    let mut stack: Vec<(N, u32)> = sheets_first(window.children()?)
         .into_iter()
         .rev()
         .map(|n| (n, 0))
         .collect();
     let mut visited = 0usize;
     let mut loading = false;
+    let mut sheets: Vec<std::ops::Range<usize>> = Vec::new();
+    // 还没读完的弹窗：读完它那棵子树时栈的高度，与它在 `sheets` 里的位置。
+    let mut open_sheets: Vec<(usize, usize)> = Vec::new();
     while let Some((node, depth)) = stack.pop() {
+        while let Some(&(floor, sheet)) = open_sheets.last()
+            && stack.len() < floor
+        {
+            sheets[sheet].end = table.elements.len();
+            open_sheets.pop();
+        }
         // 先判上限再读节点：每读一个节点都可能跨进程问对方应用，慢应用要靠这里及时停下。
         if visited >= limits.max_nodes {
             table.truncated = Some(Truncation::NodeLimit);
@@ -139,6 +153,11 @@ pub fn build_snapshot<N: AxNode>(
         } else {
             depth
         };
+        let is_sheet = info.role == SHEET_ROLE;
+        if is_sheet {
+            open_sheets.push((stack.len(), sheets.len()));
+            sheets.push(table.elements.len()..table.elements.len());
+        }
         // 先取子节点再把节点本身收进 `nodes`：`children` 借的是这个节点，
         // 一旦把它移走就借不到了。容器报了看得见的那部分就只读那部分（见
         // `system::visible_subset`）：滚出可视区的行不读、不编号。
@@ -165,8 +184,17 @@ pub fn build_snapshot<N: AxNode>(
             nodes.push(node);
         }
         if let Some(children) = children {
+            // 弹窗上还能再挂弹窗，同样先读里层的。
+            let children = if is_sheet {
+                sheets_first(children)
+            } else {
+                children
+            };
             stack.extend(children.into_iter().rev().map(|child| (child, child_depth)));
         }
+    }
+    for (_, sheet) in open_sheets {
+        sheets[sheet].end = table.elements.len();
     }
     if table.focused.is_none()
         && let Some((index, selected)) = self_focused
@@ -184,7 +212,15 @@ pub fn build_snapshot<N: AxNode>(
         nodes,
         origin,
         loading,
+        sheets,
     })
+}
+
+/// 把弹窗（sheet）排到最前，其余保持原来的顺序。
+fn sheets_first<N: AxNode>(children: Vec<N>) -> Vec<N> {
+    let (mut sheets, rest): (Vec<N>, Vec<N>) = children.into_iter().partition(AxNode::is_sheet);
+    sheets.extend(rest);
+    sheets
 }
 
 /// 两次读到的界面是不是一样（等界面稳定用）：元素的文字、状态、层级与顺序都一样就算一样，

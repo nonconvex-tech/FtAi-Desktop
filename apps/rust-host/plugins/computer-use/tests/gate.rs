@@ -9,9 +9,10 @@ use std::sync::Arc;
 use cu_protocol::BlockReason;
 use ftai_plugin_computer_use::catalog::AppClass;
 use ftai_plugin_computer_use::gate::{
-    DenyReason, Gate, GateFacts, GateInput, GrantBook, GrantStore, decide, gate,
+    DenyReason, Gate, GateFacts, GateInput, GrantBook, GrantStore, ReadScope, ReviewedReads,
+    decide, gate, read_scope,
 };
-use ftai_plugin_computer_use::permissions::GrantScope;
+use ftai_plugin_computer_use::permissions::{Action, GrantScope};
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use parking_lot::Mutex;
@@ -26,6 +27,7 @@ fn input(preset: &str) -> GateInput<'_> {
         allowed_session: false,
         preset,
         unattended: false,
+        reviewed_read: false,
     }
 }
 
@@ -210,6 +212,7 @@ async fn 本会话记住之后判定放行() {
         allowed_session: store.allows_session("s1", APP),
         preset: "read-only",
         unattended: false,
+        reviewed_read: false,
     };
     assert_eq!(gate(&input), Gate::Allow, "本会话记住之后，同一会话不再问");
 }
@@ -230,6 +233,7 @@ async fn 始终允许之后换会话仍放行() {
         allowed_session: store.allows_session("s2", APP),
         preset: "read-only",
         unattended: false,
+        reviewed_read: false,
     };
     assert!(!input.allowed_session, "新会话不该继承本会话的授权");
     assert_eq!(gate(&input), Gate::Allow, "始终允许在别的会话也放行");
@@ -265,9 +269,83 @@ async fn 名单读取失败时按拒绝() {
         allowed_session: false,
         preset: "read-only",
         unattended: false,
+        reviewed_read: false,
     };
     assert!(
         matches!(decide(&FailingStore, &facts).await, Gate::Deny(_)),
         "读不出名单时不能继续往下判，也不能放行"
     );
+}
+
+// ── 「替我审批」：审过的读不重复送审 ─────────────────────────────────────────
+
+#[test]
+fn 审过的读只在替我审批下放行_固定拒绝与无人值守照旧() {
+    let reviewed = |preset| GateInput {
+        reviewed_read: true,
+        ..input(preset)
+    };
+    assert_eq!(gate(&reviewed("guardian")), Gate::Allow);
+    assert_eq!(
+        gate(&reviewed("workspace-write")),
+        Gate::Ask,
+        "「请求批准」由用户在卡上选授权范围"
+    );
+    let mut blocked = reviewed("guardian");
+    blocked.class = AppClass::Blocked(BlockReason::SystemSettings);
+    assert_eq!(gate(&blocked), Gate::Deny(DenyReason::Blocked));
+    let mut own = reviewed("guardian");
+    own.class = AppClass::SelfApp;
+    assert_eq!(gate(&own), Gate::Deny(DenyReason::Blocked));
+    let mut unattended = reviewed("guardian");
+    unattended.unattended = true;
+    assert_eq!(gate(&unattended), Gate::Deny(DenyReason::Unattended));
+}
+
+#[test]
+fn 只有列窗口_读状态_查找算只读() {
+    assert_eq!(read_scope(Action::ListWindows), Some(ReadScope::Titles));
+    assert_eq!(read_scope(Action::ReadState), Some(ReadScope::Content));
+    assert_eq!(read_scope(Action::Find), Some(ReadScope::Content));
+    for action in [
+        Action::RestoreWindow,
+        Action::Click,
+        Action::TypeText,
+        Action::PressKey,
+        Action::SetValue,
+        Action::PerformAction,
+        Action::MenuPress,
+        Action::Scroll,
+        Action::Paste,
+        Action::Hover,
+        Action::Drag,
+    ] {
+        assert_eq!(
+            read_scope(action),
+            None,
+            "{action:?} 会改动应用，每次都要审"
+        );
+    }
+}
+
+#[test]
+fn 审过的读按会话与应用分开_看标题不等于能看内容() {
+    let mut reads = ReviewedReads::default();
+    reads.record("s1", APP, ReadScope::Titles);
+    assert!(reads.covers("s1", &APP.to_uppercase(), ReadScope::Titles));
+    assert!(!reads.covers("s1", APP, ReadScope::Content));
+    assert!(
+        !reads.covers("s2", APP, ReadScope::Titles),
+        "别的会话要重新审"
+    );
+    assert!(!reads.covers("s1", "com.example.Mail", ReadScope::Titles));
+
+    reads.record("s1", APP, ReadScope::Content);
+    // 之后又列了一次窗口，范围不能缩回去。
+    reads.record("s1", APP, ReadScope::Titles);
+    assert!(reads.covers("s1", APP, ReadScope::Content));
+    assert!(reads.covers("s1", APP, ReadScope::Titles));
+
+    reads.forget_session("s1");
+    assert!(!reads.covers("s1", APP, ReadScope::Titles));
 }
