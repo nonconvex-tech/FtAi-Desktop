@@ -140,10 +140,12 @@ export function PanelWorkspace({ hidden, children }: { hidden: boolean; children
     recent: recent.current,
     pinned: (scope) => isPinned(scope, app.workbench)
   })
+  // 外壳一律用 overflow-clip：hidden 只是藏起滚动条，聚焦和 scrollIntoView 仍会滚动它。右栏滑入时有一截在右缘外，
+  // 别的会话保活的隐藏标签又一直占着横向溢出，滚过去就回不来，正文与顶栏从此错位。
   return (
     <div
       ref={root}
-      className="react-panel-workspace relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
+      className="react-panel-workspace relative flex min-h-0 min-w-0 flex-1 overflow-clip"
       data-layout={full ? 'full' : 'right'}
       onFocusCapture={(e) => focus(e.target)}
       onPointerDownCapture={(e) => focus(e.target)}
@@ -153,7 +155,7 @@ export function PanelWorkspace({ hidden, children }: { hidden: boolean; children
         id="panel-main-view"
         role={full ? 'tabpanel' : undefined}
         aria-labelledby={full ? 'workspace-main-tab' : undefined}
-        className={'react-panel-main absolute inset-y-0 left-0 flex min-h-0 min-w-0 flex-col overflow-hidden' + (mainCovered ? ' invisible' : '')}
+        className={'react-panel-main absolute inset-y-0 left-0 flex min-h-0 min-w-0 flex-col overflow-clip' + (mainCovered ? ' invisible' : '')}
         {...(mainCovered ? { inert: '' } : {})}
       >
         {children}
@@ -209,7 +211,7 @@ const PanelBody = memo(function PanelBody({ tab, visible, exiting }: { tab: Pane
       data-panel-surface="side"
       data-panel-tab-id={tab.id}
       className={
-        'react-panel-body absolute inset-y-0 flex min-h-0 min-w-0 flex-col overflow-hidden bg-background text-sm' +
+        'react-panel-body absolute inset-y-0 flex min-h-0 min-w-0 flex-col overflow-clip bg-background text-sm' +
         (exiting ? ' pointer-events-none' : '')
       }
       {...(exiting ? { 'aria-hidden': true } : !visible ? { hidden: true, inert: '', 'aria-hidden': true } : {})}

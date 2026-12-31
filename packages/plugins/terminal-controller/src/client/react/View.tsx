@@ -192,7 +192,7 @@ export function createTerminalComponents(
     }, [handle, tab.id, panel, showNotice]);
     useLayoutEffect(() => {
       if (searchOpen) {
-        searchInput.current?.focus();
+        searchInput.current?.focus({ preventScroll: true });
         searchInput.current?.select();
       }
     }, [searchOpen]);
@@ -339,7 +339,7 @@ export function createTerminalComponents(
               event.preventDefault();
               // 刚点了「查找」时留在查找框并选中已有查询词，便于直接覆盖输入。
               if (searchOpen) {
-                searchInput.current?.focus();
+                searchInput.current?.focus({ preventScroll: true });
                 searchInput.current?.select();
               } else if (handle) sessions.focusTerminalSession(handle);
             }}

@@ -147,7 +147,7 @@ const EMPTY_AUTOMATION_TASKS: readonly never[] = []
 /** 主列里常驻挂载的一页：不露出来时隐藏并跳过渲染，回来直接复用现有 DOM 与滚动状态。 */
 function KeptPage({ active, children }: { active: boolean; children: ReactNode }) {
   return <div
-    className={`flex min-h-0 min-w-0 flex-col overflow-hidden ${active ? 'flex-1' : KEEPALIVE_HIDDEN}`}
+    className={`flex min-h-0 min-w-0 flex-col overflow-clip ${active ? 'flex-1' : KEEPALIVE_HIDDEN}`}
     style={active ? undefined : HIDDEN_CHAT_STYLE}
     {...(active ? {} : { inert: '', 'aria-hidden': true as const })}
   >{children}</div>
@@ -329,11 +329,11 @@ export function AppShell({ application, features, shell }: { application: ReactA
       </div>
       {/* 右侧主画布铺满窗口，不留边距、不做卡片（同时作为 .app-shell-page-surface 供内置浏览器计算裁剪）。
           不建 container：container-type 自带 layout containment，会让 MCP 表面与面板拖拽柄这些 fixed 后代改以主区为包含块，视口坐标随之错位。 */}
-      <main className="app-shell-page-surface app-shell-main-surface app-shell-page-main min-w-0 flex-1 overflow-hidden" data-context-expanded={expanded}>
+      <main className="app-shell-page-surface app-shell-main-surface app-shell-page-main min-w-0 flex-1 overflow-clip" data-context-expanded={expanded}>
         {!isMac && toolbar}
-        {settingsOpen && <div className="flex min-h-0 flex-1 flex-col overflow-hidden overscroll-none px-(--settings-content-padding-inline) pt-7 pb-8 text-selectable" key={selectedPage.id + ":" + place.settings?.revision}>{selectedPage.content}</div>}
+        {settingsOpen && <div className="flex min-h-0 flex-1 flex-col overflow-clip px-(--settings-content-padding-inline) pt-7 pb-8 text-selectable" key={selectedPage.id + ":" + place.settings?.revision}>{selectedPage.content}</div>}
         {/* 设置只接管展示：工作区保活隐藏而不是 display:none，隐藏内容同时退出键盘导航。 */}
-        <div {...(settingsOpen ? { inert: '' } : {})} className={`react-shell-workspace flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${settingsOpen ? KEEPALIVE_HIDDEN : ''}`}>
+        <div {...(settingsOpen ? { inert: '' } : {})} className={`react-shell-workspace flex min-h-0 min-w-0 flex-1 flex-col overflow-clip ${settingsOpen ? KEEPALIVE_HIDDEN : ''}`}>
           <SafeModeBanner/><CredentialStoreNotice place="banner"/><ImportBanner/><FtshareMigrationBanner/><FeatureSlot host={features} kind="banner" />
           <PanelWorkspace hidden={settingsOpen}>{phase === 'starting' ? <p role="status" className="p-6 text-sm text-muted-foreground">{t('shell.starting')}</p> : <>
             {/* 主对话常驻挂载：切到定时任务、插件等一级视图时隐藏并跳过渲染，返回首页直接复用现有 DOM 与滚动状态。 */}

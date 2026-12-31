@@ -424,7 +424,7 @@ html.platform-non-macos .app-shell-page-main {
     background: transparent;
     height: 100svh;
     margin: 0;
-    overflow: hidden;
+    overflow: clip;
     /* macOS 原生质感：灰阶抗锯齿 + 连字/字距优化 */
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
@@ -432,7 +432,7 @@ html.platform-non-macos .app-shell-page-main {
   #app {
     background: transparent;
     height: 100svh;
-    overflow: hidden;
+    overflow: clip;
   }
 }
 
@@ -586,10 +586,11 @@ body.app-window-resizing.sidebar-layout-motion [data-sidebar="shell"] {
 /* ============================================================
    App Shell 整体视口与顶栏遮罩（对齐 Codex App Shell 架构）
    ============================================================ */
+/* 外壳各层只裁切，用 clip 不用 hidden：hidden 仍能被聚焦和 scrollIntoView 滚动，滚了没有滚动条可以拉回来。 */
 .app-shell {
   height: 100svh;
   flex-direction: column;
-  overflow: hidden;
+  overflow: clip;
   padding-top: var(--window-chrome-top);
 }
 
@@ -702,7 +703,7 @@ body.app-window-resizing.sidebar-layout-motion [data-sidebar="shell"] {
   transition: width var(--sidebar-layout-motion-duration) var(--app-motion-ease);
 }
 .react-shell-context[data-state="collapsed"]:not([data-peeking="true"]) {
-  overflow: hidden;
+  overflow: clip;
 }
 .react-shell-context[data-peeking="true"] {
   z-index: 45;
@@ -768,7 +769,7 @@ body.app-window-resizing.sidebar-layout-motion [data-sidebar="shell"] {
   flex: 1;
   min-width: 0;
   min-height: 0;
-  overflow: hidden;
+  overflow: clip;
   background: var(--background);
   box-shadow: -0.5px 0 0 0 var(--border-subtle);
 }

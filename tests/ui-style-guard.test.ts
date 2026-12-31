@@ -37,7 +37,9 @@ declare module "vitest" {
  * 16. 应用的 `:root` 变量必须有人用（经 `@theme` 映射成的类名、脚本里拼出来的名字也算）；
  * 17. 只有一个文件在用的变量不放 `:root`，取值写在使用它的规则里；确有理由的登记在 `SINGLE_USE_TOKENS`；
  * 18. 不写只转手另一个变量的变量，使用处直接用那个变量；
- * 19. 应用样式表里的自定义类必须有组件在用。
+ * 19. 应用样式表里的自定义类必须有组件在用；
+ * 20. 应用外壳各层只裁切不滚动，用 `overflow-clip` / `overflow: clip`，禁止 `overflow-hidden`：hidden 仍会被聚焦与
+ *     `scrollIntoView` 滚动，右栏滑入时整块工作区会被推偏且回不来。
  *
  * 历史存量登记在 `LEGACY_*` 白名单，只许缩减、不许新增；清零后应从清单中移除。
  */
@@ -53,6 +55,10 @@ const ASSEMBLY_LEGACY = inject("uiStyleLegacy");
 function assemblyLegacy(files: string[] | undefined): string[] {
   return (files ?? []).map(relativePath);
 }
+
+/** 应用外壳：组件里的裁切类与样式表里 `html`、`body`、`#app`、外壳各层的规则都只裁切。 */
+const SHELL_FILES = ["AppShell.tsx", "panels/PanelWorkspace.tsx"].map((file) => join(REACT_COMPONENTS_DIR, file));
+const SHELL_SELECTOR = /^(?:html|body|#app|\.app-shell(?:-body|-page-surface|-main-surface|-page-main)?|\.react-shell(?:-context|-workspace)?|\.react-panel-(?:workspace|main|body))(?![\w-])[^\s>+~]*$/;
 
 const SETTINGS_PRIMITIVES = new Set([
   "SettingsPage.tsx",
@@ -402,6 +408,22 @@ describe("全局样式变量与样式类", () => {
       });
     }
     expect([...unused], "没有组件写的类直接删掉").toEqual([]);
+  });
+
+  it("应用外壳各层只裁切不滚动，用 clip 不用 hidden", () => {
+    const hits = [...scanPattern(SHELL_FILES, /(?<![\w-])overflow-(?:[xy]-)?hidden(?![\w-])/g).values()].flat();
+    let shellRules = 0;
+    for (const [file, css] of appStyles) {
+      css.walkRules((rule) => {
+        if (!rule.selectors.some((selector) => SHELL_SELECTOR.test(selector))) return;
+        shellRules += 1;
+        rule.walkDecls(/^overflow(?:-[xy])?$/, (declaration) => {
+          if (/\bhidden\b/.test(declaration.value)) hits.push(`${file}: ${rule.selector}`);
+        });
+      });
+    }
+    expect(shellRules).toBeGreaterThan(0);
+    expect(hits, "hidden 仍能被聚焦和 scrollIntoView 滚动，外壳会整块错位").toEqual([]);
   });
 
   it("样式表里不写手型与禁止光标，链接除外", () => {
