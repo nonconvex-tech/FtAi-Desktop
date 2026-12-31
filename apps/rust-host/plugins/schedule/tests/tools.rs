@@ -619,6 +619,33 @@ async fn manages_the_reminders_of_another_chat_which_keeps_owning_them() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn resuming_reports_an_unavailable_model_and_keeps_the_other_changes() {
+    let host = setup();
+    let record = host
+        .create(
+            "foreign",
+            json!({ "prompt": "Report", "every_seconds": 300, "title": "Report" }),
+        )
+        .await;
+    let update = |arguments: Value| host.execute("schedule_update", arguments);
+    update(json!({ "id": record.id, "paused": true })).await;
+    host.sessions.set_model_available("foreign", false);
+    let arguments = json!({ "id": record.id, "title": "Renamed", "paused": false });
+    let refused = value(&update(arguments.clone()).await);
+    assert_matches(
+        &refused,
+        &json!({ "state": "paused", "title": "Renamed", "code": "model_unavailable" }),
+    );
+    assert_matches(
+        &catalog_json(&host.schedule)[0],
+        &json!({ "status": "paused", "title": "Renamed" }),
+    );
+
+    host.sessions.set_model_available("foreign", true);
+    assert_eq!(value(&update(arguments).await)["state"], "scheduled");
+}
+
+#[tokio::test(start_paused = true)]
 async fn accepts_an_update_of_only_the_run_options() {
     let host = setup();
     let record = host

@@ -97,17 +97,16 @@ export type AutomationFilter = "all" | ScheduleCatalogEntry["status"];
 const STATUS_ORDER = ["active", "paused", "inactive"] as const satisfies readonly ScheduleCatalogEntry["status"][];
 const byStatus = (a: ScheduleCatalogEntry, b: ScheduleCatalogEntry) => STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status);
 const lastRun = (task: ScheduleCatalogEntry) => Date.parse(task.lastDelivery?.deliveredAt ?? "") || 0;
-export const AUTOMATION_SORTS = ["default", "nextRun", "recentRun", "name"] as const;
+export const AUTOMATION_SORTS = ["nextRun", "recentRun", "name"] as const;
 export type AutomationSort = typeof AUTOMATION_SORTS[number];
 const COMPARE: Record<AutomationSort, (a: ScheduleCatalogEntry, b: ScheduleCatalogEntry) => number> = {
-  default: byStatus,
   // 暂停和已完成的没有下次运行，排在后面。
   nextRun: (a, b) => byStatus(a, b) || (a.status === "active" ? Date.parse(a.scheduledAt) - Date.parse(b.scheduledAt) : 0),
   recentRun: (a, b) => lastRun(b) - lastRun(a),
   name: (a, b) => a.title.localeCompare(b.title),
 };
 /** 筛选、搜索后按所选方式排好；比不出先后的保持目录顺序。 */
-export function visibleTasks(tasks: readonly ScheduleCatalogEntry[], filter: AutomationFilter, search: string, sort: AutomationSort = "default") {
+export function visibleTasks(tasks: readonly ScheduleCatalogEntry[], filter: AutomationFilter, search: string, sort: AutomationSort = "nextRun") {
   const query = search.trim().toLocaleLowerCase();
   return tasks.filter(task => (filter === "all" || task.status === filter)
     && (!query || task.title.toLocaleLowerCase().includes(query) || task.prompt.toLocaleLowerCase().includes(query)))
@@ -232,7 +231,7 @@ export function createAutomations(
     status: "loading" as "loading" | "ready" | "unavailable",
     catalogError: false,
     filter: "all" as AutomationFilter,
-    sort: "default" as AutomationSort,
+    sort: "nextRun" as AutomationSort,
     /** `messageId` 是选中的那次投递；没指定哪一次时没有。 */
     selected: null as { taskId: string; sessionId: string; messageId?: string } | null,
     creationSessionId: null as string | null,
@@ -560,7 +559,7 @@ export function createAutomations(
   function taskModelBlocked(entry: ScheduleCatalogEntry) {
     const state = workspace.store.getState();
     if (!isTaskModelUnavailable(state.sessions.get(entry.sessionId), state.models.providers, state.ready)) return false;
-    store.setState({ error: "automations.errors.modelUnavailable" });
+    report(new ScheduleFailure("model_unavailable"));
     return true;
   }
   function modelChoice(settings: AutomationDraft["session"]) {
@@ -780,8 +779,8 @@ export function createAutomations(
           store.getState().editor!.expected?.id === entry.id
         )
           close(true);
-        // 删除后不选中任何行，回到全宽列表。
-        store.setState({ deleteTarget: null, selected: null, creationSessionId: null });
+        // 右侧由刚才的目录刷新处理：删的是正在看的任务才回到全宽列表，删别的任务或正在新建时不动。
+        store.setState({ deleteTarget: null });
       }
       return ok;
     },

@@ -15,6 +15,8 @@ use ts_rs::TS;
 use crate::rules::MAX_TITLE_LENGTH;
 
 const MAX_SUGGESTIONS: usize = 3;
+/// 最多依据最近多少个对话。
+pub(crate) const MAX_CHATS: usize = 40;
 /// 推理与正文合计；给足余量，截断的 JSON 整次作废。
 const MAX_OUTPUT_TOKENS: u32 = 8_000;
 const TIMEOUT: Duration = Duration::from_secs(90);

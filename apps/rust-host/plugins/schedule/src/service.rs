@@ -625,6 +625,13 @@ impl Schedule {
             }
             Status::Paused => {}
         }
+        // 同立即运行：恢复了也会到点跳过，不能报成功
+        if !self.sessions.model_available(&current.session_id).await? {
+            return Ok(SchedulePauseResult::Miss(Schedule::miss(
+                id,
+                ScheduleMissCode::ModelUnavailable,
+            )));
+        }
         let record = match resumed_record(&current.record, self.clock.now()) {
             Ok(record) => record,
             Err(ScheduleError::Input { code, message }) => {

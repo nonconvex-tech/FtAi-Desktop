@@ -515,7 +515,7 @@ impl Tools {
                 let id = arguments["id"].as_str().unwrap_or_default();
                 let owner = match Self::find(&schedule, session_id, id) {
                     Ok(Some(entry)) => entry.session_id,
-                    Ok(None) => return delete_miss(id),
+                    Ok(None) => return out_of_reach(&schedule, session_id, delete_miss(id)),
                     Err(failure) => return operation_error(failure),
                 };
                 schedule
@@ -544,7 +544,11 @@ impl Tools {
         arguments: &Value,
     ) -> Result<Value, Failure> {
         let Some(task) = Self::find(schedule, session_id, id)? else {
-            return Ok(update_miss(id, ScheduleMissCode::ScheduleNotFound));
+            return Ok(out_of_reach(
+                schedule,
+                session_id,
+                update_miss(id, ScheduleMissCode::ScheduleNotFound),
+            ));
         };
         let owner = &task.session_id;
         let change = timing_change(arguments);
@@ -570,7 +574,13 @@ impl Tools {
             SchedulePauseResult::Status { status, record, .. } => {
                 task_view(&record, status, schedule.clock.now())
             }
-            SchedulePauseResult::Miss(miss) => update_miss(id, miss.code),
+            // 同一次调用里的其他修改已经存下，照实给出现在的样子，不能说没改成
+            SchedulePauseResult::Miss(miss) => {
+                let mut view = task_view(&record, task.status, schedule.clock.now());
+                view["code"] = json!(miss.code);
+                view["message"] = miss_message(miss.code).into();
+                view
+            }
             SchedulePauseResult::Invalid(error) => json!(error),
         })
     }
@@ -578,9 +588,7 @@ impl Tools {
 
 fn miss_message(code: ScheduleMissCode) -> &'static str {
     match code {
-        ScheduleMissCode::ScheduleNotFound => {
-            "No reminder with this id is available. A scheduled run can only reach the reminders of its own chat."
-        }
+        ScheduleMissCode::ScheduleNotFound => "No reminder with this id is available.",
         ScheduleMissCode::ScheduleEnded => {
             "This reminder has already ended and can no longer be updated."
         }
@@ -589,9 +597,21 @@ fn miss_message(code: ScheduleMissCode) -> &'static str {
         }
         ScheduleMissCode::DeliveryCursorNotFound => "The delivery history cursor was not found.",
         ScheduleMissCode::ModelUnavailable => {
-            "The session's original model is currently unavailable."
+            "The model of this reminder's chat is currently unavailable, so the reminder cannot run or be resumed until the user chooses another model for it."
         }
     }
+}
+
+/// 定时运行里找不到时补上原因：可能是别的聊天的任务。用户在对话里问时不提，那时任务确实不存在。
+fn out_of_reach(schedule: &Schedule, session_id: &str, mut miss: Value) -> Value {
+    if !schedule.sessions.user_spoke_last(session_id) {
+        miss["message"] = format!(
+            "{} A scheduled run can only reach the reminders of its own chat.",
+            miss_message(ScheduleMissCode::ScheduleNotFound)
+        )
+        .into();
+    }
+    miss
 }
 
 fn update_miss(id: &str, code: ScheduleMissCode) -> Value {

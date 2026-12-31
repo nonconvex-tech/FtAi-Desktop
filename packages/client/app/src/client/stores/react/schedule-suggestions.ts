@@ -7,8 +7,8 @@ import type { PersistenceService } from "@/types/persistence";
 import type { ReactWorkspace } from "./workspace";
 
 const KEY = "automations:suggestions";
-/** 隔多久重新生成一次；最多看最近多少个对话。 */
-const EVERY = 7 * 24 * 60 * 60 * 1000, MAX_CHATS = 40;
+/** 隔多久重新生成一次。 */
+const EVERY = 7 * 24 * 60 * 60 * 1000;
 
 /** 上一次生成的结果。界面语言或账号变了就不再用：记忆按账号分开，推荐也不能带到另一个账号。 */
 interface Saved {
@@ -26,7 +26,7 @@ export interface ScheduleSuggestionServices {
 }
 
 /**
- * 个性化推荐：应用启动后在后台生成，存在本机。页面打开时取一次结果，看着的时候不换，只有用它建好任务后才去掉。
+ * 个性化推荐：应用启动后在后台生成，存在本机。页面打开时取一次结果，看着的时候不换；用它建好任务，或换了语言、账号后才去掉。
  */
 export function createScheduleSuggestions(
   services: ScheduleSuggestionServices,
@@ -39,7 +39,7 @@ export function createScheduleSuggestions(
   let saved: Saved | null = null;
   const usable = () => (saved?.locale === locale() && saved.account === account() ? saved : null);
 
-  /** 用户自己在这台电脑上发起、已经有标题的对话（归档的也算），新的在前。定时运行的对话由宿主去掉。 */
+  /** 用户自己在这台电脑上发起、已经有标题的对话（归档的也算），新的在前。定时运行的由宿主去掉，再取最近的一批。 */
   function chats(): ScheduleSuggestRequest["chats"] {
     const { sessions, projects } = workspace.store.getState();
     const names = new Map(projects.map((project) => [project.id, project.name]));
@@ -47,7 +47,6 @@ export function createScheduleSuggestions(
     return [...sessions.values()]
       .filter((session) => !session.app && !session.ephemeralKind && !session.device && !session.pending && !untitled.includes(session.title.trim()))
       .sort((a, b) => b.updatedAt - a.updatedAt)
-      .slice(0, MAX_CHATS)
       .map((session) => {
         const date = new Date(session.updatedAt), project = session.projectId ? names.get(session.projectId) : undefined;
         return {
@@ -89,7 +88,7 @@ export function createScheduleSuggestions(
         logger.warn("[react:automations] suggestions unavailable", { error });
       }
     },
-    /** 打开页面时取一次当前的结果。 */
+    /** 取一次当前的结果：打开页面时，以及看着页面换了语言或账号时。 */
     show() {
       store.setState({ shown: usable()?.items ?? [] });
     },

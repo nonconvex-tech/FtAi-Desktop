@@ -5,7 +5,7 @@
  */
 import type {
   ScheduleCatalogEntry, ScheduleCreateRequest, ScheduleDeliveryRecord, ScheduleMissCode, ScheduleRecord,
-  ScheduleTaskRequest, ScheduleTimingChange, ScheduleToolError,
+  ScheduleSuggestion, ScheduleSuggestRequest, ScheduleTaskRequest, ScheduleTimingChange, ScheduleToolError,
 } from "@/types/host/schedule";
 import { createChangeFeed } from "@/lib/utils";
 import { deliveredTurnOutcome, type TurnOutcome } from "./rust/chat-events";
@@ -80,6 +80,11 @@ export const scheduleService = {
   /** 全部任务（进行中、暂停与已结束的），按下次运行时间排列。 */
   async catalog(): Promise<ScheduleCatalogEntry[]> {
     return ftaiSchedule.catalog();
+  },
+
+  /** 按最近的对话生成推荐，调用一次模型；对话新的在前，宿主去掉定时运行的再取最近的一批。 */
+  async suggest(request: ScheduleSuggestRequest): Promise<ScheduleSuggestion[]> {
+    return ftaiSchedule.suggest(request);
   },
 
   /**

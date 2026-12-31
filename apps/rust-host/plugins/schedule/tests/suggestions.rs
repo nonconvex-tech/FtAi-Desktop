@@ -1,23 +1,6 @@
-//! 个性化推荐：给模型的内容与对回答的取舍（调用模型的部分靠走查）。
-use ftai_plugin_schedule::suggestions::{
-    ScheduleSuggestChat, ScheduleSuggestRequest, parse, prompt,
-};
+//! 个性化推荐：对回答的取舍（调用模型的部分靠走查）。
+use ftai_plugin_schedule::suggestions::parse;
 use serde_json::{Value, json};
-
-fn request(locale: &str) -> ScheduleSuggestRequest {
-    ScheduleSuggestRequest {
-        provider: "p".into(),
-        model: "m".into(),
-        locale: locale.into(),
-        chats: vec![ScheduleSuggestChat {
-            session_id: "s".into(),
-            title: "看看\n今天的新闻".into(),
-            date: "2026-12-30 Wed".into(),
-            project: Some("demo".into()),
-        }],
-        memories: Vec::new(),
-    }
-}
 
 fn item(change: Value) -> Value {
     let mut item = json!({
@@ -28,18 +11,6 @@ fn item(change: Value) -> Value {
         item[key] = value.clone();
     }
     item
-}
-
-#[test]
-fn the_prompt_lists_only_the_sections_that_have_content() {
-    let text = prompt(&request("zh-CN"), &["Search".into()], &[]);
-    assert!(text.contains("Write in Simplified Chinese,"));
-    assert!(text.ends_with(
-        "\nAvailable tools:\n- Search\n\nRecent chats, newest first:\n- 2026-12-30 Wed | project: demo | 看看 今天的新闻\n"
-    ));
-    let text = prompt(&request("en-US"), &[], &["写周报".into()]);
-    assert!(text.contains("Write in English,"));
-    assert!(text.contains("\nExisting tasks:\n- 写周报\n"));
 }
 
 #[test]

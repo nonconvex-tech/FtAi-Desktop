@@ -534,6 +534,19 @@ fn extra_prompt_texts() -> Vec<(String, String)> {
             ftai_plugin_memory::consolidate::CONSOLIDATION_SYSTEM_PROMPT.to_owned(),
         ),
     ];
+    for locale in ["zh-CN", "en-US"] {
+        let request = ftai_plugin_schedule::suggestions::ScheduleSuggestRequest {
+            provider: String::new(),
+            model: String::new(),
+            locale: locale.into(),
+            chats: Vec::new(),
+            memories: Vec::new(),
+        };
+        out.push((
+            format!("schedule suggestions prompt ({locale})"),
+            ftai_plugin_schedule::suggestions::prompt(&request, &[], &[]),
+        ));
+    }
     for (index, style) in response_styles().into_iter().enumerate() {
         out.push((format!("response style variant #{index}"), style));
     }

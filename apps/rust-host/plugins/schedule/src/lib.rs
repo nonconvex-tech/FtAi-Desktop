@@ -216,6 +216,8 @@ fn register_suggestions(
                 request
                     .chats
                     .retain(|chat| !tasks.iter().any(|task| task.ran_in(&chat.session_id)));
+                // 去掉定时运行的之后再截，免得它们占满名额
+                request.chats.truncate(suggestions::MAX_CHATS);
                 let mut tools: Vec<String> = scope
                     .get(TOOLS)
                     .map(|registry| registry.deferred_index("").1)

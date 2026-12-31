@@ -7,7 +7,7 @@ import { useColResize } from "@/composables/react/useColResize";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { useSessionStates } from "@/composables/react/useSessionStates";
 import { useShell } from "@/composables/react/useShell";
-import { clockFrequencyLabel, scheduleFrequencyLabel, systemTimeZone } from "@/lib/schedule-timing";
+import { clockFrequencyLabel, scheduleFrequencyLabel, scheduleRepeatOf, systemTimeZone } from "@/lib/schedule-timing";
 import type { SessionStatus } from "@/lib/sidebar-sessions";
 import { formatShortDateTime } from "@/lib/time";
 import { cn } from "@/lib/utils";
@@ -19,6 +19,7 @@ import { SettingsGroup } from "../settings/SettingsGroup";
 import { StatusMark } from "../sidebar/SidebarParts";
 import { Button } from "../ui/Button";
 import { ColResizeHandle } from "../ui/ColResizeHandle";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "../ui/ContextMenu";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/DropdownMenu";
 import { EmptyState } from "../ui/EmptyState";
 import { IconButton } from "../ui/IconButton";
@@ -60,18 +61,33 @@ function useTaskSummary(task: ScheduleCatalogEntry, ownsStatus: boolean) {
     status: statusId ? statusOf(statusId) : null,
     modelUnavailable,
     time: formatShortDateTime(Date.parse(task.scheduledAt), messages.locale()),
-    frequency: scheduleFrequencyLabel(task, messages.locale(), t, systemTimeZone()),
+    // 开启中的一次性任务旁边已有下次运行时间，频率里不重复写。
+    frequency: task.status === "active" && scheduleRepeatOf(task) === "once" ? t("automations.repeat.once")
+      : scheduleFrequencyLabel(task, messages.locale(), t, systemTimeZone()),
   };
+}
+
+/** 任务的操作：页头「⋯」与列表右键共用，两处只差中间那一项（`children`）。 */
+function TaskActions({ task, busy, Item, Separator, children }: { task: ScheduleCatalogEntry; busy: boolean; Item: typeof DropdownMenuItem | typeof ContextMenuItem; Separator: typeof DropdownMenuSeparator | typeof ContextMenuSeparator; children?: ReactNode }) {
+  const automation = useApplication().automations!, { t } = useCoreMessages();
+  return <>
+    <Item disabled={busy} onSelect={() => void automation.runNow(task)}>{t("automations.actions.runNow")}</Item>
+    {task.status !== "inactive" && <Item disabled={busy} onSelect={() => void automation.toggle(task)}>{t(task.status === "paused" ? "automations.actions.continue" : "automations.actions.pause")}</Item>}
+    {children}
+    <Separator />
+    <Item variant="destructive" disabled={busy} onSelect={() => automation.requestDelete(task)}>{t("common.delete")}</Item>
+  </>;
 }
 
 function TaskRow({ task, ownsStatus, wide, active }: { task: ScheduleCatalogEntry; ownsStatus: boolean; wide: boolean; active: boolean }) {
   const automation = useApplication().automations!, { t } = useCoreMessages();
   const { status, modelUnavailable, time, frequency } = useTaskSummary(task, ownsStatus);
+  const busy = useStore(automation.store, state => !!state.busy || state.busyTasks.includes(task.id));
   const timing = modelUnavailable ? <span className="text-destructive">{t("automations.modelUnavailable")}</span>
     : task.status === "active" ? time : t(`automations.filters.${filters[task.status]}`);
   const mark = modelUnavailable ? <IconAlertCircle className="size-4 shrink-0 text-destructive" aria-hidden="true" /> : status && <StatusMark status={status} />;
-  return <button type="button" aria-current={active || undefined} data-active={active || undefined} onClick={() => automation.select(task)}
-    className={cn("focus-ring w-full rounded-md px-3 py-2.5 text-start text-sm -outline-offset-2 hover:bg-fill data-active:bg-fill-strong", wide ? COLUMNS : "flex items-center gap-2")}>
+  return <ContextMenu><ContextMenuTrigger asChild><button type="button" aria-current={active || undefined} data-active={active || undefined} onClick={() => automation.select(task)}
+    className={cn("focus-ring w-full rounded-md px-3 py-2.5 text-start text-sm -outline-offset-2 hover:bg-fill data-[state=open]:bg-fill data-active:bg-fill-strong", wide ? COLUMNS : "flex items-center gap-2")}>
     {wide ? <>
       <span className="flex min-w-0 items-center gap-2"><span className="truncate font-medium">{task.title}</span>{mark}</span>
       <span className="truncate text-muted-foreground">{timing}</span>
@@ -83,7 +99,12 @@ function TaskRow({ task, ownsStatus, wide, active }: { task: ScheduleCatalogEntr
       </span>
       {mark}
     </>}
-  </button>;
+  </button></ContextMenuTrigger>
+  <ContextMenuContent>
+    <TaskActions task={task} busy={busy} Item={ContextMenuItem} Separator={ContextMenuSeparator}>
+      {task.status !== "inactive" && <ContextMenuItem disabled={busy} onSelect={() => automation.open({ mode: "edit", automationId: task.id })}>{t("common.edit")}</ContextMenuItem>}
+    </TaskActions>
+  </ContextMenuContent></ContextMenu>;
 }
 const COLUMNS = "grid grid-cols-[minmax(0,4fr)_minmax(0,2fr)_minmax(0,3fr)] items-center gap-4";
 
@@ -198,6 +219,7 @@ function RunItems({ task, taskStatus }: { task: ScheduleCatalogEntry; taskStatus
     if (!page?.nextBefore || more) return;
     setMore(true);
     void automation.history(task, 100, page.nextBefore).then(result => {
+      setFailed(false);
       setPage(current => current === page ? { ...result, records: [...current.records, ...result.records] } : current);
     }, () => setFailed(true)).finally(() => setMore(false));
   }
@@ -214,7 +236,7 @@ function RunItems({ task, taskStatus }: { task: ScheduleCatalogEntry; taskStatus
       <span className="min-w-0 flex-1 truncate tabular-nums">{formatShortDateTime(Date.parse(record.deliveredAt), messages.locale())}</span>{status && <StatusMark status={status} />}
     </DropdownMenuRadioItem>;
   };
-    return <>
+  return <>
     <DropdownMenuRadioGroup value={current ?? ""}>{runs.map(item)}</DropdownMenuRadioGroup>
     {failed ? <Placeholder plain tone="destructive">{t("automations.history.failed")}</Placeholder>
       : !page ? <LoadingRow label={t("automations.history.loading")} />
@@ -259,11 +281,9 @@ function TaskHeading({ task, shown }: { task: ScheduleCatalogEntry; shown: strin
     <DropdownMenu>
       <Tooltip><DropdownMenuTrigger asChild><TooltipTrigger asChild><IconButton aria-label={more}><IconDots /></IconButton></TooltipTrigger></DropdownMenuTrigger><TooltipContent>{more}</TooltipContent></Tooltip>
       <DropdownMenuContent align="end">
-        <DropdownMenuItem disabled={busy} onSelect={() => void automation.runNow(task)}>{t("automations.actions.runNow")}</DropdownMenuItem>
-        {task.status !== "inactive" && <DropdownMenuItem disabled={busy} onSelect={() => void automation.toggle(task)}>{t(task.status === "paused" ? "automations.actions.continue" : "automations.actions.pause")}</DropdownMenuItem>}
-        {task.newChatPerRun && <DropdownMenuItem disabled={shown === task.sessionId} onSelect={() => automation.select(task, task.sessionId)}>{t("automations.actions.openCreationChat")}</DropdownMenuItem>}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem variant="destructive" disabled={busy} onSelect={() => automation.requestDelete(task)}>{t("common.delete")}</DropdownMenuItem>
+        <TaskActions task={task} busy={busy} Item={DropdownMenuItem} Separator={DropdownMenuSeparator}>
+          {task.newChatPerRun && <DropdownMenuItem disabled={shown === task.sessionId} onSelect={() => automation.select(task, task.sessionId)}>{t("automations.actions.openCreationChat")}</DropdownMenuItem>}
+        </TaskActions>
       </DropdownMenuContent>
     </DropdownMenu>
   </>;
@@ -271,11 +291,13 @@ function TaskHeading({ task, shown }: { task: ScheduleCatalogEntry; shown: strin
 
 /** 没选任务时是全宽列表；选中后左侧列表、右侧聊天。聊天（children）始终在同一位置，两种摆法切换时不重新挂载。 */
 export const AutomationsView = memo(function AutomationsView({ children }: { children?: ReactNode }) {
-  const automation = useApplication().automations!, { t } = useCoreMessages();
+  const application = useApplication(), automation = application.automations!, { t, locale } = useCoreMessages();
   const state = useStore(automation.store), shown = shownSessionId(state);
+  const language = locale(), account = useStore(application.identity, state => state.account?.user?.id);
   const task = state.creationSessionId ? undefined : state.tasks.find(item => item.id === state.selected?.taskId);
   const root = useRef<HTMLElement>(null);
-  useLayoutEffect(() => automation.suggestions?.show(), [automation]);
+  // 设置盖在上面时这一页不卸载：换了语言或账号要重新取，旧的推荐不能留着。
+  useLayoutEffect(() => automation.suggestions?.show(), [automation, language, account]);
   const [available, setAvailable] = useState(0);
   useLayoutEffect(() => {
     // 视图切走时宽度为 0，不量。

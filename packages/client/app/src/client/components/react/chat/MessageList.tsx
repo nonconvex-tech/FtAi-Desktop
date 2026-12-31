@@ -59,7 +59,8 @@ export const MessageList = memo(function MessageList({ sessionId, mainSessionId,
   // 已安排页复用主对话交互，但不覆盖首页同一会话的滚动位置。
   const { jump, interrupt } = useConversationScroll(host, column, workspace, id, history === 'loaded', contentKey, followKey, lastUser?.id, !mainSessionId, paused)
   useMessageTarget(application, id, messages, history === 'loaded' && !paused)
-  useQuoteReveal(host, jump, application.quoteSources, id)
+  // 首页隐藏时与定时任务页可能是同一个会话：定位请求只用一次，留给看得见的那份列表。
+  useQuoteReveal(host, jump, application.quoteSources, paused ? null : id)
   // 只订阅跨会话编辑卡片的目标 id，不订阅整份 EditState：编辑框打字不再唤醒整个 MessageList。
   const detachedEditMessageId = useStore(application.threads.store, () => {
     const edit = application.threads.editFor(id)

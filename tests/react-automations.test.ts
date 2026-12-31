@@ -9,6 +9,7 @@ import { deferred, hostSession } from "./helpers/react-application";
 import { createShell } from "@/stores/react/shell";
 import { createFeatureHost } from "@/stores/react/feature-host";
 import { createFeatureRegistry } from "@/stores/react/features";
+import { clockFrequencyLabel } from "@/lib/schedule-timing";
 import { hasUnavailableActiveTask, visibleTasks, type AutomationSort } from "@/stores/react/automations";
 import { subscriptionFixture } from "./helpers/subscription-provider";
 import type {
@@ -200,6 +201,10 @@ it("筛选和搜索不影响选中的任务，从目录删掉时才取消选中�
   await f.a.refresh();
   expect(f.a.store.getState().selected).toBeNull();
 });
+it("每周的频率不重复「周」字", async () => {
+  const { messages } = (await fixture()).app.foundation;
+  expect(clockFrequencyLabel({ repeat: "weekly", time: "17:00", weekdays: [1, 5] }, "zh-CN", messages.t)).toBe("每周一、周五 17:00");
+});
 it("按下次运行、最近运行和名称排序", () => {
   const ran = (deliveredAt: string) => ({ lastDelivery: { deliveredAt, scheduledAt: deliveredAt, messageId: deliveredAt } });
   const tasks = [
@@ -208,8 +213,7 @@ it("按下次运行、最近运行和名称排序", () => {
     scheduledTask("soon", { title: "A", scheduledAt: "2026-12-31T00:00:00.000Z", ...ran("2026-01-02T00:00:00.000Z") }),
   ];
   const order = (sort?: AutomationSort) => visibleTasks(tasks, "all", "", sort).map(task => task.id);
-  expect(order()).toEqual(["later", "soon", "paused"]);
-  expect(order("nextRun")).toEqual(["soon", "later", "paused"]);
+  expect(order()).toEqual(["soon", "later", "paused"]);
   expect(order("recentRun")).toEqual(["paused", "soon", "later"]);
   expect(order("name")).toEqual(["soon", "later", "paused"]);
 });
@@ -265,6 +269,26 @@ it("删除失败保留确认和草稿，接替会话后按新绑定重试，成�
   );
   expect(f.a.store.getState().editor).toBeNull();
   expect(f.service.tracking!.trackScheduleDelete).toHaveBeenCalledOnce();
+});
+it("删除别的任务时正在看的任务不变，删除正在看的才回到全宽列表", async () => {
+  const f = await fixture();
+  f.setTasks([scheduledTask(), scheduledTask("other", { sessionId: "b" })]);
+  await f.a.refresh();
+  f.a.select(f.a.task("task-a")!);
+  f.a.requestDelete(f.a.task("other")!);
+  expect(await f.a.remove()).toBe(true);
+  expect(f.a.store.getState().selected?.taskId).toBe("task-a");
+  f.a.requestDelete(f.a.task("task-a")!);
+  expect(await f.a.remove()).toBe(true);
+  expect(f.a.store.getState().selected).toBeNull();
+  // 看着任务时开始新建，再删掉那个任务：新建的聊天不关。
+  f.setTasks([scheduledTask()]);
+  await f.a.refresh();
+  f.a.select(f.a.task("task-a")!);
+  f.a.store.setState({ creationSessionId: "b" });
+  f.a.requestDelete(f.a.task("task-a")!);
+  expect(await f.a.remove()).toBe(true);
+  expect(f.a.store.getState().creationSessionId).toBe("b");
 });
 it("暂停、恢复与立即运行在宿主确认后各报一次，失败不报", async () => {
   const f = await fixture(),
@@ -399,6 +423,19 @@ it("在某次运行的聊天里编辑重发，选中跟到接替它的新聊天"
   f.a.select(task);
   expect(await f.app.replacements.replace("b", "c")).toBe(true);
   expect(f.a.store.getState().selected).toEqual({ taskId: "task-a", sessionId: "c" });
+});
+it("模型不可用时点继续或立即运行都弹出提示，任务不变", async () => {
+  const f = await fixture();
+  f.events.sessions.emit({ ready: true, sessions: [hostSession("a", { model: { providerName: "test", model: "gone" } }), hostSession("b")], sideChats: [] });
+  const paused = scheduledTask("task-a", { status: "paused" });
+  const { notices, messages } = f.app.foundation;
+  for (const act of [f.a.toggle, f.a.runNow]) {
+    notices.store.setState({ notice: null });
+    expect(await act(paused)).toBe(false);
+    expect(notices.store.getState().notice?.message).toBe(messages.t("automations.errors.modelUnavailable"));
+  }
+  expect(f.service.schedules.resume).not.toHaveBeenCalled();
+  expect(f.service.schedules.trigger).not.toHaveBeenCalled();
 });
 it("账号切换导致开启中任务的模型不可用时亮红点且拒绝立即运行，换回可用模型后红点消失", async () => {
   const f = await fixture();
