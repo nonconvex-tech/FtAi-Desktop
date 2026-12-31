@@ -11,8 +11,10 @@ import type { BrowserExternalService } from '@/services/browser-external.service
 import type { BrowserCallFrame, BrowserToolBridge } from '@/services/browser-tool-bridge.service'
 import { BROWSER_BLANK_URL, buildBrowserGuestWebPreferences, isAllowedBrowserUrl, isAllowedBrowserTabUrl } from '@shared/browser/browser-navigation'
 import { parseBrowserGuestEvent } from '@shared/browser/browser-guest-events'
+import { parseBrowserDownloadEvent } from '@shared/browser/browser-download'
 import type { TabShortcut } from '@shared/tab-shortcuts'
 import { browserContextMenuLabels, browserDialogLabels } from '@/lib/browser/browser-labels'
+import { resolveBrowserDownloadNavigation, type CommittedBrowserPage } from '@/lib/browser/browser-download-navigation'
 import { browserEntryPlacement, intersectsViewport, VISIBLE_SIZE_SETTLE_MS, type BrowserEntryPlacement } from '@/lib/browser/browser-entry-placement'
 import { removeGuestContainer } from '@/lib/browser/browser-guest-lifecycle'
 import { resolveBrowserSurfaceMask, type CornerRadii } from '@/lib/browser/browser-surface-clip'
@@ -30,7 +32,7 @@ import { isRecord, type ExternalGroupTab, type ExternalPreviewFrame } from '@sha
 
 export interface BrowserServices {
   execution: BrowserToolService
-  guest: Pick<typeof browserGuestService, 'getGuestConfig' | 'setContextMenuLabels' | 'setDialogLabels' | 'onGuestEvent' | 'clearNavigationHistory'> & Partial<Pick<typeof browserGuestService, 'saveNavigationHistory' | 'hasNavigationHistory' | 'recordVisit' | 'annotateVisit' | 'openStream'>>
+  guest: Pick<typeof browserGuestService, 'getGuestConfig' | 'setContextMenuLabels' | 'setDialogLabels' | 'onGuestEvent' | 'clearNavigationHistory'> & Partial<Pick<typeof browserGuestService, 'saveNavigationHistory' | 'hasNavigationHistory' | 'recordVisit' | 'annotateVisit' | 'openStream' | 'onDownloadEvent' | 'markUserActivated'>>
   agent: typeof browserAgentService
   /** `preview`、`focusChrome` 给画中画的 Chrome 卡片用；没有时 Chrome 标签不出卡片、点卡片不调起 Chrome。 */
   chrome: Pick<BrowserExternalService, 'status' | 'groupList' | 'openTab' | 'readTab' | 'closeTab' | 'act' | 'turnEnd' | 'onControlCancelled'> & Partial<Pick<BrowserExternalService, 'resumeControl' | 'setEnabled' | 'preview' | 'focusChrome'>>
@@ -72,6 +74,11 @@ export interface BrowserTab {
   recovering?: boolean
   /** 主进程为整页截图把 webview 撑到的尺寸；撑大期间面板收起工具栏与进度条，只在内存。 */
   captureSurface?: { width: number; height: number }
+  /**
+   * 唯一网页标签在活跃下载期间暂缓关闭，待该 downloadId 进入终态后再自动关掉；
+   * 只在内存，持久化快照（panel-kinds.ts）会跳过带此标记的未提交下载占位标签。
+   */
+  pendingDownloadId?: string
 }
 interface GuestGeometry {
   left: string
@@ -93,6 +100,10 @@ interface Guest {
   frame: WebviewTag
   cursor: HTMLElement
   nextVisit: VisitTransition | null
+  /** 最近一次真实提交（或空白新标签页）的信息；用于下载导航未提交时区分“关空标签”与“还原地址栏”。 */
+  committed: CommittedBrowserPage | null
+  /** 用户已主动经地址栏/工具栏触发过操作；若 dom-ready 晚于操作才拿到 webContentsId，届时补通知主进程解除恢复拦截。 */
+  userActivated?: boolean
   saveTimer?: ReturnType<typeof setTimeout>
   idleTimer?: ReturnType<typeof setTimeout>
   navigationFailed: boolean
@@ -277,6 +288,8 @@ export function createBrowser(services: BrowserServices, host: {
   let shortcut: ((action: TabShortcut | 'reload', tabId: string) => void) | undefined
   const ui = new Map<string, (action: string) => void>()
   const modalTabs = new Set<string>()
+  /** 暂缓关闭的唯一下载标签若在下载弹窗打开期间进入终态，先记下，等弹窗关闭时再收尾关闭。 */
+  const deferredDownloadFinished = new Set<string>()
   /**
    * 画中画：被 agent 在有人看着的一轮里操作过的标签。只在内存里，不进标签快照。
    * `turnId` 是最近一次被操作的那一轮。这一轮结束或宿主重连时记录直接删掉，卡片随之退场（见 finishTurn）；
@@ -618,7 +631,7 @@ export function createBrowser(services: BrowserServices, host: {
     container.className = 'react-browser-surface'; container.dataset.browserTabId = tab.id
     frame.setAttribute('partition', partition)
     frame.setAttribute('allowpopups', '')
-    frame.setAttribute('webpreferences', buildBrowserGuestWebPreferences(tab.id))
+    frame.setAttribute('webpreferences', buildBrowserGuestWebPreferences(tab.id, { restored: tab.fromSnapshot === true }))
     frame.setAttribute('title', tab.title)
     frame.style.cssText = 'display:flex;width:100%;height:100%;border:0'
     // 光晕、点击扩散与圆点分三层，圆点最后、白描边不被光晕盖住。
@@ -639,7 +652,9 @@ export function createBrowser(services: BrowserServices, host: {
     const cleanups: (() => void)[] = []
     if (releaseSlot) cleanups.push(releaseSlot)
     const guest: Guest = { tabId: tab.id, generation: tab.generation, container, frame, cursor,
-      nextVisit: tab.fromSnapshot ? null : 'link', navigationFailed: false,
+      nextVisit: tab.fromSnapshot ? null : 'link',
+      committed: tab.url === BROWSER_BLANK_URL ? { url: BROWSER_BLANK_URL, title: '', faviconUrl: null } : null,
+      navigationFailed: false,
       flushNavigation() {
         if (!guest.saveTimer) return
         clearTimeout(guest.saveTimer); guest.saveTimer = undefined
@@ -656,7 +671,13 @@ export function createBrowser(services: BrowserServices, host: {
       // 网页自己发起的弹窗在解析 open-url 时、开新标签时（openTab）仍只认 http(s)。
       if (!live() || !current || !isAllowedBrowserTabUrl(url)) return
       const changed = current.url !== url
-      patch(tab.id, { url, ...(current.userNavigationPending ? { userNavigationPending: false, userSiteOrigin: siteOriginOf(url) ?? undefined } : {}), ...(!inPage && changed ? { title: '', faviconUrl: null, find: undefined } : {}) })
+      guest.committed = {
+        url,
+        title: !inPage && changed ? '' : current.title,
+        faviconUrl: !inPage && changed ? null : (current.faviconUrl ?? null),
+      }
+      deferredDownloadFinished.delete(tab.id)
+      patch(tab.id, { url, ...(current.pendingDownloadId ? { pendingDownloadId: undefined } : {}), ...(current.userNavigationPending ? { userNavigationPending: false, userSiteOrigin: siteOriginOf(url) ?? undefined } : {}), ...(!inPage && changed ? { title: '', faviconUrl: null, find: undefined } : {}) })
       navigationState()
       if (url !== BROWSER_BLANK_URL) {
         clearTimeout(guest.saveTimer); guest.saveTimer = setTimeout(() => guest.flushNavigation(), 500)
@@ -673,20 +694,19 @@ export function createBrowser(services: BrowserServices, host: {
     let ignoreBlankCommit = !!deferredUrl || !!history
     listen('dom-ready', () => {
       if (!live()) return
-      try { const id = frame.getWebContentsId(); if (Number.isSafeInteger(id) && id > 0) patch(tab.id, { webContentsId: id, timedOut: false }) }
+      try { const id = frame.getWebContentsId(); if (Number.isSafeInteger(id) && id > 0) bindGuest(guest, id) }
       catch (error) { logger.warn('[react:browser-runtime] guest id unavailable', { tabId: tab.id, error }) }
-      const destination = guest.pendingUrl; guest.pendingUrl = undefined
-      if (destination) { try { void frame.loadURL(destination).catch(() => {}) } catch (error) { logger.warn('[react:browser-runtime] pending navigation failed', { tabId: tab.id, error }) } }
+      loadPendingUrl(guest)
     })
     listen('will-navigate', () => { if (!live()) return; guest.nextVisit = 'link'; markUserNavigation(tab.id, true) })
     listen('did-start-loading', () => { if (live()) { guest.navigationFailed = false; patch(tab.id, { loading: true }) } })
     listen<DidNavigateEvent>('did-navigate', event => { if (ignoreBlankCommit && event.url === BROWSER_BLANK_URL) return; ignoreBlankCommit = false; commit(event.url) })
     listen<DidNavigateInPageEvent>('did-navigate-in-page', event => { if (event.isMainFrame !== false) commit(event.url, true) })
-    listen<PageTitleUpdatedEvent>('page-title-updated', event => { if (live() && typeof event.title === 'string') { patch(tab.id, { title: event.title.slice(0, 4096) }); void services.guest.annotateVisit?.({ url: store.getState().tabs.get(tab.id)!.url, title: event.title }).catch(() => {}) } })
+    listen<PageTitleUpdatedEvent>('page-title-updated', event => { if (live() && typeof event.title === 'string') { const title = event.title.slice(0, 4096); const currentUrl = store.getState().tabs.get(tab.id)!.url; if (guest.committed && guest.committed.url === currentUrl) guest.committed.title = title; patch(tab.id, { title }); void services.guest.annotateVisit?.({ url: currentUrl, title: event.title }).catch(() => {}) } })
     listen<DidFailLoadEvent>('did-fail-load', event => { if (live() && event.isMainFrame !== false && event.errorCode !== -3) { guest.navigationFailed = true; patch(tab.id, { loading: false, failure: { code: event.errorCode, description: String(event.errorDescription ?? ''), url: event.validatedURL } }); syncGeometry() } })
     listen('did-finish-load', () => { if (live()) { viewLoads.set(tab.id, (viewLoads.get(tab.id) ?? 0) + 1); if (viewMounts.has(tab.id)) refreshView() } releaseSlot?.(); if (live() && !guest.navigationFailed && store.getState().tabs.get(tab.id)?.failure?.description !== 'unsupported_protocol') { patch(tab.id, { failure: undefined }); navigationState(); syncGeometry() } })
     listen('did-stop-loading', () => { releaseSlot?.(); if (live()) { patch(tab.id, { loading: false }); navigationState() } })
-    listen<CustomEvent>('page-favicon-updated', event => { if (live()) { const faviconUrl = selectBrowserFaviconUrl((event as unknown as { favicons: string[] }).favicons); patch(tab.id, { faviconUrl }); void services.guest.annotateVisit?.({ url: store.getState().tabs.get(tab.id)!.url, faviconUrl }).catch(() => {}) } })
+    listen<CustomEvent>('page-favicon-updated', event => { if (live()) { const faviconUrl = selectBrowserFaviconUrl((event as unknown as { favicons: string[] }).favicons); const currentUrl = store.getState().tabs.get(tab.id)!.url; if (guest.committed && guest.committed.url === currentUrl) guest.committed.faviconUrl = faviconUrl; patch(tab.id, { faviconUrl }); void services.guest.annotateVisit?.({ url: currentUrl, faviconUrl }).catch(() => {}) } })
     listen('found-in-page', event => { const result = (event as unknown as { result: { requestId: number; matches: number; activeMatchOrdinal: number } }).result, find = store.getState().tabs.get(tab.id)?.find; if (live() && find && result.requestId >= find.requestId) patch(tab.id, { find: { ...find, requestId: result.requestId, matches: result.matches, ordinal: result.activeMatchOrdinal } }) })
     let destroyedTimer: ReturnType<typeof setTimeout> | undefined
     cleanups.push(() => { if (destroyedTimer !== undefined) { clearTimeout(destroyedTimer); destroyedTimer = undefined } })
@@ -703,6 +723,17 @@ export function createBrowser(services: BrowserServices, host: {
     layer.append(container); syncGeometry()
     frame.src = deferredUrl || history ? BROWSER_BLANK_URL : tab.url
     logger.info('[react:browser-runtime] guest created', { tabId: tab.id, sessionId: tab.sessionId, generation: tab.generation })
+  }
+  /** 登记 Guest 句柄；拿到句柄之前用户已经操作过的，补通知主进程解除恢复拦截。 */
+  function bindGuest(guest: Guest, webContentsId: number) {
+    patch(guest.tabId, { webContentsId, timedOut: false })
+    if (guest.userActivated) void services.guest.markUserActivated?.(webContentsId).catch(() => {})
+  }
+  /** 加载拿到句柄之前就要去的地址（本地产物，或用户抢先在地址栏输入的网址）。 */
+  function loadPendingUrl(guest: Guest) {
+    const destination = guest.pendingUrl; guest.pendingUrl = undefined
+    if (!destination) return
+    try { void guest.frame.loadURL(destination).catch(() => {}) } catch (error) { logger.warn('[react:browser-runtime] pending navigation failed', { tabId: guest.tabId, error }) }
   }
   /** 意外退出最多在 30s 内恢复三次；持续挂起只显示错误页，不能无限自动拉起新进程。 */
   function recoverGuest(id: string, reason: string) {
@@ -766,13 +797,18 @@ export function createBrowser(services: BrowserServices, host: {
   function closeTab(id: string) {
     const tab = store.getState().tabs.get(id)
     if (!tab) return
-    detachDebugger(tab); removeGuest(id); clearTimeout(recovery.get(id)?.timer); recovery.delete(id); modalTabs.delete(id); ui.delete(id)
+    detachDebugger(tab); removeGuest(id); clearTimeout(recovery.get(id)?.timer); recovery.delete(id); modalTabs.delete(id); deferredDownloadFinished.delete(id); ui.delete(id)
     viewTabs.delete(id); viewLoads.delete(id); releaseViewMounts(id); lastVisible.delete(id); dropPendingVisible(id)
     if (pendingShows.get(tab.sessionId) === id) pendingShows.delete(tab.sessionId)
     awaitingShow.delete(id)
     const tabs = new Map(store.getState().tabs), active = new Map(store.getState().active)
     tabs.delete(id)
-    if (active.get(tab.sessionId) === id) { const remaining = [...tabs.values()].filter(value => value.sessionId === tab.sessionId), next = remaining[remaining.length - 1]; if (next) active.set(tab.sessionId, next.id); else active.delete(tab.sessionId) }
+    if (active.get(tab.sessionId) === id) {
+      const opener = tab.openerId ? tabs.get(tab.openerId) : undefined
+      const remaining = [...tabs.values()].filter(value => value.sessionId === tab.sessionId)
+      const next = opener && opener.sessionId === tab.sessionId ? opener : remaining[remaining.length - 1]
+      if (next) active.set(tab.sessionId, next.id); else active.delete(tab.sessionId)
+    }
     store.setState({ tabs, active }); wake(); syncGeometry()
     void services.guest.clearNavigationHistory(id).catch(error => logger.warn('[react:browser-runtime] history cleanup failed', { tabId: id, error }))
   }
@@ -923,7 +959,8 @@ export function createBrowser(services: BrowserServices, host: {
         clearTimeout(recovery.get(id)?.timer); recovery.delete(id)
         const tab = owned(sessionId, id)
         if (!active() || !tab) return null
-        removeGuest(id); patch(id, { webContentsId: undefined, generation: tab.generation + 1, failure: undefined, recovering: false }); createGuest(store.getState().tabs.get(id)!)
+        // agent 明确要求刷新，重建出来的不再算恢复的标签，否则它要的下载会被恢复拦截挡掉（普通刷新见 BrowserAgentController.navigate）。
+        removeGuest(id); patch(id, { webContentsId: undefined, generation: tab.generation + 1, failure: undefined, recovering: false, fromSnapshot: undefined }); createGuest(store.getState().tabs.get(id)!)
         const target = await waitForGuest(sessionId, id, stale)
         return active() ? target?.webContentsId ?? null : null
       },
@@ -1458,16 +1495,28 @@ export function createBrowser(services: BrowserServices, host: {
   lifetime.add(() => cancelRefresh())
   lifetime.add(() => cancelSyncGeometry())
   function canMoveSession(oldId: string, newId: string) { return !lifetime.disposed && !executions.has(oldId) && !executions.has(newId) }
+  function markUserActivated(id: string) {
+    const tab = store.getState().tabs.get(id), guest = guests.get(id)
+    if (guest) guest.userActivated = true
+    if (tab?.fromSnapshot) patch(id, { fromSnapshot: undefined })
+    if (tab?.webContentsId) void services.guest.markUserActivated?.(tab.webContentsId).catch(() => {})
+  }
   return {
     store, closeTab, showPanel, syncGeometry, scheduleSyncGeometry, viewSource, chromeViewSource,
     attachUI(id: string, handler: (action: string) => void) { ui.set(id, handler); return () => { if (ui.get(id) === handler) ui.delete(id) } },
-    blockTab(id: string, blocked: boolean) { if (blocked) modalTabs.add(id); else modalTabs.delete(id); syncGeometry() },
+    blockTab(id: string, blocked: boolean) {
+      if (blocked) modalTabs.add(id); else modalTabs.delete(id)
+      syncGeometry()
+      if (!blocked && deferredDownloadFinished.delete(id) && store.getState().tabs.get(id)?.pendingDownloadId) closeTab(id)
+    },
     flushNavigation() { for (const guest of guests.values()) guest.flushNavigation() },
     focus(id: string) { try { guests.get(id)?.frame.focus() } catch {} },
     navigate(id: string, url: string) {
       const tab = store.getState().tabs.get(id)
       if (!tab || !isAllowedBrowserTabUrl(url) || lifetime.disposed) return false
-      markUserNavigation(id); patch(id, { url, ...(tab.failure?.description === 'unsupported_protocol' ? { failure: undefined } : {}), ...(url !== tab.url ? { title: '', faviconUrl: null } : {}) })
+      deferredDownloadFinished.delete(id)
+      markUserActivated(id)
+      markUserNavigation(id); patch(id, { url, fromSnapshot: undefined, pendingDownloadId: undefined, ...(tab.failure?.description === 'unsupported_protocol' ? { failure: undefined } : {}), ...(url !== tab.url ? { title: '', faviconUrl: null } : {}) })
       const guest = guests.get(id)
       if (guest) { guest.nextVisit = 'typed'; if (!tab.webContentsId) guest.pendingUrl = url; else { try { void guest.frame.loadURL(url).catch(() => {}) } catch { patch(id, { failure: { code: 'renderer', description: 'guest_unavailable' } }) } } } else createGuest(store.getState().tabs.get(id)!)
       return true
@@ -1475,7 +1524,7 @@ export function createBrowser(services: BrowserServices, host: {
     failAddress(id: string, url: string) { patch(id, { failure: { code: 'setup', description: 'unsupported_protocol', url } }) },
     action(id: string, action: 'back' | 'forward' | 'stop' | 'reloadIgnoringCache') {
       const guest = guests.get(id); if (!guest) return
-      try { markUserNavigation(id); if (action === 'back' && guest.frame.canGoBack()) guest.frame.goBack(); else if (action === 'forward' && guest.frame.canGoForward()) guest.frame.goForward(); else if (action === 'stop') guest.frame.stop(); else if (action === 'reloadIgnoringCache') { guest.nextVisit = 'reload'; guest.frame.reloadIgnoringCache() } } catch { patch(id, { failure: { code: 'renderer', description: 'guest_unavailable' } }) }
+      try { if (action !== 'stop') markUserActivated(id); markUserNavigation(id); if (action === 'back' && guest.frame.canGoBack()) guest.frame.goBack(); else if (action === 'forward' && guest.frame.canGoForward()) guest.frame.goForward(); else if (action === 'stop') guest.frame.stop(); else if (action === 'reloadIgnoringCache') { guest.nextVisit = 'reload'; guest.frame.reloadIgnoringCache() } } catch { patch(id, { failure: { code: 'renderer', description: 'guest_unavailable' } }) }
     },
     find(id: string, query: string | null, advance = false, forward = true) {
       const guest = guests.get(id); if (!guest) return
@@ -1492,7 +1541,7 @@ export function createBrowser(services: BrowserServices, host: {
     },
     manageLayout(managed: boolean) { layoutManaged = managed; syncGeometry() },
     blockInteraction(blocked: boolean) { interactionBlocked = blocked; syncGeometry() },
-    reload(id: string) { clearTimeout(recovery.get(id)?.timer); recovery.delete(id); markUserNavigation(id); const guest = guests.get(id); if (guest) guest.nextVisit = 'reload'; const tab = store.getState().tabs.get(id); if (!tab) return; if (guest && !tab.failure) guest.frame.reload(); else { removeGuest(id); patch(id, { webContentsId: undefined, generation: tab.generation + 1, failure: undefined, recovering: false }); createGuest(store.getState().tabs.get(id)!) } },
+    reload(id: string) { clearTimeout(recovery.get(id)?.timer); recovery.delete(id); markUserActivated(id); markUserNavigation(id); const guest = guests.get(id); if (guest) guest.nextVisit = 'reload'; const tab = store.getState().tabs.get(id); if (!tab) return; if (guest && !tab.failure) guest.frame.reload(); else { removeGuest(id); patch(id, { webContentsId: undefined, generation: tab.generation + 1, failure: undefined, recovering: false, fromSnapshot: undefined }); createGuest(store.getState().tabs.get(id)!) } },
     canMoveSession,
     moveSession(oldId: string, newId: string) {
       if (lifetime.disposed || oldId === newId) return
@@ -1543,16 +1592,66 @@ export function createBrowser(services: BrowserServices, host: {
         // 用户在 Chrome 调试横幅上点了「取消」：这个对话的 Chrome 卡片立刻消失
         setChromeView(chromeViewWithout(chromeView, record => record.sessionId === conversationId))
       }))
+      if (services.guest.onDownloadEvent) {
+        lifetime.add(services.guest.onDownloadEvent(raw => {
+          const event = parseBrowserDownloadEvent(raw)
+          if (!event || lifetime.disposed) return
+          const { downloadId, status } = event.download
+          if (status !== 'completed' && status !== 'cancelled' && status !== 'failed') return
+          for (const tab of [...store.getState().tabs.values()]) {
+            if (tab.pendingDownloadId !== downloadId) continue
+            if (modalTabs.has(tab.id)) deferredDownloadFinished.add(tab.id); else closeTab(tab.id)
+          }
+        }))
+      }
       lifetime.add(services.guest.onGuestEvent(raw => {
         const event = parseBrowserGuestEvent(raw)
         if (!event || lifetime.disposed) return
-        const tab = [...store.getState().tabs.values()].find(tab => tab.webContentsId === event.guestWebContentsId)
-        if (!tab || !guests.has(tab.id)) return
-        if (event.type === 'agent-capture-surface') patch(tab.id, { captureSurface: event.size ?? undefined })
+        let tab = [...store.getState().tabs.values()].find(tab => tab.webContentsId === event.guestWebContentsId)
+        if (!tab && event.type === 'download-navigation' && event.tabId) {
+          const candidate = store.getState().tabs.get(event.tabId)
+          // 首次导航直接转下载时 dom-ready 不会触发，允许按 tabId 兜底命中尚未拿到 webContentsId 的当前代 Guest。
+          if (candidate && (!candidate.webContentsId || candidate.webContentsId === event.guestWebContentsId)) tab = candidate
+        }
+        const guest = tab ? guests.get(tab.id) : undefined
+        if (!tab || !guest) return
+        if (event.type === 'download-navigation') {
+          // 同样在等下载结束的占位标签随时会关，不能指望用户从它那里看下载列表，不算。
+          const hasOtherBrowserTab = [...store.getState().tabs.values()].some(other => other.id !== tab.id && other.sessionId === tab.sessionId && !other.pendingDownloadId)
+          const outcome = resolveBrowserDownloadNavigation({
+            tabUrl: tab.url,
+            downloadUrl: event.downloadUrl,
+            committedUrl: event.committedUrl,
+            committedTitle: event.committedTitle,
+            previousCommitted: guest.committed,
+            activeDownloadId: event.activeDownloadId,
+            hasOtherBrowserTab,
+          })
+          if (outcome.action === 'close') { closeTab(tab.id); return }
+          // 首次导航就变成下载时不会有 dom-ready，在这里登记句柄：标签还留着，之后在地址栏输入的网址要能加载。
+          if (!tab.webContentsId) bindGuest(guest, event.guestWebContentsId)
+          // 变成下载的不是标签此刻要去的地址：用户已经改输了别的网址，接着去那里。
+          if (outcome.action === 'keep' && !outcome.matchedNavigation) { loadPendingUrl(guest); return }
+          // 标签要去的地址就是这次下载，等待中的同一地址不再加载，否则会再下一遍。
+          guest.pendingUrl = undefined; guest.nextVisit = null
+          if (outcome.action === 'defer-close') patch(tab.id, { pendingDownloadId: outcome.downloadId, loading: false, userNavigationPending: false })
+          else if (outcome.action === 'restore') {
+            deferredDownloadFinished.delete(tab.id)
+            patch(tab.id, {
+              url: outcome.url,
+              title: outcome.title,
+              faviconUrl: outcome.faviconUrl,
+              loading: false,
+              userNavigationPending: false,
+              pendingDownloadId: undefined,
+            })
+          } else if (tab.userNavigationPending) patch(tab.id, { userNavigationPending: false })
+        }
+        else if (event.type === 'agent-capture-surface') patch(tab.id, { captureSurface: event.size ?? undefined })
         else if (event.type === 'shortcut') { if (['focus-address', 'find', 'find-next', 'find-previous', 'escape', 'back', 'forward', 'reload-ignoring-cache', 'stop'].includes(event.action)) ui.get(tab.id)?.(event.action); else shortcut?.(event.action as TabShortcut | 'reload', tab.id) }
         else if (event.type === 'page-unresponsive') { patch(tab.id, { failure: { code: 'renderer', description: 'renderer_unresponsive' } }); removeGuest(tab.id) }
         else if (event.type === 'open-url') openTab(tab.sessionId, tab.turnId, event.url, event.activate, { openerId: tab.id, openedBy: tab.openedBy, userSiteOrigin: tab.openedBy === 'agent' ? undefined : siteOriginOf(event.url) ?? undefined })
-        else if (event.type === 'agent-pointer' && tab.turnId) { pointView(tab, event.x, event.y, event.phase === 'click'); const cursor = guests.get(tab.id)?.cursor; if (cursor) { cursor.style.transform = `translate(${event.x}px,${event.y}px)`; cursor.classList.remove('is-idle'); cursor.classList.add('is-active'); if (event.phase === 'click') { cursor.classList.remove('is-click'); void cursor.offsetWidth; cursor.classList.add('is-click') }; const guest = guests.get(tab.id)!; clearTimeout(guest.idleTimer); guest.idleTimer = setTimeout(() => { if (store.getState().tabs.get(tab.id)?.turnId && cursor.classList.contains('is-active')) cursor.classList.replace('is-active', 'is-idle') }, AGENT_CURSOR_STYLE.idleAfterMs) } }
+        else if (event.type === 'agent-pointer' && tab.turnId) { pointView(tab, event.x, event.y, event.phase === 'click'); const cursor = guest.cursor; cursor.style.transform = `translate(${event.x}px,${event.y}px)`; cursor.classList.remove('is-idle'); cursor.classList.add('is-active'); if (event.phase === 'click') { cursor.classList.remove('is-click'); void cursor.offsetWidth; cursor.classList.add('is-click') }; clearTimeout(guest.idleTimer); guest.idleTimer = setTimeout(() => { if (store.getState().tabs.get(tab.id)?.turnId && cursor.classList.contains('is-active')) cursor.classList.replace('is-active', 'is-idle') }, AGENT_CURSOR_STYLE.idleAfterMs) }
       }))
       void (async () => {
         const labels = await services.guest.setContextMenuLabels(browserContextMenuLabels(host.t))
@@ -1582,7 +1681,7 @@ export function createBrowser(services: BrowserServices, host: {
       for (const pending of pendingVisible.values()) clearTimeout(pending.timer); pendingVisible.clear()
       for (const tab of store.getState().tabs.values()) removeGuest(tab.id)
       for (const item of recovery.values()) clearTimeout(item.timer); recovery.clear();
-      waiters.clear(); executions.clear(); hosts.clear(); ui.clear(); modalTabs.clear(); pendingCreates.clear(); anchor = layer = null; partition = undefined
+      waiters.clear(); executions.clear(); hosts.clear(); ui.clear(); modalTabs.clear(); deferredDownloadFinished.clear(); pendingCreates.clear(); anchor = layer = null; partition = undefined
       store.setState({ ready: false, tabs: new Map(), active: new Map(), panels: new Set() })
     },
   }

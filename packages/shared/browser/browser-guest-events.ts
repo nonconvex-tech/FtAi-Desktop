@@ -1,4 +1,5 @@
-import { isAllowedBrowserUrl } from "./browser-navigation";
+import { BROWSER_BLANK_URL, isAllowedBrowserTabUrl, isAllowedBrowserUrl } from "./browser-navigation";
+import { isBrowserTabId } from "./browser-schema";
 import type { TabShortcut } from "../tab-shortcuts";
 
 export interface BrowserContextMenuLabels {
@@ -70,6 +71,20 @@ export type BrowserGuestEvent =
       type: "agent-capture-surface";
       guestWebContentsId: number;
       size: { width: number; height: number } | null;
+    }
+  | {
+      /**
+       * Guest 的某次导航触发了下载（或快照恢复自动触发的无手势下载被主进程拦截）。
+       * 主进程同步回报触发下载的起始地址（含重定向链首项）、Guest 当前真实已提交页面与活跃下载 ID；
+       * 带上 `tabId` 是因为首次导航直接转为下载时 `dom-ready` 不会触发，渲染进程可能尚未拿到 `webContentsId`。
+       */
+      type: "download-navigation";
+      guestWebContentsId: number;
+      tabId: string | null;
+      downloadUrl: string | null;
+      committedUrl: string | null;
+      committedTitle: string | null;
+      activeDownloadId: string | null;
     };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -142,6 +157,46 @@ export function parseBrowserGuestEvent(value: unknown): BrowserGuestEvent | null
       type: value.type,
       guestWebContentsId: value.guestWebContentsId,
       size: { width: size.width, height: size.height },
+    };
+  }
+  if (value.type === "download-navigation") {
+    const tabId = value.tabId;
+    if (tabId !== null && !isBrowserTabId(tabId)) return null;
+    const downloadUrl = value.downloadUrl;
+    if (
+      downloadUrl !== null
+      && (typeof downloadUrl !== "string"
+        || downloadUrl.length > 8192
+        || downloadUrl === BROWSER_BLANK_URL
+        || !isAllowedBrowserTabUrl(downloadUrl))
+    ) return null;
+    const committedUrl = value.committedUrl;
+    if (
+      committedUrl !== null
+      && (typeof committedUrl !== "string"
+        || committedUrl === BROWSER_BLANK_URL
+        || !isAllowedBrowserTabUrl(committedUrl))
+    ) return null;
+    const committedTitle = value.committedTitle;
+    if (
+      committedTitle !== null
+      && (typeof committedTitle !== "string" || committedTitle.length > 4096)
+    ) return null;
+    if (committedUrl === null && committedTitle !== null) return null;
+    const activeDownloadId = value.activeDownloadId;
+    if (
+      activeDownloadId !== null
+      && (typeof activeDownloadId !== "string"
+        || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(activeDownloadId))
+    ) return null;
+    return {
+      type: value.type,
+      guestWebContentsId: value.guestWebContentsId,
+      tabId,
+      downloadUrl,
+      committedUrl,
+      committedTitle,
+      activeDownloadId,
     };
   }
   return null;

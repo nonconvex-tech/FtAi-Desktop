@@ -90,6 +90,11 @@ function isTerminalStatus(status: BrowserDownloadStatus): boolean {
   return status === "completed" || status === "cancelled" || status === "failed";
 }
 
+/** 仅正在等待保存路径或实际传输中的下载占用并发槽位，中断或暂停状态不永久死占名额。 */
+function isRunningStatus(status: BrowserDownloadStatus): boolean {
+  return status === "awaiting_destination" || status === "downloading";
+}
+
 /**
  * Browser 下载完全由主进程持有 DownloadItem 和落盘路径。
  * Renderer 只接收无路径快照并按随机 ID 发动作，避免网页来源或 Renderer 获得任意文件系统能力。
@@ -106,19 +111,21 @@ export class BrowserDownloadManager {
   }
 
   registerHost(host: WebContents): void {
+    if (this.knownHostIds.has(host.id)) return;
     this.knownHostIds.add(host.id);
+    // 宿主窗口关闭时统一取消其未结束的活跃下载，避免主进程在无界面承载下静默继续落盘。
+    host.once("destroyed", () => {
+      this.unregisterHost(host.id);
+    });
   }
 
-  registerGuest(host: WebContents, guestWebContentsId: number): void {
-    this.registerHost(host);
-    this.hostByGuestId.set(guestWebContentsId, host);
-  }
-
-  unregisterGuest(guestWebContentsId: number): void {
-    this.hostByGuestId.delete(guestWebContentsId);
-    // 标签关闭或 Guest 崩溃后不允许留下无 UI 所有者的后台下载。
+  unregisterHost(hostId: number): void {
+    this.knownHostIds.delete(hostId);
+    for (const [guestId, host] of this.hostByGuestId) {
+      if (host.id === hostId) this.hostByGuestId.delete(guestId);
+    }
     for (const download of this.downloads.values()) {
-      if (download.guestWebContentsId !== guestWebContentsId || isTerminalStatus(download.status)) {
+      if (download.host?.id !== hostId || isTerminalStatus(download.status)) {
         continue;
       }
       try {
@@ -137,17 +144,29 @@ export class BrowserDownloadManager {
     }
   }
 
-  handleWillDownload(event: Event, item: DownloadItem, guest: WebContents): void {
+  registerGuest(host: WebContents, guestWebContentsId: number): void {
+    this.registerHost(host);
+    this.hostByGuestId.set(guestWebContentsId, host);
+  }
+
+  unregisterGuest(guestWebContentsId: number): void {
+    // 下载归属宿主窗口的全局下载管理器而非单个标签：自动关闭纯下载空标签或用户关闭来源标签时，
+    // 进行中的下载继续完成，只在宿主窗口销毁时由 unregisterHost 统一取消。
+    this.hostByGuestId.delete(guestWebContentsId);
+  }
+
+  /** 返回成功进入下载态的 downloadId；被拦截、取消或失败时返回 null。 */
+  handleWillDownload(event: Event, item: DownloadItem, guest: WebContents): string | null {
     this.ensureHistoryLoaded();
     const host = this.hostByGuestId.get(guest.id);
     if (!host || host.isDestroyed()) {
       event.preventDefault();
       console.warn("[BrowserDownload] 已阻止无宿主下载", { guestId: guest.id });
-      return;
+      return null;
     }
 
     const active = [...this.downloads.values()].filter((download) => (
-      download.host?.id === host.id && download.item !== null && !isTerminalStatus(download.status)
+      download.host?.id === host.id && download.item !== null && isRunningStatus(download.status)
     ));
     if (active.length >= MAX_ACTIVE_DOWNLOADS) {
       event.preventDefault();
@@ -155,7 +174,7 @@ export class BrowserDownloadManager {
         guestId: guest.id,
         activeCount: active.length,
       });
-      return;
+      return null;
     }
 
     const filename = safeFilename(item);
@@ -209,7 +228,7 @@ export class BrowserDownloadManager {
         this.sendSnapshot(download);
         this.pruneTerminalDownloads();
         this.persistHistory();
-        return;
+        return null;
       }
       item.setSavePath(selectedPath);
       download.savePath = selectedPath;
@@ -230,7 +249,7 @@ export class BrowserDownloadManager {
       this.sendSnapshot(download);
       this.pruneTerminalDownloads();
       this.persistHistory();
-      return;
+      return null;
     }
 
     item.on("updated", (_updatedEvent, state) => {
@@ -282,6 +301,7 @@ export class BrowserDownloadManager {
     });
     this.sendSnapshot(download);
     this.persistHistory();
+    return download.downloadId;
   }
 
   async handleAction(sender: WebContents, value: unknown): Promise<boolean> {

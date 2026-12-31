@@ -50,6 +50,108 @@ describe("Browser Guest event parser", () => {
     expect(parseBrowserGuestEvent({ type: "page-unresponsive" })).toBeNull();
   });
 
+  it("下载导航事件校验 tabId、downloadUrl、activeDownloadId 与已提交页面地址", () => {
+    const validDownloadId = "3f0d2f3a-2e58-4b87-9f0e-0eac930b4a60";
+    expect(parseBrowserGuestEvent({
+      type: "download-navigation",
+      guestWebContentsId: 7,
+      tabId: "browser:abc123",
+      downloadUrl: "https://example.com/report.csv",
+      committedUrl: null,
+      committedTitle: null,
+      activeDownloadId: validDownloadId,
+    })).toEqual({
+      type: "download-navigation",
+      guestWebContentsId: 7,
+      tabId: "browser:abc123",
+      downloadUrl: "https://example.com/report.csv",
+      committedUrl: null,
+      committedTitle: null,
+      activeDownloadId: validDownloadId,
+    });
+    expect(parseBrowserGuestEvent({
+      type: "download-navigation",
+      guestWebContentsId: 7,
+      tabId: null,
+      downloadUrl: null,
+      committedUrl: "https://example.com/reports/",
+      committedTitle: "Reports",
+      activeDownloadId: null,
+    })).toEqual({
+      type: "download-navigation",
+      guestWebContentsId: 7,
+      tabId: null,
+      downloadUrl: null,
+      committedUrl: "https://example.com/reports/",
+      committedTitle: "Reports",
+      activeDownloadId: null,
+    });
+    expect(parseBrowserGuestEvent({
+      type: "download-navigation",
+      guestWebContentsId: 7,
+      tabId: "browser:abc123",
+      downloadUrl: "file:///tmp/report.csv",
+      committedUrl: "file:///tmp/report.html",
+      committedTitle: "Report",
+      activeDownloadId: null,
+    })).toMatchObject({ committedUrl: "file:///tmp/report.html", downloadUrl: "file:///tmp/report.csv" });
+
+    expect(parseBrowserGuestEvent({
+      type: "download-navigation",
+      guestWebContentsId: 7,
+      tabId: "invalid-tab",
+      downloadUrl: null,
+      committedUrl: null,
+      committedTitle: null,
+      activeDownloadId: null,
+    })).toBeNull();
+    expect(parseBrowserGuestEvent({
+      type: "download-navigation",
+      guestWebContentsId: 7,
+      tabId: "browser:abc123",
+      downloadUrl: "javascript:alert(1)",
+      committedUrl: null,
+      committedTitle: null,
+      activeDownloadId: null,
+    })).toBeNull();
+    expect(parseBrowserGuestEvent({
+      type: "download-navigation",
+      guestWebContentsId: 7,
+      tabId: "browser:abc123",
+      downloadUrl: null,
+      committedUrl: "about:blank",
+      committedTitle: "",
+      activeDownloadId: null,
+    })).toBeNull();
+    expect(parseBrowserGuestEvent({
+      type: "download-navigation",
+      guestWebContentsId: 7,
+      tabId: "browser:abc123",
+      downloadUrl: null,
+      committedUrl: "javascript:alert(1)",
+      committedTitle: "",
+      activeDownloadId: null,
+    })).toBeNull();
+    expect(parseBrowserGuestEvent({
+      type: "download-navigation",
+      guestWebContentsId: 7,
+      tabId: "browser:abc123",
+      downloadUrl: null,
+      committedUrl: null,
+      committedTitle: "orphan title",
+      activeDownloadId: null,
+    })).toBeNull();
+    expect(parseBrowserGuestEvent({
+      type: "download-navigation",
+      guestWebContentsId: 7,
+      tabId: "browser:abc123",
+      downloadUrl: null,
+      committedUrl: null,
+      committedTitle: null,
+      activeDownloadId: "not-a-uuid",
+    })).toBeNull();
+  });
+
   it("右键菜单文案必须完整、非空且有长度上限", () => {
     const valid = {
       back: "后退",

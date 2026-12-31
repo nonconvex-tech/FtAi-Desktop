@@ -879,6 +879,9 @@ export class BrowserAgentController {
       }
     }
 
+    // Agent 主动导航不带用户手势：重启后恢复的标签不先解除拦截，它要的下载会被静默挡掉，而这里照样报成功
+    this.guests.liftRestoredDownloadBlock(guest.id);
+
     // 状态码只在 did-navigate 上有，得在发起导航前挂好监听
     let httpStatus: number | undefined;
     const onNavigate = (_event: unknown, _url: string, code: number) => {

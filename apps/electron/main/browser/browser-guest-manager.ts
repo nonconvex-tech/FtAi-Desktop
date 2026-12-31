@@ -6,6 +6,8 @@ import {
   session,
   shell,
   webContents,
+  type DownloadItem,
+  type Event,
   type MenuItemConstructorOptions,
   type WebContents,
   type WebPreferences,
@@ -22,8 +24,10 @@ import {
 } from "./browser-navigation-history.js";
 import {
   BROWSER_BLANK_URL,
+  BROWSER_GUEST_RESTORED_PREF_KEY,
   BROWSER_GUEST_TAB_ID_PREF_KEY,
   extractSearchQuery,
+  isAllowedBrowserTabUrl,
 } from "@shared/browser/browser-navigation";
 import { matchTabShortcut } from "@shared/tab-shortcuts";
 import {
@@ -91,6 +95,66 @@ export function parseGuestTabIdFromWebPreferences(raw: unknown): string | null {
   return null;
 }
 
+/**
+ * 从 webview 的 `webpreferences` 原始串里读取“是否来自快照恢复”标记。
+ * 该标记只用于收紧行为（用户或 Agent 主动操作前拦截自动下载），缺省或非法值一律按 false 处理。
+ */
+export function parseGuestRestoredFromWebPreferences(raw: unknown): boolean {
+  if (typeof raw !== "string" || !raw) return false;
+  for (const pair of raw.split(",")) {
+    const separator = pair.indexOf("=");
+    if (separator === -1) continue;
+    if (pair.slice(0, separator).trim() !== BROWSER_GUEST_RESTORED_PREF_KEY) continue;
+    return pair.slice(separator + 1).trim() === "1";
+  }
+  return false;
+}
+
+/** 读取 Guest 当前真实已提交的导航条目；尚未提交过页面或仍停在空白页时返回 null。 */
+function getCommittedNavigationEntry(
+  guest: WebContents,
+): { url: string; title: string } | null {
+  try {
+    const history = guest.navigationHistory;
+    const activeIndex = history.getActiveIndex();
+    const entry = activeIndex >= 0 ? history.getEntryAtIndex(activeIndex) : null;
+    if (!entry || entry.url === BROWSER_BLANK_URL || !isAllowedBrowserTabUrl(entry.url)) {
+      return null;
+    }
+    return {
+      url: entry.url,
+      title: typeof entry.title === "string" ? entry.title.slice(0, 4096) : "",
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 读取触发本次下载的起始地址：优先取重定向链首项 `getURLChain()[0]`，与渲染进程打开/输入的
+ * 原始 URL 对齐；非 http(s)/file 协议（如 blob:/data:）返回 null。
+ */
+function getDownloadOriginatingUrl(item: DownloadItem): string | null {
+  try {
+    const chain = item.getURLChain();
+    const candidate = (Array.isArray(chain) && chain.length > 0 ? chain[0] : "") || item.getURL();
+    if (!candidate || candidate.length > 8192 || candidate === BROWSER_BLANK_URL) return null;
+    if (!isAllowedBrowserTabUrl(candidate)) return null;
+    return new URL(candidate).href;
+  } catch {
+    return null;
+  }
+}
+
+/** 只有真实的点击、按键或触控交互才视为用户已主动操作过该恢复标签（排除纯鼠标移动/滚轮）。 */
+function isUserActivationInputType(type: string): boolean {
+  return type === "mouseDown"
+    || type === "keyDown"
+    || type === "rawKeyDown"
+    || type === "gestureTap"
+    || type === "touchStart";
+}
+
 function cleanElectronUserAgent(userAgent: string): string {
   return userAgent
     .replace(/\sElectron\/[^\s]+/g, "")
@@ -135,12 +199,16 @@ export class BrowserGuestManager {
   private visitHistory: BrowserVisitHistoryData | null = null;
   private readonly configuredPartitions = new Set<string>();
   private readonly attachedGuestIds = new Set<number>();
+  private readonly tabIdByGuestId = new Map<number, string>();
+  private readonly hostByGuestId = new Map<number, WebContents>();
+  /** 启动快照恢复的 Guest 在用户交互或 Agent 主动导航前持续留在集合里，用于拦截无手势自动下载。 */
+  private readonly restoringGuestIds = new Set<number>();
   private contextMenuLabels: BrowserContextMenuLabels | null = null;
   private dialogLabels: BrowserDialogLabels | null = null;
   /** 懒加载并常驻内存；每次操作都重新读盘没有必要，写入仍是全量覆盖（与下载历史一致）。 */
   private navigationHistoryByTab: Record<string, BrowserNavigationHistoryRecord> | null = null;
-  /** `will-attach-webview` 解析出的标签 id，交给紧随其后的 `did-attach-webview` 取用。 */
-  private pendingGuestTabId: string | null = null;
+  /** `will-attach-webview` 解析出的标签元数据，交给紧随其后的 `did-attach-webview` 取用。 */
+  private pendingGuestAttach: { tabId: string | null; restored: boolean } | null = null;
 
   constructor(
     foundationManager: BrowserFoundationManager,
@@ -554,9 +622,12 @@ export class BrowserGuestManager {
         return;
       }
 
-      // params 是固定白名单，自定义属性传不进来，只能借 webpreferences 捎带标签 id。
+      // params 是固定白名单，自定义属性传不进来，只能借 webpreferences 捎带标签 id 与恢复标记。
       // will 与 did 对同一个 webview 严格配对、并发创建也不交错，所以暂存到紧随其后的 did 取用即可。
-      this.pendingGuestTabId = parseGuestTabIdFromWebPreferences(params.webpreferences);
+      this.pendingGuestAttach = {
+        tabId: parseGuestTabIdFromWebPreferences(params.webpreferences),
+        restored: parseGuestRestoredFromWebPreferences(params.webpreferences),
+      };
 
       delete params.preload;
       delete (webPreferences as WebPreferences & { preloadURL?: string }).preloadURL;
@@ -577,9 +648,12 @@ export class BrowserGuestManager {
     });
 
     host.on("did-attach-webview", (_event, guest) => {
-      // 用过即弃：下一个 Guest 若没带上自己的 id，绝不能顺走这一个的历史
-      const tabId = this.pendingGuestTabId;
-      this.pendingGuestTabId = null;
+      // 用过即弃：下一个 Guest 若没带上自己的元数据，绝不能顺走这一个的历史或恢复标记
+      const attach = this.pendingGuestAttach;
+      this.pendingGuestAttach = null;
+      const tabId = attach?.tabId ?? null;
+      if (tabId) this.tabIdByGuestId.set(guest.id, tabId);
+      if (attach?.restored) this.restoringGuestIds.add(guest.id);
       this.attachGuestPolicies(host, guest);
       if (tabId) void this.restoreNavigationHistoryOnAttach(tabId, guest);
     });
@@ -615,7 +689,7 @@ export class BrowserGuestManager {
       callback({ video: undefined, audio: undefined });
     });
     browserSession.on("will-download", (event, item, webContents) => {
-      this.downloadManager.handleWillDownload(event, item, webContents);
+      this.handleWillDownload(event, item, webContents);
     });
     // webRequest 每个事件在一个 session 上只保留最后注册的监听；以后要再改这个 session 的响应头，合并进这里
     browserSession.webRequest.onHeadersReceived((details, callback) => {
@@ -637,9 +711,77 @@ export class BrowserGuestManager {
     console.info("[BrowserGuest] 已安装隔离 Session 策略", { partition });
   }
 
+  /**
+   * 解除该 Guest 的快照恢复下载拦截：用户经地址栏、工具栏导航（渲染进程经 IPC 告知）或 Agent 主动导航时调用。
+   * 这些导航由程序发起，下载不带用户手势，不解除就会被当成恢复时的自动下载挡掉。
+   */
+  liftRestoredDownloadBlock(webContentsId: unknown): boolean {
+    const guest = this.resolveManagedGuest(webContentsId);
+    if (!guest) return false;
+    this.restoringGuestIds.delete(guest.id);
+    return true;
+  }
+
+  private handleWillDownload(event: Event, item: DownloadItem, guest: WebContents): void {
+    const host = this.hostByGuestId.get(guest.id);
+    const tabId = this.tabIdByGuestId.get(guest.id) ?? null;
+    const downloadUrl = getDownloadOriginatingUrl(item);
+
+    // 快照恢复的标签在用户真实操作前，既可能直接指向下载链接，也可能是加载完后靠 JS /
+    // meta refresh 自动触发下载的页面；只要不是用户手势触发，就统一拦截且保留标记，直到用户交互或 Agent 主动导航。
+    if (this.restoringGuestIds.has(guest.id)) {
+      const hasUserGesture = (() => {
+        try {
+          return item.hasUserGesture();
+        } catch {
+          return false;
+        }
+      })();
+      if (hasUserGesture) {
+        this.restoringGuestIds.delete(guest.id);
+      } else {
+        event.preventDefault();
+        console.info("[BrowserGuest] 已拦截快照恢复触发的无手势下载", {
+          guestId: guest.id,
+          tabId,
+        });
+        if (host && !host.isDestroyed() && !guest.isDestroyed()) {
+          this.sendDownloadNavigation(host, guest, tabId, downloadUrl, null);
+        }
+        return;
+      }
+    }
+
+    const activeDownloadId = this.downloadManager.handleWillDownload(event, item, guest);
+    if (host && !host.isDestroyed() && !guest.isDestroyed()) {
+      this.sendDownloadNavigation(host, guest, tabId, downloadUrl, activeDownloadId);
+    }
+  }
+
+  private sendDownloadNavigation(
+    host: WebContents,
+    guest: WebContents,
+    tabId: string | null,
+    downloadUrl: string | null,
+    activeDownloadId: string | null,
+  ): void {
+    const committed = getCommittedNavigationEntry(guest);
+    const payload: BrowserGuestEvent = {
+      type: "download-navigation",
+      guestWebContentsId: guest.id,
+      tabId,
+      downloadUrl,
+      committedUrl: committed?.url ?? null,
+      committedTitle: committed?.title ?? null,
+      activeDownloadId,
+    };
+    emit(host, browserGuestIpc.guestEvent, payload);
+  }
+
   private attachGuestPolicies(host: WebContents, guest: WebContents): void {
     if (this.attachedGuestIds.has(guest.id)) return;
     this.attachedGuestIds.add(guest.id);
+    this.hostByGuestId.set(guest.id, host);
     this.downloadManager.registerGuest(host, guest.id);
 
     guest.setWindowOpenHandler((details) => {
@@ -801,6 +943,11 @@ export class BrowserGuestManager {
     guest.on("will-navigate", guardNavigation);
     guest.on("will-redirect", guardNavigation);
     guest.on("did-navigate", () => this.dropBlankRootEntry(guest));
+    guest.on("input-event", (_event, inputEvent) => {
+      if (isUserActivationInputType(inputEvent.type)) {
+        this.restoringGuestIds.delete(guest.id);
+      }
+    });
 
     /**
      * 网页用 beforeunload 拦截离开时，由宿主弹确认框。
@@ -867,6 +1014,9 @@ export class BrowserGuestManager {
     guest.once("destroyed", () => {
       this.downloadManager.unregisterGuest(guest.id);
       this.attachedGuestIds.delete(guest.id);
+      this.tabIdByGuestId.delete(guest.id);
+      this.hostByGuestId.delete(guest.id);
+      this.restoringGuestIds.delete(guest.id);
       console.info("[BrowserGuest] Guest 已销毁", { guestId: guest.id });
     });
     console.info("[BrowserGuest] Guest 已附加安全策略", { guestId: guest.id });

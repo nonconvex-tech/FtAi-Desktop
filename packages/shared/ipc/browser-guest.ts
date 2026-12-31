@@ -52,6 +52,8 @@ export const browserGuestIpc = {
   // 恢复不走 IPC：只有主进程的 did-attach-webview 那一刻 Guest 还没提交任何导航，
   // 等渲染进程拿到 webContentsId 再回调过来，restore 早已被 Chromium 拒绝。
   navigationClear: defineInvoke<{ tabId: string }>("ftai_browser_navigation_clear"),
+  /** 用户在地址栏主动导航、刷新或后退/前进时解除对应 Guest 的快照恢复下载拦截标记。 */
+  markUserActivated: defineInvoke<{ webContentsId: number }, boolean>("ftai_browser_guest_mark_user_activated"),
   /**
    * 画中画取流：被控 Guest 的画面源 id（Electron 的 `webContents.getMediaSourceId(宿主 webContents)`），
    * 渲染进程拿它调 `getUserMedia`。只认受管 Guest、只收主窗口主框架发来的请求，校验不过返回空字符串。

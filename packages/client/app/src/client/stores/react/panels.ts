@@ -388,19 +388,35 @@ export function createPanels(
         state.panels === before.panels
       )
         return
+      const activeBefore = new Map<string, string | null>()
+      for (const [key, scope] of store.getState().scopes) activeBefore.set(key, scope.sideActive)
       sync()
       for (const [ownerId, id] of state.active) {
+        const previousActive = before.active.get(ownerId)
+        // 原当前浏览器标签从 runtime 侧被关掉（如纯下载空标签自动关闭、网页自闭或轮末清理）时，
+        // 不能当作「用户要看接替标签」而弹开已收起的右栏或抢占非网页标签（如审阅/文件）；
+        // 仅当被关标签正是右栏当前标签且 runtime 回退到其来源标签 openerId 时，静默跟到该标签。
+        if (previousActive && !state.tabs.has(previousActive)) {
+          const closed = before.tabs.get(previousActive)
+          if (
+            closed?.openerId &&
+            closed.openerId === id &&
+            activeBefore.get(scopeFor(ownerId)) === previousActive
+          )
+            followResource(id)
+          continue
+        }
         // agent 新开的页（这次更新才出现、带着本轮的 turnId，含 agent 标签里弹出的新页）只跟上当前标签。
         // 用户自己开的标签、点画中画画面选中已有标签，仍按原样展开并聚焦。
         const agentOpened = !before.tabs.has(id) && !!state.tabs.get(id)?.turnId
         if (
           state.panels.has(ownerId) &&
-          (before.active.get(ownerId) !== id || !before.panels.has(ownerId))
+          (previousActive !== id || !before.panels.has(ownerId))
         )
           agentOpened ? followResource(id) : revealResource(id)
         // 面板收着时，当前标签的任何变化都只跟上、不展开：不分 agent 新开的页还是用户的操作（例如关掉当前标签后切到剩下的那个）。
         // 有意比上面的注释宽：右栏记住当前标签，下次展开时显示的就是它。
-        else if (!state.panels.has(ownerId) && before.active.get(ownerId) !== id) followResource(id)
+        else if (!state.panels.has(ownerId) && previousActive !== id) followResource(id)
       }
     })
   )
