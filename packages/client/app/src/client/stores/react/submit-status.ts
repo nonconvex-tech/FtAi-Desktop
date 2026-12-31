@@ -1,9 +1,8 @@
 import type { StoreApi } from 'zustand/vanilla'
-import { resolveModelSelection } from '@/lib/model-selection'
 import type { createChat } from './chat'
 import type { createComposer } from './composer'
 import type { createSendGate } from './send-gate'
-import { modelsOn, type ReactWorkspace } from './workspace'
+import { modelsOn, sessionSelectionOf, type ReactWorkspace } from './workspace'
 
 /** 会话此刻不能开始新一轮的原因；同时有几个时，按这里的先后只说第一个。 */
 export type SendBlocker = 'offline' | 'worktreeRecovery' | 'worktreeRestore' | 'worktreeFailed' | 'worktreeSetup' | 'unavailable'
@@ -69,13 +68,8 @@ export function createSubmitStatus(workspace: ReactWorkspace, chat: ReturnType<t
   function hasSelectedModel(id: string, explicit = true) {
     const state = workspace.store.getState(), session = workspace.getSession(id)
     if (!session) return false
-    const scope = modelsOn(state, session.device, id)
-    const selection = resolveModelSelection(
-      scope.models.providers,
-      { providerName: session.selectedProviderName, model: session.selectedModel },
-      scope.selection,
-    )
-    return !!selection.model && (explicit || !scope.models.providers.find(provider => provider.name === selection.providerName)?.subscription)
+    const selection = sessionSelectionOf(state, id)
+    return !!selection.model && (explicit || !modelsOn(state, session.device, id).models.providers.find(provider => provider.name === selection.providerName)?.subscription)
   }
   /** 会话能不能开始新一轮变了；不含草稿，打字不触发。 */
   function onAvailabilityChange(listener: () => void) {

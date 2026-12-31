@@ -315,6 +315,29 @@ fn routed_target(events: &[Event]) -> Option<(String, String)> {
     Some((provider.to_owned(), model.to_owned()))
 }
 
+/// 会话现在选着的模型。
+fn selected_target(events: &[Event]) -> Option<(String, String)> {
+    let selection = crate::turn::proposed_selection(events);
+    let field = |key: &str| {
+        selection[key]
+            .as_str()
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
+    field("provider").zip(field("model"))
+}
+
+/// 压缩用的模型：平时是日志里最后一次请求的那个，接着用它的前缀缓存。它已经不可用（切换登录主体撤下了路由、模型下线）时
+/// 用会话现在选着的：换了模型、还没发过请求就压缩时，最后一次请求记着的仍是旧的。会话选着的也不可用就照样报不可用，不另找
+/// 路由，免得替用户换计费来源。日志里还没有请求时为 None。
+fn compaction_target(engine: &Engine, events: &[Event]) -> Option<(String, String)> {
+    let (provider, model) = routed_target(events)?;
+    if engine.routes.resolve(&provider, &model).is_some() {
+        return Some((provider, model));
+    }
+    selected_target(events).or(Some((provider, model)))
+}
+
 /// 一个事件让未答的工具调用数变化多少：回复里每个工具调用加一，每个结果减一。
 fn tool_delta(event: &Event) -> i64 {
     match event.kind.as_str() {
@@ -817,15 +840,8 @@ async fn summarize(
     let nodes = summary_nodes(&events, &prepared.measurement, &prepared.shadowed);
     // 手动或同一轮的摘要沿用用户授权。上一次请求头可能来自早先使用的其他计费来源。
     let (provider, model) = subscription.map(|route| (route.provider.clone(), route.model.id.clone()))
-        .or_else(|| routed_target(&events)).or_else(|| {
-            let selection = events
-                .iter()
-                .rev()
-                .find(|event| event.kind == "model/selection")?;
-            let provider = selection.data["provider"].as_str()?;
-            let model = selection.data["model"].as_str()?;
-            Some((provider.to_owned(), model.to_owned()))
-        })
+        .or_else(|| compaction_target(engine, &events))
+        .or_else(|| selected_target(&events))
         .ok_or_else(|| {
             Failure::Other("no provider/model available for summarization: set both BasicCompactionConfig summarization fields, route one request, or set both AgentOptions fields".into())
         })?;
@@ -1370,7 +1386,7 @@ pub(crate) async fn compact_if_needed(
     let events = snapshot();
     let Some((provider, model)) = subscription
         .map(|route| (route.provider.clone(), route.model.id.clone()))
-        .or_else(|| routed_target(&events))
+        .or_else(|| compaction_target(engine, &events))
     else {
         return Ok(None);
     };

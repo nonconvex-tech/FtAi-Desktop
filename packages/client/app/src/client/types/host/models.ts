@@ -11,12 +11,14 @@ export type ModelCatalog = {
 providers: Array<CatalogProvider>, 
 /**
  * 新会话的默认模型：存着的原样给出（同 0.12）；没有存过时用路由给的默认模型（FTAI 的两条路由由服务端配置下发），
- * 都没有时为 None。它不在目录里或为 None 时，由界面与插件临时回落到第一个可用的模型。
+ * 都没有时为 None。存着的不在目录里时（切换了登录主体、模型下线）不在这里改：界面对账号托管路由改用
+ * `route_default_selection`，对其余来源留空、请用户重选；命令行与远程控制各自回落到可用的模型。
  */
 defaultSelection: ModelSelection | null, 
 /**
  * 路由给的默认模型（FTAI 的两条路由由服务端配置下发），不看本机存着的上一次的选择；没有路由给时不下发。
- * 界面据此把用户从不推荐的模型引到账号配置的默认模型上，不能用 `default_selection`：那是用户自己上次用的。
+ * 界面据此把用户从不推荐的模型引到账号配置的默认模型上，也在切换登录主体使原来的账号托管模型失效后改用它；不能用
+ * `default_selection`：那是用户自己上次用的。
  */
 routeDefaultSelection?: ModelSelection, 
 /**

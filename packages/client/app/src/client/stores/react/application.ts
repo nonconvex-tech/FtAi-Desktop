@@ -1,6 +1,6 @@
 import { onRemoteDevice, remoteSupportsAttachments } from '@/lib/session-location'
 import { sessionRunning, sideChatsBySource } from '@/lib/sidebar-sessions'
-import { getManagedModelExtension } from '@/lib/managed-provider-registry'
+import { getManagedModelExtension, subscribeManagedModelExtension } from '@/lib/managed-provider-registry'
 import { subscribeSubscriptionProviders } from '@/lib/subscription-providers'
 import { createAccountFlow, type AccountFlowServices } from './account-flow'
 import { createActivity } from './activity'
@@ -639,6 +639,8 @@ export function createApplication(services: ApplicationServices) {
       const models = identity.getState().models
       if (models && !lifetime.disposed) workspace.applyModels(models)
     }))
+    // 托管路由由扩展声明，扩展可能晚于第一份目录注册：不重算的话，上一个主体留下的选择会一直当成第三方提供方留空
+    lifetime.add(subscribeManagedModelExtension(() => workspace.refreshManagedRoutes()))
     // 远程设备的模型目录随设备到来，不等它们：本机的目录齐了就能用
     lifetime.add(services.provider.onDeviceCatalogs((device, models) => workspace.applyDeviceModels(device, models)))
     const accountReady = observe<AccountSnapshot>(handler => services.auth.onAccountChanged(handler), account => {

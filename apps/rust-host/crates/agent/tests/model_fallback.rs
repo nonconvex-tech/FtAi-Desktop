@@ -171,6 +171,47 @@ async fn call(app: &App, caller: Caller, method: &str, params: Value) -> Value {
     serde_json::from_str(&response).unwrap()
 }
 
+/// 会话记着的路由随登录主体撤下后，带着新路由的模型发送：按新模型执行并记进会话，不因旧记录失效而拒绝。
+#[tokio::test]
+async fn a_prompt_with_an_available_model_replaces_the_sessions_unavailable_one() {
+    let home = tempfile::tempdir().unwrap();
+    let host = host(home.path(), home.path()).await;
+    let (app, engine) = (&host._app, &host.engine);
+    let session = engine
+        .create_with("s", home.path().to_str(), Vec::new(), None)
+        .await
+        .unwrap();
+    engine
+        .select_model(&session, "other", "special", None)
+        .unwrap();
+    host.other.replace(Vec::new());
+    let routes = app.context().get(LLM).unwrap();
+    let _next = routes
+        .register(
+            app.context(),
+            ModelRoute {
+                provider: "next".into(),
+                display_name: "Next".into(),
+                models: vec![spec("main")],
+            },
+            Arc::new(Restricted),
+        )
+        .unwrap();
+    let prompt = json!({"sessionId":"s", "requestId":"first", "texts":["hello"], "setup":{
+        "provider":"next", "model":"main", "permissionPreset":"read-only"
+    }});
+    let response = call(app, Caller::Desktop, "session.prompt", prompt).await;
+    assert!(response.get("error").is_none(), "{response}");
+    session.when_idle().await;
+    let events = session.events_json();
+    let end = events
+        .iter()
+        .find(|event| event["type"] == "turn/end")
+        .unwrap();
+    assert_eq!(end["data"]["reason"]["error"]["provider"], "next");
+    assert!(engine.session_model_available("s").await.unwrap());
+}
+
 #[tokio::test]
 async fn only_explicit_desktop_input_can_start_a_restricted_task() {
     let home = tempfile::tempdir().unwrap();

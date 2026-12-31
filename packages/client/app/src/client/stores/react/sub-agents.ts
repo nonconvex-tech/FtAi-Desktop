@@ -149,7 +149,11 @@ export function createSubAgents(workspace: ReactWorkspace, service: SubAgentServ
     async resume(parentId: string, childIds: readonly string[], prompt?: string): Promise<SubAgentResumeOutcome[]> {
       if (!service.resume || !childIds.length) return []
       const key = childIds.length === 1 ? `agent:${childIds[0]}` : `resumeAll:${parentId}`
-      return (await runBusy(key, () => service.resume!(parentId, childIds, prompt))) ?? []
+      return (await runBusy(key, async () => {
+        // 子 Agent 恢复时跟随主对话记着的模型，它失效时先换成输入框显示的那个；换不了（如要用户重选）由宿主按原样报告
+        await workspace.commitModel(parentId)
+        return service.resume!(parentId, childIds, prompt)
+      })) ?? []
     },
     async killJob(sessionId: string, jobId: string): Promise<void> {
       if (!service.killJob) return
