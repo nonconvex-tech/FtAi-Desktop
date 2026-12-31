@@ -1,6 +1,7 @@
 //! 模型的四个数据工具与提示词段，在 0.12 的 tools.ts 与 prompt.ts 基础上补充了关键词检索 `data_search`：
 //! `data_search` 按关键词跨分类检索条目、`data_list` 浏览目录、`data_read` 读条目的文档与 schema、`data_query` 对
-//! interface 条目执行实时查询。每个工具都必填 `display_title`。给界面展开看的内容放在 meta 的 `display` 里，不占模型的上下文。
+//! interface 条目执行实时查询。每个工具的 schema 都把 `display_title` 声明为必填，引导模型给出可读的短标题；它只供界面展示，
+//! 模型漏传时照常执行（见 `validate_args`）。给界面展开看的内容放在 meta 的 `display` 里，不占模型的上下文。
 //! 失败照 0.12 是普通错误（不带错误名与错误码）。
 
 use std::path::PathBuf;
@@ -439,8 +440,14 @@ fn invalid_args(detail: &str) -> ToolResult {
 }
 
 /// 按工具声明的参数 schema 校验入参，不合规时返回 `INVALID_ARGS`。
+///
+/// 唯一的放宽是 `display_title` 可以省略：执行不用它，界面缺了它会自己兜底展示，不值得为它让一次有效调用失败
+/// （与 `browser`、`computer-use` 一致）。只放宽缺省，给了但不是字符串仍按 schema 报错。
 fn validate_args(parameters: &str, arguments: &str) -> Result<Map<String, Value>, ToolResult> {
-    let schema: Value = serde_json::from_str(parameters).expect("valid schema");
+    let mut schema: Value = serde_json::from_str(parameters).expect("valid schema");
+    if let Some(required) = schema.get_mut("required").and_then(Value::as_array_mut) {
+        required.retain(|key| key != "display_title");
+    }
     let value = ftai_agent::args::parse(arguments);
     let violations = ftai_agent::args::violations(&schema, &value);
     if !violations.is_empty() {
