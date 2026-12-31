@@ -99,7 +99,7 @@ export function BrowserContent({
   function openFind() {
     setFindOpen(true);
     queueMicrotask(() => {
-      findInput.current?.focus();
+      findInput.current?.focus({ preventScroll: true });
       findInput.current?.select();
     });
   }

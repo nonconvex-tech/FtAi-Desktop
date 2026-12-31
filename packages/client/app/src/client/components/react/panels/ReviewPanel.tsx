@@ -266,7 +266,7 @@ function ReviewView({
         if (!panelRef.current?.contains(document.activeElement)) return;
         event.preventDefault();
         setFindOpen(true);
-        requestAnimationFrame(() => findInputRef.current?.focus());
+        requestAnimationFrame(() => findInputRef.current?.focus({ preventScroll: true }));
       } else if (event.key === "Escape" && findOpen) {
         if (!panelRef.current?.contains(document.activeElement)) return;
         event.preventDefault();
@@ -704,7 +704,7 @@ function ReviewView({
                     if (!next) setFindQuery("");
                     else
                       requestAnimationFrame(() =>
-                        findInputRef.current?.focus(),
+                        findInputRef.current?.focus({ preventScroll: true }),
                       );
                     return next;
                   });

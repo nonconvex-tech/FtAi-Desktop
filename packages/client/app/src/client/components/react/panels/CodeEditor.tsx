@@ -531,7 +531,7 @@ export const CodeEditor = memo(
         }
       }
       requestAnimationFrame(() => {
-        findInputRef.current?.focus();
+        findInputRef.current?.focus({ preventScroll: true });
         findInputRef.current?.select();
       });
     }, []);
@@ -545,7 +545,7 @@ export const CodeEditor = memo(
         setGoToInput(String(lineNum));
       }
       requestAnimationFrame(() => {
-        goToInputRef.current?.focus();
+        goToInputRef.current?.focus({ preventScroll: true });
         goToInputRef.current?.select();
       });
     }, []);

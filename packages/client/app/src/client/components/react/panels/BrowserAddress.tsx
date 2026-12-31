@@ -199,7 +199,8 @@ export function BrowserAddress({
         model.query("");
       } else model.close();
     }
-    input.current?.focus();
+    // 右栏还在滑入时地址栏有一截在视口外，浏览器默认会为了露出它去滚动外层
+    input.current?.focus({ preventScroll: true });
     if (!e.selecting) input.current?.select();
   }
   function choose(item: OmniboxCandidate) {
