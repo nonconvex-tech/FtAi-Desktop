@@ -119,11 +119,9 @@ fn 侧栏单元格只有_axopen_也能点_执行的就是_axopen() {
 }
 
 #[test]
-fn 文件列表行没有_axpress_时按顺序取第一个非滚动动作() {
-    // 为什么需要这条：访达文件列表的 AXRow 真机上报的是 AXShowDefaultUI 与
-    // AXShowAlternateUI，两个都不是滚动类，也都没有 AXPress。挑哪一个决定点下去
-    // 是「打开默认界面」还是「打开备选界面」，所以规则定成「按动作列表顺序取第一个」。
-    // 这条锁的是「顺序」这个语义：两个都不是滚动类，取列表里的第一个。
+fn 列表行只报悬停界面动作时走原始点击_不拿它们当点击() {
+    // 为什么需要这条：原生列表的 AXRow 真机上只报 AXShowDefaultUI 与 AXShowAlternateUI，它们只切换悬停时的
+    // 备用界面。原来取第一个执行，系统回成功、行却没被选中，回报「已确认」，模型反复重点（企业微信选人弹窗）。
     let row = n("AXRow")
         .actions(&["AXShowDefaultUI", "AXShowAlternateUI"])
         .frame(150.0, 260.0, 600.0, 24.0)
@@ -134,13 +132,16 @@ fn 文件列表行没有_axpress_时按顺序取第一个非滚动动作() {
     let reply = call(&service, "app.click", Some(element_params(index)));
     assert!(
         reply.get("error").is_none(),
-        "没有 AXPress 但动作列表里有非滚动动作，不该报不支持：{reply}"
+        "没有能当点击的动作时要退到原始点击，不该报不支持：{reply}"
     );
-    assert_eq!(
-        row.performed_actions(),
-        ["AXShowDefaultUI"],
-        "两个都是非滚动动作，要取列表里的第一个，不是第二个、也不是随便挑"
+    assert!(
+        row.performed_actions().is_empty(),
+        "这两个动作不是点击：{:?}",
+        row.performed_actions()
     );
+    let report = report(&reply);
+    assert_eq!(report.method, ActionMethod::RawEvent);
+    assert!(!report.confirmed, "原始点击核对不了，不能报已确认");
 }
 
 #[test]

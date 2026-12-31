@@ -101,6 +101,14 @@ pub trait AxNode: Sized + Send {
         0
     }
 
+    /// 是不是附着在窗口上的模态弹窗（角色为 [`SHEET_ROLE`]）。
+    ///
+    /// 不能拿 `info` 来判：`info` 会占用「焦点元素一次遍历只认一次」的名额，先读一遍再遍历，焦点就认不出来了。
+    /// 默认不是：只有 macOS 把弹窗挂在所属窗口的 AX 树里，Windows 的模态对话框本来就是单列的窗口。
+    fn is_sheet(&self) -> bool {
+        false
+    }
+
     /// 对这个元素执行一个 AX 动作（如 `AXPress`、`AXScrollDownByPage`）。
     ///
     /// 服务层先用 `NodeInfo.actions` 判断元素有没有这个动作（没有就回 `action_unsupported`），
@@ -216,7 +224,8 @@ pub struct TextRange {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RawClick {
     pub pid: i32,
-    /// 写进未公开事件字段 51 的窗口号；字段 58（手势编号）由平台层自己填。
+    /// 写进未公开事件字段 51 的窗口号：真正收这一下的窗口，窗口上挂着弹窗时是弹窗的（见 [`event_receiver`]）。
+    /// 字段 58（手势编号）由平台层自己填。
     pub window_id: u32,
     /// 屏幕坐标，单位点。
     pub point: Point,
@@ -231,12 +240,74 @@ pub struct RawClick {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RawWheel {
     pub pid: i32,
+    /// 同 [`RawClick::window_id`]。
     pub window_id: u32,
     /// 屏幕坐标，单位点。
     pub point: Point,
     /// 列、行，正值向右、向下（与 `scroll_wheel` 同一约定）。
     pub dx: i32,
     pub dy: i32,
+}
+
+/// 附着在窗口上的模态弹窗（macOS 的 sheet，如企业微信的选人弹窗）的角色。
+///
+/// 它在 AX 树里挂在所属窗口下面，列窗口时不单列，模型看到的是「窗口里的一块」；但在窗口系统里它是
+/// 另一个窗口，有自己的窗口号。它开着时所属窗口被它锁住，写着所属窗口号的鼠标事件会被 AppKit 直接丢掉。
+pub const SHEET_ROLE: &str = "AXSheet";
+
+/// 弹窗上还能再挂弹窗，最多往里找几层。**无依据**：只防 AX 树异常成环，正常不会超过两三层。
+const MAX_SHEET_DEPTH: usize = 8;
+
+/// 窗口上此刻挂着的最里层弹窗：几层弹窗叠着时只有它收得到事件。
+pub struct AttachedSheet<N: AxNode> {
+    pub node: N,
+    /// 屏幕坐标，单位点。
+    pub frame: Rect,
+    /// 它自己的窗口号；和窗口列表对不上时为 `None`。
+    pub window_id: Option<u32>,
+}
+
+/// 沿 `window` 的直接子元素往里找最里层的弹窗与它的位置；没有弹窗，或读不到它的位置时为 `None`。
+pub fn innermost_sheet<N: AxNode>(window: &N) -> Option<(N, Rect)> {
+    let child_sheet = |parent: &N| parent.children().ok()?.into_iter().find(AxNode::is_sheet);
+    let mut sheet = child_sheet(window)?;
+    for _ in 1..MAX_SHEET_DEPTH {
+        let Some(inner) = child_sheet(&sheet) else {
+            break;
+        };
+        sheet = inner;
+    }
+    let frame = sheet.info().ok()?.frame?;
+    Some((sheet, frame))
+}
+
+/// 屏幕上一点的鼠标事件该由谁收（见 [`event_receiver`]）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EventReceiver {
+    /// 请求的窗口自己。
+    Window,
+    /// 挂在它上面的弹窗。
+    Sheet,
+    /// 要点的元素在窗口里，却被弹窗盖住：投给谁都点不到它，投给弹窗还会点到别的东西。
+    Covered,
+}
+
+/// 窗口上挂着弹窗时，落在 `point`（屏幕坐标）的鼠标事件该由谁收。
+///
+/// `sheet` 是弹窗的位置，没有弹窗为 `None`；`in_sheet` 是要点的元素在不在弹窗里，按坐标点、没有元素时为 `None`，
+/// 只看位置。落点在弹窗外时仍归请求的窗口。
+pub fn event_receiver(sheet: Option<&Rect>, point: Point, in_sheet: Option<bool>) -> EventReceiver {
+    let over_sheet = sheet.is_some_and(|sheet| {
+        point.x >= sheet.x
+            && point.y >= sheet.y
+            && point.x <= sheet.x + sheet.width
+            && point.y <= sheet.y + sheet.height
+    });
+    match (over_sheet, in_sheet) {
+        (false, _) => EventReceiver::Window,
+        (true, Some(false)) => EventReceiver::Covered,
+        (true, _) => EventReceiver::Sheet,
+    }
 }
 
 /// 两个 frame 有没有交集。边挨着不算相交：这样窗口外的元素与窗口贴边时不占用窗口里的点。
@@ -731,6 +802,18 @@ pub trait System: Send + Sync + 'static {
         window_id: u32,
         deadline: Instant,
     ) -> Result<Self::Node, SystemError>;
+    /// 这个窗口上此刻挂着的最里层弹窗（规则见 [`innermost_sheet`]）；没有或读不到为 `None`。
+    ///
+    /// 默认没有，理由同 [`AxNode::is_sheet`]。
+    fn attached_sheet(
+        &self,
+        _pid: i32,
+        _window_id: u32,
+        _deadline: Instant,
+    ) -> Option<AttachedSheet<Self::Node>> {
+        None
+    }
+
     /// 截一个窗口，长边不超过 `max_edge` 像素，JPEG。
     ///
     /// `deadline` 同 `launch_app`：每段等待不超过剩余时间。截图返回时若已过截止，服务层回 `timeout`。

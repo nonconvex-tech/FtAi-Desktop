@@ -250,3 +250,44 @@ fn 底层说元素已失效时报_stale_element() {
     assert_eq!(business_code(&reply), "stale_element", "{reply}");
     assert!(save.performed_actions().is_empty());
 }
+
+#[test]
+fn 动作之后按坐标点和往当前焦点打字不用重读状态() {
+    // 为什么需要这条：两者都不靠编号。原来编号一作废就一律报过期，「点一下输入框再打字」每次都要多读一遍状态。
+    let field = n("AXTextField")
+        .value("")
+        .focused()
+        .settable()
+        .frame(150.0, 260.0, 300.0, 30.0)
+        .build();
+    let save = button("保存").frame(150.0, 320.0, 80.0, 30.0).build();
+    let service = service_of(vec![window(
+        DOC_WINDOW,
+        true,
+        window_node().node(field).node(save).build(),
+    )]);
+    let save_index = state_of(&service, DOC_WINDOW)
+        .elements
+        .iter()
+        .find(|element| element.role == "AXButton")
+        .expect("读得到按钮")
+        .index;
+    let click = |params: Value| call(&service, "app.click", Some(params));
+    let reply = click(element_params(DOC_WINDOW, save_index));
+    assert!(reply.get("error").is_none(), "{reply}");
+
+    let reply = click(json!({
+        "bundle_id": TEXTEDIT, "window_id": DOC_WINDOW, "point": { "x": 60.0, "y": 130.0 }
+    }));
+    assert!(reply.get("error").is_none(), "按坐标点：{reply}");
+    let reply = call(
+        &service,
+        "app.typeText",
+        Some(json!({ "bundle_id": TEXTEDIT, "window_id": DOC_WINDOW, "text": "你好" })),
+    );
+    assert_eq!(wire(&reply)["value_after"], "你好", "{reply}");
+
+    // 用编号的照旧要重读。
+    let reply = click(element_params(DOC_WINDOW, save_index));
+    assert_eq!(business_code(&reply), "stale_element", "{reply}");
+}

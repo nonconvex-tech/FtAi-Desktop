@@ -31,9 +31,9 @@ use crate::screenshots::ScreenshotStore;
 use crate::snapshot::{self, Snapshot, TraversalLimits};
 use crate::system::{
     AxError, AxNode, CURSOR_ACTIVE_OPACITY, CaptureEvent, ClipboardSnapshot, CursorOverlay,
-    KeyModifier, KeyName, NodeInfo, RawClick, RawWheel, RunningApp, SCROLL_LINES_PER_STEP, System,
-    SystemError, TextRange, ax_code, cursor_opacity, cursor_screen_point, cursor_visible, view_fps,
-    view_max_edge,
+    EventReceiver, KeyModifier, KeyName, NodeInfo, RawClick, RawWheel, RunningApp,
+    SCROLL_LINES_PER_STEP, System, SystemError, TextRange, ax_code, cursor_opacity,
+    cursor_screen_point, cursor_visible, event_receiver, view_fps, view_max_edge,
 };
 use cu_protocol::{
     APP_ICON_SIZE, ActionMethod, ActionReport, AppClickParams, AppDragParams, AppEntry,
@@ -2336,7 +2336,15 @@ impl<S: System> Service<S> {
             pid,
             bundle_id: Some(act.bundle_id.to_string()),
         };
-        let landing = landing.map(|point| (point, act.window_id));
+        // 落点在弹窗里时，最上层该是弹窗，不是它所属的窗口。
+        let landing = match landing {
+            Some(point) => Some(CursorLanding {
+                point,
+                raise: act.window_id,
+                top: self.receiving_window(pid, act.window_id, None, point, deadline)?,
+            }),
+            None => None,
+        };
         let outcome = self.grab(&target, user_front, landing, deadline, deliver);
         // 光标在放开暂扣之后才放回：放回本身是一次全局的光标移动，与用户的输入同一条流。
         self.put_cursor_back(cursor);
@@ -2356,7 +2364,7 @@ impl<S: System> Service<S> {
     /// 暂扣的上限由看门狗计（`Hold`）：到点它强制放行、还前台，这里收尾时发现已被强制放行就报
     /// `foreground_timeout`，不再碰前台。激活等不到报 `activation_denied`。
     ///
-    /// `landing`（落点与目标窗口号）只有真实光标的动作才给。目标窗口升到最上层比前台切换晚、
+    /// `landing`（见 [`CursorLanding`]）只有真实光标的动作才给。目标窗口升到最上层比前台切换晚、
     /// 还前台后又要压一会儿（11-04 实测 24～69、33～53 毫秒），所以：激活之后先把目标窗口升上来、
     /// 等落点上最上层就是它再投，等不到不投、报 `activation_denied`；还前台之后等落点上回到抢之前
     /// 的样子再放回暂扣的输入，免得用户的点击落到目标窗口上。键盘、定向点击不看层级，不等。
@@ -2364,12 +2372,12 @@ impl<S: System> Service<S> {
         &self,
         target: &FrontApp,
         user_front: Option<FrontApp>,
-        landing: Option<(Point, u32)>,
+        landing: Option<CursorLanding>,
         deadline: Instant,
         deliver: impl FnOnce() -> Result<T, RpcError>,
     ) -> Result<(T, u64), RpcError> {
         // 抢之前落点上最上层的窗口：还前台后等它回到最上层。
-        let top_before = landing.map(|(point, _)| self.system.topmost_window_at(point));
+        let top_before = landing.map(|landing| self.system.topmost_window_at(landing.point));
         self.system.hold_input().map_err(hold_error)?;
         let hold = Hold::start(
             &self.system,
@@ -2397,8 +2405,8 @@ impl<S: System> Service<S> {
                 log::info!("the target did not become frontmost; giving up the grab");
                 return Err(business(ErrorCode::ActivationDenied));
             }
-            if let Some((point, window_id)) = landing {
-                self.bring_window_up(target, point, window_id, hold.deadline(), deadline)?;
+            if let Some(landing) = landing {
+                self.bring_window_up(target, landing, hold.deadline(), deadline)?;
             }
             let value = deliver()?;
             let settle_until = (Instant::now() + GRAB_DELIVER_SETTLE).min(hold.deadline());
@@ -2431,9 +2439,9 @@ impl<S: System> Service<S> {
             }
             // 真实光标的动作：还前台之后目标窗口还要在落点上压一会儿，等落点回到抢之前的样子
             // 再放回输入。到暂扣上限还没退就照常放回：动作已经做完，不另报错。
-            if let (Some((point, window_id)), Some(before)) = (landing, top_before)
-                && before != Some(window_id)
-                && !self.wait_for_layer(point, |top| top == before, hold.deadline())
+            if let (Some(landing), Some(before)) = (landing, top_before)
+                && before != Some(landing.top)
+                && !self.wait_for_layer(landing.point, |top| top == before, hold.deadline())
             {
                 log::info!(
                     "the target window still covers the landing point; releasing input anyway"
@@ -2456,17 +2464,21 @@ impl<S: System> Service<S> {
     fn bring_window_up(
         &self,
         target: &FrontApp,
-        point: Point,
-        window_id: u32,
+        landing: CursorLanding,
         hold_deadline: Instant,
         deadline: Instant,
     ) -> Result<(), RpcError> {
+        let CursorLanding {
+            point,
+            raise,
+            top: window_id,
+        } = landing;
         let bundle_id = target.bundle_id.as_deref().unwrap_or_default();
         // raise 失败只说明这一步没帮上忙，层级照样以回读为准；超时照常往上报。
         let _ = self.raise_window(
             target.pid,
             bundle_id,
-            window_id,
+            raise,
             deadline,
             "foreground real cursor",
         )?;
@@ -2836,7 +2848,10 @@ impl<S: System> Service<S> {
             log::info!("point click: window {window_id} is not on screen");
             return Err(business(ErrorCode::WindowUnavailable));
         }
-        if self.covering_own_window(view, screen).is_some() {
+        if self
+            .covering_own_window(view, screen, act.deadline)
+            .is_some()
+        {
             return Err(business(ErrorCode::WindowCovered));
         }
         log::info!("point click: no usable element at the point; clicking it raw");
@@ -2855,19 +2870,62 @@ impl<S: System> Service<S> {
             .map(|report| with_landing(report, landing))
     }
 
+    /// 屏幕坐标 `point` 处的鼠标事件该写哪个窗口号：平时是请求的窗口，落点在它上面挂着的弹窗（sheet）里时
+    /// 是弹窗自己的（规则见 [`event_receiver`]）。写着父窗口号投进弹窗的点击会被 AppKit 直接丢掉，回报却是投出去了。
+    ///
+    /// `node` 是要点的元素，按坐标点、没有元素时不给。元素被弹窗盖住、或弹窗的窗口号对不上时回
+    /// `element_not_actionable`，什么都不投：投了不是点到弹窗里的别的东西，就是必定被丢掉。
+    fn receiving_window(
+        &self,
+        pid: i32,
+        window_id: u32,
+        node: Option<&S::Node>,
+        point: Point,
+        deadline: Instant,
+    ) -> Result<u32, RpcError> {
+        let Some(sheet) = self.system.attached_sheet(pid, window_id, deadline) else {
+            check_deadline(deadline)?;
+            return Ok(window_id);
+        };
+        check_deadline(deadline)?;
+        let in_sheet = node.map(|node| within(node, &sheet.node));
+        match event_receiver(Some(&sheet.frame), point, in_sheet) {
+            EventReceiver::Window => Ok(window_id),
+            EventReceiver::Sheet => sheet
+                .window_id
+                .ok_or_else(|| business(ErrorCode::ElementNotActionable)),
+            EventReceiver::Covered => {
+                log::info!("the target in window {window_id} is covered by a sheet; not clicking");
+                Err(business(ErrorCode::ElementNotActionable))
+            }
+        }
+    }
+
     /// 按坐标点击时，屏幕坐标 `screen` 这一点上压着目标应用自己的另一个窗口（对话框、浮动面板），
-    /// 就返回那个窗口的窗口号；是请求的窗口或这一点上没有目标应用的窗口时为 `None`。规则在
-    /// `topmost_own_window`。
+    /// 就返回那个窗口的窗口号；是请求的窗口、挂在它上面的弹窗（算它自己的一块），或这一点上没有目标应用的
+    /// 窗口时为 `None`。规则在 `topmost_own_window`。
     ///
     /// 两处用它，命中拿不到可用元素的退回路径（`click_bare_point`）与命中的元素不在请求窗口里
     /// （`hit_test`），都据此报 `window_covered`。被拦时记下盖住的是什么窗口：半透明、
     /// 不接鼠标的本应用窗口也会误拦（已知局限），排查实机时要看得到。
-    fn covering_own_window(&self, view: &TableView<'_, S::Node>, screen: Point) -> Option<u32> {
+    fn covering_own_window(
+        &self,
+        view: &TableView<'_, S::Node>,
+        screen: Point,
+        deadline: Instant,
+    ) -> Option<u32> {
         let window_id = view.window.window_id;
         let top = self
             .system
             .own_window_on_top(view.pid, screen, window_id)
             .filter(|&top| top != window_id)?;
+        if self
+            .system
+            .attached_sheet(view.pid, window_id, deadline)
+            .is_some_and(|sheet| sheet.window_id == Some(top))
+        {
+            return None;
+        }
         log::info!(
             "point click: window {top} ({}) of the same app covers the point in window {window_id}",
             self.system.describe_window(top)
@@ -3214,6 +3272,8 @@ impl<S: System> Service<S> {
     /// `node` 是点中的元素；按坐标点、这一点上没有可用元素时不给（见 `click_bare_point`），
     /// 这时没有插入点可看，`check_caret` 不起作用。
     ///
+    /// 事件写的窗口号是真正收这一下的窗口（见 `receiving_window`）；要不要抬成主窗口、短抢前台看的仍是请求的窗口。
+    ///
     /// 点完查目标有没有弹出第 101 层菜单，有就定向发 Esc 关掉。关菜单的时机：
     /// - 带 Cmd 那一下之后要短抢重点：先关它弹的菜单再重点。这一刻离那一下只隔看插入点的 100 毫秒，
     ///   菜单基本只会是它弹的；留着的话，短抢等待期间菜单一直在用户屏上，等完重判会被它挡回，
@@ -3230,7 +3290,8 @@ impl<S: System> Service<S> {
         act: &Act<'_>,
     ) -> Result<ActionReport, RpcError> {
         let pid = view.pid;
-        let window_id = view.window.window_id;
+        let window_id =
+            self.receiving_window(pid, view.window.window_id, node, point, act.deadline)?;
         let raw = |command: bool| RawClick {
             pid,
             window_id,
@@ -3602,6 +3663,11 @@ impl<S: System> Service<S> {
             return Err(business(ErrorCode::SecureInput));
         }
         let view = self.view(&params.bundle_id, params.window_id, peer, tables)?;
+        // 编号已作废（刚点过一下）又没给编号时，焦点现问应用，不必先重读状态。
+        let live_focus = match params.element {
+            None if view.snapshot.is_none() => self.focus_in_window(&view, deadline)?,
+            _ => None,
+        };
         let target = match params.element {
             Some(element) => target_of(&view, element)?,
             // 没给编号就用当前焦点元素：模型不必先自己找一遍输入框。
@@ -3609,16 +3675,23 @@ impl<S: System> Service<S> {
             // 与「支持不了打字」同一类信号，报 `action_unsupported`。不报 `element_not_actionable`：
             // 那个码说的是位置不对、元素此刻落不下这次动作，模型会去换位置或元素，这里该做的是先点一下
             // 输入框把焦点放上去。
-            None => match view.snapshot.table.focused {
-                Some(index) => target_of(&view, index)?,
+            None => match (
+                &live_focus,
+                view.snapshot.and_then(|snapshot| snapshot.table.focused),
+            ) {
+                (Some(node), _) => Target {
+                    node,
+                    info: node.info().map_err(node_error)?,
+                },
+                (None, Some(index)) => target_of(&view, index)?,
                 // 网页读不到 AX：Chromium 内核的应用在后台时应用级焦点与 DOM 焦点都读不到，
                 // 定向投递没有对象，只能短抢前台把字作为真实键盘输入送进焦点处。
                 // 允不允许抢由 `in_foreground` 判（不许抢报 `foreground_not_allowed`）。
-                None if self.system.is_chromium(view.pid) => {
+                (None, None) if self.system.is_chromium(view.pid) => {
                     return self.type_text_foreground_without_element(&view, params, act);
                 }
                 // 非 Chromium 读不到焦点元素：确实没有能打字的地方，照旧报不支持（`refused.rs` 守着）。
-                None => return Err(business(ErrorCode::ActionUnsupported)),
+                (None, None) => return Err(business(ErrorCode::ActionUnsupported)),
             },
         };
         if is_secure(&target.info) {
@@ -3689,6 +3762,20 @@ impl<S: System> Service<S> {
 
         // 第 3 条路：短抢前台全局发键（短抢前的全局等待照旧，等过的时长由它写进回报）。
         self.type_text_in_foreground(&view, &target, params, act, Some(&latest))
+    }
+
+    /// 应用此刻的焦点元素，只认这个窗口（含挂在它上面的弹窗）里的：焦点在应用的别的窗口上时按没有算，
+    /// 不能把字打到模型没指定的窗口里。
+    fn focus_in_window(
+        &self,
+        view: &TableView<'_, S::Node>,
+        deadline: Instant,
+    ) -> Result<Option<S::Node>, RpcError> {
+        let focused = self
+            .system
+            .focused_element(view.pid, deadline)
+            .map_err(system_error)?;
+        Ok(focused.filter(|node| node.belongs_to_window(view.window.frame).unwrap_or(false)))
     }
 
     /// 换路之前再读一次：从 `since` 起凑够 `TYPE_RETRY_SETTLE` 再读，给上一条路迟到落地的时间。
@@ -4045,7 +4132,7 @@ impl<S: System> Service<S> {
             }
         };
         let steps = scroll_steps(params.amount)?;
-        let (pid, window, center) = match which {
+        let (pid, window, center, receiver) = match which {
             Which::Element(element) => {
                 let view = self.view(&params.bundle_id, params.window_id, peer, tables)?;
                 // 只认调用方指定的元素：窗口里可能有好几个可滚区域（访达的侧边栏与文件列表），
@@ -4090,14 +4177,23 @@ impl<S: System> Service<S> {
                     .ok_or_else(|| business(ErrorCode::ElementNotActionable))?;
                 // 落点见 `scroll_point`：不能用元素自己的几何中心，长内容元素会把点算到屏幕外。
                 let center = scroll_point(&window.frame, &frame)?;
-                (pid, window, center)
+                let receiver = self.receiving_window(
+                    pid,
+                    window.window_id,
+                    Some(target.node),
+                    center,
+                    deadline,
+                )?;
+                (pid, window, center, receiver)
             }
             Which::Point(point) => {
                 // 坐标滚动：适用于自绘/Canvas/DirectUI 等未在无障碍树暴露可滚元素或 AXScroll 动作的区域。
                 // 直接校验窗口与窗口内坐标范围，再把滚轮投到指定点。
                 let (pid, window) = self.mouse_window(&params.bundle_id, params.window_id, peer)?;
                 let center = screen_point(&window.frame, point)?;
-                (pid, window, center)
+                let receiver =
+                    self.receiving_window(pid, window.window_id, None, center, deadline)?;
+                (pid, window, center, receiver)
             }
         };
         // 窗口有一部分在屏幕外时，露在窗口里的部分也可能整个在屏幕外：滚轮投过去什么都没滚，
@@ -4121,7 +4217,7 @@ impl<S: System> Service<S> {
         if self.background_raw() && !self.system.raw_click_uses_real_cursor() {
             let wheel = RawWheel {
                 pid,
-                window_id: window.window_id,
+                window_id: receiver,
                 point: center,
                 dx,
                 dy,
@@ -4880,8 +4976,11 @@ impl<S: System> Service<S> {
 
     // ---------- 动作的公共流程 ----------
 
-    /// 动作要用的编号表与窗口：先做拒绝判定，再要这张表（没读过 → `no_state`，
-    /// 已作废 → `stale_element`），最后确认窗口还在、没最小化。
+    /// 动作要用的编号表与窗口：先做拒绝判定，再要这张表（没读过 → `no_state`），最后确认窗口还在、没最小化。
+    ///
+    /// 编号已作废不在这里拦，由真正用编号的一步报 `stale_element`（见 [`TableView::numbered`]）：按坐标点、往当前
+    /// 焦点打字不用编号，一律要求重读只会让模型空转。读过之后用户或别的对话动过这个窗口的，进来之前已由
+    /// `yield_to_user` 挡掉；剩下的只有这个对话自己的动作。
     fn view<'a>(
         &self,
         bundle_id: &str,
@@ -4897,13 +4996,8 @@ impl<S: System> Service<S> {
             .map(|app| app.pid)
             .or(stored.map(|stored| stored.pid));
         self.check_target(bundle_id, pid, peer)?;
-        // 没读过就报没读过，读过了但已作废报过期：两种都要求重新 `app.state`，
-        // 但对模型是不同信号（前者是流程错，后者是界面变了）。
         let stored = stored.ok_or_else(|| business(ErrorCode::NoState))?;
-        let snapshot = stored
-            .snapshot
-            .as_ref()
-            .ok_or_else(|| business(ErrorCode::StaleElement))?;
+        let snapshot = stored.snapshot.as_ref();
         let pid = pid.unwrap_or(stored.pid);
         let window = self
             .system
@@ -4972,7 +5066,7 @@ impl<S: System> Service<S> {
                 "hit test: the hit element is not in window {}",
                 view.window.window_id
             );
-            if self.covering_own_window(view, screen).is_some() {
+            if self.covering_own_window(view, screen, deadline).is_some() {
                 return Err(business(ErrorCode::WindowCovered));
             }
             return Err(business(ErrorCode::ElementNotActionable));
@@ -5673,9 +5767,30 @@ fn encode(response: Response) -> String {
 
 /// 一个窗口的编号表，连同动作需要知道的窗口信息。
 struct TableView<'a, N: AxNode> {
-    snapshot: &'a Snapshot<N>,
+    /// 上一个动作之后编号作废，就为 `None`：用编号的动作报过期（见 [`TableView::numbered`]），按坐标点、
+    /// 往当前焦点打字不靠编号，照常做。
+    snapshot: Option<&'a Snapshot<N>>,
     window: WindowInfo,
     pid: i32,
+}
+
+impl<'a, N: AxNode> TableView<'a, N> {
+    /// 动作要按编号找元素时用：编号已作废报 `stale_element`。
+    fn numbered(&self) -> Result<&'a Snapshot<N>, RpcError> {
+        self.snapshot
+            .ok_or_else(|| business(ErrorCode::StaleElement))
+    }
+}
+
+/// 短抢前台后真实光标动作的落点（见 `grab`）。
+#[derive(Clone, Copy)]
+struct CursorLanding {
+    /// 屏幕坐标。
+    point: Point,
+    /// 投之前要抬上来的窗口：请求的那个。
+    raise: u32,
+    /// 落点上最上层应当是哪个窗口：平时就是 `raise`，落点在它上面挂着的弹窗里时是弹窗。
+    top: u32,
 }
 
 /// 按坐标点击命中的元素：系统命中检测给的，或者编号表里的（见 `hit_test`）。
@@ -5699,25 +5814,36 @@ const MAX_HIT_ANCESTORS: usize = 64;
 /// 编号表里窗口内坐标 `point` 处画在最上面的元素：先序遍历里越靠后的越后画，同一棵子树里就是最深的（按钮上的字），
 /// 后面的子树压在前面的子树上（底部按钮条压在文件列表露出半截的行上，实机上按「最深」挑会挑中那一行）。
 /// 它与系统命中的 `hit` 谁也不在谁里面、并且还在原处（角色没变、位置误差在容差内）时交回它与这次读到的属性，
-/// 否则 `None`（照旧用 `hit`）。
+/// 否则 `None`（照旧用 `hit`）。编号已作废时没有表可对，照旧用 `hit`。
+///
+/// 弹窗例外：它画在最上面，编号却排在最前（见 `build_snapshot`），所以落点在弹窗里时只在弹窗的元素里找。
 fn table_element_over<'a, N: AxNode>(
     view: &TableView<'a, N>,
     point: Point,
     hit: &N,
 ) -> Option<(&'a N, NodeInfo)> {
-    let table = &view.snapshot.table;
-    let index = table.elements.iter().rposition(|element| {
-        element
-            .frame
-            .is_some_and(|frame| contains_point(&frame, point))
-    })?;
-    let listed = &view.snapshot.nodes[index];
+    let snapshot = view.snapshot?;
+    let table = &snapshot.table;
+    let topmost = |range: std::ops::Range<usize>| {
+        range.rev().find(|&index| {
+            table.elements[index]
+                .frame
+                .is_some_and(|frame| contains_point(&frame, point))
+        })
+    };
+    let index = snapshot
+        .sheets
+        .iter()
+        .rev()
+        .find_map(|sheet| topmost(sheet.clone()))
+        .or_else(|| topmost(0..table.elements.len()))?;
+    let listed = &snapshot.nodes[index];
     if within(hit, listed) || within(listed, hit) {
         return None;
     }
     let expected = &table.elements[index];
     let now = listed.info().ok()?;
-    (now.role == expected.role && position_matches(view.snapshot.origin, expected, now.frame))
+    (now.role == expected.role && position_matches(snapshot.origin, expected, now.frame))
         .then_some((listed, now))
 }
 
@@ -6065,21 +6191,21 @@ fn target_of<'a, N: AxNode>(
     view: &'a TableView<'a, N>,
     element: u32,
 ) -> Result<Target<'a, N>, RpcError> {
+    let snapshot = view.numbered()?;
     // 编号从 1 起；越界说明调用方给的编号不在这张表里。
     let index = element
         .checked_sub(1)
         .map(|index| index as usize)
-        .filter(|index| *index < view.snapshot.nodes.len())
+        .filter(|index| *index < snapshot.nodes.len())
         .ok_or_else(|| business(ErrorCode::StaleElement))?;
-    let expected = view
-        .snapshot
+    let expected = snapshot
         .table
         .elements
         .get(index)
         .ok_or_else(|| business(ErrorCode::StaleElement))?;
-    let node = &view.snapshot.nodes[index];
+    let node = &snapshot.nodes[index];
     let info = node.info().map_err(node_error)?;
-    if info.role != expected.role || !position_matches(view.snapshot.origin, expected, info.frame) {
+    if info.role != expected.role || !position_matches(snapshot.origin, expected, info.frame) {
         return Err(business(ErrorCode::StaleElement));
     }
     Ok(Target { node, info })
@@ -6095,13 +6221,13 @@ fn position_matches(origin: Option<(f64, f64)>, expected: &Element, now: Option<
         && (now.y - expected.y - origin.1).abs() <= ACTION_FRAME_TOLERANCE
 }
 
-/// 不能拿来当「点一下」的动作：滚动类、弹菜单类，以及三个「会做别的事」的动作。
+/// 不能拿来当「点一下」的动作：滚动类、弹菜单类，以及几个「会做别的事」的动作。
 ///
 /// 分页与逐行滚动都是「滚」，不是「点」：分页的四个人在真机上还会假失败（`AXScrollUpByPage`
 /// 返回 -25205）并把滚动条值重置成 0；逐行的那四个访达没报过，但语义相同，一并拦住。
 /// `AXShowMenu` 是「弹出菜单」（访达侧栏的 `AXOutline` 只报这一个动作），明确不做弹菜单。
 ///
-/// 后补的三个（代码审查时提出）：
+/// 后补的几个：
 /// - `RAISE_ACTION`（`AXRaise`）会做两件「点一下」不该做的事：把最小化窗口恢复到屏幕上，
 ///   并把应用内部记的主窗口（`AXMain`）改成它。实测它**不切前台**（跨应用执行也一样），
 ///   但按编号点的前提是「完全不碰焦点」，改主窗口就已经破了，恢复最小化窗口更是把屏幕动了。
@@ -6109,7 +6235,9 @@ fn position_matches(origin: Option<(f64, f64)>, expected: &Element, now: Option<
 ///   概率低但破的是自己的前提；
 /// - `AXScrollToVisible` 只把元素滚进视野，与已堵的滚动类同一性质：点了却滚了，还报成功；
 /// - `AXConfirm` 语义是「确认这个值」（回车 / 提交）。访达里它排在 `AXOpen`、`AXShowMenu`
-///   之后选不中，但某个应用把它排到第一位，点一下输入框就变成提交表单。
+///   之后选不中，但某个应用把它排到第一位，点一下输入框就变成提交表单；
+/// - `AXShowDefaultUI` / `AXShowAlternateUI` 只切换鼠标移上去时的那套备用界面，不选中也不打开。原生列表的每一行
+///   （`AXRow`）都只报这两个：实测执行后回成功、行没被选中，拿它当点击就是「报已确认、什么都没发生」。
 ///
 /// 没有排除 `AXIncrement` / `AXDecrement`：滑块与步进器的动作列表常常只有这两个，而步进器上
 /// 「增量」恰好就是「点一下箭头」的正确语义，一律堵会把步进器弄成点不了。按角色分别处理
@@ -6117,7 +6245,7 @@ fn position_matches(origin: Option<(f64, f64)>, expected: &Element, now: Option<
 ///
 /// **局限**：这是列举式的黑名单，将来发现别的动作在某个应用上有害，必须补进来，
 /// 否则它会因为排在前面而被选中（见 `primary_action`）。
-const CLICK_EXCLUDED_ACTIONS: [&str; 12] = [
+const CLICK_EXCLUDED_ACTIONS: [&str; 14] = [
     "AXScrollUpByPage",
     "AXScrollDownByPage",
     "AXScrollLeftByPage",
@@ -6130,6 +6258,8 @@ const CLICK_EXCLUDED_ACTIONS: [&str; 12] = [
     RAISE_ACTION,
     "AXScrollToVisible",
     "AXConfirm",
+    "AXShowDefaultUI",
+    "AXShowAlternateUI",
 ];
 
 /// 这个动作能不能拿来当「点一下」的主动作。
@@ -6140,13 +6270,12 @@ fn is_click_action(action: &str) -> bool {
 /// 元素的主动作：优先 `AXPress`；没有它时退回动作列表里第一个不是滚动、也不是弹菜单的动作。
 ///
 /// 为什么不能只认 `AXPress`（真机依据，写清免得以后被当成随手定的）：访达窗口里 100 个元素
-/// 只有 9 个动作列表带 `AXPress`，全是工具栏的 `AXButton` 与 `AXDisclosureTriangle`；
-/// 而最常点的两类都没有——侧栏的 `AXCell` 只报 `AXOpen`，文件列表的 `AXRow` 报
-/// `AXShowDefaultUI` / `AXShowAlternateUI`。只认 `AXPress` 会让侧栏与文件列表整个点不了
-/// （上一轮实机验收里「点侧栏切换到目录」本来是通的，这是行为退化）。
+/// 只有 9 个动作列表带 `AXPress`，全是工具栏的 `AXButton` 与 `AXDisclosureTriangle`；侧栏的 `AXCell`
+/// 只报 `AXOpen`，执行它就能切换目录。文件列表的 `AXRow` 只报悬停用的两个动作（见 `CLICK_EXCLUDED_ACTIONS`），
+/// 挑不出主动作，走原始点击。
 ///
-/// 为什么用「排除滚动类」的黑名单而不是「只认若干动作」的白名单：白名单要把所有算点击的
-/// 动作名穷举完，而各应用报的动作名并不统一（`AXPress`、`AXOpen`、`AXShowDefaultUI`……），
+/// 为什么用黑名单而不是「只认若干动作」的白名单：白名单要把所有算点击的
+/// 动作名穷举完，而各应用报的动作名并不统一（`AXPress`、`AXOpen`……），
 /// 漏一个就是一类元素点不了；黑名单只要拦住已知有害的那几个。**局限**：黑名单是列举式的，
 /// 将来发现别的动作在某个应用上有害（点了出错或做了别的事），必须补进 `CLICK_EXCLUDED_ACTIONS`，
 /// 否则它会因为排在前面而被选中。

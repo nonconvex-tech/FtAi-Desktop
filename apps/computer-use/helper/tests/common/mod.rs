@@ -11,9 +11,9 @@ use cu_helper::focus_guard::{FrontApp, SwitchSignals};
 use cu_helper::service::{Peer, Service};
 use cu_helper::system::{
     AxError, AxNode, CaptureEvent, CapturedImage, CursorOverlay, InputKind, InstalledApp,
-    KeyModifier, KeyName, NodeInfo, RawClick, RawWheel, RunningApp, System, SystemError, TextRange,
-    ViewCapture, WindowAtPoint, WindowWatch, classify_hit, input_target, pointer_owner,
-    stream_size,
+    KeyModifier, KeyName, NodeInfo, RawClick, RawWheel, RunningApp, SHEET_ROLE, System,
+    SystemError, TextRange, ViewCapture, WindowAtPoint, WindowWatch, classify_hit, input_target,
+    pointer_owner, stream_size,
 };
 use cu_protocol::{
     PeerCheck, PermissionKind, PermissionsRequestResult, PermissionsStatus, Point, Rect, ViewFrame,
@@ -332,6 +332,10 @@ impl AxNode for FakeNode {
         // 第一次被读到时报 true，之后再读（哪怕还是同一个节点）都是 false。
         info.focused = info.focused && !data.claim.swap(true, Ordering::SeqCst);
         Ok(info)
+    }
+
+    fn is_sheet(&self) -> bool {
+        self.0.lock().unwrap().info.role == SHEET_ROLE
     }
 
     fn children(&self) -> Result<Vec<FakeNode>, AxError> {

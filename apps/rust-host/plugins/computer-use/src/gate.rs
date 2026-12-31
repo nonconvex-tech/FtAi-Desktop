@@ -3,6 +3,7 @@
 //! - [`gate`]：一次 `computer_*` 调用在执行前的结论——放行、问（宿主核心的审批卡或 Guardian）、
 //!   拒绝。判定顺序按验收表从上到下，前面的条件优先（Blocked 优先于一切）。
 //! - [`GrantBook`]：用户在审批卡上选「本会话记住」「始终允许」之后的记账。
+//! - [`ReviewedReads`]：「替我审批」下审过的读，同一应用不重复送审。
 //!
 //! `gate` 是纯函数：不读文件、不发请求、不碰宿主服务，单测直接驱动。与宿主
 //! `tools/pre-execute` 瀑布的连接（把结论折成 `PreToolDecision`）在插件入口里，不在这里。
@@ -15,12 +16,14 @@
 //!   授权，所以它仍在无人值守之前放行。
 //! - **固定拒绝先于名单与权限模式**：能操作电脑操控自己的界面，就等于能自己点「始终允许」。
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
+use ftai_agent::approval::GUARDIAN_PRESET;
 use futures::future::BoxFuture;
 
 use crate::catalog::AppClass;
-use crate::permissions::GrantScope;
+use crate::permissions::{Action, GrantScope};
 
 /// 一次调用在执行前的判定结果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,6 +65,8 @@ pub struct GateInput<'a> {
     pub preset: &'a str,
     /// 子 agent 或定时任务：没有界面可以问。
     pub unattended: bool,
+    /// 「替我审批」下，这次是只读调用，而同一个应用、同一范围的读在本会话已经审过（见 [`ReviewedReads`]）。
+    pub reviewed_read: bool,
 }
 
 /// 判定一次调用。纯函数，不读文件、不发请求。
@@ -86,7 +91,80 @@ pub fn gate(input: &GateInput<'_>) -> Gate {
     if input.allowed_session {
         return Gate::Allow;
     }
+    // 只免重复的读，不等于放行这个应用：写动作每次照样送审。别的预设下由用户在卡上选授权范围，不认这一条。
+    if input.preset == GUARDIAN_PRESET && input.reviewed_read {
+        return Gate::Allow;
+    }
     Gate::Ask
+}
+
+/// 一次只读调用看得到多少，从少到多。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ReadScope {
+    /// 窗口标题（`computer_list_windows`）。
+    Titles,
+    /// 窗口里的内容（`computer_get_app_state`、`computer_find`）。
+    Content,
+}
+
+/// 这个动作作为只读调用的范围；其余动作为 `None`，永远不免审。
+///
+/// 逐个列出，不写成「其余都算」：新加的动作要在这里表态，漏了编译不过。
+pub fn read_scope(action: Action) -> Option<ReadScope> {
+    match action {
+        Action::ListWindows => Some(ReadScope::Titles),
+        Action::ReadState | Action::Find => Some(ReadScope::Content),
+        Action::RestoreWindow
+        | Action::Click
+        | Action::TypeText
+        | Action::PressKey
+        | Action::SetValue
+        | Action::PerformAction
+        | Action::MenuList
+        | Action::MenuPress
+        | Action::Scroll
+        | Action::Paste
+        | Action::Hover
+        | Action::Drag => None,
+    }
+}
+
+/// 「替我审批」下已经审过的读：按会话、应用记到哪个范围。
+///
+/// 模型每做一步都要重读窗口，逐次送审一次多等几秒，审的却是同一件事：能不能看这个应用。所以同一会话里同一应用的读
+/// 审过一次就不再重复审；只列过窗口标题的，第一次读内容仍要审。
+///
+/// 只记在内存里，不写会话日志：宿主重启后重审一次（fail closed），分叉出的会话也不继承。
+#[derive(Debug, Default)]
+pub struct ReviewedReads {
+    /// (会话 id, 小写包名) → 审过的最大范围。
+    scopes: HashMap<(String, String), ReadScope>,
+}
+
+impl ReviewedReads {
+    /// 审查放行了这一次读。
+    pub fn record(&mut self, session_id: &str, bundle_id: &str, scope: ReadScope) {
+        let reviewed = self
+            .scopes
+            .entry(Self::key(session_id, bundle_id))
+            .or_insert(scope);
+        *reviewed = scope.max(*reviewed);
+    }
+
+    pub fn covers(&self, session_id: &str, bundle_id: &str, scope: ReadScope) -> bool {
+        self.scopes
+            .get(&Self::key(session_id, bundle_id))
+            .is_some_and(|reviewed| *reviewed >= scope)
+    }
+
+    /// 会话归档。
+    pub fn forget_session(&mut self, session_id: &str) {
+        self.scopes.retain(|(session, _), _| session != session_id);
+    }
+
+    fn key(session_id: &str, bundle_id: &str) -> (String, String) {
+        (session_id.to_owned(), bundle_id.to_ascii_lowercase())
+    }
 }
 
 /// 「完全访问」的权限预设。
@@ -105,6 +183,8 @@ pub struct GateFacts<'a> {
     pub preset: &'a str,
     /// 子 agent 或定时任务：没有界面可以问。
     pub unattended: bool,
+    /// 同 [`GateInput::reviewed_read`]。
+    pub reviewed_read: bool,
 }
 
 /// 判定一次调用，顺带从存储里读出「始终允许」。
@@ -129,6 +209,7 @@ pub async fn decide(store: &dyn GrantStore, facts: &GateFacts<'_>) -> Gate {
         allowed_session: facts.allowed_session,
         preset: facts.preset,
         unattended: facts.unattended,
+        reviewed_read: facts.reviewed_read,
     })
 }
 
