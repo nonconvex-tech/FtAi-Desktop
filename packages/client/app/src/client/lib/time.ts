@@ -100,6 +100,19 @@ export function formatShortDateTime(timestamp: number, locale: string): string {
   }).format(timestamp);
 }
 
+/** 上方要写发送时间的消息：每条都写，只有回答提问的回复、同一轮里接着说的不重复写。 */
+export function stampedMessageIds(messages: readonly { id: string; role: string; turnId?: string }[]): Set<string> {
+  const ids = new Set<string>();
+  let previous: (typeof messages)[number] | undefined;
+  for (const message of messages) {
+    if (message.role === "system") continue;
+    const follows = message.role === "assistant" && previous && (previous.role === "user" || (!!message.turnId && message.turnId === previous.turnId));
+    if (!follows) ids.add(message.id);
+    previous = message;
+  }
+  return ids;
+}
+
 /**
  * 消息发送时间的分级展示（最近时间范围内只显示更简短的格式）：
  * - 今天：HH:mm

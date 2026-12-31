@@ -133,7 +133,7 @@ export interface InternalHostServices {
     /** 到 `url`（`ws:`、`wss:`、`http:`、`https:`）按当前设置该走代理时给出本机隧道代理的票，直连时为 null（插件自己连）。 */
     'tunnel': { kind: 'call'; args: [url: string]; output: FtaiTunnel | null }
   }
-  /** 导出会话日志（0.12 的 `session-log-export` 包），与换掉自己起的会话标题。只给一方插件。 */
+  /** 导出会话日志（0.12 的 `session-log-export` 包），换掉自己起的会话标题，与删掉自己建的会话。只给一方插件。 */
   'sessionLog': {
     /** 会话日志的规范 JSONL 正文（会话头与事件各一行，同 0.12 的会话导出），从磁盘现读；没有这个会话时为 null。 */
     'read': { kind: 'call'; args: [sessionId: string]; output: string | null }
@@ -142,6 +142,8 @@ export interface InternalHostServices {
      * 为 false；`title` 规整后没有可见字符时报 `session/title-invalid`。
      */
     'retitle': { kind: 'call'; args: [sessionId: string, expected: string, title: string]; output: boolean }
+    /** 永久删除插件自己建的会话，先停下它的工作（同界面的删除，会发 `session/deleted`）。没有这个会话时直接返回。 */
+    'delete': { kind: 'call'; args: [sessionId: string]; output: void }
   }
   /**
    * 插件登记的 MCP 服务器（0.12 写法里的 `ctx.ftaiMcp.provideServer`），如经 FtAi 后端转发、要带登录身份的 MCP。
@@ -231,7 +233,7 @@ export interface InternalHostServices {
 export const INTERNAL_HOST_SERVICES = {
   'ftaiAccount': { wrapped: false, methods: { 'currentUserId': 'call', 'currentUserInternal': 'call', 'request': 'call', 'ocrModel': 'call' } },
   'ftaiNetwork': { wrapped: false, methods: { 'tunnel': 'call' } },
-  'sessionLog': { wrapped: false, methods: { 'read': 'call', 'retitle': 'call' } },
+  'sessionLog': { wrapped: false, methods: { 'read': 'call', 'retitle': 'call', 'delete': 'call' } },
   'ftaiMcp': { wrapped: false, methods: { 'provideServer': 'register', 'provideFtaiServer': 'register', 'callProvidedTool': 'call' } },
   'ftaiWorktrees': { wrapped: false, methods: { 'create': 'call', 'remove': 'call' } },
   'ftaiConfiguredModels': { wrapped: false, methods: { 'get': 'call' } },
@@ -267,7 +269,7 @@ export interface FtaiNetworkApi {
   tunnel(url: string, signal?: AbortSignal): Promise<FtaiTunnel | null>
 }
 
-/** 导出会话日志（0.12 的 `session-log-export` 包），与换掉自己起的会话标题。只给一方插件。 */
+/** 导出会话日志（0.12 的 `session-log-export` 包），换掉自己起的会话标题，与删掉自己建的会话。只给一方插件。 */
 export interface SessionLogApi {
   /** 会话日志的规范 JSONL 正文（会话头与事件各一行，同 0.12 的会话导出），从磁盘现读；没有这个会话时为 null。 */
   read(sessionId: string, signal?: AbortSignal): Promise<string | null>
@@ -276,6 +278,8 @@ export interface SessionLogApi {
    * 为 false；`title` 规整后没有可见字符时报 `session/title-invalid`。
    */
   retitle(sessionId: string, expected: string, title: string, signal?: AbortSignal): Promise<boolean>
+  /** 永久删除插件自己建的会话，先停下它的工作（同界面的删除，会发 `session/deleted`）。没有这个会话时直接返回。 */
+  delete(sessionId: string, signal?: AbortSignal): Promise<void>
 }
 
 /**
@@ -373,7 +377,7 @@ declare module 'cordis' {
     ftaiAccount: FtaiAccountApi
     /** 出网代理（0.12 写法里的 `ctx.ftaiNetwork`）：插件进程里自己握手的连接按设置页的代理出网。只给一方插件。 */
     ftaiNetwork: FtaiNetworkApi
-    /** 导出会话日志（0.12 的 `session-log-export` 包），与换掉自己起的会话标题。只给一方插件。 */
+    /** 导出会话日志（0.12 的 `session-log-export` 包），换掉自己起的会话标题，与删掉自己建的会话。只给一方插件。 */
     sessionLog: SessionLogApi
     /**
      * 插件登记的 MCP 服务器（0.12 写法里的 `ctx.ftaiMcp.provideServer`），如经 FtAi 后端转发、要带登录身份的 MCP。

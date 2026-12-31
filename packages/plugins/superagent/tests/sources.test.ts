@@ -304,7 +304,7 @@ describe('关着的来源的工具', () => {
       }
       const home = { logger: { warn() {} }, agents: { create, resume: create }, permissionPresets: { set: async () => {} }, ftaiConfiguredModels: { get: async () => null } } as unknown as Context
       const evaluator = new Evaluator(home, store, {
-        git: async () => null, feedTools: () => feeds.tools(state(store).settings), blockedTools: () => feeds.blockedTools(store),
+        memory: async () => '', git: async () => null, feedTools: () => feeds.tools(state(store).settings), blockedTools: () => feeds.blockedTools(store),
         hints: () => [], repos: async () => new Map(), projects: async () => new Map(), changed() {},
       })
       evaluator.kick()

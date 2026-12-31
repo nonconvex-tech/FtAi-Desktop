@@ -530,7 +530,9 @@ export function createApplication(services: ApplicationServices) {
       if (main) browserRuntime.showPending(main)
     })
   }
-  function isSessionVisible(id: string): boolean { if (panelVisibility) return panelVisibility(id); const main = workspace.store.getState().currentSessionId; return main === id || sideChats.visibleSession(main) === id }
+  /** 主列里与主会话同时显示的会话（插件页托管的第二段对话），挂着时算看得见。 */
+  const companions = new Set<string>()
+  function isSessionVisible(id: string): boolean { if (companions.has(id)) return true; if (panelVisibility) return panelVisibility(id); const main = workspace.store.getState().currentSessionId; return main === id || sideChats.visibleSession(main) === id }
   lifetime.add(() => foundation.dispose())
   lifetime.add(() => workspace.dispose())
   lifetime.add(() => chat.dispose())
@@ -869,6 +871,8 @@ export function createApplication(services: ApplicationServices) {
     activity, remoteDevices, startServerSetup, serverSetup, autoArchive, accountFlow, worktreeSettings, importSettings, storageSettings, dataSourcesSettings, ftshareMigration, lifeline, modelsSettings, networkSettings, personalSettings, personalization, automations, capabilityLinks, capabilities, pluginManagement, credentialAccess, credentialStore, pluginTrust, agentPresets, featureAvailability, hostCommands, browserSettings, workbench, worktrees, store, identity, catalogs, interactions, browserTools, foundation, workspace, chat, content, composer, mcpApps, browserRuntime, agentView, sending, goals, stockCards, subAgents, sessionOperations, replacements, threads, quoteSources, sideChats, chatNavigation, sessionSearch, relatedSessionIds, browserPanelSession, mcpPanelSession, isSessionVisible, ready, fail,
     attachPanelTransfer(handler: NonNullable<typeof panelTransfer>) { return attachHook(() => panelTransfer, value => { panelTransfer = value }, handler) },
     attachPanelVisibility(provider: (id: string) => boolean) { return attachHook(() => panelVisibility, value => { panelVisibility = value }, provider) },
+    /** 登记一段与主会话同时显示的对话，返回撤销。同一段会话同一时刻只画一处。 */
+    showCompanion(id: string) { companions.add(id); return () => { companions.delete(id) } },
     attachMainSession(provider: () => string | null) { return attachHook(() => mainSessionProvider, value => { mainSessionProvider = value }, provider, mainSessionChanged) },
     mainSessionChanged,
     dispose() {

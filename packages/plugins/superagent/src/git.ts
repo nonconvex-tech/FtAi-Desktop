@@ -120,35 +120,54 @@ export async function switchBase(worktree: { path: string; branch: string; head?
   return { base, head: await git(path, ['rev-parse', 'HEAD']) }
 }
 
+/** 助理自己的分支：给 git 的通配写法，与认完整引用名（本地与各远程上的）的写法。 */
+const OWN_BRANCHES = 'superagent/*'
+const OWN_REF = /^refs\/(?:heads|remotes\/[^/]+)\/superagent\//
+
 /** worktree 里有没有未提交的改动（含未跟踪的文件）。 */
 export async function isDirty(path: string): Promise<boolean> {
   return (await git(path, ['status', '--porcelain'])) !== ''
 }
 
 /**
- * 工单分支上还有多少提交没应用到别处：只算起点 `base` 之后的（工单自己的），别的本地分支与远程跟踪分支都算「别处」，不联网，
- * 远程按上次拉取时的样子。先用 `rev-list` 去掉已在别的分支里的（merge、快进），再按补丁去掉补丁相同的（cherry-pick、rebase 产生的新提交）。
+ * 工单分支上还有多少提交没应用到别处：只算起点 `base` 之后的（工单自己的），别的本地分支与远程跟踪分支算「别处」，不联网，
+ * 远程按上次拉取时的样子。推送出去还没合并的不算应用了，所以两种不算「别处」：助理自己的分支（本地与远程的 `superagent/*`，别的工单可能以这个分支为起点）；
+ * 顶端就是工单自己提交的远程分支（换了名字推送的）。远程快进合并后、主分支还没有别的提交时也落在后一种里，等本地拉取了或主分支再有提交就认得出。
+ * 先用 `rev-list` 去掉已在别的分支里的（merge、快进），再按补丁去掉补丁相同的（cherry-pick、rebase 产生的新提交），
+ * 最后看内容：合进某个分支后那边一个字都不变，说明改动已经全在那里了（多个提交压成一个的 squash）。
  * 不用 `branch -d` 的标准：它只认合进当前 HEAD 或上游，用户合进别的分支时会误判。
  * 补丁比较只看剩下的提交里最早的提交时间之后的提交：副本的提交时间不会早于原提交，顶端比这还早的分支整个跳过。不这样限定时，和工单分支
  * 岔开几千个提交的老分支每个都要算几千个补丁，用户的仓库里要一分多钟，页面上的「结束」要等这么久。
- * ponytail: 用 --committer-date-is-author-date 之类改过提交时间的副本、多个提交压成一个的合并（squash）认不出来，按没应用算（只会多留分支）
+ * ponytail: 用 --committer-date-is-author-date 之类改过提交时间的副本、合并时改动过内容的（解决冲突）、合并后同一处又被改过的 squash 认不出来，按没应用算（只会多留分支）
  */
 export async function unmergedCommits(repo: string, branch: string, base?: string | null): Promise<number> {
   const ref = `refs/heads/${branch}`
   const start = base && await hasCommit(repo, base) ? [base] : []
-  // 配 --branches 的 --exclude 写不带 refs/heads/ 的分支名（git 的规定）；工单分支名里没有通配符
-  const left = new Set((await git(repo, ['rev-list', ref, '--not', ...start, `--exclude=${branch}`, '--branches', '--remotes'])).split('\n').filter(Boolean))
+  const pushed = (await git(repo, ['for-each-ref', '--format=%(refname)', '--merged', ref, ...start.flatMap(commit => ['--no-merged', commit]), 'refs/remotes'])).split('\n').filter(Boolean)
+  // 配 --branches、--remotes 的 --exclude 写不带 refs/heads/、refs/remotes/ 的分支名（git 的规定），只管紧跟着的那一个选项
+  const left = new Set((await git(repo, ['rev-list', ref, '--not', ...start, `--exclude=${OWN_BRANCHES}`, '--branches',
+    `--exclude=*/${OWN_BRANCHES}`, ...pushed.map(name => `--exclude=${name.slice('refs/remotes/'.length)}`), '--remotes'])).split('\n').filter(Boolean))
   if (!left.size) return 0
   const since = Math.min(...(await git(repo, ['log', '--no-walk', '--format=%ct', ...left])).split('\n').map(Number))
   const others = (await git(repo, ['for-each-ref', '--format=%(committerdate:unix) %(refname)', 'refs/heads', 'refs/remotes'])).split('\n')
-    .map(line => line.split(' ') as [string, string]).filter(([at, name]) => name && name !== ref && Number(at) >= since).map(([, name]) => name)
+    .map(line => line.split(' ') as [string, string]).filter(([at, name]) => name && !OWN_REF.test(name) && !pushed.includes(name) && Number(at) >= since).map(([, name]) => name)
   for (const other of others) {
     // 对 other 来说仍然没有对应副本的工单提交；不在里面的就是 other 上已有补丁相同的
     const rest = new Set((await git(repo, ['rev-list', '--right-only', '--cherry-pick', `--since=${since}`, `${other}...${ref}`])).split('\n').filter(Boolean))
     for (const commit of left) if (!rest.has(commit)) left.delete(commit)
-    if (!left.size) break
+    if (!left.size) return 0
   }
+  for (const other of others) if (await addsNothing(repo, ref, other)) return 0
   return left.size
+}
+
+/** 把 `ref` 合进 `other` 后内容与 `other` 完全一样。只在对象库里算，不动检出；有冲突、或 git 早于 2.38 没有这个命令时当作不一样。 */
+async function addsNothing(repo: string, ref: string, other: string): Promise<boolean> {
+  try {
+    return await git(repo, ['merge-tree', '--write-tree', other, ref]) === await git(repo, ['rev-parse', `${other}^{tree}`])
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -182,7 +201,7 @@ export interface LocalCommit {
 }
 
 /** 助理自己的分支不算用户的提交。 */
-const USER_BRANCHES = ['--exclude=superagent/*', '--branches']
+const USER_BRANCHES = [`--exclude=${OWN_BRANCHES}`, '--branches']
 
 /**
  * 仓库与已初始化的子模块里，用户的本地分支（含别的 worktree 检出的）上 `since` 之后的新提交，从新到旧最多 `limit` 个。
@@ -224,9 +243,6 @@ export async function ticketBranches(repo: string, branch: string, head: string 
 
 export const hasBranch = (repo: string, branch: string): Promise<boolean> => hasCommit(repo, `refs/heads/${branch}`)
 
-/** 分支此刻指向的提交；读不出时为 null。 */
-export const branchTip = (repo: string, branch: string): Promise<string | null> => git(repo, ['rev-parse', `refs/heads/${branch}`]).catch(() => null)
-
 /** 删掉工单分支，不管应用了没有。在别处检出着时 git 会拒绝。 */
 export async function deleteBranch(repo: string, branch: string): Promise<void> {
   await git(repo, ['branch', '-D', branch])
@@ -236,6 +252,22 @@ export async function deleteBranch(repo: string, branch: string): Promise<void> 
 export async function commitAll(path: string, message: string): Promise<void> {
   await git(path, ['add', '-A'])
   await git(path, ['commit', '--no-verify', '-q', '-m', message])
+}
+
+/**
+ * 在 `path` 上重建工单的 worktree：分支还在就从它接着，不在了从 `base`（认不出时用当前提交）新开一个同名分支。返回分支是不是原来那个。
+ * 不把分支从别处抢过来：用户正在自己的检出里用着它时 git 会拒绝，由调用方告诉用户。
+ */
+export async function attachWorktree(repo: string, path: string, branch: string, base: string | undefined): Promise<boolean> {
+  const exists = await hasBranch(repo, branch)
+  await git(repo, ['worktree', 'add', ...exists ? [path, branch] : ['--no-track', '-b', branch, path, base && await resolveBranch(repo, base) || 'HEAD']])
+  return exists
+}
+
+/** 把刚建好的 worktree 换到已有的分支 `branch` 上，删掉建它时临时用的分支。 */
+export async function moveToBranch(repo: string, path: string, branch: string, temporary: string): Promise<void> {
+  await git(path, ['switch', branch])
+  await deleteBranch(repo, temporary)
 }
 
 /** 让 git 忘掉目录已经不在的 worktree。 */
@@ -290,6 +322,14 @@ export async function commitSubmodules(repo: string, worktree: string, message: 
   for (const checkout of await submoduleCheckouts(repo, worktree)) {
     if (await isDirty(checkout.dir)) await commitAll(checkout.dir, message)
   }
+}
+
+/** 工单的 worktree 或里面的子模块检出有没有没解决的冲突（合并、拣选停在半路）。 */
+export async function hasConflicts(repo: string, worktree: string): Promise<boolean> {
+  for (const dir of [worktree, ...(await submoduleCheckouts(repo, worktree)).map(checkout => checkout.dir)]) {
+    if (await git(dir, ['ls-files', '--unmerged'])) return true
+  }
+  return false
 }
 
 /** 用户仓库里没被占用的分支名：`name`，被占了加 `-2`、`-3`…… */

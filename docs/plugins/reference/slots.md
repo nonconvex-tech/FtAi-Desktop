@@ -39,6 +39,7 @@ description: 插件前端的功能定义 FeatureDefinition：所有挂载点的�
 | `sessionGroups?`  | [`FeatureSessionGroups`](#sessiongroups)    | 侧边栏项目下的会话分组                                                                    |
 | `sessionDriver?`  | [`FeatureSessionDriver`](#sessiondriver)    | 在桌面端之外驱动会话的客户端                                                              |
 | `sessionMark?`    | [`FeatureSessionMark`](#sessionmark)        | 侧边栏会话行的标记。2.6.0 起                                                              |
+| `projectRemoval?` | [`FeatureProjectRemoval`](#projectremoval)  | 移除项目时追加说明并清理插件的数据。3.0.0 起                                              |
 | `externalApp?`    | [`FeatureExternalApp`](#externalapp)        | 声明这个功能是某个外部应用在桌面端的界面。2.2.0 起                                        |
 | `viewSource?`     | [`AgentViewSource`](#viewsource)            | 画中画的画面源。2.7.0 起                                                                  |
 | `trayMenu?`       | [`FeatureTrayMenu`](#traymenu)              | 菜单栏图标菜单里的一块。2.8.0 起                                                          |
@@ -90,7 +91,7 @@ description: 插件前端的功能定义 FeatureDefinition：所有挂载点的�
 | 字段                | 类型                                       | 说明                                                                                                                |
 | ------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
 | `component`         | `ComponentType`                            | 主内容区的组件，不接收 props                                                                                        |
-| `toolbar`           | `FeatureToolbar \| (() => FeatureToolbar)` | 顶栏左侧的内容：`{ title: () => string }` 或 `{ tabs: ComponentType }`。写成函数时，结果变化后要调用 `invalidate()` |
+| `toolbar`           | `FeatureToolbar \| (() => FeatureToolbar)` | 顶栏左侧的内容：`{ title: () => string, actions?: ComponentType }` 或 `{ tabs: ComponentType }`，`actions` 是顶栏右侧的按钮（3.0.0 起）。写成函数时，结果变化后要调用 `invalidate()` |
 | `rail?`             | `FeatureRailEntry`                         | 导航栏入口。不提供时不显示在导航栏，也没有右侧栏                                                                    |
 | `more?`             | `FeatureMoreEntry`                         | 导航栏「更多」菜单中的入口，把页面作为功能页列出。已提供 `rail` 时不生效。2.1.0 起                                  |
 | `context?`          | `ComponentType`                            | 页面自己的列表，打开页面时显示在侧边栏的导航下方，不接收 props。根元素用 `<aside>` |
@@ -349,9 +350,19 @@ description: 插件前端的功能定义 FeatureDefinition：所有挂载点的�
 | `marks(sessionId)` | 返回这个会话是否由本插件认领                                                                                                                                                       |
 | `icon`             | 会话空闲时显示在行尾的图标。会话有运行中等状态时，让位给状态                                                                                                                       |
 | `label()`          | 悬停图标时显示的说明，切换语言后会重新调用                                                                                                                                         |
-| `deleteNotice?()`  | 永久删除认领的会话会连带删除插件自己的数据时，在确认框中追加的一句说明，返回当前语言的文字。批量删除时，选中的会话里有认领的就显示。只影响确认框，删除数据由插件自己完成。3.0.0 起 |
+| `deleteNotice?(sessionIds)` | 永久删除认领的会话会连带删除插件自己的数据时，在确认框中追加的一句说明，返回当前语言的文字。`sessionIds` 是这次要删除的会话里由本插件认领的。只影响确认框，删除数据由插件自己完成。3.0.0 起 |
+| `deleting?(sessionIds)` | 用户在带有 `deleteNotice` 说明的确认框中点了删除、应用还没开始删除时调用，参数同上。返回的 Promise 出错或 3 秒内没有完成时照常删除。从其他设备删除会话时不调用，插件可据此判断用户是否看过说明。3.0.0 起 |
 
 `marks()` 的结果变化时要调用 `invalidate()`。
+
+## `projectRemoval`
+
+`FeatureProjectRemoval` 用于插件的数据跟着项目走的情况：用户从应用移除本机项目时，插件说明会一并删除什么，并在移除后清理（3.0.0 起）。移除远程设备上的项目时不调用。
+
+| 方法            | 说明                                                                                                               |
+| --------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `notice(path)`  | 打开确认框之前调用，返回要追加的一句说明（当前语言），不需要时返回 `null`。出错或 3 秒内没有返回时，确认框照常打开 |
+| `removed(path)` | 项目已经移除。应用不等待插件清理完成                                                                               |
 
 ## `externalApp`
 

@@ -370,6 +370,6 @@ function WorkspaceToolbar({ view, settings, newChat }: { view: WorkspaceView; se
   // 设置打开时顶栏只显示设置路径；新对话入口此时不显示。
   if (settings) return <Toolbar size={isMac ? 'window' : 'page'} divided={isMac}><ToolbarContent><SettingsBreadcrumbs label={settings.label} parent={settings.parent}/></ToolbarContent></Toolbar>
   // 纯展示标题保持拖窗（UI 规范「标题与标签的统一位置」），内部标记有悬浮说明，单独退出拖窗。
-  return <SplitToolbar view={view}>{newChat}{toolbar && ('title' in toolbar ? <><ToolbarPath><span className="min-w-0 truncate font-medium text-foreground">{toolbar.title}</span>{toolbar.internal && <span className="window-no-drag inline-flex shrink-0"><InternalUserMark /></span>}</ToolbarPath>{view.sidePanel?.usage === 'session' && <HostedChatActions />}</>
+  return <SplitToolbar view={view}>{newChat}{toolbar && ('title' in toolbar ? <><ToolbarPath><span className="min-w-0 truncate font-medium text-foreground">{toolbar.title}</span>{toolbar.internal && <span className="window-no-drag inline-flex shrink-0"><InternalUserMark /></span>}</ToolbarPath><HostedChatActions hosted={view.sidePanel?.usage === 'session'} actions={toolbar.actions && <ViewPart key={view.key} view={view} slot="viewToolbar">{createElement(toolbar.actions)}</ViewPart>} /></>
     : 'tabs' in toolbar ? <ToolbarPath><ViewPart key={view.key} view={view} slot="viewToolbar">{createElement(toolbar.tabs)}</ViewPart></ToolbarPath> : createElement(toolbar.component))}</SplitToolbar>
 }

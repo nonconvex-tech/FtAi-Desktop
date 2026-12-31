@@ -10,26 +10,31 @@
 import type { Context } from 'cordis'
 import { Remote, RemoteError, TypertRemoteService, type ToolExecution } from '@ftai/plugin-sdk/host'
 import type {} from '@ftai/plugin-sdk-internal/host'
+import { Account } from './account.ts'
+import { MainChat } from './chat.ts'
 import { Evaluator } from './eval.ts'
-import { Executor, Paused, Unapplied } from './executor.ts'
+import { Executor, Paused } from './executor.ts'
+import { MEMORY_MAX, MemoryStore } from './memory.ts'
 import { Revisitor } from './revisit.ts'
-import { dropClosed, purgeEnded, ticketsOf } from './routing.ts'
+import { dropClosed, pruneRecords, ticketsOf, ticketsOnlyFrom } from './routing.ts'
 import { defaultModel } from './models.ts'
 import { collectFeeds, FEED_POLL_MS, Feeds } from './feeds.ts'
 import { HostError } from './sources/hosting.ts'
 import { ANY_HOST, GitFeed } from './sources/git-feed.ts'
 import { clipDescription, COMMAND_MAX, INBOX_MAX_BYTES, inboxFeed, INBOX_PREFIX, isWritableFile, readSourceConfig, runFetch, SOURCE_FILE, sourceFingerprint, STATE_FOLDER, SUB_FOLDER, subFolders, subSourceFeed, watchInbox, type SubSourceConfig } from './sources/inbox.ts'
+import { Desk } from './desk.ts'
 import { SOURCES_SKILL, sourceTools, type Confirmed, type InboxSourceInput, type InboxSourceResult, type SourceInfo, type SourceOptionInfo, type SourceTokenInput, type TrialResult } from './source-tools.ts'
 import { SourceTokens } from './source-tokens.ts'
 import { existsSync } from 'node:fs'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { repoRemote } from './repos.ts'
 import { validateSettings, withAdded } from './settings.ts'
 import { DOMAIN, patchState, state, type Store } from './store.ts'
-import { snapshot } from './snapshot.ts'
+import { changesOnly, snapshot } from './snapshot.ts'
 import { answerLookback, holdClosed, switched } from './lookback.ts'
-import { UI_LOCALES, type DefaultModels, type FeedChoice, type FeedView, type Localized, type Mode, type GitHostView, type ModelChoice, type ModelOption, type RepoCandidate, type Settings, type SettingsView, type Snapshot, type TicketAction, type Trigger, type UiLocale } from './types.ts'
+import { deskTools, memoryTools } from './tools.ts'
+import { UI_LOCALES, type DefaultModels, type FeedChoice, type FeedView, type Localized, type Mode, type GitHostView, type ModelChoice, type ModelOption, type RepoCandidate, type Settings, type SettingsView, type LeftoverBranch, type SnapshotUpdate, type TicketAction, type Trigger, type UiLocale } from './types.ts'
 import { CATCH_UP_MS, isFeedOn, isRunning } from './feed-on.ts'
 
 export type * from './types.ts'
@@ -41,7 +46,7 @@ declare module 'cordis' {
 }
 
 /** 页面能发的工单操作：remote 传来的名字只认这几个，免得调到执行器的其他方法。 */
-const TICKET_ACTIONS: readonly TicketAction[] = ['accept', 'dismiss', 'terminate', 'discard', 'restore', 'resume']
+const TICKET_ACTIONS: readonly TicketAction[] = ['accept', 'dismiss', 'resume']
 /** 来源选项给模型的候选上限：聊天类来源的群可能上千个，按名字过滤后再取。 */
 const OPTION_CHOICES_MAX = 200
 /** 试读给模型看前几条、每条正文多少字。 */
@@ -51,7 +56,7 @@ const TRIAL_TEXT_MAX = 500
 const TOKEN_NAME_MAX = 40
 
 export class Superagent extends TypertRemoteService {
-  static inject = ['storageDomain', 'workspaceRegistry', 'llm', 'credentials', 'agents', 'workingDirectory', 'permissionPresets', 'ftaiWorktrees', 'ftaiConfiguredModels', 'localInstall', 'sessionLog', 'sessionQuery', 'userQuestions']
+  static inject = ['storageDomain', 'workspaceRegistry', 'llm', 'credentials', 'agents', 'workingDirectory', 'permissionPresets', 'ftaiWorktrees', 'ftaiConfiguredModels', 'localInstall', 'sessionLog', 'sessionQuery', 'userQuestions', 'ftaiAccount', 'compaction', 'tools']
 
   /**
    * 本插件自己的上下文。不能用 `this.ctx`：界面经 remote 调进来时 cordis 让方法里的 `this.ctx` 指向调用方，
@@ -66,10 +71,16 @@ export class Superagent extends TypertRemoteService {
   private readonly evaluator: Promise<Evaluator>
   private readonly executor: Promise<Executor>
   private readonly revisitor: Promise<Revisitor>
+  /** 当前账户与它的记忆。 */
+  private readonly account: Account
+  private readonly chat: Promise<MainChat>
+  private readonly desk: Promise<Desk>
+  /** 正在核对项目列表。 */
+  private checkingProjects = false
+  /** 用户在本机的确认框里见过说明、确认移除的项目。 */
+  private readonly confirmedProjects = new Set<string>()
   /** 记录变了时通知（界面的状态流）。 */
   private readonly listeners = new Set<() => void>()
-  /** GitLab 地址的连接状态：设置、令牌变了与每轮检查后重算，变了才推给页面。 */
-  private hosts: GitHostView[] = []
   /** 收件箱的子来源（id → 文件夹、读到的配置与撤销函数），随子文件夹增删，见 {@link syncInbox}。 */
   private readonly subSources = new Map<string, { folder: string; config: SubSourceConfig; dispose: () => void }>()
   /** 子来源的令牌与等用户填的弹框。 */
@@ -100,7 +111,12 @@ export class Superagent extends TypertRemoteService {
     this.tokens = new SourceTokens(ctx.credentials, () => this.changed())
     this.inboxDir = join(ctx.localInstall.dataDir, 'inbox')
     this.feeds = new Feeds(ctx, this.store, triggers => this.onTriggers(triggers), () => this.changed())
+    this.account = new Account(ctx, new MemoryStore(join(ctx.localInstall.dataDir, 'memory')), () => { void this.chat.then(chat => chat.refresh(), () => {}) })
+    const { account } = this
+    this.desk = this.store.then(store => new Desk(ctx, store, { executor: () => this.executor, repos: () => this.localRepos(store) }))
+    this.chat = Promise.all([this.store, this.desk]).then(([store, desk]) => new MainChat(ctx, store, account, { changed: () => this.changed(), desk, projects: () => this.projects(), sources: async () => (await this.sourceInfos()).filter(source => source.enabled).map(source => source.name) }))
     this.evaluator = this.store.then(store => new Evaluator(ctx, store, {
+      memory: () => account.context(),
       git: async host => this.git.clientForRepos(host, (await this.localRepos(store)).keys()),
       feedTools: () => this.feeds.tools(state(store).settings),
       blockedTools: () => this.feeds.blockedTools(store),
@@ -110,6 +126,9 @@ export class Superagent extends TypertRemoteService {
       changed: () => this.changed(),
     }))
     this.executor = this.store.then(store => new Executor(ctx, store, {
+      memory: agentCtx => account.workContext(agentCtx),
+      memoryTools: () => this.memoryTools(true),
+      memoryRoot: account.memory.root,
       git: async host => this.git.clientForRepos(host, (await this.localRepos(store)).keys()),
       hints: () => this.feeds.hints(state(store).settings),
       blockedTools: () => this.feeds.blockedTools(store),
@@ -121,14 +140,21 @@ export class Superagent extends TypertRemoteService {
       changed: () => this.changed(),
     }))
     this.revisitor = this.store.then(store => new Revisitor(ctx, store, {
+      account,
       revisit: async (id, reason) => (await this.executor).revisit(id, reason),
-      full: async () => (await this.executor).full,
+      busy: async () => (await this.executor).busy,
       changed: () => this.changed(),
     }))
-    // 启动时续上开着的工单、接着评估上次留下的候选
-    void this.executor.then(executor => executor.resumeAll(), (error: unknown) => ctx.logger.warn(`superagent: resume failed: ${String(error)}`))
+    // 启动时续上开着的工单、接着评估上次留下的候选；应用关着时移除的项目在续上之前清理
+    void this.executor.then(async executor => { await this.projectsChanged(); await executor.resumeAll() }).catch((error: unknown) => ctx.logger.warn(`superagent: resume failed: ${String(error)}`))
     void this.evaluator.then(evaluator => evaluator.kick(), () => {})
+    ctx.on('ftai-account/user-changed', userId => {
+      account.switched(userId)
+      void this.chat.then(chat => chat.switched(), () => {})
+      void this.revisitor.then(revisitor => revisitor.signedIn()).catch(() => {})
+    })
     ctx.effect(() => () => {
+      void this.chat.then(chat => chat.dispose(), () => {})
       void this.evaluator.then(evaluator => evaluator.dispose(), () => {})
       void this.executor.then(executor => executor.dispose(), () => {})
       void this.revisitor.then(revisitor => revisitor.dispose(), () => {})
@@ -137,7 +163,7 @@ export class Superagent extends TypertRemoteService {
     // 别的插件经 `ctx.messageFeeds` 注册的来源
     ctx.inject(['messageFeedRegistry'], scope => { collectFeeds(scope, this.feeds) })
     ctx.effect(() => {
-      const timer = setInterval(() => { this.feeds.tick(); void this.heartbeat() }, FEED_POLL_MS)
+      const timer = setInterval(() => { this.feeds.tick(); this.heartbeat().catch((error: unknown) => ctx.logger.warn(`superagent: heartbeat failed: ${String(error)}`)) }, FEED_POLL_MS)
       return () => clearInterval(timer)
     }, 'superagent: feed poll')
     // Git：检查中发现令牌失效会丢掉缓存的连接，每轮之后重算连接状态（第一轮也给页面一份初始状态）
@@ -177,7 +203,9 @@ export class Superagent extends TypertRemoteService {
         remove: async (id, exec) => {
           const name = this.subSource(id).config.name
           const answer = await this.confirm(exec, { 'zh-CN': `移除「${name}」？`, 'en-US': `Remove "${name}"?` }, { 'zh-CN': '移除', 'en-US': 'Remove' },
-            { 'zh-CN': '移除后无法恢复，已有的事项会保留。', 'en-US': 'This cannot be undone. Existing items are kept.' })
+            await this.sourceRemoval(id)
+              ? { 'zh-CN': '相关事项和尚未合并的代码改动将一并删除，无法恢复。', 'en-US': 'Related items and their unmerged code changes will also be deleted. This cannot be undone.' }
+              : { 'zh-CN': '相关事项将一并删除，无法恢复。', 'en-US': 'Related items will also be deleted. This cannot be undone.' })
           if (answer.agreed) await this.removeInbox(id)
           return answer
         },
@@ -187,8 +215,12 @@ export class Superagent extends TypertRemoteService {
         options: (id, query) => this.sourceOptions(id, query),
         setOption: (id, key, values) => this.setSourceOption(id, key, values),
       }).map(tool => scope.tools.register(tool)),
-      scope.tools.describe({ purpose: 'The user wants to see, connect, change, remove, turn on or off, or configure the message sources of the proactive assistant' })]
-      scope.effect(() => () => { for (const dispose of disposers) dispose() }, 'superagent: source tools')
+      ...this.memoryTools(false).map(tool => scope.tools.register(tool)),
+      // 一个插件只有一行说明，几类用途合在一起写
+      scope.tools.describe({ purpose: 'The user names or clearly means the proactive assistant: tells it what to bring up, leave alone, ask about or handle on its own from now on, gives it a task, asks about or acts on its tickets, asks why it did not bring something up, or wants to see, connect, change, remove, turn on or off, or configure its message sources. Work asked for without naming it is done in this conversation; when unclear, ask' })]
+      let gone = false
+      void this.desk.then(desk => { if (!gone) disposers.push(...deskTools(desk).map(tool => scope.tools.register(tool))) }, () => {})
+      scope.effect(() => () => { gone = true; for (const dispose of disposers) dispose() }, 'superagent: source tools')
     })
     ctx.inject(['skills'], scope => { scope.skills.register(SOURCES_SKILL) })
   }
@@ -409,7 +441,7 @@ export class Superagent extends TypertRemoteService {
   }
 
   /**
-   * 移除收件箱子来源：关掉、停下在跑的一轮，再删文件夹；其余记录由 `syncInbox` 清掉。已有的工单不动。
+   * 移除收件箱子来源：关掉、停下在跑的一轮，再删文件夹；其余记录由 `syncInbox` 清掉。来源都移除了的工单一起删（{@link dropTickets}）。
    * 先等在跑的一轮停下：它会往文件夹里建 `done/`，迟到了会把刚删的来源又建出来。删不掉时来源仍在（关着），错误抛给调用方。
    */
   private async removeInbox(id: string): Promise<void> {
@@ -426,6 +458,31 @@ export class Superagent extends TypertRemoteService {
       await this.syncInbox()
       this.changed()
     }
+    await this.dropTickets(id)
+  }
+
+  /** 移除来源 `id` 时会一起删掉的工单：消息全部来自移除了的来源。 */
+  private async onlyFrom(id: string) {
+    const store = await this.store
+    return ticketsOnlyFrom(store, id, new Set(Object.keys(state(store).settings.feeds)))
+  }
+
+  private async dropTickets(id: string): Promise<void> {
+    const executor = await this.executor
+    for (const ticket of await this.onlyFrom(id)) await executor.destroy(ticket.id)
+  }
+
+  /** 读写说明的工具；`own` 见 `memoryTools`。 */
+  private memoryTools(own: boolean) {
+    const { account } = this
+    return memoryTools({
+      read: async () => {
+        const text = await account.read()
+        if (text === null) throw new Error('The file with the instructions cannot be read.')
+        return text
+      },
+      edit: (edits, exec) => account.edit(edits, exec), undo: exec => account.undo(exec),
+    }, own)
   }
 
   /**
@@ -538,28 +595,102 @@ export class Superagent extends TypertRemoteService {
       await patchState(store, { lastPollAt: Date.now() })
       ;(await this.evaluator).tick()
     }
-    if (await purgeEnded(store, Date.now())) this.changed()
-    await (await this.executor).branches.sweep(Date.now())
+    await pruneRecords(store, Date.now())
+    await this.projectsChanged()
+    await (await this.executor).tidy()
+    // 用户来过之后回头看一轮；有进展就在主对话里说。两件都自己判断该不该做
+    void (await this.revisitor).run()
+    this.speak()
+  }
+
+  /** 工单有进展时在主对话里说一声；用户正聊着时等下一次（每分钟与每次记录变化都会来问）。 */
+  private speak(): void {
+    void Promise.all([this.desk, this.chat]).then(([desk, chat]) => desk.speak(chat)).catch(() => {})
   }
 
   /**
-   * 首页回看卡片的两个按钮，都让卡片消失。`go`：应用关闭期间读进来、先存着的消息交给评估；第一次使用时打开的来源从 24 小时前读起（按 id 去重）。
+   * 核对应用里的项目：比上次少了的就是用户移除了，删掉它的工单，并从勾选的仓库里去掉；再添加时从头开始。
+   * `confirmed` 是用户刚在本机移除、确认框里提示过的项目：连对话与没合并的改动一起删。其余的（从别的设备上移除、插件停用时移除）没提示过，
+   * 对话归档，没合并的分支留着。定时核对抢在前面时也按没提示过算，只会多留不会多删。
+   * 移除项目之后界面会来叫一次，启动时与每分钟也核对（应用关着、插件停用时移除的）。读不出项目列表时什么也不做。
+   */
+  @Remote
+  async projectsChanged(confirmed: string | null = null): Promise<void> {
+    if (confirmed) this.confirmedProjects.add(confirmed)
+    if (this.checkingProjects) return
+    this.checkingProjects = true
+    try {
+      const store = await this.store
+      const present = (await this.home.workspaceRegistry.list()).map(workspace => workspace.path)
+      const before = state(store).projects
+      if (before?.length === present.length && before.every(path => present.includes(path))) return
+      const removed = new Set(before?.filter(path => !present.includes(path)))
+      if (removed.size) {
+        await patchState(store, current => ({
+          settings: { ...current.settings, repos: current.settings.repos.filter(repo => !removed.has(repo.path)) },
+          ...current.knownRepos ? { knownRepos: current.knownRepos.filter(path => !removed.has(path)) } : {},
+        }))
+        const executor = await this.executor
+        for (const path of removed) for (const ticket of executor.inProject(path)) await executor.destroy(ticket.id, false, !this.confirmedProjects.has(path))
+        this.changed()
+      }
+      await patchState(store, { projects: present })
+    } catch (error) {
+      this.home.logger.warn(`superagent: check projects failed: ${String(error)}`)
+    } finally {
+      this.checkingProjects = false
+      this.confirmedProjects.clear()
+    }
+  }
+
+  /** 用户在本机的确认框里见过说明，马上要删这些会话：连没合并的改动一起删。 */
+  @Remote
+  async confirmDeletion(sessionIds: string[]): Promise<void> { (await this.executor).confirmDeletion(sessionIds) }
+
+  /** 移除这个来源会不会删掉没合并的改动，给确认框用。 */
+  @Remote
+  async sourceRemoval(id: string): Promise<boolean> { return this.anyUnapplied(await this.onlyFrom(id)) }
+
+  /** 闲置的分支（没合并，worktree 已经拆了，对话也归档了），给设置页清理。 */
+  @Remote
+  async leftoverBranches(): Promise<LeftoverBranch[]> { return (await this.executor).branches.leftovers(new Set(await this.home.workspaceRegistry.archivedSessionIds())) }
+
+  /** 删掉这些事项留下的分支，没合并的也删；返回没删成的事项。 */
+  @Remote
+  async clearBranches(ticketIds: string[]): Promise<string[]> {
+    const { branches } = await this.executor
+    const failed: string[] = []
+    // 一个一个来：同一个仓库里同时删分支会争 git 的锁
+    for (const id of ticketIds) if (!await branches.clear(id)) failed.push(id)
+    return failed
+  }
+
+  private async anyUnapplied(tickets: Parameters<Executor['branches']['hasUnapplied']>[0][]): Promise<boolean> {
+    const { branches } = await this.executor
+    // 查不出时按有算：宁可多提醒一句
+    return (await Promise.all(tickets.map(ticket => branches.hasUnapplied(ticket).catch(() => true)))).includes(true)
+  }
+
+  /**
+   * 回看提示的两个按钮，都让提示消失；没有提示时 `go` 为否是收起回看的结果。`go`：应用关闭期间读进来、先存着的消息交给评估；第一次使用时打开的来源从 24 小时前读起（按 id 去重）。
    * 跳过：存着的作废，之后才读到的关闭期间的消息也不收。
    */
   @Remote
   async lookback(go: boolean): Promise<void> {
     const store = await this.store
     const { ids, at } = await answerLookback(store, go, Date.now())
-    // 先起回看再推状态：回看会把这些来源记成没读过，免得卡片一消失就闪一下「没有要处理的事项」
     const rewound = ids.length ? this.feeds.rewind(at, ids) : null
+    // 马上再读一轮，读完才知道有没有事项
+    if (go && !ids.length) this.feeds.tick()
     this.changed()
     await rewound
     void this.evaluator.then(evaluator => evaluator.kick(), () => {})
   }
 
-  /** 用户切回应用（窗口获得焦点）：不等结果，到没到回头看的时间由 {@link Revisitor} 判断。 */
+  /** 用户切回应用（窗口获得焦点）：记下来过，不等结果；到没到回头看的时间由 {@link Revisitor} 判断。 */
   @Remote
   async revisit(): Promise<void> {
+    await patchState(await this.store, { presentAt: Date.now() })
     const revisitor = await this.revisitor
     void revisitor.run()
   }
@@ -584,17 +715,21 @@ export class Superagent extends TypertRemoteService {
    */
   private async syncRepos(): Promise<void> {
     const store = await this.store
+    const { platforms } = state(store)
     const usable = (await this.usableRepos()).map(repo => repo.path)
-    let changed = false
+    let changed = false, first = false
     await patchState(store, current => {
       const known = new Set(current.knownRepos ?? (current.settings.repos.length ? usable : []))
       const fresh = usable.filter(path => !known.has(path))
       const knownRepos = [...new Set([...known, ...usable])]
       if (!fresh.length && current.knownRepos && knownRepos.length === current.knownRepos.length) return {}
       changed = fresh.length > 0
+      first = !current.knownRepos
       return { knownRepos, settings: { ...current.settings, repos: [...current.settings.repos, ...fresh.map(path => ({ path }))] } }
     })
-    if (changed) { this.changed(); void this.refreshHosts().catch(() => {}) }
+    // 第一次认完、或新认出了平台时也推：页面据此结束「连接中」、去掉不支持的仓库
+    if (changed || first || state(store).platforms !== platforms) this.changed()
+    if (changed) void this.refreshHosts().catch(() => {})
   }
 
   /** 新事件写进存储之后：交给评估。 */
@@ -604,27 +739,16 @@ export class Superagent extends TypertRemoteService {
     void this.evaluator.then(evaluator => evaluator.kick(), () => {})
   }
 
-  /** 重算 GitLab 地址的连接状态，变了时推给页面。 */
-  private async refreshHosts(): Promise<GitHostView[]> {
-    const hosts = await this.git.hosts()
-    if (JSON.stringify(hosts) !== JSON.stringify(this.hosts)) {
-      this.hosts = hosts
-      this.changed()
-    }
-    return hosts
-  }
-
-  /** 开着的来源是否都读过了；Git 没勾仓库、或勾的仓库所在地址都没连上时不算读得到。 */
-  private caughtUp(store: Store): boolean {
-    const { settings } = state(store)
-    const git = settings.repos.length > 0 && this.hosts.some(host => host.account)
-    return this.feeds.caughtUp(settings, git ? [] : ['git'])
+  /** 重算勾选仓库用到的地址的连接状态，查完一个推一个。 */
+  private refreshHosts(): Promise<readonly GitHostView[]> {
+    return this.git.refreshHosts(() => this.changed())
   }
 
   /** 记录变了：通知界面，按记录排执行（新工单、转来的事件、改了同时执行的数量）。 */
   private changed(): void {
     for (const listener of this.listeners) listener()
     void this.executor.then(executor => executor.pump(), () => {})
+    this.speak()
   }
 
   /**
@@ -632,8 +756,10 @@ export class Superagent extends TypertRemoteService {
    * @param signal - 流的生命周期。
    */
   @Remote({ mode: 'stream' })
-  async *watch(signal: AbortSignal): AsyncIterable<Snapshot> {
+  async *watch(signal: AbortSignal): AsyncIterable<SnapshotUpdate> {
     const store = await this.store
+    const chat = await this.chat, executor = await this.executor
+    const changes = changesOnly()
     let dirty = true
     let wake: (() => void) | undefined
     const changed = (): void => { dirty = true; wake?.() }
@@ -643,7 +769,7 @@ export class Superagent extends TypertRemoteService {
       while (!signal.aborted) {
         if (dirty) {
           dirty = false
-          yield snapshot(store, this.hosts, this.feedList(store), Date.now(), this.tokens.requests(), this.caughtUp(store))
+          yield changes(snapshot(store, this.git.views, this.feedList(store), chat.view(), id => executor.step(id), this.tokens.requests()))
           continue
         }
         await new Promise<void>((resolve) => { wake = resolve })
@@ -654,6 +780,46 @@ export class Superagent extends TypertRemoteService {
     }
   }
 
+  /**
+   * 用户打开主动助理页：打开当前账户的主对话，好了之后随状态推过去。
+   * @throws RemoteError `superagent/chat-failed`：会话起不来。
+   */
+  @Remote
+  async openChat(): Promise<void> {
+    try {
+      await (await this.chat).open()
+    } catch (error) {
+      this.home.logger.warn(`superagent: open chat failed: ${String(error)}`)
+      throw new RemoteError('superagent/chat-failed', 'could not open the conversation', {})
+    }
+  }
+
+  /** 用户打开了一张工单的对话，`null` 是离开了：开着时它的进展不另外说，收起了的也能接着聊。续上会话要一会儿，记下就返回，界面好接着报下一件。 */
+  @Remote
+  async viewing(id: string | null): Promise<void> {
+    void (await this.executor).view(id).catch((error: unknown) => this.home.logger.warn(`superagent: view ticket failed: ${String(error)}`))
+  }
+
+  /**
+   * 用户在页面上改完说明。
+   * @throws RemoteError `superagent/memory`：超过长度，或写不进去。
+   */
+  @Remote
+  async saveInstructions(text: string): Promise<void> {
+    if (text.trim().length > MEMORY_MAX) throw new RemoteError('superagent/memory', 'too long', { reason: 'too-long' })
+    try {
+      await this.account.memory.save(await this.account.slot(), text)
+    } catch (error) {
+      this.home.logger.warn(`superagent: save instructions failed: ${String(error)}`)
+      throw new RemoteError('superagent/memory', 'could not save', { reason: 'failed' })
+    }
+    await (await this.chat).refresh()
+  }
+
+  /** 用户正在改说明（`false` 是改完了）：期间助理不能改，免得互相覆盖。 */
+  @Remote
+  async editingInstructions(on: boolean): Promise<void> { this.account.memory.setEditing(await this.account.slot(), on) }
+
   /** 页面上对工单的操作；状态不对时报 `superagent/action-failed`。 */
   @Remote
   async ticketAction(id: string, action: TicketAction): Promise<void> {
@@ -662,7 +828,17 @@ export class Superagent extends TypertRemoteService {
     try {
       await executor[action](id)
     } catch (error) {
-      throw new RemoteError('superagent/action-failed', String(error instanceof Error ? error.message : error), { action, ...error instanceof Paused ? { reason: 'paused' } : error instanceof Unapplied ? { reason: 'unapplied' } : {} })
+      throw new RemoteError('superagent/action-failed', String(error instanceof Error ? error.message : error), { action, ...error instanceof Paused ? { reason: 'paused' } : {} })
+    }
+  }
+
+  /** 主对话里点选并确认的选项（`index` 是 `ChatView.options` 里的下标）；选项已变或没送到时报 `superagent/chat-answer`。 */
+  @Remote
+  async chatAnswer(index: number): Promise<void> {
+    try {
+      await (await this.chat).answer(index)
+    } catch (error) {
+      throw new RemoteError('superagent/chat-answer', String(error instanceof Error ? error.message : error), {})
     }
   }
 
@@ -684,9 +860,10 @@ export class Superagent extends TypertRemoteService {
   @Remote
   async settingsView(): Promise<SettingsView> {
     const store = await this.store
-    await this.syncRepos().catch(() => {})
+    // 要联网的都不等，结果随推给页面的状态到：地址连不上时要等好几秒，不能让整页跟着等
+    void this.syncRepos().catch(() => {})
     void this.refreshHosts().catch(() => {})
-    const [models, repos] = await Promise.all([this.models(), this.repoCandidates()])
+    const [models, repos] = await Promise.all([this.models(), this.repoCandidates(host => this.git.knownPlatform(host))])
     return { settings: state(store).settings, repos, models }
   }
 
@@ -733,13 +910,20 @@ export class Superagent extends TypertRemoteService {
   }
 
   /**
-   * 页面上移除一个收件箱子来源（用户已确认）。
+   * 页面上移除一个来源（用户已确认）：收件箱子来源连文件夹一起删，插件来源不再列出、不再读，可以再添加。
    * @throws RemoteError `superagent/source-remove`：来源不在，或文件删不掉。
    */
   @Remote
   async removeSource(id: string): Promise<void> {
     try {
-      await this.removeInbox(id)
+      if (this.subSources.has(id)) await this.removeInbox(id)
+      else {
+        const store = await this.store, was = isRunning(state(store))
+        await patchState(store, current => ({ settings: { ...current.settings, feeds: Object.fromEntries(Object.entries(current.settings.feeds).filter(([key]) => key !== id)) } }))
+        this.changed()
+        await this.runningChanged(store, was)
+        await this.dropTickets(id)
+      }
     } catch (error) {
       this.home.logger.warn(`superagent: remove ${id} failed: ${String(error)}`)
       throw new RemoteError('superagent/source-remove', `could not remove ${id}`, { id })
@@ -811,7 +995,15 @@ export class Superagent extends TypertRemoteService {
   @Remote
   async clearGitToken(host: string): Promise<GitHostView[]> {
     await this.git.clearToken(host)
-    return this.refreshHosts()
+    return [...await this.refreshHosts()]
+  }
+
+  /** 主对话能交代任务的项目：应用里的工作区，加上勾选的仓库。 */
+  private async projects(): Promise<{ path: string; title: string }[]> {
+    const workspaces = await this.home.workspaceRegistry.list()
+    const projects = new Map(workspaces.map(workspace => [workspace.path, workspace.title]))
+    for (const { path } of state(await this.store).settings.repos) if (!projects.has(path)) projects.set(path, basename(path))
+    return [...projects].map(([path, title]) => ({ path, title }))
   }
 
   private async models(): Promise<ModelOption[]> {
@@ -837,11 +1029,12 @@ export class Superagent extends TypertRemoteService {
     return new Map(workspaces.filter(workspace => !existsSync(join(workspace.path, '.git'))).map(workspace => [workspace.path, workspace.title] as const))
   }
 
-  private async repoCandidates(): Promise<RepoCandidate[]> {
+  /** 应用里的项目与它们的远程；`platformOf` 默认会联网识别没见过的地址。 */
+  private async repoCandidates(platformOf = (host: string) => this.git.platformOf(host)): Promise<RepoCandidate[]> {
     const workspaces = await this.home.workspaceRegistry.list()
     return Promise.all(workspaces.map(async workspace => {
       const remote = await repoRemote(workspace.path)
-      const platform = remote ? await this.git.platformOf(remote.host) : null
+      const platform = remote ? await platformOf(remote.host) : null
       return { path: workspace.path, title: workspace.title, host: remote?.host ?? null, project: remote?.project ?? null, platform }
     }))
   }
