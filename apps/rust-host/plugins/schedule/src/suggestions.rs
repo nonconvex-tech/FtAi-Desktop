@@ -196,15 +196,16 @@ pub fn parse(answer: &str, projects: &[&str]) -> anyhow::Result<Vec<ScheduleSugg
         .collect())
 }
 
-/// 调用一次模型。没有可依据的对话、模型不可用或是订阅模型（不能用于用户没有主动发起的请求，同自动起标题）时不生成。
+/// 调用一次模型。没有可依据的对话，或是订阅模型（不能用于用户没有主动发起的请求，同自动起标题）时不调用，返回 None；
+/// 模型答了但一条合适的都没有时是空清单，界面据此知道这一次已经用过模型。
 pub async fn generate(
     generator: &Generator,
     request: &ScheduleSuggestRequest,
     tools: Vec<String>,
     tasks: Vec<String>,
-) -> anyhow::Result<Vec<ScheduleSuggestion>> {
+) -> anyhow::Result<Option<Vec<ScheduleSuggestion>>> {
     if request.chats.is_empty() || generator.routes.is_subscription(&request.provider) {
-        return Ok(Vec::new());
+        return Ok(None);
     }
     let route = generator
         .routes
@@ -248,5 +249,5 @@ pub async fn generate(
         .iter()
         .filter_map(|chat| chat.project.as_deref())
         .collect();
-    parse(&answer, &projects)
+    parse(&answer, &projects).map(Some)
 }

@@ -30,13 +30,15 @@ mod support;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use ftai_agent::permissions::SandboxMode;
 use ftai_agent::registry::{Tool, ToolContent, ToolResult};
-use ftai_ext::{AgentRef, ToolExecution};
+use ftai_ext::{AgentRef, PreToolDecision, ToolExecution};
+use ftai_plugin_schedule::approval::decision;
 use ftai_plugin_schedule::rules::{self, MAX_TITLE_LENGTH, REQUIRED_TITLE_MESSAGE, ScheduleRecord};
 use ftai_plugin_schedule::service::{Schedule, user_spoke_last};
 use ftai_plugin_schedule::store::{Status, Store, Task};
 use ftai_plugin_schedule::time::parse_canonical_instant;
-use ftai_plugin_schedule::tools::schedule_tools;
+use ftai_plugin_schedule::tools::{foreign_task, schedule_tools};
 use ftai_session::Event;
 use serde_json::{Value, json};
 use support::{FakeSessions, TestClock, catalog_json, open, storages};
@@ -708,6 +710,43 @@ async fn a_scheduled_run_reaches_only_its_own_reminders_until_the_user_speaks() 
         .execute("schedule_delete", json!({ "id": foreign.id }))
         .await;
     assert_eq!(value(&deleted)["deleted"], true);
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_a_reachable_reminder_of_another_chat_needs_approval() {
+    let host = setup();
+    let request = |title: &str| json!({ "prompt": "Report", "every_seconds": 300, "title": title });
+    let foreign = host.create("foreign", request("Foreign")).await;
+    let own = host.create(SESSION, request("Own")).await;
+    let title = |id: &str| foreign_task(&host.schedule, SESSION, id);
+
+    assert_eq!(title(&foreign.id).as_deref(), Some("Foreign"));
+    assert_eq!(title(&own.id), None);
+    assert_eq!(title("missing"), None);
+    // 定时运行够不着别的聊天的任务，不必弹出没人看的询问
+    host.sessions.scheduled.lock().insert(SESSION.into());
+    assert_eq!(title(&foreign.id), None);
+}
+
+#[test]
+fn full_access_changes_other_chats_freely_and_chats_that_cannot_ask_are_refused() {
+    for deleting in [false, true] {
+        assert_eq!(
+            decision(SandboxMode::DangerFullAccess, false, deleting, "Report"),
+            None
+        );
+        for mode in [SandboxMode::ReadOnly, SandboxMode::WorkspaceWrite] {
+            assert!(matches!(
+                decision(mode, true, deleting, "Report"),
+                Some(PreToolDecision::Ask { .. })
+            ));
+            assert!(matches!(
+                decision(mode, false, deleting, "Report"),
+                Some(PreToolDecision::Deny { info: Some(info), .. })
+                    if info.code == "SCHEDULE_APPROVAL_UNAVAILABLE"
+            ));
+        }
+    }
 }
 
 #[test]

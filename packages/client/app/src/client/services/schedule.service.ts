@@ -82,8 +82,8 @@ export const scheduleService = {
     return ftaiSchedule.catalog();
   },
 
-  /** 按最近的对话生成推荐，调用一次模型；对话新的在前，宿主去掉定时运行的再取最近的一批。 */
-  async suggest(request: ScheduleSuggestRequest): Promise<ScheduleSuggestion[]> {
+  /** 按最近的对话生成推荐，调用一次模型；对话新的在前，宿主去掉定时运行的再取最近的一批。没有调用模型（没有可依据的对话、订阅模型）时为 null。 */
+  async suggest(request: ScheduleSuggestRequest): Promise<ScheduleSuggestion[] | null> {
     return ftaiSchedule.suggest(request);
   },
 

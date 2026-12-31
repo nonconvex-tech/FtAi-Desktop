@@ -17,7 +17,7 @@ async function fixture(saved: unknown = null) {
   const disk = { value: saved };
   const services = {
     persistence: { get: vi.fn(async () => disk.value), set: vi.fn(async (_key: string, value: unknown) => { disk.value = value; }) },
-    suggest: vi.fn(async () => [item("一"), item("二")]),
+    suggest: vi.fn(async (): Promise<ScheduleSuggestion[] | null> => [item("一"), item("二")]),
     memories: vi.fn(async () => [{ title: "行业", description: "关注半导体" }]),
   };
   const f = await automationFixture([], services as unknown as AutomationServices["suggestions"]);
@@ -60,17 +60,28 @@ it("七天内不再生成，过期、换语言或换账号后重新生成", asyn
   expect(f.shown()).toEqual([]);
 });
 
-it("失败或一条都没有时不记，读不到记忆时照常生成", async () => {
+it("失败或没有调用模型时不记，读不到记忆时照常生成", async () => {
   const f = await fixture();
   f.persistence.set.mockClear();
   f.suggest.mockRejectedValueOnce(new Error("offline"));
   await f.s.start();
-  f.suggest.mockResolvedValueOnce([]);
+  f.suggest.mockResolvedValueOnce(null);
   await f.s.start();
   expect(f.persistence.set).not.toHaveBeenCalled();
   f.memories.mockRejectedValueOnce(new Error("unreadable"));
   await f.s.start();
   expect(f.persistence.set).toHaveBeenCalledOnce();
+});
+
+it("模型一条都没给时也记下，七天内不再调用", async () => {
+  const f = await fixture();
+  f.disk.value = null;
+  f.suggest.mockClear();
+  f.suggest.mockResolvedValueOnce([]);
+  await f.s.start();
+  await f.s.start();
+  expect(f.suggest).toHaveBeenCalledOnce();
+  expect(f.shown()).toEqual([]);
 });
 
 it("看着页面时新结果不替换已显示的", async () => {

@@ -641,6 +641,13 @@ fn delete_miss(id: &str) -> Value {
     })
 }
 
+/// 这次调用要动的是别的聊天的任务时，给出它的标题；本聊天的、动不了的（定时运行里别的聊天的）与不存在的为 None。
+pub fn foreign_task(schedule: &Schedule, session_id: &str, id: &str) -> Option<String> {
+    // 读不出目录时执行那一步同样读不出，什么也改不了
+    let entry = Tools::find(schedule, session_id, id).ok()??;
+    (entry.session_id != session_id).then_some(entry.record.title)
+}
+
 struct Executor {
     tools: Arc<Tools>,
     parameters: Value,
@@ -670,7 +677,7 @@ impl ToolExecutor for Executor {
     }
 }
 
-/// 四个工具；不需要审批（同 0.12）。
+/// 四个工具；本身不需要审批（同 0.12），改或删别的聊天的任务时由 [`crate::approval`] 询问。
 pub fn schedule_tools(schedule: Weak<Schedule>) -> Vec<Tool> {
     definitions()
         .into_iter()

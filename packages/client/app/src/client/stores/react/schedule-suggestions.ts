@@ -20,7 +20,8 @@ interface Saved {
 
 export interface ScheduleSuggestionServices {
   persistence: Pick<PersistenceService, "get" | "set">;
-  suggest(request: ScheduleSuggestRequest): Promise<ScheduleSuggestion[]>;
+  /** 没有调用模型时为 null。 */
+  suggest(request: ScheduleSuggestRequest): Promise<ScheduleSuggestion[] | null>;
   /** 当前账号的记忆目录；关掉记忆时为空。 */
   memories(): Promise<readonly Pick<MemoryEntry, "title" | "description">[]>;
 }
@@ -65,7 +66,7 @@ export function createScheduleSuggestions(
 
   return {
     store,
-    /** 启动后调用一次。没有对话、没选模型、失败或一条都没有时不记，下次启动再试；都不提示。 */
+    /** 启动后调用一次。没有对话、没选模型、没有调用模型或失败时不记，下次启动再试；都不提示。模型答了但一条都没有时照记，免得每次启动都调用一次。 */
     async start() {
       try {
         saved = await services.persistence.get<Saved | null>(KEY, null);
@@ -83,7 +84,7 @@ export function createScheduleSuggestions(
           chats: list,
           memories: memories.map((entry) => `${entry.title}: ${entry.description}`),
         });
-        if (items.length && target.account === account()) await save({ generatedAt: Date.now(), ...target, items });
+        if (items && target.account === account()) await save({ generatedAt: Date.now(), ...target, items });
       } catch (error) {
         logger.warn("[react:automations] suggestions unavailable", { error });
       }

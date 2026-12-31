@@ -8,6 +8,7 @@
 //! - 归档：会话有还没结束的任务（进行中与暂停的）时报 `schedule` 工作；归档后删掉这些任务。
 
 mod api;
+pub mod approval;
 pub mod rules;
 pub mod runtime;
 pub mod service;
@@ -461,6 +462,7 @@ pub fn plugin_with_clock(clock: Arc<dyn Clock>) -> PluginSpec {
                     instructions: String::new(),
                 },
             );
+            approval::register(&ctx, &schedule, &engine);
             register_remote(&ctx, &schedule)?;
             register_suggestions(&ctx, &schedule, &engine)?;
             register_archive(&ctx, &schedule);
