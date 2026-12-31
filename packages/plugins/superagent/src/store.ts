@@ -50,6 +50,10 @@ export interface State {
   review?: Review | null
   /** 上次回头看等着用户的工单的时间（`revisit.ts`，两次至少隔 4 小时）；从没看过为 null。 */
   revisitedAt: number | null
+  /** 账户的槽 → 上次总结成工作习惯的时间（`revisit.ts`，一天最多一次），与那时「指令」的摘要：指令变了要重新对照。 */
+  learned?: Record<string, { at: number; instructions: string }>
+  /** 从什么时候起是哪个账户，按先后。工单不分账户，据此认出里面的话是谁说的；第一条从 0 算起（记录之前的都归它）。 */
+  signIns?: { slot: string; at: number }[]
   /** 上次看用户的新提交有没有解决开着的工单（`revisit.ts`）：时间，与各仓库（含子模块）那时本地分支指向的提交。 */
   commitCheck?: { at: number; tips: Record<string, string[]> }
   /** 用户最近一次在用应用的时间（窗口获得焦点）：上次回头看之后没来过就不再看，免得没人时白耗用量。 */

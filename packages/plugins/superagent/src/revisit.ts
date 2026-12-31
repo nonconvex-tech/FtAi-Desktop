@@ -6,18 +6,21 @@
  * - 同一张工单一天（本机时区）最多回去一次；连续两次回去都没有新进展就不再回去，直到它有了变化（用户说话、来了新消息）。
  * - 没有等着用户的工单时不调模型。执行位置占满、或有工单在排队时先让一让。来源全关时也看，与来源无关。
  * - 每次新开会话，只给工单的经过（起因的正文不给），工具只有挑工单与读主记忆。
+ * - 每天（本机时区）最多一次，从用户说过话的工单里总结工作习惯（{@link Revisitor.learn}、`habits.ts`），用另一个干净的会话；上次之后用户没说过话、指令也没改时不调模型。来源全关时照样总结：用户还在用工单。
  * - 同时看用户自己有没有已经提交了解决办法（{@link Revisitor.settled}）：没执行的提议也看，也至少隔 4 小时，没有新提交时不调模型。
  * - 「回看」（`lookback`）是另一件事：补读最近 24 小时的来源。
  */
+import { createHash } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Context } from 'cordis'
 import { createUserMessage, type SessionEvent } from '@ftai/plugin-sdk/host'
 import { agentOptions, modelOf } from './models.ts'
-import { COMMITS_PROMPT, commitsInput, revisitInput, REVISIT_PROMPT, type TicketStory } from './prompts.ts'
+import { COMMITS_PROMPT, commitsInput, habitsInput, habitsPrompt, memoryContext, relayNote, REQUEST_HEADING, revisitInput, REVISIT_PROMPT, type TicketStory } from './prompts.ts'
+import { EVIDENCE_MIN, keepHabits } from './habits.ts'
 import { commitDiff, headMovedAt, newCommits, type LocalCommit } from './git.ts'
 import { ACTIVE_MS, byPriority, lastActive, retire } from './routing.ts'
 import { patchState, state, type State, type Store } from './store.ts'
-import { commitTools, revisitTool } from './tools.ts'
+import { commitTools, habitsTool, revisitTool } from './tools.ts'
 import type { Account } from './account.ts'
 import { TICKET_PRIORITIES, type Ticket } from './types.ts'
 import { isRunning } from './feed-on.ts'
@@ -34,6 +37,12 @@ const ROOM_WAIT_MS = 2 * 60 * 60_000
 /** 每张工单最多带几句往来、每句多少字（留一头一尾：助理问用户的话在末尾）。 */
 const LINES_LIMIT = 12
 const LINE_CHARS = 400
+/** 账户切换的记录留多少条。 */
+const SIGN_INS = 100
+/** 总结习惯时最多带几张用户说过话的工单（产品约束），为此最多往前翻几张、每张带几句往来。 */
+const HABIT_TICKETS = 20
+const HABIT_SCAN = 60
+const HABIT_LINES = 6
 /** 一次最多看几个新提交，一个提交的改动最多给模型多少字。 */
 const COMMIT_LIMIT = 20
 const DIFF_CHARS = 8000
@@ -57,21 +66,36 @@ export interface StoryLine {
   text: string
 }
 
-/** 会话里的往来：用户自己发的每一句，与助理每一轮最后的回复。插件发进去的说明、事件不算用户的话。 */
+/** 用户引用界面内容时，消息里另有应用拼的 JSON 段：被引用的多是助理或别人的话，不算用户说的；用户对引用写的评论在 `comments` 里，要留下。 */
+function ownWords(text: string): string {
+  if (!text.startsWith('{"type":"user_')) return text
+  try {
+    const { comments } = JSON.parse(text) as { comments?: { comment?: string }[] }
+    return (comments ?? []).map(item => item.comment ?? '').join(' ')
+  } catch { return text }
+}
+
+/** 开工说明后面附的用户原话（在主对话里交代时说的）；助理补的背景（`relayNote`）不算。没附时为空。 */
+function requested(content: unknown): unknown[] {
+  const [brief, ...rest] = (Array.isArray(content) ? content : []) as { type?: string; text?: string }[]
+  return brief?.text?.endsWith(REQUEST_HEADING) ? rest.filter(part => !part.text?.startsWith(relayNote(''))) : []
+}
+
+/** 会话里的往来：用户自己发的每一句（含交代这件事时说的），与助理每一轮最后的回复。插件发进去的说明、事件不算用户的话。 */
 export function storyLines(events: readonly SessionEvent[], chars = LINE_CHARS): StoryLine[] {
   const lines: StoryLine[] = []
   let reply: StoryLine | null = null
   const flush = () => { if (reply) lines.push(reply); reply = null }
   const text = (content: unknown) => (Array.isArray(content) ? content : [])
-    .map((part: { type?: string; text?: string }) => part.type === 'text' ? part.text ?? '' : '').join('').replace(/\s+/g, ' ').trim()
+    .map((part: { type?: string; text?: string }) => part.type === 'text' ? ownWords(part.text ?? '') : '').join(' ').replace(/\s+/g, ' ').trim()
   for (const event of events) {
     if (event.type === 'user/message') {
       const message = event.data as { source?: { kind?: string }; content?: unknown }
       const kind = message.source?.kind
       if (kind !== 'user' && kind !== 'superagent-ticket') continue
       flush()
-      const said = text(message.content)
-      if (kind === 'user' && said) lines.push({ at: event.time, who: 'user', text: said })
+      const said = text(kind === 'user' ? message.content : requested(message.content))
+      if (said) lines.push({ at: event.time, who: 'user', text: said })
     } else if (event.type === 'assistant/message') {
       const said = text((event.data as { message?: { content?: unknown } }).message?.content)
       if (said) reply = { at: event.time, who: 'you', text: said }
@@ -96,6 +120,10 @@ export class Revisitor {
   private running = false
   /** 上一趟的时间：之后用户没再来过时，隔 {@link IDLE_MS} 才重新翻一遍记录。 */
   private triedAt = -Infinity
+  /** 上一次翻过各工单的对话、不用总结习惯的时间：之后没有工单动过就不再翻。 */
+  private scannedAt = 0
+  /** 问过模型却没存成（超时、出错、记忆功能关着）时，到这一刻才再试。 */
+  private learnAfter = 0
   private readonly stop = new AbortController()
 
   constructor(private readonly home: Context, private readonly store: Store, private readonly deps: RevisitorDeps, private readonly timeoutMs = TIMEOUT_MS) {}
@@ -103,19 +131,21 @@ export class Revisitor {
   dispose(): void { this.stop.abort() }
 
   /**
-   * 每分钟与用户切回应用时调用：先看新提交有没有解决开着的工单，再回头看。两件事各自 4 小时内看过、或看过之后用户没来过的不再看；
+   * 每分钟与用户切回应用时调用：先看新提交有没有解决开着的工单，再回头看，最后总结工作习惯。前两件各自 4 小时内看过、或看过之后用户没来过的不再看，总结一天最多一次；
    * 正在看、处理中的工单占满位置时什么也不做。
    */
   async run(now = Date.now()): Promise<void> {
+    const slot = await this.signedIn(now).catch(() => null)
     const { revisitedAt, commitCheck, presentAt } = state(this.store)
     const due = (at: number | null | undefined) => at == null || (now - at >= INTERVAL_MS && presentAt !== null && presentAt > at)
-    if (this.running || this.stop.signal.aborted || presentAt === null || (now - this.triedAt < IDLE_MS && presentAt <= this.triedAt) || (!due(revisitedAt) && !due(commitCheck?.at))) return
+    if (this.running || this.stop.signal.aborted || presentAt === null || (now - this.triedAt < IDLE_MS && presentAt <= this.triedAt) || (!due(revisitedAt) && !due(commitCheck?.at) && !this.mayLearn(slot, now))) return
     this.running = true
     try {
       if (await this.deps.busy()) return
       this.triedAt = now
       if (due(commitCheck?.at) && isRunning(state(this.store))) await this.goBack(await this.settled(now))
       if (due(revisitedAt)) await this.goBack(await this.look(now))
+      if (this.mayLearn(slot, now)) await this.learn(slot, now)
     } catch (error) {
       // 会话起不来（如没登录、模型清单还在加载）：没记下时间，过会儿再试
       this.home.logger.warn(`superagent: revisit failed: ${String(error)}`)
@@ -189,6 +219,63 @@ export class Revisitor {
     return finished ? [...picked].map(([id, reason]) => ({ id, reason })).sort((a, b) => rank.get(a.id)! - rank.get(b.id)!) : []
   }
 
+  /** 记下现在是哪个账户，返回它的槽。换账户时与每次 {@link run} 时调用。 */
+  async signedIn(now = Date.now()): Promise<string> {
+    const slot = await this.deps.account.slot()
+    if (state(this.store).signIns?.at(-1)?.slot !== slot) {
+      this.scannedAt = this.learnAfter = 0
+      await patchState(this.store, ({ signIns = [] }) => signIns.at(-1)?.slot === slot ? {} : { signIns: [...signIns, { slot, at: signIns.length ? now : 0 }].slice(-SIGN_INS) })
+    }
+    return slot
+  }
+
+  /** 这个账户今天还没总结成，也不在等着重试。 */
+  private mayLearn(slot: string | null, now: number): slot is string {
+    const last = slot === null ? undefined : state(this.store).learned?.[slot]?.at
+    return slot !== null && now >= this.learnAfter && (last === undefined || !sameDay(last, now))
+  }
+
+  /**
+   * 从最近的工单里总结这个账户的用户喜欢怎么做事，存成了才算总结过。
+   * 上次之后没说过新的（或说过话的工单不够 {@link EVIDENCE_MIN} 张）、已有的习惯也不用对照改过的指令时，不调模型。
+   */
+  private async learn(slot: string, now: number): Promise<void> {
+    const { account } = this.deps, { learned, signIns = [] } = state(this.store), last = learned?.[slot]?.at ?? 0
+    // 按 `slot` 读，不取当前账户的：检查途中可能换了账户。读不出时抛出、放弃这一次：对照不了，会留下与它冲突的
+    const text = await account.memory.read(slot)
+    const instructions = createHash('sha256').update(text).digest('hex')
+    const before = await account.habits.read(slot), outdated = before.length > 0 && learned?.[slot]?.instructions !== instructions
+    const tickets = [...this.store.table('tickets').entries()].map(([, ticket]) => ticket).filter(ticket => !ticket.deleted && ticket.sessionId)
+    if (!outdated && !tickets.some(ticket => lastActive(ticket) > Math.max(last, this.scannedAt))) return
+    const mine = (line: StoryLine) => line.who === 'user' && signIns.findLast(item => item.at <= line.at)?.slot === slot
+    const stories: TicketStory[] = []
+    for (const ticket of tickets.sort((a, b) => lastActive(b) - lastActive(a)).slice(0, HABIT_SCAN)) {
+      if (stories.length === HABIT_TICKETS) break
+      const story = await this.story(ticket), lines = story.lines.filter(line => line.who === 'you' || mine(line)).slice(-HABIT_LINES)
+      if (lines.some(mine)) stories.push({ ...story, lines })
+    }
+    const fresh = stories.length >= EVIDENCE_MIN && stories.some(story => story.lines.some(line => mine(line) && line.at > last))
+    if (!outdated && !fresh) { this.scannedAt = now; return }
+    const offered = new Set(stories.map(story => story.ticket.id))
+    let enabled = false, saved = false
+    await this.ask(async agentCtx => {
+      enabled = await agentCtx.tools.get('memory_read') !== undefined
+      this.learnAfter = now + INTERVAL_MS
+      agentCtx.tools.register(habitsTool(async entries => {
+        const habits = keepHabits(entries, before, offered)
+        await account.habits.write(slot, habits)
+        saved = true
+        return habits
+      }))
+      agentCtx.tools.restrict({ allow: ['superagent_habits'] })
+      agentCtx.systemPrompt.section({ name: 'superagent-habits', order: 900, text: () => habitsPrompt(state(this.store).locale) })
+      agentCtx.systemPrompt.context({ name: 'superagent-memory', order: 900, text: () => memoryContext(text) })
+    }, habitsInput(before, stories.reverse()), {}, () => enabled)
+    if (!saved) return
+    this.learnAfter = 0
+    await patchState(this.store, current => ({ learned: { ...current.learned, [slot]: { at: now, instructions } } }))
+  }
+
   /**
    * 用户自己提交了的：没有新提交时不调模型；有时交给一个轻量会话，先凭标题与文件名粗看，对得上的才读那个提交的改动。
    * 解决了的提议直接收起；开了工的返回给调用方，由它自己的会话核实那个提交后报完成。
@@ -243,11 +330,12 @@ export class Revisitor {
     return started
   }
 
-  /** 开一个不列出的只读会话问一次，返回跑没跑完。`mark` 在会话建好、开始问之前写：起不来的不算看过。 */
-  private async ask(setup: (agentCtx: Context) => void | Promise<void>, text: string, mark: Partial<State>): Promise<boolean> {
+  /** 开一个不列出的只读会话问一次，返回跑没跑完。`mark` 在会话建好、开始问之前写：起不来的不算看过。`wanted` 为否时建好了也不问（要看会话里有哪些工具才知道）。 */
+  private async ask(setup: (agentCtx: Context) => void | Promise<void>, text: string, mark: Partial<State>, wanted: () => boolean = () => true): Promise<boolean> {
     const options = agentOptions(await modelOf(this.home, state(this.store).settings.evalModel, 'assess'))
     const { agent, dispose } = await this.home.agents.create({ listed: false, ...options ? { agentOptions: options } : {}, setup })
     try {
+      if (!wanted()) return false
       await this.home.permissionPresets.set(agent.id, 'read-only')
       await patchState(this.store, mark)
       await agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'superagent-revisit' } }))

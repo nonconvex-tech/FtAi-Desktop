@@ -192,7 +192,7 @@ export class MainChat {
       agentCtx.tools.restrict({ deny: ['memory_write'] })
       agentCtx.tools.guard(execution => this.speaking ? 'You are only telling the user what changed: write the message without tools.' : chatGuard(execution.arguments, execution.name, this.account.memory.root), { failClosed: true })
       agentCtx.systemPrompt.section({ name: 'superagent-chat', order: 900, text: chatPrompt })
-      agentCtx.systemPrompt.context({ name: 'superagent-memory', order: 900, text: async () => chatContext(await this.account.read(), (await this.deps.projects()).map(project => ({ ...project, git: existsSync(join(project.path, '.git')) })), state(this.store).settings.mode, state(this.store).locale, await this.deps.sources()) })
+      agentCtx.systemPrompt.context({ name: 'superagent-memory', order: 900, text: async () => chatContext(await this.account.read(), await this.account.learned(agentCtx), (await this.deps.projects()).map(project => ({ ...project, git: existsSync(join(project.path, '.git')) })), state(this.store).settings.mode, state(this.store).locale, await this.deps.sources()) })
       agentCtx.on('session/event', (_session, event) => {
         if (event.type === 'user/message' && (event.data as { source?: { kind?: string } }).source?.kind === 'user') {
           this.activeAt = Date.now()

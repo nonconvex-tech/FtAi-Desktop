@@ -126,7 +126,7 @@ export class Superagent extends TypertRemoteService {
       changed: () => this.changed(),
     }))
     this.executor = this.store.then(store => new Executor(ctx, store, {
-      memory: () => account.context(),
+      memory: agentCtx => account.workContext(agentCtx),
       memoryTools: () => this.memoryTools(true),
       memoryRoot: account.memory.root,
       git: async host => this.git.clientForRepos(host, (await this.localRepos(store)).keys()),
@@ -151,6 +151,7 @@ export class Superagent extends TypertRemoteService {
     ctx.on('ftai-account/user-changed', userId => {
       account.switched(userId)
       void this.chat.then(chat => chat.switched(), () => {})
+      void this.revisitor.then(revisitor => revisitor.signedIn()).catch(() => {})
     })
     ctx.effect(() => () => {
       void this.chat.then(chat => chat.dispose(), () => {})

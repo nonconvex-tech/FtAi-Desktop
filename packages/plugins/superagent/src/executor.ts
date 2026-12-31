@@ -33,8 +33,8 @@ import { isRunning } from './feed-on.ts'
 export const TICKET_PRESET = 'guardian'
 
 export interface ExecutorDeps {
-  /** 整份说明（`Account.context`）。 */
-  memory(): Promise<string>
+  /** 整份说明与工作习惯（`Account.workContext`）。 */
+  memory(agentCtx: Context): Promise<string>
   /** 读写说明的工具。 */
   memoryTools(): ToolDefinition[]
   /** 记忆目录：工单不能直接动里面的文件。 */
@@ -424,7 +424,7 @@ export class Executor {
       // 先拦关着的来源的工具：它们多由别的插件全局注册、不受工单会话限制，按调用时的开关判断，用户中途关掉也立刻生效
       agentCtx.tools.guard(async execution => await this.missingWorktree(id, execution.name) ?? sourceOffGuard(this.deps.blockedTools(), execution.name) ?? await ticketGuard(execution.arguments, execution.name, this.deps.memoryRoot, () => this.mayPublish(id)) ?? readScopeGuard(execution.arguments, execution.name, this.deps.appData, homedir()), { failClosed: true })
       agentCtx.systemPrompt.section({ name: 'superagent-ticket', order: 900, text: () => workerPrompt(this.deps.hints()) })
-      agentCtx.systemPrompt.context({ name: 'superagent-memory', order: 900, text: () => this.deps.memory() })
+      agentCtx.systemPrompt.context({ name: 'superagent-memory', order: 900, text: () => this.deps.memory(agentCtx) })
       agentCtx.on('session/event', (_session, event) => {
         const step = currentStep(event)
         if (step === undefined) return

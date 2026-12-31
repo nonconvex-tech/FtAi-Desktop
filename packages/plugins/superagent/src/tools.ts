@@ -6,6 +6,7 @@ import type { RouteDecision, RouteResult } from './routing.ts'
 import { ACT_TOOL, OPTIONS_TOOL, OUTCOMES, TICKET_ACTS, type ReportState } from './types.ts'
 import { SOURCE_TOOLS } from './source-tools.ts'
 import type { Desk } from './desk.ts'
+import { HABIT_KINDS, type HabitEntry } from './habits.ts'
 import { MEMORY_MAX, type MemoryEdit } from './memory.ts'
 
 const json = (value: unknown) => [{ type: 'text' as const, text: JSON.stringify(value) }]
@@ -137,6 +138,28 @@ export function revisitTool(pick: (ticketId: string, reason: string) => void): T
       pick(args.ticket_id, args.reason)
       return { picked: args.ticket_id }
     },
+  })
+}
+
+export function habitsTool(save: (entries: HabitEntry[]) => Promise<string[]>): ToolDefinition {
+  return defineTool({
+    name: 'superagent_habits',
+    description: 'Save the full list of what you learned from the tickets, in one call. It replaces the habits kept so far, so repeat the ones that still hold. Only entries of kind work are kept as habits. An empty list keeps nothing. When it is refused, correct it and send the whole list again.',
+    parameters: {
+      habits: {
+        type: 'array', required: true,
+        items: {
+          type: 'object', additionalProperties: false,
+          properties: {
+            kind: { type: 'string', enum: [...HABIT_KINDS], required: true },
+            text: { type: 'string', required: true, description: 'One short sentence that tells you what to do, with the situation it applies to.' },
+            tickets: { type: 'array', items: { type: 'string' }, required: true, description: 'The ids of the tickets that show it, at least three different ones; for a habit kept so far, only its key, such as k1, which keeps its wording. To reword or merge kept habits, give the tickets too.' },
+          },
+        },
+      },
+    },
+    output: { schema: { type: 'json' }, render: (_args, value) => json(value) },
+    execute: async args => ({ saved: await save(args.habits as HabitEntry[]) }),
   })
 }
 
