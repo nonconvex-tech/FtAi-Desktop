@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  BROWSER_GUEST_RESTORED_PREF_KEY,
   BROWSER_GUEST_TAB_ID_PREF_KEY,
   buildBrowserGuestWebPreferences,
 } from "@shared/browser/browser-navigation";
@@ -14,7 +15,10 @@ vi.mock("electron", () => ({
   webContents: { fromId: vi.fn() },
 }));
 
-const { parseGuestTabIdFromWebPreferences } = await import(
+const {
+  parseGuestRestoredFromWebPreferences,
+  parseGuestTabIdFromWebPreferences,
+} = await import(
   "../apps/electron/main/browser/browser-guest-manager"
 );
 
@@ -60,6 +64,28 @@ describe("parseGuestTabIdFromWebPreferences", () => {
   it("非字符串输入不抛异常，attach 路径不能被畸形 params 打断", () => {
     for (const value of [undefined, null, 123, {}, []]) {
       expect(parseGuestTabIdFromWebPreferences(value)).toBeNull();
+      expect(parseGuestRestoredFromWebPreferences(value)).toBe(false);
+    }
+  });
+
+  it("快照恢复标记与标签 id 同串回环解析，仅精确值为 1 时成立", () => {
+    const tabId = genId("browser:");
+    const normal = buildBrowserGuestWebPreferences(tabId);
+    expect(parseGuestTabIdFromWebPreferences(normal)).toBe(tabId);
+    expect(parseGuestRestoredFromWebPreferences(normal)).toBe(false);
+
+    const restored = buildBrowserGuestWebPreferences(tabId, { restored: true });
+    expect(parseGuestTabIdFromWebPreferences(restored)).toBe(tabId);
+    expect(parseGuestRestoredFromWebPreferences(restored)).toBe(true);
+
+    for (const invalid of [
+      `${BROWSER_GUEST_RESTORED_PREF_KEY}=true`,
+      `${BROWSER_GUEST_RESTORED_PREF_KEY}=yes`,
+      `${BROWSER_GUEST_RESTORED_PREF_KEY}=0`,
+      `${BROWSER_GUEST_RESTORED_PREF_KEY}=`,
+      "sandbox=yes",
+    ]) {
+      expect(parseGuestRestoredFromWebPreferences(invalid)).toBe(false);
     }
   });
 });

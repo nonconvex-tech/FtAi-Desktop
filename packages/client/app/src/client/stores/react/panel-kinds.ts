@@ -65,7 +65,8 @@ export function createPanelKinds(app: ReactApplication, features: FeatureHost) {
     release: (tab) => browserRuntime.closeTab(tab.id),
     save(tab) {
       const source = browserRuntime.store.getState().tabs.get(tab.id)
-      if (!source || source.url === BROWSER_BLANK_URL) return
+      // 空白新标签页和等待下载终态自动关闭的未提交占位标签都不写进持久化快照。
+      if (!source || source.url === BROWSER_BLANK_URL || source.pendingDownloadId) return
       const agent = source.openedBy === 'agent'
       return {
         kind: 'browser',

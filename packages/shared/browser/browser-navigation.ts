@@ -11,16 +11,28 @@ export const BROWSER_BLANK_URL = "about:blank";
  * 且各项本来就会被主进程无条件覆盖的字段，塞进去不会污染任何真实配置。
  */
 export const BROWSER_GUEST_TAB_ID_PREF_KEY = "ftaiTabId";
+/**
+ * webview 的 `webpreferences` 属性里标记“来自启动快照恢复”的键名。
+ *
+ * 与 `ftaiTabId` 同一原因：快照里的旧下载链接会在 `did-attach-webview` 后立刻发请求并触发
+ * `will-download`，来不及等渲染进程走异步 IPC 告知主进程，因此必须在 attach 参数里同步捎带。
+ * 该标记只收紧行为（用户或 Agent 主动操作前拦截自动触发的下载），不授予任何额外权限。
+ */
+export const BROWSER_GUEST_RESTORED_PREF_KEY = "ftaiRestored";
 
 /**
- * 拼出 `<webview webpreferences>` 的完整值：安全项在前、标签 id 追加在后。
+ * 拼出 `<webview webpreferences>` 的完整值：安全项在前、标签 id 与恢复标记追加在后。
  *
- * 与主进程 `parseGuestTabIdFromWebPreferences` 是同一条约定的两端——键名写错在
- * 各自的单测里都发现不了，所以两侧都从这里取常量，由回环测试锁死。
+ * 与主进程 `parseGuestTabIdFromWebPreferences` / `parseGuestRestoredFromWebPreferences`
+ * 是同一条约定的两端——键名写错在各自的单测里都发现不了，所以两侧都从这里取常量，由回环测试锁死。
  */
-export function buildBrowserGuestWebPreferences(tabId: string): string {
+export function buildBrowserGuestWebPreferences(
+  tabId: string,
+  options?: { restored?: boolean },
+): string {
   return "contextIsolation=yes,sandbox=yes,nodeIntegration=no,webSecurity=yes"
-    + `,${BROWSER_GUEST_TAB_ID_PREF_KEY}=${tabId}`;
+    + `,${BROWSER_GUEST_TAB_ID_PREF_KEY}=${tabId}`
+    + (options?.restored ? `,${BROWSER_GUEST_RESTORED_PREF_KEY}=1` : "");
 }
 /**
  * 一次访问的来源。放在共享层是因为它是跨进程约定：Renderer 判定并上报，主进程复核后落盘。

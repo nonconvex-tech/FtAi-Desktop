@@ -102,6 +102,11 @@ export const browserGuestService = {
     return call(browserGuestIpc.navigationClear, { tabId });
   },
 
+  /** 用户主动通过地址栏/工具栏导航后通知主进程解除该 Guest 的快照恢复下载拦截。 */
+  markUserActivated(webContentsId: number): Promise<boolean> {
+    return call(browserGuestIpc.markUserActivated, { webContentsId });
+  },
+
   /** 画中画取流：被控 Guest 的画面源 id；主进程校验不过返回空字符串。 */
   mediaSourceId(webContentsId: number): Promise<string> {
     return call(browserGuestIpc.mediaSourceId, { webContentsId });
