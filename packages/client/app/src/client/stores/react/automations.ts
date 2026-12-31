@@ -24,6 +24,7 @@ import {
   applySuggestionSchedule,
   type AutomationSuggestionId,
 } from "@/prompts/automation-suggestions";
+import type { ScheduleSuggestion } from "@/types/host/schedule";
 import type {
   scheduleService,
   ScheduleCatalogEntry,
@@ -31,6 +32,7 @@ import type {
 import type { SessionService } from "@/services/session.service";
 import type { TrackingService } from "@/services/tracking.service";
 import type { ReactWorkspace } from "./workspace";
+import { createScheduleSuggestions, type ScheduleSuggestionServices } from "./schedule-suggestions";
 import type { createNotifications } from "./notifications";
 import type { createMessages } from "@/i18n/react";
 import type { NoticeController } from "./notices";
@@ -38,7 +40,8 @@ import type { ActiveChatReasoningEffort, Session } from "@/types";
 import type { ProviderEntry } from "@/types/provider";
 
 export type AutomationSource =
-  | { mode: "create"; suggestionId?: AutomationSuggestionId }
+  /** 新建；从默认推荐或个性化推荐点进来时预填。 */
+  | { mode: "create"; suggestionId?: AutomationSuggestionId; suggestion?: ScheduleSuggestion }
   | { mode: "edit"; automationId: string };
 export interface AutomationDraft {
   name: string;
@@ -82,20 +85,32 @@ export interface AutomationServices {
     | "trackScheduleRunNow"
     | "trackScheduleDelete"
   >;
+  /** 个性化推荐；没给时只有默认推荐。 */
+  suggestions?: ScheduleSuggestionServices;
 }
 type Pending =
   | { kind: "open"; source: AutomationSource }
   | { kind: "close" }
   | { kind: "reload" };
 export type AutomationFilter = "all" | ScheduleCatalogEntry["status"];
-/** 侧栏分组的先后：已开启、已暂停、已结束。 */
-export const automationGroups = ["active", "paused", "inactive"] as const satisfies readonly ScheduleCatalogEntry["status"][];
-/** 按侧栏分组的先后排好（组内保持目录顺序），删除后按下标选中邻近任务时与界面顺序一致。 */
-export function visibleTasks(tasks: readonly ScheduleCatalogEntry[], filter: AutomationFilter, search: string) {
+/** 列表的先后：已开启、已暂停、已完成。 */
+const STATUS_ORDER = ["active", "paused", "inactive"] as const satisfies readonly ScheduleCatalogEntry["status"][];
+const byStatus = (a: ScheduleCatalogEntry, b: ScheduleCatalogEntry) => STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status);
+const lastRun = (task: ScheduleCatalogEntry) => Date.parse(task.lastDelivery?.deliveredAt ?? "") || 0;
+export const AUTOMATION_SORTS = ["nextRun", "recentRun", "name"] as const;
+export type AutomationSort = typeof AUTOMATION_SORTS[number];
+const COMPARE: Record<AutomationSort, (a: ScheduleCatalogEntry, b: ScheduleCatalogEntry) => number> = {
+  // 暂停和已完成的没有下次运行，排在后面。
+  nextRun: (a, b) => byStatus(a, b) || (a.status === "active" ? Date.parse(a.scheduledAt) - Date.parse(b.scheduledAt) : 0),
+  recentRun: (a, b) => lastRun(b) - lastRun(a),
+  name: (a, b) => a.title.localeCompare(b.title),
+};
+/** 筛选、搜索后按所选方式排好；比不出先后的保持目录顺序。 */
+export function visibleTasks(tasks: readonly ScheduleCatalogEntry[], filter: AutomationFilter, search: string, sort: AutomationSort = "nextRun") {
   const query = search.trim().toLocaleLowerCase();
   return tasks.filter(task => (filter === "all" || task.status === filter)
     && (!query || task.title.toLocaleLowerCase().includes(query) || task.prompt.toLocaleLowerCase().includes(query)))
-    .sort((a, b) => automationGroups.indexOf(a.status) - automationGroups.indexOf(b.status));
+    .sort(COMPARE[sort]);
 }
 /** 已安排页右栏显示的会话：正在创建的那条聊天优先，否则是选中的任务或运行会话。 */
 export function shownSessionId(state: { creationSessionId: string | null; selected: { sessionId: string } | null }) {
@@ -205,6 +220,8 @@ export function createAutomations(
   send: (id: string, text: string) => Promise<boolean>,
   ensureHistory: (id: string) => Promise<boolean>,
   focusComposer: (id: string) => void = () => {},
+  locate: (sessionId: string, deliveryId: string) => void = () => {},
+  account: () => string | null = () => null,
 ) {
   const lifetime = createLifetime((error) =>
     logger.warn("[react:automations] cleanup failed", error),
@@ -214,11 +231,13 @@ export function createAutomations(
     status: "loading" as "loading" | "ready" | "unavailable",
     catalogError: false,
     filter: "all" as AutomationFilter,
-    /** 侧栏分组的折叠状态：只在应用运行期间保留，重启恢复默认（已开启展开，其余折叠）。 */
-    collapsed: { active: false, paused: true, inactive: true } as Record<ScheduleCatalogEntry["status"], boolean>,
-    selected: null as { taskId: string; sessionId: string } | null,
+    sort: "nextRun" as AutomationSort,
+    /** `messageId` 是选中的那次投递；没指定哪一次时没有。 */
+    selected: null as { taskId: string; sessionId: string; messageId?: string } | null,
     creationSessionId: null as string | null,
     search: "",
+    /** 选中任务后左侧列表的宽度，只在应用运行期间保留。 */
+    listWidth: 320,
     editor: null as Editor | null,
     pending: null as Pending | null,
     deleteTarget: null as ScheduleCatalogEntry | null,
@@ -241,45 +260,48 @@ export function createAutomations(
     primed = false;
   const deliveries = new Map<string, string>(),
     following = new Set<string>();
-  /** 从任务页新建、还没在目录里出现任务的聊天 → 建它时用的工作建议（埋点用）。 */
-  const createdHere = new Map<string, AutomationSuggestionId | undefined>();
+  /** 从任务页新建、还没在目录里出现任务的聊天 → 建它时用的推荐（埋点用，个性化的不记标题与内容）。 */
+  const createdHere = new Map<string, AutomationSuggestionId | "personalized" | undefined>();
   /** 这里新建、没起名的任务所在的会话：名字由宿主跟随会话标题，不能把会话改成占位名（改名会定住标题）。 */
   const untitled = new Set<string>();
   const t = messages.t;
+  const suggestions = services.suggestions && createScheduleSuggestions(services.suggestions, workspace, account, t, messages.locale);
   /** 去已安排页并做页内的改动。外壳接上后两者是同一次导航（attachOpener）；没有外壳时只做页内的改动。 */
   const insideOnly = (inside: () => void) => inside();
   let openPage = insideOnly;
+  /** 点过「立即运行」、还没在目录里看到新一次投递的任务。 */
+  let runRequested: string | null = null;
+  /** 点开任务看哪个会话：每次开新聊天的看最近一次运行，还没运行过或那条聊天已删除时看主会话。 */
+  function defaultSession(entry: ScheduleCatalogEntry) {
+    const run = entry.newChatPerRun ? entry.lastDelivery?.sessionId : undefined;
+    return run && workspace.getSession(run) ? run : entry.sessionId;
+  }
   /**
-   * 只有用户点选（或通知跳转、新建成功）才选中任务，从不自动选中：首次进入、删除任务、再点左侧入口，
-   * 以及选中的任务被筛选、搜索或目录刷新隐藏时，右侧都回到工作建议。选中状态归应用实例，离开页面再回来仍停在原任务。
+   * 只有用户点选（或通知跳转、新建成功）才选中任务，从不自动选中：首次进入、删除任务、再点左侧入口都回到全宽列表。
+   * 选中状态归应用实例，离开页面再回来仍停在原任务。给出 `messageId` 时滚到主会话里的那次投递。
    */
-  function select(entry: ScheduleCatalogEntry | null, sessionId = entry?.sessionId) {
-    // 选中的任务所在分组若是收起的就展开：通知跳转、新建成功可能落到默认收起的「已暂停」「已结束」里，左侧要看得到高亮。
-    store.setState(state => ({
-      selected: entry && sessionId ? { taskId: entry.id, sessionId } : null,
+  function select(entry: ScheduleCatalogEntry | null, sessionId = entry ? defaultSession(entry) : undefined, messageId?: string) {
+    runRequested = null;
+    store.setState({
+      selected: entry && sessionId ? { taskId: entry.id, sessionId, ...(messageId === undefined ? {} : { messageId }) } : null,
       creationSessionId: null,
-      ...(entry && state.collapsed[entry.status] ? { collapsed: { ...state.collapsed, [entry.status]: false } } : {}),
-    }));
-    if (sessionId) void ensureHistory(sessionId);
+    });
+    if (!sessionId) return;
+    if (messageId !== undefined && sessionId === entry?.sessionId) locate(sessionId, messageId);
+    void ensureHistory(sessionId);
   }
   /** 点系统通知：到已安排页选中这次投递的任务与会话（另开聊天时是那次的运行会话），首页的当前会话不动。 */
-  function focus(taskId: string, sessionId: string) {
+  function focus(taskId: string, sessionId: string, messageId: string) {
     const entry = task(taskId);
     if (lifetime.disposed || !entry) return;
     if (!visibleTasks([entry], store.getState().filter, store.getState().search).length) store.setState({ filter: "all", search: "" });
-    openPage(() => select(entry, sessionId));
+    openPage(() => select(entry, sessionId, messageId));
   }
-  /** 选中的任务看不到了（被筛选、搜索隐藏或已不在目录里）就回到工作建议；新建聊天停留期间不动。 */
-  function reconcile() {
-    const { tasks, filter, search, selected, creationSessionId } = store.getState();
-    if (creationSessionId || !selected) return;
-    if (!visibleTasks(tasks, filter, search).some(entry => entry.id === selected.taskId)) select(null);
-  }
-  // 选中的会话（另开聊天时是某次运行的会话）或这里新建的聊天被永久删除时同样回到工作建议：任务本身可能还在，reconcile 管不到，
-  // 不处理的话主列会停在通用的「选择或新建会话」占位上。
+  // 正在看的运行聊天被永久删除时按重新点开这个任务处理；这里新建的聊天被删除时回到全宽列表。
   lifetime.add(workspace.onSessionsRemoved((ids) => {
     const { selected, creationSessionId } = store.getState();
-    if (ids.some((id) => id === selected?.sessionId || id === creationSessionId)) select(null);
+    if (creationSessionId) { if (ids.includes(creationSessionId)) select(null); }
+    else if (selected && ids.includes(selected.sessionId)) select(task(selected.taskId) ?? null);
   }));
   const task = (id: string) =>
     store.getState().tasks.find((entry) => entry.id === id);
@@ -327,7 +349,7 @@ export function createAutomations(
               sessionId: group.sessionId,
               name: group.names.join(t("automations.notices.nameSeparator")),
               status: outcome,
-            }, () => focus(group.taskId, group.sessionId))
+            }, () => focus(group.taskId, group.sessionId, group.messageId))
             .catch(() => {});
         })
         .catch((error) => {
@@ -355,12 +377,12 @@ export function createAutomations(
       const selected = !before.creationSessionId && previousTask && nextTask
         && before.selected?.sessionId === previousTask.sessionId && nextTask.sessionId !== previousTask.sessionId
         ? { taskId: nextTask.id, sessionId: nextTask.sessionId } : before.selected;
-      // 选中的任务换了分组（暂停、恢复，或只执行一次的跑完变成已结束）：展开它进入的分组，免得左侧这一行消失。
-      // 只在状态变化这一次展开，用户之后手动收起不会被下一次刷新撑开。
-      const moved = nextTask && previousTask && nextTask.status !== previousTask.status && before.collapsed[nextTask.status]
-        ? { collapsed: { ...before.collapsed, [nextTask.status]: false } } : {};
-      store.setState({ tasks, selected, status: "ready", catalogError: false, ...moved });
+      store.setState({ tasks, selected, status: "ready", catalogError: false });
       if (selected && selected !== before.selected) void ensureHistory(selected.sessionId);
+      // 宿主不返回这次运行的 id，操作结束时的目录也可能还是旧的：等目录里出现新的一次投递再切过去。
+      const started = nextTask?.lastDelivery;
+      if (started && nextTask.id === runRequested && started.messageId !== previousTask?.lastDelivery?.messageId)
+        select(nextTask, started.sessionId ?? nextTask.sessionId, started.messageId);
       const previous = before.editor;
       // 接替会话只改任务寻址，保留打开编辑时记录的核对基线。
       if (previous?.expected) {
@@ -387,7 +409,7 @@ export function createAutomations(
           select(entry);
         }
       }
-      reconcile();
+      if (before.selected && !nextTask && !store.getState().creationSessionId) select(null);
       followDeliveries(tasks);
     } catch (error) {
       if (lifetime.disposed || current !== generation) return;
@@ -409,15 +431,19 @@ export function createAutomations(
       timeZone = current
         ? scheduleTimeZoneOf(current) ?? systemTimeZone()
         : systemTimeZone();
-    const suggestion =
+    const personal = source.mode === "create" ? source.suggestion : undefined;
+    // 推荐只带项目名；对不上本机项目时留空，由用户选。
+    const personalProject = personal?.project && workspace.store.getState().projects.find((project) => !project.device && project.name === personal.project)?.id;
+    const preset =
       source.mode === "create"
         ? automationSuggestions(messages.locale()).find(
             (item) => item.id === source.suggestionId,
           )
         : undefined;
-    const name =
-      current?.title ??
-      (suggestion ? t(`automations.suggestions.${suggestion.id}.name`) : "");
+    const suggestion = personal
+      ? { name: personal.title, prompt: personal.content, schedule: personal.schedule }
+      : preset && { name: t(`automations.suggestions.${preset.id}.name`), prompt: preset.prompt, schedule: preset.schedule };
+    const name = current?.title ?? suggestion?.name ?? "";
     const bound = current ? workspace.getSession(current.sessionId) : undefined;
     // 只在会话从未选择模型时采用非订阅默认值；旧记录的两项必须成对使用，不从另一条路由拼接。
     const choice = bound && (bound.selectedProviderName !== undefined || bound.selectedModel !== undefined)
@@ -428,7 +454,7 @@ export function createAutomations(
       newChatPerRun: current?.newChatPerRun === true,
       archiveSuccessfulRuns: current?.archiveSuccessfulRuns === true,
       session: {
-        projectId: bound?.projectId ?? null,
+        projectId: bound?.projectId ?? (personalProject || null),
         ...choice,
         reasoningEffort: bound?.reasoningEffort ?? workspace.store.getState().defaultEffort,
       },
@@ -533,7 +559,7 @@ export function createAutomations(
   function taskModelBlocked(entry: ScheduleCatalogEntry) {
     const state = workspace.store.getState();
     if (!isTaskModelUnavailable(state.sessions.get(entry.sessionId), state.models.providers, state.ready)) return false;
-    store.setState({ error: "automations.errors.modelUnavailable" });
+    report(new ScheduleFailure("model_unavailable"));
     return true;
   }
   function modelChoice(settings: AutomationDraft["session"]) {
@@ -545,7 +571,7 @@ export function createAutomations(
    * 手动表单的创建：在所选项目建好聊天、写入运行设置，由界面直接建任务（输入不对时在这里报错，不打开聊天），
    * 再发一条用户口吻的确认消息。没起名时先用说明的首行占位，宿主在会话第一次由模型起好标题时改用那个标题。
    */
-  async function startChat(draft: AutomationDraft, suggestionId?: AutomationSuggestionId) {
+  async function startChat(draft: AutomationDraft, { suggestionId, suggestion }: Extract<AutomationSource, { mode: "create" }>) {
     const sessionId = `session-${crypto.randomUUID()}`;
     const settings = draft.session;
     const choice = modelChoice(settings);
@@ -562,7 +588,7 @@ export function createAutomations(
       await services.session.setDataSourceSelections(sessionId, []);
       // 建任务前先登记：目录刷新可能在 create 返回前就带上新任务，晚登记会漏掉统计与改名。
       if (!name) untitled.add(sessionId);
-      createdHere.set(sessionId, suggestionId);
+      createdHere.set(sessionId, suggestion ? "personalized" : suggestionId);
       record = await services.schedules.create(sessionId, {
         title: name || placeholderTitle(prompt),
         prompt,
@@ -577,6 +603,7 @@ export function createAutomations(
       void services.session.archive?.(sessionId).catch(() => {});
       throw error;
     }
+    if (suggestion) suggestions?.remove(suggestion);
     if (lifetime.disposed) return;
     if (!workspace.adoptCreatedChat({ id: sessionId, title: t("session.newChat"), projectId: settings.projectId,
       selectedProviderName: choice.providerName, selectedModel: choice.model, reasoningEffort: choice.reasoningEffort,
@@ -585,7 +612,8 @@ export function createAutomations(
     close(true);
     const text = automationCreateMessage(messages.locale(), {
       prompt,
-      frequency: scheduleFrequencyLabel(record, messages.locale(), t, systemTimeZone()),
+      // 列表上只写「自定义」，这里要让模型知道具体时间。
+      frequency: record.kind === "cron" ? `Cron ${record.expression}` : scheduleFrequencyLabel(record, messages.locale(), t, systemTimeZone()),
       newChatPerRun,
       archiveSuccessfulRuns,
     });
@@ -622,8 +650,8 @@ export function createAutomations(
           }
           await services.session.selectModel(expected.sessionId, modelChoice(draft.session));
         }
-      } else {
-        await startChat(draft, editor.source.mode === "create" ? editor.source.suggestionId : undefined);
+      } else if (editor.source.mode === "create") {
+        await startChat(draft, editor.source);
       }
     }, expected ? "automations.notices.saved" : undefined);
     if (ok && expected) { services.tracking?.trackScheduleUpdate(); close(true); }
@@ -631,6 +659,7 @@ export function createAutomations(
   }
   return {
     store,
+    suggestions,
     task,
     dirty,
     refresh,
@@ -639,8 +668,13 @@ export function createAutomations(
     patch,
     save,
     select,
-    /** 取消选中并回到工作建议（在已安排页再点左侧入口）。 */
-    showSuggestions() {
+    /** 会话被接替（编辑重发）：正在看旧会话时跟到新会话。 */
+    follow(oldId: string, newId: string) {
+      const { selected } = store.getState();
+      if (selected?.sessionId === oldId) store.setState({ selected: { taskId: selected.taskId, sessionId: newId } });
+    },
+    /** 取消选中，回到全宽列表（在定时任务页再点左侧入口）。 */
+    showList() {
       if (!lifetime.disposed) select(null);
     },
     history: services.schedules.history,
@@ -680,13 +714,12 @@ export function createAutomations(
       }
     },
     setFilter(filter: AutomationFilter) {
-      if (!lifetime.disposed) { store.setState({ filter }); reconcile(); }
+      if (!lifetime.disposed) store.setState({ filter });
     },
-    toggleGroup(group: ScheduleCatalogEntry["status"]) {
-      if (!lifetime.disposed) store.setState(state => ({ collapsed: { ...state.collapsed, [group]: !state.collapsed[group] } }));
-    },
+    setSort(sort: AutomationSort) { store.setState({ sort }); },
+    setListWidth(listWidth: number) { store.setState({ listWidth }); },
     setSearch(search: string) {
-      if (!lifetime.disposed) { store.setState({ search }); reconcile(); }
+      if (!lifetime.disposed) store.setState({ search });
     },
     reload() {
       if (dirty()) store.setState({ pending: { kind: "reload" } });
@@ -716,12 +749,14 @@ export function createAutomations(
     },
     async runNow(entry: ScheduleCatalogEntry) {
       if (taskModelBlocked(entry)) return false;
+      runRequested = entry.id;
       const ok = await operation(
         { taskId: entry.id },
         () => services.schedules.trigger(entry),
         "automations.notices.runStarted",
       );
       if (ok) services.tracking?.trackScheduleRunNow();
+      else runRequested = null;
       return ok;
     },
     requestDelete(entry: ScheduleCatalogEntry | null) {
@@ -744,8 +779,8 @@ export function createAutomations(
           store.getState().editor!.expected?.id === entry.id
         )
           close(true);
-        // 删除后不选中任何行，右侧回到工作建议。
-        store.setState({ deleteTarget: null, selected: null, creationSessionId: null });
+        // 右侧由刚才的目录刷新处理：删的是正在看的任务才回到全宽列表，删别的任务或正在新建时不动。
+        store.setState({ deleteTarget: null });
       }
       return ok;
     },

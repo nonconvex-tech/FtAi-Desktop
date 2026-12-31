@@ -2,7 +2,7 @@ import type { AppLocale } from '@/i18n'
 
 export interface AutomationCreateMessage {
   prompt: string
-  /** 列表上的频率说法（`scheduleFrequencyLabel`），Cron 时含表达式。 */
+  /** 列表上的频率说法（`scheduleFrequencyLabel`），自定义频率时是 Cron 表达式。 */
   frequency: string
   newChatPerRun: boolean
   archiveSuccessfulRuns: boolean

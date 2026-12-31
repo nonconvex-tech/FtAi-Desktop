@@ -11,8 +11,8 @@
 //! 没翻的：
 //! - `registers the four tools only in the mounting Agent scope`，以及 `cannot reach the tools from another Agent…`、
 //!   `rejects another Agent using %s`、`rejects another Agent updating a reminder` 里「别的 agent 调用是 `isError`」的断言：
-//!   0.12 测试只在一个 agent 的作用域里挂工具；Rust 的工具注册在全局，每次调用都作用于调用方自己的会话（0.12 生产里按
-//!   预设给每个 agent 挂，也是这样）。这几个用例只翻「动不到别的会话的任务」那一半。
+//!   0.12 测试只在一个 agent 的作用域里挂工具；Rust 的工具注册在全局。后来改成任意对话都能管理全部任务（自动运行时除外），这几个用例
+//!   换成了「删除与别的会话」一节里的新用例。
 //! - `refuses a call dispatched without a caller Agent in every tool`：Rust 的 `ToolExecution.agent` 是必填的。
 //! - 中途取消（AbortSignal）的 3 个用例：Rust 不移植。
 //! - `presents management calls…` 里的 `presentCall`：Rust 不移植，只翻「结果是一个无损的 JSON 文本块」那一半。
@@ -30,13 +30,16 @@ mod support;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use ftai_agent::permissions::SandboxMode;
 use ftai_agent::registry::{Tool, ToolContent, ToolResult};
-use ftai_ext::{AgentRef, ToolExecution};
+use ftai_ext::{AgentRef, PreToolDecision, ToolExecution};
+use ftai_plugin_schedule::approval::decision;
 use ftai_plugin_schedule::rules::{self, MAX_TITLE_LENGTH, REQUIRED_TITLE_MESSAGE, ScheduleRecord};
-use ftai_plugin_schedule::service::Schedule;
+use ftai_plugin_schedule::service::{Schedule, user_spoke_last};
 use ftai_plugin_schedule::store::{Status, Store, Task};
 use ftai_plugin_schedule::time::parse_canonical_instant;
-use ftai_plugin_schedule::tools::schedule_tools;
+use ftai_plugin_schedule::tools::{foreign_task, schedule_tools};
+use ftai_session::Event;
 use serde_json::{Value, json};
 use support::{FakeSessions, TestClock, catalog_json, open, storages};
 
@@ -142,6 +145,14 @@ fn value(result: &ToolResult) -> Value {
     serde_json::from_str(text(result)).unwrap()
 }
 
+/// 调用方自己的任务在 `schedule_list` 里的样子：建任务的结果加上 `thisChat`。
+#[track_caller]
+fn listed_view(created: &ToolResult) -> Value {
+    let mut view = value(created);
+    view["thisChat"] = true.into();
+    view
+}
+
 /// 0.12 的 `isError` 为 true：参数不合 schema。
 #[track_caller]
 fn assert_invalid_args(result: &ToolResult) {
@@ -216,15 +227,15 @@ async fn creates_and_lists_a_lossless_daily_json_rule_rather_than_a_one_shot() {
         json!({
             "id": id, "kind": "daily", "title": "Daily", "prompt": "Daily\n\"quoted\"", "time": "23:00:00.120",
             "timeZone": "Asia/Shanghai", "scheduledAt": "2026-09-16T15:00:00.120Z", "state": "scheduled", "deliveryMode": "host",
+            "scheduledLocal": "2026-09-16 23:00:00 Wednesday",
         })
     );
     let view = format!(
-        r#"{{"id":"{id}","kind":"daily","title":"Daily","prompt":"Daily\n\"quoted\"","time":"23:00:00.120","timeZone":"Asia/Shanghai","scheduledAt":"2026-09-16T15:00:00.120Z","state":"scheduled","deliveryMode":"host"}}"#
+        r#"{{"id":"{id}","kind":"daily","title":"Daily","prompt":"Daily\n\"quoted\"","time":"23:00:00.120","timeZone":"Asia/Shanghai","scheduledAt":"2026-09-16T15:00:00.120Z","state":"scheduled","deliveryMode":"host","scheduledLocal":"2026-09-16 23:00:00 Wednesday"}}"#
     );
     assert_eq!(text(&created), view);
     let listed = host.execute("schedule_list", json!({})).await;
-    assert_eq!(value(&listed), json!([value(&created)]));
-    assert_eq!(text(&listed), format!("[{view}]"));
+    assert_eq!(value(&listed), json!([listed_view(&created)]));
     assert_eq!(
         catalog_json(&host.schedule),
         vec![Host::catalog_entry(&records[0])]
@@ -253,16 +264,17 @@ async fn creates_a_weekly_json_rule_with_normalized_weekdays_and_a_distinct_next
             "id": id, "kind": "weekly", "title": "Weekly", "prompt": "Weekly\n\"quoted\"", "time": "09:00:00.120",
             "timeZone": "Asia/Shanghai", "weekdays": [1, 3], "scheduledAt": "2026-09-16T01:00:00.120Z",
             "state": "scheduled", "deliveryMode": "host",
+            "scheduledLocal": "2026-09-16 09:00:00 Wednesday",
         })
     );
     assert_eq!(
         text(&created),
         format!(
-            r#"{{"id":"{id}","kind":"weekly","title":"Weekly","prompt":"Weekly\n\"quoted\"","time":"09:00:00.120","timeZone":"Asia/Shanghai","weekdays":[1,3],"scheduledAt":"2026-09-16T01:00:00.120Z","state":"scheduled","deliveryMode":"host"}}"#
+            r#"{{"id":"{id}","kind":"weekly","title":"Weekly","prompt":"Weekly\n\"quoted\"","time":"09:00:00.120","timeZone":"Asia/Shanghai","weekdays":[1,3],"scheduledAt":"2026-09-16T01:00:00.120Z","state":"scheduled","deliveryMode":"host","scheduledLocal":"2026-09-16 09:00:00 Wednesday"}}"#
         )
     );
     let listed = host.execute("schedule_list", json!({})).await;
-    assert_eq!(value(&listed), json!([value(&created)]));
+    assert_eq!(value(&listed), json!([listed_view(&created)]));
     assert_eq!(
         catalog_json(&host.schedule),
         vec![Host::catalog_entry(&records[0])]
@@ -380,17 +392,18 @@ async fn creates_a_cron_json_rule_with_a_canonical_expression_and_a_distinct_nex
         json!({
             "id": id, "kind": "cron", "title": "Cron", "prompt": "Cron\n\"quoted\"", "expression": "0 9 * * 1-5",
             "timeZone": "Asia/Shanghai", "scheduledAt": "2026-09-16T01:00:00.000Z", "state": "scheduled", "deliveryMode": "host",
+            "scheduledLocal": "2026-09-16 09:00:00 Wednesday",
         })
     );
     assert_eq!(
         text(&created),
         format!(
-            r#"{{"id":"{id}","kind":"cron","title":"Cron","prompt":"Cron\n\"quoted\"","expression":"0 9 * * 1-5","timeZone":"Asia/Shanghai","scheduledAt":"2026-09-16T01:00:00.000Z","state":"scheduled","deliveryMode":"host"}}"#
+            r#"{{"id":"{id}","kind":"cron","title":"Cron","prompt":"Cron\n\"quoted\"","expression":"0 9 * * 1-5","timeZone":"Asia/Shanghai","scheduledAt":"2026-09-16T01:00:00.000Z","state":"scheduled","deliveryMode":"host","scheduledLocal":"2026-09-16 09:00:00 Wednesday"}}"#
         )
     );
     assert_eq!(
         value(&host.execute("schedule_list", json!({})).await),
-        json!([value(&created)])
+        json!([listed_view(&created)])
     );
     assert_eq!(
         catalog_json(&host.schedule),
@@ -525,7 +538,7 @@ async fn creates_through_the_shared_service_and_exposes_the_same_list_and_delete
         &json!({ "id": id, "kind": "every", "deliveryMode": "host" }),
     );
     let listed = host.execute("schedule_list", json!({})).await;
-    assert_eq!(value(&listed), json!([value(&created)]));
+    assert_eq!(value(&listed), json!([listed_view(&created)]));
     let deleted = host.execute("schedule_delete", json!({ "id": id })).await;
     assert_eq!(value(&deleted), json!({ "id": id, "deleted": true }));
     assert!(host.list().is_empty());
@@ -563,24 +576,221 @@ async fn refuses_invalid_creation_input_without_storing_a_task() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn cannot_delete_another_session_task() {
+async fn manages_the_reminders_of_another_chat_which_keeps_owning_them() {
     let host = setup();
     let record = host
         .create(
             "foreign",
-            json!({ "prompt": "Keep", "after_seconds": 60, "title": "Keep" }),
+            json!({ "prompt": "Report", "every_seconds": 300, "title": "Report", "new_chat_per_run": true }),
         )
         .await;
-    let deleted = value(
-        &host
-            .execute("schedule_delete", json!({ "id": record.id }))
-            .await,
+    let id = &record.id;
+    let update = |mut arguments: Value| {
+        arguments["id"] = json!(id);
+        host.execute("schedule_update", arguments)
+    };
+    let task = || catalog_json(&host.schedule)[0].clone();
+
+    let listed = value(&host.execute("schedule_list", json!({})).await);
+    assert_matches(&listed, &json!([{ "id": id, "state": "scheduled" }]));
+    assert!(listed[0].get("thisChat").is_none());
+
+    let renamed = value(&update(json!({ "title": "Weekly report" })).await);
+    assert_matches(&renamed, &json!({ "id": id, "title": "Weekly report" }));
+
+    let paused = value(&update(json!({ "paused": true })).await);
+    assert_matches(&paused, &json!({ "id": id, "state": "paused" }));
+    assert_eq!(task()["status"], "paused");
+    let listed = value(&host.execute("schedule_list", json!({})).await);
+    assert_matches(&listed, &json!([{ "id": id, "state": "paused" }]));
+
+    let resumed = value(&update(json!({ "paused": false })).await);
+    assert_matches(&resumed, &json!({ "id": id, "state": "scheduled" }));
+    // 只动了名字与状态：归属、内容和「每次开新聊天」都沿用
+    assert_matches(
+        &task(),
+        &json!({
+            "sessionId": "foreign", "status": "active", "title": "Weekly report", "prompt": "Report",
+            "newChatPerRun": true,
+        }),
+    );
+
+    let deleted = value(&host.execute("schedule_delete", json!({ "id": id })).await);
+    assert_eq!(deleted, json!({ "id": id, "deleted": true }));
+    assert!(catalog_json(&host.schedule).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn resuming_reports_an_unavailable_model_and_keeps_the_other_changes() {
+    let host = setup();
+    let record = host
+        .create(
+            "foreign",
+            json!({ "prompt": "Report", "every_seconds": 300, "title": "Report" }),
+        )
+        .await;
+    let update = |arguments: Value| host.execute("schedule_update", arguments);
+    update(json!({ "id": record.id, "paused": true })).await;
+    host.sessions.set_model_available("foreign", false);
+    let arguments = json!({ "id": record.id, "title": "Renamed", "paused": false });
+    let refused = value(&update(arguments.clone()).await);
+    assert_matches(
+        &refused,
+        &json!({ "state": "paused", "title": "Renamed", "code": "model_unavailable" }),
     );
     assert_matches(
-        &deleted,
-        &json!({ "deleted": false, "code": "schedule_not_found" }),
+        &catalog_json(&host.schedule)[0],
+        &json!({ "status": "paused", "title": "Renamed" }),
     );
-    assert!(deleted["message"].as_str().is_some_and(|m| !m.is_empty()));
+
+    host.sessions.set_model_available("foreign", true);
+    assert_eq!(value(&update(arguments).await)["state"], "scheduled");
+}
+
+#[tokio::test(start_paused = true)]
+async fn accepts_an_update_of_only_the_run_options() {
+    let host = setup();
+    let record = host
+        .create(
+            SESSION,
+            json!({ "prompt": "Keep", "every_seconds": 300, "title": "Keep" }),
+        )
+        .await;
+    for change in [
+        json!({ "id": record.id, "new_chat_per_run": true }),
+        json!({ "id": record.id, "archive_successful_runs": true }),
+    ] {
+        host.execute("schedule_update", change).await;
+    }
+    assert_matches(
+        &json!(host.list()),
+        &json!([{ "title": "Keep", "newChatPerRun": true, "archiveSuccessfulRuns": true }]),
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_scheduled_run_reaches_only_its_own_reminders_until_the_user_speaks() {
+    let host = setup();
+    let foreign = host
+        .create(
+            "foreign",
+            json!({ "prompt": "Keep", "every_seconds": 300, "title": "Keep" }),
+        )
+        .await;
+    let own = host
+        .create(
+            SESSION,
+            json!({ "prompt": "Own", "every_seconds": 600, "title": "Own" }),
+        )
+        .await;
+    host.sessions.scheduled.lock().insert(SESSION.into());
+
+    let listed = value(&host.execute("schedule_list", json!({})).await);
+    assert_matches(
+        &listed,
+        &json!({ "reminders": [{ "id": own.id, "thisChat": true }] }),
+    );
+    for (name, arguments) in [
+        (
+            "schedule_update",
+            json!({ "id": foreign.id, "title": "Changed" }),
+        ),
+        ("schedule_delete", json!({ "id": foreign.id })),
+    ] {
+        let result = value(&host.execute(name, arguments).await);
+        assert_eq!(result["code"], "schedule_not_found", "{name}");
+    }
+    assert_eq!(
+        host.schedule.list("foreign").unwrap(),
+        vec![foreign.clone()]
+    );
+
+    host.sessions.scheduled.lock().clear();
+    let deleted = host
+        .execute("schedule_delete", json!({ "id": foreign.id }))
+        .await;
+    assert_eq!(value(&deleted)["deleted"], true);
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_a_reachable_reminder_of_another_chat_needs_approval() {
+    let host = setup();
+    let request = |title: &str| json!({ "prompt": "Report", "every_seconds": 300, "title": title });
+    let foreign = host.create("foreign", request("Foreign")).await;
+    let own = host.create(SESSION, request("Own")).await;
+    let title = |id: &str| foreign_task(&host.schedule, SESSION, id);
+
+    assert_eq!(title(&foreign.id).as_deref(), Some("Foreign"));
+    assert_eq!(title(&own.id), None);
+    assert_eq!(title("missing"), None);
+    // 定时运行够不着别的聊天的任务，不必弹出没人看的询问
+    host.sessions.scheduled.lock().insert(SESSION.into());
+    assert_eq!(title(&foreign.id), None);
+}
+
+#[test]
+fn full_access_changes_other_chats_freely_and_chats_that_cannot_ask_are_refused() {
+    for deleting in [false, true] {
+        assert_eq!(
+            decision(SandboxMode::DangerFullAccess, false, deleting, "Report"),
+            None
+        );
+        for mode in [SandboxMode::ReadOnly, SandboxMode::WorkspaceWrite] {
+            assert!(matches!(
+                decision(mode, true, deleting, "Report"),
+                Some(PreToolDecision::Ask { .. })
+            ));
+            assert!(matches!(
+                decision(mode, false, deleting, "Report"),
+                Some(PreToolDecision::Deny { info: Some(info), .. })
+                    if info.code == "SCHEDULE_APPROVAL_UNAVAILABLE"
+            ));
+        }
+    }
+}
+
+#[test]
+fn the_latest_user_or_schedule_message_decides_who_triggered_the_chat() {
+    let message = |kind: &str| Event::new("user/message", json!({ "source": { "kind": kind } }));
+    let cases: [(&[&str], bool); 5] = [
+        (&[], false),
+        (&["runtime-context"], false),
+        (&["user", "runtime-context"], true),
+        // 定时运行之后自动接着跑的轮次仍算定时运行
+        (&["user", "schedule", "subagent-settled"], false),
+        (&["schedule", "user"], true),
+    ];
+    for (kinds, expected) in cases {
+        let events: Vec<Event> = kinds.iter().map(|kind| message(kind)).collect();
+        assert_eq!(user_spoke_last(&events), expected, "{kinds:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn refuses_every_tool_to_a_subagent() {
+    let host = setup();
+    let record = host
+        .create(
+            "foreign",
+            json!({ "prompt": "Keep", "every_seconds": 300, "title": "Keep" }),
+        )
+        .await;
+    host.sessions.set_delegated(SESSION);
+    for (name, arguments) in [
+        (
+            "schedule_create",
+            json!({ "prompt": "New", "title": "New", "every_seconds": 300 }),
+        ),
+        ("schedule_list", json!({})),
+        (
+            "schedule_update",
+            json!({ "id": record.id, "paused": true }),
+        ),
+        ("schedule_delete", json!({ "id": record.id })),
+    ] {
+        let result = value(&host.execute(name, arguments).await);
+        assert_eq!(result["code"], "subagent_session", "{name}");
+    }
     assert_eq!(host.schedule.list("foreign").unwrap(), vec![record]);
 }
 
@@ -923,22 +1133,4 @@ async fn surfaces_one_invalid_timing_value_from_the_domain_rather_than_a_generic
         )
         .await;
     assert_matches(&value(&updated), &json!({ "code": "invalid_time_zone" }));
-}
-
-#[tokio::test(start_paused = true)]
-async fn another_session_cannot_update_this_session_reminder() {
-    let host = setup();
-    let record = host
-        .create(
-            SESSION,
-            json!({ "prompt": "Keep", "every_seconds": 300, "title": "Keep" }),
-        )
-        .await;
-    host.execute_as(
-        "schedule_update",
-        json!({ "id": record.id, "title": "Foreign" }),
-        "other-update-caller",
-    )
-    .await;
-    assert_eq!(host.list()[0].title, "Keep");
 }

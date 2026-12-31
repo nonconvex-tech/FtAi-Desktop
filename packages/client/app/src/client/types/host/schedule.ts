@@ -304,3 +304,45 @@ nextBefore?: string, };
  * 发送记录的保留：天数窗口（从追加的这次投递往回算）与每个任务的条数上限（留最新的）。
  */
 export type DeliveryRetentionBounds = { days: number, records: number, };
+
+/**
+ * 生成推荐：用哪个模型、哪种语言，以及依据的对话（新的在前）与记忆目录（每条一行）。
+ */
+export type ScheduleSuggestRequest = { provider: string, model: string, locale: "zh-CN" | "en-US", chats: Array<ScheduleSuggestChat>, memories: Array<string>, };
+
+/**
+ * 一条对话：只有标题、日期与所属项目名。
+ */
+export type ScheduleSuggestChat = { sessionId: string, title: string, 
+/**
+ * 本地日期，写成模型好读的样子（`2026-12-30 Wed`）。
+ */
+date: string, project?: string, };
+
+/**
+ * 一条推荐，用来预填新建任务的表单。
+ */
+export type ScheduleSuggestion = { title: string, description: string, 
+/**
+ * 任务内容。
+ */
+content: string, schedule: SuggestedSchedule, 
+/**
+ * 任务要读哪个项目的文件：对话里出现过的项目名；不需要项目时没有。
+ */
+project?: string, };
+
+/**
+ * 推荐的运行时间，取值与界面表单一致。
+ */
+export type SuggestedSchedule = { repeat: SuggestedRepeat, 
+/**
+ * 本地钟点 `HH:mm`，15 分钟一档。
+ */
+time: string, 
+/**
+ * 周一 1 到周日 7；只有每周的才有。
+ */
+weekdays?: Array<number>, };
+
+export type SuggestedRepeat = "daily" | "weekdays" | "weekly";

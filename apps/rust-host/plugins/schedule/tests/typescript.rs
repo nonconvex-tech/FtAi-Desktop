@@ -3,6 +3,7 @@
 use ftai_ext::{TypeModule, check_typescript};
 use ftai_plugin_schedule::rules::ScheduleRecord;
 use ftai_plugin_schedule::store::Delivery;
+use ftai_plugin_schedule::suggestions::{ScheduleSuggestRequest, ScheduleSuggestion};
 use ftai_plugin_schedule::types::{
     ScheduleCatalogEntry, ScheduleCreateRequest, ScheduleCreateTaskRequest,
     ScheduleCreateTaskResult, ScheduleDeleteResult, ScheduleDeliveryHistoryRequest,
@@ -58,6 +59,8 @@ fn generated_typescript_is_current() {
             .add::<ScheduleTransferRequest>()
             .add::<ScheduleTransferResult>()
             .add::<ScheduleDeliveryHistoryRequest>()
-            .add::<ScheduleDeliveryHistoryResult>(),
+            .add::<ScheduleDeliveryHistoryResult>()
+            .add::<ScheduleSuggestRequest>()
+            .add::<ScheduleSuggestion>(),
     );
 }

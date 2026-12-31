@@ -10,7 +10,7 @@ use std::sync::{Arc, Weak};
 
 use ftai_agent::engine::Engine;
 use ftai_agent::turn;
-use ftai_session::SessionStore;
+use ftai_session::{Event, SessionStore};
 use futures::future::BoxFuture;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -45,6 +45,8 @@ impl Clock for SystemClock {
 pub trait Sessions: Send + Sync + 'static {
     /// 会话是子 agent 的：投递永远到不了，不能在它上面挂任务，子 agent 也不能用定时工具。
     fn delegated(&self, session_id: &str) -> bool;
+    /// 会话最近一次是用户说话触发的，不是定时投递：最后一条来源为 user 或 schedule 的消息是 user。
+    fn user_spoke_last(&self, session_id: &str) -> bool;
     /// 投递之前取会话（不在内存里时读进来）；没有这个会话时报错。
     fn resolve(&self, session_id: &str) -> anyhow::Result<()>;
     /// 检查会话选中的模型在当前账号/模型路由下是否可用；不可用时跳过定时投递并拒绝立即运行。
@@ -82,6 +84,11 @@ impl Sessions for EngineSessions {
             .is_some_and(|listed| listed.header.delegation_depth > 0)
     }
 
+    fn user_spoke_last(&self, session_id: &str) -> bool {
+        let session = self.engine().and_then(|engine| engine.session(session_id));
+        matches!(session, Ok(Some(session)) if user_spoke_last(&session.viewed_events()))
+    }
+
     fn resolve(&self, session_id: &str) -> anyhow::Result<()> {
         self.engine()?
             .session(session_id)?
@@ -114,6 +121,20 @@ impl Sessions for EngineSessions {
             Ok(run.id.clone())
         })
     }
+}
+
+/// 两种来源都没有时（没有用户说过话）为 false。
+pub fn user_spoke_last(events: &[Event]) -> bool {
+    events
+        .iter()
+        .rev()
+        .filter(|event| event.kind == "user/message")
+        .find_map(|event| match event.data["source"]["kind"].as_str() {
+            Some("user") => Some(true),
+            Some("schedule") => Some(false),
+            _ => None,
+        })
+        .unwrap_or(false)
 }
 
 /// 服务的失败：输入不对（同模型工具的错误值）、服务正在停下，或者别的（存储坏了等）。
@@ -310,7 +331,7 @@ impl Schedule {
         Ok(record)
     }
 
-    /// 会话里进行中的任务，按存储顺序（暂停与结束的不列，模型的 `schedule_list` 只看得到这些）。
+    /// 会话里进行中的任务，按存储顺序（暂停与结束的不列）。
     pub fn list(&self, session_id: &str) -> Outcome<Vec<ScheduleRecord>> {
         Ok(self
             .tasks()?
@@ -604,6 +625,13 @@ impl Schedule {
             }
             Status::Paused => {}
         }
+        // 同立即运行：恢复了也会到点跳过，不能报成功
+        if !self.sessions.model_available(&current.session_id).await? {
+            return Ok(SchedulePauseResult::Miss(Schedule::miss(
+                id,
+                ScheduleMissCode::ModelUnavailable,
+            )));
+        }
         let record = match resumed_record(&current.record, self.clock.now()) {
             Ok(record) => record,
             Err(ScheduleError::Input { code, message }) => {
@@ -752,8 +780,8 @@ impl Schedule {
 pub fn resumed_record(record: &ScheduleRecord, now: i64) -> Result<ScheduleRecord, ScheduleError> {
     use rules::Rule;
     let (id, prompt, title) = (&record.id, &record.prompt, &record.title);
-    match &record.rule {
-        Rule::After { .. } | Rule::At => Ok(record.clone()),
+    let resumed = match &record.rule {
+        Rule::After { .. } | Rule::At => return Ok(record.clone()),
         Rule::Every { every_seconds } => {
             rules::create_every(id, prompt, *every_seconds as f64, now, title)
         }
@@ -785,5 +813,10 @@ pub fn resumed_record(record: &ScheduleRecord, now: i64) -> Result<ScheduleRecor
             now,
             title,
         ),
-    }
+    }?;
+    // 重建的记录不带两个开关，沿用原来的
+    Ok(ScheduleRecord {
+        run: record.run,
+        ..resumed
+    })
 }

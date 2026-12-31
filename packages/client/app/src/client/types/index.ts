@@ -538,6 +538,8 @@ export interface WorktreeHandoffSystemNoteMetadata {
 export interface ScheduleSystemNoteMetadata {
   kind: "schedule"
   scheduleIds: string[]
+  /** 投递的消息 id，与任务发送记录里的 `messageId` 相同。 */
+  deliveryId: string
 }
 
 export type MessageSystemNoteMetadata =

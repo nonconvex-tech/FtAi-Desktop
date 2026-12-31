@@ -6,6 +6,7 @@
  * 模型经工具建的任务可能用表单没有的写法（如 90 秒的间隔、任意 cron），表单按最接近的方式显示，
  * 编辑器只在用户改了频率时才把规则发给宿主，没改时原规则不动。
  */
+import { formatShortDateTime } from "@/lib/time";
 import type { ScheduleRecord, ScheduleTimingChange } from "@/types/host/schedule";
 
 export type ScheduleRepeat = "interval" | "hourly" | "daily" | "weekdays" | "weekly" | "once" | "cron";
@@ -199,6 +200,14 @@ function clockLabel(time: string, locale: string): string {
     .format(new Date(2000, 0, 1, hour ?? 0, minute ?? 0));
 }
 
+/** 每天、工作日与每周的频率文案；推荐也用它。 */
+export function clockFrequencyLabel(schedule: { repeat: "daily" | "weekdays" | "weekly"; time: string; weekdays?: readonly number[] }, locale: string, t: Translate): string {
+  const time = clockLabel(schedule.time, locale);
+  if (schedule.repeat !== "weekly") return t(`automations.frequency.${schedule.repeat}`, { time });
+  const weekdays = (schedule.weekdays ?? []).map((day) => t(`automations.weekdays.${SCHEDULE_WEEKDAY_KEYS[day - 1]}`));
+  return t("automations.frequency.weekly", { weekdays: weekdays.join(t("automations.frequency.weekdaySeparator")), time });
+}
+
 /**
  * 列表与卡片上的频率，如「每天 上午9:00」「每 30 分钟」。按日期的规则所在时区与系统时区不同时注明时区。
  * @param timeZone - 系统当前的时区。
@@ -216,26 +225,17 @@ export function scheduleFrequencyLabel(record: ScheduleRecord, locale: string, t
       label = t("automations.frequency.hourly", { minute: String(form.minute).padStart(2, "0") });
       break;
     case "daily":
-      label = t("automations.frequency.daily", { time: clockLabel(form.time, locale) });
-      break;
     case "weekdays":
-      label = t("automations.frequency.weekdays", { time: clockLabel(form.time, locale) });
-      break;
     case "weekly":
-      label = t("automations.frequency.weekly", {
-        weekdays: form.weekdays.map((day) => t(`automations.weekdays.${SCHEDULE_WEEKDAY_KEYS[day - 1]}`))
-          .join(t("automations.frequency.weekdaySeparator")),
-        time: clockLabel(form.time, locale),
-      });
+      label = clockFrequencyLabel({ ...form, repeat: form.repeat }, locale, t);
       break;
     case "once":
       label = t("automations.frequency.once", {
-        time: new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
-          .format(Date.parse(record.scheduledAt)),
+        time: formatShortDateTime(Date.parse(record.scheduledAt), locale),
       });
       break;
     case "cron":
-      label = t("automations.frequency.cron", { expression: form.cron });
+      label = t("automations.frequency.cron");
       break;
   }
   const zone = scheduleTimeZoneOf(record);

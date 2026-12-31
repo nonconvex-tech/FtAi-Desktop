@@ -2,7 +2,8 @@
 import { act, createElement as h, StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { automationFixture, scheduledTask } from "./helpers/react-automations";
+import { automationFixture, delivery, scheduledTask } from "./helpers/react-automations";
+import { AutomationsView } from "@/components/react/automations/View";
 import { ApplicationProvider } from "@/composables/react/useApplication";
 import { CoreMessagesProvider } from "@/composables/react/useCoreMessages";
 import { ShellProvider } from "@/composables/react/useShell";
@@ -121,4 +122,28 @@ it("插件工作区跟随任务和运行会话的目录，归档或无选择时�
   expect(workspace).toMatchObject({ sessionId: null, hostSessionId: null, cwd: null, localAvailable: false });
   expect(f.app.workspace.store.getState().currentSessionId).toBe("a");
   expect(f.services.session.create).not.toHaveBeenCalled();
+});
+it("运行记录：加载更早的失败后重试成功，错误消失；选一条就切到那次运行", async () => {
+  const f = await fixture(), a = f.app.automations!;
+  f.events.sessions.emit({ ready: true, sessions: ["a", "new", "old"].map(id => hostSession(id)), sideChats: [] });
+  const run = (id: string) => ({ ...delivery(id), sessionId: id });
+  f.setTasks([scheduledTask("task-a", { newChatPerRun: true, lastDelivery: run("new") })]);
+  vi.mocked(f.service.schedules.history).mockImplementation(async (_task, _limit, before) => before ? { records: [run("old")] } : { records: [run("new")], nextBefore: "new" });
+  await act(async () => a.refresh());
+  await f.render(h(AutomationsView));
+  await act(async () => a.select(a.task("task-a")!));
+  const trigger = f.el.querySelector<HTMLElement>('[aria-label="运行记录"]')!;
+  await act(async () => { trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+  const runs = () => [...document.querySelectorAll<HTMLElement>("[role=menuitemradio]")];
+  const more = () => act(async () => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find(item => item.textContent === "加载更早的运行")!.click());
+  const failed = () => document.body.textContent!.includes("无法读取运行记录");
+  expect(runs()).toHaveLength(1);
+  vi.mocked(f.service.schedules.history).mockRejectedValueOnce(new Error("offline"));
+  await more();
+  expect(failed()).toBe(true);
+  await more();
+  expect(failed()).toBe(false);
+  expect(runs()).toHaveLength(2);
+  await act(async () => runs()[1]!.click());
+  expect(a.store.getState().selected).toEqual({ taskId: "task-a", sessionId: "old", messageId: "old" });
 });

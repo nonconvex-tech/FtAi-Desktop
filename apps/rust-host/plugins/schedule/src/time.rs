@@ -269,6 +269,28 @@ pub fn local_time(ms: i64, zone: &TimeZone) -> Time {
     Time((ms + offset_ms(zone, ms)).rem_euclid(DAY_MS))
 }
 
+/// 时刻在时区里的写法，带星期，如 `2026-12-30 18:00:00 Wednesday`。
+pub fn local_label(ms: i64, zone: &TimeZone) -> String {
+    const WEEKDAYS: [&str; 7] = [
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+    ];
+    let date = local_date(ms, zone);
+    format!(
+        "{}-{:02}-{:02} {} {}",
+        date.year,
+        date.month,
+        date.day,
+        &local_time(ms, zone).normalized()[..8],
+        WEEKDAYS[usize::from(date.weekday()) - 1]
+    )
+}
+
 /// 本地日期与时刻对应的时刻：重叠时取早的那个，不存在（夏令时跳过的那段）时为 None。
 /// 同 0.12 的 `localInstant`（Temporal 的 `disambiguation: 'earlier'` 再回验本地字段）。
 pub fn local_instant(date: Date, time: Time, zone: &TimeZone) -> Option<i64> {

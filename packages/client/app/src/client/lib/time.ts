@@ -89,6 +89,17 @@ export function formatDateTime(timestamp: number, locale: AppLocale): string {
   }).format(timestamp);
 }
 
+/** 定时任务的运行时间：短月份、日期与时刻，不是今年的带年份。 */
+export function formatShortDateTime(timestamp: number, locale: string): string {
+  return new Intl.DateTimeFormat(locale, {
+    year: new Date(timestamp).getFullYear() === new Date().getFullYear() ? undefined : "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(timestamp);
+}
+
 /** 上方要写发送时间的消息：每条都写，只有回答提问的回复、同一轮里接着说的不重复写。 */
 export function stampedMessageIds(messages: readonly { id: string; role: string; turnId?: string }[]): Set<string> {
   const ids = new Set<string>();

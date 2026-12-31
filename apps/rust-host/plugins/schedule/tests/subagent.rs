@@ -52,6 +52,10 @@ impl Sessions for HeaderSessions {
         self.inner.delegated(session_id)
     }
 
+    fn user_spoke_last(&self, session_id: &str) -> bool {
+        self.inner.user_spoke_last(session_id)
+    }
+
     fn resolve(&self, session_id: &str) -> anyhow::Result<()> {
         self.resolved.lock().push(session_id.to_owned());
         anyhow::bail!("missing Session")

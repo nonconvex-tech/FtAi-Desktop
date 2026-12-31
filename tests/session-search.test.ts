@@ -106,4 +106,16 @@ describe('命中的消息在界面上是哪一条', () => {
     expect(findMessageTarget(messages, { messageSeq: 5, role: 'assistant' })).toEqual({ messageId: assistant.id, textIndex: 0 })
     expect(findMessageTarget(messages, { messageSeq: 7, role: 'assistant' })).toEqual({ messageId: assistant.id, textIndex: 1 })
   })
+
+  it('定时任务的提醒按投递 id 找，从历史还原的与刚收到的一样', () => {
+    const text = '[SCHEDULE REMINDER]\nThis is a scheduled message from the user\nschedule_id_json: "schedule-a"\noccurrence_at: 2026-10-17T00:00:00.000Z\nreminder_prompt_json: "汇总"'
+    const log = [at('turn/start', 1, { turn: 1 }), at('user/message', 2, { role: 'user', id: 'run-1', content: [{ type: 'text', text }], source: { kind: 'schedule' } })]
+    const translator = new RunTranslator('s', 0, '/w'), cursor: RunCursor = { operation: 'turn' }
+    let live: Message[] = []
+    for (const event of translator.translate(log.map(event => ({ type: 'event', event })) as unknown as Parameters<RunTranslator['translate']>[0])) live = applyRunEvent('s', live, cursor, event, () => undefined, false)
+    for (const messages of [messagesFromSessionEvents('s', '/w', log), live]) {
+      expect(findMessageTarget(messages, { deliveryId: 'run-1' })).toEqual({ messageId: 'schedule-note:2' })
+      expect(findMessageTarget(messages, { deliveryId: 'gone' })).toBeUndefined()
+    }
+  })
 })

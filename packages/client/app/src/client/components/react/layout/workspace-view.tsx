@@ -1,5 +1,5 @@
 import { createStore } from 'zustand/vanilla'
-import { AutomationSidebar, AutomationsView } from '../automations/View'
+import { AutomationsView } from '../automations/View'
 import { AutomationDialogs } from '../automations/Editor'
 import { IconClock } from '@tabler/icons-react'
 import { CapabilityCenter, CapabilityToolbar } from '../capabilities/Center'
@@ -166,7 +166,7 @@ export function useWorkspaceView(application: ReactApplication, features: Featur
   const registration = page.kind === 'feature' ? registrations.find(registration => registration.feature.id === page.id && registration.feature.view && features.canOpen(registration)) : undefined
   // 一方功能关着时插件常驻、入口还在，主列换成应用画的关闭页；列表还没读到时按开着
   const off = useStore(application.pluginManagement?.store ?? NO_FEATURES, state => !!registration && state.features.some(plugin => plugin.name === registration.owner && !plugin.enabled))
-  if (page.kind === 'automations') return { key: 'automations', component: ScheduledWorkspace, context: AutomationSidebar, toolbar: { title: t('automations.title') }, sidePanel: { usage: 'session', mainTab: { title: t('sidebar.automations'), icon: IconClock } } }
+  if (page.kind === 'automations') return { key: 'automations', component: ScheduledWorkspace, context: 'chat', toolbar: { component: HostedChatActions }, sidePanel: { usage: 'session', mainTab: { title: t('sidebar.automations'), icon: IconClock } } }
   if (page.kind === 'capabilities') return { key: 'capabilities', component: CapabilityCenter, context: null, toolbar: { component: CapabilityToolbar } }
   if (mode) {
     const { feature, owner } = mode, { view, label, icon } = feature.mode

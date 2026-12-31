@@ -94,10 +94,10 @@ export function automationServices(f: ReturnType<typeof applicationFixture>, ini
   };
 }
 
-export async function automationFixture(initial = [scheduledTask()]) {
+export async function automationFixture(initial = [scheduledTask()], suggestions?: AutomationServices["suggestions"]) {
   const f = applicationFixture();
   const { service, changed, setTasks } = automationServices(f, initial);
-  const services = { ...f.services, automations: service };
+  const services = { ...f.services, automations: { ...service, suggestions } };
   services.sessionOperations.schedules = service.schedules;
   const app = createApplication(services);
   await app.ready;

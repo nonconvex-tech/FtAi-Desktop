@@ -89,11 +89,12 @@ export function mergeSearchRows(
   return [...titled, ...quoted.map(item => item.row)]
 }
 
-/** 搜索命中的一条消息：打开会话后滚到它。 */
-export interface MessageTarget {
-  messageSeq: number
-  role: 'user' | 'assistant'
-  /** 到了之后标出的关键词。 */
+/** 会话里的一条消息：搜索命中的按日志序号，定时任务的提醒按投递 id。 */
+type MessageRef = { messageSeq: number; role: 'user' | 'assistant' } | { deliveryId: string }
+
+/** 打开会话后要滚到的消息。 */
+export type MessageTarget = MessageRef & {
+  /** 到了之后标出的关键词；没有时整条消息闪一下。 */
   terms: readonly string[]
 }
 
@@ -105,7 +106,11 @@ function isSettledText(block: ChatBlock, seq: number): boolean {
  * 命中的消息在界面上是哪一条，以及助手消息里的第几段正文。会话日志里一条助手回复是一次模型调用，界面上一轮的多次调用合成
  * 一条消息，id 取自第一个事件（可能是工具调用），所以按正文块找；刚发送的用户消息用界面自己的 id，日志里的记在 `backendItemId`。
  */
-export function findMessageTarget(messages: readonly Message[], target: Pick<MessageTarget, 'messageSeq' | 'role'>): { messageId: string; textIndex?: number } | undefined {
+export function findMessageTarget(messages: readonly Message[], target: MessageRef): { messageId: string; textIndex?: number } | undefined {
+  if ('deliveryId' in target) {
+    const note = messages.find(item => item.systemNote?.kind === 'schedule' && item.systemNote.deliveryId === target.deliveryId)
+    return note && { messageId: note.id }
+  }
   const { messageSeq, role } = target
   if (role === 'user') {
     const id = `user:${messageSeq}`

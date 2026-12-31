@@ -8,10 +8,12 @@
 //! - 归档：会话有还没结束的任务（进行中与暂停的）时报 `schedule` 工作；归档后删掉这些任务。
 
 mod api;
+pub mod approval;
 pub mod rules;
 pub mod runtime;
 pub mod service;
 pub mod store;
+pub mod suggestions;
 pub mod time;
 pub mod tools;
 pub mod types;
@@ -20,6 +22,7 @@ pub mod update;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use ftai_agent::engine::Engine;
 use ftai_agent::registry::{TOOLS, ToolGroup};
 use ftai_agent::remote::ENGINE;
 use ftai_ext::{
@@ -34,6 +37,7 @@ use serde_json::Value;
 
 use crate::service::{Clock, EngineSessions, Failure, Schedule, SystemClock};
 use crate::store::{Retention, Store};
+use crate::suggestions::ScheduleSuggestRequest;
 use crate::types::{
     ScheduleCreateTaskRequest, ScheduleDeliveryHistoryRequest, ScheduleListRequest,
     ScheduleTaskRequest, ScheduleTransferRequest, ScheduleUpdateRequest,
@@ -45,7 +49,8 @@ pub const SCHEDULE: ServiceKey<Schedule> = ServiceKey::new("schedule");
 /// 发送记录默认保留 30 天、200 条（同 0.12）。
 /// 定时任务工具在索引表里的组与用途。
 const GROUP: &str = "schedule";
-const PURPOSE: &str = "Create, list, update, or delete reminders and scheduled tasks";
+// 用户常只说任务名，不提「定时」：不写明的话，模型会把「停一停写周报」当成写周报，去翻文件
+const PURPOSE: &str = "Create reminders and scheduled tasks, or see, change, pause, resume, or delete those of any chat. Their titles read like chores, so when the user asks to change, stop, resume, or delete a chore this chat does not mention (\"hold off on the standup notes\"), list them before looking in files";
 const DEFAULT_DELIVERY_HISTORY_DAYS: i64 = 30;
 const DEFAULT_DELIVERY_HISTORY_RECORDS: i64 = 200;
 
@@ -183,6 +188,53 @@ fn register_remote(ctx: &Context, schedule: &Arc<Schedule>) -> anyhow::Result<()
             Some((Ok::<(), RemoteError>(()), Some(changes)))
         })
     })?;
+    Ok(())
+}
+
+/// 个性化推荐（[`suggestions`]）：补上可用的能力与已有任务，去掉定时运行的对话。
+fn register_suggestions(
+    ctx: &Context,
+    schedule: &Arc<Schedule>,
+    engine: &Arc<Engine>,
+) -> anyhow::Result<()> {
+    let remote = ctx
+        .get(REMOTE)
+        .ok_or_else(|| anyhow::anyhow!("remote is not provided"))?;
+    let (scope, weak, generator) = (ctx.clone(), Arc::downgrade(schedule), engine.generator());
+    remote.call(
+        ctx,
+        "ftaiSchedule.suggest",
+        move |mut request: ScheduleSuggestRequest| {
+            let (scope, weak, generator) = (scope.clone(), weak.clone(), generator.clone());
+            async move {
+                let internal = |error: anyhow::Error| RemoteError::internal(format!("{error:#}"));
+                let tasks = weak
+                    .upgrade()
+                    .ok_or_else(|| remote_error(Failure::Stopping))?
+                    .store
+                    .tasks()
+                    .map_err(internal)?;
+                request
+                    .chats
+                    .retain(|chat| !tasks.iter().any(|task| task.ran_in(&chat.session_id)));
+                // 去掉定时运行的之后再截，免得它们占满名额
+                request.chats.truncate(suggestions::MAX_CHATS);
+                let mut tools: Vec<String> = scope
+                    .get(TOOLS)
+                    .map(|registry| registry.deferred_index("").1)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|(name, group)| name != GROUP && !group.purpose.is_empty())
+                    .map(|(_, group)| group.purpose)
+                    .collect();
+                tools.sort();
+                let titles = tasks.iter().map(|task| task.record.title.clone()).collect();
+                suggestions::generate(&generator, &request, tools, titles)
+                    .await
+                    .map_err(internal)
+            }
+        },
+    )?;
     Ok(())
 }
 
@@ -410,7 +462,9 @@ pub fn plugin_with_clock(clock: Arc<dyn Clock>) -> PluginSpec {
                     instructions: String::new(),
                 },
             );
+            approval::register(&ctx, &schedule, &engine);
             register_remote(&ctx, &schedule)?;
+            register_suggestions(&ctx, &schedule, &engine)?;
             register_archive(&ctx, &schedule);
             register_run_archive(&ctx, &schedule);
             register_session_watchers(&ctx, &schedule);

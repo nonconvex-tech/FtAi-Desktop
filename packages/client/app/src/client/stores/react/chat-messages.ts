@@ -162,7 +162,7 @@ export function applyRunEvent(
     placeBreak(messages.find(message => message.id === event.itemId), () => ({
       id: event.itemId, sessionId, role: 'system', createdAt: nowMs(), status: 'done',
       content: event.reminders.map(reminder => reminder.prompt).join('\n\n'),
-      systemNote: { kind: 'schedule', scheduleIds: event.reminders.map(reminder => reminder.scheduleId) },
+      systemNote: { kind: 'schedule', scheduleIds: event.reminders.map(reminder => reminder.scheduleId), deliveryId: event.deliveryId },
     }), event.turnId, false)
     return messages
   }
