@@ -3,7 +3,7 @@ import { AutomationSidebar, AutomationsView } from '../automations/View'
 import { AutomationDialogs } from '../automations/Editor'
 import { IconClock } from '@tabler/icons-react'
 import { CapabilityCenter, CapabilityToolbar } from '../capabilities/Center'
-import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, type ComponentType, type PropsWithChildren } from 'react'
+import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, type ComponentType, type PropsWithChildren, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 import { IconMessageCircle } from '@tabler/icons-react'
 import type { FeatureDefinition, FeatureIcon } from '@ftai/plugin-sdk/features'
@@ -34,7 +34,7 @@ import { useMainSessionId } from '@/composables/react/useMainSessionId'
 import { isUnread } from '@/lib/sidebar-sessions'
 import { HostedChatExtrasProvider, type HostedChatExtras } from '../chat/hosted-chat-extras'
 
-export type WorkspaceToolbar = { title: string; internal?: boolean } | { tabs: ComponentType } | { component: ComponentType }
+export type WorkspaceToolbar = { title: string; internal?: boolean; actions?: ComponentType } | { tabs: ComponentType } | { component: ComponentType }
 export interface WorkspaceView {
   key: string
   component: ComponentType
@@ -62,9 +62,12 @@ export const ChatWorkspace = memo(function ChatWorkspace({ active = true }: { ac
  * 托管会话的视图（已安排页、声明了 `view.session` 的功能页）主列里的对话：显示视图托管的会话，没有时不画。
  * 主列会话与面板、子 agent 等用的是同一个（panels 的 mainSessionId）；这里另传给 Workspace，只为不覆盖首页的当前会话。
  */
-export function HostedChat({ header, replyFooter, footer, interruptedAction, status }: HostedChatExtras = {}) {
+export function HostedChat({ sessionId, summary, header, replyFooter, footer, interruptedAction, status, timestamps }: HostedChatExtras & { sessionId?: string; summary?: boolean } = {}) {
   const application = useApplication(), { features, active } = useHost()
-  const id = useMainSessionId()
+  const main = useMainSessionId(), id = sessionId ?? main
+  // 与托管的会话同时显示的另一段：登记为看得见，停止、引用等才作用得到它
+  const companion = !!id && id !== main
+  useLayoutEffect(() => active && companion ? application.showCompanion(id) : undefined, [application, active, companion, id])
   // 看得见的会话就算读过，看着它跑完也一样；选中不走首页的 selectSession，这里补上。
   const readState = useStore(application.workspace.store, (state) => (id ? state.sessions.get(id)?.readState : undefined))
   useLayoutEffect(() => {
@@ -75,14 +78,14 @@ export function HostedChat({ header, replyFooter, footer, interruptedAction, sta
   useEffect(() => {
     if (id && known) void application.chat.ensureHistory(id)
   }, [application, id, known])
-  return id ? <HostedChatExtrasProvider value={{ sessionId: id, header, replyFooter, footer, interruptedAction, status }}>
-    <Workspace application={application} features={features} active={active} mainSessionId={id} />
+  return id ? <HostedChatExtrasProvider value={{ sessionId: id, header, replyFooter, footer, interruptedAction, status, timestamps }}>
+    <Workspace application={application} features={features} active={active} mainSessionId={id} companion={companion} summary={summary} />
   </HostedChatExtrasProvider> : null
 }
-/** 托管会话的页面的顶栏右侧：那条会话的画中画隐藏后，同首页一样从这里重新显示。 */
-export function HostedChatActions() {
+/** 功能页与托管会话的页面的顶栏右侧：那条会话的画中画隐藏后，同首页一样从这里重新显示；再是页面自己的按钮。 */
+export function HostedChatActions({ hosted = true, actions }: { hosted?: boolean; actions?: ReactNode }) {
   const id = useMainSessionId()
-  return id ? <ToolbarActions className="ms-auto"><AgentViewIndicator sessionId={id} /></ToolbarActions> : null
+  return hosted || actions ? <ToolbarActions className="ms-auto">{hosted && id && <AgentViewIndicator sessionId={id} />}{actions}</ToolbarActions> : null
 }
 function ScheduledWorkspace() {
   // 弹窗随已安排页挂载：离开页面时卸载，草稿留在 store，回到页面后照原样恢复。
@@ -170,7 +173,7 @@ export function useWorkspaceView(application: ReactApplication, features: Featur
     const toolbar = typeof view.toolbar === 'function' ? view.toolbar() : view.toolbar, mainTab = { title: label(), icon }
     return {
       key: modeViewKey(mode), feature, component: view.component, context: null,
-      toolbar: 'tabs' in toolbar ? { tabs: toolbar.tabs } : { title: toolbar.title(), internal: view.internal || availability.internalMark(owner) },
+      toolbar: 'tabs' in toolbar ? { tabs: toolbar.tabs } : { title: toolbar.title(), internal: view.internal || availability.internalMark(owner), actions: toolbar.actions },
       sidePanel: view.session ? { usage: 'session', mainTab } : view.sidePanel ? { usage: view.sidePanel, suspended: !(view.sidePanelVisible?.() ?? true), mainTab } : undefined,
     }
   }
@@ -185,7 +188,7 @@ export function useWorkspaceView(application: ReactApplication, features: Featur
       : view.sidePanel ? { usage: view.sidePanel, suspended: !(view.sidePanelVisible?.() ?? true), mainTab: { title: view.rail.label(), icon: view.rail.icon } } : undefined
     return {
       key: `feature:${feature.id}:${serial}`, feature, component: view.component, context: view.context ?? null, contextLayout: view.contextLayout,
-      toolbar: 'tabs' in toolbar ? { tabs: toolbar.tabs } : { title: toolbar.title(), internal },
+      toolbar: 'tabs' in toolbar ? { tabs: toolbar.tabs } : { title: toolbar.title(), internal, actions: toolbar.actions },
       sidePanel,
     }
   }

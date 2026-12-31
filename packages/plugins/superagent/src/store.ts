@@ -8,6 +8,17 @@ import { INBOX_PREFIX } from './feed-on.ts'
 import type { EndedRecord, Localized, Settings, Ticket, Trigger, UiLocale } from './types.ts'
 import type { Platform } from './sources/hosting.ts'
 
+/** 一个账户的主对话。 */
+export interface ChatRecord {
+  sessionId?: string
+  /** 用户在里面说过话：没说过时页面显示空对话的说明。 */
+  used?: boolean
+  /** 助理主动说过话：同样不再显示空对话的说明。 */
+  followedUpAt?: number
+  /** 最近一条回复给用户的选项；对话再跑起来时清掉。 */
+  options?: string[] | null
+}
+
 export interface State {
   settings: Settings
   /** 来源 id → 游标（`MessageFeed.poll` 返回的，原样交回）；从没读过的来源没有这一项。Git 是按地址的毫秒，见各自的来源。 */
@@ -35,28 +46,42 @@ export interface State {
   lastPollAt: number | null
   /** 首页在问的回看，见 {@link Lookback}；没在问时为 null。 */
   lookback: Lookback | null
+  /** 用户选了回看之后的进展，见 {@link Review}；没回看过或用户看过结果后为 null。 */
+  review?: Review | null
   /** 上次回头看等着用户的工单的时间（`revisit.ts`，两次至少隔 4 小时）；从没看过为 null。 */
   revisitedAt: number | null
+  /** 账户的槽 → 上次总结成工作习惯的时间（`revisit.ts`，一天最多一次），与那时「指令」的摘要：指令变了要重新对照。 */
+  learned?: Record<string, { at: number; instructions: string }>
+  /** 从什么时候起是哪个账户，按先后。工单不分账户，据此认出里面的话是谁说的；第一条从 0 算起（记录之前的都归它）。 */
+  signIns?: { slot: string; at: number }[]
   /** 上次看用户的新提交有没有解决开着的工单（`revisit.ts`）：时间，与各仓库（含子模块）那时本地分支指向的提交。 */
   commitCheck?: { at: number; tips: Record<string, string[]> }
+  /** 用户最近一次在用应用的时间（窗口获得焦点）：上次回头看之后没来过就不再看，免得没人时白耗用量。 */
+  presentAt: number | null
+  /** 从「结束」改成「一段对话」的那次升级是什么时候（没有旧工单的就是第一次启动）：旧工单的清理期限从这一刻算起。没转换过时没有。 */
+  migratedAt?: number
+  /** 升级后要在主对话里说一次的说明：「活动」里有几件事在等用户。说过就清掉。 */
+  notice?: { waiting: number } | null
+  /** 上次看到应用里有哪些项目（路径）：少了的就是用户移除了，据此删掉它的工单。没记过时没有，那一次只记下。 */
+  projects?: string[]
   /**
-   * 结束记录（见 {@link EndedRecord}）：工单删除时存下，保留 90 天。量小（每件一行、不含对话），放在全局槽里，不另开表。
+   * 没了的工单留下的一行（见 {@link EndedRecord}），保留 90 天。量小（每件一行、不含对话），放在全局槽里，不另开表。
    */
   endedRecords: EndedRecord[]
-  /** 工单结束后先留着的分支（见 {@link KeptBranch}），每天复查。旧数据没有，那时留下的分支不动。 */
+  /** worktree 拆掉之后留着的分支（见 {@link KeptBranch}），每天复查。旧数据没有，那时留下的分支不动。 */
   keptBranches?: KeptBranch[]
+  /** 账户的槽（`accountSlot`）→ 它的主对话。工单与设置不分账户，主对话与 `user.md` 分。 */
+  chats: Record<string, ChatRecord>
 }
 
-/** 结束的工单留下的分支：提交还没应用到别处。应用了就删；到了 `expiresAt` 没应用也删，null 是一直留到应用为止；
- * 结束后有人在上面接着提交了（不再指向 `tip`）的不按期限删。 */
+/** worktree 拆掉之后留下的分支。没有改动或已合并的就删，没合并的一直留着；工单再做起来、重建了 worktree 就去掉这条。旧版本的记录里还有期限，不再看。 */
 export interface KeptBranch {
   ticketId: string
   repo: string
   branch: string
   base: string | null
-  /** 结束时分支指向的提交。 */
-  tip: string | null
-  expiresAt: number | null
+  /** 事项标题，事项删掉之后列给用户看。旧记录没有。 */
+  title?: string
 }
 
 /** 等用户决定的回看。两种可以同时有：第一次使用的卡片还没点，应用又关了一段时间。 */
@@ -69,13 +94,23 @@ export interface Lookback {
   feeds?: string[]
 }
 
+/** 用户选了的回看：页面据此写「正在回看」与看完没有事项的结果（`lookback.ts` 的 `reviewView`）。 */
+export interface Review {
+  kind: 'day' | 'closed'
+  /** 回看的是这一段里发生的消息。 */
+  since: number
+  until: number
+  /** 还没从这一段读过一轮的来源；读成功一轮去掉一个。 */
+  waiting: string[]
+}
+
 // ponytail: 记录只校验是对象，不逐字段校验；字段变了再加版本与迁移
 const record = <T>(): RecordSchema<T> => ({
   parse: value => value as T,
   safeParse: value => ({ success: typeof value === 'object' && value !== null }),
 })
 
-const INITIAL: State = { settings: DEFAULT_SETTINGS, cursors: {}, knownFeeds: {}, mainSessionId: null, locale: null, platforms: {}, approvedCommands: {}, feedsOnAt: {}, knownRepos: null, readFrom: {}, lastPollAt: null, lookback: null, revisitedAt: null, endedRecords: [] }
+const INITIAL: State = { settings: DEFAULT_SETTINGS, cursors: {}, knownFeeds: {}, mainSessionId: null, locale: null, platforms: {}, approvedCommands: {}, feedsOnAt: {}, knownRepos: null, readFrom: {}, lastPollAt: null, lookback: null, revisitedAt: null, presentAt: null, endedRecords: [], chats: {} }
 
 export const DOMAIN = defineDomain({
   name: 'superagent',

@@ -24,22 +24,23 @@ import { CHAT_SUMMARY_MIN_PANE_WIDTH, chatSummaryVisible } from '@/stores/react/
 import { AgentViewOverlay } from './AgentView'
 
 /** 消息与运行按会话分片订阅；侧栏、标题与右侧面板由外壳承载，这里只有主列的对话。 */
-export const Workspace = memo(function Workspace({ application, features, active = true, mainSessionId }: { application: ReactApplication; features: FeatureHost; active?: boolean; mainSessionId?: string }) {
+export const Workspace = memo(function Workspace({ application, features, active = true, mainSessionId, companion = false, summary = true }: { application: ReactApplication; features: FeatureHost; active?: boolean; mainSessionId?: string; /** 与主会话同时显示的另一段（插件页）。 */ companion?: boolean; /** 画摘要卡片。 */ summary?: boolean }) {
   const sessionId = useStore(application.workspace.store, state => mainSessionId ?? state.currentSessionId)
   const focused = useStore(application.chatNavigation.store, state => state.focusedSessionId)
   const keyboardSessionId = focused && application.isSessionVisible(focused) ? focused : sessionId
   const focusPane = (target: EventTarget) => { const id = (target as HTMLElement).closest?.<HTMLElement>('[data-chat-session]')?.dataset.chatSession; if (active && id) application.chatNavigation.focus(id) }
-  return <ChatFeatures host={features}><div className="react-chat-workspace flex h-full min-h-0" data-chat-workspace="true" onFocusCapture={event => focusPane(event.target)} onPointerDownCapture={event => focusPane(event.target)}><div className="react-chat-panes flex min-h-0 min-w-0 flex-1"><WorkspaceContent application={application} sessionId={sessionId} mainSessionId={mainSessionId} active={active} keyboard={active && application.isSessionVisible(sessionId ?? '') && keyboardSessionId === sessionId} /></div><ContentDialog /></div></ChatFeatures>
+  return <ChatFeatures host={features}><div className="react-chat-workspace flex h-full min-h-0" data-chat-workspace="true" onFocusCapture={event => focusPane(event.target)} onPointerDownCapture={event => focusPane(event.target)}><div className="react-chat-panes flex min-h-0 min-w-0 flex-1"><WorkspaceContent application={application} sessionId={sessionId} mainSessionId={mainSessionId} active={active} companion={companion} summary={summary}
+    keyboard={active && (companion ? focused === sessionId : application.isSessionVisible(sessionId ?? '') && keyboardSessionId === sessionId)} /></div><ContentDialog /></div></ChatFeatures>
 })
 
-const WorkspaceContent = memo(function WorkspaceContent({ application, sessionId, mainSessionId, active, keyboard }: { application: ReactApplication; sessionId: string | null; mainSessionId?: string; active: boolean; keyboard: boolean }) {
+const WorkspaceContent = memo(function WorkspaceContent({ application, sessionId, mainSessionId, active, companion, summary: withSummary, keyboard }: { application: ReactApplication; sessionId: string | null; mainSessionId?: string; active: boolean; companion: boolean; summary: boolean; keyboard: boolean }) {
   const { workspace } = application, { t } = useCoreMessages()
   const ready = useStore(workspace.store, s => s.ready)
   const session = useStore(workspace.store, s => sessionId ? s.sessions.get(sessionId) : undefined)
   const streaming = useStore(application.chat.store, state => session ? !!state.sessions.get(session.id)?.running : false)
   const notice = useStore(application.foundation.notices.store, state => !!state.notice)
   const shell = useOptionalShell()
-  const visible = useSyncExternalStore(shell?.panels.store.subscribe ?? noSubscription, () => !!session && application.isSessionVisible(session.id))
+  const visible = useSyncExternalStore(shell?.panels.store.subscribe ?? noSubscription, () => !!session && (companion || application.isSessionVisible(session.id)))
   const settingsOpen = useSyncExternalStore(shell?.store.subscribe ?? noSubscription, () => !!shell?.store.getState().settings)
   const [dragging, setDragging] = useState(false)
   const intro = !session?.archived && isIntroSession(session, streaming)
@@ -57,7 +58,7 @@ const WorkspaceContent = memo(function WorkspaceContent({ application, sessionId
   // 能接住拖入的会话；旧版远控宿主不支持附件时遮罩说明原因并拒绝放下，新版远控与本机均允许拖入
   const dropTarget = ready && !!session && !session.archived && !appSession
   const canDropFiles = dropTarget && unsupported('attachments') === null
-  const summaryShown = summaryVisible && !!session && !session.pending && !intro && !remote
+  const summaryShown = withSummary && summaryVisible && !!session && !session.pending && !intro && !remote
   useEffect(() => {
     setDragging(false)
   }, [session?.id, canDropFiles])
@@ -78,14 +79,14 @@ const WorkspaceContent = memo(function WorkspaceContent({ application, sessionId
   }, [])
   useLayoutEffect(() => {
     const node = main.current
-    if (!node || !summary) return
+    if (!node || !summary || !withSummary) return
     // 隐藏工作区时宽度是 0，不算窄屏
     const measure = () => { if (node.offsetWidth > 0) summary.setWide(node.offsetWidth >= CHAT_SUMMARY_MIN_PANE_WIDTH) }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(node)
     return () => observer.disconnect()
-  }, [summary])
+  }, [summary, withSummary])
   const composer = useRef<HTMLDivElement>(null), [composerHeight, setComposerHeight] = useState(112)
   useLayoutEffect(() => {
     // 设置与完整视图可能暂时隐藏工作区；零高度不能覆盖最后一次有效测量。
@@ -130,7 +131,7 @@ const WorkspaceContent = memo(function WorkspaceContent({ application, sessionId
         {ready && !session.archived && <div ref={composer} className="react-chat-composer-slot absolute start-0 end-(--chat-summary-inset) bottom-1 z-20">{appSession ? <AppSessionNotice key={session.id} session={session} app={appSession} globalKeyboardNavigation={keyboard} /> : lostPreset !== undefined ? <PresetNotice key={session.id} session={session} preset={lostPreset} globalKeyboardNavigation={keyboard} /> : <Composer key={session.id} session={session} globalKeyboardNavigation={keyboard} />}</div>}
       </div> : ready && <div className="flex flex-1 items-center justify-center text-muted-foreground">{t('chat.view.selectOrCreateChat')}</div>}
       {/* 画中画贴在对话区里、避开输入框；显示谁由核心决定（只看主对话），远程设备上的会话没有本机浏览器。 */}
-      {session && !remote && <AgentViewOverlay view={application.agentView} area={main} sessionId={session.id} hidden={!active} />}
+      {session && !remote && <AgentViewOverlay view={application.agentView} area={main} sessionId={session.id} hidden={!active || companion} />}
     </section>
 })
 

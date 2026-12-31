@@ -4,6 +4,7 @@ import type { ChatReference, Message as ChatMessage } from '@/types'
 import type { PresentedChatMessage } from '@/lib/chat-turn-presentation'
 import { getForkableAssistantMessageIds } from '@/lib/chat-message-edit'
 import { conversationContentKey } from '@/lib/conversation-scroll'
+import { stampedMessageIds, formatMessageTime } from '@/lib/time'
 import { presentMessages } from '@/composables/react/chat-presentation'
 import { useConversationScroll } from '@/composables/react/useConversationScroll'
 import { usePausableStore } from '@/composables/react/usePausableStore'
@@ -27,7 +28,7 @@ const RECENT_VISIBLE_COUNT = 3
 /** 列表本身不画空态，新对话由 ChatIntro 承担。 */
 /** `paused`：所在视图隐藏但保活时停止跟随消息，流式输出不再在后台渲染这条会话；回到前台时取最新消息。 */
 export const MessageList = memo(function MessageList({ sessionId, mainSessionId, bottomInset = 0, paused = false }: { sessionId?: string; mainSessionId?: string; bottomInset?: number; paused?: boolean } = {}) {
-  const application = useApplication(), { t } = useCoreMessages(), { workspace } = application
+  const application = useApplication(), core = useCoreMessages(), { t } = core, { workspace } = application
   const id = useStore(workspace.store, state => sessionId ?? mainSessionId ?? state.currentSessionId)
   const messages = usePausableStore(workspace.messages.store, state => (id ? state.messages.get(id) : undefined) ?? EMPTY, paused)
   const cwd = useStore(workspace.store, state => id ? state.sessions.get(id)?.cwd : undefined)
@@ -73,6 +74,7 @@ export const MessageList = memo(function MessageList({ sessionId, mainSessionId,
   const historicalCutoff = entries.length - RECENT_VISIBLE_COUNT
   // 托管视图给的对话开头与末尾（如主动助理的工单摘要、结束标记），历史读完后画在消息前后
   const extras = useHostedChatExtras(sessionId ? null : id)
+  const stamped = useMemo(() => extras?.timestamps ? stampedMessageIds(entries.map(entry => entry.message)) : null, [extras?.timestamps, entries])
   return <div ref={frame} className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-clip react-chat-selection">
     <div ref={host} data-chat-message-list className="react-chat-scroll-host min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto outline-none" aria-label={t('chatContent.messages')} tabIndex={-1}>
       <div ref={column} className="react-chat-content flex min-w-0 flex-col" style={bottomInset > 0 ? { paddingBottom: bottomInset } : undefined}>
@@ -81,9 +83,11 @@ export const MessageList = memo(function MessageList({ sessionId, mainSessionId,
         {history !== 'loading' && extras?.header}
         {/* 消息 id 只在一个对话里唯一：按对话分组，切换时整组重建，展开状态等不会带到另一个对话的同名消息上。 */}
         <Fragment key={id}>
-          {entries.map((entry, index) => (
+          {entries.map((entry, index) => <Fragment key={entry.message.id}>
+            {stamped?.has(entry.message.id) && <p className="pb-1 pt-6 text-center text-xs tabular-nums text-muted-foreground">
+              <time dateTime={new Date(entry.message.createdAt).toISOString()}>{formatMessageTime(entry.message.createdAt, core.locale(), t('time.yesterday'))}</time>
+            </p>}
             <Message
-              key={entry.message.id}
               entry={entry}
               cwd={cwd}
               last={index === entries.length - 1}
@@ -91,7 +95,7 @@ export const MessageList = memo(function MessageList({ sessionId, mainSessionId,
               canFork={forkableMessageIds.has(entry.message.id)}
               historical={index < historicalCutoff}
             />
-          ))}
+          </Fragment>)}
         </Fragment>
         {history !== 'loading' && extras?.footer}
         {id && <PendingSteers sessionId={id} cwd={cwd} />}

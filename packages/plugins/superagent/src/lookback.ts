@@ -3,8 +3,8 @@
  * 取舍本身在 `Feeds.ingest`，这里只改它依据的 `readFrom` 与 `lookback`。
  */
 import { CATCH_UP_MS, feedTimes, isFeedOn, isRunning } from './feed-on.ts'
-import { patchState, type State, type Store } from './store.ts'
-import type { Settings } from './types.ts'
+import { patchState, state, type Lookback, type State, type Store } from './store.ts'
+import type { FeedView, SetupView, Settings } from './types.ts'
 
 /** 应用关了多久才问要不要回看，不到的自动接着读（产品约束）。 */
 export const CLOSED_ASK_MS = 3600_000
@@ -42,7 +42,22 @@ export async function holdClosed(store: Store, now: number): Promise<void> {
   })
 }
 
-/** 用户回答了回看：存着的消息交给评估或作废，返回要从 `at` 读起的来源。跳过的那段之后再读到也不收。 */
+/** 这次回看写成「最近 24 小时」还是「应用关闭期间」。 */
+export const lookbackKind = (lookback: Lookback): 'day' | 'closed' =>
+  lookback.feeds?.length || (lookback.heldBefore ?? 0) - lookback.since >= CATCH_UP_MS ? 'day' : 'closed'
+
+/** 回看进行到哪了，见 {@link SetupView.review}。不确定看全了的（来源读不到、有消息没评估成）不说没有事项。 */
+export function reviewView(store: Store, feeds: readonly FeedView[]): SetupView['review'] {
+  const { review, settings } = state(store)
+  if (!review) return null
+  const waiting = review.waiting.filter(id => isFeedOn(settings, id))
+  const stuck = waiting.filter(id => feeds.some(feed => feed.id === id && (!feed.available || feed.error)))
+  const statuses = new Set([...store.table('triggers').entries()].filter(([, trigger]) => trigger.at >= review.since && trigger.at <= review.until).map(([, trigger]) => trigger.status))
+  if (waiting.length > stuck.length || statuses.has('pending') || statuses.has('evaluating')) return { kind: review.kind, state: 'running' }
+  return stuck.length || statuses.has('routed') || statuses.has('discarded') ? null : { kind: review.kind, state: 'empty' }
+}
+
+/** 用户回答了回看：存着的消息交给评估或作废，返回要从 `at` 读起的来源。跳过的那段之后再读到也不收。没在问时（用户收起回看的结果）只清掉 `review`。 */
 export async function answerLookback(store: Store, go: boolean, now: number): Promise<{ ids: string[]; at: number }> {
   const at = now - CATCH_UP_MS
   let ids: string[] = []
@@ -51,11 +66,16 @@ export async function answerLookback(store: Store, go: boolean, now: number): Pr
     const before = go ? undefined : lookback?.heldBefore
     if (go) ids = (lookback?.feeds ?? []).filter(id => isFeedOn(settings, id))
     const skipped = before === undefined ? {} : Object.fromEntries(Object.keys(settings.feeds).filter(id => isFeedOn(settings, id)).map(id => [id, Math.max(readFrom[id] ?? 0, before)]))
-    return { lookback: null, readFrom: { ...readFrom, ...skipped } }
+    // 应用关闭期间的多半已经读进来存着；还没读过一轮的也等它读完，免得早早写没有事项
+    const review = go && lookback ? {
+      kind: lookbackKind(lookback), since: ids.length ? Math.min(at, lookback.since) : lookback.since, until: lookback.heldBefore ?? now,
+      waiting: ids.length ? ids : Object.keys(settings.feeds).filter(id => isFeedOn(settings, id)),
+    } : null
+    return { lookback: null, review, readFrom: { ...readFrom, ...skipped } }
   })
   const triggers = store.table('triggers')
   for (const [id, trigger] of triggers.entries()) {
-    if (trigger.status === 'held') await triggers.put(id, { ...trigger, status: go ? 'pending' : 'discarded' })
+    if (trigger.status === 'held') await triggers.put(id, { ...trigger, ...go ? { status: 'pending' as const } : { status: 'discarded' as const, reason: 'Not assessed: the user skipped the messages from while the app was closed.' } })
   }
   return { ids, at }
 }

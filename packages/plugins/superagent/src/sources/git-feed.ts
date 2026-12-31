@@ -14,7 +14,7 @@ import { GithubClient, ghToken, tokenRef as githubTokenRef } from './github.ts'
 import { GitlabClient, glabToken, tokenRef as gitlabTokenRef } from './gitlab.ts'
 import { HostError, parseThread, type Fetch, type HostClient, type HostUser, type Platform } from './hosting.ts'
 import { repoRemote } from '../repos.ts'
-import { liveTickets } from '../routing.ts'
+import { attachableTickets, lastActive } from '../routing.ts'
 import { patchState, state, type Store } from '../store.ts'
 import type { GitHostView } from '../types.ts'
 
@@ -28,6 +28,8 @@ const OVERLAP_MS = 60_000
 /** 助理按用户要求写托管平台时，放行前后这段时间里本人的评论算它代发的：审批要等一会儿，两边的时钟也有差。 */
 const PUBLISH_BEFORE_MS = 60_000
 const PUBLISH_AFTER_MS = 5 * 60_000
+/** 一个地址从识别平台到校验账号的总时限，到了按连不上算（产品约束）：否则不响应的地址一直没有结果，页面停在「连接中」，这一轮读取也卡住。 */
+export const CONNECT_TIMEOUT_MS = 10_000
 
 /** 一个托管地址的令牌与账号：`source` 是令牌从哪来（自己存的或本机命令行工具的）；`cliLogin` 见 {@link GitHostView.cliLogin}。 */
 type HostAuth = { client: HostClient; user: HostUser; source: 'token' | 'cli'; cliLogin: boolean } | { error: HostError['code'] | 'no-token' }
@@ -60,7 +62,17 @@ export class GitFeed implements MessageFeed<GitCursor> {
   /** 进行中的探测：同一地址同时只探一次。 */
   private readonly probes = new Map<string, Promise<Platform | 'unsupported' | null>>()
 
+  /** 勾选仓库用到的地址的连接状态，见 {@link refreshHosts}；第一次检查还没出结果的不在里面。 */
+  views: readonly GitHostView[] = []
+  /** 最近一次 {@link refreshHosts} 的序号：只有最新的一次能写结果。 */
+  private run = 0
+
   constructor(private readonly home: Context, private readonly store: Store | Promise<Store>, private readonly fetch: Fetch = globalThis.fetch as Fetch, private readonly now: () => number = Date.now) {}
+
+  /** 不联网就知道的平台：公共地址，与以前探测记下的；还没认出时为 null。 */
+  async knownPlatform(host: string): Promise<Platform | 'unsupported' | null> {
+    return KNOWN[host] ?? state(await this.store).platforms[host] ?? null
+  }
 
   /**
    * 这个地址的平台：公共地址直接认，其余地址不带令牌探测一次并记进存储（只发往用户自己仓库的地址）。
@@ -68,7 +80,7 @@ export class GitFeed implements MessageFeed<GitCursor> {
    * 连不上、或任一接口回 5xx / 429 时为 null，不记，下次再探。
    */
   async platformOf(host: string): Promise<Platform | 'unsupported' | null> {
-    const known = KNOWN[host] ?? state(await this.store).platforms[host]
+    const known = await this.knownPlatform(host)
     if (known) return known
     let pending = this.probes.get(host)
     if (!pending) {
@@ -122,11 +134,11 @@ export class GitFeed implements MessageFeed<GitCursor> {
       try {
         const since = Math.max(current.since - OVERLAP_MS, now - CATCH_UP_MS)
         const mine = await auth.client.events(projects, auth.user, since, signal)
-        // 进行中工单所在的线程：别人的 Issue 上不 @我 的后续评论、用户自己写的评论只能这样读到；最近动过的工单先读（每轮有上限）。
+        // 还能接消息的工单所在的线程：别人的 Issue 上不 @我 的后续评论、用户自己写的评论只能这样读到；最近动过的工单先读（每轮有上限）。
         // 与上一路重叠的不排除，同一条评论按事件 id 去重；落在工单线程上的事件由评估前的准入直接转给工单
         const projectSet = new Set(projects.map(project => project.toLowerCase()))
-        const live = liveTickets(store)
-        const threads = live.sort((a, b) => b.updatedAt - a.updatedAt).flatMap(ticket => ticket.threads)
+        const live = attachableTickets(store, now)
+        const threads = live.sort((a, b) => lastActive(b) - lastActive(a)).flatMap(ticket => ticket.threads)
           .filter(thread => { const parsed = parseThread(thread); return parsed?.host === host && projectSet.has(parsed.project.toLowerCase()) })
         const ticketNotes = await auth.client.threadNotes([...new Set(threads)], auth.user, since, signal)
         // 助理代发的评论也是用户的账号：不当成用户说的话
@@ -153,7 +165,9 @@ export class GitFeed implements MessageFeed<GitCursor> {
   authOf(host: string): Promise<HostAuth> {
     let pending = this.auth.get(host)
     if (!pending) {
-      pending = this.resolveAuth(host)
+      const signal = AbortSignal.timeout(CONNECT_TIMEOUT_MS)
+      const expired = new Promise<HostAuth>(resolve => { signal.addEventListener('abort', () => resolve({ error: 'unreachable' }), { once: true }) })
+      pending = Promise.race([this.resolveAuth(host, signal), expired])
       this.auth.set(host, pending)
       // 失败的不缓存：下一轮或用户填了令牌后重新解析
       void pending.then(auth => { if ('error' in auth && this.auth.get(host) === pending) this.auth.delete(host) })
@@ -176,7 +190,7 @@ export class GitFeed implements MessageFeed<GitCursor> {
     return 'error' in auth ? null : auth.client
   }
 
-  private async resolveAuth(host: string): Promise<HostAuth> {
+  private async resolveAuth(host: string, signal: AbortSignal): Promise<HostAuth> {
     const platform = await this.platformOf(host)
     if (!platform) return { error: 'unreachable' }
     if (platform === 'unsupported') return { error: 'unsupported' }
@@ -188,7 +202,7 @@ export class GitFeed implements MessageFeed<GitCursor> {
     if (!token) return { error: 'no-token' }
     const client = kit.client(host, token, this.fetch)
     try {
-      return { client, user: await client.user(), source: stored ? 'token' : 'cli', cliLogin: Boolean(stored && cli) }
+      return { client, user: await client.user(signal), source: stored ? 'token' : 'cli', cliLogin: Boolean(stored && cli) }
     } catch (failure) {
       return { error: failure instanceof HostError ? failure.code : 'unreachable' }
     }
@@ -214,13 +228,32 @@ export class GitFeed implements MessageFeed<GitCursor> {
     this.auth.delete(host)
   }
 
-  /** 设置页的托管地址：勾选仓库用到的每个地址的平台、账号或问题。 */
-  async hosts(): Promise<GitHostView[]> {
-    return Promise.all([...(await this.projectsByHost()).keys()].map(async host => {
-      const [found, auth] = await Promise.all([this.platformOf(host), this.authOf(host)])
-      const platform = found === 'unsupported' ? null : found
-      return 'error' in auth ? { host, platform, account: null, source: null, cliLogin: false, error: auth.error }
-        : { host, platform, account: auth.user.username, source: auth.source, cliLogin: auth.cliLogin, error: null }
-    }))
+  /** 设置页的一个托管地址：平台、账号或问题。 */
+  async hostView(host: string): Promise<GitHostView> {
+    const [found, auth] = await Promise.all([this.platformOf(host), this.authOf(host)])
+    const platform = found === 'unsupported' ? null : found
+    return 'error' in auth ? { host, platform, account: null, source: null, cliLogin: false, error: auth.error }
+      : { host, platform, account: auth.user.username, source: auth.source, cliLogin: auth.cliLogin, error: null }
+  }
+
+  /**
+   * 重算勾选仓库用到的地址的连接状态（{@link views}），设置、令牌变了与每轮检查后调用。查完一个更新一个（变了才调 `changed`），
+   * 连不上的不拖住别的；重查期间留着上次的结果。又开始了新的一次时旧的不再写：它可能是换令牌之前查的。同一地址进行中的检查是共用的，
+   * 新的一次不会从头等。
+   */
+  async refreshHosts(changed: () => void): Promise<readonly GitHostView[]> {
+    const run = ++this.run
+    const names = [...(await this.projectsByHost()).keys()]
+    const update = (checked: GitHostView[]) => {
+      if (run !== this.run) return
+      const all = new Map([...this.views, ...checked].map(view => [view.host, view]))
+      const views = names.flatMap(name => all.get(name) ?? [])
+      if (JSON.stringify(views) === JSON.stringify(this.views)) return
+      this.views = views
+      changed()
+    }
+    update([])
+    await Promise.all(names.map(async name => update([await this.hostView(name)])))
+    return this.views
   }
 }

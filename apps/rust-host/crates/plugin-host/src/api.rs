@@ -898,7 +898,7 @@ impl FtaiPacksApi for Packs {
     }
 }
 
-/// 内部服务 `sessionLog`：从磁盘读出会话日志的正文，换掉插件自己起的会话标题。
+/// 内部服务 `sessionLog`：从磁盘读出会话日志的正文，换掉插件自己起的会话标题，删掉插件自己建的会话。
 pub(crate) struct SessionLog(pub(crate) Arc<Engine>);
 
 impl SessionLogApi for SessionLog {
@@ -927,6 +927,22 @@ impl SessionLogApi for SessionLog {
             };
             Ok(engine.retitle(&session, &expected, &title)?)
         })
+    }
+
+    fn delete(
+        &self,
+        _caller: &Caller,
+        session_id: String,
+    ) -> BoxFuture<'static, anyhow::Result<()>> {
+        let engine = self.0.clone();
+        async move {
+            match engine.delete_session(&session_id, true).await {
+                // 用户可能刚在界面上删掉了它
+                Err(error) if error.code == "session_not_found" => Ok(()),
+                result => Ok(result?),
+            }
+        }
+        .boxed()
     }
 }
 

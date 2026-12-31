@@ -242,6 +242,13 @@ export interface StartChatOptions {
  */
 export declare const useStartChat: () => (content: string, options?: StartChatOptions) => boolean
 
+/**
+ * 把一句话填进指定会话的输入框并聚焦，不发送；已有的文字保留，另起一行接在后面，末尾已经是这句时不重复填。
+ * 给了 `paths`（本机绝对路径）时同时加为附件，加不上的由应用提示。
+ * 会话还没载入、已归档或组件已卸载时返回 false。只写草稿，读不到输入框里的内容。
+ */
+export declare const useFillComposer: () => (sessionId: string, text: string, paths?: readonly string[]) => boolean
+
 /** 新建一个还没发消息的对话并切过去，返回它的 id，内容由用户自己输入。应用未就绪或组件已卸载时返回 null。 */
 export declare const useNewChat: () => () => string | null
 
@@ -249,9 +256,11 @@ export declare const useNewChat: () => () => string | null
  * 托管会话的视图（`view.session`）主列里的对话：显示视图此刻托管的会话，与首页打开同一会话时完全同步（输入、运行状态、已读）；
  * 看得见就标已读；没有托管的会话时不画。只在声明了 `view.session` 的视图里用。
  * `header` 画在对话开头、第一条消息之前，`replyFooter` 画在最后一条回复的正文之后，`footer` 画在最后一条消息之后，都随对话滚动；`interruptedAction` 跟在最后一条消息的中断标记
- * （「已停止生成」等）后面；`status` 是输入框上方状态卡里的一行，不随对话滚动，给了时代替这条会话的待办清单。都只出现在视图托管的这条会话里。
+ * （「已停止生成」等）后面；`status` 是输入框上方状态卡里的一行，不随对话滚动，给了时代替这条会话的待办清单。都只出现在这条会话里。
+ * 给 `sessionId` 时画指定的会话，可以与托管的那条同时显示；右栏与主列快捷键仍跟着托管的那条。`summary` 为 false 时不画摘要卡片（视图自己有侧栏时）。
+ * `timestamps` 在消息上方居中常显发送时间，紧跟提问的回复不重复写。
  */
-export declare const SessionChat: ComponentType<{ header?: ReactNode; replyFooter?: ReactNode; footer?: ReactNode; interruptedAction?: ReactNode; status?: ReactNode }>
+export declare const SessionChat: ComponentType<{ sessionId?: string; summary?: boolean; header?: ReactNode; replyFooter?: ReactNode; footer?: ReactNode; interruptedAction?: ReactNode; status?: ReactNode; timestamps?: boolean }>
 
 /** 一条会话此刻的状态标（运行中、待输入、待审批、出错、未读），与首页侧栏这条会话的标记一致；空闲时不画。 */
 export declare const SessionStatusMark: ComponentType<{ sessionId: string }>
